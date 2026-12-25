@@ -381,7 +381,7 @@ func TestRejectOnTheBranch(t *testing.T) {
 	if l3 := w.next(alice); l3.Task != "t3" {
 		t.Fatalf("alice got %s", l3.Task)
 	}
-	w.nothing(bob, "of its open tasks, 1 waits for a person to lock its tests, 1 is being worked on, 1 waits until its last change, which doesn't count any more, is off the branch")
+	w.nothing(bob, "of its open tasks, 1 has no locked tests yet, 1 is being worked on, 1 waits until its last change, which doesn't count any more, is off the branch")
 	w.onBeta(commitOf("b2"), nil)
 	if l := w.next(bob); l.Task != "t1" {
 		t.Fatalf("bob got %s", l.Task)

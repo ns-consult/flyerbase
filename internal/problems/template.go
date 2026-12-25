@@ -1,0 +1,67 @@
+package problems
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// specToFill is a spec file with the parts in capitals still to write.
+const specToFill = `# The tests of a task, and what a change that passes them may touch. Fill in what is in
+# capitals. docs/problems.md in the Flyerbase repository describes each field.
+apiVersion: ` + APIVersion + `
+kind: ` + Kind + `
+metadata:
+  name: {{task}}
+spec:
+  problem: {{problem}}
+  title: {{title}}
+  # A short label that tasks about the same part share, such as firestore or desk.
+  area: AREA
+  # One sentence for whoever approves the change: what people notice of it.
+  says: WHAT PEOPLE NOTICE
+  brief:
+    # For whoever makes the change: what is true once it is done, and not how to do it.
+    objective: >-
+      WHAT IS TRUE THEN
+    # How anyone can tell. Each clause names the tests that check it.
+    doneWhen:
+    - id: ID
+      text: WHAT THE TESTS SHOW
+      tests: [TestNAME]
+  # The commit that you wrote the tests against.
+  base: COMMIT
+  # The only files that the change may touch. Tests, testdata and .github are never among them.
+  allowedPaths:
+  - DIRECTORY/*.go
+  tests:
+    # Where the checker puts each file in the repository, where it is beside this one, and
+    # the sha256 of its bytes in hex.
+    files:
+    - path: DIRECTORY/NAME_test.go
+      source: testdata/NAME_test.go
+      sha256: SHA256
+    # These fail on the base, and pass once the task is done.
+    mustPass:
+    - package: ./DIRECTORY
+      tests: [TestNAME]
+    # What passes on the base and has to go on passing.
+    keepPassing:
+    - ./DIRECTORY/...
+  # How long one test binary may run: at most 1h, and 10m if this is left out.
+  timeout: 5m
+  # If there is something to see, a must-pass test that prints it, on the base as well.
+  # demo:
+  #   watch: WHAT TO LOOK AT
+  #   package: ./DIRECTORY
+  #   test: TestNAME
+`
+
+// SpecToFill is a spec file for a task that has none yet, with its name, its
+// problem and its title in it, for whoever writes its tests to fill in.
+func SpecToFill(problem, task, title string) string {
+	var quoted strings.Builder // as JSON, which YAML reads the same way
+	enc := json.NewEncoder(&quoted)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(title)
+	return strings.NewReplacer("{{task}}", task, "{{problem}}", problem, "{{title}}", strings.TrimSpace(quoted.String())).Replace(specToFill)
+}

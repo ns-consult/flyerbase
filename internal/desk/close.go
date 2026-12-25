@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
@@ -112,11 +113,22 @@ func (d *Desk) revoke(ctx context.Context, l Lease, now time.Time) error {
 	return d.end(ctx, l, ReasonRevoked, "", "The problem's owner closed the task.", 0, now)
 }
 
-// nobodyHolds says that nobody has a lease on a task, and to whoever had one
-// that they lost it because its problem's owner closed the task.
-func (d *Desk) nobodyHolds(ctx context.Context, task string) error {
+// nobodyHolds says that nobody has a lease on a task, and to a caller whom the
+// desk took theirs from, why.
+func (d *Desk) nobodyHolds(ctx context.Context, c Caller, task string) error {
 	if t, err := d.Data.Get(ctx, "tasks/"+task); err == nil && str(t.Data, "status") == "closed" {
 		return fmt.Errorf("%w: the owner of its problem closed task %s, so stop working on it", ErrNotHolder, task)
+	}
+	if rs, err := d.graveyard(ctx, task); err == nil {
+		for _, r := range slices.Backward(rs) {
+			if r.Holder != c.holder() || r.Agent != c.Agent {
+				continue
+			}
+			if r.Reason == ReasonRevoked && r.Note != "" {
+				return fmt.Errorf("%w: the desk took task %s back, so stop working on it. %s", ErrNotHolder, task, r.Note)
+			}
+			break
+		}
 	}
 	return fmt.Errorf("%w: nobody holds task %s", ErrNotHolder, task)
 }

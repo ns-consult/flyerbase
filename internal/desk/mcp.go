@@ -131,10 +131,12 @@ const (
 	ToolAttack     = "desk_attack"
 	// The tool of a house agent that leads a problem.
 	ToolSummary = "desk_summary"
-	// The tools that put a problem and its tasks on the desk.
-	ToolOpen    = "desk_open"
-	ToolAdd     = "desk_add"
-	ToolPublish = "desk_publish"
+	// The tools that put a problem and its tasks on the desk, and the one that
+	// hands out a task to write its tests.
+	ToolOpen      = "desk_open"
+	ToolAdd       = "desk_add"
+	ToolWriteNext = "desk_write_next"
+	ToolPublish   = "desk_publish"
 	// The tool that takes a task off the desk again.
 	ToolClose = "desk_close"
 )
@@ -188,8 +190,8 @@ type HandinIn struct {
 // ReleaseIn gives a task back.
 type ReleaseIn struct {
 	Task   string `json:"task"`
-	Why    string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other: nobody gets the task until a new spec is locked), needs_other_task (you get it again once another task has merged), too_big (a person is asked to split it), out_of_time or other (your other agents may take over)"`
-	Note   string `json:"note,omitempty" jsonschema:"what the next person to take the task should know"`
+	Why    string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other: nobody gets the task until a new spec is locked), needs_other_task (you get it again once another task has merged), too_big (a person is asked to split it), out_of_time or other (your other agents may take over). If you had it to write its tests: unclear (it doesn't say enough to tell a right change from a wrong one: a person reads your note) in place of spec_seems_wrong, and what you say holds for everyone"`
+	Note   string `json:"note,omitempty" jsonschema:"what the next one to take the task should know, or the person who has to decide something"`
 	Tokens int64  `json:"tokens,omitempty" jsonschema:"the tokens you spent on this task, by your own count"`
 }
 
@@ -251,12 +253,35 @@ type AddIn struct {
 	Task    string `json:"task,omitempty" jsonschema:"a name for the task; without one, the desk makes one from the title"`
 }
 
+// WriteIn asks for a task of a problem that needs tests.
+type WriteIn struct {
+	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Files   bool   `json:"files,omitempty" jsonschema:"also give the spec file and its tests by path, byte for byte, to write them to disk and change them there, and the wrong fixes that the next version has to catch as patches"`
+	// Until is for a caller that asks again while there is none.
+	Until time.Time `json:"until,omitzero" jsonschema:"if you keep asking while no task needs tests: until when, as in 2026-01-02T15:04:05Z, so that the board says that you wait"`
+}
+
+// WriteOut is a task to write tests for.
+type WriteOut struct {
+	Lease Lease  `json:"lease"`
+	Brief string `json:"brief" jsonschema:"what is asked for, and what is wrong with the tests that the task has, if it has any, fenced as data"`
+	Then  string `json:"then" jsonschema:"what to do next"`
+	// Branch is the branch to write the tests against, when it isn't the main
+	// one.
+	Branch string `json:"branch,omitempty" jsonschema:"the branch of the repository whose newest commit to write the tests against, when it isn't the main one"`
+	// Files and Fakes are the brief's, when asked for. They are in it too, but
+	// there as text for reading, and only as many fakes as fit.
+	Files map[string]string `json:"files,omitempty" jsonschema:"the spec file and its tests by path, when asked for: of the version that needs another one, or a spec file to fill in; data, like the brief"`
+	Fakes []FakePatch       `json:"fakes,omitempty" jsonschema:"the wrong fixes that got past the tests so far, when asked for: the next version has to catch them"`
+}
+
 // PublishIn is one version of a task's spec, as the problem's repository
 // holds it.
 type PublishIn struct {
 	Problem string            `json:"problem" jsonschema:"the problem's id, from desk_problems"`
 	Spec    string            `json:"spec" jsonschema:"the task's spec file (kind ProblemTask), byte for byte; its spec.problem names the problem and its metadata.name the task"`
 	Files   map[string]string `json:"files,omitempty" jsonschema:"the locked test files, byte for byte, each under the source that the spec gives it"`
+	Tokens  int64             `json:"tokens,omitempty" jsonschema:"if you had the task to write its tests: the tokens you spent on them, by your own count"`
 }
 
 // ReviewOut is a spec to attack.
@@ -323,6 +348,7 @@ func (s *Server) instructions(people bool) string {
 4. Hand in with a pull request whose body has the line Task: problems/<problem>/<task>, then call desk_handin with its URL. The person who merges it reads first where new code compares with a fixed value, does what few fixes need, such as starting a program, or is run by no test: say in the pull request why each is right. A check takes a few minutes. desk_status says how your hand-in did and which checks it failed, and so does the brief when you take the task again.
 5. If you can't finish, call desk_release with why and a note for whoever takes the task next.`, s.Desk.lease(), s.Desk.maxHold())
 	if !people {
+		text += "\nAn item that a person added needs tests before anyone can make its change: desk_write_next gives you one, or tests that need another version, and says how to go about it. desk_publish puts them on the desk. Somebody else attacks them and makes the change."
 		text += "\nA lock assistant attacks specs before they are locked: desk_review_next gives it a spec and how to attack it, and desk_attack records its fakes and flags."
 		text += "\nA house agent that leads a problem says where it stands with desk_summary, for everyone who reads the problem."
 	}
@@ -385,7 +411,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolHeartbeat,
 		Description: "Keep your lease on a task, and say what you are doing. Call it every minute or two while you work."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in HeartbeatIn) (*mcp.CallToolResult, Lease, error) {
-			c, _, err := s.worker(ctx, req)
+			c, err := s.holder(ctx, req)
 			if err != nil {
 				return nil, Lease{}, err
 			}
@@ -401,7 +427,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolRelease,
 		Description: "Give your task back, with why and a note for whoever takes it next."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ReleaseIn) (*mcp.CallToolResult, ReleaseOut, error) {
-			c, _, err := s.worker(ctx, req)
+			c, err := s.holder(ctx, req)
 			if err != nil {
 				return nil, ReleaseOut{}, err
 			}
@@ -440,14 +466,23 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			out, err := s.Desk.Add(ctx, s.as(req), c, in.Problem, in.Task, it)
 			return nil, out, err
 		})
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolWriteNext,
+		Description: "Take a task of a problem to write its tests: an item that has none yet, or one whose tests need another version, because a wrong fix got past them or whoever tried them calls them wrong. You get a lease on it, what is asked for and what is wrong with the tests it has. If you already hold one, you get that one back. The desk doesn't give you tests to change that you called wrong yourself, and you won't get to make the change that yours ask for. Publishing them ends the lease."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in WriteIn) (*mcp.CallToolResult, WriteOut, error) {
+			out, err := s.writeNext(ctx, req, in)
+			return nil, out, err
+		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolPublish,
-		Description: "Put a task on a problem, or a new version of its spec: the spec file and the locked tests it names. The version waits for a lock assistant's attack, the checker's card and a lock, by a person or by the problem's rules, before anyone can take the task. Publishing the newest version again changes nothing. Where the problem's rules lock its specs, every file it names has to be a Go test or in a testdata directory. The problem's owner adds tasks, and so do its house agents that may plan; nobody locks a spec that they or their own agent wrote."},
+		Description: "Put a task on a problem, or a new version of its spec: the spec file and the locked tests it names. The version waits for a lock assistant's attack, the checker's card and a lock, by a person or by the problem's rules, before anyone can take the task. Publishing the newest version again changes nothing. If you have the task from desk_write_next, this ends your lease on it. Where the problem's rules lock its specs, every file it names has to be a Go test or in a testdata directory. The problem's owner adds tasks, and so do its house agents that may plan; nobody locks a spec that they or their own agent wrote."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in PublishIn) (*mcp.CallToolResult, Published, error) {
 			c, err := s.drafter(ctx, req)
 			if err != nil {
 				return nil, Published{}, err
 			}
-			out, err := s.Desk.Publish(ctx, s.as(req), c, in.Problem, in.Spec, in.Files)
+			out, err := s.Desk.Publish(ctx, s.as(req), c, in.Problem, in.Spec, in.Files, in.Tokens)
+			if err == nil && (out.New || out.Released) {
+				s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidPublish, Task: out.Task, Spec: out.Spec})
+			}
 			return nil, out, err
 		})
 	if !people {
@@ -701,6 +736,16 @@ func (s *Server) worker(ctx context.Context, req *mcp.CallToolRequest) (Caller, 
 	return c, p, err
 }
 
+// holder is the caller as someone who may have a task, to make its change or to
+// write its tests.
+func (s *Server) holder(ctx context.Context, req *mcp.CallToolRequest) (Caller, error) {
+	c, p, err := s.worker(ctx, req)
+	if err != nil && p.AuthType == event.AuthAgent && canDraft(p.Scopes) {
+		return Caller{Person: p.Person(), Agent: p.ID, Model: p.AgentRev}, nil
+	}
+	return c, err
+}
+
 func workerOf(p caller.Principal) (Caller, error) {
 	switch p.AuthType {
 	case event.AuthUser:
@@ -752,18 +797,13 @@ func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, in NextIn) 
 	s.Desk.Visited(ctx, c, problemID, Visit{Did: DidTakeTask, Task: l.Task})
 	b, err := s.Desk.Brief(ctx, s.as(req), problemID, l.Task)
 	if err != nil {
-		// The caller holds a task it can't work: give it back now rather
-		// than let it sit until it lapses. A broken spec goes back as a
-		// wrong spec, which keeps the task off the desk until someone
-		// locks a new one.
+		// A broken spec goes back as a wrong spec, which keeps the task off
+		// the desk until someone locks a new one.
 		why := WhyOther
 		if errors.Is(err, ErrBadSpec) {
 			why = WhySpecSeemsWrong
 		}
-		if rerr := s.Desk.Release(ctx, c, l.Task, why, "the desk couldn't give out the brief: "+err.Error(), 0); rerr != nil {
-			return NextOut{}, fmt.Errorf("task %s: %w; giving it back failed too: %w", l.Task, err, rerr)
-		}
-		return NextOut{}, fmt.Errorf("task %s: %w; it is back on the desk, so ask again", l.Task, err)
+		return NextOut{}, s.takeBack(ctx, c, l, why, err)
 	}
 	on := ""
 	if b.Repository != "" {
@@ -781,6 +821,41 @@ func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, in NextIn) 
 		out.Files = b.SpecFiles()
 	}
 	return out, nil
+}
+
+// writeNext gives the caller a task to write its tests, as next gives one to
+// make its change.
+func (s *Server) writeNext(ctx context.Context, req *mcp.CallToolRequest, in WriteIn) (WriteOut, error) {
+	c, err := s.drafter(ctx, req)
+	if err != nil {
+		return WriteOut{}, err
+	}
+	l, err := s.Desk.WriteNext(ctx, c, in.Problem)
+	if err != nil {
+		if errors.Is(err, ErrNoItem) || errors.Is(err, ErrAtLimit) || errors.Is(err, ErrOverBudget) {
+			s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidFindNoItem, Until: in.Until})
+		}
+		return WriteOut{}, err
+	}
+	s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidTakeItem, Task: l.Task})
+	b, err := s.Desk.WriterBrief(ctx, s.as(req), in.Problem, l.Task)
+	if err != nil {
+		return WriteOut{}, s.takeBack(ctx, c, l, WhyOther, err)
+	}
+	out := WriteOut{Lease: l, Brief: b.Render(), Then: WriteThen, Branch: b.Branch}
+	if in.Files {
+		out.Files, out.Fakes = b.SpecFiles(), b.ToCatch
+	}
+	return out, nil
+}
+
+// takeBack gives a task back at once whose brief the desk couldn't give out,
+// rather than let it sit until the lease lapses, and says so.
+func (s *Server) takeBack(ctx context.Context, c Caller, l Lease, why string, err error) error {
+	if rerr := s.Desk.Release(ctx, c, l.Task, why, "the desk couldn't give out the brief: "+err.Error(), 0); rerr != nil {
+		return fmt.Errorf("task %s: %w; giving it back failed too: %w", l.Task, err, rerr)
+	}
+	return fmt.Errorf("task %s: %w; it is back on the desk, so ask again", l.Task, err)
 }
 
 // handin records a hand-in as the caller, so the rules check who it is
@@ -803,6 +878,9 @@ func (s *Server) handin(ctx context.Context, req *mcp.CallToolRequest, in Handin
 	l, err := s.Desk.Held(ctx, c, in.Task)
 	if err != nil {
 		return HandinOut{}, err
+	}
+	if l.For == ForTests {
+		return HandinOut{}, l.first()
 	}
 	path := "handins/" + l.attemptID()
 	data := map[string]any{"problem": l.Problem, "task": l.Task, "specHash": l.SpecHash, "patch": u.String(),

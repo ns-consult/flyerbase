@@ -202,7 +202,7 @@ func TestLockedByRules(t *testing.T) {
 	if w.byRules() != 0 || e.State != CardBlocked || e.Rules != RulesRewrite || e.Round != 1 || ts.State != StateNoLock {
 		t.Fatalf("after the first attack: %+v, %+v", ts, e)
 	}
-	if want := (Attention{Reason: NeedsSpec,
+	if want := (Attention{Reason: NeedsSpec, Turn: TurnWriter,
 		Detail: "2 wrong fixes get past the tests of its newest spec, one: stub, special. It has had 1 of the 2 attacks after which the problem's rules lock whatever still gets past.",
 		Fix:    "Publish a version whose tests catch them. The patches: flyerbase desk card -card " + one + " -fakes DIR"}); len(ts.Attention) != 1 || !sameJSON(ts.Attention[0], want) {
 		t.Fatalf("a1 needs %+v, want %+v", ts.Attention, want)
@@ -830,16 +830,16 @@ func TestRulesHaveNoRecord(t *testing.T) {
 func TestPublishWhereRulesLock(t *testing.T) {
 	w := autoWorld(t)
 	files := map[string]string{"tests/double_test.go": lockedTest}
-	if p, err := w.desk.Publish(context.Background(), as(w.url, asOlivia), Caller{Person: "olivia"}, "auto", specBody("auto", "a1"), files); err != nil || !p.New {
+	if p, err := w.desk.Publish(context.Background(), as(w.url, asOlivia), Caller{Person: "olivia"}, "auto", specBody("auto", "a1"), files, 0); err != nil || !p.New {
 		t.Fatalf("its only locker writes a spec: %+v, %v", p, err)
 	}
-	if _, err := w.desk.Publish(context.Background(), as(w.url, asOlivia), Caller{Person: "olivia"}, "p1", specBody("p1", "t2")+"# v2\n", files); !errors.Is(err, ErrNobodyLocks) {
+	if _, err := w.desk.Publish(context.Background(), as(w.url, asOlivia), Caller{Person: "olivia"}, "p1", specBody("p1", "t2")+"# v2\n", files, 0); !errors.Is(err, ErrNobodyLocks) {
 		t.Fatalf("where people lock: %v", err)
 	}
 
 	files["tests/more"] = lockedTest
 	publish := func(problem, task, brings string) error {
-		_, err := w.desk.Publish(context.Background(), as(w.url, writer), Caller{Agent: "writer", Model: writer.AgentRev}, problem, bringing(specBody(problem, task), brings), files)
+		_, err := w.desk.Publish(context.Background(), as(w.url, writer), Caller{Agent: "writer", Model: writer.AgentRev}, problem, bringing(specBody(problem, task), brings), files, 0)
 		return err
 	}
 	if err := publish("auto", "a2", "hack/run.sh"); !errors.Is(err, ErrRulesDont) || err.Error() != "the rules wouldn't lock it: problem auto's rules lock Go tests and what is in a testdata directory, and nothing else, and this version also brings hack/run.sh; put what its tests need in a _test.go file or under testdata/" {
@@ -863,7 +863,7 @@ func TestRulesLockTestsOnly(t *testing.T) {
 	w.tries(codex, "one", "a", "b", "c")
 	card := w.checked("a1", "one", nil)
 	ts, e := w.auto("a1")
-	want := Attention{Reason: NeedsSpec,
+	want := Attention{Reason: NeedsSpec, Turn: TurnWriter,
 		Detail: "The problem's rules lock Go tests and what is in a testdata directory, and nothing else. Its newest spec, one, also brings calc/helper.go.",
 		Fix:    "Publish a version with what the tests need in a _test.go file or under testdata/, or have a locker who has read it all lock this one."}
 	if w.byRules() != 0 || e.State != CardReady || e.Rules != RulesRewrite || ts.State != StateNoLock || len(ts.Attention) != 1 || !sameJSON(ts.Attention[0], want) {

@@ -52,8 +52,12 @@ type FeedTask struct {
 	// task done or closed it, so then By is empty.
 	By *Mover    `json:"by,omitempty"`
 	At time.Time `json:"at,omitzero"`
-	// Attention are the reasons it needs a person, as in the status feed.
+	// Attention are the reasons it needs a person, as in the status feed, and
+	// Turn is TurnWriter while an agent may still come and write its tests.
 	Attention []string `json:"attention,omitempty"`
+	Turn      string   `json:"turn,omitempty"`
+	// Writing is who writes its tests now.
+	Writing *Mover `json:"writing,omitempty"`
 	// Released says that a release took its work to the main branch, where the
 	// problem's hand-ins collect on another one first.
 	Released bool `json:"released,omitempty"`
@@ -184,7 +188,14 @@ func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Rele
 func (t FeedTask) next(ts TaskStatus) FeedTask {
 	n := FeedTask{State: ts.State, From: t.From, By: ts.by, At: ts.at, Released: ts.Released != nil}
 	for _, a := range ts.Attention {
+		if a.Turn != "" {
+			n.Turn = a.Turn
+			continue
+		}
 		n.Attention = append(n.Attention, a.Reason)
+	}
+	if w := ts.Writing; w != nil {
+		n.Writing = &Mover{Holder: w.Holder, Agent: w.Agent, Seat: w.Seat}
 	}
 	switch {
 	case t.State != ts.State:
@@ -356,7 +367,8 @@ func (d *Desk) TrackAll(ctx context.Context) error {
 // answers without waiting for them. Moves that come while it writes go
 // into its next write together. Before it writes one, it locks what the
 // problem's rules lock now: a task that was given back may have had a new
-// version waiting, and should go out with that.
+// version waiting, and should go out with that. And it takes back what needs no
+// new tests any more from whoever still writes them.
 type Tracker struct {
 	desk *Desk
 	mu   sync.Mutex
@@ -399,6 +411,9 @@ func (t *Tracker) Run(ctx context.Context) {
 		for _, id := range due {
 			if _, err := t.desk.LockByRules(ctx, id); err != nil && ctx.Err() == nil {
 				slog.WarnContext(ctx, "specs not locked by the problem's rules", "problem", id, "err", err)
+			}
+			if _, err := t.desk.settle(ctx, id); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "tasks whose tests are written, not taken back", "problem", id, "err", err)
 			}
 			if err := t.desk.Track(ctx, id); err != nil && ctx.Err() == nil {
 				slog.WarnContext(ctx, "live feed not written", "problem", id, "err", err)

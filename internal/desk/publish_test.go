@@ -30,7 +30,7 @@ var (
 func testFiles() map[string]string { return map[string]string{"tests/double_test.go": lockedTest} }
 
 func (w *world) publish(claims caller.Claims, c Caller, body string) (Published, error) {
-	return w.desk.Publish(context.Background(), as(w.url, claims), c, "p1", body, testFiles())
+	return w.desk.Publish(context.Background(), as(w.url, claims), c, "p1", body, testFiles(), 0)
 }
 
 // get reads a document as the desk, or fails.
@@ -204,7 +204,7 @@ func TestPublishWithoutFiles(t *testing.T) {
 	body := specBody("p1", "new")
 	from, to := strings.Index(body, "    files:"), strings.Index(body, "    mustPass:")
 	body = body[:from] + body[to:]
-	p, err := w.desk.Publish(context.Background(), as(w.url, planning), houseCaller, "p1", body, nil)
+	p, err := w.desk.Publish(context.Background(), as(w.url, planning), houseCaller, "p1", body, nil, 0)
 	if err != nil || !p.New || p.Title != "Double returns twice its argument" {
 		t.Fatalf("published %+v, %v", p, err)
 	}
@@ -301,7 +301,7 @@ func TestPublishWithTheDataAPIDown(t *testing.T) {
 	} {
 		cl := as(w.url, planning)
 		cl.HTTP = &http.Client{Transport: &tap{refuse: c.asked}}
-		p, err := w.through(&tap{refuse: c.desk}).Publish(ctx, cl, houseCaller, "p1", c.body, testFiles())
+		p, err := w.through(&tap{refuse: c.desk}).Publish(ctx, cl, houseCaller, "p1", c.body, testFiles(), 0)
 		if status(err) != http.StatusServiceUnavailable || p != (Published{}) {
 			t.Errorf("%s: %+v, %v", c.name, p, err)
 		}
@@ -311,7 +311,7 @@ func TestPublishWithTheDataAPIDown(t *testing.T) {
 	// The task shows before its spec is sent, and the spec before the desk
 	// answers: the rules and the lock queue read what the projection shows.
 	seen := &tap{}
-	if _, err := w.through(seen).Publish(ctx, as(w.url, planning), houseCaller, "p1", newTask, testFiles()); err != nil {
+	if _, err := w.through(seen).Publish(ctx, as(w.url, planning), houseCaller, "p1", newTask, testFiles(), 0); err != nil {
 		t.Fatal(err)
 	}
 	var waits []string

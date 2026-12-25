@@ -68,6 +68,36 @@
               "type": "string"
             }
           },
+          "turn": {
+            "type": "string",
+            "description": "Whose turn it is if it needs something that isn't a person's to do: \"writer\" while it waits for an agent to write its tests.",
+            "enum": [
+              "writer"
+            ]
+          },
+          "writing": {
+            "type": "object",
+            "description": "Who writes its tests now, or another version of them.",
+            "required": [
+              "holder"
+            ],
+            "properties": {
+              "holder": {
+                "type": "string"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "seat": {
+                "type": "string",
+                "enum": [
+                  "house",
+                  "own",
+                  "person"
+                ]
+              }
+            }
+          },
           "released": {
             "type": "boolean",
             "description": "A release took its work to the main branch, where the problem's hand-ins collect on another one first."
@@ -109,13 +139,15 @@
             "enum": [
               "working",
               "attacking",
+              "writing-tests",
               "waiting-for-task",
-              "waiting-for-tests"
+              "waiting-for-tests",
+              "waiting-for-item"
             ]
           },
           "task": {
             "type": "string",
-            "description": "The task it works on, or whose tests it attacks."
+            "description": "The task it works on, or whose tests it attacks or writes."
           },
           "since": {
             "type": "string",

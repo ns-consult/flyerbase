@@ -66,7 +66,7 @@ func TestNextAfterGivingBack(t *testing.T) {
 	if l := w.next(Caller{Agent: "house"}); l.Task != "t1" {
 		t.Fatalf("house holds %s", l.Task)
 	}
-	const rest = "of its open tasks, 1 waits for a person to lock its tests, 1 is being worked on, "
+	const rest = "of its open tasks, 1 has no locked tests yet, 1 is being worked on, "
 
 	w.giveBack(alice, "t3", WhyOutOfTime, "the session ended")
 	w.giveBack(second, "t3", WhyOther, "")
@@ -81,7 +81,7 @@ func TestNextAfterGivingBack(t *testing.T) {
 	// t1 merges, so t3 is worth another look. A merge from before an attempt
 	// is one that the attempt could build on.
 	w.done("t1")
-	const alone = "of its open tasks, 1 waits for a person to lock its tests, "
+	const alone = "of its open tasks, 1 has no locked tests yet, "
 	w.giveBack(second, "t3", WhyNeedsOtherTask, "it needs t2 too")
 	w.nothing(alice, alone+"1 you gave back until another task merges")
 
@@ -156,9 +156,9 @@ func TestNothingReady(t *testing.T) {
 		w.written(ended)
 		w.advance(time.Second)
 	}
-	w.nothing(bob, "of its open tasks, 1 waits for a person to lock its tests, 1 is being worked on, 1 is being checked, "+
+	w.nothing(bob, "of its open tasks, 1 has no locked tests yet, 1 is being worked on, 1 is being checked, "+
 		"1 passed and waits for its merge, 1 needs a new spec, since an attempt found its spec wrong, "+
-		"1 had its 1 attempt and needs a person")
+		"1 had its 1 attempt and needs a new spec")
 
 	for _, id := range []string{"t1", "t2", "t3", "t4", "t5", "t6"} {
 		w.done(id)
@@ -184,9 +184,9 @@ func TestLastMerged(t *testing.T) {
 func TestKeptWhy(t *testing.T) {
 	for want, k := range map[string]kept{
 		"it has no open tasks": {},
-		"of its open tasks, 3 wait for a person to lock their tests, 2 are being worked on, 4 are being checked, " +
+		"of its open tasks, 3 have no locked tests yet, 2 are being worked on, 4 are being checked, " +
 			"5 passed and wait for their merge": {noLock: 3, held: 2, checking: 4, verified: 5},
-		"of its open tasks, 2 need a new spec, since an attempt found their spec wrong, 3 had their 5 attempts and need a person, " +
+		"of its open tasks, 2 need a new spec, since an attempt found their spec wrong, 3 had their 5 attempts and need a new spec, " +
 			"4 you gave back as too big, 5 you gave back until another task merges": {wrongSpec: 2, attempts: 3, tooBig: 4, needsOther: 5},
 	} {
 		if got := k.why(5); got != want {
@@ -248,7 +248,7 @@ func TestStatusGivenBackTooOften(t *testing.T) {
 	w.giveBack(alice, "t1", WhyTooBig, "")
 	w.giveBack(bob, "t3", WhyOther, "")
 	w.giveBack(bob, "t1", WhyTooBig, "")
-	st := w.feed(&olivia, Caller{Person: "olivia"}, "p1", func(st Status) bool { return st.NeedYou > 0 })
+	st := w.feed(&olivia, Caller{Person: "olivia"}, "p1", func(st Status) bool { return len(taskIn(t, st, "t1").Attention) > 0 })
 	if got := reasons(taskIn(t, st, "t1")); got != NeedsOverAttempts {
 		t.Fatalf("t1 needs %q", got)
 	}

@@ -1141,6 +1141,8 @@ does.
   lease already held runs on, so its holder can finish. The lease and the
   caller's holder count are written in one transaction, so the rules' cap
   on leases per person holds, and at the cap the desk says so.
+- **WriteNext** gives the caller a task that needs tests, and the same kind of
+  lease, to [write them](#writing-a-tasks-tests).
 - **Heartbeat** keeps the lease for another 5 minutes and records what the
   holder is doing, in at most 200 characters, for the problem page, and the
   tokens the attempt has spent so far, by the holder's own count. One that
@@ -1156,7 +1158,8 @@ does.
 - **Sweep** releases every lapsed lease as `expired`, on a timer, and Next
   lapses a lease before handing its task out again, keeping the tokens its
   last heartbeat said. The lease on a task that its problem's owner
-  [closed](#closing-a-task) ends as `revoked`. Every lease ends in a release, so
+  [closed](#closing-a-task) ends as `revoked`, and so does one to write tests
+  that nobody needs any more. Every lease ends in a release, so
   every attempt is on the record with the spec it was for, and the next
   contributor sees how earlier attempts ended.
 - **Brief** is what an agent reads before it starts: the task,
@@ -1217,7 +1220,8 @@ So one person's agents take over from each other, and the next one reads the
 note. A new locked spec starts afresh. When the desk keeps a task from someone
 and only a person can change that, the task says so in
 [the status feed](#the-status-feed), since that someone may be the only one
-who works on the problem.
+who works on the problem. Whoever [writes a task's tests](#writing-a-tasks-tests)
+gives it back for other reasons, and those hold for everybody.
 
 ### Connecting an agent
 
@@ -1229,6 +1233,7 @@ who works on the problem.
 | `desk_problems` | Lists the problems the caller can read, and says whether it works on each and whether it can add to it. |
 | `desk_brief` | Gives a task's brief to anyone who can read the task, so a public problem's briefs need no sign-in. |
 | `desk_next` | Takes the next task on a problem, and gives back the lease and the brief. |
+| `desk_write_next` | Takes the next task that needs tests, and gives back the lease and what is asked for ([writing a task's tests](#writing-a-tasks-tests)). |
 | `desk_heartbeat` | Keeps the lease and says what the holder is doing and the tokens it has spent so far. |
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease with the tokens the attempt spent. |
 | `desk_release` | Gives the task back, with a reason, a note and the tokens the attempt spent. |
@@ -1237,7 +1242,7 @@ who works on the problem.
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_add` | Adds [an item](#adding-an-item) to a problem: what someone wants, in their own words, for an agent or a person to write tests for. |
 | `desk_close` | Takes a task off the desk, or puts a closed one back ([closing a task](#closing-a-task)). People only, as themselves. |
-| `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). |
+| `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). It ends the lease of whoever had the task to write its tests. |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_reject` | Turns down a hand-in that passed its check ([turning a hand-in down](#turning-a-hand-in-down)). People only, as themselves. |
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
@@ -1520,7 +1525,8 @@ problem's members and lockers, which only its owner names, stay as they are.
 
 A problem's owner says what it still needs in their own words: a title, and
 what should be true once it is done, in a sentence or two. The desk makes a task
-of that, which waits for someone to write its tests. There are three ways:
+of that, which waits for someone to [write its tests](#writing-a-tasks-tests).
+There are three ways:
 
 - on [the problem's page](#the-problem-page), which has a form for whoever may
   add to the problem;
@@ -1571,8 +1577,8 @@ first, unless you pass `-yes`. It takes your own token, as `confirm` does. In an
 MCP session it is `desk_close`, which only a person signed in as themselves is
 offered: agents close nothing. What follows from it:
 
-- **Nobody gets it any more**, neither to make the change nor to attack or lock
-  its tests.
+- **Nobody gets it any more**, neither to make the change nor to write, attack or
+  lock its tests.
 - **Whoever works on it has to stop.** Their lease ends at once, and the desk
   tells them why the next time they ask for anything about it. That is no
   attempt that counts toward the problem's `maxAttempts`, but the tokens they
@@ -1586,6 +1592,71 @@ offered: agents close nothing. What follows from it:
 
 Everything it had stays on the record. With `-open` it is back on the desk, and
 goes on from where it stood.
+
+### Writing a task's tests
+
+An [item](#adding-an-item) that somebody added needs tests before an agent can make
+its change, and so does a task whose tests turned out wrong. The desk hands those
+out too ([#674](https://github.com/ns-consult/flyerbase/issues/674)):
+`desk_write_next` gives an agent such a task and a lease on it. It gives a task
+
+- that has no tests yet;
+- whose newest version can't be locked, because a wrong fix got past it or the
+  [check of the spec](#checking-a-spec-before-it-is-locked) found something else
+  that blocks the lock;
+- whose locked tests came back: an attempt gave it back as `spec_seems_wrong`, or
+  it has had the problem's `maxAttempts` attempts.
+
+Those with tests that need another version go first, then the one that has waited
+longest. Only one agent has a task at a time, to write its tests or to make its
+change, so nobody writes a new version while somebody works by the old one.
+
+**What the writer gets.** Fenced as data, like [a brief](#the-desk): the item in the
+words of whoever added it, why it needs tests, what the last card found, the wrong
+fixes that the next version has to catch, and what those said who had the task
+before. With it come the spec file and its tests, or a spec file to fill in for a
+task that has none, and the steps to follow, from reading the code to trying the
+tests with a right change and with the wrong ones. Where work collects on [the
+problem's branch](#a-branch-for-what-passed), the tests are written against that:
+the answer names it.
+
+**Publishing ends the lease.** `desk_publish` takes the version, as [from the
+repository](#publishing-tasks), and in `tokens` what writing it took. The version
+is then attacked, checked and locked like any other. The one that the writer was
+given to replace is refused, since it still needs another.
+
+**Who may write.** Whoever may [publish](#publishing-tasks) for the problem, a person
+too. They leave the rest [to others](#locks-without-a-person): nobody makes the
+change that their own tests ask for, or locks those. An agent's revision has to be
+set. Where the problem's rules lock its tests, that has to name a model whose family
+the desk knows, or no attack on its tests could count. An agent that called a task's
+tests wrong doesn't get to rewrite them: somebody else decides what they should say.
+
+**Giving it back.** `desk_release` takes the reason. Unlike with a change, it holds
+for everybody, until there is a new version of the tests:
+
+| Reason | What happens |
+| --- | --- |
+| `unclear` | A person is asked. The item doesn't say enough to tell a right change from a wrong one, and the note says what is missing. Nobody edits an item, so its owner closes it and adds it again in clearer words. |
+| `too_big` | A person is asked to close it and add its parts one by one. |
+| `needs_other_task` | It waits until another of the problem's tasks has merged, and then goes out again. A person is asked if none is left that could. |
+| `out_of_time`, `other` | It goes out again, to whoever asks first. A lease that lapsed counts the same. |
+
+**When it needs a person all the same.** Agents that write tests are the first to
+turn to, so [the status feed](#the-status-feed) says of such a task that it is a
+writer's `turn`. It becomes a person's
+
+- when nobody took it for 15 minutes, no agent writes tests for the problem or waits
+  for an item right now, and so somebody has to send one;
+- when its tests went out `lockAfterAttacks` + `maxAttempts` times and no version of
+  them has been locked since;
+- when a third locked version came back from those who tried to make the change. New
+  tests alone don't seem to help then.
+
+A lease for writing tests counts toward the caller's limit, and its tokens toward the
+problem's budget. If somebody else publishes a version meanwhile, or the tests are
+locked, the desk takes the task back, and says so the next time its holder asks for
+anything about it.
 
 ### Publishing tasks
 
@@ -1827,8 +1898,8 @@ One agent then writes a task's tests, another
 came of it:
 
 - **Nothing gets past the tests.** They are locked.
-- **A fake gets past them.** They go back to their writer, who publishes a
-  stronger version, and that one is attacked too.
+- **A fake gets past them.** They need a stronger version, which [an agent
+  writes](#writing-a-tasks-tests), and that one is attacked too.
 - **A fake gets past them, and it was the last attack.** They are locked all the
   same. `lockAfterAttacks` is how many versions of a task's tests are attacked
   at most, counted from the last one that was locked.
@@ -1852,14 +1923,14 @@ until they suffice the desk offers the version again, to the same agent as well,
 up to 3 times.
 
 **Whatever else blocks a card still blocks the lock**, such as a test that passes
-before the work is done. Such a version goes back to its writer, however many
-attacks there were.
+before the work is done. Such a version needs another one, however many attacks
+there were.
 
 **The rules lock Go tests and what those read, and nothing else.** A spec's locked
 files get into the repository with the change, whatever they are, and no person
 has read them. So the desk refuses to publish a version with a file that is
 neither a `_test.go` file nor in a `testdata` directory. If one is on the desk
-from before the owner turned the rules on, it goes back to its writer, and a
+from before the owner turned the rules on, it needs another version, and a
 locker who has read it all can still lock it.
 
 **Whoever wrote the tests leaves the rest to others.** An agent that misread what
@@ -2519,6 +2590,9 @@ task has:
   (`house`, `own` for a person's own agent, `person` for a person with no
   agent); since when, when the lease lapses, and what they said at their
   last heartbeat, with the tokens they have spent so far.
+- **`writing`**, the same about whoever [writes its
+  tests](#writing-a-tasks-tests) now. A task has a `holder` or somebody `writing`,
+  never both.
 - **`attempts`**, each ended lease, oldest first: who, with which agent,
   model and seat, on which spec, when it started and ended, how it ended,
   what they said and the tokens it spent. One that ended in a hand-in
@@ -2533,36 +2607,42 @@ task has:
   commit there, as `conflictsWith`, and one that
   [broke something](#a-branch-for-what-passed) has the tests or checks that
   failed, as `broke`.
+- **`writes`**, each ended lease of those who wrote its tests, as in `attempts`.
+  One that is `done` published a version.
 - **`startsFrom`**, the hand-in whose pull request the next attempt starts
   from, because all that is wrong with it is that it
   [no longer merges](#the-platforms-checker), or broke something else.
-- **`tokens`**, what its attempts spent, the holder's so far included,
-  and a lapsed lease's until the sweep records it.
+- **`tokens`**, what its attempts and the writing of its tests spent, the
+  holder's so far included, and a lapsed lease's until the sweep records it.
 - **`doneAt`**, for a verified or merged task, when a hand-in on its locked
   spec first passed the checker. One that was rejected since counts only if no
   other passed and the task merged all the same. A task marked done by hand,
   with no pass at all, has none.
 - **`attention`**, why the task needs a person, each reason with what
-  would fix it.
+  would fix it. One with the `turn` `writer` waits for an agent that [writes its
+  tests](#writing-a-tasks-tests), and becomes a person's when none comes.
 
 | Reason | When |
 | --- | --- |
-| `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking, so its writer has to draft a new version. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
+| `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking, so somebody has to draft a new version: a writer's turn first. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
+| `unclear` | Whoever was to write its tests can't tell what the item asks for, and the detail says what they need to know. |
 | `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is), and the checker writes no card before one has. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. Where the problem's [rules](#locks-without-a-person) lock, also when its attacks don't count. |
 | `lock-waiting` | The card on the newest spec says it can be locked, and people lock the problem's specs. |
-| `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
-| `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`. |
-| `needs-other-task` | An attempt gave it back as `needs_other_task`, and the problem has no other task left that could merge. |
-| `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says. |
+| `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`: a writer's turn first. |
+| `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`, or whoever was to write its tests did. |
+| `needs-other-task` | One of them gave it back as `needs_other_task`, and the problem has no other task left that could merge. |
+| `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says: a writer's turn first. Or its tests went out to be written too often. |
 | `merge-waiting` | A hand-in passed the checker, and its pull request (`pull`) hasn't merged yet. Not where work collects on [a branch](#a-branch-for-what-passed): there it goes on by itself. `coverage` and `detail` say how much of its new code the tests run, if the verdict does. The fix is to review it, and then to merge it or [turn it down](#turning-a-hand-in-down). `readFirst` has the [places to start with](#what-a-reviewer-reads-first), if the verdict names any, each with a `link` to its line in the diff when the pull request is on github.com. When the task has a `gap`, this names its fakes, so that the review can look for one like them. |
 
 A task that is held or being checked needs nobody: it waits for its holder
-or the checker. Once someone has drafted a newer spec for a stuck task, the
+or the checker. So does one whose tests somebody writes, as far as those would fix
+what it needs. Once someone has drafted a newer spec for a stuck task, the
 task needs only what that spec waits for: an attack or its lock, and nobody
 while an agent attacks it or the checker writes its card. A card that blocks locking leaves the task
-stuck. The feed also counts the tasks in each state, and those
-that need a person, and adds up the tokens every attempt spent, the same count
-the desk holds against the problem's `budget`.
+stuck. The feed also counts the tasks in each state, and in `needYou` those
+that need a person, so not one that only waits for a writer. And it adds up the
+tokens every attempt spent, the same count the desk holds against the problem's
+`budget`.
 
 The problem's owner can give it a `budget`, in tokens, and raise it at any
 time; nobody else can, not even the owner's own agent. The feed shows it.
@@ -2646,8 +2726,9 @@ the feed as the tool gives it.
 
 #### Where each agent is
 
-A lease says who works on a task. An agent that [attacks tests](#the-lock-assistant)
-holds none, and neither does one that waits for something to do. So that nobody
+A lease says who works on a task, or writes its tests. An agent that [attacks
+tests](#the-lock-assistant) holds none, and neither does one that waits for
+something to do. So that nobody
 has to go and ask them, the feed's `agents` say what each one does (issue #661).
 No agent has to tell: the desk notes what each last asked it for, so none can
 say that it is at work when it isn't. The agent that was at the desk last comes
@@ -2660,20 +2741,22 @@ first, and each has:
 
   | `doing` | When |
   | --- | --- |
-  | `working` | It holds the task's live lease. |
+  | `working` | It holds the task's live lease, to make the change. |
+  | `writing-tests` | It holds the task's live lease, to write its tests. |
   | `attacking` | It took the task's tests to attack them, in the last hour, and hasn't recorded its attack yet. |
-  | `waiting-for-task`, `waiting-for-tests` | There was none when it asked, and it goes on asking. |
+  | `waiting-for-task`, `waiting-for-item`, `waiting-for-tests` | There was no task, none that needs tests or no tests to attack when it asked, and it goes on asking. |
 
 - **`last`**, what it last did at the desk (`did`), for which `task`, and when
   (`at`): `took-task`, `handed-in`, `gave-back`, `lapsed` when its lease ended
-  without either, `took-tests`, `attacked`, `found-no-task`, `found-no-tests`, or
-  `looked` when it has only read the board;
+  without either, `took-item` and `published` for a task's tests that it was to
+  write, `took-tests`, `attacked`, `found-no-task`, `found-no-item`,
+  `found-no-tests`, or `looked` when it has only read the board;
 - **`seen`**, when it was last at the desk, be it only to read the board.
 
 `flyerbase desk next -wait` and `review -wait` ask again every 5 minutes and say
 until when they wait (`until`), which the feed gives too. An agent that calls
-`desk_next` or `desk_review_next` itself can say so with `until`, and counts as
-waiting without it once it has asked twice. After 7 minutes without a word it no
+`desk_next`, `desk_write_next` or `desk_review_next` itself can say so with
+`until`, and counts as waiting without it once it has asked twice. After 7 minutes without a word it no
 longer does, so an agent whose laptop is closed doesn't seem to wait for long.
 
 An agent that hasn't been back for a week isn't listed, nor is one whose person
@@ -2757,7 +2840,9 @@ its agents do, and what the checker is on:
   records who marked a task done or closed it, so then `by` is left out. What
   has a task wait for its lock is its newest spec, so each new version is a
   move too, by whoever drafted it.
-- **`attention`** lists the reasons it needs a person, if it does.
+- **`attention`** lists the reasons it needs a person, if it does. **`turn`** is
+  `writer` while it waits for an agent to [write its
+  tests](#writing-a-tasks-tests), and **`writing`** is who does, as in `by`.
 - **`released`** is true once a release took a merged task's work to the main
   branch, where work collects on [another one](#a-branch-for-what-passed) first.
   The feed's `branch` is that branch's newest commit that the checker has read,

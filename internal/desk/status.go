@@ -43,7 +43,9 @@ const (
 	SeatPerson = "person" // a person, with no agent
 )
 
-// Why a task needs a person.
+// Why a task needs somebody. Those that a new version of its tests would fix
+// are a writer's to do (TurnWriter), for as long as one comes: NeedsSpec,
+// NeedsSpecFix and NeedsOverAttempts. The others need a person.
 const (
 	// NeedsSpec: nobody has drafted a spec for the task, or the card on its
 	// newest spec says it can't be locked.
@@ -62,11 +64,16 @@ const (
 	// maxAttempts, so the desk doesn't hand it out.
 	NeedsOverAttempts = "over-attempts"
 	// NeedsSplit: an attempt gave the task back as too big, so the desk
-	// doesn't offer it to whoever did again.
+	// doesn't offer it to whoever did again, or whoever was to write its tests
+	// did, so it offers that to nobody.
 	NeedsSplit = "too-big"
-	// NeedsOtherTask: an attempt gave the task back because it needs another
-	// one first, and no other is left that could still merge.
+	// NeedsOtherTask: an attempt, or whoever was to write its tests, gave the
+	// task back because it needs another one first, and no other is left that
+	// could still merge.
 	NeedsOtherTask = "needs-other-task"
+	// NeedsAnswer: whoever was to write its tests can't tell what the task asks
+	// for.
+	NeedsAnswer = "unclear"
 	// NeedsMerge: a hand-in on its locked spec passed the checker, and its
 	// pull request hasn't merged yet.
 	NeedsMerge = "merge-waiting"
@@ -121,7 +128,8 @@ type Status struct {
 	// that branch, and the tasks that a release took further say so (Changes).
 	Branch string `json:"branch,omitempty"`
 	// Counts are how many tasks are in each state, every state listed, and
-	// NeedYou how many tasks need a person.
+	// NeedYou how many tasks need a person. One that waits for an agent to
+	// write its tests doesn't.
 	Counts  map[string]int `json:"counts"`
 	NeedYou int            `json:"needYou"`
 	// Tokens is what every attempt at the problem's tasks spent, by their
@@ -175,15 +183,22 @@ type TaskStatus struct {
 	Gap      *Gap   `json:"gap,omitempty"`
 	// LockedAfterAttacks is set where the problem's rules locked that spec
 	// and not a person: how many attacks its task's tests had had by then.
-	LockedAfterAttacks int       `json:"lockedAfterAttacks,omitempty"`
-	Holder             *Holder   `json:"holder,omitempty"`
-	Attempts           []Attempt `json:"attempts,omitempty"`
+	LockedAfterAttacks int `json:"lockedAfterAttacks,omitempty"`
+	// Holder is who makes its change, and Attempts how that went for those
+	// who had it before.
+	Holder   *Holder   `json:"holder,omitempty"`
+	Attempts []Attempt `json:"attempts,omitempty"`
+	// Writing is who writes its tests, and Writes how that went for those who
+	// had them before. A task has one of them or a Holder, not both.
+	Writing *Holder   `json:"writing,omitempty"`
+	Writes  []Attempt `json:"writes,omitempty"`
 	// StartsFrom is the hand-in that whoever takes the task starts from: it
 	// passed, and only stopped merging since, or broke something on the
 	// problem's branch. Nothing on the task has passed after that, or been
 	// turned down.
 	StartsFrom string `json:"startsFrom,omitempty"`
-	// Tokens is what its attempts spent, the holder's so far included.
+	// Tokens is what its attempts and its tests took, by their holders' own
+	// counts, the holder's so far included.
 	Tokens int64 `json:"tokens,omitempty"`
 	// DoneAt is when a verified or merged task was done: when a hand-in on
 	// its locked spec first passed the checker.
@@ -191,16 +206,25 @@ type TaskStatus struct {
 	// Released is where a release took a merged task's work to the main
 	// branch, where the problem's hand-ins collect on another one first.
 	Released *Released `json:"released,omitempty"`
-	// Attention says why the task needs a person, when it does. Its state
-	// stays what it is: a task can be open and need a person at once.
+	// Attention says why the task needs somebody, when it does: an agent
+	// whose turn it is, or a person. Its state stays what it is: a task can be
+	// open and need a person at once. What somebody is on isn't there.
 	Attention []Attention `json:"attention,omitempty"`
+
+	// toWrite is what is wrong with its tests that a new version fixes, while
+	// somebody writes one as well as before, and calledWrong who said that the
+	// locked ones are. Later says that whoever was to write them needs another
+	// task to merge first.
+	toWrite     []Attention
+	calledWrong []seat
+	later       bool
 
 	created time.Time
 	// passing is the hand-in that a verified or merged task was done with, and
 	// verdict the checker's on it, if one counts.
 	passing *dataapi.Doc
 	verdict verdict
-	// beat is when its holder last sent a heartbeat.
+	// beat is when whoever has it last sent a heartbeat.
 	beat time.Time
 	// by is who moved it to where it stands, if the records say, and at
 	// when: its last move in the live feed.
@@ -292,9 +316,16 @@ func (f FailedCheck) String() string {
 	return f.Check + ": " + f.Detail
 }
 
-// Attention is why a task needs a person, and what would fix it.
+// TurnWriter is whose turn it is where an agent that writes tests takes a task
+// from here: desk_write_next hands it out.
+const TurnWriter = "writer"
+
+// Attention is why a task needs somebody, and what would fix it.
 type Attention struct {
 	Reason string `json:"reason"`
+	// Turn is TurnWriter while an agent may still come and fix it. Without it,
+	// it needs a person.
+	Turn   string `json:"turn,omitempty"`
 	Detail string `json:"detail"`
 	Fix    string `json:"fix,omitempty"`
 	// Tell is what to tell an agent, word for word, when the fix is to have
@@ -306,6 +337,16 @@ type Attention struct {
 	Pull      string             `json:"pull,omitempty"`
 	ReadFirst []Place            `json:"readFirst,omitempty"`
 	Coverage  *problems.Coverage `json:"coverage,omitempty"`
+
+	since time.Time // when it came up, by the log
+}
+
+// forPerson says that a task needs a person, for one of these reasons if there
+// are any, or for whichever.
+func (ts TaskStatus) forPerson(reasons ...string) bool {
+	return slices.ContainsFunc(ts.Attention, func(a Attention) bool {
+		return a.Turn == "" && (len(reasons) == 0 || slices.Contains(reasons, a.Reason))
+	})
 }
 
 // Place is a place in a pull request that a reviewer reads first, as the
@@ -346,7 +387,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	for _, ts := range tasks {
 		st.Tokens += ts.Tokens
 		st.Counts[ts.State]++
-		if len(ts.Attention) > 0 {
+		if ts.forPerson() {
 			st.NeedYou++
 		}
 	}
@@ -371,7 +412,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	if err != nil {
 		return nil, nil, err
 	}
-	b.attackers = attackers(there, now)
+	b.attackers, b.writers = attackers(there, now), awaiting(there, now)
 	var docs [2][]dataapi.Doc
 	for i, collection := range []string{"leases", "releases"} {
 		if docs[i], err = d.byProblem(ctx, collection, p.id); err != nil {
@@ -391,12 +432,21 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		// lapses, whatever limits this process has: the checker has none.
 		if now.Before(l.ExpiresAt) {
 			held[l.Task] = l
+			if l.For == ForTests {
+				b.writers = append(b.writers, seat{l.Holder, l.Agent})
+			}
 		}
 	}
-	releases := map[string][]Release{}
+	// How it went for those who made a task's change, and for those who wrote
+	// its tests.
+	releases, writes := map[string][]Release{}, map[string][]Release{}
 	for _, doc := range docs[1] {
 		r := releaseOf(doc)
-		releases[r.Task] = append(releases[r.Task], r)
+		of := releases
+		if r.For == ForTests {
+			of = writes
+		}
+		of[r.Task] = append(of[r.Task], r)
 	}
 
 	out := make([]TaskStatus, 0, len(b.tasks))
@@ -414,15 +464,19 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 			ts.Area = areaOf(spec)
 		}
 		if l, ok := held[id]; ok {
-			ts.Holder = &Holder{Holder: l.Holder, Agent: l.Agent, Model: l.Model, Seat: seatOf(l.Holder, l.Agent),
+			h := &Holder{Holder: l.Holder, Agent: l.Agent, Model: l.Model, Seat: seatOf(l.Holder, l.Agent),
 				Since: l.ClaimedAt, ExpiresAt: l.ExpiresAt, HoldEndsAt: l.HoldEndsAt, Doing: l.Note, Tokens: l.Tokens}
-			ts.beat = l.beatAt
+			if ts.beat = l.beatAt; l.For == ForTests {
+				ts.Writing = h
+			} else {
+				ts.Holder = h
+			}
 		}
-		ts.Attempts = attempts(releases[id], handins[id], verdicts, c)
+		ts.Attempts, ts.Writes = attempts(releases[id], handins[id], verdicts, c), attempts(writes[id], nil, nil, c)
 		// The same count as Next's, so the feed says the budget is spent
 		// when the desk does: a lapsed lease's tokens count until its
 		// release shows, and then only the release's.
-		ts.Tokens = spent(leases[id], releases[id])
+		ts.Tokens = spent(leases[id], slices.Concat(releases[id], writes[id]))
 		ts.State = ts.state(handins[id], verdicts)
 		ts.DoneAt = doneAt(ts, handins[id], verdicts)
 		if ts.Status == "open" && ts.State != StateVerified {
@@ -430,7 +484,8 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		}
 		switch ts.State {
 		case StateOpen, StateNoLock:
-			ts.Attention = b.attention(ts, releases[id], verdicts, p.maxAttempts, now)
+			tries := slices.DeleteFunc(slices.Clone(releases[id]), func(r Release) bool { return !r.tried(verdicts) })
+			ts.Attention = b.writersTurn(&ts, b.attention(ts, tries, p.maxAttempts, now), tries, writes[id], p, now)
 		case StateVerified:
 			ts.passing, ts.verdict = passing(ts.SpecHash, handins[id], verdicts)
 			// Nobody merges one by one into a branch that collects them.
@@ -923,48 +978,51 @@ func (ts TaskStatus) state(hs []dataapi.Doc, verdicts map[string]verdict) string
 	return StateOpen
 }
 
-// attention is why a task that is open or waits for a lock needs a person at
-// now. A newer spec on its way to a lock fixes whatever its locked spec
-// needs, so then the task needs only what that spec waits for: an attack or
-// the lock, and nobody while the checker writes its card.
-func (b *board) attention(ts TaskStatus, rs []Release, verdicts map[string]verdict, maxAttempts int, now time.Time) []Attention {
+// attention is why a task that is open or waits for a lock needs somebody at
+// now, after these tries of those who made its change. A newer spec on its way
+// to a lock fixes whatever its locked spec needs, so then the task needs only
+// what that spec waits for: an attack or the lock, and nobody while the checker
+// writes its card.
+func (b *board) attention(ts TaskStatus, tries []Release, maxAttempts int, now time.Time) []Attention {
 	newest, drafted := b.newest[ts.Task]
 	if ts.SpecHash == "" {
 		if !drafted {
 			return []Attention{{Reason: NeedsSpec, Detail: "Nobody has drafted a spec for it yet.",
-				Fix: "Draft its spec: tests that fail on the base and pass once the task is done."}}
+				Fix: "Draft its spec: tests that fail on the base and pass once the task is done.", since: ts.created}}
 		}
 		return b.toLock(newest, now)
 	}
 	var out []Attention
-	tries := 0
-	for _, r := range rs {
-		if r.SpecHash != ts.SpecHash || !r.tried(verdicts) {
+	n, last := 0, time.Time{}
+	for _, r := range tries {
+		if r.SpecHash != ts.SpecHash {
 			continue
 		}
-		tries++
+		n, last = n+1, latest(last, r.logged)
 		if r.Why == WhySpecSeemsWrong {
 			detail := "An attempt gave it back saying its spec seems wrong" + r.note()
-			out = append(out, Attention{Reason: NeedsSpecFix, Detail: detail,
+			out = append(out, Attention{Reason: NeedsSpecFix, Detail: detail, since: r.logged,
 				Fix: "Read its note, then draft and lock a fixed spec. The desk doesn't hand the task out until then."})
 		}
 	}
-	if len(out) == 0 && tries < maxAttempts {
-		out = b.givenBack(ts, rs)
+	if len(out) == 0 && n < maxAttempts {
+		out = b.givenBack(ts, tries)
 	}
-	if tries >= maxAttempts {
-		n := fmt.Sprintf("%d attempts", tries)
-		if tries == 1 {
-			n = "1 attempt"
+	if n >= maxAttempts {
+		had := fmt.Sprintf("%d attempts", n)
+		if n == 1 {
+			had = "1 attempt"
 		}
-		out = append(out, Attention{Reason: NeedsOverAttempts,
-			Detail: fmt.Sprintf("Its locked spec has had %s, and the problem allows %d.", n, maxAttempts),
+		out = append(out, Attention{Reason: NeedsOverAttempts, since: last,
+			Detail: fmt.Sprintf("Its locked spec has had %s, and the problem allows %d.", had, maxAttempts),
 			Fix:    "Read the attempts' notes, then split the task or lock a fixed spec, or raise the problem's maxAttempts."})
 	}
 	if len(out) > 0 && len(b.locked[lastSegment(newest.Path)]) == 0 {
-		if fix := b.toLock(newest, now); len(fix) == 0 || fix[0].Reason != NeedsSpec {
+		fix := b.toLock(newest, now)
+		if len(fix) == 0 || fix[0].Reason != NeedsSpec {
 			return fix
 		}
+		out = append(out, fix...) // that one won't do either
 	}
 	return out
 }
@@ -981,14 +1039,9 @@ func (r Release) note() string {
 // givenBack is what an open task needs from a person, when the desk keeps it
 // from whoever gave it back. Anyone else still gets it, but that person's
 // other agents don't, and often there is nobody else.
-func (b *board) givenBack(ts TaskStatus, rs []Release) []Attention {
-	merged, left := lastMerged(maps.Values(b.tasks)), 0
-	for id, t := range b.tasks {
-		if id != ts.Task && str(t.Data, "status") == "open" {
-			left++
-		}
-	}
-	for _, r := range slices.Backward(rs) {
+func (b *board) givenBack(ts TaskStatus, tries []Release) []Attention {
+	merged := lastMerged(maps.Values(b.tasks))
+	for _, r := range slices.Backward(tries) {
 		if r.SpecHash != ts.SpecHash || !r.withheld(merged) {
 			continue
 		}
@@ -996,12 +1049,22 @@ func (b *board) givenBack(ts TaskStatus, rs []Release) []Attention {
 			return []Attention{{Reason: NeedsSplit, Detail: "An attempt gave it back as too big" + r.note(),
 				Fix: "Split it into smaller tasks, or lock a spec that asks for less. Until then, the desk keeps it from whoever gave it back."}}
 		}
-		if left == 0 { // while one is left, its merge brings this one back
+		if !b.othersLeft(ts.Task) { // while one is left, its merge brings this one back
 			return []Attention{{Reason: NeedsOtherTask, Detail: "An attempt gave it back because it needs another task first, and no other is left to merge" + r.note(),
 				Fix: "Add the task it needs, or lock a spec that does without it."}}
 		}
 	}
 	return nil
+}
+
+// othersLeft says that a task other than this one is still to merge.
+func (b *board) othersLeft(task string) bool {
+	for id, t := range b.tasks {
+		if id != task && str(t.Data, "status") == "open" {
+			return true
+		}
+	}
+	return false
 }
 
 // lockAttacks is how many attacks a task's tests had had when its problem's
@@ -1149,7 +1212,7 @@ func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
 		if len(cs[0].acceptable) > 0 {
 			fix = "Draft a new spec whose tests catch the fakes that passed every gate. A locker who knows that a review would catch them can accept them and lock this one."
 		}
-		return []Attention{{Reason: NeedsSpec, Detail: fmt.Sprintf("The card on its newest spec, %s, blocks locking: %s", id, firstBlocking(cs[0].body)), Fix: fix}}
+		return []Attention{{Reason: NeedsSpec, Detail: fmt.Sprintf("The card on its newest spec, %s, blocks locking: %s", id, firstBlocking(cs[0].body)), Fix: fix, since: cs[0].at}}
 	}
 	return []Attention{{Reason: NeedsLock, Detail: fmt.Sprintf("Its spec %s is ready to lock, at %s risk.", id, cs[0].risk),
 		Fix: "Lock it in the lock queue: on the Tests to lock page, or with flyerbase desk locks."}}
@@ -1164,7 +1227,7 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, now time.Time) []Attention {
 	case r.say == RulesLock:
 		return nil
 	case len(r.extra) > 0:
-		return []Attention{{Reason: NeedsSpec, Detail: fmt.Sprintf("The problem's rules lock Go tests and what is in a testdata directory, and nothing else. Its newest spec, %s, also brings %s.", id, clip(strings.Join(r.extra, ", "))),
+		return []Attention{{Reason: NeedsSpec, since: c.at, Detail: fmt.Sprintf("The problem's rules lock Go tests and what is in a testdata directory, and nothing else. Its newest spec, %s, also brings %s.", id, clip(strings.Join(r.extra, ", "))),
 			Fix: "Publish a version with what the tests need in a _test.go file or under testdata/, or have a locker who has read it all lock this one."}}
 	case r.say == RulesAttack:
 		if now.Sub(c.at) < AttackWithin || len(b.attackers[id]) > 0 {
@@ -1174,10 +1237,10 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, now time.Time) []Attention {
 		return []Attention{{Reason: NeedsAttack, Fix: fix, Tell: tell,
 			Detail: fmt.Sprintf("The attack on its newest spec, %s, doesn't count for the problem's rules: %s.", id, b.lacks(c))}}
 	case c.lockable:
-		return []Attention{{Reason: NeedsSpec, Detail: fmt.Sprintf("The problem's rules can't lock its newest spec, %s: its writer's model, %s, names no family that they know, so nothing shows that an attack comes from another.", id, str(spec.Data, "model")),
+		return []Attention{{Reason: NeedsSpec, since: c.at, Detail: fmt.Sprintf("The problem's rules can't lock its newest spec, %s: its writer's model, %s, names no family that they know, so nothing shows that an attack comes from another.", id, str(spec.Data, "model")),
 			Fix: "Publish it again from an agent whose revision names its model, or have a locker lock it."}}
 	case len(c.acceptable) == 0:
-		return []Attention{{Reason: NeedsSpec, Detail: fmt.Sprintf("The card on its newest spec, %s, blocks locking: %s", id, firstBlocking(c.body)),
+		return []Attention{{Reason: NeedsSpec, since: c.at, Detail: fmt.Sprintf("The card on its newest spec, %s, blocks locking: %s", id, firstBlocking(c.body)),
 			Fix: "Draft a new spec that fixes what the card found."}}
 	}
 	var names []string
@@ -1188,7 +1251,7 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, now time.Time) []Attention {
 	if len(names) != 1 {
 		fakes, them = fmt.Sprintf("%d wrong fixes get", len(names)), "them"
 	}
-	return []Attention{{Reason: NeedsSpec,
+	return []Attention{{Reason: NeedsSpec, since: c.at,
 		Detail: fmt.Sprintf("%s past the tests of its newest spec, %s: %s. It has had %d of the %d attacks after which the problem's rules lock whatever still gets past.", fakes, id, strings.Join(names, ", "), r.round, b.lockAfter),
 		Fix:    fmt.Sprintf("Publish a version whose tests catch %s. The patches: flyerbase desk card -card %s -fakes DIR", them, c.id)}}
 }

@@ -231,13 +231,15 @@ func (b Brief) onSpec() []Release {
 // Render writes the brief for an agent, fenced by tags that carry a fresh
 // nonce, so nothing inside, a spec or a note included, can end the fence
 // early and pass itself off as instructions.
-func (b Brief) Render() string {
-	text := b.text()
+func (b Brief) Render() string { return fenced("task-brief", b.text()) }
+
+// fenced puts a text between tags with a nonce that it doesn't have in it.
+func fenced(tag, text string) string {
 	nonce := newNonce()
 	for strings.Contains(text, nonce) {
 		nonce = newNonce()
 	}
-	return fmt.Sprintf("<task-brief nonce=%q>\n%s</task-brief nonce=%q>\n", nonce, text, nonce)
+	return fmt.Sprintf("<%s nonce=%q>\n%s</%[1]s nonce=%[2]q>\n", tag, nonce, text)
 }
 
 func (b Brief) text() string {

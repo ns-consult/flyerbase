@@ -205,10 +205,10 @@ func TestTrack(t *testing.T) {
 	// Without a spec, it waits since it was added.
 	w.write(olivia, create("tasks/bare", map[string]any{"problem": "p1", "title": "Bare", "contentHash": sum("bare"),
 		"status": "open", "createdAt": stamp(w.now())}))
-	moved("olivia adds a task", "bare", FeedTask{State: StateNoLock, By: byOlivia, At: w.now(), Attention: []string{NeedsSpec}})
+	moved("olivia adds a task", "bare", FeedTask{State: StateNoLock, By: byOlivia, At: w.now(), Turn: TurnWriter})
 	w.write(planning, create("tasks/led", map[string]any{"problem": "p1", "title": "Led", "contentHash": sum("led"),
 		"status": "open", "lead": "house", "createdAt": stamp(w.now())}))
-	moved("the house agent leads one", "led", FeedTask{State: StateNoLock, By: byHouse, At: w.now(), Attention: []string{NeedsSpec}})
+	moved("the house agent leads one", "led", FeedTask{State: StateNoLock, By: byHouse, At: w.now(), Turn: TurnWriter})
 
 	all := mustJSON(t, want)
 	for _, secret := range []string{"pull", "handins", h, late, "halfway"} {

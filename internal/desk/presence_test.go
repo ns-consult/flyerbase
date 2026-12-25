@@ -226,12 +226,15 @@ func TestAgentsByTheirLeases(t *testing.T) {
 		{Task: "t2", Holder: &Holder{Holder: "agent:h", Agent: "h", Seat: SeatHouse, Since: ago(3)}, beat: ago(2)},
 		{Task: "t3", Holder: &Holder{Holder: "olivia", Seat: SeatPerson, Since: ago(1)}, beat: ago(0)},
 		{Task: "t4"},
+		{Task: "t5", Writing: &Holder{Holder: "carol", Agent: "c", Model: "new", Seat: SeatOwn, Since: ago(9)}, beat: ago(4)},
 	}
 	want := []AgentStatus{
 		{ID: ps[1].id, Holder: "alice", Agent: "a", Model: "new", Seat: SeatOwn, Doing: DoingTask, Task: "t1", Since: ago(50),
 			Last: LastVisit{Did: DidTakeTests, Task: "t9", At: ago(5)}, Seen: ago(1)},
 		{ID: presenceID("p1", "agent:h", "h"), Holder: "agent:h", Agent: "h", Seat: SeatHouse, Doing: DoingTask, Task: "t2", Since: ago(3),
 			Last: LastVisit{Did: DidTakeTask, Task: "t2", At: ago(3)}, Seen: ago(2)},
+		{ID: presenceID("p1", "carol", "c"), Holder: "carol", Agent: "c", Model: "new", Seat: SeatOwn, Doing: DoingWrite, Task: "t5", Since: ago(9),
+			Last: LastVisit{Did: DidTakeItem, Task: "t5", At: ago(9)}, Seen: ago(4)},
 		{ID: "p1-b", Holder: "bob", Agent: "b", Seat: SeatOwn, Last: LastVisit{Did: DidAttack, Task: "t9", At: ago(30)}, Seen: ago(30)},
 	}
 	if got := agents("p1", ps, tasks, now); !reflect.DeepEqual(got, want) {

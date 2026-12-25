@@ -40,7 +40,7 @@ const (
 	ReasonDone    = "done"
 	ReasonGaveUp  = "gave-up"
 	ReasonExpired = "expired"
-	ReasonRevoked = "revoked" // the problem's owner closed the task
+	ReasonRevoked = "revoked" // the desk took it back: the task was closed, or needs no more tests
 )
 
 // Why a holder gives a task back. They are the swarm's release reasons, so
@@ -54,7 +54,8 @@ const (
 	WhyOther          = "other"
 )
 
-// Whys are the reasons Release takes.
+// Whys are the reasons Release takes from someone who makes a task's change.
+// Whoever writes its tests gives one of WriterWhys.
 var Whys = []string{WhySpecSeemsWrong, WhyNeedsOtherTask, WhyTooBig, WhyOutOfTime, WhyOther}
 
 // maxNote bounds the notes on heartbeats and releases, as the contracts do.
@@ -70,8 +71,11 @@ var (
 	ErrNoTask = errors.New("no task is ready")
 	// ErrNotHolder means the caller doesn't hold the task's lease.
 	ErrNotHolder = errors.New("not the holder")
-	// ErrLapsed means the lease ran out; ask for the next task.
+	// ErrLapsed means the lease ran out.
 	ErrLapsed = errors.New("the lease has lapsed")
+	// ErrBusy means that the caller holds a task that they took to do something
+	// else with than what they ask for now.
+	ErrBusy = errors.New("finish what you hold first")
 	// ErrAtLimit means the caller holds as many leases as the problem allows.
 	ErrAtLimit = errors.New("at the lease limit")
 	// ErrOverBudget means the problem's attempts have spent its token
@@ -149,11 +153,15 @@ func (d *Desk) maxHold() time.Duration { return cmp.Or(d.MaxHold, DefaultMaxHold
 
 // Lease is a task someone is working on now.
 type Lease struct {
-	Problem  string `json:"problem"`
-	Task     string `json:"task"`
-	Holder   string `json:"holder"`
-	Agent    string `json:"agent,omitempty"`
-	SpecHash string `json:"specHash"`
+	Problem string `json:"problem"`
+	Task    string `json:"task"`
+	Holder  string `json:"holder"`
+	Agent   string `json:"agent,omitempty"`
+	// For is ForTests where the holder writes the task's tests, and empty
+	// where they make its change.
+	For string `json:"for,omitempty"`
+	// SpecHash is the locked spec that the change has to pass.
+	SpecHash string `json:"specHash,omitempty"`
 	// ClaimedAt is when the lease began, ExpiresAt when it lapses without
 	// another heartbeat, and HoldEndsAt when it lapses whatever happens.
 	ClaimedAt  time.Time `json:"claimedAt"`
@@ -169,6 +177,7 @@ type Lease struct {
 
 	version uint64
 	beatAt  time.Time // when its holder last sent a heartbeat
+	logged  time.Time // when the log recorded the claim, and ClaimedAt by the desk's clock
 }
 
 // MaxAttemptTokens bounds the tokens an attempt says it spent, so a count
@@ -194,8 +203,9 @@ func tokensOf(m map[string]any, k string) int64 {
 func (d *Desk) leaseOf(doc dataapi.Doc) Lease {
 	m := doc.Data
 	l := Lease{Problem: str(m, "problem"), Task: str(m, "task"), Holder: str(m, "holder"), Agent: str(m, "agent"),
-		SpecHash: str(m, "specHash"), ClaimedAt: timeOf(m, "createdAt"), ExpiresAt: timeOf(m, "expiresAt"),
-		Note: str(m, "note"), Model: str(m, "model"), Tokens: tokensOf(m, "tokens"), version: doc.Version, beatAt: timeOf(m, "heartbeatAt")}
+		For: str(m, "for"), SpecHash: str(m, "specHash"), ClaimedAt: timeOf(m, "createdAt"), ExpiresAt: timeOf(m, "expiresAt"),
+		Note: str(m, "note"), Model: str(m, "model"), Tokens: tokensOf(m, "tokens"), version: doc.Version, beatAt: timeOf(m, "heartbeatAt"),
+		logged: bornAt(doc)}
 	l.HoldEndsAt = l.ClaimedAt.Add(d.maxHold())
 	return l
 }
@@ -219,12 +229,14 @@ func (l Lease) lapsed(now time.Time, lease time.Duration) (bool, string) {
 	return false, ""
 }
 
-// Release is how a lease ended: one attempt at a task.
+// Release is how a lease ended: one attempt at a task, or at its tests.
 type Release struct {
-	Task     string `json:"task"`
-	Holder   string `json:"holder"`
-	Agent    string `json:"agent,omitempty"`
-	Model    string `json:"model,omitempty"`
+	Task   string `json:"task"`
+	Holder string `json:"holder"`
+	Agent  string `json:"agent,omitempty"`
+	Model  string `json:"model,omitempty"`
+	// For is what the lease was for, as on the lease.
+	For      string `json:"for,omitempty"`
 	SpecHash string `json:"specHash,omitempty"`
 	Reason   string `json:"reason"`
 	Why      string `json:"why,omitempty"`
@@ -244,7 +256,7 @@ type Release struct {
 func releaseOf(doc dataapi.Doc) Release {
 	m := doc.Data
 	r := Release{Task: str(m, "task"), Holder: str(m, "holder"), Agent: str(m, "agent"), Model: str(m, "model"),
-		SpecHash: str(m, "specHash"), Reason: str(m, "reason"), Why: str(m, "why"), Note: str(m, "note"),
+		For: str(m, "for"), SpecHash: str(m, "specHash"), Reason: str(m, "reason"), Why: str(m, "why"), Note: str(m, "note"),
 		Tokens: tokensOf(m, "tokens"), StartedAt: timeOf(m, "startedAt"), At: timeOf(m, "createdAt"), id: lastSegment(doc.Path),
 		logged: bornAt(doc)}
 	if r.StartedAt.IsZero() {
@@ -275,8 +287,8 @@ func (r Release) withheld(merged time.Time) bool {
 }
 
 // tried says whether an attempt is one of the tries that a task has on its
-// spec. It isn't if the problem's owner closed the task under it, or if what it
-// handed in passed and only stopped fitting in since.
+// spec. It isn't if the desk took the task back, or if what it handed in passed
+// and only stopped fitting in since.
 func (r Release) tried(verdicts map[string]verdict) bool {
 	return r.Reason != ReasonRevoked && !verdicts[r.id].rejected.Unfit()
 }
@@ -471,45 +483,22 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 		return Lease{}, err
 	}
 	now := d.now()
-	leases, err := d.byProblem(ctx, "leases", problemID)
+	held, mine, err := d.leased(ctx, c, problemID, now)
 	if err != nil {
 		return Lease{}, err
 	}
-	held := map[string]Lease{}
-	for _, doc := range leases {
-		l, ok, err := d.current(ctx, d.leaseOf(doc), now)
-		if err != nil {
-			return Lease{}, err
+	if mine != nil {
+		if mine.For != "" {
+			return Lease{}, mine.first()
 		}
-		if !ok {
-			continue // released meanwhile
-		}
-		if lapsed, _ := l.lapsed(now, d.lease()); !lapsed && l.heldBy(c) {
-			// The caller's own lease goes back to them, so it must still be
-			// in the log as read: one they gave back a moment ago can still
-			// show here.
-			if l, ok, err = d.live(ctx, l); err != nil {
-				return Lease{}, err
-			}
-			if !ok {
-				continue
-			}
-			if lapsed, _ := l.lapsed(now, d.lease()); !lapsed && l.heldBy(c) {
-				return l, nil
-			}
-		}
-		held[l.Task] = l
+		return *mine, nil
 	}
-	docs, err := d.byProblem(ctx, "releases", problemID)
+	releases, err := d.releases(ctx, problemID)
 	if err != nil {
 		return Lease{}, err
 	}
-	releases := make([]Release, len(docs))
-	for i, doc := range docs {
-		releases[i] = releaseOf(doc)
-	}
-	if n := spent(slices.Collect(maps.Values(held)), releases); p.budget > 0 && n >= p.budget {
-		return Lease{}, fmt.Errorf("%w: problem %s has spent %d of its %d tokens; its owner can raise its budget", ErrOverBudget, problemID, n, p.budget)
+	if err := p.affords(held, releases); err != nil {
+		return Lease{}, err
 	}
 	cands, kept, err := d.candidates(ctx, c, p, held, releases, now)
 	if err != nil {
@@ -525,34 +514,112 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 			kept.yours++
 			continue
 		}
-		if tried++; tried > 5 {
-			break // a crowd is claiming: let the caller ask again
+		if tried++; tried > maxClaims {
+			break
 		}
-		if l, ok := held[cd.task]; ok {
-			if err := d.lapse(ctx, l, now); err != nil && status(err) != 404 && status(err) != 409 {
-				return Lease{}, err
-			}
-		}
-		l, err := d.claim(ctx, p, c, cd, now, false)
-		if path, _ := conflict(err); path == holderPath(p.id, c.holder()) {
-			// The count exists, but the projection hadn't shown it yet.
-			l, err = d.claim(ctx, p, c, cd, now, true)
-		}
-		switch {
-		case err == nil:
-			return l, nil
-		case status(err) == 409:
-			continue // someone claimed it first
-		case status(err) == 403:
-			return Lease{}, fmt.Errorf("%w: %s holds %d leases on problem %s, its limit; finish or give one back", ErrAtLimit, c, p.maxLeases, problemID)
-		default:
-			return Lease{}, err
+		if l, ok, err := d.take(ctx, p, c, cd, held, now); err != nil || ok {
+			return l, err
 		}
 	}
 	if tried == 0 {
 		return Lease{}, fmt.Errorf("%w on problem %s: %s", ErrNoTask, problemID, kept.why(p.maxAttempts))
 	}
 	return Lease{}, fmt.Errorf("%w on problem %s: others took the ones that were; ask again", ErrNoTask, problemID)
+}
+
+// maxClaims is how many tasks the desk tries to claim for one call. More that
+// others claim first means that a crowd is at it: let the caller ask again.
+const maxClaims = 5
+
+// leased reads who holds a problem's tasks, lapsed leases included that nobody
+// has released yet. It stops at the caller's own live lease, if they have one:
+// that is mine.
+func (d *Desk) leased(ctx context.Context, c Caller, problemID string, now time.Time) (held map[string]Lease, mine *Lease, err error) {
+	docs, err := d.byProblem(ctx, "leases", problemID)
+	if err != nil {
+		return nil, nil, err
+	}
+	held = map[string]Lease{}
+	for _, doc := range docs {
+		l, ok, err := d.current(ctx, d.leaseOf(doc), now)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			continue // released meanwhile
+		}
+		if lapsed, _ := l.lapsed(now, d.lease()); !lapsed && l.heldBy(c) {
+			// The caller's own lease goes back to them, so it must still be
+			// in the log as read: one they gave back a moment ago can still
+			// show here.
+			if l, ok, err = d.live(ctx, l); err != nil {
+				return nil, nil, err
+			}
+			if !ok {
+				continue
+			}
+			if lapsed, _ := l.lapsed(now, d.lease()); !lapsed && l.heldBy(c) {
+				return held, &l, nil
+			}
+		}
+		held[l.Task] = l
+	}
+	return held, nil, nil
+}
+
+// first refuses its holder other work, since one agent does one thing at a
+// time.
+func (l Lease) first() error {
+	todo, end := "make its change", "hand it in with desk_handin"
+	if l.For == ForTests {
+		todo, end = "write its tests", "publish them with desk_publish"
+	}
+	return fmt.Errorf("%w: you have task %s to %s; %s, or give it back with desk_release", ErrBusy, l.Task, todo, end)
+}
+
+// releases are how a problem's leases ended.
+func (d *Desk) releases(ctx context.Context, problemID string) ([]Release, error) {
+	docs, err := d.byProblem(ctx, "releases", problemID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Release, len(docs))
+	for i, doc := range docs {
+		out[i] = releaseOf(doc)
+	}
+	return out, nil
+}
+
+// affords refuses new work once the problem has spent its budget.
+func (p problem) affords(held map[string]Lease, releases []Release) error {
+	if n := spent(slices.Collect(maps.Values(held)), releases); p.budget > 0 && n >= p.budget {
+		return fmt.Errorf("%w: problem %s has spent %d of its %d tokens; its owner can raise its budget", ErrOverBudget, p.id, n, p.budget)
+	}
+	return nil
+}
+
+// take claims a task for the caller, once the lease on it that lapsed is
+// released. It is false when somebody else claimed it first.
+func (d *Desk) take(ctx context.Context, p problem, c Caller, cd candidate, held map[string]Lease, now time.Time) (Lease, bool, error) {
+	if l, ok := held[cd.task]; ok {
+		if err := d.lapse(ctx, l, now); err != nil && status(err) != 404 && status(err) != 409 {
+			return Lease{}, false, err
+		}
+	}
+	l, err := d.claim(ctx, p, c, cd, now, false)
+	if path, _ := conflict(err); path == holderPath(p.id, c.holder()) {
+		// The count exists, but the projection hadn't shown it yet.
+		l, err = d.claim(ctx, p, c, cd, now, true)
+	}
+	switch {
+	case err == nil:
+		return l, true, nil
+	case status(err) == 409:
+		return Lease{}, false, nil
+	case status(err) == 403:
+		return Lease{}, false, fmt.Errorf("%w: %s holds %d leases on problem %s, its limit; finish or give one back", ErrAtLimit, c, p.maxLeases, p.id)
+	}
+	return Lease{}, false, err
 }
 
 // kept counts what keeps a problem's open tasks from a caller.
@@ -562,37 +629,48 @@ type kept struct {
 
 // why says it in a sentence's second half.
 func (k kept) why(maxAttempts int) string {
-	var out []string
-	say := func(n int, one, many string) {
-		switch {
-		case n == 1:
-			out = append(out, "1 "+one)
-		case n > 1:
-			out = append(out, fmt.Sprintf("%d %s", n, many))
-		}
-	}
-	say(k.noLock, "waits for a person to lock its tests", "wait for a person to lock their tests")
-	say(k.held, "is being worked on", "are being worked on")
-	say(k.checking, "is being checked", "are being checked")
-	say(k.verified, "passed and waits for its merge", "passed and wait for their merge")
-	say(k.wrongSpec, "needs a new spec, since an attempt found its spec wrong", "need a new spec, since an attempt found their spec wrong")
+	var of tally
+	of.count(k.noLock, "has no locked tests yet", "have no locked tests yet")
+	of.count(k.held, "is being worked on", "are being worked on")
+	of.count(k.checking, "is being checked", "are being checked")
+	of.count(k.verified, "passed and waits for its merge", "passed and wait for their merge")
+	of.count(k.wrongSpec, "needs a new spec, since an attempt found its spec wrong", "need a new spec, since an attempt found their spec wrong")
 	attempts := fmt.Sprintf("%d attempts", maxAttempts)
 	if maxAttempts == 1 {
 		attempts = "1 attempt"
 	}
-	say(k.attempts, "had its "+attempts+" and needs a person", "had their "+attempts+" and need a person")
-	say(k.tooBig, "you gave back as too big", "you gave back as too big")
-	say(k.needsOther, "you gave back until another task merges", "you gave back until another task merges")
-	say(k.leaving, "waits until its last change, which doesn't count any more, is off the branch", "wait until their last changes, which don't count any more, are off the branch")
-	say(k.yours, "has tests that you or your person wrote, so somebody else makes its change", "have tests that you or your person wrote, so somebody else makes their changes")
-	if len(out) == 0 {
+	of.count(k.attempts, "had its "+attempts+" and needs a new spec", "had their "+attempts+" and need a new spec")
+	of.count(k.tooBig, "you gave back as too big", "you gave back as too big")
+	of.count(k.needsOther, "you gave back until another task merges", "you gave back until another task merges")
+	of.count(k.leaving, "waits until its last change, which doesn't count any more, is off the branch", "wait until their last changes, which don't count any more, are off the branch")
+	of.count(k.yours, "has tests that you or your person wrote, so somebody else makes its change", "have tests that you or your person wrote, so somebody else makes their changes")
+	return of.String()
+}
+
+// tally says what becomes of a problem's open tasks, each kind with how many
+// there are of it.
+type tally []string
+
+func (t *tally) count(n int, one, many string) {
+	switch {
+	case n == 1:
+		*t = append(*t, "1 "+one)
+	case n > 1:
+		*t = append(*t, fmt.Sprintf("%d %s", n, many))
+	}
+}
+
+func (t tally) String() string {
+	if len(t) == 0 {
 		return "it has no open tasks"
 	}
-	return "of its open tasks, " + strings.Join(out, ", ")
+	return "of its open tasks, " + strings.Join(t, ", ")
 }
 
 type candidate struct {
 	task, spec, specHash string
+	// what is what the lease is for, as in Lease.For.
+	what string
 	// finished says that a hand-in on it passed and only stopped fitting in
 	// since, and that nobody has taken it on after that.
 	finished bool
@@ -748,19 +826,20 @@ func (d *Desk) claim(ctx context.Context, p problem, c Caller, cd candidate, now
 			return Lease{}, err
 		}
 	}
-	l := Lease{Problem: p.id, Task: cd.task, Holder: h, Agent: c.Agent, SpecHash: cd.specHash, ClaimedAt: now,
+	l := Lease{Problem: p.id, Task: cd.task, Holder: h, Agent: c.Agent, For: cd.what, SpecHash: cd.specHash, ClaimedAt: now,
 		ExpiresAt: now.Add(d.lease()), HoldEndsAt: now.Add(d.maxHold())}
 	if l.ExpiresAt.After(l.HoldEndsAt) {
 		l.ExpiresAt = l.HoldEndsAt
 	}
-	data := map[string]any{"problem": p.id, "task": cd.task, "holder": h, "specHash": cd.specHash,
-		"expiresAt": stamp(l.ExpiresAt), "heartbeatAt": stamp(now), "createdAt": stamp(now)}
 	if c.Agent != "" {
-		data["agent"] = c.Agent
-	}
-	if c.Agent != "" && c.Model != "" {
-		data["model"] = c.Model
 		l.Model = c.Model
+	}
+	data := map[string]any{"problem": p.id, "task": cd.task, "holder": h,
+		"expiresAt": stamp(l.ExpiresAt), "heartbeatAt": stamp(now), "createdAt": stamp(now)}
+	for k, v := range map[string]string{"agent": c.Agent, "model": l.Model, "for": cd.what, "specHash": cd.specHash} {
+		if v != "" {
+			data[k] = v
+		}
 	}
 	res, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: "leases/" + cd.task, Data: data}, hw)
 	if err != nil {
@@ -785,7 +864,7 @@ func (d *Desk) Heartbeat(ctx context.Context, c Caller, task, note string, token
 	err := d.onHeld(ctx, c, task, func(l Lease) error {
 		now := d.now()
 		if lapsed, why := l.lapsed(now, d.lease()); lapsed {
-			return fmt.Errorf("%w (%s): ask for the next task", ErrLapsed, why)
+			return fmt.Errorf("%w (%s): ask for the next one", ErrLapsed, why)
 		}
 		l.ExpiresAt = now.Add(d.lease())
 		if l.ExpiresAt.After(l.HoldEndsAt) {
@@ -824,15 +903,15 @@ func (d *Desk) onHeld(ctx context.Context, c Caller, task string, fn func(Lease)
 	var at uint64
 	for range tries {
 		l, err := d.leaseOn(ctx, task, at)
-		if err != nil {
-			return err
+		ok := err == nil
+		if ok {
+			l, ok, err = d.current(ctx, l, d.now())
 		}
-		l, ok, err := d.current(ctx, l, d.now())
 		switch {
-		case err != nil:
+		case err != nil && !errors.Is(err, ErrNotHolder):
 			return err
 		case !ok:
-			return d.nobodyHolds(ctx, task)
+			return d.nobodyHolds(ctx, c, task)
 		case !l.heldBy(c):
 			return fmt.Errorf("%w: task %s is held by someone else", ErrNotHolder, task)
 		}
@@ -849,19 +928,27 @@ func (d *Desk) onHeld(ctx context.Context, c Caller, task string, fn func(Lease)
 // Release gives the caller's task back, with why, so the next person or
 // agent to take it knows. spec_seems_wrong keeps the task off the desk
 // until someone locks a new spec, and tells its owner and lead through the
-// release they watch for.
+// release they watch for. Someone who writes the task's tests has reasons of
+// their own (WriterWhys).
 //
 // tokens is what the attempt spent, by the caller's own count; the release
 // records it, or the count from the lease's last heartbeat if that was
 // more.
 func (d *Desk) Release(ctx context.Context, c Caller, task, why, note string, tokens int64) error {
-	if !slices.Contains(Whys, why) {
-		return fmt.Errorf("why %q: want one of %s", why, strings.Join(Whys, ", "))
+	if !slices.Contains(Whys, why) && !slices.Contains(WriterWhys, why) {
+		return wantWhy(why, Whys)
 	}
 	if err := checkTokens(tokens); err != nil {
 		return err
 	}
 	return d.onHeld(ctx, c, task, func(l Lease) error {
+		whys := Whys
+		if l.For == ForTests {
+			whys = WriterWhys
+		}
+		if !slices.Contains(whys, why) {
+			return wantWhy(why, whys)
+		}
 		if err := d.end(ctx, l, ReasonGaveUp, why, clip(note), tokens, d.now()); err != nil {
 			return err
 		}
@@ -870,12 +957,16 @@ func (d *Desk) Release(ctx context.Context, c Caller, task, why, note string, to
 	})
 }
 
+func wantWhy(why string, whys []string) error {
+	return fmt.Errorf("why %q: want one of %s", why, strings.Join(whys, ", "))
+}
+
 // Held returns the caller's live lease on task.
 func (d *Desk) Held(ctx context.Context, c Caller, task string) (Lease, error) {
 	var held Lease
 	err := d.onHeld(ctx, c, task, func(l Lease) error {
 		if lapsed, why := l.lapsed(d.now(), d.lease()); lapsed {
-			return fmt.Errorf("%w (%s): ask for the next task", ErrLapsed, why)
+			return fmt.Errorf("%w (%s): ask for the next one", ErrLapsed, why)
 		}
 		held = l
 		return nil
@@ -895,9 +986,10 @@ func (d *Desk) Finish(ctx context.Context, c Caller, task, note string, tokens i
 }
 
 // Sweep releases every lapsed lease on a problem, as expired, so its tasks
-// go back on the desk with the attempt recorded, and every lease on a task that
-// was closed, as revoked. It returns how many it released. The desk runs it on
-// a timer; Next also lapses a lease before handing its task out again.
+// go back on the desk with the attempt recorded, and as revoked every lease on
+// a task that was closed, or for tests that it needs no more. It returns how
+// many it released. The desk runs it on a timer; Next also lapses a lease before
+// handing its task out again.
 func (d *Desk) Sweep(ctx context.Context, problemID string) (int, error) {
 	docs, err := d.byProblem(ctx, "leases", problemID)
 	if err != nil {
@@ -918,6 +1010,7 @@ func (d *Desk) SweepAll(ctx context.Context) (int, error) {
 
 func (d *Desk) sweep(ctx context.Context, docs []dataapi.Doc) (int, error) {
 	now, n := d.now(), 0
+	writing := map[string]bool{} // the problems with a task whose tests somebody writes
 	for _, doc := range docs {
 		l, end := d.leaseOf(doc), d.lapse
 		if lapsed, _ := l.lapsed(now, d.lease()); !lapsed {
@@ -926,6 +1019,9 @@ func (d *Desk) sweep(ctx context.Context, docs []dataapi.Doc) (int, error) {
 				return n, err
 			}
 			if str(t.Data, "status") != "closed" {
+				if l.For == ForTests {
+					writing[l.Problem] = true
+				}
 				continue
 			}
 			end = d.revoke
@@ -936,6 +1032,12 @@ func (d *Desk) sweep(ctx context.Context, docs []dataapi.Doc) (int, error) {
 		case status(err) == 404, status(err) == 409:
 			// Released or renewed meanwhile.
 		default:
+			return n, err
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(writing)) {
+		more, err := d.settle(ctx, id)
+		if n += more; err != nil {
 			return n, err
 		}
 	}
@@ -958,7 +1060,7 @@ func (d *Desk) lapse(ctx context.Context, l Lease, now time.Time) error {
 func (d *Desk) end(ctx context.Context, l Lease, reason, why, note string, tokens int64, now time.Time) error {
 	r := map[string]any{"problem": l.Problem, "task": l.Task, "holder": l.Holder, "reason": reason,
 		"startedAt": stamp(l.ClaimedAt), "createdAt": stamp(now)}
-	for k, v := range map[string]string{"agent": l.Agent, "model": l.Model, "specHash": l.SpecHash, "why": why, "note": note} {
+	for k, v := range map[string]string{"agent": l.Agent, "model": l.Model, "for": l.For, "specHash": l.SpecHash, "why": why, "note": note} {
 		if v != "" {
 			r[k] = v
 		}
@@ -1028,9 +1130,9 @@ func (d *Desk) live(ctx context.Context, l Lease) (Lease, bool, error) {
 }
 
 // leaseOn reads the lease on task, once the projection has applied
-// minVersion. The projection lags the log, so a lease granted a moment ago
-// may not be there yet: a missing one is checked against the log, and read
-// again at the version the log names.
+// minVersion, or says ErrNotHolder if nobody has one. The projection lags the
+// log, so a lease granted a moment ago may not be there yet: a missing one is
+// checked against the log, and read again at the version the log names.
 func (d *Desk) leaseOn(ctx context.Context, task string, minVersion uint64) (Lease, error) {
 	p := "leases/" + task
 	doc, err := d.Data.GetAt(ctx, p, minVersion)
@@ -1039,13 +1141,13 @@ func (d *Desk) leaseOn(ctx context.Context, task string, minVersion uint64) (Lea
 		path, v := conflict(err)
 		switch {
 		case err == nil:
-			return Lease{}, d.nobodyHolds(ctx, task)
+			return Lease{}, ErrNotHolder
 		case path == p && v > 0:
 			doc, err = d.Data.GetAt(ctx, p, v)
 		}
 	}
 	if status(err) == 404 {
-		return Lease{}, d.nobodyHolds(ctx, task)
+		return Lease{}, ErrNotHolder
 	}
 	if err != nil {
 		return Lease{}, err
