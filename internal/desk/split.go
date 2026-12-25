@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -273,42 +274,71 @@ type Split struct {
 	// MayAgree says that whoever asked for this may say that yes. It is false once
 	// somebody has.
 	MayAgree bool `json:"mayAgree,omitempty"`
-	// Agreed is who said yes, once somebody has: then the parts are tasks.
-	Agreed *Agreed `json:"agreed,omitempty"`
+	// Agreed is who said yes, once somebody has: then the parts are tasks. Refused is
+	// the agent that said no, until somebody names others or writes the item's tests.
+	Agreed  *Decision `json:"agreed,omitempty"`
+	Refused *Decision `json:"refused,omitempty"`
+
+	byAgents bool // that one may still say yes, or no
 }
 
-// Agreed is who said yes to an item's parts, and when.
-type Agreed struct {
+// Decision is who said whether to make an item in parts, and when: a person with their
+// yes to the question on the board, or an agent (JudgeSplit), which says why.
+type Decision struct {
 	Holder string    `json:"holder"`
 	Agent  string    `json:"agent,omitempty"`
 	Model  string    `json:"model,omitempty"`
 	Seat   string    `json:"seat"`
+	Says   string    `json:"says,omitempty"`
 	At     time.Time `json:"at"`
+	// Tokens is what that took an agent, by its own count.
+	Tokens int64 `json:"tokens,omitempty"`
 
-	parts []string // the tasks that were made with that
+	agrees bool
+	task   string   // the item
+	parts  []string // the tasks that a yes made
 }
 
-// agreed are who said yes to parts on a problem, by the release that names those.
-func (d *Desk) agreed(ctx context.Context, problemID string) (map[string]*Agreed, error) {
+func decisionOf(doc dataapi.Doc) *Decision {
+	m := doc.Data
+	c := Caller{Person: str(m, "person"), Agent: str(m, "agent"), Model: str(m, "model")}
+	agrees, _ := m["agrees"].(bool)
+	return &Decision{Holder: c.holder(), Agent: c.Agent, Model: c.Model, Seat: seatOf(c.holder(), c.Agent), Says: str(m, "says"), At: timeOf(m, "createdAt"),
+		Tokens: tokensOf(m, "tokens"), agrees: agrees, task: str(m, "task"), parts: strs(m, "parts")}
+}
+
+// decisions are what was said to parts on a problem, by the release that names those.
+func (d *Desk) decisions(ctx context.Context, problemID string) (map[string]*Decision, error) {
 	docs, err := d.byProblem(ctx, "splits", problemID)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]*Agreed{}
+	out := map[string]*Decision{}
 	for _, doc := range docs {
-		m := doc.Data
-		c := Caller{Person: str(m, "person"), Agent: str(m, "agent"), Model: str(m, "model")}
-		out[lastSegment(doc.Path)] = &Agreed{Holder: c.holder(), Agent: c.Agent, Model: c.Model, Seat: seatOf(c.holder(), c.Agent), At: timeOf(m, "createdAt"),
-			parts: strs(m, "parts")}
+		out[lastSegment(doc.Path)] = decisionOf(doc)
 	}
 	return out, nil
+}
+
+// decisionTokens is what it took agents to judge an item's parts, or those of all items if
+// task is "", by their own counts, and how many of them didn't say.
+func decisionTokens(decided map[string]*Decision, task string) (tokens int64, untold int) {
+	for _, is := range decided {
+		if is.Agent == "" || task != "" && is.task != task {
+			continue
+		}
+		if tokens += is.Tokens; is.Tokens == 0 {
+			untold++
+		}
+	}
+	return tokens, untold
 }
 
 // beforeAYes says that the tasks of b were read before somebody's yes, and the notes after
 // it. The parts that it made are missing then, and their item looks as if somebody had
 // answered in other words, so that it went out to have its tests written.
 func (b *board) beforeAYes() bool {
-	for _, a := range b.agreed {
+	for _, a := range b.decided {
 		for _, part := range a.parts {
 			if _, ok := b.tasks[part]; !ok {
 				return true
@@ -319,8 +349,8 @@ func (b *board) beforeAYes() bool {
 }
 
 // madeBy is who made a task with their yes, if it is a part of an item.
-func (b *board) madeBy(task string) *Agreed {
-	for _, a := range b.agreed {
+func (b *board) madeBy(task string) *Decision {
+	for _, a := range b.decided {
 		if slices.Contains(a.parts, task) {
 			return a
 		}
@@ -328,14 +358,35 @@ func (b *board) madeBy(task string) *Agreed {
 	return nil
 }
 
-// splitOf is how an item is made in parts, or how it would be with the yes that it waits
-// for, by the leases of those who were to write its tests.
-func (b *board) splitOf(ts TaskStatus, writes []Release) *Split {
+// splitOf is how an item is made in parts, how it would be with the yes that it waits for,
+// or how an agent said that it shouldn't be, by the leases of those who were to write its
+// tests.
+func (b *board) splitOf(p problem, ts TaskStatus, writes []Release) *Split {
+	split := func(r Release) *Split {
+		return &Split{ID: r.id, Holder: r.Holder, Agent: r.Agent, Model: r.Model, Seat: seatOf(r.Holder, r.Agent), Parts: r.Parts, Question: r.Question, At: r.At}
+	}
+	var last *Release // that named parts
 	for _, r := range slices.Backward(writes) {
-		yes := b.agreed[r.id]
-		if len(ts.Parts) > 0 && yes != nil || ts.waitsForYes(r.Question) {
-			return &Split{ID: r.id, Holder: r.Holder, Agent: r.Agent, Model: r.Model, Seat: seatOf(r.Holder, r.Agent), Parts: r.Parts, Question: r.Question, At: r.At, Agreed: yes}
+		is := b.decided[r.id]
+		if out := split(r); len(ts.Parts) > 0 && is != nil && is.agrees {
+			out.Agreed = is
+			return out
+		} else if ts.waitsForYes(r.Question) {
+			out.byAgents = b.byAgents(p, writes)
+			return out
 		}
+		if last == nil && len(r.Parts) > 0 {
+			last = &r
+		}
+	}
+	if last == nil || ts.Status != "open" {
+		return nil
+	}
+	newest, drafted := b.newest[ts.Task]
+	if is := b.decided[last.id]; is != nil && !is.agrees && (!drafted || last.logged.After(bornAt(newest))) {
+		out := split(*last)
+		out.Refused = is
+		return out
 	}
 	return nil
 }
@@ -498,6 +549,13 @@ func splitText(parts []problems.Part, note string) string {
 	}
 }
 
+// whyTooBig is why an item is too big, by the question that splitText asks.
+func whyTooBig(text string) string {
+	_, why, _ := strings.Cut(text, "\nWhy: ")
+	why, _, _ = strings.Cut(why, "\n")
+	return why
+}
+
 // afterText says which parts another comes after.
 func afterText(after []int) string {
 	if len(after) == 0 {
@@ -558,37 +616,68 @@ func (d *Desk) asksForParts(ctx context.Context, q Note) (*Release, error) {
 func (p problem) agrees(c Caller, holder string) error {
 	switch {
 	case c.Agent != "" || !p.decides(c.Person):
-		return fmt.Errorf("%w: the owner of problem %s says yes to that, or one of its lockers, as themselves. What should be different, whoever may answer an agent can say in words: whoever writes the item's tests next reads it", ErrNotAllowed, p.id)
+		judge := ""
+		if p.getsRead() {
+			judge = ", or an agent that got these parts to judge"
+		}
+		return fmt.Errorf("%w: the owner of problem %s says yes to that, or one of its lockers, as themselves%s. What should be different, whoever may answer an agent can say in words: whoever writes the item's tests next reads it", ErrNotAllowed, p.id, judge)
 	case c.Person == holder && c.Person != p.owner:
 		return fmt.Errorf("%w: you named these parts, or your agent did, so the owner of problem %s or another of its lockers says yes to them", ErrNotAllowed, p.id)
 	}
 	return nil
 }
 
-// makeInParts makes tasks of the parts that r names, all of them or none, with n, which
-// says yes to the question q. Nobody has the item then, and nothing else has become of it.
-func (d *Desk) makeInParts(ctx context.Context, p problem, r Release, n Note, q dataapi.Doc) (Said, error) {
+// voice is what somebody says to an item's parts: a person with a note, which answers the
+// question on the board, and an agent without one.
+type voice struct {
+	note *Note
+	by   map[string]any // who says it and why, as a split has it
+	at   time.Time
+}
+
+// writes are what v leaves on the desk when it says yes or no to the parts that r names:
+// the note, if there is one, the answered question q, and that it was said.
+func (v *voice) writes(p problem, r Release, q dataapi.Doc, agrees bool) []dataapi.BatchWrite {
+	data := map[string]any{"problem": p.id, "task": r.Task, "release": r.id, "agrees": agrees, "createdAt": stamp(v.at)}
+	maps.Copy(data, v.by)
+	said := dataapi.BatchWrite{Op: "create", Path: "splits/" + r.id, Data: data}
+	if v.note == nil {
+		return []dataapi.BatchWrite{answered(q, v.at, str(v.by, "agent")), said}
+	}
+	v.note.At = v.at
+	return []dataapi.BatchWrite{v.note.write(p.id), answered(q, v.at, ""), said}
+}
+
+// toSplit is an item that still waits for an answer to q, whether to make it in the parts
+// that r names, and why it doesn't if it doesn't.
+func (d *Desk) toSplit(ctx context.Context, p problem, r Release, q dataapi.Doc) (dataapi.Doc, TaskStatus, error) {
 	b, tasks, err := d.standing(ctx, p, d.now())
 	if err != nil {
-		return Said{}, err
+		return dataapi.Doc{}, TaskStatus{}, err
 	}
 	i := slices.IndexFunc(tasks, func(ts TaskStatus) bool { return ts.Task == r.Task })
 	if i < 0 || !tasks[i].waitsForYes(r.Question) {
-		return Said{}, d.pastSplit(ctx, r, q)
+		return dataapi.Doc{}, TaskStatus{}, d.pastSplit(ctx, r, q)
 	}
-	item, taken := b.tasks[r.Task], map[string]bool{}
+	return b.tasks[r.Task], tasks[i], nil
+}
+
+// makeInParts makes tasks of the parts that r names, all of them or none, with v, which
+// says yes to the question q, and returns their names. Nobody has the item then, and
+// nothing else has become of it.
+func (d *Desk) makeInParts(ctx context.Context, p problem, r Release, item, q dataapi.Doc, v *voice) ([]string, error) {
+	taken := map[string]bool{}
 	for range maxSameNames {
 		names, err := d.partNames(ctx, r.Parts, taken)
 		if err != nil {
-			return Said{}, err
+			return nil, err
 		}
-		write := n.write(p.id)
-		writes := []dataapi.BatchWrite{write, answered(q, n.At, ""), {Op: "create", Path: "splits/" + r.id, Data: map[string]any{
-			"problem": p.id, "task": r.Task, "release": r.id, "person": n.Holder, "agrees": true, "parts": names, "createdAt": stamp(n.At)}}}
+		writes := v.writes(p, r, q, true)
+		writes[len(writes)-1].Data["parts"] = names
 		for i, part := range r.Parts {
 			sum := sha256.Sum256([]byte(part.Wants))
 			data := map[string]any{"problem": p.id, "title": part.Title, "wants": part.Wants, "contentHash": hex.EncodeToString(sum[:]),
-				"status": "open", "partOf": r.Task, "createdAt": stamp(n.At.Add(time.Duration(i) * time.Nanosecond))}
+				"status": "open", "partOf": r.Task, "createdAt": stamp(v.at.Add(time.Duration(i) * time.Nanosecond))}
 			if len(part.After) > 0 {
 				var after []string
 				for _, n := range part.After {
@@ -600,44 +689,53 @@ func (d *Desk) makeInParts(ctx context.Context, p problem, r Release, n Note, q 
 		}
 		reads := []dataapi.ReadVersion{{Path: item.Path, Version: item.Version}, {Path: "leases/" + r.Task}}
 		res, err := d.Data.Transact(ctx, reads, writes...)
-		of, v := conflict(err)
+		of, at := conflict(err)
 		switch {
 		case err == nil:
 			d.moved(p.id)
 			last := res.Writes[len(res.Writes)-1]
 			_, err := d.Data.GetAt(ctx, last.Path, last.Version) // so that the board shows them at once
-			return Said{Note: n, New: true, Parts: names}, err
-		case of == write.Path: // another note got the same moment
-			n.At = n.At.Add(time.Nanosecond)
+			return names, err
+		case v.note != nil && of == "notes/"+v.note.ID: // another note got the same moment
+			v.at = v.at.Add(time.Nanosecond)
 		case of == item.Path, status(err) == http.StatusForbidden: // renamed or closed meanwhile
 			refused := err
-			if item, err = d.Data.GetAt(ctx, item.Path, v); err != nil {
-				return Said{}, err
+			if item, err = d.Data.GetAt(ctx, item.Path, at); err != nil {
+				return nil, err
 			}
 			if is := str(item.Data, "status"); is != "open" {
-				return Said{}, fmt.Errorf("task %s is %s by now, so nobody makes its parts", r.Task, is)
+				return nil, fmt.Errorf("task %s is %s by now, so nobody makes its parts", r.Task, is)
 			}
 			if of == "" {
-				return Said{}, refused
+				return nil, refused
 			}
 		case strings.HasPrefix(of, "tasks/"):
 			taken[lastSegment(of)] = true
 		case of != "": // somebody else answered at the same moment
-			if _, err := d.Data.GetAt(ctx, of, v); err != nil && status(err) != 404 {
-				return Said{}, err
-			}
-			if q, err = d.Data.Get(ctx, q.Path); err != nil {
-				return Said{}, err
-			}
-			return Said{}, d.pastSplit(ctx, r, q)
+			return nil, d.answeredFirst(ctx, r, q, of, at)
 		default:
-			return Said{}, err
+			return nil, err
 		}
 	}
-	return Said{}, fmt.Errorf("others kept adding tasks with the names of these parts to the desk: say it again")
+	return nil, fmt.Errorf("others kept adding tasks with the names of these parts to the desk: say it again")
 }
 
-// pastSplit is why a yes to the parts that r names comes too late.
+// answeredFirst is why nothing came of a yes or a no to the parts that r names, when
+// somebody else's answer to q was a moment faster: that wrote the document of, by its
+// version at.
+func (d *Desk) answeredFirst(ctx context.Context, r Release, q dataapi.Doc, of string, at uint64) error {
+	if _, err := d.Data.GetAt(ctx, of, at); err != nil && status(err) != 404 {
+		return err
+	}
+	q, err := d.Data.Get(ctx, q.Path)
+	if err != nil {
+		return err
+	}
+	return d.pastSplit(ctx, r, q)
+}
+
+// pastSplit is why an answer to whether to make an item in the parts that r names comes
+// too late.
 func (d *Desk) pastSplit(ctx context.Context, r Release, q dataapi.Doc) error {
 	parts, err := d.madeIn(ctx, r)
 	switch {

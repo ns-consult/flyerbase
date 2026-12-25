@@ -110,23 +110,31 @@ func (d *Desk) opinions(ctx context.Context, problemID string) (map[string]*Opin
 }
 
 // notItsJudge says why an agent may not judge the tests that came with an
-// objection, or "" if it may: it brought them, acts for whoever did, or doesn't run
-// a model that is for certain of another family. As with readings, one of the
-// problem owner's agents may judge what another of theirs brought, since the owner
-// may lock that anyway. Whoever made the change may judge them as well, and the
-// opinion says so: with two agents on a problem there is nobody else, and one that
-// owns up to a mistake of its own is easy to believe.
+// objection, or "" if it may (notTheirJudge). Whoever made the change may judge them
+// as well, and the opinion says so: with two agents on a problem there is nobody
+// else, and one that owns up to a mistake of its own is easy to believe.
 func (p problem) notItsJudge(a Assistant, by Reading) string {
-	family, readers := problems.ModelFamily(a.Model), problems.ModelFamily(by.Model)
+	return p.notTheirJudge(a, Maker{Holder: by.Holder, Agent: by.Agent, Model: by.Model}, "brought")
+}
+
+// notTheirJudge says why an agent may not judge what somebody named or brought, or ""
+// if it may: it did so itself, acts for whoever did, or doesn't run a model that is for
+// certain of another family than theirs, if an agent did. As with readings, one of the
+// problem owner's agents may judge what another of theirs did, since the owner may
+// decide about that anyway.
+func (p problem) notTheirJudge(a Assistant, by Maker, did string) string {
+	family, theirs := problems.ModelFamily(a.Model), problems.ModelFamily(by.Model)
 	switch {
 	case by.Agent == a.Agent:
-		return "you brought them"
+		return "you " + did + " them"
 	case a.Person != "" && a.Person == by.Holder && a.Person != p.owner:
-		return "you act for whoever brought them"
+		return "you act for whoever " + did + " them"
 	case family == "":
 		return fmt.Sprintf("the desk doesn't know which family your model (%s) is of", cmp.Or(a.Model, "none named"))
-	case family == readers:
-		return fmt.Sprintf("you run a model of the same family (%s) as whoever brought them", family)
+	case by.Agent != "" && theirs == "":
+		return fmt.Sprintf("the desk doesn't know which family the model (%s) of whoever %s them is of", cmp.Or(by.Model, "none named"), did)
+	case family == theirs:
+		return fmt.Sprintf("you run a model of the same family (%s) as whoever %s them", family, did)
 	}
 	return ""
 }

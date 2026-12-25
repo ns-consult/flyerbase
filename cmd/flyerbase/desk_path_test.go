@@ -747,43 +747,104 @@ func withQuadruple(returns string) string {
 	return calc("2 * n") + "\nfunc Quadruple(n int) int { return " + returns + " }\n"
 }
 
-// An item that is too big for one change goes the whole way, too. The agent that gets it
-// to write its tests names two parts that it would make it in, and all that the person
-// does is to say yes, and to merge. Each part is a task of its own then, with its own
-// tests, attack and change, and both agents take whatever there is to do. Nobody gets the
-// second part before the first is on the main branch, and once both are, the item is done.
-func TestDeskItemInParts(t *testing.T) {
-	t.Parallel()
-	p := newRealDesk(t)
+// What the item of the next tests asks for, and what each of its two parts does.
+const (
+	wantsBoth = "Double gives back what it gets. It should give back twice that, and Quadruple four times."
+	wantsOne  = "Double(n) is n+n for every int."
+	wantsTwo  = "There is a Quadruple(n), which is four times n. It calls Double."
+	inTwo     = `[{"title": "Double doubles", "wants": "` + wantsOne + `"}, {"title": "Quadruple", "wants": "` + wantsTwo + `", "after": [1]}]`
+)
+
+// tooBig has the person of a problem without tasks add an item, doubles, which an agent
+// gets to write its tests. names has whoever has it give it back in parts.
+func (p *realDesk) tooBig(agent string) (names func(agent, parts, why string)) {
+	p.t.Helper()
 	p.repository("  lockAfterAttacks: 1\n")
 	p.commit("An app")
 	p.must("open", "-problem", "app", "-repo", p.clone, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
-	claude, gemini := p.signIn("claude-code", "claude-opus-5"), p.signIn("antigravity", "gemini-3.8-pro")
-	const (
-		wants    = "Double gives back what it gets. It should give back twice that, and Quadruple four times."
-		wantsOne = "Double(n) is n+n for every int."
-		wantsTwo = "There is a Quadruple(n), which is four times n. It calls Double."
-	)
-	p.must("add", "-problem", "app", "-task", "doubles", "-title", "Double and Quadruple", "-wants", wants, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
+	p.must("add", "-problem", "app", "-task", "doubles", "-title", "Double and Quadruple", "-wants", wantsBoth, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
+	p.task = "doubles"
+	if out := p.must("work", "-problem", "app", "-config", agent); !strings.HasPrefix(out, "You hold task doubles of problem app, to write its tests.") {
+		p.t.Fatalf("the item to write tests for:\n%s", out)
+	}
+	return func(agent, parts, why string) {
+		p.t.Helper()
+		if out := p.must("release", "-task", "doubles", "-parts", p.file("parts.json", parts), "-note", why, "-config", agent); !strings.HasPrefix(out, "Gave task doubles back.") {
+			p.t.Fatalf("release says %q", out)
+		}
+		if ts := p.wants(desk.StateNoLock, desk.NeedsSplit); ts.Attention[0].Turn != desk.TurnJudge {
+			p.t.Fatalf("a person is asked at once: %+v", ts.Attention)
+		}
+	}
+}
 
-	// The agent that gets it finds it too big, and nobody else does while the question
-	// is open.
-	if out := p.must("work", "-problem", "app", "-config", claude); !strings.HasPrefix(out, "You hold task doubles of problem app, to write its tests.") {
-		t.Fatalf("the item to write tests for:\n%s", out)
-	}
-	parts := p.file("parts.json", `[{"title": "Double doubles", "wants": "`+wantsOne+`"}, {"title": "Quadruple", "wants": "`+wantsTwo+`", "after": [1]}]`)
-	if out := p.must("release", "-task", "doubles", "-parts", parts, "-note", "Two functions, each with tests of its own.", "-config", claude); !strings.HasPrefix(out, "Gave task doubles back.") {
-		t.Fatalf("release says %q", out)
-	}
-	asked := p.wants(desk.StateNoLock, desk.NeedsSplit).Attention[0].Note
-	geminiGets := p.waits(gemini)
+// A person can say yes to the parts of an item before an agent does, and whoever waits for
+// work gets the first one at that.
+func TestDeskYesToParts(t *testing.T) {
+	t.Parallel()
+	p := newRealDesk(t)
+	claude, gemini := p.signIn("claude-code", "claude-opus-5"), p.signIn("antigravity", "gemini-3.8-pro")
+	names := p.tooBig(claude)
+	names(claude, inTwo, "Two functions, each with tests of its own.")
+	asked := p.status().Attention[0].Note
+	p.advance(time.Minute)
+	s := p.seat("work", "-problem", "app", "-only", "tests", "-wait", "1h", "-config", gemini)
+	s.rest()
+	p.sees("antigravity", "waits for work")
 	if out := p.must("tasks", "-problem", "app", "-guest", p.desk.URL); !strings.Contains(out, "\n  doubles  Double and Quadruple\n      1. Double doubles\n         "+wantsOne+"\n      2. Quadruple (after 1)\n         "+wantsTwo+"\n") {
 		t.Fatalf("what the person says yes to:\n%s", out)
 	}
 	if out := p.must("say", "-problem", "app", "-answers", asked, "-text", "Yes.", "-token-file", p.owner(), "-desk", p.desk.URL); !strings.Contains(out, "double-doubles") {
 		t.Fatalf("saying yes says %q", out)
 	}
+	if err := s.ends(); err != nil || !strings.Contains(s.out.String(), "You hold task double-doubles of problem app, to write its tests.") {
+		t.Fatalf("whoever waited gets %v\n%s%s", err, s.out.String(), s.log.String())
+	}
 	p.wants(desk.StateInParts)
+	if out := p.must("tasks", "-problem", "app", "-guest", p.desk.URL); !strings.Contains(out, "\nToo big for one change, so made in parts:\n  doubles  Double and Quadruple\n      double-doubles: waiting for a lock\n      quadruple: waits for double-doubles\n") {
+		t.Fatalf("the board says\n%s", out)
+	}
+}
+
+// An item that is too big for one change goes the whole way, too, and the person has
+// nothing to do but to merge. The agent that gets it to write its tests names the parts
+// that it would make it in, and the other one, on another model, says whether to: first no,
+// since nobody asked for one of them, and then yes. Each part is a task of its own then,
+// with its own tests, attack and change, and both agents take whatever there is to do.
+// Nobody gets the second part before the first is on the main branch, and once both are,
+// the item is done.
+func TestDeskItemInParts(t *testing.T) {
+	t.Parallel()
+	p := newRealDesk(t)
+	claude, gemini := p.signIn("claude-code", "claude-opus-5"), p.signIn("antigravity", "gemini-3.8-pro")
+	names := p.tooBig(claude)
+
+	// judges has gemini, which waited, say what it is told to, once it has read the parts.
+	judges := func(gets func(says ...string) string, says string, change ...string) string {
+		t.Helper()
+		gets("Judge the parts that an agent would make item doubles of problem app in; 1 item with parts waits for you.\n", "\nAsked for: "+wantsBoth+"\n")
+		p.sees("antigravity", "judges the parts that an agent would make doubles in")
+		out := p.must("work", "-problem", "app", "-config", gemini) // it asks again, and gets the same
+		_, line, _ := strings.Cut(out, "\n  flyerbase desk split ")
+		line, _, _ = strings.Cut(line, "\n")
+		return p.must(append([]string{"split"}, words(t, strings.NewReplacer(append(change, "WHY", says)...).Replace(line))...)...)
+	}
+	geminiGets := p.waits(gemini)
+	names(claude, `[{"title": "Double doubles", "wants": "`+wantsOne+`"}, {"title": "A page for it", "wants": "It has a field for the number."}]`, "It has two functions, and people want to see them.")
+	claudeGets := p.waits(claude)
+	if out := judges(geminiGets, "Nobody asked for a page, and Quadruple is missing.", "-agrees", "-disagrees"); out != "Item doubles of problem app goes to whoever writes its tests next, who reads what you said.\n" {
+		t.Fatalf("a no says %q", out)
+	}
+	claudeGets("You hold task doubles of problem app, to write its tests.", "\n    They would have made it in these parts:\n    1. Double doubles\n        "+wantsOne+"\n    2. A page for it\n",
+		"\n    An agent on another model (gemini-3.8-pro) judged those, and said no: Nobody asked for a page, and Quadruple is missing.\n")
+	geminiGets = p.waits(gemini)
+	names(claude, inTwo, "Two functions, each with tests of its own.")
+	if out := judges(geminiGets, "They are all of it, and Quadruple calls Double."); out != "Item doubles of problem app is made in parts now, and each is a task of its own: double-doubles and quadruple.\n" {
+		t.Fatalf("a yes says %q", out)
+	}
+	if ts := p.wants(desk.StateInParts); ts.Split.Agreed.Agent != "client:antigravity:bob" || ts.Split.Agreed.Says != "They are all of it, and Quadruple calls Double." {
+		t.Fatalf("the board has the yes as %+v", ts.Split.Agreed)
+	}
 
 	// goes has a part go the whole way, from the draft in dir: author writes its tests,
 	// other attacks them and makes the change, and the person merges it.
@@ -822,8 +883,15 @@ func TestDeskItemInParts(t *testing.T) {
 	}
 
 	p.task = "double-doubles"
-	dir := geminiGets("You hold task double-doubles of problem app, to write its tests.", "\nAsked for: "+wantsOne+"\n", "\nPart of: Double and Quadruple (doubles), which is too big for one change",
-		"\nWhat they are for together: "+wants+"\n", "\n- Double doubles (double-doubles): this task\n- Quadruple (quadruple): after Double doubles\n")
+	p.advance(time.Minute)
+	dir := filepath.Join(t.TempDir(), "first")
+	out := p.must("work", "-problem", "app", "-dir", dir, "-config", gemini)
+	for _, want := range []string{"You hold task double-doubles of problem app, to write its tests.", "\nAsked for: " + wantsOne + "\n", "\nPart of: Double and Quadruple (doubles), which is too big for one change",
+		"\nWhat they are for together: " + wantsBoth + "\n", "\n- Double doubles (double-doubles): this task\n- Quadruple (quadruple): after Double doubles\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("the first part:\n%s\nwant in it %q", out, want)
+		}
+	}
 	goes(1, gemini, claude, dir, doubles, "TestDouble", "double_test.go", calc("2 * n"), calc("4"), calc("0"), calc("n + 1"))
 
 	// Nobody gets the second part before the first one has merged.
@@ -831,7 +899,7 @@ func TestDeskItemInParts(t *testing.T) {
 	if _, _, err := p.run("work", "-problem", "app", "-only", "tests", "-config", claude); err == nil {
 		t.Fatal("the second part goes out before the first one is there")
 	}
-	claudeGets := p.waits(claude)
+	claudeGets = p.waits(claude)
 	merges(1)
 	p.task = "quadruple"
 	dir = claudeGets("You hold task quadruple of problem app, to write its tests.", "\n- Double doubles (double-doubles): done\n- Quadruple (quadruple): this task, after Double doubles\n")

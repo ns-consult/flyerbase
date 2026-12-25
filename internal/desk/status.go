@@ -261,7 +261,7 @@ type TaskStatus struct {
 
 	created time.Time
 	// madeBy is who said yes to its item's parts, if it is one.
-	madeBy *Agreed
+	madeBy *Decision
 	// passing is the hand-in that a verified or merged task was done with, and
 	// verdict the checker's on it, if one counts.
 	passing *dataapi.Doc
@@ -363,15 +363,21 @@ func (f FailedCheck) String() string {
 	return f.Check + ": " + f.Detail
 }
 
-// TurnWriter is whose turn it is where an agent that writes tests takes a task
-// from here: desk_write_next hands it out.
-const TurnWriter = "writer"
+// Whose turn it is where a task needs an agent, and no person.
+const (
+	// TurnWriter: one that writes its tests takes it from here. desk_write_next hands
+	// it out.
+	TurnWriter = "writer"
+	// TurnJudge: one says whether to make it in the parts that another one named.
+	// desk_work_next hands them out.
+	TurnJudge = "judge"
+)
 
 // Attention is why a task needs somebody, and what would fix it.
 type Attention struct {
 	Reason string `json:"reason"`
-	// Turn is TurnWriter while an agent may still come and fix it. Without it,
-	// it needs a person.
+	// Turn is TurnWriter or TurnJudge while an agent may still come and fix it.
+	// Without it, it needs a person.
 	Turn   string `json:"turn,omitempty"`
 	Detail string `json:"detail"`
 	Fix    string `json:"fix,omitempty"`
@@ -399,8 +405,8 @@ func (ts TaskStatus) forPerson(reasons ...string) bool {
 	})
 }
 
-// Needs are the reasons that a task needs a person, each one once, and
-// TurnWriter if an agent may still come and write its tests.
+// Needs are the reasons that a task needs a person, each one once, and whose turn it
+// is if an agent may still come (TurnWriter, TurnJudge).
 func (ts TaskStatus) Needs() (reasons []string, turn string) {
 	for _, a := range ts.Attention {
 		switch {
@@ -475,7 +481,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	if err != nil {
 		return nil, nil, err
 	}
-	b.attackers, b.readers, b.judges = having(there, now, DoingAttack), having(there, now, DoingRead), having(there, now, DoingJudge)
+	b.attackers, b.readers, b.judges, b.splitters = having(there, now, DoingAttack), having(there, now, DoingRead), having(there, now, DoingJudge), having(there, now, DoingSplit)
 	b.writers = p.awaiting(there, now)
 	var docs [2][]dataapi.Doc
 	for i, collection := range []string{"leases", "releases"} {
@@ -518,8 +524,8 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	releases, writes := map[string][]Release{}, map[string][]Release{}
 	for _, doc := range docs[1] {
 		r := releaseOf(doc)
-		if len(r.Parts) > 0 && b.agreed == nil {
-			if b.agreed, err = d.agreed(ctx, p.id); err != nil {
+		if len(r.Parts) > 0 && b.decided == nil {
+			if b.decided, err = d.decisions(ctx, p.id); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -573,8 +579,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		// when the desk does: a lapsed lease's tokens count until its
 		// release shows, and then only the release's.
 		ended := slices.Concat(releases[id], writes[id])
-		ts.Tokens = spent(leases[id], ended) + attackTokens(attacks[id]) + readingTokens(b.readings, id)
-		ts.Untold = untold(ended, attacks[id], b.readings, id)
+		judging, silent := decisionTokens(b.decided, id)
+		ts.Tokens = spent(leases[id], ended) + attackTokens(attacks[id]) + readingTokens(b.readings, id) + judging
+		ts.Untold = untold(ended, attacks[id], b.readings, id) + silent
 		ts.State = ts.state(handins[id], verdicts)
 		if ts.PartOf, ts.After = str(t.Data, "partOf"), strs(t.Data, "after"); ts.PartOf != "" {
 			ts.madeBy = b.madeBy(id)
@@ -612,7 +619,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 				ts.Released = &Released{Commit: c, At: timeOf(t.Data, "releasedAt")}
 			}
 		}
-		ts.Split = b.splitOf(ts, writes[id])
+		ts.Split = b.splitOf(p, ts, writes[id])
 		if ts.passing != nil {
 			ts.Approved = b.approved[lastSegment(ts.passing.Path)]
 			ts.Held = b.held(id, lastSegment(ts.passing.Path))

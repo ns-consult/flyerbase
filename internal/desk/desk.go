@@ -254,6 +254,9 @@ type Release struct {
 	StartedAt time.Time `json:"startedAt,omitzero"`
 	At        time.Time `json:"at"`
 
+	// decided is what was said to Parts. Only a writer's brief fills it in.
+	decided *Decision
+
 	id string // the release's document id, which is its lease's: task-nanos
 	// logged is when the log recorded it, and At by the desk's clock.
 	logged time.Time
@@ -646,8 +649,8 @@ func (d *Desk) releases(ctx context.Context, problemID string) ([]Release, error
 }
 
 // affords refuses new work once the problem has spent its budget: with those
-// who have or had its tasks, with those who attacked its tests, and with those
-// who read its changes.
+// who have or had its tasks, with those who attacked its tests, with those who read
+// its changes, and with those who judged what others found or named.
 func (d *Desk) affords(ctx context.Context, p problem, held map[string]Lease, releases []Release) error {
 	if p.budget <= 0 {
 		return nil
@@ -660,7 +663,15 @@ func (d *Desk) affords(ctx context.Context, p problem, held map[string]Lease, re
 	if err != nil {
 		return err
 	}
-	return p.within(spent(slices.Collect(maps.Values(held)), releases) + attackTokens(attacks) + readingTokens(readings, ""))
+	var judging int64
+	if slices.ContainsFunc(releases, func(r Release) bool { return len(r.Parts) > 0 }) {
+		decided, err := d.decisions(ctx, p.id)
+		if err != nil {
+			return err
+		}
+		judging, _ = decisionTokens(decided, "")
+	}
+	return p.within(spent(slices.Collect(maps.Values(held)), releases) + attackTokens(attacks) + readingTokens(readings, "") + judging)
 }
 
 // within refuses new work once n tokens are all that the problem's budget has.

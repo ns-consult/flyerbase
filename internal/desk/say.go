@@ -239,10 +239,18 @@ func (d *Desk) Say(ctx context.Context, c Caller, problemID string, s Saying) (S
 		}
 		return out, err
 	}
-	if yes != nil {
-		return d.makeInParts(ctx, p, *yes, n, to)
+	if yes == nil {
+		return d.say(ctx, p, n, asked)
 	}
-	return d.say(ctx, p, n, asked)
+	item, _, err := d.toSplit(ctx, p, *yes, to)
+	if err != nil {
+		return Said{}, err
+	}
+	parts, err := d.makeInParts(ctx, p, *yes, item, to, &voice{note: &n, by: map[string]any{"person": n.Holder}, at: n.At})
+	if err != nil {
+		return Said{}, err
+	}
+	return Said{Note: n, New: true, Parts: parts}, nil
 }
 
 // write is what puts a note on a problem's board. It gives the note its id.

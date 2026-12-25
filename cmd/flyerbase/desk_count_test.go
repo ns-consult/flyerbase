@@ -131,10 +131,12 @@ func TestDeskCountsEachKind(t *testing.T) {
 			desk.ReadIn{Problem: "pilot", Handin: "t1-7", Says: "It holds.", Tokens: 250}},
 		{desk.WorkJudge, "pilot", []string{"judge"}, []string{"judge", "-problem", "pilot", "-spec", "t1-7-0123456789abcdef", "-agrees", "-text", "It asks for that."},
 			desk.JudgeIn{Problem: "pilot", Spec: "t1-7-0123456789abcdef", Agrees: true, Says: "It asks for that.", Tokens: 250}},
+		{desk.WorkSplit, "pilot", []string{"work", "-only", "split"}, []string{"split", "-problem", "pilot", "-split", "s0-7", "-agrees", "-text", "It is all of it."},
+			desk.SplitIn{Problem: "pilot", Split: "s0-7", Agrees: true, Says: "It is all of it.", Tokens: 250}},
 	}
 	for _, k := range kinds {
 		for _, asks := range [][]string{k.asks, {"work"}} {
-			t.Run(k.name+" from "+asks[0], func(t *testing.T) {
+			t.Run(k.name+" from "+strings.Join(asks, " "), func(t *testing.T) {
 				w := newDeskWorld(t)
 				w.login()
 				w.gives(k.name)

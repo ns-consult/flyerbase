@@ -54,12 +54,13 @@ Working tasks, through the desk's MCP tools:
              take whatever brings the problem on most of what you may do, and
              print what it is and how to go about it: a spec to attack, as
              review gives, a change to read, as read does, an objection to
-             one to judge, as judge does, a task to make its change, as next
-             does, or one that needs tests, as write does. A task that you
-             hold comes back first. -only names the kinds that you want:
-             judge, attack, read, change and tests. -dir and -skip are as for
-             these commands, and while there is no work, -wait stays for up to
-             that long, until there is some
+             one to judge, as judge does, the parts of an item to judge, for
+             split, a task to make its change, as next does, or one that needs
+             tests, as write does. A task that you hold comes back first.
+             -only names the kinds that you want: judge, attack, split, read,
+             change and tests. -dir and -skip are as for these commands, and
+             while there is no work, -wait stays for up to that long, until
+             there is some
   problems   list the problems you can see
   brief      -problem P -task T: print a task's brief
   next       -problem P [-dir DIR] [-wait DURATION]: take a task, and print
@@ -200,6 +201,15 @@ family than whoever objected:
              words beside the objection. Nobody changes them afterwards.
              -file - reads the text from standard input
 
+Judging the parts that an agent would make an item in, for one on a model of
+another family:
+  split      -problem P -split S -agrees|-disagrees -text TEXT | -file FILE
+             [-tokens N]: say whether to make the item in the parts that work
+             gave you, by their id. If you agree, each is a task of its own at
+             once. If you don't, the item goes to whoever writes its tests
+             next, who reads what you say. Nobody changes it afterwards.
+             -file - reads the text from standard input
+
 Writing tests, for an agent that does that:
   write      -problem P [-dir DIR] [-wait 1h]: take a task that has no tests
              yet, or that needs better ones, and print what is asked for and
@@ -263,9 +273,9 @@ login flags:
 Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
 directory), written readable by you alone. The task commands, say, locks,
-card, review, attack, read, judge, write and publish take -json to print the
-answer as JSON; the task commands that only read, locks and card take -guest
-URL to read a desk's public problems without signing in.
+card, review, attack, read, judge, split, write and publish take -json to
+print the answer as JSON; the task commands that only read, locks and card
+take -guest URL to read a desk's public problems without signing in.
 
 Connect Claude Code with:
   claude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"
@@ -438,6 +448,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.read(rest)
 	case "judge":
 		return d.judge(rest)
+	case "split":
+		return d.split(rest)
 	case "write":
 		return d.write(rest)
 	case "work":

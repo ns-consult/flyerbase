@@ -166,7 +166,7 @@ func needTests(tasks []TaskStatus, task string) bool {
 // in front, and says what keeps the other open ones from them.
 func (b *board) forWriter(c Caller, tasks []TaskStatus) ([]candidate, tally) {
 	var cands []candidate
-	var writing, yours, inParts, later, person, waiting, ready int
+	var writing, yours, inParts, judged, later, person, waiting, ready int
 	for _, ts := range tasks {
 		switch {
 		case ts.Status != "open", ts.State == StateMerged:
@@ -180,6 +180,8 @@ func (b *board) forWriter(c Caller, tasks []TaskStatus) ([]candidate, tally) {
 			cands = append(cands, candidate{task: ts.Task, what: ForTests, created: ts.created})
 		case ts.later:
 			later++
+		case ts.Split != nil && ts.waitsForYes(ts.Split.Question) && !ts.forPerson(NeedsSplit):
+			judged++
 		case ts.forPerson(NeedsSpec, NeedsSpecFix, NeedsOverAttempts, NeedsAnswer, NeedsSplit, NeedsOtherTask):
 			person++
 		case ts.State == StateNoLock:
@@ -203,6 +205,7 @@ func (b *board) forWriter(c Caller, tasks []TaskStatus) ([]candidate, tally) {
 	kept.count(writing, "has somebody on its tests", "have somebody on their tests")
 	kept.count(yours, "has tests that you called wrong, so somebody else writes the next version", "have tests that you called wrong, so somebody else writes the next versions")
 	kept.count(inParts, "is made in parts", "are made in parts")
+	kept.count(judged, "waits for another agent to judge its parts", "wait for other agents to judge their parts")
 	kept.count(later, "needs another task to merge first", "need another task to merge first")
 	kept.count(person, "needs a person", "need a person")
 	kept.count(waiting, "has tests that wait to be attacked, checked or locked", "have tests that wait to be attacked, checked or locked")
@@ -329,7 +332,7 @@ func (b *board) writersTurn(ts *TaskStatus, needs []Attention, tries, writes []R
 	if len(ts.toWrite) == 0 {
 		return needs
 	}
-	if ask, stuck := b.stuck(ts, tries, writes, p); stuck {
+	if ask, stuck := b.stuck(ts, tries, writes, p, now); stuck {
 		ts.toWrite, ts.later = nil, len(ask) == 0
 		return append(rest, ask...)
 	}
@@ -362,7 +365,7 @@ func (b *board) writersTurn(ts *TaskStatus, needs []Attention, tries, writes []R
 
 // stuck says that another writer can't help a task, and what a person has to do
 // then: nothing while it only waits for another task to merge.
-func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem) ([]Attention, bool) {
+func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem, now time.Time) ([]Attention, bool) {
 	newest, drafted := b.newest[ts.Task]
 	// What the last writer said holds until there is another version.
 	if n := len(writes); n > 0 && (!drafted || writes[n-1].logged.After(bornAt(newest))) {
@@ -373,9 +376,14 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem) ([]Att
 			for i, part := range last.Parts {
 				titles = append(titles, fmt.Sprintf("%d. %s%s", i+1, part.Title, afterText(part.After)))
 			}
-			return []Attention{{Reason: NeedsSplit, Note: asked.ID,
-				Detail: fmt.Sprintf("Whoever was to write its tests finds it too big for one change, and would make it in %d parts: %s%s", len(titles), strings.Join(titles, ", "), last.note()),
-				Fix:    fmt.Sprintf("Say yes on the problem's page, or with flyerbase desk say -problem %s -answers %s -text yes, and each part is a task of its own. Or answer what should be different: its tests go out to be written again then, with what you said.", p.id, asked.ID)}}, true
+			need := Attention{Reason: NeedsSplit, Note: asked.ID,
+				Detail: fmt.Sprintf("Whoever was to write its tests finds it too big for one change, and would make it in %d parts: %s%s", len(titles), strings.Join(titles, ", "), last.note())}
+			if b.byAgents(p, writes) && b.judgeComes(ts.Task, asked.At, now) {
+				need.Turn = TurnJudge
+			} else {
+				need.Fix = fmt.Sprintf("Say yes on the problem's page, or with flyerbase desk say -problem %s -answers %s -text yes, and each part is a task of its own. Or answer what should be different: its tests go out to be written again then, with what you said.", p.id, asked.ID)
+			}
+			return []Attention{need}, true
 		case asked.open():
 			return []Attention{{Reason: NeedsAnswer, Detail: "Whoever was to write its tests asks: " + inShort(asked.Text), Note: asked.ID,
 				Fix: answerIt(p.id, asked.ID) + " Its tests go out to be written again then, with the answer."}}, true

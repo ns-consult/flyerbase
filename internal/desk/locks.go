@@ -410,9 +410,11 @@ type board struct {
 	// notes are what stands on the problem's board, newest first, with every
 	// question that is open. Only the status feed fills them in.
 	notes []Note
-	// agreed are who said yes to making an item in parts, by the release that names
-	// those. Only the status feed fills them in.
-	agreed map[string]*Agreed
+	// decided are who said yes or no to making an item in parts, by the release that
+	// names those, and splitters the agents that have such parts to judge, by the item.
+	// Only the status feed fills them in.
+	decided   map[string]*Decision
+	splitters map[string][]presence
 	// approved are the changes that the problem's owner has approved for a
 	// release, and takenBack those that the main branch had and took back, by their
 	// hand-ins. Only the status feed fills them in.
