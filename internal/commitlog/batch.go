@@ -110,9 +110,10 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 		}
 		var apiErr *jetstream.APIError
 		if errors.As(err, &apiErr) {
-			// An earlier attempt may have committed with its ack lost; the
-			// retry then trips over its own message ids or preconditions.
-			if attempt > 0 || busy > 0 {
+			// An unanswered earlier attempt may have committed; the retry
+			// then trips over its own message ids or preconditions. If all
+			// were refused, none did (see AppendKeyed).
+			if uncertain {
 				seqs, ok, err := l.batchLanded(ctx, writes)
 				if err != nil {
 					return nil, outcome(uncertain, err)
@@ -161,9 +162,12 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 			if isFull(err) {
 				return nil, outcome(uncertain, fmt.Errorf("%w: %w", ErrFull, err))
 			}
-			return nil, err
+			if lastErr = refusal(err); errors.Is(lastErr, ErrBusy) {
+				continue
+			}
+			return nil, outcome(uncertain, err)
 		}
-		lastErr, uncertain = err, uncertain || !unsent(err)
+		lastErr, uncertain = refusal(err), uncertain || !unsent(err)
 	}
 	return nil, outcome(uncertain, lastErr)
 }
