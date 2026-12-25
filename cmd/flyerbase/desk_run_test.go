@@ -409,8 +409,12 @@ func goes(t *testing.T, dir string) {
 }
 
 const (
+	// rests has an agent wait for a moment. The bash of a Mac, 3.2, passes over a Ctrl-C that
+	// comes just when a program has ended that it runs, and hears each one while it is at
+	// wait. So an agent also says without a program that it can be stopped from then on.
+	rests = "sleep 0.02 & wait $!"
 	// untilItGoes has an agent say that it began, and wait until the test lets it go on.
-	untilItGoes = "touch ../began; while [ ! -e ../go ]; do sleep 0.02; done\n"
+	untilItGoes = ": > ../began; while [ ! -e ../go ]; do " + rests + "; done\n"
 	// handsIn has it hand in the change for task t1, which gets it through with that.
 	handsIn = "flyerbase desk handin -task t1 -pr https://github.com/acme/app/pull/7\n"
 	// unread is how a line on an agent ends that wasn't through.
