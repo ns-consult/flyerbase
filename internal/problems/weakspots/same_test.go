@@ -69,10 +69,11 @@ func TestFact(t *testing.T) {
 	}{
 		{"one text", texts("boards"), nil, `always "boards"`, 3},
 		{"one text, others too", texts("boards"), texts("boards", "a", "b"), `always "boards" | "a", "b"`, 7},
-		{"one text, many others", texts("boards"), texts("a", "b", "c", "d"), `always "boards" | "a", "b", "c", …`, 7},
+		{"one text, many others", texts("boards"), texts("d", "b", "c", "a"), `always "boards" | "a", "b", "c", …`, 7},
 		{"the same in other tests", texts("boards"), texts("boards"), `always "boards"`, 3},
 		{"two texts", texts("a", "b"), nil, `only ever "a" or "b"`, 2},
-		{"three texts", texts("a", "b", ""), nil, `only ever "a", "b" or ""`, 1},
+		{"three texts", texts("b", "a", ""), nil, `only ever "", "a" or "b"`, 1},
+		{"texts and numbers", texts("b", "10", "a", "9"), nil, `only ever 9, 10, "a" or "b"`, 1},
 		{"a text never set", texts(""), texts("a"), "never set, unset", 0},
 		{"made up, of one length and few characters", texts(many...), nil, "always 4 characters long and only made of a-z", 1},
 		{"made up, and others have more", texts(many...), texts("a-B", "x"), `always 4 characters long and only made of a-z | 1 to 3 long, also "-" and A-Z`, 5},
@@ -81,7 +82,7 @@ func TestFact(t *testing.T) {
 		{"made up, of any length and characters", texts(append([]string{"-"}, many...)...), nil, "", 0},
 		{"one number", one(7), nil, "always 7", 3},
 		{"a number never set", one(0), one(0, 1), "never set, unset", 0},
-		{"two numbers", one(0, 2.5), one(3), "only ever 0 or 2.5 | 3", 6},
+		{"two numbers", one(10, 2.5), one(30, 4), "only ever 2.5 or 10 | 4, 30", 6},
 		{"many numbers", one(1, 2, 3, 4, 5, 6), nil, "", 0},
 		{"many numbers, others outside them", one(1, 2, 3, 4, 5, 6), one(-1, 4), "1 to 6 | -1 to 4", 5},
 		{"many numbers, others among them", one(1, 2, 3, 4, 5, 6), one(2, 4), "", 0},
@@ -97,7 +98,7 @@ func TestFact(t *testing.T) {
 		{"not always nil", is(probe.Nil, probe.Set), nil, "", 0},
 		{"never nil", is(probe.Set), is(probe.Nil), "", 0},
 		{"types", typ("string"), typ("string"), "", 0},
-		{"types, others more", typ("string", "map[string]interface {}"), typ("[]interface {}"), "only ever string or map[string]any | []any", 5},
+		{"types, others more", typ("string", "map[string]interface {}"), typ("[]interface {}"), "only ever map[string]any or string | []any", 5},
 	} {
 		got := ""
 		s, ok := fact(c.mine, c.other)
@@ -140,6 +141,8 @@ func TestCompare(t *testing.T) {
 			at("a.go F name", texts("fixed")),
 			at("a.go F lang", texts("de")),
 			at("a.go F id", texts(id)),
+			at("a.go F from", texts("b", "a")),
+			at("a.go F to", texts("a", "b")),
 			at("a.go E x", texts("first")),
 		)
 	}
@@ -152,6 +155,8 @@ func TestCompare(t *testing.T) {
 		`a.go E x: always "first"`,
 		`a.go F lang: always "de" (other tests: "en")`,
 		`a.go F name: always "fixed"`,
+		// Their values came in another order, which is no difference.
+		`a.go F from, to: only ever "a" or "b"`,
 		// Each run made up another one, so there are more than those three.
 		`a.go F id: always 4 characters long and only made of a-z`,
 		`a.go F env.Name, env.Session.ID: always "s"`,

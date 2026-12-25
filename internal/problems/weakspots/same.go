@@ -102,6 +102,7 @@ func fact(mine, other *probe.Shape) (Same, bool) {
 	if other == nil {
 		other = &probe.Shape{Min: mine.Min, Max: mine.Max}
 	}
+	mine, other = inOrder(mine), inOrder(other)
 	switch mine.Of {
 	case probe.OfNil:
 		return Same{Is: neverSet, Unset: true}, !slices.Contains(mine.Values, probe.Set)
@@ -113,6 +114,28 @@ func fact(mine, other *probe.Shape) (Same, bool) {
 		return length(mine, other)
 	}
 	return value(mine, other)
+}
+
+// inOrder is a shape with its numbers from the least to the most, and then its
+// texts from A to Z. The order that they came in says nothing: a test that goes
+// through a map has another one in each run, as have packages whose tests run
+// at the same time.
+func inOrder(s *probe.Shape) *probe.Shape {
+	out := *s
+	out.Values = slices.SortedFunc(slices.Values(s.Values), func(a, b string) int {
+		x, noX := strconv.ParseFloat(a, 64)
+		y, noY := strconv.ParseFloat(b, 64)
+		switch {
+		case noX == nil && noY == nil:
+			return cmp.Compare(x, y)
+		case noX == nil:
+			return -1
+		case noY == nil:
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	return &out
 }
 
 const neverSet = "never set"
