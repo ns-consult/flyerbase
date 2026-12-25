@@ -61,7 +61,7 @@ func TestDeskCountsTokens(t *testing.T) {
 	w.inSession(oneSession)
 	sent := func(want any) {
 		t.Helper()
-		if got := w.lastCall().in; got != want {
+		if got := w.lastCall().in; !reflect.DeepEqual(got, want) {
 			t.Errorf("the desk got %+v; want %+v", got, want)
 		}
 	}
@@ -212,7 +212,7 @@ func TestDeskCountGoesWithout(t *testing.T) {
 			}
 			w.must("heartbeat", "-task", "t1")
 			out := w.must("release", "-task", "t1", "-why", "other")
-			if out != "Gave task t1 back.\n" || w.lastCall().in != any(desk.ReleaseIn{Task: "t1", Why: "other"}) || w.asked(desk.ToolHeartbeat, desk.HeartbeatIn{Task: "t1"}) != 1 {
+			if out != "Gave task t1 back.\n" || !reflect.DeepEqual(w.lastCall().in, desk.ReleaseIn{Task: "t1", Why: "other"}) || w.asked(desk.ToolHeartbeat, desk.HeartbeatIn{Task: "t1"}) != 1 {
 				t.Errorf("printed %q, and the desk got %+v", out, w.calls)
 			}
 			if (len(w.slept) > 0) != c.waits {

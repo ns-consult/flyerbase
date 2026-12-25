@@ -60,6 +60,12 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 			later := bare
 			later.Demo = &desk.Demo{Watch: bare.Demo.Watch, Before: bare.Demo.Before, After: &problems.Shown{Result: "pass", Printed: "> double 3\n6", Cut: true}}
 			out.Changes = []desk.Change{bare, later}
+		case "split":
+			part, alone := bare, bare
+			part.Whole = []desk.Whole{{Task: "s0", Title: "Read \x1b[2Jlogs", Parts: []desk.PartOf{{Task: "s1", Title: "Read one"}, {Task: "s4", Title: "Four", This: true}, {Task: "s2", Title: "Show \x1bit"}}},
+				{Task: "s4", Title: "Four", Parts: []desk.PartOf{{Task: "s5", Title: "Five"}, {Task: "c1", Title: "One", This: true}}}}
+			alone.Whole = []desk.Whole{{Task: "s8", Title: "Eight", Parts: []desk.PartOf{{Task: "c1", Title: "One", This: true}}}}
+			out.Changes = []desk.Change{part, alone}
 		case "reviewed":
 			out.Changes = []desk.Change{bare, bare}
 		case "read":

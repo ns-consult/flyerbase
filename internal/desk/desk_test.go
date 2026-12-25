@@ -648,7 +648,8 @@ func TestClip(t *testing.T) {
 
 // lagging stands in for a projection that is behind the log: it answers
 // the next plain read of a path, or the next query that returns it, with
-// an older copy, or a plain read with a 404 when the copy is nil.
+// an older copy, or a plain read with a 404 when the copy is nil. A query that
+// waits for the log gets what is in there.
 type lagging struct {
 	mu      sync.Mutex
 	gets    map[string][]byte
@@ -701,9 +702,13 @@ func (l *lagging) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		var q struct {
-			Collection string `json:"collection"`
+			Collection  string `json:"collection"`
+			Consistency string `json:"consistency"`
 		}
 		_ = json.Unmarshal(body, &q)
+		if q.Consistency == dataapi.ConsistencyStrong {
+			break
+		}
 		rec := httptest.NewRecorder()
 		l.api.ServeHTTP(rec, r)
 		var res map[string]any

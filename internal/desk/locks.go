@@ -380,7 +380,7 @@ func (c card) entry(spec dataapi.Doc, taskTitle, person string) QueueCard {
 
 // board is what the desk knows of a problem's specs, cards and locks.
 type board struct {
-	tasks   map[string]dataapi.Doc
+	tree
 	newest  map[string]dataapi.Doc   // task -> its newest spec, of those that aren't aside
 	specs   map[string]dataapi.Doc   // spec id -> spec
 	cards   map[string][]card        // spec id -> its cards, newest first
@@ -410,6 +410,9 @@ type board struct {
 	// notes are what stands on the problem's board, newest first, with every
 	// question that is open. Only the status feed fills them in.
 	notes []Note
+	// agreed are who said yes to making an item in parts, by the release that names
+	// those. Only the status feed fills them in.
+	agreed map[string]*Agreed
 	// approved are the changes that the problem's owner has approved for a
 	// release, and takenBack those that the main branch had and took back, by their
 	// hand-ins. Only the status feed fills them in.
@@ -422,15 +425,13 @@ type board struct {
 // rules look at the problem, and a rule that looks at another document
 // can't filter a query.
 func (d *Desk) board(ctx context.Context, p problem) (*board, error) {
-	b := &board{tasks: map[string]dataapi.Doc{}, newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{},
+	b := &board{newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{},
 		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, joinURL: d.JoinURL, owner: p.owner, lockAfter: p.lockAfter}
 	tasks, err := d.byProblem(ctx, "tasks", p.id)
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range tasks {
-		b.tasks[lastSegment(t.Path)] = t
-	}
+	b.tree = treeOf(tasks)
 	specs, err := d.byProblem(ctx, "specs", p.id)
 	if err != nil {
 		return nil, err
@@ -643,7 +644,7 @@ func (d *Desk) WaitingForCards(ctx context.Context, problemID string) ([]CardWai
 	var out []CardWait
 	for task, spec := range b.newest {
 		id := lastSegment(spec.Path)
-		if str(b.tasks[task].Data, "status") != "open" || len(b.locked[id]) > 0 {
+		if !b.wanted(task) || len(b.locked[id]) > 0 {
 			continue
 		}
 		if cs := b.cards[id]; len(cs) == 0 && len(b.attacks[id]) == 0 || len(cs) > 0 && b.misses(cs[0]) == "" {
@@ -739,8 +740,8 @@ func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (
 	}
 	q := Queue{Problem: problemID, LockAfterAttacks: b.lockAfter, Cards: []QueueCard{}}
 	for task, spec := range b.newest {
-		t, ok := b.tasks[task]
-		if !ok || str(t.Data, "status") != "open" {
+		t := b.tasks[task]
+		if !b.wanted(task) {
 			continue
 		}
 		id := lastSegment(spec.Path)
@@ -814,7 +815,7 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 			}
 		}
 	}
-	if v.State == c.state() && str(b.tasks[c.task].Data, "status") == "open" {
+	if v.State == c.state() && b.wanted(c.task) {
 		busy, err := d.busy(ctx, p, b)
 		if err != nil {
 			return CardView{}, err
@@ -986,6 +987,9 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 				return Confirmed{}, fmt.Errorf("card %s misses %s: wait for the checker's card with everything on it, and confirm that one", c.id, misses)
 			}
 			return Confirmed{}, fmt.Errorf("card %s is out of date: task %s has a newer spec, or the spec a newer card; read the queue again", c.id, c.task)
+		}
+		if b.inParts(c.task) {
+			return Confirmed{}, fmt.Errorf("task %s: %w, and those are tasks of their own: %s", c.task, ErrInParts, listed(b.parts[c.task]))
 		}
 		if was, ok := cards[c.task]; ok {
 			return Confirmed{}, fmt.Errorf("cards %s and %s are both on tests for task %s: lock one of them", was, c.id, c.task)

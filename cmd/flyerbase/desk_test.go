@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -172,7 +173,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolRelease}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ReleaseIn) (*mcp.CallToolResult, desk.ReleaseOut, error) {
 		w.record(req, desk.ToolRelease, in)
 		out := desk.ReleaseOut{Released: true}
-		if in.Why == desk.WhyUnclear {
+		if in.Why == desk.WhyUnclear || len(in.Parts) > 0 {
 			out.Question = "pilot-1"
 		}
 		return nil, out, nil
@@ -596,10 +597,10 @@ func TestDeskTools(t *testing.T) {
 		t.Fatalf("handin %q, %+v", out, w.lastCall())
 	}
 	if out := w.must("release", "-task", "t1", "-why", "too_big", "-note", "split it", "-tokens", "77"); out != "Gave task t1 back.\n" ||
-		w.lastCall().in != (desk.ReleaseIn{Task: "t1", Why: "too_big", Note: "split it", Tokens: 77}) {
+		!reflect.DeepEqual(w.lastCall().in, desk.ReleaseIn{Task: "t1", Why: "too_big", Note: "split it", Tokens: 77}) {
 		t.Fatalf("release %q, %+v", out, w.lastCall())
 	}
-	if out := w.must("release", "-task", "t1", "-why", "unclear", "-note", "Which?"); w.lastCall().in != (desk.ReleaseIn{Task: "t1", Why: "unclear", Note: "Which?"}) ||
+	if out := w.must("release", "-task", "t1", "-why", "unclear", "-note", "Which?"); !reflect.DeepEqual(w.lastCall().in, desk.ReleaseIn{Task: "t1", Why: "unclear", Note: "Which?"}) ||
 		out != "Gave task t1 back. Question pilot-1 on its problem's board asks what it means. The answer comes to you with a later command, and to whoever writes its tests.\n" {
 		t.Fatalf("release %q, %+v", out, w.lastCall())
 	}

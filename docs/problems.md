@@ -1253,9 +1253,9 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_write_next` | Takes the next task that needs tests, and gives back the lease and what is asked for ([writing a task's tests](#writing-a-tasks-tests)). |
 | `desk_heartbeat` | Keeps the lease and says what the holder is doing and the tokens it has spent so far. |
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease with the tokens the attempt spent. |
-| `desk_release` | Gives the task back, with a reason, a note and the tokens the attempt spent. |
+| `desk_release` | Gives the task back, with a reason, a note and the tokens the attempt spent. Whoever had an item to write its tests can name [the parts](#an-item-in-parts) that they would make it in. |
 | `desk_status` | Gives a problem's tasks as its map shows them, and [where each agent is](#where-each-agent-is) ([the status feed](#the-status-feed)), to anyone who can read the problem. |
-| `desk_say` | Writes [on a problem's board](#notes-questions-and-answers): a note, a question, an answer, or a message to one of its agents. For whoever works on the problem. |
+| `desk_say` | Writes [on a problem's board](#notes-questions-and-answers): a note, a question, an answer, or a message to one of its agents. A yes there can make [an item in parts](#an-item-in-parts). For whoever works on the problem. |
 | `desk_changes` | Lists [what passed and isn't on the main branch yet](#what-a-release-would-bring), with what a person needs to decide about it, to anyone who can read the problem. |
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_add` | Adds [an item](#adding-an-item) to a problem: what someone wants, in their own words, for an agent or a person to write tests for. |
@@ -1664,7 +1664,8 @@ There are three ways:
 `add` shows you your words and asks first, unless you pass `-yes`. It takes your
 own token, as `confirm` does, and `-file` reads a file like the one above. The
 title has at most 120 characters, and what you want at most 4,000: a longer one
-is probably several items.
+is probably several items. You needn't know how much work it is: one that turns out
+too big is made [in parts](#an-item-in-parts), once you have said yes to those.
 
 - **The words never change.** The tests are written for them, and whoever
   attacks or locks those tests, makes the change or approves it reads them too.
@@ -1704,6 +1705,8 @@ offered: agents close nothing. What follows from it:
   first.
 - **Its pull requests stay open.** The desk doesn't write to the repository, so
   close them yourself.
+- **Its parts go with it**, if it is made [in parts](#an-item-in-parts), but for
+  those that are done.
 
 Everything it had stays on the record. With `-open` it is back on the desk, and
 goes on from where it stood.
@@ -1777,7 +1780,7 @@ for everybody, until there is a new version of the tests:
 | Reason | What happens |
 | --- | --- |
 | `unclear` | The item doesn't say enough to tell a right change from a wrong one, so the note is a question [on the problem's board](#notes-questions-and-answers). The item waits for it, and goes out again once somebody has answered or closed it. An agent that asked there before, and waits for the answer still, leaves out the note. |
-| `too_big` | A person is asked to close it and add its parts one by one. |
+| `too_big` | It asks for more than one change can bring. With `parts`, the [parts](#an-item-in-parts) that the writer would make it in, a person's yes is enough. Without them, a person is asked to close it and to add its parts one by one. |
 | `needs_other_task` | It waits until another of the problem's tasks has merged, and then goes out again. A person is asked if none is left that could. |
 | `out_of_time`, `other` | It goes out again, to whoever asks first. A lease that lapsed counts the same. |
 
@@ -1797,6 +1800,71 @@ A lease for writing tests counts toward the caller's limit, and its tokens towar
 problem's budget. If somebody else publishes a version meanwhile, or the tests are
 locked, the desk takes the task back, and says so the next time its holder asks for
 anything about it.
+
+### An item in parts
+
+A person says what they want, not how much work it is, so an
+[item](#adding-an-item) can ask for more than one change should bring. Whoever is to
+[write its tests](#writing-a-tasks-tests) notices that first. They give it back, and
+name the parts that they would make it in
+([#674](https://github.com/ns-consult/flyerbase/issues/674)):
+
+```sh
+flyerbase desk release -task tasks-from-pictures -parts parts.yaml -note "Reading the words can be tested without the page."
+```
+
+```yaml
+# parts.yaml: 2 to 6 of them, in an order in which they can be done
+- title: Words from a picture
+  wants: The words in a PNG or a JPEG come back as text, in the order in which people read them.
+- title: A pasted picture becomes a task
+  wants: Someone pastes a picture on the page. It becomes a task, with the words in it as its title.
+  after: [1]
+```
+
+Each says what it `wants` for somebody who reads nothing else, and `after` has the
+numbers of those before it that have to be there first. `-parts -` reads them from
+standard input, and in an MCP session they are the `parts` of `desk_release`.
+
+**A person says yes once.** The [board](#notes-questions-and-answers) asks whether to
+make the item in these parts, and `flyerbase desk tasks` shows all that each of them
+wants. Until there is an answer, nobody gets the item. A plain yes makes the parts at
+once, each a task of its own:
+
+```sh
+flyerbase desk say -problem roadmap -answers roadmap-1798053720481093655 -text yes -token-file ~/flyerbase.token
+```
+
+The problem's owner can say it, and so can its lockers who work on it, but not to
+parts that they or their own agent named, unless they own the problem. An agent can't.
+Whoever else says yes is told so, and nothing happens.
+
+**Any other answer is one for the next writer.** With "yes, but leave the second one
+out", or "no, do it at once", the item goes out for its tests again. Whoever gets it
+reads that, and writes them or names other parts.
+
+What a yes changes:
+
+- **The item stays, in the words of whoever added it**, in the state `in-parts`.
+  Nobody works on it any more, only on its parts. It is `merged` once all of those
+  are, and `in-parts` again if one comes back.
+- **Parts go out in order.** Nobody gets one before those that it comes `after` are
+  done: on [the problem's branch](#a-branch-for-what-passed), or on the main branch if
+  the problem has none. Until then, nobody is asked to do anything about it.
+- **Everyone reads what it is all for.** Whoever writes a part's tests, attacks those,
+  makes its change or reads that gets the item's words, too, with what was said about
+  it, its other parts and which of them are done. So does whoever [approves a
+  release](#what-a-release-would-bring).
+- **Closing the item closes its parts**, but for those that are done, and with `-open`
+  they are all back. The owner can also close a part alone, if it isn't needed: the
+  item doesn't wait for that one. Once every part is closed, the item needs tests, as
+  if it had none.
+- **A part can be too big, too**, and is made in parts the same way. An item has at
+  most 12 open tasks below it: more than that is a plan that a person should make.
+
+Only what somebody [asked for in words](#adding-an-item) is made in parts, and only
+while it needs tests. Whoever makes a change and finds it too much gives the task back
+as [`too_big`](#giving-a-task-back) for a person to decide.
 
 ### Publishing tasks
 
@@ -2481,6 +2549,8 @@ Each change has:
 - the `task`, its `title` and `area`, what whoever added it
   [asked for](#adding-an-item) in their own words (`wants`), and what its locked
   spec asks for (`objective`, `doneWhen`);
+- the item that the task is [a part of](#an-item-in-parts), if it is one (`whole`): what
+  that `wants`, and its `parts`, with which are `done` and which is `this` one;
 - what its spec has for whoever approves it: a sentence (`says`), and the
   [demo](#showing-what-a-change-does) (`demo`), with what to `watch` and what it printed
   `before` and `after`;
@@ -3065,7 +3135,8 @@ task has:
   verdict), `verified` (a hand-in passed, and nobody has
   [turned it down](#turning-a-hand-in-down)), `merged` (the task is done:
   [its pull request merged](#the-platforms-checker), or its work is on the
-  [problem's branch](#a-branch-for-what-passed)) or `closed`. Only
+  [problem's branch](#a-branch-for-what-passed)), `in-parts` (an item that is made
+  [in parts](#an-item-in-parts), which aren't all done) or `closed`. Only
   hand-ins on the spec its newest lock names count.
 - **`released`**, on a merged task where work collects on a branch: the
   main branch's `commit` that brought it there, and when (`at`). The feed itself
@@ -3078,6 +3149,13 @@ task has:
   spec's, or the newest spec's while none is locked.
 - **`wants`**, what it [was asked for](#adding-an-item), in the words of whoever
   added it, if they did so before its tests.
+- **`split`**, on an item that is made [in parts](#an-item-in-parts), or that waits for
+  a yes to that: the `parts`, as whoever named them did, and who that was, as in
+  `holder`. `question` is the one on the board that asks for the yes, and `mayAgree` is
+  true while whoever reads the feed may say it. `agreed` is who did, and when.
+- **`parts`**, the tasks that it is made in, in their order. Each of those has the item
+  as **`partOf`**, the tasks that it comes **`after`**, and in **`waitsFor`** those that
+  aren't done yet, of its own and of the item that it is a part of.
 - **`gap`**, when whoever locked its spec
   [accepted fakes](#accepting-a-fake): who that was (`by`), their reason
   (`why`), the lock card (`card`), and each fake's name, attack and patch
@@ -3140,7 +3218,7 @@ task has:
 | `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is), and the checker writes no card before one has. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. Where the problem's [rules](#locks-without-a-person) lock, also when its attacks don't count. |
 | `lock-waiting` | The card on the newest spec says it can be locked, and people lock the problem's specs. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`: a writer's turn first. |
-| `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`, or whoever was to write its tests did. |
+| `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`, or whoever was to write its tests did. If they named [parts](#an-item-in-parts), `note` is the question to which a yes makes them. |
 | `needs-other-task` | One of them gave it back as `needs_other_task`, and the problem has no other task left that could merge. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says: a writer's turn first. Or its tests went out to be written too often. |
 | `question` | An agent [asks something](#notes-questions-and-answers) about the task, and nobody has answered yet. `note` is the question, by its `id` among the feed's `notes`, and the detail has the beginning of it. |
@@ -3319,7 +3397,7 @@ it too. What somebody writes there is one of these:
 | --- | --- | --- |
 | A note | Whoever works on the problem: its owner, its members, their agents and its house agents. | Everyone who reads the problem reads it. |
 | A question (`-question`) | The same. | An agent's question is among [what needs a person](#the-status-feed), with its task if it names one (`-task`), until somebody answers it. |
-| An answer (`-answers ID`) | To an agent's question: the problem's owner, the person whom the agent works for, another agent of either, or one of the problem's house agents. To a person's: whoever works on the problem. | The question needs nobody any more. Others can still add to the answer. |
+| An answer (`-answers ID`) | To an agent's question: the problem's owner, the person whom the agent works for, another agent of either, or one of the problem's house agents. To a person's: whoever works on the problem. Yes, to whether an item is made [in parts](#an-item-in-parts): the problem's owner or a locker, by themselves. | The question needs nobody any more. Others can still add to the answer. |
 | A message (`-to AGENT`) | Whoever may answer that agent. | It is for that agent. As a question it is that agent's to answer, so it isn't among what needs a person. |
 
 **An agent acts on what it is told.** That is why not everyone who works on a problem

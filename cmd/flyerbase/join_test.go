@@ -65,7 +65,8 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 	fill := strings.NewReplacer("<your model>", "claude-opus-5-5", "<problem>", "pilot", "<task>", "t1", "<new directory>", dir,
 		"<what you are doing now>", "doubling it", "<your question>", "Does it double negative numbers too?", "<pull request URL>", "https://github.com/acme/app/pull/7",
-		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<spec>", "t8-7-a", "<why>", "The task says so.", "<your change>", change)
+		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<spec>", "t8-7-a", "<why>", "The task says so.", "<your change>", change,
+		"<file>", w.file("parts.yaml", "- {title: One, wants: first}\n- {title: Two, wants: second, after: [1]}\n"))
 
 	// First there is a change to make, and then an item that needs tests.
 	w.work = func(n int) (string, error) { return []string{desk.WorkChange, desk.WorkTests}[n-1], nil }
@@ -87,6 +88,9 @@ func TestJoinTextCommands(t *testing.T) {
 	for i, line := range lines {
 		line, ok := strings.CutPrefix(line, "  ")
 		if !ok || i == 0 || lines[i-1] != "" {
+			continue
+		}
+		if strings.HasPrefix(line, "- title: ") { // what is in <file>, which the desk's own tests read
 			continue
 		}
 		line = fill.Replace(line)
@@ -175,7 +179,7 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 
 	want := []string{"flyerbase desk help", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
-		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk say", "flyerbase desk release",
+		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk say", "flyerbase desk release", "flyerbase desk release",
 		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "flyerbase desk tasks", "flyerbase desk read", "flyerbase desk judge",
 		"flyerbase problems pin", "flyerbase problems spec-check", "flyerbase problems check", "flyerbase problems weak-spots", "flyerbase desk publish",
 		"flyerbase desk work -wait"}
@@ -218,6 +222,10 @@ func TestJoinTextCommands(t *testing.T) {
 		if w.asked(tool, in) == 0 {
 			t.Errorf("the desk got no %s call with %+v", tool, in)
 		}
+	}
+	inParts := desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "The task says so.", Parts: []problems.Part{{Title: "One", Wants: "first"}, {Title: "Two", Wants: "second", After: []int{1}}}}
+	if w.asked(desk.ToolRelease, inParts) == 0 {
+		t.Errorf("the desk got no %s call with %+v", desk.ToolRelease, inParts)
 	}
 }
 

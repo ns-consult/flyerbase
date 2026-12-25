@@ -141,6 +141,15 @@ func (c Client) Commit(ctx context.Context, writes ...dataapi.BatchWrite) (dataa
 	return res, err
 }
 
+// Transact is Commit if some documents are still at the versions they were read at, or
+// still aren't there if that is 0. Otherwise it writes nothing, and a 409 names the first
+// that moved.
+func (c Client) Transact(ctx context.Context, reads []dataapi.ReadVersion, writes ...dataapi.BatchWrite) (dataapi.CommitResult, error) {
+	var res dataapi.CommitResult
+	err := c.do(ctx, http.MethodPost, "/v1/transactions/commit", dataapi.CommitRequest{Reads: reads, Writes: writes}, &res)
+	return res, err
+}
+
 func (c Client) do(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {

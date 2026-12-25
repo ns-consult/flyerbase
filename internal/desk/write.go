@@ -137,12 +137,23 @@ func (p problem) writes(c Caller) error {
 
 // standing is a problem's board, and where its tasks stand at now.
 func (d *Desk) standing(ctx context.Context, p problem, now time.Time) (*board, []TaskStatus, error) {
-	b, err := d.board(ctx, p)
-	if err != nil {
-		return nil, nil, err
-	}
-	tasks, _, err := d.taskStatuses(ctx, Caller{}, p, b, now)
+	b, tasks, _, err := d.standingFor(ctx, Caller{}, p, now)
 	return b, tasks, err
+}
+
+// standingFor is standing as c may see it, with where the problem's agents are.
+func (d *Desk) standingFor(ctx context.Context, c Caller, p problem, now time.Time) (*board, []TaskStatus, []AgentStatus, error) {
+	for i := 1; ; i++ {
+		b, err := d.board(ctx, p)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		tasks, agents, err := d.taskStatuses(ctx, c, p, b, now)
+		if err == nil && b.beforeAYes() && i < tries {
+			continue
+		}
+		return b, tasks, agents, err
+	}
 }
 
 // needTests says that a task needs tests, or another version of them, which
@@ -155,10 +166,12 @@ func needTests(tasks []TaskStatus, task string) bool {
 // in front, and says what keeps the other open ones from them.
 func (b *board) forWriter(c Caller, tasks []TaskStatus) ([]candidate, tally) {
 	var cands []candidate
-	var writing, yours, later, person, waiting, ready int
+	var writing, yours, inParts, later, person, waiting, ready int
 	for _, ts := range tasks {
 		switch {
-		case ts.Status != "open":
+		case ts.Status != "open", ts.State == StateMerged:
+		case ts.State == StateInParts:
+			inParts++
 		case len(ts.toWrite) > 0 && ts.Writing != nil:
 			writing++
 		case len(ts.toWrite) > 0 && slices.Contains(ts.calledWrong, seat{c.holder(), c.Agent}):
@@ -189,6 +202,7 @@ func (b *board) forWriter(c Caller, tasks []TaskStatus) ([]candidate, tally) {
 	var kept tally
 	kept.count(writing, "has somebody on its tests", "have somebody on their tests")
 	kept.count(yours, "has tests that you called wrong, so somebody else writes the next version", "have tests that you called wrong, so somebody else writes the next versions")
+	kept.count(inParts, "is made in parts", "are made in parts")
 	kept.count(later, "needs another task to merge first", "need another task to merge first")
 	kept.count(person, "needs a person", "need a person")
 	kept.count(waiting, "has tests that wait to be attacked, checked or locked", "have tests that wait to be attacked, checked or locked")
@@ -260,6 +274,8 @@ func (d *Desk) takeBack(ctx context.Context, b *board, l Lease, now time.Time) e
 	}
 	note := "It no longer waits for an agent to write its tests."
 	switch spec, ok := b.newest[l.Task]; {
+	case b.inParts(l.Task):
+		note = "It is made in parts now, and those are tasks of their own."
 	case ok && bornAt(spec).After(l.logged):
 		note = "Somebody else published a version of its tests."
 	case ok && len(b.locked[lastSegment(spec.Path)]) > 0:
@@ -352,10 +368,18 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem) ([]Att
 	if n := len(writes); n > 0 && (!drafted || writes[n-1].logged.After(bornAt(newest))) {
 		last := writes[n-1]
 		switch asked := b.note(last.Question); {
+		case asked.open() && len(last.Parts) > 0:
+			var titles []string
+			for i, part := range last.Parts {
+				titles = append(titles, fmt.Sprintf("%d. %s%s", i+1, part.Title, afterText(part.After)))
+			}
+			return []Attention{{Reason: NeedsSplit, Note: asked.ID,
+				Detail: fmt.Sprintf("Whoever was to write its tests finds it too big for one change, and would make it in %d parts: %s%s", len(titles), strings.Join(titles, ", "), last.note()),
+				Fix:    fmt.Sprintf("Say yes on the problem's page, or with flyerbase desk say -problem %s -answers %s -text yes, and each part is a task of its own. Or answer what should be different: its tests go out to be written again then, with what you said.", p.id, asked.ID)}}, true
 		case asked.open():
 			return []Attention{{Reason: NeedsAnswer, Detail: "Whoever was to write its tests asks: " + inShort(asked.Text), Note: asked.ID,
 				Fix: answerIt(p.id, asked.ID) + " Its tests go out to be written again then, with the answer."}}, true
-		case last.Why == WhyTooBig:
+		case last.Why == WhyTooBig && len(last.Parts) == 0:
 			// Nobody changes what an item asks for, since somebody may work by it.
 			fix := "Publish a version of its tests that says what it should."
 			if ts.Wants != "" {

@@ -103,6 +103,10 @@ func (d *deskCLI) say(args []string) error {
 // printSaid says what became of what somebody had to say on a problem's board.
 func (d *deskCLI) printSaid(s desk.Said, problem string, closed, waits bool) error {
 	id, board := printable(s.ID, false), "the board of problem "+printable(problem, false)
+	inParts := ""
+	if len(s.Parts) > 0 {
+		inParts = fmt.Sprintf(" Task %s is made in %d parts now, and each is a task of its own: %s.", printable(s.Task, false), len(s.Parts), printable(listed(s.Parts), false))
+	}
 	var err error
 	switch {
 	case closed && s.New:
@@ -112,13 +116,13 @@ func (d *deskCLI) printSaid(s desk.Said, problem string, closed, waits bool) err
 	case closed:
 		_, err = fmt.Fprintf(d.stdout, "Question %s has an answer already.\n", id)
 	case !s.New:
-		_, err = fmt.Fprintf(d.stdout, "It is on %s already, as note %s.\n", board, id)
+		_, err = fmt.Fprintf(d.stdout, "It is on %s already, as note %s.%s\n", board, id, inParts)
 	case s.Question && waits:
 		_, err = fmt.Fprintf(d.stdout, "Asked on %s, as note %s.\n", board, id)
 	case s.Question:
 		_, err = fmt.Fprintf(d.stdout, "Asked on %s, as note %s. The answer comes by itself with something that you ask the desk about this problem later on. Until then, go on with what doesn't depend on it.\n", board, id)
 	case s.Answers != "":
-		_, err = fmt.Fprintf(d.stdout, "Answered question %s, as note %s.\n", printable(s.Answers, false), id)
+		_, err = fmt.Fprintf(d.stdout, "Answered question %s, as note %s.%s\n", printable(s.Answers, false), id, inParts)
 	default:
 		_, err = fmt.Fprintf(d.stdout, "It is on %s now, as note %s.\n", board, id)
 	}

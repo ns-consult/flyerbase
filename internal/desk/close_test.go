@@ -1,6 +1,7 @@
 package desk
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -42,7 +43,7 @@ func TestClose(t *testing.T) {
 
 	w.advance(time.Minute)
 	got, err := w.closeAs("olivia", "t1", false)
-	if want := (Closed{Problem: "p1", Task: "t1", Status: "closed", Changed: true}); err != nil || got != want {
+	if want := (Closed{Problem: "p1", Task: "t1", Status: "closed", Changed: true}); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("closed %+v, %v; want %+v", got, err, want)
 	}
 	if _, err := w.desk.Heartbeat(ctx, bob, "t3", "", 0); !errors.Is(err, ErrNotHolder) || !strings.HasSuffix(err.Error(), "nobody holds task t3") {
@@ -88,7 +89,7 @@ func TestClose(t *testing.T) {
 	}
 
 	got, err = w.closeAs("olivia", "t1", true)
-	if want := (Closed{Problem: "p1", Task: "t1", Status: "open", Changed: true}); err != nil || got != want {
+	if want := (Closed{Problem: "p1", Task: "t1", Status: "open", Changed: true}); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("opened %+v, %v; want %+v", got, err, want)
 	}
 	st = w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", stateIs("t1", StateOpen))
@@ -118,7 +119,7 @@ func TestWhoCloses(t *testing.T) {
 	} {
 		for _, open := range []bool{false, true} {
 			got, err := w.closeAs(c.person, c.task, open)
-			if err == nil || !strings.Contains(err.Error(), c.want) || got != (Closed{}) || errors.Is(err, ErrNotAllowed) != (c.person != "olivia") {
+			if err == nil || !strings.Contains(err.Error(), c.want) || !reflect.DeepEqual(got, Closed{}) || errors.Is(err, ErrNotAllowed) != (c.person != "olivia") {
 				t.Errorf("%s (open %t): %+v, %v; want %q", c.name, open, got, err, c.want)
 			}
 		}
@@ -144,7 +145,7 @@ func TestCloseFinishedWork(t *testing.T) {
 	w.write(checkerClaims, merged("t1"))
 	refused := func(task string, open bool, want string) {
 		t.Helper()
-		if got, err := w.closeAs("olivia", task, open); err == nil || !strings.Contains(err.Error(), want) || got != (Closed{}) {
+		if got, err := w.closeAs("olivia", task, open); err == nil || !strings.Contains(err.Error(), want) || !reflect.DeepEqual(got, Closed{}) {
 			t.Fatalf("%s, open %t: %+v, %v; want %q", task, open, got, err, want)
 		}
 	}
@@ -227,7 +228,7 @@ func TestCloseBehindTheLog(t *testing.T) {
 	}
 	w.write(olivia, update("tasks/t1", map[string]any{"title": "Task one"}))
 	w.write(checkerClaims, merged("t3"))
-	lag.gets["leases/t1"], lag.gets["tasks/t1"], lag.gets["tasks/t3"] = claimed, t1, t3
+	lag.gets["leases/t1"], lag.queries["tasks/t1"], lag.queries["tasks/t3"] = claimed, t1, t3
 	if got, err := w.closeAs("olivia", "t1", false); err != nil || !got.Changed {
 		t.Fatalf("closed %+v, %v", got, err)
 	}
@@ -237,16 +238,22 @@ func TestCloseBehindTheLog(t *testing.T) {
 	if got, err := w.closeAs("olivia", "t3", false); !errors.Is(err, ErrOver) {
 		t.Fatalf("a task that was done meanwhile: %+v, %v", got, err)
 	}
-	if lag.served != 3 {
-		t.Fatalf("served %d old copies, want 3; not served: %v", lag.served, keys(lag.gets))
+	if lag.served != 1 || len(lag.queries) != 2 {
+		t.Fatalf("served %d old copies, want the lease alone; not served: %v", lag.served, keys(lag.queries))
 	}
+	clear(lag.queries)
 
 	// The desk answers once the projection shows it, or says that it can't tell.
-	cut := w.through(&tap{refuse: func(r *http.Request, _ []byte) bool {
-		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/tasks/t2") && r.URL.Query().Has("minVersion")
+	looks := 0
+	cut := w.through(&tap{refuse: func(_ *http.Request, body []byte) bool {
+		if !bytes.Contains(body, []byte(`"consistency":"strong"`)) {
+			return false
+		}
+		looks++
+		return looks > 1
 	}})
-	if got, err := cut.Close(ctx, as(w.url, asOlivia), "olivia", "p1", "t2", false); err == nil || !got.Changed {
-		t.Fatalf("closed before it showed: %+v, %v", got, err)
+	if got, err := cut.Close(ctx, as(w.url, asOlivia), "olivia", "p1", "t2", false); status(err) != http.StatusServiceUnavailable || !got.Changed || looks != 2 {
+		t.Fatalf("closed before it showed, after %d looks: %+v, %v", looks, got, err)
 	}
 
 	// Its holder may hear of it from an old copy too, on which the lease has run
@@ -254,7 +261,7 @@ func TestCloseBehindTheLog(t *testing.T) {
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 0)
 	w.advance(DefaultLease)
 	lag.gets["leases/t1"] = claimed
-	if _, err := w.desk.Heartbeat(ctx, alice, "t1", "", 0); !errors.Is(err, ErrNotHolder) || !strings.HasSuffix(err.Error(), "closed task t1, so stop working on it") || lag.served != 4 {
+	if _, err := w.desk.Heartbeat(ctx, alice, "t1", "", 0); !errors.Is(err, ErrNotHolder) || !strings.HasSuffix(err.Error(), "closed task t1, so stop working on it") || lag.served != 2 {
 		t.Fatalf("a heartbeat after %d old copies: %v", lag.served, err)
 	}
 }

@@ -89,7 +89,9 @@ Check them in the repository, as it is and with your right change:
   flyerbase problems weak-spots -spec %[1]s -base origin/%[2]s -fix RIGHT.diff -mistakes
 Then publish them:
   flyerbase desk publish -problem %[4]s -spec %[1]s%[5]s
-`, spec, cmp.Or(printable(o.Branch, false), "main"), catch, printable(o.Lease.Problem, false), config)
+If it is too big for one change, list the parts that you would make it in, each with title, wants and after, and give it back with those:
+  flyerbase desk release -task %[6]s -parts PARTS.yaml -note WHY%[5]s
+`, spec, cmp.Or(printable(o.Branch, false), "main"), catch, printable(o.Lease.Problem, false), config, task)
 	return err
 }
 

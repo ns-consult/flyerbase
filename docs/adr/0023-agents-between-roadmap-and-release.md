@@ -71,6 +71,12 @@ A person can do the same at any time (#673). And an agent writes the tests of an
 mean, so the agent that wrote them neither attacks them nor makes the change. The
 problem's owner may run all of them, each with an agent of its own.
 
+An item can ask for more than one change should bring, which a person who adds it can't
+know. The agent that was to write its tests then names the parts that it would make it
+in, and one yes from a person makes each of those a task of its own. They go out in
+their order, and everyone who works on one reads all of the item, so its words still say
+what it is for. The item is done once its parts are (#674).
+
 ## Alternatives considered
 
 - **Keep a person's yes on every lock**, in batches, as ADR-0017 has it. It is
@@ -82,6 +88,9 @@ problem's owner may run all of them, each with an agent of its own.
   whose test asks for too much could send right changes back for ever. A second
   agent can be wrong about that too, so two of them send back at most two changes to
   a task's work in a row, and then a person looks.
+- **Let the agent that finds an item too big split it alone.** Everything after that
+  goes by the words of the parts. What they leave out would be missing, and no test or
+  review of a part would show it. So somebody else compares them with the item first.
 - **Lock only what no attack gets past.** An attacker that tries for long enough
   can probably always write one more fake, so some tests would never be locked.
 - **Have an AI judge whether the wrong fixes left matter.** The judge would share

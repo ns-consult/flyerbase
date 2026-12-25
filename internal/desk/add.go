@@ -73,7 +73,7 @@ func (d *Desk) add(ctx context.Context, as Client, c Caller, p problem, name str
 		t, err := d.Data.GetAt(ctx, path, at)
 		switch {
 		case err == nil:
-			return d.added(t, p, name, it, made)
+			return d.added(ctx, t, p, name, it, made)
 		case status(err) != 404:
 			return Added{}, err
 		}
@@ -101,8 +101,18 @@ func (d *Desk) add(ctx context.Context, as Client, c Caller, p problem, name str
 }
 
 // added is the answer for an item whose name a task has.
-func (d *Desk) added(t dataapi.Doc, p problem, name string, it problems.Item, made bool) (Added, error) {
+func (d *Desk) added(ctx context.Context, t dataapi.Doc, p problem, name string, it problems.Item, made bool) (Added, error) {
 	wants, status := str(t.Data, "wants"), str(t.Data, "status")
+	if made && status == "open" && wants == it.Wants {
+		// Nobody marks an item done that is made in parts: it is once those are.
+		tasks, err := d.byProblem(ctx, "tasks", p.id)
+		if err != nil {
+			return Added{}, err
+		}
+		if t := treeOf(tasks); t.inParts(name) && t.over(name) {
+			status = "done"
+		}
+	}
 	switch {
 	case str(t.Data, "problem") != p.id:
 		return Added{}, fmt.Errorf("%w: a task of another problem on this desk is called %s", ErrTaken, name)

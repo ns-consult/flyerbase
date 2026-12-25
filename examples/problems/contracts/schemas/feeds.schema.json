@@ -26,6 +26,7 @@
               "leased",
               "checking",
               "verified",
+              "in-parts",
               "merged",
               "closed"
             ]
@@ -70,9 +71,10 @@
           },
           "turn": {
             "type": "string",
-            "description": "Whose turn it is if it needs something that isn't a person's to do: \"writer\" while it waits for an agent to write its tests.",
+            "description": "Whose turn it is if it needs something that isn't a person's to do: \"writer\" while it waits for an agent to write its tests, \"judge\" while it waits for one to say whether to make it in parts.",
             "enum": [
-              "writer"
+              "writer",
+              "judge"
             ]
           },
           "writing": {
@@ -165,6 +167,7 @@
               "writing-tests",
               "reading",
               "judging",
+              "judging-split",
               "waiting-for-task",
               "waiting-for-tests",
               "waiting-for-item",

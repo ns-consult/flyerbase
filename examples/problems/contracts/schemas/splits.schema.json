@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "release",
+    "agrees",
+    "createdAt"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string",
+      "description": "The item."
+    },
+    "release": {
+      "type": "string",
+      "description": "How whoever was to write its tests gave it back, with the parts that they would make it in. The split's id is the same."
+    },
+    "agent": {
+      "type": "string",
+      "description": "The agent that says it, if one does."
+    },
+    "person": {
+      "type": "string",
+      "description": "The person whom the agent works for, or who says it by themselves. A house agent has none."
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "family": {
+      "type": "string",
+      "description": "The agent's model family."
+    },
+    "writerFamily": {
+      "type": "string",
+      "description": "The model family of whoever named the parts, which is another one. A person by themselves has none."
+    },
+    "agrees": {
+      "type": "boolean",
+      "description": "That the item is to be made in these parts."
+    },
+    "says": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "Why, or what should be different."
+    },
+    "parts": {
+      "type": "array",
+      "description": "The tasks that the item is made in since, in the order in which they were named.",
+      "minItems": 2,
+      "maxItems": 6,
+      "items": {
+        "type": "string"
+      }
+    },
+    "tokens": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "What it took, by the agent's own count."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

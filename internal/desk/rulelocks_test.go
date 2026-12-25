@@ -367,7 +367,7 @@ func TestRuling(t *testing.T) {
 		{"it brings one that nobody attacked yet", []version{{model: claude, brings: "hack/run.sh"}}, "", 0, ""},
 		{"the desk can't read it", []version{{model: claude, attacks: three, brings: "../up.sh"}}, "", 1, ""},
 	} {
-		b := &board{tasks: map[string]dataapi.Doc{}, newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{}, cards: map[string][]card{},
+		b := &board{newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{}, cards: map[string][]card{},
 			locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, lockAfter: 2}
 		var spec dataapi.Doc
 		for i, v := range c.versions {

@@ -72,6 +72,7 @@ func TestDeskWrite(t *testing.T) {
 		"\nsquare it\uFFFD[2J\n", "\n" + desk.WriteThen + "\n", "\n  flyerbase desk heartbeat -task t2 -keep" + config + "\n",
 		"\n  flyerbase problems pin -spec DIR/task.yaml\n", "\n  flyerbase problems spec-check -spec DIR/task.yaml -base origin/main\n",
 		"\n  flyerbase desk publish -problem pilot -spec DIR/task.yaml" + config + "\n",
+		"\n  flyerbase desk release -task t2 -parts PARTS.yaml -note WHY" + config + "\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("write lacks %q:\n%s", want, out)

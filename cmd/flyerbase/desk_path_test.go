@@ -43,15 +43,17 @@ const appRepository = "https://github.com/acme/app"
 type realDesk struct {
 	*deskWorld
 	rules   *desk.Desk
-	forge   string // the repository that pull requests go to
-	clone   string // where the person's agents work
-	agent   string // the config file of the one that takes the task
+	forge   string            // the repository that pull requests go to
+	clone   string            // where the person's agents work
+	task    string            // the one that status, wants and handIn are about
+	clients map[string]string // which client each config file is for
+	agent   string            // the config file of the one that takes the task
 	checker *checker.Worker
 }
 
 func newRealDesk(t *testing.T) *realDesk {
 	t.Helper()
-	p := &realDesk{deskWorld: newDeskWorld(t), forge: t.TempDir(), clone: filepath.Join(t.TempDir(), "app")}
+	p := &realDesk{deskWorld: newDeskWorld(t), forge: t.TempDir(), clone: filepath.Join(t.TempDir(), "app"), task: "doubles", clients: map[string]string{}}
 	data := desktest.DataAPI(t)
 	as := func(role string) desk.Client {
 		claims, err := json.Marshal(caller.Claims{Sub: "flyerbase-" + role, Kind: "workload", Roles: []string{role}})
@@ -117,6 +119,7 @@ func (p *realDesk) signIn(client, model string) string {
 	p.t.Helper()
 	config := filepath.Join(p.t.TempDir(), "desk.json")
 	p.must("login", "-config", config, "-desk", p.desk.URL, "-auth", p.auth.URL, "-client", client, "-model", model, "-token-file", p.owner())
+	p.clients[config] = client
 	return config
 }
 
@@ -135,10 +138,14 @@ func (p *realDesk) status() desk.TaskStatus {
 	p.t.Helper()
 	var st desk.Status
 	out := p.must("tasks", "-problem", "app", "-json", "-guest", p.desk.URL)
-	if err := json.Unmarshal([]byte(out), &st); err != nil || len(st.Tasks) != 1 {
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
 		p.t.Fatalf("status %s: %v", out, err)
 	}
-	return st.Tasks[0]
+	i := slices.IndexFunc(st.Tasks, func(ts desk.TaskStatus) bool { return ts.Task == p.task })
+	if i < 0 {
+		p.t.Fatalf("no task %s on the board: %s", p.task, out)
+	}
+	return st.Tasks[i]
 }
 
 // wants waits until the task is in this state and needs a person for these
@@ -287,9 +294,15 @@ func (p *realDesk) commit(message string) {
 // request n: Double returns double, and the locked tests come along.
 func (p *realDesk) pull(n int, spec, double string) (url string) {
 	p.t.Helper()
+	return p.pullWith(n, spec, calc(double))
+}
+
+// pullWith is pull with this in the app's one file.
+func (p *realDesk) pullWith(n int, spec, code string) (url string) {
+	p.t.Helper()
 	p.git(p.clone, "fetch", "-q", "origin")
 	p.git(p.clone, "checkout", "-q", "-B", "work", "origin/main")
-	p.write(p.clone, "calc/calc.go", calc(double))
+	p.write(p.clone, "calc/calc.go", code)
 	if out, err := p.problems("add-tests", "-spec", spec, "-repo", p.clone); err != nil {
 		p.t.Fatalf("add-tests: %v\n%s", err, out)
 	}
@@ -302,7 +315,13 @@ func (p *realDesk) pull(n int, spec, double string) (url string) {
 // diff is a git diff of the app that has Double return double.
 func (p *realDesk) diff(double string) string {
 	p.t.Helper()
-	p.write(p.clone, "calc/calc.go", calc(double))
+	return p.diffTo(calc(double))
+}
+
+// diffTo is a git diff of the app that has this in its one file.
+func (p *realDesk) diffTo(code string) string {
+	p.t.Helper()
+	p.write(p.clone, "calc/calc.go", code)
 	out := p.git(p.clone, "diff")
 	p.git(p.clone, "checkout", "-q", "--", ".")
 	return out
@@ -335,14 +354,24 @@ func (p *realDesk) publish() {
 // of these, which Double returns, and the checker write the card.
 func (p *realDesk) attack(attacker string, returns ...string) {
 	p.t.Helper()
+	var fakes []string
+	for _, double := range returns {
+		fakes = append(fakes, p.diff(double))
+	}
+	p.attackWith(attacker, fakes...)
+}
+
+// attackWith is attack with these diffs as the fakes.
+func (p *realDesk) attackWith(attacker string, fakes ...string) {
+	p.t.Helper()
 	var queue desk.Queue
 	if err := json.Unmarshal([]byte(p.must("locks", "-problem", "app", "-json", "-guest", p.desk.URL)), &queue); err != nil || len(queue.Cards) != 1 {
 		p.t.Fatalf("queue %+v: %v", queue, err)
 	}
 	args := []string{"attack", "-problem", "app", "-spec", queue.Cards[0].Spec, "-risk", "low", "-why", "It is one line.", "-config", attacker}
-	for i, double := range returns {
+	for i, diff := range fakes {
 		name := fmt.Sprintf("returns-%d", i+1)
-		args = append(args, "-fake", "stub:"+name+"="+p.file(name+".diff", p.diff(double)))
+		args = append(args, "-fake", "stub:"+name+"="+p.file(name+".diff", diff))
 	}
 	p.must(args...)
 	p.did("wrote a card", p.checker.Cards)
@@ -374,15 +403,72 @@ func (p *realDesk) check(spec string) (string, error) {
 // lease, and has the checker check it.
 func (p *realDesk) handIn(url string) {
 	p.t.Helper()
-	keeps := p.seat("heartbeat", "-task", "doubles", "-keep", "-config", p.agent)
+	keeps := p.seat("heartbeat", "-task", p.task, "-keep", "-config", p.agent)
 	keeps.rest()
-	p.must("handin", "-task", "doubles", "-pr", url, "-config", p.agent)
+	p.must("handin", "-task", p.task, "-pr", url, "-config", p.agent)
 	keeps.wake()
 	if err := keeps.ends(); err != nil {
 		p.t.Fatalf("keeping the lease past the hand-in: %v\n%s", err, keeps.log.String())
 	}
 	p.wants(desk.StateChecking)
 	p.did("checked a hand-in", p.checker.Once)
+}
+
+// waits has an agent wait for work of any kind. Then gets waits until it has some,
+// which goes on like that, and returns the directory that it came to.
+func (p *realDesk) waits(agent string) (gets func(says ...string) string) {
+	p.t.Helper()
+	p.advance(time.Minute)
+	dir := filepath.Join(p.t.TempDir(), "work")
+	s := p.seat("work", "-problem", "app", "-dir", dir, "-wait", "1h", "-config", agent)
+	s.rest()
+	p.sees(p.clients[agent], "waits for work")
+	return func(says ...string) string {
+		p.t.Helper()
+		err := s.ends()
+		for _, want := range says {
+			if err != nil || !strings.Contains(s.out.String(), want) {
+				p.t.Fatalf("%s, which waited for work: %v; want %q in\n%s%s", p.clients[agent], err, want, s.out.String(), s.log.String())
+			}
+		}
+		return dir
+	}
+}
+
+// fillIn has whoever writes the task's tests in dir fill in what came there: test, in a
+// file with this name, shows what is true once the change is there.
+func (p *realDesk) fillIn(dir, says, isTrue, shows, test, name string) {
+	p.t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "task.yaml"))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	p.write(dir, "task.yaml", strings.NewReplacer("AREA", "calc", "WHAT PEOPLE NOTICE", says, "WHAT IS TRUE THEN", isTrue, "id: ID", "id: works", "WHAT THE TESTS SHOW", shows,
+		"TestNAME", test, "COMMIT", p.git(p.clone, "rev-parse", "origin/main"), "DIRECTORY", "calc", "NAME_test.go", name).Replace(string(b)))
+}
+
+// writes has an agent finish the task's tests in dir, whose spec file is filled in: it
+// tries them as the desk told it to, with a right change and with those that they have
+// to catch, and publishes them. It returns what somebody said to the agent, which came
+// with that.
+func (p *realDesk) writes(agent, dir, name, body, right string, catch ...string) (said string) {
+	p.t.Helper()
+	p.sees(p.clients[agent], "writes the tests of "+p.task)
+	p.wants(desk.StateNoLock) // and nobody else
+	p.write(dir, "testdata/"+name, body)
+	spec := filepath.Join(dir, "task.yaml")
+	for _, args := range [][]string{{"pin"}, append([]string{"spec-check", "-repo", p.clone, "-base", "origin/main"}, catch...),
+		{"check", "-repo", p.clone, "-base", "origin/main", "-patch", p.file("right.diff", right)}} {
+		if out, err := p.problems(append(args, "-spec", spec)...); err != nil {
+			p.t.Fatalf("problems %s: %v\n%s", args[0], err, out)
+		}
+	}
+	out, said, err := p.run("publish", "-problem", "app", "-spec", spec, "-tokens", "40000", "-config", agent)
+	if err != nil || !strings.Contains(out, "\nThat was your lease on task "+p.task+", to write its tests: it has ended.\n") {
+		p.t.Fatalf("publish: %v\n%s", err, out)
+	}
+	p.sees(p.clients[agent], "published tests for "+p.task)
+	return said
 }
 
 // One task goes the whole way with the real desk and the real checker, as one
@@ -553,57 +639,14 @@ func TestDeskFromItemToChange(t *testing.T) {
 	p.commit("An app")
 	p.must("open", "-problem", "app", "-repo", p.clone, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
 	claude, gemini := p.signIn("claude-code", "claude-opus-5"), p.signIn("antigravity", "gemini-3.8-pro")
-	clients := map[string]string{claude: "claude-code", gemini: "antigravity"}
-
-	// waits has an agent wait for work. Then gets waits until it has some, which
-	// goes on like that, and returns the directory that it came to.
-	waits := func(agent string) (gets func(says ...string) string) {
-		t.Helper()
-		p.advance(time.Minute)
-		dir := filepath.Join(t.TempDir(), "work")
-		s := p.seat("work", "-problem", "app", "-dir", dir, "-wait", "1h", "-config", agent)
-		s.rest()
-		p.sees(clients[agent], "waits for work")
-		return func(says ...string) string {
-			t.Helper()
-			err := s.ends()
-			for _, want := range says {
-				if err != nil || !strings.Contains(s.out.String(), want) {
-					t.Fatalf("%s, which waited for work: %v; want %q in\n%s%s", clients[agent], err, want, s.out.String(), s.log.String())
-				}
-			}
-			return dir
-		}
-	}
-	// writes has the author finish the tests in dir, whose spec file is filled in:
-	// it tries them as the desk told it to, and publishes them. It returns what
-	// somebody said to the author, which came with that.
-	right := p.file("right.diff", p.diff("2 * n"))
-	writes := func(dir, body string, catch ...string) (said string) {
-		t.Helper()
-		p.sees("claude-code", "writes the tests of doubles")
-		p.wants(desk.StateNoLock) // and nobody else
-		p.write(dir, "testdata/double_test.go", body)
-		spec := filepath.Join(dir, "task.yaml")
-		for _, args := range [][]string{{"pin"}, append([]string{"spec-check", "-repo", p.clone, "-base", "origin/main"}, catch...), {"check", "-repo", p.clone, "-base", "origin/main", "-patch", right}} {
-			if out, err := p.problems(append(args, "-spec", spec)...); err != nil {
-				t.Fatalf("problems %s: %v\n%s", args[0], err, out)
-			}
-		}
-		out, said, err := p.run("publish", "-problem", "app", "-spec", spec, "-tokens", "40000", "-config", claude)
-		if err != nil || !strings.Contains(out, "\nThat was your lease on task doubles, to write its tests: it has ended.\n") {
-			t.Fatalf("publish: %v\n%s", err, out)
-		}
-		p.sees("claude-code", "published tests for doubles")
-		return said
-	}
+	right := p.diff("2 * n")
 	const (
 		toWrite  = "You hold task doubles of problem app, to write its tests."
 		toAttack = " of task doubles (problem app); 1 spec waits for an attack."
 		wants    = "Double gives back what it gets. It should give back twice that."
 	)
 
-	claudeGets := waits(claude)
+	claudeGets := p.waits(claude)
 	p.must("add", "-problem", "app", "-task", "doubles", "-title", "Double doubles", "-wants", wants, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
 	first := claudeGets(toWrite, "\nAsked for: "+wants+"\n")
 	// It asks what the item leaves open, and goes on. The answer is there by the
@@ -611,30 +654,24 @@ func TestDeskFromItemToChange(t *testing.T) {
 	p.must("say", "-problem", "app", "-task", "doubles", "-question", "-text", "Of negative numbers too?", "-config", claude)
 	asked := p.wants(desk.StateNoLock, desk.NeedsReply).Attention[0].Note
 	p.must("say", "-problem", "app", "-answers", asked, "-text", "Of every int.", "-token-file", p.owner(), "-desk", p.desk.URL)
-	geminiGets := waits(gemini)
-	b, err := os.ReadFile(filepath.Join(first, "task.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.write(first, "task.yaml", strings.NewReplacer("AREA", "calc", "WHAT PEOPLE NOTICE", "Double doubles.", "WHAT IS TRUE THEN", "Double returns twice its argument.",
-		"id: ID", "id: twice", "WHAT THE TESTS SHOW", "Double(n) is n+n.", "TestNAME", "TestDouble", "COMMIT", p.git(p.clone, "rev-parse", "origin/main"),
-		"DIRECTORY", "calc", "NAME_test.go", "double_test.go").Replace(string(b)))
-	said := writes(first, strings.Replace(doubles, "rand.IntN(1000) - 500", "rand.IntN(1) + 2", 1)) // only ever doubles 2
+	geminiGets := p.waits(gemini)
+	p.fillIn(first, "Double doubles.", "Double returns twice its argument.", "Double(n) is n+n.", "TestDouble", "double_test.go")
+	said := p.writes(claude, first, "double_test.go", strings.Replace(doubles, "rand.IntN(1000) - 500", "rand.IntN(1) + 2", 1), right) // only ever doubles 2
 	if !strings.Contains(said, "You asked:\n    Of negative numbers too?\nThe answer:\n    Of every int.\n") {
 		t.Fatalf("the author publishes its tests without the answer:\n%s", said)
 	}
 
-	claudeGets = waits(claude) // for something other than its own tests to attack
+	claudeGets = p.waits(claude) // for something other than its own tests to attack
 	geminiGets(toAttack)
 	p.sees("antigravity", "attacks the tests of doubles")
 	p.attack(gemini, "4", "0", "n + 1")
 	second := claudeGets(toWrite, "returns-1", "\nWrote the last spec file and its test to ", ", and the wrong fix to catch to ")
-	geminiGets = waits(gemini)
-	if said := writes(second, doubles, "-fake", filepath.Join(second, "fakes", "returns-1.diff")); said != "" {
+	geminiGets = p.waits(gemini)
+	if said := p.writes(claude, second, "double_test.go", doubles, right, "-fake", filepath.Join(second, "fakes", "returns-1.diff")); said != "" {
 		t.Errorf("the author hears it again:\n%s", said)
 	}
 
-	claudeGets = waits(claude) // for something other than its own tests again
+	claudeGets = p.waits(claude) // for something other than its own tests again
 	geminiGets(toAttack)
 	p.attack(gemini, "n + 4", "-n", "min(2 * n, 998)")
 	if n, err := p.rules.LockAll(t.Context()); n != 1 || err != nil {
@@ -699,7 +736,111 @@ func TestDeskFromItemToChange(t *testing.T) {
 	if ts := p.wants(desk.StateVerified, desk.NeedsMerge); ts.Tokens != 89000 {
 		t.Errorf("the task took %d tokens; want what its tests and the reading did", ts.Tokens)
 	}
-	waits(claude)
+	p.waits(claude)
+}
+
+// quadruples is a test of a Quadruple that the app doesn't have yet, and withQuadruple the
+// app's one file with one that returns this.
+const quadruples = "package calc\n\nimport \"testing\"\n\nfunc TestQuadruple(t *testing.T) {\n\tfor n := -500; n < 500; n++ {\n\t\tif Quadruple(n) != 4*n {\n\t\t\tt.Fatalf(\"Quadruple(%d) = %d\", n, Quadruple(n))\n\t\t}\n\t}\n}\n"
+
+func withQuadruple(returns string) string {
+	return calc("2 * n") + "\nfunc Quadruple(n int) int { return " + returns + " }\n"
+}
+
+// An item that is too big for one change goes the whole way, too. The agent that gets it
+// to write its tests names two parts that it would make it in, and all that the person
+// does is to say yes, and to merge. Each part is a task of its own then, with its own
+// tests, attack and change, and both agents take whatever there is to do. Nobody gets the
+// second part before the first is on the main branch, and once both are, the item is done.
+func TestDeskItemInParts(t *testing.T) {
+	t.Parallel()
+	p := newRealDesk(t)
+	p.repository("  lockAfterAttacks: 1\n")
+	p.commit("An app")
+	p.must("open", "-problem", "app", "-repo", p.clone, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
+	claude, gemini := p.signIn("claude-code", "claude-opus-5"), p.signIn("antigravity", "gemini-3.8-pro")
+	const (
+		wants    = "Double gives back what it gets. It should give back twice that, and Quadruple four times."
+		wantsOne = "Double(n) is n+n for every int."
+		wantsTwo = "There is a Quadruple(n), which is four times n. It calls Double."
+	)
+	p.must("add", "-problem", "app", "-task", "doubles", "-title", "Double and Quadruple", "-wants", wants, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
+
+	// The agent that gets it finds it too big, and nobody else does while the question
+	// is open.
+	if out := p.must("work", "-problem", "app", "-config", claude); !strings.HasPrefix(out, "You hold task doubles of problem app, to write its tests.") {
+		t.Fatalf("the item to write tests for:\n%s", out)
+	}
+	parts := p.file("parts.json", `[{"title": "Double doubles", "wants": "`+wantsOne+`"}, {"title": "Quadruple", "wants": "`+wantsTwo+`", "after": [1]}]`)
+	if out := p.must("release", "-task", "doubles", "-parts", parts, "-note", "Two functions, each with tests of its own.", "-config", claude); !strings.HasPrefix(out, "Gave task doubles back.") {
+		t.Fatalf("release says %q", out)
+	}
+	asked := p.wants(desk.StateNoLock, desk.NeedsSplit).Attention[0].Note
+	geminiGets := p.waits(gemini)
+	if out := p.must("tasks", "-problem", "app", "-guest", p.desk.URL); !strings.Contains(out, "\n  doubles  Double and Quadruple\n      1. Double doubles\n         "+wantsOne+"\n      2. Quadruple (after 1)\n         "+wantsTwo+"\n") {
+		t.Fatalf("what the person says yes to:\n%s", out)
+	}
+	if out := p.must("say", "-problem", "app", "-answers", asked, "-text", "Yes.", "-token-file", p.owner(), "-desk", p.desk.URL); !strings.Contains(out, "double-doubles") {
+		t.Fatalf("saying yes says %q", out)
+	}
+	p.wants(desk.StateInParts)
+
+	// goes has a part go the whole way, from the draft in dir: author writes its tests,
+	// other attacks them and makes the change, and the person merges it.
+	goes := func(n int, author, other, dir, body, test, name string, right string, wrong ...string) {
+		t.Helper()
+		p.fillIn(dir, "It does.", "It is there.", "It holds.", test, name)
+		p.writes(author, dir, name, body, p.diffTo(right))
+		p.must("work", "-problem", "app", "-config", other)
+		p.sees(p.clients[other], "attacks the tests of "+p.task)
+		var fakes []string
+		for _, code := range wrong {
+			fakes = append(fakes, p.diffTo(code))
+		}
+		p.attackWith(other, fakes...)
+		if n, err := p.rules.LockAll(t.Context()); n != 1 || err != nil {
+			t.Fatalf("the rules lock %d specs, %v; want those of %s", n, err, p.task)
+		}
+		p.wants(desk.StateOpen)
+		p.advance(time.Minute)
+		change := filepath.Join(t.TempDir(), "change")
+		if out := p.must("work", "-problem", "app", "-dir", change, "-config", other); !strings.Contains(out, "You hold task "+p.task+" of problem app. ") {
+			t.Fatalf("the change to make:\n%s", out)
+		}
+		p.agent = other
+		p.handIn(p.pullWith(n, filepath.Join(change, "task.yaml"), right))
+		p.wants(desk.StateVerified, desk.NeedsMerge)
+	}
+	merges := func(n int) {
+		t.Helper()
+		p.git(p.forge, "merge", "-q", "--squash", fmt.Sprintf("refs/pull/%d/head", n))
+		p.git(p.forge, "commit", "-q", "-m", fmt.Sprintf("%s (#%d)", p.task, n))
+		p.git(p.clone, "fetch", "-q", "origin")
+		p.git(p.clone, "checkout", "-q", "--detach", "origin/main")
+		p.did("found a merge", p.checker.Merged)
+		p.wants(desk.StateMerged)
+	}
+
+	p.task = "double-doubles"
+	dir := geminiGets("You hold task double-doubles of problem app, to write its tests.", "\nAsked for: "+wantsOne+"\n", "\nPart of: Double and Quadruple (doubles), which is too big for one change",
+		"\nWhat they are for together: "+wants+"\n", "\n- Double doubles (double-doubles): this task\n- Quadruple (quadruple): after Double doubles\n")
+	goes(1, gemini, claude, dir, doubles, "TestDouble", "double_test.go", calc("2 * n"), calc("4"), calc("0"), calc("n + 1"))
+
+	// Nobody gets the second part before the first one has merged.
+	p.advance(time.Minute)
+	if _, _, err := p.run("work", "-problem", "app", "-only", "tests", "-config", claude); err == nil {
+		t.Fatal("the second part goes out before the first one is there")
+	}
+	claudeGets := p.waits(claude)
+	merges(1)
+	p.task = "quadruple"
+	dir = claudeGets("You hold task quadruple of problem app, to write its tests.", "\n- Double doubles (double-doubles): done\n- Quadruple (quadruple): this task, after Double doubles\n")
+	goes(2, claude, gemini, dir, quadruples, "TestQuadruple", "quadruple_test.go", withQuadruple("Double(Double(n))"), withQuadruple("0"), withQuadruple("n"), withQuadruple("n + 4"))
+	merges(2)
+	p.task = "doubles"
+	if ts := p.wants(desk.StateMerged); !slices.Equal(ts.Parts, []string{"double-doubles", "quadruple"}) {
+		t.Errorf("the item's parts are %q", ts.Parts)
+	}
 }
 
 // lateDouble is a test that shows what is wrong with a change that doubles nothing

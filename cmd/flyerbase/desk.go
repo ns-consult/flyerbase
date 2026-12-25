@@ -30,6 +30,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/version"
 )
 
@@ -75,6 +76,12 @@ Working tasks, through the desk's MCP tools:
              out_of_time or other, and unclear in place of spec_seems_wrong
              if you had it to write its tests: TEXT then asks on the
              problem's board what a person has to decide
+  release    -task T -parts FILE [-note TEXT] [-tokens N]: give a task back
+             that you had to write its tests, since it is too big for one
+             change, and name the 2 to 6 tasks that you would make of it. FILE
+             is a YAML list with each one's title, what it wants, and in after
+             the numbers of those before it that come first. A person says yes
+             to them on the problem's board
   tasks      -problem P [-follow]: list a problem's tasks: each one's
              state, who holds it and what they're doing, its attempts and
              tokens, what waits for an agent that writes tests, what needs a
@@ -902,7 +909,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 	guest := fs.String("guest", "", "read the desk at this URL as a guest, sending no token")
 	asJSON := fs.Bool("json", false, "print the tool's answer as JSON")
 	str := func(flagName, usage string) *string { return fs.String(flagName, "", usage) }
-	var problem, task, note, pr, why, dir *string
+	var problem, task, note, pr, why, dir, inParts *string
 	tokens, wait, keep := new(int64), new(time.Duration), new(bool)
 	spent := func() {
 		tokens = fs.Int64("tokens", 0, "the tokens you have spent on the task so far, by your own count, unless this can count them itself")
@@ -924,10 +931,24 @@ func (d *deskCLI) tool(name string, args []string) error {
 		spent()
 	case "release":
 		task, why, note = str("task", "the task"), str("why", "why"), str("note", "a note for whoever takes it next")
+		inParts = str("parts", "a YAML file with the tasks that you would make of one that is too big, - for standard input")
 		spent()
 	}
 	if err := parseNoArgs(fs, args); err != nil {
 		return err
+	}
+	var parts []problems.Part
+	if inParts != nil && *inParts != "" {
+		if *why = cmpOr(*why, desk.WhyTooBig); *why != desk.WhyTooBig {
+			return fmt.Errorf("-parts goes with -why %s: leave one of them out", desk.WhyTooBig)
+		}
+		b, err := d.readText(*inParts)
+		if err != nil {
+			return err
+		}
+		if parts, err = problems.ParseParts(*inParts, b); err != nil {
+			return err
+		}
 	}
 	for _, f := range []struct {
 		name string
@@ -1009,12 +1030,15 @@ func (d *deskCLI) tool(name string, args []string) error {
 	case "release":
 		var o desk.ReleaseOut
 		n := d.tookInAll(path, onTask(*task), *tokens)
-		if err = call(desk.ToolRelease, desk.ReleaseIn{Task: *task, Why: *why, Note: *note, Tokens: n}, &o); err == nil {
+		if err = call(desk.ToolRelease, desk.ReleaseIn{Task: *task, Why: *why, Note: *note, Parts: parts, Tokens: n}, &o); err == nil {
 			d.through(path, onTask(*task))
 			if !*asJSON {
 				var asked string
-				if o.Question != "" {
-					asked = fmt.Sprintf(" Question %s on its problem's board asks what it means. The answer comes to you with a later command, and to whoever writes its tests.", printable(o.Question, false))
+				switch q := printable(o.Question, false); {
+				case q != "" && len(parts) > 0:
+					asked = fmt.Sprintf(" Question %s on its problem's board asks whether to make it in these %d parts. With a yes, each is a task of its own. Any other answer comes to you with a later command, and to whoever writes its tests.", q, len(parts))
+				case q != "":
+					asked = fmt.Sprintf(" Question %s on its problem's board asks what it means. The answer comes to you with a later command, and to whoever writes its tests.", q)
 				}
 				_, err = fmt.Fprintf(d.stdout, "Gave task %s back.%s%s\n", *task, asked, counted(n, *tokens))
 				return err

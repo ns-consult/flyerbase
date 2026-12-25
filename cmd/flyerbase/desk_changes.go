@@ -112,6 +112,19 @@ func changeLines(c desk.Change, branch string, getsRead bool, now time.Time) []s
 		}
 		add("Approved by %s %s ago, %s", printable(a.By, false), held(now.Sub(a.At)), does)
 	}
+	for _, w := range c.Whole {
+		var others []string
+		for _, p := range w.Parts {
+			if !p.This {
+				others = append(others, p.Title)
+			}
+		}
+		beside := ""
+		if len(others) > 0 {
+			beside = ", beside: " + strings.Join(others, ", ")
+		}
+		add("A part of %s (%s)%s.", printable(w.Title, false), printable(w.Task, false), printable(beside, false))
+	}
 	if says := cmpOr(c.Says, strings.TrimSpace(c.Objective)); says != "" {
 		add("%s", strings.ReplaceAll(printable(says, true), "\n", "\n  "))
 	}

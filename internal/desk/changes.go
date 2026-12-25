@@ -204,6 +204,9 @@ type Change struct {
 	// Wants is what the task is for, in the words of whoever asked for it, if
 	// it was asked for before it had tests.
 	Wants string `json:"wants,omitempty"`
+	// Whole are the items that the task is a part of, the one that somebody asked for
+	// first.
+	Whole []Whole `json:"whole,omitempty"`
 	// Objective and DoneWhen are what the task asks for, as its locked spec
 	// says it.
 	Objective string   `json:"objective,omitempty"`
@@ -277,11 +280,7 @@ func (d *Desk) Changes(ctx context.Context, as Client, c Caller, problemID strin
 		return Changes{}, err
 	}
 	p, now := problemOf(problemID, pd.Data), d.now()
-	b, err := d.board(ctx, p)
-	if err != nil {
-		return Changes{}, err
-	}
-	tasks, _, err := d.taskStatuses(ctx, c, p, b, now)
+	b, tasks, _, err := d.standingFor(ctx, c, p, now)
 	if err != nil {
 		return Changes{}, err
 	}
@@ -331,7 +330,7 @@ func passedCommits(verdict string) (base, head string) {
 // change is what a person needs to decide about a task's hand-in that passed.
 func (b *board) change(ts TaskStatus) Change {
 	id, pull := lastSegment(ts.passing.Path), str(ts.passing.Data, "patch")
-	c := Change{Task: ts.Task, Title: ts.Title, Wants: ts.Wants, Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap, Readings: b.readings[id],
+	c := Change{Task: ts.Task, Title: ts.Title, Wants: ts.Wants, Whole: b.whole(ts.Task), Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap, Readings: b.readings[id],
 		Approved: b.approved[id], TakenBack: b.takenBack[id]}
 	var body problems.Verdict
 	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
@@ -380,7 +379,7 @@ func lastRelease(tasks []TaskStatus) *LastRelease {
 	for _, ts := range tasks {
 		r := ts.Released
 		switch {
-		case r == nil:
+		case r == nil, len(ts.Parts) > 0: // whose work is that of its parts
 		case last == nil || r.At.After(last.At):
 			last = &LastRelease{Commit: r.Commit, At: r.At, Tasks: []string{ts.Task}}
 		case r.At.Equal(last.At):

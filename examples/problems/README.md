@@ -15,14 +15,15 @@ instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-p
 | Collection | Entity | What it is | Who writes it |
 |---|---|---|---|
 | `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease and attempt limits, token budget, whether its rules lock tests without a person, visibility, the repository its hand-ins are pull requests on, and the branch of it that they collect on before a release, if any | Its owner, opened by someone with the `problem-owner` role; the repository is set when it opens and never changes |
-| `tasks` | `Task` | One small, checkable piece, with what whoever added it asks for, the hash of its statement and the lead agent that planned it | The owner or a lead agent, which names itself as `lead`; desk and checker set `status`, and the checker alone `released`, the main branch's commit that a release took its work there with |
+| `tasks` | `Task` | One small, checkable piece, with what whoever added it asks for, the hash of its statement and the lead agent that planned it, or the item that it is a part of and which others come first | The owner or a lead agent, which names itself as `lead`, and the desk for the parts of an item; desk and checker set `status`, and the checker alone `released`, the main branch's commit that a release took its work there with |
 | `specs` | `Spec` | One version of a task's tests: the spec file, its locked tests, the file's hash and the model its drafting agent ran | A member or an agent, which names itself and its model, and the desk for tests against a change. Create-only |
 | `attacks` | `Attack` | A lock assistant's attack on one spec version: its fakes, the tests it flags and its rating of the risk, as JSON with its hash | The desk only, for an assistant that didn't draft the spec, act for its writer or lead its task. The owner's agent on another model family may attack what they or another of their agents wrote. Create-only |
 | `cards` | `Card` | The checker's lock card for one spec version: what the spec check found, the risk, the locked test files and the fakes a locker may accept, with the card's JSON and its hash | The checker only. Create-only |
 | `locks` | `Lock` | The yes to one exact spec version, by a person or by the problem's rules, naming the card it goes by and any fakes it accepts, with why | A locker who did not write the spec, or the desk where the owner set `lockAfterAttacks`. Create-only |
 | `holders` | `Holder` | Leases a person has claimed and released on a problem | The desk only |
 | `leases` | `Lease` | Who has a task now, to make its change by its locked spec or to write its tests, and what they're doing (id = the task's id) | The desk only |
-| `releases` | `Release` | A lease that ended: what it was for and on which spec, how it ended and why | The desk only. Create-only |
+| `releases` | `Release` | A lease that ended: what it was for and on which spec, how it ended and why, and the parts that whoever gave an item back would make it in | The desk only. Create-only |
+| `splits` | `Split` | A yes to making an item in the parts that a release of it names: who said it, and the tasks that were made of them (id = the release's id) | The desk only, for the problem's owner, a locker who didn't name the parts or, where the problem's rules lock its tests, an agent on a model of another family. Create-only |
 | `summaries` | `Summary` | Where a problem stands, in a few sentences from one of its house agents, with which agent and when | The desk only, for an agent the problem names as a house agent. Create-only |
 | `feeds` | `Feed` | Where each of a problem's tasks stands, who moved it there and when, who writes its tests, what each of its agents does, and when somebody last wrote on its board, in one document that screens listen to (id = the problem's id) | The desk and the checker, after they move a task, and the desk when an agent starts or stops something or somebody writes |
 | `branches` | `Branch` | What the branch holds that a problem's hand-ins collect on: its newest commit, the main branch's commit that it is built on, the hand-ins on it, in order, with what holds an approved one back, and whether the job that keeps it releases what the owner approves (id = the problem's id) | The checker only, which reads it from the repository, and deletes it once the branch is gone |
@@ -68,6 +69,12 @@ cannot be edited, because a changed spec is a new spec with no lock.
   what should be true once it is done, for someone to write its tests by (issue
   #674). `task-fields` lets nobody change that afterwards, the owner included, so
   the tests, the attack on them and the change all answer to the same words.
+- **Nobody makes an item in parts alone** (issue #674). Only the desk adds a task that
+  is `partOf` another, an open one of the same problem, or that comes `after` others,
+  and nobody changes that later. It adds the parts that whoever was to write the item's
+  tests named when they gave it back, together with a record in `splits` of who said yes
+  to them. That isn't whoever named them, unless they own the problem and split its
+  tasks anyway.
 - **Only the checker writes verdicts.** `verdict-checker-only` refuses
   everyone else, people, agents and the desk included, and nobody changes a
   verdict after it is written. A verdict must name its hand-in's task and spec
