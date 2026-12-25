@@ -119,6 +119,9 @@ func (w *workspace) findGo(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := problems.NoGoTelemetry(home); err != nil {
+		return err
+	}
 	w.env = []string{"HOME=" + home, "TMPDIR=" + tmp, "GOENV=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off"}
 	for k, v := range vars {
 		w.env = append(w.env, k+"="+v)
