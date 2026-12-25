@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,9 @@ func (w *deskWorld) workTool(srv *mcp.Server) {
 			}
 		}
 		switch out.Kind {
+		case desk.WorkJudge:
+			j := judgeOut(in.Problem, in.Files)
+			out.Judge = &j
 		case desk.WorkAttack:
 			a := reviewOut(in.Problem)
 			out.Attack = &a
@@ -49,7 +53,7 @@ func (w *deskWorld) workTool(srv *mcp.Server) {
 }
 
 // anyWork are the kinds of work that this flyerbase can say how to go about.
-var anyWork = []string{desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}
+var anyWork = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}
 
 // gives has desk_work_next give work of one kind.
 func (w *deskWorld) gives(kind string) {
@@ -86,7 +90,7 @@ func TestDeskWork(t *testing.T) {
 	more := func(problem string) string {
 		return "\nWhen you are through with it, ask for more:\n  flyerbase desk work -problem " + problem + " -dir NEW_DIR -config '" + w.config + "'\n"
 	}
-	for kind, command := range map[string]string{desk.WorkAttack: "review", desk.WorkRead: "read", desk.WorkChange: "next", desk.WorkTests: "write"} {
+	for kind, command := range map[string]string{desk.WorkJudge: "judge", desk.WorkAttack: "review", desk.WorkRead: "read", desk.WorkChange: "next", desk.WorkTests: "write"} {
 		w.gives(kind)
 		for _, problem := range []string{"pilot", "again", "collected"} {
 			dir := filepath.Join(t.TempDir(), "new")
@@ -109,22 +113,51 @@ func TestDeskWork(t *testing.T) {
 		// As JSON it is the desk's answer and nothing else. The files are there too.
 		dir := filepath.Join(t.TempDir(), "json")
 		var o desk.WorkOut
-		if err := json.Unmarshal([]byte(w.must("work", "-problem", "pilot", "-json", "-dir", dir, "-skip", "s-t7", "-skip", "s-t8")), &o); err != nil || o.Kind != kind || o.Attack == nil && o.Read == nil && o.Change == nil && o.Tests == nil {
+		if err := json.Unmarshal([]byte(w.must("work", "-problem", "pilot", "-json", "-dir", dir, "-skip", "s-t7", "-skip", "s-t8")), &o); err != nil || o.Kind != kind || o.Judge == nil && o.Attack == nil && o.Read == nil && o.Change == nil && o.Tests == nil {
 			t.Errorf("%s as JSON: %+v, %v", kind, o, err)
 		}
 		if c := w.lastCall(); c.who == "" || !reflect.DeepEqual(c.in, desk.WorkIn{Problem: "pilot", Files: true, Skip: []string{"s-t7", "s-t8"}, Kinds: anyWork}) || len(tree(t, dir)) == 0 {
 			t.Errorf("%s as JSON asked for %+v, and wrote %q", kind, c, tree(t, dir))
 		}
 	}
-	if w.count(desk.ToolWorkNext) != 20 || w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "again", Files: true, Kinds: anyWork}) != 4 ||
-		w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "pilot", Kinds: anyWork}) != 4 {
+	if w.count(desk.ToolWorkNext) != 25 || w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "again", Files: true, Kinds: anyWork}) != 5 ||
+		w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "pilot", Kinds: anyWork}) != 5 {
 		t.Errorf("the desk got %+v", w.calls)
 	}
 }
 
-// A desk that is older than the command doesn't know that an agent may name the
-// kinds of work that it wants, and has nobody read a change. It gives the rest all
-// the same.
+// A desk that is a little older than the command has nobody judge an objection. It
+// gives the rest all the same.
+func TestDeskWorkAtADeskWithoutJudges(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	w.work = func(int) (string, error) {
+		if in := w.lastCall().in.(desk.WorkIn); slices.Contains(in.Kinds, desk.WorkJudge) {
+			return "", fmt.Errorf("the desk has no work of kind %q: want any of attack, read, change, tests", desk.WorkJudge)
+		}
+		return desk.WorkRead, nil
+	}
+	const read = "Read the change for task t1 of problem pilot"
+	for _, wait := range [][]string{nil, {"-wait", "1h"}} {
+		if out := w.must(append([]string{"work", "-problem", "pilot"}, wait...)...); !strings.HasPrefix(out, read) {
+			t.Fatalf("it printed %q", out)
+		}
+		in := w.lastCall().in.(desk.WorkIn)
+		if !slices.Equal(in.Kinds, anyWork[1:]) {
+			t.Errorf("it asked for %q", in.Kinds)
+		}
+	}
+	if n := w.count(desk.ToolWorkNext); n != 4 {
+		t.Errorf("it answered %d calls: %+v", n, w.calls)
+	}
+	// Whoever wants only that kind doesn't get another.
+	if out, _, err := w.run("work", "-problem", "pilot", "-only", "judge"); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), `no work of kind "judge"`) || out != "" {
+		t.Errorf("only objections to judge: %v, and printed %q", err, out)
+	}
+}
+
+// A desk that is older still doesn't know that an agent may name the kinds of work
+// that it wants, and has nobody read a change. It gives the rest all the same.
 func TestDeskWorkAtAnOlderDesk(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
@@ -159,7 +192,7 @@ func TestDeskWorkOnly(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
 	w.gives(desk.WorkRead)
-	for only, want := range map[string][]string{"read": {desk.WorkRead}, "attack,read": {desk.WorkAttack, desk.WorkRead}} {
+	for only, want := range map[string][]string{"read": {desk.WorkRead}, "attack,read": {desk.WorkAttack, desk.WorkRead}, "judge,read": {desk.WorkJudge, desk.WorkRead}} {
 		w.must("work", "-problem", "pilot", "-only", only)
 		if in := (desk.WorkIn{Problem: "pilot", Kinds: want}); !reflect.DeepEqual(w.lastCall().in, in) {
 			t.Errorf("-only %s asks for %+v", only, w.lastCall())
@@ -192,6 +225,7 @@ func TestDeskWorkMistakes(t *testing.T) {
 		"a directory that is in use":   {args: []string{"-problem", "pilot", "-dir", used}, want: "isn't empty"},
 		"none":                         {says: none, args: []string{"-problem", "pilot"}, want: none.Error(), refused: true, calls: 1},
 		"another kind":                 {kind: "dance", args: []string{"-problem", "pilot"}, want: "the desk gave you work of a kind that this flyerbase doesn't know (dance): install the newest one", calls: 1},
+		"a file to judge elsewhere":    {kind: desk.WorkJudge, args: []string{"-problem", "escape", "-dir", elsewhere()}, want: "the desk sent a test file at", calls: 1},
 		"a file to attack elsewhere":   {kind: desk.WorkAttack, args: []string{"-problem", "escape", "-dir", elsewhere()}, want: "the desk sent a test file at", calls: 1},
 		"a change's file elsewhere":    {kind: desk.WorkRead, args: []string{"-problem", "escape", "-dir", elsewhere()}, want: "the desk sent a test file at", calls: 1},
 		"a task's test file elsewhere": {kind: desk.WorkChange, args: []string{"-problem", "escape", "-dir", elsewhere()}, want: "you hold task t1, but the desk sent a test file at", calls: 1},

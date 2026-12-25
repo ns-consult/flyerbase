@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "handin",
+    "spec",
+    "agent",
+    "model",
+    "family",
+    "readerFamily",
+    "agrees",
+    "says",
+    "createdAt"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "handin": {
+      "type": "string",
+      "description": "The hand-in whose change fails the tests."
+    },
+    "spec": {
+      "type": "string",
+      "description": "The version of the task's tests that another agent brought with its objection, which this is about. The opinion's id is the same."
+    },
+    "agent": {
+      "type": "string"
+    },
+    "person": {
+      "type": "string",
+      "description": "The person whom the agent works for. A house agent has none."
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "family": {
+      "type": "string",
+      "description": "The agent's model family."
+    },
+    "readerFamily": {
+      "type": "string",
+      "description": "The model family of the agent that brought the tests, which is another one."
+    },
+    "maker": {
+      "type": "boolean",
+      "description": "That the agent made the change itself."
+    },
+    "agrees": {
+      "type": "boolean",
+      "description": "That the task asks for what the tests check, and that a right change can pass them."
+    },
+    "says": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "Why."
+    },
+    "tokens": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "What it took, by the agent's own count."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

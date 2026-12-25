@@ -57,10 +57,11 @@ Two more steps make up for the person who is gone from the middle. An agent on
 another model family than its writer's reads each finished change. What it finds
 stands beside the change for the person who approves the release and stops
 nothing, since an agent's word alone settles nothing here. If it objects, it can
-bring a test along, and the checker says whether the change fails that. A person who
-agrees locks that test, which sends the change back, and the next one has to pass it.
-An objection that a failing test proves is to send a change back without a person too
-(#673). And an agent writes the tests of an item that a person adds to the roadmap
+bring a test along, and the checker says whether the change fails that. That still
+leaves whether the task asks for what the test checks. An agent on another model
+family than the one that brought it says so. If it agrees, the test becomes the
+task's own, the change goes back and the next one has to pass it, without a person.
+A person can do the same at any time (#673). And an agent writes the tests of an item that a person adds to the roadmap
 (#674). Those tests are the only thing that says what the person's words were taken to
 mean, so the agent that wrote them neither attacks them nor makes the change. The
 problem's owner may run all of them, each with an agent of its own.
@@ -71,6 +72,11 @@ problem's owner may run all of them, each with an agent of its own.
   the best check on what "done" means. But a person can judge a wrong fix better
   beside the finished change than in the abstract, and until they do, nothing
   moves. It stays the way for a problem that doesn't turn the rules on.
+- **Send a change back for a test that it fails, without asking anyone.** The checker
+  can say that a change fails a test, and not that the task asks for it. An agent
+  whose test asks for too much could send right changes back for ever. A second
+  agent can be wrong about that too, so two of them send back at most two changes to
+  a task's work in a row, and then a person looks.
 - **Lock only what no attack gets past.** An attacker that tries for long enough
   can probably always write one more fake, so some tests would never be locked.
 - **Have an AI judge whether the wrong fixes left matter.** The judge would share
@@ -95,7 +101,8 @@ problem's owner may run all of them, each with an agent of its own.
   takes the task reads the known ones first, the checker fails a hand-in that
   makes the same change, and the person sees them at the release.
 - Each task costs up to `lockAfterAttacks` rounds of writing and attacking tests,
-  and a reading of the finished change. The pilot measures what that comes to.
+  and a reading of the finished change, with a second look at a test that whoever
+  read it brings. The pilot measures what that comes to.
 - A person's time goes to releases. The pilot measures their minutes for each
   change they approve.
 - Work from outside the organization needs its own answer before a problem's

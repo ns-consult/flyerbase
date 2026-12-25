@@ -300,6 +300,8 @@ func (d *Desk) lockByRules(ctx context.Context, p problem) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	n, err := d.lockAgreed(ctx, p, b)
+	errs := []error{err}
 	var ready []ruling
 	for task, spec := range b.newest {
 		if str(b.tasks[task].Data, "status") != "open" || len(b.locked[lastSegment(spec.Path)]) > 0 {
@@ -309,15 +311,12 @@ func (d *Desk) lockByRules(ctx context.Context, p problem) (int, error) {
 			ready = append(ready, r)
 		}
 	}
-	if len(ready) == 0 {
-		return 0, nil
+	var busy map[string]bool
+	if len(ready) > 0 {
+		if busy, err = d.busy(ctx, p, b); err != nil {
+			return n, errors.Join(append(errs, err)...)
+		}
 	}
-	busy, err := d.busy(ctx, p, b)
-	if err != nil {
-		return 0, err
-	}
-	n := 0
-	var errs []error
 	for _, r := range ready {
 		if busy[r.card.task] {
 			continue

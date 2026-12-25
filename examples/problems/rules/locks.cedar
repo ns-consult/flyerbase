@@ -14,7 +14,8 @@
 //
 // Where the problem's owner sets lockAfterAttacks (issue #668), the desk
 // locks a spec by itself and in nobody's name: once an attack finds nothing
-// that gets past its tests, or after that many attacks.
+// that gets past its tests, or after that many attacks, or once a second agent
+// agrees with tests that another one brought against a change (issue #673).
 
 @id("lock-read")
 permit (
@@ -34,7 +35,7 @@ permit (
   resource is Lock
 )
 when {
-  resource has by && resource.by == principal && !(resource has attacks) &&
+  resource has by && resource.by == principal && !(resource has attacks) && !(resource has opinion) &&
   resource.problem.lockers.contains(principal) &&
   resource.spec.problem == resource.problem &&
   resource.spec.task == resource.task &&
@@ -60,14 +61,34 @@ permit (
 )
 when {
   principal.roles.contains("desk") && resource.problem has lockAfterAttacks &&
-  !(resource has by) && resource has attacks && resource.attacks > 0 &&
+  !(resource has by) && !(resource has opinion) && resource has attacks && resource.attacks > 0 &&
+  resource.spec.problem == resource.problem &&
+  resource.spec.task == resource.task &&
+  resource.spec.hash == resource.specHash
+};
+
+// It also locks tests that an agent brought against a change, once another agent
+// has agreed with them (opinions.cedar). They have had no attack of their own: they
+// only add to tests that were locked before.
+@id("lock-by-opinion")
+permit (
+  principal is Workload,
+  action == Action::"create",
+  resource is Lock
+)
+when {
+  principal.roles.contains("desk") && resource.problem has lockAfterAttacks &&
+  !(resource has by) && !(resource has attacks) &&
+  resource has opinion && resource.opinion.agrees && resource.opinion.spec == resource.spec &&
+  resource.spec has against &&
   resource.spec.problem == resource.problem &&
   resource.spec.task == resource.task &&
   resource.spec.hash == resource.specHash
 };
 
 // Until the problem's number of attacks, a fake that gets past the tests
-// sends the spec back to its writer.
+// sends the spec back to its writer. Those that get past tests against a change
+// got past the ones that these add to, which were locked all the same.
 @id("lock-by-rules-after-attacks")
 forbid (
   principal,
@@ -78,7 +99,8 @@ when {
   !(resource has by) && resource has card && !resource.card.lockable &&
   !(resource has attacks && resource.problem has lockAfterAttacks &&
     resource.attacks >= resource.problem.lockAfterAttacks)
-};
+}
+unless { resource has opinion && resource.spec has against };
 
 // Locking is a person's act, or the desk's on such a problem: never an
 // agent's, not even one acting for a locker.

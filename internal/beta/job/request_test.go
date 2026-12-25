@@ -36,7 +36,8 @@ func some4() (line, map[string]desk.Change) {
 		"masks-2": {Readings: []desk.Reading{{Model: "gemini-3-pro", Says: "I merged an empty mask into a document\nwith *two* fields, and both stayed."}},
 			Tests: []problems.PackageTests{{Package: "./a", Tests: []string{"TestMasks", "TestMasks_empty"}}, {Package: "./b", Tests: []string{"TestStamps"}}}},
 		"stall-3": {Readings: []desk.Reading{{Model: "gpt-5.1", Says: "It also pauses a task that is done, as only-done-tasks does.", Objects: true,
-			Test: &desk.Brought{Result: desk.TestsShow, Detail: "./internal/agent TestDone_stays: the task is paused,\nwant done"}},
+			Test: &desk.Brought{Result: desk.TestsShow, Detail: "./internal/agent TestDone_stays: the task is paused,\nwant done",
+				Opinion: &desk.Opinion{Model: "claude-opus-5-5", Maker: true, Says: "The item says nothing of a task\nthat is *done*."}}},
 			{Model: "gemini-3-pro", Says: "Fine.", WroteTests: true}}, Gap: &desk.Gap{Fakes: []desk.PassingFake{{Name: "only-done-tasks"}, {Name: "raw_sql"}}},
 			Demo: &desk.Demo{Watch: "The task is paused.", Before: &problems.Shown{Result: "build-failed"}, After: &problems.Shown{Result: "pass", Printed: "review: paused"}}},
 		// Its check was by a checker that didn't keep what the demo prints.
@@ -128,6 +129,12 @@ func TestFound(t *testing.T) {
 		"they show it": {&desk.Brought{Result: desk.TestsShow, Detail: "./a Test_x: got 1" + strings.Repeat(" and 1", 100)},
 			" **The change fails the tests that it brought:** ./a Test\\_x: got 1" + strings.Repeat(" and 1", 47) + "…"},
 		"they don't": {&desk.Brought{Result: desk.TestsShowNothing, Detail: "It passes them."}, " The tests that it brought show nothing: It passes them."},
+		"another agent agrees": {&desk.Brought{Result: desk.TestsShow, Detail: "It fails.", Opinion: &desk.Opinion{Model: "gpt_5", Agrees: true, Says: "The item says so" + strings.Repeat(" and so", 200)}},
+			" **The change fails the tests that it brought:** It fails. **Another agent (gpt\\_5) agrees with these tests:** The item says so" + strings.Repeat(" and so", 140) + "…"},
+		"its maker agrees": {&desk.Brought{Result: desk.TestsShow, Detail: "got 1, want 2", Opinion: &desk.Opinion{Model: "gpt-5.1", Maker: true, Agrees: true, Says: "I missed that."}},
+			" **The change fails the tests that it brought:** got 1, want 2. **Another agent (gpt-5.1), which made the change, agrees with these tests:** I missed that."},
+		"another agent doesn't": {&desk.Brought{Result: desk.TestsShow, Detail: "It fails.", Opinion: &desk.Opinion{Model: "gpt-5.1", Says: "Nobody asked for *that*."}},
+			" **The change fails the tests that it brought:** It fails. Another agent (gpt-5.1) doesn't agree with these tests: Nobody asked for \\*that\\*."},
 	} {
 		if got := found(desk.Reading{Model: "gemini-3-pro", Objects: true, Says: "Too soft.", Test: tc.test}, 1000); got != objects+tc.want {
 			t.Errorf("%s: %q, want %q", name, got, objects+tc.want)

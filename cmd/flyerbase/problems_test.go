@@ -520,13 +520,13 @@ func TestProblemsSpecCheckAgainst(t *testing.T) {
 	if err != nil || !card.Lockable || card.Against == nil || !card.Against.Fails || card.Against.Handin != "hard-coded" {
 		t.Fatalf("%v, card %+v", err, card)
 	}
-	if want := "the change that it was written against, hand-in hard-coded:\n    fails the must-pass gate each time: "; !strings.Contains(says, want) || !strings.Contains(says, "TestFive") {
+	if want := "the change that it was written against, hard-coded:\n    fails the must-pass gate each time: "; !strings.Contains(says, want) || !strings.Contains(says, "TestFive") {
 		t.Errorf("the summary doesn't say %q:\n%s", want, says)
 	}
 	if card, says, err = check("right"); !errors.Is(err, errNotLockable) || card.Lockable || card.Against == nil || card.Against.Fails {
 		t.Fatalf("a right change: %v, card %+v", err, card)
 	}
-	if want := "BLOCKS The change that this version was written against, hand-in right, passes its tests."; !strings.Contains(says, want) {
+	if want := "BLOCKS The change that this version was written against, right, passes its tests."; !strings.Contains(says, want) {
 		t.Errorf("the summary doesn't say %q:\n%s", want, says)
 	}
 	if _, _, err := check("none"); err == nil || !strings.Contains(err.Error(), "head none") {

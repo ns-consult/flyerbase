@@ -44,6 +44,10 @@ data:
       purpose:
       - shared-problems
       sensitivity: internal
+    opinions:
+      purpose:
+      - shared-problems
+      sensitivity: internal
     presence:
       purpose:
       - shared-problems
@@ -312,6 +316,20 @@ data:
           ]
         },
         {
+          "collectionGroup": "opinions",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
           "collectionGroup": "readings",
           "queryScope": "COLLECTION",
           "fields": [
@@ -437,6 +455,7 @@ data:
     leases: Lease
     locks: Lock
     notes: Note
+    opinions: Opinion
     presence: Presence
     problems: Problem
     readings: Reading
@@ -1125,7 +1144,8 @@ rules:
       //
       // Where the problem's owner sets lockAfterAttacks (issue #668), the desk
       // locks a spec by itself and in nobody's name: once an attack finds nothing
-      // that gets past its tests, or after that many attacks.
+      // that gets past its tests, or after that many attacks, or once a second agent
+      // agrees with tests that another one brought against a change (issue #673).
 
       @id("lock-read")
       permit (
@@ -1145,7 +1165,7 @@ rules:
         resource is Lock
       )
       when {
-        resource has by && resource.by == principal && !(resource has attacks) &&
+        resource has by && resource.by == principal && !(resource has attacks) && !(resource has opinion) &&
         resource.problem.lockers.contains(principal) &&
         resource.spec.problem == resource.problem &&
         resource.spec.task == resource.task &&
@@ -1171,14 +1191,34 @@ rules:
       )
       when {
         principal.roles.contains("desk") && resource.problem has lockAfterAttacks &&
-        !(resource has by) && resource has attacks && resource.attacks > 0 &&
+        !(resource has by) && !(resource has opinion) && resource has attacks && resource.attacks > 0 &&
+        resource.spec.problem == resource.problem &&
+        resource.spec.task == resource.task &&
+        resource.spec.hash == resource.specHash
+      };
+
+      // It also locks tests that an agent brought against a change, once another agent
+      // has agreed with them (opinions.cedar). They have had no attack of their own: they
+      // only add to tests that were locked before.
+      @id("lock-by-opinion")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Lock
+      )
+      when {
+        principal.roles.contains("desk") && resource.problem has lockAfterAttacks &&
+        !(resource has by) && !(resource has attacks) &&
+        resource has opinion && resource.opinion.agrees && resource.opinion.spec == resource.spec &&
+        resource.spec has against &&
         resource.spec.problem == resource.problem &&
         resource.spec.task == resource.task &&
         resource.spec.hash == resource.specHash
       };
 
       // Until the problem's number of attacks, a fake that gets past the tests
-      // sends the spec back to its writer.
+      // sends the spec back to its writer. Those that get past tests against a change
+      // got past the ones that these add to, which were locked all the same.
       @id("lock-by-rules-after-attacks")
       forbid (
         principal,
@@ -1189,7 +1229,8 @@ rules:
         !(resource has by) && resource has card && !resource.card.lockable &&
         !(resource has attacks && resource.problem has lockAfterAttacks &&
           resource.attacks >= resource.problem.lockAfterAttacks)
-      };
+      }
+      unless { resource has opinion && resource.spec has against };
 
       // Locking is a person's act, or the desk's on such a problem: never an
       // agent's, not even one acting for a locker.
@@ -1334,6 +1375,110 @@ rules:
         principal,
         action in [Action::"get", Action::"list"],
         resource is Note
+      )
+      when { resource.problem has visibility && resource.problem.visibility == "public" };
+    opinions.cedar: |
+      // Opinions: what a second agent says of the tests that another one brought with
+      // its objection to a change, and that the change fails (issue #673). It runs a
+      // model of another family than the agent that brought them. If it agrees that the
+      // task asks for what they check, the problem's rules lock them and turn the change
+      // down (locks.cedar, rejections.cedar). Only the desk writes one, once it has
+      // checked who brought the tests, and nobody changes it.
+
+      @id("opinion-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Opinion
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
+      };
+
+      @id("agent-read-opinion")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Opinion
+      )
+      when {
+        principal.scopes.containsAny(["problems:read", "desk"]) &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      // It is about a version of the task's tests that was written against the hand-in
+      // that it names, where the problem's rules lock tests. Such a hand-in is of the
+      // version's own problem and task (specs.cedar).
+      @id("opinion-desk-create")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Opinion
+      )
+      when {
+        principal.roles.contains("desk") && resource.problem has lockAfterAttacks &&
+        resource.spec has against && resource.spec.against == resource.handin &&
+        resource.spec.problem == resource.problem && resource.spec.task == resource.task
+      };
+
+      @id("opinion-desk-only")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Opinion
+      )
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      // Nobody gives one on tests that they brought themselves, and neither does another
+      // agent of theirs: it would only be the same voice again. The problem's owner may
+      // lock such tests anyway, so an agent of theirs may say what it thinks of what
+      // another one of them brought.
+      @id("opinion-not-on-ones-own")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Opinion
+      )
+      when { resource.spec has agent && resource.spec.agent == resource.agent };
+
+      @id("opinion-not-for-whoever-brought-it")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Opinion
+      )
+      when {
+        resource has person && resource.spec has writer && resource.spec.writer == resource.person &&
+        resource.problem.owner != resource.person
+      };
+
+      // A model has the same blind spots as others of its family, so a second opinion
+      // comes from another one, for certain.
+      @id("opinion-another-family")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Opinion
+      )
+      unless {
+        resource has family && resource has readerFamily &&
+        resource.family != "" && resource.readerFamily != "" && resource.family != resource.readerFamily
+      };
+
+      @id("opinion-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is Opinion
+      );
+
+      // Anyone reads the opinions on a public problem, as they read the objections.
+      @id("public-read-opinion")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Opinion
       )
       when { resource.problem has visibility && resource.problem.visibility == "public" };
     presence.cedar: |
@@ -1622,7 +1767,8 @@ rules:
       // asks for. This is where they say so, and why, and the desk hands the task
       // out again. When its work merged and was reverted, the checker does, and
       // also when it can't merge any more (issue #646), or breaks something on the
-      // branch that the problem's work collects on (issue #669).
+      // branch that the problem's work collects on (issue #669). Where the problem's own
+      // rules lock tests, two agents can do it with a test that it fails (issue #673).
 
       @id("rejection-read")
       permit (
@@ -1658,7 +1804,7 @@ rules:
       )
       when {
         resource has by && resource.by == principal && !(resource has commit) &&
-        !(resource has conflictsWith) && !(resource has broke) &&
+        !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) &&
         (resource.problem.owner == principal || resource.problem.lockers.contains(principal)) &&
         resource.handin.problem == resource.problem &&
         resource.handin.task == resource.task &&
@@ -1681,7 +1827,7 @@ rules:
       when {
         principal.roles.contains("checker") &&
         resource has commit && resource.commit != "" && !(resource has by) &&
-        !(resource has conflictsWith) && !(resource has broke) &&
+        !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) &&
         resource.handin.problem == resource.problem &&
         resource.handin.task == resource.task &&
         resource.handin.specHash == resource.specHash &&
@@ -1703,7 +1849,7 @@ rules:
       when {
         principal.roles.contains("checker") &&
         resource has conflictsWith && resource.conflictsWith != "" &&
-        !(resource has by) && !(resource has commit) && !(resource has broke) &&
+        !(resource has by) && !(resource has commit) && !(resource has broke) && !(resource has opinion) &&
         resource.handin.problem == resource.problem &&
         resource.handin.task == resource.task &&
         resource.handin.specHash == resource.specHash &&
@@ -1724,7 +1870,7 @@ rules:
       when {
         principal.roles.contains("checker") &&
         resource has broke && !(resource has by) && !(resource has commit) && !(resource has conflictsWith) &&
-        resource.problem has branch &&
+        !(resource has opinion) && resource.problem has branch &&
         resource.handin.problem == resource.problem &&
         resource.handin.task == resource.task &&
         resource.handin.specHash == resource.specHash &&
@@ -1733,8 +1879,30 @@ rules:
         resource.reason != ""
       };
 
-      // Like a lock, turning a hand-in down is a person's act, never an agent's,
-      // not even one acting for a locker.
+      // Where the problem's rules lock tests, the desk writes one for a hand-in that
+      // fails tests which an agent brought against it, once another agent has agreed with
+      // them (opinions.cedar, issue #673). It names that opinion, and nobody.
+      @id("rejection-create-opinion")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Rejection
+      )
+      when {
+        principal.roles.contains("desk") && resource.problem has lockAfterAttacks &&
+        resource has opinion && resource.opinion.agrees && resource.opinion.handin == resource.handin &&
+        !(resource has by) && !(resource has commit) && !(resource has conflictsWith) && !(resource has broke) &&
+        resource.handin.problem == resource.problem &&
+        resource.handin.task == resource.task &&
+        resource.handin.specHash == resource.specHash &&
+        resource.handin has verified && resource.handin.verified &&
+        (resource.task.status == "open" ||
+         (resource.task.status == "done" && resource.problem has branch && !(resource.task has released))) &&
+        resource.reason != ""
+      };
+
+      // Like a lock, turning a hand-in down is a person's act, or that of the
+      // problem's own rules, never an agent's, not even one acting for a locker.
       @id("rejection-no-agents")
       forbid (
         principal,
@@ -2247,6 +2415,12 @@ x-contracts:
   sensitivity: internal
 - collection: notes
   name: notes
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
+- collection: opinions
+  name: opinions
   owner: problems
   purpose:
   - shared-problems

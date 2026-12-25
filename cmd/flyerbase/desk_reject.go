@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -167,18 +168,21 @@ func madeBy(a desk.Attempt) string {
 	return printable(a.Holder, false) + " (" + printable(strings.Join(nonEmpty(a.Seat, a.Model), ", "), false) + ")"
 }
 
-// turnedDownLines say which hand-ins on a task's locked spec people turned
-// down after they had passed, or were merged and reverted, or stopped merging,
-// or broke something on the problem's branch, and why, until the task is done.
+// turnedDownLines say which hand-ins on a task's locked spec, or on one that this
+// adds tests to, people or two agents turned down after they had passed, or were
+// merged and reverted, or stopped merging, or broke something on the problem's
+// branch, and why, until the task is done.
 func turnedDownLines(ts desk.TaskStatus) []string {
 	if ts.State == desk.StateMerged || ts.State == desk.StateClosed {
 		return nil
 	}
 	var out []string
 	for _, a := range ts.Attempts {
-		if r := a.Rejected; r != nil && a.SpecHash == ts.SpecHash {
+		if r := a.Rejected; r != nil && (a.SpecHash == ts.SpecHash || slices.Contains(ts.AddsTo, a.SpecHash)) {
 			who := r.By
 			switch {
+			case r.Opinion != "":
+				who = "two agents"
 			case r.Commit != "":
 				who = "reverted in " + r.Commit[:min(len(r.Commit), 12)]
 			case (r.ConflictsWith != "" || len(r.Broke) > 0) && a.Handin != ts.StartsFrom:

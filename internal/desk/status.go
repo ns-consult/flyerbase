@@ -187,9 +187,17 @@ type TaskStatus struct {
 	Spec     string `json:"spec,omitempty"`
 	SpecHash string `json:"specHash,omitempty"`
 	Gap      *Gap   `json:"gap,omitempty"`
+	// AddsTo are the hashes of the versions that this one only adds tests to, the
+	// newest first. What was turned down after it had passed one of them doesn't
+	// pass this one either.
+	AddsTo []string `json:"addsTo,omitempty"`
 	// LockedAfterAttacks is set where the problem's rules locked that spec
 	// and not a person: how many attacks its task's tests had had by then.
 	LockedAfterAttacks int `json:"lockedAfterAttacks,omitempty"`
+	// Agreed is how many times two agents have agreed on more tests since a person
+	// or an attack last led to a lock. The rules locked each of those as well, on
+	// top of the version before, and sent the change back that failed them.
+	Agreed int `json:"agreed,omitempty"`
 	// Holder is who makes its change, and Attempts how that went for those
 	// who had it before.
 	Holder   *Holder   `json:"holder,omitempty"`
@@ -440,7 +448,8 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	if err != nil {
 		return nil, nil, err
 	}
-	b.attackers, b.writers, b.readers = attackers(there, now), p.awaiting(there, now), readers(there, now)
+	b.attackers, b.readers, b.judges = having(there, now, DoingAttack), having(there, now, DoingRead), having(there, now, DoingJudge)
+	b.writers = p.awaiting(there, now)
 	var docs [2][]dataapi.Doc
 	for i, collection := range []string{"leases", "releases"} {
 		if docs[i], err = d.byProblem(ctx, collection, p.id); err != nil {
@@ -492,8 +501,13 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		lock, locked := locks[id]
 		if locked {
 			ts.Spec, ts.SpecHash, ts.Gap = str(lock.Data, "spec"), str(lock.Data, "specHash"), b.gap(lock)
-			ts.LockedAfterAttacks = lockAttacks(lock.Data)
+			var under dataapi.Doc
+			under, ts.Agreed = foundation(b.locks, id)
+			ts.LockedAfterAttacks = lockAttacks(under.Data)
 			spec, ok = b.specs[ts.Spec]
+			for at, more := b.specs[str(spec.Data, "adds")]; more; at, more = b.specs[str(at.Data, "adds")] {
+				ts.AddsTo = append(ts.AddsTo, str(at.Data, "hash"))
+			}
 		}
 		if ok {
 			ts.Area = areaOf(spec)
@@ -1135,13 +1149,19 @@ func lockAttacks(lock map[string]any) int {
 }
 
 // gap is what a spec's tests were known to let through when a lock was made,
-// or nil if the lock accepts no fakes.
+// or nil if the lock accepts no fakes. Two agents that agree on more tests weigh
+// none of those: then By and Why are those of the lock before.
 func (b *board) gap(lock dataapi.Doc) *Gap {
 	accepted := strs(lock.Data, "accepted")
 	if len(accepted) == 0 {
 		return nil
 	}
 	g := &Gap{By: str(lock.Data, "by"), Why: str(lock.Data, "why"), Card: str(lock.Data, "card")}
+	if str(lock.Data, "opinion") != "" {
+		if under, _ := foundation(b.locks, str(lock.Data, "task")); str(under.Data, "why") != "" {
+			g.By, g.Why = str(under.Data, "by"), str(under.Data, "why")
+		}
+	}
 	for _, c := range b.cards[str(lock.Data, "spec")] {
 		if c.id == g.Card {
 			g.Fakes = c.passing()
@@ -1179,7 +1199,8 @@ func passing(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) (*d
 // toMerge is what a verified task needs: a merge of the pull request that
 // passed, once a review has looked at what the checker names in it and for
 // what the tests are known to let through. A person who finds that it only
-// suits the tests turns it down.
+// suits the tests turns it down. What an agent has against it comes first, above
+// all if the change fails a test that shows it.
 func toMerge(ts TaskStatus, problemID string) []Attention {
 	pull, passed := str(ts.passing.Data, "patch"), ts.verdict
 	a := Attention{Reason: NeedsMerge, Detail: "Its pull request passed every check, and hasn't been merged yet.", Fix: "Review and merge " + pull, Pull: pull}
@@ -1198,6 +1219,21 @@ func toMerge(ts TaskStatus, problemID string) []Attention {
 		}
 		a.Detail += g.Why
 		a.Fix = fmt.Sprintf("Check that %s is no fix like those, which flyerbase desk card -card %s shows, then merge it", pull, g.Card)
+	}
+	if rs := ts.read(); len(rs) > 0 && rs[0].Objects {
+		r, or := rs[0], strings.ToLower(a.Fix[:1])+a.Fix[1:]
+		if r.shown() {
+			a.Detail += " An agent that read it objects, and it fails the tests that the agent brought: " + clip(r.Says)
+			if o := r.Test.Opinion; o != nil && o.Agrees {
+				a.Detail += " Another agent agrees with those tests: " + clip(o.Says)
+			} else if o != nil {
+				a.Detail += " Another agent doesn't agree with those tests: " + clip(o.Says)
+			}
+			a.Fix = fmt.Sprintf("Look first at those tests, which flyerbase desk card -card %s shows. If the task asks for what they check, lock them, which turns the change down. If it doesn't, %s", r.Test.Card, or)
+		} else {
+			a.Detail += " An agent that read it objects: " + clip(r.Says)
+			a.Fix = "Find out first whether that agent is right. If it isn't, " + or
+		}
 	}
 	switch n := len(a.ReadFirst); n {
 	case 0:

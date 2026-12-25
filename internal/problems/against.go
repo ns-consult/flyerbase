@@ -41,7 +41,7 @@ func judgeAgainst(f Fake, runs []*Verdict) (*AgainstCheck, *Finding) {
 	out := &AgainstCheck{Handin: f.Name, Patch: runs[0].Patch.SHA256, ChangeID: runs[0].Patch.ChangeID}
 	nothing := func(why string) (*AgainstCheck, *Finding) {
 		return out, &Finding{Kind: FindShowsNothing, Blocks: true, Subject: f.Name,
-			Detail: fmt.Sprintf("The change that this version was written against, hand-in %s, %s. So its tests show nothing wrong with it.", f.Name, why),
+			Detail: fmt.Sprintf("The change that this version was written against, %s, %s. So its tests show nothing wrong with it.", f.Name, why),
 			Fix:    "Bring a test that runs with the change and fails each time, because of what the change does."}
 	}
 	var gates []*Gate

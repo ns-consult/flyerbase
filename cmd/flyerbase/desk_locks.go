@@ -396,18 +396,25 @@ func againstNext(v desk.CardView, problem, card string) string {
 	if on == nil {
 		return ""
 	}
-	next := "An agent brought these tests with its objection to a change, hand-in " + printable(on.Handin, false) + "."
+	next := "An agent brought these tests with its objection to a change, hand-in " + printable(on.Handin, false) + ".\n"
+	if r := v.Objection; r != nil {
+		says := agentSays(r.Agent, r.Seat, r.Model) + " objects: " + r.Says
+		if r.Test != nil && r.Test.Opinion != nil {
+			says += "\n" + opinionSays(*r.Test.Opinion)
+		}
+		next += printable(says, true) + "\n"
+	}
 	switch {
 	case !on.Fails:
-		return next + " They show nothing wrong with it, so they count for nothing."
+		return next + "They show nothing wrong with it, so they count for nothing."
 	case !v.Body.Lockable && len(v.Acceptable) == 0:
-		return next + " It fails them, but something else blocks this card, so they count for nothing."
+		return next + "The change fails them, but something else blocks this card, so they count for nothing."
 	}
 	accept := ""
 	if len(v.Acceptable) > 0 {
 		accept = "-accept \"WHY\" "
 	}
-	return next + " It fails them, and they aren't the task's own.\nLock them, and they are. That turns the change down, and the next one has to pass them too:\n" +
+	return next + "The change fails them, and they aren't the task's own.\nLock them, and they are. That turns the change down, and the next one has to pass them too:\n" +
 		"flyerbase desk confirm -problem " + problem + " " + accept + card
 }
 

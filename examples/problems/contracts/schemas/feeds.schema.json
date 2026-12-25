@@ -108,6 +108,11 @@
             "minimum": 1,
             "description": "How many of those brought tests with an objection that the checker has tried on the change by now."
           },
+          "judged": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "On how many of those a second agent has said whether they are right."
+          },
           "released": {
             "type": "boolean",
             "description": "A release took its work to the main branch, where the problem's hand-ins collect on another one first."
@@ -151,6 +156,7 @@
               "attacking",
               "writing-tests",
               "reading",
+              "judging",
               "waiting-for-task",
               "waiting-for-tests",
               "waiting-for-item",
@@ -159,7 +165,7 @@
           },
           "task": {
             "type": "string",
-            "description": "The task it works on, or whose tests it attacks or writes, or whose change it reads."
+            "description": "The task it works on, or whose tests it attacks or writes, or whose change it reads, or an objection to that."
           },
           "since": {
             "type": "string",

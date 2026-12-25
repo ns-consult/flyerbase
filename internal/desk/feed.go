@@ -66,12 +66,13 @@ type FeedTask struct {
 	// Released says that a release took its work to the main branch, where the
 	// problem's hand-ins collect on another one first.
 	Released bool `json:"released,omitempty"`
-	// Readings is how many agents have read the change that it is done with, and
-	// Tried how many of those brought tests that the checker has tried on it by
-	// now: a screen that shows what they found reads that anew when either
-	// changes.
+	// Readings is how many agents have read the change that it is done with, Tried
+	// how many of those brought tests that the checker has tried on it by now, and
+	// Judged on how many of those a second agent has given its opinion: a screen
+	// that shows what they found reads that anew when one of them changes.
 	Readings int `json:"readings,omitempty"`
 	Tried    int `json:"tried,omitempty"`
+	Judged   int `json:"judged,omitempty"`
 }
 
 // FeedAgent is an agent in the live feed, with what it does now, as
@@ -220,6 +221,9 @@ func (t FeedTask) next(ts TaskStatus) FeedTask {
 	for _, r := range ts.read() {
 		if r.Test != nil && r.Test.Result != "" {
 			n.Tried++
+		}
+		if r.Test != nil && r.Test.Opinion != nil {
+			n.Judged++
 		}
 	}
 	n.Attention, n.Turn = ts.Needs()

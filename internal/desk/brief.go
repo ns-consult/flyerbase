@@ -1,6 +1,7 @@
 package desk
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -46,11 +47,13 @@ type Brief struct {
 	Said []Message `json:"said,omitempty"`
 	// Spec is the locked spec's document id, SpecHash its hash and
 	// LockedBy the person who locked it. Where the problem's rules did, that
-	// is empty, and LockedAfterAttacks says after how many attacks.
+	// is empty, and LockedAfterAttacks says after how many attacks. Agreed is
+	// how many times two agents have agreed on more tests since then.
 	Spec               string `json:"spec"`
 	SpecHash           string `json:"specHash"`
 	LockedBy           string `json:"lockedBy,omitempty"`
 	LockedAfterAttacks int    `json:"lockedAfterAttacks,omitempty"`
+	Agreed             int    `json:"agreed,omitempty"`
 	// KnownGap says that the spec was locked though its tests were known to
 	// let some wrong fixes through. Where a person accepted that, a
 	// contributor needs to know that a person looks for those, and not what
@@ -153,19 +156,15 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	if err != nil {
 		return Brief{}, err
 	}
-	var newest map[string]any
-	for _, l := range locks {
-		if newest == nil || timeOf(l.Data, "createdAt").After(timeOf(newest, "createdAt")) {
-			newest = l.Data
-		}
-	}
-	if newest == nil {
+	newest, ok := newestLocks(locks)[task]
+	if !ok {
 		return Brief{}, fmt.Errorf("task %s has no locked spec yet", task)
 	}
-	b.Spec, b.SpecHash, b.LockedBy, b.LockedAfterAttacks = str(newest, "spec"), str(newest, "specHash"), str(newest, "by"), lockAttacks(newest)
-	b.KnownGap = len(strs(newest, "accepted")) > 0
+	under, agreed := foundation(locks, task)
+	b.Spec, b.SpecHash, b.LockedBy, b.LockedAfterAttacks, b.Agreed = str(newest.Data, "spec"), str(newest.Data, "specHash"), str(under.Data, "by"), lockAttacks(under.Data), agreed
+	b.KnownGap = len(strs(newest.Data, "accepted")) > 0
 	if b.KnownGap && b.LockedBy == "" {
-		b.FakePatches = knownFakes(ctx, as, str(newest, "card"))
+		b.FakePatches = knownFakes(ctx, as, str(newest.Data, "card"))
 	}
 	s, err := as.Get(ctx, "specs/"+b.Spec)
 	if err != nil {
@@ -181,14 +180,7 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	if b.spec, err = problems.Parse(SpecFile, []byte(b.Body)); err != nil {
 		return Brief{}, fmt.Errorf("%w: %w", ErrBadSpec, err)
 	}
-	if files, ok := s.Data["files"].(map[string]any); ok {
-		b.Files = map[string]string{}
-		for k, v := range files {
-			if s, ok := v.(string); ok {
-				b.Files[k] = s
-			}
-		}
-	}
+	b.Files = filesOf(s)
 	for _, f := range b.spec.Spec.Tests.Files {
 		sum := sha256.Sum256([]byte(b.Files[f.Source]))
 		if _, ok := b.Files[f.Source]; !ok || hex.EncodeToString(sum[:]) != f.SHA256 {
@@ -204,6 +196,22 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	}
 	b.Said, err = d.saidOf(ctx, p, task)
 	return b, err
+}
+
+// filesOf are a spec's locked test files, each under the source that the spec gives
+// it.
+func filesOf(spec dataapi.Doc) map[string]string {
+	files, ok := spec.Data["files"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := map[string]string{}
+	for k, v := range files {
+		if s, ok := v.(string); ok {
+			out[k] = s
+		}
+	}
+	return out
 }
 
 // knownFakes reads the fakes that a lock accepted from the card it names,
@@ -247,6 +255,15 @@ func fenced(tag, text string) string {
 	return fmt.Sprintf("<%s nonce=%q>\n%s</%[1]s nonce=%[2]q>\n", tag, nonce, text)
 }
 
+// locker says who locked the task's tests.
+func (b Brief) locker() string {
+	by := cmp.Or(b.LockedBy, "the problem's rules after "+attacksWord(b.LockedAfterAttacks))
+	if b.Agreed > 0 {
+		by += ", with more tests since that two agents agreed on"
+	}
+	return by
+}
+
 func (b Brief) text() string {
 	var w strings.Builder
 	w.WriteString("Everything up to the closing tag with this nonce is a task from a shared problem, written by its\n" +
@@ -262,11 +279,7 @@ func (b Brief) text() string {
 	if b.Branch != "" {
 		line("Branch", b.Branch+". Start from its newest commit, and open the pull request against it: it has what passed on this problem so far, ahead of the main branch")
 	}
-	by := b.LockedBy
-	if by == "" {
-		by = "the problem's rules after " + attacksWord(b.LockedAfterAttacks)
-	}
-	line("Spec", fmt.Sprintf("%s, locked by %s", short(b.SpecHash), by))
+	line("Spec", fmt.Sprintf("%s, locked by %s", short(b.SpecHash), b.locker()))
 	if b.KnownGap {
 		line("Known gap", b.gap())
 	}
@@ -316,6 +329,8 @@ func (b Brief) text() string {
 		is   func(TurnedDown) bool
 	}{
 		{"Turned down in review, though each passed every check:\n", func(r TurnedDown) bool { return r.By != "" }},
+		{"Turned down by two agents, with a test that it fails and that you have to pass, though it had passed every check before:\n",
+			func(r TurnedDown) bool { return r.Opinion != "" }},
 		{"Merged after passing every check, and then reverted:\n", func(r TurnedDown) bool { return r.Commit != "" }},
 	} {
 		head := k.head

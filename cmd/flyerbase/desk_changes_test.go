@@ -69,7 +69,10 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 			out.Changes, out.GetsRead = []desk.Change{read, bare}, true
 		case "tested":
 			read := bare
-			for _, brought := range []desk.Brought{{Card: "c7", Result: desk.TestsShow, Detail: "./calc TestThree: got 6\x1b[2J,\nwant -6"}, {Result: desk.TestsShowNothing, Detail: "It passes them."}, {}} {
+			agrees := &desk.Opinion{Agent: "client:claude-code:bob", Model: "claude-opus-5-6", Seat: desk.SeatOwn, Maker: true, Agrees: true, Says: "Right:\nit \x1b[2Jsays so."}
+			doesnt := &desk.Opinion{Agent: "house", Model: "gpt-5.1", Seat: desk.SeatHouse, Says: "Nobody asked for that."}
+			for _, brought := range []desk.Brought{{Card: "c7", Result: desk.TestsShow, Detail: "./calc TestThree: got 6\x1b[2J,\nwant -6"}, {Result: desk.TestsShowNothing, Detail: "It passes them."}, {},
+				{Card: "c8", Result: desk.TestsShow, Detail: "It fails.", Opinion: agrees}, {Card: "c9", Result: desk.TestsShow, Detail: "It fails.", Opinion: doesnt}} {
 				read.Readings = append(read.Readings, desk.Reading{Agent: "client:antigravity:alice", Model: "gemini-3-pro", Seat: desk.SeatOwn, Objects: true, Says: "Wrong for -3.", Test: &brought})
 			}
 			out.Changes, out.GetsRead = []desk.Change{read}, true
@@ -135,13 +138,19 @@ func TestDeskChanges(t *testing.T) {
 		"\nc1  One\n"+byline+"  No other agent has read it yet.\n" {
 		t.Errorf("where agents read the changes it prints\n%s", read)
 	}
-	// And what the checker made of the tests that they brought.
+	// And what the checker made of the tests that they brought, and a second agent.
 	const objects = "  antigravity (own, gemini-3-pro) read it and OBJECTS: Wrong for -3.\n"
 	if _, read, _ := strings.Cut(w.must("changes", "-problem", "tested"), "\n\n"); read != "c1  One\n"+byline+
 		objects+"    The change FAILS the tests that it brought, each time that the checker ran them: ./calc TestThree: got 6\uFFFD[2J,\n    want -6\n"+
 		"    This shows them, and how to make them the task's own: flyerbase desk card -card c7\n"+
 		objects+"    The tests that it brought show nothing: It passes them.\n"+
-		objects+"    The checker is yet to run the tests that it brought on the change.\n" {
+		objects+"    The checker is yet to run the tests that it brought on the change.\n"+
+		objects+"    The change FAILS the tests that it brought, each time that the checker ran them: It fails.\n"+
+		"    claude-code (own, claude-opus-5-6), which made the change, agrees with these tests: Right:\n    it \uFFFD[2Jsays so.\n"+
+		"    This shows them, and how to make them the task's own: flyerbase desk card -card c8\n"+
+		objects+"    The change FAILS the tests that it brought, each time that the checker ran them: It fails.\n"+
+		"    house (house, gpt-5.1) DOESN'T agree with these tests: Nobody asked for that.\n"+
+		"    This shows them, and how to make them the task's own: flyerbase desk card -card c9\n" {
 		t.Errorf("where they brought tests it prints\n%s", read)
 	}
 	var got desk.Changes

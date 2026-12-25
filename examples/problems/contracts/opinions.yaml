@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: opinions }
+spec:
+  owner: problems
+  schema: { ref: schemas/opinions.schema.json, compatibility: backward }
+  storage:
+    collection: opinions
+    entityType: Opinion
+    indexes:
+      - [problem, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/opinions.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

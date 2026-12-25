@@ -238,17 +238,25 @@ func (b builder) write(items []item, st standing, page string, room int) string 
 	return strings.TrimSpace(m.String()) + "\n"
 }
 
-// found says what an agent found that read a change, in at most this many
-// characters of its own. Its model says more here than its name.
+// found says what an agent found that read a change, and what a second one makes of
+// the tests that it brought, each in at most this many characters of its own. Its
+// model says more here than its name.
 func found(r desk.Reading, most int) string {
 	who, says := "An agent ("+md(r.Model)+")", md(cut(r.Says, most))
 	if r.WroteTests {
 		who += ", which also wrote its tests,"
 	}
-	if r.Objects {
-		return "**" + who + " read it and objects:** " + says + tried(r.Test, min(most, 300))
+	if !r.Objects {
+		return who + " read it and has no objection: " + says
 	}
-	return who + " read it and has no objection: " + says
+	says = "**" + who + " read it and objects:** " + says + tried(r.Test, min(most, 300))
+	if r.Test != nil && r.Test.Opinion != nil {
+		if last := says[len(says)-1]; last != '.' && last != '!' && last != '?' {
+			says += "." // what a test printed seldom ends in one
+		}
+		says += " " + agrees(*r.Test.Opinion, most)
+	}
+	return says
 }
 
 // tried says what the checker made of the tests that an agent brought with its
@@ -263,6 +271,19 @@ func tried(t *desk.Brought, most int) string {
 		return " The tests that it brought show nothing: " + md(cut(t.Detail, most))
 	}
 	return " The checker is yet to run the tests that it brought."
+}
+
+// agrees says whether a second agent agrees with the tests that came with an
+// objection, and why, in at most this many characters of its own.
+func agrees(o desk.Opinion, most int) string {
+	who, says := "Another agent ("+md(o.Model)+")", md(cut(o.Says, most))
+	if o.Maker {
+		who += ", which made the change,"
+	}
+	if o.Agrees {
+		return "**" + who + " agrees with these tests:** " + says
+	}
+	return who + " doesn't agree with these tests: " + says
 }
 
 // beforeAfter shows what a change's demo printed, in a list item, folded in unless open.

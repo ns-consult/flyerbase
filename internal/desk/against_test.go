@@ -21,7 +21,7 @@ func adding(body, test string) (string, map[string]string) {
 	source, files := strings.ToLower(test)+"_test.go", testFiles()
 	files["tests/"+source] = strings.ReplaceAll(lockedTest, "TestDouble", test)
 	body = strings.Replace(body, "    mustPass:\n", "    - path: calc/"+source+"\n      source: tests/"+source+"\n      sha256: "+sum(files["tests/"+source])+"\n    mustPass:\n", 1)
-	return strings.Replace(body, "tests: [TestDouble]", "tests: [TestDouble, "+test+"]", 1), files
+	return strings.Replace(body, "tests: [TestDouble", "tests: [TestDouble, "+test, 1), files
 }
 
 // objecting is an objection to the change of a task whose tests are version id,

@@ -31,7 +31,8 @@ instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-p
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
 | `verdicts` | `Verdict` | The checker's decision on one hand-in: the base and head it checked, each gate and its detail, whether hidden tests ran and passed, and the verdict's JSON | The checker only. Create-only |
 | `readings` | `Reading` | What an agent found that read a change which had passed, whether it objects, the family of its model and of whoever made the change, and what it took (id = `{hand-in}-{hash of the agent}`) | The desk only, for an agent on a model of another family than its maker's. Create-only |
-| `rejections` | `Rejection` | Why a hand-in that passed doesn't count any more (id = the hand-in's id): a person's no after a review of its pull request, or the commit that reverted it once it had merged. The one that it conflicts with instead of merging has the id `{hand-in}-conflict`, and the checks of the problem's branch that fail with it `{hand-in}-broke` | The problem's owner or a locker, while the task is open or its work on the problem's branch, or the checker for the rest. Create-only |
+| `opinions` | `Opinion` | Whether a second agent agrees with the tests that another one brought with its objection to a change, and why, the families of both their models, and what it took (id = the spec's id) | The desk only, for an agent on a model of another family than whoever brought them. Create-only |
+| `rejections` | `Rejection` | Why a hand-in that passed doesn't count any more (id = the hand-in's id): a person's no after a review of its pull request, the opinion of a second agent that agrees with tests that it fails, or the commit that reverted it once it had merged. The one that it conflicts with instead of merging has the id `{hand-in}-conflict`, and the checks of the problem's branch that fail with it `{hand-in}-broke` | The problem's owner or a locker, while the task is open or its work on the problem's branch, the desk for what two agents agree on, or the checker for the rest. Create-only |
 | `holdouts` | `Holdout` | A task's hidden tests: the holdout file, its test sources and the file's hash, which a spec pins | The problem's owner or a locker, or their own agent. Create-only |
 | `holdoutRuns` | `HoldoutRun` | What a holdout's hidden tests made of one hand-in, in one of the holdout's three slots (id `{task}-{hash}-{n}`) | The checker only, with the hand-in's verdict. Create-only |
 
@@ -83,6 +84,12 @@ cannot be edited, because a changed spec is a new spec with no lock.
   card as a person's does. One on a card with fakes that passed needs as many
   attacks as the owner set, and what else blocks a card blocks this lock as
   well. Agents still never lock.
+- **Two agents can agree on more tests there** (issue #673). The desk also locks tests
+  against a change, and turns that change down, in one step, once an agent on another
+  model family than the one that brought them agrees with them. Both name that
+  `opinion` and nobody in `by`. They need no attack of their own, since they only add
+  to tests that were locked before, but what blocks a card blocks this lock too, unless
+  that is fakes that got past the ones before as well.
 - **A lock follows the checker's card** (issue #344). A lock names a card for
   the same spec version, at the card's hash, and the card must say the spec
   can be locked. A card that isn't low risk is locked only when the lock's
@@ -95,10 +102,10 @@ cannot be edited, because a changed spec is a new spec with no lock.
   exactly those in `accepted`, says `why`, and has every test file in
   `opened`, whatever the risk, unless the rules made it. No other lock may
   name any.
-- **Only people turn a hand-in down** (issue #344). The problem's owner or a
-  locker writes the rejection as themselves, never an agent for them. It names
-  a hand-in that the checker marked `verified`, with its task and spec, while
-  the task is open, and says why. Only the checker writes one for merged work
+- **Only people turn a hand-in down** (issue #344), but for the case above. The
+  problem's owner or a locker writes the rejection as themselves, never an agent
+  for them. It names a hand-in that the checker marked `verified`, with its task and
+  spec, while the task is open, and says why. Only the checker writes one for merged work
   that was reverted, which names the `commit` that did it and no person, one
   for a pull request that no longer merges, while its task is open, which names
   the branch's commit (`conflictsWith`, issue #646), and one for work with which
@@ -135,6 +142,11 @@ cannot be edited, because a changed spec is a new spec with no lock.
   owner may lock such a version though their own agent brought it, and no other. It
   can't weaken the tests that were locked before, and what a task asks for is the
   owner's to say.
+- **Nobody seconds their own objection** (issue #673). Only the desk records what a
+  second agent says of tests against a change, once for each version of them, and only
+  where the problem's rules lock tests. It is never the agent that brought them, one on
+  a model of the same family, or another agent of the same person, unless that person
+  owns the problem.
 - **At most N leases per person** (the problem's `maxLeases`, or 5). Only the
   desk writes leases, and it bumps the person's `holders` count by one in the
   same transaction. `holder-cap` refuses a new claim while `claimed -

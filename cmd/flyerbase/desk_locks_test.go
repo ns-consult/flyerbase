@@ -150,6 +150,15 @@ func (w *deskWorld) view(id, who string) (desk.CardView, bool) {
 		if c.State == desk.CardAgainst {
 			v.Body.Against = &problems.AgainstCheck{Handin: "t1-7\x1b[2J", Fails: id != cardA2}
 			v.Body.Lockable = id == cardA1
+			v.Objection = &desk.Reading{Agent: "client:antigravity:alice", Model: "gemini-3-pro", Seat: desk.SeatOwn, Objects: true, Says: "Wrong for\n-3\x1b[2J.", Test: &desk.Brought{Card: id}}
+			switch id {
+			case cardA1:
+				v.Objection.Test.Opinion = &desk.Opinion{Agent: "client:claude-code:bob", Model: "claude-opus-5-6", Seat: desk.SeatOwn, Maker: true, Agrees: true, Says: "It says so\nin the \x1b[2Jitem."}
+			case cardA3:
+				v.Objection.Test.Opinion = &desk.Opinion{Agent: "house", Model: "gpt-5.1", Seat: desk.SeatHouse, Says: "Nobody asked for that."}
+			case cardA4:
+				v.Objection = nil // as a desk from before second opinions has it
+			}
 		}
 		if id == cardT5 && person(who) == "bob" {
 			v.Records = []desk.AssistantRecord{{Agent: "cc\x1b[2J", Model: "gpt-5.1", Record: desk.Record{Specs: 4, Escaped: 1}},
@@ -413,18 +422,19 @@ func TestDeskCard(t *testing.T) {
 	}
 }
 
-// A card on tests that an agent brought against a change says what they show, and
-// that a person who locks them sends the change back.
+// A card on tests that an agent brought against a change says what they show, what
+// the agents say, and that a person who locks them sends the change back.
 func TestDeskCardAgainstAChange(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
-	const brought = "An agent brought these tests with its objection to a change, hand-in t1-7\uFFFD[2J."
-	const lock = " It fails them, and they aren't the task's own.\nLock them, and they are. That turns the change down, and the next one has to pass them too:\nflyerbase desk confirm -problem pilot "
+	const brought = "An agent brought these tests with its objection to a change, hand-in t1-7\uFFFD[2J.\n"
+	const objects = brought + "antigravity (own, gemini-3-pro) objects: Wrong for\n-3\uFFFD[2J.\n"
+	const lock = "The change fails them, and they aren't the task's own.\nLock them, and they are. That turns the change down, and the next one has to pass them too:\nflyerbase desk confirm -problem pilot "
 	for card, want := range map[string]string{
-		cardA1: brought + lock + cardA1 + "\n",
-		cardA2: brought + " They show nothing wrong with it, so they count for nothing.\n",
-		cardA3: brought + lock + "-accept \"WHY\" " + cardA3 + "\n",
-		cardA4: brought + " It fails them, but something else blocks this card, so they count for nothing.\n",
+		cardA1: objects + "claude-code (own, claude-opus-5-6), which made the change, agrees with these tests: It says so\nin the \uFFFD[2Jitem.\n" + lock + cardA1 + "\n",
+		cardA2: objects + "They show nothing wrong with it, so they count for nothing.\n",
+		cardA3: objects + "house (house, gpt-5.1) DOESN'T agree with these tests: Nobody asked for that.\n" + lock + "-accept \"WHY\" " + cardA3 + "\n",
+		cardA4: brought + "The change fails them, but something else blocks this card, so they count for nothing.\n",
 	} {
 		if out := w.must("card", "-card", card); !strings.HasSuffix(out, "\n\n"+want) || !strings.HasPrefix(out, "Card "+card+" (tests against a change) on spec ") {
 			t.Errorf("card %s doesn't end with %q:\n%s", card, want, out)

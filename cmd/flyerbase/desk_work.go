@@ -3,17 +3,19 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
 
-// work takes whatever brings a problem on most of what the agent may do: tests
-// to attack, a change to read, a task whose change to make, or a task that needs
-// tests. It prints what the command for only that would, which is review, read,
-// next or write, and with -dir writes what comes along. With -wait it stays until
-// there is some. With -only it takes no more than these kinds.
+// work takes whatever brings a problem on most of what the agent may do: an
+// objection to judge, tests to attack, a change to read, a task whose change to
+// make, or a task that needs tests. It prints what the command for only that would,
+// which is judge, review, read, next or write, and with -dir writes what comes
+// along. With -wait it stays until there is some. With -only it takes no more than
+// these kinds.
 func (d *deskCLI) work(args []string) error {
 	set, cfgFlag := d.flags("work")
 	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
@@ -21,11 +23,11 @@ func (d *deskCLI) work(args []string) error {
 	dir := set.String("dir", "", "write the spec file, its tests and the wrong fixes that come along to this new directory")
 	wait := set.Duration("wait", 0, "wait up to this long for some when there is none")
 	in := desk.WorkIn{}
-	set.Func("only", "take only these kinds of work, of attack, read, change and tests, such as -only attack,read", func(s string) error {
+	set.Func("only", "take only these kinds of work, of judge, attack, read, change and tests, such as -only attack,read", func(s string) error {
 		in.Kinds = strings.Split(s, ",")
 		return nil
 	})
-	set.Func("skip", "a spec whose tests not to give you to attack, or a hand-in not to give you to read, such as one you couldn't (repeatable)", func(s string) error {
+	set.Func("skip", "a spec whose tests not to give you to attack or judge, or a hand-in not to give you to read, such as one you couldn't (repeatable)", func(s string) error {
 		in.Skip = append(in.Skip, s)
 		return nil
 	})
@@ -53,6 +55,8 @@ func (d *deskCLI) work(args []string) error {
 	}
 	config := configArg(path, def)
 	switch {
+	case o.Judge != nil:
+		err = d.tookObjection(*o.Judge, *dir, config, !*asJSON)
 	case o.Attack != nil:
 		err = d.tookReview(*o.Attack, *dir, config, !*asJSON)
 	case o.Read != nil:
@@ -78,7 +82,7 @@ func (d *deskCLI) work(args []string) error {
 func (d *deskCLI) nextWork(path string, in desk.WorkIn, wait time.Duration) (desk.WorkOut, error) {
 	whatever := len(in.Kinds) == 0
 	if whatever {
-		in.Kinds = []string{desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}
+		in.Kinds = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}
 	}
 	ask := func() (desk.WorkOut, error) {
 		return await[desk.WorkOut](d, path, "", wait, awaited{what: "some work", tool: desk.ToolWorkNext, problem: in.Problem,
@@ -88,8 +92,14 @@ func (d *deskCLI) nextWork(path string, in desk.WorkIn, wait time.Duration) (des
 			noneYet: []error{desk.ErrNoWork}})
 	}
 	o, err := ask()
+	// An older desk has nobody judge an objection, and a still older one nobody
+	// read a change.
+	if whatever && strings.Contains(refusal(err), "no work of kind "+strconv.Quote(desk.WorkJudge)) {
+		in.Kinds = in.Kinds[1:]
+		return ask()
+	}
 	if whatever && strings.Contains(refusal(err), `additional properties ["kinds"]`) {
-		in.Kinds = nil // an older desk, which has nobody read a change
+		in.Kinds = nil
 		return ask()
 	}
 	return o, err

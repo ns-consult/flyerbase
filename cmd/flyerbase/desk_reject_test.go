@@ -38,8 +38,9 @@ func reviewedTasks() []desk.TaskStatus {
 			at("h3", "new", "3", true, no("carol", "no")), at("h4", "new", "4", true, nil), at("h5", "new", "5", true, nil)},
 			Attention: []desk.Attention{{Reason: desk.NeedsMerge, Detail: "It hasn't been merged yet.", Fix: "Review and merge it.",
 				ReadFirst: placesToRead("two \x1b[2J.go", 8)}}},
-		{Task: "v3", Title: "Three", State: desk.StateLeased, SpecHash: "new", Attempts: []desk.Attempt{
+		{Task: "v3", Title: "Three", State: desk.StateLeased, SpecHash: "new", AddsTo: []string{"before", "first"}, Attempts: []desk.Attempt{
 			at("h6", "new", "6", true, no("olivia", "it only suits\nthe \x1b[2Jtests")), at("h7", "old", "7", true, no("olivia", "an older spec")),
+			at("h15", "before", "15", true, &desk.Rejected{Opinion: "h15-a", Reason: "It fails tests\nthat two agree on."}), at("h16", "first", "16", true, no("carol", "It fails a test.")),
 			{Holder: "bob", Outcome: desk.ReasonGaveUp, SpecHash: "new"}}},
 		{Task: "v4", Title: "Four", State: desk.StateMerged, SpecHash: "new", Attempts: []desk.Attempt{
 			at("h8", "new", "8", true, no("olivia", "before it merged")), at("h9", "new", "9", true, nil),
