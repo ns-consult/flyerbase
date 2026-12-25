@@ -18,6 +18,7 @@ import (
 
 const problemsUsage = `usage: flyerbase problems check -spec FILE (-patch FILE | -head REF) [flags]
        flyerbase problems add-tests -spec FILE [-repo DIR]
+       flyerbase problems pin -spec FILE
        flyerbase problems spec-check -spec FILE [-fake FILE]... [-attack FILE]... [flags]
        flyerbase problems weak-spots -spec FILE -fix FILE [-fix FILE]... [-mistakes] [flags]
        flyerbase problems task [-body FILE] [-repo DIR]
@@ -68,6 +69,12 @@ unknown commit.
 add-tests puts the locked tests of the spec at -spec in their places in the
 repository at -repo (default .), over whatever is there. Commit them with your
 change, as they are.
+
+pin is for whoever writes a spec. It puts the hash of each test file that the
+spec at -spec names into it, where its sha256 goes, and changes nothing else.
+Then it says what else keeps the desk from taking the spec, if anything does.
+Run it again whenever you have changed a test. The other commands refuse a test
+that isn't the one the spec has the hash of.
 
 spec-check checks a spec before anyone locks it, and writes its lock card:
 what the person confirming the lock reads. With the locked tests in a clean
@@ -172,6 +179,8 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 			return problemsCheck(args[1:], stdin, stdout, stderr)
 		case "add-tests":
 			return problemsAddTests(args[1:], stdout, stderr)
+		case "pin":
+			return problemsPin(args[1:], stdout, stderr)
 		case "spec-check":
 			return problemsSpecCheck(args[1:], stdout, stderr)
 		case "weak-spots":
@@ -183,7 +192,7 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 		}
 	}
 	_, _ = fmt.Fprintln(stderr, problemsUsage)
-	return errors.New("want a subcommand: check, add-tests, spec-check, weak-spots, task or beta")
+	return errors.New("want a subcommand: check, add-tests, pin, spec-check, weak-spots, task or beta")
 }
 
 // problemsAddTests puts a task's locked tests in their places in a checkout.
@@ -215,6 +224,41 @@ func problemsAddTests(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintf(stdout, "The locked tests are in their places. Commit them with your change, as they are:\n  %s\n", strings.Join(paths, "\n  "))
+	return err
+}
+
+// problemsPin puts the hashes of a spec's test files into its spec file, and
+// checks that the desk would take it.
+func problemsPin(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("problems pin", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
+	specFile := fs.String("spec", "", "task spec")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	switch {
+	case fs.NArg() > 0:
+		return fmt.Errorf("unexpected arguments %q", fs.Args())
+	case *specFile == "":
+		return errors.New("-spec is required")
+	}
+	pinned, err := problems.Pin(*specFile)
+	if err != nil {
+		return err
+	}
+	if len(pinned) == 0 {
+		_, err = fmt.Fprintln(stdout, "The spec has the hashes of its tests as they are.")
+	} else {
+		_, err = fmt.Fprintf(stdout, "The spec now has the hash of:\n  %s\n", strings.Join(pinned, "\n  "))
+	}
+	if err != nil {
+		return err
+	}
+	spec, err := problems.Load(*specFile)
+	if err == nil {
+		_, _, err = spec.Version()
+	}
 	return err
 }
 

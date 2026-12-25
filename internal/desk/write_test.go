@@ -438,8 +438,16 @@ func TestNobodyWrites(t *testing.T) {
 	w.clock = added.Add(WriteWithin - time.Second)
 	turn("at first", "a0", TurnWriter, "Draft its spec: tests that fail on the base and pass once the task is done.")
 	w.clock = added.Add(WriteWithin + time.Second)
-	turn("after a while", "a0", "", "Have one of your agents write its tests: desk_write_next hands it out.")
-	turn("and longer", "a1", "", "Have one of your agents write its tests: desk_write_next hands it out.")
+	const send = "Have one of your agents write its tests: flyerbase desk write -problem auto hands it out, as desk_write_next does."
+	turn("after a while", "a0", "", send)
+	turn("and longer", "a1", "", send)
+	w.desk.JoinURL = "https://desk.example/join.txt"
+	const tell = "Read https://desk.example/join.txt and write tests for problem auto."
+	turn("with a page that says how", "a0", "", "Have one of your agents write its tests. Tell it: "+tell)
+	if ts, _ := w.auto("a0"); ts.Attention[0].Tell != tell {
+		t.Fatalf("a0 says %+v", ts.Attention)
+	}
+	w.desk.JoinURL = ""
 	w.desk.Visited(ctx, claude, "auto", Visit{Did: DidFindNoTask, Until: w.now().Add(time.Hour)})
 	turn("while one waits for a change to make", "a0", "", "")
 
@@ -466,7 +474,7 @@ func TestNobodyWrites(t *testing.T) {
 		w.returns(helper, "a1", WhySpecSeemsWrong, "")
 		w.clock = w.logged("releases/" + l.attemptID()).Add(WriteWithin)
 	}
-	const other = "Have an agent write, other than the one that called them wrong, another version of its tests: desk_write_next hands it out."
+	const other = "Have an agent write, other than the one that called them wrong, another version of its tests: flyerbase desk write -problem auto hands it out, as desk_write_next does."
 	turn("wrong tests", "a1", "", other)
 	w.desk.Visited(ctx, helper, "auto", Visit{Did: DidFindNoItem, Until: w.now().Add(time.Hour)})
 	turn("while who called them wrong waits", "a1", "", other)

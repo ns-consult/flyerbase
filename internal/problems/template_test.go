@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -19,10 +21,22 @@ func TestSpecToFill(t *testing.T) {
 		t.Errorf("publishing it as it is says %v", err)
 	}
 	sum := sha256.Sum256([]byte(source))
-	body = strings.NewReplacer("AREA", "bills", "WHAT PEOPLE NOTICE", "Bills count the items.", "WHAT IS TRUE THEN", "Bills count the items.",
-		"id: ID", "id: count", "WHAT THE TESTS SHOW", "Two items make 2.", "TestNAME", "TestCount", "COMMIT", strings.Repeat("a", 40),
+	body = strings.NewReplacer("AREA", "bills", "id: ID", "id: count", "TestNAME", "TestCount", "COMMIT", strings.Repeat("a", 40),
 		"DIRECTORY", "internal/shop", "NAME_test.go", "count_test.go", "SHA256", hex.EncodeToString(sum[:]), "  # demo:", "  demo:",
-		"  #   watch: WHAT TO LOOK AT", "    watch: The last line counts them.", "  #   package:", "    package:", "  #   test:", "    test:").Replace(body)
+		"  #   watch:", "    watch:", "  #   package:", "    package:", "  #   test:", "    test:").Replace(body)
+	// It would hold together with these too, but says nothing yet.
+	for i, s := range toFill {
+		if strings.Count(body, s) != 1 {
+			t.Fatalf("it has %q %d times", s, strings.Count(body, s))
+		}
+		if _, err := CheckVersion(body, files); !errors.Is(err, ErrSpec) || !strings.HasSuffix(err.Error(), fmt.Sprintf("it says %q, which is still to fill in", s)) {
+			t.Errorf("with %q, publishing it says %v", s, err)
+		}
+		body = strings.Replace(body, s, fmt.Sprintf("Bills count the items (%d).", i), 1)
+	}
+	if s := regexp.MustCompile(`[A-Z]{2,}( [A-Z]{2,})+`).FindString(body); s != "" {
+		t.Errorf("nobody asks for %q to be filled in", s)
+	}
 	l, err := CheckVersion(body, files)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, body)

@@ -57,7 +57,8 @@ func (w *deskWorld) ciToken(sub string) string {
 // every task named old, takes a new version of the ones named again, has a
 // newer one of the ones named behind, and refuses the ones named taken. It
 // says the problem isn't there for the ones named early. After a task named
-// last, it takes no more from the same token.
+// last, it takes no more from the same token. The caller had the ones named held
+// to write their tests.
 func (w *deskWorld) publishTool(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolPublish}, func(_ context.Context, req *mcp.CallToolRequest, in desk.PublishIn) (*mcp.CallToolResult, desk.Published, error) {
 		w.record(req, desk.ToolPublish, in)
@@ -79,6 +80,8 @@ func (w *deskWorld) publishTool(srv *mcp.Server) {
 			out.New, out.NewTask = false, false
 		case strings.HasPrefix(name, "again"):
 			out.NewTask = false
+		case strings.HasPrefix(name, "held"):
+			out.NewTask, out.Released = false, true
 		case strings.HasPrefix(name, "last"):
 			w.mu.Lock()
 			w.refused[strings.TrimPrefix(req.Extra.Header.Get("Authorization"), "Bearer ")] = true
@@ -194,6 +197,46 @@ func TestDeskPublish(t *testing.T) {
 	w.must("publish", "-problem", "roadmap", "old-one", "a-new-one")
 	if got := w.published(w.saved().Agent); !reflect.DeepEqual(got, []string{"old-one", "a-new-one"}) {
 		t.Errorf("published %v", got)
+	}
+}
+
+// With -spec, one version is published from wherever it was written, with what
+// writing it took. For someone who held the task to write its tests, that ends
+// their lease.
+func TestDeskPublishSpec(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	repo := roadmap(t, "held-one", "a-new-one", "behind-one")
+	spec := func(task string) string { return filepath.Join(repo, "problems", "roadmap", task, "task.yaml") }
+	t.Chdir(t.TempDir()) // which is no repository
+	sent := func(task string, tokens int64) {
+		t.Helper()
+		if c := w.lastCall(); c.who != w.saved().Agent || !reflect.DeepEqual(c.in, desk.PublishIn{Problem: "roadmap", Spec: taskFile(task),
+			Files: map[string]string{"testdata/" + task + "_test.go": taskTest(task)}, Tokens: tokens}) {
+			t.Errorf("sent %+v; want %s with %d tokens", c, task, tokens)
+		}
+	}
+	out := w.must("publish", "-problem", "roadmap", "-spec", spec("held-one"), "-tokens", "52000")
+	want := "TASK      NOW          SPEC                       TITLE\n" +
+		"held-one  new version  " + specID("held-one") + "  Do held-one\n" +
+		"\n1 new spec waits for a lock assistant's attack, then the checker's card, then a lock: flyerbase desk locks -problem roadmap\n" +
+		"\nThat was your lease on task held-one, to write its tests: it has ended.\n"
+	if out != want {
+		t.Errorf("publish -spec printed\n%s\nwant\n%s", out, want)
+	}
+	sent("held-one", 52000)
+
+	// Somebody who didn't hold it hears of no lease.
+	out = w.must("publish", "-problem", "roadmap", "-spec", spec("a-new-one"))
+	if strings.Contains(out, "lease") || !strings.Contains(out, "\na-new-one  new task  ") {
+		t.Errorf("publish -spec of a new task printed\n%s", out)
+	}
+	sent("a-new-one", 0)
+
+	// Whoever names a version wants to know that the desk has a newer one.
+	out, _, err := w.run("publish", "-problem", "roadmap", "-spec", spec("behind-one"))
+	if !errors.Is(err, errDeskRefused) || !strings.Contains(out, "\nbehind-one  refused  -     "+desk.ErrReplaced.Error()) {
+		t.Errorf("a version from before: %v\n%s", err, out)
 	}
 }
 
@@ -471,6 +514,7 @@ func TestDeskPublishMistakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	token, ci := w.userToken("bob"), w.ciToken(ciMain)
+	spec := func(task string) string { return filepath.Join(repo, "problems", "roadmap", task, "task.yaml") }
 	for _, c := range []struct {
 		args []string
 		want []string
@@ -490,6 +534,13 @@ func TestDeskPublishMistakes(t *testing.T) {
 		{[]string{"-problem", "roadmap", "-repo", repo, "-workload-token-file", ci, "-auth", "http://auth.example.com", "-desk", w.desk.URL, "one"}, []string{"want https, since tokens go there"}},
 		{[]string{"-problem", "roadmap", "-repo", repo, "-workload-token-file", filepath.Join(empty, "gone"), "-auth", w.auth.URL, "-desk", w.desk.URL, "one"}, []string{"read workload token"}},
 		{[]string{"-problem", "roadmap", "-repo", repo, "-token-file", filepath.Join(empty, "gone"), "one"}, []string{"read Flyerbase token"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-spec", spec("one")}, []string{"leave out -repo and the tasks"}},
+		{[]string{"-problem", "roadmap", "-spec", spec("one"), "one"}, []string{"leave out -repo and the tasks"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-tokens", "5", "one"}, []string{"name its spec file with -spec"}},
+		{[]string{"-problem", "roadmap", "-spec", spec("gone")}, []string{"gone/task.yaml: no such file"}},
+		{[]string{"-problem", "pilot", "-spec", spec("one")}, []string{`it is for problem "roadmap", not "pilot"`}},
+		// Whoever wrote the tests reads how to put it right.
+		{[]string{"-problem", "roadmap", "-spec", spec("two")}, []string{"locked test testdata/two_test.go has sha256", "\nflyerbase problems pin -spec " + spec("two") + " puts the hashes of its tests into it"}},
 	} {
 		out, _, err := w.run(append([]string{"publish"}, c.args...)...)
 		if err == nil || out != "" {

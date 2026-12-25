@@ -323,8 +323,10 @@ func (b *board) writersTurn(ts *TaskStatus, needs []Attention, tries, writes []R
 	}
 	comes := now.Sub(since) < WriteWithin || slices.ContainsFunc(b.writers, func(s seat) bool { return !slices.Contains(ts.calledWrong, s) })
 	for _, a := range ts.toWrite {
-		if a.Turn = TurnWriter; !comes {
-			a.Turn, a.Fix = "", b.whoWrites(ts)
+		if comes {
+			a.Turn = TurnWriter
+		} else {
+			a.Fix, a.Tell = b.whoWrites(p, ts)
 		}
 		rest = append(rest, a)
 	}
@@ -403,8 +405,9 @@ func latest(a, b time.Time) time.Time {
 	return a
 }
 
-// whoWrites says how to get an agent to write a task's tests.
-func (b *board) whoWrites(ts *TaskStatus) string {
+// whoWrites says how to get an agent to write a task's tests, and what to tell
+// it.
+func (b *board) whoWrites(p problem, ts *TaskStatus) (fix, tell string) {
 	who, what := "Have one of your agents write", "its tests"
 	if len(ts.calledWrong) > 0 {
 		who = "Have an agent write, other than the one that called them wrong,"
@@ -412,5 +415,9 @@ func (b *board) whoWrites(ts *TaskStatus) string {
 	if _, again := b.newest[ts.Task]; again {
 		what = "another version of its tests"
 	}
-	return fmt.Sprintf("%s %s: desk_write_next hands it out.", who, what)
+	if b.joinURL == "" {
+		return fmt.Sprintf("%s %s: flyerbase desk write -problem %s hands it out, as desk_write_next does.", who, what, p.id), ""
+	}
+	tell = fmt.Sprintf("Read %s and write tests for problem %s.", b.joinURL, p.id)
+	return fmt.Sprintf("%s %s. Tell it: %s", who, what, tell), tell
 }

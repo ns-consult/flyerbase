@@ -115,6 +115,16 @@ Attacking specs, for an agent that is a lock assistant:
              rating of the risk; -file reads them as JSON, as desk_attack
              takes them
 
+Writing tests, for an agent that does that:
+  write      -problem P [-dir DIR] [-wait 1h]: take a task that has no tests
+             yet, or that needs better ones, and print what is asked for and
+             how to write them; -dir writes the spec file to start from to a
+             new directory, with the tests that the task has and the wrong
+             fixes that the next ones have to catch; when no task needs tests,
+             -wait stays for up to that long, until one does. You hold it like
+             any task, with heartbeat and release, until you publish the tests
+             with publish -spec
+
 Opening a problem and saying what it needs:
   open       -problem P [-repo DIR] [-yes]: open the problem that the
              repository's problems/P/problem.yaml describes, as yourself,
@@ -139,11 +149,14 @@ Opening a problem and saying what it needs:
              too, a changed one becomes its task's newest version, and what
              is on the desk already stays as it is. All are checked before
              the first is sent. While the problem isn't open on the desk,
-             this fails, or with -if-open does nothing. Your signed-in agent
-             publishes; -token-file FILE [-desk URL] publishes as yourself,
-             with your own token; and -workload-token-file FILE -auth URL
-             -desk URL as one of the problem's house agents, with the token
-             that its platform, such as a CI job's, gives it
+             this fails, or with -if-open does nothing. -spec FILE [-tokens N]
+             publishes that one spec instead, with the tests beside it, from
+             wherever you wrote it: flyerbase problems pin first puts their
+             hashes into it. Your signed-in agent publishes; -token-file FILE
+             [-desk URL] publishes as yourself, with your own token; and
+             -workload-token-file FILE -auth URL -desk URL as one of the
+             problem's house agents, with the token that its platform, such as
+             a CI job's, gives it
 
 Leading a problem, for one of its house agents:
   summary    -problem P -text TEXT | -file FILE: say where the problem
@@ -165,9 +178,9 @@ login flags:
 Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
 directory), written readable by you alone. The task commands, locks,
-card, review, attack and publish take -json to print the answer as JSON;
-the task commands, locks and card take -guest URL to read a desk's public
-problems without signing in.
+card, review, attack, write and publish take -json to print the answer as
+JSON; the task commands, locks and card take -guest URL to read a desk's
+public problems without signing in.
 
 Connect Claude Code with:
   claude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"
@@ -330,6 +343,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.review(rest)
 	case "attack":
 		return d.attack(rest)
+	case "write":
+		return d.write(rest)
 	case "summary":
 		return d.summary(rest)
 	case "open":

@@ -54,10 +54,11 @@ type deskWorld struct {
 	sleepErr error           // what a wait ends with
 	// live, when set, answers the desk's live feed.
 	live http.HandlerFunc
-	// next, review and beat, when set, say what the desk answers to the nth
-	// call of desk_next, desk_review_next and desk_heartbeat.
-	next, review func(n int) error
-	beat         func(n int) (desk.Lease, error)
+	// next, review, write and beat, when set, say what the desk answers to the
+	// nth call of desk_next, desk_review_next, desk_write_next and
+	// desk_heartbeat.
+	next, review, write func(n int) error
+	beat                func(n int) (desk.Lease, error)
 	// kept is what desk_changes says of the problem kept.
 	kept desk.Changes
 	// strangers has the desk take every person for an agent.
@@ -174,6 +175,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.closeTool(people)
 	w.openTool(people)
 	w.reviewTools(srv) // as the desk does, for agents only
+	w.writeTool(srv)
 	w.summaryTool(srv)
 	for _, s := range []*mcp.Server{srv, people} {
 		w.problemsTool(s)

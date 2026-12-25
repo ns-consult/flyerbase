@@ -77,6 +77,13 @@ spec:
 `, hex.EncodeToString(h[:]))
 }
 
+// cliSpecToPin is the fixture's spec file as its writer has it before its test is
+// pinned, for a problem.
+func cliSpecToPin(problem string) string {
+	h := sha256.Sum256([]byte(cliLockedTest))
+	return strings.NewReplacer(hex.EncodeToString(h[:]), "", "spec:\n", "spec:\n  problem: "+problem+"\n  brief:\n    objective: Double returns twice its argument.\n").Replace(cliSpec())
+}
+
 func diffFor(body string) string {
 	return `diff --git a/calc/calc.go b/calc/calc.go
 --- a/calc/calc.go
@@ -87,6 +94,48 @@ func diffFor(body string) string {
 -func Double(n int) int { return n }
 +func Double(n int) int { return ` + body + ` }
 `
+}
+
+// pin puts the hashes of a spec's tests into its file, and says what else keeps
+// the desk from taking it.
+func TestProblemsPinCmd(t *testing.T) {
+	_, spec := problemsFixture(t)
+	pin := func() (string, error) {
+		var out, errb bytes.Buffer
+		err := problemsCmd([]string{"pin", "-spec", spec}, nil, &out, &errb)
+		return out.String(), err
+	}
+	const pinned, same = "The spec now has the hash of:\n  tests/double_test.go\n", "The spec has the hashes of its tests as they are.\n"
+	is := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(spec, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is(cliSpecToPin("pilot"))
+	if out, err := pin(); err != nil || out != pinned {
+		t.Fatalf("a spec without a hash: %v, %q", err, out)
+	}
+	if out, err := pin(); err != nil || out != same {
+		t.Errorf("once more: %v, %q", err, out)
+	}
+	if l, err := problems.Load(spec); err != nil {
+		t.Error(err)
+	} else if _, _, err := l.Version(); err != nil {
+		t.Errorf("the desk wouldn't take it: %v", err)
+	}
+
+	// One that isn't right yet has the hashes all the same.
+	is(strings.Replace(cliSpecToPin("pilot"), "allowedPaths", "allowed", 1))
+	if out, err := pin(); err == nil || !strings.Contains(err.Error(), "allowed") || out != pinned {
+		t.Errorf("a field that no spec has: %v, %q", err, out)
+	}
+	is(strings.Replace(cliSpecToPin("pilot"), "Double returns twice its argument.", `""`, 1))
+	for _, want := range []string{pinned, same} {
+		if out, err := pin(); err == nil || !strings.Contains(err.Error(), "objective is empty") || out != want {
+			t.Errorf("a spec that the desk refuses: %v, %q; want %q", err, out, want)
+		}
+	}
 }
 
 func TestProblemsCheckCmd(t *testing.T) {
@@ -215,7 +264,7 @@ func TestProblemsCmdUsage(t *testing.T) {
 		want string
 	}{
 		{nil, "want a subcommand"},
-		{[]string{"judge"}, "want a subcommand: check, add-tests, spec-check, weak-spots, task or beta"},
+		{[]string{"judge"}, "want a subcommand: check, add-tests, pin, spec-check, weak-spots, task or beta"},
 		{[]string{"beta"}, "-problem is required"},
 		{[]string{"check", "-patch", "x.diff"}, "-spec is required"},
 		{[]string{"check", "-spec", spec}, "give one of -patch and -head"},
@@ -226,6 +275,9 @@ func TestProblemsCmdUsage(t *testing.T) {
 		{[]string{"check", "-spec", spec, "-repo", repo, "-head", "no-such-branch"}, "no-such-branch"},
 		{[]string{"check", "-spec", spec, "-head", "main", "-annotate"}, "give -out"},
 		{[]string{"task", "extra"}, "unexpected arguments"},
+		{[]string{"pin"}, "-spec is required"},
+		{[]string{"pin", "-spec", spec, "calc"}, "unexpected arguments"},
+		{[]string{"pin", "-spec", filepath.Join(repo, "none.yaml")}, "none.yaml"},
 		{[]string{"add-tests"}, "-spec is required"},
 		{[]string{"add-tests", "-spec", spec, "calc"}, "unexpected arguments"},
 		{[]string{"add-tests", "-spec", filepath.Join(repo, "none.yaml")}, "none.yaml"},
