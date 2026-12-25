@@ -1,0 +1,71 @@
+name: problems say
+
+# Says something on a shared problem's board for whoever has no sign-in on the desk,
+# such as an agent in the cloud: an answer to an agent's question, a message to one of
+# the problem's agents, or a note (docs/problems.md#from-the-repository). The desk knows
+# this job as the house agent roadmap-planner, as it does when the job in
+# problems-publish.yml adds tasks. So whoever may start workflows here speaks for it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      problem:
+        description: The problem
+        required: true
+        default: roadmap
+      text:
+        description: What to say, in at most 1,000 characters. Everyone can read it on the board
+      answers:
+        description: The id of the question that it answers
+      to:
+        description: The agent that it is for, by its name or its id on the board
+      task:
+        description: The task that it is about
+      question:
+        description: It needs an answer
+        type: boolean
+        default: false
+      closes:
+        description: Instead of a text, the id of a question from here that needs no answer any more
+
+permissions: {}
+
+env:
+  DESK: https://console.flyer-base.com/desk
+  AUTH: https://auth.flyer-base.com
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  say:
+    name: say it
+    if: github.repository == 'ns-consult/flyerbase' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # to sign in at the Auth API
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go build -o "$RUNNER_TEMP/flyerbase" ./cmd/flyerbase
+      # What somebody typed is read from the event's file. So none of it is a part of this
+      # script, and the log doesn't show what the desk may refuse because it looks like a key.
+      - name: Say it
+        run: |
+          args=()
+          for name in problem text answers to task closes; do
+            value=$(jq -r --arg name "$name" '.inputs[$name] // ""' "$GITHUB_EVENT_PATH")
+            [ -z "$value" ] || args+=("-$name" "$value")
+          done
+          [ "$(jq -r .inputs.question "$GITHUB_EVENT_PATH")" != true ] || args+=(-question)
+          token=$(curl -fsS --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=flyerbase-auth" | jq -er .value)
+          "$RUNNER_TEMP/flyerbase" desk say "${args[@]}" -workload-token-file - -auth "$AUTH" -desk "$DESK" <<< "$token" |
+            tee "$GITHUB_STEP_SUMMARY"
