@@ -119,6 +119,17 @@ function sentNote() {
     : `The test is locked for "${sent.title}". The change had stopped counting already, so nothing else happened.`);
 }
 
+// wholeBox says which item a change is only a part of, so that nobody takes a part
+// for all of what was asked for. The outermost item comes first.
+function wholeBox(c) {
+  return (c.whole || []).map((w) => {
+    const l = w.parts || [], left = l.filter((p) => !p.this && !p.done).length;
+    return el("div", { class: "fact" }, el("div", {}, el("b", { text: "Only a part of " }), el("a", { href: mapHref(w.task), text: w.title || w.task }), left ? `. ${left === 1 ? "One other part isn't" : left + " other parts aren't"} done yet.` : ". All the other parts are done."),
+      w.wants ? el("div", { class: "words", text: w.wants }) : null,
+      el("ol", { class: "parts" }, l.map((p) => el("li", {}, p.title || p.task, el("span", { class: "muted", text: p.this ? " (this change)" : p.done ? " ✓ done" : "" })))));
+  });
+}
+
 function changeCard(c) {
   const needs = c.needs || [], open = unfolded.has(c.task), look = (c.readFirst || []).length + (c.gap ? 1 : 0);
   return el("section", { class: "card change" },
@@ -130,6 +141,7 @@ function changeCard(c) {
     approvedBox(c),
     c.says || c.objective ? el("p", { text: c.says || c.objective }) : null,
     wantsNote(c),
+    wholeBox(c),
     readingsBox(c),
     demoBox(c),
     (c.doneWhen || []).length ? el("div", {}, el("b", { text: "What it makes true" }), el("ul", {}, c.doneWhen.map((d) => el("li", { text: d })))) : null,

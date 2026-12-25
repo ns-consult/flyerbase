@@ -114,7 +114,11 @@ main.wide { max-width: 1240px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .tile { font: inherit; font-size: 12px; font-weight: 600; line-height: 1.25; text-align: left; border-radius: 8px; padding: 8px 10px; min-height: 58px; cursor: pointer; border: 1px solid transparent; color: #fff; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; transition: background-color .6s, color .6s, box-shadow .2s; }
 .tile .who2 { font-weight: 500; font-size: 11px; opacity: .9; overflow-wrap: anywhere; }
-.tile.s-open, .tile.s-waiting-for-lock, .tile.s-to-write { color: var(--ink); }
+.s-waits-for-part { background: #f2f4f7; box-shadow: inset 0 0 0 1px #d0d5dd; }
+.s-in-parts { background: repeating-linear-gradient(135deg, #e0eaff 0 8px, #eff4ff 8px 16px); }
+.tile.s-open, .tile.s-waiting-for-lock, .tile.s-to-write, .tile.s-waits-for-part, .tile.s-in-parts { color: var(--ink); }
+.tile.kin { box-shadow: 0 0 0 2px var(--accent); }
+.parts { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .tile.s-closed { color: #fff; }
 .tile.on { box-shadow: 0 0 0 3px #1d2330; }
 .tile.s-leased { animation: glow 1.4s ease-out infinite; }
