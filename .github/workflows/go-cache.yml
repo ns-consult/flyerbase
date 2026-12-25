@@ -1,0 +1,56 @@
+name: go-cache
+
+# Compiles this module and all it uses, the ways the checks need it, and keeps the result
+# for them (.github/actions/go). GitHub gives every pull request what main has saved. The
+# checks themselves save nothing: their own cache would hold whatever the first job to
+# finish had compiled, and a change's own code runs in them.
+on:
+  push:
+    branches: [main]
+    paths: [go.mod, go.sum, .github/workflows/go-cache.yml, .github/actions/go/**]
+  # What main itself gained in a day.
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+  # A change to the above is tried here first. Only its own pull request can read what
+  # this saves then.
+  pull_request:
+    paths: [.github/workflows/go-cache.yml, .github/actions/go/**]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: Compile for the ${{ matrix.for }}
+    strategy:
+      fail-fast: false
+      matrix:
+        for: [tests, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # From nothing each time, so that a cache never carries on what an older one had.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compile everything, and the tests with -race
+        if: matrix.for == 'tests'
+        run: |
+          go build ./...
+          go test -race -run '^$' ./...
+      - name: Compile the programs as the images have them
+        if: matrix.for == 'images'
+        run: CGO_ENABLED=0 go build -trimpath ./...
+      - uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ matrix.for }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}

@@ -1,0 +1,25 @@
+name: Go, with what main has compiled
+description: >-
+  Sets up Go and restores what .github/workflows/go-cache.yml last compiled on main, so that
+  a job compiles only what its change touches. It saves nothing. The checkout comes first.
+
+inputs:
+  for:
+    description: "What the job compiles: tests (./... as it is and with -race) or images (the programs without cgo, with -trimpath)"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        cache: false
+    # The newest whose key begins like this: with the same modules, else with others.
+    - uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+        key: go-${{ inputs.for }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+        restore-keys: go-${{ inputs.for }}-${{ runner.os }}-

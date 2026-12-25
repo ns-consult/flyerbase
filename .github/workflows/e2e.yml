@@ -75,9 +75,9 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
+          for: images
       - name: Raise inotify limits for a four-node cluster
         run: sudo sysctl fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
       - run: make dev-up
