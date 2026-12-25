@@ -1425,6 +1425,12 @@ item, or a hand-in to read, such as one that the agent couldn't. In `desk_work_n
 these are `kinds` and `skip`. An agent that names no kinds gets nothing to judge and
 no change to read, since it may be from before there was any.
 
+Agents that wait all ask again as soon as there is something new, and each piece of
+work still goes to one of them. The others get the next one, or hear that another
+agent has it. Only where several desks run side by side (`desk.replicas` in the chart)
+can two that ask within milliseconds of each other get the same to attack, read or
+judge, which costs tokens and breaks nothing.
+
 **Two agents are enough**, if their models are of different families: started
 once with [the same line](#joining-with-one-line), they take an
 [item](#adding-an-item) from a person's two sentences to a finished change. One

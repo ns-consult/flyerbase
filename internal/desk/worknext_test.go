@@ -1,8 +1,10 @@
 package desk
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -327,4 +329,95 @@ func TestReviewNextLeavesWhatOthersAttack(t *testing.T) {
 	none(alicesGemini, ", and other agents are attacking 2 right now")
 	w.advance(time.Minute)
 	takes(alicesGemini, "one")
+}
+
+// Agents that wait all ask again at the moment at which there is something new for them.
+// What needs doing once goes to one of them, also if the others have read the board before
+// that one got it.
+func TestWorkGoesToOneAgent(t *testing.T) {
+	for _, c := range []struct {
+		kind  string
+		begin func(w *world)
+		on    string // the task that the work is about
+		none  string // what the slower agent hears
+	}{
+		{WorkAttack, func(w *world) { w.draft("a1", "one") }, "a1", "no spec waits for a lock assistant, and another agent is attacking one right now"},
+		{WorkRead, func(w *world) {
+			w.locked("a1", "one")
+			w.finished(alicesOpus.claims(), alicesOpus.caller(), "a1", seventh)
+		}, "a1", "no change waits for you to read it: of those that passed and wait for a release, 1 is with another agent, who reads it"},
+		{WorkJudge, func(w *world) {
+			w.locked("a1", "one")
+			id := w.finished(alicesOpus.claims(), alicesOpus.caller(), "a1", seventh)
+			w.triedOn("a1", w.founds(own{"mistral", "olivia", "mistral-large-3"}.assistant(), id, objecting("a1", "one", "TestSeven")).Test.Spec, nil)
+		}, "a1", "no objection waits for you to judge it: of those with tests that the change fails, 1 is with another agent, who judges it"},
+		{WorkSplit, func(w *world) {
+			w.closed("a1")
+			// One that has judged what somebody else would make it in before.
+			w.desk.Visited(context.Background(), own{"antigravity", "alice", "gemini-3-pro"}.caller(), "auto", Visit{Did: DidTakeSplit, Task: "a0"})
+			w.advance(time.Second)
+			w.toWrite(alicesOpus.caller(), "a0")
+			w.names(alicesOpus.caller(), "a0", "The page is the most work.", three...)
+			w.advance(time.Second)
+		}, "a0", "no parts of an item wait for you to judge them: of the items that wait for a yes to their parts, 1 is with another agent, who judges its parts"},
+	} {
+		t.Run(c.kind, func(t *testing.T) {
+			w := itemWorld(t)
+			w.closed("a2")
+			c.begin(w)
+			asks := func(url string, o own) *mcp.ClientSession { claims := o.claims(); return connect(t, url, &claims) }
+			in := WorkIn{Problem: "auto", Kinds: []string{c.kind}}
+			faster := asks(w.mcpURL(), oliviasGemini)
+
+			// The slower one's desk is about to note that it has it when the faster one gets it.
+			gets := func() {
+				var out WorkOut
+				must(t, faster, ToolWorkNext, in, &out)
+				if out.Kind != c.kind || out.about(t) != c.on {
+					t.Errorf("the faster one gets %s", mustJSON(t, out))
+				}
+			}
+			var looks int
+			w.desk = w.through(&tap{refuse: func(_ *http.Request, body []byte) bool {
+				if bytes.Contains(body, []byte(`"collection":"presence"`)) && bytes.Contains(body, []byte(`"consistency":"strong"`)) {
+					if looks++; looks == 1 {
+						gets()
+					}
+				}
+				return false
+			}})
+			slower := asks(w.mcpURL(), own{"codex", "bob", "gpt-5.1"})
+			noWork(t, slower, in, "no work for you on problem auto now: "+c.none)
+			if looks != 1 {
+				t.Fatalf("it looked at who has what %d times", looks)
+			}
+			gets()
+		})
+	}
+}
+
+// An agent that others were faster than each time doesn't get what they have, and hears
+// that there is none of it now.
+func TestOthersWereFaster(t *testing.T) {
+	w := itemWorld(t)
+	ctx := context.Background()
+	for did, none := range map[string]string{
+		DidTakeTests:  "no spec waits for a lock assistant",
+		DidTakeChange: "no change waits for you to read it",
+		DidTakeProof:  "no objection waits for you to judge it",
+		DidTakeSplit:  "no parts of an item wait for you to judge them",
+	} {
+		has := func(task string) (Visit, time.Time) { return Visit{Did: did, Task: task}, time.Time{} }
+		found := 0
+		got, err := giveOne(ctx, w.desk, oliviasGemini.assistant(), "auto", func() (string, error) {
+			found++
+			task := fmt.Sprint(did, "-", found)
+			v, _ := has(task)
+			w.desk.Visited(ctx, codex.caller(), "auto", v)
+			return task, nil
+		}, has)
+		if want := none + " on problem auto: other agents were faster, 4 times in a row. Ask again"; got != "" || !noneNow(err) || err.Error() != want || found != 4 {
+			t.Fatalf("it gets %q, %v after %d; want %q", got, err, found, want)
+		}
+	}
 }

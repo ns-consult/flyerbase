@@ -3,9 +3,12 @@ package desk
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -399,4 +402,81 @@ func TestUntilIsATime(t *testing.T) {
 		refused(t, cs, tool, map[string]any{"problem": "p1", "until": "in an hour"}, "until of type time.Time")
 	}
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 0)
+}
+
+// Something goes to an agent unless another one has it by then, whatever the board says
+// from which it was chosen, and for as long as that one counts as being on it.
+func TestGives(t *testing.T) {
+	w := itemWorld(t)
+	ctx := context.Background()
+	gemini, bobs := oliviasGemini.caller(), codex.caller()
+	tests := Visit{Did: DidTakeTests, Task: "a1", Spec: "one"}
+	is := func(when string, c Caller, v Visit, since time.Time, want bool) {
+		t.Helper()
+		if got := w.desk.gives(ctx, c, "auto", v, since); got != want {
+			t.Fatalf("%s: %v, want %v", when, got, want)
+		}
+	}
+	start := w.now()
+	is("nobody has it", bobs, tests, time.Time{}, true)
+	w.agentIs("auto", bobs, func(a AgentStatus) bool { return a.Doing == DoingAttack && a.Task == "a1" })
+	is("bob's agent has it", gemini, tests, time.Time{}, false)
+	if docs := w.docs("presence", "auto"); len(docs) != 1 {
+		t.Fatalf("who got nothing is noted as well: %s", mustJSON(t, docs))
+	}
+	is("bob's agent asks again", bobs, tests, time.Time{}, true)
+	is("another version", gemini, Visit{Did: DidTakeTests, Task: "a1", Spec: "two"}, time.Time{}, true)
+	is("to read the change", gemini, Visit{Did: DidTakeChange, Task: "a1", Handin: "h"}, time.Time{}, true)
+	is("named anew since", gemini, tests, start, true)
+	is("both have it now", bobs, tests, time.Time{}, false)
+	w.advance(attackTurn)
+	is("after its turn", bobs, tests, time.Time{}, true)
+
+	w.write(olivia, update("problems/auto", map[string]any{"members": []any{"alice"}}))
+	is("bob has left the problem", gemini, tests, time.Time{}, true)
+}
+
+// Agents that ask at the same moment get a thing one after the other, so the second one
+// finds that the first has it.
+func TestGivesOneAtATime(t *testing.T) {
+	w := itemWorld(t)
+	w.desk = w.through(&tap{refuse: func(_ *http.Request, body []byte) bool {
+		if bytes.Contains(body, []byte(`"path":"presence/`)) {
+			time.Sleep(50 * time.Millisecond) // in which the others look at who has what
+		}
+		return false
+	}})
+	var got atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 5 {
+		wg.Go(func() {
+			c := own{fmt.Sprintf("codex-%d", i), "bob", "gpt-5.1"}.caller()
+			if w.desk.gives(context.Background(), c, "auto", Visit{Did: DidTakeTests, Task: "a1", Spec: "one"}, time.Time{}) {
+				got.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := got.Load(); n != 1 || len(w.docs("presence", "auto")) != 1 {
+		t.Fatalf("%d agents got it, and noted are %s", n, mustJSON(t, w.docs("presence", "auto")))
+	}
+}
+
+// An agent gets what was found for it also when the desk can't read who has what, as it
+// does when the desk can't write that down.
+func TestGivesWithTheDataAPIDown(t *testing.T) {
+	w := itemWorld(t)
+	ctx := context.Background()
+	tests := Visit{Did: DidTakeTests, Task: "a1", Spec: "one"}
+	if !w.desk.gives(ctx, codex.caller(), "auto", tests, time.Time{}) {
+		t.Fatal("nobody has it")
+	}
+	for _, down := range []string{"problems", "presence"} {
+		d := w.through(&tap{refuse: func(r *http.Request, body []byte) bool {
+			return strings.HasSuffix(r.URL.Path, "/problems/auto") && down == "problems" || bytes.Contains(body, []byte(`"collection":"`+down+`"`))
+		}})
+		if !d.gives(ctx, oliviasGemini.caller(), "auto", tests, time.Time{}) {
+			t.Fatalf("it gets nothing without %s", down)
+		}
+	}
 }
