@@ -125,10 +125,9 @@ func TestDeskRunCannotWorkAgainAndAgain(t *testing.T) {
 		m.begins()
 		m.saysThat("The agent failed before it was through: exit status 2 (under a minute). Task t1 is back on the desk." + unread)
 	}
-	if got := m.says(); !strings.HasPrefix(got, "3 pieces of work in a row came to nothing, ") {
-		t.Errorf("it says %q", got)
-	}
-	m.waitsUntil(w.clock().Add(time.Hour))
+	at := m.breaks(3, 1)
+	m.saysThat(askedThere)
+	m.waitsUntil(at)
 	m.begins()
 	m.says() // that this one failed, too
 	m.cannotWork(5, "exit status 1")
