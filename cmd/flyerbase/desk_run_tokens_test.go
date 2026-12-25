@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,10 @@ func TestBudgetRoom(t *testing.T) {
 	eleven := []logged{ended(12*time.Hour, 900)} // the first of eleven no longer says what one takes
 	for range 10 {
 		eleven = append(eleven, ended(time.Hour, 1))
+	}
+	var trials []logged // which say nothing about what a piece of work takes
+	for i := range 10 {
+		trials = append(trials, logged{Piece: "20261223-120000-trial", Ended: now.Add(-time.Hour), Tokens: []int64{400, 0}[min(i, 1)]})
 	}
 	for name, c := range map[string]struct {
 		most  int64
@@ -47,6 +52,7 @@ func TestBudgetRoom(t *testing.T) {
 		"in a day, before that":          {1000, day, []logged{ended(25*time.Hour, 900), ended(time.Hour, 50)}, 50, true, 0},
 		"in a day, to the moment":        {1000, day, []logged{ended(day, 900), ended(time.Hour, 50)}, 50, true, 0},
 		"in a day, a moment before that": {1000, day, []logged{ended(day-time.Second, 900), ended(time.Hour, 50)}, 950, false, time.Second},
+		"what trials took":               {1000, 0, append([]logged{ended(12*time.Hour, 300)}, trials...), 700, true, 0},
 	} {
 		b := budget{most: c.most, every: c.every, pieces: c.done}
 		ok, again := b.room(now)
@@ -105,23 +111,24 @@ func TestDeskRunTokens(t *testing.T) {
 	w.claude(newClaude, onAPlan, w.tokens()+handsIn)
 	w.release, w.last = noLease, func() desk.LastVisit { return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"} }
 	dir := filepath.Join(t.TempDir(), "machine")
-	m := w.runsIn(dir, "-agent", "claude", "-tokens", "4000")
+	m := w.runsIn(dir, "-agent", "claude", "-tokens", "5000")
 	m.says() // that it clones
 	m.says() // what it is at work on
-	m.saysThat("The agents may take 4,000 tokens. So far they took 0.")
-	for _, by := range []string{"1,234", "2,468", "3,702"} {
+	m.saysThat("The agents may take 5,000 tokens. So far they took 0.",
+		"Starts an agent that has nothing to do, to see whether one can work here.", "The agent can work (under a minute, 1,234 tokens).")
+	for _, by := range []string{"2,468", "3,702", "4,936"} {
 		m.begins()
-		m.saysThat("The agent handed t1 in (under a minute, 1,234 tokens; " + by + " of 4,000 by now).")
+		m.saysThat("The agent handed t1 in (under a minute, 1,234 tokens; " + by + " of 5,000 by now).")
 	}
-	const spent = "The agents took 3,702 of the 4,000 tokens that they may. What is left is less than a piece of work can take, so this ends. To go on, start it with more -tokens, or with -every to have that many anew each time, such as -every 24h."
+	const spent = "The agents took 4,936 of the 5,000 tokens that they may. What is left is less than a piece of work can take, so this ends. To go on, start it with more -tokens, or with -every to have that many anew each time, such as -every 24h."
 	m.saysThat(spent)
 	if err := m.ends(); err != nil || w.count(desk.ToolWorkNext) != 3 {
 		t.Errorf("it ended with %v, after %+v", err, w.calls)
 	}
 
-	m = w.runsIn(dir, "-agent", "claude", "-tokens", "4000")
+	m = w.runsIn(dir, "-agent", "claude", "-tokens", "5000")
 	m.says()
-	m.saysThat("The agents may take 4,000 tokens. So far they took 3,702.", spent)
+	m.saysThat("The agents may take 5,000 tokens. So far they took 4,936.", spent)
 	if err := m.ends(); err != nil || w.count(desk.ToolWorkNext) != 3 {
 		t.Errorf("started again, it ended with %v, after %+v", err, w.calls)
 	}
@@ -129,13 +136,13 @@ func TestDeskRunTokens(t *testing.T) {
 	// In any 24 hours, it goes on once the first piece of work is that long over.
 	first := w.clock()
 	w.advance(time.Hour)
-	m = w.runsIn(dir, "-agent", "claude", "-tokens", "4000", "-every", "24h", "-pieces", "1")
+	m = w.runsIn(dir, "-agent", "claude", "-tokens", "5000", "-every", "24h", "-pieces", "1")
 	m.says()
-	m.saysThat("The agents may take 4,000 tokens in any 24h. So far they took 3,702.",
-		"The agents took 3,702 of the 4,000 tokens in any 24h that they may. This goes on at "+first.Add(24*time.Hour).Local().Format("2006-01-02 15:04")+".")
-	m.passes(23 * time.Hour)
+	m.saysThat("The agents may take 5,000 tokens in any 24h. So far they took 4,936.",
+		"The agents took 4,936 of the 5,000 tokens in any 24h that they may. This goes on at "+first.Add(24*time.Hour).Local().Format("2006-01-02 15:04")+".")
+	m.waitsUntil(first.Add(24 * time.Hour))
 	m.begins()
-	m.saysThat("The agent handed t1 in (under a minute, 1,234 tokens; 1,234 of 4,000 by now).")
+	m.saysThat("The agent handed t1 in (under a minute, 1,234 tokens; 2,468 of 5,000 by now).")
 	if err := m.ends(); err != nil || w.count(desk.ToolWorkNext) != 4 {
 		t.Errorf("a day later, it ended with %v, after %+v", err, w.calls)
 	}
@@ -154,7 +161,7 @@ func TestDeskRunTokens(t *testing.T) {
 	if i, err := os.Stat(filepath.Join(dir, piecesFile)); err != nil || i.Mode().Perm() != 0o600 {
 		t.Errorf("others can read what it logs: %v, %v", i, err)
 	}
-	all := m.pieces()
+	all := slices.DeleteFunc(m.pieces(), func(l logged) bool { return isTrial(l.Piece) })
 	if len(all) != 8 {
 		t.Fatalf("it logged %+v", all)
 	}
@@ -180,14 +187,15 @@ func TestDeskRunTokensReached(t *testing.T) {
 	if err := os.MkdirAll(machine, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	before := w.clock().UTC().Format(time.RFC3339)
+	first := w.clock()
+	before := first.UTC().Format(time.RFC3339)
 	for name, content := range map[string]string{runMark: "pilot\n",
 		piecesFile: `{"piece":"20261223-120000-read-t1","began":"` + before + `","ended":"` + before + `","did":"read the change for t1","tokens":100}` + "\n"} {
 		if err := os.WriteFile(filepath.Join(machine, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	m := w.runsIn(machine, "-agent", "claude", "-tokens", "1334", "-every", "168h")
+	m := w.runsIn(machine, "-agent", "claude", "-tokens", "2568", "-every", "168h")
 	dir := m.begins()
 	appears(t, dir, "began")
 	m.passes(looksEvery) // it hasn't taken any yet
@@ -201,12 +209,17 @@ func TestDeskRunTokensReached(t *testing.T) {
 			session = args[i+1]
 		}
 	}
-	m.saysThat("The agent was stopped, since the agents had taken the 1,334 tokens in any 168h that they may (2m, 1,234 tokens; 1,334 of 1,334 by now). Task t1 is back on the desk. "+
+	m.saysThat("The agent was stopped, since the agents had taken the 2,568 tokens in any 168h that they may (2m, 1,234 tokens; 2,568 of 2,568 by now). Task t1 is back on the desk. "+
 		"What it said is there, in agent.out and agent.err, and its session opens with claude --resume "+session+" in repo.",
-		"The agents took 1,334 of the 1,334 tokens in any 168h that they may. This goes on at "+w.clock().Add(168*time.Hour).Local().Format("2006-01-02 15:04")+".")
-	if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: desk.WhyOther, Note: "The agent was stopped before it was through, since its machine may take no more tokens for now.", Tokens: 1234}); n != 1 {
+		"The agents took 2,568 of the 2,568 tokens in any 168h that they may. This goes on at "+first.Add(168*time.Hour).Local().Format("2006-01-02 15:04")+".")
+	if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: desk.WhyOutOfTime, Note: "The agent was stopped before it was through, since its machine may take no more tokens for now.", Tokens: 1234}); n != 1 {
 		t.Errorf("the desk got %+v", w.calls)
 	}
+}
+
+// step prints a step as Antigravity does, which took so many tokens, 1,000 of them read again.
+func step(index, total int) string {
+	return fmt.Sprintf(`echo '{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":%d,"state":"DONE","step_type":"agent_response","usage":{"total_tokens":%d,"cache_read_tokens":1000}}}'`+"\n", index, total)
 }
 
 // Antigravity prints what it takes. So its agents' own commands tell the desk, and the run
@@ -216,13 +229,11 @@ func TestDeskRunAntigravity(t *testing.T) {
 	w.login()
 	w.app()
 	w.release, w.last = noLease, func() desk.LastVisit { return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"} }
-	step := func(index int, total int) string {
-		return fmt.Sprintf(`echo '{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":%d,"state":"DONE","step_type":"agent_response","usage":{"total_tokens":%d,"cache_read_tokens":1000}}}'`+"\n", index, total)
-	}
-	agent := w.script(step(3, 3000) + handsIn + step(5, 1500) + `echo '{"event":"result","result":{"status":"SUCCESS","usage":{"total_tokens":4500,"cache_read_tokens":2000}}}'`)
+	tried := isTried(step(1, 1500))
+	agent := w.script(tried + step(3, 3000) + handsIn + step(5, 1500) + `echo '{"event":"result","result":{"status":"SUCCESS","usage":{"total_tokens":4500,"cache_read_tokens":2000}}}'`)
 	m := w.runs("-tokens", "10000", "-pieces", "1", "--", agent)
 	m.begins()
-	m.saysThat("The agent handed t1 in (under a minute, 2,500 tokens; 2,500 of 10,000 by now).")
+	m.saysThat("The agent handed t1 in (under a minute, 2,500 tokens; 3,000 of 10,000 by now).")
 	if err := m.ends(); err != nil {
 		t.Error(err)
 	}
@@ -230,18 +241,23 @@ func TestDeskRunAntigravity(t *testing.T) {
 		t.Errorf("the desk got %+v", w.calls)
 	}
 
-	// Without a word on that, it can't.
+	// Without a word on that, it can't. As a rule that is clear before all work.
+	const uncounted = "nobody can tell what the agent took, so this can't keep to -tokens: have the agent say that as Antigravity does with --output-format stream-json, or leave -tokens out"
 	silent := w.script(handsIn)
 	m = w.runsIn(filepath.Join(t.TempDir(), "silent"), "-tokens", "10000", "--", silent)
+	if err := m.ends(); err == nil || err.Error() != uncounted || w.count(desk.ToolWorkNext) != 1 {
+		t.Errorf("it ended with %v, after %+v", err, w.calls)
+	}
+	m = w.runsIn(filepath.Join(t.TempDir(), "later"), "-tokens", "10000", "--", w.script(tried+handsIn))
 	m.begins()
-	m.saysThat("The agent handed t1 in (under a minute; 0 of 10,000 by now).")
-	if err := m.ends(); err == nil || err.Error() != "nobody can tell what the agent took, so this can't keep to -tokens: have the agent say that as Antigravity does with --output-format stream-json, or leave -tokens out" {
+	m.saysThat("The agent handed t1 in (under a minute; 500 of 10,000 by now).")
+	if err := m.ends(); err == nil || err.Error() != uncounted {
 		t.Errorf("it ended with %v", err)
 	}
 	// One that failed may not have come to that.
-	m = w.runsIn(filepath.Join(t.TempDir(), "fails"), "-tokens", "10000", "-pieces", "1", "--", w.script(handsIn+"exit 1"))
+	m = w.runsIn(filepath.Join(t.TempDir(), "fails"), "-tokens", "10000", "-pieces", "1", "--", w.script(tried+handsIn+"exit 1"))
 	m.begins()
-	m.saysThat("The agent handed t1 in (under a minute; 0 of 10,000 by now).")
+	m.saysThat("The agent handed t1 in (under a minute; 500 of 10,000 by now).")
 	if err := m.ends(); err != nil {
 		t.Error(err)
 	}
@@ -259,6 +275,25 @@ func TestDeskRunAntigravity(t *testing.T) {
 	m.saysThat("The agent handed t1 in (under a minute).")
 	if err := m.ends(); err != nil {
 		t.Error(err)
+	}
+}
+
+// An agent that ends at the limit has taken what a trial would. So nobody finds out whether
+// one can still work, and the task had an attempt.
+func TestDeskRunTokensSpentOnNothing(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	w.app()
+	m := w.runs("-tokens", "1000", "--", w.script(isTried(step(1, 1500))+step(1, 1500)+"exit 1"))
+	m.begins()
+	m.saysThat("The agent failed before it was through: exit status 1 (under a minute, 500 tokens; 1,000 of 1,000 by now). Task t1 is back on the desk."+unread+" It said last: "+
+		strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(step(1, 1500), "echo '"), "'\n")),
+		"The agents took 1,000 of the 1,000 tokens that they may. What is left is less than a piece of work can take, so this ends. To go on, start it with more -tokens, or with -every to have that many anew each time, such as -every 24h.")
+	if err := m.ends(); err != nil || len(m.pieces()) != 4 {
+		t.Errorf("it ended with %v, and logged %+v", err, m.pieces())
+	}
+	if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: desk.WhyOther, Note: "The agent failed before it was through.", Tokens: 500}); n != 1 {
+		t.Errorf("the desk got %+v", w.calls)
 	}
 }
 

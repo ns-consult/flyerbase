@@ -43,13 +43,14 @@
       "pattern": "^[0-9a-f]{64}$"
     },
     "why": {
-      "description": "Why the holder gave it back. \"unclear\" is for one that was to write its tests.",
+      "description": "Why the holder gave it back. \"unclear\" is for one that was to write its tests, and \"stopped\" for a program whose agent was stopped or couldn't work.",
       "enum": [
         "spec_seems_wrong",
         "unclear",
         "needs_other_task",
         "too_big",
         "out_of_time",
+        "stopped",
         "other"
       ]
     },

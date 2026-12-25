@@ -131,8 +131,9 @@ func (d *deskCLI) tookWork(o desk.WorkOut, dir, config string, says bool) error 
 	return nil
 }
 
-// nextWork asks the desk for any kind of work, and waits up to wait for some.
-func (d *deskCLI) nextWork(path string, in desk.WorkIn, wait time.Duration) (desk.WorkOut, error) {
+// nextWork asks the desk for any kind of work, and waits up to wait for some, also while
+// the desk refuses for one of these other reasons.
+func (d *deskCLI) nextWork(path string, in desk.WorkIn, wait time.Duration, others ...error) (desk.WorkOut, error) {
 	whatever := len(in.Kinds) == 0
 	if whatever {
 		in.Kinds = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkChange, desk.WorkTests}
@@ -142,7 +143,7 @@ func (d *deskCLI) nextWork(path string, in desk.WorkIn, wait time.Duration) (des
 			in: func(until time.Time) any { in.Until = until; return in },
 			// A task may get tests to attack wherever it stands.
 			mayBe:   func(desk.FeedTask) bool { return true },
-			noneYet: []error{desk.ErrNoWork}})
+			noneYet: append([]error{desk.ErrNoWork}, others...)})
 	}
 	o, err := ask()
 	// An older desk has nobody judge the parts of an item, one before that nobody judge

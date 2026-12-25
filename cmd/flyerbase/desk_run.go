@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,7 +36,7 @@ const (
 	// pieceTime is how long an agent may be at work that has no lease, which the desk
 	// would end.
 	pieceTime = desk.DefaultMaxHold
-	// maxUnfinished is how many pieces of work in a row may stay unfinished. After that
+	// maxUnfinished is how many pieces of work in a row may come to nothing. After that
 	// something else is wrong than the work.
 	maxUnfinished = 3
 	// keptPieces is how many of the directories stay that agents worked in.
@@ -50,11 +52,15 @@ type runner struct {
 	sign    *deskConfig
 	problem desk.ProblemInfo
 	// dir is the directory that it works in, repo the address of the problem's
-	// repository, and branch the main one there. path is where an agent finds flyerbase.
-	dir, repo, branch, path string
-	only                    []string
-	agent                   agentCommand
-	budget                  budget
+	// repository, and branch the main one there. path is where an agent finds flyerbase,
+	// and self that one.
+	dir, repo, branch, path, self string
+	// locks are held so that no other run works in the directory or with the sign-in.
+	locks  []*os.File
+	only   []string
+	agent  agentCommand
+	budget budget
+	guard  guard
 	// soon ends when it is to stop once its agent is through, and now when it is to stop
 	// at once.
 	soon, now context.Context
@@ -166,7 +172,7 @@ func (d *deskCLI) stops() (soon, now context.Context, done func()) {
 
 // says prints a line of what happens, with the time.
 func (r *runner) says(format string, args ...any) {
-	_, _ = fmt.Fprintf(r.d.stdout, "%s %s\n", r.d.now().Local().Format("2006-01-02 15:04"), fmt.Sprintf(format, args...))
+	_, _ = fmt.Fprintf(r.d.stdout, "%s %s\n", clockTime(r.d.now()), fmt.Sprintf(format, args...))
 }
 
 // work goes on until it is to stop, or for so many pieces of work if that isn't 0.
@@ -176,13 +182,15 @@ func (r *runner) work(pieces int) error {
 	if r.budget.most > 0 {
 		r.says("The agents may take %s. So far they took %s.", r.budget.words(), count(r.budget.taken(r.d.now())))
 	}
-	unfinished := 0
+	cant := errUntried // why no agent can work here now, as far as is known
+	nothing := 0       // how many pieces in a row came to that, though agents can
 	for n := 1; r.soon.Err() == nil; n++ {
-		if !r.waitsForRoom() {
-			if r.soon.Err() != nil {
-				break
-			}
-			return nil
+		ok, err := r.able(cant)
+		if r.soon.Err() != nil {
+			break
+		}
+		if !ok {
+			return err
 		}
 		o, err := r.next(waitsFor)
 		if r.soon.Err() != nil {
@@ -194,20 +202,22 @@ func (r *runner) work(pieces int) error {
 		if err != nil {
 			return err
 		}
-		through, err := r.piece(o)
-		if through {
-			unfinished = 0
-		} else {
-			unfinished++
+		end, err := r.piece(o)
+		cant = end.cant
+		switch {
+		case end.did != "":
+			nothing = 0
+		case cant == nil && !end.withoutDesk:
+			nothing++
 		}
 		switch {
 		case r.soon.Err() != nil:
 		case err != nil:
 			return err
 		case n == pieces:
-			return nil
-		case unfinished == maxUnfinished:
-			return fmt.Errorf("%d agents in a row ended before they were through, so something is wrong with more than their work: what they said is in %s", unfinished, r.pieces())
+			return end.failed
+		case cant == nil && nothing >= maxUnfinished:
+			r.rests(nothing)
 		}
 	}
 	r.says("Stopped.")
@@ -220,7 +230,7 @@ func (r *runner) untouched(o desk.WorkOut) {
 	if err != nil {
 		return
 	}
-	if back := r.unfinished(r.d, u, "The machine that got it was about to stop, so no agent began with it."); back != "" {
+	if back := r.unfinished(r.d, u, nil, desk.WhyStopped, "The machine that got it was about to stop, so no agent began with it."); back != "" {
 		r.says("Just now the desk gave %s. %s", u.has(), back)
 	}
 }
@@ -229,14 +239,14 @@ func (r *runner) untouched(o desk.WorkOut) {
 // doesn't answer.
 func (r *runner) next(wait time.Duration) (desk.WorkOut, error) {
 	for {
-		o, err := r.d.nextWork(r.config, desk.WorkIn{Problem: r.problem.ID, Files: true, Kinds: slices.Clone(r.only), Skip: r.skip}, wait)
+		// The problem's owner can raise its budget, and nobody has to start this again then.
+		o, err := r.d.nextWork(r.config, desk.WorkIn{Problem: r.problem.ID, Files: true, Kinds: slices.Clone(r.only), Skip: r.skip}, wait, desk.ErrOverBudget)
 		switch {
 		case err == nil || r.soon.Err() != nil:
 			return o, err
-		case saysOneOf(err, []error{desk.ErrNoWork}): // the wait is over, and the next one begins
+		case saysOneOf(err, []error{desk.ErrNoWork, desk.ErrOverBudget}): // the wait is over, and the next one begins
 		case unanswered(err):
-			r.says("The desk doesn't answer, so it gets asked again in %s: %s", held(blindly), printable(err.Error(), false))
-			if r.d.sleep(r.soon, blindly) != nil {
+			if r.asksAgain(err) != nil {
 				return o, err
 			}
 		default:
@@ -259,12 +269,26 @@ var unitWords = map[string]struct{ has, through string }{
 // has is what an agent has when it gets the work.
 func (u unit) has() string { return fmt.Sprintf(unitWords[u.kind].has, printable(u.task, false)) }
 
-// piece has an agent do one piece of work, and says whether that got through with it. An
-// error says why there is no use in starting another one.
-func (r *runner) piece(o desk.WorkOut) (through bool, err error) {
+// ending is what came of a piece of work.
+type ending struct {
+	// did is what the agent did if it got through with it. If not, left says how it ended,
+	// and back who has the work next, if the agent had lost it already. Else the desk gets
+	// it back for this reason, with this note.
+	did, left, back, reason, note string
+	// failed is what the agent failed with before it was through, or why none could begin.
+	// If the reason is that no agent can work here now, whatever it has to do, cant says
+	// why. Without the desk none gets through either, but that is over once the desk
+	// answers, and if it refuses the agent, this ends once it asks for more work.
+	failed, cant error
+	withoutDesk  bool
+}
+
+// piece has an agent do one piece of work. An error says why there is no use in starting
+// another one.
+func (r *runner) piece(o desk.WorkOut) (end ending, err error) {
 	u, err := unitOf(o)
 	if err != nil {
-		return false, err
+		return end, err
 	}
 	began, session := r.d.now(), newSession(r.agent)
 	dir, err := r.newPiece(u)
@@ -296,65 +320,107 @@ func (r *runner) piece(o desk.WorkOut) (through bool, err error) {
 		a, err = r.start(u, dir, session)
 	}
 	if err != nil {
+		_, cant := r.trial(trialTime)
 		letGo()
-		r.says("No agent could begin with %s. %s", u.has(), r.unfinished(&as, u, "The machine that had it couldn't start an agent."))
-		return false, err
+		r.says("No agent could begin with %s: %s. %s", u.has(), printable(err.Error(), false),
+			r.unfinished(&as, u, cant, desk.WhyStopped, "The machine that had it couldn't start an agent."))
+		return ending{failed: err, cant: cant}, nil
 	}
 	r.says("Took %s. Its agent works in %s.", u.has(), dir)
 	why := r.mind(a, over)
+	atIt := r.d.now().Sub(began)
+	end = r.ended(u, l, a, why)
 	letGo()
-
-	left, note := "ended before it was through", "The agent ended before it was through."
-	switch {
-	case why == r.budget.reached():
-		left, note = "was stopped, since "+why, "The agent was stopped before it was through, since its machine may take no more tokens for now."
-	case why != "":
-		left, note = "was stopped, since "+why, "The agent was stopped before it was through."
-	case a.err != nil:
-		left, note = "failed before it was through: "+a.err.Error(), "The agent failed before it was through."
-	}
-	did, back := r.settle(&as, u, note)
-	took := held(r.d.now().Sub(began))
-	if l.Tokens = r.spent(l); l.Tokens > 0 {
-		took += ", " + count(l.Tokens) + " tokens"
-	}
-	l.Did = cmpOr(did, left)
-	logs := r.log(l)
-	if r.budget.most > 0 {
-		took += "; " + count(r.budget.taken(r.d.now())) + " of " + count(r.budget.most) + " by now"
-		if logs == nil && l.Tokens == 0 && a.err == nil && why == "" {
-			logs = errUncounted
+	if end.did == "" && end.back == "" {
+		if end.back = r.unfinished(&as, u, end.cant, end.reason, end.note); end.back == "" {
+			end.did, end.failed = "is through", nil
 		}
 	}
-	if did != "" {
-		r.says("The agent %s (%s).", did, took)
-		return true, logs
+	as.through(r.config, u.key)
+
+	l.Did, l.Tokens = cmpOr(end.did, end.left), r.spent(l)
+	if err := r.log(l); err != nil {
+		r.says("What this agent took can't be written down: %s", err)
 	}
-	opens := ""
+	inAll := took(atIt, l.Tokens)
+	if r.budget.most > 0 {
+		inAll += "; " + count(r.budget.taken(r.d.now())) + " of " + count(r.budget.most) + " by now"
+		if l.Tokens == 0 && a.err == nil && why == "" {
+			err = errUncounted
+		}
+	}
+	if end.did != "" {
+		r.says("The agent %s (%s).", end.did, inAll)
+		return end, err
+	}
+	opens, said := "", ""
 	if session != "" {
 		opens = ", and its session opens with claude --resume " + session + " in " + repoDir
 	}
-	r.says("The agent %s (%s). %s What it said is there, in %s and %s%s.", left, took, back, agentOut, agentErr, opens)
-	if a.err != nil && why == "" {
-		return false, fmt.Errorf("the agent failed, and the next one may, too: %w%s", a.err, r.agent.said(dir))
+	if end.failed != nil {
+		said = r.agent.said(dir)
 	}
-	return false, logs
+	r.says("The agent %s (%s). %s%s What it said is there, in %s and %s%s.%s", end.left, inAll, end.back, r.agent.refused(dir), agentOut, agentErr, opens, said)
+	return end, err
+}
+
+// ended finds out what came of a piece of work whose agent has ended, or was stopped for
+// this reason. If the agent didn't get through, that can take until after a trial. Its
+// lease has to be kept until then, since what the trial finds says whether the task had an
+// attempt.
+func (r *runner) ended(u unit, l logged, a *started, why string) ending {
+	did, back, err := r.did(u)
+	if did != "" {
+		return ending{did: did}
+	}
+	end := ending{back: back, withoutDesk: err != nil, left: "ended before it was through", reason: desk.WhyOther, note: "The agent ended before it was through."}
+	if why != "" {
+		end.left, end.note = "was stopped, since "+why, "The agent was stopped before it was through."
+	}
+	switch {
+	case why == stopped:
+		end.reason = desk.WhyStopped
+	case why == r.budget.reached():
+		end.reason, end.note = desk.WhyOutOfTime, "The agent was stopped before it was through, since its machine may take no more tokens for now."
+	case why == noAnswer:
+		end.reason, end.note = desk.WhyStopped, "The agent can't work for now, so it didn't get through."
+		end.failed, end.cant = errors.New("the agent was stopped, since "+why), errors.New(why)
+	case why == "" && a.err != nil:
+		end.left, end.note = "failed before it was through: "+a.err.Error(), "The agent failed before it was through."
+		end.failed = fmt.Errorf("the agent failed: %w", a.err)
+	}
+	switch {
+	case why != "" || r.budget.spent(r.d.now(), r.spent(l)):
+	case end.withoutDesk:
+		end.reason, end.note = desk.WhyStopped, "The desk didn't answer, so the agent didn't get through."
+	default:
+		if _, cant := r.trial(trialTime); cant != nil && r.soon.Err() == nil {
+			end.cant, end.reason, end.note = cant, desk.WhyStopped, "The agent can't work for now, so it didn't get through."
+			end.failed = cmp.Or(end.failed, fmt.Errorf("no agent can work here now: %w", cant))
+		}
+	}
+	return end
 }
 
 // hold keeps the lease on an agent's work, if it has one, until letGo is called. When the
 // agent has had its time, or its tokens, over says so.
 func (r *runner) hold(as *deskCLI, u unit, l logged) (over <-chan string, letGo func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	why := make(chan string, 2)
-	var both sync.WaitGroup
+	why := make(chan string, 3)
+	var all sync.WaitGroup
+	all.Go(func() {
+		if r.unheard(ctx, l) {
+			why <- noAnswer
+		}
+	})
 	if r.budget.most > 0 {
-		both.Go(func() {
+		all.Go(func() {
 			if r.tooMuch(ctx, l) {
 				why <- r.budget.reached()
 			}
 		})
 	}
-	both.Go(func() {
+	all.Go(func() {
 		if u.lease.Task == "" {
 			if as.sleep(ctx, pieceTime) == nil {
 				why <- "it was at it for " + held(pieceTime)
@@ -366,8 +432,11 @@ func (r *runner) hold(as *deskCLI, u unit, l logged) (over <-chan string, letGo 
 			why <- "it no longer held the task (" + printable(cmpOr(refusal(err), err.Error()), false) + ")"
 		}
 	})
-	return why, func() { cancel(); both.Wait() }
+	return why, func() { cancel(); all.Wait() }
 }
+
+// stopped is why an agent was that whose person stopped the run.
+const stopped = "you stopped this"
 
 // mind waits until the agent has ended. It stops the agent when that has had its time, or
 // when the person says so, and then says why.
@@ -382,7 +451,7 @@ func (r *runner) mind(a *started, over <-chan string) (why string) {
 			return why
 		case <-r.now.Done():
 			a.stop(r.d.sleep)
-			return "you stopped this"
+			return stopped
 		case <-soon:
 			if soon = nil; r.now.Err() == nil {
 				r.says("This stops once the agent is through. Ctrl-C again stops it at once.")
@@ -391,49 +460,47 @@ func (r *runner) mind(a *started, over <-chan string) (why string) {
 	}
 }
 
-// settle finds out whether the agent got through with its work, and says what it did then.
-// If it didn't, what it had is somebody else's again, and back says so.
-func (r *runner) settle(as *deskCLI, u unit, note string) (did, back string) {
-	_, had := loadAtWork(r.config).Work[u.key]
-	if u.lease.Task != "" {
-		if back = r.unfinished(as, u, note); back != "" {
-			return "", back
-		}
-	}
+// did says what the agent did if it got through with its work, as far as that can be told.
+// If its lease has ended without that, what it had is somebody else's again, and back says
+// so. An error is why the desk didn't say.
+func (r *runner) did(u unit) (did, back string, err error) {
 	// The desk knows what the agent did last, and the commands on this machine what it is
 	// through with. An agent can have used the desk's tools without the commands, or can
 	// have gone on to something else.
-	last := r.lastDid(u.task)
+	last, err := r.lastDid(u.task)
 	switch last.Did {
 	case desk.DidHandIn, desk.DidGiveBack, desk.DidPublish, desk.DidAttack, desk.DidRead, desk.DidJudge, desk.DidSplit:
-		did = didWords(last)
+		return didWords(last), "", nil
 	case desk.DidLapse:
-		back = "Its lease on " + printable(u.task, false) + " had ended."
-	default:
-		if u.lease.Task != "" || !had {
-			did = "is through"
-		}
+		return "", "Its lease on " + printable(u.task, false) + " had ended.", nil
 	}
-	if did == "" && back == "" {
-		back = r.unfinished(as, u, note)
+	if _, has := loadAtWork(r.config).Work[u.key]; !has {
+		return "is through", "", err
 	}
-	as.through(r.config, u.key)
-	return did, back
+	return "", "", err
 }
 
-// unfinished gives back what an agent had that didn't get through with it, and says so. It
-// says nothing if the agent had nothing any more.
-func (r *runner) unfinished(as *deskCLI, u unit, note string) string {
-	if u.lease.Task == "" {
+// unfinished gives back what an agent had that didn't get through with it, and says so. cant
+// is why no agent can work here now, if that is so. It says nothing if the agent had no lease
+// any more, so that it is through all the same.
+func (r *runner) unfinished(as *deskCLI, u unit, cant error, why, note string) string {
+	switch {
+	case u.lease.Task != "":
+	case cant != nil:
+		return "This machine may get that again."
+	default:
 		r.skip = append(r.skip, u.id)
 		return "That goes to another agent."
 	}
-	task := printable(u.task, false)
+	task, in := printable(u.task, false), desk.ReleaseIn{Task: u.task, Why: why, Note: note, Tokens: as.tookInAll(r.config, u.key, 0)}
 	ctx, cancel := context.WithTimeout(context.Background(), callTime)
 	defer cancel()
 	var out desk.ReleaseOut
-	err := as.callDesk(ctx, r.config, "", desk.ToolRelease,
-		desk.ReleaseIn{Task: u.task, Why: desk.WhyOther, Note: note, Tokens: as.tookInAll(r.config, u.key, 0)}, &out)
+	err := as.callDesk(ctx, r.config, "", desk.ToolRelease, in, &out)
+	if strings.HasPrefix(refusal(err), "why "+strconv.Quote(desk.WhyStopped)) { // an older desk
+		in.Why = desk.WhyOther
+		err = as.callDesk(ctx, r.config, "", desk.ToolRelease, in, &out)
+	}
 	as.through(r.config, u.key)
 	switch {
 	case err == nil:
@@ -441,35 +508,36 @@ func (r *runner) unfinished(as *deskCLI, u unit, note string) string {
 	case errors.Is(err, errDeskRefused):
 		return ""
 	}
-	return "Task " + task + " is back on the desk once its lease has lapsed, since the desk doesn't answer now (" + printable(err.Error(), false) + ")."
+	return "Task " + task + " is back on the desk once its lease has lapsed, since the desk can't be told now (" + printable(err.Error(), false) + ")."
 }
 
 // lastDid is what the desk last saw the agent do, if that was on this task.
-func (r *runner) lastDid(task string) desk.LastVisit {
+func (r *runner) lastDid(task string) (desk.LastVisit, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTime)
 	defer cancel()
 	var st desk.Status
 	if err := r.d.callDesk(ctx, r.config, "", desk.ToolStatus, desk.ProblemIn{Problem: r.problem.ID}, &st); err != nil {
-		return desk.LastVisit{}
+		return desk.LastVisit{}, err
 	}
 	for _, a := range st.Agents {
 		if a.Agent == r.sign.Agent && a.Last.Task == task {
-			return a.Last
+			return a.Last, nil
 		}
 	}
-	return desk.LastVisit{}
+	return desk.LastVisit{}, nil
 }
 
 // pieces is where the directories are that agents work in, one for each piece of work.
 func (r *runner) pieces() string { return filepath.Join(r.dir, "work") }
 
 // pieceName is what such a directory is called: when it began, and with what.
-var pieceName = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-[a-z]+-[a-z0-9-]*$`)
+var pieceName = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-([a-z]+)(-[a-z0-9-]*)?$`)
 
 // notInName is what a task's name can't have in a directory's.
 var notInName = regexp.MustCompile(`[^a-z0-9-]+`)
 
-// newPiece makes the directory for a piece of work, and removes the oldest ones.
+// newPiece makes the directory for a piece of work, and removes the oldest ones. Of those in
+// which an agent was only tried, it keeps none but the last, and those of work stay.
 func (r *runner) newPiece(u unit) (string, error) {
 	entries, err := os.ReadDir(r.pieces()) // in the order of their names, so of time
 	if err != nil {
@@ -477,16 +545,21 @@ func (r *runner) newPiece(u unit) (string, error) {
 	}
 	var old []string
 	for _, e := range entries {
-		if e.IsDir() && pieceName.MatchString(e.Name()) {
+		if e.IsDir() && isTrial(e.Name()) == (u.kind == trialKind) && pieceName.MatchString(e.Name()) {
 			old = append(old, filepath.Join(r.pieces(), e.Name()))
 		}
 	}
-	for ; len(old) >= keptPieces; old = old[1:] {
+	kept := keptPieces
+	if u.kind == trialKind {
+		kept = 1
+	}
+	for ; len(old) >= kept; old = old[1:] {
 		if err := removeAll(old[0]); err != nil {
 			r.says("Couldn't remove %s: %s", old[0], err)
 		}
 	}
-	name := filepath.Join(r.pieces(), r.d.now().UTC().Format("20060102-150405")+"-"+u.kind+"-"+notInName.ReplaceAllString(u.task, "-"))
+	what := strings.Join(nonEmpty(u.kind, notInName.ReplaceAllString(u.task, "-")), "-")
+	name := filepath.Join(r.pieces(), r.d.now().UTC().Format("20060102-150405")+"-"+what)
 	dir := name
 	for n := 2; ; n++ {
 		if err = os.Mkdir(dir, 0o700); !errors.Is(err, fs.ErrExist) {

@@ -122,9 +122,18 @@ func (w *deskWorld) git(args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// script is a program that does this in a shell, to be an agent.
+// isTried has an agent do this at a trial and then pass it, in a shell.
+func isTried(does string) string {
+	return "case $PWD in *-trial*/repo)\n" + does + "\nflyerbase desk run-ready; exit ;; esac\n"
+}
+
+// script is a program that does this in a shell, to be an agent. It passes each trial,
+// unless this says what it does then.
 func (w *deskWorld) script(does string) string {
 	w.t.Helper()
+	if !strings.Contains(does, "-trial") {
+		does = isTried("") + does
+	}
 	name := filepath.Join(w.t.TempDir(), "agent")
 	if err := os.WriteFile(name, []byte("#!/bin/sh\n"+does+"\n"), 0o755); err != nil {
 		w.t.Fatal(err)
@@ -192,6 +201,33 @@ func (m *machine) starts(sleep func(context.Context, time.Duration) error, args 
 	})
 }
 
+// itself starts the program itself in the machine's directory, by a command of these words
+// if there are any.
+func (m *machine) itself(with []string, args ...string) *exec.Cmd {
+	m.t.Helper()
+	me, err := os.Executable()
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	flyerbase := filepath.Join(m.t.TempDir(), "flyerbase")
+	if err := os.Symlink(me, flyerbase); err != nil {
+		m.t.Fatal(err)
+	}
+	command := append(append(slices.Clone(with), flyerbase, "desk", "run", "-config", m.w.config, "-problem", "pilot", "-dir", m.dir), args...)
+	cmd := exec.Command(command[0], command[1:]...)
+	cmd.Stdout, cmd.Stderr = &lineWriter{to: m.lines}, &m.log
+	apart(cmd)
+	if err := cmd.Start(); err != nil {
+		m.t.Fatal(err)
+	}
+	go func() {
+		defer close(m.done)
+		m.err = cmd.Wait()
+	}()
+	m.t.Cleanup(func() { _ = cmd.Process.Signal(syscall.SIGTERM); <-m.done })
+	return cmd
+}
+
 func (m *machine) sleep(ctx context.Context, d time.Duration) error {
 	if d == writesWithin {
 		return nil
@@ -245,6 +281,15 @@ func (m *machine) passes(d time.Duration) {
 	}
 }
 
+// waitsUntil has the time pass until then, while the command only waits. It looks at the
+// clock every five minutes.
+func (m *machine) waitsUntil(at time.Time) {
+	m.t.Helper()
+	for rest := at.Sub(m.w.clock()); rest > 0; rest = at.Sub(m.w.clock()) {
+		m.passes(min(rest, 5*time.Minute))
+	}
+}
+
 // ends waits until the command has ended, and returns its error.
 func (m *machine) ends() error {
 	m.t.Helper()
@@ -291,7 +336,7 @@ func (m *machine) begins() string {
 	m.t.Helper()
 	for {
 		line := m.says()
-		if slices.ContainsFunc([]string{"Cloning ", "At work on ", "The agents may take ", "Waits for work. "}, func(s string) bool { return strings.HasPrefix(line, s) }) {
+		if slices.ContainsFunc([]string{"Cloning ", "At work on ", "The agents may take ", "Starts an agent ", "The agent can work ", "Waits for work. "}, func(s string) bool { return strings.HasPrefix(line, s) }) {
 			continue
 		}
 		_, dir, ok := strings.Cut(strings.TrimSuffix(line, "."), "Its agent works in DIR/")
@@ -372,12 +417,6 @@ func TestDeskRun(t *testing.T) {
 		}
 		return anyWork[n-1], nil
 	}
-	w.release = func(n int) error { // of its own calls: one agent gives a task back itself
-		if n == 2 {
-			return nil
-		}
-		return noLease(n)
-	}
 	did := []string{desk.DidJudge, desk.DidAttack, desk.DidSplit, desk.DidRead, desk.DidHandIn, desk.DidGiveBack}
 	w.last = func() desk.LastVisit {
 		n := w.count(desk.ToolWorkNext) - 1
@@ -389,6 +428,8 @@ func TestDeskRun(t *testing.T) {
 	}
 	at := "DIR/work/" + w.clock().UTC().Format("20060102-150405")
 	m.saysThat("At work on problem pilot as claude-code, with agent, in DIR. Ctrl-C stops this once the agent is through with what it is at, and a second one at once.",
+		"Starts an agent that has nothing to do, to see whether one can work here.",
+		"The agent can work (under a minute).",
 		"Took the objection to the change for task t1, to judge it. Its agent works in "+at+"-judge-t1.",
 		"The agent judged the objection to the change for t1 (under a minute).",
 		"Took the tests of task t2, to attack them. Its agent works in "+at+"-attack-t2.",
@@ -414,7 +455,7 @@ func TestDeskRun(t *testing.T) {
 	if n := w.asked(desk.ToolWorkNext, in); n < len(anyWork)+2 || n != w.count(desk.ToolWorkNext) {
 		t.Errorf("asked for work %d times like this: %+v", n, w.calls)
 	}
-	for tool, times := range map[string]int{desk.ToolJudge: 1, desk.ToolAttack: 1, desk.ToolSplit: 1, desk.ToolRead: 1, desk.ToolHandin: 1, desk.ToolRelease: 3} {
+	for tool, times := range map[string]int{desk.ToolJudge: 1, desk.ToolAttack: 1, desk.ToolSplit: 1, desk.ToolRead: 1, desk.ToolHandin: 1, desk.ToolRelease: 1} {
 		if n := w.count(tool); n != times {
 			t.Errorf("%s was called %d times, want %d", tool, n, times)
 		}
@@ -430,7 +471,7 @@ func TestDeskRunWaitsOn(t *testing.T) {
 	w.login()
 	w.work = func(n int) (string, error) {
 		if n < 4 {
-			return "", fmt.Errorf("%w on problem pilot", desk.ErrNoWork)
+			return "", fmt.Errorf("%w on problem pilot", []error{desk.ErrNoWork, desk.ErrOverBudget}[n%2])
 		}
 		return desk.WorkAttack, nil
 	}
@@ -486,8 +527,8 @@ env > ../env`), "{brief}")
 		if err := m.ends(); err != nil {
 			t.Fatal(err)
 		}
-		if entries, err := os.ReadDir(filepath.Join(m.dir, "work")); err != nil || len(entries) != 6 {
-			t.Fatalf("there are %d pieces of work, want 6: %v", len(entries), err)
+		if entries, err := os.ReadDir(filepath.Join(m.dir, "work")); err != nil || len(entries) != 7 {
+			t.Fatalf("there are %d directories, want one for each piece of work and one for a trial: %v", len(entries), err)
 		}
 		dir := filepath.Join(m.dir, "work", w.clock().UTC().Format("20060102-150405")+"-"+kind+"-"+says.task)
 		got := tree(t, dir)
@@ -543,25 +584,31 @@ env > ../env`), "{brief}")
 }
 
 // What an agent ends without is somebody else's again, and the next agent gets the next
-// piece of work. After three of these in a row, something else is wrong than their work.
+// piece of work. After three of these in a row, something else is wrong than their work. So
+// there is a break before the next one, and a longer one after each that comes to nothing.
 func TestDeskRunUnfinished(t *testing.T) {
 	w := newDeskWorld(t)
+	w.issuer.RefreshTTL = 30 * 24 * time.Hour // as it is by default
 	w.login()
 	w.app()
 	kinds := []string{desk.WorkTests, desk.WorkAttack, desk.WorkChange, desk.WorkRead, desk.WorkSplit, desk.WorkJudge}
-	w.work = func(n int) (string, error) { return kinds[n-1], nil }
-	w.release = func(n int) error {
-		if n == 1 {
-			return nil
+	breaks := []int{1, 2, 4, 8, 16, 24, 24} // hours
+	w.work = func(n int) (string, error) {
+		switch {
+		case n <= len(kinds):
+			return kinds[n-1], nil
+		case n == len(kinds)+len(breaks):
+			return desk.WorkChange, nil
 		}
-		return noLease(n)
+		return desk.WorkRead, nil
 	}
 	w.last = func() desk.LastVisit {
-		if w.count(desk.ToolWorkNext) == 3 {
+		if n := w.count(desk.ToolWorkNext); n == 3 || n == len(kinds)+len(breaks) {
 			return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"}
 		}
 		return desk.LastVisit{Did: desk.DidHandIn, Task: "t9"} // which isn't what it was started for
 	}
+	began := w.clock()
 	m := w.runs("--", w.script(`case $PWD in *-change-t1/repo) `+strings.TrimSpace(handsIn)+` ;; esac`))
 	for _, c := range []struct{ kind, says string }{
 		{"tests-t2", "The agent ended before it was through (under a minute). Task t2 is back on the desk." + unread},
@@ -576,17 +623,39 @@ func TestDeskRunUnfinished(t *testing.T) {
 		}
 		m.saysThat(c.says)
 	}
-	want := "3 agents in a row ended before they were through, so something is wrong with more than their work: what they said is in " + m.dir + "/work"
-	if err := m.ends(); err == nil || err.Error() != want {
-		t.Errorf("it ended with %v, want %s", err, want)
+	nothing := func(n, hours int) time.Time {
+		t.Helper()
+		at := w.clock().Add(time.Duration(hours) * time.Hour)
+		m.saysThat(fmt.Sprintf("%d pieces of work in a row came to nothing, so something is wrong with more than the work. What the agents said is in DIR/work. The next one begins at %s, or once you start this again.",
+			n, at.Local().Format("2006-01-02 15:04")))
+		return at
 	}
-	if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t2", Why: desk.WhyOther, Note: "The agent ended before it was through."}); n != 1 {
+	const unfinished = "The agent ended before it was through (under a minute). That goes to another agent." + unread
+	for i, hours := range breaks {
+		m.waitsUntil(nothing(3+i, hours))
+		if m.begins(); i < len(breaks)-1 {
+			m.saysThat(unfinished)
+		}
+	}
+	// One that comes to something ends that.
+	m.saysThat("The agent handed t1 in (under a minute).")
+	for range 3 {
+		m.begins()
+		m.saysThat(unfinished)
+	}
+	nothing(3, 1)
+	m.signals <- os.Interrupt
+	m.saysThat("Stopped.")
+	if err := m.ends(); err != nil {
+		t.Error(err)
+	}
+	if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t2", Why: desk.WhyOther, Note: "The agent ended before it was through."}); n != 1 || w.count(desk.ToolRelease) != 1 {
 		t.Errorf("gave t2 back %d times: %+v", n, w.calls)
 	}
 
 	// The desk passes over what the agents couldn't do, and not a task that is back on it.
 	for i, skip := range [][]string{nil, nil, {"s-t2"}, {"s-t2"}, {"s-t2", "t1-7"}, {"s-t2", "t1-7", "s0-7"}} {
-		in, n := desk.WorkIn{Problem: "pilot", Files: true, Kinds: anyWork, Skip: skip, Until: w.clock().Add(waitsFor)}, 1
+		in, n := desk.WorkIn{Problem: "pilot", Files: true, Kinds: anyWork, Skip: skip, Until: began.Add(24 * time.Hour)}, 1
 		if i < 4 {
 			n = 2
 		}
@@ -599,70 +668,73 @@ func TestDeskRunUnfinished(t *testing.T) {
 	}
 }
 
-// An agent that fails would fail with the next piece of work, too. So its command ends,
-// and repeats what the agent said last.
+// An agent can fail over its work, or since no agent can work on its machine now. To find
+// out, the same command is started again with nothing to do but to run a command. If it can
+// do that, its task had an attempt, and the run goes on with the next piece of work.
 func TestDeskRunFails(t *testing.T) {
-	broken := filepath.Join(t.TempDir(), "broken")
-	if err := os.WriteFile(broken, []byte("#!/no/such/shell\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, c := range map[string]struct {
-		does string // or broken
-		says []string
-		ends string
-	}{
-		"with a word": {does: "echo One.; printf 'Not \\033[2Jsigned in.\\n\\n'; echo two >&2; echo Why. >&2; exit 3",
-			says: []string{"The agent failed before it was through: exit status 3 (under a minute). Task t1 is back on the desk." + unread},
-			ends: "the agent failed, and the next one may, too: exit status 3\nIt said last:\n  Not \uFFFD[2Jsigned in.\n  Why."},
-		"at length": {does: "printf 'x%.0s' $(seq 1 400); exit 1",
-			says: []string{"The agent failed before it was through: exit status 1 (under a minute). Task t1 is back on the desk." + unread},
-			ends: "the agent failed, and the next one may, too: exit status 1\nIt said last:\n  " + strings.Repeat("x", 300) + "…"},
-		"without a word": {does: "exit 1",
-			says: []string{"The agent failed before it was through: exit status 1 (under a minute). Task t1 is back on the desk." + unread},
-			ends: "the agent failed, and the next one may, too: exit status 1"},
-		"to start": {says: []string{"No agent could begin with task t1, to make its change. Task t1 is back on the desk."},
-			ends: "fork/exec " + broken + ": no such file or directory"},
+	for name, c := range map[string]struct{ does, status, said string }{
+		"with a word":    {"echo One.; printf 'Not \\033[2Jsigned in.\\n\\n'; echo two >&2; echo Why. >&2; exit 3", "exit status 3", " It said last: Not \uFFFD[2Jsigned in. / Why."},
+		"at length":      {"printf 'x%.0s' $(seq 1 400); exit 1", "exit status 1", " It said last: " + strings.Repeat("x", 300) + "…"},
+		"without a word": {"exit 1", "exit status 1", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newDeskWorld(t)
 			w.login()
 			w.app()
-			agent := broken
-			if c.does != "" {
-				agent = w.script(c.does)
-			}
-			m := w.runs("--", agent)
-			m.says() // that it clones
-			m.says() // what it is at work on
-			if c.does != "" {
+			m := w.runs("-pieces", "2", "--", w.script(isTried("git rev-parse HEAD")+c.does))
+			for range 2 {
 				m.begins()
+				m.saysThat("The agent failed before it was through: " + c.status + " (under a minute). Task t1 is back on the desk." + unread + c.said)
 			}
-			m.saysThat(c.says...)
-			if err := m.ends(); err == nil || err.Error() != c.ends {
-				t.Errorf("it ended with %v\nwant %s", err, c.ends)
+			if err := m.ends(); err == nil || err.Error() != "the agent failed: "+c.status {
+				t.Errorf("it ended with %v", err)
 			}
-			note := "The agent failed before it was through."
-			if c.does == "" {
-				note = "The machine that had it couldn't start an agent."
-			}
-			if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: desk.WhyOther, Note: note}); n != 1 || w.count(desk.ToolWorkNext) != 1 {
+			if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: desk.WhyOther, Note: "The agent failed before it was through."}); n != 2 {
 				t.Errorf("the desk got %+v", w.calls)
+			}
+			trials, err := filepath.Glob(filepath.Join(m.dir, "work", "*-trial*"))
+			if err != nil || len(trials) != 1 {
+				t.Fatalf("there are the trials %q, want the last one: %v", trials, err)
+			}
+			got := tree(t, trials[0])
+			if want := "You are started to see whether an agent can work on this machine, and there is nothing else for you to do.\n\n" +
+				"Run this command. It asks the desk for shared problems whether that answers, and changes nothing:\n\n    flyerbase desk run-ready\n\n" +
+				"Then answer with the last line that it printed, and end.\n"; got["brief.md"] != want {
+				t.Errorf("at the trial the agent is told %q, want %q", got["brief.md"], want)
+			}
+			if !regexp.MustCompile(`^[0-9a-f]{40}\nready\n$`).MatchString(got["agent.out"]) {
+				t.Errorf("at the trial there was no clone, or no desk: %q, %q", got["agent.out"], got["agent.err"])
 			}
 		})
 	}
 
-	// One that is through has failed at nothing that matters.
+	// One may end well, and only the trial after it shows that none can work any more.
 	w := newDeskWorld(t)
 	w.login()
 	w.app()
-	w.release, w.last = noLease, func() desk.LastVisit { return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"} }
-	m := w.runs("-pieces", "2", "--", w.script(handsIn+"exit 3"))
+	began := filepath.Join(t.TempDir(), "began")
+	m := w.runs("-pieces", "1", "--", w.script("case $PWD in *-trial*/repo) [ -e "+began+" ] && exit 4; flyerbase desk run-ready; exit ;; esac; touch "+began))
+	m.begins()
+	m.saysThat("The agent ended before it was through (under a minute). Task t1 is back on the desk." + unread)
+	if err := m.ends(); err == nil || err.Error() != "no agent can work here now: exit status 4" {
+		t.Errorf("it ended with %v", err)
+	}
+
+	// One that is through has failed at nothing that matters.
+	w = newDeskWorld(t)
+	w.login()
+	w.app()
+	w.last = func() desk.LastVisit { return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"} }
+	m = w.runs("-pieces", "2", "--", w.script(handsIn+"exit 3"))
 	for range 2 {
 		m.begins()
 		m.saysThat("The agent handed t1 in (under a minute).")
 	}
 	if err := m.ends(); err != nil {
 		t.Error(err)
+	}
+	if n := len(m.pieces()); n != 6 {
+		t.Errorf("it logged %+v, want a trial and two pieces of work", m.pieces())
 	}
 }
 
@@ -693,6 +765,26 @@ func TestDeskRunStops(t *testing.T) {
 		}
 	})
 
+	t.Run("once the agent has failed", func(t *testing.T) {
+		w := world(t)
+		m := w.runs("--", w.script(untilItGoes+"exit 1"))
+		dir := m.begins()
+		appears(t, dir, "began")
+		m.signals <- os.Interrupt
+		m.saysThat(soon)
+		goes(t, dir)
+		m.saysThat("The agent failed before it was through: exit status 1 (under a minute). Task t1 is back on the desk."+unread, "Stopped.")
+		if err := m.ends(); err != nil {
+			t.Error(err)
+		}
+		if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: desk.WhyOther, Note: "The agent failed before it was through."}); n != 1 {
+			t.Errorf("the desk got %+v", w.calls)
+		}
+		if n := len(m.pieces()); n != 4 {
+			t.Errorf("it logged %+v, want no trial but the first", m.pieces())
+		}
+	})
+
 	for name, signals := range map[string][]os.Signal{"at a second Ctrl-C": {os.Interrupt, os.Interrupt}, "when it is ended": {syscall.SIGTERM}, "with its terminal": {syscall.SIGHUP}} {
 		t.Run(name, func(t *testing.T) {
 			w := world(t)
@@ -711,7 +803,7 @@ func TestDeskRunStops(t *testing.T) {
 			if got := tree(t, dir)["agent.out"]; got != "asked to end\n" {
 				t.Errorf("the agent said %q", got)
 			}
-			if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: desk.WhyOther, Note: "The agent was stopped before it was through."}); n != 1 {
+			if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: "stopped", Note: "The agent was stopped before it was through."}); n != 1 {
 				t.Errorf("the desk got %+v", w.calls)
 			}
 		})
@@ -780,6 +872,7 @@ func TestDeskRunStops(t *testing.T) {
 			close(answer)
 			m.says() // that it clones
 			m.says() // what it is at work on
+			m.canWork()
 			m.saysThat(says, "Stopped.")
 			if err := m.ends(); err != nil {
 				t.Error(err)
@@ -788,7 +881,7 @@ func TestDeskRunStops(t *testing.T) {
 			if kind == desk.WorkChange {
 				n = 1
 			}
-			if w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: desk.WhyOther, Note: "The machine that got it was about to stop, so no agent began with it."}) != n || w.count(desk.ToolRelease) != n {
+			if w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: "stopped", Note: "The machine that got it was about to stop, so no agent began with it."}) != n || w.count(desk.ToolRelease) != n {
 				t.Errorf("the desk got %+v", w.calls)
 			}
 		})
@@ -827,14 +920,6 @@ func TestDeskRunStops(t *testing.T) {
 // This is the program itself. When its terminal is closed, it stops at once, and goes on if
 // its person said so with nohup.
 func TestDeskRunWithoutATerminal(t *testing.T) {
-	me, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	flyerbase := filepath.Join(t.TempDir(), "flyerbase")
-	if err := os.Symlink(me, flyerbase); err != nil {
-		t.Fatal(err)
-	}
 	for _, nohup := range []bool{false, true} {
 		t.Run(fmt.Sprintf("nohup %t", nohup), func(t *testing.T) {
 			w := newDeskWorld(t)
@@ -842,20 +927,11 @@ func TestDeskRunWithoutATerminal(t *testing.T) {
 			w.app()
 			w.leases()
 			m := w.machine(filepath.Join(t.TempDir(), "machine"))
-			command := []string{flyerbase, "desk", "run", "-config", w.config, "-problem", "pilot", "-dir", m.dir, "--", w.script("trap 'exit 0' INT\n" + untilItGoes)}
+			var with []string
 			if nohup {
-				command = append([]string{"nohup"}, command...)
+				with = []string{"nohup"}
 			}
-			cmd := exec.Command(command[0], command[1:]...)
-			cmd.Stdout, cmd.Stderr = &lineWriter{to: m.lines}, &m.log
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			go func() {
-				defer close(m.done)
-				m.err = cmd.Wait()
-			}()
-			t.Cleanup(func() { _ = cmd.Process.Signal(syscall.SIGTERM); <-m.done })
+			cmd := m.itself(with, "--", w.script("trap 'exit 0' INT\n"+untilItGoes))
 			send := func(s os.Signal) {
 				t.Helper()
 				if err := cmd.Process.Signal(s); err != nil {
@@ -957,8 +1033,8 @@ func TestDeskRunTakesTooLong(t *testing.T) {
 	w.login()
 	w.app()
 	w.gives(desk.WorkAttack)
-	for _, c := range []struct{ limit, exits, took string }{{"0", "130", "2h0m"}, {"1000", "0", "2h0m; 0 of 1,000 by now"}} { // it has said nothing yet of what it took
-		m := w.runs("-pieces", "1", "-tokens", c.limit, "--", w.script("trap 'exit "+c.exits+"' INT\n"+untilItGoes))
+	for _, c := range []struct{ limit, exits, took string }{{"0", "130", "2h0m"}, {"1000", "0", "2h0m; 500 of 1,000 by now"}} { // it has said nothing yet of what it took
+		m := w.runs("-pieces", "1", "-tokens", c.limit, "--", w.script(isTried(step(1, 1500))+"trap 'exit "+c.exits+"' INT\n"+untilItGoes))
 		appears(t, m.begins(), "began")
 		m.passes(2 * time.Hour)
 		m.saysThat("The agent was stopped, since it was at it for 2h0m (" + c.took + "). That goes to another agent." + unread)
@@ -984,7 +1060,7 @@ func TestDeskRunWithoutTheDesk(t *testing.T) {
 	gone := "connect to the desk at " + w.desk.URL + "/mcp: "
 	m := w.runs("--", w.script("exit 0"))
 	m.begins()
-	if got := m.says(); !strings.HasPrefix(got, "The agent ended before it was through (under a minute). Task t1 is back on the desk once its lease has lapsed, since the desk doesn't answer now ("+gone) || !strings.HasSuffix(got, ")."+unread) {
+	if got := m.says(); !strings.HasPrefix(got, "The agent ended before it was through (under a minute). Task t1 is back on the desk once its lease has lapsed, since the desk can't be told now ("+gone) || !strings.HasSuffix(got, ")."+unread) {
 		t.Errorf("it says %q", got)
 	}
 	for range 2 {
@@ -1138,8 +1214,8 @@ func TestDeskRunAgain(t *testing.T) {
 	if got, want := at("collected", "main"), head("main", "on main"); got != want {
 		t.Errorf("the agent starts at %q, want %q", got, want)
 	}
-	if n := strings.Count(strings.Join(slices.Sorted(maps.Keys(tree(t, dir))), "\n"), "/brief.md"); n != 3 {
-		t.Errorf("%d pieces of work are kept, want 3", n)
+	if n := strings.Count(strings.Join(slices.Sorted(maps.Keys(tree(t, dir))), "\n"), "/brief.md"); n != 4 {
+		t.Errorf("%d directories are kept, want three of work and one of a trial", n)
 	}
 
 	// Without the repository, the agent starts from what is here.
@@ -1148,7 +1224,13 @@ func TestDeskRunAgain(t *testing.T) {
 	}
 	m := w.runsIn(dir, "-problem", "collected", "-pieces", "1", "--", says)
 	m.says() // what it is at work on
-	if got := m.says(); !strings.HasPrefix(got, "The agent starts from what is here already: git fetch: exit status 128: ") {
+	const here = "The agent starts from what is here already: git fetch: exit status 128: "
+	m.says() // that it tries one
+	if got := m.says(); !strings.HasPrefix(got, here) {
+		t.Errorf("it says %q", got)
+	}
+	m.says() // that this one can work
+	if got := m.says(); !strings.HasPrefix(got, here) {
 		t.Errorf("it says %q", got)
 	}
 	piece := m.begins()
@@ -1236,17 +1318,23 @@ func TestDeskRunKeepsTen(t *testing.T) {
 	}
 	var got []string
 	for _, e := range entries {
-		got = append(got, e.Name())
+		if !isTrial(e.Name()) {
+			got = append(got, e.Name())
+		}
 	}
-	if want := append([]string{"0-mine"}, pieces...); !slices.Equal(got, want) {
+	if want := append([]string{"0-mine"}, pieces...); !slices.Equal(got, want) || len(entries) != len(want)+1 {
 		t.Errorf("there are %q, want %q", got, want)
 	}
 }
 
 // claude has a stand-in for Claude Code on this machine, which says this of its version and
-// of its sign-in, and then does this for each piece of work, in a session of its own.
+// of its sign-in, and then does this for each piece of work, in a session of its own. It
+// passes each trial, and says what that took, unless this says what it does then.
 func (w *deskWorld) claude(version, auth, does string) {
 	w.t.Helper()
+	if !strings.Contains(does, "-trial") {
+		does = isTried(w.tokens()) + does
+	}
 	name := w.script(`case "$1 $2" in
 "--version ") echo '` + version + `'; exit ;;
 "auth status") echo '` + auth + `'; case $1$2$(echo '` + auth + `') in *'"loggedIn": true'*) exit 0 ;; esac; exit 1 ;;
@@ -1413,27 +1501,5 @@ func TestDeskRunClaudeCannot(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if err := w.runs("-agent", "claude").ends(); err == nil || err.Error() != `the agent's command can't be run: exec: "claude": executable file not found in $PATH` {
 		t.Errorf("without Claude Code: %v", err)
-	}
-}
-
-// Claude Code's own answer says why it failed, in what it prints as JSON. What it took goes
-// to the desk all the same.
-func TestDeskRunClaudeFails(t *testing.T) {
-	w := newDeskWorld(t)
-	w.login("-model", "claude-opus-5-6")
-	w.app()
-	w.claude(newClaude, onAPlan, w.tokens()+`printf '%s\n' '{"type":"result","is_error":true,"result":"Well.\nYour plan is used up."}'; exit 1`)
-	m := w.runs("-agent", "claude")
-	dir, got := m.begins(), m.says()
-	args := strings.Split(tree(t, dir)["args"], "\n")
-	if want := "The agent failed before it was through: exit status 1 (under a minute, 1,234 tokens). Task t1 is back on the desk. What it said is there, in agent.out and agent.err, and its session opens with claude --resume " +
-		args[slices.Index(args, "--session-id")+1] + " in repo."; got != want {
-		t.Errorf("it says %q, want %q", got, want)
-	}
-	if err, want := m.ends(), "the agent failed, and the next one may, too: exit status 1\nIt said last:\n  Your plan is used up."; err == nil || err.Error() != want {
-		t.Errorf("it ended with %v\nwant %s", err, want)
-	}
-	if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: desk.WhyOther, Note: "The agent failed before it was through.", Tokens: 1234}); n != 1 {
-		t.Errorf("the desk got %+v", w.calls)
 	}
 }

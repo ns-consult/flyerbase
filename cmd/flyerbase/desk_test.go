@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +48,7 @@ type deskWorld struct {
 	refused   map[string]bool // tokens the desk answers 401
 	allStale  bool            // the desk answers every token 401
 	isDown    bool            // the site in front of the desk answers 502
+	drops     string          // and does that to the next call of this tool
 	calls     []deskCall
 	confirmed map[string]bool // cards the stand-in desk has locked
 	// tooMany, when set, says which requests the site in front of the desk
@@ -70,8 +73,10 @@ type deskWorld struct {
 	release func(n int) error
 	// last, when set, is what the board of problem pilot has bob's claude-code do last.
 	last func() desk.LastVisit
-	// more are on the list of problems besides.
+	// more are on the list of problems besides. list, when set, says what the desk answers
+	// to the nth call of desk_problems.
 	more []desk.ProblemInfo
+	list func(n int) error
 	// kept is what desk_changes says of the problem kept.
 	kept desk.Changes
 	// strangers has the desk take every person for an agent.
@@ -93,6 +98,11 @@ type deskCall struct {
 func (w *deskWorld) problemsTool(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolProblems}, func(_ context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, desk.ProblemsOut, error) {
 		who := w.record(req, desk.ToolProblems, nil)
+		if w.list != nil {
+			if err := w.list(w.count(desk.ToolProblems)); err != nil {
+				return nil, desk.ProblemsOut{}, err
+			}
+		}
 		return nil, desk.ProblemsOut{Problems: append([]desk.ProblemInfo{
 			{ID: "pilot", Title: "Flyerbase \x1b[2Jroadmap", Visibility: "internal", Repository: "https://github.com/acme/app", Works: who != ""},
 			{ID: "pub", Title: "Public", Visibility: "public"},
@@ -226,6 +236,13 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.desk = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		w.mu.Lock()
 		down := w.isDown
+		if w.drops != "" {
+			b, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			if bytes.Contains(b, []byte(strconv.Quote(w.drops))) {
+				down, w.drops = true, ""
+			}
+		}
 		w.mu.Unlock()
 		if down {
 			rw.WriteHeader(http.StatusBadGateway)

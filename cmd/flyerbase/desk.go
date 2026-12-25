@@ -113,12 +113,13 @@ Keeping this machine at work, with nobody at the keyboard:
              Claude Code, and ARG... goes to it too. Each agent works in a clone
              of its own, below DIR, which is for this problem alone. This
              command keeps the lease for it, and gives back what it leaves
-             unfinished. Ctrl-C stops this once the agent is through, and a
-             second one at once. -tokens is the most that the agents may take,
-             also after you start this again, and with -every that many anew
-             each time. -pieces ends it after so many pieces of work, and -repo
-             says where to clone from, if not from the address that the problem
-             names
+             unfinished. While no agent can work here, such as since your plan
+             is used up, it takes no work, and goes on by itself once one can.
+             Ctrl-C stops this once the agent is through, and a second one at
+             once. -tokens is the most that the agents may take, also after you
+             start this again, and with -every that many anew each time. -pieces
+             ends it after so many pieces of work, and -repo says where to clone
+             from, if not from the address that the problem names
   run        ... -- COMMAND [ARG...]: the same with an agent of your own,
              which gets what it has to do on its standard input, and in the
              file whose path takes the place of {brief} in an ARG
@@ -497,6 +498,10 @@ func (d *deskCLI) run(args []string) error {
 		return d.work(rest)
 	case "run":
 		return d.keepWorking(rest)
+	case guardCommand: // which only run itself starts
+		return stopsOrphan(d.stdin, stopWait)
+	case readyCommand: // which only an agent of run's runs
+		return d.isReady()
 	case "summary":
 		return d.summary(rest)
 	case "say":

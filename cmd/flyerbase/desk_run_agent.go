@@ -179,7 +179,7 @@ const maxSaid = 300
 
 // said is what an agent that failed printed last. The rest is in its files.
 func (a agentCommand) said(dir string) string {
-	var lines []string
+	var words []string
 	for _, name := range []string{agentOut, agentErr} {
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
@@ -192,18 +192,14 @@ func (a agentCommand) said(dir string) string {
 		if a.model != "" && json.Unmarshal(b, &answer) == nil {
 			last = strings.TrimSpace(answer.Result)
 		}
-		last = last[strings.LastIndex(last, "\n")+1:]
-		if r := []rune(last); len(r) > maxSaid {
-			last = string(r[:maxSaid]) + "…"
-		}
-		if last != "" {
-			lines = append(lines, "\n  "+printable(last, false))
+		if last = last[strings.LastIndex(last, "\n")+1:]; last != "" {
+			words = append(words, inShort(last))
 		}
 	}
-	if len(lines) == 0 {
+	if len(words) == 0 {
 		return ""
 	}
-	return "\nIt said last:" + strings.Join(lines, "")
+	return " It said last: " + strings.Join(words, " / ")
 }
 
 // started is an agent at work.
@@ -237,11 +233,13 @@ func (r *runner) start(u unit, dir, session string) (*started, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	r.guard.minds(cmd.Process.Pid)
 	a := &started{cmd: cmd, ended: make(chan struct{})}
 	go func() {
 		defer close(a.ended)
 		a.err = cmd.Wait()
-		killAll(cmd) // whatever it left running
+		killAll(cmd.Process) // whatever it left running
+		r.guard.minds(0)
 	}()
 	return a, nil
 }
@@ -315,8 +313,8 @@ const stopWait = 10 * time.Second
 // stop ends an agent. It asks for that first, so that the agent can still write down what
 // it did.
 func (a *started) stop(sleep func(context.Context, time.Duration) error) {
-	for _, ask := range []func(*exec.Cmd){interrupt, terminate, killAll} {
-		ask(a.cmd)
+	for _, ask := range []func(*os.Process){interrupt, terminate, killAll} {
+		ask(a.cmd.Process)
 		ctx, cancel := context.WithCancel(context.Background())
 		late := make(chan struct{})
 		go func() {

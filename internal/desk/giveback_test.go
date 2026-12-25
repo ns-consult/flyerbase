@@ -241,6 +241,40 @@ func TestStatusGivenBack(t *testing.T) {
 	needs("after a new lock", "", "")
 }
 
+// That an agent was stopped or couldn't work says nothing about its task, so it is no
+// attempt at that, as often as the task gets attempts. After that it is one, or a machine
+// on which nothing works would go on with the task for ever.
+func TestStoppedIsNoAttempt(t *testing.T) {
+	w := newWorld(t)
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 2}))
+	stands := func(when string, attempts int, needs string) {
+		t.Helper()
+		st := w.feed(&olivia, Caller{Person: "olivia"}, "p1", func(st Status) bool { return len(taskIn(t, st, "t1").Attempts) == attempts })
+		if t1 := taskIn(t, st, "t1"); reasons(t1) != needs || t1.State != StateOpen || t1.Attempts[attempts-1].Why != WhyStopped {
+			t.Fatalf("%s, t1 is %s", when, mustJSON(t, t1))
+		}
+	}
+	w.giveBack(alice, "t1", WhyStopped, "The agent can't work for now.")
+	w.giveBack(bob, "t1", WhyStopped, "")
+	stands("stopped twice", 2, "")
+	w.giveBack(alice, "t1", WhyStopped, "") // it still is the one without an attempt that is there the longest
+	stands("stopped a third time", 3, "")
+	w.giveBack(alice, "t3", WhyOther, "")
+	w.giveBack(alice, "t1", WhyStopped, "")
+	stands("stopped a fourth time", 4, NeedsOverAttempts)
+	w.giveBack(alice, "t3", WhyOther, "")
+	w.nothing(alice, "of its open tasks, 1 has no locked tests yet, 2 had their 2 attempts and need a new spec")
+
+	// On another spec it all begins anew.
+	smaller := specBody("p1", "t1") + "# smaller\n"
+	w.spec("p1", "t1", "s-t1-2", smaller)
+	w.lock("p1", "t1", "s-t1-2", smaller, 5)
+	for range 3 {
+		w.giveBack(alice, "t1", WhyStopped, "")
+	}
+	stands("on another spec", 7, "")
+}
+
 // Out of attempts says more than why the last one gave it back.
 func TestStatusGivenBackTooOften(t *testing.T) {
 	w := newWorld(t)

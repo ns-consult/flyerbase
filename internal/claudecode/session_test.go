@@ -76,9 +76,13 @@ func TestSpent(t *testing.T) {
 			"-home-al/" + before + ".jsonl/a-directory": ""}, fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := keep(t, c.files).Spent(began, before, "../../notes")
+			s := keep(t, c.files)
+			got, err := s.Spent(began, before, "../../notes")
 			if (err != nil) != c.fails || got != c.want {
 				t.Errorf("took %d, %v; want %d", got, err, c.want)
+			}
+			if _, want := c.files["-home-al/"+id+".jsonl"]; s.Kept() != want {
+				t.Errorf("there is a file of it: %t, want %t", s.Kept(), want)
 			}
 		})
 	}

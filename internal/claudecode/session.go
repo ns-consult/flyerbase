@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -49,6 +50,16 @@ func Current(getenv func(string) string) (Session, bool) {
 		s.Dir = filepath.Join(home, ".claude")
 	}
 	return s, true
+}
+
+// Kept says whether there is a file of the session, which Claude Code begins with the first
+// message to it. A person can have it keep none.
+func (s Session) Kept() bool {
+	projects, err := os.ReadDir(filepath.Join(s.Dir, "projects"))
+	return err == nil && slices.ContainsFunc(projects, func(p os.DirEntry) bool {
+		_, err := os.Stat(filepath.Join(s.Dir, "projects", p.Name(), s.ID+".jsonl"))
+		return err == nil
+	})
 }
 
 // Spent is how many tokens the session has taken since then, with its subagents and with
