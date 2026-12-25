@@ -115,7 +115,7 @@ function summary(s) {
   const out = s.tasks.filter(waitsToGoOut).length;
   if (out) parts.push(`${out} on ${s.branch}, waiting for a release.`);
   if (c["waiting-for-lock"]) parts.push(`${c["waiting-for-lock"]} waiting for ${s.lockAfterAttacks ? "attacks on their tests" : "their tests to be locked"}.`);
-  if ((s.attention || []).some((a) => a.reason === "budget-spent")) parts.push("The token budget is spent, so no new task is handed out.");
+  if ((s.attention || []).some((a) => a.reason === "budget-spent")) parts.push("The token budget is spent, so no new work is given out.");
   const draft = s.tasks.filter((t) => stateOf(t) === "to-write").length, need = s.tasks.filter((t) => stateOf(t) === "attention").length;
   if (off) parts.push(`${off} taken off the board.`);
   const merge = s.tasks.filter(toMerge).length;
@@ -145,6 +145,14 @@ function tok(n) {
   return (n < 1e7 ? (n / 1e6).toFixed(1) : Math.round(n / 1e6)) + "M";
 }
 
+// untoldText says how much of the agents' work ended without a word on what
+// it took, so that a count without it isn't read as all there was.
+function untoldText(n) { return n ? `${n} piece${n === 1 ? "" : "s"} of work didn't say what ${n === 1 ? "it" : "they"} took` : ""; }
+
+// spentText is what x has spent: at least that much if some of it wasn't
+// counted, and "None counted" rather than 0 if none of it was.
+function spentText(x) { return !x.untold ? tok(x.tokens) : x.tokens ? "At least " + tok(x.tokens) : "None counted"; }
+
 // when is a finish time as a day, with the hour when it's within a day.
 function when(t) {
   const d = new Date(t), hrs = (d - Date.now()) / 3.6e6;
@@ -161,8 +169,8 @@ function outlook(s) {
   const f = s.forecast || {};
   const stat = (label, value, sub) => el("div", { class: "stat" }, el("span", { class: "muted", text: label }), el("b", { text: value }), sub ? el("span", { class: "muted", text: sub }) : null);
   const left = f.left != null ? f.left : s.tasks.length - ((s.counts || {}).verified || 0) - ((s.counts || {}).merged || 0);
-  const kids = [stat("Tokens spent", s.budget ? `${tok(s.tokens || 0)} of ${tok(s.budget)}` : tok(s.tokens || 0),
-    s.budget ? `${Math.round((100 * (s.tokens || 0)) / s.budget)}% of the budget` : "by every try so far"), stat("Tasks left", String(left), `${f.done || 0} done`)];
+  const kids = [stat("Tokens spent", s.budget && (s.tokens || !s.untold) ? `${spentText(s)} of ${tok(s.budget)}` : spentText(s),
+    untoldText(s.untold) || (s.budget ? `${Math.round((100 * (s.tokens || 0)) / s.budget)}% of the budget` : "by all the work so far")), stat("Tasks left", String(left), `${f.done || 0} done`)];
   if (left === 0) kids.push(stat("Forecast", "Done", "every task is verified or merged"));
   else if (f.need >= left) kids.push(stat("Forecast", "Too few tasks", "it needs some done and more still to do"));
   else if (f.need) kids.push(stat("Forecast", "Not yet", `after ${f.need} more task${f.need === 1 ? " is" : "s are"} done`));
@@ -178,7 +186,7 @@ function fits(s) {
   const f = s.forecast || {};
   if (!s.budget || !f.tokensLow) return "";
   const room = s.budget - (s.tokens || 0);
-  if (f.tokensHigh <= room) return `fits in the ${tok(Math.max(0, room))} left`;
+  if (f.tokensHigh <= room) return s.untold ? `the count leaves ${tok(room)}` : `fits in the ${tok(Math.max(0, room))} left`;
   if (f.tokensLow <= room) return `may not fit in the ${tok(Math.max(0, room))} left`;
   return `won't fit in the ${tok(Math.max(0, room))} left`;
 }
@@ -197,8 +205,8 @@ function budgetBar(s) {
   const low = (s.attention || []).some((a) => a.reason === "budget-low" || a.reason === "budget-spent");
   return el("div", { class: "budget" + (low ? " low" : "") },
     el("div", { class: "brow" }, el("b", { text: "Token budget" }),
-      el("span", { class: "muted", text: f.tokensLow ? `spent, then the forecast for the tasks left; the line is the budget of ${tok(s.budget)}` : `${tok(spent)} of ${tok(s.budget)} spent` })),
-    el("div", { class: "bbar", role: "img", "aria-label": `${tok(spent)} spent of a ${tok(s.budget)} budget` + (f.tokensLow ? `, ${range(f.tokensLow, f.tokensHigh, tok)} more forecast` : "") }, used, lo, hi, end));
+      el("span", { class: "muted", text: f.tokensLow ? `spent, then the forecast for the tasks left; the line is the budget of ${tok(s.budget)}` : s.untold && !spent ? `the budget is ${tok(s.budget)}; nothing is counted yet` : `${spentText(s)} of ${tok(s.budget)} spent` })),
+    el("div", { class: "bbar", role: "img", "aria-label": `${spentText(s)} spent of a ${tok(s.budget)} budget` + (f.tokensLow ? `, ${range(f.tokensLow, f.tokensHigh, tok)} more forecast` : "") }, used, lo, hi, end));
 }
 
 function bar(s) {
@@ -542,7 +550,7 @@ function panel(s) {
     el("div", { class: "cardhead" }, el("h2", { text: t.title || t.task }), el("button", { class: "btn", type: "button", text: "Close", onclick: () => { picked = ""; render(); } })),
     el("div", { class: "chips" }, el("span", { class: "chip", text: t.writing || (t.wants && !t.spec && t.state === "waiting-for-lock") ? drawnName[t.writing ? "writing" : "to-write"] : waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
       tries ? el("span", { class: "chip", text: `${tries} of ${s.maxAttempts || "?"} tries` }) : null,
-      t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
+      t.tokens ? el("span", { class: "chip", title: untoldText(t.untold), text: spentText(t) + " tokens" }) : t.untold ? el("span", { class: "chip", title: untoldText(t.untold), text: "tokens not counted" }) : null,
       t.approved && !t.released ? el("span", { class: "chip ok", text: "approved for release" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
     (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.turn === "writer" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null, asked(s, a) ? el("div", {}, el("a", { href: "#q-" + a.note, text: "Go to the question" })) : null)),

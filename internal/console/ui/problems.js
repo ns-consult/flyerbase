@@ -82,6 +82,13 @@ function problemLines(p, o) {
   return out;
 }
 
+// budgetText is what a problem has spent of its budget. Work that ended without
+// a word on what it took is not work that took nothing.
+function budgetText(st) {
+  if (st.untold && !st.tokens) return `budget of ${n(st.budget)} tokens, none counted yet`;
+  return `${st.untold ? "at least " : ""}${n(st.tokens)} of ${n(st.budget)} tokens`;
+}
+
 function problemCard(p, o) {
   if (p.error) {
     return el("a", { class: "card problem", href: problemHref(p) }, el("h3", {}, state("down"), p.title || p.id),
@@ -98,7 +105,7 @@ function problemCard(p, o) {
     el("h3", {}, state(moving || (total && doneOf(st) === total) ? "ready" : c["waiting-for-lock"] ? "progressing" : "idle"), p.title || p.id),
     el("div", { class: "muted", text: "Shared problem: people's own agents and house agents take its items" }),
     bar, problemLines(p, o).map((l) => el("p", { text: l })),
-    el("div", { class: "row" }, st.budget ? el("span", { class: "pill", text: `${n(st.tokens)} of ${n(st.budget)} tokens` }) : null,
+    el("div", { class: "row" }, st.budget ? el("span", { class: "pill", text: budgetText(st) }) : null,
       el("span", { class: "go", text: "Open the live map" })));
 }
 
