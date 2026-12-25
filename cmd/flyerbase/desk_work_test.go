@@ -47,6 +47,9 @@ func (w *deskWorld) workTool(srv *mcp.Server) {
 			out.Read = &r
 		case desk.WorkChange:
 			c := nextOut(in.Problem, in.Files)
+			if c.Lease.ClaimedAt = w.claimed; !w.claimed.IsZero() {
+				c.Lease.ExpiresAt, c.Lease.HoldEndsAt = w.claimed.Add(desk.DefaultLease), w.claimed.Add(desk.DefaultMaxHold)
+			}
 			out.Change = &c
 		case desk.WorkTests:
 			t := w.writeOut(in.Problem, in.Files)

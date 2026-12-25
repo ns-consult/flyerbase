@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,8 +82,8 @@ Working tasks, through the desk's MCP tools:
              that you had to write its tests, since it is too big for one
              change, and name the 2 to 6 tasks that you would make of it. FILE
              is a YAML list with each one's title, what it wants, and in after
-             the numbers of those before it that come first. A person says yes
-             to them on the problem's board
+             the numbers of those before it that come first. An agent on
+             another model, or a person, says whether to do that
   tasks      -problem P [-follow]: list a problem's tasks: each one's
              state, who holds it and what they're doing, its attempts and
              tokens, what waits for an agent that writes tests, what needs a
@@ -101,6 +102,22 @@ yours, from the files that it keeps of your session on this machine. Only the
 number leaves it, and FLYERBASE_DESK_COUNT=off in the environment switches that
 off. Anywhere else say it with -tokens, but only if something counts them for
 you: a guess is worse than nothing.
+
+Keeping this machine at work, with nobody at the keyboard:
+  run        -problem P -dir DIR [-only KIND,...] [-pieces N] [-repo URL]
+             -agent claude [-- ARG...]: wait for work, as work does, and start
+             a fresh agent for each piece of it, one after the other, until
+             you stop this. Waiting takes no tokens. With -agent claude that is
+             Claude Code, and ARG... goes to it too. Each agent works in a clone
+             of its own, below DIR, which is for this problem alone. This
+             command keeps the lease for it, and gives back what it leaves
+             unfinished. Ctrl-C stops this once the agent is through, and a
+             second one at once. -pieces ends it after so many pieces of
+             work, and -repo says where to clone from, if not from the address
+             that the problem names
+  run        ... -- COMMAND [ARG...]: the same with an agent of your own,
+             which gets what it has to do on its standard input, and in the
+             file whose path takes the place of {brief} in an ARG
 
 Talking on a problem's board, for whoever works on it:
   say        -problem P -text TEXT | -file FILE [-task T] [-question]
@@ -392,9 +409,19 @@ type deskCLI struct {
 	// interrupted is a context that ends when the person stops a command
 	// that otherwise runs on.
 	interrupted func() (context.Context, context.CancelFunc)
+	// signals are what the person sends to a command that needs to know how
+	// often they did, until the function is called.
+	signals func() (<-chan os.Signal, func())
 	// heard is what somebody said to the agent, which came with what this
 	// command asked the desk so far.
 	heard []desk.Message
+	// unattended says that no agent reads what this command prints, so what
+	// somebody says to the agent waits for one that does. Nor does the agent
+	// have to see to a lease that the desk gives it.
+	unattended bool
+	// waits says that a wait for work begins, and why, in place of the usual words
+	// if it is set.
+	waits func(why error)
 }
 
 func deskCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -405,6 +432,16 @@ func newDeskCLI(stdin io.Reader, stdout, stderr io.Writer) *deskCLI {
 	return &deskCLI{stdin: stdin, stdout: stdout, stderr: stderr, transport: http.DefaultTransport, now: time.Now, sleep: sleepFor, getenv: os.Getenv,
 		interrupted: func() (context.Context, context.CancelFunc) {
 			return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		},
+		signals: func() (<-chan os.Signal, func()) {
+			ch := make(chan os.Signal, 2)
+			signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+			// Notify would hear it also under nohup, which is there so that the program
+			// goes on once its terminal is closed.
+			if !signal.Ignored(syscall.SIGHUP) {
+				signal.Notify(ch, syscall.SIGHUP)
+			}
+			return ch, func() { signal.Stop(ch) }
 		}}
 }
 
@@ -454,6 +491,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.write(rest)
 	case "work":
 		return d.work(rest)
+	case "run":
+		return d.keepWorking(rest)
 	case "summary":
 		return d.summary(rest)
 	case "say":
@@ -1074,10 +1113,21 @@ func (d *deskCLI) tookTask(o desk.NextOut, dir, config string, says bool) error 
 	if !says {
 		return nil
 	}
-	_, err := fmt.Fprintf(d.stdout, "You hold task %s of problem %s. Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.\n\n%s\n\n%s\n\n"+
-		"This keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task %s -keep%s\n",
-		task, printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt), printable(o.Brief, true), printable(o.Then, true), task, config)
+	holds, keeps := d.leaseSays(o.Lease, config)
+	_, err := fmt.Fprintf(d.stdout, "You hold task %s of problem %s. %s\n\n%s\n\n%s\n%s",
+		task, printable(o.Lease.Problem, false), holds, printable(o.Brief, true), printable(o.Then, true), keeps)
 	return d.wroteSpec(dir, o.Branch, err)
+}
+
+// leaseSays says for how long an agent holds its lease, and how it keeps it if it
+// has to do that itself.
+func (d *deskCLI) leaseSays(l desk.Lease, config string) (holds, keeps string) {
+	ends := localTime(l.HoldEndsAt)
+	if d.unattended {
+		return "Your lease ends at " + ends + " whatever happens.", ""
+	}
+	return fmt.Sprintf("Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.", localTime(l.ExpiresAt), ends),
+		fmt.Sprintf("\nThis keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task %s -keep%s\n", printable(l.Task, false), config)
 }
 
 // writeSpec writes a brief's spec file and locked tests into dir, when
@@ -1253,7 +1303,10 @@ type toolCall struct {
 // the problem's board comes along and goes to stderr, so that stdout has what
 // the command is there for.
 func (d *deskCLI) callDesk(ctx context.Context, path, guest, tool string, in, out any) error {
-	c := &toolCall{tool: tool, in: in, out: out}
+	if d.getenv(pieceEnv) != "" && slices.Contains(takesWork, tool) {
+		return errOnePiece
+	}
+	c := &toolCall{tool: tool, in: in, out: out, unattended: d.unattended}
 	err := d.call(ctx, path, guest, c)
 	d.hear(c.said, path)
 	return err

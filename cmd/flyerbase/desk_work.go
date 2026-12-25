@@ -54,27 +54,13 @@ func (d *deskCLI) work(args []string) error {
 	if err != nil {
 		return err
 	}
-	d.gotWork(path, o)
-	config := configArg(path, def)
-	switch {
-	case o.Judge != nil:
-		err = d.tookObjection(*o.Judge, *dir, config, !*asJSON)
-	case o.Attack != nil:
-		err = d.tookReview(*o.Attack, *dir, config, !*asJSON)
-	case o.Split != nil:
-		if !*asJSON {
-			err = d.tookParts(*o.Split, config)
-		}
-	case o.Read != nil:
-		err = d.tookRead(*o.Read, *dir, config, !*asJSON)
-	case o.Change != nil:
-		err = d.tookTask(*o.Change, *dir, config, !*asJSON)
-	case o.Tests != nil:
-		err = d.tookItem(*o.Tests, *dir, config, !*asJSON)
-	default:
-		err = fmt.Errorf("the desk gave you work of a kind that this flyerbase doesn't know (%s): install the newest one", printable(o.Kind, false))
-	}
+	u, err := unitOf(o)
 	if err != nil {
+		return err
+	}
+	d.got(path, u.key, u.lease.ClaimedAt)
+	config := configArg(path, def)
+	if err := d.tookWork(o, *dir, config, !*asJSON); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -82,6 +68,67 @@ func (d *deskCLI) work(args []string) error {
 	}
 	_, err = fmt.Fprintf(d.stdout, "\nWhen you are through with it, ask for more:\n  flyerbase desk work -problem %s -dir NEW_DIR%s\n", *problem, config)
 	return err
+}
+
+// unit is one piece of work, of whatever kind.
+type unit struct {
+	kind, task string
+	// id is what the desk passes it over by: a spec, a hand-in or an item's parts. A
+	// task that the agent holds has a lease instead.
+	id    string
+	lease desk.Lease
+	// key is what this machine's own list of work calls it (atWork).
+	key string
+	// branch is where the problem's work collects, if the desk says so.
+	branch string
+}
+
+// unitOf is the work that the desk gave.
+func unitOf(o desk.WorkOut) (unit, error) {
+	u := unit{kind: o.Kind}
+	switch {
+	case o.Judge != nil:
+		u.task, u.id = o.Judge.Objection.Task, o.Judge.Objection.Spec
+		u.key = onObjection(u.id)
+	case o.Attack != nil:
+		u.task, u.id, u.branch = o.Attack.Review.Task, o.Attack.Review.Spec, o.Attack.Review.Branch
+		u.key = onAttack(u.id)
+	case o.Split != nil:
+		u.task, u.id = o.Split.Item.Task, o.Split.Item.Split
+		u.key = onSplit(u.id)
+	case o.Read != nil:
+		u.task, u.id = o.Read.Change.Task, o.Read.Change.Handin
+		u.key = onChange(u.id)
+	case o.Change != nil:
+		u.lease, u.branch = o.Change.Lease, o.Change.Branch
+		u.task, u.key = u.lease.Task, onTask(u.lease.Task)
+	case o.Tests != nil:
+		u.lease, u.branch = o.Tests.Lease, o.Tests.Branch
+		u.task, u.key = u.lease.Task, onTask(u.lease.Task)
+	default:
+		return u, fmt.Errorf("the desk gave you work of a kind that this flyerbase doesn't know (%s): install the newest one", printable(o.Kind, false))
+	}
+	return u, nil
+}
+
+// tookWork writes the files that came with some work into dir if there is one, and if
+// says prints what to do with it.
+func (d *deskCLI) tookWork(o desk.WorkOut, dir, config string, says bool) error {
+	switch {
+	case o.Judge != nil:
+		return d.tookObjection(*o.Judge, dir, config, says)
+	case o.Attack != nil:
+		return d.tookReview(*o.Attack, dir, config, says)
+	case o.Split != nil && says:
+		return d.tookParts(*o.Split, config)
+	case o.Read != nil:
+		return d.tookRead(*o.Read, dir, config, says)
+	case o.Change != nil:
+		return d.tookTask(*o.Change, dir, config, says)
+	case o.Tests != nil:
+		return d.tookItem(*o.Tests, dir, config, says)
+	}
+	return nil
 }
 
 // nextWork asks the desk for any kind of work, and waits up to wait for some.

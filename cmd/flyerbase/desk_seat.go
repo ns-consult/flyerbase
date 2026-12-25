@@ -106,7 +106,11 @@ func await[T any](d *deskCLI, path, guest string, wait time.Duration, a awaited)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	_, _ = fmt.Fprintf(d.stderr, "Waiting for %s until %s: %s.\n", a.what, localTime(d.now().Add(wait)), refusal(err))
+	if d.waits != nil {
+		d.waits(err)
+	} else {
+		_, _ = fmt.Fprintf(d.stderr, "Waiting for %s until %s: %s.\n", a.what, localTime(d.now().Add(wait)), refusal(err))
+	}
 	moved := d.moves(ctx, path, guest, a.problem, a.mayBe)
 	for {
 		if d.restUntil(ctx, &moved, err) {
@@ -216,35 +220,49 @@ func (d *deskCLI) moves(ctx context.Context, path, guest, problem string, mayBe 
 func (d *deskCLI) keep(path, guest string, in desk.HeartbeatIn) error {
 	ctx, stop := d.interrupted()
 	defer stop()
-	var kept desk.Lease
+	kept, err := d.keeps(ctx, path, guest, in, desk.Lease{}, func(l desk.Lease) error {
+		_, err := fmt.Fprintf(d.stdout, "Keeping your lease on task %s until you hand it in or give it back, or until %s, when it ends whatever happens.\n",
+			printable(l.Task, false), localTime(l.HoldEndsAt))
+		return err
+	})
+	switch now := d.now(); {
+	case err == nil:
+		return nil // stopped by the agent or its person
+	case errors.Is(err, errDeskRefused) && now.Before(kept.ExpiresAt):
+		_, err := fmt.Fprintf(d.stdout, "You no longer hold task %s, so there is no lease to keep.\n", printable(in.Task, false))
+		return err
+	case kept.Task != "" && unanswered(err):
+		return fmt.Errorf("the lease on task %s lapsed, because the desk didn't answer: %w", printable(in.Task, false), err)
+	}
+	return err
+}
+
+// keeps sends one heartbeat after another until ctx ends, and then returns no
+// error. Once there is no lease to keep, it returns the last one and why: what
+// the desk said, or that the desk hasn't answered until the lease lapsed. kept
+// is the lease if the caller has it from the desk already. If not, holds is
+// called with it when the desk first says that there is one.
+func (d *deskCLI) keeps(ctx context.Context, path, guest string, in desk.HeartbeatIn, kept desk.Lease, holds func(desk.Lease) error) (_ desk.Lease, err error) {
 	says := in.Tokens
 	for {
 		in.Tokens = d.took(path, onTask(in.Task), says)
 		l, err := d.beat(ctx, path, guest, in)
-		switch now := d.now(); {
+		switch {
 		case ctx.Err() != nil:
-			return nil // stopped by the agent or its person
+			return kept, nil
 		case err == nil:
 			if kept.Task == "" {
-				if _, err := fmt.Fprintf(d.stdout, "Keeping your lease on task %s until you hand it in or give it back, or until %s, when it ends whatever happens.\n",
-					printable(l.Task, false), localTime(l.HoldEndsAt)); err != nil {
-					return err
+				if err := holds(l); err != nil {
+					return kept, err
 				}
 			}
 			kept = l
 			in.Note = "" // the agent may have said something newer since
-		case kept.Task == "" || errors.Is(err, errDeskRefused) && !now.Before(kept.ExpiresAt):
-			return err
-		case errors.Is(err, errDeskRefused):
-			_, err := fmt.Fprintf(d.stdout, "You no longer hold task %s, so there is no lease to keep.\n", printable(in.Task, false))
-			return err
-		case !unanswered(err):
-			return err
-		case !now.Before(kept.ExpiresAt):
-			return fmt.Errorf("the lease on task %s lapsed, because the desk didn't answer: %w", printable(in.Task, false), err)
+		case kept.Task == "" || !unanswered(err) || !d.now().Before(kept.ExpiresAt):
+			return kept, err
 		}
 		if d.sleep(ctx, min(max(kept.ExpiresAt.Sub(d.now())/5, beatSoonest), beatLatest)) != nil {
-			return nil
+			return kept, nil
 		}
 	}
 }
@@ -278,7 +296,7 @@ func saysOneOf(err error, reasons []error) bool {
 // restarting, so it may work a little later. A refusal, a sign-in that has
 // ended or a token the desk doesn't take won't change by itself.
 func unanswered(err error) bool {
-	for _, final := range []error{errDeskRefused, errDeskSignedOut, errAuthRefused, errTokenRefused} {
+	for _, final := range []error{errDeskRefused, errDeskSignedOut, errAuthRefused, errTokenRefused, errOnePiece} {
 		if errors.Is(err, final) {
 			return false
 		}

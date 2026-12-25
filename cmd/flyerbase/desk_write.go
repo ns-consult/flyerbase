@@ -62,9 +62,9 @@ func (d *deskCLI) tookItem(o desk.WriteOut, dir, config string, says bool) error
 	if !says {
 		return nil
 	}
-	_, _ = fmt.Fprintf(d.stdout, "You hold task %s of problem %s, to write its tests. Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.\n\n%s\n\n%s\n\n"+
-		"This keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task %s -keep%s\n",
-		task, printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt), printable(o.Brief, true), printable(o.Then, true), task, config)
+	holds, keeps := d.leaseSays(o.Lease, config)
+	_, _ = fmt.Fprintf(d.stdout, "You hold task %s of problem %s, to write its tests. %s\n\n%s\n\n%s\n%s",
+		task, printable(o.Lease.Problem, false), holds, printable(o.Brief, true), printable(o.Then, true), keeps)
 	spec, catch := "DIR/"+desk.SpecFile, ""
 	if dir != "" {
 		spec = filepath.Join(dir, desk.SpecFile)

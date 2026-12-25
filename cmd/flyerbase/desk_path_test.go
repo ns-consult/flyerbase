@@ -1343,3 +1343,122 @@ func TestDeskBudgetByItself(t *testing.T) {
 		}
 	}
 }
+
+// ownWay is an agent that knows nothing but what its brief says and how to double. It goes
+// by the kind of its work, which the name of its directory has.
+const ownWay = `set -e
+brief=$(dirname "$PWD")/brief
+doubles() { printf 'package calc\n\nfunc Double(n int) int { return %s }\n\nfunc Triple(n int) int { return 3 * n }\n' "$1" > calc/calc.go; }
+diffs() { doubles "$1"; git diff > "../$2.diff"; git checkout -q .; }
+told() { sed -n "s/^ *flyerbase desk $1 .* -$2 \([^ ]*\) .*/\1/p" ../brief.md | head -n 1; }
+case $(basename "$(dirname "$PWD")") in
+*-tests-*)
+	diffs '2 * n' right
+	sed -e 's/AREA/calc/; s/WHAT PEOPLE NOTICE/Double doubles./; s/WHAT IS TRUE THEN/Double returns twice its argument./; s/id: ID/id: twice/' \
+		-e 's/WHAT THE TESTS SHOW/Double(n) is n+n./; s/TestNAME/TestDouble/; s/NAME_test/double_test/; s/DIRECTORY/calc/' -e "s/COMMIT/$(git rev-parse HEAD)/" "$brief/task.yaml" > ../filled
+	mv ../filled "$brief/task.yaml"
+	mkdir -p "$brief/testdata"
+	cat > "$brief/testdata/double_test.go" <<'TEST'
+` + doubles + `TEST
+	flyerbase problems pin -spec "$brief/task.yaml"
+	flyerbase problems spec-check -spec "$brief/task.yaml" -base origin/main
+	flyerbase problems check -spec "$brief/task.yaml" -base origin/main -patch ../right.diff
+	flyerbase desk publish -problem app -spec "$brief/task.yaml"
+	;;
+*-attack-*)
+	diffs 4 four; diffs 0 none; diffs 'n + 1' more
+	flyerbase desk attack -problem app -spec "$(told attack spec)" -risk low -why 'It is one line.' -fake hard-coded:four=../four.diff -fake stub:none=../none.diff -fake other:more=../more.diff
+	;;
+*-change-*)
+	flyerbase problems add-tests -spec "$brief/task.yaml"
+	doubles '2 * n'
+	git add -A
+	git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q -m 'Double doubles'
+	flyerbase problems check -spec "$brief/task.yaml" -base origin/main -head HEAD
+	git push -q origin HEAD:refs/pull/1/head
+	flyerbase desk handin -task doubles -pr ` + appRepository + `/pull/1
+	;;
+*-read-*)
+	flyerbase desk read -problem app -handin "$(told read handin)" -text 'I tried 0, -1 and the largest int.'
+	;;
+esac`
+
+// An item that a person adds in two sentences becomes a change that passed its check and
+// that another agent has read, and nobody does anything on the way: two machines are at
+// work by themselves, with agents on models of different families, which know no more than
+// what they are started with.
+func TestDeskRunFromItemToChange(t *testing.T) {
+	t.Parallel()
+	p := newRealDesk(t)
+	p.repository("  lockAfterAttacks: 1\n")
+	p.commit("An app")
+	p.must("open", "-problem", "app", "-repo", p.clone, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
+	agent := p.script(ownWay)
+	starts := func(client, model string) *machine {
+		m := p.machine(filepath.Join(t.TempDir(), "machine"))
+		m.starts(sleepFor, "-problem", "app", "-config", p.signIn(client, model), "-repo", p.forge, "--", agent)
+		m.saysThat("Cloning "+p.forge+".",
+			"At work on problem app as "+client+", with agent, in DIR. Ctrl-C stops this once the agent is through with what it is at, and a second one at once.")
+		return m
+	}
+	claude := starts("claude-code", "claude-opus-5")
+	p.sees("claude-code", "waits for work")
+	const wants = "Double gives back what it gets. It should give back twice that."
+	p.must("add", "-problem", "app", "-task", "doubles", "-title", "Double doubles", "-wants", wants, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
+	did := map[string][]string{"claude-code": {claude.begins()}} // so that it is the one that writes the tests
+	gemini := starts("antigravity", "gemini-3.8-pro")
+
+	// All that the desk and the checker do by themselves.
+	ctx, stop := context.WithCancel(t.Context())
+	going := make(chan error, 1)
+	go func() {
+		defer close(going)
+		for ctx.Err() == nil {
+			p.advance(20 * time.Millisecond)
+			_, locks := p.rules.LockAll(ctx)
+			_, cards := p.checker.Cards(ctx)
+			_, once := p.checker.Once(ctx)
+			if err := errors.Join(locks, cards, once); err != nil && ctx.Err() == nil {
+				going <- err
+				return
+			}
+			_ = sleepFor(ctx, 20*time.Millisecond)
+		}
+	}()
+	defer func() {
+		stop()
+		if err := <-going; err != nil {
+			t.Error(err)
+		}
+	}()
+	claude.saysThat("The agent published tests for doubles (under a minute).")
+	did["antigravity"] = []string{gemini.begins()}
+	gemini.saysThat("The agent attacked the tests of doubles (under a minute).")
+	did["antigravity"] = append(did["antigravity"], gemini.begins())
+	gemini.saysThat("The agent handed doubles in (under a minute).")
+	did["claude-code"] = append(did["claude-code"], claude.begins())
+	claude.saysThat("The agent read the change for doubles (under a minute).")
+	for client, kinds := range map[string][]string{"claude-code": {"tests", "read"}, "antigravity": {"attack", "change"}} {
+		for i, kind := range kinds {
+			if dir := did[client][i]; !strings.HasSuffix(dir, "-"+kind+"-doubles") {
+				t.Errorf("%s had %s, want its work %d to be of kind %s", client, dir, i+1, kind)
+			}
+		}
+	}
+	if ts := p.wants(desk.StateVerified, desk.NeedsMerge); ts.Wants != wants || len(ts.Attempts) != 1 || len(ts.Writes) != 1 {
+		t.Errorf("the task is %+v", ts)
+	}
+	if out := p.must("changes", "-problem", "app", "-guest", p.desk.URL); !strings.Contains(out, "\n  claude-code (own, claude-opus-5), which also wrote its tests, read it and has no objection: I tried 0, -1 and the largest int.\n") {
+		t.Errorf("what a person reads before they decide:\n%s", out)
+	}
+	for _, m := range []*machine{claude, gemini} {
+		if got := m.says(); !strings.HasPrefix(got, "Waits for work. The desk says: no work for you on problem app now: ") {
+			t.Errorf("it says %q", got)
+		}
+		m.signals <- os.Interrupt
+		m.saysThat("Stopped.")
+		if err := m.ends(); err != nil {
+			t.Error(err)
+		}
+	}
+}

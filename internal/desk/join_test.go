@@ -105,3 +105,42 @@ func TestWords(t *testing.T) {
 		}
 	}
 }
+
+// An agent that is started for one piece of work is told how to go about it in the words of
+// join.txt, with the names filled in, and nothing of what it wasn't started for.
+func TestPieceText(t *testing.T) {
+	join, err := JoinText(JoinConfig{Desk: "https://desk.example.com", Auth: "https://auth.example.com", Lease: DefaultLease, MaxHold: DefaultMaxHold})
+	if err != nil {
+		t.Fatal(err)
+	}
+	join = strings.NewReplacer("<problem>", "app", "<task>", "t1", "<new directory>", "/w/brief").Replace(join)
+	either := []string{"flyerbase desk heartbeat -task t1 -note ", "flyerbase desk say -problem app -task t1 -question ", "flyerbase desk release -task t1 -why "}
+	for kind, commands := range map[string][]string{
+		WorkChange: append(either, "flyerbase problems add-tests -spec /w/brief/task.yaml", "flyerbase problems check -spec /w/brief/task.yaml -base origin/main -head HEAD",
+			"Task: problems/app/t1", "flyerbase desk handin -task t1 -pr "),
+		WorkTests: append(either, "flyerbase desk release -task t1 -parts "),
+	} {
+		text := PieceText(kind, "app", "t1", "/w/brief")
+		for _, part := range strings.Split(strings.TrimSpace(text), "\n\n") {
+			if !strings.Contains(join, part) {
+				t.Errorf("%s: join.txt lacks %q", kind, part)
+			}
+		}
+		for _, want := range commands {
+			if !strings.Contains(text, "\n  "+want) {
+				t.Errorf("%s: it lacks %q:\n%s", kind, want, text)
+			}
+		}
+		for _, no := range []string{"<task>", "<problem>", "<new directory>", "{", "flyerbase desk work", "flyerbase desk login", " step "} {
+			if strings.Contains(text, no) {
+				t.Errorf("%s: it has %q:\n%s", kind, no, text)
+			}
+		}
+	}
+	// What comes with any other kind of work says all of it.
+	for _, kind := range []string{WorkJudge, WorkAttack, WorkSplit, WorkRead} {
+		if text := PieceText(kind, "app", "t1", "/w/brief"); text != "" {
+			t.Errorf("%s: %q", kind, text)
+		}
+	}
+}

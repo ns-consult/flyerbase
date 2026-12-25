@@ -23,6 +23,11 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 			Counts: map[string]int{}, Tasks: []desk.TaskStatus{}, At: at}
 		switch in.Problem {
 		case "pilot":
+			if w.last != nil {
+				st.Agents = []desk.AgentStatus{{ID: "pilot-1", Holder: "alice", Agent: "client:claude-code:alice", Last: desk.LastVisit{Did: desk.DidLapse, Task: "t1"}},
+					{ID: "pilot-2", Holder: "bob", Agent: "client:claude-code:bob", Last: w.last()}}
+				return nil, st, nil
+			}
 		case "budgeted":
 			st.Budget, st.Untold, st.Counts[desk.StateOpen], st.NeedYou = 50000, 1, 1, 1
 			st.Tasks = []desk.TaskStatus{{Task: "b1", Title: "First", Status: "open", State: desk.StateOpen,
