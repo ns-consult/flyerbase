@@ -651,6 +651,16 @@ func TestDeskFromItemToChange(t *testing.T) {
 	p.handIn(p.pull(1, filepath.Join(change, "task.yaml"), "2 * n"))
 	p.wants(desk.StateVerified, desk.NeedsMerge)
 	p.sees("claude-code", "waits for work")
+
+	// The repository has nothing about the task, so its CI takes the tests from the
+	// desk to check the pull request.
+	spec, err := p.problems("task", "-body", p.file("body.md", "Doubles it.\n\nTask: problems/app/doubles\n"), "-repo", p.clone, "-guest", p.desk.URL, "-dir", filepath.Join(t.TempDir(), "ci"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := p.check(strings.TrimSuffix(spec, "\n")); err != nil || !strings.HasPrefix(out, "hand-in for doubles passed") {
+		t.Fatalf("the pull request's own check: %v\n%s", err, out)
+	}
 }
 
 // An agent that needs to know something asks on the board and goes on, or waits.

@@ -252,36 +252,40 @@ before anyone locks the spec. In this repository, CI does so with the tasks in
 
 ## Hand-ins as pull requests
 
-Until the desk exists, a task is a spec file on the default branch and a
-hand-in is a pull request. Each task has a directory of its own, with its
-locked tests beside the spec, and the spec's `spec.problem` and
-`metadata.name` match the directory:
-
-```text
-problems/<problem>/<task>/task.yaml
-problems/<problem>/<task>/tests/...
-```
-
-A pull request hands in to a task with a line in its body:
+A hand-in is a pull request with a line in its body that names the task:
 
 ```text
 Task: problems/flyerbase/lease-expiry
 ```
 
 A line counts when it starts with `Task:`, in any case, after any spaces or
-tabs. One that doesn't name a task directory fails the check instead of
-skipping it. `flyerbase problems task` reads a body on stdin and prints the
-task's spec file, or nothing for a pull request that isn't a hand-in.
+tabs. One that doesn't name a task fails the check instead of skipping it.
+`flyerbase problems task` reads a body on stdin and prints the task's spec file,
+or nothing for a pull request that isn't a hand-in.
+
+With `-guest URL -dir DIR`, that is the version of the spec which is [locked on the
+desk](#the-lock-queue) at that URL, written to `DIR` with its tests, if a guest can
+read the problem there. So the repository needn't have the task: a person can [add
+it on the board](#adding-an-item), and an agent [write its tests](#writing-a-tasks-tests)
+there. If the desk has no such version, or doesn't answer for a minute, it is the
+repository's. There, each task has a directory of its own, with its locked tests
+beside the spec, and the spec's `spec.problem` and `metadata.name` match the
+directory:
+
+```text
+problems/<problem>/<task>/task.yaml
+problems/<problem>/<task>/tests/...
+```
 
 Two workflows check every pull request:
 
 - **problems check** (`.github/workflows/problems.yml`, on `pull_request`)
-  builds the checker from the base branch, reads the spec and its locked
-  tests from the base branch, and checks the pull request's head with
-  `-runner ci -protect 'problems/**'`. The job summary shows the gates and
-  the must-pass tests, and a failed gate shows on the pull request as an
-  error that names it. Once every gate passed, notices beside the lines point
-  out [what to read first](#what-a-reviewer-reads-first). The job has a
+  builds the checker from the base branch, takes the spec and its locked tests
+  from the desk, or else from the base branch, and checks the pull request's
+  head with `-runner ci -protect 'problems/**'`. The job summary shows the
+  gates and the must-pass tests, and a failed gate shows on the pull request
+  as an error that names it. Once every gate passed, notices beside the lines
+  point out [what to read first](#what-a-reviewer-reads-first). The job has a
   read-only token and no secrets, so a fork's code never sees any, and no
   cache, so a hand-in can't leave anything behind for the next check. Before
   the hand-in's code runs, the job takes sudo and Docker away from the
@@ -296,8 +300,8 @@ Two workflows check every pull request:
 
 A pull request without a `Task:` line passes both at once, so both can be
 required checks. A hand-in counts only when both pass on a pull request into
-the default branch. Into any other branch, the check reads that branch's
-copy of the spec and the workflow, which nobody locked, so it proves
+the default branch. Into any other branch, the check runs that branch's
+copy of the workflow and the checker, which nobody reviewed, so it proves
 nothing. That goes for the [branch](#a-branch-for-what-passed) that a problem's
 finished work collects on as well. What counts there is
 [the platform's checker](#the-platforms-checker), which has the locked tests from the
