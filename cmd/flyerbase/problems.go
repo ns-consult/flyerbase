@@ -18,7 +18,7 @@ import (
 const problemsUsage = `usage: flyerbase problems check -spec FILE (-patch FILE | -head REF) [flags]
        flyerbase problems add-tests -spec FILE [-repo DIR]
        flyerbase problems pin -spec FILE
-       flyerbase problems spec-check -spec FILE [-fake FILE]... [-attack FILE]... [flags]
+       flyerbase problems spec-check -spec FILE [-fake FILE]... [-attack FILE]... [-against REF] [flags]
        flyerbase problems weak-spots -spec FILE -fix FILE [-fix FILE]... [-mistakes] [flags]
        flyerbase problems task [-body FILE] [-repo DIR] [-guest URL -dir DIR]
        flyerbase problems beta -problem NAME [-guest URL] [flags]
@@ -93,6 +93,9 @@ Flags:
                  flyerbase desk attack -json prints it: its fakes are run
                  too, named by the attack, and its flags go on the card
                  (repeatable: give every attack on the spec)
+  -against REF   a change that passed the version before, as a commit or branch.
+                 The spec adds tests to that version to show what is wrong with
+                 the change, so this has to fail them each time
   -runs N        how many times the tests run on the base (default 3, at most 10)
   -base, -repo, -env, -runner and -out as for check
 
@@ -438,6 +441,7 @@ func problemsSpecCheck(args []string, stdout, stderr io.Writer) error {
 		fakes = append(fakes, s)
 		return nil
 	})
+	against := fs.String("against", "", "a change that the spec's tests are to fail, as a commit")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -479,7 +483,15 @@ func problemsSpecCheck(args []string, stdout, stderr io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	card, err := problems.Checker{Env: *env}.SpecCheck(ctx, in)
+	c := problems.Checker{Env: *env}
+	if *against != "" {
+		r, err := c.Resolve(ctx, problems.Input{Spec: spec, Repo: *repo, Base: *base, Head: *against})
+		if err != nil {
+			return err
+		}
+		in.Against = &problems.Fake{Name: *against, Patch: r.Patch}
+	}
+	card, err := c.SpecCheck(ctx, in)
 	if err != nil {
 		return err
 	}

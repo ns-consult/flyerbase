@@ -12,7 +12,8 @@ import (
 // read takes a change that passed its check and that nobody has read yet, made
 // by a model of another family than the agent's, and prints what it was to do
 // and how to read it. With -dir it writes the files that come along. With
-// -handin it says instead what the agent found in one.
+// -handin it says instead what the agent found in one, and with -spec it brings
+// tests that show it.
 func (d *deskCLI) read(args []string) error {
 	set, cfgFlag := d.flags("read")
 	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
@@ -22,6 +23,7 @@ func (d *deskCLI) read(args []string) error {
 	text := set.String("text", "", "what you looked at, what you tried and what came of it, in a few sentences")
 	file := set.String("file", "", "read the text from this file, or from standard input for -")
 	objects := set.Bool("objects", false, "the change doesn't do what its task asks for, or breaks something")
+	specFile := set.String("spec", "", "with -objects, the task's spec file with tests of yours added that show what is wrong")
 	tokens := set.Int64("tokens", 0, "the tokens that you have spent on reading it")
 	in := desk.ReadNextIn{}
 	set.Func("skip", "a hand-in to pass over, such as one you couldn't read (repeatable)", func(s string) error {
@@ -34,12 +36,14 @@ func (d *deskCLI) read(args []string) error {
 	switch {
 	case *problem == "":
 		return errors.New("-problem is required")
-	case *handin == "" && (*text+*file != "" || *objects || *tokens != 0):
+	case *handin == "" && (*text+*file+*specFile != "" || *objects || *tokens != 0):
 		return errors.New("name the hand-in that you have read with -handin")
 	case *handin != "" && (*dir != "" || len(in.Skip) > 0):
 		return errors.New("-handin says what you found in a change that you have read: -dir and -skip are for taking one")
 	case *handin != "" && (*text == "") == (*file == ""):
 		return errors.New("say what you found with -text or -file, one of them")
+	case *specFile != "" && !*objects:
+		return errors.New("-spec brings tests that show what is wrong with the change, so say -objects as well")
 	}
 	if *file != "" {
 		b, err := d.readText(*file)
@@ -48,11 +52,19 @@ func (d *deskCLI) read(args []string) error {
 		}
 		*text = string(b)
 	}
+	found := desk.ReadIn{Problem: *problem, Handin: *handin, Says: *text, Objects: *objects, Tokens: *tokens}
 	if *handin != "" {
 		// Check here what the desk checks, as for a note.
 		if _, err := desk.CheckNote(*text); err != nil {
 			return err
 		}
+	}
+	if *specFile != "" {
+		vs, err := specVersion(*specFile, *problem)
+		if err != nil {
+			return err
+		}
+		found.Spec, found.Files = vs[0].body, vs[0].files
 	}
 	if *dir != "" {
 		if err := emptyDir(*dir); err != nil {
@@ -67,14 +79,13 @@ func (d *deskCLI) read(args []string) error {
 	defer cancel()
 	if *handin != "" {
 		var r desk.Reading
-		found := desk.ReadIn{Problem: *problem, Handin: *handin, Says: *text, Objects: *objects, Tokens: *tokens}
 		if err := d.callDesk(ctx, path, "", desk.ToolRead, found, &r); err != nil {
 			return err
 		}
 		if *asJSON {
 			return d.printJSON(r)
 		}
-		return d.printReading(r, *problem)
+		return d.printReading(r, *problem, configArg(path, def))
 	}
 	in.Problem, in.Files = *problem, *dir != ""
 	var o desk.ReadOut
@@ -110,7 +121,7 @@ func (d *deskCLI) tookRead(o desk.ReadOut, dir, config string, says bool) error 
 		return nil
 	}
 	c := o.Change
-	_, err := fmt.Fprintf(d.stdout, `Read the change for task %s of problem %s; %d %s for you to read.
+	if _, err := fmt.Fprintf(d.stdout, `Read the change for task %s of problem %s; %d %s for you to read.
 
 %s
 
@@ -124,17 +135,34 @@ Then say what you found:
   flyerbase desk read -problem %[2]s -handin %[10]s -text 'WHAT YOU FOUND' -tokens TOKENS%[11]s
 Add -objects if it doesn't do what the task asks for, or breaks something.
 `, printable(c.Task, false), printable(c.Problem, false), c.Waiting, plural(c.Waiting, "change waits", "changes wait"),
-		printable(o.Brief, true), printable(o.Then, true), wrote, printable(c.Base, false), printable(c.Head, false), printable(c.Handin, false), config)
+		printable(o.Brief, true), printable(o.Then, true), wrote, printable(c.Base, false), printable(c.Head, false), printable(c.Handin, false), config); err != nil {
+		return err
+	}
+	if dir == "" {
+		_, err := fmt.Fprintln(d.stdout, "To show that with a test, ask again with -dir NEW_DIR, for the task's spec and tests to add yours to.")
+		return err
+	}
+	_, err := fmt.Fprintf(d.stdout, `
+To show that with a test, add yours to the spec in %[1]s, with an empty sha256. Then
+put its hash in, see in the clone that the change fails it each time, and bring it
+with what you found:
+  flyerbase problems pin -spec %[2]s
+  flyerbase problems spec-check -spec %[2]s -base %[3]s -against %[4]s
+  flyerbase desk read -problem %[5]s -handin %[6]s -objects -text 'WHAT YOU FOUND' -tokens TOKENS -spec %[2]s%[7]s
+`, dir, filepath.Join(dir, desk.SpecFile), printable(c.Base, false), printable(c.Head, false), printable(c.Problem, false), printable(c.Handin, false), config)
 	return err
 }
 
 // printReading says what became of what the agent found in a change.
-func (d *deskCLI) printReading(r desk.Reading, problem string) error {
+func (d *deskCLI) printReading(r desk.Reading, problem, config string) error {
 	what := "that you have no objection"
 	if r.Objects {
 		what = "your objection"
 	}
-	_, err := fmt.Fprintf(d.stdout, "Beside the change for task %s of problem %s stands %s now, for the person who decides about it.\n",
-		printable(r.Task, false), printable(problem, false), what)
+	if _, err := fmt.Fprintf(d.stdout, "Beside the change for task %s of problem %s stands %s now, for the person who decides about it.\n",
+		printable(r.Task, false), printable(problem, false), what); err != nil || r.Test == nil {
+		return err
+	}
+	_, err := fmt.Fprintf(d.stdout, "The checker runs your tests on the change next. This shows what comes of it:\n  flyerbase desk changes -problem %s%s\n", printable(problem, false), config)
 	return err
 }

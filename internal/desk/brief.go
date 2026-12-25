@@ -199,7 +199,7 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 		return Brief{}, err
 	}
 	b.refused = b.refusals(ctx, as)
-	if b.rejected, err = d.rejections(ctx, task, b.SpecHash); err != nil {
+	if b.rejected, err = d.rejections(ctx, task, s); err != nil {
 		return Brief{}, err
 	}
 	b.Said, err = d.saidOf(ctx, p, task)

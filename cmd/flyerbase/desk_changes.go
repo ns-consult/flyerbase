@@ -146,7 +146,24 @@ func readingSays(r desk.Reading) string {
 	if r.Objects {
 		does = "read it and OBJECTS"
 	}
-	return printable(who+" "+does+": "+r.Says, true)
+	says := who + " " + does + ": " + r.Says
+	if r.Test != nil {
+		says += "\n" + testSays(*r.Test)
+	}
+	return printable(says, true)
+}
+
+// testSays says what the checker made of the tests that an agent brought with its
+// objection.
+func testSays(t desk.Brought) string {
+	switch t.Result {
+	case desk.TestsShow:
+		return "The change FAILS the tests that it brought, each time that the checker ran them: " + t.Detail +
+			"\nThis shows them, and how to make them the task's own: flyerbase desk card -card " + t.Card
+	case desk.TestsShowNothing:
+		return "The tests that it brought show nothing: " + t.Detail
+	}
+	return "The checker is yet to run the tests that it brought on the change."
 }
 
 func changesWord(n int) string { return fmt.Sprintf("%d %s", n, plural(n, "change", "changes")) }

@@ -82,6 +82,9 @@ func madeUp(j SpecJob) *problems.Card {
 	for _, f := range j.Fakes {
 		c.Fakes = append(c.Fakes, problems.FakeCheck{Name: f.Name, Attack: f.Attack, Patch: sha(string(f.Patch)), Caught: true, Gate: problems.GateMustPass})
 	}
+	if a := j.Against; a != nil {
+		c.Against = &problems.AgainstCheck{Handin: a.Name, Patch: sha(string(a.Patch)), Fails: true, Gate: problems.GateMustPass}
+	}
 	return c
 }
 

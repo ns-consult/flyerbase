@@ -35,7 +35,8 @@ func some4() (line, map[string]desk.Change) {
 			After:  &problems.Shown{Result: "pass", Printed: "> PUT /v1/tasks/t1\n200\n\n> GET /v1/tasks?owner=null\n- [ ] t1 <!-- change:lists-4 -->", Cut: true}}},
 		"masks-2": {Readings: []desk.Reading{{Model: "gemini-3-pro", Says: "I merged an empty mask into a document\nwith *two* fields, and both stayed."}},
 			Tests: []problems.PackageTests{{Package: "./a", Tests: []string{"TestMasks", "TestMasks_empty"}}, {Package: "./b", Tests: []string{"TestStamps"}}}},
-		"stall-3": {Readings: []desk.Reading{{Model: "gpt-5.1", Says: "It also pauses a task that is done, as only-done-tasks does.", Objects: true},
+		"stall-3": {Readings: []desk.Reading{{Model: "gpt-5.1", Says: "It also pauses a task that is done, as only-done-tasks does.", Objects: true,
+			Test: &desk.Brought{Result: desk.TestsShow, Detail: "./internal/agent TestDone_stays: the task is paused,\nwant done"}},
 			{Model: "gemini-3-pro", Says: "Fine.", WroteTests: true}}, Gap: &desk.Gap{Fakes: []desk.PassingFake{{Name: "only-done-tasks"}, {Name: "raw_sql"}}},
 			Demo: &desk.Demo{Watch: "The task is paused.", Before: &problems.Shown{Result: "build-failed"}, After: &problems.Shown{Result: "pass", Printed: "review: paused"}}},
 		// Its check was by a checker that didn't keep what the demo prints.
@@ -110,6 +111,26 @@ func TestTextStarts(t *testing.T) {
 		got, _, _ := strings.Cut(b.text(items, tc.st, ""), "\n\n")
 		if called := title("beta", items, tc.st.ready); got != tc.want || called != tc.title {
 			t.Errorf("%s: %q starts with\n%s\nwant %q and\n%s", name, called, got, tc.title, tc.want)
+		}
+	}
+}
+
+// An objection says what the checker made of the tests that came with it.
+func TestFound(t *testing.T) {
+	t.Parallel()
+	const objects = "**An agent (gemini-3-pro) read it and objects:** Too soft."
+	for name, tc := range map[string]struct {
+		test *desk.Brought
+		want string
+	}{
+		"no tests":      {nil, ""},
+		"not tried yet": {&desk.Brought{Spec: "s"}, " The checker is yet to run the tests that it brought."},
+		"they show it": {&desk.Brought{Result: desk.TestsShow, Detail: "./a Test_x: got 1" + strings.Repeat(" and 1", 100)},
+			" **The change fails the tests that it brought:** ./a Test\\_x: got 1" + strings.Repeat(" and 1", 47) + "…"},
+		"they don't": {&desk.Brought{Result: desk.TestsShowNothing, Detail: "It passes them."}, " The tests that it brought show nothing: It passes them."},
+	} {
+		if got := found(desk.Reading{Model: "gemini-3-pro", Objects: true, Says: "Too soft.", Test: tc.test}, 1000); got != objects+tc.want {
+			t.Errorf("%s: %q, want %q", name, got, objects+tc.want)
 		}
 	}
 }

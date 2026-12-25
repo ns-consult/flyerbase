@@ -113,8 +113,8 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 	}
 	// A spec can't be deleted, so one that nobody could ever lock would
 	// wait in the queue for good.
-	if extra := l.NotTests(); p.lockAfter > 0 && len(extra) > 0 {
-		return Published{}, fmt.Errorf("%w: problem %s's rules lock Go tests and what is in a testdata directory, and nothing else, and this version also brings %s; put what its tests need in a _test.go file or under testdata/", ErrRulesDont, problemID, clip(strings.Join(extra, ", ")))
+	if err := p.locksOnly(l); err != nil {
+		return Published{}, err
 	}
 	if err := p.drafts(c); err != nil {
 		return Published{}, err
@@ -134,6 +134,15 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 	return d.written(ctx, c, out, tokens)
 }
 
+// locksOnly refuses a version that the problem's rules never lock, if they lock
+// its specs.
+func (p problem) locksOnly(l problems.Loaded) error {
+	if extra := l.NotTests(); p.lockAfter > 0 && len(extra) > 0 {
+		return fmt.Errorf("%w: problem %s's rules lock Go tests and what is in a testdata directory, and nothing else, and this version also brings %s; put what its tests need in a _test.go file or under testdata/", ErrRulesDont, p.id, clip(strings.Join(extra, ", ")))
+	}
+	return nil
+}
+
 // drafts says why the problem has no use for tests from c, whatever is in them,
 // if it has none.
 func (p problem) drafts(c Caller) error {
@@ -147,11 +156,25 @@ func (p problem) drafts(c Caller) error {
 }
 
 // versions finds a task's spec version with the hash: newest is its id if
-// it is the task's newest, before if a newer one has replaced it.
+// it is the task's newest, before if a newer one has replaced it. One that was
+// written against a change is a version of the task's only once it is locked.
 func (d *Desk) versions(ctx context.Context, task, hash string) (newest, before string, err error) {
-	docs, err := d.Data.Query(ctx, query.Query{Collection: "specs", Where: []query.Filter{{Field: "task", Op: "==", Value: task}}})
-	if err != nil || len(docs) == 0 {
+	where := []query.Filter{{Field: "task", Op: "==", Value: task}}
+	docs, err := d.Data.Query(ctx, query.Query{Collection: "specs", Where: where})
+	if err != nil {
 		return "", "", err
+	}
+	if against := func(s dataapi.Doc) bool { return str(s.Data, "against") != "" }; slices.ContainsFunc(docs, against) {
+		locks, err := d.Data.Query(ctx, query.Query{Collection: "locks", Where: where})
+		if err != nil {
+			return "", "", err
+		}
+		docs = slices.DeleteFunc(docs, func(s dataapi.Doc) bool {
+			return against(s) && !slices.ContainsFunc(locks, func(l dataapi.Doc) bool { return str(l.Data, "spec") == lastSegment(s.Path) })
+		})
+	}
+	if len(docs) == 0 {
+		return "", "", nil
 	}
 	last := docs[0]
 	for _, s := range docs {

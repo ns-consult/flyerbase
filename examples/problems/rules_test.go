@@ -91,6 +91,10 @@ func engine(t *testing.T) *rules.Engine {
 		}, Parents: coll("problems")},
 		uid("Task", "at1"): {Attrs: map[string]any{"problem": "auto", "title": "Task", "contentHash": "c7", "status": "open"}, Parents: coll("tasks")},
 		uid("Spec", "as1"): {Attrs: map[string]any{"problem": "auto", "task": "at1", "hash": "ha1", "agent": "house"}, Parents: coll("specs")},
+		// at2 is done, and its work on the main branch, since auto has no other.
+		uid("Task", "at2"):   {Attrs: map[string]any{"problem": "auto", "title": "Task", "contentHash": "c7", "status": "done"}, Parents: coll("tasks")},
+		uid("Spec", "as2"):   {Attrs: map[string]any{"problem": "auto", "task": "at2", "hash": "ha2", "agent": "house"}, Parents: coll("specs")},
+		uid("Handin", "ah2"): {Attrs: map[string]any{"problem": "auto", "task": "at2", "specHash": "ha2", "patch": "pr/18", "author": "larry", "agent": "helper", "verified": true}, Parents: coll("handins")},
 		// ac1 can be locked, though it is high risk, acp but for two fakes that
 		// passed, and acx not at all.
 		uid("Card", "ac1"): {Attrs: cardAttrs("auto", "at1", "as1", "ha1", true, "high", "hac1", fileA), Parents: coll("cards")},
@@ -113,6 +117,40 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Handin", "bh2x"): betaHandin("bt2", false),
 		uid("Handin", "bh3"):  betaHandin("bt3", true),
 		uid("Handin", "bh4"):  betaHandin("bt4", true),
+
+		// ab: a problem with a branch whose rules lock its tests. What was handed
+		// in for abt1 to abt4 passed the version that has their number, and abh1x
+		// hasn't passed.
+		uid("Problem", "ab"): {Attrs: map[string]any{
+			"owner": "olivia", "title": "Epic that agents work alone", "branch": "beta", "lockAfterAttacks": 3,
+			"members": []any{"larry", "bob"}, "lockers": []any{"olivia", "bob"}, "houseAgents": []any{"house"},
+		}, Parents: coll("problems")},
+		uid("Task", "abt1"):  {Attrs: map[string]any{"problem": "ab", "title": "Task", "contentHash": "c9", "status": "open"}, Parents: coll("tasks")},
+		uid("Task", "abt2"):  {Attrs: map[string]any{"problem": "ab", "title": "Task", "contentHash": "c9", "status": "done"}, Parents: coll("tasks")},
+		uid("Task", "abt3"):  {Attrs: map[string]any{"problem": "ab", "title": "Task", "contentHash": "c9", "status": "done", "released": commit}, Parents: coll("tasks")},
+		uid("Task", "abt4"):  {Attrs: map[string]any{"problem": "ab", "title": "Task", "contentHash": "c9", "status": "closed"}, Parents: coll("tasks")},
+		uid("Spec", "abs1"):  {Attrs: map[string]any{"problem": "ab", "task": "abt1", "hash": "hab1", "agent": "house"}, Parents: coll("specs")},
+		uid("Spec", "abs1x"): {Attrs: map[string]any{"problem": "ab", "task": "abt1", "hash": "hab1x", "agent": "house"}, Parents: coll("specs")},
+		uid("Spec", "abs2"):  {Attrs: map[string]any{"problem": "ab", "task": "abt2", "hash": "hab2", "agent": "house"}, Parents: coll("specs")},
+		uid("Spec", "abs3"):  {Attrs: map[string]any{"problem": "ab", "task": "abt3", "hash": "hab3", "agent": "house"}, Parents: coll("specs")},
+		uid("Spec", "abs4"):  {Attrs: map[string]any{"problem": "ab", "task": "abt4", "hash": "hab4", "agent": "house"}, Parents: coll("specs")},
+		// Two of these are against abh1, brought by agents of olivia's and bob's,
+		// and the third is one that olivia's agent wrote like any other.
+		uid("Spec", "abso"):    {Attrs: map[string]any{"problem": "ab", "task": "abt1", "hash": "habo", "writer": "olivia", "agent": "olivias", "model": "claude-x", "against": "abh1", "adds": "abs1"}, Parents: coll("specs")},
+		uid("Spec", "absb"):    {Attrs: map[string]any{"problem": "ab", "task": "abt1", "hash": "habb", "writer": "bob", "agent": "helper", "model": "claude-x", "against": "abh1", "adds": "abs1"}, Parents: coll("specs")},
+		uid("Spec", "absy"):    {Attrs: map[string]any{"problem": "ab", "task": "abt1", "hash": "haby", "writer": "olivia", "agent": "olivias", "model": "claude-x"}, Parents: coll("specs")},
+		uid("Card", "abco"):    {Attrs: cardAttrs("ab", "abt1", "abso", "habo", true, "low", "habco", fileA), Parents: coll("cards")},
+		uid("Card", "abcb"):    {Attrs: cardAttrs("ab", "abt1", "absb", "habb", true, "low", "habcb", fileA), Parents: coll("cards")},
+		uid("Card", "abcy"):    {Attrs: cardAttrs("ab", "abt1", "absy", "haby", true, "low", "habcy", fileA), Parents: coll("cards")},
+		uid("Handin", "abh1"):  {Attrs: map[string]any{"problem": "ab", "task": "abt1", "specHash": "hab1", "patch": "pr/11", "author": "larry", "agent": "helper", "verified": true}, Parents: coll("handins")},
+		uid("Handin", "abh1x"): {Attrs: map[string]any{"problem": "ab", "task": "abt1", "specHash": "hab1", "patch": "pr/12", "author": "larry", "agent": "helper"}, Parents: coll("handins")},
+		uid("Handin", "abh1o"): {Attrs: map[string]any{"problem": "ab", "task": "abt1", "specHash": "hab1", "patch": "pr/13", "author": "olivia", "agent": "olivias", "verified": true}, Parents: coll("handins")},
+		uid("Handin", "abh2"):  {Attrs: map[string]any{"problem": "ab", "task": "abt2", "specHash": "hab2", "patch": "pr/14", "author": "larry", "agent": "helper", "verified": true}, Parents: coll("handins")},
+		// abh2s is said to have passed abt1's version, though it is for abt2.
+		uid("Handin", "abh2s"): {Attrs: map[string]any{"problem": "ab", "task": "abt2", "specHash": "hab1", "patch": "pr/19", "author": "larry", "agent": "helper", "verified": true}, Parents: coll("handins")},
+		uid("Handin", "abh3"):  {Attrs: map[string]any{"problem": "ab", "task": "abt3", "specHash": "hab3", "patch": "pr/15", "author": "larry", "agent": "helper", "verified": true}, Parents: coll("handins")},
+		uid("Handin", "abh4"):  {Attrs: map[string]any{"problem": "ab", "task": "abt4", "specHash": "hab4", "patch": "pr/16", "author": "larry", "agent": "helper", "verified": true}, Parents: coll("handins")},
+		uid("Handin", "ah1"):   {Attrs: map[string]any{"problem": "auto", "task": "at1", "specHash": "ha1", "patch": "pr/17", "author": "larry", "agent": "helper", "verified": true}, Parents: coll("handins")},
 
 		uid("Task", "pt1"):    {Attrs: map[string]any{"problem": "pub", "title": "Public task", "contentHash": "c4", "status": "open"}, Parents: coll("tasks")},
 		uid("Spec", "ps1"):    {Attrs: map[string]any{"problem": "pub", "task": "pt1", "hash": "hp1", "agent": "house"}, Parents: coll("specs")},
@@ -460,6 +498,49 @@ func TestSpecs(t *testing.T) {
 	})
 }
 
+// against is a version that the desk writes for "gemini", an agent of bob's that
+// objects to a hand-in, and that adds to the one with the id adds.
+func against(problem, task, handin, adds string) rules.Ref {
+	return doc("Spec", handin+"-n", map[string]any{"problem": problem, "task": task, "hash": "hn", "writer": "bob", "agent": "gemini", "model": "gemini-1",
+		"against": handin, "adds": adds})
+}
+
+func TestSpecsAgainstAChange(t *testing.T) {
+	one := against("ab", "abt1", "abh1", "abs1")
+	run(t, []check{
+		{"the desk writes what an agent brought against a change that passed", desk, create(one), true},
+		{"and a house agent's, which has no writer", desk, create(but(one, map[string]any{"writer": nil, "agent": "house"})), true},
+		{"also while the change waits for a release", desk, create(against("ab", "abt2", "abh2", "abs2")), true},
+		{"but not once a release took it", desk, create(against("ab", "abt3", "abh3", "abs3")), false},
+		{"nor on a closed task", desk, create(against("ab", "abt4", "abh4", "abs4")), false},
+		{"nor against one that hasn't passed", desk, create(against("ab", "abt1", "abh1x", "abs1")), false},
+		{"it adds to the version that the change passed", desk, create(against("ab", "abt1", "abh1", "abs1x")), false},
+		{"which is its own task's", desk, create(against("ab", "abt1", "abh1", "abs2")), false},
+		{"and is against a change for its own task", desk, create(against("ab", "abt1", "abh2", "abs2")), false},
+		{"whatever that one passed", desk, create(against("ab", "abt1", "abh2s", "abs1")), false},
+		{"of its own problem", desk, create(against("auto", "abt1", "abh1", "abs1")), false},
+		{"it says what it adds to", desk, create(but(one, map[string]any{"adds": nil})), false},
+		{"and against what", desk, create(but(one, map[string]any{"against": nil})), false},
+		{"and which agent brought it", desk, create(but(one, map[string]any{"agent": nil, "model": nil})), false},
+		{"and that one's model", desk, create(but(one, map[string]any{"model": nil})), false},
+		{"without a branch, a change waits on an open task", desk, create(against("auto", "at1", "ah1", "as1")), true},
+		{"and is on the main one with a done task", desk, create(against("auto", "at2", "ah2", "as2")), false},
+		{"people judge the changes where they lock the tests", desk, create(but(against("p1", "t1", "hi6", "s1"), map[string]any{"writer": "larry"})), false},
+		{"the desk writes no other version", desk, create(but(one, map[string]any{"against": nil, "adds": nil})), false},
+		{"nobody else writes one against a change", agentFor("gemini", "bob", "problems:spec"), create(one), false},
+		{"not even as what adds to another", agentFor("gemini", "bob", "problems:spec"), create(but(one, map[string]any{"against": nil})), false},
+		{"nor does a person", bob, create(but(one, map[string]any{"agent": nil, "model": nil})), false},
+		{"nor the checker", checker, create(one), false},
+		{"not for the agent that made the change", desk, create(but(one, map[string]any{"agent": "helper", "writer": "larry"})), false},
+		{"nor for another agent of its person's", desk, create(but(one, map[string]any{"writer": "larry"})), false},
+		{"but for the owner's other agent", desk, create(but(against("ab", "abt1", "abh1o", "abs1"), map[string]any{"writer": "olivia"})), true},
+		{"not for the owner's agent that made it", desk, create(but(against("ab", "abt1", "abh1o", "abs1"), map[string]any{"writer": "olivia", "agent": "olivias"})), false},
+		{"nobody edits it", desk, update(one, "hash"), false},
+		{"a member reads it", bob, get(one), true},
+		{"an outsider doesn't", eve, get(one), false},
+	})
+}
+
 func pubSpec(props map[string]any) rules.Ref {
 	p := map[string]any{"problem": "pub", "task": "pt1", "hash": "hp9"}
 	for k, v := range props {
@@ -520,6 +601,24 @@ func TestLocks(t *testing.T) {
 		{"the owner locks the house agent's spec on her public problem", olivia, create(pubLock("olivia")), true},
 		{"a stranger cannot lock on a public problem", eve, create(pubLock("eve")), false},
 		{"a visitor reads a public problem's locks", guest, get(pubLock("olivia")), true},
+	})
+}
+
+// What a task asks for is its owner's to say. So the owner may lock tests that
+// their own agent brought against a change, and nobody else what theirs did.
+func TestLocksAgainstAChange(t *testing.T) {
+	lock := func(which, by string) rules.Ref {
+		return doc("Lock", "labn", map[string]any{"problem": "ab", "task": "abt1", "spec": "abs" + which, "specHash": "hab" + which, "by": by,
+			"card": "abc" + which, "cardHash": "habc" + which})
+	}
+	run(t, []check{
+		{"the owner locks what their agent brought against a change", olivia, create(lock("o", "olivia")), true},
+		{"and what another member's did", olivia, create(lock("b", "olivia")), true},
+		{"but not tests that their agent wrote on its own", olivia, create(lock("y", "olivia")), false},
+		{"another locker locks what the owner's agent brought", bob, create(lock("o", "bob")), true},
+		{"and not what their own did", bob, create(lock("b", "bob")), false},
+		{"the owner's agent doesn't, for them", agentFor("olivias", "olivia", allScopes...), create(lock("o", "olivia")), false},
+		{"nor does anyone else", larry, create(lock("o", "larry")), false},
 	})
 }
 
@@ -775,6 +874,9 @@ func TestReadings(t *testing.T) {
 		{"not the one that made it", desk, create(reading("hi7", "olivias", "olivia", "google", "claude")), false},
 		{"nor on a model of the same family", desk, create(reading("hi7", "gemini", "olivia", "claude", "claude")), false},
 		{"the owner's agent reads what a member's made", desk, create(reading("hi6", "gemini", "olivia", "google", "claude")), true},
+		{"an objection can bring tests that show it", desk, create(but(alices, map[string]any{"objects": true, "spec": "s1"})), true},
+		{"without an objection there is nothing to show", desk, create(but(alices, map[string]any{"spec": "s1"})), false},
+		{"nor where nothing says whether it objects", desk, create(but(alices, map[string]any{"objects": nil, "spec": "s1"})), false},
 		{"an agent doesn't record it by itself", agentFor("gemini", "alice", "desk"), create(alices), false},
 		{"nor does the checker", checker, create(alices), false},
 		{"nor a person", olivia, create(alices), false},

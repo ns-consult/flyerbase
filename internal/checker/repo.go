@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/beta"
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 // ErrNoPullRequest means the repository has no pull request by the number
@@ -104,6 +106,27 @@ func (r *Repo) bring(ctx context.Context, id string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// passed is a change as the checker passed it, named by its hand-in's id, and the
+// commit that it passed on top of.
+func (r *Repo) passed(ctx context.Context, a desk.Against) (base string, change *problems.Fake, err error) {
+	if a.Base == "" || a.Head == "" {
+		return "", nil, fmt.Errorf("the verdict on hand-in %s doesn't say which commits passed", a.Handin)
+	}
+	for _, id := range []string{a.Base, a.Head} {
+		switch there, err := r.bring(ctx, id); {
+		case err != nil:
+			return "", nil, err
+		case !there:
+			return "", nil, fmt.Errorf("%s no longer has commit %.12s of hand-in %s", strings.TrimSuffix(r.URL, "/"), id, a.Handin)
+		}
+	}
+	res, err := problems.Checker{Git: r.Git}.Resolve(ctx, problems.Input{Repo: r.Dir, Base: a.Base, Head: a.Head})
+	if err != nil {
+		return "", nil, err
+	}
+	return res.Base, &problems.Fake{Name: a.Handin, Patch: res.Patch}, nil
 }
 
 // Head brings the branch into the mirror and returns its head: the base

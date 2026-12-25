@@ -8,6 +8,10 @@
 // that blocks it but fakes its locker accepts, and a high-risk spec, or one
 // with such fakes, only after its locker opened each of its test files.
 //
+// The problem's owner may lock what their own agent wrote in one case: tests
+// that it brought against a change (specs.cedar). Those only add to tests that
+// were locked before, and what a task asks for is its owner's to say.
+//
 // Where the problem's owner sets lockAfterAttacks (issue #668), the desk
 // locks a spec by itself and in nobody's name: once an attack finds nothing
 // that gets past its tests, or after that many attacks.
@@ -43,7 +47,8 @@ forbid (
   action == Action::"create",
   resource is Lock
 )
-when { resource.spec has writer && resource.spec.writer == principal };
+when { resource.spec has writer && resource.spec.writer == principal }
+unless { resource.spec has against && resource.problem.owner == principal };
 
 // The desk's own lock counts how many versions of the task's tests have been
 // attacked, this one included.

@@ -82,12 +82,11 @@ func (d *Desk) WriterBrief(ctx context.Context, as Client, problemID, task strin
 	if b.branch != nil {
 		out.Branch = b.branch.Branch
 	}
-	var specHash string
 	for _, ts := range tasks {
 		if ts.Task != task {
 			continue
 		}
-		out.Locked, specHash = ts.Spec, ts.SpecHash
+		out.Locked = ts.Spec
 		for _, a := range ts.toWrite {
 			out.Needs = append(out.Needs, a.Detail)
 		}
@@ -139,8 +138,8 @@ func (d *Desk) WriterBrief(ctx context.Context, as Client, problemID, task strin
 	if out.ToCatch, err = b.toCatch(slices.Insert(b.before(newest), 0, newest), readingAs(ctx, as)); err != nil {
 		return WriterBrief{}, err
 	}
-	if specHash != "" {
-		out.Rejected, err = d.rejections(ctx, task, specHash)
+	if out.Locked != "" {
+		out.Rejected, err = d.rejections(ctx, task, b.specs[out.Locked])
 	}
 	return out, err
 }

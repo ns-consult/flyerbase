@@ -221,18 +221,27 @@ func TestJoinTextCommands(t *testing.T) {
 }
 
 // words splits a command line as a shell would split this simple one: on
-// spaces, keeping a double-quoted part whole.
+// spaces, keeping a quoted part whole.
 func words(t *testing.T, line string) []string {
 	t.Helper()
 	var out []string
-	for i, part := range strings.Split(line, `"`) {
-		if i%2 == 1 {
-			out = append(out, part)
-			continue
+	word, some, quote := "", false, rune(0)
+	for _, r := range line + " " {
+		switch {
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote == 0 && (r == '"' || r == '\''):
+			some, quote = true, r
+		case quote == 0 && r == ' ':
+			if some {
+				out = append(out, word)
+			}
+			word, some = "", false
+		default:
+			word, some = word+string(r), true
 		}
-		out = append(out, strings.Fields(part)...)
 	}
-	if strings.Count(line, `"`)%2 != 0 {
+	if quote != 0 {
 		t.Fatalf("unbalanced quotes in %q", line)
 	}
 	return out

@@ -271,6 +271,9 @@ func (w *Worker) follow(ctx context.Context, b branches, was *desk.Branch, passe
 		// One that was reverted is there only until the branch is built anew.
 		return was.Has(path.Base(h.Handin.Path)) && (h.Rejected == nil || h.Rejected.Commit == "")
 	})
+	// What passed tests that newer ones have replaced isn't what the task asks for
+	// any more, wherever it is by now.
+	passed = slices.DeleteFunc(slices.Clone(passed), func(h desk.Passed) bool { return h.Outdated })
 
 	var writes []dataapi.BatchWrite
 	note := []any{"task", task.Path, "branch", b.name, "commit", b.commit}

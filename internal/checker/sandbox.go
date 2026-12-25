@@ -260,7 +260,7 @@ func matches(v *problems.Verdict, spec problems.Loaded, r problems.Resolved) err
 // checks and the lock assistants. The holdout never goes to a spec
 // check's pods.
 func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, error) {
-	in := problems.SpecInput{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Fakes: j.Fakes, Attacks: j.Attacks, Runs: j.Runs, Runner: "sandbox"}
+	in := problems.SpecInput{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Fakes: j.Fakes, Attacks: j.Attacks, Against: j.Against, Runs: j.Runs, Runner: "sandbox"}
 	fakes, err := in.FakesToRun()
 	if err != nil {
 		return nil, err

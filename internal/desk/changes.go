@@ -291,6 +291,14 @@ func (p problem) unreleased(tasks []TaskStatus) []TaskStatus {
 	return out
 }
 
+// passedCommits are the commits of a hand-in that its verdict is about: those up
+// to head, on top of base.
+func passedCommits(verdict string) (base, head string) {
+	var v struct{ Base, Head string }
+	_ = json.Unmarshal([]byte(verdict), &v) // one that says nothing names none
+	return v.Base, v.Head
+}
+
 // change is what a person needs to decide about a task's hand-in that passed.
 func (b *board) change(ts TaskStatus) Change {
 	id, pull := lastSegment(ts.passing.Path), str(ts.passing.Data, "patch")

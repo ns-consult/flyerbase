@@ -379,6 +379,11 @@ func (w *world) lock(task, spec, body string) {
 
 func (w *world) lockHash(task, spec, hash string) {
 	w.t.Helper()
+	w.lockAt(task, spec, hash, 2)
+}
+
+func (w *world) lockAt(task, spec, hash string, minutes int) {
+	w.t.Helper()
 	card := problems.Card{Problem: "p1", Task: task, Lockable: true, Risk: problems.Risk{Level: problems.RiskLow},
 		Spec:         problems.SpecDigest{SHA256: hash, Tests: []problems.FileDigest{{Path: "calc/double_test.go", SHA256: sha(lockedTest)}}},
 		AllowedPaths: []string{"calc/**"}, Runs: 3}
@@ -388,7 +393,7 @@ func (w *world) lockHash(task, spec, hash string) {
 	}
 	w.write(checkerToken, create(path, data))
 	w.write(olivia, create("locks/l-"+spec, map[string]any{"problem": "p1", "task": task, "spec": spec,
-		"specHash": hash, "by": "olivia", "card": filepath.Base(path), "cardHash": data["hash"], "createdAt": w.stamp(2)}))
+		"specHash": hash, "by": "olivia", "card": filepath.Base(path), "cardHash": data["hash"], "createdAt": w.stamp(minutes)}))
 }
 
 func (w *world) holdout(task, id, body string) {

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,17 +35,21 @@ var (
 )
 
 const (
-	cardT4 = "s-t4-00000000000000a4" // ready, low risk
-	cardT5 = "s-t5-00000000000000a5" // read first: high risk
-	cardT6 = "s-t6-00000000000000a6" // blocked
-	cardT7 = "s-t7-00000000000000a7" // ready, olivia's own spec
-	cardT3 = "s-t3-00000000000000a3" // out of date: not in the queue
-	cardT8 = "s-t8-00000000000000a8" // bob's own, for the card view
-	cardPb = "s-pb-00000000000000b1" // another problem's
-	cardG1 = "s-g1-0000000000000001" // blocked by two fakes alone
-	cardG2 = "s-g2-0000000000000002" // blocked by them and a flaky test
-	cardG3 = "s-g3-0000000000000003" // blocked by them alone, bob's own
-	cardG4 = "s-g4-0000000000000004" // ready
+	cardT4 = "s-t4-00000000000000a4"   // ready, low risk
+	cardT5 = "s-t5-00000000000000a5"   // read first: high risk
+	cardT6 = "s-t6-00000000000000a6"   // blocked
+	cardT7 = "s-t7-00000000000000a7"   // ready, olivia's own spec
+	cardT3 = "s-t3-00000000000000a3"   // out of date: not in the queue
+	cardT8 = "s-t8-00000000000000a8"   // bob's own, for the card view
+	cardPb = "s-pb-00000000000000b1"   // another problem's
+	cardG1 = "s-g1-0000000000000001"   // blocked by two fakes alone
+	cardG2 = "s-g2-0000000000000002"   // blocked by them and a flaky test
+	cardG3 = "s-g3-0000000000000003"   // blocked by them alone, bob's own
+	cardG4 = "s-g4-0000000000000004"   // ready
+	cardA1 = "t1-7-a-0000000000000001" // tests against a change, which fails them
+	cardA2 = "t1-7-b-0000000000000002" // some that it passes
+	cardA3 = "t1-7-c-0000000000000003" // some that it fails, with a known gap
+	cardA4 = "t1-7-d-0000000000000004" // some that it fails, and that nobody can lock
 )
 
 // stubQueue is the stand-in desk's lock queue of problem pilot.
@@ -115,7 +120,12 @@ func (w *deskWorld) view(id, who string) (desk.CardView, bool) {
 	for _, c := range append(append(stubQueue(), gapQueue()...),
 		desk.QueueCard{State: desk.CardSuperseded, Card: cardT3, Hash: strings.Repeat("3", 64), Task: "t3", Spec: "s-t3a", Risk: problems.RiskLow},
 		desk.QueueCard{State: desk.CardReady, Card: cardPb, Hash: strings.Repeat("b", 64), Task: "t1", Spec: "s-pb", Risk: problems.RiskLow},
-		desk.QueueCard{State: desk.CardReady, Card: cardT8, Hash: strings.Repeat("8", 64), Task: "t8", Spec: "s-t8", Writer: "bob", Risk: problems.RiskLow}) {
+		desk.QueueCard{State: desk.CardReady, Card: cardT8, Hash: strings.Repeat("8", 64), Task: "t8", Spec: "s-t8", Writer: "bob", Risk: problems.RiskLow},
+		desk.QueueCard{State: desk.CardAgainst, Card: cardA1, Hash: strings.Repeat("a", 64), Task: "t1", Spec: "t1-7-a", Risk: problems.RiskLow, Against: "t1-7\x1b[2J"},
+		desk.QueueCard{State: desk.CardAgainst, Card: cardA2, Hash: strings.Repeat("a", 64), Task: "t1", Spec: "t1-7-b", Risk: problems.RiskLow},
+		desk.QueueCard{State: desk.CardAgainst, Card: cardA3, Hash: strings.Repeat("a", 64), Task: "t1", Spec: "t1-7-c", Risk: problems.RiskLow,
+			Acceptable: []desk.PassingFake{{Name: "stub", Attack: "s-t1-a1", Patch: strings.Repeat("f", 64)}}},
+		desk.QueueCard{State: desk.CardAgainst, Card: cardA4, Hash: strings.Repeat("a", 64), Task: "t1", Spec: "t1-7-d", Risk: problems.RiskLow}) {
 		if c.Card != id {
 			continue
 		}
@@ -136,6 +146,10 @@ func (w *deskWorld) view(id, who string) (desk.CardView, bool) {
 		for _, f := range c.TestFiles {
 			v.Files = append(v.Files, desk.CardFile{Path: "calc/double_test.go", Source: "tests/double_test.go", SHA256: queueTestSHA,
 				Opened: f, Content: queueTest})
+		}
+		if c.State == desk.CardAgainst {
+			v.Body.Against = &problems.AgainstCheck{Handin: "t1-7\x1b[2J", Fails: id != cardA2}
+			v.Body.Lockable = id == cardA1
 		}
 		if id == cardT5 && person(who) == "bob" {
 			v.Records = []desk.AssistantRecord{{Agent: "cc\x1b[2J", Model: "gpt-5.1", Record: desk.Record{Specs: 4, Escaped: 1}},
@@ -211,6 +225,9 @@ func (w *deskWorld) confirmTool(srv *mcp.Server) {
 			}
 			w.confirmed[c.Card] = true
 			out.Locks = append(out.Locks, "locks/"+c.Card+"-"+who)
+			if c.Card == cardA1 {
+				out.TurnedDown = append(out.TurnedDown, desk.TurnedDown{Handin: "t1-7\x1b[2J", Task: "t1", Patch: "https://github.com/o/r/pull/7\x1b[2J"})
+			}
 		}
 		return nil, out, nil
 	})
@@ -393,6 +410,50 @@ func TestDeskCard(t *testing.T) {
 	}
 	if _, _, err := w.run("card", "-card", "nope"); !errors.Is(err, errDeskRefused) {
 		t.Fatalf("an unknown card: %v", err)
+	}
+}
+
+// A card on tests that an agent brought against a change says what they show, and
+// that a person who locks them sends the change back.
+func TestDeskCardAgainstAChange(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	const brought = "An agent brought these tests with its objection to a change, hand-in t1-7\uFFFD[2J."
+	const lock = " It fails them, and they aren't the task's own.\nLock them, and they are. That turns the change down, and the next one has to pass them too:\nflyerbase desk confirm -problem pilot "
+	for card, want := range map[string]string{
+		cardA1: brought + lock + cardA1 + "\n",
+		cardA2: brought + " They show nothing wrong with it, so they count for nothing.\n",
+		cardA3: brought + lock + "-accept \"WHY\" " + cardA3 + "\n",
+		cardA4: brought + " It fails them, but something else blocks this card, so they count for nothing.\n",
+	} {
+		if out := w.must("card", "-card", card); !strings.HasSuffix(out, "\n\n"+want) || !strings.HasPrefix(out, "Card "+card+" (tests against a change) on spec ") {
+			t.Errorf("card %s doesn't end with %q:\n%s", card, want, out)
+		}
+	}
+	var out, asked string
+	confirm := func(args ...string) (err error) {
+		out, asked, err = w.run(append([]string{"confirm", "-problem", "pilot", "-token-file", w.userToken("bob"), "-yes"}, args...)...)
+		return err
+	}
+	if err := confirm(cardA1); err != nil || !reflect.DeepEqual(w.lastCall().in, desk.ConfirmIn{Problem: "pilot", Cards: []desk.Confirmation{{Card: cardA1, CardHash: strings.Repeat("a", 64)}}}) {
+		t.Errorf("locking them: %v, %+v", err, w.lastCall())
+	}
+	if !strings.Contains(asked, cardA1+"  ") || !strings.HasSuffix(asked, "it turns down hand-in t1-7\uFFFD[2J, which fails its tests\n") {
+		t.Errorf("before that, it says %q", asked)
+	}
+	if out != "Locked 1 spec of problem pilot, so agents can take its task: t1.\n"+
+		"Turned down hand-in t1-7\uFFFD[2J, https://github.com/o/r/pull/7\uFFFD[2J, which fails these tests. Task t1 waits for another change.\n" {
+		t.Errorf("and after it %q", out)
+	}
+	if err := confirm(cardA3); err == nil || !strings.Contains(err.Error(), "as fakes got past its tests (stub)") {
+		t.Errorf("locking some with a known gap: %v", err)
+	}
+	if err := noteOpened(w.config, cardA3, openedCard{Fakes: []string{strings.Repeat("f", 64)}, At: w.clock()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := confirm("-accept", "A review sees it.", cardA3); err != nil || !reflect.DeepEqual(w.lastCall().in, desk.ConfirmIn{Problem: "pilot", Cards: []desk.Confirmation{
+		{Card: cardA3, CardHash: strings.Repeat("a", 64), Accepted: []string{strings.Repeat("f", 64)}, Why: "A review sees it."}}}) {
+		t.Errorf("and accepting that: %v, %+v", err, w.lastCall())
 	}
 }
 

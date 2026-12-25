@@ -127,7 +127,8 @@ func TestCheckerRefusesKnownFakes(t *testing.T) {
 
 // A hand-in that makes the change of one which passed on the same spec, and
 // which a person turned down since, fails with their reason. The same change
-// on another version of the spec is judged by that version's tests.
+// on another version of the spec is judged by that version's tests, unless those
+// only add to the ones that it passed before: its fault is still there.
 func TestCheckerRefusesRejectedChanges(t *testing.T) {
 	w := newWorld(t, map[int]string{1: rightDouble, 2: fakeDouble, 3: otherRight})
 	w.write(olivia, create("tasks/t2", map[string]any{"problem": "p1", "title": "Double again", "contentHash": sha("t2"),
@@ -175,4 +176,16 @@ func TestCheckerRefusesRejectedChanges(t *testing.T) {
 	w.lock("t2", "s2b", next)
 	w.handin(alice, "later", "t2", next, pr(2), 23)
 	outcome("later", "pass")
+
+	w.write(olivia, update("problems/p1", map[string]any{"lockAfterAttacks": 2}))
+	adds := strings.Replace(body, "timeout: 2m", "timeout: 4m", 1)
+	w.write(deskToken, create("specs/s2c", map[string]any{"problem": "p1", "task": "t2", "hash": sha(adds), "agent": codex.Agent, "model": codex.Model,
+		"body": adds, "files": map[string]any{"tests/double_test.go": lockedTest}, "against": "another", "adds": "s2", "createdAt": w.stamp(24)}))
+	w.lock("t2", "s2c", adds)
+	w.handin(bob, "once more", "t2", adds, pr(2), 25)
+	if _, detail := checks(t, outcome("once more", "fail")); detail[CheckKnownFake] != "a person turned this change down after it had passed: it only suits the tests" {
+		t.Fatalf("on tests that add to those, its checks are %v", detail)
+	}
+	w.handin(alice, "right again", "t2", adds, pr(1), 26)
+	outcome("right again", "pass")
 }

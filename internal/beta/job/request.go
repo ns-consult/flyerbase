@@ -246,9 +246,23 @@ func found(r desk.Reading, most int) string {
 		who += ", which also wrote its tests,"
 	}
 	if r.Objects {
-		return "**" + who + " read it and objects:** " + says
+		return "**" + who + " read it and objects:** " + says + tried(r.Test, min(most, 300))
 	}
 	return who + " read it and has no objection: " + says
+}
+
+// tried says what the checker made of the tests that an agent brought with its
+// objection, if it did, in at most this many characters of the tests' own.
+func tried(t *desk.Brought, most int) string {
+	switch {
+	case t == nil:
+		return ""
+	case t.Result == desk.TestsShow:
+		return " **The change fails the tests that it brought:** " + md(cut(t.Detail, most))
+	case t.Result == desk.TestsShowNothing:
+		return " The tests that it brought show nothing: " + md(cut(t.Detail, most))
+	}
+	return " The checker is yet to run the tests that it brought."
 }
 
 // beforeAfter shows what a change's demo printed, in a list item, folded in unless open.

@@ -44,7 +44,16 @@ const (
 	FindFamilyUnknown  = "family-unknown"
 	FindDemoSilent     = "demo-prints-nothing"
 	FindAssistantFlag  = "assistant-flag"
+	// The last two block the lock too, and only of a version that was written
+	// against a change.
+	FindShowsNothing = "shows-nothing"
+	FindTakesPlace   = "takes-a-place"
 )
+
+// againstRuns is how often a spec check runs the tests on the change that the
+// spec was written against: a test that only fails now and then shows nothing
+// about it.
+const againstRuns = 2
 
 // SpecInput is a spec to check before anyone locks it.
 type SpecInput struct {
@@ -54,6 +63,11 @@ type SpecInput struct {
 	// Fakes are hand-ins the tests should catch: hard-coded answers,
 	// special cases for the tests' inputs, stubs.
 	Fakes []Fake
+	// Against is the change that the spec was written against, if there is one,
+	// by its hand-in's id: it passed an earlier version, and an agent that read it
+	// brought this one to show what is wrong with it. It isn't one of the fakes,
+	// and has to fail tests that this version adds, each time that they run.
+	Against *Fake
 	// Runs is how many times the tests run on the base: DefaultRuns by
 	// default.
 	Runs int
@@ -66,7 +80,8 @@ type SpecInput struct {
 	// what the others found, so a card is checked with all of them.
 	Attacks []AttackRecord
 	// Step, if set, is told each run as it starts, and of how many: the
-	// tests on the base, then each fake.
+	// tests on the base, then each fake and the change that the spec was written
+	// against.
 	Step func(step, steps int)
 }
 
@@ -117,6 +132,9 @@ type Card struct {
 	Demo *Shown `json:"demo,omitempty"`
 	// Fakes are the fakes that went through the checker.
 	Fakes []FakeCheck `json:"fakes,omitempty"`
+	// Against is how the change did that the spec was written against, if there is
+	// one.
+	Against *AgainstCheck `json:"against,omitempty"`
 	// Assistants are the lock assistants' attacks that were checked, in
 	// the order they were given.
 	Assistants []AssistantCheck `json:"assistants,omitempty"`
@@ -165,6 +183,24 @@ type FakeCheck struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// AgainstCheck is how the change did that a version of a spec was written against.
+type AgainstCheck struct {
+	// Handin is the hand-in's id, and Patch and ChangeID are its change, as in a
+	// FakeCheck.
+	Handin   string `json:"handin"`
+	Patch    string `json:"patch"`
+	ChangeID string `json:"changeId,omitempty"`
+	// Fails says that the change fails the tests each time that they run, all but
+	// for the fault of the tests themselves. Tests are the must-pass ones among
+	// those that failed: there are none where the change breaks what worked before.
+	Fails bool           `json:"fails"`
+	Tests []PackageTests `json:"tests,omitempty"`
+	// Gate is the first gate that it failed, and Detail why, in the first run that
+	// says something about it.
+	Gate   string `json:"gate,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
 // Acceptable are the fakes that got past the tests, when nothing else blocks
 // the lock: a person may lock the spec all the same, by accepting each of
 // them and saying why. It is empty for a card that can be locked, and for
@@ -204,9 +240,10 @@ type Finding struct {
 // change the task asks for; the runs may change no file of the checkout;
 // and the tests have to come out the same when the checker makes each fail
 // as its last step. Each fake, the lock assistant's included, goes through the
-// whole checker and has to fail it. The card also maps the brief's clauses
-// to tests, rates the risk of the allowed paths and carries the assistant's
-// flags.
+// whole checker and has to fail it, and so does the change that the spec was
+// written against, by its tests and each time. The card also maps the brief's
+// clauses to tests, rates the risk of the allowed paths and carries the
+// assistant's flags.
 //
 // An error means the checks couldn't run: a bad spec, an unknown commit,
 // no git or go. A spec that fails them gets a card with Lockable false.
@@ -250,12 +287,23 @@ func (in SpecInput) RunCount() (int, error) {
 }
 
 // FakesToRun are the fakes a spec check sends through the checker, in
-// order: in.Fakes, then each attack's, which carry the attack's id. It
-// refuses an attack that doesn't hold together or isn't on in.Spec, as
+// order: in.Fakes, then each attack's, which carry the attack's id. After them
+// comes the change that the spec was written against, as often as it has to
+// fail. It refuses an attack that doesn't hold together or isn't on in.Spec, as
 // SpecCheck does before anything runs.
 func (in SpecInput) FakesToRun() ([]Fake, error) {
 	fakes, _, err := assist(in.Attacks, in.Spec, in.Fakes)
-	return fakes, err
+	if err != nil {
+		return nil, err
+	}
+	return in.andAgainst(fakes), nil
+}
+
+func (in SpecInput) andAgainst(fakes []Fake) []Fake {
+	if in.Against == nil {
+		return fakes
+	}
+	return slices.Concat(fakes, slices.Repeat([]Fake{*in.Against}, againstRuns))
 }
 
 // SpecBase is the first step of a spec check: it runs the spec's tests on
@@ -348,7 +396,7 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 
 // laterFindings are the kinds of finding only FinishCard makes.
 var laterFindings = []string{FindNoFakes, FindFakePasses, FindFakeUntested, FindFakeMustPass,
-	FindSameFamily, FindFamilyUnknown, FindAssistantFlag}
+	FindSameFamily, FindFamilyUnknown, FindAssistantFlag, FindShowsNothing, FindTakesPlace}
 
 // FinishCard is the last step of a spec check: it makes the lock card
 // from SpecBase's card and each fake's verdict, in the order FakesToRun
@@ -399,10 +447,25 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 	case len(base.Fakes) > 0 || len(base.Assistants) > 0 ||
 		slices.ContainsFunc(base.Findings, func(f Finding) bool { return slices.Contains(laterFindings, f.Kind) }):
 		return nil, errors.New("the runs on the base came back with fakes or lock assistants on their card")
+	case base.Against != nil:
+		return nil, errors.New("the runs on the base came back with a change that the spec was written against")
 	case s.Demo == nil && base.Demo != nil:
 		return nil, errors.New("the runs on the base came back with a demo, and the spec has none")
-	case len(verdicts) != len(fakes):
-		return nil, fmt.Errorf("%d verdicts for %d fakes", len(verdicts), len(fakes))
+	}
+	all := in.andAgainst(fakes)
+	if len(verdicts) != len(all) {
+		return nil, fmt.Errorf("%d verdicts for %d fakes", len(verdicts), len(all))
+	}
+	for i, fk := range all {
+		v := verdicts[i]
+		switch {
+		case v == nil:
+			return nil, fmt.Errorf("fake %s has no verdict", fk.Label())
+		case v.Task != base.Task || v.Problem != base.Problem || v.Spec.SHA256 != in.Spec.SHA256 || v.Base != commit ||
+			v.Patch.SHA256 != patchSHA(fk.Patch) || v.Runner.Kind != runner:
+			return nil, fmt.Errorf("fake %s's verdict is for spec %s, base %s and patch %s from runner %q",
+				fk.Label(), short(v.Spec.SHA256), short(v.Base), short(v.Patch.SHA256), v.Runner.Kind)
+		}
 	}
 	card := *base
 	card.Area, card.Objective, card.AllowedPaths, card.Runner.Image = s.Area, s.Brief.Objective, s.AllowedPaths, s.Tests.Image
@@ -419,19 +482,29 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 			Fix:    "Run the spec check with fakes: a hard-coded answer, a special case for the tests' inputs, a stub."})
 	}
 	for i, fk := range fakes {
-		v := verdicts[i]
-		switch {
-		case v == nil:
-			return nil, fmt.Errorf("fake %s has no verdict", fk.Label())
-		case v.Task != card.Task || v.Problem != card.Problem || v.Spec.SHA256 != in.Spec.SHA256 || v.Base != commit ||
-			v.Patch.SHA256 != patchSHA(fk.Patch) || v.Runner.Kind != runner:
-			return nil, fmt.Errorf("fake %s's verdict is for spec %s, base %s and patch %s from runner %q",
-				fk.Label(), short(v.Spec.SHA256), short(v.Base), short(v.Patch.SHA256), v.Runner.Kind)
-		}
-		fc, f := fk.Judge(v)
+		fc, f := fk.Judge(verdicts[i])
 		card.Fakes = append(card.Fakes, fc)
 		if f != nil {
 			findings = append(findings, *f)
+		}
+	}
+	if in.Against != nil {
+		runs := verdicts[len(fakes):]
+		var f *Finding
+		if card.Against, f = judgeAgainst(*in.Against, runs); f != nil {
+			findings = append(findings, *f)
+		}
+		taken, err := c.takesPlace(ctx, repo, commit, in.Spec)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range taken {
+			if slices.ContainsFunc(runs[0].Patch.Changed, func(ch Change) bool { return ch.Path == p }) {
+				continue // the version before did, and the change brought it along
+			}
+			findings = append(findings, Finding{Kind: FindTakesPlace, Blocks: true, Subject: p,
+				Detail: fmt.Sprintf("%s would take the place of a file that the repository has. Whatever tests are in that one would go away with it.", p),
+				Fix:    "Put the tests that this version adds in a file of a name that nothing has yet."})
 		}
 	}
 	findings = append(findings, card.assistantFindings()...)

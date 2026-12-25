@@ -114,17 +114,16 @@ func (d *Desk) Reject(ctx context.Context, as Client, person, problemID, handin,
 		if err != nil {
 			return TurnedDown{}, fmt.Errorf("problem %s: %w", problemID, err)
 		}
-		onBranch = branchOf(p.Data) != ""
+		onBranch = awaitsRelease(t, branchOf(p.Data))
 	}
 	if s != "open" && !onBranch {
 		return TurnedDown{}, fmt.Errorf("task %s is %s, so its hand-ins stand: to take merged work back, revert its pull request, and the checker puts the task back", task, s)
 	}
-	path := "rejections/" + handin
-	at := d.now()
-	_, err = as.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: map[string]any{"problem": problemID, "task": task, "handin": handin,
-		"specHash": str(h.Data, "specHash"), "by": person, "reason": reason, "createdAt": stamp(at)}})
+	no := Rejected{By: person, Reason: reason, At: d.now()}
+	write := rejection(h, no)
+	_, err = as.Commit(ctx, write)
 	switch p, _ := conflict(err); {
-	case p == path:
+	case p == write.Path:
 		return TurnedDown{}, fmt.Errorf("hand-in %s has been turned down already", handin)
 	case status(err) == http.StatusForbidden:
 		return TurnedDown{}, fmt.Errorf("%w: only the owner of problem %s and its lockers turn a hand-in down: %w", ErrNotAllowed, problemID, err)
@@ -132,33 +131,137 @@ func (d *Desk) Reject(ctx context.Context, as Client, person, problemID, handin,
 		return TurnedDown{}, err
 	}
 	if onBranch {
-		// The desk's own write: a locker may not change the task. If it fails,
-		// the checker opens the task when it next looks at the branch.
-		_, err = d.Data.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: "tasks/" + task, Data: map[string]any{"status": "open"},
-			UpdateMask: []string{"status"}, IfVersion: &t.Version})
-		if err != nil && status(err) != http.StatusConflict {
-			slog.WarnContext(ctx, "turned down, but its task isn't open yet", "problem", problemID, "task", task, "handin", handin, "err", err)
-		}
+		d.reopen(ctx, problemID, t)
 	}
 	d.moved(problemID)
-	return TurnedDown{Handin: handin, Task: task, Patch: str(h.Data, "patch"), Rejected: Rejected{By: person, Reason: reason, At: at}}, nil
+	return turnedDown(h, no), nil
 }
 
-// rejections are the hand-ins on a spec of a task that passed and don't
-// count any more, oldest first.
-func (d *Desk) rejections(ctx context.Context, task, specHash string) ([]TurnedDown, error) {
+// turnedDown is a hand-in that doesn't count any more, for the reason in r.
+func turnedDown(h dataapi.Doc, r Rejected) TurnedDown {
+	return TurnedDown{Handin: lastSegment(h.Path), Task: str(h.Data, "task"), Patch: str(h.Data, "patch"), Rejected: r}
+}
+
+// rejection is what a person writes to turn a hand-in down.
+func rejection(h dataapi.Doc, r Rejected) dataapi.BatchWrite {
+	id := lastSegment(h.Path)
+	return dataapi.BatchWrite{Op: "create", Path: "rejections/" + id, Data: map[string]any{"problem": str(h.Data, "problem"), "task": str(h.Data, "task"),
+		"handin": id, "specHash": str(h.Data, "specHash"), "by": r.By, "reason": r.Reason, "createdAt": stamp(r.At)}}
+}
+
+// reopen puts a task back on the desk that was done with work on the problem's
+// branch, once that doesn't count any more. The desk writes it itself, since a
+// locker may not change a task. If that fails, the checker opens the task when it
+// next looks at the branch.
+func (d *Desk) reopen(ctx context.Context, problemID string, task dataapi.Doc) {
+	_, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: task.Path, Data: map[string]any{"status": "open"},
+		UpdateMask: []string{"status"}, IfVersion: &task.Version})
+	if err != nil && status(err) != http.StatusConflict {
+		slog.WarnContext(ctx, "its change doesn't count any more, but the task isn't open yet", "problem", problemID, "task", lastSegment(task.Path), "err", err)
+	}
+}
+
+// sentBack is what becomes of the changes that tests were brought against once a
+// person locks those.
+type sentBack struct {
+	// down are the changes that the lock turns down, since they count until then
+	// and fail the tests, and writes what records that.
+	down   []TurnedDown
+	writes []dataapi.BatchWrite
+	// done are the tasks that are done with one of them, and go back on the desk.
+	done []dataapi.Doc
+}
+
+// sendsBack says what a lock on tests that were brought against changes does to
+// those, where no says who turns them down and when. A lock that would lose work is
+// refused: the change is on the main branch by now, or another one has passed
+// instead.
+func (d *Desk) sendsBack(ctx context.Context, b *board, problemID string, against []card, no Rejected) (sentBack, error) {
+	var out sentBack
+	if len(against) == 0 {
+		return out, nil
+	}
+	branch, err := d.CollectsOn(ctx, problemID)
+	if err != nil {
+		return sentBack{}, err
+	}
+	of := func(task dataapi.Doc, newest bool) bool {
+		return newest && slices.ContainsFunc(against, func(c card) bool { return c.task == lastSegment(task.Path) })
+	}
+	passed, err := d.passed(ctx, problemID, of)
+	if err != nil {
+		return sentBack{}, err
+	}
+	readings, err := d.readings(ctx, b, problemID)
+	if err != nil {
+		return sentBack{}, err
+	}
+	for _, c := range against {
+		task := b.tasks[c.task]
+		switch s := str(task.Data, "status"); {
+		case awaitsRelease(task, branch):
+			out.done = append(out.done, task)
+		case s == "closed":
+			return sentBack{}, fmt.Errorf("task %s is closed, so nobody makes another change for it: open it again first, or leave card %s", c.task, c.id)
+		case s != "open":
+			return sentBack{}, fmt.Errorf("the work on task %s is on the main branch already: add an item for what the tests on card %s show", c.task, c.id)
+		}
+		counts := slices.DeleteFunc(slices.Clone(passed), func(h Passed) bool { return h.Rejected != nil || lastSegment(h.Task.Path) != c.task })
+		if len(counts) == 0 {
+			continue // it was turned down before
+		}
+		handin := str(b.specs[c.spec].Data, "against")
+		i := slices.IndexFunc(counts, func(h Passed) bool { return lastSegment(h.Handin.Path) == handin })
+		if i < 0 {
+			return sentBack{}, fmt.Errorf("another change has passed for task %s since, hand-in %s, and nobody has tried the tests on card %s with it: turn that one down first, if it is wrong as well",
+				c.task, lastSegment(counts[0].Handin.Path), c.id)
+		}
+		why := "It fails tests that an agent brought against it."
+		for _, r := range readings[handin] {
+			if r.Test != nil && r.Test.Spec == c.spec {
+				why = "It fails tests that an agent brought with its objection: " + r.Says
+			}
+		}
+		no.Reason = head(why, maxWhy-1)
+		out.down, out.writes = append(out.down, turnedDown(counts[i].Handin, no)), append(out.writes, rejection(counts[i].Handin, no))
+	}
+	return out, nil
+}
+
+// Line are the hashes of a version of a task's tests and of those that it adds to,
+// the newest first: what a person found wrong with a change that passed one of them
+// is still wrong. The checker asks it with its own credentials.
+func (d *Desk) Line(ctx context.Context, spec dataapi.Doc) ([]string, error) {
+	out := []string{str(spec.Data, "hash")}
+	for str(spec.Data, "adds") != "" {
+		var err error
+		if spec, err = d.Data.Get(ctx, "specs/"+str(spec.Data, "adds")); err != nil {
+			return nil, err
+		}
+		out = append(out, str(spec.Data, "hash"))
+	}
+	return out, nil
+}
+
+// rejections are the hand-ins that passed a version of a task's tests, or one
+// that it adds to, and don't count any more, oldest first.
+func (d *Desk) rejections(ctx context.Context, task string, spec dataapi.Doc) ([]TurnedDown, error) {
 	docs, err := d.Data.Query(ctx, query.Query{Collection: "rejections", Where: []query.Filter{{Field: "task", Op: "==", Value: task}}})
+	if err != nil || len(docs) == 0 {
+		return nil, err
+	}
+	hashes, err := d.Line(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
-	docs = slices.DeleteFunc(docs, func(doc dataapi.Doc) bool { return str(doc.Data, "specHash") != specHash })
+	docs = slices.DeleteFunc(docs, func(doc dataapi.Doc) bool { return !slices.Contains(hashes, str(doc.Data, "specHash")) })
 	var out []TurnedDown
 	for id, r := range rejectedBy(docs) {
 		h, err := d.Data.Get(ctx, "handins/"+id)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, TurnedDown{Handin: id, Task: task, Patch: str(h.Data, "patch"), Rejected: *r})
+		out = append(out, turnedDown(h, *r))
 	}
 	slices.SortFunc(out, func(x, y TurnedDown) int { return cmp.Or(x.At.Compare(y.At), strings.Compare(x.Handin, y.Handin)) })
 	return out, nil

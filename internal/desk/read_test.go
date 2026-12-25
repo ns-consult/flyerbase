@@ -319,11 +319,11 @@ func TestTakesTheNextChange(t *testing.T) {
 // one that was turned down before.
 func TestReadingsOfWhatPassed(t *testing.T) {
 	ts := TaskStatus{Attempts: []Attempt{{Handin: "a1-1", Readings: make([]Reading, 3)}, {Handin: "a1-2", Readings: make([]Reading, 1)}}}
-	if n := ts.read(); n != 0 {
+	if n := len(ts.read()); n != 0 {
 		t.Errorf("a task that isn't done has %d", n)
 	}
 	ts.passing = &dataapi.Doc{Path: "handins/a1-2"}
-	if n := ts.read(); n != 1 {
+	if n := len(ts.read()); n != 1 {
 		t.Errorf("a task whose second change passed has %d; want 1", n)
 	}
 }

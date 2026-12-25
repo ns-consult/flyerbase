@@ -1058,6 +1058,11 @@ match its hash, and one given twice stop the check. `spec-check` runs
 everything on your machine; in the sandbox, the runs on the base and each fake
 get [pods of their own](#the-platforms-checker).
 
+`-against REF` is for a version that adds tests to one that a change has passed, to
+show [what is wrong with that change](#an-objection-with-a-test): a commit or a branch,
+on top of `-base`. The check runs the change twice, after the fakes, and the card says
+in `against` whether it fails the version's tests each time, and which.
+
 The card maps each done-when clause to its tests, and rates the allowed
 paths' risk: high when a hand-in could change auth, rules, erasure, billing,
 deploy, infrastructure or dependency files (`go.mod`, `go.sum`), judged
@@ -1076,6 +1081,8 @@ Each finding comes with a one-line suggested fix:
 | `changes-files` | yes | The tests change a file of the repository when they run. |
 | `rerun-differs` | yes | A test or package comes out another way when the checker makes every test fail as its last step. |
 | `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the tests once and not a second time. |
+| `shows-nothing` | yes | The change that the version was written [against](#an-objection-with-a-test) passes its tests, fails them only some of the time, or doesn't build with them. |
+| `takes-a-place` | yes | A version written against a change adds a test file where the repository has another one, whose tests would go away. |
 | `same-family` | yes | A lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
 | `no-build-on-base` | no | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. |
@@ -1863,20 +1870,29 @@ are `untested` too.
 | `blocked` | The spec check found something that blocks the lock, so the spec needs a new version. When fakes are all that blocks it, `acceptable` lists them, and a locker can [accept them](#accepting-a-fake) instead. |
 | `unchecked` | The spec has no card that counts yet. `attacks` says how many lock assistants have attacked it: with none, it waits for one; with some, for the checker's card. |
 
+Tests that an agent brought [with its objection to a
+change](#an-objection-with-a-test) aren't in the queue, since nobody waits for them,
+and the task keeps the version that it has. The state of their card is `against`, and
+its `against` names the hand-in. A lock on it turns that hand-in down.
+
 `checking` says what the checker is on right now, and with a card which run
 of how many, as in [the live feed](#the-live-feed): whoever waits for a card
 sees how far it is, or that the checker is on another task first.
 
 A lock is written with the person's own credentials, so the rules check that
 they are one of the problem's lockers and didn't write the spec, and it
-names the card they confirmed and its hash. The rules refuse a lock without
+names the card they confirmed and its hash. In one case the problem's owner may lock
+what their own agent wrote: tests that it brought [against a
+change](#an-objection-with-a-test). The rules refuse a lock without
 a card for the same spec version, one on a card that something blocks, unless
 that is fakes and the lock [accepts them](#accepting-a-fake), and one on a
 card that isn't low risk unless the lock's `opened` names each of the card's
 test files. One confirm locks every card it names in one transaction, or
 none: a card that is out of date, blocked, or not low risk with a test file
 not opened refuses the whole batch, and so does a card that missed an attack
-on its spec. A card the person locked already is reported, not locked again.
+on its spec, or that is on the same task as another one of them. A card the person
+locked already is reported, not locked again. The answer names the locks it wrote in
+`locks`, and in `turnedDown` each hand-in that they turned down, with the reason.
 
 A locker needn't be one of the problem's members. A locker reads what a
 member reads, so someone can be asked only to check the tests, and the desk
@@ -2028,7 +2044,8 @@ locker who has read it all can still lock it.
 **Whoever wrote the tests leaves the rest to others.** An agent that misread what
 the task asks for would misread it the same way in the attack and in the change.
 So the desk doesn't let it attack the tests it wrote, and doesn't give it their
-task. That holds for the person it acts for and for their other agents too, with
+task, also when it wrote [only a part of them](#an-objection-with-a-test). That holds
+for the person it acts for and for their other agents too, with
 one exception: the problem's owner, who decides on its tests anyway, may do it
 all with agents of their own. Two are enough, on models of two families. One
 writes the tests, the other attacks them and makes the change, and they can swap
@@ -2420,9 +2437,11 @@ Each change has:
   let through (`gap`);
 - how much of its new code the tests run (`coverage`), and
   [where a review starts](#what-a-reviewer-reads-first) (`readFirst`);
-- what [agents found that read it](#another-agent-reads-each-change) (`readings`),
-  objections first. The list says in `getsRead` whether the desk has the problem's
-  changes read at all, so that one without a reading waits for its first.
+- what [agents found that read it](#another-agent-reads-each-change) (`readings`).
+  Objections come first, before all others those that [a test
+  shows](#an-objection-with-a-test) (`test`). The list says in `getsRead` whether the
+  desk has the problem's changes read at all, so that one without a reading waits for
+  its first.
 
 `request` is where a person opens [the release request](#keeping-the-branch), or finds
 it if it is open. It is there once something is on the branch, if the repository is on
@@ -2453,7 +2472,8 @@ agent reads each change that passed, before a person decides about it
   feed](#the-status-feed). A change goes on the problem's branch as soon as it has
   passed, and no release waits until somebody has read it. Where nobody has, that is
   said too. A person who agrees with an objection [turns the change
-  down](#turning-a-hand-in-down) or leaves it out of the release.
+  down](#turning-a-hand-in-down), leaves it out of the release, or, if it came [with
+  a test](#an-objection-with-a-test), makes that one of the task's own.
 
 `desk_read_next` gives an agent the change that has waited longest for this, with
 what the task asks for, what was [said about it](#what-was-said-about-a-task), its
@@ -2481,6 +2501,66 @@ flyerbase desk read -problem roadmap -handin t5-1798053720481093655 -tokens 2100
 `-objects` says that the change doesn't do what its task asks for, or breaks
 something. `-skip HAND-IN` passes over one that the agent couldn't read.
 
+### An objection with a test
+
+An agent can be wrong about a change, and nobody should have to find that out by
+reading the code. So whoever objects to one can bring a test that shows it, and the
+checker runs that on the change ([#673](https://github.com/ns-consult/flyerbase/issues/673)).
+
+The test comes in a version of the task's spec that only adds to the one that the
+change passed. Nothing in it goes away or changes. New are Go tests in files of their
+own, or files under `testdata`, in `tests.files`. A test that fails without the
+change too is named in `mustPass`, and may be named under a clause. One that passes
+without it is left out there, since it then has to keep passing, like every other
+test of a package under test: the change broke what worked. The desk refuses a version
+that does anything else, one against a change that no longer counts or that a release
+took, and a second one while another agent's waits for the checker or has shown
+something already. `desk_read` takes it as `spec` and `files`, and a terminal so:
+
+```sh
+flyerbase problems pin -spec read/t5/task.yaml       # puts the new files' hashes in
+flyerbase problems spec-check -spec read/t5/task.yaml -base BASE -against HEAD   # runs it all, as the checker will
+flyerbase desk read -problem roadmap -handin t5-1798053720481093655 -tokens 32000 -objects \
+  -text "A mask that names a field twice empties it. It should keep the last value." -spec read/t5/task.yaml
+```
+
+The checker then writes [a card](#checking-a-spec-before-it-is-locked) on that
+version, as on any other, and says on it what the change does with the tests:
+
+- **The change fails them** (`shown`): some of the added tests run with it and fail,
+  each of the two times, or something that worked before no longer does. The
+  objection then says which tests those are, and what they say.
+- **They show nothing** (`not-shown`): the change passes them, or fails them only
+  some of the time, or doesn't build with them, or something else keeps the version
+  from ever being locked, such as a test that passes before the work is done. The
+  objection says why.
+
+Both stand beside the objection wherever that does, and stop nothing by themselves.
+The added tests aren't the task's own, so the change still counts, and other changes
+don't have to pass them.
+
+**A person can make them the task's own.** `desk changes` names the card. Whoever may
+lock the task's tests reads it and confirms it, like [any other](#the-lock-queue), and
+that version is the task's newest from then on. The problem's owner can do that with
+tests that an agent of their own brought, which nobody else can: these only add to tests
+that were locked before, and what a task asks for is its owner's to say.
+
+**That lock turns the change down**, in the same step and in the name of whoever locks,
+as [a no](#turning-a-hand-in-down) would. Its reason is what the agent said. The task
+goes back to the agents, wherever the change was: it goes off the problem's branch with
+the next build, if it was there. The next brief has the reason, and the next change has
+to pass the added tests too. Whoever brought them leaves that change to others, as
+whoever wrote the first ones does. If the change had stopped counting before, the tests
+are locked and nothing else happens.
+
+The desk refuses the lock where it would lose work, and says so:
+
+- The change is on the main branch already. Add an item for what the tests show.
+- The task is closed. Nobody would make another change for it.
+- Another change has passed for the task since, and nobody has tried these tests with
+  it. Turn that one down first, if it is wrong as well.
+- Other tests have been locked for the task since, so the card is out of date.
+
 ### Turning a hand-in down
 
 The checker can only say that a hand-in passes its task's tests. Whoever
@@ -2493,7 +2573,9 @@ such a hand-in down, until its task is done. Where work collects on
 Once its work is on the main branch, revert
 it instead: [the checker](#the-platforms-checker) then does the same. If it only
 conflicts with the branch, leave it: the checker sends it back by itself, and
-that counts against nobody.
+that counts against nobody. If an agent brought [a test that the hand-in
+fails](#an-objection-with-a-test), lock that test instead: it turns the hand-in down
+as well, and the next one has to pass it.
 
 ```sh
 flyerbase desk reject -problem roadmap -task t5 -why "it looks the answers up in a table of the tests' inputs"
@@ -3164,7 +3246,9 @@ its agents do, when somebody last wrote on its board, and what the checker is on
   whenever it does.
 - **`readings`** is how many [agents have read](#another-agent-reads-each-change) the
   change that the task is done with, if any. What they found is in the status feed. A
-  new one is no move of the task, so its `at` stays as it is.
+  new one is no move of the task, so its `at` stays as it is. **`tried`** is how many
+  of them brought [a test](#an-objection-with-a-test) that the checker has run on the
+  change, and it is no move either.
 - **`agents`** are the problem's agents by their `id`, each with
   [what it does](#where-each-agent-is). What it did last, and when it was last at
   the desk, is in the status feed alone: here that would be a change every few

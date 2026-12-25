@@ -61,7 +61,9 @@ entity Task in [Collection] = {
 // and the holdout's reference. writer is the person who wrote it or whose
 // agent did; a house agent's spec has no writer, only agent. model is the
 // drafting agent's revision, the model it ran. A new version is a new
-// spec.
+// spec. One that an agent brought with its objection to a change that it read
+// says against which hand-in (issue #673), and adds is the version that this
+// one passed, which it only adds to.
 entity Spec in [Collection] = {
   problem: Problem,
   task: Task,
@@ -69,6 +71,8 @@ entity Spec in [Collection] = {
   writer?: User,
   agent?: Agent,
   model?: String,
+  against?: Handin,
+  adds?: Spec,
 };
 
 // locks/{id}: a person's yes to one spec version. The checker only checks
@@ -243,8 +247,9 @@ entity Rejection in [Collection] = {
 // readings/{handin}-{key}: what an agent found when it read a change that had
 // passed (issue #673). It runs a model of another family than whoever made
 // the change, which has a makerModel unless that was a person by themselves.
-// person is whom the agent works for. Only the desk writes one, and nobody
-// changes it.
+// person is whom the agent works for, and spec the version of the task's tests
+// that it brought to show what it objects to. Only the desk writes one, and
+// nobody changes it.
 entity Reading in [Collection] = {
   problem: Problem,
   task: Task,
@@ -255,6 +260,8 @@ entity Reading in [Collection] = {
   family: String,
   makerModel?: String,
   makerFamily?: String,
+  objects?: Bool,
+  spec?: Spec,
 };
 
 // holdouts/{id}: a task's hidden tests (issue #345): the holdout file and

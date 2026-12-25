@@ -47,6 +47,14 @@
       "type": "string",
       "maxLength": 200
     },
+    "against": {
+      "type": "string",
+      "description": "The hand-in that it was written against: an agent that read its change brought this version with an objection, to show what is wrong with it. It is one of the task's own versions only once it is locked."
+    },
+    "adds": {
+      "type": "string",
+      "description": "Then, the version that the hand-in passed. This one only adds tests to that."
+    },
     "createdAt": {
       "type": "string",
       "format": "date-time"

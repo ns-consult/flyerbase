@@ -74,6 +74,17 @@ func (c *Card) Summary() string {
 			return fmt.Sprintf("    %s: %s", fakeLabel(f.Attack, f.Name), how)
 		})
 	}
+	if a := c.Against; a != nil {
+		how := "PASSES its tests"
+		switch {
+		case a.Fails:
+			how = fmt.Sprintf("fails the %s gate each time: %s", a.Gate, a.Detail)
+		case a.Gate != "":
+			how = fmt.Sprintf("shows nothing, by the %s gate: %s", a.Gate, a.Detail)
+		}
+		line("the change that it was written against, hand-in %s:", a.Handin)
+		line("    %s", how)
+	}
 	if len(c.Assistants) > 0 {
 		line("lock assistants:")
 		rows(&b, len(c.Assistants), func(i int) string {

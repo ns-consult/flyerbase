@@ -50,6 +50,16 @@ forbid (
 )
 unless { principal is Workload && principal.roles.contains("desk") };
 
+// Tests that it brings along show what it objects to, so there has to be
+// something.
+@id("reading-tests-need-an-objection")
+forbid (
+  principal,
+  action == Action::"create",
+  resource is Reading
+)
+when { resource has spec && !(resource has objects && resource.objects) };
+
 // Whoever made a change doesn't read it, and neither does another agent of
 // theirs: they would look at their own work. The problem's owner decides about
 // the release anyway, so an agent of theirs may read what another of them made.

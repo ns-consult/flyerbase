@@ -483,6 +483,57 @@ func TestProblemsSpecCheckCmd(t *testing.T) {
 	}
 }
 
+// Whoever objects to a change sees whether it fails the test that they added to
+// show it.
+func TestProblemsSpecCheckAgainst(t *testing.T) {
+	repo, spec := problemsFixture(t)
+	const more = "package calc\n\nimport \"testing\"\n\nfunc TestFive(t *testing.T) {\n\tif got := Double(5); got != 10 {\n\t\tt.Fatalf(\"Double(5) = %d, want 10\", got)\n\t}\n}\n"
+	sum := sha256.Sum256([]byte(more))
+	body := strings.Replace(cliSpec(), "    mustPass:\n", "    - path: calc/five_test.go\n      source: tests/five_test.go\n      sha256: "+hex.EncodeToString(sum[:])+"\n    mustPass:\n", 1)
+	body = strings.Replace(body, "[TestDouble]", "[TestDouble, TestFive]", 1)
+	if err := errors.Join(os.WriteFile(spec, []byte(body), 0o644), os.WriteFile(filepath.Join(filepath.Dir(spec), "tests", "five_test.go"), []byte(more), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	for branch, result := range map[string]string{"hard-coded": "8", "right": "2 * n"} {
+		if err := os.WriteFile(filepath.Join(repo, "calc", "calc.go"), []byte("package calc\n\nfunc Double(n int) int { return "+result+" }\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"checkout", "-q", "-b", branch}, {"commit", "-q", "-a", "-m", branch}, {"checkout", "-q", "main"}} {
+			cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+	}
+	check := func(ref string) (card problems.Card, says string, err error) {
+		t.Helper()
+		var out, errb bytes.Buffer
+		if err = problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-base", "main", "-runs", "1", "-against", ref}, nil, &out, &errb); err != nil && !errors.Is(err, errNotLockable) {
+			return card, errb.String(), err
+		}
+		if err := json.Unmarshal(out.Bytes(), &card); err != nil {
+			t.Fatal(err, out.String())
+		}
+		return card, errb.String(), err
+	}
+	card, says, err := check("hard-coded")
+	if err != nil || !card.Lockable || card.Against == nil || !card.Against.Fails || card.Against.Handin != "hard-coded" {
+		t.Fatalf("%v, card %+v", err, card)
+	}
+	if want := "the change that it was written against, hand-in hard-coded:\n    fails the must-pass gate each time: "; !strings.Contains(says, want) || !strings.Contains(says, "TestFive") {
+		t.Errorf("the summary doesn't say %q:\n%s", want, says)
+	}
+	if card, says, err = check("right"); !errors.Is(err, errNotLockable) || card.Lockable || card.Against == nil || card.Against.Fails {
+		t.Fatalf("a right change: %v, card %+v", err, card)
+	}
+	if want := "BLOCKS The change that this version was written against, hand-in right, passes its tests."; !strings.Contains(says, want) {
+		t.Errorf("the summary doesn't say %q:\n%s", want, says)
+	}
+	if _, _, err := check("none"); err == nil || !strings.Contains(err.Error(), "head none") {
+		t.Errorf("a change that there isn't: %v", err)
+	}
+}
+
 // Whoever writes the tests sees what they leave open, from a right fix.
 func TestProblemsWeakSpotsCmd(t *testing.T) {
 	repo, spec := problemsFixture(t)

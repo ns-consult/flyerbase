@@ -62,6 +62,51 @@ forbid (
 )
 when { !(principal has onBehalfOf) && resource has writer };
 
+// An agent that reads a change which passed can bring a version that shows what
+// is wrong with it (issue #673). The desk writes that one, in the agent's name,
+// once it has checked that the agent may read the change and that the version only
+// adds to the one that the change passed. The task can be done by then: the
+// change waits on the problem's branch, and no release has taken it yet.
+@id("spec-against-create-desk")
+permit (
+  principal is Workload,
+  action == Action::"create",
+  resource is Spec
+)
+when {
+  principal.roles.contains("desk") && resource.problem has lockAfterAttacks &&
+  resource has agent && resource has model && resource has against && resource has adds &&
+  resource.against.problem == resource.problem && resource.against.task == resource.task &&
+  resource.against has verified && resource.against.verified &&
+  resource.adds.task == resource.task && resource.adds.hash == resource.against.specHash &&
+  resource.task.problem == resource.problem && !(resource.task has released) &&
+  (resource.task.status == "open" || (resource.task.status == "done" && resource.problem has branch))
+};
+
+@id("spec-against-desk-only")
+forbid (
+  principal,
+  action == Action::"create",
+  resource is Spec
+)
+when { resource has against || resource has adds }
+unless { principal is Workload && principal.roles.contains("desk") };
+
+// Whoever made a change doesn't write the tests that it is judged by, as in
+// readings.cedar.
+@id("spec-against-not-the-maker")
+forbid (
+  principal,
+  action == Action::"create",
+  resource is Spec
+)
+when {
+  resource has against &&
+  ((resource has agent && resource.against has agent && resource.against.agent == resource.agent) ||
+   (resource has writer && resource.against has author && resource.against.author == resource.writer &&
+    resource.problem.owner != resource.writer))
+};
+
 @id("agent-read-spec")
 permit (
   principal is Agent,

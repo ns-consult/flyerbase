@@ -1460,6 +1460,10 @@ rules:
       // that blocks it but fakes its locker accepts, and a high-risk spec, or one
       // with such fakes, only after its locker opened each of its test files.
       //
+      // The problem's owner may lock what their own agent wrote in one case: tests
+      // that it brought against a change (specs.cedar). Those only add to tests that
+      // were locked before, and what a task asks for is its owner's to say.
+      //
       // Where the problem's owner sets lockAfterAttacks (issue #668), the desk
       // locks a spec by itself and in nobody's name: once an attack finds nothing
       // that gets past its tests, or after that many attacks.
@@ -1495,7 +1499,8 @@ rules:
         action == Action::"create",
         resource is Lock
       )
-      when { resource.spec has writer && resource.spec.writer == principal };
+      when { resource.spec has writer && resource.spec.writer == principal }
+      unless { resource.spec has against && resource.problem.owner == principal };
 
       // The desk's own lock counts how many versions of the task's tests have been
       // attacked, this one included.
@@ -1892,6 +1897,16 @@ rules:
         resource is Reading
       )
       unless { principal is Workload && principal.roles.contains("desk") };
+
+      // Tests that it brings along show what it objects to, so there has to be
+      // something.
+      @id("reading-tests-need-an-objection")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Reading
+      )
+      when { resource has spec && !(resource has objects && resource.objects) };
 
       // Whoever made a change doesn't read it, and neither does another agent of
       // theirs: they would look at their own work. The problem's owner decides about
@@ -2304,8 +2319,10 @@ rules:
         handin: Handin,
         makerFamily?: String,
         makerModel?: String,
+        objects?: Bool,
         person?: User,
         problem: Problem,
+        spec?: Spec,
         specHash: String,
         task: Task
       };
@@ -2334,6 +2351,8 @@ rules:
       };
 
       entity Spec in Collection {
+        adds?: Spec,
+        against?: Handin,
         agent?: Agent,
         hash: String,
         model?: String,
@@ -2521,6 +2540,51 @@ rules:
         resource is Spec
       )
       when { !(principal has onBehalfOf) && resource has writer };
+
+      // An agent that reads a change which passed can bring a version that shows what
+      // is wrong with it (issue #673). The desk writes that one, in the agent's name,
+      // once it has checked that the agent may read the change and that the version only
+      // adds to the one that the change passed. The task can be done by then: the
+      // change waits on the problem's branch, and no release has taken it yet.
+      @id("spec-against-create-desk")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Spec
+      )
+      when {
+        principal.roles.contains("desk") && resource.problem has lockAfterAttacks &&
+        resource has agent && resource has model && resource has against && resource has adds &&
+        resource.against.problem == resource.problem && resource.against.task == resource.task &&
+        resource.against has verified && resource.against.verified &&
+        resource.adds.task == resource.task && resource.adds.hash == resource.against.specHash &&
+        resource.task.problem == resource.problem && !(resource.task has released) &&
+        (resource.task.status == "open" || (resource.task.status == "done" && resource.problem has branch))
+      };
+
+      @id("spec-against-desk-only")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Spec
+      )
+      when { resource has against || resource has adds }
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      // Whoever made a change doesn't write the tests that it is judged by, as in
+      // readings.cedar.
+      @id("spec-against-not-the-maker")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Spec
+      )
+      when {
+        resource has against &&
+        ((resource has agent && resource.against has agent && resource.against.agent == resource.agent) ||
+         (resource has writer && resource.against has author && resource.against.author == resource.writer &&
+          resource.problem.owner != resource.writer))
+      };
 
       @id("agent-read-spec")
       permit (

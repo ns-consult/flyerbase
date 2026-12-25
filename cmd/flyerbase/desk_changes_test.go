@@ -67,6 +67,12 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 			read.Readings = []desk.Reading{{Holder: "alice", Agent: "client:antigravity:alice", Model: "gemini-3-pro", Seat: desk.SeatOwn, Objects: true, Says: "Wrong for -3:\nit \x1b[2Jis 6."},
 				{Holder: "agent:house", Agent: "house", Model: "gpt-5.1", Seat: desk.SeatHouse, WroteTests: true, Says: "Fine."}}
 			out.Changes, out.GetsRead = []desk.Change{read, bare}, true
+		case "tested":
+			read := bare
+			for _, brought := range []desk.Brought{{Card: "c7", Result: desk.TestsShow, Detail: "./calc TestThree: got 6\x1b[2J,\nwant -6"}, {Result: desk.TestsShowNothing, Detail: "It passes them."}, {}} {
+				read.Readings = append(read.Readings, desk.Reading{Agent: "client:antigravity:alice", Model: "gemini-3-pro", Seat: desk.SeatOwn, Objects: true, Says: "Wrong for -3.", Test: &brought})
+			}
+			out.Changes, out.GetsRead = []desk.Change{read}, true
 		case "kept":
 			out = w.kept
 		}
@@ -128,6 +134,15 @@ func TestDeskChanges(t *testing.T) {
 		"  house (house, gpt-5.1), which also wrote its tests, read it and has no objection: Fine.\n"+
 		"\nc1  One\n"+byline+"  No other agent has read it yet.\n" {
 		t.Errorf("where agents read the changes it prints\n%s", read)
+	}
+	// And what the checker made of the tests that they brought.
+	const objects = "  antigravity (own, gemini-3-pro) read it and OBJECTS: Wrong for -3.\n"
+	if _, read, _ := strings.Cut(w.must("changes", "-problem", "tested"), "\n\n"); read != "c1  One\n"+byline+
+		objects+"    The change FAILS the tests that it brought, each time that the checker ran them: ./calc TestThree: got 6\uFFFD[2J,\n    want -6\n"+
+		"    This shows them, and how to make them the task's own: flyerbase desk card -card c7\n"+
+		objects+"    The tests that it brought show nothing: It passes them.\n"+
+		objects+"    The checker is yet to run the tests that it brought on the change.\n" {
+		t.Errorf("where they brought tests it prints\n%s", read)
 	}
 	var got desk.Changes
 	if err := json.Unmarshal([]byte(w.must("changes", "-problem", "collected", "-json")), &got); err != nil || len(got.Changes) != 2 || len(got.Changes[0].ReadFirst) != 7 || got.Last.Commit != "5762dea0c1b2" {

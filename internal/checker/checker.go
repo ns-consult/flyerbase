@@ -233,7 +233,9 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 // assistant's attack on it isn't on its newest card
 // (desk.Desk.WaitingForCards); the spec check runs with every attack on
 // it, and the fakes that earlier versions of it let through, on the head
-// of the branch, against which its hand-ins will be checked. A spec whose
+// of the branch, against which its hand-ins will be checked. One that was
+// written against a change runs that too, on the commit that it passed on: the
+// branch may have the change by now. A spec whose
 // check couldn't run is logged and tried again later, as a hand-in is; the
 // error is the first problem that couldn't be read at all. One that stops
 // waiting for its card gets none.
@@ -357,16 +359,20 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait) (bo
 	if err != nil {
 		return false, err
 	}
-	base, err := repo.Head(ctx)
+	j := SpecJob{Spec: spec, Repo: repo.Dir, Fakes: cw.Earlier, Attacks: cw.Attacks, Step: w.says(ctx, problem, task, desk.ForCard)}
+	if j.Base, err = repo.Head(ctx); err != nil {
+		return false, err
+	}
+	if cw.Against != nil {
+		if j.Base, j.Against, err = repo.passed(ctx, *cw.Against); err != nil {
+			return false, err
+		}
+	}
+	card, err := w.specCheck(ctx, problem, cw, j)
 	if err != nil {
 		return false, err
 	}
-	card, err := w.specCheck(ctx, problem, cw, SpecJob{Spec: spec, Repo: repo.Dir, Base: base, Fakes: cw.Earlier, Attacks: cw.Attacks,
-		Step: w.says(ctx, problem, task, desk.ForCard)})
-	if err != nil {
-		return false, err
-	}
-	if err := cardFor(card, spec, base, cw); err != nil {
+	if err := cardFor(card, j, cw); err != nil {
 		return false, err
 	}
 	p, data, err := desk.CardDoc(*card, id, w.now())
@@ -393,18 +399,22 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait) (bo
 	return true, nil
 }
 
-// cardFor checks the runner's card is the spec check of spec on base that cw
-// waits for. The desk takes a card that misses an attack or a fake of an
-// earlier version for no card, so the spec would wait for its card again.
-func cardFor(c *problems.Card, spec problems.Loaded, base string, cw desk.CardWait) error {
+// cardFor checks the runner's card is the spec check j that cw waits for. The
+// desk takes a card that misses an attack, a fake of an earlier version or the
+// change that the spec was written against for no card, so the spec would wait
+// for its card again.
+func cardFor(c *problems.Card, j SpecJob, cw desk.CardWait) error {
+	spec := j.Spec
 	switch {
 	case c == nil:
 		return errors.New("the runner returned no card")
 	case c.Problem != spec.Spec.Problem || c.Task != spec.Metadata.Name || c.Spec.SHA256 != spec.SHA256:
 		return fmt.Errorf("the runner's card is for problem %s task %s spec %.12s, not problem %s task %s spec %.12s",
 			c.Problem, c.Task, c.Spec.SHA256, spec.Spec.Problem, spec.Metadata.Name, spec.SHA256)
-	case c.Base != base:
-		return fmt.Errorf("the runner's card is on base %.12s, not %.12s", c.Base, base)
+	case c.Base != j.Base:
+		return fmt.Errorf("the runner's card is on base %.12s, not %.12s", c.Base, j.Base)
+	case (c.Against == nil) != (j.Against == nil), c.Against != nil && (c.Against.Handin != j.Against.Name || c.Against.Patch != sha(string(j.Against.Patch))):
+		return errors.New("the runner's card doesn't say what the change did that the spec was written against")
 	}
 	for _, a := range cw.Attacks {
 		if !slices.ContainsFunc(c.Assistants, func(x problems.AssistantCheck) bool { return x.Attack == a.ID && x.Hash == a.Hash }) {
@@ -862,7 +872,7 @@ func (c *handinCheck) loadSpec(ctx context.Context) error {
 	if !locked {
 		return refuse(CheckSpec, "nobody has locked spec %.12s of task %s, so there is nothing agreed to check against", c.specHash, c.task)
 	}
-	if err := c.knowRejected(ctx); err != nil {
+	if err := c.knowRejected(ctx, *spec); err != nil {
 		return err
 	}
 	if c.spec, err = LoadSpec(filepath.Join(c.tmp, "spec"), str(spec.Data, "body"), spec.Data["files"]); err != nil {
@@ -899,17 +909,21 @@ func (c *handinCheck) knowAccepted(ctx context.Context, card string, patches []a
 	return nil
 }
 
-// knowRejected adds the changes of the hand-ins on the spec that passed and
-// that a person turned down or the branch reverted. Nothing was wrong with
-// one that only stopped fitting in with the rest of the branch: once that has
-// changed, the same change may be right.
-func (c *handinCheck) knowRejected(ctx context.Context) error {
+// knowRejected adds the changes of the hand-ins that passed the spec, or one that
+// it adds to, and that a person turned down or the branch reverted. Nothing was
+// wrong with one that only stopped fitting in with the rest of the branch: once
+// that has changed, the same change may be right.
+func (c *handinCheck) knowRejected(ctx context.Context, spec dataapi.Doc) error {
 	rejections, err := c.w.byTask(ctx, "rejections", c.task)
-	if err != nil {
+	if err != nil || len(rejections) == 0 {
 		return err
 	}
+	passed, err := (&desk.Desk{Data: c.w.Data}).Line(ctx, spec)
+	if err != nil {
+		return fmt.Errorf("the versions that spec %.12s adds to: %w", c.specHash, err)
+	}
 	for _, r := range rejections {
-		if str(r.Data, "specHash") != c.specHash || str(r.Data, "conflictsWith") != "" || r.Data["broke"] != nil {
+		if !slices.Contains(passed, str(r.Data, "specHash")) || str(r.Data, "conflictsWith") != "" || r.Data["broke"] != nil {
 			continue
 		}
 		id := str(r.Data, "handin")
