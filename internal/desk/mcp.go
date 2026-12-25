@@ -209,10 +209,12 @@ type HandinIn struct {
 
 // ReleaseIn gives a task back.
 type ReleaseIn struct {
-	Task   string `json:"task"`
-	Why    string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other: nobody gets the task until a new spec is locked), needs_other_task (you get it again once another task has merged), too_big (a person is asked to split it), out_of_time or other (your other agents may take over). If you had it to write its tests: unclear (it doesn't say enough to tell a right change from a wrong one) in place of spec_seems_wrong, and what you say holds for everyone"`
-	Note   string `json:"note,omitempty" jsonschema:"what the next one to take the task should know, or the person who has to decide something. With unclear it is your question, of at most 1000 characters: whoever reads the problem reads it, a person answers it on the board, and the task goes out again with the answer. If you asked with desk_say already and nobody has answered, leave it out, and that question stands"`
-	Tokens int64  `json:"tokens,omitempty" jsonschema:"the tokens you spent on this task, if something counts them for you: never guess"`
+	Task string `json:"task"`
+	Why  string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other: nobody gets the task until a new spec is locked), needs_other_task (you get it again once another task has merged), too_big (a person is asked to split it, or whether to make it in the parts that you name), out_of_time or other (your other agents may take over). If you had it to write its tests: unclear (it doesn't say enough to tell a right change from a wrong one) in place of spec_seems_wrong, and what you say holds for everyone"`
+	Note string `json:"note,omitempty" jsonschema:"what the next one to take the task should know, or the person who has to decide something. With unclear it is your question, of at most 1000 characters: whoever reads the problem reads it, a person answers it on the board, and the task goes out again with the answer. If you asked with desk_say already and nobody has answered, leave it out, and that question stands"`
+	// Parts are those of an item that is too big for one change.
+	Parts  []problems.Part `json:"parts,omitempty" jsonschema:"with too_big, if you had it to write its tests: the 2 to 6 tasks that you would make of it, in the order in which they can be done. Whoever decides about the problem says yes to them on its board, or what should be different"`
+	Tokens int64           `json:"tokens,omitempty" jsonschema:"the tokens you spent on this task, if something counts them for you: never guess"`
 }
 
 // CardIn names a lock card.
@@ -435,8 +437,9 @@ type HandinOut struct {
 // ReleaseOut is a task given back.
 type ReleaseOut struct {
 	Released bool `json:"released"`
-	// Question is what the caller asked with it, if the task was unclear.
-	Question string `json:"question,omitempty" jsonschema:"the id of your question on the problem's board, with unclear"`
+	// Question is what the caller asked with it, if the task was unclear, or if they
+	// named the parts that they would make it in.
+	Question string `json:"question,omitempty" jsonschema:"the id of your question on the problem's board, with unclear or parts"`
 }
 
 func (s *Server) instructions(people bool) string {
@@ -541,7 +544,15 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			if err != nil {
 				return nil, ReleaseOut{}, err
 			}
-			question, err := s.Desk.Release(ctx, c, in.Task, in.Why, in.Note, in.Tokens)
+			var question string
+			switch {
+			case len(in.Parts) == 0:
+				question, err = s.Desk.Release(ctx, c, in.Task, in.Why, in.Note, in.Tokens)
+			case in.Why != WhyTooBig:
+				err = fmt.Errorf("parts go with %s: leave them out, or give the task back for that", WhyTooBig)
+			default:
+				question, err = s.Desk.ReleaseInParts(ctx, c, in.Task, in.Note, in.Parts, in.Tokens)
+			}
 			return nil, ReleaseOut{Released: err == nil, Question: question}, err
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolLocks, Annotations: ro,

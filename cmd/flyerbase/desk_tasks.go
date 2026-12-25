@@ -19,6 +19,7 @@ var stateWords = map[string]string{
 	desk.StateLeased:   "leased",
 	desk.StateChecking: "being checked",
 	desk.StateVerified: "verified",
+	desk.StateInParts:  "made in parts",
 	desk.StateMerged:   "merged",
 	desk.StateClosed:   "closed",
 }
@@ -149,12 +150,71 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	if c := st.Checking; c != nil {
 		doing = append(doing, checkerLine(*c, st.At))
 	}
-	_, err := fmt.Fprint(d.stdout, section("Doing now", doing)+there+
+	_, err := fmt.Fprint(d.stdout, section("Too big for one change, so made in parts", partLines(st.Tasks))+section("Doing now", doing)+there+
 		section("Your hand-ins that failed their check", failed)+
 		section("Passed their check, and don't count any more", rejected)+
 		section("Waits for an agent to write its tests", tests)+
+		section("To be made in these parts, if somebody says yes", proposedLines(st.Tasks))+
 		section("Needs a person", needs))
 	return err
+}
+
+// proposedLines are the parts that whoever was to write the tests of an item would make
+// it in, with all that each asks for, while that waits for somebody's yes.
+func proposedLines(tasks []desk.TaskStatus) []string {
+	var out []string
+	for _, ts := range tasks {
+		if ts.Split == nil || ts.Split.Agreed != nil {
+			continue
+		}
+		out = append(out, fmt.Sprintf("  %s  %s", printable(ts.Task, false), printable(ts.Title, false)))
+		for i, p := range ts.Split.Parts {
+			after := ""
+			if len(p.After) > 0 {
+				var ns []string
+				for _, n := range p.After {
+					ns = append(ns, strconv.Itoa(n))
+				}
+				after = " (after " + listed(ns) + ")"
+			}
+			out = append(out, fmt.Sprintf("      %d. %s%s", i+1, printable(p.Title, false), after),
+				"         "+strings.ReplaceAll(strings.TrimSpace(printable(p.Wants, true)), "\n", "\n         "))
+		}
+	}
+	return out
+}
+
+// partLines say of each item that is made in parts, and isn't done yet, where those
+// stand and which wait for others.
+func partLines(tasks []desk.TaskStatus) []string {
+	byID := map[string]desk.TaskStatus{}
+	for _, ts := range tasks {
+		byID[ts.Task] = ts
+	}
+	var out []string
+	for _, ts := range tasks {
+		if ts.State != desk.StateInParts {
+			continue
+		}
+		out = append(out, fmt.Sprintf("  %s  %s", printable(ts.Task, false), printable(ts.Title, false)))
+		for _, id := range ts.Parts {
+			part := byID[id]
+			is := stateWord(part.State)
+			if len(part.WaitsFor) > 0 {
+				is = "waits for " + printable(listed(part.WaitsFor), false)
+			}
+			out = append(out, fmt.Sprintf("      %s: %s", printable(id, false), is))
+		}
+	}
+	return out
+}
+
+// listed names some things in a sentence: a, b and c.
+func listed(names []string) string {
+	if n := len(names); n > 1 {
+		return strings.Join(names[:n-1], ", ") + " and " + names[n-1]
+	}
+	return strings.Join(names, "")
 }
 
 // section is a part of the list of tasks below its title, or "" if it has no

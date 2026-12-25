@@ -52,9 +52,11 @@ type Review struct {
 	Wants string `json:"wants,omitempty"`
 	// Said is what was said about the task on the problem's board, as in the
 	// brief of whoever makes its change.
-	Said     []Message `json:"said,omitempty"`
-	Spec     string    `json:"spec"`
-	SpecHash string    `json:"specHash"`
+	Said []Message `json:"said,omitempty"`
+	// Whole are the items that it is a part of, as in that brief.
+	Whole    []Whole `json:"whole,omitempty"`
+	Spec     string  `json:"spec"`
+	SpecHash string  `json:"specHash"`
 	// Writer and Agent are the person who wrote the spec, or whose agent
 	// did, and the agent that drafted it; WriterModel is that agent's
 	// model. WriterFamily and Family are the model families of the
@@ -121,7 +123,7 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 	mine, skipped, taken, whyNot, barred := 0, 0, 0, "", ""
 	for task, spec := range b.newest {
 		id := lastSegment(spec.Path)
-		if str(b.tasks[task].Data, "status") != "open" || len(b.locked[id]) > 0 || !b.wantsAttack(spec) {
+		if !b.wanted(task) || len(b.locked[id]) > 0 || !b.wantsAttack(spec) {
 			continue
 		}
 		if why := p.notIndependent(a, spec.Data, b.tasks[task].Data); why != "" {
@@ -212,7 +214,11 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 	if r.Earlier, err = b.toCatch(b.before(listed), readingAs(ctx, as)); err != nil {
 		return Review{}, err
 	}
-	if r.Said, err = d.saidOf(ctx, problem{id: r.Problem, owner: b.owner}, task); err != nil {
+	p := problem{id: r.Problem, owner: b.owner}
+	if r.Said, err = d.saidOf(ctx, p, task); err != nil {
+		return Review{}, err
+	}
+	if r.Whole, err = d.wholeOf(ctx, p, b.tasks[task]); err != nil {
 		return Review{}, err
 	}
 	if b.branch != nil {
@@ -481,6 +487,7 @@ func (r Review) Render() string {
 	s := r.spec.Spec
 	line("Asked for", indent(r.Wants))
 	w.WriteString(saidText(r.Said))
+	w.WriteString(wholeText(r.Whole))
 	line("Objective", s.Brief.Objective)
 	if len(s.Brief.DoneWhen) > 0 {
 		w.WriteString("Done when:\n")

@@ -205,10 +205,10 @@ func TestWhoSays(t *testing.T) {
 		}
 	}
 	for _, c := range []Caller{{Person: "mallory"}, {Person: "mallory", Agent: "client:claude-code:mallory"}, {Agent: "stranger"}, {Person: "lena"}} {
-		if got, err := w.desk.Say(ctx, c, "p1", Saying{Text: "Hello"}); !errors.Is(err, ErrNotAllowed) || got != (Said{}) {
+		if got, err := w.desk.Say(ctx, c, "p1", Saying{Text: "Hello"}); !errors.Is(err, ErrNotAllowed) || !reflect.DeepEqual(got, Said{}) {
 			t.Errorf("%s says %+v, %v", c, got, err)
 		}
-		if got, err := w.desk.CloseQuestion(ctx, c, "p1", "p1-1"); !errors.Is(err, ErrNotAllowed) || got != (Said{}) {
+		if got, err := w.desk.CloseQuestion(ctx, c, "p1", "p1-1"); !errors.Is(err, ErrNotAllowed) || !reflect.DeepEqual(got, Said{}) {
 			t.Errorf("%s closes %+v, %v", c, got, err)
 		}
 	}
@@ -309,7 +309,7 @@ func TestWriteToAnAgent(t *testing.T) {
 		w.advance(time.Second)
 		got, err := w.desk.Say(ctx, c.from, "p1", Saying{Text: "Do t1 next, please.", To: c.to, Task: "t1"})
 		if c.why != "" {
-			if err == nil || err.Error() != c.why || errors.Is(err, ErrNotAllowed) != (c.why == others) || got != (Said{}) {
+			if err == nil || err.Error() != c.why || errors.Is(err, ErrNotAllowed) != (c.why == others) || !reflect.DeepEqual(got, Said{}) {
 				t.Errorf("%s to %s: %+v, %v; want %q", c.from, c.to, got, err, c.why)
 			}
 			continue
@@ -353,12 +353,12 @@ func TestSayRefusals(t *testing.T) {
 		{"a task that isn't there", Saying{Text: "This.", Task: "nope"}, "problem p1 has no task nope"},
 		{"another problem's task", Saying{Text: "This.", Task: "pt1"}, "problem p1 has no task pt1"},
 	} {
-		if got, err := w.desk.Say(ctx, owner, "p1", c.s); err == nil || err.Error() != c.want || got != (Said{}) {
+		if got, err := w.desk.Say(ctx, owner, "p1", c.s); err == nil || err.Error() != c.want || !reflect.DeepEqual(got, Said{}) {
 			t.Errorf("%s: %+v, %v; want %q", c.name, got, err, c.want)
 		}
 	}
 	for _, id := range []string{note.ID, elsewhere.ID, "p1-1"} {
-		if got, err := w.desk.CloseQuestion(ctx, owner, "p1", id); err == nil || err.Error() != "problem p1 has no question "+id+": desk_status has its notes, with their ids" || got != (Said{}) {
+		if got, err := w.desk.CloseQuestion(ctx, owner, "p1", id); err == nil || err.Error() != "problem p1 has no question "+id+": desk_status has its notes, with their ids" || !reflect.DeepEqual(got, Said{}) {
 			t.Errorf("closing %s: %+v, %v", id, got, err)
 		}
 	}
@@ -395,7 +395,7 @@ func TestCloseQuestion(t *testing.T) {
 		w.advance(time.Minute)
 		got, err := w.desk.CloseQuestion(ctx, c.closer, "p1", q.ID)
 		if c.by == "" {
-			if !errors.Is(err, ErrNotAllowed) || err.Error() != who || got != (Said{}) {
+			if !errors.Is(err, ErrNotAllowed) || err.Error() != who || !reflect.DeepEqual(got, Said{}) {
 				t.Errorf("%s closes a question of %s: %+v, %v", c.closer, c.asker, got, err)
 			}
 			if _, err := w.desk.CloseQuestion(ctx, Caller{Person: "olivia"}, "p1", q.ID); err != nil {
@@ -535,7 +535,7 @@ func TestSayTooMuch(t *testing.T) {
 	w.advance(time.Minute)
 	want := "too many notes: you have written 20 on problem p1 within an hour, and the desk takes no more from one agent. It takes another at " +
 		stamp(start.Add(time.Hour+2*time.Second)) + ": put into that one what you have to say"
-	if got, err := w.desk.Say(ctx, bobsAgent, "p1", Saying{Text: "One more"}); !errors.Is(err, ErrTooMany) || err.Error() != want || got != (Said{}) {
+	if got, err := w.desk.Say(ctx, bobsAgent, "p1", Saying{Text: "One more"}); !errors.Is(err, ErrTooMany) || err.Error() != want || !reflect.DeepEqual(got, Said{}) {
 		t.Fatalf("one more: %+v, %v; want %q", got, err, want)
 	}
 	if got, err := w.desk.Say(ctx, bobsAgent, "p1", Saying{Text: "Note 3"}); err != nil || got.New {
@@ -558,7 +558,7 @@ func TestSayTooMuch(t *testing.T) {
 	}
 	w.advance(5 * time.Hour)
 	want = "too many notes: 5 of your questions on problem p1 are open, and the desk takes no more from one agent. Close one that you need no answer to any more"
-	if got, err := w.desk.Say(ctx, bobsAgent, "p1", Saying{Text: "And this?", Question: true}); !errors.Is(err, ErrTooMany) || err.Error() != want || got != (Said{}) {
+	if got, err := w.desk.Say(ctx, bobsAgent, "p1", Saying{Text: "And this?", Question: true}); !errors.Is(err, ErrTooMany) || err.Error() != want || !reflect.DeepEqual(got, Said{}) {
 		t.Fatalf("a sixth question: %+v, %v; want %q", got, err, want)
 	}
 	w.says(bobsAgent, "p1", Saying{Text: "Not a question."})
@@ -671,11 +671,11 @@ func TestSayGivesUp(t *testing.T) {
 		}
 		return false
 	}})
-	if got, err := busy.Say(ctx, bob, "p1", Saying{Text: "This.", Answers: q.ID}); err == nil || err.Error() != "others wrote at the same moment: send it again" || got != (Said{}) || n != tries {
+	if got, err := busy.Say(ctx, bob, "p1", Saying{Text: "This.", Answers: q.ID}); err == nil || err.Error() != "others wrote at the same moment: send it again" || !reflect.DeepEqual(got, Said{}) || n != tries {
 		t.Errorf("%d tries to answer: %+v, %v", n, got, err)
 	}
 	n = 0
-	if got, err := busy.CloseQuestion(ctx, bob, "p1", q.ID); err == nil || err.Error() != "question "+q.ID+" kept changing; try again" || got != (Said{}) || n != tries {
+	if got, err := busy.CloseQuestion(ctx, bob, "p1", q.ID); err == nil || err.Error() != "question "+q.ID+" kept changing; try again" || !reflect.DeepEqual(got, Said{}) || n != tries {
 		t.Errorf("%d tries to close: %+v, %v", n, got, err)
 	}
 }
@@ -752,7 +752,7 @@ func TestSayWithTheDataAPIDown(t *testing.T) {
 		{"the question, to close it", path("/notes/"), func(d *Desk) (Said, error) { return d.CloseQuestion(ctx, owner, "p1", q.ID) }},
 		{"writing, to close one", path("/v1/batch"), func(d *Desk) (Said, error) { return d.CloseQuestion(ctx, owner, "p1", q.ID) }},
 	} {
-		if got, err := c.do(w.through(&tap{refuse: c.refuse})); status(err) != http.StatusServiceUnavailable || got != (Said{}) {
+		if got, err := c.do(w.through(&tap{refuse: c.refuse})); status(err) != http.StatusServiceUnavailable || !reflect.DeepEqual(got, Said{}) {
 			t.Errorf("%s fails: %+v, %v", c.name, got, err)
 		}
 	}

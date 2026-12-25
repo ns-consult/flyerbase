@@ -55,6 +55,8 @@ entity Task in [Collection] = {
   status: String,              // "open" | "done" | "closed"
   released?: String,           // the main branch's commit that a release took its work there with
   lead?: Agent,                // the lead agent that planned it, if one did
+  partOf?: Task,               // the item that it is a part of, if that was too big for one change
+  after?: Set<Task>,           // the other parts of it that have to be there first
 };
 
 // specs/{id}: one version of a task's tests. hash covers the test files
@@ -200,7 +202,24 @@ entity Release in [Collection] = {
   problem: Problem,
   task: Task,
   holder: User,
+  agent?: Agent,
   reason: String,              // "done" | "gave-up" | "expired" | "revoked"
+};
+
+// splits/{release}: what somebody says about making an item in parts that is too big for
+// one change (issue #674). release is how whoever was to write its tests gave it back, with
+// the parts that they would make it in, and writerFamily the family of their model. An
+// agent says it, on a model of another family, for person, or person by themselves. Only
+// the desk writes one, and nobody changes it.
+entity Split in [Collection] = {
+  problem: Problem,
+  task: Task,
+  release: Release,
+  agent?: Agent,
+  person?: User,
+  family?: String,
+  writerFamily?: String,
+  agrees: Bool,
 };
 
 // handins/{id}: an attempt at a task: a patch checked against a locked
@@ -331,6 +350,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
   context: RequestContext,
 };

@@ -56,9 +56,9 @@ func (d *deskCLI) closeTask(args []string) error {
 		return fmt.Errorf("problem %s has no task %s", printable(st.Problem, false), printable(*task, false))
 	}
 	ts, name := st.Tasks[i], printable(*task, false)
-	verb, did, next := "Close", "Closed", "Nobody gets it any more. To open it again, use -open."
+	verb, did := "Close", "Closed"
 	if *open {
-		verb, did, next = "Open", "Opened", "It goes on from where it stood."
+		verb, did = "Open", "Opened"
 	}
 	if *open == (ts.State == desk.StateClosed) { // or there is nothing to ask
 		_, _ = fmt.Fprintf(d.stderr, "%s task %s of problem %s as %s:\n  %s\n", verb, name, printable(st.Problem, false), printable(person, false),
@@ -68,6 +68,9 @@ func (d *deskCLI) closeTask(args []string) error {
 		}
 		if !*open {
 			_, _ = fmt.Fprint(d.stderr, lost(st, ts))
+		}
+		if parts := partsToo(st, ts, *open); len(parts) > 0 {
+			_, _ = fmt.Fprintf(d.stderr, "\n  It is made in parts, and these go with it:\n%s\n", strings.Join(parts, "\n"))
 		}
 		if !*yes {
 			ok, err := d.ask(verb + " it? [y/N] ")
@@ -91,9 +94,43 @@ func (d *deskCLI) closeTask(args []string) error {
 	case !out.Changed:
 		_, err = fmt.Fprintf(d.stdout, "Task %s is %s already.\n", name, printable(out.Status, false))
 	default:
-		_, err = fmt.Fprintf(d.stdout, "%s task %s. %s\n", did, name, next)
+		and, next := "", "Nobody gets it any more. To open it again, use -open."
+		if *open {
+			next = "It goes on from where it stood."
+		}
+		if n := len(out.Parts); n > 0 {
+			and = fmt.Sprintf(", and with it %s", printable(listed(out.Parts), false))
+			next = strings.NewReplacer("gets it", "gets them", "open it", "open them", "It goes", "They go", "it stood", "they stood").Replace(next)
+		}
+		_, err = fmt.Fprintf(d.stdout, "%s task %s%s. %s\n", did, name, and, next)
 	}
 	return err
+}
+
+// partsToo are the lines for the parts of a task that the desk closes with it, or opens:
+// where each stands, and who has to stop.
+func partsToo(st desk.Status, ts desk.TaskStatus, open bool) []string {
+	of := map[string]string{}
+	for _, t := range st.Tasks {
+		of[t.Task] = t.PartOf
+	}
+	var out []string
+	for _, t := range st.Tasks {
+		up := t.PartOf
+		for up != "" && up != ts.Task {
+			up = of[up]
+		}
+		onMain := t.State == desk.StateMerged && len(t.Parts) == 0 && (st.Branch == "" || t.Released != nil)
+		if up == "" || onMain || open != (t.State == desk.StateClosed) {
+			continue
+		}
+		line := fmt.Sprintf("    %s  %s: %s", printable(t.Task, false), printable(t.Title, false), stateWord(t.State))
+		if h := t.Holder; h != nil {
+			line += fmt.Sprintf(". %s works on it, and has to stop", madeBy(desk.Attempt{Holder: h.Holder, Seat: h.Seat, Model: h.Model}))
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // lost says what becomes of the work on a task that its problem's owner closes:

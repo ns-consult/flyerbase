@@ -29,12 +29,13 @@ const (
 	StateLeased   = "leased"           // someone holds a live lease on it
 	StateChecking = "checking"         // a hand-in waits for its verdict
 	StateVerified = "verified"         // a hand-in passed the checker
+	StateInParts  = "in-parts"         // it is made in parts, and those aren't all done
 	StateMerged   = "merged"           // the task is done
 	StateClosed   = "closed"           // the task was closed without being done
 )
 
 // States are a task's states, in the order a map shows them.
-var States = []string{StateNoLock, StateOpen, StateLeased, StateChecking, StateVerified, StateMerged, StateClosed}
+var States = []string{StateNoLock, StateOpen, StateLeased, StateChecking, StateVerified, StateInParts, StateMerged, StateClosed}
 
 // Seat kinds: whose work an attempt is.
 const (
@@ -65,7 +66,8 @@ const (
 	NeedsOverAttempts = "over-attempts"
 	// NeedsSplit: an attempt gave the task back as too big, so the desk
 	// doesn't offer it to whoever did again, or whoever was to write its tests
-	// did, so it offers that to nobody.
+	// did, so it offers that to nobody. If they named the parts that they would
+	// make it in, a yes to the question that this has is enough.
 	NeedsSplit = "too-big"
 	// NeedsOtherTask: an attempt, or whoever was to write its tests, gave the
 	// task back because it needs another one first, and no other is left that
@@ -211,6 +213,19 @@ type TaskStatus struct {
 	// had them before. A task has one of them or a Holder, not both.
 	Writing *Holder   `json:"writing,omitempty"`
 	Writes  []Attempt `json:"writes,omitempty"`
+	// PartOf is the item that it is a part of, if that was too big for one change,
+	// and After the other parts of it that come first. WaitsFor are those that aren't
+	// done yet, and so keep everyone from working on it: of its own, and of the
+	// item's if that is a part as well.
+	PartOf   string   `json:"partOf,omitempty"`
+	After    []string `json:"after,omitempty"`
+	WaitsFor []string `json:"waitsFor,omitempty"`
+	// Parts are the tasks that it is made in, in their order. Nobody works on it
+	// itself then, and it is merged, and released, once all of them are. Split is who
+	// named them and who said yes, or how it would be made in parts while it waits for
+	// that yes.
+	Parts []string `json:"parts,omitempty"`
+	Split *Split   `json:"split,omitempty"`
 	// StartsFrom is the hand-in that whoever takes the task starts from: it
 	// passed, and only stopped merging since, or broke something on the
 	// problem's branch. Nothing on the task has passed after that, or been
@@ -239,12 +254,14 @@ type TaskStatus struct {
 	// toWrite is what is wrong with its tests that a new version fixes, while
 	// somebody writes one as well as before, and calledWrong who said that the
 	// locked ones are. Later says that whoever was to write them needs another
-	// task to merge first.
+	// task to merge first, or that other parts of its item have to.
 	toWrite     []Attention
 	calledWrong []seat
 	later       bool
 
 	created time.Time
+	// madeBy is who said yes to its item's parts, if it is one.
+	madeBy *Agreed
 	// passing is the hand-in that a verified or merged task was done with, and
 	// verdict the checker's on it, if one counts.
 	passing *dataapi.Doc
@@ -418,11 +435,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	p, now := problemOf(problemID, pd.Data), d.now()
-	b, err := d.board(ctx, p)
-	if err != nil {
-		return Status{}, err
-	}
-	tasks, agents, err := d.taskStatuses(ctx, c, p, b, now)
+	b, tasks, agents, err := d.standingFor(ctx, c, p, now)
 	if err != nil {
 		return Status{}, err
 	}
@@ -432,6 +445,9 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		st.Counts[s] = 0
 	}
 	for _, ts := range tasks {
+		if s := ts.Split; s != nil && ts.waitsForYes(s.Question) {
+			s.MayAgree = p.works(c) && p.agrees(c, s.Holder) == nil
+		}
 		st.Untold += ts.Untold
 		st.Counts[ts.State]++
 		if ts.forPerson() {
@@ -502,6 +518,11 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	releases, writes := map[string][]Release{}, map[string][]Release{}
 	for _, doc := range docs[1] {
 		r := releaseOf(doc)
+		if len(r.Parts) > 0 && b.agreed == nil {
+			if b.agreed, err = d.agreed(ctx, p.id); err != nil {
+				return nil, nil, err
+			}
+		}
 		of := releases
 		if r.For == ForTests {
 			of = writes
@@ -555,12 +576,28 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		ts.Tokens = spent(leases[id], ended) + attackTokens(attacks[id]) + readingTokens(b.readings, id)
 		ts.Untold = untold(ended, attacks[id], b.readings, id)
 		ts.State = ts.state(handins[id], verdicts)
+		if ts.PartOf, ts.After = str(t.Data, "partOf"), strs(t.Data, "after"); ts.PartOf != "" {
+			ts.madeBy = b.madeBy(id)
+		}
+		if ts.Status == "open" {
+			ts.WaitsFor = b.waitsFor(id)
+		}
+		if b.inParts(id) {
+			ts.Parts, ts.State = b.parts[id], StateInParts
+			if b.over(id) {
+				ts.State = StateMerged
+			}
+		}
 		ts.DoneAt = doneAt(ts, handins[id], verdicts)
 		if ts.Status == "open" && ts.State != StateVerified {
 			ts.StartsFrom = startsFrom(ts.SpecHash, handins[id], verdicts)
 		}
 		switch ts.State {
 		case StateOpen, StateNoLock:
+			if len(ts.WaitsFor) > 0 {
+				ts.later = true
+				break
+			}
 			tries := slices.DeleteFunc(slices.Clone(releases[id]), func(r Release) bool { return !r.tried(verdicts) })
 			ts.Attention = b.writersTurn(&ts, b.attention(ts, tries, p.maxAttempts, now), tries, writes[id], p, now)
 		case StateVerified:
@@ -575,6 +612,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 				ts.Released = &Released{Commit: c, At: timeOf(t.Data, "releasedAt")}
 			}
 		}
+		ts.Split = b.splitOf(ts, writes[id])
 		if ts.passing != nil {
 			ts.Approved = b.approved[lastSegment(ts.passing.Path)]
 			ts.Held = b.held(id, lastSegment(ts.passing.Path))
@@ -592,6 +630,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	slices.SortFunc(out, func(x, y TaskStatus) int {
 		return cmp.Or(x.created.Compare(y.created), strings.Compare(x.Task, y.Task))
 	})
+	gather(out)
 	return out, agents(p.id, there, out, now), nil
 }
 
@@ -887,6 +926,9 @@ func forecast(tasks []TaskStatus, now time.Time) Forecast {
 	var tokens []int64
 	var done []time.Time
 	for _, t := range tasks {
+		if len(t.Parts) > 0 { // which count for themselves
+			continue
+		}
 		switch t.State {
 		case StateVerified, StateMerged:
 			f.Done++
@@ -1169,10 +1211,11 @@ func (b *board) givenBack(ts TaskStatus, tries []Release) []Attention {
 	return nil
 }
 
-// othersLeft says that a task other than this one is still to merge.
+// othersLeft says that a task other than this one is still to merge, and can without
+// it: one that comes after it can't, and neither can an item that is made in parts.
 func (b *board) othersLeft(task string) bool {
 	for id, t := range b.tasks {
-		if id != task && str(t.Data, "status") == "open" {
+		if id != task && str(t.Data, "status") == "open" && !b.inParts(id) && !b.comesAfter(id, task) {
 			return true
 		}
 	}

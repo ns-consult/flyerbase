@@ -35,6 +35,29 @@ when {
   (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
 };
 
+// An item that is too big for one change is made in parts (issue #674). The desk adds
+// them, once somebody who may has said yes to those (splits.cedar). They name no lead:
+// whoever named them has written none of their tests, and may attack those.
+@id("task-part-desk")
+permit (
+  principal is Workload,
+  action == Action::"create",
+  resource is Task
+)
+when {
+  principal.roles.contains("desk") && resource.status == "open" &&
+  resource has partOf && resource.partOf.problem == resource.problem && resource.partOf.status == "open"
+};
+
+@id("task-part-only-desk")
+forbid (
+  principal,
+  action == Action::"create",
+  resource is Task
+)
+when { resource has partOf || resource has after }
+unless { principal is Workload && principal.roles.contains("desk") };
+
 @id("agent-read-task")
 permit (
   principal is Agent,

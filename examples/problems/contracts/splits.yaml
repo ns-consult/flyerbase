@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: splits }
+spec:
+  owner: problems
+  schema: { ref: schemas/splits.schema.json, compatibility: backward }
+  storage:
+    collection: splits
+    entityType: Split
+    indexes:
+      - [problem, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/splits.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

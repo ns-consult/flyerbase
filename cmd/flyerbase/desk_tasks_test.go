@@ -81,6 +81,12 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 		case "closing":
 			st.Branch, st.Tasks = "beta\x1b", closingTasks()
 			return nil, st, nil
+		case "split":
+			st.Tasks = splitTasks()
+			for _, ts := range st.Tasks {
+				st.Counts[ts.State]++
+			}
+			return nil, st, nil
 		case "collected":
 			st.Branch, st.Tasks = "beta\x1b", collectedTasks()
 			st.Counts[desk.StateOpen], st.Counts[desk.StateVerified], st.Counts[desk.StateMerged] = 1, 1, 2

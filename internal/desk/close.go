@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // Closing a task (#674). What a task asks for never changes, so an item that
@@ -28,6 +30,9 @@ type Closed struct {
 	Status string `json:"status"`
 	// Changed says that this call made it so. It was so already otherwise.
 	Changed bool `json:"changed,omitempty"`
+	// Parts are the tasks that it is made in and that this call closed with it, or
+	// opened, if it is an item that was too big for one change.
+	Parts []string `json:"parts,omitempty"`
 }
 
 // Close closes a task as person, whose credentials as carries, or opens a
@@ -35,6 +40,9 @@ type Closed struct {
 // no release brings what passed on it. Whoever holds it learns with their next
 // heartbeat that they don't any more. A task whose work is on the problem's own
 // branch can be closed too, and then its work leaves that branch.
+//
+// An item that is made in parts takes along those that it can: closing it closes what
+// isn't on the main branch yet, and opening it opens all of its closed parts.
 func (d *Desk) Close(ctx context.Context, as Client, person, problemID, task string, open bool) (Closed, error) {
 	if person == "" {
 		return Closed{}, fmt.Errorf("%w: closing a task is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
@@ -50,41 +58,99 @@ func (d *Desk) Close(ctx context.Context, as Client, person, problemID, task str
 	if open {
 		out.Status = "open"
 	}
-	path := "tasks/" + task
-	var at uint64
+	// failed is err, with what this call has changed by then.
+	failed := func(err error) (Closed, error) {
+		if !out.Changed {
+			return Closed{}, err
+		}
+		return out, err
+	}
 	for range tries {
-		t, err := d.Data.GetAt(ctx, path, at)
-		if status(err) == 404 || err == nil && str(t.Data, "problem") != p.id {
-			return Closed{}, fmt.Errorf("problem %s has no task %s", p.id, task)
-		}
+		// What somebody has made of an item a moment ago is among them, and in the
+		// end what this call has changed: the projection shows it then.
+		docs, err := d.Data.QueryLatest(ctx, query.Query{Collection: "tasks", Where: []query.Filter{{Field: "problem", Op: query.OpEq, Value: p.id}}})
 		if err != nil {
-			return Closed{}, err
+			return failed(err)
 		}
-		switch s := str(t.Data, "status"); {
-		case s == out.Status:
+		t := treeOf(docs)
+		if _, ok := t.tasks[task]; !ok {
+			return failed(fmt.Errorf("problem %s has no task %s", p.id, task))
+		}
+		moves, err := p.moves(t, task, open)
+		if err != nil {
+			return failed(err)
+		}
+		if len(moves) == 0 {
 			return out, nil
-		case s == "done" && open:
-			return Closed{}, fmt.Errorf("task %s is done, not closed; to have its work done again, turn it down with desk_reject", task)
-		case s == "done" && (p.branch == "" || str(t.Data, "released") != ""):
-			return Closed{}, fmt.Errorf("task %s is done, and %w: to take that back, revert its pull request, and close the task then", task, ErrOver)
 		}
-		res, err := as.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: path, Data: map[string]any{"status": out.Status},
-			UpdateMask: []string{"status"}, IfVersion: &t.Version})
-		if of, v := conflict(err); of == path && v > 0 {
-			at = v // something moved it meanwhile
-			continue
+		var writes []dataapi.BatchWrite
+		for _, id := range moves {
+			writes = append(writes, dataapi.BatchWrite{Op: "update", Path: "tasks/" + id, Data: map[string]any{"status": out.Status},
+				UpdateMask: []string{"status"}, IfVersion: ptr(t.tasks[id].Version)})
 		}
-		if err != nil {
-			return Closed{}, err
+		if _, err := as.Commit(ctx, writes...); err != nil {
+			if of, _ := conflict(err); strings.HasPrefix(of, "tasks/") {
+				continue // something moved it meanwhile
+			}
+			return failed(err)
 		}
-		if !open {
-			d.stop(ctx, p.id, task)
+		for _, id := range moves {
+			if !open {
+				d.stop(ctx, p.id, id)
+			}
+			if id != task {
+				out.Parts = append(out.Parts, id)
+			}
 		}
 		d.moved(p.id)
+		// Somebody can have said yes to more parts at that moment. Nobody can any more,
+		// so the next look finds them all.
 		out.Changed = true
-		return out, d.shows(ctx, path, res)
 	}
-	return Closed{}, fmt.Errorf("task %s kept changing; try again", task)
+	return failed(fmt.Errorf("task %s kept changing; try again", task))
+}
+
+// moves are the tasks to close, or to open again, for a task: itself first, and those that
+// it is made in.
+func (p problem) moves(t tree, task string, open bool) ([]string, error) {
+	is := func(id string) string { return str(t.tasks[id].Data, "status") }
+	// done says that closing a task wouldn't take its work back.
+	done := func(id string) bool {
+		return is(id) == "done" && (p.branch == "" || str(t.tasks[id].Data, "released") != "")
+	}
+	parts := t.under(task, func(string) bool { return true })
+	var out []string
+	if open {
+		if is(task) == "done" {
+			return nil, fmt.Errorf("task %s is done, not closed; to have its work done again, turn it down with desk_reject", task)
+		}
+		for of := str(t.tasks[task].Data, "partOf"); of != ""; of = str(t.tasks[of].Data, "partOf") {
+			if is(of) == "closed" && is(task) == "closed" {
+				return nil, fmt.Errorf("task %s is a part of %s, which is closed too: open that one, and all of its parts are open again", task, of)
+			}
+		}
+		for _, id := range append([]string{task}, parts...) {
+			if is(id) == "closed" {
+				out = append(out, id)
+			}
+		}
+		return out, nil
+	}
+	if done(task) {
+		return nil, fmt.Errorf("task %s is done, and %w: to take that back, revert its pull request, and close the task then", task, ErrOver)
+	}
+	for _, id := range parts {
+		if is(id) != "closed" && !done(id) {
+			out = append(out, id)
+		}
+	}
+	if is(task) == "closed" {
+		return out, nil
+	}
+	if len(out) == 0 && t.inParts(task) {
+		return nil, fmt.Errorf("task %s is done with all of its parts, and %w: to take one back, revert its pull request, and close that part then", task, ErrOver)
+	}
+	return append([]string{task}, out...), nil
 }
 
 // stop ends the lease on a task that was closed just now, if there is one. If

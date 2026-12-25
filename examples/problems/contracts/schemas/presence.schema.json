@@ -41,6 +41,8 @@
         "read",
         "took-objection",
         "judged",
+        "took-split",
+        "judged-split",
         "found-no-task",
         "found-no-tests",
         "found-no-item",

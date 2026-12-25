@@ -108,6 +108,8 @@ type Said struct {
 	// New says that this call put it there, or closed it. It was so already
 	// otherwise.
 	New bool `json:"new,omitempty"`
+	// Parts are the tasks that an item is made in now, if this said yes to that.
+	Parts []string `json:"parts,omitempty"`
 }
 
 // secrets are what a note never needs and nobody should be able to read: notes
@@ -136,12 +138,21 @@ func CheckNote(text string) (string, error) {
 	case strings.ContainsFunc(text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }):
 		return "", errors.New("the note has a control character, which nobody would see")
 	}
-	for _, s := range secrets {
-		if s.re.MatchString(text) {
-			return "", fmt.Errorf("the note looks as if it had %s in it, which everyone who reads the problem would see, and nobody can take a note back: leave it out", s.what)
-		}
+	if what := secretIn(text); what != "" {
+		return "", fmt.Errorf("the note looks as if it had %s in it, which everyone who reads the problem would see, and nobody can take a note back: leave it out", what)
 	}
 	return text, nil
+}
+
+// secretIn says what a text has in it that nobody should be able to read, by its looks, or
+// "".
+func secretIn(text string) string {
+	for _, s := range secrets {
+		if s.re.MatchString(text) {
+			return s.what
+		}
+	}
+	return ""
 }
 
 // Say puts what c has to say on a problem's board, if c works on the problem.
@@ -151,6 +162,9 @@ func CheckNote(text string) (string, error) {
 // house agents. An agent doesn't answer itself. The same words again within an
 // hour, about the same, are the same note, so a call whose answer was lost can
 // be repeated, and a question stays the same one for as long as it is open.
+//
+// A plain yes to the question whether to make an item in parts makes those, if c may
+// say it (agrees). Any other answer to it is one like all others.
 func (d *Desk) Say(ctx context.Context, c Caller, problemID string, s Saying) (Said, error) {
 	text, err := CheckNote(s.Text)
 	if err != nil {
@@ -169,14 +183,26 @@ func (d *Desk) Say(ctx context.Context, c Caller, problemID string, s Saying) (S
 	n := Note{Holder: c.holder(), Agent: c.Agent, Model: c.Model, Seat: seatOf(c.holder(), c.Agent), Task: s.Task, Text: text,
 		Question: s.Question, Answers: s.Answers, To: s.To, At: d.now()}
 	var asked *dataapi.Doc // the question that it answers, if that is open
+	var yes *Release       // to the parts that this names
+	var to dataapi.Doc     // the question that it says yes to
 	if s.Answers != "" {
 		q, err := d.question(ctx, p, s.Answers, 0)
 		if err != nil {
 			return Said{}, err
 		}
 		of := noteOf(q)
-		if err := p.answers(c, of); err != nil {
-			return Said{}, err
+		if saysYes(text) {
+			if yes, err = d.asksForParts(ctx, of); err != nil {
+				return Said{}, err
+			}
+			to = q
+		}
+		may := p.answers(c, of)
+		if yes != nil {
+			may = p.agrees(c, yes.Holder)
+		}
+		if may != nil {
+			return Said{}, may
 		}
 		if s.Task != "" && s.Task != of.Task {
 			return Said{}, fmt.Errorf("question %s isn't about task %s: leave the task out, and the answer is about what the question is about", s.Answers, s.Task)
@@ -207,7 +233,14 @@ func (d *Desk) Say(ctx context.Context, c Caller, problemID string, s Saying) (S
 		if err != nil {
 			return Said{}, err
 		}
-		return Said{Note: *same}, nil
+		out := Said{Note: *same}
+		if yes != nil {
+			out.Parts, err = d.madeIn(ctx, *yes)
+		}
+		return out, err
+	}
+	if yes != nil {
+		return d.makeInParts(ctx, p, *yes, n, to)
 	}
 	return d.say(ctx, p, n, asked)
 }

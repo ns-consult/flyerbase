@@ -344,6 +344,7 @@ func (b Brief) asked(w *strings.Builder, c Change) {
 	s := b.spec.Spec
 	line("Asked for", indent(b.Wants))
 	w.WriteString(saidText(b.Said))
+	w.WriteString(wholeText(b.Whole))
 	line("What people notice of it, as its tests' writer says", s.Says)
 	line("Objective", s.Brief.Objective)
 	for i, done := range s.Brief.DoneWhen {

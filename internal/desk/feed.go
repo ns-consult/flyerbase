@@ -169,7 +169,10 @@ func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Rele
 			return mover(draftedBy(spec)), bornAt(spec)
 		}
 		// Nobody has drafted one, so the task itself did. Only its owner adds
-		// a task without naming a lead.
+		// a task without naming a lead, and a yes the parts of an item.
+		if a := ts.madeBy; a != nil {
+			return mover(a.Holder, a.Agent), ts.created
+		}
 		lead := str(task.Data, "lead")
 		if slices.Contains(p.houseAgents, lead) {
 			return mover("agent:"+lead, lead), ts.created
@@ -210,6 +213,10 @@ func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Rele
 		}
 	case StateVerified:
 		return &Mover{Holder: MovedByChecker}, ts.DoneAt
+	case StateInParts:
+		if s := ts.Split; s != nil { // who said yes to its parts
+			return mover(s.Agreed.Holder, s.Agreed.Agent), s.Agreed.At
+		}
 	case StateMerged, StateClosed:
 		if task.UpdateTime != nil {
 			at = *task.UpdateTime
@@ -307,11 +314,7 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 	if err != nil {
 		return err
 	}
-	b, err := d.board(ctx, p)
-	if err != nil {
-		return err
-	}
-	tasks, there, err := d.taskStatuses(ctx, Caller{}, p, b, d.now())
+	b, tasks, there, err := d.standingFor(ctx, Caller{}, p, d.now())
 	if err != nil {
 		return err
 	}

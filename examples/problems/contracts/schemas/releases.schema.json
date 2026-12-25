@@ -56,8 +56,43 @@
     "note": {
       "type": "string"
     },
+    "parts": {
+      "type": "array",
+      "description": "The tasks that the holder would make of an item that they were to write tests for, and that is too big for one change.",
+      "minItems": 2,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "required": [
+          "title",
+          "wants"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "wants": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "after": {
+            "type": "array",
+            "description": "The numbers of the parts before it, from 1, that have to be there first.",
+            "minItems": 1,
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    },
     "question": {
-      "description": "The note that asks what the task means, if the holder gave it back as unclear.",
+      "description": "The note that asks what the task means, if the holder gave it back as unclear, or whether to make it in the parts that they named.",
       "type": "string"
     },
     "tokens": {

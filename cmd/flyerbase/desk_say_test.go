@@ -17,7 +17,8 @@ import (
 
 // sayTool gives a stand-in desk server desk_say. A question whose id is "mine"
 // is the caller's own, one that is "done" was answered, "closed" was closed,
-// and what says "again" is on the board already.
+// what says "again" is on the board already, and an answer to "too-big" makes
+// task s0 in parts.
 func (w *deskWorld) sayTool(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolSay}, func(_ context.Context, req *mcp.CallToolRequest, in desk.SayIn) (*mcp.CallToolResult, desk.Said, error) {
 		who := w.record(req, desk.ToolSay, in)
@@ -32,7 +33,11 @@ func (w *deskWorld) sayTool(srv *mcp.Server) {
 		case in.Closes != "":
 			return nil, desk.Said{Note: desk.Note{ID: in.Closes, Question: true, Answered: w.clock(), ClosedBy: who}, New: true}, nil
 		}
-		return nil, desk.Said{Note: n, New: in.Text != "again"}, nil
+		out := desk.Said{Note: n, New: in.Text != "again"}
+		if in.Answers == "too-big" {
+			out.Task, out.Parts = "s0", []string{"s1", "s2", "s3\x1b"}
+		}
+		return nil, out, nil
 	})
 }
 

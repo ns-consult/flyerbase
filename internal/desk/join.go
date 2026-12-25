@@ -250,6 +250,23 @@ with unclear, ask in the note what a person has to decide. That is a question
 on the board, and the task goes out to be written again, with the answer, once
 somebody has answered.
 
+If a task is too big for one change, and you were to write its tests, name the
+parts that you would make it in:
+
+  flyerbase desk release -task <task> -parts <file> -note "<why>"
+
+The file lists 2 to 6 of them, in an order in which they can be done. after has
+the numbers of those before one that have to be there first:
+
+  - title: <what it brings, in a few words>
+    wants: <what is true once it is done, for somebody who reads nothing else>
+  - title: ...
+    wants: ...
+    after: [1]
+
+Together they ask for all that the task does, and for nothing more. The board
+asks whether to do that, and with a yes, each is a task of its own.
+
 6. Make a task's change
 
 If the brief names a branch, work on that problem collects there before it

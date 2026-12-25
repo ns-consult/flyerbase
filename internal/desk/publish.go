@@ -110,6 +110,9 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 		case str(t.Data, "status") != "open":
 			return Published{}, fmt.Errorf("task %s is %s, so it takes no new spec: a changed task is a new task, with a name of its own", name, str(t.Data, "status"))
 		}
+		if err := d.notInParts(ctx, name); err != nil {
+			return Published{}, err
+		}
 	}
 	// A spec can't be deleted, so one that nobody could ever lock would
 	// wait in the queue for good.

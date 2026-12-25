@@ -25,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
@@ -242,8 +243,10 @@ type Release struct {
 	Why      string `json:"why,omitempty"`
 	Note     string `json:"note,omitempty"`
 	// Question is the note that asks what the task means, if its holder gave
-	// it back as unclear.
-	Question string `json:"question,omitempty"`
+	// it back as unclear, or whether to make it in Parts, if they named the parts
+	// that they would make it in.
+	Question string          `json:"question,omitempty"`
+	Parts    []problems.Part `json:"parts,omitempty"`
 	// Tokens is what the attempt spent, by its holder's own count: what it
 	// said when it ended, or at its last heartbeat if that was more.
 	Tokens int64 `json:"tokens,omitempty"`
@@ -260,7 +263,7 @@ func releaseOf(doc dataapi.Doc) Release {
 	m := doc.Data
 	r := Release{Task: str(m, "task"), Holder: str(m, "holder"), Agent: str(m, "agent"), Model: str(m, "model"),
 		For: str(m, "for"), SpecHash: str(m, "specHash"), Reason: str(m, "reason"), Why: str(m, "why"), Note: str(m, "note"),
-		Question: str(m, "question"), Tokens: tokensOf(m, "tokens"), StartedAt: timeOf(m, "startedAt"), At: timeOf(m, "createdAt"), id: lastSegment(doc.Path),
+		Question: str(m, "question"), Parts: partsOf(m), Tokens: tokensOf(m, "tokens"), StartedAt: timeOf(m, "startedAt"), At: timeOf(m, "createdAt"), id: lastSegment(doc.Path),
 		logged: bornAt(doc)}
 	if r.StartedAt.IsZero() {
 		r.StartedAt = claimedAt(r.id) // released before releases said when they began
@@ -694,12 +697,14 @@ func (d *Desk) take(ctx context.Context, p problem, c Caller, cd candidate, held
 
 // kept counts what keeps a problem's open tasks from a caller.
 type kept struct {
-	noLock, held, checking, verified, wrongSpec, attempts, tooBig, needsOther, leaving, yours int
+	inParts, waits, noLock, held, checking, verified, wrongSpec, attempts, tooBig, needsOther, leaving, yours int
 }
 
 // why says it in a sentence's second half.
 func (k kept) why(maxAttempts int) string {
 	var of tally
+	of.count(k.inParts, "is made in parts", "are made in parts")
+	of.count(k.waits, "waits for another part of its item", "wait for other parts of their items")
 	of.count(k.noLock, "has no locked tests yet", "have no locked tests yet")
 	of.count(k.held, "is being worked on", "are being worked on")
 	of.count(k.checking, "is being checked", "are being checked")
@@ -768,13 +773,23 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 	if err != nil {
 		return nil, k, err
 	}
-	locked, merged := newestLocks(locks), lastMerged(slices.Values(tasks))
+	locked, merged, of := newestLocks(locks), lastMerged(slices.Values(tasks)), treeOf(tasks)
 	var cands []candidate
 	for _, t := range tasks {
 		if str(t.Data, "status") != "open" {
 			continue
 		}
 		id := lastSegment(t.Path)
+		switch {
+		case of.over(id): // with its parts
+			continue
+		case of.inParts(id):
+			k.inParts++
+			continue
+		case !of.wanted(id):
+			k.waits++
+			continue
+		}
 		lock, ok := locked[id]
 		if !ok {
 			k.noLock++

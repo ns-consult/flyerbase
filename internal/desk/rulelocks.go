@@ -304,7 +304,7 @@ func (d *Desk) lockByRules(ctx context.Context, p problem) (int, error) {
 	errs := []error{err}
 	var ready []ruling
 	for task, spec := range b.newest {
-		if str(b.tasks[task].Data, "status") != "open" || len(b.locked[lastSegment(spec.Path)]) > 0 {
+		if !b.wanted(task) || len(b.locked[lastSegment(spec.Path)]) > 0 {
 			continue
 		}
 		if r := b.ruling(spec); r.say == RulesLock {

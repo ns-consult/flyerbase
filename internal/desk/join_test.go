@@ -1,9 +1,12 @@
 package desk
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 func TestJoinText(t *testing.T) {
@@ -24,6 +27,7 @@ func TestJoinText(t *testing.T) {
 		"to judge its tests: go on with step 9;\n", "to write its tests: go on with step 10.\n",
 		"\n6. Make a task's change\n", "\n7. Attack a task's tests\n", "\n8. Read a change\n", "\n9. Judge an objection\n", "\n10. Write a task's tests\n", "\n11. Keep going\n",
 		"For tests that\nyou were to write, it is unclear, needs_other_task, too_big, out_of_time or other:\nwith unclear, ask in the note what a person has to decide. That is a question\n",
+		"\n  flyerbase desk release -task <task> -parts <file> -note \"<why>\"\n",
 		"\n- the problem's page shows what you do there, or did last, when you were last\n  there and how many tokens your work took, to everyone who can see the\n  problem;\n" +
 			"- it shows them what you write on the problem's board too, such as a question,\n  and nobody can take that back;\n",
 		"\n  flyerbase desk say -problem <problem> -task <task> -question -text \"<your question>\"\n\nEveryone who can see the problem can read it, so leave out passwords, keys,\nand names and paths",
@@ -40,6 +44,13 @@ func TestJoinText(t *testing.T) {
 		if strings.HasSuffix(line, " ") || strings.ContainsRune(line, '\t') {
 			t.Errorf("line %d %q ends in a space or holds a tab", i+1, line)
 		}
+	}
+
+	// What it says a file with an item's parts looks like is one.
+	_, file, _ := strings.Cut(text, "that have to be there first:\n\n")
+	file, _, _ = strings.Cut(file, "\n\n")
+	if parts, err := problems.ParseParts("parts.yaml", []byte(file)); err != nil || len(parts) != 2 || !slices.Equal(parts[1].After, []int{1}) {
+		t.Errorf("the parts in join.txt: %+v, %v\n%s", parts, err, file)
 	}
 
 	c.SignIn = "https://desk.example.com/join/"

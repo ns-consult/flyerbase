@@ -45,6 +45,9 @@ type Brief struct {
 	// Said is what was said about the task on the problem's board, the oldest
 	// first: the answers to questions about it, and what people wrote.
 	Said []Message `json:"said,omitempty"`
+	// Whole are the items that the task is a part of, the one that somebody asked for
+	// first.
+	Whole []Whole `json:"whole,omitempty"`
 	// Spec is the locked spec's document id, SpecHash its hash and
 	// LockedBy the person who locked it. Where the problem's rules did, that
 	// is empty, and LockedAfterAttacks says after how many attacks. Agreed is
@@ -158,6 +161,9 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	}
 	newest, ok := newestLocks(locks)[task]
 	if !ok {
+		if err := d.notInParts(ctx, task); err != nil {
+			return Brief{}, err
+		}
 		return Brief{}, fmt.Errorf("task %s has no locked spec yet", task)
 	}
 	under, agreed := foundation(locks, task)
@@ -194,7 +200,10 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	if b.rejected, err = d.rejections(ctx, task, s); err != nil {
 		return Brief{}, err
 	}
-	b.Said, err = d.saidOf(ctx, p, task)
+	if b.Said, err = d.saidOf(ctx, p, task); err != nil {
+		return Brief{}, err
+	}
+	b.Whole, err = d.wholeOf(ctx, p, t)
 	return b, err
 }
 
@@ -286,6 +295,7 @@ func (b Brief) text() string {
 	s := b.spec.Spec
 	line("Asked for", indent(b.Wants))
 	w.WriteString(saidText(b.Said))
+	w.WriteString(wholeText(b.Whole))
 	line("Objective", s.Brief.Objective)
 	if len(s.Brief.DoneWhen) > 0 {
 		w.WriteString("Done when:\n")

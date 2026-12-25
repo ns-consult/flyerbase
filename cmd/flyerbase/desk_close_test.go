@@ -37,7 +37,7 @@ func closingTasks() []desk.TaskStatus {
 func (w *deskWorld) closeTool(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolClose}, func(_ context.Context, req *mcp.CallToolRequest, in desk.CloseIn) (*mcp.CallToolResult, desk.Closed, error) {
 		w.record(req, desk.ToolClose, in)
-		all := closingTasks()
+		all := append(closingTasks(), splitTasks()...)
 		ts := all[slices.IndexFunc(all, func(ts desk.TaskStatus) bool { return ts.Task == in.Task })]
 		if ts.Released != nil {
 			return nil, desk.Closed{}, fmt.Errorf("task %s is done, and %w", in.Task, desk.ErrOver)
@@ -45,6 +45,12 @@ func (w *deskWorld) closeTool(srv *mcp.Server) {
 		out := desk.Closed{Problem: in.Problem, Task: in.Task, Status: "closed", Changed: in.Open == (ts.State == desk.StateClosed)}
 		if in.Open {
 			out.Status = "open"
+		}
+		switch in.Task {
+		case "s0":
+			out.Parts = []string{"s2", "s3\x1b", "s4", "s5"}
+		case "s8":
+			out.Parts = []string{"s9"}
 		}
 		return nil, out, nil
 	})
@@ -117,7 +123,7 @@ func TestDeskClose(t *testing.T) {
 	}
 	var got desk.Closed
 	if out, _, err := w.run("close", "-problem", "closing", "-task", "k1", "-yes", "-json"); err != nil || json.Unmarshal([]byte(out), &got) != nil ||
-		got != (desk.Closed{Problem: "closing", Task: "k1", Status: "closed", Changed: true}) {
+		!reflect.DeepEqual(got, desk.Closed{Problem: "closing", Task: "k1", Status: "closed", Changed: true}) {
 		t.Errorf("-json gave %q, %v", out, err)
 	}
 	if out, _, err := w.run("close", "-problem", "closing", "-task", "k5", "-yes"); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), "its work is on the main branch") || out != "" {

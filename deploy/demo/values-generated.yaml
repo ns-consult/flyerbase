@@ -77,6 +77,10 @@ data:
       purpose:
       - shared-problems
       sensitivity: internal
+    splits:
+      purpose:
+      - shared-problems
+      sensitivity: internal
     summaries:
       purpose:
       - shared-problems
@@ -405,6 +409,20 @@ data:
           ]
         },
         {
+          "collectionGroup": "splits",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
           "collectionGroup": "summaries",
           "queryScope": "COLLECTION",
           "fields": [
@@ -482,6 +500,7 @@ data:
     releaseApprovals: ReleaseApproval
     releases: Release
     specs: Spec
+    splits: Split
     summaries: Summary
     tasks: Task
     verdicts: Verdict
@@ -2636,6 +2655,7 @@ rules:
       };
 
       entity Release in Collection {
+        agent?: Agent,
         holder: User,
         problem: Problem,
         reason: String,
@@ -2662,6 +2682,17 @@ rules:
         writer?: User
       };
 
+      entity Split in Collection {
+        agent?: Agent,
+        agrees: Bool,
+        family?: String,
+        person?: User,
+        problem: Problem,
+        release: Release,
+        task: Task,
+        writerFamily?: String
+      };
+
       entity StorageObject in Folder {
         contentType: String,
         owner?: User,
@@ -2675,8 +2706,10 @@ rules:
       };
 
       entity Task in Collection {
+        after?: Set<Task>,
         contentHash: String,
         lead?: Agent,
+        partOf?: Task,
         problem: Problem,
         released?: String,
         status: String,
@@ -2708,25 +2741,25 @@ rules:
 
       action create appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action delete appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action get appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action list appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
@@ -2768,7 +2801,7 @@ rules:
 
       action update appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
@@ -2915,6 +2948,127 @@ rules:
       when {
         resource.problem has visibility && resource.problem.visibility == "public"
       };
+    splits.cedar: |
+      // Splits: what somebody says about making an item in parts that is too big for one
+      // change, in those that whoever was to write its tests named when they gave it back
+      // (issue #674). The problem's owner and its lockers say it and, where the problem's
+      // rules lock its tests, an agent on a model of another family than whoever named them.
+      // With a yes, the desk adds the parts as tasks (tasks.cedar). Only the desk writes one,
+      // and nobody changes it.
+
+      @id("split-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Split
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
+      };
+
+      @id("agent-read-split")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Split
+      )
+      when {
+        principal.scopes.containsAny(["problems:read", "desk"]) &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      // It is about how somebody gave back a task of its own problem.
+      @id("split-desk-create")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Split
+      )
+      when {
+        principal.roles.contains("desk") &&
+        resource.release.problem == resource.problem && resource.release.task == resource.task
+      };
+
+      @id("split-desk-only")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Split
+      )
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      // Somebody says it by themselves only if they decide on the problem's tests as well.
+      @id("split-by-whoever-decides")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Split
+      )
+      unless {
+        resource has agent ||
+        (resource has person &&
+         (resource.problem.owner == resource.person || resource.problem.lockers.contains(resource.person)))
+      };
+
+      // Agents say it only where they do without people to lock tests, too.
+      @id("split-agents-where-rules-lock")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Split
+      )
+      when { resource has agent && !(resource.problem has lockAfterAttacks) };
+
+      // Nobody says yes to parts that they named themselves, and neither does another agent of
+      // theirs: it would only be the same voice again. The problem's owner may split its tasks
+      // anyway, so they may, and so may another agent of theirs.
+      @id("split-not-ones-own")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Split
+      )
+      when { resource has agent && resource.release has agent && resource.release.agent == resource.agent };
+
+      @id("split-not-for-whoever-named-the-parts")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Split
+      )
+      when { resource has person && resource.release.holder == resource.person && resource.problem.owner != resource.person };
+
+      // A model has the same blind spots as others of its family, so an agent that says it runs
+      // one of another, for certain.
+      @id("split-another-family")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Split
+      )
+      when { resource has agent }
+      unless {
+        resource has family && resource.family != "" &&
+        (!(resource.release has agent) ||
+         (resource has writerFamily && resource.writerFamily != "" && resource.writerFamily != resource.family))
+      };
+
+      @id("split-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is Split
+      );
+
+      // Anyone reads why a public problem's items are made in parts, or aren't.
+      @id("public-read-split")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Split
+      )
+      when { resource.problem has visibility && resource.problem.visibility == "public" };
     summaries.cedar: |
       // Summaries: where a problem stands, in a few sentences from one of its
       // house agents (issue #364). The desk writes each one for the agent, and
@@ -3013,6 +3167,29 @@ rules:
         resource has lead && resource.lead == principal &&
         (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
       };
+
+      // An item that is too big for one change is made in parts (issue #674). The desk adds
+      // them, once somebody who may has said yes to those (splits.cedar). They name no lead:
+      // whoever named them has written none of their tests, and may attack those.
+      @id("task-part-desk")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Task
+      )
+      when {
+        principal.roles.contains("desk") && resource.status == "open" &&
+        resource has partOf && resource.partOf.problem == resource.problem && resource.partOf.status == "open"
+      };
+
+      @id("task-part-only-desk")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Task
+      )
+      when { resource has partOf || resource has after }
+      unless { principal is Workload && principal.roles.contains("desk") };
 
       @id("agent-read-task")
       permit (

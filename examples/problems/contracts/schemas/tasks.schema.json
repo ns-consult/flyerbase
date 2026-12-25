@@ -49,6 +49,18 @@
     "lead": {
       "type": "string"
     },
+    "partOf": {
+      "type": "string",
+      "description": "The item that it is a part of, if that was too big for one change."
+    },
+    "after": {
+      "type": "array",
+      "description": "The other parts of that item that have to be there before anybody works on this one.",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
     "createdAt": {
       "type": "string",
       "format": "date-time"

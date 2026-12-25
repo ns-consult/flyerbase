@@ -166,6 +166,21 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Handin", "abh4"):  {Attrs: map[string]any{"problem": "ab", "task": "abt4", "specHash": "hab4", "patch": "pr/16", "author": "larry", "agent": "helper", "verified": true}, Parents: coll("handins")},
 		uid("Handin", "ah1"):   {Attrs: map[string]any{"problem": "auto", "task": "at1", "specHash": "ha1", "patch": "pr/17", "author": "larry", "agent": "helper", "verified": true}, Parents: coll("handins")},
 
+		// Some were to write the tests of an item and gave it back with the parts that
+		// they would make it in: agents of bob's, larry's and olivia's, the house agent
+		// and larry by himself.
+		uid("Release", "r1b"):  gaveBack("p1", "t1", "bob", "helper"),
+		uid("Release", "r1l"):  gaveBack("p1", "t1", "larry", "larrys"),
+		uid("Release", "r1o"):  gaveBack("p1", "t1", "olivia", "olivias"),
+		uid("Release", "r1lp"): gaveBack("p1", "t1", "larry", ""),
+		uid("Release", "r2"):   gaveBack("p1", "t2", "bob", "helper"),
+		uid("Release", "abrb"): gaveBack("ab", "abt1", "bob", "helper"),
+		uid("Release", "abro"): gaveBack("ab", "abt1", "olivia", "olivias"),
+		uid("Release", "abrh"): gaveBack("ab", "abt1", "house", "house"),
+		uid("Release", "abrl"): gaveBack("ab", "abt1", "larry", ""),
+		uid("Release", "abr2"): gaveBack("ab", "abt2", "bob", "helper"),
+		uid("Release", "prh"):  gaveBack("pub", "pt1", "house", "house"),
+
 		uid("Task", "pt1"):    {Attrs: map[string]any{"problem": "pub", "title": "Public task", "contentHash": "c4", "status": "open"}, Parents: coll("tasks")},
 		uid("Spec", "ps1"):    {Attrs: map[string]any{"problem": "pub", "task": "pt1", "hash": "hp1", "agent": "house"}, Parents: coll("specs")},
 		uid("Handin", "phi1"): {Attrs: map[string]any{"problem": "pub", "task": "pt1", "specHash": "hp1", "patch": "pr/2", "agent": "house", "verified": true}, Parents: coll("handins")},
@@ -212,6 +227,16 @@ func engine(t *testing.T) *rules.Engine {
 func agreed(problem, task, handin, spec string, agrees bool) map[string]any {
 	return map[string]any{"problem": problem, "task": task, "handin": handin, "spec": spec, "agrees": agrees,
 		"agent": "gemini", "family": "google", "readerFamily": "anthropic"}
+}
+
+// gaveBack is how holder ended a lease of a task, by themselves or, for them or for
+// itself, an agent.
+func gaveBack(problem, task, holder, agent string) rules.Loaded {
+	m := map[string]any{"problem": problem, "task": task, "holder": holder, "reason": "gave-up"}
+	if agent != "" {
+		m["agent"] = agent
+	}
+	return rules.Loaded{Attrs: m, Parents: coll("releases")}
 }
 
 // commit is a commit of the repository's main branch.
@@ -289,7 +314,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
 		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence", "Note": "notes", "Reading": "readings",
-		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals",
+		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Split": "splits",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -432,6 +457,16 @@ func wanting(r rules.Ref) rules.Ref {
 	return r
 }
 
+// partOf is a task that is a part of the item it names.
+func partOf(problem, status, item string, after ...any) rules.Ref {
+	r := task(problem, status)
+	r.Properties["partOf"] = item
+	if after != nil {
+		r.Properties["after"] = after
+	}
+	return r
+}
+
 func TestTasks(t *testing.T) {
 	run(t, []check{
 		{"a member reads a task", bob, get(task("p1", "open")), true},
@@ -470,6 +505,101 @@ func TestTasks(t *testing.T) {
 		{"a stranger cannot add tasks to it", eve, create(task("pub", "open")), false},
 		{"a signed-out visitor cannot either", guest, create(task("pub", "open")), false},
 		{"a stranger cannot close its tasks", eve, update(task("pub", "open"), "status"), false},
+		{"the desk adds a part of an item", desk, create(partOf("p1", "open", "t1")), true},
+		{"that comes after another", desk, create(partOf("p1", "open", "t1", "tl")), true},
+		{"one of another problem's item it doesn't", desk, create(partOf("p2", "open", "t1")), false},
+		{"nor of an item that is done", desk, create(partOf("p1", "open", "t2")), false},
+		{"nor of one that its owner closed", desk, create(partOf("p1", "open", "tc")), false},
+		{"nor one that is done already", desk, create(partOf("p1", "done", "t1")), false},
+		{"nor a task that is no part of any", desk, create(task("p1", "open")), false},
+		{"the owner adds no part of an item past the desk", olivia, create(partOf("p1", "open", "t1")), false},
+		{"nor a task that waits for others", olivia, create(but(task("p1", "open"), map[string]any{"after": []any{"tl"}})), false},
+		{"nor does a lead agent", houseAgent("house", 1), create(led(partOf("p1", "open", "t1"), "house")), false},
+		{"nor the checker", checker, create(partOf("p1", "open", "t1")), false},
+		{"the owner closes a part as any task", olivia, update(partOf("p1", "open", "t1", "tl"), "status"), true},
+		{"nobody changes what it is a part of", olivia, update(partOf("p1", "open", "t1"), "partOf"), false},
+		{"or what it waits for", desk, update(partOf("p1", "open", "t1", "tl"), "after"), false},
+	})
+}
+
+// split is what person says of making task t1 of p1 in the parts that a release of it
+// names.
+func split(release, person string) rules.Ref {
+	return doc("Split", release, map[string]any{"problem": "p1", "task": "t1", "release": release, "person": person, "agrees": true})
+}
+
+// splitBy is what an agent says of making abt1 in parts, where the problem's rules lock
+// its tests: for person, or as a house agent for nobody.
+func splitBy(release, agent, person string) rules.Ref {
+	m := map[string]any{"problem": "ab", "task": "abt1", "release": release, "agent": agent, "agrees": true, "says": "Each is a change of its own.",
+		"family": "google", "writerFamily": "anthropic"}
+	if person != "" {
+		m["person"] = person
+	}
+	return doc("Split", release, m)
+}
+
+func TestSplits(t *testing.T) {
+	yes := split("r1b", "olivia")
+	run(t, []check{
+		{"the desk records that the owner wants an item in parts", desk, create(yes), true},
+		{"or that they don't", desk, create(but(yes, map[string]any{"agrees": false})), true},
+		{"or what a locker says of it", desk, create(split("r1b", "larry")), true},
+		{"also one who isn't a member", desk, create(split("r1b", "lena")), true},
+		{"not a member who locks nothing", desk, create(split("r1l", "bob")), false},
+		{"nor somebody from outside", desk, create(split("r1b", "eve")), false},
+		{"nor nobody in particular", desk, create(but(yes, map[string]any{"person": nil})), false},
+		{"it names the item's problem", desk, create(but(yes, map[string]any{"problem": "ab"})), false},
+		{"and the item", desk, create(split("r2", "olivia")), false},
+		{"a locker says nothing of parts that they named", desk, create(split("r1lp", "larry")), false},
+		{"nor of those that their agent did", desk, create(split("r1l", "larry")), false},
+		{"another one does", desk, create(split("r1l", "alice")), true},
+		{"the owner also of what their own agent named", desk, create(split("r1o", "olivia")), true},
+		{"a person doesn't record it by themselves", olivia, create(yes), false},
+		{"nor does an agent", agentFor("gemini", "olivia", "desk"), create(yes), false},
+		{"nor the checker", checker, create(yes), false},
+		{"nobody edits one", desk, update(yes, "agrees"), false},
+		{"nobody deletes one", desk, del(yes), false},
+		{"not even the owner", olivia, del(yes), false},
+		{"the owner reads it", olivia, get(yes), true},
+		{"a member reads it", bob, get(yes), true},
+		{"a locker who isn't a member reads it", lena, get(yes), true},
+		{"an outsider cannot", eve, get(yes), false},
+		{"a member's agent reads it", agentFor("cc", "bob", "desk"), get(yes), true},
+		{"a house agent reads it", houseAgent("house", 1), get(yes), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(yes), false},
+		{"nor one without a read scope", agentFor("cc", "bob", "problems:handin"), get(yes), false},
+		{"a visitor reads a public problem's", guest, get(but(split("prh", "olivia"), map[string]any{"problem": "pub", "task": "pt1"})), true},
+		{"a visitor cannot read a members-only problem's", guest, get(but(yes, map[string]any{"problem": "p2"})), false},
+		{"nor one's that doesn't say who sees it", guest, get(yes), false},
+		{"the desk reads it", desk, get(yes), true},
+	})
+}
+
+// Where a problem's rules lock its tests, a second agent can say it as well.
+func TestSplitsByAgents(t *testing.T) {
+	larrys := splitBy("abrb", "gemini", "larry")
+	run(t, []check{
+		{"the desk records what a second agent says of the parts", desk, create(larrys), true},
+		{"also that it doesn't agree", desk, create(but(larrys, map[string]any{"agrees": false})), true},
+		{"and what a house agent says", desk, create(splitBy("abrb", "house", "")), true},
+		{"not of another item than the one given back", desk, create(splitBy("abr2", "gemini", "larry")), false},
+		{"not where people lock the tests", desk, create(but(larrys, map[string]any{"problem": "p1", "task": "t1", "release": "r1b"})), false},
+		{"not the agent that named them", desk, create(splitBy("abrb", "helper", "larry")), false},
+		{"nor another one of its person's", desk, create(splitBy("abrb", "gemini", "bob")), false},
+		{"nor the house agent of what it named itself", desk, create(splitBy("abrh", "house", "")), false},
+		{"a person's agent does of what a house agent named", desk, create(splitBy("abrh", "gemini", "larry")), true},
+		{"the owner's other agent does of what one of theirs named", desk, create(splitBy("abro", "gemini", "olivia")), true},
+		{"not the one that named it", desk, create(splitBy("abro", "olivias", "olivia")), false},
+		{"nor a model of the same family", desk, create(but(larrys, map[string]any{"family": "anthropic"})), false},
+		{"nor one of no known family", desk, create(but(larrys, map[string]any{"family": nil})), false},
+		{"or of an empty one", desk, create(but(larrys, map[string]any{"family": ""})), false},
+		{"nor where the other's isn't known", desk, create(but(larrys, map[string]any{"writerFamily": nil})), false},
+		{"or is empty", desk, create(but(larrys, map[string]any{"writerFamily": ""})), false},
+		{"a person by themselves has no model", desk, create(but(splitBy("abrl", "gemini", "olivia"), map[string]any{"writerFamily": nil})), true},
+		{"the agent's own has to be known then, too", desk, create(but(splitBy("abrl", "gemini", "olivia"), map[string]any{"writerFamily": nil, "family": ""})), false},
+		{"another agent of that person's doesn't", desk, create(but(splitBy("abrl", "gemini", "larry"), map[string]any{"writerFamily": nil})), false},
+		{"an agent doesn't record it by itself", agentFor("gemini", "larry", "desk"), create(larrys), false},
 	})
 }
 
