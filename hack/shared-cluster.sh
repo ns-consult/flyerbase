@@ -45,7 +45,8 @@ if [ "${SKIP_BUILD:-}" != 1 ]; then
   log "build images"
   cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
   (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/" ./cmd/flyerbase-{auth,data,rules,environments,functions} ./hack/e2e/isolationprobe)
-  (cd "$ROOT" && go build -trimpath -o "$OUT/cli/flyerbase" ./cmd/flyerbase)
+  # Without cgo, as the others are, it needs nothing compiled twice.
+  (cd "$ROOT" && CGO_ENABLED=0 go build -trimpath -o "$OUT/cli/flyerbase" ./cmd/flyerbase)
   for svc in "${SERVICES[@]}" isolationprobe; do
     docker build -q --build-arg CMD="$svc" -t "flyerbase-e2e/$svc:$TAG" "$OUT" >/dev/null
   done
