@@ -33,6 +33,18 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 			st.Tasks = []desk.TaskStatus{{Task: "b1", Title: "First", Status: "open", State: desk.StateOpen,
 				Attention: []desk.Attention{{Reason: desk.NeedsLock, Detail: "Its spec is ready to lock."}}}}
 			return nil, st, nil
+		case "weekly", "weekly-full", "weekly-busy", "quarterly":
+			st.Budget, st.BudgetPer, st.BudgetSpent, st.Tokens, st.Untold = 50000, "week", 49999, 1234567, 2
+			st.Counts[desk.StateOpen], st.Tasks = 1, []desk.TaskStatus{{Task: "b1", Title: "First", Status: "open", State: desk.StateOpen}}
+			switch in.Problem {
+			case "weekly-full":
+				st.BudgetSpent, st.BudgetFreeAt = 50000, at.Add(26*time.Hour)
+			case "weekly-busy":
+				st.BudgetSpent = 50001
+			case "quarterly":
+				st.BudgetPer, st.Untold = "quarter\x1b", 0
+			}
+			return nil, st, nil
 		case "followed":
 			st.Live = "v1/listen?doc=feeds%2Ffollowed"
 			w.mu.Lock()
@@ -169,6 +181,19 @@ func TestDeskTasks(t *testing.T) {
 	if out := w.must("tasks", "-problem", "budgeted"); !strings.HasPrefix(out, "Problem budgeted (Flyerbase \uFFFD[2Jroadmap): 1 open. 1 needs a person. 0 of 50,000 tokens spent, and 1 piece of work didn't say what it took.\n\n") ||
 		!strings.HasSuffix(out, "\n\nNeeds a person:\n  b1  lock-waiting: Its spec is ready to lock.\n") {
 		t.Fatalf("a budget with nothing spent, and a need with no fix:\n%s", out)
+	}
+	until := time.Date(2026, 12, 24, 14, 30, 0, 0, time.UTC).Local().Format("2006-01-02 15:04")
+	for problem, want := range map[string]string{
+		"weekly": "49,999 of 50,000 tokens spent in the last 7 days, 1,234,567 in all, and 2 pieces of work didn't say what they took.\n\n",
+		"weekly-full": "50,000 of 50,000 tokens spent in the last 7 days, 1,234,567 in all, and 2 pieces of work didn't say what they took.\n" +
+			"The budget is spent for now, so the desk gives out no new work until " + until + ".\n\n",
+		"weekly-busy": "50,001 of 50,000 tokens spent in the last 7 days, 1,234,567 in all, and 2 pieces of work didn't say what they took.\n" +
+			"The budget is spent for now, so the desk gives out no new work.\n\n",
+		"quarterly": "49,999 of 50,000 tokens spent in the last quarter\uFFFD, 1,234,567 in all.\n\n",
+	} {
+		if out := w.must("tasks", "-problem", problem); !strings.HasPrefix(out, "Problem "+problem+" (Flyerbase \uFFFD[2Jroadmap): 1 open. "+want) {
+			t.Fatalf("a budget that renews:\n%s\nwant %q", out, want)
+		}
 	}
 	if out := w.must("tasks", "-problem", "tried"); !strings.HasSuffix(out, "  Three\n\nYour hand-ins that failed their check:\n"+
 		"  r1  https://github.com/o/r/pull/2\n      keep-passing: ./calc didn't build:\n        \uFFFD[2Jdouble.go:3: no\n"+

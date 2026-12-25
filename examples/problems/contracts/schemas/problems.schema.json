@@ -67,6 +67,15 @@
       "minimum": 1,
       "maximum": 1000000000000
     },
+    "budgetPer": {
+      "type": "string",
+      "description": "Makes the budget renew: it is then for what goes on and what ended in the last 24 hours, 7 days or 30 days. Unset, it is for all the work there ever is.",
+      "enum": [
+        "day",
+        "week",
+        "month"
+      ]
+    },
     "lockAfterAttacks": {
       "type": "integer",
       "description": "Lets the problem's rules lock its tests without a person: once an attack finds nothing that gets past them, or after this many attacks, whatever they find. Unset, a person locks.",

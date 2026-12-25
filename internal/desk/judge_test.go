@@ -893,6 +893,7 @@ func TestOpinionsCostTokens(t *testing.T) {
 	if a1 := taskIn(t, st, "a1"); st.Tokens != 999 || a1.Tokens != 999 {
 		t.Fatalf("it has spent %d, %d of it on a1", st.Tokens, a1.Tokens)
 	}
+	w.renews("auto", func() error { _, err := w.desk.JudgeNext(ctx, as(w.url, bobsClaude), codex, "auto"); return err })
 
 	w.judges(codex, two, Judged{Says: "Not asked for.", Tokens: 1})
 	const spent = "over budget: problem auto has spent 1000 of its 1000 tokens; its owner can raise its budget"

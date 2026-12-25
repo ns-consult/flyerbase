@@ -320,20 +320,6 @@ func (d *Desk) decisions(ctx context.Context, problemID string) (map[string]*Dec
 	return out, nil
 }
 
-// decisionTokens is what it took agents to judge an item's parts, or those of all items if
-// task is "", by their own counts, and how many of them didn't say.
-func decisionTokens(decided map[string]*Decision, task string) (tokens int64, untold int) {
-	for _, is := range decided {
-		if is.Agent == "" || task != "" && is.task != task {
-			continue
-		}
-		if tokens += is.Tokens; is.Tokens == 0 {
-			untold++
-		}
-	}
-	return tokens, untold
-}
-
 // beforeAYes says that the tasks of b were read before somebody's yes, and the notes after
 // it. The parts that it made are missing then, and their item looks as if somebody had
 // answered in other words, so that it went out to have its tests written.

@@ -104,7 +104,7 @@ func (d *Desk) WriteNext(ctx context.Context, c Caller, problemID string) (Lease
 	if err != nil {
 		return Lease{}, err
 	}
-	if err := d.affords(ctx, p, held, releases); err != nil {
+	if err := d.affords(ctx, p, held, releases, now); err != nil {
 		return Lease{}, err
 	}
 	cands, kept := b.forWriter(c, tasks)

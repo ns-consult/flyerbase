@@ -728,6 +728,7 @@ func TestDecideOnABudget(t *testing.T) {
 	if got, err := w.desk.SplitNext(ctx, as(w.url, asOlivia), gemini, "auto"); err != nil || got.Split != split {
 		t.Fatalf("with a token left they get %s, %v", mustJSON(t, got), err)
 	}
+	w.renews("auto", func() error { _, err := w.desk.SplitNext(ctx, as(w.url, asOlivia), gemini, "auto"); return err })
 	w.write(olivia, update("problems/auto", map[string]any{"budget": 999}))
 	const spent = "over budget: problem auto has spent 999 of its 999 tokens; its owner can raise its budget"
 	if got, err := w.desk.SplitNext(ctx, as(w.url, asOlivia), gemini, "auto"); !errors.Is(err, ErrOverBudget) || err.Error() != spent || !reflect.DeepEqual(got, ToSplit{}) {
