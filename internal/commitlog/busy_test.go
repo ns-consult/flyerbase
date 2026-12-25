@@ -33,7 +33,10 @@ func TestBusyIsNotAConflict(t *testing.T) {
 		t.Fatal("the stream has no leader")
 	}
 	_, js := faults.ConnectVia(t, []*faults.Proxy{faults.NewProxy(t, c.Addr(lead))})
-	l := &Log{JS: js, Scope: scope, Timeout: 300 * time.Millisecond, Retries: 2}
+	// One attempt, which is 30 tries on a busy document. Ten seconds after the
+	// cluster started, a server that has lost the others answers reads with
+	// "temporarily unavailable" instead, so the writes below must be done by then.
+	l := &Log{JS: js, Scope: scope, Timeout: 300 * time.Millisecond, Retries: 1}
 	for i := range c.Size() {
 		if i != lead {
 			c.Kill(i)
