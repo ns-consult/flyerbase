@@ -568,6 +568,16 @@ func TestMCPRelease(t *testing.T) {
 	if !out.Released || r.Reason != ReasonGaveUp || r.Why != WhyTooBig || r.Note != "split the parser out first" {
 		t.Fatalf("release %+v, %+v", out, r)
 	}
+
+	// A program gives a task back for an agent that it stopped. That isn't for agents to
+	// say, so nobody is told of it as one of the reasons.
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 0)
+	must(t, cs, "desk_next", ProblemIn{Problem: "p1"}, &n)
+	refused(t, cs, "desk_release", ReleaseIn{Task: n.Lease.Task, Why: "bored"}, "want one of "+strings.Join(Whys, ", "))
+	must(t, cs, "desk_release", ReleaseIn{Task: n.Lease.Task, Why: WhyStopped}, &out)
+	if r := releaseOf(w.waitFor(w.desk.Data, "releases", "task", n.Lease.Task, 1)[0]); r.Reason != ReasonGaveUp || r.Why != WhyStopped {
+		t.Fatalf("release %+v", r)
+	}
 }
 
 // A task whose locked spec is broken goes back on the desk as a wrong spec

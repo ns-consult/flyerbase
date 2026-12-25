@@ -41,10 +41,10 @@ func (r *runner) setUp(problemID, repo string) (unlock func(), err error) {
 	if err := r.ownDir(); err != nil {
 		return nil, err
 	}
-	var locks []func()
 	unlock = func() {
-		for _, l := range locks {
-			l()
+		r.guard.ends()
+		for _, l := range r.locks {
+			_ = l.Close()
 		}
 	}
 	for _, f := range []struct{ path, taken string }{
@@ -59,9 +59,9 @@ func (r *runner) setUp(problemID, repo string) (unlock func(), err error) {
 			}
 			return nil, err
 		}
-		locks = append(locks, l)
+		r.locks = append(r.locks, l)
 	}
-	for _, step := range []func() error{r.readPieces, r.linkSelf, r.ready, r.cloneOnce} {
+	for _, step := range []func() error{r.readPieces, r.linkSelf, r.guards, r.ready, r.cloneOnce} {
 		if err := step(); err != nil {
 			unlock()
 			return nil, err
@@ -72,10 +72,8 @@ func (r *runner) setUp(problemID, repo string) (unlock func(), err error) {
 
 // find is the problem, if the agent may work on it.
 func (r *runner) find(problemID string) (desk.ProblemInfo, error) {
-	ctx, cancel := context.WithTimeout(r.soon, callTime)
-	defer cancel()
-	var out desk.ProblemsOut
-	if err := r.d.callDesk(ctx, r.config, "", desk.ToolProblems, struct{}{}, &out); err != nil {
+	out, err := r.d.problemsOn(r.soon, r.config)
+	if err != nil {
 		return desk.ProblemInfo{}, err
 	}
 	i := slices.IndexFunc(out.Problems, func(p desk.ProblemInfo) bool { return p.ID == problemID })
@@ -86,6 +84,14 @@ func (r *runner) find(problemID string) (desk.ProblemInfo, error) {
 		return desk.ProblemInfo{}, fmt.Errorf("you may not take work on problem %s: its owner adds the people who do", problemID)
 	}
 	return out.Problems[i], nil
+}
+
+// problemsOn are those on the desk that the agent sees which is signed in here.
+func (d *deskCLI) problemsOn(ctx context.Context, config string) (out desk.ProblemsOut, err error) {
+	ctx, cancel := context.WithTimeout(ctx, callTime)
+	defer cancel()
+	err = d.callDesk(ctx, config, "", desk.ToolProblems, struct{}{}, &out)
+	return out, err
 }
 
 // ownDir takes a directory that is new or empty, or that an earlier run on this problem
@@ -119,15 +125,15 @@ func (r *runner) linkSelf() error {
 	if err := os.MkdirAll(r.path, 0o700); err != nil {
 		return err
 	}
-	link := filepath.Join(r.path, "flyerbase")
+	r.self = filepath.Join(r.path, "flyerbase")
 	if runtime.GOOS == "windows" {
-		link += ".exe"
+		r.self += ".exe"
 	}
-	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(r.self); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := os.Symlink(self, link); err != nil {
-		r.path = filepath.Dir(self) // where links need rights that few have
+	if err := os.Symlink(self, r.self); err != nil {
+		r.path, r.self = filepath.Dir(self), self // where links need rights that few have
 	}
 	return nil
 }

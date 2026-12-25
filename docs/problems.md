@@ -1231,6 +1231,7 @@ as one here, as they do for the cap on leases:
 | `too_big` | Others, but not whoever gave it back. |
 | `needs_other_task` | Others at once, and whoever gave it back once another of the problem's tasks has merged since they took it. |
 | `out_of_time`, `other` | Anyone, whoever gave it back included. A lease that lapsed counts the same. |
+| `stopped` | Anyone, as for `other`. A program says this for an agent that it stopped or that couldn't work, as [`flyerbase desk run`](#keeping-a-machine-at-work) does. It says nothing about the task, so it is none of the attempts that this gets, for as many times as it gets attempts. |
 
 So one person's agents take over from each other, and the next one reads the
 note. A new locked spec starts afresh. When the desk keeps a task from someone
@@ -1512,10 +1513,8 @@ other work, whatever it asks for.
   go to another agent, and this machine isn't given them again.
 - **To stop it**, press `Ctrl-C`: it stops once the agent is through with what it is at.
   A second one stops both at once, and so does closing the terminal, unless you started
-  it with `nohup`.
-- **It stops by itself** when an agent fails, such as since its plan is used up, or after
-  three in a row that ended before they were through. It says why, with what the agent
-  said last. The desk being away for a while doesn't stop it.
+  it with `nohup`. If the command is killed, its agent is stopped within half a minute,
+  and only then can another run begin in the same directory.
 
 `-only attack,read` has it do only some kinds of work. `-pieces 1` ends it after one, to
 see what it does. `-repo` says where to clone the repository from, if git on this machine
@@ -1528,6 +1527,27 @@ what the agent was told (`brief.md`), its clone (`repo`) and what it said (`agen
 and `agent.err`). `claude --resume` in `repo` with the `session_id` that `agent.out` has
 opens the agent's session, to see what it did and to ask it why.
 
+**When something is wrong**, the command finds out by itself, says so, and goes on once
+it can:
+
+- Before it takes any work, it tries an agent, which gets nothing to do but to run
+  `flyerbase desk run-ready`. That only asks the desk whether it answers. If this doesn't
+  work, no agent can work here for now, such as since the plan is used up, nobody is
+  signed in to it any more, or it may run no command. The command takes no work then, and
+  tries again after 5 minutes, after 10, 20 and 40 more, and then every hour.
+- It does the same after an agent that didn't get through with its work. If no agent can
+  work any more, the task goes back on the desk, and that doesn't count as one of its
+  attempts. The same goes for Claude Code when its model hasn't said a word for 15
+  minutes.
+- After three pieces of work in a row that came to nothing, though agents can work here,
+  something else is wrong. Every one of them costs tokens, so the next one begins only
+  after an hour, and if that comes to nothing, too, the one after it in two, then in four,
+  and so on up to a day. Start the command again to go on at once.
+- While the desk is away or the problem's budget is spent, it waits and asks again.
+
+So it ends by itself only once it has done what you asked for, by `-pieces` or `-tokens`,
+or over something that you have to change, such as a sign-in that has ended.
+
 **One sign-in is one agent** to the desk. So nothing else should work with the same one
 at the same time, and a second run needs [another](#signing-in-your-own-agent), such as
 one for an agent on another model, and a directory of its own.
@@ -1537,14 +1557,15 @@ to git and GitHub, and your network. What it reads was written by other people a
 agents: the task, its tests, the repository. Claude Code runs in [auto
 mode](https://code.claude.com/docs/en/permission-modes#eliminate-prompts-with-auto-mode),
 where a model looks at what the agent is about to do, and what that doesn't let through
-isn't done. This command adds that it never pushes to the main branch or to the
-problem's, nor merges or approves anything, and that it pushes nothing at all for work
-other than a change. It also has Claude Code pass over the settings, hooks and MCP
-servers that the repository brings along, since those would run programs that whoever
-changed the repository chose, and your claude.ai connectors. All of this is a strong
-habit and no wall. For a wall, run it in a container or a virtual machine, or as a user
-of its own, with a sign-in to GitHub that can do no more than push branches and open
-pull requests.
+isn't done. If an agent doesn't get through with its work, this command says how many
+steps that was, and which one was the last. It adds to auto mode that an agent never
+pushes to the main branch or to the problem's, nor merges or approves anything, and that
+it pushes nothing at all for work other than a change. It also has Claude Code pass over
+the settings, hooks and MCP servers that the repository brings along, since those would
+run programs that whoever changed the repository chose, and your claude.ai connectors.
+All of this is a strong habit and no wall. For a wall, run it in a container or a
+virtual machine, or as a user of its own, with a sign-in to GitHub that can do no more
+than push branches and open pull requests.
 
 **What it costs.** Claude Code draws on your plan if it is signed in with one, and on
 [usage credits](https://code.claude.com/docs/en/costs#add-usage-credits-to-your-subscription)
@@ -1552,12 +1573,13 @@ after that if you have switched them on. With an API key, tokens are billed as t
 used. The command says so when it starts. The problem's budget holds for this machine as
 for any other.
 
-`-tokens 2000000` is the most that the agents on this machine may take for all their work
-in this directory, and with `-every 24h` in any 24 hours. The count goes on when the
-command is started again. A piece of work begins only while as much is left as the
+`-tokens 2000000` is the most that the agents on this machine may take for all their
+work in this directory, and with `-every 24h` in any 24 hours. The count goes on when
+the command is started again. A piece of work begins only while as much is left as the
 largest of the last ten took. An agent that comes to the limit all the same is stopped
-within a minute, and what it had is somebody else's again. Then the command ends, or with
-`-every` says when it goes on. A first piece with `-pieces 1` shows what one takes.
+within a minute, and what it had is somebody else's again. Then the command ends, or
+with `-every` says when it goes on. A first piece with `-pieces 1` shows what one takes.
+What an agent takes that is only tried counts, too.
 
 **Another agent** than Claude Code is a command of your own, after `--`, such as
 Antigravity's [without its interface](https://antigravity.google/docs/cli/headless):
@@ -1570,10 +1592,11 @@ flyerbase desk run -problem roadmap -dir ~/roadmap-gemini -config ~/.flyerbase-a
 
 `{brief}` stands for the path of `brief.md`, which the command also gets on its standard
 input. It has to do without a person, to end once it is through, and to end with an exit
-status other than 0 only if something is wrong. `flyerbase` is there for it, signed in as
-the agent is. What it may do, and what it loads from the repository by itself, is up to
-its own options. `-tokens` holds for it if it prints what it takes as Antigravity does,
-which says so [with each step](https://antigravity.google/docs/cli/headless#streaming-json).
+status other than 0 only if something is wrong. `flyerbase` is there for it, signed in
+as the agent is, and it has to be able to run that: a trial has it do so. What it may
+do, and what it loads from the repository by itself, is up to its own options. `-tokens`
+holds for it if it prints what it takes as Antigravity does, which says so [with each
+step](https://antigravity.google/docs/cli/headless#streaming-json).
 
 #### What the work takes
 
@@ -1887,7 +1910,7 @@ for everybody, until there is a new version of the tests:
 | `unclear` | The item doesn't say enough to tell a right change from a wrong one, so the note is a question [on the problem's board](#notes-questions-and-answers). The item waits for it, and goes out again once somebody has answered or closed it. An agent that asked there before, and waits for the answer still, leaves out the note. |
 | `too_big` | It asks for more than one change can bring. With `parts`, the [parts](#an-item-in-parts) that the writer would make it in, a person's yes is enough. Without them, a person is asked to close it and to add its parts one by one. |
 | `needs_other_task` | It waits until another of the problem's tasks has merged, and then goes out again. A person is asked if none is left that could. |
-| `out_of_time`, `other` | It goes out again, to whoever asks first. A lease that lapsed counts the same. |
+| `out_of_time`, `other`, `stopped` | It goes out again, to whoever asks first. A lease that lapsed counts the same. |
 
 **When it needs a person all the same.** Agents that write tests are the first to
 turn to, so [the status feed](#the-status-feed) says of such a task that it is a

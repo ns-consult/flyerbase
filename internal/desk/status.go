@@ -605,7 +605,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 				ts.later = true
 				break
 			}
-			tries := slices.DeleteFunc(slices.Clone(releases[id]), func(r Release) bool { return !r.tried(verdicts) })
+			tries := p.tries(releases[id], verdicts)
 			ts.Attention = b.writersTurn(&ts, b.attention(ts, tries, p.maxAttempts, now), tries, writes[id], p, now)
 		case StateVerified:
 			ts.passing, ts.verdict = passing(ts.SpecHash, handins[id], verdicts)

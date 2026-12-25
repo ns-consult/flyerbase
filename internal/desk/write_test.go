@@ -329,7 +329,7 @@ func TestWriterSplits(t *testing.T) {
 
 // Writers get as many goes at a task's tests as its problem gives attacks and
 // attempts, counted anew once a version of them was locked. Then a person looks.
-// A go that the desk cut short is none.
+// A go that the desk cut short is none, and neither is one whose agent was stopped.
 func TestTooManyWriters(t *testing.T) {
 	w := itemWorld(t)
 	w.closed("a0", "a2")
@@ -354,6 +354,8 @@ func TestTooManyWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.advance(time.Second)
+	w.toWrite(claude, "a1")
+	w.returns(claude, "a1", WhyStopped, "")
 	goes(3)
 	w.write(olivia, update("tasks/a2", map[string]any{"status": "open"}))
 	w.locked("a2", "other") // which is none of a1's
@@ -376,6 +378,8 @@ func TestTooManyWriters(t *testing.T) {
 		t.Fatalf("bob's agent gets %+v, %v", l, err)
 	}
 	w.returns(bobsHelper.caller(), "a1", WhySpecSeemsWrong, "")
+	w.toWrite(claude, "a1")
+	w.returns(claude, "a1", WhyStopped, "")
 	goes(3)
 	stopped("Its tests went out to be written 3 times since a version of them was last locked.")
 }

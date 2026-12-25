@@ -67,6 +67,12 @@ func (b budget) taken(now time.Time) int64 {
 	return n
 }
 
+// spent says whether the agents have taken all that they may, with what the one at work took
+// so far.
+func (b budget) spent(now time.Time, atWork int64) bool {
+	return b.most > 0 && b.taken(now)+atWork >= b.most
+}
+
 // room says whether another piece of work may begin: as much has to be left as the largest
 // of the last ones took, or all of it if that is less, since an agent is stopped at the
 // limit and what it did until then would be lost. If there is no room now, again is when
@@ -75,8 +81,14 @@ func (b budget) room(now time.Time) (ok bool, again time.Time) {
 	if b.most == 0 {
 		return true, now
 	}
-	needs := int64(1)
-	for _, p := range b.pieces[max(len(b.pieces)-likeThese, 0):] {
+	needs, like := int64(1), 0
+	for _, p := range slices.Backward(b.pieces) {
+		if isTrial(p.Piece) {
+			continue
+		}
+		if like++; like > likeThese {
+			break
+		}
 		needs = max(needs, min(p.Tokens, b.most))
 	}
 	if b.taken(now)+needs <= b.most {
@@ -109,6 +121,14 @@ func (b budget) words() string {
 // reached is why an agent is stopped in the middle of its work, once that is so.
 func (b budget) reached() string {
 	return "the agents had taken the " + b.words() + " that they may"
+}
+
+// took is how long an agent was at something, and what that took if anybody can tell.
+func took(atIt time.Duration, tokens int64) string {
+	if tokens == 0 {
+		return held(atIt)
+	}
+	return held(atIt) + ", " + count(tokens) + " tokens"
 }
 
 // errUncounted ends a run that has a limit to keep to and can't tell what an agent took.
@@ -174,14 +194,21 @@ func (r *runner) log(l logged) error {
 	return f.Close()
 }
 
-// spent is what an agent has taken since it began, if that can be told: by what Claude Code
-// keeps of its session, or by what it printed.
+// spent is what an agent has taken since it began, if that can be told.
 func (r *runner) spent(l logged) int64 {
+	n, _ := r.counted(l)
+	return n
+}
+
+// counted is what an agent has taken since it began: by what Claude Code keeps of its
+// session, or by what it printed. told says whether there is any of that.
+func (r *runner) counted(l logged) (n int64, told bool) {
 	switch {
 	case !r.d.counts():
-		return 0
+		return 0, false
 	case l.Session == "":
-		return printed(filepath.Join(r.pieces(), l.Piece))
+		n = printed(filepath.Join(r.pieces(), l.Piece))
+		return n, n > 0
 	}
 	s, ok := claudecode.Current(func(name string) string {
 		if name == claudecode.SessionEnv {
@@ -190,13 +217,10 @@ func (r *runner) spent(l logged) int64 {
 		return r.d.getenv(name)
 	})
 	if !ok {
-		return 0
+		return 0, false
 	}
 	n, err := s.Spent(l.Began)
-	if err != nil {
-		return 0
-	}
-	return n
+	return n, err == nil && s.Kept()
 }
 
 // waitsForRoom waits until the agents may take tokens again. It says no if they never may,
@@ -213,8 +237,8 @@ func (r *runner) waitsForRoom() bool {
 			r.says("%s What is left is less than a piece of work can take, so this ends. To go on, start it with more -tokens, or with -every to have that many anew each time, such as -every 24h.", took)
 			return false
 		}
-		r.says("%s This goes on at %s.", took, again.Local().Format("2006-01-02 15:04"))
-		if r.d.sleep(r.soon, again.Sub(now)) != nil {
+		r.says("%s This goes on at %s.", took, clockTime(again))
+		if !r.until(again) {
 			return false
 		}
 	}
@@ -224,7 +248,7 @@ func (r *runner) waitsForRoom() bool {
 // is at work. It says no once ctx ends.
 func (r *runner) tooMuch(ctx context.Context, l logged) bool {
 	for r.d.sleep(ctx, looksEvery) == nil {
-		if r.budget.taken(r.d.now())+r.spent(l) >= r.budget.most {
+		if r.budget.spent(r.d.now(), r.spent(l)) {
 			return true
 		}
 	}

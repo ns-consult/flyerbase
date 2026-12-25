@@ -59,6 +59,12 @@ const (
 // Whoever writes its tests gives one of WriterWhys.
 var Whys = []string{WhySpecSeemsWrong, WhyNeedsOtherTask, WhyTooBig, WhyOutOfTime, WhyOther}
 
+// WhyStopped is why a program gives a task back for the agent that it started: its
+// person stopped it, or it couldn't work, as when a plan is used up for now. That says
+// nothing about the task, so it is no attempt at it (tries). Release takes it for a
+// change and for tests, and agents aren't told of it.
+const WhyStopped = "stopped"
+
 // maxNote bounds the notes on heartbeats and releases, as the contracts do.
 const maxNote = 200
 
@@ -296,11 +302,20 @@ func (r Release) withheld(merged time.Time) bool {
 	return false
 }
 
-// tried says whether an attempt is one of the tries that a task has on its
-// spec. It isn't if the desk took the task back, or if what it handed in passed
-// and only stopped fitting in since.
-func (r Release) tried(verdicts map[string]verdict) bool {
-	return r.Reason != ReasonRevoked && !verdicts[r.id].rejected.Unfit()
+// tries are those of a task's attempts that count against how many it gets on a
+// spec. One doesn't if the desk took the task back, if what it handed in passed
+// and only stopped fitting in since, or if its agent was stopped or couldn't
+// work. Of the latter only as many as the problem allows attempts don't: else a
+// machine on which every agent fails could go on with a task for ever.
+func (p problem) tries(attempts []Release, verdicts map[string]verdict) []Release {
+	stopped := map[string]int{}
+	return slices.DeleteFunc(slices.Clone(attempts), func(r Release) bool {
+		if r.Why == WhyStopped {
+			stopped[r.SpecHash]++
+			return stopped[r.SpecHash] <= p.maxAttempts
+		}
+		return r.Reason == ReasonRevoked || verdicts[r.id].rejected.Unfit()
+	})
 }
 
 // lastMerged is when the last of a problem's tasks to be done was marked
@@ -835,16 +850,13 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 		// and last when a lease on it last ended.
 		var keeps string
 		var last time.Time
+		var had []Release
 		for _, r := range releases {
-			if r.Task != id || r.SpecHash != hash {
-				continue
+			if r.Task == id && r.SpecHash == hash {
+				had, last = append(had, r), latest(last, r.logged)
 			}
-			if r.logged.After(last) {
-				last = r.logged
-			}
-			if !r.tried(verdicts) {
-				continue
-			}
+		}
+		for _, r := range p.tries(had, verdicts) {
 			cd.attempts++
 			if r.Why == WhySpecSeemsWrong || r.Holder == c.holder() && r.withheld(merged) {
 				keeps = r.Why
@@ -1045,7 +1057,7 @@ func (d *Desk) onHeld(ctx context.Context, c Caller, task string, fn func(Lease)
 // records it, or the count from the lease's last heartbeat if that was
 // more.
 func (d *Desk) Release(ctx context.Context, c Caller, task, why, note string, tokens int64) (question string, err error) {
-	if !slices.Contains(Whys, why) && !slices.Contains(WriterWhys, why) {
+	if !slices.Contains(Whys, why) && !slices.Contains(WriterWhys, why) && why != WhyStopped {
 		return "", wantWhy(why, Whys)
 	}
 	if err := checkTokens(tokens); err != nil {
@@ -1057,7 +1069,7 @@ func (d *Desk) Release(ctx context.Context, c Caller, task, why, note string, to
 			whys = WriterWhys
 		}
 		switch {
-		case !slices.Contains(whys, why):
+		case !slices.Contains(whys, why) && why != WhyStopped:
 			return wantWhy(why, whys)
 		case why == WhyUnclear:
 			question, err = d.endAsking(ctx, c, l, note, tokens)

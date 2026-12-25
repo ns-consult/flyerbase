@@ -4,7 +4,7 @@ package testenv
 
 import (
 	"context"
-	"fmt"
+	"crypto/rand"
 	"os"
 	"strings"
 	"testing"
@@ -71,7 +71,7 @@ func Postgres(t testing.TB) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schema := fmt.Sprintf("t_%s_%d", strings.ToLower(sanitize(t.Name())), time.Now().UnixNano()%1_000_000)
+	schema := schemaName(t.Name())
 	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +90,12 @@ func Postgres(t testing.TB) *pgxpool.Pool {
 		admin.Close()
 	})
 	return pool
+}
+
+// schemaName is a name for a test's schema that no other has. The names of two tests
+// can begin alike, and both can ask in the same moment. Postgres keeps 63 characters.
+func schemaName(test string) string {
+	return "t_" + strings.ToLower(sanitize(test)+"_"+rand.Text())
 }
 
 func sanitize(s string) string {
