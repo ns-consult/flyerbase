@@ -41,9 +41,14 @@ const (
 	CardUnchecked = "unchecked"
 	// CardLocked is a card whose spec has been locked.
 	CardLocked = "locked"
+	// CardAgainst is a card on tests that an agent brought against a change
+	// (#673): it says whether that change fails them. They aren't the task's own
+	// unless they get locked, which turns the change down.
+	CardAgainst = "against"
 	// CardSuperseded is a card on a spec that has a newer version, a card
 	// the checker has since written again, or one that misses an attack on
-	// its spec, which the checker writes again with every attack.
+	// its spec, which the checker writes again with every attack. Tests against a
+	// change are out of date once those that they add to aren't the task's any more.
 	CardSuperseded = "superseded"
 )
 
@@ -62,6 +67,9 @@ type QueueCard struct {
 	TaskTitle string `json:"taskTitle,omitempty"`
 	Spec      string `json:"spec"`
 	SpecHash  string `json:"specHash"`
+	// Against is the hand-in that the spec's tests were brought against, if they
+	// were: a lock on them turns it down.
+	Against string `json:"against,omitempty"`
 	// Writer is the person who wrote the spec or whose agent did, and
 	// Agent the agent that drafted it. A house agent's spec has no writer.
 	Writer string   `json:"writer,omitempty"`
@@ -218,6 +226,9 @@ type Confirmed struct {
 	// Locks are the new locks; Already the cards the caller had locked.
 	Locks   []string `json:"locks"`
 	Already []string `json:"already,omitempty"`
+	// TurnedDown are the changes that fail tests which were brought against them
+	// and are locked now.
+	TurnedDown []TurnedDown `json:"turnedDown,omitempty"`
 }
 
 // CardDoc is the document the checker writes for a spec check's card on
@@ -350,8 +361,8 @@ func (c card) state() string {
 
 func (c card) entry(spec dataapi.Doc, taskTitle, person string) QueueCard {
 	q := QueueCard{State: c.state(), Card: c.id, Hash: c.hash, Task: c.task, TaskTitle: taskTitle, Spec: c.spec,
-		SpecHash: c.specHash, Writer: str(spec.Data, "writer"), Agent: str(spec.Data, "agent"), Risk: c.risk,
-		Areas: c.body.Risk.Areas, TestFiles: c.testFiles, Summary: c.body.Summary(), Since: c.at}
+		SpecHash: c.specHash, Against: str(spec.Data, "against"), Writer: str(spec.Data, "writer"), Agent: str(spec.Data, "agent"),
+		Risk: c.risk, Areas: c.body.Risk.Areas, TestFiles: c.testFiles, Summary: c.body.Summary(), Since: c.at}
 	for _, f := range c.body.Findings {
 		if f.Blocks {
 			q.Blocking++
@@ -367,7 +378,7 @@ func (c card) entry(spec dataapi.Doc, taskTitle, person string) QueueCard {
 // board is what the desk knows of a problem's specs, cards and locks.
 type board struct {
 	tasks   map[string]dataapi.Doc
-	newest  map[string]dataapi.Doc   // task -> its newest spec
+	newest  map[string]dataapi.Doc   // task -> its newest spec, of those that aren't aside
 	specs   map[string]dataapi.Doc   // spec id -> spec
 	cards   map[string][]card        // spec id -> its cards, newest first
 	locked  map[string][]string      // spec id -> who locked it, "" for the problem's rules
@@ -416,10 +427,6 @@ func (d *Desk) board(ctx context.Context, p problem) (*board, error) {
 	}
 	for _, s := range specs {
 		b.specs[lastSegment(s.Path)] = s
-		task := str(s.Data, "task")
-		if cur, ok := b.newest[task]; !ok || newer(bornAt(s), s.Version, bornAt(cur), cur.Version) {
-			b.newest[task] = s
-		}
 	}
 	cards, err := d.byProblem(ctx, "cards", p.id)
 	if err != nil {
@@ -449,6 +456,12 @@ func (d *Desk) board(ctx context.Context, p problem) (*board, error) {
 	for _, l := range locks {
 		b.locked[str(l.Data, "spec")] = append(b.locked[str(l.Data, "spec")], str(l.Data, "by"))
 	}
+	for _, s := range specs {
+		task := str(s.Data, "task")
+		if cur, ok := b.newest[task]; !b.aside(s) && (!ok || newer(bornAt(s), s.Version, bornAt(cur), cur.Version)) {
+			b.newest[task] = s
+		}
+	}
 	attacks, err := d.byProblem(ctx, "attacks", p.id)
 	if err != nil {
 		return nil, err
@@ -462,6 +475,13 @@ func (d *Desk) board(ctx context.Context, p problem) (*board, error) {
 	return b, nil
 }
 
+// aside says that a spec was written against a change and that nobody has locked
+// it. The checker tries it on that change, and otherwise it isn't one of its
+// task's versions: nobody attacks it, and no hand-in is checked against it.
+func (b *board) aside(spec dataapi.Doc) bool {
+	return str(spec.Data, "against") != "" && len(b.locked[lastSegment(spec.Path)]) == 0
+}
+
 // stateOf says where a card stands now: locked, superseded or its own state.
 func (b *board) stateOf(c card) string {
 	switch {
@@ -469,21 +489,30 @@ func (b *board) stateOf(c card) string {
 		return CardLocked
 	case !b.current(c), b.misses(c) != "":
 		return CardSuperseded
+	case b.aside(b.specs[c.spec]):
+		return CardAgainst
 	}
 	return c.state()
 }
 
-// current says c is the newest card on its task's newest spec.
+// current says c is the newest card on its task's newest spec, or on one against a
+// change that adds to the task's locked tests as they are now.
 func (b *board) current(c card) bool {
-	cs := b.cards[c.spec]
-	return lastSegment(b.newest[c.task].Path) == c.spec && (len(cs) == 0 || cs[0].id == c.id)
+	if cs := b.cards[c.spec]; len(cs) > 0 && cs[0].id != c.id {
+		return false
+	}
+	if spec := b.specs[c.spec]; b.aside(spec) {
+		return str(spec.Data, "adds") == str(newestLocks(b.locks)[c.task].Data, "spec")
+	}
+	return lastSegment(b.newest[c.task].Path) == c.spec
 }
 
-// before lists the versions of a spec that are older than it, newest first.
+// before lists the versions of a spec's task that are older than it, newest first,
+// without those that are aside.
 func (b *board) before(spec dataapi.Doc) []dataapi.Doc {
 	var out []dataapi.Doc
 	for _, s := range b.specs {
-		if str(s.Data, "task") == str(spec.Data, "task") && newer(bornAt(spec), spec.Version, bornAt(s), s.Version) {
+		if str(s.Data, "task") == str(spec.Data, "task") && !b.aside(s) && newer(bornAt(spec), spec.Version, bornAt(s), s.Version) {
 			out = append(out, s)
 		}
 	}
@@ -565,6 +594,9 @@ func (b *board) misses(c card) string {
 	if len(c.acceptable) == 0 && len(patches(c.body)) > 0 {
 		return "the list of fakes that a locker may accept"
 	}
+	if c.body.Against == nil && b.aside(b.specs[c.spec]) {
+		return "what the change does that its tests were brought against"
+	}
 	return ""
 }
 
@@ -573,10 +605,21 @@ func (b *board) misses(c card) string {
 // newest card, if it has one, misses something. Attacks are every attack on
 // it, by id, and Earlier the fakes that its card has to run besides theirs,
 // since an earlier version of it let them through.
+//
+// A spec that an agent brought against a change waits for its card without an
+// attack, for as long as that change counts and no release has taken it. The
+// card then says whether the change fails its tests.
 type CardWait struct {
 	Spec    dataapi.Doc
 	Attacks []problems.AttackRecord
 	Earlier []problems.Fake
+	Against *Against
+}
+
+// Against is the change that a spec was written against: a hand-in, whose commits
+// up to Head the checker passed on top of Base.
+type Against struct {
+	Handin, Base, Head string
 }
 
 // WaitingForCards lists a problem's specs that wait for the checker's
@@ -596,26 +639,74 @@ func (d *Desk) WaitingForCards(ctx context.Context, problemID string) ([]CardWai
 		if cs := b.cards[id]; len(cs) == 0 && len(b.attacks[id]) == 0 || len(cs) > 0 && b.misses(cs[0]) == "" {
 			continue // no attack yet, or its card has everything on it
 		}
-		w := CardWait{Spec: spec}
-		tried := map[string]bool{} // by an attack on this version
-		for _, a := range b.attacks[id] {
-			w.Attacks = append(w.Attacks, attackOf(a))
-			fakes, _ := b.fakesOf(lastSegment(a.Path))
-			for _, f := range fakes {
-				tried[patchHash(f)] = true
-			}
-		}
-		for _, f := range b.toRun(spec) {
-			if !tried[f.SHA256] {
-				w.Earlier = append(w.Earlier, problems.Fake{Name: f.Name, Patch: []byte(f.Patch), Attack: f.Attack})
-			}
-		}
-		slices.SortFunc(w.Attacks, func(x, y problems.AttackRecord) int { return strings.Compare(x.ID, y.ID) })
-		out = append(out, w)
+		out = append(out, b.cardWait(spec))
 	}
+	against, err := d.againstChanges(ctx, b, problemID)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, against...)
 	slices.SortFunc(out, func(x, y CardWait) int {
 		return cmp.Or(bornAt(x.Spec).Compare(bornAt(y.Spec)), strings.Compare(x.Spec.Path, y.Spec.Path))
 	})
+	return out, nil
+}
+
+// cardWait is a spec that waits for its card, with what that has to run.
+func (b *board) cardWait(spec dataapi.Doc) CardWait {
+	w := CardWait{Spec: spec}
+	tried := map[string]bool{} // by an attack on this version
+	for _, a := range b.attacks[lastSegment(spec.Path)] {
+		w.Attacks = append(w.Attacks, attackOf(a))
+		fakes, _ := b.fakesOf(lastSegment(a.Path))
+		for _, f := range fakes {
+			tried[patchHash(f)] = true
+		}
+	}
+	for _, f := range b.toRun(spec) {
+		if !tried[f.SHA256] {
+			w.Earlier = append(w.Earlier, problems.Fake{Name: f.Name, Patch: []byte(f.Patch), Attack: f.Attack})
+		}
+	}
+	slices.SortFunc(w.Attacks, func(x, y problems.AttackRecord) int { return strings.Compare(x.ID, y.ID) })
+	return w
+}
+
+// againstChanges are the specs on a problem's board that agents brought against a
+// change and that wait for the checker to try them on it.
+func (d *Desk) againstChanges(ctx context.Context, b *board, problemID string) ([]CardWait, error) {
+	var wait []dataapi.Doc
+	for id, spec := range b.specs {
+		if cs := b.cards[id]; b.aside(spec) && (len(cs) == 0 || b.misses(cs[0]) != "") {
+			wait = append(wait, spec)
+		}
+	}
+	if len(wait) == 0 {
+		return nil, nil
+	}
+	branch, err := d.CollectsOn(ctx, problemID)
+	if err != nil {
+		return nil, err
+	}
+	passed, err := d.passed(ctx, problemID, func(t dataapi.Doc, newest bool) bool {
+		return newest && (str(t.Data, "status") == "open" || awaitsRelease(t, branch))
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []CardWait
+	for _, spec := range wait {
+		i := slices.IndexFunc(passed, func(p Passed) bool {
+			return p.Rejected == nil && lastSegment(p.Handin.Path) == str(spec.Data, "against")
+		})
+		if i < 0 {
+			continue
+		}
+		w := b.cardWait(spec)
+		w.Against = &Against{Handin: lastSegment(passed[i].Handin.Path)}
+		w.Against.Base, w.Against.Head = passedCommits(str(passed[i].Verdict.Data, "body"))
+		out = append(out, w)
+	}
 	return out, nil
 }
 
@@ -699,6 +790,9 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 	}
 	v := CardView{QueueCard: c.entry(spec, str(b.tasks[c.task].Data, "title"), person), Wants: str(b.tasks[c.task].Data, "wants"), Body: c.body}
 	v.State, v.Earlier = b.stateOf(c), b.earlierFakes(c)
+	if v.State == CardAgainst && person == p.owner {
+		v.Yours = false // whose agent only added to tests that were locked before
+	}
 	if v.State == c.state() && str(b.tasks[c.task].Data, "status") == "open" {
 		busy, err := d.busy(ctx, p, b)
 		if err != nil {
@@ -820,6 +914,10 @@ func (b *board) fakesOf(id string) ([]problems.AttackFake, error) {
 // low risk, or that has fakes to accept, needs each of its test files
 // opened. A card the person had already locked is reported, not locked
 // again.
+//
+// Tests that an agent brought against a change have a card too. To lock them
+// turns that change down, for the objection that they came with, and puts its
+// task back on the desk.
 func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string, cs []Confirmation, note string) (Confirmed, error) {
 	if person == "" {
 		return Confirmed{}, fmt.Errorf("%w: locking is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
@@ -833,7 +931,8 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 	}
 	out := Confirmed{Locks: []string{}}
 	var writes []dataapi.BatchWrite
-	seen := map[string]bool{}
+	var against []card
+	seen, cards := map[string]bool{}, map[string]string{} // cards are those to lock, by their tasks
 	for _, cf := range cs {
 		if seen[cf.Card] {
 			continue
@@ -857,7 +956,8 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 			out.Already = append(out.Already, c.id)
 			continue
 		}
-		switch b.stateOf(c) {
+		state := b.stateOf(c)
+		switch state {
 		case CardLocked:
 			return Confirmed{}, fmt.Errorf("spec %s of task %s is already locked", c.spec, c.task)
 		case CardSuperseded:
@@ -866,6 +966,10 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 			}
 			return Confirmed{}, fmt.Errorf("card %s is out of date: task %s has a newer spec, or the spec a newer card; read the queue again", c.id, c.task)
 		}
+		if was, ok := cards[c.task]; ok {
+			return Confirmed{}, fmt.Errorf("cards %s and %s are both on tests for task %s: lock one of them", was, c.id, c.task)
+		}
+		cards[c.task] = c.id
 		if err := cf.covers(c); err != nil {
 			return Confirmed{}, err
 		}
@@ -883,7 +987,16 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 		path := "locks/" + c.id + "-" + lockerID(person)
 		writes = append(writes, dataapi.BatchWrite{Op: "create", Path: path, Data: data})
 		out.Locks = append(out.Locks, path)
+		if state == CardAgainst {
+			against = append(against, c)
+		}
 	}
+	back, err := d.sendsBack(ctx, b, problemID, against, Rejected{By: person, At: d.now()})
+	if err != nil {
+		return Confirmed{}, err
+	}
+	out.TurnedDown = back.down
+	writes = append(writes, back.writes...)
 	// A lock an earlier try wrote, which the projection didn't show yet,
 	// conflicts: take it out and write the rest.
 	for len(writes) > 0 {
@@ -899,9 +1012,16 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 		if i < 0 {
 			return Confirmed{}, err
 		}
-		out.Already = append(out.Already, str(writes[i].Data, "card"))
+		if handin, ok := strings.CutPrefix(path, "rejections/"); ok {
+			out.TurnedDown = slices.DeleteFunc(out.TurnedDown, func(t TurnedDown) bool { return t.Handin == handin })
+		} else {
+			out.Already = append(out.Already, str(writes[i].Data, "card"))
+			out.Locks = slices.DeleteFunc(out.Locks, func(p string) bool { return p == path })
+		}
 		writes = slices.Delete(writes, i, i+1)
-		out.Locks = slices.DeleteFunc(out.Locks, func(p string) bool { return p == path })
+	}
+	for _, task := range back.done {
+		d.reopen(ctx, problemID, task)
 	}
 	if len(out.Locks) > 0 {
 		d.moved(problemID)

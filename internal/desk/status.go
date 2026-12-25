@@ -451,7 +451,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	if b.notes, err = d.notes(ctx, p.id); err != nil {
 		return nil, nil, err
 	}
-	if b.readings, err = d.readings(ctx, p.id); err != nil {
+	if b.readings, err = d.readings(ctx, b, p.id); err != nil {
 		return nil, nil, err
 	}
 	handins, verdicts, err := d.handins(ctx, p.id)
@@ -634,6 +634,9 @@ type Passed struct {
 	Task, Handin, Verdict dataapi.Doc
 	// Rejected says why it doesn't count any more, nil while it does.
 	Rejected *Rejected
+	// Outdated says that newer tests of its task are locked since, so that it
+	// doesn't count either.
+	Outdated bool
 }
 
 // Unmerged lists a problem's hand-ins that passed on tasks that aren't done
@@ -641,31 +644,44 @@ type Passed struct {
 // marked the task done since. It reads with the desk's Data credentials, so
 // the checker asks it with its own.
 func (d *Desk) Unmerged(ctx context.Context, problemID string) ([]Passed, error) {
-	return d.passed(ctx, problemID, func(t dataapi.Doc) bool { return str(t.Data, "status") == "open" })
+	return d.passed(ctx, problemID, func(t dataapi.Doc, newest bool) bool { return newest && str(t.Data, "status") == "open" })
 }
 
 // Passed lists a problem's hand-ins that passed on tasks that are open, or
 // that were marked done since a time, oldest first, as Unmerged does.
 func (d *Desk) Passed(ctx context.Context, problemID string, since time.Time) ([]Passed, error) {
-	return d.passed(ctx, problemID, func(t dataapi.Doc) bool {
+	return d.passed(ctx, problemID, func(t dataapi.Doc, newest bool) bool {
 		s := str(t.Data, "status")
-		return s == "open" || s == "done" && t.UpdateTime != nil && !t.UpdateTime.Before(since)
+		return newest && (s == "open" || s == "done" && t.UpdateTime != nil && !t.UpdateTime.Before(since))
 	})
 }
 
 // Collected lists the hand-ins that passed on a problem whose work collects on a
 // branch until a release: on tasks that are open, that are done and not
 // released, and that were released since a time. They are oldest first, as in
-// Unmerged.
+// Unmerged. Of a task that is done, it also has those that passed tests which newer
+// ones have replaced since.
 func (d *Desk) Collected(ctx context.Context, problemID string, since time.Time) ([]Passed, error) {
-	return d.passed(ctx, problemID, func(t dataapi.Doc) bool {
-		s := str(t.Data, "status")
-		return s == "open" || s == "done" && (str(t.Data, "released") == "" || !timeOf(t.Data, "releasedAt").Before(since))
+	return d.passed(ctx, problemID, func(t dataapi.Doc, newest bool) bool {
+		switch str(t.Data, "status") {
+		case "open":
+			return newest
+		case "done":
+			return str(t.Data, "released") == "" || !timeOf(t.Data, "releasedAt").Before(since)
+		}
+		return false
 	})
 }
 
-// passed lists a problem's hand-ins that passed on the tasks wanted.
-func (d *Desk) passed(ctx context.Context, problemID string, wanted func(task dataapi.Doc) bool) ([]Passed, error) {
+// awaitsRelease says that a task is done with work that is on its problem's
+// branch, and that no release has taken from there.
+func awaitsRelease(task dataapi.Doc, branch string) bool {
+	return str(task.Data, "status") == "done" && branch != "" && str(task.Data, "released") == ""
+}
+
+// passed lists a problem's hand-ins that passed and are wanted, by their task and
+// whether it was the newest locked version of its tests that they passed.
+func (d *Desk) passed(ctx context.Context, problemID string, wanted func(task dataapi.Doc, newest bool) bool) ([]Passed, error) {
 	handins, err := d.Data.Query(ctx, query.Query{Collection: "handins", Where: []query.Filter{
 		{Field: "problem", Op: "==", Value: problemID}, {Field: "verified", Op: "==", Value: true}}})
 	if err != nil || len(handins) == 0 {
@@ -681,22 +697,21 @@ func (d *Desk) passed(ctx context.Context, problemID string, wanted func(task da
 	}
 	of, locked := map[string]dataapi.Doc{}, latestLocks(locks)
 	for _, t := range tasks {
-		if wanted(t) {
-			of[lastSegment(t.Path)] = t
-		}
+		of[lastSegment(t.Path)] = t
 	}
 	var out []Passed
 	for _, h := range handins {
 		id := str(h.Data, "task")
 		t, ok := of[id]
-		if !ok || str(h.Data, "specHash") != locked[id] {
+		newest := str(h.Data, "specHash") == locked[id]
+		if !ok || !wanted(t, newest) {
 			continue
 		}
 		v, err := d.Data.Get(ctx, "verdicts/"+lastSegment(h.Path))
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Passed{Task: t, Handin: h, Verdict: v})
+		out = append(out, Passed{Task: t, Handin: h, Verdict: v, Outdated: !newest})
 	}
 	if len(out) == 0 {
 		return nil, nil

@@ -56,12 +56,14 @@ What lies between them runs without one.
 Two more steps make up for the person who is gone from the middle. An agent on
 another model family than its writer's reads each finished change. What it finds
 stands beside the change for the person who approves the release and stops
-nothing, since an agent's word alone settles nothing here. Only an objection that
-a failing test proves is to send a change back (#673). And an agent writes the
-tests of an item that a person adds to the roadmap (#674). Those tests are the
-only thing that says what the person's words were taken to mean, so the agent
-that wrote them neither attacks them nor makes the change. The problem's owner
-may run all of them, each with an agent of its own.
+nothing, since an agent's word alone settles nothing here. If it objects, it can
+bring a test along, and the checker says whether the change fails that. A person who
+agrees locks that test, which sends the change back, and the next one has to pass it.
+An objection that a failing test proves is to send a change back without a person too
+(#673). And an agent writes the tests of an item that a person adds to the roadmap
+(#674). Those tests are the only thing that says what the person's words were taken to
+mean, so the agent that wrote them neither attacks them nor makes the change. The
+problem's owner may run all of them, each with an agent of its own.
 
 ## Alternatives considered
 

@@ -278,6 +278,9 @@ type ReadIn struct {
 	Says    string `json:"says" jsonschema:"what you looked at, what you tried and what came of it, in a few plain sentences for the person who decides about the change, at most 1000 characters in all"`
 	Objects bool   `json:"objects,omitempty" jsonschema:"that the change doesn't do what its task asks for, or breaks something. How it is written is no objection"`
 	Tokens  int64  `json:"tokens,omitempty" jsonschema:"the tokens you spent on reading it, by your own count"`
+	// Spec and Files are tests that show what it objects to.
+	Spec  string            `json:"spec,omitempty" jsonschema:"with an objection, if tests can show it: the task's spec file as you got it, with your tests added and nothing else changed, byte for byte"`
+	Files map[string]string `json:"files,omitempty" jsonschema:"then, every locked test file that the spec names, yours and those that were there, byte for byte, each under the source that the spec gives it"`
 }
 
 // SummaryIn is a house agent's summary of where a problem stands.
@@ -597,13 +600,18 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				return nil, out, err
 			})
 		addTool(s, srv, &mcp.Tool{Name: ToolRead,
-			Description: "Say what you found in a change that you got from desk_read_next, once. It stands beside the change for the person who decides whether it goes out, and for everyone who can read the problem, and stops nothing. Object only if the change doesn't do what its task asks for, or breaks something."},
+			Description: "Say what you found in a change that you got from desk_read_next, once. It stands beside the change for the person who decides whether it goes out, and for everyone who can read the problem, and stops nothing. Object only if the change doesn't do what its task asks for, or breaks something. If tests can show that, bring them along: the checker tries them on the change, and what came of it stands beside your objection."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in ReadIn) (*mcp.CallToolResult, Reading, error) {
 				a, err := s.assistant(ctx, req)
 				if err != nil {
 					return nil, Reading{}, err
 				}
-				out, err := s.Desk.Read(ctx, a, in.Problem, in.Handin, Found{Says: in.Says, Objects: in.Objects, Tokens: in.Tokens})
+				if in.Spec != "" || len(in.Files) > 0 { // as desk_publish does
+					if _, err := s.drafter(ctx, req); err != nil {
+						return nil, Reading{}, err
+					}
+				}
+				out, err := s.Desk.Read(ctx, a, in.Problem, in.Handin, Found{Says: in.Says, Objects: in.Objects, Tokens: in.Tokens, Spec: in.Spec, Files: in.Files})
 				if err != nil {
 					return nil, Reading{}, err
 				}
@@ -623,7 +631,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 	}
 	if people {
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolConfirm,
-			Description: "Lock specs by confirming their cards, as yourself. Low-risk cards can go together; a card that isn't low risk needs each of its test files opened first. A blocked card with acceptable fakes, wrong fixes that got past its tests, can be locked too: open each test file, name every one of those fakes in accepted, by its patch's hash, and say why they are no reason to wait for better tests. Each lock records the card you saw and what you accepted."},
+			Description: "Lock specs by confirming their cards, as yourself. Low-risk cards can go together; a card that isn't low risk needs each of its test files opened first. A blocked card with acceptable fakes, wrong fixes that got past its tests, can be locked too: open each test file, name every one of those fakes in accepted, by its patch's hash, and say why they are no reason to wait for better tests. A card in the state against is on tests that an agent brought with its objection to a change: to lock it turns that change down for what the agent said, and puts its task back on the desk. Each lock records the card you saw and what you accepted."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in ConfirmIn) (*mcp.CallToolResult, Confirmed, error) {
 				p, err := s.principal(ctx, req)
 				if err != nil {

@@ -153,11 +153,13 @@ whoever made them:
              tests and the wrong fixes that are known to pass them to a new
              directory; -skip passes over a hand-in that you couldn't read
   read       -problem P -handin H -text TEXT | -file FILE [-objects]
-             [-tokens N]: say what you found in it, for the person who
-             decides whether it goes out. -objects says that it doesn't do
-             what its task asks for, or breaks something. It stands beside
-             the change and stops nothing, and nobody changes it afterwards.
-             -file - reads the text from standard input
+             [-spec FILE] [-tokens N]: say what you found in it, for the
+             person who decides whether it goes out. -objects says that it
+             doesn't do what its task asks for, or breaks something. It
+             stands beside the change and stops nothing, and nobody changes
+             it afterwards. -spec brings a test that shows what is wrong: the
+             task's spec file with your test added, which the checker runs on
+             the change. -file - reads the text from standard input
 
 Writing tests, for an agent that does that:
   write      -problem P [-dir DIR] [-wait 1h]: take a task that has no tests

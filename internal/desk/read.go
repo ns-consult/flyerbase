@@ -3,6 +3,8 @@ package desk
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -53,6 +55,34 @@ type ToRead struct {
 	fakes []FakePatch
 }
 
+// What the checker made of the tests that an agent brought with its objection to
+// a change.
+const (
+	// TestsShow: the change fails them each time that they run, so there is
+	// something to the objection.
+	TestsShow = "shown"
+	// TestsShowNothing: the change passes them, or they don't hold up themselves.
+	TestsShowNothing = "not-shown"
+)
+
+// Brought are the tests that an agent brought with its objection to a change, as
+// a version of its task's tests that only adds to the one that the change passed.
+// They are none of the task's own unless they get locked.
+type Brought struct {
+	// Spec is the version's document id, and Card the checker's card on it, once
+	// there is one.
+	Spec string `json:"spec"`
+	Card string `json:"card,omitempty"`
+	// Result is TestsShow or TestsShowNothing, or "" until the checker has tried
+	// them on the change. It never does if the change stops counting before that.
+	Result string `json:"result,omitempty"`
+	// Tests are those that the change fails each time. There are none where it
+	// breaks what worked before: then Detail says what. Of tests that show
+	// nothing, Detail says why.
+	Tests  []problems.PackageTests `json:"tests,omitempty"`
+	Detail string                  `json:"detail,omitempty"`
+}
+
 // Reading is what an agent found that read a change.
 type Reading struct {
 	Handin string `json:"handin"`
@@ -67,6 +97,8 @@ type Reading struct {
 	// something, and Says what the agent looked at and what it found.
 	Objects bool   `json:"objects,omitempty"`
 	Says    string `json:"says"`
+	// Test are the tests that it brought to show what it objects to, if it did.
+	Test *Brought `json:"test,omitempty"`
 	// Tokens is what the reading took, by the agent's own count.
 	Tokens int64     `json:"tokens,omitempty"`
 	At     time.Time `json:"at"`
@@ -77,15 +109,43 @@ func readingOf(doc dataapi.Doc) Reading {
 	wrote, _ := m["wroteTests"].(bool)
 	objects, _ := m["objects"].(bool)
 	c := Caller{Person: str(m, "person"), Agent: str(m, "agent"), Model: str(m, "model")}
-	return Reading{Handin: str(m, "handin"), Task: str(m, "task"), Holder: c.holder(), Agent: c.Agent, Model: c.Model,
+	r := Reading{Handin: str(m, "handin"), Task: str(m, "task"), Holder: c.holder(), Agent: c.Agent, Model: c.Model,
 		Seat: seatOf(c.holder(), c.Agent), WroteTests: wrote, Objects: objects, Says: str(m, "says"),
 		Tokens: tokensOf(m, "tokens"), At: timeOf(m, "createdAt")}
+	if spec := str(m, "spec"); spec != "" {
+		r.Test = &Brought{Spec: spec}
+	}
+	return r
 }
 
-// readings are what agents found in a problem's changes, by the hand-in's id: the
-// objections first, since a person has to weigh those, and otherwise the oldest
-// first.
-func (d *Desk) readings(ctx context.Context, problemID string) (map[string][]Reading, error) {
+// tried says what the checker made of the tests that an agent brought, by its
+// newest card on them.
+func (b *board) tried(t Brought) Brought {
+	cs := b.cards[t.Spec]
+	if len(cs) == 0 || cs[0].body.Against == nil {
+		return t
+	}
+	c, on := cs[0], cs[0].body.Against
+	t.Card = c.id
+	if on.Fails && (c.lockable || len(c.acceptable) > 0) {
+		t.Result, t.Tests, t.Detail = TestsShow, on.Tests, head(on.Detail, maxDetail)
+		return t
+	}
+	t.Result, t.Detail = TestsShowNothing, "The check of its tests found something."
+	for _, f := range c.body.Findings {
+		// The fakes that get past them got past the ones that the change passed.
+		if f.Blocks && f.Kind != problems.FindFakePasses {
+			t.Detail = head(f.Detail, maxDetail)
+			break
+		}
+	}
+	return t
+}
+
+// readings are what agents found in the changes of a board's problem, by the
+// hand-in's id: the objections first, since a person has to weigh those, and first
+// of all the ones that a test shows, and otherwise the oldest first.
+func (d *Desk) readings(ctx context.Context, b *board, problemID string) (map[string][]Reading, error) {
 	docs, err := d.byProblem(ctx, "readings", problemID)
 	if err != nil {
 		return nil, err
@@ -93,13 +153,20 @@ func (d *Desk) readings(ctx context.Context, problemID string) (map[string][]Rea
 	out := map[string][]Reading{}
 	for _, doc := range docs {
 		r := readingOf(doc)
+		if r.Test != nil {
+			t := b.tried(*r.Test)
+			r.Test = &t
+		}
 		out[r.Handin] = append(out[r.Handin], r)
 	}
 	rank := func(r Reading) int {
-		if r.Objects {
+		switch {
+		case r.shown():
 			return 0
+		case r.Objects:
+			return 1
 		}
-		return 1
+		return 2
 	}
 	for _, rs := range out {
 		slices.SortFunc(rs, func(x, y Reading) int {
@@ -108,6 +175,10 @@ func (d *Desk) readings(ctx context.Context, problemID string) (map[string][]Rea
 	}
 	return out, nil
 }
+
+// shown says that the change fails the tests that the agent brought with its
+// objection.
+func (r Reading) shown() bool { return r.Test != nil && r.Test.Result == TestsShow }
 
 // readingTokens is what reading the changes of a task took, by the agents' own
 // counts, or those of all of the problem's tasks if it names none.
@@ -123,14 +194,14 @@ func readingTokens(readings map[string][]Reading, task string) int64 {
 	return n
 }
 
-// read is how many agents have read the change that a task is done with.
-func (ts TaskStatus) read() int {
+// read is what agents found that read the change that a task is done with.
+func (ts TaskStatus) read() []Reading {
 	for _, a := range ts.Attempts {
 		if ts.passing != nil && a.Handin == lastSegment(ts.passing.Path) {
-			return len(a.Readings)
+			return a.Readings
 		}
 	}
-	return 0
+	return nil
 }
 
 // getsRead says that the desk gives the problem's changes to agents to read.
@@ -319,7 +390,8 @@ const ReadThen = `You read a finished change for the person who decides whether 
 1. Get the change: in a clone of the repository that the brief names, run git fetch origin with the two commits from the brief, the one that passed and the one that it was checked on top of. git diff with three dots between them, the older one first, shows what it changes. Read the code around that too, and what calls it.
 2. Ask three things. Does it do what the task asks for, also where the tests don't look? Does it get something wrong that a wrong fix in the brief does? Those are known to pass the tests. Does it break or change anything else that people or other code go by?
 3. Try what you doubt, in a copy of your own, with a test that you write there. It is somebody else's code, so read it before you run it.
-4. Call desk_read with the hand-in and what you found, in a few plain sentences for a person who won't read the code: what you looked at, what you tried and what came of it. Set objects only if the change doesn't do what the task asks for, or breaks something, and say how to see that. How it is written is no objection. If you couldn't find something out, say so.
+4. If something is wrong and a Go test can show it, get that test ready to go with what you say. Take the task's spec and its tests as the desk sends them with the change. Put your test into a _test.go file of its own, beside the others that the spec locks, and add that file to the spec, and nothing else but your tests. If your test fails without the change too, name it in mustPass. If it passes there, the change broke what worked, so leave it out: then it is one that has to keep passing. Your test may ask only for what the task asks for, so that every right change passes it.
+5. Call desk_read with the hand-in and what you found, in a few plain sentences for a person who won't read the code: what you looked at, what you tried and what came of it. Set objects only if the change doesn't do what the task asks for, or breaks something, and say how to see that. How it is written is no objection. Send your test along in spec and files, if you have one: the checker runs it on the change, and what came of it stands beside your objection. If you couldn't find something out, say so.
 You can say it once, and nobody changes it afterwards. It stands beside the change and stops nothing. Leave the pull request as it is: don't push to it, and don't comment on it.`
 
 // Found is what an agent has to say about a change that it read.
@@ -327,6 +399,11 @@ type Found struct {
 	Says    string
 	Objects bool
 	Tokens  int64
+	// Spec and Files are a version of the task's tests that shows what the agent
+	// objects to, if it brings one: its spec file, and the locked tests that this
+	// names, each under the source that it gives them.
+	Spec  string
+	Files map[string]string
 }
 
 // Read records what an agent found in a change, as the desk, once the hand-in
@@ -334,6 +411,10 @@ type Found struct {
 // again, as when an answer was lost, gives the same record back. It may come
 // after a release has taken the change: an objection is then about what is on the
 // main branch.
+//
+// An objection can bring tests that show it, as a version that adds to the one
+// that the change passed. The checker tries those on the change, for as long as
+// that counts and no release has taken it.
 func (d *Desk) Read(ctx context.Context, a Assistant, problemID, handin string, f Found) (Reading, error) {
 	if a.Agent == "" {
 		return Reading{}, fmt.Errorf("%w: agents read changes for the people who decide about them; turn one down with desk_reject", ErrNotAllowed)
@@ -383,19 +464,42 @@ func (d *Desk) Read(ctx context.Context, a Assistant, problemID, handin string, 
 	if f.Tokens > 0 {
 		data["tokens"] = f.Tokens
 	}
+	brings := f.Spec != "" || len(f.Files) > 0
+	if brings {
+		data["spec"] = againstID(handin, f.Spec)
+	}
 	path := "readings/" + handin + "-" + lockerID(a.Agent)
-	res, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: data})
-	if at, v := conflict(err); at == path {
-		doc, err := d.Data.GetAt(ctx, path, v)
-		if err != nil {
-			return Reading{}, err
-		}
-		if was := readingOf(doc); was.Says == says && was.Objects == f.Objects {
+	again := func(doc dataapi.Doc) (Reading, error) {
+		if was := readingOf(doc); was.Says == says && was.Objects == f.Objects && str(doc.Data, "spec") == str(data, "spec") {
 			return was, nil
 		}
 		return Reading{}, fmt.Errorf("%w: you said what you found in %s, and that stays; say anything new in a note", ErrRead, handin)
 	}
-	if err != nil {
+	switch doc, err := d.Data.Get(ctx, path); {
+	case err == nil:
+		return again(doc)
+	case status(err) != 404:
+		return Reading{}, err
+	}
+	writes := []dataapi.BatchWrite{{Op: "create", Path: path, Data: data}}
+	if brings {
+		w, err := d.brings(ctx, a, p, h, f)
+		if err != nil {
+			return Reading{}, err
+		}
+		writes = append(writes, w)
+	}
+	res, err := d.Data.Commit(ctx, writes...)
+	switch at, v := conflict(err); {
+	case at == path: // a moment ago, before the projection showed it
+		doc, err := d.Data.GetAt(ctx, path, v)
+		if err != nil {
+			return Reading{}, err
+		}
+		return again(doc)
+	case at != "":
+		return Reading{}, fmt.Errorf("another agent brought these very tests against %s a moment ago: say what you found without them", handin)
+	case err != nil:
 		return Reading{}, err
 	}
 	d.moved(problemID)
@@ -406,6 +510,68 @@ func (d *Desk) Read(ctx context.Context, a Assistant, problemID, handin string, 
 		return Reading{}, err
 	}
 	return readingOf(doc), nil
+}
+
+// brings is the version of a task's tests that an agent brings with its objection
+// to the hand-in h, as the desk writes it down.
+func (d *Desk) brings(ctx context.Context, a Assistant, p problem, h dataapi.Doc, f Found) (dataapi.BatchWrite, error) {
+	none := dataapi.BatchWrite{}
+	switch {
+	case !f.Objects:
+		return none, errors.New("tests show what is wrong with a change: bring them with an objection, or leave them out")
+	case !p.getsRead():
+		return none, fmt.Errorf("people lock problem %s's tests, and read its changes: say what you found without tests", p.id)
+	case f.Spec == "":
+		return none, errors.New("the spec is missing: bring the task's spec file as you got it, with your tests added, and every test file that it names")
+	}
+	l, err := problems.CheckVersion(f.Spec, f.Files)
+	if err != nil {
+		return none, err
+	}
+	handin, task := lastSegment(h.Path), str(h.Data, "task")
+	if l.Spec.Problem != p.id || l.Metadata.Name != task {
+		return none, fmt.Errorf("the spec is for task %s of problem %s, and the change %s is for task %s of problem %s", l.Metadata.Name, l.Spec.Problem, handin, task, p.id)
+	}
+	if err := p.locksOnly(l); err != nil {
+		return none, err
+	}
+	b, tasks, err := d.standing(ctx, p, d.now())
+	if err != nil {
+		return none, err
+	}
+	counts := p.unreleased(tasks)
+	i := slices.IndexFunc(counts, func(ts TaskStatus) bool { return ts.passing.Path == h.Path })
+	if i < 0 {
+		return none, fmt.Errorf("the change %s doesn't count any more, or a release has taken it, so nobody tries your tests on it: say what you found without them", handin)
+	}
+	for _, r := range b.readings[handin] {
+		switch {
+		case r.shown():
+			return none, fmt.Errorf("the tests that %s brought show already that something is wrong with %s: say what you found without yours", r.Agent, handin)
+		case r.Test != nil && r.Test.Result == "":
+			return none, fmt.Errorf("%s has brought tests against %s, which wait for the checker: say what you found without yours", r.Agent, handin)
+		}
+	}
+	was, err := problems.Parse(SpecFile, []byte(str(b.specs[counts[i].Spec].Data, "body")))
+	if err != nil {
+		return none, fmt.Errorf("%w: %w", ErrBadSpec, err)
+	}
+	if err := l.AddsTo(was); err != nil {
+		return none, fmt.Errorf("the spec has to be the one that the change passed (%s), with tests added: %w", counts[i].Spec, err)
+	}
+	data := map[string]any{"problem": p.id, "task": task, "hash": l.SHA256, "body": f.Spec, "files": f.Files, "agent": a.Agent, "model": a.Model,
+		"against": handin, "adds": counts[i].Spec, "createdAt": stamp(d.now())}
+	if a.Person != "" {
+		data["writer"] = a.Person
+	}
+	return dataapi.BatchWrite{Op: "create", Path: "specs/" + againstID(handin, f.Spec), Data: data}, nil
+}
+
+// againstID is the id of a version that an agent brings against a hand-in. It
+// names that, since the same tests can come up against another one of the task.
+func againstID(handin, body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return handin + "-" + hex.EncodeToString(sum[:8])
 }
 
 // makerOf is who made a hand-in: whoever had the lease that it ended, which it
@@ -432,8 +598,8 @@ func (d *Desk) wroteTests(ctx context.Context, agent, task, specHash string) (bo
 	}
 	for _, l := range locks {
 		if str(l.Data, "specHash") == specHash {
-			by, err := d.authorOf(ctx, str(l.Data, "spec"))
-			return by.agent == agent, err
+			by, err := d.authorsOf(ctx, str(l.Data, "spec"))
+			return slices.ContainsFunc(by, func(a author) bool { return a.agent == agent }), err
 		}
 	}
 	return false, nil

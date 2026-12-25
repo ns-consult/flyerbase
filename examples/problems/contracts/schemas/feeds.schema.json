@@ -103,6 +103,11 @@
             "minimum": 1,
             "description": "How many agents have read the change that it is done with, and said what they found."
           },
+          "tried": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many of those brought tests with an objection that the checker has tried on the change by now."
+          },
           "released": {
             "type": "boolean",
             "description": "A release took its work to the main branch, where the problem's hand-ins collect on another one first."

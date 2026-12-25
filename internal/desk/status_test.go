@@ -1135,6 +1135,9 @@ func passedIDs(t *testing.T, ps []Passed) []string {
 		if p.Rejected != nil {
 			id += " no"
 		}
+		if p.Outdated {
+			id += " old"
+		}
 		ids = append(ids, id)
 	}
 	return ids
@@ -1167,6 +1170,43 @@ func TestCollected(t *testing.T) {
 	list("with t1 released for long", at.Add(time.Nanosecond), id3)
 	w.write(olivia, update("tasks/t3", map[string]any{"status": "closed"}))
 	list("with t3 closed", at, id1)
+}
+
+// Once newer tests are locked, what passed the older ones doesn't count any more. Of
+// a task that is done, Collected has it all the same, as out of date: the work is
+// somewhere, and only the checker can say where.
+func TestCollectedOutdated(t *testing.T) {
+	w := newWorld(t)
+	w.collects()
+	checker := &Desk{Data: as(w.url, checkerClaims)}
+	at := w.now()
+	list := func(when string, since time.Time, want ...string) {
+		t.Helper()
+		got, err := checker.Collected(context.Background(), "p1", since)
+		if ids := passedIDs(t, got); err != nil || !slices.Equal(ids, want) {
+			t.Fatalf("%s: %v, %v; want %v", when, ids, err, want)
+		}
+	}
+	id1 := w.passed(w.next(alice), "https://github.com/o/r/pull/7")
+	w.advance(time.Second)
+	id3 := w.passed(w.waitUntilNext(t, "t3"), "https://github.com/o/r/pull/8")
+	newer := func(task string) string { return specBody("p1", task) + "# and for negative numbers\n" }
+	for _, task := range []string{"t1", "t3"} {
+		w.spec("p1", task, "s-"+task+"-2", newer(task))
+	}
+	w.lock("p1", "t1", "s-t1-2", newer("t1"), 1)
+	list("with newer tests on t1, which is open", at, id3)
+	w.write(checkerClaims, merged("t1"))
+	w.write(checkerClaims, merged("t3"))
+	list("with both on the branch", at, id1+" old", id3)
+	w.lock("p1", "t3", "s-t3-2", newer("t3"), 1)
+	list("with newer tests on both", at, id1+" old", id3+" old")
+	w.write(checkerClaims, released("t3", commitOf("a1"), at))
+	list("with t3 released", at, id1+" old", id3+" old")
+	list("with t3 released for long", at.Add(time.Nanosecond), id1+" old")
+	if ps, err := checker.Passed(context.Background(), "p1", time.Time{}); err != nil || len(ps) != 0 {
+		t.Fatalf("without a branch, %v count, %v", passedIDs(t, ps), err)
+	}
 }
 
 // A stuck task's newer spec is its fix only if nobody has locked it yet.

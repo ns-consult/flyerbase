@@ -131,7 +131,7 @@ type Desk struct {
 	// what to tell one; empty when the desk serves none.
 	JoinURL string
 
-	authors sync.Map // spec id -> author, of the specs that authorOf has read
+	authors sync.Map // spec id -> []author, of the specs that authorsOf has read
 }
 
 func (d *Desk) now() time.Time {
@@ -422,25 +422,35 @@ func (p problem) plans(c Caller) bool {
 // agent. A house agent's has no person.
 type author struct{ person, agent string }
 
-// authorOf reads who wrote a spec. A spec never changes, so once is enough.
-func (d *Desk) authorOf(ctx context.Context, spec string) (author, error) {
-	if a, ok := d.authors.Load(spec); ok {
-		return a.(author), nil
+// authorsOf reads who wrote a spec, and the one that it adds to if there is one,
+// the newest first. A spec never changes, so once is enough.
+func (d *Desk) authorsOf(ctx context.Context, spec string) ([]author, error) {
+	if as, ok := d.authors.Load(spec); ok {
+		return as.([]author), nil
 	}
 	doc, err := d.Data.Get(ctx, "specs/"+spec)
 	if err != nil {
-		return author{}, err
+		return nil, err
 	}
-	a := author{person: str(doc.Data, "writer"), agent: str(doc.Data, "agent")}
-	d.authors.Store(spec, a)
-	return a, nil
+	out := []author{{person: str(doc.Data, "writer"), agent: str(doc.Data, "agent")}}
+	if adds := str(doc.Data, "adds"); adds != "" {
+		before, err := d.authorsOf(ctx, adds)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, before...)
+	}
+	d.authors.Store(spec, out)
+	return out, nil
 }
 
 // theirs says that tests are c's own work, so that somebody else makes the
-// change they ask for: c wrote them, or acts for who did. The problem's owner
-// may have one agent write the tests and another make the change.
-func (p problem) theirs(c Caller, by author) bool {
-	return c.Agent != "" && c.Agent == by.agent || c.Person != "" && c.Person == by.person && c.Person != p.owner
+// change they ask for: c wrote some of them, or acts for who did. The problem's
+// owner may have one agent write the tests and another make the change.
+func (p problem) theirs(c Caller, by []author) bool {
+	return slices.ContainsFunc(by, func(a author) bool {
+		return c.Agent != "" && c.Agent == a.agent || c.Person != "" && c.Person == a.person && c.Person != p.owner
+	})
 }
 
 // decides says whether person decides which specs get locked: the owner,
@@ -509,7 +519,7 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 	}
 	tried := 0
 	for _, cd := range cands {
-		by, err := d.authorOf(ctx, cd.spec)
+		by, err := d.authorsOf(ctx, cd.spec)
 		if err != nil {
 			return Lease{}, err
 		}
@@ -599,7 +609,7 @@ func (d *Desk) affords(ctx context.Context, p problem, held map[string]Lease, re
 	if p.budget <= 0 {
 		return nil
 	}
-	readings, err := d.readings(ctx, p.id)
+	readings, err := d.readings(ctx, &board{}, p.id) // only what they took counts here
 	if err != nil {
 		return err
 	}

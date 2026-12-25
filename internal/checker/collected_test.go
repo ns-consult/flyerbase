@@ -703,6 +703,55 @@ func TestCheckerFollowsANo(t *testing.T) {
 	w.merged(0)
 }
 
+// Newer tests that get locked while a task's change waits for a release ask for more
+// than it does. The task isn't done then, whatever becomes of the change, and nor is
+// it if the desk couldn't say so. One that its owner marked done stays that way.
+func TestCheckerFollowsNewerTests(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, nil)
+	w.collects()
+	w.work(2, "calc/double.go", rightDouble)
+	w.work(3, "calc/half.go", halfDouble)
+	w.work(4, "calc/four.go", "package calc\n")
+	w.work(5, "calc/five.go", "package calc\n")
+	newer := map[string]string{}
+	for _, task := range []string{"t2", "t3", "t4", "t5"} {
+		newer[task] = strings.Replace(specBody(task, ""), "timeout: 2m", "timeout: 3m", 1)
+		w.spec(task, "s-"+task+"-newer", newer[task])
+	}
+	locks := func(task string) { w.lockAt(task, "s-"+task+"-newer", sha(newer[task]), 30) }
+	w.build("ht2 ht3 ht5")
+	w.merged(3)
+	w.write(olivia, update("tasks/t4", map[string]any{"status": "done"}))
+	w.tasksAre("done done done done")
+	locks("t2")
+	locks("t3")
+	locks("t4")
+	w.release("squash", "ht3") // before anybody could look
+	w.merged(2)
+	w.tasksAre("open open done done")
+	w.branchHas("ht2 ht3 ht5")
+	w.merged(0)
+	w.build("ht5")
+	w.merged(0)
+	w.tasksAre("open open done done")
+	w.branchHas("ht5")
+
+	// What a release has taken stays, also when newer tests are locked, until the
+	// main branch takes it back.
+	w.release("squash", "ht5")
+	w.merged(1)
+	locks("t5")
+	w.merged(0)
+	w.tasksAre("open open done released")
+	revert(t, w.remote, "HEAD")
+	w.merged(1)
+	w.tasksAre("open open done open")
+	if got := w.latest("rejections"); len(got) != 0 {
+		t.Fatalf("the records %v", got)
+	}
+}
+
 // Only the commit that passed the check counts. Whatever else the branch has for a
 // hand-in isn't its work.
 func TestCheckerFollowsWhatPassed(t *testing.T) {

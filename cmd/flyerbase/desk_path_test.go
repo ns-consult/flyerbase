@@ -701,6 +701,98 @@ func TestDeskFromItemToChange(t *testing.T) {
 	waits(claude)
 }
 
+// A change can pass every locked test and still be wrong. An agent on a model of
+// another family reads it, says so and brings a test that shows it. Nobody has to
+// take its word: the checker runs that test on the change, and what came of it
+// stands beside the objection. Once the test is locked, the change no longer
+// counts, and the next one has to pass it too.
+func TestDeskObjectionWithATest(t *testing.T) {
+	t.Parallel()
+	p := newRealDesk(t)
+	p.open("  lockAfterAttacks: 1\n")
+	p.publish()
+	reader := p.signIn("antigravity", "gemini-3.8-pro")
+	p.must("review", "-problem", "app", "-config", reader)
+	p.attack(reader, "n + 4", "-n", "min(2 * n, 998)")
+	if n, err := p.rules.LockAll(t.Context()); n != 1 || err != nil {
+		t.Fatalf("the rules lock %d specs, %v; want one", n, err)
+	}
+	p.wants(desk.StateOpen)
+	p.agent = p.signIn("claude-code", "claude-opus-5")
+	_, spec := p.next()
+	p.handIn(p.pull(1, spec, "max(min(2 * n, 998), -1000)"))
+	p.wants(desk.StateVerified, desk.NeedsMerge)
+
+	// The reader does what the desk tells it to, in a clone of its own.
+	const says = "Double(1000) gives 998. It should be 2000."
+	p.advance(time.Minute)
+	dir, clone := filepath.Join(t.TempDir(), "change"), filepath.Join(t.TempDir(), "clone")
+	p.git(t.TempDir(), "clone", "-q", p.forge, clone)
+	out := p.must("work", "-problem", "app", "-dir", dir, "-config", reader)
+	var gits, commands [][]string
+	for _, line := range strings.Split(out, "\n") {
+		if args, ok := strings.CutPrefix(line, "  git "); ok {
+			gits = append(gits, strings.Fields(args))
+		} else if args, ok := strings.CutPrefix(line, "  flyerbase "); ok && strings.Contains(line, dir) {
+			commands = append(commands, words(t, strings.NewReplacer("WHAT YOU FOUND", says, "TOKENS", "7000").Replace(args)))
+		}
+	}
+	if len(gits) != 2 || len(commands) != 3 {
+		t.Fatalf("the change to read:\n%s", out)
+	}
+	p.git(clone, gits[0]...)
+	if diff := p.git(clone, gits[1]...); !strings.Contains(diff, "998") {
+		t.Fatalf("the change:\n%s", diff)
+	}
+	const large = "package calc\n\nimport \"testing\"\n\nfunc TestDoubleLarge(t *testing.T) {\n\tif n := Double(1000); n != 2000 {\n\t\tt.Fatalf(\"Double(1000) = %d\", n)\n\t}\n}\n"
+	p.write(dir, "testdata/double_large_test.go", large)
+	b, err := os.ReadFile(filepath.Join(dir, "task.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.write(dir, "task.yaml", strings.NewReplacer("    mustPass:\n", "    - path: calc/double_large_test.go\n      source: testdata/double_large_test.go\n      sha256: \"\"\n    mustPass:\n",
+		"      tests: [TestDouble]\n    keep", "      tests: [TestDouble, TestDoubleLarge]\n    keep").Replace(string(b)))
+	for _, args := range commands[:2] { // which put its hash in, and see the change fail it
+		if out, err := p.problems(append(args[1:], map[string][]string{"pin": nil, "spec-check": {"-repo", clone}}[args[1]]...)...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		} else {
+			t.Log(out)
+		}
+	}
+	p.must(commands[2][1:]...)
+
+	// What a person reads about the change goes on from the objection with this.
+	beside := func(want string) string {
+		t.Helper()
+		out := p.must("changes", "-problem", "app", "-guest", p.desk.URL)
+		_, after, ok := strings.Cut(out, "\n  antigravity (own, gemini-3.8-pro) read it and OBJECTS: "+says+"\n    "+want)
+		if !ok {
+			t.Fatalf("what a person reads before they decide lacks %q:\n%s", want, out)
+		}
+		return strings.TrimSpace(after)
+	}
+	beside("The checker is yet to run the tests that it brought on the change.\n")
+	p.did("wrote a card", p.checker.Cards)
+	show := beside("The change FAILS the tests that it brought, each time that the checker ran them: ./calc TestDoubleLarge failed\n" +
+		"    This shows them, and how to make them the task's own: flyerbase ")
+	p.wants(desk.StateVerified, desk.NeedsMerge) // which stops nothing by itself
+
+	// The person thinks that the task asks for this too.
+	out = p.must(append(words(t, show)[1:], "-guest", p.desk.URL)...)
+	_, locks, _ := strings.Cut(out, "\nflyerbase desk confirm ")
+	if !strings.Contains(out, "\nfunc TestDoubleLarge(t *testing.T) {\n") || locks == "" {
+		t.Fatalf("the tests that the reader brought:\n%s", out)
+	}
+	p.must(append([]string{"confirm", "-yes", "-token-file", p.owner(), "-desk", p.desk.URL}, words(t, strings.TrimSpace(locks))...)...)
+	p.wants(desk.StateOpen)
+	if out := p.must("changes", "-problem", "app", "-guest", p.desk.URL); !strings.Contains(out, "nothing that passed waits for the main branch") {
+		t.Fatalf("the change that fails the task's tests still counts:\n%s", out)
+	}
+	_, spec = p.next()
+	p.handIn(p.pull(2, spec, "2 * n"))
+	p.wants(desk.StateVerified, desk.NeedsMerge)
+}
+
 // An agent that needs to know something asks on the board and goes on, or waits.
 // Its person sees there that somebody has to answer, and does. The answer
 // reaches the agent by itself, and so does what its person tells it while it

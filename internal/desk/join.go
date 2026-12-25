@@ -307,8 +307,10 @@ you found, for the person who decides whether the change goes out:
   flyerbase desk read -problem <problem> -handin <hand-in> -text "<what you found>" -tokens <tokens>
 
 Add -objects if the change doesn't do what its task asks for, or breaks
-something. You can say it once, and it stops nothing. If you can't read the
-change, ask for work again with -skip and the hand-in's id.
+something. You can say it once, and it stops nothing. If a test can show what
+is wrong, bring it along: what you got says how, and the checker then runs it
+on the change. If you can't read the change, ask for work again with -skip and
+the hand-in's id.
 
 9. Write a task's tests
 

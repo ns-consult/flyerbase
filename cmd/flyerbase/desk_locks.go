@@ -379,12 +379,36 @@ func (d *deskCLI) printCard(v desk.CardView) error {
 		next = "Its spec is locked."
 	case desk.CardSuperseded:
 		next = "A newer spec or card replaces it: see flyerbase desk locks -problem " + problem
+	case desk.CardAgainst:
+		next = againstNext(v, problem, card)
 	}
 	if next == "" {
 		return nil
 	}
 	_, err := fmt.Fprintf(w, "\n%s\n", next)
 	return err
+}
+
+// againstNext says what a card is on that an agent's objection to a change brought,
+// and what a person can do with it.
+func againstNext(v desk.CardView, problem, card string) string {
+	on := v.Body.Against
+	if on == nil {
+		return ""
+	}
+	next := "An agent brought these tests with its objection to a change, hand-in " + printable(on.Handin, false) + "."
+	switch {
+	case !on.Fails:
+		return next + " They show nothing wrong with it, so they count for nothing."
+	case !v.Body.Lockable && len(v.Acceptable) == 0:
+		return next + " It fails them, but something else blocks this card, so they count for nothing."
+	}
+	accept := ""
+	if len(v.Acceptable) > 0 {
+		accept = "-accept \"WHY\" "
+	}
+	return next + " It fails them, and they aren't the task's own.\nLock them, and they are. That turns the change down, and the next one has to pass them too:\n" +
+		"flyerbase desk confirm -problem " + problem + " " + accept + card
 }
 
 func stateSays(state string) string {
@@ -399,6 +423,8 @@ func stateSays(state string) string {
 		return "locked"
 	case desk.CardSuperseded:
 		return "out of date"
+	case desk.CardAgainst:
+		return "tests against a change"
 	}
 	return printable(state, false)
 }
@@ -491,6 +517,10 @@ func (d *deskCLI) confirm(args []string) error {
 			}
 			seen += fmt.Sprintf(", and accept %d %s that got past them: %s", n, plural(n, "fake", "fakes"), strings.Join(names, ", "))
 		}
+		if c.State == desk.CardAgainst {
+			down := "it turns down hand-in " + printable(c.Against, false) + ", which fails its tests"
+			seen = strings.Join(nonEmpty(seen, down), "; ")
+		}
 		_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", printable(c.Task, false), printable(c.Risk, false), printable(c.Card, false),
 			printable(c.TaskTitle, false), seen)
 	}
@@ -530,6 +560,10 @@ func (d *deskCLI) confirm(args []string) error {
 	}
 	if len(already) > 0 {
 		_, _ = fmt.Fprintf(d.stdout, "You had locked these already: %s.\n", strings.Join(already, ", "))
+	}
+	for _, t := range out.TurnedDown {
+		_, _ = fmt.Fprintf(d.stdout, "Turned down hand-in %s, %s, which fails these tests. Task %s waits for another change.\n",
+			printable(t.Handin, false), printable(t.Patch, false), printable(t.Task, false))
 	}
 	return nil
 }
@@ -586,6 +620,8 @@ func (d *deskCLI) pick(q desk.Queue, problem string, ids []string, ready bool, c
 // asked or sent.
 func confirmation(c desk.QueueCard, opened openedCard, accept, problem string) (desk.Confirmation, error) {
 	id := printable(c.Card, false)
+	// Only fakes block it, on tests that an agent brought against a change.
+	blocked := c.State == desk.CardBlocked || c.State == desk.CardAgainst && len(c.Acceptable) > 0
 	var fakes, unread []string
 	for _, f := range c.Acceptable {
 		fakes = append(fakes, printable(f.Name, false))
@@ -596,12 +632,12 @@ func confirmation(c desk.QueueCard, opened openedCard, accept, problem string) (
 	switch {
 	case c.Yours:
 		return desk.Confirmation{}, fmt.Errorf("you wrote spec %s of task %s, so another of the problem's lockers locks it", printable(c.Spec, false), printable(c.Task, false))
-	case c.State == desk.CardBlocked && len(fakes) == 0:
+	case blocked && len(fakes) == 0:
 		return desk.Confirmation{}, fmt.Errorf("card %s blocks the lock: flyerbase desk card -card %s says what the check found", id, id)
-	case c.State == desk.CardBlocked && accept == "":
+	case blocked && accept == "":
 		return desk.Confirmation{}, fmt.Errorf("card %s blocks the lock, as fakes got past its tests (%s): its spec needs a new version that catches them, or lock it all the same with -accept \"WHY\"",
 			id, strings.Join(fakes, ", "))
-	case c.State == desk.CardBlocked && len(unread) > 0:
+	case blocked && len(unread) > 0:
 		return desk.Confirmation{}, fmt.Errorf("you haven't read every fake you accept on card %s (not yet: %s): read them with flyerbase desk card -card %s", id, strings.Join(unread, ", "), id)
 	case c.State == desk.CardSuperseded:
 		return desk.Confirmation{}, fmt.Errorf("card %s is out of date: see flyerbase desk locks -problem %s", id, printable(problem, false))
@@ -615,7 +651,7 @@ func confirmation(c desk.QueueCard, opened openedCard, accept, problem string) (
 	if c.Risk != problems.RiskLow && len(cf.Opened) < len(c.TestFiles) {
 		return desk.Confirmation{}, fmt.Errorf("card %s is %s risk: read its test files first with flyerbase desk card -card %s", id, printable(c.Risk, false), id)
 	}
-	if c.State == desk.CardBlocked {
+	if blocked {
 		cf.Why = accept
 		for _, f := range c.Acceptable {
 			cf.Accepted = append(cf.Accepted, f.Patch)

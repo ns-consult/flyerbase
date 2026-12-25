@@ -60,7 +60,7 @@ Release 3 changes from beta
 
   Its tests are known to miss 2 wrong fixes (only-done-tasks, raw\_sql), so look whether this is one like them.
 
-  **An agent (gpt-5.1) read it and objects:** It also pauses a task that is done, as only-done-tasks does.
+  **An agent (gpt-5.1) read it and objects:** It also pauses a task that is done, as only-done-tasks does. **The change fails the tests that it brought:** ./internal/agent TestDone\_stays: the task is paused, want done
 
   An agent (gemini-3-pro), which also wrote its tests, read it and has no objection: Fine.
 

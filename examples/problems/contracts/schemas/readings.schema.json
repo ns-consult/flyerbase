@@ -66,6 +66,10 @@
       "maxLength": 1000,
       "description": "What it looked at, and what it found."
     },
+    "spec": {
+      "type": "string",
+      "description": "The version of the task's tests that it brought to show what it objects to."
+    },
     "tokens": {
       "type": "integer",
       "minimum": 0,

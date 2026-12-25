@@ -36,7 +36,8 @@ type Runner interface {
 }
 
 // SpecJob is a spec check: a spec before it is locked, the fakes its
-// writer brought and the lock assistants' attacks on it.
+// writer brought, the lock assistants' attacks on it and the change that it was
+// written against, if it was.
 type SpecJob struct {
 	Spec problems.Loaded
 	// Repo is a local git repository that has Base, and Base the commit to
@@ -44,11 +45,15 @@ type SpecJob struct {
 	Repo, Base string
 	Fakes      []problems.Fake
 	Attacks    []problems.AttackRecord
+	// Against, if set, is the change that the spec was written against, named by
+	// its hand-in's id: the card says whether that fails the spec's tests.
+	Against *problems.Fake
 	// Runs is how many times the tests run on the base: problems.DefaultRuns
 	// by default.
 	Runs int
 	// Step, if set, is told by SpecCheck each run as it starts, and of how
-	// many: the tests on the base, then each fake.
+	// many: the tests on the base, then each fake, then the change that the spec
+	// was written against, each time that it runs.
 	Step func(step, steps int)
 }
 
@@ -88,7 +93,7 @@ func (l Local) Run(ctx context.Context, j Job) (Result, error) {
 // SpecCheck implements SpecRunner.
 func (l Local) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, error) {
 	return l.Checker.SpecCheck(ctx, problems.SpecInput{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Fakes: j.Fakes,
-		Attacks: j.Attacks, Runs: j.Runs, Runner: "local", Step: j.Step})
+		Attacks: j.Attacks, Against: j.Against, Runs: j.Runs, Runner: "local", Step: j.Step})
 }
 
 // TryFakes implements FakeRunner.
