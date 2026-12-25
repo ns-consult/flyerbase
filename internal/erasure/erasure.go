@@ -20,7 +20,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/archive"
-	"github.com/ns-consult/flyerbase/internal/archive/lakehouse"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -30,6 +29,14 @@ import (
 // Principal is who erasure writes as: the system, which the Data API lets
 // erase without asking the rules.
 var Principal = dataapi.Principal{AuthType: event.AuthSystem, ID: "flyerbase-erasure"}
+
+// Table is a table over the log archive for other tools, such as the Iceberg one of
+// internal/archive/lakehouse. That one isn't named here: this package is also part of the
+// flyerbase command, which would load all of Iceberg at each start.
+type Table interface {
+	// Replace puts the segment next in the place of old.
+	Replace(ctx context.Context, old, next string) error
+}
 
 // Eraser erases documents of one database.
 type Eraser struct {
@@ -44,7 +51,7 @@ type Eraser struct {
 	Prefix  string
 	// Table, when set, is the archive's Iceberg table: rewritten segments
 	// replace their data file there (RewriteArchive).
-	Table *lakehouse.Table
+	Table Table
 	// Timeout bounds the wait for readers (default 5 minutes); Poll is how
 	// often it checks (default 1 second).
 	Timeout, Poll time.Duration
