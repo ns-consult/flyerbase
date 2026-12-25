@@ -1155,9 +1155,10 @@ does.
   from 0 to a billion.
 - **Sweep** releases every lapsed lease as `expired`, on a timer, and Next
   lapses a lease before handing its task out again, keeping the tokens its
-  last heartbeat said. Every lease ends in a release, so every attempt is
-  on the record with the spec it was for, and the next contributor sees
-  how earlier attempts ended.
+  last heartbeat said. The lease on a task that its problem's owner
+  [closed](#closing-a-task) ends as `revoked`. Every lease ends in a release, so
+  every attempt is on the record with the spec it was for, and the next
+  contributor sees how earlier attempts ended.
 - **Brief** is what an agent reads before it starts: the task,
   [what it was asked for](#adding-an-item), its locked spec, whether the spec's
   tests have a [known gap](#accepting-a-fake), the tests, and how earlier
@@ -1235,6 +1236,7 @@ who works on the problem.
 | `desk_changes` | Lists [what passed and isn't on the main branch yet](#what-a-release-would-bring), with what a person needs to decide about it, to anyone who can read the problem. |
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_add` | Adds [an item](#adding-an-item) to a problem: what someone wants, in their own words, for an agent or a person to write tests for. |
+| `desk_close` | Takes a task off the desk, or puts a closed one back ([closing a task](#closing-a-task)). People only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_reject` | Turns down a hand-in that passed its check ([turning a hand-in down](#turning-a-hand-in-down)). People only, as themselves. |
@@ -1546,7 +1548,7 @@ is probably several items.
 - **The words never change.** The tests are written for them, and whoever
   attacks or locks those tests, makes the change or approves it reads them too.
   So nobody can edit them later, not even who wrote them. If you want something
-  else, add another item.
+  else, [close the task](#closing-a-task) and add another item.
 - **Whoever reads the problem reads them**, on a public problem anyone.
 - **The desk names the task** after its title, here `tasks-from-pictures`, or as
   `-task` says. If another task has that name, a number follows it. The same
@@ -1554,6 +1556,36 @@ is probably several items.
 - **Who can add:** the problem's owner, one of its house agents that has the
   `problems:plan` scope, and an agent of the owner's own that has it, which the
   `desk` scope doesn't include. `desk_problems` says `canAdd` for them.
+
+### Closing a task
+
+The problem's owner takes a task off the desk when nobody wants it any more, or
+when it came out wrong:
+
+```sh
+flyerbase desk close -problem roadmap -task tasks-from-pictures
+```
+
+`close` shows you the task, who works on it and its pull requests, and asks
+first, unless you pass `-yes`. It takes your own token, as `confirm` does. In an
+MCP session it is `desk_close`, which only a person signed in as themselves is
+offered: agents close nothing. What follows from it:
+
+- **Nobody gets it any more**, neither to make the change nor to attack or lock
+  its tests.
+- **Whoever works on it has to stop.** Their lease ends at once, and the desk
+  tells them why the next time they ask for anything about it. That is no
+  attempt that counts toward the problem's `maxAttempts`, but the tokens they
+  spent count toward its budget.
+- **No release brings it.** What passed on it comes off
+  [the problem's branch](#a-branch-for-what-passed) when that is built next. A
+  task whose work is on the main branch can't be closed: revert its pull request
+  first.
+- **Its pull requests stay open.** The desk doesn't write to the repository, so
+  close them yourself.
+
+Everything it had stays on the record. With `-open` it is back on the desk, and
+goes on from where it stood.
 
 ### Publishing tasks
 
@@ -1580,6 +1612,8 @@ flyerbase desk publish -problem roadmap lease-expiry     # this one
   directory's name. It can stay there when the tests come: a directory with both
   gives a new task the item's words and the spec. Once the words are on the desk,
   the command refuses other ones for the same task.
+- A task that its owner [closed](#closing-a-task) stays closed, whatever the
+  repository still has of it, and takes no new version.
 
 Every task is read and checked before the first is sent, and everything that
 is wrong comes out at once: a spec that doesn't load or names another task
@@ -2773,13 +2807,13 @@ With `-json` it prints the feed instead, at first and after each change, one
 to a line.
 
 The desk writes it after each move of its own: a task handed out, given back,
-handed in or added, a lock, an attack, and an agent that starts on something or
-stops. The checker does after a card, a verdict, a merge, a revert or a
+handed in, added or closed, a lock, an attack, and an agent that starts on
+something or stops. The checker does after a card, a verdict, a merge, a revert or a
 conflict, and when [the problem's branch](#a-branch-for-what-passed) has changed.
 Neither waits for it before it answers, and a feed that can't be written doesn't undo the move. The desk's
 sweep, once a minute, brings every live feed up to date, with what a failed
-write missed and with what moved without either of them, such as a task its
-owner closed, tests that a problem's rules lock or an agent that has gone quiet.
+write missed and with what moved without either of them, such as tests that a
+problem's rules lock or an agent that has gone quiet.
 Each write names the version it read, so two at once can't undo
 each other.
 

@@ -60,6 +60,8 @@ type deskWorld struct {
 	beat         func(n int) (desk.Lease, error)
 	// kept is what desk_changes says of the problem kept.
 	kept desk.Changes
+	// strangers has the desk take every person for an agent.
+	strangers bool
 }
 
 type deskCall struct {
@@ -163,12 +165,13 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		return nil, desk.ReleaseOut{Released: true}, nil
 	})
 	// As the desk does, only a person signed in as themselves is offered
-	// desk_confirm, desk_reject and desk_open.
+	// desk_confirm, desk_reject, desk_close and desk_open.
 	people := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
 	w.lockTools(srv)
 	w.lockTools(people)
 	w.confirmTool(people)
 	w.rejectTool(people)
+	w.closeTool(people)
 	w.openTool(people)
 	w.reviewTools(srv) // as the desk does, for agents only
 	w.summaryTool(srv)
@@ -181,7 +184,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	}
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-			if c, err := w.issuer.Verify(tok); err == nil && c.Kind == auth.KindUser {
+			if c, err := w.issuer.Verify(tok); err == nil && c.Kind == auth.KindUser && !w.strangers {
 				return people
 			}
 		}

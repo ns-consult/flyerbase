@@ -939,7 +939,7 @@ func (b *board) attention(ts TaskStatus, rs []Release, verdicts map[string]verdi
 	var out []Attention
 	tries := 0
 	for _, r := range rs {
-		if r.SpecHash != ts.SpecHash || verdicts[r.id].rejected.Unfit() {
+		if r.SpecHash != ts.SpecHash || !r.tried(verdicts) {
 			continue
 		}
 		tries++
