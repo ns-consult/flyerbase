@@ -216,7 +216,7 @@ type started struct {
 // start has an agent begin with a piece of work, whose files are in dir.
 func (r *runner) start(u unit, dir, session string) (*started, error) {
 	cmd := exec.Command(r.agent.argv[0], r.args(u, dir, session)...) //nolint:gosec // the command that the person gave to be run
-	cmd.Dir, cmd.Env = filepath.Join(dir, repoDir), r.agentEnv()
+	cmd.Dir, cmd.Env = filepath.Join(dir, repoDir), r.agentEnv(dir)
 	in, err := os.Open(filepath.Join(dir, briefFile))
 	if err != nil {
 		return nil, err
@@ -256,7 +256,7 @@ func (r *runner) asks(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(r.soon, time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.agent.argv[0], args...) //nolint:gosec // the command that the person gave to be run
-	cmd.Dir, cmd.Env = r.dir, r.agentEnv()
+	cmd.Dir, cmd.Env = r.dir, r.agentEnv(r.dir)
 	out, err := cmd.Output()
 	if err != nil {
 		err = fmt.Errorf("%s %s: %w", filepath.Base(r.agent.argv[0]), strings.Join(args, " "), err)
@@ -270,7 +270,7 @@ func (r *runner) asks(args ...string) (string, error) {
 var theirs = []string{"FLYERBASE_TOKEN", claudecode.SessionEnv, "CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION"}
 
 // pieceEnv says to the flyerbase that an agent runs that the agent was started for one
-// piece of work.
+// piece of work, and in which directory.
 const pieceEnv = "FLYERBASE_DESK_PIECE"
 
 // takesWork are the desk's tools that give an agent another piece of work.
@@ -279,13 +279,13 @@ var takesWork = []string{desk.ToolWorkNext, desk.ToolNext, desk.ToolReviewNext, 
 // errOnePiece is returned to an agent that asks for more work than it was started for.
 var errOnePiece = errors.New("you were started for one piece of work, and this asks for another: end once you are through with yours, since flyerbase desk run starts an agent for the next one, as fresh as you were")
 
-// agentEnv is the environment that an agent works in: its person's, but for what is
-// theirs. Its flyerbase is this one, signed in as this one is.
-func (r *runner) agentEnv() []string {
+// agentEnv is the environment that an agent works in, whose piece of work is in dir: its
+// person's, but for what is theirs. Its flyerbase is this one, signed in as this one is.
+func (r *runner) agentEnv(dir string) []string {
 	set := map[string]string{
 		"PATH":                  r.path + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"FLYERBASE_DESK_CONFIG": r.config,
-		pieceEnv:                "1",
+		pieceEnv:                dir,
 		"GIT_TERMINAL_PROMPT":   "0",
 	}
 	if r.agent.model != "" {

@@ -61,7 +61,7 @@ func (r *runner) setUp(problemID, repo string) (unlock func(), err error) {
 		}
 		locks = append(locks, l)
 	}
-	for _, step := range []func() error{r.linkSelf, r.ready, r.cloneOnce} {
+	for _, step := range []func() error{r.readPieces, r.linkSelf, r.ready, r.cloneOnce} {
 		if err := step(); err != nil {
 			unlock()
 			return nil, err
