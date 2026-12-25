@@ -2969,6 +2969,9 @@ included on a public one:
 - When an agent finds an item too big for one change, its question shows the parts that
   it would make, with what each one asks for. Whoever may say yes (`split.mayAgree`)
   does so with one button, and the answer box beside it takes what should be different.
+  While a second agent is to judge the parts first (`turn: "judge"`), the item isn't
+  listed as one that needs a person, and the button works all the same. What an agent
+  said to a yes stands with the parts, and a no with the parts that it turned down.
   The item is then **Made in parts**: its tile counts the parts that are done, picking it
   or a part outlines the others, and its panel lists them. A part that others have to be
   done before (`waitsFor`) says so. Totals count the parts and not the item, so that

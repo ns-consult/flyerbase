@@ -46,7 +46,7 @@ const didText = {
   "took-task": "took", "handed-in": "handed in", "gave-back": "gave back", "took-tests": "took the tests of", attacked: "attacked the tests of",
   lapsed: "ran out of time on", "found-no-task": "found no task to do", "found-no-tests": "found no tests to attack", "found-no-work": "found nothing to do", "found-no-item": "found no item to write tests for", looked: "read the board",
   "took-change": "started to read the change for", read: "read the change for", "took-objection": "started to judge an objection to the change for", judged: "judged an objection to the change for",
-  "took-item": "started on the tests of", published: "wrote the tests of",
+  "took-split": "started to judge the parts of", "judged-split": "judged the parts of", "took-item": "started on the tests of", published: "wrote the tests of",
 };
 
 // whereItIs puts in words what an agent does, or what it did last.
@@ -55,6 +55,7 @@ function whereItIs(s, a) {
   const now = {
     working: `is working on ${on || "a task"}${since}`, attacking: `is attacking the tests of ${on || "a task"}${since}`,
     "writing-tests": `is writing the tests of ${on || "an item"}${since}`,
+    "judging-split": `is judging the parts that another agent would make of ${on || "an item"}${since}`,
     judging: `is judging an objection to the change for ${on || "a task"}${since}`,
     reading: `is reading the change for ${on || "a task"}${since}`,
     "waiting-for-task": `is waiting for a task${since}`, "waiting-for-work": `is waiting for work${since}`, "waiting-for-item": `is waiting for an item to write tests for${since}`, "waiting-for-tests": `is waiting for tests to attack${since}`,
@@ -127,7 +128,7 @@ function questionBox(s, n) {
     big ? partsAsk(s, n, big) : el("div", { class: "said", text: n.text }),
     mayAnswer(n) ? sayBox(s, "answer-" + n.id, big ? "Or say what should be different" : "Your answer", "Send answer", { answers: n.id, ...(n.task ? { task: n.task } : {}) },
       mayTell(n.holder) ? el("button", { class: "btn", type: "button", disabled: draftOf("answer-" + n.id).busy, text: "Close without an answer", onclick: () => closeAsk(s, n) }) : null)
-      : big && big.split.mayAgree ? null : el("span", { class: "muted", text: big ? "The problem's owner can say yes to this, and so can those who may lock its tests." : n.agent ? "The problem's owner can answer it here, and so can the person whom the agent works for." : "Whoever works on the problem can answer it here." }));
+      : big && big.split.mayAgree ? null : el("span", { class: "muted", text: big ? forJudge(big).length ? "Nobody has to answer this now. If no agent has judged it in a while, it waits for a person." : "The problem's owner can say yes to this, and so can those who may lock its tests." : n.agent ? "The problem's owner can answer it here, and so can the person whom the agent works for." : "Whoever works on the problem can answer it here." }));
 }
 
 // noteRow is one note of a conversation. What someone wrote to an agent (to) says
