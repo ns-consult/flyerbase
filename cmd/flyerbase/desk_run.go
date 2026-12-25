@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/claudecode"
@@ -53,6 +54,7 @@ type runner struct {
 	dir, repo, branch, path string
 	only                    []string
 	agent                   agentCommand
+	budget                  budget
 	// soon ends when it is to stop once its agent is through, and now when it is to stop
 	// at once.
 	soon, now context.Context
@@ -70,6 +72,8 @@ func (d *deskCLI) keepWorking(args []string) error {
 	repo := set.String("repo", "", "where to clone the problem's repository from, if not from the address that the problem names")
 	pieces := set.Int("pieces", 0, "stop after this many pieces of work (default: go on until you stop it)")
 	r := &runner{d: d}
+	set.Int64Var(&r.budget.most, "tokens", 0, "the most tokens that the agents may take, for all work in -dir, such as 2000000 (default: as many as the problem allows)")
+	set.DurationVar(&r.budget.every, "every", 0, "let the agents take -tokens anew each time this has passed, such as 24h")
 	set.Func("only", "take only these kinds of work, of judge, attack, split, read, change and tests, such as -only attack,read", func(s string) error {
 		r.only = strings.Split(s, ",")
 		return nil
@@ -87,6 +91,14 @@ func (d *deskCLI) keepWorking(args []string) error {
 		return errors.New("-dir is required")
 	case *pieces < 0:
 		return fmt.Errorf("-pieces %d: want at least 1", *pieces)
+	case r.budget.most < 0:
+		return fmt.Errorf("-tokens %d: want at least 1", r.budget.most)
+	case r.budget.every != 0 && r.budget.most == 0:
+		return errors.New("-every says how often the agents may take -tokens anew: say how many")
+	case r.budget.every != 0 && r.budget.every < time.Hour:
+		return fmt.Errorf("-every %s: want at least 1h", r.budget.every)
+	case r.budget.most > 0 && !d.counts():
+		return errors.New("-tokens needs the count of what the agents take, which FLYERBASE_DESK_COUNT=off switches off")
 	case d.getenv(pieceEnv) != "":
 		return errOnePiece
 	}
@@ -161,8 +173,17 @@ func (r *runner) says(format string, args ...any) {
 func (r *runner) work(pieces int) error {
 	r.says("At work on problem %s as %s, with %s, in %s. Ctrl-C stops this once the agent is through with what it is at, and a second one at once.",
 		printable(r.problem.ID, false), printable(clientOf(r.sign.Agent), false), r.agent.name, r.dir)
+	if r.budget.most > 0 {
+		r.says("The agents may take %s. So far they took %s.", r.budget.words(), count(r.budget.taken(r.d.now())))
+	}
 	unfinished := 0
 	for n := 1; r.soon.Err() == nil; n++ {
+		if !r.waitsForRoom() {
+			if r.soon.Err() != nil {
+				break
+			}
+			return nil
+		}
 		o, err := r.next(waitsFor)
 		if r.soon.Err() != nil {
 			if err == nil {
@@ -246,21 +267,31 @@ func (r *runner) piece(o desk.WorkOut) (through bool, err error) {
 		return false, err
 	}
 	began, session := r.d.now(), newSession(r.agent)
-	// What this command does for the agent, it does as from within the agent's session, so
+	dir, err := r.newPiece(u)
+	l := logged{Piece: filepath.Base(dir), Session: session, Began: began.UTC()}
+	// What this command does for the agent, it does as from where the agent is at work, so
 	// that its tokens get counted.
 	as := *r.d
 	as.getenv = func(name string) string {
-		if name == claudecode.SessionEnv {
+		switch name {
+		case claudecode.SessionEnv:
 			return session
+		case pieceEnv:
+			return dir
 		}
 		return r.d.getenv(name)
 	}
 	as.note(r.config, u.key, u.lease.ClaimedAt, nonEmpty(session)...)
-	over, letGo := r.hold(&as, u)
+	over, letGo := r.hold(&as, u, l)
 	defer letGo()
 
-	dir, err := r.prepare(u, o)
+	if err == nil {
+		err = r.prepare(u, o, dir)
+	}
 	var a *started
+	if err == nil {
+		err = r.log(l)
+	}
 	if err == nil {
 		a, err = r.start(u, dir, session)
 	}
@@ -275,6 +306,8 @@ func (r *runner) piece(o desk.WorkOut) (through bool, err error) {
 
 	left, note := "ended before it was through", "The agent ended before it was through."
 	switch {
+	case why == r.budget.reached():
+		left, note = "was stopped, since "+why, "The agent was stopped before it was through, since its machine may take no more tokens for now."
 	case why != "":
 		left, note = "was stopped, since "+why, "The agent was stopped before it was through."
 	case a.err != nil:
@@ -282,12 +315,20 @@ func (r *runner) piece(o desk.WorkOut) (through bool, err error) {
 	}
 	did, back := r.settle(&as, u, note)
 	took := held(r.d.now().Sub(began))
-	if n := as.spent(began); n > 0 {
-		took += ", " + count(n) + " tokens"
+	if l.Tokens = r.spent(l); l.Tokens > 0 {
+		took += ", " + count(l.Tokens) + " tokens"
+	}
+	l.Did = cmpOr(did, left)
+	logs := r.log(l)
+	if r.budget.most > 0 {
+		took += "; " + count(r.budget.taken(r.d.now())) + " of " + count(r.budget.most) + " by now"
+		if logs == nil && l.Tokens == 0 && a.err == nil && why == "" {
+			logs = errUncounted
+		}
 	}
 	if did != "" {
 		r.says("The agent %s (%s).", did, took)
-		return true, nil
+		return true, logs
 	}
 	opens := ""
 	if session != "" {
@@ -297,29 +338,23 @@ func (r *runner) piece(o desk.WorkOut) (through bool, err error) {
 	if a.err != nil && why == "" {
 		return false, fmt.Errorf("the agent failed, and the next one may, too: %w%s", a.err, r.agent.said(dir))
 	}
-	return false, nil
-}
-
-// spent is what the agent's session took since then, if its tokens can be counted.
-func (d *deskCLI) spent(since time.Time) int64 {
-	s, ok := claudecode.Current(d.getenv)
-	if !ok {
-		return 0
-	}
-	n, err := s.Spent(since)
-	if err != nil {
-		return 0
-	}
-	return n
+	return false, logs
 }
 
 // hold keeps the lease on an agent's work, if it has one, until letGo is called. When the
-// agent has had its time, over says why.
-func (r *runner) hold(as *deskCLI, u unit) (over <-chan string, letGo func()) {
+// agent has had its time, or its tokens, over says so.
+func (r *runner) hold(as *deskCLI, u unit, l logged) (over <-chan string, letGo func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	why, done := make(chan string, 1), make(chan struct{})
-	go func() {
-		defer close(done)
+	why := make(chan string, 2)
+	var both sync.WaitGroup
+	if r.budget.most > 0 {
+		both.Go(func() {
+			if r.tooMuch(ctx, l) {
+				why <- r.budget.reached()
+			}
+		})
+	}
+	both.Go(func() {
 		if u.lease.Task == "" {
 			if as.sleep(ctx, pieceTime) == nil {
 				why <- "it was at it for " + held(pieceTime)
@@ -330,8 +365,8 @@ func (r *runner) hold(as *deskCLI, u unit) (over <-chan string, letGo func()) {
 		if err != nil && as.sleep(ctx, lastWords) == nil {
 			why <- "it no longer held the task (" + printable(cmpOr(refusal(err), err.Error()), false) + ")"
 		}
-	}()
-	return why, func() { cancel(); <-done }
+	})
+	return why, func() { cancel(); both.Wait() }
 }
 
 // mind waits until the agent has ended. It stops the agent when that has had its time, or
@@ -485,22 +520,18 @@ const (
 	agentErr  = "agent.err"
 )
 
-// prepare makes a directory for a piece of work with all that its agent needs, which
+// prepare fills the directory of a piece of work with all that its agent needs, which
 // starts in repoDir there.
-func (r *runner) prepare(u unit, o desk.WorkOut) (string, error) {
-	dir, err := r.newPiece(u)
-	if err != nil {
-		return "", err
-	}
+func (r *runner) prepare(u unit, o desk.WorkOut, dir string) error {
 	branch, err := r.checkout(filepath.Join(dir, repoDir), u.branch)
 	if err != nil {
-		return "", err
+		return err
 	}
 	text, err := r.brief(u, o, dir, branch)
 	if err != nil {
-		return "", err
+		return err
 	}
-	return dir, os.WriteFile(filepath.Join(dir, briefFile), []byte(text), 0o600)
+	return os.WriteFile(filepath.Join(dir, briefFile), []byte(text), 0o600)
 }
 
 // brief is all that an agent is told: what it is started for, how to go about that, and

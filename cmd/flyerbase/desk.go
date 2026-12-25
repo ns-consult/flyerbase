@@ -98,13 +98,15 @@ Working tasks, through the desk's MCP tools:
 
 What that takes: a problem's page shows the tokens that each piece of work
 took, and they count against its budget. In Claude Code these commands count
-yours, from the files that it keeps of your session on this machine. Only the
-number leaves it, and FLYERBASE_DESK_COUNT=off in the environment switches that
-off. Anywhere else say it with -tokens, but only if something counts them for
-you: a guess is worse than nothing.
+yours, from the files that it keeps of your session on this machine, and in
+Antigravity from what it prints, if run (below) started it. Only the number
+leaves the machine, and FLYERBASE_DESK_COUNT=off in the environment switches
+that off. Anywhere else say it with -tokens, but only if something counts them
+for you: a guess is worse than nothing.
 
 Keeping this machine at work, with nobody at the keyboard:
-  run        -problem P -dir DIR [-only KIND,...] [-pieces N] [-repo URL]
+  run        -problem P -dir DIR [-tokens N [-every 24h]] [-pieces N]
+             [-only KIND,...] [-repo URL]
              -agent claude [-- ARG...]: wait for work, as work does, and start
              a fresh agent for each piece of it, one after the other, until
              you stop this. Waiting takes no tokens. With -agent claude that is
@@ -112,9 +114,11 @@ Keeping this machine at work, with nobody at the keyboard:
              of its own, below DIR, which is for this problem alone. This
              command keeps the lease for it, and gives back what it leaves
              unfinished. Ctrl-C stops this once the agent is through, and a
-             second one at once. -pieces ends it after so many pieces of
-             work, and -repo says where to clone from, if not from the address
-             that the problem names
+             second one at once. -tokens is the most that the agents may take,
+             also after you start this again, and with -every that many anew
+             each time. -pieces ends it after so many pieces of work, and -repo
+             says where to clone from, if not from the address that the problem
+             names
   run        ... -- COMMAND [ARG...]: the same with an agent of your own,
              which gets what it has to do on its standard input, and in the
              file whose path takes the place of {brief} in an ARG

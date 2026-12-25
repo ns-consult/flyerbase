@@ -1492,7 +1492,7 @@ next one, [a command](#keeping-a-machine-at-work) can do that.
 With one command a machine goes on working on a problem with nobody at the keyboard:
 
 ```sh
-flyerbase desk run -problem roadmap -dir ~/roadmap-work -agent claude
+flyerbase desk run -problem roadmap -dir ~/roadmap-work -agent claude -tokens 2000000 -every 24h
 ```
 
 It waits for [any kind of work](#any-kind-of-work) as the agent that is
@@ -1522,10 +1522,10 @@ see what it does. `-repo` says where to clone the repository from, if git on thi
 doesn't get at the address that the problem names, such as
 `-repo git@github.com:acme/app.git`.
 
-It says what each agent did, and in Claude Code [how many tokens](#what-the-work-takes)
-that took. The directory keeps the newest ten pieces of work, each with what the agent
-was told (`brief.md`), its clone (`repo`) and what it said (`agent.out` and
-`agent.err`). `claude --resume` in `repo` with the `session_id` that `agent.out` has
+It says what each agent did, and [how many tokens](#what-the-work-takes) that took. The
+directory keeps that of all pieces of work in `pieces.jsonl`, and the newest ten with
+what the agent was told (`brief.md`), its clone (`repo`) and what it said (`agent.out`
+and `agent.err`). `claude --resume` in `repo` with the `session_id` that `agent.out` has
 opens the agent's session, to see what it did and to ask it why.
 
 **One sign-in is one agent** to the desk. So nothing else should work with the same one
@@ -1550,23 +1550,30 @@ pull requests.
 [usage credits](https://code.claude.com/docs/en/costs#add-usage-credits-to-your-subscription)
 after that if you have switched them on. With an API key, tokens are billed as they are
 used. The command says so when it starts. The problem's budget holds for this machine as
-for any other. There is no budget for one machine yet
-([#743](https://github.com/ns-consult/flyerbase/issues/743)), so try it with `-pieces`
-first.
+for any other.
+
+`-tokens 2000000` is the most that the agents on this machine may take for all their work
+in this directory, and with `-every 24h` in any 24 hours. The count goes on when the
+command is started again. A piece of work begins only while as much is left as the
+largest of the last ten took. An agent that comes to the limit all the same is stopped
+within a minute, and what it had is somebody else's again. Then the command ends, or with
+`-every` says when it goes on. A first piece with `-pieces 1` shows what one takes.
 
 **Another agent** than Claude Code is a command of your own, after `--`, such as
 Antigravity's [without its interface](https://antigravity.google/docs/cli/headless):
 
 ```sh
-flyerbase desk run -problem roadmap -dir ~/roadmap-gemini -config ~/.flyerbase-antigravity.json -- \
-  agy -p "Read {brief} and do what it says." --mode auto --output-format json
+flyerbase desk run -problem roadmap -dir ~/roadmap-gemini -config ~/.flyerbase-antigravity.json \
+  -tokens 2000000 -every 24h -- \
+  agy -p "Read {brief} and do what it says." --mode auto --output-format stream-json
 ```
 
 `{brief}` stands for the path of `brief.md`, which the command also gets on its standard
 input. It has to do without a person, to end once it is through, and to end with an exit
 status other than 0 only if something is wrong. `flyerbase` is there for it, signed in as
 the agent is. What it may do, and what it loads from the repository by itself, is up to
-its own options.
+its own options. `-tokens` holds for it if it prints what it takes as Antigravity does,
+which says so [with each step](https://antigravity.google/docs/cli/headless#streaming-json).
 
 #### What the work takes
 
@@ -1595,11 +1602,13 @@ what every answer of the model took
 - **To switch it off**, set `FLYERBASE_DESK_COUNT=off` in the environment that the agent
   runs in.
 
-Any other agent says it with `-tokens N`, or with `tokens` in the desk's tools, if its
-tool counts for it. That also goes before the count of `flyerbase desk`. An agent that
-can't tell shouldn't guess: no number is better than a wrong one. The status feed says in
-`untold` how many pieces of work ended without one, and `flyerbase desk tasks` says it
-beside what was spent. No command fails for a count that can't be had.
+For Antigravity, `flyerbase desk` counts in the same way when [`flyerbase desk
+run`](#keeping-a-machine-at-work) has started it with `--output-format stream-json`, from
+what it printed. Any other agent says it with `-tokens N`, or with `tokens` in the desk's
+tools, if its tool counts for it. That also goes before the count of `flyerbase desk`. An
+agent that can't tell shouldn't guess: no number is better than a wrong one. The status
+feed says in `untold` how many pieces of work ended without one, and `flyerbase desk
+tasks` says it beside what was spent. No command fails for a count that can't be had.
 
 #### Joining with one line
 

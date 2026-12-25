@@ -10,14 +10,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/antigravity"
 	"github.com/ns-consult/flyerbase/internal/claudecode"
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
 
 // An agent can seldom tell what a piece of work took it, and a budget is only as good as
 // the counts that go against it. So these commands count for it where they can: Claude Code
-// keeps what a session took on this machine. Only the number goes to the desk, and nothing
-// fails for a count that can't be had.
+// keeps what a session took on this machine, and what Antigravity prints as it works says
+// so, too, for an agent that flyerbase desk run started. Only the number goes to the desk,
+// and nothing fails for a count that can't be had.
 
 // atWork is the pieces of work that this machine's agent got from the desk, and that it
 // hasn't said it is through with. It is kept beside the agent's tokens, in a file of its
@@ -81,13 +83,32 @@ func (w atWork) save(config string) {
 	}
 }
 
-// session is the one that the agent runs this command in, if its tokens can be counted.
-// Its person can switch that off.
+// counts says whether these commands may count what an agent takes. Its person can switch
+// that off.
+func (d *deskCLI) counts() bool { return d.getenv("FLYERBASE_DESK_COUNT") != "off" }
+
+// session is the one of Claude Code that the agent runs this command in, if its tokens can
+// be counted.
 func (d *deskCLI) session() (claudecode.Session, bool) {
-	if d.getenv("FLYERBASE_DESK_COUNT") == "off" {
+	if !d.counts() {
 		return claudecode.Session{}, false
 	}
 	return claudecode.Current(d.getenv)
+}
+
+// printed is what an agent has taken so far by what it printed in this directory, where
+// flyerbase desk run started it for one piece of work. It is 0 if that doesn't say.
+func printed(dir string) int64 {
+	f, err := os.Open(filepath.Join(dir, agentOut))
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = f.Close() }()
+	n, err := antigravity.Spent(f)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // got notes that the agent has a piece of work from now on, and when its lease on that
@@ -119,9 +140,15 @@ func (d *deskCLI) note(config, work string, lease time.Time, sessions ...string)
 // took is how many tokens a piece of work has taken the agent so far: what it says, or else
 // what its sessions took since it got that. It is 0 if nobody can tell.
 func (d *deskCLI) took(config, work string, says int64) int64 {
-	s, ok := d.session()
-	if says != 0 || !ok {
+	if says != 0 || !d.counts() {
 		return says
+	}
+	s, ok := d.session()
+	if !ok {
+		if dir := d.getenv(pieceEnv); dir != "" {
+			return min(printed(dir), desk.MaxAttemptTokens)
+		}
+		return 0
 	}
 	w := loadAtWork(config)
 	p, had := w.Work[work]
@@ -143,8 +170,7 @@ func (d *deskCLI) took(config, work string, says int64) int64 {
 // tookInAll is took for a piece of work that the agent is through with. It has the answer
 // in it that says so.
 func (d *deskCLI) tookInAll(config, work string, says int64) int64 {
-	_, ok := d.session()
-	if _, had := loadAtWork(config).Work[work]; had && ok && says == 0 {
+	if _, had := loadAtWork(config).Work[work]; had && d.counts() && says == 0 {
 		_ = d.sleep(context.Background(), writesWithin)
 	}
 	return d.took(config, work, says)

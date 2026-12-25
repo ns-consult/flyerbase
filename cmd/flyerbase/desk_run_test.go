@@ -291,7 +291,7 @@ func (m *machine) begins() string {
 	m.t.Helper()
 	for {
 		line := m.says()
-		if strings.HasPrefix(line, "Cloning ") || strings.HasPrefix(line, "At work on ") || strings.HasPrefix(line, "Waits for work. ") {
+		if slices.ContainsFunc([]string{"Cloning ", "At work on ", "The agents may take ", "Waits for work. "}, func(s string) bool { return strings.HasPrefix(line, s) }) {
 			continue
 		}
 		_, dir, ok := strings.Cut(strings.TrimSuffix(line, "."), "Its agent works in DIR/")
@@ -500,7 +500,7 @@ env > ../env`), "{brief}")
 			t.Errorf("%s: the agent was told\n%s\nand its brief is\n%s", kind, got["told"], got["brief.md"])
 		}
 		env := strings.Split(got["env"], "\n")
-		for _, want := range []string{"KEPT=kept", "FLYERBASE_DESK_CONFIG=" + w.config, "FLYERBASE_DESK_PIECE=1", "GIT_TERMINAL_PROMPT=0"} {
+		for _, want := range []string{"KEPT=kept", "FLYERBASE_DESK_CONFIG=" + w.config, "FLYERBASE_DESK_PIECE=" + dir, "GIT_TERMINAL_PROMPT=0"} {
 			if !slices.Contains(env, want) {
 				t.Errorf("%s: the agent's environment lacks %s:\n%s", kind, want, got["env"])
 			}
@@ -957,12 +957,14 @@ func TestDeskRunTakesTooLong(t *testing.T) {
 	w.login()
 	w.app()
 	w.gives(desk.WorkAttack)
-	m := w.runs("-pieces", "1", "--", w.script("trap 'exit 130' INT\n"+untilItGoes))
-	appears(t, m.begins(), "began")
-	m.passes(2 * time.Hour)
-	m.saysThat("The agent was stopped, since it was at it for 2h0m (2h0m). That goes to another agent." + unread)
-	if err := m.ends(); err != nil {
-		t.Error(err)
+	for _, c := range []struct{ limit, exits, took string }{{"0", "130", "2h0m"}, {"1000", "0", "2h0m; 0 of 1,000 by now"}} { // it has said nothing yet of what it took
+		m := w.runs("-pieces", "1", "-tokens", c.limit, "--", w.script("trap 'exit "+c.exits+"' INT\n"+untilItGoes))
+		appears(t, m.begins(), "began")
+		m.passes(2 * time.Hour)
+		m.saysThat("The agent was stopped, since it was at it for 2h0m (" + c.took + "). That goes to another agent." + unread)
+		if err := m.ends(); err != nil {
+			t.Error(err)
+		}
 	}
 }
 
@@ -1025,11 +1027,14 @@ func TestDeskRunRefuses(t *testing.T) {
 		return append([]string{"-problem", problem, "-dir", dir}, args...)
 	}
 	for want, args := range map[string][]string{
-		"-problem is required":                                 {"-dir", dir, "--", agent},
-		"-dir is required":                                     {"-problem", "pilot", "--", agent},
-		"-pieces -1: want at least 1":                          on("pilot", "-pieces", "-1", "--", agent),
-		`unexpected argument "x": what to start goes after --`: on("pilot", "x"),
-		`unexpected argument "y": what to start goes after --`: {"y"},
+		"-problem is required":        {"-dir", dir, "--", agent},
+		"-dir is required":            {"-problem", "pilot", "--", agent},
+		"-pieces -1: want at least 1": on("pilot", "-pieces", "-1", "--", agent),
+		"-tokens -1: want at least 1": on("pilot", "-tokens", "-1", "--", agent),
+		"-every says how often the agents may take -tokens anew: say how many":                                         on("pilot", "-every", "24h", "--", agent),
+		"-every 59m0s: want at least 1h":                                                                               on("pilot", "-tokens", "1000", "-every", "59m", "--", agent),
+		`unexpected argument "x": what to start goes after --`:                                                         on("pilot", "x"),
+		`unexpected argument "y": what to start goes after --`:                                                         {"y"},
 		"say which agent to start: -agent claude, or your agent's own command after --":                                on("pilot"),
 		"-agent codex: want claude, or leave it out and give your agent's own command after --":                        on("pilot", "-agent", "codex", "--", agent),
 		"-only read,write: want some of judge, attack, split, read, change and tests, with commas between them":        on("pilot", "-only", "read,write", "--", agent),
@@ -1052,6 +1057,10 @@ func TestDeskRunRefuses(t *testing.T) {
 	w.env[pieceEnv] = "1"
 	if out, _, err := w.run(append([]string{"run"}, on("pilot", "--", agent)...)...); !errors.Is(err, errOnePiece) || out != "" {
 		t.Errorf("as an agent that was started like this: %v, and says %q", err, out)
+	}
+	w.env[pieceEnv], w.env["FLYERBASE_DESK_COUNT"] = "", "off"
+	if out, _, err := w.run(append([]string{"run"}, on("pilot", "-tokens", "1000", "--", agent)...)...); err == nil || err.Error() != "-tokens needs the count of what the agents take, which FLYERBASE_DESK_COUNT=off switches off" || out != "" {
+		t.Errorf("with a limit, and without counting: %v, and says %q", err, out)
 	}
 	if n := w.count(desk.ToolWorkNext); n != 0 {
 		t.Errorf("the desk was asked for work: %+v", w.calls)
@@ -1260,10 +1269,10 @@ const (
 )
 
 // tokens has the stand-in for Claude Code write down that it took 1,234 tokens in its
-// session.
+// session, at a time after all that a test does.
 func (w *deskWorld) tokens() string {
 	return `mkdir -p "$CLAUDE_CONFIG_DIR/projects/-work"
-printf '{"type":"assistant","timestamp":"` + w.clock().Add(time.Second).UTC().Format(time.RFC3339) + `","message":{"id":"msg_%s","usage":{"input_tokens":234,"output_tokens":1000}}}\n' "$CLAUDE_CODE_SESSION_ID" > "$CLAUDE_CONFIG_DIR/projects/-work/$CLAUDE_CODE_SESSION_ID.jsonl"
+printf '{"type":"assistant","timestamp":"` + w.clock().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `","message":{"id":"msg_%s","usage":{"input_tokens":234,"output_tokens":1000}}}\n' "$CLAUDE_CODE_SESSION_ID" > "$CLAUDE_CONFIG_DIR/projects/-work/$CLAUDE_CODE_SESSION_ID.jsonl"
 `
 }
 
