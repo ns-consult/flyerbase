@@ -92,7 +92,7 @@ const silent = (a) => a.outcome === "expired" && /^no heartbeat/.test(a.note || 
 function idleBox(s) {
   const c = s.counts || {};
   if (!c.open || c.leased || c.checking || (s.attention || []).some((a) => a.reason === "budget-spent")) return null;
-  if (agentsNow(s).some((a) => a.doing === "working" || a.doing === "waiting-for-task")) return null;
+  if (agentsNow(s).some((a) => a.doing === "working" || a.doing === "waiting-for-task" || a.doing === "waiting-for-work")) return null;
   const free = s.tasks.filter((t) => t.state === "open" && !forPerson(t).length && !forWriter(t).length);
   if (!free.length) return null;
   // Whoever went quiet last may only need its connection back.
