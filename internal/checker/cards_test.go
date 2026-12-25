@@ -122,7 +122,7 @@ func (w *world) attack(who caller.Claims, spec string, fakes map[string]string) 
 		atk.Fakes = append(atk.Fakes, problems.AttackFake{Name: name, Kind: problems.FakeOther, Patch: w.patch(fakes[name])})
 	}
 	d := &desk.Desk{Data: as(w.url, deskToken), Now: w.now}
-	rec, err := d.Attack(context.Background(), as(w.url, who), desk.Assistant{Agent: who.Sub, Model: who.AgentRev}, "p1", spec, atk)
+	rec, err := d.Attack(context.Background(), as(w.url, who), desk.Assistant{Agent: who.Sub, Model: who.AgentRev}, "p1", spec, atk, 0)
 	if err != nil {
 		w.t.Fatalf("%s attacks %s: %v", who.Sub, spec, err)
 	}

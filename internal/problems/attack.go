@@ -246,6 +246,8 @@ type AttackRecord struct {
 	Family       string `json:"family,omitempty"`
 	WriterModel  string `json:"writerModel,omitempty"`
 	WriterFamily string `json:"writerFamily,omitempty"`
+	// Tokens is what the attack took, by the assistant's own count.
+	Tokens int64 `json:"tokens,omitempty"`
 	// Body is the Attack as JSON, and Hash its sha256.
 	Body      string    `json:"body"`
 	Hash      string    `json:"hash"`

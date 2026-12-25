@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
@@ -23,7 +24,7 @@ func (d *deskCLI) judge(args []string) error {
 	disagrees := set.Bool("disagrees", false, "they ask for more than the task does, or you can't tell, so the change stays")
 	text := set.String("text", "", "why, in a few sentences")
 	file := set.String("file", "", "read the text from this file, or from standard input for -")
-	tokens := set.Int64("tokens", 0, "the tokens that you have spent on it")
+	tokens := set.Int64("tokens", 0, "the tokens that you have spent on it, by your own count, unless this can count them itself")
 	in := desk.JudgeNextIn{}
 	set.Func("skip", "tests to pass over, such as ones you couldn't judge (repeatable)", func(s string) error {
 		in.Skip = append(in.Skip, s)
@@ -70,19 +71,22 @@ func (d *deskCLI) judge(args []string) error {
 	defer cancel()
 	if *spec != "" {
 		var j desk.Judgment
-		if err := d.callDesk(ctx, path, "", desk.ToolJudge, desk.JudgeIn{Problem: *problem, Spec: *spec, Agrees: *agrees, Says: *text, Tokens: *tokens}, &j); err != nil {
+		n := d.tookInAll(path, onObjection(*spec), *tokens)
+		if err := d.callDesk(ctx, path, "", desk.ToolJudge, desk.JudgeIn{Problem: *problem, Spec: *spec, Agrees: *agrees, Says: *text, Tokens: n}, &j); err != nil {
 			return err
 		}
+		d.through(path, onObjection(*spec))
 		if *asJSON {
 			return d.printJSON(j)
 		}
-		return d.printJudgment(j, *problem)
+		return d.printJudgment(j, *problem, counted(n, *tokens))
 	}
 	in.Problem, in.Files = *problem, *dir != ""
 	var o desk.JudgeOut
 	if err := d.callDesk(ctx, path, "", desk.ToolJudgeNext, in, &o); err != nil {
 		return err
 	}
+	d.got(path, onObjection(o.Objection.Spec), time.Time{})
 	if err := d.tookObjection(o, *dir, configArg(path, def), !*asJSON); err != nil || !*asJSON {
 		return err
 	}
@@ -120,15 +124,15 @@ Once you have read them, this runs them on the change, in that clone:
 	}
 	_, err := fmt.Fprintf(d.stdout, `%s
 Then say whether the tests are right that the change fails:
-  flyerbase desk judge -problem %s -spec %s -agrees -text 'WHY' -tokens TOKENS%s
+  flyerbase desk judge -problem %s -spec %s -agrees -text 'WHY'%s
 Say -disagrees in place of -agrees if they ask for more than the task does, or you can't tell. The change stays then.
 `, run, printable(j.Problem, false), printable(j.Spec, false), config)
 	return err
 }
 
 // printJudgment says what became of what the agent said of tests that came with an
-// objection.
-func (d *deskCLI) printJudgment(j desk.Judgment, problem string) error {
+// objection, and what saying it took.
+func (d *deskCLI) printJudgment(j desk.Judgment, problem, took string) error {
 	became := "stays, and what you said stands beside the objection, for the person who decides about it."
 	switch {
 	case j.SentBack:
@@ -136,6 +140,6 @@ func (d *deskCLI) printJudgment(j desk.Judgment, problem string) error {
 	case j.Agrees:
 		became = "hasn't gone back yet, though you agree with the tests: the desk does that when it next looks, unless the change doesn't count any more, or a person has to decide by now."
 	}
-	_, err := fmt.Fprintf(d.stdout, "The change for task %s of problem %s %s\n", printable(j.Task, false), printable(problem, false), became)
+	_, err := fmt.Fprintf(d.stdout, "The change for task %s of problem %s %s%s\n", printable(j.Task, false), printable(problem, false), became, took)
 	return err
 }

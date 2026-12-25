@@ -33,7 +33,7 @@ func (w *deskWorld) seat(args ...string) *seat {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &seat{t: w.t, rests: make(chan time.Duration), over: make(chan struct{}), stop: cancel, done: make(chan struct{})}
 	d := &deskCLI{stdin: strings.NewReader(""), stdout: &s.out, stderr: &s.log, transport: http.DefaultTransport, now: w.clock,
-		sleep: s.sleep, getenv: func(string) string { return "" },
+		sleep: s.sleep, getenv: func(k string) string { return w.env[k] },
 		interrupted: func() (context.Context, context.CancelFunc) { return context.WithCancel(ctx) }}
 	go func() {
 		defer close(s.done)

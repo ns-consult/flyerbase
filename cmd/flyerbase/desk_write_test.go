@@ -20,7 +20,8 @@ import (
 // writeTool gives a stand-in desk server desk_write_next. Every problem has an
 // item without tests, but for a few: again has a task with a test that stubFakes
 // got past, for a branch; escape and badname send a file and a wrong fix that
-// can't be written; and drained has none.
+// can't be written; roadmap gives held-one, which publishing its tests ends the
+// lease on; and drained has none.
 func (w *deskWorld) writeTool(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolWriteNext}, func(_ context.Context, req *mcp.CallToolRequest, in desk.WriteIn) (*mcp.CallToolResult, desk.WriteOut, error) {
 		w.record(req, desk.ToolWriteNext, in)
@@ -42,6 +43,8 @@ func (w *deskWorld) writeOut(problem string, withFiles bool) desk.WriteOut {
 		Brief: "<tests-brief>\nsquare it\x1b[2J\n</tests-brief>", Then: desk.WriteThen}
 	files, fakes := map[string]string{desk.SpecFile: problems.SpecToFill(problem, "t2", "Square")}, []desk.FakePatch(nil)
 	switch problem {
+	case "roadmap":
+		out.Lease.Task = "held-one"
 	case "again":
 		out.Branch = "beta"
 		files, fakes = map[string]string{desk.SpecFile: reviewSpec, "tests/square_test.go": reviewTest}, stubFakes
@@ -68,7 +71,7 @@ func TestDeskWrite(t *testing.T) {
 		"You hold task t2 of problem pilot, to write its tests. Your lease lapses at " + localTime(w.clock().Add(5*time.Minute)) + " without a heartbeat, and ends at " + localTime(w.clock().Add(2*time.Hour)) + " whatever happens.\n",
 		"\nsquare it\uFFFD[2J\n", "\n" + desk.WriteThen + "\n", "\n  flyerbase desk heartbeat -task t2 -keep" + config + "\n",
 		"\n  flyerbase problems pin -spec DIR/task.yaml\n", "\n  flyerbase problems spec-check -spec DIR/task.yaml -base origin/main\n",
-		"\n  flyerbase desk publish -problem pilot -spec DIR/task.yaml -tokens TOKENS" + config + "\n",
+		"\n  flyerbase desk publish -problem pilot -spec DIR/task.yaml" + config + "\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("write lacks %q:\n%s", want, out)
@@ -98,7 +101,7 @@ func TestDeskWrite(t *testing.T) {
 		"\n  flyerbase problems spec-check -spec " + spec + " -base origin/beta -fake " + filepath.Join(fakes, "stub.diff") + " -fake " + filepath.Join(fakes, "stub-2.diff") + "\n",
 		"\n  flyerbase problems check -spec " + spec + " -base origin/beta -patch RIGHT.diff\n",
 		"\n  flyerbase problems weak-spots -spec " + spec + " -base origin/beta -fix RIGHT.diff -mistakes\n",
-		"\n  flyerbase desk publish -problem again -spec " + spec + " -tokens TOKENS" + config + "\n",
+		"\n  flyerbase desk publish -problem again -spec " + spec + "" + config + "\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("tests that need another version, with -dir, lack %q:\n%s", want, out)

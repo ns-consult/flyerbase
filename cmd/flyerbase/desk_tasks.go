@@ -97,12 +97,15 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	default:
 		need = fmt.Sprintf(" %d need a person.", st.NeedYou)
 	}
-	spent := ""
+	spent, untold := "", ""
+	if n := st.Untold; n > 0 {
+		untold = fmt.Sprintf(", and %d %s", n, plural(n, "piece of work didn't say what it took", "pieces of work didn't say what they took"))
+	}
 	switch {
 	case st.Budget > 0:
-		spent = fmt.Sprintf(" %s of %s tokens spent.", count(st.Tokens), count(st.Budget))
+		spent = fmt.Sprintf(" %s of %s tokens spent%s.", count(st.Tokens), count(st.Budget), untold)
 	case st.Tokens > 0:
-		spent = fmt.Sprintf(" %s tokens spent.", count(st.Tokens))
+		spent = fmt.Sprintf(" %s tokens spent%s.", count(st.Tokens), untold)
 	}
 	_, _ = fmt.Fprintf(d.stdout, "Problem %s (%s): %s.%s%s\n", problem, printable(st.Title, false), strings.Join(counts, ", "), need, spent)
 	for _, line := range nonEmpty(branchLine(st), forecastLine(st.Forecast)) {

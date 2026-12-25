@@ -89,7 +89,7 @@ func (w *world) review(a Assistant, skip ...string) (Review, error) {
 }
 
 func (w *world) attack(a Assistant, spec string, atk problems.Attack) (problems.AttackRecord, error) {
-	return w.desk.Attack(context.Background(), as(w.url, bobsClaude), a, "p1", spec, atk)
+	return w.desk.Attack(context.Background(), as(w.url, bobsClaude), a, "p1", spec, atk, 0)
 }
 
 func TestReviewNext(t *testing.T) {
@@ -334,8 +334,8 @@ func TestMCPLockAssistant(t *testing.T) {
 	}
 	atk := sampleAttack()
 	var rec problems.AttackRecord
-	must(t, agent, ToolAttack, AttackIn{Problem: "p1", Spec: out.Review.Spec, Fakes: atk.Fakes, Flags: atk.Flags, Risk: atk.Risk}, &rec)
-	if rec.Spec != "s-t2" || rec.Assistant != bobsClaude.Sub || rec.Model != bobsClaude.AgentRev || rec.Person != "bob" {
+	must(t, agent, ToolAttack, AttackIn{Problem: "p1", Spec: out.Review.Spec, Fakes: atk.Fakes, Flags: atk.Flags, Risk: atk.Risk, Tokens: 1200}, &rec)
+	if rec.Spec != "s-t2" || rec.Assistant != bobsClaude.Sub || rec.Model != bobsClaude.AgentRev || rec.Person != "bob" || rec.Tokens != 1200 {
 		t.Fatalf("record %+v", rec)
 	}
 	reviewer := caller.Claims{Sub: "lock-assistant", Kind: "agent", AgentRev: "gpt-5.1", ActOnBehalf: "alice", Scope: "problems:read problems:review"}

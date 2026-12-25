@@ -93,8 +93,8 @@ const (
 	// of its budget, or the forecast says the tasks left take more than
 	// is left of it.
 	NeedsBudgetLow = "budget-low"
-	// NeedsBudgetSpent: they have spent all of it, so the desk hands out
-	// no new tasks.
+	// NeedsBudgetSpent: they have spent all of it, so the desk gives out
+	// no new work.
 	NeedsBudgetSpent = "budget-spent"
 	// NeedsRelease: work that passed collects on the problem's branch, and
 	// waits for a person to release it to the main one, or for the problem's
@@ -140,9 +140,11 @@ type Status struct {
 	NeedYou int            `json:"needYou"`
 	// Tokens is what all its tasks took so far, by the agents' own counts, and
 	// Budget what its owner lets them spend, if
-	// they set a limit: once Tokens reaches it, the desk hands out no new
-	// tasks.
+	// they set a limit: once Tokens reaches it, the desk gives out no new
+	// work. Untold is how many pieces of work ended without a count, so that
+	// they took more than Tokens says.
 	Tokens int64 `json:"tokens"`
+	Untold int   `json:"untold,omitempty"`
 	Budget int64 `json:"budget,omitempty"`
 	// Attention says why the problem as a whole needs a person, when it
 	// does: its budget, while it has tasks left, a release, or a question that
@@ -214,9 +216,11 @@ type TaskStatus struct {
 	// problem's branch. Nothing on the task has passed after that, or been
 	// turned down.
 	StartsFrom string `json:"startsFrom,omitempty"`
-	// Tokens is what its attempts, its tests and the readings of its changes
-	// took, by the agents' own counts, the holder's so far included.
+	// Tokens is what its attempts, its tests, the attacks on those and the
+	// readings of its changes took, by the agents' own counts, the holder's so
+	// far included. Untold is how many of them ended without a count.
 	Tokens int64 `json:"tokens,omitempty"`
+	Untold int   `json:"untold,omitempty"`
 	// DoneAt is when a verified or merged task was done: when a hand-in on
 	// its locked spec first passed the checker.
 	DoneAt time.Time `json:"doneAt,omitzero"`
@@ -423,12 +427,12 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, Branch: p.branch, Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
+		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, Branch: p.branch, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
 	for _, ts := range tasks {
-		st.Tokens += ts.Tokens
+		st.Untold += ts.Untold
 		st.Counts[ts.State]++
 		if ts.forPerson() {
 			st.NeedYou++
@@ -505,6 +509,13 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		of[r.Task] = append(of[r.Task], r)
 	}
 
+	attacks := map[string][]dataapi.Doc{} // of all versions of a task's tests
+	for _, on := range b.attacks {
+		for _, a := range on {
+			attacks[str(a.Data, "task")] = append(attacks[str(a.Data, "task")], a)
+		}
+	}
+
 	out := make([]TaskStatus, 0, len(b.tasks))
 	locks := newestLocks(b.locks)
 	for id, t := range b.tasks {
@@ -540,7 +551,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		// The same count as Next's, so the feed says the budget is spent
 		// when the desk does: a lapsed lease's tokens count until its
 		// release shows, and then only the release's.
-		ts.Tokens = spent(leases[id], slices.Concat(releases[id], writes[id])) + readingTokens(b.readings, id)
+		ended := slices.Concat(releases[id], writes[id])
+		ts.Tokens = spent(leases[id], ended) + attackTokens(attacks[id]) + readingTokens(b.readings, id)
+		ts.Untold = untold(ended, attacks[id], b.readings, id)
 		ts.State = ts.state(handins[id], verdicts)
 		ts.DoneAt = doneAt(ts, handins[id], verdicts)
 		if ts.Status == "open" && ts.State != StateVerified {
@@ -760,6 +773,15 @@ func (d *Desk) passed(ctx context.Context, problemID string, wanted func(task da
 	return out, nil
 }
 
+// tokensOn is what these tasks took so far, by the agents' own counts.
+func tokensOn(tasks []TaskStatus) int64 {
+	var n int64
+	for _, ts := range tasks {
+		n += ts.Tokens
+	}
+	return n
+}
+
 // budgetAttention is what a problem's budget needs, if it has one and
 // tasks left: a raise, once its attempts have spent it all, and a look,
 // once they have spent LowBudget percent of it or the forecast says the
@@ -780,12 +802,12 @@ func budgetAttention(spent, budget int64, f Forecast) []Attention {
 	switch {
 	case spent >= budget:
 		return []Attention{{Reason: NeedsBudgetSpent,
-			Detail: "The problem has spent its budget: " + of + " The desk hands out no new tasks; leases already held run on." + forecast,
+			Detail: "The problem has spent its budget: " + of + " The desk gives out no new work; leases already held run on." + forecast,
 			Fix:    "Raise the problem's budget to hand out tasks again." + cover}}
 	case spent*100 >= budget*LowBudget || f.TokensLow > budget-spent:
 		return []Attention{{Reason: NeedsBudgetLow,
 			Detail: fmt.Sprintf("The problem has spent %d%% of its budget: %s", spent*100/budget, of) + forecast,
-			Fix:    "Raise the problem's budget if the tasks left need more: once it is spent, the desk hands out no new tasks." + cover}}
+			Fix:    "Raise the problem's budget if the tasks left need more: once it is spent, the desk gives out no new work." + cover}}
 	}
 	return nil
 }

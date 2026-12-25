@@ -69,11 +69,11 @@ func TestDeskRead(t *testing.T) {
 			spec := filepath.Join(dir, "task.yaml")
 			tests = "\nTo show that with a test, add yours to the spec in " + dir + ", with an empty sha256. Then\nput its hash in, see in the clone that the change fails it each time, and bring it\nwith what you found:\n" +
 				"  flyerbase problems pin -spec " + spec + "\n  flyerbase problems spec-check -spec " + spec + " -base " + b + " -against " + a + "\n" +
-				"  flyerbase desk read -problem " + problem + " -handin t1-7 -objects -text 'WHAT YOU FOUND' -tokens TOKENS -spec " + spec + " -config '" + w.config + "'\n"
+				"  flyerbase desk read -problem " + problem + " -handin t1-7 -objects -text 'WHAT YOU FOUND' -spec " + spec + " -config '" + w.config + "'\n"
 		}
 		return "Read the change for task t1 of problem " + problem + "; " + waits + " for you to read.\n\n<change-brief>\nthe change\uFFFD[2J\n</change-brief>\n\n" + desk.ReadThen + "\n" + wrote +
 			"\nThis gets the change, in a clone of the repository, and shows it:\n  git fetch origin " + b + " " + a + "\n  git diff " + b + "..." + a + "\n" +
-			"\nThen say what you found:\n  flyerbase desk read -problem " + problem + " -handin t1-7 -text 'WHAT YOU FOUND' -tokens TOKENS -config '" + w.config + "'\n" +
+			"\nThen say what you found:\n  flyerbase desk read -problem " + problem + " -handin t1-7 -text 'WHAT YOU FOUND' -config '" + w.config + "'\n" +
 			"Add -objects if it doesn't do what the task asks for, or breaks something.\n" + tests
 	}
 	if got, want := w.must("read", "-problem", "pilot"), says("pilot", "1 change waits", "", ""); got != want {

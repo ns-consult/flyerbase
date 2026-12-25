@@ -65,7 +65,7 @@ func TestDeskJudge(t *testing.T) {
 		}
 		return "Judge the objection to the change for task t1 of problem " + problem + "; " + waits + " for you.\n\n<objection-brief>\nthe tests\uFFFD[2J\n</objection-brief>\n\n" + desk.JudgeThen + "\n" +
 			"\nThis gets the change, in a clone of the repository, and shows it:\n  git fetch origin " + b + " " + a + "\n  git diff " + b + "..." + a + "\n" + run +
-			"\nThen say whether the tests are right that the change fails:\n  flyerbase desk judge -problem " + problem + " -spec t1-7-0123456789abcdef -agrees -text 'WHY' -tokens TOKENS -config '" + w.config + "'\n" +
+			"\nThen say whether the tests are right that the change fails:\n  flyerbase desk judge -problem " + problem + " -spec t1-7-0123456789abcdef -agrees -text 'WHY' -config '" + w.config + "'\n" +
 			"Say -disagrees in place of -agrees if they ask for more than the task does, or you can't tell. The change stays then.\n"
 	}
 	if got, want := w.must("judge", "-problem", "pilot"), says("pilot", "1 objection waits", ""); got != want {

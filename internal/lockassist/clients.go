@@ -3,6 +3,7 @@ package lockassist
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -30,11 +31,16 @@ func (d MCPDesk) ReviewNext(ctx context.Context, problem string, skip []string) 
 func (d MCPDesk) Attack(ctx context.Context, in desk.AttackIn) (problems.AttackRecord, error) {
 	var out problems.AttackRecord
 	err := d.call(ctx, desk.ToolAttack, in, &out)
+	if in.Tokens > 0 && errors.Is(err, ErrRefused) && strings.Contains(err.Error(), `additional properties ["tokens"]`) { // an older desk
+		in.Tokens = 0
+		err = d.call(ctx, desk.ToolAttack, in, &out)
+	}
 	return out, err
 }
 
 // call runs a tool. A tool's own error is the desk's answer, so asking
-// again wouldn't change it: ErrRefused, or desk.ErrNoReview. The model reads
+// again wouldn't change it: ErrRefused, or desk.ErrNoReview and
+// desk.ErrOverBudget, which say that there is nothing to do now. The model reads
 // the spec to attack and nothing else that the desk says, so what somebody
 // wrote to the assistant stays unread on the board.
 func (d MCPDesk) call(ctx context.Context, tool string, in, out any) error {
@@ -49,8 +55,10 @@ func (d MCPDesk) call(ctx context.Context, tool string, in, out any) error {
 				text.WriteString(t.Text)
 			}
 		}
-		if more, ok := strings.CutPrefix(text.String(), desk.ErrNoReview.Error()); ok {
-			return fmt.Errorf("%w%s", desk.ErrNoReview, more)
+		for _, none := range []error{desk.ErrNoReview, desk.ErrOverBudget} {
+			if more, ok := strings.CutPrefix(text.String(), none.Error()); ok {
+				return fmt.Errorf("%w%s", none, more)
+			}
 		}
 		return fmt.Errorf("%w: %s", ErrRefused, text.String())
 	}

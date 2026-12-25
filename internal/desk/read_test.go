@@ -480,8 +480,8 @@ func TestReadingsCostTokens(t *testing.T) {
 	w.write(olivia, update("problems/auto", map[string]any{"budget": 1000}))
 	w.founds(gemini, first, Found{Says: "Fine.", Tokens: 999})
 	w.toRead(gemini, w.toRead(codex, "a2"+w.idOf("a2"), 1).Handin, 1)
-	if st := w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", nil); st.Tokens != 999 {
-		t.Fatalf("it has spent %d", st.Tokens)
+	if st := w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", nil); st.Tokens != 999 || st.Untold != 4 { // each change, and the attack on its tests
+		t.Fatalf("it has spent %d, and %d didn't say", st.Tokens, st.Untold)
 	}
 
 	w.founds(codex, first, Found{Says: "Fine.", Tokens: 1})

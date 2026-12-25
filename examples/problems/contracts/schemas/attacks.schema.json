@@ -54,6 +54,11 @@
       "type": "integer",
       "minimum": 0
     },
+    "tokens": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "What the attack took, by the assistant's own count."
+    },
     "hash": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"

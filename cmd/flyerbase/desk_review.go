@@ -56,6 +56,7 @@ func (d *deskCLI) review(args []string) error {
 	if err != nil {
 		return err
 	}
+	d.got(path, onAttack(o.Review.Spec), time.Time{})
 	if err := d.tookReview(o, *dir, configArg(path, def), !*asJSON); err != nil || !*asJSON {
 		return err
 	}
@@ -161,6 +162,7 @@ func (d *deskCLI) attack(args []string) error {
 	risk := set.String("risk", "", "your rating of the spec's risk: low or high")
 	why := set.String("why", "", "why you rate it so, in one line")
 	note := set.String("note", "", "anything else worth knowing about the tests")
+	tokens := set.Int64("tokens", 0, "the tokens that you have spent on it, by your own count, unless this can count them itself")
 	var atk problems.Attack
 	set.Func("fake", "a fake as [KIND:]NAME=FILE, its patch a git diff in FILE; KIND is hard-coded, special-case, stub or other (repeatable)", func(s string) error {
 		f, err := fakeFlag(s)
@@ -218,17 +220,23 @@ func (d *deskCLI) attack(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var rec problems.AttackRecord
-	in := desk.AttackIn{Problem: *problem, Spec: *spec, Fakes: atk.Fakes, Flags: atk.Flags, Risk: atk.Risk, Note: atk.Note}
-	if err := d.callDesk(ctx, path, "", desk.ToolAttack, in, &rec); err != nil {
+	in := desk.AttackIn{Problem: *problem, Spec: *spec, Fakes: atk.Fakes, Flags: atk.Flags, Risk: atk.Risk, Note: atk.Note, Tokens: d.tookInAll(path, onAttack(*spec), *tokens)}
+	err = d.callDesk(ctx, path, "", desk.ToolAttack, in, &rec)
+	if in.Tokens > 0 && strings.Contains(refusal(err), `additional properties ["tokens"]`) { // an older desk
+		in.Tokens = 0
+		err = d.callDesk(ctx, path, "", desk.ToolAttack, in, &rec)
+	}
+	if err != nil {
 		return err
 	}
+	d.through(path, onAttack(*spec))
 	if *asJSON {
 		return d.printJSON(rec)
 	}
 	_, err = fmt.Fprintf(d.stdout, "Recorded your attack on spec %s of task %s (problem %s): %d %s and %d %s, as %s.\n"+
-		"The checker runs your fakes in the spec check, and the card that its lock goes by carries your flags.\n",
+		"The checker runs your fakes in the spec check, and the card that its lock goes by carries your flags.%s\n",
 		printable(rec.Spec, false), printable(rec.Task, false), printable(rec.Problem, false),
-		len(atk.Fakes), plural(len(atk.Fakes), "fake", "fakes"), len(atk.Flags), plural(len(atk.Flags), "flag", "flags"), printable(rec.ID, false))
+		len(atk.Fakes), plural(len(atk.Fakes), "fake", "fakes"), len(atk.Flags), plural(len(atk.Flags), "flag", "flags"), printable(rec.ID, false), counted(in.Tokens, *tokens))
 	return err
 }
 

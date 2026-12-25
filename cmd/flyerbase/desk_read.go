@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
@@ -24,7 +25,7 @@ func (d *deskCLI) read(args []string) error {
 	file := set.String("file", "", "read the text from this file, or from standard input for -")
 	objects := set.Bool("objects", false, "the change doesn't do what its task asks for, or breaks something")
 	specFile := set.String("spec", "", "with -objects, the task's spec file with tests of yours added that show what is wrong")
-	tokens := set.Int64("tokens", 0, "the tokens that you have spent on reading it")
+	tokens := set.Int64("tokens", 0, "the tokens that you have spent on reading it, by your own count, unless this can count them itself")
 	in := desk.ReadNextIn{}
 	set.Func("skip", "a hand-in to pass over, such as one you couldn't read (repeatable)", func(s string) error {
 		in.Skip = append(in.Skip, s)
@@ -79,19 +80,22 @@ func (d *deskCLI) read(args []string) error {
 	defer cancel()
 	if *handin != "" {
 		var r desk.Reading
+		found.Tokens = d.tookInAll(path, onChange(*handin), *tokens)
 		if err := d.callDesk(ctx, path, "", desk.ToolRead, found, &r); err != nil {
 			return err
 		}
+		d.through(path, onChange(*handin))
 		if *asJSON {
 			return d.printJSON(r)
 		}
-		return d.printReading(r, *problem, configArg(path, def))
+		return d.printReading(r, *problem, configArg(path, def), counted(found.Tokens, *tokens))
 	}
 	in.Problem, in.Files = *problem, *dir != ""
 	var o desk.ReadOut
 	if err := d.callDesk(ctx, path, "", desk.ToolReadNext, in, &o); err != nil {
 		return err
 	}
+	d.got(path, onChange(o.Change.Handin), time.Time{})
 	if err := d.tookRead(o, *dir, configArg(path, def), !*asJSON); err != nil || !*asJSON {
 		return err
 	}
@@ -132,7 +136,7 @@ This gets the change, in a clone of the repository, and shows it:
   git diff %[8]s...%[9]s
 
 Then say what you found:
-  flyerbase desk read -problem %[2]s -handin %[10]s -text 'WHAT YOU FOUND' -tokens TOKENS%[11]s
+  flyerbase desk read -problem %[2]s -handin %[10]s -text 'WHAT YOU FOUND'%[11]s
 Add -objects if it doesn't do what the task asks for, or breaks something.
 `, printable(c.Task, false), printable(c.Problem, false), c.Waiting, plural(c.Waiting, "change waits", "changes wait"),
 		printable(o.Brief, true), printable(o.Then, true), wrote, printable(c.Base, false), printable(c.Head, false), printable(c.Handin, false), config); err != nil {
@@ -148,19 +152,19 @@ put its hash in, see in the clone that the change fails it each time, and bring 
 with what you found:
   flyerbase problems pin -spec %[2]s
   flyerbase problems spec-check -spec %[2]s -base %[3]s -against %[4]s
-  flyerbase desk read -problem %[5]s -handin %[6]s -objects -text 'WHAT YOU FOUND' -tokens TOKENS -spec %[2]s%[7]s
+  flyerbase desk read -problem %[5]s -handin %[6]s -objects -text 'WHAT YOU FOUND' -spec %[2]s%[7]s
 `, dir, filepath.Join(dir, desk.SpecFile), printable(c.Base, false), printable(c.Head, false), printable(c.Problem, false), printable(c.Handin, false), config)
 	return err
 }
 
-// printReading says what became of what the agent found in a change.
-func (d *deskCLI) printReading(r desk.Reading, problem, config string) error {
+// printReading says what became of what the agent found in a change, and what that took.
+func (d *deskCLI) printReading(r desk.Reading, problem, config, took string) error {
 	what := "that you have no objection"
 	if r.Objects {
 		what = "your objection"
 	}
-	if _, err := fmt.Fprintf(d.stdout, "Beside the change for task %s of problem %s stands %s now, for the person who decides about it.\n",
-		printable(r.Task, false), printable(problem, false), what); err != nil || r.Test == nil {
+	if _, err := fmt.Fprintf(d.stdout, "Beside the change for task %s of problem %s stands %s now, for the person who decides about it.%s\n",
+		printable(r.Task, false), printable(problem, false), what, took); err != nil || r.Test == nil {
 		return err
 	}
 	_, err := fmt.Fprintf(d.stdout, "The checker runs your tests on the change next. This shows what comes of it:\n  flyerbase desk changes -problem %s%s\n", printable(problem, false), config)

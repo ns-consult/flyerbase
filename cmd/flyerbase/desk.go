@@ -87,6 +87,13 @@ Working tasks, through the desk's MCP tools:
              show it, what to look at, what agents found that read it, and
              whether the next release can bring it
 
+What that takes: a problem's page shows the tokens that each piece of work
+took, and they count against its budget. In Claude Code these commands count
+yours, from the files that it keeps of your session on this machine. Only the
+number leaves it, and FLYERBASE_DESK_COUNT=off in the environment switches that
+off. Anywhere else say it with -tokens, but only if something counts them for
+you: a guess is worse than nothing.
+
 Talking on a problem's board, for whoever works on it:
   say        -problem P -text TEXT | -file FILE [-task T] [-question]
              [-wait 1h] [-answers ID] [-to AGENT]: write a note, for everyone
@@ -151,10 +158,10 @@ Attacking specs, for an agent that is a lock assistant:
              up to that long, until one does
   attack     -problem P -spec S [-fake [KIND:]NAME=FILE]...
              [-flag 'SUBJECT | WHY | FIX']... [-risk low|high -why TEXT]
-             [-note TEXT] [-file FILE]: record your attack: fakes as git
-             diffs, the tests you flag, each with a one-line fix, and your
-             rating of the risk; -file reads them as JSON, as desk_attack
-             takes them
+             [-note TEXT] [-file FILE] [-tokens N]: record your attack: fakes
+             as git diffs, the tests you flag, each with a one-line fix, and
+             your rating of the risk; -file reads them as JSON, as
+             desk_attack takes them
 
 Reading changes that passed, for an agent on a model of another family than
 whoever made them:
@@ -898,7 +905,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 	var problem, task, note, pr, why, dir *string
 	tokens, wait, keep := new(int64), new(time.Duration), new(bool)
 	spent := func() {
-		tokens = fs.Int64("tokens", 0, "the tokens you have spent on the task so far, by your own count")
+		tokens = fs.Int64("tokens", 0, "the tokens you have spent on the task so far, by your own count, unless this can count them itself")
 	}
 	switch name {
 	case "brief":
@@ -976,33 +983,42 @@ func (d *deskCLI) tool(name string, args []string) error {
 		if err != nil {
 			return err
 		}
+		d.got(path, onTask(o.Lease.Task), o.Lease.ClaimedAt)
 		if err := d.tookTask(o, *dir, configArg(path, def), !*asJSON); err != nil || !*asJSON {
 			return err
 		}
 		out = o
 	case "heartbeat":
 		var o desk.Lease
-		if err = call(desk.ToolHeartbeat, desk.HeartbeatIn{Task: *task, Note: *note, Tokens: *tokens}, &o); err == nil && !*asJSON {
+		if err = call(desk.ToolHeartbeat, desk.HeartbeatIn{Task: *task, Note: *note, Tokens: d.took(path, onTask(*task), *tokens)}, &o); err == nil && !*asJSON {
 			_, err = fmt.Fprintf(d.stdout, "Kept your lease on task %s until %s.\n", printable(o.Task, false), localTime(o.ExpiresAt))
 			return err
 		}
 		out = o
 	case "handin":
 		var o desk.HandinOut
-		if err = call(desk.ToolHandin, desk.HandinIn{Task: *task, PullRequest: *pr, Note: *note, Tokens: *tokens}, &o); err == nil && !*asJSON {
-			_, err = fmt.Fprintf(d.stdout, "Handed in as %s. Your lease has ended, and the checker decides.\n", printable(o.Handin, false))
-			return err
+		n := d.tookInAll(path, onTask(*task), *tokens)
+		if err = call(desk.ToolHandin, desk.HandinIn{Task: *task, PullRequest: *pr, Note: *note, Tokens: n}, &o); err == nil {
+			d.through(path, onTask(*task))
+			if !*asJSON {
+				_, err = fmt.Fprintf(d.stdout, "Handed in as %s. Your lease has ended, and the checker decides.%s\n", printable(o.Handin, false), counted(n, *tokens))
+				return err
+			}
 		}
 		out = o
 	case "release":
 		var o desk.ReleaseOut
-		if err = call(desk.ToolRelease, desk.ReleaseIn{Task: *task, Why: *why, Note: *note, Tokens: *tokens}, &o); err == nil && !*asJSON {
-			var asked string
-			if o.Question != "" {
-				asked = fmt.Sprintf(" Question %s on its problem's board asks what it means. The answer comes to you with a later command, and to whoever writes its tests.", printable(o.Question, false))
+		n := d.tookInAll(path, onTask(*task), *tokens)
+		if err = call(desk.ToolRelease, desk.ReleaseIn{Task: *task, Why: *why, Note: *note, Tokens: n}, &o); err == nil {
+			d.through(path, onTask(*task))
+			if !*asJSON {
+				var asked string
+				if o.Question != "" {
+					asked = fmt.Sprintf(" Question %s on its problem's board asks what it means. The answer comes to you with a later command, and to whoever writes its tests.", printable(o.Question, false))
+				}
+				_, err = fmt.Fprintf(d.stdout, "Gave task %s back.%s%s\n", *task, asked, counted(n, *tokens))
+				return err
 			}
-			_, err = fmt.Fprintf(d.stdout, "Gave task %s back.%s\n", *task, asked)
-			return err
 		}
 		out = o
 	}

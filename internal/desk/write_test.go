@@ -136,6 +136,12 @@ func TestWriteNext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if ts, _ := w.auto("a0"); ts.Untold != 1 {
+		t.Fatalf("somebody didn't say what the tests of a0 took them: %s", mustJSON(t, ts))
+	}
+	if ts, _ := w.auto("a1"); ts.Untold != 0 {
+		t.Fatalf("somebody did for a1: %s", mustJSON(t, ts))
+	}
 	w.returns(oliviasGemini.caller(), "a2", WhyOutOfTime, "")
 	w.tries(Assistant{Agent: "client:codex:alice", Person: "alice", Model: "gpt-5.1"}, p.Spec, "stub", "constant", "special")
 	w.checked("a0", p.Spec, map[string]string{"stub": "passes"})

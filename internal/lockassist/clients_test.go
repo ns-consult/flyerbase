@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ns-consult/flyerbase/internal/agent"
 	"github.com/ns-consult/flyerbase/internal/caller"
@@ -127,6 +130,10 @@ func TestFromRepositoryToLock(t *testing.T) {
 	}
 	if first := model.said(0); !strings.Contains(first, "<spec-review nonce=") || !strings.Contains(first, "- twice: Double(n) is 2n.") || !strings.Contains(first, "func TestDouble(") {
 		t.Errorf("the model wasn't shown the spec as the desk gives it:\n%s", first)
+	}
+
+	if st, err := d.Status(ctx, as(url, olivia), desk.Caller{Person: "olivia"}, "p1"); err != nil || st.Tokens != 3000 || st.Untold != 0 {
+		t.Errorf("after two answers of 1500 tokens the problem has spent %d, and %d didn't say, %v", st.Tokens, st.Untold, err)
 	}
 
 	w := &checker.Worker{Data: as(url, theirs), Repo: &checker.Repo{URL: repo.URL, Remote: repo.Remote, Dir: filepath.Join(t.TempDir(), "mirror")},
@@ -254,6 +261,58 @@ func TestFromHoleToStrongerTests(t *testing.T) {
 	}
 	if want := []desk.EarlierFake{{Name: "answers", Spec: second, Now: desk.EarlierCaught}}; card.State != desk.CardReady || !slices.Equal(card.Earlier, want) {
 		t.Fatalf("a version without the hole: %+v, want %+v", card, want)
+	}
+}
+
+// An older desk doesn't take what an attack took, and gets the attack all the same. Once
+// a problem's tokens are spent, there is nothing to do.
+func TestDeskAnswers(t *testing.T) {
+	t.Parallel()
+	type olderIn struct {
+		Problem string                `json:"problem"`
+		Spec    string                `json:"spec"`
+		Fakes   []problems.AttackFake `json:"fakes"`
+	}
+	var got []string
+	older := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
+	mcp.AddTool(older, &mcp.Tool{Name: desk.ToolAttack}, func(_ context.Context, _ *mcp.CallToolRequest, in olderIn) (*mcp.CallToolResult, problems.AttackRecord, error) {
+		got = append(got, in.Problem+" "+in.Spec)
+		if in.Spec == "s2" {
+			return nil, problems.AttackRecord{}, errors.New("spec s2 isn't the newest version of task t1")
+		}
+		return nil, problems.AttackRecord{ID: in.Spec + "-1"}, nil
+	})
+	mcp.AddTool(older, &mcp.Tool{Name: desk.ToolReviewNext}, func(context.Context, *mcp.CallToolRequest, desk.ReviewIn) (*mcp.CallToolResult, desk.ReviewOut, error) {
+		return nil, desk.ReviewOut{}, fmt.Errorf("%w: problem p1 has spent 10 of its 10 tokens", desk.ErrOverBudget)
+	})
+	today := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
+	mcp.AddTool(today, &mcp.Tool{Name: desk.ToolAttack}, func(_ context.Context, _ *mcp.CallToolRequest, in desk.AttackIn) (*mcp.CallToolResult, problems.AttackRecord, error) {
+		got = append(got, fmt.Sprintf("%s %s with %d tokens", in.Problem, in.Spec, in.Tokens))
+		return nil, problems.AttackRecord{}, errors.New("spec s2 isn't the newest version of task t1")
+	})
+	serves := func(desk *mcp.Server) MCPDesk {
+		srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return desk }, nil))
+		t.Cleanup(srv.Close)
+		d := MCPDesk{Server: &mcpclient.Server{Endpoint: srv.URL}}
+		t.Cleanup(d.Server.Close)
+		return d
+	}
+	d, now := serves(older), serves(today)
+	ctx := context.Background()
+	fakes := []problems.AttackFake{{Name: "stub", Kind: problems.FakeStub, Patch: "diff"}}
+	if rec, err := d.Attack(ctx, desk.AttackIn{Problem: "p1", Spec: "s1", Fakes: fakes, Tokens: 1500}); err != nil || rec.ID != "s1-1" {
+		t.Errorf("Attack: %+v, %v", rec, err)
+	}
+	for _, d := range []MCPDesk{d, now} {
+		if _, err := d.Attack(ctx, desk.AttackIn{Problem: "p1", Spec: "s2", Fakes: fakes, Tokens: 1500}); !errors.Is(err, ErrRefused) || !strings.HasSuffix(err.Error(), "spec s2 isn't the newest version of task t1") {
+			t.Errorf("an attack that it refuses for another reason: %v", err)
+		}
+	}
+	if want := []string{"p1 s1", "p1 s2", "p1 s2 with 1500 tokens"}; !slices.Equal(got, want) {
+		t.Errorf("it took %+v, want %+v", got, want)
+	}
+	if _, err := d.ReviewNext(ctx, "p1", nil); !errors.Is(err, desk.ErrOverBudget) || errors.Is(err, ErrRefused) || err.Error() != "over budget: problem p1 has spent 10 of its 10 tokens" {
+		t.Errorf("ReviewNext: %v", err)
 	}
 }
 

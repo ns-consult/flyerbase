@@ -201,11 +201,7 @@ func (d *Desk) JudgeNext(ctx context.Context, as Client, a Assistant, problemID 
 	if err != nil {
 		return ToJudge{}, err
 	}
-	var n int64
-	for _, ts := range tasks {
-		n += ts.Tokens
-	}
-	if err := p.within(n); err != nil {
+	if err := p.within(tokensOn(tasks)); err != nil {
 		return ToJudge{}, err
 	}
 	me := seat{a.caller().holder(), a.Agent}
