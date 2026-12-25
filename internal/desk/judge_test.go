@@ -227,7 +227,6 @@ func TestOpinionOnAChangeAnywhere(t *testing.T) {
 		"other tests are locked": {before: func(w *world, _ string) { w.locks("a1", "other") }},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			w := itemWorld(t)
 			id, card := w.objected(c.branch)
 			if c.before != nil {
@@ -607,7 +606,6 @@ func TestAgreedOnWithAKnownGap(t *testing.T) {
 		}, Gap{By: "olivia", Why: "A review sees it."}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			w := itemWorld(t)
 			w.closed("a0", "a2")
 			w.draft("a1", "one")
@@ -672,7 +670,6 @@ func TestAgreedMeetsAnother(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			w := itemWorld(t)
 			ctx := context.Background()
 			id, card := w.objected(c.branch)
@@ -716,7 +713,6 @@ func locking(r *http.Request, body []byte) bool {
 func TestAgreedSecondDesk(t *testing.T) {
 	for name, blind := range map[string]bool{"it sees the first one's": false, "it can't": true} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			w := itemWorld(t)
 			ctx := context.Background()
 			_, card := w.objected("")
@@ -781,7 +777,6 @@ func TestJudgeAtTheSameMoment(t *testing.T) {
 		"itself, another view": {codex, Judged{Agrees: true, Says: "Hm."}, "judged already: you said whether the tests %s are right, and that stays; say anything new in a note"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			w := itemWorld(t)
 			_, card := w.objected("")
 			spec, once := str(w.get("cards/"+card), "spec"), false

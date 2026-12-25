@@ -138,8 +138,8 @@ jobs:
 
   go-shared-problems:
     name: Go tests, shared problems (${{ matrix.part }})
-    # Go stops a package's tests after ten minutes, and the desk's take about as long as
-    # those of all the others, so they have a runner to themselves.
+    # Go stops a package's tests after ten minutes. The desk's are many and run side by side,
+    # which keeps all of a runner's processors busy, so they have one to themselves.
     strategy:
       fail-fast: false
       matrix:
