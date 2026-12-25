@@ -299,7 +299,6 @@ func TestTestsWaitWhileTheChangeCounts(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			w := itemWorld(t)
 			if c.branch != "" {
 				w.write(olivia, update("problems/auto", map[string]any{"branch": c.branch}))
@@ -520,7 +519,6 @@ func TestLockSendsTheChangeBack(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			w := itemWorld(t)
 			ctx := context.Background()
 			id, card := w.objected(c.branch)
@@ -620,7 +618,6 @@ func TestLockWouldLoseWork(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			w := itemWorld(t)
 			id, card := w.objected(c.branch)
 			want := strings.ReplaceAll(c.before(w, id), "CARD", card)
@@ -724,7 +721,6 @@ func TestLockOneOfTwo(t *testing.T) {
 func TestLockAgainstTwoChanges(t *testing.T) {
 	for name, before := range map[string]bool{"both count": false, "one was turned down before": true} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			w := itemWorld(t)
 			w.closed("a0")
 			w.locked("a1", "one")

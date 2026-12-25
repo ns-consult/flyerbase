@@ -125,11 +125,24 @@ func create(path string, data map[string]any) dataapi.BatchWrite {
 	return dataapi.BatchWrite{Op: "create", Path: path, Data: data}
 }
 
+// atOnce is the tests that run at the same time as others.
+var atOnce sync.Map
+
+// sideBySide has t run at the same time as the other tests that have a world. Each has its
+// own, and waits most of the time for the log and the projection in it: one after the
+// other they would come close to the ten minutes that Go gives a package's tests.
+func sideBySide(t *testing.T) {
+	if _, already := atOnce.LoadOrStore(t, true); !already { // a test can have two worlds
+		t.Parallel()
+	}
+}
+
 // newWorld seeds problem p1 (members alice and bob, at most 2 leases each,
 // house agents "house" and "drafter") with open tasks t1 to t3, of which t1 and
 // t3 have a locked spec, and public problem pub with one locked task.
 func newWorld(t *testing.T) *world {
 	t.Helper()
+	sideBySide(t)
 	w := &world{t: t, url: desktest.DataAPI(t), clock: time.Date(2026, 12, 23, 4, 0, 0, 0, time.UTC)}
 	w.desk = &Desk{Data: as(w.url, deskClaims), Now: w.now}
 	at := func(m int) string { return stamp(w.clock.Add(time.Duration(m) * time.Minute)) }
