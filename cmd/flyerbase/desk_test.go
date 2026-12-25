@@ -126,6 +126,9 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.agents = srv
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolBrief}, func(_ context.Context, req *mcp.CallToolRequest, in desk.TaskIn) (*mcp.CallToolResult, desk.BriefOut, error) {
 		w.record(req, desk.ToolBrief, in)
+		if strings.HasPrefix(in.Problem, "gone") {
+			return nil, desk.BriefOut{}, desk.NoProblem(in.Problem)
+		}
 		out := desk.BriefOut{Brief: "Task " + in.Task + "\n\tmake TestAdd pass\x1b]0;owned\x07"}
 		if in.Files {
 			out.Files = briefFiles(in.Problem)
@@ -245,12 +248,17 @@ func nextOut(problem string, files bool) desk.NextOut {
 
 // briefFiles is what the stand-in desk sends for a brief's files: the
 // problems fixture's spec and its locked test, which a local check can
-// run, none for problem nospec, and a test that would land outside the
+// run, which names the problem for calc and desk-only and another one for
+// mixed-up, none for problem nospec, and a test that would land outside the
 // directory for problem escape.
 func briefFiles(problem string) map[string]string {
 	switch problem {
 	case "nospec":
 		return nil
+	case "calc", "desk-only":
+		return map[string]string{desk.SpecFile: cliSpecOf(problem), "tests/double_test.go": cliLockedTest}
+	case "mixed-up":
+		return map[string]string{desk.SpecFile: cliSpecOf("calc"), "tests/double_test.go": cliLockedTest}
 	case "escape":
 		return map[string]string{desk.SpecFile: cliSpec(), "../escaped_test.go": cliLockedTest}
 	}

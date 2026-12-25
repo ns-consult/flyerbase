@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path"
 	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/problems"
@@ -21,7 +20,7 @@ const problemsUsage = `usage: flyerbase problems check -spec FILE (-patch FILE |
        flyerbase problems pin -spec FILE
        flyerbase problems spec-check -spec FILE [-fake FILE]... [-attack FILE]... [flags]
        flyerbase problems weak-spots -spec FILE -fix FILE [-fix FILE]... [-mistakes] [flags]
-       flyerbase problems task [-body FILE] [-repo DIR]
+       flyerbase problems task [-body FILE] [-repo DIR] [-guest URL -dir DIR]
        flyerbase problems beta -problem NAME [-guest URL] [flags]
 
 check checks a hand-in to a shared problem's task against the task's locked
@@ -129,7 +128,10 @@ task reads a pull request's body (-body FILE, or stdin) and finds the line
 "Task: problems/<problem>/<task>" that makes it a hand-in. It prints that
 task's spec file, after checking that the repository at -repo has it and
 that it names that problem and task. It prints nothing when no line
-declares a task, and fails when one is malformed.
+declares a task, and fails when one is malformed. With -guest URL, it takes
+the version that is locked on the desk at that URL, if a guest can read it
+there, and writes it and its tests to the new directory at -dir. The
+repository needn't have the task then.
 
 beta keeps the branch that a problem's finished work collects on, which the
 problem's branch setting names, and the pull request that releases it. It puts
@@ -186,7 +188,7 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 		case "weak-spots":
 			return problemsWeakSpots(args[1:], stdout, stderr)
 		case "task":
-			return problemsTask(args[1:], stdin, stdout, stderr)
+			return newDeskCLI(stdin, stdout, stderr).pullTask(args[1:])
 		case "beta":
 			return newDeskCLI(stdin, stdout, stderr).beta(args[1:])
 		}
@@ -565,41 +567,6 @@ func problemsWeakSpots(args []string, stdout, stderr io.Writer) error {
 		return errFixRefused
 	}
 	return nil
-}
-
-// problemsTask prints the spec file of the task a pull request body
-// declares, or nothing when it declares none.
-func problemsTask(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("problems task", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
-	bodyFile := fs.String("body", "-", "pull request body, - for stdin")
-	repo := fs.String("repo", ".", "git repository")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected arguments %q", fs.Args())
-	}
-	var body []byte
-	var err error
-	if *bodyFile == "-" {
-		body, err = io.ReadAll(io.LimitReader(stdin, 1<<20))
-	} else {
-		body, err = os.ReadFile(*bodyFile)
-	}
-	if err != nil {
-		return err
-	}
-	dir, err := problems.TaskFromBody(string(body))
-	if err != nil || dir == "" {
-		return err
-	}
-	if _, err := problems.LoadTaskDir(*repo, dir); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(stdout, path.Join(dir, problems.SpecFile))
-	return err
 }
 
 // summarize prints one line per gate.

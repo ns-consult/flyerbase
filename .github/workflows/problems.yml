@@ -2,10 +2,11 @@ name: problems
 
 # Checks a hand-in to a shared problem's task: a pull request whose body has
 # a line "Task: problems/<problem>/<task>" (docs/problems.md#hand-ins-as-pull-requests).
-# The checker, the spec and the locked tests all come from the base branch,
-# and the pull request's code only ever runs inside the check. A pull request
-# could edit this file, so problems-guard.yml, which GitHub always runs from
-# the default branch, fails any hand-in that changes .github or the task specs.
+# The checker comes from the base branch. The spec and the locked tests are the ones
+# that are locked on the desk, or the base branch's if the desk has none. The pull
+# request's code only ever runs inside the check. A pull request could edit this file,
+# so problems-guard.yml, which GitHub always runs from the default branch, fails any
+# hand-in that changes .github or the task specs.
 
 on:
   pull_request:
@@ -13,6 +14,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  DESK: https://console.flyer-base.com/desk # read as a guest
 
 concurrency:
   group: problems-${{ github.event.pull_request.number }}
@@ -52,7 +56,7 @@ jobs:
         env:
           BODY: ${{ github.event.pull_request.body }}
         run: |
-          spec=$("$RUNNER_TEMP/flyerbase" problems task <<< "$BODY")
+          spec=$("$RUNNER_TEMP/flyerbase" problems task -guest "$DESK" -dir "$RUNNER_TEMP/task" <<< "$BODY")
           echo "spec=$spec" >> "$GITHUB_OUTPUT"
           if [ -z "$spec" ]; then
             echo "No line starts with \`Task:\`, so this pull request isn't a hand-in." >> "$GITHUB_STEP_SUMMARY"

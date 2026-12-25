@@ -77,6 +77,11 @@ spec:
 `, hex.EncodeToString(h[:]))
 }
 
+// cliSpecOf is the fixture's spec file in a problem.
+func cliSpecOf(problem string) string {
+	return strings.Replace(cliSpec(), "spec:\n", "spec:\n  problem: "+problem+"\n", 1)
+}
+
 // cliSpecToPin is the fixture's spec file as its writer has it before its test is
 // pinned, for a problem.
 func cliSpecToPin(problem string) string {
@@ -274,7 +279,11 @@ func TestProblemsCmdUsage(t *testing.T) {
 		{[]string{"check", "-spec", spec, "-head", "main", "extra"}, "unexpected arguments"},
 		{[]string{"check", "-spec", spec, "-repo", repo, "-head", "no-such-branch"}, "no-such-branch"},
 		{[]string{"check", "-spec", spec, "-head", "main", "-annotate"}, "give -out"},
-		{[]string{"task", "extra"}, "unexpected arguments"},
+		{[]string{"task", "extra"}, `unexpected argument "extra"`},
+		{[]string{"task", "-guest", "https://desk.example.com"}, "-guest and -dir go together"},
+		{[]string{"task", "-dir", "new"}, "-guest and -dir go together"},
+		{[]string{"task", "-guest", "http://desk.example.com", "-dir", filepath.Join(repo, "new")}, "want https"},
+		{[]string{"task", "-guest", "https://desk.example.com", "-dir", repo}, "isn't empty"},
 		{[]string{"pin"}, "-spec is required"},
 		{[]string{"pin", "-spec", spec, "calc"}, "unexpected arguments"},
 		{[]string{"pin", "-spec", filepath.Join(repo, "none.yaml")}, "none.yaml"},
@@ -384,8 +393,8 @@ func TestProblemsTaskCmd(t *testing.T) {
 		if err := problemsCmd(append([]string{"task", "-repo", repo}, c.args...), strings.NewReader(c.body), &out, &errb); err != nil {
 			t.Fatalf("%s: %v %s", c.name, err, errb.String())
 		}
-		if out.String() != c.want {
-			t.Errorf("%s: printed %q, want %q", c.name, out.String(), c.want)
+		if out.String() != c.want || errb.Len() != 0 {
+			t.Errorf("%s: printed %q and %q, want %q", c.name, out.String(), errb.String(), c.want)
 		}
 	}
 	for _, c := range []struct {
