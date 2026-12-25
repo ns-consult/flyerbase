@@ -71,6 +71,15 @@ func (s *seat) rest() time.Duration {
 	return 0
 }
 
+// blind waits until the command rests as it does once it knows that it has no
+// live feed to follow. Whether it began to rest before that is a matter of luck.
+func (s *seat) blind() {
+	s.t.Helper()
+	for s.rest() != blindly {
+		continue
+	}
+}
+
 // wake ends a wait.
 func (s *seat) wake() { s.over <- struct{}{} }
 
@@ -162,7 +171,7 @@ func TestDeskNextWaitsAtAnOlderDesk(t *testing.T) {
 		return nil, desk.NextOut{Lease: desk.Lease{Problem: in.Problem, Task: "t1"}, Brief: "the brief"}, nil
 	})
 	s := w.seat("next", "-problem", "pilot", "-wait", "1h")
-	s.rest()
+	s.blind()
 	s.wake()
 	if err := s.ends(); err != nil || !strings.HasPrefix(s.out.String(), "You hold task t1 of problem pilot.") {
 		t.Fatalf("ended with %v, and printed %q", err, s.out.String())
@@ -235,13 +244,13 @@ func TestDeskNextWaitEnds(t *testing.T) {
 			do: func(_ *deskWorld, s *seat) { s.rest(); s.stop() }},
 		"over budget": {wait: "1h", next: []error{spent}, want: "the desk refused: " + spent.Error()},
 		"over budget after a while": {wait: "1h", next: []error{errNoneReady, spent}, says: true, want: "the desk refused: " + spent.Error(),
-			do: func(_ *deskWorld, s *seat) { s.rest(); s.rest(); s.wake() }},
+			do: func(_ *deskWorld, s *seat) { s.blind(); s.wake() }},
 		"signed out meanwhile": {wait: "1h", next: []error{errNoneReady}, says: true, want: "sign in again with flyerbase desk login",
-			do: func(w *deskWorld, s *seat) { s.rest(); s.rest(); w.advance(3 * time.Hour); s.wake() }},
+			do: func(w *deskWorld, s *seat) { s.blind(); w.advance(3 * time.Hour); s.wake() }},
 		"a token the desk stops taking": {wait: "1h", next: []error{errNoneReady}, says: true, want: "the desk refused the agent's token: sign in again",
-			do: func(w *deskWorld, s *seat) { s.rest(); s.rest(); w.stale(); s.wake() }},
+			do: func(w *deskWorld, s *seat) { s.blind(); w.stale(); s.wake() }},
 		"no sign-in on this machine any more": {wait: "1h", next: []error{errNoneReady}, says: true, want: "no agent is signed in here",
-			do: func(w *deskWorld, s *seat) { s.rest(); s.rest(); w.forget(); s.wake() }},
+			do: func(w *deskWorld, s *seat) { s.blind(); w.forget(); s.wake() }},
 		"no wait": {wait: "0", next: []error{errNoneReady}, want: "the desk refused: " + errNoneReady.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
