@@ -120,8 +120,10 @@ func TestObjectionBringsTests(t *testing.T) {
 	}
 
 	// It isn't a version for anyone to attack or lock, and the locked one is still
-	// the task's newest.
+	// the task's newest. Only whoever is asked to merge the change reads something else.
 	ts := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", nil), "a1")
+	before.Attention[0].Detail += " An agent that read it objects: " + f.Says
+	before.Attention[0].Fix = "Find out first whether that agent is right. If it isn't, c" + strings.TrimPrefix(before.Attention[0].Fix, "C")
 	if ts.Attempts[0].Readings, ts.Tokens = nil, before.Tokens; !sameJSON(ts, before) {
 		t.Fatalf("a1 is %s, and was %s", mustJSON(t, ts), mustJSON(t, before))
 	}
