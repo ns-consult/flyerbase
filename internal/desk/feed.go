@@ -17,12 +17,13 @@ import (
 )
 
 // The live feed (#364): one document per problem, feeds/{problem}, with
-// where each of its tasks stands and its last move, and what each of its
-// agents does. A screen that listens to it through the realtime gateway sees
-// every move as it happens, instead of asking desk_status again and again. It
-// is one document rather than one per task because who may read a task depends
-// on its problem, and a rule that looks at another document can't filter a
-// query, so nobody could listen to a problem's tasks together.
+// where each of its tasks stands and its last move, what each of its agents
+// does, and when somebody last said something. A screen that listens to it
+// through the realtime gateway sees every move as it happens, instead of asking
+// desk_status again and again. It is one document rather than one per task
+// because who may read a task depends on its problem, and a rule that looks at
+// another document can't filter a query, so nobody could listen to a problem's
+// tasks together.
 
 // Feed is a problem's live feed.
 type Feed struct {
@@ -32,6 +33,9 @@ type Feed struct {
 	// each. It says there when one was last seen: here that would be a change
 	// every few minutes for each that waits.
 	Agents map[string]FeedAgent `json:"agents,omitempty"`
+	// Notes says where the problem's notes stand, if it has any: a screen that
+	// shows them reads them anew (Status) when this changes.
+	Notes *FeedNotes `json:"notes,omitempty"`
 	// Branch is the newest commit of the problem's branch that the checker has
 	// read, if it has one: what the next release would bring (Changes) may be
 	// another whenever it moves.
@@ -52,8 +56,9 @@ type FeedTask struct {
 	// task done or closed it, so then By is empty.
 	By *Mover    `json:"by,omitempty"`
 	At time.Time `json:"at,omitzero"`
-	// Attention are the reasons it needs a person, as in the status feed, and
-	// Turn is TurnWriter while an agent may still come and write its tests.
+	// Attention are the reasons it needs a person, as in the status feed, each
+	// one once, and Turn is TurnWriter while an agent may still come and write
+	// its tests.
 	Attention []string `json:"attention,omitempty"`
 	Turn      string   `json:"turn,omitempty"`
 	// Writing is who writes its tests now.
@@ -73,6 +78,25 @@ type FeedAgent struct {
 	Task   string    `json:"task,omitempty"`
 	Since  time.Time `json:"since,omitzero"`
 	Until  time.Time `json:"until,omitzero"`
+}
+
+// FeedNotes is the newest of a problem's notes, and when one of them was last
+// written, answered, closed or read.
+type FeedNotes struct {
+	Newest string    `json:"newest"`
+	At     time.Time `json:"at"`
+}
+
+// feedNotes says where a problem's notes, newest first, stand.
+func feedNotes(ns []Note) *FeedNotes {
+	if len(ns) == 0 {
+		return nil
+	}
+	f := &FeedNotes{Newest: ns[0].ID}
+	for _, n := range ns {
+		f.At = latest(f.At, n.changed())
+	}
+	return f
 }
 
 // Checking is what the checker is on. It names a task, whose state says that
@@ -187,13 +211,7 @@ func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Rele
 // next is t once its task stands where ts says.
 func (t FeedTask) next(ts TaskStatus) FeedTask {
 	n := FeedTask{State: ts.State, From: t.From, By: ts.by, At: ts.at, Released: ts.Released != nil}
-	for _, a := range ts.Attention {
-		if a.Turn != "" {
-			n.Turn = a.Turn
-			continue
-		}
-		n.Attention = append(n.Attention, a.Reason)
-	}
+	n.Attention, n.Turn = ts.Needs()
 	if w := ts.Writing; w != nil {
 		n.Writing = &Mover{Holder: w.Holder, Agent: w.Agent, Seat: w.Seat}
 	}
@@ -207,8 +225,9 @@ func (t FeedTask) next(ts TaskStatus) FeedTask {
 	return n
 }
 
-// Track brings a problem's live feed up to date with where its tasks stand
-// and what its agents do now, and writes nothing if none of that changed.
+// Track brings a problem's live feed up to date with where its tasks stand,
+// what its agents do now and what was said, and writes nothing if none of that
+// changed.
 // Whoever moves a task calls it afterwards: the desk through a Tracker, and the
 // checker. Two at once can't undo each other: each write names the version it
 // read, and the one that loses works the feed out again.
@@ -295,6 +314,10 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 	if len(agents) > 0 {
 		w.Data["agents"] = agents
 	}
+	notes := feedNotes(b.notes)
+	if notes != nil {
+		w.Data["notes"] = notes
+	}
 	var branch string
 	if b.branch != nil {
 		branch = b.branch.Commit
@@ -304,11 +327,11 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 		w.Data["problem"] = problemID
 	} else {
 		checked = checked && was.Checking != nil
-		if sameJSON(was.Tasks, now) && sameJSON(was.Agents, agents) && was.Branch == branch && !checked {
+		if sameJSON(was.Tasks, now) && sameJSON(was.Agents, agents) && sameJSON(was.Notes, notes) && was.Branch == branch && !checked {
 			return nil
 		}
 		// What the mask names and the data doesn't have goes.
-		w.Op, w.UpdateMask, w.IfVersion = "update", []string{"tasks", "agents"}, &docs[i].Version
+		w.Op, w.UpdateMask, w.IfVersion = "update", []string{"tasks", "agents", "notes"}, &docs[i].Version
 		if was.Branch != branch {
 			w.UpdateMask = append(w.UpdateMask, "branch")
 		}

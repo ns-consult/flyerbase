@@ -36,13 +36,7 @@ func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st de
 	shown := map[string]desk.FeedTask{}
 	for _, ts := range st.Tasks {
 		t := desk.FeedTask{State: ts.State, Released: ts.Released != nil}
-		for _, a := range ts.Attention {
-			if a.Turn != "" {
-				t.Turn = a.Turn
-				continue
-			}
-			t.Attention = append(t.Attention, a.Reason)
-		}
+		t.Attention, t.Turn = ts.Needs()
 		shown[ts.Task] = t
 	}
 	agents, checking := desk.FeedAgents(st.Agents), st.Checking

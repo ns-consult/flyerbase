@@ -1,9 +1,10 @@
-// Feeds: where each of a problem's tasks stands and what each of its agents
-// does, in one document per problem that screens listen to (issue #364). The
-// desk and the checker write it after they move a task, the desk when an agent
-// starts or stops something, and the checker as it gets on with a check. Whoever
-// reads the problem reads it: it says only what the status feed says to all of
-// them, so it never holds a hand-in or a verdict.
+// Feeds: where each of a problem's tasks stands, what each of its agents does
+// and when somebody last wrote on its board, in one document per problem that
+// screens listen to (issue #364). The desk and the checker write it after they
+// move a task, the desk when an agent starts or stops something or somebody
+// writes, and the checker as it gets on with a check. Whoever reads the problem
+// reads it: it says only what the status feed says to all of them, so it never
+// holds a hand-in or a verdict.
 
 @id("feed-read")
 permit (
@@ -52,7 +53,7 @@ forbid (
   action == Action::"update",
   resource is Feed
 )
-unless { context has updateMask && ["tasks", "agents", "checking", "branch"].containsAll(context.updateMask) };
+unless { context has updateMask && ["tasks", "agents", "notes", "checking", "branch"].containsAll(context.updateMask) };
 
 // Anyone follows a public problem's feed, signed in or not.
 @id("public-read-feed")

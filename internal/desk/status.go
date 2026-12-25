@@ -77,6 +77,9 @@ const (
 	// NeedsMerge: a hand-in on its locked spec passed the checker, and its
 	// pull request hasn't merged yet.
 	NeedsMerge = "merge-waiting"
+	// NeedsReply: an agent asks something about the task, or about the problem
+	// as a whole, and nobody has answered yet.
+	NeedsReply = "question"
 )
 
 // AttackWithin is how long a new spec waits for its first attack, or for
@@ -139,8 +142,8 @@ type Status struct {
 	Tokens int64 `json:"tokens"`
 	Budget int64 `json:"budget,omitempty"`
 	// Attention says why the problem as a whole needs a person, when it
-	// does: its budget, while it has tasks left, or a release. NeedYou counts
-	// tasks only.
+	// does: its budget, while it has tasks left, a release, or a question that
+	// isn't about one task. NeedYou counts tasks only.
 	Attention []Attention `json:"attention,omitempty"`
 	// Forecast is when the tasks left might be done, and what they might
 	// take.
@@ -153,6 +156,9 @@ type Status struct {
 	// Agents say where each of the problem's agents is, the one that was at
 	// the desk last first.
 	Agents []AgentStatus `json:"agents,omitempty"`
+	// Notes are what people and agents said on the problem's board, newest
+	// first: the newest of them, and every question that is open.
+	Notes []Note `json:"notes,omitempty"`
 	// Live is where to listen to the problem's live feed (feed.go), relative
 	// to the desk's address, on a desk that streams it.
 	Live string `json:"live,omitempty"`
@@ -331,6 +337,9 @@ type Attention struct {
 	// Tell is what to tell an agent, word for word, when the fix is to have
 	// one do something. The fix has it too.
 	Tell string `json:"tell,omitempty"`
+	// Note is the question that waits for an answer, by its id among the
+	// problem's notes.
+	Note string `json:"note,omitempty"`
 	// Pull is the pull request that the task waits for a person to merge,
 	// ReadFirst the places in its new code where they start reading, and
 	// Coverage how much of that code the tests run, if the checker found out.
@@ -347,6 +356,20 @@ func (ts TaskStatus) forPerson(reasons ...string) bool {
 	return slices.ContainsFunc(ts.Attention, func(a Attention) bool {
 		return a.Turn == "" && (len(reasons) == 0 || slices.Contains(reasons, a.Reason))
 	})
+}
+
+// Needs are the reasons that a task needs a person, each one once, and
+// TurnWriter if an agent may still come and write its tests.
+func (ts TaskStatus) Needs() (reasons []string, turn string) {
+	for _, a := range ts.Attention {
+		switch {
+		case a.Turn != "":
+			turn = a.Turn
+		case !slices.Contains(reasons, a.Reason):
+			reasons = append(reasons, a.Reason)
+		}
+	}
+	return reasons, turn
 }
 
 // Place is a place in a pull request that a reviewer reads first, as the
@@ -380,7 +403,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, Branch: p.branch, Budget: p.budget, Counts: map[string]int{}, Agents: agents, Tasks: tasks, At: now}
+		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, Branch: p.branch, Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
@@ -392,7 +415,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		}
 	}
 	st.Forecast = forecast(st.Tasks, now)
-	st.Attention = append(budgetAttention(st.Tokens, p.budget, st.Forecast), b.branchAttention(p, tasks, now)...)
+	st.Attention = slices.Concat(budgetAttention(st.Tokens, p.budget, st.Forecast), b.branchAttention(p, tasks, now), b.asked(p.id, ""))
 	if st.Summary, err = d.summary(ctx, p); err != nil {
 		return Status{}, err
 	}
@@ -413,6 +436,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		return nil, nil, err
 	}
 	b.attackers, b.writers = attackers(there, now), p.awaiting(there, now)
+	if b.notes, err = d.notes(ctx, p.id); err != nil {
+		return nil, nil, err
+	}
 	var docs [2][]dataapi.Doc
 	for i, collection := range []string{"leases", "releases"} {
 		if docs[i], err = d.byProblem(ctx, collection, p.id); err != nil {
@@ -497,6 +523,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 			if c := str(t.Data, "released"); c != "" {
 				ts.Released = &Released{Commit: c, At: timeOf(t.Data, "releasedAt")}
 			}
+		}
+		if ts.State != StateClosed { // what an agent wants to know about that can wait
+			ts.Attention = append(ts.Attention, b.asked(p.id, id)...)
 		}
 		ts.by, ts.at = ts.lastMove(p, t, spec, lock, releases[id], handins[id], verdicts)
 		out = append(out, ts)

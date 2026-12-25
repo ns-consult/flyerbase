@@ -73,12 +73,14 @@ func (d *deskCLI) problemStatus(ctx context.Context, path, guest, problem string
 }
 
 func (d *deskCLI) printStatus(st desk.Status) error {
-	problem, there := printable(st.Problem, false), ""
-	if lines := agentLines(st.Agents, st.At); len(lines) > 0 {
-		there = "\nAgents:\n" + strings.Join(lines, "\n") + "\n"
+	problem := printable(st.Problem, false)
+	there := section("Agents", agentLines(st.Agents, st.At)) + section("On its board", noteLines(st.Notes, st.Agents, st.At))
+	var needs []string
+	for _, a := range st.Attention {
+		needs = append(needs, needLines("", a)...)
 	}
 	if len(st.Tasks) == 0 {
-		_, err := fmt.Fprintf(d.stdout, "Problem %s has no tasks yet.\n%s%s", problem, summaryLines(st.Summary, st.At), there)
+		_, err := fmt.Fprintf(d.stdout, "Problem %s has no tasks yet.\n%s%s%s", problem, summaryLines(st.Summary, st.At), there, section("Needs a person", needs))
 		return err
 	}
 	var counts []string
@@ -109,10 +111,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	_, _ = fmt.Fprintln(d.stdout, summaryLines(st.Summary, st.At))
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tAREA\tHOLDER\tATTEMPTS\tTOKENS\tTITLE")
-	var doing, failed, rejected, tests, needs []string
-	for _, a := range st.Attention {
-		needs = append(needs, needLines("", a)...)
-	}
+	var doing, failed, rejected, tests []string
 	for _, ts := range st.Tasks {
 		task, holder := printable(ts.Task, false), "-"
 		h, what := ts.Holder, ""
@@ -147,24 +146,21 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	if c := st.Checking; c != nil {
 		doing = append(doing, checkerLine(*c, st.At))
 	}
-	if len(doing) > 0 {
-		_, _ = fmt.Fprintf(d.stdout, "\nDoing now:\n%s\n", strings.Join(doing, "\n"))
-	}
-	_, _ = fmt.Fprint(d.stdout, there)
-	if len(failed) > 0 {
-		_, _ = fmt.Fprintf(d.stdout, "\nYour hand-ins that failed their check:\n%s\n", strings.Join(failed, "\n"))
-	}
-	if len(rejected) > 0 {
-		_, _ = fmt.Fprintf(d.stdout, "\nPassed their check, and don't count any more:\n%s\n", strings.Join(rejected, "\n"))
-	}
-	if len(tests) > 0 {
-		_, _ = fmt.Fprintf(d.stdout, "\nWaits for an agent to write its tests:\n%s\n", strings.Join(tests, "\n"))
-	}
-	if len(needs) == 0 {
-		return nil
-	}
-	_, err := fmt.Fprintf(d.stdout, "\nNeeds a person:\n%s\n", strings.Join(needs, "\n"))
+	_, err := fmt.Fprint(d.stdout, section("Doing now", doing)+there+
+		section("Your hand-ins that failed their check", failed)+
+		section("Passed their check, and don't count any more", rejected)+
+		section("Waits for an agent to write its tests", tests)+
+		section("Needs a person", needs))
 	return err
+}
+
+// section is a part of the list of tasks below its title, or "" if it has no
+// lines.
+func section(title string, lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\n" + title + ":\n" + strings.Join(lines, "\n") + "\n"
 }
 
 // slowRun is how long the checker is on one run before a terminal says that

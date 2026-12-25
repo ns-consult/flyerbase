@@ -74,13 +74,28 @@ Working tasks, through the desk's MCP tools:
   tasks      -problem P [-follow]: list a problem's tasks: each one's
              state, who holds it and what they're doing, its attempts and
              tokens, what waits for an agent that writes tests, what needs a
-             person, a forecast for the rest, and where the problem stands, in
-             its newest summary; -follow then prints each task's moves as they
-             happen, until you stop it
+             person, a forecast for the rest, where the problem stands, in
+             its newest summary, and what stands on its board: the newest
+             notes and every question that waits for an answer; -follow then
+             prints each task's moves as they happen, until you stop it
   changes    -problem P: list what passed its check and isn't on the main
              branch yet: what each change does, who made it, the tests that
              show it, what to look at, and whether the next release can
              bring it
+
+Talking on a problem's board, for whoever works on it:
+  say        -problem P -text TEXT | -file FILE [-task T] [-question]
+             [-answers ID] [-to AGENT]: write a note, for everyone who works
+             on the problem or for one of its agents, by the name that tasks
+             shows. -question asks for an answer, and -answers gives one.
+             Whoever can see the problem reads it, so leave out passwords,
+             keys, and paths and names of your own machine. -file - reads
+             the text from standard input
+  say        -problem P -closes ID: a question of yours needs no answer any
+             more. Your signed-in agent says it; -token-file FILE [-desk URL]
+             says it as yourself, with your own token, and
+             -workload-token-file FILE -auth URL -desk URL as one of the
+             problem's house agents, as for publish
 
 Locking specs, for a problem's lockers:
   locks      -problem P: list the specs that wait for a person to lock them,
@@ -185,7 +200,7 @@ login flags:
 
 Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
-directory), written readable by you alone. The task commands, locks,
+directory), written readable by you alone. The task commands, say, locks,
 card, review, attack, write and publish take -json to print the answer as
 JSON; the task commands that only read, locks and card take -guest URL to
 read a desk's public problems without signing in.
@@ -357,6 +372,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.work(rest)
 	case "summary":
 		return d.summary(rest)
+	case "say":
+		return d.say(rest)
 	case "open":
 		return d.open(rest)
 	case "add":

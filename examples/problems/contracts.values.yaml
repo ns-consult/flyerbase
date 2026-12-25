@@ -40,6 +40,10 @@ data:
       purpose:
       - shared-problems
       sensitivity: internal
+    notes:
+      purpose:
+      - shared-problems
+      sensitivity: internal
     presence:
       purpose:
       - shared-problems
@@ -230,6 +234,52 @@ data:
           ]
         },
         {
+          "collectionGroup": "notes",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "notes",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "holder",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "notes",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "open",
+              "order": "ASCENDING"
+            }
+          ]
+        },
+        {
           "collectionGroup": "rejections",
           "queryScope": "COLLECTION",
           "fields": [
@@ -340,6 +390,7 @@ data:
     holdouts: Holdout
     leases: Lease
     locks: Lock
+    notes: Note
     presence: Presence
     problems: Problem
     rejections: Rejection
@@ -583,12 +634,13 @@ rules:
         resource.problem has visibility && resource.problem.visibility == "public"
       };
     feeds.cedar: |
-      // Feeds: where each of a problem's tasks stands and what each of its agents
-      // does, in one document per problem that screens listen to (issue #364). The
-      // desk and the checker write it after they move a task, the desk when an agent
-      // starts or stops something, and the checker as it gets on with a check. Whoever
-      // reads the problem reads it: it says only what the status feed says to all of
-      // them, so it never holds a hand-in or a verdict.
+      // Feeds: where each of a problem's tasks stands, what each of its agents does
+      // and when somebody last wrote on its board, in one document per problem that
+      // screens listen to (issue #364). The desk and the checker write it after they
+      // move a task, the desk when an agent starts or stops something or somebody
+      // writes, and the checker as it gets on with a check. Whoever reads the problem
+      // reads it: it says only what the status feed says to all of them, so it never
+      // holds a hand-in or a verdict.
 
       @id("feed-read")
       permit (
@@ -637,7 +689,7 @@ rules:
         action == Action::"update",
         resource is Feed
       )
-      unless { context has updateMask && ["tasks", "agents", "checking", "branch"].containsAll(context.updateMask) };
+      unless { context has updateMask && ["tasks", "agents", "notes", "checking", "branch"].containsAll(context.updateMask) };
 
       // Anyone follows a public problem's feed, signed in or not.
       @id("public-read-feed")
@@ -1167,6 +1219,71 @@ rules:
       when {
         resource.problem has visibility && resource.problem.visibility == "public"
       };
+    notes.cedar: |
+      // Notes: what people and agents write on a problem's board (issue #661), to
+      // everyone who works on it or to one of its agents, their questions and the
+      // answers. The desk writes each one for whoever says it, so it is the desk
+      // that says who may answer an agent. Whoever reads the problem reads them.
+
+      @id("note-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Note
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
+      };
+
+      @id("agent-read-note")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Note
+      )
+      when {
+        principal.scopes.containsAny(["problems:read", "desk"]) &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      @id("note-desk-write")
+      permit (
+        principal is Workload,
+        action in [Action::"create", Action::"update"],
+        resource is Note
+      )
+      when { principal.roles.contains("desk") };
+
+      @id("note-desk-only")
+      forbid (
+        principal,
+        action in [Action::"create", Action::"update", Action::"delete"],
+        resource is Note
+      )
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      // What somebody wrote stays as it is, and theirs. The desk only adds that a
+      // question was answered or closed, and that an agent got what was for it.
+      @id("note-fields")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is Note
+      )
+      unless {
+        context has updateMask &&
+        ["open", "answeredAt", "closedBy", "readAt"].containsAll(context.updateMask)
+      };
+
+      // Anyone reads what is said on a public problem, as they read its summaries.
+      @id("public-read-note")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Note
+      )
+      when { resource.problem has visibility && resource.problem.visibility == "public" };
     presence.cedar: |
       // Presence: where each of a problem's agents is, in one document per agent
       // with what it last did at the desk and when it was last there (issue
@@ -1916,6 +2033,12 @@ x-contracts:
   sensitivity: internal
 - collection: locks
   name: locks
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
+- collection: notes
+  name: notes
   owner: problems
   purpose:
   - shared-problems
