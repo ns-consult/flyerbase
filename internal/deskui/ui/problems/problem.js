@@ -69,7 +69,7 @@ function who(h) {
 function shared(id) {
   const kin = id.split(":").slice(0, 2).join(":") + ":";
   const other = (h) => h && h.agent && h.agent.startsWith(kin) && h.agent !== id;
-  return (status ? status.tasks : []).some((t) => [t.holder, ...(t.attempts || []).flatMap((a) => [a, ...(a.readings || [])])].some(other))
+  return (status ? status.tasks : []).some((t) => [t.holder, ...(t.attempts || []).flatMap((a) => [a, ...(a.readings || []).flatMap((r) => [r, r.test && r.test.opinion])])].some(other))
     || (status ? [...(status.agents || []), ...(status.notes || [])] : []).some(other);
 }
 
@@ -273,6 +273,7 @@ function reopened(m, title, t, by) {
   if (no && no.broke) return `The work on ${title} broke something on the branch, so it is open again`;
   if (no && no.conflictsWith) return `The pull request for ${title} no longer merges, so it is open again`;
   if (no && no.commit) return `The work on ${title} was reverted, so it is open again`;
+  if (no && no.opinion) return `Two agents turned down the hand-in for ${title}, so it is open again`;
   if (m.by.holder === "checker") return `The work on ${title} no longer counts, so it is open again`;
   return no ? `${by} turned down the hand-in for ${title}, so it is open again` : `${by} put ${title} back on the board`;
 }
@@ -475,8 +476,8 @@ function attemptRow(a, n, t) {
     a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
     no ? el("span", { text: no.broke ? `It passed its own tests, and then broke others on the branch ${ago(no.at)}: ${no.broke.join(", ")}. ${no.reason || ""}` : no.conflictsWith ? `It passed its tests, and then stopped merging ${ago(no.at)}. ${no.reason}${a.handin === t.startsFrom ? " Whoever takes the task next starts from it." : ""}`
       : no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
-      : `It passed its tests, but ${personName(no.by)} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
-    (a.readings || []).map((r) => readingRow(r, who(r))),
+      : `It passed its tests, but ${no.opinion ? "two agents" : personName(no.by)} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
+    (a.readings || []).map((r) => readingRow(r, who)),
     canRefuse(t, a) ? refuseBox(t, a) : null);
 }
 
@@ -552,6 +553,7 @@ function panel(s) {
       el("div", {}, who(h), " ", el("span", { class: "seat " + h.seat, text: seatName[h.seat] || h.seat }), h.model ? ` · ${h.model}` : "", h.tokens ? ` · ${tok(h.tokens)} tokens so far` : ""),
       h.doing ? el("div", { text: `"${h.doing}"` }) : null,
       el("div", { class: "muted", text: `since ${ago(h.since)} · lease ends ${until(h.expiresAt)} unless it checks in · must finish ${until(h.holdEndsAt)}` })) : null,
+    t.agreed ? el("p", { class: "muted", text: `Two agents have agreed ${t.agreed === 1 ? "once" : t.agreed + " times"} to send its finished work back.` + (t.agreed >= 2 ? " The next objection waits for a person." : "") }) : null,
     writersBox(t),
     el("h3", { text: "Tries" }),
     (t.attempts || []).length ? (t.attempts || []).map((a, i) => attemptRow(a, i + 1, t)) : el("p", { class: "muted", text: "No tries yet." }),

@@ -71,6 +71,7 @@ pre.code { margin: 0; padding: 14px 16px; background: #14181f; color: #e4e7ec; b
 .banner.err { background: #fff1f3; color: var(--bad); }
 .banner.info { background: #f2f4f7; color: #344054; }
 .banner.reading { animation: none; }
+.reading .opinion { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); color: #344054; }
 .reading .refuse { color: #344054; margin-top: 8px; }
 textarea { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid #d0d5dd; border-radius: 8px; }
 details > summary { cursor: pointer; color: var(--accent); font-size: 13px; }

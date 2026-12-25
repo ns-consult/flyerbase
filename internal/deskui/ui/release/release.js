@@ -15,7 +15,7 @@ const titleOf = (task) => { const c = got.changes.find((x) => x.task === task); 
 const mapHref = (task) => "../problems/?" + new URLSearchParams({ problem, task });
 
 function maker(by) {
-  const kin = got.changes.flatMap((c) => [c.by, ...(c.readings || [])]).some((o) => o.agent && o.agent !== by.agent && agentName(o.agent) === agentName(by.agent));
+  const kin = got.changes.flatMap((c) => [c.by, ...(c.readings || []).flatMap((r) => [r, r.test && r.test.opinion || r])]).some((o) => o.agent && o.agent !== by.agent && agentName(o.agent) === agentName(by.agent));
   return by.agent ? agentName(by.agent, kin) : by.holder.startsWith("agent:") ? by.holder.slice(6) : personName(by.holder);
 }
 
@@ -68,7 +68,7 @@ const objected = (c) => (c.readings || []).some((r) => r.objects);
 function readingsBox(c) {
   const all = c.readings || [];
   if (!all.length) return got.getsRead ? el("p", { class: "muted", text: "No other agent has read it yet." }) : null;
-  return [...all.filter((r) => r.objects), ...all.filter((r) => !r.objects)].map((r) => readingRow(r, maker(r), sendBackBox(c, r)));
+  return [...all.filter((r) => r.objects), ...all.filter((r) => !r.objects)].map((r) => readingRow(r, maker, sendBackBox(c, r)));
 }
 
 // sendBackBox lets a person take over the test that shows what is wrong with a
