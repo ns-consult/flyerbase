@@ -216,6 +216,7 @@ func (r *runner) able(cant error) (bool, error) {
 			}
 			at := now.Add(rest)
 			r.says("The agent can't work now. It gets no work before a trial works at which it has nothing to do, and the next one is at %s. What is wrong: %s", clockTime(at), printable(cant.Error(), false))
+			r.hasTried()
 			if now.Sub(from) >= cannotFor {
 				r.needs(cannotWork, "Since "+since(from)+" no agent has been able to work on the machine that I work on, so I take no work. I try again every hour, and go on by myself once one can. If that isn't just a plan that is used up for now, could my person look into it there? flyerbase desk run prints what goes wrong.")
 			}
@@ -233,10 +234,18 @@ func (r *runner) able(cant error) (bool, error) {
 			if r.budget.most > 0 && tokens == 0 {
 				return false, errUncounted
 			}
+			r.hasTried()
 			r.over(cannotWork, hasEnded)
 		}
 	}
 	return false, nil
+}
+
+// hasTried notes for whoever started this that they know now whether an agent can work here.
+func (r *runner) hasTried() {
+	if !r.state.Tried {
+		_ = r.notes(func(s *runState) { s.Tried = true })
+	}
 }
 
 // answers waits until the desk does, or until this is to stop. The desk can also refuse the

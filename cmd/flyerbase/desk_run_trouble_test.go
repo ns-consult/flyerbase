@@ -659,7 +659,7 @@ func TestDeskRunKilled(t *testing.T) {
 		t.Fatal("it wasn't killed")
 	}
 	appears(t, dir, "asked")
-	taken := "another flyerbase desk run is at work in " + m.dir
+	taken := atWorkIn(m.dir)
 	if err := w.runsIn(m.dir, "--", w.script("exit 0")).ends(); err == nil || err.Error() != taken {
 		t.Errorf("the next run ended with %v while the agent still works, want %s", err, taken)
 	}

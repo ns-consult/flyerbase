@@ -28,6 +28,13 @@ import (
 
 // TestMain keeps a place for the program that the agents of these tests run.
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "launchctl" { // for a test that has a link of this name to this program
+		if err := launchctl(os.Args[1:]); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	dir, err := os.MkdirTemp("", "flyerbase-test-")
 	if err != nil {
 		panic(err)
@@ -544,6 +551,7 @@ func TestDeskRunBrief(t *testing.T) {
 	t.Setenv("FLYERBASE_TOKEN", "the person's")
 	t.Setenv(claudecode.SessionEnv, "another agent's")
 	t.Setenv("CLAUDECODE", "1")
+	t.Setenv(sinceEnv, "2026-12-25T22:00:00Z")
 	t.Setenv("GIT_TERMINAL_PROMPT", "1")
 	t.Setenv("KEPT", "kept")
 	other := w.script("exit 1") // an older flyerbase, which the agents don't get
@@ -593,7 +601,7 @@ env > ../env`), "{brief}")
 			}
 		}
 		if i := slices.IndexFunc(env, func(v string) bool {
-			return strings.HasPrefix(v, "FLYERBASE_TOKEN=") || strings.HasPrefix(v, "CLAUDE_CODE_SESSION_ID=") || strings.HasPrefix(v, "CLAUDECODE=")
+			return slices.Contains([]string{"FLYERBASE_TOKEN", "CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "FLYERBASE_DESK_RUN_SINCE"}, strings.SplitN(v, "=", 2)[0])
 		}); i >= 0 {
 			t.Errorf("%s: the agent's environment has %s", kind, env[i])
 		}
@@ -1287,6 +1295,11 @@ func TestDeskRunAgain(t *testing.T) {
 	}
 }
 
+// atWorkIn is why a run doesn't begin in a directory where another one goes on.
+func atWorkIn(dir string) string {
+	return "another flyerbase desk run is at work in " + dir + ", and this stops it: flyerbase desk run -dir " + dir + " -stop"
+}
+
 // One run at a time works in a directory, and with a sign-in.
 func TestDeskRunAlone(t *testing.T) {
 	w := newDeskWorld(t)
@@ -1298,7 +1311,7 @@ func TestDeskRunAlone(t *testing.T) {
 	appears(t, piece, "began")
 	other := filepath.Join(t.TempDir(), "other")
 	for want, args := range map[string][]string{
-		"another flyerbase desk run is at work in " + m.dir:                                                                         {"-dir", m.dir},
+		atWorkIn(m.dir): {"-dir", m.dir},
 		"another flyerbase desk run works with this sign-in already (" + w.config + "): each one needs its own, for another client": {"-dir", other},
 	} {
 		if out, _, err := w.run(append([]string{"run", "-problem", "pilot", "-pieces", "1"}, append(args, "--", agent)...)...); err == nil || err.Error() != want || out != "" {

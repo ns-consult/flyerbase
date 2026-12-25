@@ -1518,11 +1518,13 @@ other work, whatever it asks for.
   desk with a note about how the agent ended. Tests to attack, a change to read and so on
   go to another agent, and this machine isn't given them again.
 - **A Mac doesn't go to sleep** by itself while this runs, as long as it is plugged in.
-  Any other machine is yours to keep awake.
+  Leave a MacBook open, though: closing it sends it to sleep, as a rule. Any other machine
+  is yours to keep awake.
 - **To stop it**, press `Ctrl-C`: it stops once the agent is through with what it is at.
   A second one stops both at once, and so does closing the terminal, unless you started
-  it with `nohup`. If the command is killed, its agent is stopped within half a minute,
-  and only then can another run begin in the same directory.
+  it with `nohup` or [in the background](#at-work-in-the-background-of-a-mac). If the
+  command is killed, its agent is stopped within half a minute, and only then can another
+  run begin in the same directory.
 
 `-only attack,read` has it do only some kinds of work. `-pieces 1` ends it after one, to
 see what it does. `-repo` says where to clone the repository from, if git on this machine
@@ -1628,6 +1630,52 @@ as the agent is, and it has to be able to run that: a trial has it do so. What i
 do, and what it loads from the repository by itself, is up to its own options. `-tokens`
 holds for it if it prints what it takes as Antigravity does, which says so [with each
 step](https://antigravity.google/docs/cli/headless#streaming-json).
+
+#### At work in the background of a Mac
+
+With `-background` the same command goes on after you have closed the terminal, and
+begins again whenever you log in, such as after a restart
+([#743](https://github.com/ns-consult/flyerbase/issues/743)):
+
+```sh
+flyerbase desk run -problem roadmap -dir ~/roadmap-work -agent claude \
+  -tokens 2000000 -every 24h -background
+```
+
+It stays in your terminal until it has tried an agent, so that you see whether one can
+work there. What it does after that is in `run.log` in the directory, and `tail -f
+~/roadmap-work/run.log` shows it as it happens. The limit of `-tokens` holds across all of
+this. This stops it, from any terminal:
+
+```sh
+flyerbase desk run -dir ~/roadmap-work -stop
+```
+
+As with `Ctrl-C`, it stops once its agent is through with what it is at, and the same
+command once more stops both at once. It doesn't begin again then when you log in. To
+change what you started it with, stop it and start it again. `-stop` also stops a run in a
+terminal, on Linux as well.
+
+- **macOS starts it**, by a file in `~/Library/LaunchAgents` whose name begins with
+  `dev.flyerbase.desk-run`. macOS tells you that it was added, and lists it in System
+  Settings, under General, [Login Items &
+  Extensions](https://support.apple.com/guide/mac-help/change-login-items-extensions-settings-mtusr003/mac),
+  where you can switch it off, too.
+- **It gets no keys from your shell.** The file has the command and, of your shell's
+  variables, only `PATH`, `LANG`, `LC_ALL`, `CLAUDE_CONFIG_DIR`, `GH_CONFIG_DIR` and
+  `FLYERBASE_DESK_COUNT`. So Claude Code and `gh` have to be signed in on the machine. An
+  `ANTHROPIC_API_KEY` or a `GH_TOKEN` that is only in your shell doesn't get there.
+- **Its directory** has to be outside of Desktop, Documents, Downloads, iCloud Drive and
+  other disks, since macOS keeps programs in the background out of those.
+- **When you log out**, it stops, and its agent's task goes back on the desk.
+- **When it ends over something that you have to change**, it asks for you [on the
+  problem's board](#notes-questions-and-answers) at once, since you aren't there to read
+  what it printed. It isn't started again just like that, as each start takes tokens: start
+  it once more when that is done, or log in again.
+
+Anywhere else than on a Mac, have your system start the command, without `-background`. On
+Linux that can be a [user service of
+systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html).
 
 #### What the work takes
 

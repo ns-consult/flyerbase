@@ -294,7 +294,7 @@ func (r *runner) asks(args ...string) (string, error) {
 // theirs are what an agent doesn't get of its person's environment: the token that they
 // sign in with themselves, and what Claude Code says to programs that it starts, in case
 // an agent started this one.
-var theirs = []string{"FLYERBASE_TOKEN", claudecode.SessionEnv, "CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION"}
+var theirs = []string{"FLYERBASE_TOKEN", claudecode.SessionEnv, "CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", sinceEnv}
 
 // pieceEnv says to the flyerbase that an agent runs that the agent was started for one
 // piece of work, and in which directory.
