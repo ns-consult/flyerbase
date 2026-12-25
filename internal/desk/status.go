@@ -412,7 +412,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	if err != nil {
 		return nil, nil, err
 	}
-	b.attackers, b.writers = attackers(there, now), awaiting(there, now)
+	b.attackers, b.writers = attackers(there, now), p.awaiting(there, now)
 	var docs [2][]dataapi.Doc
 	for i, collection := range []string{"leases", "releases"} {
 		if docs[i], err = d.byProblem(ctx, collection, p.id); err != nil {
@@ -1272,6 +1272,12 @@ func (b *board) whoAttacks(spec dataapi.Doc) (fix, tell string) {
 	if b.joinURL == "" {
 		return fmt.Sprintf("%s%s: flyerbase desk review -problem %s hands out one spec at a time, as desk_review_next does.", who, model, problem), ""
 	}
-	tell = fmt.Sprintf("Read %s and attack the tests of problem %s.", b.joinURL, problem)
+	tell = b.tellAgent(problem)
 	return fmt.Sprintf("%s%s. Tell it: %s", who, model, tell), tell
+}
+
+// tellAgent is all that a person has to tell an agent of theirs, whatever the
+// problem needs: the desk gives it work that it may do.
+func (b *board) tellAgent(problem string) string {
+	return fmt.Sprintf("Read %s and work on problem %s.", b.joinURL, problem)
 }

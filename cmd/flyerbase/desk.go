@@ -49,11 +49,19 @@ Signing in:
   logout     forget the agent's tokens
 
 Working tasks, through the desk's MCP tools:
+  work       -problem P [-dir DIR] [-skip S]... [-wait 1h]: take whatever
+             brings the problem on most of what you may do, and print what it
+             is and how to go about it: a spec to attack, as review gives, a
+             task to make its change, as next does, or one that needs tests,
+             as write does. A task that you hold comes back first. -dir and
+             -skip are as for these, and while there is no work, -wait stays
+             for up to that long, until there is some
   problems   list the problems you can see
   brief      -problem P -task T: print a task's brief
-  next       -problem P [-wait DURATION]: take a task, and print its lease
-             and its brief; while none is ready, -wait waits for one, such
-             as -wait 1h for up to an hour
+  next       -problem P [-dir DIR] [-wait DURATION]: take a task, and print
+             its lease and its brief; -dir writes its spec file and its locked
+             tests to a new directory; while none is ready, -wait waits for
+             one, such as -wait 1h for up to an hour
   heartbeat  -task T [-note TEXT] [-tokens N] [-keep]: keep your lease,
              saying what you're doing and the tokens you have spent on the
              task so far; -keep goes on until you no longer hold the task,
@@ -179,8 +187,8 @@ Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
 directory), written readable by you alone. The task commands, locks,
 card, review, attack, write and publish take -json to print the answer as
-JSON; the task commands, locks and card take -guest URL to read a desk's
-public problems without signing in.
+JSON; the task commands that only read, locks and card take -guest URL to
+read a desk's public problems without signing in.
 
 Connect Claude Code with:
   claude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"
@@ -345,6 +353,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.attack(rest)
 	case "write":
 		return d.write(rest)
+	case "work":
+		return d.work(rest)
 	case "summary":
 		return d.summary(rest)
 	case "open":
@@ -888,15 +898,8 @@ func (d *deskCLI) tool(name string, args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := d.writeSpec(*dir, o.Files); err != nil {
-			return fmt.Errorf("you hold task %s, but %w", printable(o.Lease.Task, false), err)
-		}
-		if !*asJSON {
-			task := printable(o.Lease.Task, false)
-			_, err = fmt.Fprintf(d.stdout, "You hold task %s of problem %s. Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.\n\n%s\n\n%s\n\n"+
-				"This keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task %s -keep%s\n",
-				task, printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt), printable(o.Brief, true), printable(o.Then, true), task, configArg(path, def))
-			return d.wroteSpec(*dir, o.Branch, err)
+		if err := d.tookTask(o, *dir, configArg(path, def), !*asJSON); err != nil || !*asJSON {
+			return err
 		}
 		out = o
 	case "heartbeat":
@@ -925,6 +928,22 @@ func (d *deskCLI) tool(name string, args []string) error {
 		return err
 	}
 	return d.printJSON(out)
+}
+
+// tookTask writes the files of a task that the agent now holds, to make its
+// change, into dir if there is one, and if says prints what to do.
+func (d *deskCLI) tookTask(o desk.NextOut, dir, config string, says bool) error {
+	task := printable(o.Lease.Task, false)
+	if err := d.writeSpec(dir, o.Files); err != nil {
+		return fmt.Errorf("you hold task %s, but %w", task, err)
+	}
+	if !says {
+		return nil
+	}
+	_, err := fmt.Fprintf(d.stdout, "You hold task %s of problem %s. Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.\n\n%s\n\n%s\n\n"+
+		"This keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task %s -keep%s\n",
+		task, printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt), printable(o.Brief, true), printable(o.Then, true), task, config)
+	return d.wroteSpec(dir, o.Branch, err)
 }
 
 // writeSpec writes a brief's spec file and locked tests into dir, when

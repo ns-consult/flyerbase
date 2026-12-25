@@ -72,6 +72,8 @@ func doingWords(doing, task string) string {
 		return "waits for a task that needs tests"
 	case desk.DoingWaitTests:
 		return "waits for tests to attack"
+	case desk.DoingWaitWork:
+		return "waits for work"
 	}
 	return strings.Join(nonEmpty(printable(doing, false), task), " ")
 }
@@ -101,6 +103,8 @@ func didWords(v desk.LastVisit) string {
 		return "found no task that needs tests"
 	case desk.DidFindNoTests:
 		return "found no tests to attack"
+	case desk.DidFindNoWork:
+		return "found nothing to do"
 	case desk.DidLook:
 		return "looked at the board"
 	default:

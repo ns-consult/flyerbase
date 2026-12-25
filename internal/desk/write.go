@@ -71,11 +71,8 @@ func (d *Desk) WriteNext(ctx context.Context, c Caller, problemID string) (Lease
 	if err != nil {
 		return Lease{}, err
 	}
-	if err := p.drafts(c); err != nil {
+	if err := p.writes(c); err != nil {
 		return Lease{}, err
-	}
-	if p.lockAfter > 0 && c.Agent != "" && problems.ModelFamily(c.Model) == "" {
-		return Lease{}, fmt.Errorf("%w: problem %s's rules lock tests once a model of another family than their writer's has attacked them, and yours (%s) names no family that they know, so they would lock none of yours", ErrNotAllowed, p.id, c.Model)
 	}
 	now := d.now()
 	held, mine, err := d.leased(ctx, c, p.id, now)
@@ -122,6 +119,19 @@ func (d *Desk) WriteNext(ctx context.Context, c Caller, problemID string) (Lease
 		return Lease{}, fmt.Errorf("%w on problem %s: %s", ErrNoItem, p.id, kept)
 	}
 	return Lease{}, fmt.Errorf("%w on problem %s: others took the ones that did; ask again", ErrNoItem, p.id)
+}
+
+// writes says why c, who works on the problem, may not write a task's tests, or
+// nil if they may: those whom publishing would refuse, and an agent whose tests
+// the problem's rules would never lock.
+func (p problem) writes(c Caller) error {
+	if err := p.drafts(c); err != nil {
+		return err
+	}
+	if p.lockAfter > 0 && c.Agent != "" && problems.ModelFamily(c.Model) == "" {
+		return fmt.Errorf("%w: problem %s's rules lock tests once a model of another family than their writer's has attacked them, and yours (%s) names no family that they know, so they would lock none of yours", ErrNotAllowed, p.id, c.Model)
+	}
+	return nil
 }
 
 // standing is a problem's board, and where its tasks stand at now.
@@ -418,6 +428,6 @@ func (b *board) whoWrites(p problem, ts *TaskStatus) (fix, tell string) {
 	if b.joinURL == "" {
 		return fmt.Sprintf("%s %s: flyerbase desk write -problem %s hands it out, as desk_write_next does.", who, what, p.id), ""
 	}
-	tell = fmt.Sprintf("Read %s and write tests for problem %s.", b.joinURL, p.id)
+	tell = b.tellAgent(p.id)
 	return fmt.Sprintf("%s %s. Tell it: %s", who, what, tell), tell
 }

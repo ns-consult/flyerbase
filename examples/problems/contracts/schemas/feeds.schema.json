@@ -142,7 +142,8 @@
               "writing-tests",
               "waiting-for-task",
               "waiting-for-tests",
-              "waiting-for-item"
+              "waiting-for-item",
+              "waiting-for-work"
             ]
           },
           "task": {

@@ -29,25 +29,31 @@ func (w *deskWorld) writeTool(srv *mcp.Server) {
 				return nil, desk.WriteOut{}, err
 			}
 		}
-		out := desk.WriteOut{Lease: desk.Lease{Problem: in.Problem, Task: "t2", Holder: "bob", For: desk.ForTests, ExpiresAt: w.clock().Add(5 * time.Minute), HoldEndsAt: w.clock().Add(2 * time.Hour)},
-			Brief: "<tests-brief>\nsquare it\x1b[2J\n</tests-brief>", Then: desk.WriteThen}
-		files, fakes := map[string]string{desk.SpecFile: problems.SpecToFill(in.Problem, "t2", "Square")}, []desk.FakePatch(nil)
-		switch in.Problem {
-		case "drained":
+		if in.Problem == "drained" {
 			return nil, desk.WriteOut{}, fmt.Errorf("%w on problem drained: 1 needs a person", desk.ErrNoItem)
-		case "again":
-			out.Branch = "beta"
-			files, fakes = map[string]string{desk.SpecFile: reviewSpec, "tests/square_test.go": reviewTest}, stubFakes
-		case "escape":
-			files["../../escaped_test.go"], fakes = reviewTest, stubFakes
-		case "badname":
-			fakes = []desk.FakePatch{{Name: "../stub", Patch: "x"}}
 		}
-		if in.Files {
-			out.Files, out.Fakes = files, fakes
-		}
-		return nil, out, nil
+		return nil, w.writeOut(in.Problem, in.Files), nil
 	})
+}
+
+// writeOut is the task that the stand-in desk gives to write its tests.
+func (w *deskWorld) writeOut(problem string, withFiles bool) desk.WriteOut {
+	out := desk.WriteOut{Lease: desk.Lease{Problem: problem, Task: "t2", Holder: "bob", For: desk.ForTests, ExpiresAt: w.clock().Add(5 * time.Minute), HoldEndsAt: w.clock().Add(2 * time.Hour)},
+		Brief: "<tests-brief>\nsquare it\x1b[2J\n</tests-brief>", Then: desk.WriteThen}
+	files, fakes := map[string]string{desk.SpecFile: problems.SpecToFill(problem, "t2", "Square")}, []desk.FakePatch(nil)
+	switch problem {
+	case "again":
+		out.Branch = "beta"
+		files, fakes = map[string]string{desk.SpecFile: reviewSpec, "tests/square_test.go": reviewTest}, stubFakes
+	case "escape":
+		files["../../escaped_test.go"], fakes = reviewTest, stubFakes
+	case "badname":
+		fakes = []desk.FakePatch{{Name: "../stub", Patch: "x"}}
+	}
+	if withFiles {
+		out.Files, out.Fakes = files, fakes
+	}
+	return out
 }
 
 // write takes a task that needs tests, and says what to do with the commands for

@@ -94,7 +94,8 @@ type Review struct {
 // credentials, as carries them, so the rules decide who may read it; the
 // problem's tasks, specs, locks and attacks are listed with the desk's.
 // Specs named in skip are passed over, so that one the assistant can't
-// attack doesn't hold up the ones behind it.
+// attack doesn't hold up the ones behind it, and so is one that another agent
+// took a while ago to attack: a second attack on the same tests helps less.
 func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID string, skip ...string) (Review, error) {
 	if a.Agent == "" {
 		return Review{}, fmt.Errorf("%w: the lock assistant is an agent; people lock specs with desk_confirm", ErrNotAllowed)
@@ -107,8 +108,14 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 	if err != nil {
 		return Review{}, err
 	}
+	there, err := d.presences(ctx, p)
+	if err != nil {
+		return Review{}, err
+	}
+	now := d.now()
+	on, me := attackers(there, now), seat{a.caller().holder(), a.Agent}
 	var waiting []dataapi.Doc
-	mine, skipped, whyNot, barred := 0, 0, "", ""
+	mine, skipped, taken, whyNot, barred := 0, 0, 0, "", ""
 	for task, spec := range b.newest {
 		id := lastSegment(spec.Path)
 		if str(b.tasks[task].Data, "status") != "open" || len(b.locked[id]) > 0 || !b.wantsAttack(spec) {
@@ -127,6 +134,10 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 			skipped++
 			continue
 		}
+		if slices.ContainsFunc(on[id], func(p presence) bool { return (seat{p.holder, p.agent}) != me && now.Sub(p.at) < attackTurn }) {
+			taken++
+			continue
+		}
 		waiting = append(waiting, spec)
 	}
 	slices.SortFunc(waiting, func(x, y dataapi.Doc) int {
@@ -143,21 +154,27 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 		r.Waiting = len(waiting) + skipped
 		return r, nil
 	}
-	but := ""
+	but, also := "", ""
 	if skipped > 0 {
 		but = fmt.Sprintf(" but the %d you skipped", skipped)
 	}
+	switch {
+	case taken == 1:
+		also = ", and another agent is attacking one right now"
+	case taken > 1:
+		also = fmt.Sprintf(", and other agents are attacking %d right now", taken)
+	}
 	if barred != "" {
-		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %s", ErrNoReview, problemID, but, barred)
+		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %s%s", ErrNoReview, problemID, but, barred, also)
 	}
 	if mine > 0 {
 		wait := "1 waits, but " + whyNot
 		if mine > 1 {
 			wait = fmt.Sprintf("%d wait, but you drafted them, act for their writer, planned their task or run their writer's model family", mine)
 		}
-		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %s", ErrNoReview, problemID, but, wait)
+		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %s%s", ErrNoReview, problemID, but, wait, also)
 	}
-	return Review{}, fmt.Errorf("%w on problem %s%s", ErrNoReview, problemID, but)
+	return Review{}, fmt.Errorf("%w on problem %s%s%s", ErrNoReview, problemID, but, also)
 }
 
 // review reads a spec for the assistant and checks it holds together: its

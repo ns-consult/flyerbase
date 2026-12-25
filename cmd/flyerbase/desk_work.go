@@ -1,0 +1,76 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/desk"
+)
+
+// work takes whatever brings a problem on most of what the agent may do: tests
+// to attack, a task whose change to make, or a task that needs tests. It prints
+// what the command for only that would, which is review, next or write, and with
+// -dir writes what comes along. With -wait it stays until there is some.
+func (d *deskCLI) work(args []string) error {
+	set, cfgFlag := d.flags("work")
+	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
+	problem := set.String("problem", "", "the problem")
+	dir := set.String("dir", "", "write the spec file, its tests and the wrong fixes that come along to this new directory")
+	wait := set.Duration("wait", 0, "wait up to this long for some when there is none")
+	in := desk.WorkIn{}
+	set.Func("skip", "a spec whose tests not to give you to attack, such as one you couldn't (repeatable)", func(s string) error {
+		in.Skip = append(in.Skip, s)
+		return nil
+	})
+	if err := parseNoArgs(set, args); err != nil {
+		return err
+	}
+	if *problem == "" {
+		return errors.New("-problem is required")
+	}
+	// Before the desk is asked, so that no lease is taken for a directory that
+	// can't be written.
+	if *dir != "" {
+		if err := emptyDir(*dir); err != nil {
+			return err
+		}
+	}
+	path, def, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	in.Problem, in.Files = *problem, *dir != ""
+	o, err := d.nextWork(path, in, *wait)
+	if err != nil {
+		return err
+	}
+	config := configArg(path, def)
+	switch {
+	case o.Attack != nil:
+		err = d.tookReview(*o.Attack, *dir, config, !*asJSON)
+	case o.Change != nil:
+		err = d.tookTask(*o.Change, *dir, config, !*asJSON)
+	case o.Tests != nil:
+		err = d.tookItem(*o.Tests, *dir, config, !*asJSON)
+	default:
+		err = fmt.Errorf("the desk gave you work of a kind that this flyerbase doesn't know (%s): install the newest one", printable(o.Kind, false))
+	}
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return d.printJSON(o)
+	}
+	_, err = fmt.Fprintf(d.stdout, "\nWhen you are through with it, ask for more:\n  flyerbase desk work -problem %s -dir NEW_DIR%s\n", *problem, config)
+	return err
+}
+
+// nextWork asks the desk for any kind of work, and waits up to wait for some.
+func (d *deskCLI) nextWork(path string, in desk.WorkIn, wait time.Duration) (desk.WorkOut, error) {
+	return await[desk.WorkOut](d, path, "", wait, awaited{what: "some work", tool: desk.ToolWorkNext, problem: in.Problem,
+		in: func(until time.Time) any { in.Until = until; return in },
+		// A task may get tests to attack wherever it stands.
+		mayBe:   func(desk.FeedTask) bool { return true },
+		noneYet: []error{desk.ErrNoWork}})
+}

@@ -59,6 +59,8 @@ type deskWorld struct {
 	// desk_heartbeat.
 	next, review, write func(n int) error
 	beat                func(n int) (desk.Lease, error)
+	// work says of which kind the n-th call of desk_work_next gets some.
+	work func(n int) (kind string, err error)
 	// kept is what desk_changes says of the problem kept.
 	kept desk.Changes
 	// strangers has the desk take every person for an agent.
@@ -116,7 +118,6 @@ func newDeskWorld(t *testing.T) *deskWorld {
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
 	w.agents = srv
-	at := func(i int) time.Time { return time.Date(2026, 12, 23, 12, i, 0, 0, time.UTC) }
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolBrief}, func(_ context.Context, req *mcp.CallToolRequest, in desk.TaskIn) (*mcp.CallToolResult, desk.BriefOut, error) {
 		w.record(req, desk.ToolBrief, in)
 		out := desk.BriefOut{Brief: "Task " + in.Task + "\n\tmake TestAdd pass\x1b]0;owned\x07"}
@@ -138,15 +139,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 				return nil, desk.NextOut{}, err
 			}
 		}
-		out := desk.NextOut{Lease: desk.Lease{Problem: in.Problem, Task: "t1", Holder: "bob", ExpiresAt: at(5), HoldEndsAt: at(59)},
-			Brief: "the brief", Then: "heartbeat, then hand in"}
-		if in.Files {
-			out.Files = briefFiles(in.Problem)
-		}
-		if in.Problem == "collected" {
-			out.Branch = "team/beta"
-		}
-		return nil, out, nil
+		return nil, nextOut(in.Problem, in.Files), nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolHeartbeat}, func(_ context.Context, req *mcp.CallToolRequest, in desk.HeartbeatIn) (*mcp.CallToolResult, desk.Lease, error) {
 		w.record(req, desk.ToolHeartbeat, in)
@@ -155,7 +148,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 			l.Task = in.Task
 			return nil, l, err
 		}
-		return nil, desk.Lease{Task: in.Task, ExpiresAt: at(10)}, nil
+		return nil, desk.Lease{Task: in.Task, ExpiresAt: noonAnd(10)}, nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolHandin}, func(_ context.Context, req *mcp.CallToolRequest, in desk.HandinIn) (*mcp.CallToolResult, desk.HandinOut, error) {
 		w.record(req, desk.ToolHandin, in)
@@ -176,6 +169,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.openTool(people)
 	w.reviewTools(srv) // as the desk does, for agents only
 	w.writeTool(srv)
+	w.workTool(srv)
 	w.summaryTool(srv)
 	for _, s := range []*mcp.Server{srv, people} {
 		w.problemsTool(s)
@@ -223,6 +217,22 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	}))
 	t.Cleanup(w.desk.Close)
 	return w
+}
+
+// noonAnd is some minutes past noon on the day of the stand-in desk's leases.
+func noonAnd(minutes int) time.Time { return time.Date(2026, 12, 23, 12, minutes, 0, 0, time.UTC) }
+
+// nextOut is the task that the stand-in desk gives to make its change.
+func nextOut(problem string, files bool) desk.NextOut {
+	out := desk.NextOut{Lease: desk.Lease{Problem: problem, Task: "t1", Holder: "bob", ExpiresAt: noonAnd(5), HoldEndsAt: noonAnd(59)},
+		Brief: "the brief", Then: "heartbeat, then hand in"}
+	if files {
+		out.Files = briefFiles(problem)
+	}
+	if problem == "collected" {
+		out.Branch = "team/beta"
+	}
+	return out
 }
 
 // briefFiles is what the stand-in desk sends for a brief's files: the

@@ -535,42 +535,48 @@ func TestDeskLocksByRules(t *testing.T) {
 }
 
 // An item that a person adds in two sentences becomes a change that passed its
-// check, and they do nothing else on the way. One of their agents writes its
-// tests, another one attacks them. The first tests let a wrong fix through, so
-// the writer gets them back with it, and writes others that catch it. The rules
-// lock those. Then the agent that attacked them makes the change, since nobody
-// does that for their own tests.
+// check, and they do nothing else on the way. Two of their agents, on models of
+// different families, only ever ask for work, and nobody tells them what kind.
+// One gets the item to write its tests, and the other one those to attack. The
+// first tests let a wrong fix through, so their writer gets them back with it,
+// and writes others that catch it. The rules lock those. Then the agent that
+// attacked them makes the change, since nobody does that for their own tests.
 func TestDeskFromItemToChange(t *testing.T) {
 	t.Parallel()
 	p := newRealDesk(t)
 	p.repository("  lockAfterAttacks: 2\n")
 	p.commit("An app")
 	p.must("open", "-problem", "app", "-repo", p.clone, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
-	author, attacker := p.signIn("claude-code", "claude-opus-5"), p.signIn("antigravity", "gemini-3.8-pro")
+	claude, gemini := p.signIn("claude-code", "claude-opus-5"), p.signIn("antigravity", "gemini-3.8-pro")
+	clients := map[string]string{claude: "claude-code", gemini: "antigravity"}
 
-	// stands has the writing agent wait for an item, and ends it once it has one.
-	stands := func(dir string) (ends func(says ...string)) {
+	// waits has an agent wait for work. Then gets waits until it has some, which
+	// goes on like that, and returns the directory that it came to.
+	waits := func(agent string) (gets func(says ...string) string) {
+		t.Helper()
 		p.advance(time.Minute)
-		s := p.seat("write", "-problem", "app", "-dir", dir, "-wait", "1h", "-config", author)
+		dir := filepath.Join(t.TempDir(), "work")
+		s := p.seat("work", "-problem", "app", "-dir", dir, "-wait", "1h", "-config", agent)
 		s.rest()
-		p.sees("claude-code", "waits for a task that needs tests")
-		return func(says ...string) {
+		p.sees(clients[agent], "waits for work")
+		return func(says ...string) string {
 			t.Helper()
 			err := s.ends()
-			for _, want := range append(says, "You hold task doubles of problem app, to write its tests.") {
+			for _, want := range says {
 				if err != nil || !strings.Contains(s.out.String(), want) {
-					t.Fatalf("the agent that waited for an item: %v; want %q in\n%s%s", err, want, s.out.String(), s.log.String())
+					t.Fatalf("%s, which waited for work: %v; want %q in\n%s%s", clients[agent], err, want, s.out.String(), s.log.String())
 				}
 			}
-			p.sees("claude-code", "writes the tests of doubles")
-			p.wants(desk.StateNoLock) // and nobody else
+			return dir
 		}
 	}
-	// writes has it finish the tests in dir, whose spec file is filled in: it tries
-	// them as the desk told it to, and publishes them.
+	// writes has the author finish the tests in dir, whose spec file is filled in:
+	// it tries them as the desk told it to, and publishes them.
 	right := p.file("right.diff", p.diff("2 * n"))
 	writes := func(dir, body string, catch ...string) {
 		t.Helper()
+		p.sees("claude-code", "writes the tests of doubles")
+		p.wants(desk.StateNoLock) // and nobody else
 		p.write(dir, "testdata/double_test.go", body)
 		spec := filepath.Join(dir, "task.yaml")
 		for _, args := range [][]string{{"pin"}, append([]string{"spec-check", "-repo", p.clone, "-base", "origin/main"}, catch...), {"check", "-repo", p.clone, "-base", "origin/main", "-patch", right}} {
@@ -578,17 +584,21 @@ func TestDeskFromItemToChange(t *testing.T) {
 				t.Fatalf("problems %s: %v\n%s", args[0], err, out)
 			}
 		}
-		if out, _, err := p.run("publish", "-problem", "app", "-spec", spec, "-tokens", "40000", "-config", author); err != nil || !strings.Contains(out, "\nThat was your lease on task doubles, to write its tests: it has ended.\n") {
+		if out, _, err := p.run("publish", "-problem", "app", "-spec", spec, "-tokens", "40000", "-config", claude); err != nil || !strings.Contains(out, "\nThat was your lease on task doubles, to write its tests: it has ended.\n") {
 			t.Fatalf("publish: %v\n%s", err, out)
 		}
 		p.sees("claude-code", "published tests for doubles")
 	}
+	const (
+		toWrite  = "You hold task doubles of problem app, to write its tests."
+		toAttack = " of task doubles (problem app); 1 spec waits for an attack."
+		wants    = "Double gives back what it gets. It should give back twice that."
+	)
 
-	first, second := filepath.Join(t.TempDir(), "first"), filepath.Join(t.TempDir(), "second")
-	has := stands(first)
-	const wants = "Double gives back what it gets. It should give back twice that."
+	claudeGets := waits(claude)
 	p.must("add", "-problem", "app", "-task", "doubles", "-title", "Double doubles", "-wants", wants, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
-	has("\nAsked for: "+wants+"\n", "\nWrote a spec file to fill in to "+first+".\n")
+	first := claudeGets(toWrite, "\nAsked for: "+wants+"\n")
+	geminiGets := waits(gemini)
 	b, err := os.ReadFile(filepath.Join(first, "task.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -598,32 +608,34 @@ func TestDeskFromItemToChange(t *testing.T) {
 		"DIRECTORY", "calc", "NAME_test.go", "double_test.go").Replace(string(b)))
 	writes(first, strings.Replace(doubles, "rand.IntN(1000) - 500", "rand.IntN(1) + 2", 1)) // only ever doubles 2
 
-	has = stands(second)
-	p.must("review", "-problem", "app", "-config", attacker)
-	p.attack(attacker, "4", "0", "n + 1")
-	wrong := filepath.Join(second, "fakes", "returns-1.diff")
-	has("returns-1", "\nWrote the last spec file and its test to "+second+", and the wrong fix to catch to "+filepath.Dir(wrong)+".\n")
-	writes(second, doubles, "-fake", wrong)
+	claudeGets = waits(claude) // for something other than its own tests to attack
+	geminiGets(toAttack)
+	p.sees("antigravity", "attacks the tests of doubles")
+	p.attack(gemini, "4", "0", "n + 1")
+	second := claudeGets(toWrite, "returns-1", "\nWrote the last spec file and its test to ", ", and the wrong fix to catch to ")
+	geminiGets = waits(gemini)
+	writes(second, doubles, "-fake", filepath.Join(second, "fakes", "returns-1.diff"))
 
-	p.must("review", "-problem", "app", "-config", attacker)
-	p.attack(attacker, "n + 4", "-n", "3 * n")
+	waits(claude) // to the end, since all that there is to do now is about its own tests
+	geminiGets(toAttack)
+	p.attack(gemini, "n + 4", "-n", "3 * n")
 	if n, err := p.rules.LockAll(t.Context()); n != 1 || err != nil {
 		t.Fatalf("the rules lock %d specs, %v; want the second version", n, err)
 	}
 	if ts := p.wants(desk.StateOpen); ts.Tokens != 80000 || len(ts.Writes) != 2 {
 		t.Fatalf("what its tests took: %d tokens, by %+v", ts.Tokens, ts.Writes)
 	}
-
-	if out, _, err := p.run("next", "-problem", "app", "-config", author); !errors.Is(err, errDeskRefused) {
-		t.Fatalf("the agent that wrote the tests asks for the task: %v\n%s", err, out)
+	change := filepath.Join(t.TempDir(), "change")
+	out := p.must("work", "-problem", "app", "-dir", change, "-config", gemini)
+	for _, want := range []string{"You hold task doubles of problem app. ", wants, "\nWrote the spec file and its locked tests to " + change + "."} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("the change to make lacks %q:\n%s", want, out)
+		}
 	}
-	p.agent = attacker
-	brief, spec := p.next()
-	if !strings.Contains(brief, wants) {
-		t.Fatalf("the brief lacks what the person asked for:\n%s", brief)
-	}
-	p.handIn(p.pull(1, spec, "2 * n"))
+	p.agent = gemini
+	p.handIn(p.pull(1, filepath.Join(change, "task.yaml"), "2 * n"))
 	p.wants(desk.StateVerified, desk.NeedsMerge)
+	p.sees("claude-code", "waits for work")
 }
 
 // A pull request that passed comes back to the agents when it no longer
@@ -636,7 +648,7 @@ func TestDeskPullRequestComesBack(t *testing.T) {
 
 	// No agent waits, so the board asks for one.
 	p.advance(desk.AttackWithin + time.Minute)
-	if a := p.wants(desk.StateNoLock, desk.NeedsAttack).Attention[0]; a.Tell != "Read "+p.desk.URL+"/join.txt and attack the tests of problem app." {
+	if a := p.wants(desk.StateNoLock, desk.NeedsAttack).Attention[0]; a.Tell != "Read "+p.desk.URL+"/join.txt and work on problem app." {
 		t.Fatalf("what the board says to tell an agent: %+v", a)
 	}
 	attacker := p.signIn("antigravity", "gemini-3.8-pro")

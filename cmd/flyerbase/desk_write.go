@@ -40,25 +40,33 @@ func (d *deskCLI) write(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := d.tookItem(o, *dir, configArg(path, def), !*asJSON); err != nil || !*asJSON {
+		return err
+	}
+	return d.printJSON(o)
+}
+
+// tookItem writes what a task that the agent now holds, to write its tests,
+// starts from into dir if there is one, and if says prints what to do.
+func (d *deskCLI) tookItem(o desk.WriteOut, dir, config string, says bool) error {
 	task := printable(o.Lease.Task, false)
-	err = d.writeSpec(*dir, o.Files)
+	err := d.writeSpec(dir, o.Files)
 	var fakes []string
-	if err == nil && *dir != "" && len(o.Fakes) > 0 {
-		fakes, err = d.saveFakes(filepath.Join(*dir, "fakes"), o.Fakes)
+	if err == nil && dir != "" && len(o.Fakes) > 0 {
+		fakes, err = d.saveFakes(filepath.Join(dir, "fakes"), o.Fakes)
 	}
 	if err != nil {
 		return fmt.Errorf("you hold task %s, but %w", task, err)
 	}
-	if *asJSON {
-		return d.printJSON(o)
+	if !says {
+		return nil
 	}
-	config := configArg(path, def)
 	_, _ = fmt.Fprintf(d.stdout, "You hold task %s of problem %s, to write its tests. Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.\n\n%s\n\n%s\n\n"+
 		"This keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task %s -keep%s\n",
 		task, printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt), printable(o.Brief, true), printable(o.Then, true), task, config)
 	spec, catch := "DIR/"+desk.SpecFile, ""
-	if *dir != "" {
-		spec = filepath.Join(*dir, desk.SpecFile)
+	if dir != "" {
+		spec = filepath.Join(dir, desk.SpecFile)
 		wrote, more := "a spec file to fill in", ""
 		if n := len(o.Files) - 1; n > 0 {
 			wrote = "the last spec file and its " + plural(n, "test", "tests")
@@ -66,7 +74,7 @@ func (d *deskCLI) write(args []string) error {
 		if n := len(fakes); n > 0 {
 			more = fmt.Sprintf(", and the %s to catch to %s", plural(n, "wrong fix", "wrong fixes"), filepath.Dir(fakes[0]))
 		}
-		_, _ = fmt.Fprintf(d.stdout, "\nWrote %s to %s%s.\n", wrote, *dir, more)
+		_, _ = fmt.Fprintf(d.stdout, "\nWrote %s to %s%s.\n", wrote, dir, more)
 	}
 	for _, f := range fakes {
 		catch += " -fake " + f

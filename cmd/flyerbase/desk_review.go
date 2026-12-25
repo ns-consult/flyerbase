@@ -56,38 +56,50 @@ func (d *deskCLI) review(args []string) error {
 	if err != nil {
 		return err
 	}
-	var wrote, earlier []string
-	if *dir != "" {
-		if wrote, err = writeSpecDir(*dir, o.Review.Body, o.Review.Files); err != nil {
+	if err := d.tookReview(o, *dir, configArg(path, def), !*asJSON); err != nil || !*asJSON {
+		return err
+	}
+	return d.printJSON(o)
+}
+
+// tookReview writes the tests that the agent is to attack into dir if there is
+// one, with the fakes that got past them earlier, and if says prints what to do.
+func (d *deskCLI) tookReview(o desk.ReviewOut, dir, config string, says bool) error {
+	var (
+		wrote, earlier []string
+		err            error
+	)
+	if dir != "" {
+		if wrote, err = writeSpecDir(dir, o.Review.Body, o.Review.Files); err != nil {
 			return err
 		}
 		if len(o.Review.Earlier) > 0 {
-			if earlier, err = d.saveFakes(filepath.Join(*dir, "fakes"), o.Review.Earlier); err != nil {
+			if earlier, err = d.saveFakes(filepath.Join(dir, "fakes"), o.Review.Earlier); err != nil {
 				return err
 			}
 		}
 	}
-	if *asJSON {
-		return d.printJSON(o)
+	if !says {
+		return nil
 	}
 	r := o.Review
 	_, _ = fmt.Fprintf(d.stdout, "Attack spec %s of task %s (problem %s); %d %s for an attack.\n\n%s\n%s\n",
 		printable(r.Spec, false), printable(r.Task, false), printable(r.Problem, false), r.Waiting, plural(r.Waiting, "spec waits", "specs wait"),
 		printable(o.Brief, true), printable(o.Then, true))
 	if len(wrote) > 0 {
-		spec, base := filepath.Join(*dir, wrote[0]), ""
+		spec, base := filepath.Join(dir, wrote[0]), ""
 		if r.Branch != "" {
 			base = " -base origin/" + printable(r.Branch, false)
 		}
 		_, _ = fmt.Fprintf(d.stdout, "\nWrote the spec and its locked %s to %s. Check a fake with:\n  flyerbase problems check -spec %s%s -patch FAKE.diff\n",
-			plural(len(wrote)-1, "test", "tests"), *dir, spec, base)
+			plural(len(wrote)-1, "test", "tests"), dir, spec, base)
 	}
 	if len(earlier) > 0 {
 		_, _ = fmt.Fprintf(d.stdout, "The %d %s in %s got past earlier versions of the spec. The checker tries %s again by itself, so write others.\n",
 			len(earlier), plural(len(earlier), "fake", "fakes"), filepath.Dir(earlier[0]), plural(len(earlier), "it", "them"))
 	}
 	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake stub:stub=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY%s\n",
-		printable(r.Problem, false), printable(r.Spec, false), configArg(path, def))
+		printable(r.Problem, false), printable(r.Spec, false), config)
 	return err
 }
 

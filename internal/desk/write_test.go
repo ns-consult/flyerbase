@@ -442,7 +442,7 @@ func TestNobodyWrites(t *testing.T) {
 	turn("after a while", "a0", "", send)
 	turn("and longer", "a1", "", send)
 	w.desk.JoinURL = "https://desk.example/join.txt"
-	const tell = "Read https://desk.example/join.txt and write tests for problem auto."
+	const tell = "Read https://desk.example/join.txt and work on problem auto."
 	turn("with a page that says how", "a0", "", "Have one of your agents write its tests. Tell it: "+tell)
 	if ts, _ := w.auto("a0"); ts.Attention[0].Tell != tell {
 		t.Fatalf("a0 says %+v", ts.Attention)
