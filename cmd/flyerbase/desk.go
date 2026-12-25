@@ -417,6 +417,11 @@ type deskCLI struct {
 	// signals are what the person sends to a command that needs to know how
 	// often they did, until the function is called.
 	signals func() (<-chan os.Signal, func())
+	// awake keeps the machine from going to sleep by itself, until the function that
+	// it returns is called. That is nil if nothing here can.
+	awake func() (end func())
+	// self is where this very program is, for the agents and the guard of a run.
+	self func() (string, error)
 	// heard is what somebody said to the agent, which came with what this
 	// command asked the desk so far.
 	heard []desk.Message
@@ -447,7 +452,8 @@ func newDeskCLI(stdin io.Reader, stdout, stderr io.Writer) *deskCLI {
 				signal.Notify(ch, syscall.SIGHUP)
 			}
 			return ch, func() { signal.Stop(ch) }
-		}}
+		},
+		awake: staysAwake, self: os.Executable}
 }
 
 func (d *deskCLI) run(args []string) error {
@@ -499,7 +505,7 @@ func (d *deskCLI) run(args []string) error {
 	case "run":
 		return d.keepWorking(rest)
 	case guardCommand: // which only run itself starts
-		return stopsOrphan(d.stdin, stopWait)
+		return stopsOrphan(d.stdin, d.sleep)
 	case readyCommand: // which only an agent of run's runs
 		return d.isReady()
 	case "summary":

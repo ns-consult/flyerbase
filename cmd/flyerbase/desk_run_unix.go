@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -64,8 +65,8 @@ func (r *runner) guards() error {
 
 // stopsOrphan is what the guard does. in names the agent at work by its process id, one
 // line for each and 0 for none, and ends with the run. If there is an agent then, nobody
-// else can stop it any more. It is asked to end first, and has as long for that as wait.
-func stopsOrphan(in io.Reader, wait time.Duration) error {
+// else can stop it any more, so this does, just as the run would have.
+func stopsOrphan(in io.Reader, sleep func(context.Context, time.Duration) error) error {
 	agent := 0
 	for s := bufio.NewScanner(in); s.Scan(); {
 		id, err := strconv.Atoi(s.Text())
@@ -81,14 +82,16 @@ func stopsOrphan(in io.Reader, wait time.Duration) error {
 	if err != nil {
 		return err
 	}
-	for _, ask := range []func(*os.Process){interrupt, terminate, killAll} {
-		ask(p)
-		for late := time.Now().Add(wait); time.Now().Before(late); time.Sleep(wait / 100) {
-			if syscall.Kill(agent, 0) != nil {
-				killAll(p) // whatever it left running
-				return nil
-			}
+	a := &started{cmd: &exec.Cmd{Process: p}, ended: make(chan struct{})}
+	go func() {
+		// An agent that has ended still counts as there until somebody takes note of that,
+		// and in some containers nobody does.
+		for since := time.Now(); syscall.Kill(agent, 0) == nil && time.Since(since) < 4*stopWait; {
+			time.Sleep(stopWait / 100)
 		}
-	}
+		close(a.ended)
+	}()
+	a.stop(sleep)
+	killAll(p) // whatever it left running
 	return nil
 }

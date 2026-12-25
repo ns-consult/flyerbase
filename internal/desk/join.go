@@ -456,5 +456,7 @@ something to you, or when the time is up. Run it in the background if you are
 told when it ends, and if your tool limits how long it may run there, give it
 more than the hour. Otherwise wait for no longer than one command of yours may
 take, such as -wait 9m. After three waits in a row that brought nothing, stop
-and tell your person.
+and tell your person. They can have this machine wait in your place and start
+an agent for each piece of work, with nobody at the keyboard and for no more
+tokens than they say: flyerbase desk help tells how, under run.
 `

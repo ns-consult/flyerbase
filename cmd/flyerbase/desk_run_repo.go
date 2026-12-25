@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +44,9 @@ func (r *runner) setUp(problemID, repo string) (unlock func(), err error) {
 		return nil, err
 	}
 	unlock = func() {
+		if r.awake != nil {
+			r.awake()
+		}
 		r.guard.ends()
 		for _, l := range r.locks {
 			_ = l.Close()
@@ -61,11 +66,18 @@ func (r *runner) setUp(problemID, repo string) (unlock func(), err error) {
 		}
 		r.locks = append(r.locks, l)
 	}
-	for _, step := range []func() error{r.readPieces, r.linkSelf, r.guards, r.ready, r.cloneOnce} {
+	for _, step := range []func() error{r.readPieces, r.linkSelf, r.guards, r.ready, r.cloneOnce, r.pushes} {
 		if err := step(); err != nil {
 			unlock()
 			return nil, err
 		}
+	}
+	// With nobody at the keyboard a machine soon goes to sleep, and gets no work then.
+	if r.d.awake != nil {
+		r.awake = r.d.awake()
+	}
+	if r.awake != nil {
+		r.says("This machine doesn't go to sleep by itself while this runs, as long as it is plugged in.")
 	}
 	return unlock, nil
 }
@@ -117,7 +129,7 @@ func (r *runner) ownDir() error {
 
 // linkSelf has the agents find this very program when they run flyerbase.
 func (r *runner) linkSelf() error {
-	self, err := os.Executable()
+	self, err := r.d.self()
 	if err != nil {
 		return err
 	}
@@ -158,7 +170,7 @@ func (r *runner) git(ctx context.Context, limit time.Duration, args ...string) (
 		if what == "-C" {
 			what = args[2]
 		}
-		return "", fmt.Errorf("git %s: %w: %s", what, err, printable(strings.TrimSpace(said.String()), false))
+		return "", fmt.Errorf("git %s: %w: %s", what, err, printable(strings.Join(strings.Fields(said.String()), " "), false))
 	}
 	return strings.TrimSpace(out.String()), nil
 }
@@ -215,4 +227,93 @@ func (r *runner) checkout(to, branch string) (string, error) {
 		}
 	}
 	return branch, nil
+}
+
+// pushes leaves changes out of the work that this machine takes if an agent couldn't bring
+// one to the problem's repository from here, which would only show once it has made one. A
+// person who names the kinds of work knows better, as when their agents push to a fork.
+func (r *runner) pushes() error {
+	if len(r.only) > 0 {
+		return nil
+	}
+	what, other, err := "push to", "If git gets there some other way, such as over ssh, say how with -repo. If agents push to a fork", r.triesToPush()
+	if err == nil && onGitHub(r.repo) {
+		what, other, err = "open a pull request on", "If agents do that some other way than with gh", r.signedIn()
+	}
+	if err == nil || r.soon.Err() != nil {
+		return r.soon.Err()
+	}
+	r.says("This takes no changes to make, since no agent could %s %s from here: %s. Once one can, start this again. %s, name the kinds of work that they take with -only.",
+		what, printable(r.repo, false), inShort(err.Error()), other)
+	r.only = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkTests}
+	return nil
+}
+
+// triesToPush does all of a push but that. An error is why it wouldn't work, if the
+// repository can be reached at all.
+func (r *runner) triesToPush() error {
+	_, err := r.git(r.soon, gitTime, "-C", r.mirror(), "push", "--quiet", "--dry-run", "--no-verify", "origin", "HEAD:refs/heads/flyerbase-desk-run")
+	if err == nil {
+		return nil
+	}
+	if _, away := r.git(r.soon, gitTime, "-C", r.mirror(), "ls-remote", "--quiet", "origin", "HEAD"); away != nil {
+		return nil // which says nothing about later
+	}
+	return err
+}
+
+// gitHub is where agents open their pull requests with gh.
+const gitHub = "github.com"
+
+// onGitHub says whether a repository with this address is there, for git over https or ssh.
+func onGitHub(repo string) bool {
+	if u, err := url.Parse(repo); err == nil && u.Host != "" {
+		return strings.EqualFold(u.Hostname(), gitHub)
+	}
+	host, _, short := strings.Cut(repo, ":") // git@github.com:acme/app.git
+	return short && strings.EqualFold(host[strings.LastIndex(host, "@")+1:], gitHub)
+}
+
+// signedIn returns an error if nobody is signed in to GitHub with gh here, or there is no
+// gh. The token that it prints goes nowhere. It may have to renew that first, and could lose
+// it if it were ended in the middle (https://cli.github.com/manual/gh_auth_token). So if it
+// takes long, it goes on alone.
+func (r *runner) signedIn() error {
+	cmd := exec.Command("gh", "auth", "token", "--hostname", gitHub)
+	var said bytes.Buffer
+	cmd.Stderr = &said
+	apart(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	ctx, cancel := context.WithCancel(r.soon)
+	defer cancel()
+	late := make(chan struct{})
+	go func() {
+		defer close(late)
+		_ = r.d.sleep(ctx, time.Minute)
+	}()
+	select {
+	case err := <-ended:
+		if err != nil {
+			return fmt.Errorf("gh auth token: %w: %s", err, strings.Join(strings.Fields(said.String()), " "))
+		}
+	case <-late:
+	}
+	return nil
+}
+
+// staysAwake keeps a Mac from going to sleep by itself while this program runs and it is
+// plugged in, until what it returns is called. Elsewhere it returns nil.
+func staysAwake() (end func()) {
+	cmd := exec.Command("caffeinate", "-s", "-w", strconv.Itoa(os.Getpid())) //nolint:gosec // which every Mac has
+	if cmd.Start() != nil {
+		return nil
+	}
+	return func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}
 }

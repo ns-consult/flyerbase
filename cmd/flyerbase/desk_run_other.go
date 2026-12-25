@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -26,4 +27,4 @@ func lockFile(string) (*os.File, error) { return nil, nil }
 // guards starts none, since nothing here ends an agent with all that it started.
 func (r *runner) guards() error { return nil }
 
-func stopsOrphan(io.Reader, time.Duration) error { return nil }
+func stopsOrphan(io.Reader, func(context.Context, time.Duration) error) error { return nil }
