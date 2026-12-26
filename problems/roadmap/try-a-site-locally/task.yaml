@@ -1,0 +1,76 @@
+# From item.md. The tests lock by the problem's rules (docs/problems.md#locks-without-a-person).
+apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: try-a-site-locally
+spec:
+  problem: roadmap
+  title: Try a site on your own computer before you publish it
+  area: hosting
+  says: >-
+    You can look at a site on your own computer, with its redirects, rewrites and 404 page as they will be after you
+    publish it, and what you change shows on the next reload.
+  brief:
+    objective: >-
+      `flyerbase hosting serve DIR [-config FILE] [-addr HOST:PORT]` serves the files in DIR, as the hosting server would
+      after `flyerbase hosting deploy` of the same folder with the same config: the same clean URLs, redirects, rewrites,
+      headers, ETags, 404 page and methods, for the same files. It is one more command of hostingCmd, takes its flags before or
+      after DIR, and asks for no NATS, no storage and no keys.
+
+
+      Once it answers, it prints its address to the standard output, as http://HOST:PORT with the port that it has. Without -addr
+      that is localhost:5000, which nobody else in the network reaches. It goes on until somebody stops it, for hours too.
+
+
+      Whatever is changed, added or removed in DIR shows on the next request, also where the file's time and size
+      stay as they were. So a browser has to ask again each time: where the config sets no Cache-Control, the answer has
+      no-cache, for scripts and styles as well. One that the config sets is sent as it is.
+
+
+      What a deploy refuses is an error as it starts, before there is an address: a mistake in the config, in the
+      words that a deploy uses for it, a folder without files, or a file that isn't there. A rewrite to a function answers any method with
+      status 502 and an HTML page that names the function.
+    doneWhen:
+    - id: as-hosted
+      text: A folder answers as the hosting server does after a deploy, with a config and without one.
+      tests: [TestServeSiteLikeTheHostingServer, TestServeSiteWithoutConfig, TestServeSiteDemo]
+    - id: changes
+      text: A file that is changed, added or removed shows on the next request.
+      tests: [TestServeSiteShowsChanges, TestServeSiteDemo]
+    - id: functions
+      text: A rewrite to a function answers with a page that names it.
+      tests: [TestServeSiteNamesTheFunction, TestServeSiteDemo]
+    - id: mistakes
+      text: What a deploy would refuse is an error at the start, in a deploy's words.
+      tests: [TestServeSiteRefusesWhatADeployDoes]
+    - id: program
+      text: The program says its address, serves on this computer alone, and needs no NATS, storage or keys.
+      tests: [TestServeSiteProgram]
+  base: 2315e844f915b7dcff93ea8a6b6ee6f4fd415378
+  allowedPaths:
+  - cmd/flyerbase/hosting*.go
+  - internal/hosting/*.go
+  - docs/hosting.md
+  tests:
+    files:
+    - path: cmd/flyerbase/hosting_serve_test.go
+      source: testdata/hosting_serve_test.go
+      sha256: 922a9f57702e5ccd3ef55f1b7e956a001c2773ef37e2f3ff06385e730b1f1ca5
+    mustPass:
+    - package: ./cmd/flyerbase
+      tests:
+      - TestServeSiteLikeTheHostingServer
+      - TestServeSiteWithoutConfig
+      - TestServeSiteShowsChanges
+      - TestServeSiteNamesTheFunction
+      - TestServeSiteRefusesWhatADeployDoes
+      - TestServeSiteProgram
+      - TestServeSiteDemo
+    keepPassing:
+    - ./internal/hosting
+    - ./cmd/flyerbase-hosting
+  timeout: 5m
+  demo:
+    watch: The pages, the redirect and the 404 page answer as they will once the site is published, and a changed page shows at once.
+    package: ./cmd/flyerbase
+    test: TestServeSiteDemo
