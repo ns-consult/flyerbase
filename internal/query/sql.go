@@ -118,7 +118,9 @@ type Pred interface {
 	sql(b *builder) (string, error)
 }
 
-// FilterPred is the predicate of a normalized filter, composite or not.
+// FilterPred is the predicate of a normalized filter, composite or not. It
+// leaves out a list's nulls here and not in Cmp, which the rules use too: in
+// a rule, null in a list equals null.
 func FilterPred(f Filter) Pred {
 	switch {
 	case f.Or != nil:
@@ -126,7 +128,7 @@ func FilterPred(f Filter) Pred {
 	case f.And != nil:
 		return And(filterPreds(f.And)...)
 	}
-	return Cmp(f.Field, f.Op, f.Value)
+	return Cmp(f.Field, f.Op, f.comparedValue())
 }
 
 func filterPreds(fs []Filter) []Pred {
