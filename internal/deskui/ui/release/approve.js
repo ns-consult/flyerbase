@@ -62,7 +62,7 @@ async function sayApprove(list, takeBack) {
 function pickBox(c) {
   if (!canPick(c)) return null;
   const on = pickedViews.has(c.handin);
-  return el("button", { class: "tick", type: "button", "aria-pressed": on ? "true" : "false", disabled: approving.busy, "aria-label": (on ? "Leave out " : "Pick ") + (c.title || c.task), text: on ? "✓" : "",
+  return el("button", { class: "tick", type: "button", "data-keep": "pick-" + c.handin, "aria-pressed": on ? "true" : "false", disabled: approving.busy, "aria-label": (on ? "Leave out " : "Pick ") + (c.title || c.task), text: on ? "✓" : "",
     onclick: () => { approving.news = approving.done = approving.error = ""; if (on) unpickChange(c); else pickChange(c); render(); } });
 }
 
