@@ -66,6 +66,18 @@ wait_deployments() { kubectl -n "$1" wait deployment --all --for=condition=Avail
 
 apply_url() { kubectl apply --server-side --force-conflicts -f "$1" >/dev/null; }
 
+# apply_crds applies a file of new types and waits until others can use them. In the first
+# moment after one is made, kubectl wait fails instead of waiting.
+apply_crds() {
+  local err
+  apply_url "$1"
+  for _ in 1 2 3 4 5; do
+    err=$(kubectl wait --for=condition=Established -f "$1" --timeout=60s 2>&1 >/dev/null) && return
+    sleep 1
+  done
+  die "$1: $err"
+}
+
 install_cert_manager() {
   log "cert-manager $CERT_MANAGER_VERSION"
   apply_url "https://github.com/cert-manager/cert-manager/releases/download/$CERT_MANAGER_VERSION/cert-manager.yaml"
@@ -103,8 +115,7 @@ metadata:
 data:
   127.0.0.1.sslip.io: ""
 YAML
-  apply_url "$s/serving-crds.yaml"
-  kubectl wait --for=condition=Established crd --all --timeout=60s >/dev/null
+  apply_crds "$s/serving-crds.yaml"
   apply_url "$s/serving-core.yaml"
   apply_url "$k/kourier.yaml"
   kubectl patch service/kourier -n kourier-system --type merge -p '{"spec":{"type":"NodePort","ports":[
@@ -118,8 +129,7 @@ YAML
   wait_deployments kourier-system
 
   log "Knative Eventing $KNATIVE_EVENTING_VERSION"
-  apply_url "$e/eventing-crds.yaml"
-  kubectl wait --for=condition=Established crd --all --timeout=60s >/dev/null
+  apply_crds "$e/eventing-crds.yaml"
   apply_url "$e/eventing-core.yaml"
   wait_deployments knative-eventing
 }
