@@ -1717,12 +1717,18 @@ All of this is a strong habit and no wall. For a wall, run it in a container or 
 virtual machine, or as a user of its own, with a sign-in to GitHub that can do no more
 than push branches and open pull requests.
 
-**What it costs.** Claude Code draws on your plan if it is signed in with one, so on the
-same limits as your own work with it, and on
+**What it costs.** Claude Code draws on your plan, so on the same limits as your own work
+with it. After that it goes on with
 [usage credits](https://code.claude.com/docs/en/costs#add-usage-credits-to-your-subscription)
-after that if you have switched them on. With an API key, tokens are billed as they are
-used. The command says so when it starts. The problem's budget holds for this machine as
-for any other.
+if you have switched them on, which you see [in your settings](https://claude.ai/settings/usage).
+The problem's budget holds for this machine as for any other.
+
+Where nobody is there to be asked, Claude Code [prefers an API key to your
+plan](https://code.claude.com/docs/en/authentication#authentication-precedence), and bills
+every token to it, also if you have it in `ANTHROPIC_API_KEY` for something else. So the
+agents don't get that key, nor one in `ANTHROPIC_AUTH_TOKEN`, and the command says so. It
+doesn't start at all where Claude Code has no plan to work on. If you want your key, or
+your account with another cloud, to be billed, add `-billed`.
 
 `-tokens 2000000` is the most that the agents on this machine may take for all their
 work in this directory, and with `-every 24h` in any 24 hours. The count goes on when

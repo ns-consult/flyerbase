@@ -1225,7 +1225,8 @@ func TestDeskRunRefuses(t *testing.T) {
 		"-dir is required":            {"-problem", "pilot", "--", agent},
 		"-pieces -1: want at least 1": on("pilot", "-pieces", "-1", "--", agent),
 		"-tokens -1: want at least 1": on("pilot", "-tokens", "-1", "--", agent),
-		"-every says how often the agents may take -tokens anew: say how many":                                         on("pilot", "-every", "24h", "--", agent),
+		"-billed is for -agent claude: what the tokens of another agent cost is up to its own command": on("pilot", "-billed", "--", agent),
+		"-every says how often the agents may take -tokens anew: say how many":                         on("pilot", "-every", "24h", "--", agent),
 		"-every 59m0s: want at least 1h":                                                                               on("pilot", "-tokens", "1000", "-every", "59m", "--", agent),
 		`unexpected argument "x": what to start goes after --`:                                                         on("pilot", "x"),
 		`unexpected argument "y": what to start goes after --`:                                                         {"y"},
@@ -1504,12 +1505,15 @@ func TestDeskRunClaude(t *testing.T) {
 	w.more = []desk.ProblemInfo{{ID: "collected", Title: "Collected", Works: true, Repository: "https://github.com/acme/app"}}
 	t.Setenv("CLAUDE_CODE_RETRY_WATCHDOG", "") // which some machines set
 	t.Setenv("CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS", "60000")
+	t.Setenv("ANTHROPIC_API_KEY", "for something else")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "for something else")
 	w.claude(newClaude, onAPlan, `cp "${FLYERBASE_DESK_CONFIG%.*}.work.json" ../at-work`+"\n"+w.tokens()+eachKind)
 	kinds := []string{desk.WorkChange, desk.WorkRead}
 	w.work = func(n int) (string, error) { return kinds[n-1], nil }
 	w.release = noLease
 	m := w.runs("-problem", "collected", "-agent", "claude", "-pieces", "2", "--", "--effort", "high")
-	m.saysThat("Cloning https://github.com/acme/app.",
+	m.saysThat("Every token would be billed to the key in ANTHROPIC_API_KEY, so the agents don't get it. They work on your plan. With -billed they use the key.",
+		"Cloning https://github.com/acme/app.",
 		"At work on problem collected as claude-code, with Claude Code, in DIR. Ctrl-C stops this once the agent is through with what it is at, and a second one at once.")
 	dirs := []string{m.begins(), ""}
 	m.saysThat("The agent is through (under a minute, 1,234 tokens).")
@@ -1560,6 +1564,9 @@ func TestDeskRunClaude(t *testing.T) {
 				t.Errorf("%s: the environment lacks %s:\n%s", kind, want, pieces[i]["env"])
 			}
 		}
+		if strings.Contains(pieces[i]["env"], "for something else") {
+			t.Errorf("%s: the agent has a key of its person's:\n%s", kind, pieces[i]["env"])
+		}
 	}
 	if len(sessions) != 2 {
 		t.Errorf("both agents were in session %v", sessions)
@@ -1571,11 +1578,15 @@ func TestDeskRunClaude(t *testing.T) {
 }
 
 // What keeps Claude Code from any work on this machine is said before the desk gives some.
+// It works on its person's plan alone, unless they let it have every token billed.
 func TestDeskRunClaudeCannot(t *testing.T) {
 	const signedOut = `{"loggedIn": false, "authMethod": "none"}`
+	// As Claude Code does, this goes by the key in its environment, if there is one.
+	const byTheKey = `{"loggedIn": '"$([ -n "$ANTHROPIC_API_KEY$ANTHROPIC_AUTH_TOKEN" ] && echo true || echo false)"', "authMethod": "api_key"}`
 	for name, c := range map[string]struct {
 		model, version, auth string
-		args                 []string
+		key                  string // the variable that has one
+		flags, args          []string
 		says, want           string
 	}{
 		"too old":                     {version: "2.1.344 (Claude Code)", auth: onAPlan, want: "this Claude Code is 2.1.344, and flyerbase desk run needs 2.1.345 or later: run claude update"},
@@ -1584,18 +1595,29 @@ func TestDeskRunClaudeCannot(t *testing.T) {
 		"signed out":                  {version: newClaude, auth: signedOut, want: "nobody is signed in to Claude Code on this machine: run claude auth login"},
 		"says nothing of its sign-in": {version: newClaude, auth: "no such command", want: "claude auth status doesn't say whether Claude Code is signed in: claude auth status: exit status 1"},
 		"signed in with a key": {version: newClaude, auth: `{"loggedIn": true, "authMethod": "api_key_helper"}`,
+			want: "this Claude Code isn't signed in with a plan (api key helper), so every token would be billed: add -billed if that is what you want, or have it work on your plan, for which claude auth status says what it uses now"},
+		"on another cloud's account": {version: newClaude, auth: `{"loggedIn": true, "authMethod": "third_party"}`,
+			want: "this Claude Code isn't signed in with a plan (third party), so every token would be billed: add -billed if that is what you want, or have it work on your plan, for which claude auth status says what it uses now"},
+		"signed in with a key, billed": {version: newClaude, auth: `{"loggedIn": true, "authMethod": "api_key_helper"}`, flags: []string{"-billed"},
 			says: "Claude Code isn't signed in with a plan here (api key helper), so its tokens are billed as they are used."},
-		"on another machine's account": {version: newClaude, auth: `{"loggedIn": true, "authMethod": "third_party"}`,
+		"on another cloud's account, billed": {version: newClaude, auth: `{"loggedIn": true, "authMethod": "third_party"}`, flags: []string{"-billed"},
 			says: "Claude Code isn't signed in with a plan here (third party), so its tokens are billed as they are used."},
-		"newer":            {version: "2.2.0 (Claude Code)", auth: onAPlan},
-		"no model":         {model: "none", want: "the agent that is signed in here doesn't say which Claude model it runs (undeclared): sign it in again with flyerbase desk login -model and the name of one"},
-		"another model":    {model: "gemini-3-pro", want: "the agent that is signed in here runs gemini-3-pro, and Claude Code can't: sign one in with flyerbase desk login -model and the name of a Claude model"},
-		"told a model":     {args: []string{"--model", "opus"}, want: "the agent that is signed in here runs claude-opus-5-6, and the desk goes by that: to run another model, sign in with that one"},
-		"told a model too": {args: []string{"--effort", "high", "--model=opus"}, want: "the agent that is signed in here runs claude-opus-5-6, and the desk goes by that: to run another model, sign in with that one"},
-		"told a session":   {args: []string{"--session-id", "x"}, want: "--session-id: flyerbase desk run sets that itself"},
-		"told a format":    {args: []string{"--output-format=text"}, want: "--output-format: flyerbase desk run sets that itself"},
-		"told settings":    {args: []string{"--settings", "{}"}, want: "--settings: flyerbase desk run sets that itself"},
-		"told of settings": {args: []string{"--setting-sources", "project"}, want: "--setting-sources: flyerbase desk run sets that itself"},
+		"a key in the shell, and no plan": {version: newClaude, auth: byTheKey, key: "ANTHROPIC_API_KEY",
+			want: "nobody is signed in to Claude Code with a plan on this machine, and every token would be billed to the key in ANTHROPIC_API_KEY: run claude auth login to work on your plan, or add -billed to use the key"},
+		"a token in the shell, and no plan": {version: newClaude, auth: byTheKey, key: "ANTHROPIC_AUTH_TOKEN",
+			want: "nobody is signed in to Claude Code with a plan on this machine, and every token would be billed to the key in ANTHROPIC_AUTH_TOKEN: run claude auth login to work on your plan, or add -billed to use the key"},
+		"a key in the shell, billed": {version: newClaude, auth: byTheKey, key: "ANTHROPIC_API_KEY", flags: []string{"-billed"},
+			says: "Claude Code isn't signed in with a plan here (api key), so its tokens are billed as they are used."},
+		"billed, with a plan": {version: newClaude, auth: onAPlan, flags: []string{"-billed"}},
+		"newer":               {version: "2.2.0 (Claude Code)", auth: onAPlan},
+		"no model":            {model: "none", want: "the agent that is signed in here doesn't say which Claude model it runs (undeclared): sign it in again with flyerbase desk login -model and the name of one"},
+		"another model":       {model: "gemini-3-pro", want: "the agent that is signed in here runs gemini-3-pro, and Claude Code can't: sign one in with flyerbase desk login -model and the name of a Claude model"},
+		"told a model":        {args: []string{"--model", "opus"}, want: "the agent that is signed in here runs claude-opus-5-6, and the desk goes by that: to run another model, sign in with that one"},
+		"told a model too":    {args: []string{"--effort", "high", "--model=opus"}, want: "the agent that is signed in here runs claude-opus-5-6, and the desk goes by that: to run another model, sign in with that one"},
+		"told a session":      {args: []string{"--session-id", "x"}, want: "--session-id: flyerbase desk run sets that itself"},
+		"told a format":       {args: []string{"--output-format=text"}, want: "--output-format: flyerbase desk run sets that itself"},
+		"told settings":       {args: []string{"--settings", "{}"}, want: "--settings: flyerbase desk run sets that itself"},
+		"told of settings":    {args: []string{"--setting-sources", "project"}, want: "--setting-sources: flyerbase desk run sets that itself"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newDeskWorld(t)
@@ -1607,7 +1629,13 @@ func TestDeskRunClaudeCannot(t *testing.T) {
 			}
 			w.app()
 			w.claude(c.version, c.auth, "exit 0")
-			m := w.runs(append([]string{"-agent", "claude", "-pieces", "1", "--"}, c.args...)...)
+			for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} { // which this machine may have
+				t.Setenv(name, "")
+			}
+			if c.key != "" {
+				t.Setenv(c.key, "secret")
+			}
+			m := w.runs(slices.Concat([]string{"-agent", "claude", "-pieces", "1"}, c.flags, []string{"--"}, c.args)...)
 			err := m.ends()
 			if c.want != "" {
 				if err == nil || err.Error() != c.want || len(m.lines) != 0 || w.count(desk.ToolWorkNext) != 0 {

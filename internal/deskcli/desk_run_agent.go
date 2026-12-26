@@ -29,7 +29,13 @@ type agentCommand struct {
 	argv []string
 	// model is what Claude Code runs. It is empty for any other agent.
 	model string
+	// billed is whether Claude Code may work on anything but its person's plan.
+	billed bool
 }
+
+// keepsKeys is whether the agents don't get their person's API keys, since Claude Code
+// would have every token billed to one of those, also where it could work on their plan.
+func (a agentCommand) keepsKeys() bool { return a.model != "" && !a.billed }
 
 // briefArg stands for the file with what the agent is told, in a command of the
 // person's own.
@@ -164,13 +170,37 @@ func (r *runner) ready() error {
 	if json.Unmarshal([]byte(said), &auth) != nil {
 		return fmt.Errorf("claude auth status doesn't say whether Claude Code is signed in: %w", cmp.Or(err, errors.New(said)))
 	}
+	billed := slices.Contains([]string{"api_key", "api_key_helper", "third_party"}, auth.Method)
+	method := strings.ReplaceAll(auth.Method, "_", " ")
+	key := r.keptKey()
 	switch {
+	case !auth.LoggedIn && key != "":
+		return fmt.Errorf("nobody is signed in to Claude Code with a plan on this machine, and every token would be billed to the key in %s: run claude auth login to work on your plan, or add -billed to use the key", key)
 	case !auth.LoggedIn:
 		return errors.New("nobody is signed in to Claude Code on this machine: run claude auth login")
-	case slices.Contains([]string{"api_key", "api_key_helper", "third_party"}, auth.Method):
-		r.says("Claude Code isn't signed in with a plan here (%s), so its tokens are billed as they are used.", strings.ReplaceAll(auth.Method, "_", " "))
+	case billed && !r.agent.billed:
+		return fmt.Errorf("this Claude Code isn't signed in with a plan (%s), so every token would be billed: add -billed if that is what you want, or have it work on your plan, for which claude auth status says what it uses now", method)
+	case billed:
+		r.says("Claude Code isn't signed in with a plan here (%s), so its tokens are billed as they are used.", method)
+	case key != "":
+		r.says("Every token would be billed to the key in %s, so the agents don't get it. They work on your plan. With -billed they use the key.", key)
 	}
 	return nil
+}
+
+// keys are the variables of its person's environment whose key Claude Code prefers to
+// their plan when nobody is there to be asked, also if they have it for something else
+// (https://code.claude.com/docs/en/authentication#authentication-precedence).
+var keys = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
+
+// keptKey is the variable with a key that the agents don't get, if there is one.
+func (r *runner) keptKey() string {
+	for _, name := range keys {
+		if r.agent.keepsKeys() && os.Getenv(name) != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 // claudeVersion is the first Claude Code whose auto mode still works without a person
@@ -330,6 +360,9 @@ func (r *runner) agentEnv(dir, at string) []string {
 	var env []string
 	for _, v := range os.Environ() {
 		name, _, _ := strings.Cut(v, "=")
+		if r.agent.keepsKeys() && slices.Contains(keys, name) {
+			continue
+		}
 		if _, ours := set[name]; !ours && !slices.Contains(theirs, name) {
 			env = append(env, v)
 		}

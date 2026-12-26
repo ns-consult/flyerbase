@@ -91,6 +91,7 @@ func (d *deskCLI) keepWorking(args []string) error {
 	problem := set.String("problem", "", "the problem")
 	dir := set.String("dir", "", "the directory to work in: a new or an empty one, or that of an earlier run on the same problem")
 	preset := set.String("agent", "", "the agent to start: claude, for Claude Code. Without it, that is the command after --")
+	billed := set.Bool("billed", false, "let Claude Code use an API key or another cloud's account, to which every token is billed (default: only your plan)")
 	repo := set.String("repo", "", "where to clone the problem's repository from, if not from the address that the problem names")
 	pieces := set.Int("pieces", 0, "stop after this many pieces of work (default: go on until you stop it)")
 	background := set.Bool("background", false, "on a Mac, go on without this terminal, and begin again whenever you log in")
@@ -119,6 +120,8 @@ func (d *deskCLI) keepWorking(args []string) error {
 		return errors.New("-problem is required")
 	case *dir == "":
 		return errors.New("-dir is required")
+	case *billed && *preset == "":
+		return errors.New("-billed is for -agent claude: what the tokens of another agent cost is up to its own command")
 	case *background && *pieces > 0:
 		return errors.New("-pieces ends this after some work, and with -background it goes on: want one of them")
 	case *pieces < 0:
@@ -149,6 +152,7 @@ func (d *deskCLI) keepWorking(args []string) error {
 	if r.agent, err = agentToStart(*preset, set.Args(), r.sign.Model); err != nil {
 		return err
 	}
+	r.agent.billed = *billed
 	if r.dir, err = filepath.Abs(*dir); err != nil {
 		return err
 	}
