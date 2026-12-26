@@ -352,6 +352,12 @@ func (m *machine) ends() error {
 // saidAt is the time in front of each line that it prints.
 var saidAt = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d `)
 
+// elsewhere is what it says of work without a lease that an agent didn't get through with,
+// if one on this machine may have it again after so long.
+func (m *machine) elsewhere(after time.Duration) string {
+	return "Another agent can take that, and this machine again from " + m.w.clock().Add(after).Local().Format("2006-01-02 15:04") + "."
+}
+
 // says is the next line that it prints, without the time, and with DIR for its directory.
 func (m *machine) says() string {
 	m.t.Helper()
@@ -665,35 +671,35 @@ func TestDeskRunUnfinished(t *testing.T) {
 	w.questions()
 	began := w.clock()
 	m := w.runs("--", w.script(`case $PWD in *-change-t1/repo) `+strings.TrimSpace(handsIn)+` ;; esac`))
+	const unfinished = "The agent ended before it was through (under a minute). "
 	for _, c := range []struct{ kind, says string }{
-		{"tests-t2", "The agent ended before it was through (under a minute). Task t2 is back on the desk." + unread},
-		{"attack-t2", "The agent ended before it was through (under a minute). That goes to another agent." + unread},
+		{"tests-t2", unfinished + "Task t2 is back on the desk." + unread},
+		{"attack-t2", unfinished + m.elsewhere(15*time.Minute) + unread},
 		{"change-t1", "The agent handed t1 in (under a minute)."},
-		{"read-t1", "The agent ended before it was through (under a minute). That goes to another agent." + unread},
-		{"split-s0", "The agent ended before it was through (under a minute). That goes to another agent." + unread},
-		{"judge-t1", "The agent ended before it was through (under a minute). That goes to another agent." + unread},
+		{"read-t1", unfinished + m.elsewhere(15*time.Minute) + unread},
+		{"split-s0", unfinished + m.elsewhere(15*time.Minute) + unread},
+		{"judge-t1", unfinished + m.elsewhere(15*time.Minute) + unread},
 	} {
 		if dir := m.begins(); !strings.HasSuffix(dir, "-"+c.kind) {
 			t.Errorf("an agent works in %s, want one on %s", dir, c.kind)
 		}
 		m.saysThat(c.says)
 	}
-	const unfinished = "The agent ended before it was through (under a minute). That goes to another agent." + unread
 	for i, hours := range breaks {
 		at := m.breaks(3+i, hours)
 		if i == 0 {
 			m.saysThat(askedThere)
 		}
 		m.waitsUntil(at)
-		if m.begins(); i < len(breaks)-1 {
-			m.saysThat(unfinished)
+		if m.begins(); i < len(breaks)-1 { // all are the same reading, which the desk gives out whatever this machine wants
+			m.saysThat(unfinished + m.elsewhere([]time.Duration{time.Hour, 4 * time.Hour, 16 * time.Hour, 24 * time.Hour, 24 * time.Hour, 24 * time.Hour}[i]) + unread)
 		}
 	}
 	// One that comes to something ends that.
 	m.saysThat("The agent handed t1 in (under a minute).")
 	for range 3 {
 		m.begins()
-		m.saysThat(unfinished)
+		m.saysThat(unfinished + m.elsewhere(24*time.Hour) + unread)
 	}
 	m.breaks(3, 1)
 	m.saysThat(askedThere)
@@ -718,6 +724,65 @@ func TestDeskRunUnfinished(t *testing.T) {
 	}
 	if n := len(loadAtWork(w.config).Work); n != 0 {
 		t.Errorf("this machine still has %d pieces of work on its list", n)
+	}
+}
+
+// Often nobody else can do what an agent here didn't get through with: tests are for agents
+// on another model family than their writer's to attack. So the machine gets such work again
+// by itself, after a quarter of an hour and then after an hour, and does other work until
+// then.
+func TestDeskRunComesBack(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	w.app()
+	attacks := &given{}
+	w.work = func(n int) (string, error) {
+		switch in := w.lastCall().in.(desk.WorkIn); {
+		case len(in.Skip) == 0:
+			attacks.mu.Lock()
+			defer attacks.mu.Unlock()
+			attacks.at = append(attacks.at, w.clock())
+			return desk.WorkAttack, nil
+		case !slices.Equal(in.Skip, []string{"s-t2"}):
+			return "", fmt.Errorf("asked to pass over %q", in.Skip)
+		case n == 2:
+			return desk.WorkChange, nil
+		}
+		return "", fmt.Errorf("%w on problem pilot", desk.ErrNoWork)
+	}
+	w.last = func() desk.LastVisit {
+		switch attacks.count() {
+		case 1: // the change comes after it
+			return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"}
+		case 3:
+			return desk.LastVisit{Did: desk.DidAttack, Task: "t2"}
+		}
+		return desk.LastVisit{}
+	}
+	const (
+		ended = "The agent ended before it was through (under a minute). "
+		waits = "Waits for work. The desk says: no work for you on problem pilot."
+	)
+	m := w.runs("-pieces", "4", "--", w.script(`case $PWD in *-change-t1/repo) `+strings.TrimSpace(handsIn)+` ;; esac`))
+	m.begins()
+	m.saysThat(ended + m.elsewhere(15*time.Minute) + unread)
+	m.begins()
+	m.saysThat("The agent handed t1 in (under a minute).", waits)
+	for range 15 {
+		m.passes(time.Minute)
+	}
+	m.begins()
+	m.saysThat(ended+m.elsewhere(time.Hour)+unread, waits)
+	for range 60 {
+		m.passes(time.Minute)
+	}
+	m.begins()
+	m.saysThat("The agent attacked the tests of t2 (under a minute).")
+	if err := m.ends(); err != nil {
+		t.Error(err)
+	}
+	if at := attacks.nth(1); !attacks.nth(2).Equal(at.Add(15*time.Minute)) || !attacks.nth(3).Equal(at.Add(75*time.Minute)) {
+		t.Errorf("it got the attack at %s", attacks.at)
 	}
 }
 
@@ -912,7 +977,7 @@ func TestDeskRunStops(t *testing.T) {
 	// The desk may give some work at that very moment. No agent begins with it then.
 	for kind, says := range map[string]string{
 		desk.WorkChange: "Just now the desk gave task t1, to make its change. Task t1 is back on the desk.",
-		desk.WorkAttack: "Just now the desk gave the tests of task t2, to attack them. That goes to another agent.",
+		desk.WorkAttack: "Just now the desk gave the tests of task t2, to attack them. No agent began with that.",
 	} {
 		t.Run("as it gets some "+kind, func(t *testing.T) {
 			w := world(t)
@@ -1090,7 +1155,7 @@ func TestDeskRunTakesTooLong(t *testing.T) {
 		m := w.runs("-pieces", "1", "-tokens", c.limit, "--", w.script(isTried(step(1, 1500))+"trap 'exit "+c.exits+"' INT\n"+untilItGoes))
 		appears(t, m.begins(), "began")
 		m.passes(2 * time.Hour)
-		m.saysThat("The agent was stopped, since it was at it for 2h0m (" + c.took + "). That goes to another agent." + unread)
+		m.saysThat("The agent was stopped, since it was at it for 2h0m (" + c.took + "). " + m.elsewhere(15*time.Minute) + unread)
 		if err := m.ends(); err != nil {
 			t.Error(err)
 		}
@@ -1126,7 +1191,7 @@ func TestDeskRunWithoutTheDesk(t *testing.T) {
 	w.down(false)
 	m.passes(blindly)
 	m.begins()
-	m.saysThat("The agent ended before it was through (under a minute). That goes to another agent." + unread)
+	m.saysThat("The agent ended before it was through (under a minute). " + m.elsewhere(15*time.Minute) + unread)
 	m.says() // that the desk doesn't answer
 	w.down(false)
 	m.passes(blindly)

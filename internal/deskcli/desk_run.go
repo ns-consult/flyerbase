@@ -72,8 +72,16 @@ type runner struct {
 	inBackground bool
 	// state is what it says about itself to the other commands.
 	state runState
-	// skip is what the desk is to pass over, since an agent couldn't do it.
-	skip []string
+	// skipped is work without a lease that an agent here didn't get through with.
+	skipped []skippedWork
+}
+
+// skippedWork is what the desk is to pass over until then, since so many agents here
+// didn't get through with it, one after the other.
+type skippedWork struct {
+	id     string
+	agents int
+	until  time.Time
 }
 
 // keepWorking waits for work on a problem and starts an agent for each piece of it, one
@@ -279,7 +287,11 @@ func (r *runner) untouched(o desk.WorkOut) {
 	if err != nil {
 		return
 	}
-	if back := r.unfinished(r.d, u, nil, desk.WhyStopped, "The machine that got it was about to stop, so no agent began with it."); back != "" {
+	back := "No agent began with that."
+	if u.lease.Task != "" {
+		back = r.unfinished(r.d, u, nil, desk.WhyStopped, "The machine that got it was about to stop, so no agent began with it.")
+	}
+	if back != "" {
 		r.says("Just now the desk gave %s. %s", u.has(), back)
 	}
 }
@@ -289,7 +301,7 @@ func (r *runner) untouched(o desk.WorkOut) {
 func (r *runner) next(wait time.Duration) (desk.WorkOut, error) {
 	for {
 		// The problem's owner can raise its budget, and nobody has to start this again then.
-		o, err := r.d.nextWork(r.config, desk.WorkIn{Problem: r.problem.ID, Files: true, Kinds: slices.Clone(r.only), Skip: r.skip}, wait, desk.ErrOverBudget)
+		o, err := r.d.nextWork(r.config, desk.WorkIn{Problem: r.problem.ID, Files: true, Kinds: slices.Clone(r.only)}, r.skips, wait, desk.ErrOverBudget)
 		switch {
 		case err == nil || r.soon.Err() != nil:
 			return o, err
@@ -571,8 +583,7 @@ func (r *runner) unfinished(as *deskCLI, u unit, cant error, why, note string) s
 	case cant != nil:
 		return "This machine may get that again."
 	default:
-		r.skip = append(r.skip, u.id)
-		return "That goes to another agent."
+		return "Another agent can take that, and this machine again from " + clockTime(r.skip(u.id)) + "."
 	}
 	task, in := printable(u.task, false), desk.ReleaseIn{Task: u.task, Why: why, Note: note, Tokens: as.tookInAll(r.config, u.key, 0)}
 	ctx, cancel := context.WithTimeout(context.Background(), callTime)
@@ -591,6 +602,33 @@ func (r *runner) unfinished(as *deskCLI, u unit, cant error, why, note string) s
 		return ""
 	}
 	return "Task " + task + " is back on the desk once its lease has lapsed, since the desk can't be told now (" + printable(err.Error(), false) + ")."
+}
+
+// skip has the desk pass over work that an agent here didn't get through with, and says
+// until when. There may be nobody else who can do it: tests are for agents on another
+// model family than their writer's to attack, for one.
+func (r *runner) skip(id string) time.Time {
+	i := slices.IndexFunc(r.skipped, func(w skippedWork) bool { return w.id == id })
+	if i < 0 {
+		i = len(r.skipped)
+		r.skipped = append(r.skipped, skippedWork{id: id})
+	}
+	w := &r.skipped[i]
+	rest := min(leftFor<<(2*min(w.agents, 4)), longBreak)
+	w.agents++
+	w.until = r.d.now().Round(0).Add(rest) // by the clock on the wall
+	return w.until
+}
+
+// skips is what the desk is to pass over now.
+func (r *runner) skips() []string {
+	var ids []string
+	for _, w := range r.skipped {
+		if r.d.now().Before(w.until) {
+			ids = append(ids, w.id)
+		}
+	}
+	return ids
 }
 
 // lastDid is what the desk last saw the agent do, if that was on this task.

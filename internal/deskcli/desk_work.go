@@ -50,7 +50,7 @@ func (d *deskCLI) work(args []string) error {
 		return err
 	}
 	in.Problem, in.Files = *problem, *dir != ""
-	o, err := d.nextWork(path, in, *wait)
+	o, err := d.nextWork(path, in, nil, *wait)
 	if err != nil {
 		return err
 	}
@@ -133,14 +133,19 @@ func (d *deskCLI) tookWork(o desk.WorkOut, dir, config string, says bool) error 
 
 // nextWork asks the desk for any kind of work, and waits up to wait for some, also while
 // the desk refuses for one of these other reasons.
-func (d *deskCLI) nextWork(path string, in desk.WorkIn, wait time.Duration, others ...error) (desk.WorkOut, error) {
+func (d *deskCLI) nextWork(path string, in desk.WorkIn, skips func() []string, wait time.Duration, others ...error) (desk.WorkOut, error) {
 	whatever := len(in.Kinds) == 0
 	if whatever {
 		in.Kinds = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkChange, desk.WorkTests}
 	}
 	ask := func() (desk.WorkOut, error) {
 		return await[desk.WorkOut](d, path, "", wait, awaited{what: "some work", tool: desk.ToolWorkNext, problem: in.Problem,
-			in: func(until time.Time) any { in.Until = until; return in },
+			in: func(until time.Time) any {
+				if in.Until = until; skips != nil {
+					in.Skip = skips()
+				}
+				return in
+			},
 			// A task may get tests to attack wherever it stands.
 			mayBe:   func(desk.FeedTask) bool { return true },
 			noneYet: append([]error{desk.ErrNoWork}, others...)})

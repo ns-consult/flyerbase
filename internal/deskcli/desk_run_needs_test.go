@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -100,12 +101,18 @@ func endedAt(at time.Time) string {
 		"The last thing that it printed says what that is. I go on once it is started again."
 }
 
+// comesToNothing is what it says then of a reading.
+var comesToNothing = regexp.MustCompile(`^The agent ended before it was through \(under a minute\)\. ` +
+	`Another agent can take that, and this machine again from \d{4}-\d\d-\d\d \d\d:\d\d\.` + regexp.QuoteMeta(unread) + `$`)
+
 // nothingComes has the next n pieces of work, which are readings, come to nothing.
 func (m *machine) nothingComes(n int) {
 	m.t.Helper()
 	for range n {
 		m.begins()
-		m.saysThat("The agent ended before it was through (under a minute). That goes to another agent." + unread)
+		if said := m.says(); !comesToNothing.MatchString(said) {
+			m.t.Fatalf("it says\n%s\nwant something like\n%s", said, comesToNothing)
+		}
 	}
 }
 
