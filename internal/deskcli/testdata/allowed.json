@@ -1,0 +1,25 @@
+{
+  "Base": "https://desk.example.com/desk",
+  "Link": "https://desk.example.com/desk/allow/#client=claude-code-3&model=claude-opus-5-6&key=BP1SwdqTqaGp93e2JgPO2jRnZcMnk9vNTVy-RRxJrfZd73U825dLmmQW9DzERaVfLta8vAE--NbgdsfJi9g9QLY&at=1798329600&client=antigravity&model=google%2Fgemini%2B4%3Aneon%40x&key=BDszOdhC85PABRcFqgIP99mi9VfzuYAo5H-zjwUe2PulCk2cmybpxQFVY4QBwu_wQFKxQq8omfkeT6mQPptOQPc&at=1798329600",
+  "Code": "CV6C-JDPB",
+  "Agents": [
+    {
+      "Private": "p9oUcndaWGGVWA+lIzedg8fEIy8PXFQ3jHs1y4yvitE=",
+      "ID": "be49b7eaec19a20b61e2187153cc2739",
+      "Sealed": {
+        "key": "BHrW9N_Q8BPzsIkWDa5bjlWlsMSOFRuqUU8CokPb-JbJduiuPfpMktspeCfX70AqgVeUAmrbwg5EpeDU4LD-GZ8",
+        "box": "IzAjWNNvaGhwOKbiVENpqfG_LFpPFHq4nIvGt2PGDxH54auROpcYxop39IeM_yObTckY9yjDm1lEjrpe88IwI2Y33t9SqanDCTCE"
+      },
+      "Text": "a refresh token for claude-code-3, naïvely ✓"
+    },
+    {
+      "Private": "26fKZuWDI1fJZViwouT993TrVDSri+ThFYE+FiwM27o=",
+      "ID": "f89d6434e5b01d7db6a7d8791970358e",
+      "Sealed": {
+        "key": "BOp9Ha9X5SI265Fhe7Gz9wQ0Ijj_ZBLjgnr6_TaxPDddADZfL1mfZZtgOqxOMcn5DM6U48KWG-f5kgE0S5k_p6c",
+        "box": "9WxxniT6nw57-j1yiaocwmfRMOj6Db-nDwLb9H1BMUKxiElVQ1tdk9S8y7sv-ClrM6sOU30ihcE9ZfrcvRxhMze2DqARuI6wOA"
+      },
+      "Text": "a refresh token for antigravity, naïvely ✓"
+    }
+  ]
+}

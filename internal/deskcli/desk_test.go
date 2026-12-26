@@ -139,7 +139,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		TTL: 15 * time.Minute, RefreshTTL: time.Hour, Now: w.clock}
 	w.ci = ciPlatform(t, w.clock)
 	svc := &auth.Service{Project: "acme", Env: "dev", Issuer: w.issuer, Dir: dir, Config: &auth.Config{
-		Clients: []auth.Client{{Name: "claude-code"}, {Name: "antigravity"}},
+		Clients: []auth.Client{{Name: "claude-code"}, {Name: "antigravity"}, {Name: "claude-code-3"}, {Name: "claude-code-4"}},
 		Agents: []auth.Agent{{Name: "planner", Revision: "claude-planner-1", Workload: ciMain,
 			Scopes: []string{"problems:read", "problems:spec", "problems:plan"}}},
 	}, Upstream: &auth.Verifier{Now: w.clock, Upstreams: []auth.Upstream{{Issuer: w.ci.URL, Audience: w.ci.Audience, Kind: auth.KindWorkload}}}}

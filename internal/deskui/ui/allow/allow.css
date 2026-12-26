@@ -1,0 +1,13 @@
+/* The page that signs in an agent on another machine. People open it on a phone. */
+main { max-width: 640px; }
+.asks { list-style: none; gap: 0; padding: 4px 20px; }
+.asks li { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; padding: 9px 0; }
+.asks li + li { border-top: 1px solid var(--line); }
+.asks b { font-size: 17px; }
+.asks .how { margin-left: auto; font-weight: 600; }
+.how.in { color: var(--ok); }
+.how.failed { flex-basis: 100%; margin: 0; color: var(--bad); font-weight: 500; }
+.allowcode { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 26px; line-height: 1.3; font-weight: 700; letter-spacing: 2px; }
+.means { padding-left: 38px; }
+.btn.allow { width: 100%; min-height: 54px; justify-content: center; font-size: 18px; border-radius: 12px; }
+@media (max-width: 600px) { main { padding-top: 18px; gap: 16px; } h1 { font-size: 24px; } }

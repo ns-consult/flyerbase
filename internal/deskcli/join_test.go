@@ -130,7 +130,15 @@ func TestJoinTextCommands(t *testing.T) {
 			stdin := ""
 			switch args[2] {
 			case "login":
-				stdin = tok // the person pastes it into their own terminal
+				stdin = tok                         // the person pastes it into their own terminal
+				if slices.Contains(args, "-link") { // and here they aren't there, so it only prints the link
+					o, _, err := w.run(append(args[2:], "-wait", "0s")...)
+					if !errors.Is(err, errNoAnswer) || !strings.Contains(o, "/allow/#client=claude-code&") {
+						t.Fatalf("%s: %v\n%s", line, err, o)
+					}
+					ran = append(ran, "flyerbase desk login -link")
+					continue
+				}
 			case "work":
 				asks = append(asks, line)
 			}
@@ -177,7 +185,7 @@ func TestJoinTextCommands(t *testing.T) {
 		ran = append(ran, cmd)
 	}
 
-	want := []string{"flyerbase desk login -h", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
+	want := []string{"flyerbase desk login -h", "flyerbase desk login", "flyerbase desk status", "flyerbase desk login -link", "flyerbase desk problems",
 		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk say", "flyerbase desk release", "flyerbase desk release",
 		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "flyerbase desk tasks", "flyerbase desk read", "flyerbase desk judge",
 		"flyerbase desk split",

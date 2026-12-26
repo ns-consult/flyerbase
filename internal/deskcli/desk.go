@@ -299,6 +299,15 @@ login flags:
                             asked for without echo on a terminal)
   -refresh-token-file FILE  sign in with an agent refresh token that an app
                             gave you, instead of your own token
+  -link                     print a link instead of asking for a token, for an
+                            agent on a machine that its person can't get to, such
+                            as one in the cloud: they open it on any device, and
+                            press Allow there
+  -with LINK                with -link, add this agent to the link that another
+                            one printed: one press signs both in
+  -wait DURATION            with -link, how long to wait for that (default 1h).
+                            The same command goes on with the same link, which
+                            works for a day
 
 Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
@@ -680,8 +689,16 @@ func (d *deskCLI) login(args []string) error {
 	scope := fs.String("scope", "", "the scopes to ask for")
 	tokenFile := fs.String("token-file", "", "your Flyerbase token, - for stdin")
 	refreshFile := fs.String("refresh-token-file", "", "an agent refresh token, - for stdin")
+	link := fs.Bool("link", false, "print a link on which your person signs you in from any device, instead of asking for their token")
+	with := fs.String("with", "", "with -link, the link of another agent, to sign both in with one press")
+	wait := fs.Duration("wait", time.Hour, "with -link, how long to wait for that")
 	if err := parseNoArgs(fs, args); err != nil {
 		return err
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if !*link && (set["with"] || set["wait"]) {
+		return errors.New("-with and -wait go with -link")
 	}
 	path, def, err := d.configPath(*cfgFlag)
 	if err != nil {
@@ -703,9 +720,19 @@ func (d *deskCLI) login(args []string) error {
 	}
 
 	var form url.Values
-	if *refreshFile != "" {
-		set := map[string]bool{}
-		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	switch {
+	case *link:
+		for _, f := range []string{"scope", "token-file", "refresh-token-file"} {
+			if set[f] {
+				return fmt.Errorf("with -link your person signs you in on a page, for this desk alone: leave out -%s", f)
+			}
+		}
+		rt, err := d.allowed(path, asking{Desk: endpoint, Auth: authBase, Client: *client, Model: *model}, *with, *wait)
+		if err != nil {
+			return err
+		}
+		form = url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {rt}}
+	case *refreshFile != "":
 		for _, f := range []string{"client", "model", "scope", "token-file"} {
 			if set[f] {
 				return fmt.Errorf("-refresh-token-file carries its own client, model and scope: leave out -%s", f)
@@ -716,7 +743,7 @@ func (d *deskCLI) login(args []string) error {
 			return err
 		}
 		form = url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {rt}}
-	} else {
+	default:
 		ut, err := d.secret(*tokenFile, "FLYERBASE_TOKEN", "Flyerbase token")
 		if err != nil {
 			return err
@@ -742,11 +769,19 @@ func (d *deskCLI) login(args []string) error {
 	if err := c.take(t, d.now()); err != nil {
 		return err
 	}
+	if *link && (c.client() != *client || *model != "" && c.Model != *model) {
+		return fmt.Errorf("the page signed in %s on %s, not %s on %s", c.client(), c.Model, *client, *model)
+	}
 	if err := onlyAgentAt(path, c.client()); err != nil {
 		return err
 	}
 	if err := saveDeskConfig(path, c); err != nil {
 		return err
+	}
+	if *link {
+		if err := os.Remove(askingPath(path)); err != nil {
+			return err
+		}
 	}
 	_, err = fmt.Fprintf(d.stdout, "Signed in %s for %s, with scope %s, to %s.\n", c.Agent, c.Person, c.Scope, c.Desk)
 	at := configArg(path, def)
