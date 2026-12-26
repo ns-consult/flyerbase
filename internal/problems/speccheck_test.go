@@ -659,21 +659,24 @@ func TestMapClauses(t *testing.T) {
 }
 
 func TestRateRisk(t *testing.T) {
-	files := []string{"go.mod", "internal/auth/token.go", "internal/auth/keys.go", "internal/desk/desk.go",
+	files := []string{"go.mod", "internal/auth/token.go", "internal/auth/keys.go", "internal/query/query.go",
 		"examples/problems/rules/tasks.cedar", "deploy/charts/env/values.yaml", "internal/erasure/worker.go",
-		"internal/auth/a.go", "internal/auth/b.go"}
+		"internal/auth/a.go", "internal/auth/b.go", "web/package.json"}
 	for _, c := range []struct {
 		allowed []string
 		areas   string
 		reason  string
 	}{
-		{[]string{"internal/desk/**"}, "", ""},
+		{[]string{"internal/query/**"}, "", ""},
+		{[]string{"internal/desk/**"}, "checks", "internal/desk/** reaches checks: internal/desk"},
 		{[]string{"internal/**"}, "auth,erasure", "internal/** reaches auth: internal/auth/a.go, internal/auth/b.go, internal/auth/keys.go and 1 more"},
 		{[]string{"internal/auth/token.go"}, "auth", "internal/auth/token.go reaches auth: internal/auth/token.go"},
 		{[]string{"internal/authn/**"}, "auth", "internal/authn/** reaches auth: internal/authn"},
 		{[]string{"examples/**"}, "rules", "examples/** reaches rules: examples/problems/rules/tasks.cedar"},
 		{[]string{"**/*.tf"}, "infrastructure", "**/*.tf reaches infrastructure: x.tf"},
-		{[]string{"go.mod", "internal/desk/**"}, "dependencies", "go.mod reaches dependencies: go.mod"},
+		{[]string{"go.mod", "internal/query/**"}, "dependencies", "go.mod reaches dependencies: go.mod"},
+		{[]string{"web/*.js"}, "", ""},
+		{[]string{"web/**"}, "dependencies", "web/** reaches dependencies: web/package.json"},
 		{[]string{"**"}, "auth,rules,erasure,deploy,dependencies", ""},
 	} {
 		r := rateRisk(c.allowed, files)

@@ -231,6 +231,10 @@ type Change struct {
 	Gap   *Gap                    `json:"gap,omitempty"`
 	// Drops are the repository's own tests that go away with it.
 	Drops []Dropped `json:"drops,omitempty"`
+	// Touches are the areas where a mistake does the most harm that it changes
+	// something in, such as sign-in or deployment, by the paths of its files.
+	// Whoever approves it looks there for themselves: it stops nothing.
+	Touches []problems.Touch `json:"touches,omitempty"`
 	// Coverage is how much of its new code the tests run, and ReadFirst the
 	// places in it where a review starts.
 	Coverage  *problems.Coverage `json:"coverage,omitempty"`
@@ -344,7 +348,7 @@ func (b *board) change(ts TaskStatus) Change {
 		Approved: b.approved[id], TakenBack: b.takenBack[id]}
 	var body problems.Verdict
 	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
-		c.Base, c.Head = body.Base, body.Head
+		c.Base, c.Head, c.Touches = body.Base, body.Head, body.Touches()
 	}
 	if l, err := problems.Parse(SpecFile, []byte(str(b.specs[ts.Spec].Data, "body"))); err == nil {
 		c.Says, c.Objective, c.Tests = l.Spec.Says, l.Spec.Brief.Objective, l.Spec.Tests.MustPass

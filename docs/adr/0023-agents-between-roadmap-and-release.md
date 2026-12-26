@@ -50,7 +50,8 @@ What lies between them runs without one.
 - **A person approves a release.** One request is always up to date. For each
   change in beta it says in plain words what is new, shows it before and after,
   and names the wrong fixes that its tests are known to let through and the
-  lines to look at first. The person approves all of it or picks what goes to
+  lines to look at first. The few that touch sign-in, access rules, deployment or
+  another part where a mistake does the most harm stand out (#787). The person approves all of it or picks what goes to
   main, and what they turn down goes back to the agents (#669, #670, #672).
 - **What they approve goes to main by itself**, where a repository lets the job that
   builds beta push there. The person approves on the problem's page, and the yes is for

@@ -23,7 +23,7 @@ func (d *deskCLI) read(args []string) error {
 	handin := set.String("handin", "", "the hand-in that you have read, to say what you found")
 	text := set.String("text", "", "what you looked at, what you tried and what came of it, in a few sentences")
 	file := set.String("file", "", "read the text from this file, or from standard input for -")
-	objects := set.Bool("objects", false, "the change doesn't do what its task asks for, or breaks something")
+	objects := set.Bool("objects", false, "the change doesn't do what its task asks for, breaks something or does harm that nobody asked for")
 	specFile := set.String("spec", "", "with -objects, the task's spec file with tests of yours added that show what is wrong")
 	tokens := set.Int64("tokens", 0, "the tokens that you have spent on reading it, by your own count, unless this can count them itself")
 	in := desk.ReadNextIn{}
@@ -137,7 +137,7 @@ This gets the change, in a clone of the repository, and shows it:
 
 Then say what you found:
   flyerbase desk read -problem %[2]s -handin %[10]s -text 'WHAT YOU FOUND'%[11]s
-Add -objects if it doesn't do what the task asks for, or breaks something.
+Add -objects if it doesn't do what the task asks for, breaks something or does harm that nobody asked for.
 `, printable(c.Task, false), printable(c.Problem, false), c.Waiting, plural(c.Waiting, "change waits", "changes wait"),
 		printable(o.Brief, true), printable(o.Then, true), wrote, printable(c.Base, false), printable(c.Head, false), printable(c.Handin, false), config); err != nil {
 		return err

@@ -208,11 +208,12 @@ whoever made them:
   read       -problem P -handin H -text TEXT | -file FILE [-objects]
              [-spec FILE] [-tokens N]: say what you found in it, for the
              person who decides whether it goes out. -objects says that it
-             doesn't do what its task asks for, or breaks something. It
-             stands beside the change and stops nothing, and nobody changes
-             it afterwards. -spec brings a test that shows what is wrong: the
-             task's spec file with your test added, which the checker runs on
-             the change. -file - reads the text from standard input
+             doesn't do what its task asks for, breaks something or does harm
+             that nobody asked for. It stands beside the change and stops
+             nothing, and nobody changes it afterwards. -spec brings a test
+             that shows what is wrong: the task's spec file with your test
+             added, which the checker runs on the change. -file - reads the
+             text from standard input
 
 Judging an objection to such a change, for an agent on a model of another
 family than whoever objected:

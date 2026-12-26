@@ -389,8 +389,8 @@ it.
    `devDependencies`, `optionalDependencies`, `peerDependencies`, `overrides`
    or `resolutions` that the spec doesn't name. A file that no longer parses
    fails the gate. Lock files aren't read: keep them out of `allowedPaths`
-   unless the task is to change dependencies. Still nothing the hand-in
-   brought has run.
+   unless the task is to change dependencies. Where it passes, it names what the
+   hand-in adds or changes. Still nothing the hand-in brought has run.
 4. The locked test files are written into the checkout, over the hand-in's
    copies and without following a symlink on the way.
 5. **must-pass**: each must-pass test reports passed. A failure, a skip, a
@@ -1138,11 +1138,10 @@ on top of `-base`. The check runs the change twice, after the fakes, and the car
 in `against` whether it fails the version's tests each time, and which.
 
 The card maps each done-when clause to its tests, and rates the allowed
-paths' risk: high when a hand-in could change auth, rules, erasure, billing,
-deploy, infrastructure or dependency files (`go.mod`, `go.sum`), judged
-from the files at the base and the files the paths allow creating. A
-high-risk card is read test by test; low-risk cards can be confirmed
-together.
+paths' risk: high when a hand-in could change something in one of the [areas
+below](#where-a-mistake-does-the-most-harm), judged from the files at the base
+and the files the paths allow creating. A high-risk card is read test by test;
+low-risk cards can be confirmed together.
 
 Each finding comes with a one-line suggested fix:
 
@@ -1195,6 +1194,33 @@ findings (1 of 1 block the lock):
 
 Exit status 0 means the spec can be locked, 3 that a finding blocks the
 lock, and 1 that the checks couldn't run.
+
+### Where a mistake does the most harm
+
+In some parts of a repository a wrong change does more harm than in others. A card
+rates a spec by which of them its hand-ins may change, and a person who locks its tests
+reads them one by one. Where [the problem's rules lock them](#locks-without-a-person),
+no person does. So whoever approves a release is told which changes touch one of these
+parts, and where, to look there for themselves: in
+[`desk_changes`](#what-a-release-would-bring), on [the release
+page](#the-release-page) and in [the release request](#keeping-the-branch). The [agent
+that reads the change](#another-agent-reads-each-change) is told as well.
+
+| Area | What it is | Files |
+|---|---|---|
+| `auth` | sign-in and secrets | in a directory called `auth`, `authn`, `authz`, `identity`, `secrets` or `crypto`, or whose name ends in `auth` |
+| `rules` | access rules | in a directory called `rules` or `policies`; Cedar and Rego files |
+| `erasure` | erasure of personal data | in a directory called `erasure` |
+| `billing` | billing and budgets | in a directory called `billing`, `budget`, `budgets` or `modelgw` |
+| `database` | the database's structure | in a directory called `migrations`; SQL files |
+| `checks` | how changes are checked and released | `problems/`, the setup of a CI, and in this repository the checker, the desk and what keeps the branch |
+| `scripts` | scripts that builds and the CI run | `hack/` and `scripts/`; shell scripts and makefiles |
+| `deploy` | deployment | `deploy/`; in a directory called `charts` or `argocd`; Dockerfiles |
+| `infrastructure` | infrastructure | `infra/`; in a directory called `terraform`; Terraform files |
+| `dependencies` | dependencies | what names a module or package to use, or its version, such as `go.mod`, `package.json` and their lock files |
+
+This goes by the paths alone. A change can do as much harm elsewhere, and the list says
+nothing about that. Tests and Markdown files don't count.
 
 ## The desk
 
@@ -2784,9 +2810,10 @@ release or a revert there, when the two conflict, and when nothing is on it,
 which takes no test. Otherwise it follows once it is 6 hours old.
 
 **The release request** has a box for each change. It says what the change is for,
-shows it [before and after](#showing-what-a-change-does), names the tests that [go
-away](#a-test-file-that-the-repository-has-already) with it and the wrong fixes that
-its tests are known to miss, and says what [an agent
+shows it [before and after](#showing-what-a-change-does), names the parts where [a
+mistake does the most harm](#where-a-mistake-does-the-most-harm) that it touches, the
+tests that [go away](#a-test-file-that-the-repository-has-already) with it and the wrong
+fixes that its tests are known to miss, and says what [an agent
 found](#another-agent-reads-each-change) that read it. It links to the CI's run on exactly
 what it brings, because GitHub
 [shows no run that a job started](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
@@ -2888,6 +2915,7 @@ t5  Merge masks keep the fields they don't name
   A merge changes the fields its mask names, and leaves the others as they were.
   - A field that the mask doesn't name keeps its value.
   Passed: ./internal/store TestMergeMask
+  It changes access rules, so look there yourself: rules/merges.cedar
   The tests run 41 of its 48 new statements.
   Look at first:
     internal/store/merge.go:88  compares with 64
@@ -2925,6 +2953,10 @@ Each change has:
 - the repository's own tests that [go away with
   it](#a-test-file-that-the-repository-has-already) (`drops`): for each file its `path`,
   the `tests`, and `why`;
+- where it changes something that [a mistake does the most harm
+  in](#where-a-mistake-does-the-most-harm) (`touches`): for each `area` what that is
+  about (`words`), the first 20 `files` and how many `more` there are, and for
+  dependencies `what` it adds or changes;
 - how much of its new code the tests run (`coverage`), and
   [where a review starts](#what-a-reviewer-reads-first) (`readFirst`);
 - what [agents found that read it](#another-agent-reads-each-change) (`readings`).
@@ -2982,9 +3014,9 @@ pass `-yes`. `-all` is every change that waits for a yes. It takes your own toke
   say so as well, not only the desk.
 - **It is for what you saw.** A change's `view` stands for its hand-in, the changes
   that it doesn't merge without, the wrong fixes that its tests are known to let
-  through, and what agents found that read it. `desk_approve` wants it back with each
-  change. If there is something new to see on one of them, it approves none and says
-  which one to look at again.
+  through, [what it touches](#where-a-mistake-does-the-most-harm), and what agents found
+  that read it. `desk_approve` wants it back with each change. If there is something new
+  to see on one of them, it approves none and says which one to look at again.
 - **It holds for that hand-in from then on**, whatever else the main branch has by the
   time that the change gets there. What an agent finds later doesn't take it back. But
   a change that is [turned down](#turning-a-hand-in-down) goes back to the agents all
@@ -3066,7 +3098,10 @@ agent reads each change that passed, before a person decides about it
   owner or another of them made.
 - **It looks for what the tests don't see.** Does the change do what the task asks
   for, also where no test looks? Is it wrong in the way of one of the wrong fixes
-  that are known to pass? Does it break something else?
+  that are known to pass? Does it break something else? Does it do anything that
+  nobody asked for, such as letting somebody in, or bringing in somebody else's code?
+  Where it touches a part that [a mistake does the most harm
+  in](#where-a-mistake-does-the-most-harm), the agent reads every line of that.
 - **What it finds stops nothing by itself.** The agent says it once, for a person who
   won't read the code, and whether it objects. That stands beside the change for
   everyone who can read the problem: in [the release request](#keeping-the-branch), in
@@ -3101,8 +3136,9 @@ flyerbase desk read -problem roadmap -handin t5-1798053720481093655 \
   -text "I merged with an empty mask and with one that names a field twice. The other fields stayed."
 ```
 
-`-objects` says that the change doesn't do what its task asks for, or breaks
-something. `-skip HAND-IN` passes over one that the agent couldn't read.
+`-objects` says that the change doesn't do what its task asks for, breaks something or
+does harm that nobody asked for. `-skip HAND-IN` passes over one that the agent couldn't
+read.
 
 ### An objection with a test
 

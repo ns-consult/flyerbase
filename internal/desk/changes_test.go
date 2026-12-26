@@ -283,7 +283,8 @@ func TestChangesLinkToTheirRelease(t *testing.T) {
 }
 
 // Whoever approves a change gets what its locked spec has for them: a sentence, and what
-// a test printed before the change and with it.
+// a test printed before the change and with it. They get told too where it changes
+// something that a mistake does the most harm in, and so does the agent that reads it.
 func TestChangesShowWhatTheyDo(t *testing.T) {
 	w := newWorld(t)
 	body := strings.Replace(specBody("p1", "t2"), "  brief:\n", `  says: Every number comes out twice as large.
@@ -310,7 +311,12 @@ func TestChangesShowWhatTheyDo(t *testing.T) {
 	w.advance(5 * time.Minute)
 	l := w.next(alice)
 	id := w.handIn(asAlice, alice, l, "https://github.com/o/r/pull/7")
-	v, err := json.Marshal(problems.Verdict{Task: "t2", Passed: true, Base: passedBase, Head: passedHead, Demo: &problems.Shown{Result: "pass", Printed: "6\n<b>", Cut: true}})
+	verdict := problems.Verdict{Task: "t2", Passed: true, Base: passedBase, Head: passedHead, Demo: &problems.Shown{Result: "pass", Printed: "6\n<b>", Cut: true},
+		Gates: []problems.Gate{{Name: problems.GateDependencies, Passed: true, Detail: "go.mod adds example.org/a\nv1"}}}
+	for _, p := range []string{"calc/calc.go", "calc/calc_test.go", "go.mod", "rules/a.cedar", "rules/b.cedar"} {
+		verdict.Patch.Changed = append(verdict.Patch.Changed, problems.Change{Path: p, Status: "M"})
+	}
+	v, err := json.Marshal(verdict)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,8 +332,22 @@ func TestChangesShowWhatTheyDo(t *testing.T) {
 			t.Errorf("%s: %s", how, mustJSON(t, got))
 		}
 	}
-	if s := mustJSON(t, over); !strings.Contains(s, `"before":{"result":"fail","printed":"3"}`) {
+	if s := mustJSON(t, over); !strings.Contains(s, `"before":{"result":"fail","printed":"3"}`) ||
+		!strings.Contains(s, `"touches":[{"area":"rules","words":"access rules","files":["rules/a.cedar","rules/b.cedar"]},{"area":"dependencies","words":"dependencies","files":["go.mod"],"what":"go.mod adds example.org/a\nv1"}]`) {
 		t.Errorf("as JSON it is %s", s)
+	}
+
+	b, err := w.desk.Brief(context.Background(), as(w.url, asOlivia), "p1", "t2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := ToRead{brief: b, change: over.Changes[0]}
+	if text, want := r.Render(), "\nWhere a mistake does the most harm, it changes:\n- access rules: rules/a.cedar, rules/b.cedar\n- dependencies: go.mod. go.mod adds example.org/a\n    v1\n"; !strings.Contains(text, want) {
+		t.Errorf("the brief doesn't say\n%s\nbut\n%s", want, text)
+	}
+	r.change.Touches = nil
+	if text := r.Render(); strings.Contains(text, "most harm") {
+		t.Errorf("of a change that touches nothing of the kind the brief says\n%s", text)
 	}
 }
 
