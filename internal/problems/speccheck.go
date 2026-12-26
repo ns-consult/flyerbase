@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -21,7 +23,11 @@ const (
 	MaxRuns     = 10
 )
 
-// Kinds of finding on a lock card. The first nine block the lock; the rest
+// MinFakes is how many fakes it takes to say something about a spec's tests. Fewer can
+// each be off for a reason of their own.
+const MinFakes = 3
+
+// Kinds of finding on a lock card. The first ten block the lock; the rest
 // are for the person confirming it to weigh.
 const (
 	FindNoSuchTest     = "no-such-test"
@@ -33,6 +39,7 @@ const (
 	FindFakePasses     = "fake-passes"
 	FindSameFamily     = "same-family"
 	FindTakesPlace     = "takes-a-place"
+	FindNeverRuns      = "never-runs"
 	FindSkipsOnBase    = "skips-on-base"
 	FindNoBuildOnBase  = "no-build-on-base"
 	FindUnlistedTest   = "unlisted-test"
@@ -387,9 +394,14 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	findings = append(findings, b.others()...)
 	findings = append(findings, b.differ(marked)...)
 	if changed := before.changed(work); len(changed) > 0 {
-		findings = append(findings, Finding{Kind: FindChangesFiles, Blocks: true, Subject: listSome(changed, maxNoted),
-			Detail: fmt.Sprintf("The tests changed %s when they ran on the base. A hand-in fails if a file of the repository changes while its tests run, so none could pass.", listSome(changed, maxNoted)),
-			Fix:    "Have the tests write to t.TempDir(), or leave out the package that changes them."})
+		findings = append(findings, changesFiles(changed))
+	}
+	if pkgs := b.unbuilt(); len(pkgs) > 0 {
+		own, err := c.ownTests(ctx, in.Spec, work, tmp, genv, runs, pkgs)
+		if err != nil {
+			return nil, err
+		}
+		findings = append(findings, own...)
 	}
 	var more []Finding
 	card.Clauses, more = mapClauses(s.Brief.DoneWhen, card.Tests)
@@ -398,8 +410,126 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	return card, nil
 }
 
+// neverRan adds to found the must-pass tests that never ran, neither on the base nor
+// with a hand-in of verdicts. One that skips each time lacks something that it needs. A
+// skip never counts as passing, so each fake looks caught, and no hand-in could pass
+// either. Tests that MinFakes don't build with either are broken, or call something
+// that their brief doesn't name.
+func (c *Card) neverRan(found []Finding, verdicts []*Verdict) []Finding {
+	told := map[string]bool{} // of a package that doesn't build
+	for _, t := range c.Tests {
+		if slices.ContainsFunc(t.Results, func(r string) bool { return r != "skip" && r != "build-failed" }) {
+			continue
+		}
+		skips, broken, errs := 0, 0, map[string]bool{}
+		ran := slices.ContainsFunc(verdicts, func(v *Verdict) bool {
+			i := slices.IndexFunc(v.Tests, func(r TestResult) bool { return r.Package == t.Package && r.Test == t.Test })
+			switch {
+			case i < 0: // a gate before the tests refused it
+			case v.Tests[i].Result == "skip":
+				skips++
+			case v.Tests[i].Result == "build-failed":
+				broken++
+				errs[v.Tests[i].BuildError] = true
+			default:
+				return true
+			}
+			return false
+		})
+		switch {
+		case ran:
+		case skips > 0:
+			subject := t.Package + " " + t.Test
+			found = slices.DeleteFunc(found, func(f Finding) bool { return f.Kind == FindSkipsOnBase && f.Subject == subject })
+			found = append(found, Finding{Kind: FindNeverRuns, Blocks: true, Subject: subject,
+				Detail: fmt.Sprintf("%s never ran here: it skips, also with a hand-in that builds. A skip never counts as passing, so nothing shows that any hand-in can pass it.", subject),
+				Fix:    "Take out what has it skip, such as a database that it needs. A must-pass test fails until the task is done."})
+		case broken >= MinFakes && !told[t.Package]:
+			told[t.Package] = true
+			same := ""
+			if len(errs) == 1 && !errs[""] {
+				same = " Each time go says: " + slices.Collect(maps.Keys(errs))[0] + "."
+			}
+			found = append(found, Finding{Kind: FindNeverRuns, Blocks: true, Subject: t.Package,
+				Detail: fmt.Sprintf("The tests of %s never ran here: they build neither on the base nor with any of the %d fakes that got to them, so nothing shows that any hand-in can pass them.%s", t.Package, broken, same),
+				Fix:    "Fix the test files, or name in the brief what they call, so that every hand-in calls it the same."})
+		}
+	}
+	return found
+}
+
+func changesFiles(changed []string) Finding {
+	return Finding{Kind: FindChangesFiles, Blocks: true, Subject: listSome(changed, maxNoted),
+		Detail: fmt.Sprintf("The tests changed %s when they ran on the base. A hand-in fails if a file of the repository changes while its tests run, so none could pass.", listSome(changed, maxNoted)),
+		Fix:    "Have the tests write to t.TempDir(), or leave out the package that changes them."}
+}
+
+// ownTests finds what keeps every hand-in from passing among the tests that the
+// repository itself has in pkgs. The locked tests there need what the task adds, so
+// the packages don't build with them, and nothing else in them ran. It takes the
+// locked tests out of work, and runs pkgs the way the base has them.
+func (c Checker) ownTests(ctx context.Context, spec Loaded, work, tmp string, genv goEnvVars, runs int, pkgs []string) ([]Finding, error) {
+	b := baseRuns{spec: spec, locked: spec.lockedTests(), alone: true}
+	for _, p := range spec.lockedPaths() {
+		was, err := c.fileAt(ctx, work, "HEAD", p)
+		if err != nil {
+			return nil, err
+		}
+		name := filepath.Join(work, filepath.FromSlash(p))
+		if was.gone {
+			err = os.RemoveAll(name)
+		} else {
+			err = writeInside(work, p, was.content)
+		}
+		if err != nil {
+			return nil, err
+		}
+		// The locked file changes these, or leaves them out.
+		for _, test := range testsIn(name) {
+			b.locked[packageOf(p)+" "+test] = true
+		}
+	}
+	env, err := c.testEnv(genv, tmp)
+	if err != nil {
+		return nil, err
+	}
+	mod, err := moduleAt(work)
+	if err != nil {
+		return nil, err
+	}
+	has := declaredTests(c.testFiles(ctx, work, env, pkgs))
+	if pkgs = slices.DeleteFunc(pkgs, func(p string) bool { return len(has[importPath(mod, p)]) == 0 }); len(pkgs) == 0 {
+		return nil, nil
+	}
+	before, err := c.readTree(ctx, work)
+	if err != nil {
+		return nil, err
+	}
+	run := testsToRun{pkgs: pkgs, timeout: spec.Timeout}
+	for range runs {
+		o, err := c.runTests(ctx, work, tmp, genv, run)
+		if err != nil {
+			return nil, err
+		}
+		b.runs = append(b.runs, o)
+		if slices.ContainsFunc(b.packages(), func(ip string) bool { return stuck(pkgState(o.run.pkgs[ip])) }) {
+			return b.others(), nil // that takes the whole timeout, and once is enough
+		}
+	}
+	run.marks = newMarks()
+	marked, err := c.runTests(ctx, work, tmp, genv, run)
+	if err != nil {
+		return nil, err
+	}
+	findings := append(b.others(), b.differ(marked)...)
+	if changed := before.changed(work); len(changed) > 0 {
+		findings = append(findings, changesFiles(changed))
+	}
+	return findings, nil
+}
+
 // laterFindings are the kinds of finding only FinishCard makes.
-var laterFindings = []string{FindNoFakes, FindFakePasses, FindFakeUntested, FindFakeMustPass,
+var laterFindings = []string{FindNoFakes, FindFakePasses, FindFakeUntested, FindFakeMustPass, FindNeverRuns,
 	FindSameFamily, FindFamilyUnknown, FindAssistantFlag, FindShowsNothing, FindTakesPlace, FindDropsTests, FindChangesTests}
 
 // FinishCard is the last step of a spec check: it makes the lock card
@@ -492,6 +622,7 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 			findings = append(findings, *f)
 		}
 	}
+	findings = card.neverRan(findings, verdicts)
 	taken, err := c.replaced(ctx, repo, commit, in.Spec, locked)
 	if err != nil {
 		return nil, err
@@ -523,6 +654,9 @@ type baseRuns struct {
 	spec   Loaded
 	runs   []outcome
 	locked map[string]bool // Loaded.lockedTests
+	// alone says that the locked tests aren't in, so that these are runs of what
+	// the repository itself has (Checker.ownTests). What locked names isn't judged.
+	alone bool
 }
 
 func (b baseRuns) mod() string { return b.runs[0].mod }
@@ -576,7 +710,7 @@ func (b baseRuns) mustPass() ([]BaseTest, []Finding) {
 				if twice := b.twice(ip); twice != "" {
 					out = append(out, Finding{Kind: FindNoBuildOnBase, Blocks: true, Subject: m.Package,
 						Detail: fmt.Sprintf("The tests of %s don't build, whatever a hand-in does: %s.", m.Package, twice),
-						Fix:    "Give what the locked tests declare names that nothing else in the package has, such as ones that begin with the task's."})
+						Fix:    "Give what the locked tests declare or import names that nothing else in the package has, such as ones that begin with the task's."})
 					continue
 				}
 				out = append(out, Finding{Kind: FindNoBuildOnBase, Subject: m.Package,
@@ -595,10 +729,8 @@ func (b baseRuns) mustPass() ([]BaseTest, []Finding) {
 // buildError is the first error of the build of ip's tests in the first
 // run, after a colon, or empty if go gave none.
 func (b baseRuns) buildError(ip string) string {
-	for line := range strings.Lines(b.build(ip)) {
-		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
-			return ": " + oneLine(line)
-		}
+	if err := b.runs[0].run.buildError(b.runs[0].run.pkgs[ip]); err != "" {
+		return ": " + err
 	}
 	return ""
 }
@@ -613,23 +745,45 @@ func (b baseRuns) build(ip string) string {
 }
 
 // redeclared is what go says of a name that two files of a package declare: where the
-// second one is, the name, and where the first one is.
-var redeclared = regexp.MustCompile(`(?m)^(.+?):\d+(?::\d+)?: (\S+) redeclared in this block\n\t(.+?):\d+(?::\d+)?: other declaration of `)
+// second one is, the name, and where the first one is. imported is what it says of a name
+// that one file declares, and under which another one imports a package.
+var (
+	redeclared = regexp.MustCompile(`(?m)^(.+?):\d+(?::\d+)?: (\S+) redeclared in this block\n\t(.+?):\d+(?::\d+)?: other declaration of `)
+	imported   = regexp.MustCompile(`(?m)^(.+?):\d+(?::\d+)?: (\S+) already declared through import of package .*\n\t(.+?):\d+(?::\d+)?: other declaration of `)
+)
 
-// twice says which names ip and its tests declare twice, and where, or nothing if there is
+// twice says which names ip and its tests have twice, and where, or nothing if there is
 // no such name. A test of the repository, or of another task, can have the name already.
 func (b baseRuns) twice(ip string) string {
 	var out []string
 	for _, m := range redeclared.FindAllStringSubmatch(b.build(ip), maxNoted) {
 		out = append(out, fmt.Sprintf("%s declares %s, and so does %s", m[1], m[2], m[3]))
 	}
+	for _, m := range imported.FindAllStringSubmatch(b.build(ip), maxNoted) {
+		out = append(out, fmt.Sprintf("%s declares %s, and %s imports a package under that name", m[1], m[2], m[3]))
+	}
 	return strings.Join(out, "; ")
+}
+
+// unbuilt lists the packages of must-pass tests that didn't build in any run, as
+// mustPass names them.
+func (b baseRuns) unbuilt() []string {
+	var out []string
+	for _, m := range b.spec.Spec.Tests.MustPass {
+		ip := importPath(b.mod(), m.Package)
+		built := slices.ContainsFunc(b.runs, func(o outcome) bool { return pkgState(o.run.pkgs[ip]) != "build-failed" })
+		if !built && !slices.Contains(out, m.Package) {
+			out = append(out, m.Package)
+		}
+	}
+	return out
 }
 
 // others finds the tests, other than must-pass ones, that flake or fail on
 // the base, and the packages that don't build or finish there. A package
 // with must-pass tests may not build or finish on the base: the locked
-// tests can need the change the task asks for.
+// tests can need the change the task asks for. Without them it has to
+// finish, if it builds.
 func (b baseRuns) others() []Finding {
 	musts := map[string]bool{}
 	for _, m := range b.spec.Spec.Tests.MustPass {
@@ -638,6 +792,13 @@ func (b baseRuns) others() []Finding {
 		for _, name := range m.Tests {
 			musts[ip+" "+name] = true
 		}
+	}
+	// or is what else to do than to fix ip on the base. it stands for the package.
+	or := func(ip, it string) string {
+		if musts[ip] {
+			return "put the must-pass tests of that package in another one"
+		}
+		return fmt.Sprintf("leave %s out of keepPassing", it)
 	}
 	var out []Finding
 	for _, ip := range b.packages() {
@@ -650,19 +811,19 @@ func (b baseRuns) others() []Finding {
 		case !same(states):
 			out = append(out, flaky(rel, states))
 			continue
-		case states[0] != "ran" && !musts[ip]:
+		case !musts[ip] && states[0] != "ran", b.alone && stuck(states[0]):
 			out = append(out, Finding{Kind: FindBaseFails, Blocks: true, Subject: rel,
 				Detail: fmt.Sprintf("%s %s on the base, so no hand-in can keep it passing.", rel, pkgStateText(states[0])),
-				Fix:    fmt.Sprintf("Fix %s on the base first, or leave it out of keepPassing.", rel)})
+				Fix:    fmt.Sprintf("Fix %s on the base first, or %s.", rel, or(ip, "it"))})
 			continue
 		case states[0] != "ran":
 			continue
 		}
 		for _, name := range b.topTests(ip) {
-			if musts[ip+" "+name] {
+			subject := rel + " " + name
+			if musts[ip+" "+name] || b.alone && b.locked[subject] {
 				continue
 			}
-			subject := rel + " " + name
 			rs := b.results(ip, name)
 			switch {
 			case !same(rs):
@@ -671,14 +832,10 @@ func (b baseRuns) others() []Finding {
 				out = append(out, Finding{Kind: FindUnlistedTest, Subject: subject,
 					Detail: fmt.Sprintf("%s is a locked test that fails on the base but isn't in mustPass, so every hand-in has to make it pass all the same.", subject),
 					Fix:    fmt.Sprintf("Add %s to mustPass, or make it pass on the base.", name)})
-			case rs[0] == "fail" || (!musts[ip] && (rs[0] == "missing" || rs[0] == "timeout")):
-				leave := fmt.Sprintf("leave %s out of keepPassing", rel)
-				if musts[ip] {
-					leave = "put the must-pass tests of that package in another one"
-				}
+			case rs[0] == "fail" || (!musts[ip] || b.alone) && (rs[0] == "missing" || rs[0] == "timeout"):
 				out = append(out, Finding{Kind: FindBaseFails, Blocks: true, Subject: subject,
 					Detail: fmt.Sprintf("%s %s on the base, so no hand-in can keep it passing.", subject, resultText(rs[0])),
-					Fix:    fmt.Sprintf("If what the task asks for makes %s pass, add it to mustPass. Otherwise fix it on the base first, or %s.", name, leave)})
+					Fix:    fmt.Sprintf("If what the task asks for makes %s pass, add it to mustPass. Otherwise fix it on the base first, or %s.", name, or(ip, rel))})
 			}
 		}
 	}
@@ -706,7 +863,7 @@ func (b baseRuns) differ(o outcome) []Finding {
 		}
 		for _, name := range o.declared[ip] {
 			rs := b.results(ip, name)
-			if !same(rs) || (rs[0] != "pass" && rs[0] != "fail" && rs[0] != "skip") {
+			if !same(rs) || (rs[0] != "pass" && rs[0] != "fail" && rs[0] != "skip") || (b.alone && b.locked[rel+" "+name]) {
 				continue
 			}
 			if r, _ := o.result(p, name); r != rs[0] {
@@ -782,6 +939,9 @@ func pkgState(p *pkgRun) string {
 	}
 	return "ran"
 }
+
+// stuck says that a package began and didn't come to an end.
+func stuck(state string) bool { return state == "timeout" || state == "unfinished" }
 
 func pkgStateText(state string) string {
 	switch state {
@@ -895,8 +1055,11 @@ func (f Fake) Judge(v *Verdict) (FakeCheck, *Finding) {
 			"Make the fake apply to the base and change only allowed paths.")
 	case GateMustPass:
 		if unbuilt(v.Tests) {
-			return untested("doesn't build with the locked tests, so no test caught it and it doesn't test them.",
-				"Make the fake compile against the locked tests, so that they run and have to catch it.")
+			why := "doesn't build with the locked tests, so no test caught it and it doesn't test them"
+			if i := slices.IndexFunc(v.Tests, func(t TestResult) bool { return t.BuildError != "" }); i >= 0 {
+				why += ": " + v.Tests[i].BuildError
+			}
+			return untested(why+".", "Make the fake compile against the locked tests, so that they run and have to catch it.")
 		}
 	case GateKeepPassing:
 		return fc, &Finding{Kind: FindFakeMustPass, Subject: name,

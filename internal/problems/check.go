@@ -551,7 +551,9 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 		args = append(args, "-run", r.run)
 	}
 	if r.marks != nil {
-		overlay, err := r.marks.overlay(filepath.Join(tmp, "made-to-fail"), files)
+		dir := filepath.Join(tmp, "made-to-fail")
+		defer func() { _ = os.RemoveAll(dir) }()
+		overlay, err := r.marks.overlay(dir, files)
 		if err != nil {
 			return outcome{}, err
 		}
@@ -638,9 +640,9 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 			musts[ip] = map[string]bool{}
 		}
 		p := o.run.pkgs[ip]
-		for _, name := range m.Tests {
+		for i, name := range m.Tests {
 			musts[ip][name] = true
-			r := TestResult{Package: m.Package, Test: name}
+			r := TestResult{Package: m.Package, Test: name, BuildError: o.run.buildError(p)}
 			var t *testRun
 			r.Result, t = resultOf(p, name)
 			if t != nil && t.result != "" {
@@ -651,7 +653,11 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 					r.Output = t.output.String()
 				}
 				mp.Passed = false
-				why = append(why, fmt.Sprintf("%s %s %s", m.Package, name, o.describe(r.Result)))
+				failed := fmt.Sprintf("%s %s %s", m.Package, name, o.describe(r.Result))
+				if i == 0 && r.BuildError != "" {
+					failed += ": " + r.BuildError
+				}
+				why = append(why, failed)
 			}
 			v.Tests = append(v.Tests, r)
 		}

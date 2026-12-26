@@ -706,8 +706,8 @@ func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 	}
 	for i, pd := range got {
 		lifetime, entries := 2*time.Minute+checkAllowance, []string{entryJob, entryPack, entryPatch}
-		if i == 0 { // twice as they are, and once made to fail
-			lifetime, entries = 3*2*time.Minute+checkAllowance, entries[:2]
+		if i == 0 { // twice as they are and once made to fail, with the locked tests and without them
+			lifetime, entries = 2*3*2*time.Minute+checkAllowance, entries[:2]
 		}
 		if pd.phase != want[i] || pd.lifetime != lifetime || !pd.released || pd.job.PullRequest {
 			t.Errorf("pod %d: %+v", i, pd)

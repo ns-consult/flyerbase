@@ -496,9 +496,10 @@ locked tests along.
 
 A test's `result` is `pass`, `fail`, `skip`, `missing` (no result was
 reported), `timeout` or `build-failed`, and its output is kept for anything
-but a pass. `skipped` lists the tests that skipped, by package, with a skipped
-subtest as `TestName/subtest`: the check says nothing about how the hand-in
-does in those. `rerun` lists the tests that failed that gate. There, `forged`
+but a pass. If its package didn't build, `buildError` is go's first error.
+`skipped` lists the tests that skipped, by package, with a skipped subtest as
+`TestName/subtest`: the check says nothing about how the hand-in does in
+those. `rerun` lists the tests that failed that gate. There, `forged`
 is the result of a test that the checker had made fail and that reported a
 pass or a skip, and `newly-skipped` that of one that skips with the hand-in
 and runs without it. `failedPackages` lists packages that failed for a reason
@@ -1150,16 +1151,17 @@ Each finding comes with a one-line suggested fix:
 | `no-such-test` | yes | A must-pass test isn't declared in a test file that parses. |
 | `passes-on-base` | yes | A must-pass test already passes. |
 | `flaky` | yes | A test or package gave different results across the runs. |
-| `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. |
+| `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. Where the must-pass tests don't build on the base, the tests that the repository itself has in their package run without the locked files. |
 | `changes-files` | yes | The tests change a file of the repository when they run. |
 | `rerun-differs` | yes | A test or package comes out another way when the checker makes every test fail as its last step. |
 | `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the tests once and not a second time. |
 | `shows-nothing` | yes | The change that the version was written [against](#an-objection-with-a-test) passes its tests, fails them only some of the time, or doesn't build with them. |
 | `takes-a-place` | yes | A locked file would take the place of one that the repository has, and the spec doesn't say so with [`replaces`](#a-test-file-that-the-repository-has-already), or says it of another one, such as an earlier version of it. |
 | `drops-tests` | unless the spec says so | A test of a file that a locked one takes the place of is in none of the locked files. It blocks when the spec's [`drops`](#a-test-file-that-the-repository-has-already) doesn't name it, or names one that is still there. |
+| `never-runs` | yes | A must-pass test skips on the base and with each fake that builds, for want of a database for example. Or its package builds neither on the base nor with any of three fakes or more. A skip never counts as passing, so nothing shows that any hand-in can pass such a test. |
 | `same-family` | yes | A lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
-| `no-build-on-base` | only if a name is there twice | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. If the tests declare a name that the package has already, no hand-in can pass, and the finding names the files. |
+| `no-build-on-base` | only if a name is there twice | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. If the tests declare a name that the package has already, or one file declares a name under which another one imports a package, no hand-in can pass, and the finding names the files. |
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
 | `changes-tests` | no | A locked file takes the place of one that the repository has, and has some of its tests in another form. It names them, so that somebody looks at what they checked before. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake, or it had some of those skip. |

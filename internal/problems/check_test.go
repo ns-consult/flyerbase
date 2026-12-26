@@ -426,6 +426,10 @@ func TestCheckKeepPassing(t *testing.T) {
 		if v.Passed || v.Tests[0].Result != "build-failed" || kp.Passed || !strings.Contains(kp.Detail, "./calc didn't build") || !strings.Contains(kp.Detail, "cannot use") {
 			t.Fatalf("verdict %+v", v)
 		}
+		const says = `calc/calc.go:4:33: cannot use "x" (untyped string constant) as int value in return statement`
+		if mp := gate(t, v, GateMustPass); v.Tests[0].BuildError != says || mp.Detail != "./calc TestAdd didn't build: "+says {
+			t.Errorf("the test's build error is %s\nand the gate says %s", v.Tests[0].BuildError, mp.Detail)
+		}
 	})
 	t.Run("times out", func(t *testing.T) {
 		t.Parallel()

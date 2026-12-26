@@ -131,7 +131,7 @@ const findingText = {
   "no-such-test": "a test isn't there", "passes-on-base": "a test passes already", flaky: "a test isn't steady", "base-fails": "main fails another test",
   "changes-files": "the tests change the repository's files", "rerun-differs": "a test comes out differently when made to fail",
   "fake-passes": "a wrong fix gets past the tests", "same-family": "attacked by the writer's own model family",
-  "skips-on-base": "a test skips on main", "no-build-on-base": "doesn't build on main", "unlisted-test": "a failing test isn't on the list",
+  "never-runs": "a test never ran", "skips-on-base": "a test skips on main", "no-build-on-base": "doesn't build on main", "unlisted-test": "a failing test isn't on the list",
   "fake-passes-must-pass": "a wrong fix was caught only by other tests", "fake-untested": "a wrong fix couldn't be tested", "no-fakes": "no wrong fixes were tried",
   "no-clauses": "nothing says when it is done", "unmapped-clause": "a clause has no test", "clause-test-not-must-pass": "a clause's test needn't pass",
   "unmapped-test": "a test checks no clause", "family-unknown": "model family not known", "assistant-flag": "a lock assistant's doubt",
