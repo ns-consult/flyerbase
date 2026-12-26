@@ -192,18 +192,22 @@ func (l *relay) looks(ctx context.Context) {
 				return
 			case free <- struct{}{}:
 			}
+			b, took := l.takes(f.Name())
+			if !took {
+				<-free
+				continue
+			}
 			l.calls.Go(func() {
 				defer func() { <-free }()
-				if b, took := l.takes(f.Name()); took {
-					l.leaves(f.Name(), l.makes(ctx, b))
-				}
+				l.leaves(f.Name(), l.makes(ctx, b))
 			})
 		}
 	}
 }
 
-// takes reads a call and removes it, so that it is made once at most. It says no if that is
-// done already, or if this is no plain file after all.
+// takes reads a call and removes it, so that it is made once at most. It says no if it can't
+// do that, or if this is no plain file after all. Only looks may do this, one call after the
+// other: where two remove the same file at the same time, a Mac can tell both that they did.
 func (l *relay) takes(name string) ([]byte, bool) {
 	f, err := l.at.OpenFile(name, os.O_RDONLY|noWait, 0)
 	if err != nil {

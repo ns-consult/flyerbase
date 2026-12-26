@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -118,6 +117,12 @@ func TestDeskRunAgentCleansUp(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
 	w.app()
+	w.last = func() desk.LastVisit {
+		if w.count(desk.ToolHandin) == 0 {
+			return desk.LastVisit{}
+		}
+		return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"}
+	}
 	m := w.runs("-pieces", "3", "--", w.script(`case $PWD in
 *-change-t1/repo) flyerbase desk logout > ../out ;;
 *-change-t1-2/repo) rm -r ../desk ;;
@@ -126,7 +131,6 @@ func TestDeskRunAgentCleansUp(t *testing.T) {
 		m.begins()
 		m.saysThat("The agent ended before it was through (under a minute). Task t1 is back on the desk." + unread)
 	}
-	w.last = func() desk.LastVisit { return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"} }
 	m.begins()
 	m.saysThat("The agent handed t1 in (under a minute).")
 	if err := m.ends(); err != nil {
@@ -247,36 +251,44 @@ func TestDeskRelayStaysInside(t *testing.T) {
 	}
 }
 
-// A call is made once, however often the run comes across it before it is gone.
+// A call is made once, however many commands of the agent make one at the same time.
 func TestDeskRelayMakesACallOnce(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
 	dir := t.TempDir()
 	l := w.relayTo(dir)
+	const commands, each = 5 * callsAtOnce, 5
+	var made sync.WaitGroup
+	for range commands {
+		made.Go(func() {
+			for range each {
+				if err := relayed(t.Context(), filepath.Join(dir, relayDir), &toolCall{tool: desk.ToolProblems, in: struct{}{}, out: &desk.ProblemsOut{}}); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	made.Wait()
+	if n := w.count(desk.ToolProblems); n != commands*each {
+		t.Errorf("the desk was asked %d times, want once for each of %d calls", n, commands*each)
+	}
+
+	// One that can't be removed would be there again the next time, so it isn't made at all.
 	l.close()
+	name := strings.Repeat("0", 32) + callEnd
 	at, err := os.OpenRoot(filepath.Join(dir, relayDir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = at.Close() }()
 	l.at = at
-	for i := range 200 {
-		name := fmt.Sprintf("%032x%s", i, callEnd)
-		if err := os.WriteFile(filepath.Join(at.Name(), name), []byte("{}"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		var took atomic.Int32
-		var tries sync.WaitGroup
-		for range 2 * callsAtOnce {
-			tries.Go(func() {
-				if _, ok := l.takes(name); ok {
-					took.Add(1)
-				}
-			})
-		}
-		if tries.Wait(); took.Load() != 1 {
-			t.Fatalf("call %d was taken %d times, want once", i, took.Load())
-		}
+	if err := errors.Join(os.WriteFile(filepath.Join(at.Name(), name), []byte("{}"), 0o600), os.Chmod(at.Name(), 0o500)); err != nil {
+		t.Fatal(err)
+	}
+	if _, took := l.takes(name); took && os.Geteuid() != 0 { // who may do that all the same
+		t.Error("it takes a call that it can't remove")
+	}
+	if err := os.Chmod(at.Name(), 0o700); err != nil {
+		t.Fatal(err)
 	}
 }
 
