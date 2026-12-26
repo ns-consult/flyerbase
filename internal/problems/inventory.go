@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -35,9 +36,36 @@ type testFunc struct {
 	// or _, and paramAt where that name is or would be. An example has none.
 	param   string
 	paramAt int
-	example bool
-	// prints is what an example prints, as its output comment says.
-	prints string
+	// example is an example's output comment, and nil for the others.
+	example *outputComment
+}
+
+// outputComment is what an example says that it prints.
+type outputComment struct {
+	text string
+	// unordered is set if the lines may come in any order.
+	unordered bool
+}
+
+// holds says whether an example printed what its comment says, which go test compares
+// without the space around either. Said is what go test reported of an example that
+// had printed something else first: what it printed after that, and then its comment.
+func (c outputComment) holds(said string) bool {
+	want := strings.TrimSpace(c.text)
+	end := "\nwant:\n" + want + "\n"
+	if c.unordered {
+		end = "\nwant (unordered):\n" + c.text + "\n"
+	}
+	said = "\n" + said // it may have printed nothing
+	i := strings.LastIndex(said, end)
+	if i < 0 {
+		return false // it printed more than anyone keeps
+	}
+	got := strings.TrimSpace(said[:i])
+	if c.unordered {
+		return slices.Equal(slices.Sorted(strings.SplitSeq(got, "\n")), slices.Sorted(strings.SplitSeq(want, "\n")))
+	}
+	return got == want
 }
 
 // testFiles lists the test files of each tested package, by import path. A
@@ -85,15 +113,15 @@ func declaredTests(files map[string][]testFile) map[string][]string {
 	return out
 }
 
-// examples are what the examples in each package's test files print, by name.
-func examples(files map[string][]testFile) map[string]map[string]string {
-	out := map[string]map[string]string{}
+// examples are the examples in each package's test files, by name.
+func examples(files map[string][]testFile) map[string]map[string]outputComment {
+	out := map[string]map[string]outputComment{}
 	for ip, fs := range files {
-		out[ip] = map[string]string{}
+		out[ip] = map[string]outputComment{}
 		for _, f := range fs {
 			for _, t := range f.tests {
-				if t.example {
-					out[ip][t.name] = t.prints
+				if t.example != nil {
+					out[ip][t.name] = *t.example
 				}
 			}
 		}
@@ -148,7 +176,7 @@ func readTestFile(name string) (testFile, error) {
 	}
 	for _, e := range doc.Examples(file) {
 		if name := "Example" + e.Name; e.Output != "" || e.EmptyOutput {
-			f.tests = append(f.tests, testFunc{name: name, body: bodies[name], example: true, prints: e.Output})
+			f.tests = append(f.tests, testFunc{name: name, body: bodies[name], example: &outputComment{text: e.Output, unordered: e.Unordered}})
 		}
 	}
 	return f, nil

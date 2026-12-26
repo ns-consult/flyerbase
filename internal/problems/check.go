@@ -594,8 +594,8 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 type outcome struct {
 	mod      string
 	run      *goTestRun
-	declared map[string][]string          // tests found in each package's test files
-	examples map[string]map[string]string // what examples print, by package and name
+	declared map[string][]string                 // tests found in each package's test files
+	examples map[string]map[string]outputComment // by package and name
 	stderr   string
 	timeout  time.Duration
 	// killedAfter is set when go test as a whole ran out of time.
@@ -729,7 +729,8 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 
 // result is a test's result, as resultOf gives it. In a run that made every
 // test fail, it is what the test's mark says of how it had gone until then,
-// or forged when the test reported anything but a failure.
+// or forged when the test reported anything but a failure. An example's mark
+// can't say how it goes, but go test does, in what follows it.
 func (o outcome) result(p *pkgRun, name string) (string, *testRun) {
 	r, t := resultOf(p, name)
 	if o.marks == nil || t == nil || t.result == "" {
@@ -747,6 +748,9 @@ func (o outcome) result(p *pkgRun, name string) (string, *testRun) {
 	case r != "fail":
 		return resultForged, t
 	case t.mark == o.marks.passed:
+		if c, ok := o.examples[p.path][name]; ok && !c.holds(t.after.String()) {
+			return "fail", t
+		}
 		return "pass", t
 	case t.mark == o.marks.skipped:
 		return "skip", t
