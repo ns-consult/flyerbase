@@ -147,7 +147,7 @@ func (d *deskCLI) nextWork(path string, in desk.WorkIn, skips func() []string, w
 				return in
 			},
 			// A task may get tests to attack wherever it stands.
-			mayBe:   func(desk.FeedTask) bool { return true },
+			mayBe:   func(string, desk.FeedTask) bool { return true },
 			noneYet: append([]error{desk.ErrNoWork}, others...)})
 	}
 	o, err := ask()

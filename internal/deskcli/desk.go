@@ -241,14 +241,15 @@ another family:
              -file - reads the text from standard input
 
 Writing tests, for an agent that does that:
-  write      -problem P [-dir DIR] [-wait 1h]: take a task that has no tests
-             yet, or that needs better ones, and print what is asked for and
-             how to write them; -dir writes the spec file to start from to a
-             new directory, with the tests that the task has and the wrong
-             fixes that the next ones have to catch; when no task needs tests,
-             -wait stays for up to that long, until one does. You hold it like
-             any task, with heartbeat and release, until you publish the tests
-             with publish -spec
+  write      -problem P [-task T] [-dir DIR] [-wait 1h]: take a task that has
+             no tests yet, or that needs better ones, and print what is asked
+             for and how to write them; -task names the one that you were told
+             to do, or else the desk picks; -dir writes the spec file to start
+             from to a new directory, with the tests that the task has and the
+             wrong fixes that the next ones have to catch; when no task needs
+             tests, -wait stays for up to that long, until one does. You hold
+             it like any task, with heartbeat and release, until you publish
+             the tests with publish -spec
 
 Opening a problem and saying what it needs:
   open       -problem P [-repo DIR] [-yes]: open the problem that the

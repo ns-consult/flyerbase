@@ -18,6 +18,7 @@ func (d *deskCLI) write(args []string) error {
 	set, cfgFlag := d.flags("write")
 	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
 	problem := set.String("problem", "", "the problem")
+	task := set.String("task", "", "the task to write tests for, if you were told which one; the desk picks if empty")
 	dir := set.String("dir", "", "write the spec file to start from, its tests and the wrong fixes to catch to this new directory")
 	wait := set.Duration("wait", 0, "wait up to this long for a task when none needs tests")
 	if err := parseNoArgs(set, args); err != nil {
@@ -36,7 +37,7 @@ func (d *deskCLI) write(args []string) error {
 	if err != nil {
 		return err
 	}
-	o, err := d.nextToWrite(path, desk.WriteIn{Problem: *problem, Files: *dir != ""}, *wait)
+	o, err := d.nextToWrite(path, desk.WriteIn{Problem: *problem, Task: *task, Files: *dir != ""}, *wait)
 	if err != nil {
 		return err
 	}
@@ -95,11 +96,17 @@ If it is too big for one change, list the parts that you would make it in, each 
 	return err
 }
 
-// nextToWrite asks the desk for a task that needs tests, and waits up to wait
-// for one.
+// nextToWrite asks the desk for a task that needs tests, or for the one that in
+// names, and waits up to wait for it.
 func (d *deskCLI) nextToWrite(path string, in desk.WriteIn, wait time.Duration) (desk.WriteOut, error) {
-	return await[desk.WriteOut](d, path, "", wait, awaited{what: "a task that needs tests", tool: desk.ToolWriteNext, problem: in.Problem,
-		in:      func(until time.Time) any { in.Until = until; return in },
-		mayBe:   func(t desk.FeedTask) bool { return t.Turn == desk.TurnWriter },
+	what := "a task that needs tests"
+	if in.Task != "" {
+		what = "task " + printable(in.Task, false) + " to need tests"
+	}
+	return await[desk.WriteOut](d, path, "", wait, awaited{what: what, tool: desk.ToolWriteNext, problem: in.Problem,
+		in: func(until time.Time) any { in.Until = until; return in },
+		mayBe: func(task string, t desk.FeedTask) bool {
+			return t.Turn == desk.TurnWriter && (in.Task == "" || in.Task == task)
+		},
 		noneYet: []error{desk.ErrNoItem, desk.ErrAtLimit}})
 }

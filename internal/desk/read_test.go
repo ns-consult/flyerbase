@@ -493,7 +493,7 @@ func TestReadingsCostTokens(t *testing.T) {
 	if _, err := w.desk.Next(ctx, bob, "auto"); !errors.Is(err, ErrOverBudget) || err.Error() != spent {
 		t.Errorf("a change to make: %v", err)
 	}
-	if _, err := w.desk.WriteNext(ctx, bobsHelper.caller(), "auto"); !errors.Is(err, ErrOverBudget) || err.Error() != spent {
+	if _, err := w.desk.WriteNext(ctx, bobsHelper.caller(), "auto", ""); !errors.Is(err, ErrOverBudget) || err.Error() != spent {
 		t.Errorf("tests to write: %v", err)
 	}
 	// What an agent found while there was enough is worth having all the same.

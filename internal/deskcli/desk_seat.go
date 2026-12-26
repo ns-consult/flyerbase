@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -36,15 +35,15 @@ type awaited struct {
 	tool    string
 	in      func(until time.Time) any // what the tool takes of one that waits until then
 	problem string
-	mayBe   func(desk.FeedTask) bool // whether a task on the live feed may have one
-	noneYet []error                  // the refusals that only mean there is none for now
+	mayBe   func(task string, t desk.FeedTask) bool // whether a task on the live feed may have one
+	noneYet []error                                 // the refusals that only mean there is none for now
 }
 
 // nextTask asks the desk for a task, and waits up to wait for one.
 func (d *deskCLI) nextTask(path, guest string, in desk.NextIn, wait time.Duration) (desk.NextOut, error) {
 	return await[desk.NextOut](d, path, guest, wait, awaited{what: "a task", tool: desk.ToolNext, problem: in.Problem,
 		in:    func(until time.Time) any { in.Until = until; return in },
-		mayBe: func(t desk.FeedTask) bool { return t.State == desk.StateOpen },
+		mayBe: func(_ string, t desk.FeedTask) bool { return t.State == desk.StateOpen },
 		// None is ready, or the caller's other agents hold as many as they may.
 		noneYet: []error{desk.ErrNoTask, desk.ErrAtLimit}})
 }
@@ -54,7 +53,7 @@ func (d *deskCLI) nextReview(path string, in desk.ReviewIn, wait time.Duration) 
 	return await[desk.ReviewOut](d, path, "", wait, awaited{what: "a spec to attack", tool: desk.ToolReviewNext, problem: in.Problem,
 		in: func(until time.Time) any { in.Until = until; return in },
 		// A task may get a new spec wherever it stands.
-		mayBe:   func(desk.FeedTask) bool { return true },
+		mayBe:   func(string, desk.FeedTask) bool { return true },
 		noneYet: []error{desk.ErrNoReview}})
 }
 
@@ -174,7 +173,7 @@ func (d *deskCLI) restOr(ctx context.Context, rest time.Duration, moved <-chan s
 // moves says each time a task of a problem has moved, or the feed is first
 // read, while mayBe holds for one of them, and each time somebody has written a
 // note. Its channel closes when the desk has no live feed to follow.
-func (d *deskCLI) moves(ctx context.Context, path, guest, problem string, mayBe func(desk.FeedTask) bool) <-chan struct{} {
+func (d *deskCLI) moves(ctx context.Context, path, guest, problem string, mayBe func(task string, t desk.FeedTask) bool) <-chan struct{} {
 	moved := make(chan struct{}, 1)
 	go func() {
 		defer close(moved)
@@ -199,7 +198,12 @@ func (d *deskCLI) moves(ctx context.Context, path, guest, problem string, mayBe 
 			}
 			// Not when only the checker moved on, or an agent read a note.
 			said := f.Notes != nil && f.Notes.Newest != notes.Newest
-			may := !reflect.DeepEqual(f.Tasks, stood) && slices.ContainsFunc(slices.Collect(maps.Values(f.Tasks)), mayBe)
+			may := false
+			if !reflect.DeepEqual(f.Tasks, stood) {
+				for task, t := range f.Tasks {
+					may = may || mayBe(task, t)
+				}
+			}
 			if stood = f.Tasks; said {
 				notes = *f.Notes
 			}

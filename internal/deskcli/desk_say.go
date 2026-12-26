@@ -142,7 +142,7 @@ func (d *deskCLI) awaitAnswer(path, problem string, q desk.Said, wait time.Durat
 	defer cancel()
 	id := printable(q.ID, false)
 	none := fmt.Errorf("%w to question %s, which stays on the board", errNoAnswer, id)
-	moved := d.moves(ctx, path, "", problem, func(desk.FeedTask) bool { return false })
+	moved := d.moves(ctx, path, "", problem, func(string, desk.FeedTask) bool { return false })
 	for first := true; ; first = false {
 		st, err := d.board(path, problem)
 		if err != nil && !unanswered(err) {

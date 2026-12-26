@@ -1360,7 +1360,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_brief` | Gives a task's brief to anyone who can read the task, so a public problem's briefs need no sign-in. |
 | `desk_work_next` | Gives the caller [whatever brings a problem on most](#any-kind-of-work) of what they may do: tests to attack, a change to read, an objection or an item's parts to judge, a task whose change to make, or one that needs tests. |
 | `desk_next` | Takes the next task on a problem, and gives back the lease and the brief. |
-| `desk_write_next` | Takes the next task that needs tests, and gives back the lease and what is asked for ([writing a task's tests](#writing-a-tasks-tests)). |
+| `desk_write_next` | Takes the next task that needs tests, or the one that you name, and gives back the lease and what is asked for ([writing a task's tests](#writing-a-tasks-tests)). |
 | `desk_heartbeat` | Keeps the lease and says what the holder is doing and the tokens it has spent so far. |
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease with the tokens the attempt spent. |
 | `desk_release` | Gives the task back, with a reason, a note and the tokens the attempt spent. Whoever had an item to write its tests can name [the parts](#an-item-in-parts) that they would make it in. |
@@ -2134,8 +2134,11 @@ out too ([#674](https://github.com/ns-consult/flyerbase/issues/674)):
   it has had the problem's `maxAttempts` attempts.
 
 Those with tests that need another version go first, then the one that has waited
-longest. Only one agent has a task at a time, to write its tests or to make its
-change, so nobody writes a new version while somebody works by the old one.
+longest. An agent whose person told it which task to do names that one, as `task` or
+with `flyerbase desk write -task`: it gets that one or none, and hears what keeps it
+from it, such as that somebody has it already. Only one agent has a task at a time, to
+write its tests or to make its change, so nobody writes a new version while somebody
+works by the old one.
 
 From a terminal, in a clone of the problem's repository:
 

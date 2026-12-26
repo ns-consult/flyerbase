@@ -64,10 +64,12 @@ type seat struct{ holder, agent string }
 // A caller that already has one gets that one back. Otherwise the desk picks,
 // from the tasks that need tests by the board, one whose tests need another
 // version, or else the one that has waited longest. It skips a task whose tests
-// the caller called wrong: somebody else decides what they should say. The lease
-// counts against the caller's limit, and its tokens against the problem's
-// budget, as those for a task's change do. Publishing a version ends it.
-func (d *Desk) WriteNext(ctx context.Context, c Caller, problemID string) (Lease, error) {
+// the caller called wrong: somebody else decides what they should say. A caller
+// that was told which task to do names it as only, and gets that one or hears
+// what keeps it from them. The lease counts against the caller's limit, and its
+// tokens against the problem's budget, as those for a task's change do.
+// Publishing a version ends it.
+func (d *Desk) WriteNext(ctx context.Context, c Caller, problemID, only string) (Lease, error) {
 	p, err := d.member(ctx, c, problemID)
 	if err != nil {
 		return Lease{}, err
@@ -87,8 +89,19 @@ func (d *Desk) WriteNext(ctx context.Context, c Caller, problemID string) (Lease
 	if err != nil {
 		return Lease{}, err
 	}
+	asked := tasks
+	if only != "" {
+		i := slices.IndexFunc(tasks, func(ts TaskStatus) bool { return ts.Task == only })
+		if i < 0 {
+			return Lease{}, fmt.Errorf("problem %s has no task %s", p.id, only)
+		}
+		asked = tasks[i : i+1]
+	}
 	if mine != nil {
 		if needTests(tasks, mine.Task) {
+			if only != "" && only != mine.Task {
+				return Lease{}, mine.first()
+			}
 			return *mine, nil
 		}
 		// The version that ends it is there, and ending it failed then.
@@ -107,7 +120,7 @@ func (d *Desk) WriteNext(ctx context.Context, c Caller, problemID string) (Lease
 	if err := d.affords(ctx, p, held, releases, now); err != nil {
 		return Lease{}, err
 	}
-	cands, kept := b.forWriter(c, tasks)
+	cands, kept := b.forWriter(c, asked)
 	for i, cd := range cands {
 		if i == maxClaims {
 			break
@@ -116,10 +129,15 @@ func (d *Desk) WriteNext(ctx context.Context, c Caller, problemID string) (Lease
 			return l, err
 		}
 	}
-	if len(cands) == 0 {
+	switch {
+	case len(cands) > 0:
+		return Lease{}, fmt.Errorf("%w on problem %s: others took the ones that did; ask again", ErrNoItem, p.id)
+	case only == "":
 		return Lease{}, fmt.Errorf("%w on problem %s: %s", ErrNoItem, p.id, kept)
+	case len(kept) == 0:
+		return Lease{}, fmt.Errorf("task %s of problem %s isn't open any more", only, p.id)
 	}
-	return Lease{}, fmt.Errorf("%w on problem %s: others took the ones that did; ask again", ErrNoItem, p.id)
+	return Lease{}, fmt.Errorf("%w on problem %s: %s, the one you asked for, %s", ErrNoItem, p.id, only, strings.TrimPrefix(kept[0], "1 "))
 }
 
 // writes says why c, who works on the problem, may not write a task's tests, or

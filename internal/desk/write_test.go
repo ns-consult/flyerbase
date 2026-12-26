@@ -45,7 +45,7 @@ func (w *world) closed(tasks ...string) {
 // toWrite has c take a task of problem auto to write its tests: want.
 func (w *world) toWrite(c Caller, want string) Lease {
 	w.t.Helper()
-	l, err := w.desk.WriteNext(context.Background(), c, "auto")
+	l, err := w.desk.WriteNext(context.Background(), c, "auto", "")
 	if err != nil || l.Task != want {
 		w.t.Fatalf("%s gets %+v, %v; want %s", c, l, err, want)
 	}
@@ -56,7 +56,7 @@ func (w *world) toWrite(c Caller, want string) Lease {
 // noItem checks that no task of problem auto needs tests from c, and why.
 func (w *world) noItem(c Caller, why string) {
 	w.t.Helper()
-	l, err := w.desk.WriteNext(context.Background(), c, "auto")
+	l, err := w.desk.WriteNext(context.Background(), c, "auto", "")
 	if want := "no task needs tests on problem auto: " + why; !errors.Is(err, ErrNoItem) || err.Error() != want {
 		w.t.Fatalf("%s gets %+v, %v; want %q", c, l, err, want)
 	}
@@ -150,6 +150,56 @@ func TestWriteNext(t *testing.T) {
 	w.noItem(alicesDeskCaller, "of its open tasks, 2 have somebody on their tests, 1 has tests that wait to be attacked, checked or locked")
 }
 
+// An agent that was told which task to do names it, and gets that one or none,
+// however long others have waited. It hears what keeps it from the one it named.
+func TestWriteNextOfATask(t *testing.T) {
+	w := itemWorld(t)
+	take := func(o own, task string) (Lease, error) {
+		return w.desk.WriteNext(context.Background(), o.caller(), "auto", task)
+	}
+	none := func(o own, task, why string) {
+		t.Helper()
+		if l, err := take(o, task); !errors.Is(err, ErrNoItem) || err.Error() != "no task needs tests on problem auto: "+task+", the one you asked for, "+why {
+			t.Errorf("%s asks for %s and gets %+v, %v; want %q", o.id(), task, l, err, why)
+		}
+	}
+	l, err := take(oliviasClaude, "a0")
+	if err != nil || l.Task != "a0" || l.For != ForTests {
+		t.Fatalf("asking for a0, they get %+v, %v", l, err)
+	}
+	for _, task := range []string{"a0", ""} {
+		if again, err := take(oliviasClaude, task); err != nil || again.Task != "a0" || !again.ClaimedAt.Equal(l.ClaimedAt) {
+			t.Errorf("with a0 in hand, asking for %q, they get %+v, %v", task, again, err)
+		}
+	}
+	if l, err := take(oliviasClaude, "a1"); !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "you have task a0 to write its tests") {
+		t.Errorf("with a0 in hand, asking for a1, they get %+v, %v", l, err)
+	}
+	none(bobsHelper, "a0", "has somebody on its tests")
+	if l, err := take(bobsHelper, "a7"); err == nil || errors.Is(err, ErrNoItem) || err.Error() != "problem auto has no task a7" {
+		t.Errorf("asking for a task that there isn't, they get %+v, %v", l, err)
+	}
+	// Neither took the place of the one that they asked for.
+	for _, task := range []string{"a1", "a2"} {
+		if ts, _ := w.auto(task); ts.Writing != nil {
+			t.Errorf("%s has %+v on its tests", task, ts.Writing)
+		}
+	}
+
+	if _, err := w.newVersion(oliviasClaude, "a0", "one", 0); err != nil {
+		t.Fatal(err)
+	}
+	none(bobsHelper, "a0", "has tests that wait to be attacked, checked or locked")
+	// With its tests on the desk, whoever had it can take the next one.
+	if l, err := take(oliviasClaude, "a2"); err != nil || l.Task != "a2" {
+		t.Errorf("asking for a2, they get %+v, %v", l, err)
+	}
+	w.closed("a1")
+	if l, err := take(bobsHelper, "a1"); err == nil || errors.Is(err, ErrNoItem) || err.Error() != "task a1 of problem auto isn't open any more" {
+		t.Errorf("asking for a task that a person closed, they get %+v, %v", l, err)
+	}
+}
+
 // Locked tests that whoever tried them calls wrong are for somebody else to
 // write anew. Meanwhile nobody else gets the task.
 func TestWriteNextOfWrongTests(t *testing.T) {
@@ -206,7 +256,7 @@ func TestWriteNextRefuses(t *testing.T) {
 	ctx := context.Background()
 	refuse := func(c Caller, problem string, want error, says string) {
 		t.Helper()
-		if l, err := w.desk.WriteNext(ctx, c, problem); !errors.Is(err, want) || !strings.Contains(err.Error(), says) {
+		if l, err := w.desk.WriteNext(ctx, c, problem, ""); !errors.Is(err, want) || !strings.Contains(err.Error(), says) {
 			t.Errorf("%s gets %+v, %v; want %v, saying %q", c, l, err, want, says)
 		}
 	}
@@ -215,7 +265,7 @@ func TestWriteNextRefuses(t *testing.T) {
 	refuse(Caller{Person: "olivia"}, "p1", ErrNobodyLocks, "you are problem p1's only locker")
 	refuse(Caller{Person: "mallory"}, "auto", ErrNotAllowed, "mallory doesn't work on problem auto")
 	w.write(olivia, create("tasks/t4", map[string]any{"problem": "p1", "title": "Task t4", "contentHash": sum("t4"), "status": "open", "createdAt": stamp(w.now())}))
-	if l, err := w.desk.WriteNext(ctx, Caller{Agent: "drafter", Model: "drafter-1"}, "p1"); err != nil || l.Task != "t4" {
+	if l, err := w.desk.WriteNext(ctx, Caller{Agent: "drafter", Model: "drafter-1"}, "p1", ""); err != nil || l.Task != "t4" {
 		t.Errorf("where people lock, an agent of no known family gets %+v, %v", l, err)
 	}
 
@@ -236,7 +286,7 @@ func TestWriteNextRefuses(t *testing.T) {
 	}
 	w.write(olivia, update("problems/auto", map[string]any{"budget": 1200}))
 	refuse(bobsHelper.caller(), "auto", ErrOverBudget, "problem auto has spent 1200 of its 1200 tokens")
-	w.renews("auto", func() error { _, err := w.desk.WriteNext(ctx, bobsHelper.caller(), "auto"); return err })
+	w.renews("auto", func() error { _, err := w.desk.WriteNext(ctx, bobsHelper.caller(), "auto", ""); return err })
 	if _, err := w.desk.Next(ctx, alice, "auto"); !errors.Is(err, ErrOverBudget) {
 		t.Errorf("a change past the budget: %v", err)
 	}
@@ -400,7 +450,7 @@ func TestTestsComeBackTooOften(t *testing.T) {
 		}
 		w.giveBack(alice, "t1", WhySpecSeemsWrong, "TestDouble can't fail in "+id)
 		ts := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", nil), "t1")
-		l, err := w.desk.WriteNext(ctx, houseCaller, "p1")
+		l, err := w.desk.WriteNext(ctx, houseCaller, "p1", "")
 		if i < maxReturns {
 			if reasons(ts) != NeedsSpecFix || ts.Attention[0].Turn != TurnWriter || err != nil || l.Task != "t1" {
 				t.Fatalf("after %s, t1 needs %s, and an agent gets %+v, %v", id, mustJSON(t, ts.Attention), l, err)
@@ -809,7 +859,7 @@ func TestPublishEndsTheWriting(t *testing.T) {
 // nothing.
 func (w *world) toWriteAgain(c Caller) string {
 	w.t.Helper()
-	l, err := w.desk.WriteNext(context.Background(), c, "auto")
+	l, err := w.desk.WriteNext(context.Background(), c, "auto", "")
 	if err != nil && !errors.Is(err, ErrNoItem) {
 		w.t.Fatal(err)
 	}
@@ -887,8 +937,13 @@ func TestMCPWriteTests(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.advance(time.Second)
+	refused(t, cs, ToolWriteNext, WriteIn{Problem: "p1", Task: item, Until: until},
+		"no task needs tests on problem p1: "+item+", the one you asked for, has tests that wait to be attacked, checked or locked")
+	if a := w.did(bobsAgent, DidFindNoItem, ""); a.Doing != DoingWaitItem || !a.Until.Equal(until) {
+		t.Fatalf("while it waits for the one that it was told to do: %s", mustJSON(t, a))
+	}
 	var bare WriteOut
-	must(t, cs, ToolWriteNext, WriteIn{Problem: "p1"}, &bare)
+	must(t, cs, ToolWriteNext, WriteIn{Problem: "p1", Task: "faster"}, &bare)
 	if bare.Lease.Task != "faster" || bare.Files != nil {
 		t.Fatalf("without its files, it gets %s", mustJSON(t, bare))
 	}
