@@ -149,6 +149,9 @@ func (d *deskCLI) keepWorking(args []string) error {
 	if r.sign, err = loadDeskConfig(r.config); err != nil {
 		return err
 	}
+	if r.sign.Relayed {
+		return errOnePiece
+	}
 	if r.agent, err = agentToStart(*preset, set.Args(), r.sign.Model); err != nil {
 		return err
 	}
@@ -385,6 +388,7 @@ func (r *runner) piece(o desk.WorkOut) (end ending, err error) {
 	defer letGo()
 
 	if err == nil {
+		as.note(signIn(dir), u.key, u.lease.ClaimedAt, nonEmpty(session)...) // for the agent's own commands
 		err = r.prepare(u, o, dir)
 	}
 	var a *started
@@ -401,10 +405,11 @@ func (r *runner) piece(o desk.WorkOut) (end ending, err error) {
 			r.unfinished(&as, u, cant, desk.WhyStopped, "The machine that had it couldn't start an agent."))
 		return ending{failed: err, cant: cant}, nil
 	}
+	defer a.relay.close()
 	r.says("Took %s. Its agent works in %s.", u.has(), dir)
 	why := r.mind(a, over)
 	if why == "" && r.goesOn(u, l, a) {
-		if again, err := r.startAgain(u, dir, session); err == nil {
+		if again, err := r.startAgain(u, dir, session, a.relay); err == nil {
 			r.says("The agent ended before it was through, so it goes on in the same session, once.")
 			a, why = again, r.mind(again, over)
 		}
@@ -453,7 +458,7 @@ func (r *runner) goesOn(u unit, l logged, a *started) bool {
 	if a.err != nil || r.agent.model == "" || r.budget.spent(r.d.now(), r.spent(l)) {
 		return false
 	}
-	did, back, err := r.did(u)
+	did, back, err := r.did(u, a)
 	return did == "" && back == "" && err == nil
 }
 
@@ -462,7 +467,7 @@ func (r *runner) goesOn(u unit, l logged, a *started) bool {
 // lease has to be kept until then, since what the trial finds says whether the task had an
 // attempt.
 func (r *runner) ended(u unit, l logged, a *started, why string) ending {
-	did, back, err := r.did(u)
+	did, back, err := r.did(u, a)
 	if did != "" {
 		return ending{did: did}
 	}
@@ -561,10 +566,10 @@ func (r *runner) mind(a *started, over <-chan string) (why string) {
 // did says what the agent did if it got through with its work, as far as that can be told.
 // If its lease has ended without that, what it had is somebody else's again, and back says
 // so. An error is why the desk didn't say.
-func (r *runner) did(u unit) (did, back string, err error) {
-	// The desk knows what the agent did last, and the commands on this machine what it is
-	// through with. An agent can have used the desk's tools without the commands, or can
-	// have gone on to something else.
+func (r *runner) did(u unit, a *started) (did, back string, err error) {
+	// The desk knows what the agent did last, and its own commands what it is through with.
+	// An agent can have used the desk's tools without the commands, or can have gone on to
+	// something else.
 	last, err := r.lastDid(u.task)
 	switch last.Did {
 	case desk.DidHandIn, desk.DidGiveBack, desk.DidPublish, desk.DidAttack, desk.DidRead, desk.DidJudge, desk.DidSplit:
@@ -572,7 +577,7 @@ func (r *runner) did(u unit) (did, back string, err error) {
 	case desk.DidLapse:
 		return "", "Its lease on " + printable(u.task, false) + " had ended.", nil
 	}
-	if _, has := loadAtWork(r.config).Work[u.key]; !has {
+	if a.relay.saysThrough(u.key) {
 		return "is through", "", err
 	}
 	return "", "", err
@@ -741,7 +746,7 @@ func (r *runner) brief(u unit, o desk.WorkOut, dir, branch string) (string, erro
 	var work bytes.Buffer
 	d, files := *r.d, filepath.Join(dir, briefDir)
 	d.stdout = &work
-	if err := d.tookWork(o, files, configArg(r.config, r.usual), true); err != nil {
+	if err := d.tookWork(o, files, "", true); err != nil { // its commands find the sign-in by themselves
 		return "", err
 	}
 	came := ""
@@ -759,7 +764,7 @@ func (r *runner) brief(u unit, o desk.WorkOut, dir, branch string) (string, erro
 		fmt.Sprintf("You are in a clone of %s that is yours alone, at the newest commit of its branch %s. If there is a CLAUDE.md, an AGENTS.md or a CONTRIBUTING.md in it, read that first: it says how to work in there.",
 			printable(r.repo, false), printable(branch, false)),
 		came + "Put whatever you need that isn't part of a change into " + dir + ", and not into the clone.",
-		"Where the text below names a tool of the desk, such as desk_release, run the command for it: flyerbase desk release.",
+		"Where the text below names a tool of the desk, such as desk_release, run the command for it: flyerbase desk release. That needs no network, so it works inside a sandbox as well.",
 	}, append(lines,
 		u.until(),
 		"Then end, and leave no program running. Never ask the desk for more work, whatever the text below says: another agent gets that, and starts as fresh as you did.")...)

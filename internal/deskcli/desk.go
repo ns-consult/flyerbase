@@ -338,7 +338,7 @@ const deskRefreshMargin = time.Minute
 type deskConfig struct {
 	// Desk is the desk's MCP endpoint, Auth the Auth API.
 	Desk string `json:"desk"`
-	Auth string `json:"auth"`
+	Auth string `json:"auth,omitempty"`
 	// Agent is the agent, client:{client}:{uid}, and Person whom it acts
 	// for. Model is the revision the person declared.
 	Agent  string `json:"agent"`
@@ -346,9 +346,13 @@ type deskConfig struct {
 	Model  string `json:"model,omitempty"`
 	Scope  string `json:"scope,omitempty"`
 
-	AccessToken  string    `json:"accessToken"`
-	ExpiresAt    time.Time `json:"expiresAt"`
-	RefreshToken string    `json:"refreshToken"`
+	AccessToken  string    `json:"accessToken,omitempty"`
+	ExpiresAt    time.Time `json:"expiresAt,omitzero"`
+	RefreshToken string    `json:"refreshToken,omitempty"`
+
+	// Relayed says that the agent has no tokens. The flyerbase desk run that started it has
+	// them, and makes the calls that the agent's commands leave beside this file.
+	Relayed bool `json:"relayed,omitempty"`
 }
 
 // client is the program that the signed-in agent is, such as claude-code.
@@ -577,7 +581,7 @@ func loadDeskConfig(path string) (*deskConfig, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if c.Desk == "" || c.Auth == "" || c.RefreshToken == "" {
+	if c.Desk == "" || !c.Relayed && (c.Auth == "" || c.RefreshToken == "") {
 		return nil, fmt.Errorf("%w: %s is missing the desk, the Auth API or the refresh token; sign in again", errDeskSignedOut, path)
 	}
 	return &c, nil
@@ -849,6 +853,9 @@ func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastR
 // fresh renews the agent's token when it lapses within the margin, or
 // when force is set, and saves the new tokens.
 func (d *deskCLI) fresh(ctx context.Context, path string, c *deskConfig, force bool) error {
+	if c.Relayed {
+		return errRunHasTokens
+	}
 	if !force && d.now().Add(deskRefreshMargin).Before(c.ExpiresAt) {
 		return nil
 	}
@@ -879,13 +886,17 @@ func (d *deskCLI) status(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := d.fresh(ctx, path, c, false); err != nil {
-		return err
+	tokens := "flyerbase desk run, which started this agent, has its tokens, and asks the desk for it."
+	if !c.Relayed {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := d.fresh(ctx, path, c, false); err != nil {
+			return err
+		}
+		tokens = fmt.Sprintf("Auth API: %s\nIts token is good until %s, and renews itself.\nTokens: %s", c.Auth, c.ExpiresAt.Local().Format(time.RFC3339), path)
 	}
-	_, err = fmt.Fprintf(d.stdout, "%s is signed in for %s, with scope %s and model %s.\nDesk: %s\nAuth API: %s\nIts token is good until %s, and renews itself.\nTokens: %s\n",
-		c.Agent, c.Person, c.Scope, cmpOr(c.Model, "none"), c.Desk, c.Auth, c.ExpiresAt.Local().Format(time.RFC3339), path)
+	_, err = fmt.Fprintf(d.stdout, "%s is signed in for %s, with scope %s and model %s.\nDesk: %s\n%s\n",
+		c.Agent, c.Person, c.Scope, cmpOr(c.Model, "none"), c.Desk, tokens)
 	return err
 }
 
@@ -937,7 +948,10 @@ func (d *deskCLI) mcpJSON(args []string) error {
 		endpoint, err = deskEndpoint(*deskURL)
 	} else {
 		var c *deskConfig
-		if c, err = loadDeskConfig(path); err == nil {
+		if c, err = loadDeskConfig(path); err == nil && c.Relayed {
+			err = errRunHasTokens
+		}
+		if err == nil {
 			endpoint = c.Desk
 		}
 	}
@@ -1353,9 +1367,10 @@ func (d *deskCLI) hear(said []desk.Message, path string) {
 }
 
 // call calls a tool of the desk as the signed-in agent, or as a guest of the
-// desk at guest. When the desk answers 401 to a token that hadn't lapsed
-// here, the token is renewed and the call made once more: the desk checks
-// the token before any tool runs, so nothing ran the first time.
+// desk at guest. For an agent that flyerbase desk run started, that makes the
+// call. When the desk answers 401 to a token that hadn't lapsed here, the token
+// is renewed and the call made once more: the desk checks the token before any
+// tool runs, so nothing ran the first time.
 func (d *deskCLI) call(ctx context.Context, path, guest string, call *toolCall) error {
 	var (
 		c        *deskConfig
@@ -1369,6 +1384,9 @@ func (d *deskCLI) call(ctx context.Context, path, guest string, call *toolCall) 
 	} else {
 		if c, err = loadDeskConfig(path); err != nil {
 			return err
+		}
+		if c.Relayed {
+			return relayed(ctx, filepath.Dir(path), call)
 		}
 		endpoint = c.Desk
 		if err := d.fresh(ctx, path, c, false); err != nil {

@@ -601,7 +601,7 @@ env > ../env`), "{brief}")
 			t.Errorf("%s: the agent was told\n%s\nand its brief is\n%s", kind, got["told"], got["brief.md"])
 		}
 		env := strings.Split(got["env"], "\n")
-		for _, want := range []string{"KEPT=kept", "FLYERBASE_DESK_CONFIG=" + w.config, "FLYERBASE_DESK_PIECE=" + dir, "GIT_TERMINAL_PROMPT=0"} {
+		for _, want := range []string{"KEPT=kept", "FLYERBASE_DESK_CONFIG=" + filepath.Join(dir, "desk", "config.json"), "FLYERBASE_DESK_PIECE=" + dir, "GIT_TERMINAL_PROMPT=0"} {
 			if !slices.Contains(env, want) {
 				t.Errorf("%s: the agent's environment lacks %s:\n%s", kind, want, got["env"])
 			}
@@ -613,12 +613,13 @@ env > ../env`), "{brief}")
 		}
 
 		// Its work is what flyerbase desk work prints for it, but for the lease, which
-		// this machine keeps, and for how to ask for more.
+		// this machine keeps, for where its sign-in is, and for how to ask for more.
 		w.gives(kind)
 		files := filepath.Join(t.TempDir(), "files")
 		work := strings.ReplaceAll(w.must("work", "-problem", "pilot", "-dir", files), files, filepath.Join(dir, "brief"))
 		work, _, _ = strings.Cut(work, "\nWhen you are through with it, ask for more:\n")
-		work = strings.Replace(work, "\nThis keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task "+says.task+" -keep -config '"+w.config+"'\n", "", 1)
+		work = strings.ReplaceAll(work, " -config '"+w.config+"'", "")
+		work = strings.Replace(work, "\nThis keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task "+says.task+" -keep\n", "", 1)
 		work = regexp.MustCompile(`Your lease lapses at \S+ without a heartbeat, and ends at`).ReplaceAllString(work, "Your lease ends at")
 		came := ""
 		if says.files != "" {
@@ -631,7 +632,7 @@ env > ../env`), "{brief}")
 
 - You are in a clone of https://github.com/acme/app that is yours alone, at the newest commit of its branch main. If there is a CLAUDE.md, an AGENTS.md or a CONTRIBUTING.md in it, read that first: it says how to work in there.
 - ` + came + `Put whatever you need that isn't part of a change into ` + dir + `, and not into the clone.
-- Where the text below names a tool of the desk, such as desk_release, run the command for it: flyerbase desk release.
+- Where the text below names a tool of the desk, such as desk_release, run the command for it: flyerbase desk release. That needs no network, so it works inside a sandbox as well.
 ` + says.lines + `- Then end, and leave no program running. Never ask the desk for more work, whatever the text below says: another agent gets that, and starts as fresh as you did.
 `
 		if how := desk.PieceText(kind, "pilot", says.task, dir+"/brief", "main"); how != "" {
@@ -816,7 +817,7 @@ func TestDeskRunFails(t *testing.T) {
 			}
 			got := tree(t, trials[0])
 			if want := "You are started to see whether an agent can work on this machine, and there is nothing else for you to do.\n\n" +
-				"Run this command. It asks the desk for shared problems whether that answers, and changes nothing:\n\n    flyerbase desk run-ready\n\n" +
+				"Run this command. It asks the desk for shared problems whether that answers, and changes nothing. It needs no network, so it works inside a sandbox as well:\n\n    flyerbase desk run-ready\n\n" +
 				"Then answer with the last line that it printed, and end.\n"; got["brief.md"] != want {
 				t.Errorf("at the trial the agent is told %q, want %q", got["brief.md"], want)
 			}

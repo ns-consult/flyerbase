@@ -296,7 +296,7 @@ func saysOneOf(err error, reasons []error) bool {
 // restarting, so it may work a little later. A refusal, a sign-in that has
 // ended or a token the desk doesn't take won't change by itself.
 func unanswered(err error) bool {
-	for _, final := range []error{errDeskRefused, errDeskSignedOut, errAuthRefused, errTokenRefused, errOnePiece} {
+	for _, final := range lasting {
 		if errors.Is(err, final) {
 			return false
 		}

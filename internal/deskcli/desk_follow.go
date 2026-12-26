@@ -191,6 +191,9 @@ func (d *deskCLI) liveClient(path, guest string) (*flyerbase.Client, error) {
 		return flyerbase.New(strings.TrimSuffix(endpoint, "/mcp"), nil, calls), nil
 	}
 	c, err := loadDeskConfig(path)
+	if err == nil && c.Relayed {
+		err = errRunHasTokens
+	}
 	if err != nil {
 		return nil, err
 	}
