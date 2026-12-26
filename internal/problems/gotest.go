@@ -220,6 +220,27 @@ func (r *goTestRun) buildOutput(p *pkgRun) string {
 	return ""
 }
 
+// maxBuildError bounds the one error that is quoted of a build.
+const maxBuildError = 300
+
+// buildError is the first error of the build that failed p, with the lines that go
+// put under it, or "" if p built.
+func (r *goTestRun) buildError(p *pkgRun) string {
+	if p == nil || r.builds[p.failedBuild] == nil {
+		return ""
+	}
+	var first []string
+	for line := range strings.Lines(r.builds[p.failedBuild].String()) {
+		if len(first) > 0 && !strings.HasPrefix(line, "\t") {
+			break
+		}
+		if s := oneLine(line); s != "" && !strings.HasPrefix(s, "#") { // that names the package
+			first = append(first, s)
+		}
+	}
+	return cutLine(strings.Join(first, " "), maxBuildError)
+}
+
 // otherFailures lists the failed tests in p that aren't in except, nor a
 // parent or subtest of one: a failing subtest fails its parent too, and
 // both are that one test's failure.

@@ -1,10 +1,12 @@
 package problems
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -329,9 +331,59 @@ func TestSpecCheckSkip(t *testing.T) {
 	task := mappedTask()
 	task.Spec.Tests.Files[0].SHA256 = sum(lockedSkips)
 	f := newFixture(t, task, map[string]string{"tests/add_test.go": lockedSkips})
-	card := f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{{Name: "stub", Patch: f.patch(edits(map[string]string{"calc/calc.go": stubAdd}))}}})
-	if !card.Lockable || !slices.Equal(kinds(card), []string{"skips-on-base ./calc TestAdd"}) {
+	fake := func(name, code string) Fake {
+		return Fake{Name: name, Patch: f.patch(edits(map[string]string{"calc/calc.go": code}))}
+	}
+	card := f.specCheck(SpecInput{Runs: 1})
+	if !card.Lockable || !slices.Equal(kinds(card), []string{"skips-on-base ./calc TestAdd", "no-fakes "}) {
+		t.Errorf("without a fake: lockable %v, findings %v", card.Lockable, kinds(card))
+	}
+	// It still skips with one that builds.
+	card = f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{fake("stub", stubAdd)}})
+	if card.Lockable || !slices.Equal(kinds(card), []string{"never-runs! ./calc TestAdd"}) {
+		t.Errorf("with a stub: lockable %v, findings %v", card.Lockable, kinds(card))
+	}
+	card = f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{fake("stub", stubAdd), fake("hard-coded", hardcodedAdd)}})
+	if !slices.Equal(kinds(card), []string{"fake-passes! hard-coded", "skips-on-base ./calc TestAdd"}) {
+		t.Errorf("with one that it runs with: findings %v", kinds(card))
+	}
+}
+
+// A must-pass test that needs what the checker lacks skips there with every hand-in, so each
+// fake looks caught. That nothing builds on the base mustn't hide it.
+func TestSpecCheckNeverRuns(t *testing.T) {
+	t.Parallel()
+	locked := lockedAdd + `
+func TestSum(t *testing.T) {
+	if Sum(1, 2, 3) != 6 {
+		t.Skip("no database")
+	}
+}
+`
+	task := mappedTask()
+	task.Spec.Tests.Files[0].SHA256 = sum(locked)
+	task.Spec.Tests.MustPass[0].Tests = []string{"TestAdd", "TestSum"}
+	task.Spec.Brief.DoneWhen[0].Tests = []string{"TestAdd", "TestSum"}
+	f := newFixture(t, task, map[string]string{"tests/add_test.go": locked})
+	fake := func(name, code string) Fake {
+		return Fake{Name: name, Patch: f.patch(edits(map[string]string{"calc/calc.go": code}))}
+	}
+	const noSum = "\nfunc Sum(ns ...int) int { return 0 }\n"
+	card := f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{fake("no sum", stubAdd)}})
+	if !card.Lockable || !slices.Equal(kinds(card), []string{"no-build-on-base ./calc", "fake-untested no sum"}) {
+		t.Errorf("with a fake that doesn't build: lockable %v, findings %v", card.Lockable, kinds(card))
+	}
+	card = f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{fake("no sum", stubAdd), fake("adds", fixedCalc+noSum), fake("stub", stubAdd+noSum)}})
+	if card.Lockable || !slices.Equal(kinds(card), []string{"never-runs! ./calc TestSum", "no-build-on-base ./calc", "fake-untested no sum"}) {
 		t.Fatalf("lockable %v, findings %v", card.Lockable, kinds(card))
+	}
+	if got, want := card.Findings[0].Detail, "./calc TestSum never ran here: it skips, also with a hand-in that builds. "+
+		"A skip never counts as passing, so nothing shows that any hand-in can pass it."; got != want {
+		t.Errorf("the finding says\n%s\nwant\n%s", got, want)
+	}
+	card = f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{fake("adds", fixedCalc+noSum), fake("sums", stubAdd+"\nfunc Sum(ns ...int) int { return 6 }\n")}})
+	if !card.Lockable || !slices.Equal(kinds(card), []string{"no-build-on-base ./calc"}) {
+		t.Errorf("with one that it runs with: lockable %v, findings %v", card.Lockable, kinds(card))
 	}
 }
 
@@ -365,6 +417,217 @@ func TestSum(t *testing.T) {
 	}
 }
 
+// Tests that build neither on the base nor with any of a whole attack's fakes go back to their
+// writer: another attack would come to nothing too.
+func TestSpecCheckNeverBuilds(t *testing.T) {
+	t.Parallel()
+	locked := lockedAdd + `
+func TestSum(t *testing.T) {
+	if Sum(1, 2, 3) != 6 {
+		t.Fatal("Sum(1, 2, 3) isn't %d")
+	}
+}
+`
+	task := mappedTask()
+	task.Spec.Tests.Files[0].SHA256 = sum(locked)
+	task.Spec.Tests.MustPass[0].Tests = []string{"TestAdd", "TestSum"}
+	task.Spec.Brief.DoneWhen[0].Tests = []string{"TestAdd", "TestSum"}
+	f := newFixture(t, task, map[string]string{"tests/add_test.go": locked})
+	var fakes []Fake
+	for _, n := range []string{"0", "6", "len(ns)"} {
+		fakes = append(fakes, Fake{Name: n, Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc + "\nfunc Sum(ns ...int) int { return " + n + " }\n"}))})
+	}
+	card := f.specCheck(SpecInput{Runs: 1, Fakes: fakes})
+	if card.Lockable || !slices.Equal(kinds(card), []string{"never-runs! ./calc", "no-build-on-base ./calc", "fake-untested 0", "fake-untested 6", "fake-untested len(ns)"}) {
+		t.Fatalf("lockable %v, findings %v", card.Lockable, kinds(card))
+	}
+	const says = "calc/add_test.go:15:3: (*testing.common).Fatal call has possible Printf formatting directive %d."
+	for i, want := range []string{
+		"The tests of ./calc never ran here: they build neither on the base nor with any of the 3 fakes that got to them, so nothing shows that any hand-in can pass them. Each time go says: " + says,
+		"The tests of ./calc don't build on the base: calc/add_test.go:14:5: undefined: Sum. That is right if the task has to add what they lack, and else no hand-in can pass.",
+		"Fake 0 doesn't build with the locked tests, so no test caught it and it doesn't test them: " + says,
+	} {
+		if got := card.Findings[i].Detail; got != want {
+			t.Errorf("finding %d says\n%s\nwant\n%s", i, got, want)
+		}
+	}
+	if got, want := card.Fakes[0].Detail, "./calc TestAdd didn't build: "+strings.TrimSuffix(says, ".")+"; ./calc TestSum didn't build"; got != want {
+		t.Errorf("the fake's detail is\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestNeverRan(t *testing.T) {
+	t.Parallel()
+	// Each fake is what TestAdd and TestSum came to with it, and what go said.
+	for name, c := range map[string]struct {
+		base  string
+		fakes []string
+		want  []string
+		says  string
+	}{
+		"nothing tried":                  {base: "build-failed build-failed"},
+		"two don't build":                {base: "build-failed build-failed", fakes: []string{"build-failed build-failed no Sum", "build-failed build-failed no Sum"}},
+		"three don't build":              {base: "build-failed build-failed", fakes: slices.Repeat([]string{"build-failed build-failed no Sum"}, 3), want: []string{"./calc"}, says: "3 fakes that got to them, so nothing shows that any hand-in can pass them. Each time go says: no Sum."},
+		"each for its own reason":        {base: "build-failed build-failed", fakes: []string{"build-failed build-failed no Sum", "build-failed build-failed no Add", "build-failed build-failed no Sum"}, want: []string{"./calc"}, says: "can pass them."},
+		"go gave no reason":              {base: "build-failed build-failed", fakes: slices.Repeat([]string{"build-failed build-failed"}, 3), want: []string{"./calc"}, says: "can pass them."},
+		"one was refused before":         {base: "build-failed build-failed", fakes: []string{"build-failed build-failed no Sum", "", "build-failed build-failed no Sum"}},
+		"one builds":                     {base: "build-failed build-failed", fakes: []string{"build-failed build-failed no Sum", "build-failed build-failed no Sum", "build-failed build-failed no Sum", "fail pass"}},
+		"it builds on the base":          {base: "fail fail", fakes: slices.Repeat([]string{"build-failed build-failed no Sum"}, 3)},
+		"one skips":                      {base: "fail skip", fakes: []string{"pass skip"}, want: []string{"./calc TestSum"}, says: "./calc TestSum never ran here: it skips"},
+		"one skips where it builds":      {base: "build-failed build-failed", fakes: []string{"build-failed build-failed no Sum", "fail skip"}, want: []string{"./calc TestSum"}},
+		"one skips only on the base":     {base: "fail skip", fakes: []string{"pass skip", "pass fail"}},
+		"one of two that skip runs":      {base: "skip skip", fakes: []string{"skip fail"}, want: []string{"./calc TestAdd"}, says: "./calc TestAdd never ran here"},
+		"one skips only with some fakes": {base: "fail fail", fakes: []string{"pass skip"}},
+		"one skips and passes":           {base: "fail skip", fakes: []string{"pass pass", "pass skip"}},
+		"nothing shows whether it skips": {base: "fail skip", fakes: []string{"", "build-failed build-failed no Sum"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			card := &Card{}
+			for i, r := range strings.Fields(c.base) {
+				card.Tests = append(card.Tests, BaseTest{Package: "./calc", Test: []string{"TestAdd", "TestSum"}[i], Results: []string{r, r}})
+			}
+			var verdicts []*Verdict
+			for _, fake := range c.fakes {
+				v := &Verdict{}
+				if fake != "" {
+					r := strings.SplitN(fake+"  ", " ", 3)
+					for i, name := range []string{"TestAdd", "TestSum"} {
+						v.Tests = append(v.Tests, TestResult{Package: "./calc", Test: name, Result: r[i], BuildError: strings.TrimSpace(r[2])})
+					}
+				}
+				verdicts = append(verdicts, v)
+			}
+			earlier := []Finding{{Kind: FindNoFakes}, {Kind: FindSkipsOnBase, Subject: "./calc TestSum"}}
+			found := card.neverRan(slices.Clone(earlier), verdicts)
+			var got []string
+			for _, f := range found {
+				if f.Kind == FindNeverRuns && f.Blocks {
+					got = append(got, f.Subject)
+					if !strings.Contains(f.Detail, c.says) || strings.HasSuffix(c.says, ".") && !strings.HasSuffix(f.Detail, c.says) {
+						t.Errorf("it says %s", f.Detail)
+					}
+				}
+			}
+			// What it says of a test that never runs, it says once.
+			left := len(earlier)
+			if slices.Contains(c.want, "./calc TestSum") {
+				left--
+			}
+			if !slices.Equal(got, c.want) || len(found) != left+len(c.want) {
+				t.Errorf("found %+v, want %v", found, c.want)
+			}
+		})
+	}
+}
+
+// Where the locked tests need what the task adds, their package doesn't build on the base with
+// them. The tests that the repository has there count all the same, since every hand-in has to
+// keep them passing: they run without the locked ones.
+func TestSpecCheckNoBuildOwnTests(t *testing.T) {
+	t.Parallel()
+	locked := lockedAdd + `
+func TestSum(t *testing.T) {
+	if Sum(1, 2, 3) != 6 {
+		t.Fatal("Sum(1, 2, 3) != 6")
+	}
+}
+`
+	test := func(name, body string) string {
+		return "package calc\n\nimport (\n\t\"os\"\n\t\"testing\"\n\t\"time\"\n)\n\nvar _, _ = os.Args, time.Sleep\n\nfunc " + name + "(t *testing.T) {\n" + body + "}\n"
+	}
+	replaces := func(now, was string, drops ...string) func(*Task) {
+		return func(x *Task) {
+			x.Spec.Tests.Files = append(x.Spec.Tests.Files, LockedFile{Path: "calc/old_test.go", Source: "old_test.go",
+				SHA256: sum(now), Replaces: sum(was), Drops: &Dropped{Tests: drops, Why: "It is gone."}})
+		}
+	}
+	const (
+		fails = "\tt.Fatal(\"needs a network\")\n"
+		// It passes in the two runs, and then no more.
+		differs = "\tif os.Mkdir(\"ran\", 0o700) != nil && os.Mkdir(\"twice\", 0o700) != nil {\n\t\tt.Fatal(\"ran before\")\n\t}\n"
+		helper  = "\nfunc old() string { return \"old\" }\n"
+		fix     = "If what the task asks for makes TestOld pass, add it to mustPass. Otherwise fix it on the base first, or put the must-pass tests of that package in another one."
+	)
+	for name, c := range map[string]struct {
+		pkg     string            // of the locked tests, ./calc if empty
+		base    map[string]string // files that the repository has too
+		task    func(*Task)
+		more    map[string]string // locked files beside add_test.go, by their source
+		want    []string
+		says    string // how the first finding begins
+		andThen string // its fix
+	}{
+		"one passes": {base: map[string]string{"calc/old_test.go": test("TestOld", "")}},
+		"one fails": {base: map[string]string{"calc/old_test.go": test("TestOld", fails)},
+			want: []string{"base-fails! ./calc TestOld"}, says: "./calc TestOld fails on the base, so no hand-in can keep it passing.", andThen: fix},
+		"one passes only at first": {base: map[string]string{"calc/old_test.go": test("TestOld", "\tif os.Mkdir(\"ran\", 0o700) != nil {\n\t\tt.Fatal(\"ran before\")\n\t}\n")},
+			want: []string{"flaky! ./calc TestOld"}, says: "./calc TestOld gave pass, fail in 2 runs on the base"},
+		"one never ends": {base: map[string]string{"calc/old_test.go": test("TestOld", "\ttime.Sleep(time.Minute)\n")},
+			want: []string{"base-fails! ./calc"}, says: "./calc hits its timeout on the base, so no hand-in can keep it passing.",
+			andThen: "Fix ./calc on the base first, or put the must-pass tests of that package in another one."},
+		"they never report": {base: map[string]string{"calc/old_test.go": test("TestOld", ""), "calc/main_test.go": "package calc\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(*testing.M) { os.Exit(0) }\n"},
+			want: []string{"base-fails! ./calc TestOld", "base-fails! ./calc TestSub"}, says: "./calc TestOld reports no result on the base"},
+		"one goes another way when made to fail": {base: map[string]string{"calc/old_test.go": test("TestOld", differs)},
+			want: []string{"rerun-differs! ./calc TestOld"}, says: "./calc TestOld gave pass in 2 runs on the base, but fail when the checker made every test fail"},
+		"one writes over a file of the repository": {base: map[string]string{"calc/old_test.go": test("TestOld", "\t_ = os.WriteFile(\"../README.md\", nil, 0o644)\n")},
+			want: []string{"changes-files! README.md"}},
+		"the one that fails has to pass": {base: map[string]string{"calc/old_test.go": test("TestOld", fails)},
+			task: func(x *Task) {
+				x.Spec.Tests.MustPass[0].Tests = append(x.Spec.Tests.MustPass[0].Tests, "TestOld")
+				x.Spec.Brief.DoneWhen[0].Tests = append(x.Spec.Brief.DoneWhen[0].Tests, "TestOld")
+			}},
+		"a locked file takes the place of the ones that fail": {base: map[string]string{"calc/old_test.go": test("TestOld", fails) + "\nfunc TestTwice(t *testing.T) {\n" + differs + "}\n"},
+			more: map[string]string{"old_test.go": test("TestNew", "")},
+			task: replaces(test("TestNew", ""), test("TestOld", fails)+"\nfunc TestTwice(t *testing.T) {\n"+differs+"}\n", "TestOld", "TestTwice"),
+			want: []string{"drops-tests calc/old_test.go"}},
+		"one fails that needs a file that a locked one takes the place of": {
+			base: map[string]string{"calc/old_test.go": test("TestOld", "") + helper, "calc/more_test.go": test("TestMore", "\tt.Fatal(old())\n")},
+			more: map[string]string{"old_test.go": test("TestNew", "") + helper},
+			task: replaces(test("TestNew", "")+helper, test("TestOld", "")+helper, "TestOld"),
+			want: []string{"base-fails! ./calc TestMore", "drops-tests calc/old_test.go"}},
+		"the package has no test but the locked ones": {base: map[string]string{"calc/calc_test.go": "package calc\n"}},
+		"the package is a new one": {
+			more: map[string]string{"sum_test.go": "package sum\n\nimport \"testing\"\n\nfunc TestSums(t *testing.T) { t.Log(Sum()) }\n"},
+			task: func(x *Task) {
+				x.Spec.Tests.Files = []LockedFile{{Path: "sum/sum_test.go", Source: "sum_test.go", SHA256: sum("package sum\n\nimport \"testing\"\n\nfunc TestSums(t *testing.T) { t.Log(Sum()) }\n")}}
+				x.Spec.Tests.MustPass = []PackageTests{{Package: "./sum", Tests: []string{"TestSums"}}}
+				x.Spec.Brief.DoneWhen[0].Tests = []string{"TestSums"}
+			},
+			pkg: "./sum"},
+		"it doesn't build by itself either": {base: map[string]string{"calc/old_test.go": "package calc\n\nvar _ = notThere\n"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			task := mappedTask()
+			task.Spec.Timeout = "3s"
+			task.Spec.Tests.Files[0].SHA256 = sum(locked)
+			task.Spec.Tests.MustPass[0].Tests = []string{"TestAdd", "TestSum"}
+			task.Spec.Brief.DoneWhen[0].Tests = []string{"TestAdd", "TestSum"}
+			if c.task != nil {
+				c.task(&task)
+			}
+			files := map[string]string{"tests/add_test.go": locked}
+			maps.Copy(files, c.more)
+			f := newFixture(t, task, files)
+			writeFiles(t, f.repo, c.base)
+			git(t, f.repo, "add", "-A")
+			git(t, f.repo, "commit", "-q", "--allow-empty", "-m", "more")
+			card := f.specCheck(SpecInput{Runs: 2})
+			want := append(slices.Clone(c.want), "no-build-on-base "+cmp.Or(c.pkg, "./calc"), "no-fakes ")
+			got := kinds(card)
+			slices.Sort(want)
+			slices.Sort(got)
+			if !slices.Equal(got, want) || card.Lockable != !strings.Contains(strings.Join(c.want, " "), "!") {
+				t.Fatalf("lockable %v, findings %q\nwant %q", card.Lockable, got, want)
+			}
+			if d := card.Findings[0].Detail; !strings.HasPrefix(d, c.says) || c.andThen != "" && card.Findings[0].Fix != c.andThen {
+				t.Errorf("the finding says %s\n%s", d, card.Findings[0].Fix)
+			}
+		})
+	}
+}
+
 // A package that has a name twice never builds, whatever a hand-in does: another test of the
 // repository has it, or the code itself.
 func TestSpecCheckNamesTwice(t *testing.T) {
@@ -385,6 +648,75 @@ type Sub struct{}
 	if got, want := card.Findings[0].Detail, "The tests of ./calc don't build, whatever a hand-in does: "+
 		"calc/add_test.go declares Sub, and so does calc/calc.go; calc/calc_test.go declares TestSub, and so does calc/add_test.go."; got != want {
 		t.Errorf("the finding says\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Without the locked tests a package has to come to an end, unless it doesn't build.
+func TestAloneHasToEnd(t *testing.T) {
+	spec := newFixture(t, mappedTask(), nil).spec
+	for state, c := range map[string]struct {
+		p    pkgRun
+		says string
+	}{
+		"it ran":           {p: pkgRun{result: "pass"}},
+		"it doesn't build": {p: pkgRun{result: "fail", failedBuild: "example.com/fixture/calc"}},
+		"a timeout":        {p: pkgRun{result: "fail", timedOut: true}, says: "./calc hits its timeout on the base, so no hand-in can keep it passing."},
+		"go was stopped":   {says: "./calc never finishes on the base, so no hand-in can keep it passing."},
+	} {
+		run := &goTestRun{pkgs: map[string]*pkgRun{"example.com/fixture/calc": &c.p}}
+		b := baseRuns{spec: spec, runs: []outcome{{mod: "example.com/fixture", run: run}}}
+		if found := b.others(); len(found) > 0 {
+			t.Errorf("%s, with the locked tests: %+v", state, found)
+		}
+		b.alone = true
+		switch found := b.others(); {
+		case c.says == "" && len(found) > 0:
+			t.Errorf("%s: %+v", state, found)
+		case c.says != "" && (len(found) != 1 || found[0].Kind != FindBaseFails || !found[0].Blocks || found[0].Detail != c.says):
+			t.Errorf("%s: %+v, want %s", state, found, c.says)
+		}
+	}
+}
+
+// A package has a name twice, too, that one of its files declares and another imports a package
+// under.
+func TestSpecCheckNameImported(t *testing.T) {
+	t.Parallel()
+	const declares = "\nfunc template(n int) int { return Sum(n) }\n\nfunc TestSum(t *testing.T) { t.Log(template(1)) }\n"
+	imports := func(name string) string {
+		return "package calc\n\nimport (\n\t\"testing\"\n\t" + name + "\"text/template\"\n)\n\nfunc TestText(t *testing.T) { t.Log(" + strings.TrimSpace(cmp.Or(name, "template")) + ".New(\"x\")) }\n"
+	}
+	for name, c := range map[string]struct {
+		locked, base string
+		says         string
+	}{
+		"the locked file declares it": {locked: lockedAdd + declares, base: imports(""), says: "calc/add_test.go declares template, and calc/text_test.go imports a package under that name."},
+		"the locked file imports it": {locked: strings.Replace(imports(""), "TestText", "TestAdd", 1), base: "package calc\n\nfunc template() int { return Sub(1, 1) }\n",
+			says: "calc/text_test.go declares template, and calc/add_test.go imports a package under that name."},
+		"it is imported under another": {locked: lockedAdd + declares, base: imports("text ")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			task := mappedTask()
+			task.Spec.Tests.Files[0].SHA256 = sum(c.locked)
+			f := newFixture(t, task, map[string]string{"tests/add_test.go": c.locked})
+			writeFiles(t, f.repo, map[string]string{"calc/text_test.go": c.base})
+			git(t, f.repo, "add", "-A")
+			git(t, f.repo, "commit", "-q", "-m", "more")
+			card := f.specCheck(SpecInput{Runs: 1})
+			if c.says == "" {
+				if !card.Lockable || !slices.Equal(kinds(card), []string{"no-build-on-base ./calc", "no-fakes "}) {
+					t.Errorf("lockable %v, findings %v", card.Lockable, kinds(card))
+				}
+				return
+			}
+			if card.Lockable || !slices.Equal(kinds(card), []string{"no-build-on-base! ./calc", "no-fakes "}) {
+				t.Fatalf("lockable %v, findings %v", card.Lockable, kinds(card))
+			}
+			if got, want := card.Findings[0].Detail, "The tests of ./calc don't build, whatever a hand-in does: "+c.says; got != want {
+				t.Errorf("the finding says\n%s\nwant\n%s", got, want)
+			}
+		})
 	}
 }
 
@@ -462,6 +794,9 @@ func TestSpecCheckBaseFails(t *testing.T) {
 	card = f.specCheck(SpecInput{Runs: 1})
 	if got, want := how("./calc TestBroken"), either+"put the must-pass tests of that package in another one."; got != want {
 		t.Errorf("what to do is %q, want %q", got, want)
+	}
+	if !slices.Equal(kinds(card), []string{"base-fails! ./calc TestBroken", "base-fails! ./report TestBroken", "no-fakes "}) {
+		t.Errorf("findings %v", kinds(card))
 	}
 
 	writeFiles(t, f.repo, map[string]string{"report/broken_test.go": "package report\n\nfunc broken() int { return \"no\" }\n"})
@@ -840,7 +1175,8 @@ func TestFinishCard(t *testing.T) {
 		t.Errorf("no base card: %v", err)
 	}
 	// Each kind of finding that only FinishCard makes.
-	for _, kind := range []string{FindNoFakes, FindFakePasses, FindFakeUntested, FindFakeMustPass, FindSameFamily, FindFamilyUnknown, FindAssistantFlag} {
+	for _, kind := range []string{FindNoFakes, FindFakePasses, FindFakeUntested, FindFakeMustPass, FindNeverRuns, FindSameFamily, FindFamilyUnknown,
+		FindAssistantFlag, FindShowsNothing, FindTakesPlace, FindDropsTests, FindChangesTests} {
 		b := *base
 		b.Findings = append(slices.Clone(b.Findings), Finding{Kind: kind})
 		if _, err := finish(&b, verdicts); err == nil || !strings.Contains(err.Error(), "came back with fakes or lock assistants") {

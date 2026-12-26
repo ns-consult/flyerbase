@@ -91,6 +91,28 @@ func TestOtherFailures(t *testing.T) {
 	}
 }
 
+// The first error of a build comes on one line, with what go puts under it.
+func TestBuildError(t *testing.T) {
+	for name, c := range map[string]struct{ printed, want string }{
+		"one of many": {"# m/calc [m/calc.test]\ncalc/add_test.go:6:5: undefined: Sum\ncalc/add_test.go:9:5: undefined: Add\n", "calc/add_test.go:6:5: undefined: Sum"},
+		"with more under it": {"# m/calc\ncalc/add_test.go:6:9: not enough arguments in call to Add\n\thave (number)\n\twant (int, int)\ncalc/add_test.go:7:2: undefined: x\n",
+			"calc/add_test.go:6:9: not enough arguments in call to Add have (number) want (int, int)"},
+		"a circle": {"# m/calc\npackage m/calc\n\timports m/uses from add_test.go\n\timports m/calc from uses.go: import cycle not allowed in test\n",
+			"package m/calc imports m/uses from add_test.go imports m/calc from uses.go: import cycle not allowed in test"},
+		"vet's":      {"# m/calc\n# [m/calc]\ncalc/add_test.go:7:3: Fatal call has possible Printf formatting directive %d\n", "calc/add_test.go:7:3: Fatal call has possible Printf formatting directive %d"},
+		"a long one": {"# m/calc\n" + strings.Repeat("x", 2*maxBuildError), strings.Repeat("x", maxBuildError-1) + "…"},
+		"nothing":    {"", ""},
+	} {
+		run := &goTestRun{builds: map[string]*tail{"m/calc": {lines: []string{c.printed}}}}
+		if got := run.buildError(&pkgRun{failedBuild: "m/calc"}); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+		if got := run.buildError(&pkgRun{}) + run.buildError(nil); got != "" {
+			t.Errorf("a package that builds, or isn't there, has the error %q", got)
+		}
+	}
+}
+
 func TestTail(t *testing.T) {
 	var tl tail
 	for range keepLines + 10 {
