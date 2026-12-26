@@ -187,11 +187,7 @@ for `firebase@13.5.1` (2026-12-23):
 | `firestore` in Node | gRPC | 545 | 8 | 98.6% |
 
 Tests the suite itself skips against an emulator (pipelines, and features
-the Firestore emulator lacks) aren't counted. What fails, by issue:
-
-| Doesn't work yet | Issue |
-|---|---|
-| Edge cases in merges, and `null` in the list of `in` and `array-contains-any` | #530 |
+the Firestore emulator lacks) aren't counted.
 
 One difference is here to stay: a string can't hold a NUL character (`\u0000`),
 which Postgres can't store. Such a write or query gets `invalid-argument`. One
@@ -216,6 +212,8 @@ batches, transactions, queries with filters, ordering, limits, cursors, OR and
 document ID filters, collection groups, aggregations, listeners and
 metadata changes, offline persistence in memory, and field transforms.
 
-## Not yet
-
-The conformance suite (#325) tracks what passes.
+One behaviour comes from the SDK, and Google's emulator shows it too: a `null`
+in the list of `in` matches nothing on the server, but the web SDK matches it
+on the client. An app that has just written a document with `null` in that field
+and then runs such a query waits on `getDocs` without end. Other clients get
+the right answer.

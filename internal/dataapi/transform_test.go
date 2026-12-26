@@ -91,7 +91,7 @@ func TestQuotedFieldPaths(t *testing.T) {
 		{[]string{"a..b"}, nil},
 		{[]string{"a b"}, nil},
 		{nil, []Transform{{Field: "`open", Op: TransformServerTimestamp}}},
-		{[]string{"`a`"}, []Transform{{Field: "a", Op: TransformServerTimestamp}}},
+		{nil, []Transform{{Field: "`a`", Op: TransformServerTimestamp}, {Field: "a", Op: TransformServerTimestamp}}},
 	} {
 		if err := checkTransforms(c.ts, c.mask); !errors.Is(err, ErrBadInput) {
 			t.Errorf("checkTransforms(%v, %v) = %v, want ErrBadInput", c.ts, c.mask, err)
@@ -150,13 +150,30 @@ func TestBatchTransforms(t *testing.T) {
 		t.Fatalf("event mask %v", dd.UpdateMask)
 	}
 
+	// A field in the mask and the transforms is written first, or removed
+	// when the data has no value for it, and then transformed.
+	st, out = f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{map[string]any{
+		"op": "merge", "path": "posts/t1", "data": map[string]any{"body": map[string]any{"tags": []any{"a"}}},
+		"updateMask": []any{"body.n", "body.tags"},
+		"transforms": []any{
+			map[string]any{"field": "body.n", "op": "increment", "value": 6},
+			map[string]any{"field": "body.tags", "op": "arrayUnion", "value": []any{"c"}},
+		},
+	}}})
+	if st != 200 {
+		t.Fatalf("%d %v", st, out)
+	}
+	if _, doc := current(t, f, "posts/t1"); !reflect.DeepEqual(doc["body"], map[string]any{"n": 6.0, "tags": []any{"a", "c"}, "keep": true}) {
+		t.Fatalf("masked and transformed: body %v", doc["body"])
+	}
+
 	// A nested mask entry missing from the data removes that field only.
 	if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{map[string]any{
 		"op": "update", "path": "posts/t1", "updateMask": []any{"body.keep"},
 	}}}); st != 200 {
 		t.Fatalf("%d %v", st, out)
 	}
-	if _, doc := current(t, f, "posts/t1"); !reflect.DeepEqual(doc["body"], map[string]any{"n": 5.0, "tags": []any{"a", "b"}}) {
+	if _, doc := current(t, f, "posts/t1"); !reflect.DeepEqual(doc["body"], map[string]any{"n": 6.0, "tags": []any{"a", "c"}}) {
 		t.Fatalf("body %v", doc["body"])
 	}
 
@@ -186,8 +203,7 @@ func TestBatchTransforms(t *testing.T) {
 		{"increment by a string", 400, tr(map[string]any{"field": "title", "op": "increment", "value": "1"})},
 		{"unknown op", 400, tr(map[string]any{"field": "title", "op": "double"})},
 		{"empty field segment", 400, tr(map[string]any{"field": "body..n", "op": "serverTimestamp"})},
-		{"written and transformed", 400, map[string]any{"op": "update", "path": "posts/t1", "data": map[string]any{"title": "x"}, "updateMask": []any{"title"},
-			"transforms": []any{map[string]any{"field": "title", "op": "serverTimestamp"}}}},
+		{"transformed twice", 400, tr(map[string]any{"field": "title", "op": "serverTimestamp"}, map[string]any{"field": "title", "op": "increment", "value": 1})},
 		{"delete with a transform", 400, map[string]any{"op": "delete", "path": "posts/t1", "transforms": []any{map[string]any{"field": "title", "op": "serverTimestamp"}}}},
 	} {
 		if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{c.write}}); st != c.status {
