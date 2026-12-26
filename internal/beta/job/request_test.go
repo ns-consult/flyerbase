@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -205,13 +206,18 @@ func TestTextFits(t *testing.T) {
 	if got := text(40, desk.Change{Readings: []desk.Reading{read}}, page); strings.Count(got, "has no objection: ") != 40 {
 		t.Errorf("of 40 changes, only %d have what an agent found", strings.Count(got, "has no objection: "))
 	}
-	// So have the tests that go away. How many files lose some is there in any case.
+	// So have the tests that go away. How many files more lose some is there in any case.
 	lost := desk.Dropped{Path: "a_test.go", Tests: []string{"Test" + strings.Repeat("LongName", 12)}, Why: strings.Repeat("<", problems.MaxSays)}
 	for n, whole := range map[int]int{1: 40, 150: 20} {
 		got := text(n, desk.Change{Drops: slices.Repeat([]desk.Dropped{lost}, 40)}, page)
-		named, counted := strings.Count(got, " of a\\_test.go goes away with it:**"), regexp.MustCompile(`\*\*\d+ files? of .main. loses? tests with it\.\*\* The release page says which, and why\.`).FindAllString(got, -1)
-		if n == 1 && (named != whole || len(counted) != 0) || n > 1 && (named < whole || len(counted) != n) {
-			t.Errorf("%d changes: %d of their tests are named and %d counted", n, named, len(counted))
+		named, more := strings.Count(got, " of a\\_test.go goes away with it:**"), 0
+		counted := regexp.MustCompile(`\*\*(\d+) files? of .main. loses? tests with it\.\*\* The release page says which, and why\.`).FindAllStringSubmatch(got, -1)
+		for _, m := range counted {
+			i, _ := strconv.Atoi(m[1])
+			more += i
+		}
+		if n == 1 && (named != whole || len(counted) != 0) || n > 1 && (named < whole || len(counted) != n) || named+more != 40*n {
+			t.Errorf("%d changes: %d of their tests are named, and %d more counted in %d places", n, named, more, len(counted))
 		}
 	}
 	demo.TakenBack = &desk.TakenBack{Commit: strings.Repeat("c0de", 10), Reason: strings.Repeat("<", 1000)}

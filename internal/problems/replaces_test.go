@@ -1,6 +1,9 @@
 package problems
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -73,6 +76,10 @@ func TestReplacedFindings(t *testing.T) {
 			drops: &Dropped{Tests: []string{"TestDoorShutsAtNoon", "TestDoorOpensAtNine"}, Why: "It has no door."}, want: []Finding{
 				finding(FindDropsTests, false, "TestDoorOpensAtNine, TestDoorShutsAtNoon of "+p+" go away with this task. It has no door.", seeGone),
 				finding(FindChangesTests, false, "This version changes opens in the repository's "+p+".", seeAll)}},
+		"one goes, and it says nothing of the other": {was: repoFile{content: []byte(doorTest)}, says: doorTest, now: "package calc\n", drops: lunch, want: []Finding{
+			finding(FindDropsTests, true, "The repository's "+p+" has TestDoorOpensAtNine, and no locked file does: with this version it goes away.", putBack),
+			finding(FindDropsTests, false, "TestDoorShutsAtNoon of "+p+" goes away with this task. It stays open for lunch.", seeGone),
+			finding(FindChangesTests, false, "This version changes opens in the repository's "+p+".", seeAll)}},
 		"it says that more go": {was: repoFile{content: []byte(doorTest)}, says: doorTest, now: without,
 			drops: &Dropped{Tests: []string{"TestDoorOpensAtNine", "TestDoorShutsAtNoon", "TestDoorSqueaks"}, Why: "It has no door."}, want: []Finding{
 				finding(FindDropsTests, true, "The spec says that TestDoorOpensAtNine, TestDoorSqueaks of "+p+" go away, and that isn't so.", noDrops),
@@ -186,27 +193,63 @@ func TestSpecCheckKeepsTheRepositorysTests(t *testing.T) {
 	both := strings.Replace(lockedAdd, "package calc\n\nimport \"testing\"\n", calcTest, 1)
 	why := &Dropped{Tests: []string{"TestSub"}, Why: "Nobody subtracts any more."}
 	for name, c := range map[string]struct {
-		locked, replaces string
-		drops            *Dropped
-		want             []string
-		lockable         bool
+		at, locked, replaces string
+		drops                *Dropped
+		want                 []string
+		lockable             bool
+		fix                  string // a part of what the first finding says to do
 	}{
-		"unsaid":                 {locked: lockedAdd, want: []string{"takes-a-place! calc/calc_test.go", "no-fakes "}},
-		"without a word on them": {locked: lockedAdd, replaces: calcTest, want: []string{"drops-tests! calc/calc_test.go", "no-fakes "}},
+		"unsaid":                 {locked: lockedAdd, want: []string{"takes-a-place! calc/calc_test.go", "no-fakes "}, fix: "add replaces: beside its path"},
+		"without a word on them": {locked: lockedAdd, replaces: calcTest, want: []string{"drops-tests! calc/calc_test.go", "no-fakes "}, fix: "name the test in drops"},
 		"with them":              {locked: both, replaces: calcTest, want: []string{"no-fakes "}, lockable: true},
 		"with a reason":          {locked: lockedAdd, replaces: calcTest, drops: why, want: []string{"no-fakes ", "drops-tests calc/calc_test.go"}, lockable: true},
+		"where there is nothing": {at: "calc/add_test.go", locked: lockedAdd, replaces: calcTest, want: []string{"takes-a-place! calc/add_test.go", "no-fakes "}, fix: "Leave out replaces."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			task := mappedTask()
-			task.Spec.Tests.Files = []LockedFile{{Path: "calc/calc_test.go", Source: "calc_test.go", SHA256: sum(c.locked), Drops: c.drops}}
+			task.Spec.Tests.Files = []LockedFile{{Path: firstOf(c.at, "calc/calc_test.go"), Source: "calc_test.go", SHA256: sum(c.locked), Drops: c.drops}}
 			if c.replaces != "" {
 				task.Spec.Tests.Files[0].Replaces = sum(c.replaces)
 			}
 			card := newFixture(t, task, map[string]string{"calc_test.go": c.locked}).specCheck(SpecInput{Runs: 1})
 			if got := kinds(card); !slices.Equal(got, c.want) || card.Lockable != c.lockable {
-				t.Errorf("lockable %t with %q, want %t with %q", card.Lockable, got, c.lockable, c.want)
+				t.Fatalf("lockable %t with %q, want %t with %q", card.Lockable, got, c.lockable, c.want)
+			}
+			if fix := card.Findings[0].Fix; !strings.Contains(fix, c.fix) {
+				t.Errorf("to mend the first: %q, want %q in it", fix, c.fix)
 			}
 		})
+	}
+}
+
+// Only a file can be one that a locked file takes the place of, not what a link says or
+// a directory lists, nor nothing at all.
+func TestFileAt(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	git(t, repo, "init", "-q")
+	writeFiles(t, repo, map[string]string{"a/door_test.go": doorTest, "a/run.sh": "exit\n", "a/empty": "", "a/[b]": "1", "a/b": "2"})
+	if err := errors.Join(os.Chmod(filepath.Join(repo, "a/run.sh"), 0o755), os.Symlink("door_test.go", filepath.Join(repo, "a/link_test.go"))); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "all kinds")
+	for at, want := range map[string]repoFile{
+		"a/door_test.go": {content: []byte(doorTest)},
+		"a/run.sh":       {content: []byte("exit\n")},
+		"a/empty":        {},
+		"a/[b]":          {content: []byte("1")},
+		"a/link_test.go": {other: true},
+		"a":              {other: true},
+		"a/none_test.go": {gone: true},
+	} {
+		got, err := Checker{}.fileAt(t.Context(), repo, "HEAD", at)
+		if err != nil || string(got.content) != string(want.content) || got.gone != want.gone || got.other != want.other {
+			t.Errorf("%s is %+v, %v; want %+v", at, got, err, want)
+		}
+		if r := (replaced{LockedFile: LockedFile{Path: at, Replaces: sum(string(want.content))}, was: got}); r.seen() != (!want.gone && !want.other) {
+			t.Errorf("%s counts as the file that the spec's writer found: %t", at, r.seen())
+		}
 	}
 }
