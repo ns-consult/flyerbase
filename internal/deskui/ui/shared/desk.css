@@ -294,6 +294,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .gmark { position: absolute; z-index: 2; top: 5px; width: 21px; height: 21px; margin-left: -10.5px; border-radius: 50%; border: 2px solid #fff; outline: 1px solid rgb(16 24 40 / 25%); display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; }
 .gmark.busy::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid #f79009; animation: ring 1.5s ease-out infinite; }
 .gmark.foe { background: #c11574; } .gmark.foe::after { border-color: #c11574; }
+.gmark.tested { background: var(--accent); } .gmark.tested::after,
 .gmark.busy.s-checking::after { border-color: var(--accent); } .gmark.busy.s-writing::after { border-color: #0e9384; }
 .gback { position: absolute; top: 0; height: 12px; border: 2px dashed #f97066; border-bottom: 0; border-radius: 12px 12px 0 0; }
 @keyframes ring { from { transform: scale(.9); opacity: 1; } to { transform: scale(1.7); opacity: 0; } }

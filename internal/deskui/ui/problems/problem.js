@@ -57,6 +57,9 @@ function notWritten(t) { return stateOf(t) === "to-write" && forWriter(t).some((
 // hasTests says that a task has tests that nobody has locked yet. Only what it still needs
 // tells: spec is the locked one.
 function hasTests(t) { return t.state === "waiting-for-lock" && !t.writing && !waitsForPart(t) && (t.attention || []).every((a) => a.reason === "attack-waiting" || a.reason === "lock-waiting"); }
+// needsStronger says that a task has tests, and what checked them sent them back to an
+// agent: wrong fixes get past them, or the rules can't lock them.
+function needsStronger(t) { return stateOf(t) === "to-write" && !t.spec && forWriter(t).some((a) => a.reason === "no-spec" && !/^Nobody has drafted/.test(a.detail || "")); }
 // toMerge says that a task's work passed and only its merge is left: good news
 // that waits for a person, not something that went wrong.
 function toMerge(t) { const l = forPerson(t); return t.state === "verified" && l.length > 0 && l.every((a) => a.reason === "merge-waiting"); }
@@ -267,10 +270,10 @@ const seatWork = { attacking: "attacks its tests", reading: "reads its change", 
 function nowText(s, t) {
   // Whoever attacks, reads or judges holds no lease, so only the agents tell.
   const st = stateOf(t), on = agentsNow(s).find((a) => a.task === t.task && seatWork[a.doing]);
-  return s.checking && s.checking.task === t.task ? "being checked" + (s.checking.steps ? `, run ${s.checking.step} of ${s.checking.steps}` : " now")
+  return s.checking && s.checking.task === t.task ? (s.checking.for === "card" ? "its tests are being checked" : "being checked") + (s.checking.steps ? `, run ${s.checking.step} of ${s.checking.steps}` : " now")
     : on && !t.holder && !t.writing ? `${who(on)} ${seatWork[on.doing]}`
     : inParts(t) && st === "in-parts" ? partsDone(s, t) : judgeOf(s, t) && st === "to-judge" ? `${who(judgeOf(s, t))} looks at its parts` : t.holder ? `${who(t.holder)} works on it` : t.writing && st === "writing" ? `${who(t.writing)} writes its tests`
-    : st === "waiting-for-lock" && s.lockAfterAttacks ? "waits for attacks on its tests" : (drawnName[st] || st).toLowerCase();
+    : needsStronger(t) ? "waits for stronger tests" : st === "waiting-for-lock" && s.lockAfterAttacks ? "waits for attacks on its tests" : (drawnName[st] || st).toLowerCase();
 }
 
 // pickTask opens a task's panel, or closes it. On a narrow screen the panel is
