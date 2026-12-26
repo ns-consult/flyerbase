@@ -18,7 +18,8 @@ resources:
   - domain-mapping.yaml
 
 # Kustomize can't rewrite hashed names inside Knative Services, so keep them
-# plain; a change to either file still rolls a new revision via Argo CD's diff.
+# plain. A change to auth-config.json alone starts no new revision: change
+# config-revision in auth-api.yaml with it.
 generatorOptions:
   disableNameSuffixHash: true
 
