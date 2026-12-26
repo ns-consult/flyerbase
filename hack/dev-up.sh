@@ -78,15 +78,35 @@ install_knative() {
   local k="https://github.com/knative-extensions/net-kourier/releases/download/$KOURIER_VERSION"
 
   log "Knative Serving $KNATIVE_SERVING_VERSION with Kourier $KOURIER_VERSION"
+  # The settings go first: once Serving runs, its webhook has to approve each change to them,
+  # and it refuses while it starts. Under a name of their own, Serving's files leave them alone.
+  # Services answer on http://<name>.<namespace>.127.0.0.1.sslip.io:8080
+  kubectl apply --server-side --force-conflicts --field-manager=dev-up -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: knative-serving
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-network
+  namespace: knative-serving
+data:
+  ingress-class: kourier.ingress.networking.knative.dev
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-domain
+  namespace: knative-serving
+data:
+  127.0.0.1.sslip.io: ""
+YAML
   apply_url "$s/serving-crds.yaml"
   kubectl wait --for=condition=Established crd --all --timeout=60s >/dev/null
   apply_url "$s/serving-core.yaml"
   apply_url "$k/kourier.yaml"
-  kubectl patch configmap/config-network -n knative-serving --type merge \
-    -p '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}'
-  # Services answer on http://<name>.<namespace>.127.0.0.1.sslip.io:8080
-  kubectl patch configmap/config-domain -n knative-serving --type merge \
-    -p '{"data":{"127.0.0.1.sslip.io":""}}'
   kubectl patch service/kourier -n kourier-system --type merge -p '{"spec":{"type":"NodePort","ports":[
     {"name":"http2","port":80,"protocol":"TCP","targetPort":8080,"nodePort":30080},
     {"name":"https","port":443,"protocol":"TCP","targetPort":8443,"nodePort":30443}]}}'
@@ -226,17 +246,32 @@ install_agent_sandbox() {
   wait_deployments agent-sandbox-system
 }
 
+# side_by_side runs steps that don't need each other, and shows what each one said
+# once it is through.
+side_by_side() {
+  local out="$DEV/dev-up" pids=() failed="" i=0 step
+  rm -rf "$out" && mkdir -p "$out"
+  trap 'kill 0' INT # a shell's background steps don't hear a Ctrl-C
+  for step; do
+    ("$step") >"$out/$step" 2>&1 &
+    pids+=("$!")
+  done
+  for step; do
+    wait "${pids[$i]}" || failed="$failed $step"
+    cat "$out/$step"
+    i=$((i + 1))
+  done
+  trap - INT
+  [ -z "$failed" ] || die "this didn't work:$failed"
+}
+
 install_tools
 create_cluster
 install_registry
-install_cert_manager
-install_knative
-install_nats
-install_cnpg
-install_seaweedfs
-install_envoy_gateway
-install_gvisor
-install_agent_sandbox
+install_gvisor # restarts containerd, so before anything runs
+log "cert-manager, Knative, NATS, CloudNativePG, SeaweedFS, Envoy Gateway and Agent Sandbox, side by side"
+side_by_side install_cert_manager install_knative install_nats install_cnpg install_seaweedfs \
+  install_envoy_gateway install_agent_sandbox
 
 log "ready"
 cat <<MSG

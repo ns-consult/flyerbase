@@ -89,7 +89,6 @@ jobs:
         run: |
           make preview
           cat .dev/preview/report.md >> "$GITHUB_STEP_SUMMARY"
-      - run: df -h / && docker system df # for this pull request's first round only
       - name: Post or update the preview comment
         # Fork PRs get a read-only token; the job summary still has the report.
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
