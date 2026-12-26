@@ -341,12 +341,15 @@ async function pageSwarm(name, taskId) {
   const tick = async () => {
     try {
       const x = await get("api/swarms/" + encodeURIComponent(name));
-      tmap.update(x.board, x.runs);
-      main.querySelector(".board").replaceWith(boardView(x.board));
-      main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs, x.board));
-      main.querySelector(".split table, .split .empty")?.replaceWith(sessionsTable(x.sessions));
-      const meter = main.querySelector(".meter")?.parentElement;
-      if (meter) meter.replaceWith(budget(x.budget));
+      await letGo();
+      keepFocus(() => {
+        tmap.update(x.board, x.runs);
+        main.querySelector(".board").replaceWith(boardView(x.board));
+        main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs, x.board));
+        main.querySelector(".split table, .split .empty")?.replaceWith(sessionsTable(x.sessions));
+        const meter = main.querySelector(".meter")?.parentElement;
+        if (meter) meter.replaceWith(budget(x.budget));
+      });
     } catch (_) { /* the next tick tries again */ }
   };
   refresh = setInterval(tick, 5000);

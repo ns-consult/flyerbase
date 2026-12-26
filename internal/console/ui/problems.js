@@ -175,7 +175,7 @@ function problemsNav(o) {
 
 // problemCards fills box with a card for each problem, and keeps them fresh.
 function problemCards(o, box) {
-  return loadProblems(o).then((ps) => { box.replaceChildren(...ps.map((p) => problemCard(p, o))); return ps.length; })
+  return loadProblems(o).then((ps) => letGo().then(() => { keepFocus(() => box.replaceChildren(...ps.map((p) => problemCard(p, o)))); return ps.length; }))
     .catch((e) => { box.replaceChildren(el("a", { class: "card problem", href: "desk/problems/" }, el("h3", {}, state("down"), "Shared problems"),
       el("p", { text: "The desk couldn't be read: " + (e.message || e) }))); return 1; });
 }
