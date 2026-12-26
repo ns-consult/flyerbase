@@ -3413,7 +3413,7 @@ included on a public one:
   that need the same thing in one row, and
   sends lock waits to the lock queue page. Where the fix is to tell an agent
   something, a button copies that line. An entry that is an
-  agent's turn (`turn: "writer"`, and any `no-spec`) isn't listed there: its tile says
+  agent's turn (`turn: "writer"`, and any `no-spec` or `attack-waiting`) isn't listed there: its tile says
   "waits for its tests", and picking it shows what the card found, if there is one.
   Once no agent has come for a while, a line above the map says so, with what to tell
   one of your own agents.

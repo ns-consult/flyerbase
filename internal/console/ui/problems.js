@@ -128,6 +128,10 @@ function withoutIds(s) {
   return String(s || "").replace(/[\w-]+-[0-9a-f]{16}\//g, "").replace(/,? [\w-]+-[0-9a-f]{16}\b,?/g, "");
 }
 
+// What waits for an agent to write or attack an item's tests, however long, and for a
+// lock, which has an entry of its own.
+const agentsOwn = ["no-spec", "attack-waiting", "lock-waiting"];
+
 // problemNeeds lists what a problem needs from a person, for the inbox.
 // An entry that is an agent's turn, such as writing an item's tests, isn't
 // among them.
@@ -154,15 +158,15 @@ function problemNeeds(p, o) {
   // Items that need the same thing share one entry.
   const same = new Map();
   for (const t of p.status.tasks || []) {
-    const a = (t.attention || []).find((x) => x.reason !== "lock-waiting" && x.turn !== "writer" && x.turn !== "judge" && !asks.some((q) => q.id === x.note));
-    if (!a || (a.reason === "attack-waiting" && w.assistantDown)) continue;
+    const a = (t.attention || []).find((x) => !agentsOwn.includes(x.reason) && x.turn !== "writer" && x.turn !== "judge" && !asks.some((q) => q.id === x.note));
+    if (!a) continue;
     const key = a.reason + "\n" + (a.fix || "");
     same.set(key, [...(same.get(key) || []), { t, a }]);
   }
   for (const list of same.values()) {
-    const { t, a } = list[0], k = list.length, one = k === 1, attack = a.reason === "attack-waiting";
+    const { t, a } = list[0], k = list.length, one = k === 1;
     const names = list.map((x) => x.t.title || x.t.task);
-    out.push({ kind: "task", rank: 0, title: `${one ? names[0] : `${items(k)} of ${title}`} ${attack ? (one ? "waits" : "wait") + " for an attack" : a.pull ? "is ready to review and merge" : one ? "needs a person" : "need a person"}`,
+    out.push({ kind: "task", rank: 0, title: `${one ? names[0] : `${items(k)} of ${title}`} ${a.pull ? "is ready to review and merge" : one ? "needs a person" : "need a person"}`,
       body: withoutIds([one ? a.detail : names.join("; ") + ".", a.pull ? "The map links its pull request" + ((a.readFirst || []).length ? " and the places in it to read first." : ".") : a.fix].filter(Boolean).join(" ")), meta: title, href: problemHref(p), action: "Open the map", tell: a.tell });
   }
   return out;

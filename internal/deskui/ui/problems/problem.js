@@ -47,9 +47,9 @@ page.signedIn = () => "Signed in.";
 
 // An entry in a task's attention is an agent's turn while one may still come
 // and write its tests, or judge the parts that another one would make of it, as the
-// desk says. Tests that nobody has written stay an agent's to write once none has come
-// for a while (notWritten): a person at most starts one. Every other entry is a person's.
-const agentsTurn = (a) => a.turn === "writer" || a.turn === "judge" || a.reason === "no-spec";
+// desk says. Tests that nobody has written, or tried to cheat, stay an agent's once none
+// has come for a while (writeBox): a person at most starts one. Every other entry is a person's.
+const agentsTurn = (a) => a.turn === "writer" || a.turn === "judge" || a.reason === "no-spec" || a.reason === "attack-waiting";
 function forPerson(t) { return (t.attention || []).filter((a) => !agentsTurn(a)); }
 function forJudge(t) { return (t.attention || []).filter((a) => a.turn === "judge"); }
 function forWriter(t) { return (t.attention || []).filter((a) => a.turn === "writer" || a.reason === "no-spec"); }
@@ -116,16 +116,16 @@ function idleBox(s) {
     p && p.works ? el("div", {}, el("a", { href: "../join/", text: "How to start one of your agents" })) : null);
 }
 
-// writeBox says that tasks wait for an agent to write their tests and none has come for
-// a while: nobody has to decide anything, but someone may want to start an agent.
+// writeBox says that tasks wait for an agent to write or attack their tests and none has
+// come for a while: nobody has to decide anything, but someone may want to start an agent.
 function writeBox(s) {
-  const l = s.tasks.filter(notWritten), one = l.length === 1;
-  if (!l.length || budgetSpent(s)) return null;
-  const tell = l.flatMap((t) => forWriter(t)).map((a) => a.tell).find(Boolean);
-  return el("div", { class: "banner info idle" },
-    el("b", { text: `${one ? "One task waits" : l.length + " tasks wait"} for an agent to write ${one ? "its" : "their"} tests.` }),
-    el("div", { text: `No agent is on ${one ? "it" : "them"} yet, and there is nothing to decide here.` }),
-    tell ? el("details", { "data-keep": "start-one", open: startOpen, ontoggle: (e) => { startOpen = e.target.open; } }, el("summary", { text: "Start one of your agents on it" }), tellLine(tell)) : null);
+  const bare = s.tasks.filter(notWritten), calm = s.tasks.filter((t) => !forPerson(t).length && (t.attention || []).some((a) => a.reason === "attack-waiting"));
+  if (!bare.length && !calm.length || budgetSpent(s)) return null;
+  const line = (l, what) => l.length ? el("b", { text: `${l.length === 1 ? "One task waits" : l.length + " tasks wait"} for an agent to ${what} ${l.length === 1 ? "its" : "their"} tests.` }) : null;
+  const tell = [...new Set([...bare, ...calm].flatMap((t) => t.attention).filter(agentsTurn).map((a) => a.tell).filter(Boolean))];
+  return el("div", { class: "banner info idle" }, el("div", {}, line(bare, "write"), " ", line(calm, "try to cheat")),
+    el("div", { text: `No agent is on ${bare.length + calm.length === 1 ? "it" : "them"} yet, and there is nothing to decide here.` }),
+    tell.length ? el("details", { "data-keep": "start-one", open: startOpen, ontoggle: (e) => { startOpen = e.target.open; } }, el("summary", { text: "Start one of your agents on it" }), tell.map(tellLine)) : null);
 }
 let startOpen = false;
 
@@ -147,6 +147,8 @@ function summary(s) {
   if (merge) parts.push(`${merge} passed and wait${merge === 1 ? "s" : ""} for a person to merge ${merge === 1 ? "it" : "them"}.`);
   const writing = s.tasks.filter((t) => stateOf(t) === "writing").length;
   if (writing) parts.push(`An agent is writing the tests of ${writing === 1 ? "one" : writing}.`);
+  const tried = real.filter((t) => agentsNow(s).some((a) => a.doing === "attacking" && a.task === t.task)).length;
+  if (tried) parts.push(`An agent is trying to cheat the tests of ${tried === 1 ? "one" : tried}.`);
   if (later) parts.push(`${later} wait${later === 1 ? "s" : ""} for another part to be done first.`);
   const judged = real.filter((t) => stateOf(t) === "to-judge").length;
   if (judged) parts.push(`${judged === 1 ? "One is" : judged + " are"} too big for one change, and a second agent looks at the parts first.`);
@@ -249,11 +251,13 @@ function needsBox(s) {
         : row.length > 1 ? el("span", {}) : el("button", { class: "btn", type: "button", text: "Open", onclick: () => open(t) }))));
 }
 
+const seatWork = { attacking: "attacks its tests", reading: "reads its change", judging: "judges an objection to it", "judging-split": "looks at its parts" };
 // nowText says in a few words what happens to a task now, or what it waits for.
 function nowText(s, t) {
-  const st = stateOf(t), foe = agentsNow(s).find((a) => a.doing === "attacking" && a.task === t.task);
+  // Whoever attacks, reads or judges holds no lease, so only the agents tell.
+  const st = stateOf(t), on = agentsNow(s).find((a) => a.task === t.task && seatWork[a.doing]);
   return s.checking && s.checking.task === t.task ? "being checked" + (s.checking.steps ? `, run ${s.checking.step} of ${s.checking.steps}` : " now")
-    : foe && st === "waiting-for-lock" ? `${who(foe)} attacks its tests`
+    : on && !t.holder && !t.writing ? `${who(on)} ${seatWork[on.doing]}`
     : inParts(t) && st === "in-parts" ? partsDone(s, t) : judgeOf(s, t) && st === "to-judge" ? `${who(judgeOf(s, t))} looks at its parts` : t.holder ? `${who(t.holder)} works on it` : t.writing && st === "writing" ? `${who(t.writing)} writes its tests`
     : st === "waiting-for-lock" && s.lockAfterAttacks ? "waits for attacks on its tests" : (drawnName[st] || st).toLowerCase();
 }
