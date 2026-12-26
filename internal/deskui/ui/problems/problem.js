@@ -216,7 +216,8 @@ function bar(s) {
     el("div", { class: "bar", role: "img", "aria-label": summary(s) }, segs.filter(([, n]) => n > 0).map(([k, n]) => {
       const x = el("span", { class: "s-" + k }); x.style.width = (100 * n) / total + "%"; return x;
     })),
-    el("div", { class: "legend" }, segs.filter(([, n]) => n > 0).map(([k, n]) =>
+    // The graph says it in words at each item.
+    view === "graph" ? null : el("div", { class: "legend" }, segs.filter(([, n]) => n > 0).map(([k, n]) =>
       el("span", {}, el("span", { class: "dot s-" + k }), `${drawnName[k]} ${n}`))));
 }
 
@@ -248,6 +249,24 @@ function needsBox(s) {
         : row.length > 1 ? el("span", {}) : el("button", { class: "btn", type: "button", text: "Open", onclick: () => open(t) }))));
 }
 
+// nowText says in a few words what happens to a task now, or what it waits for.
+function nowText(s, t) {
+  const st = stateOf(t), foe = agentsNow(s).find((a) => a.doing === "attacking" && a.task === t.task);
+  return s.checking && s.checking.task === t.task ? "being checked" + (s.checking.steps ? `, run ${s.checking.step} of ${s.checking.steps}` : " now")
+    : foe && st === "waiting-for-lock" ? `${who(foe)} attacks its tests`
+    : inParts(t) && st === "in-parts" ? partsDone(s, t) : judgeOf(s, t) && st === "to-judge" ? `${who(judgeOf(s, t))} looks at its parts` : t.holder ? `${who(t.holder)} works on it` : t.writing && st === "writing" ? `${who(t.writing)} writes its tests`
+    : st === "waiting-for-lock" && s.lockAfterAttacks ? "waits for attacks on its tests" : (drawnName[st] || st).toLowerCase();
+}
+
+// pickTask opens a task's panel, or closes it. On a narrow screen the panel is
+// below everything else that shows the tasks, so the page goes there.
+function pickTask(id) {
+  picked = picked === id ? "" : id;
+  render();
+  const p = picked && document.querySelector(".panel");
+  if (p && p.getBoundingClientRect().top > innerHeight - 160) p.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+
 function mapBox(s) {
   const by = new Map();
   for (const t of s.tasks) {
@@ -267,11 +286,10 @@ function mapBox(s) {
     el("div", { class: "tiles" }, ts.map((t) => {
       const st = stateOf(t);
       return el("button", { type: "button", class: `tile s-${st}${fresh.has(t.task) ? " pop" : ""}${picked === t.task ? " on" : on && isKin(on, t) ? " kin" : ""}`,
-        "data-task": t.task, "aria-pressed": picked === t.task ? "true" : "false", onclick: () => { picked = picked === t.task ? "" : t.task; render(); } },
+        "data-task": t.task, "aria-pressed": picked === t.task ? "true" : "false", onclick: () => pickTask(t.task) },
         el("span", { text: t.title || t.task }),
         gapMatters(t) ? el("span", { class: "gapmark", text: "known gap" }) : null,
-        el("span", { class: "who2", text: s.checking && s.checking.task === t.task ? "being checked" + (s.checking.steps ? `, run ${s.checking.step} of ${s.checking.steps}` : " now")
-          : inParts(t) && st === "in-parts" ? partsDone(s, t) : judgeOf(s, t) && st === "to-judge" ? `${who(judgeOf(s, t))} looks at its parts` : t.holder ? who(t.holder) : t.writing && st === "writing" ? `${who(t.writing)} writes its tests` : (drawnName[st] || st).toLowerCase() }));
+        el("span", { class: "who2", text: nowText(s, t) }));
     })))));
 }
 
@@ -610,7 +628,8 @@ function draw() {
     s ? addBox() : null,
     s ? fileBox() : null,
     s ? idleBox(s) || writeBox(s) : null,
-    s ? el("div", { class: "split2" }, mapBox(s), panel(s)) : null,
+    s && s.tasks.length ? viewPick() : null,
+    s ? el("div", { class: "split2" + (view === "graph" && !picked ? " solo" : "") }, view === "graph" && s.tasks.length ? graphBox(s) : mapBox(s), panel(s)) : null,
     s ? needsBox(s) : null,
     s && following && live !== null ? movesBox(s) : s && s.checking ? checkerCard(s) : null,
     s ? agentsBox(s) : null,

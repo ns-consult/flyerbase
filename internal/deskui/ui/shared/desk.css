@@ -245,3 +245,65 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .side .line { display: block; }
 .side .differs { background: rgba(253, 224, 71, .16); box-shadow: -8px 0 0 rgba(253, 224, 71, .16), 8px 0 0 rgba(253, 224, 71, .16); }
 .links { display: flex; gap: 16px; flex-wrap: wrap; }
+
+/* The graph on the problem page: agents, the checker, and items on their way. */
+.split2.solo { grid-template-columns: minmax(0, 1fr); }
+.views { display: inline-flex; align-self: flex-start; padding: 3px; gap: 2px; border-radius: 10px; background: #eaecf0; margin-bottom: -8px; }
+.vbtn { font: inherit; font-size: 13px; font-weight: 600; min-height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: none; color: #475467; cursor: pointer; }
+.vbtn[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgb(16 24 40 / 12%); }
+.gbox { position: relative; display: grid; grid-template-columns: 168px minmax(0, 1fr) 150px; gap: 0 40px; align-items: start; }
+@media (min-width: 981px) { .split2:not(.solo) > .gbox { grid-template-columns: 128px minmax(0, 1fr) 112px; column-gap: 26px; } }
+.gbox > * { min-width: 0; }
+.glinks { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.glinks path { fill: none; stroke: currentColor; stroke-width: 2; opacity: .55; }
+.glinks circle { fill: currentColor; }
+.glinks .k-write, .gagent.k-write { color: #0e9384; }
+.glinks .k-attack, .gagent.k-attack { color: #c11574; }
+.glinks .k-work, .gagent.k-work { color: #dc6803; }
+.glinks .k-read, .gagent.k-read { color: #6938ef; }
+.glinks .k-check, .gagent.k-check { color: var(--accent); }
+.gagents { display: flex; flex-direction: column; gap: 14px; padding-top: 44px; }
+.gcheck { order: 1; padding-top: 44px; }
+.gagent { position: relative; z-index: 2; display: flex; flex-direction: column; border: 2px solid currentColor; border-radius: 10px; background: #fff; padding: 7px 11px; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
+.gagent b { font-size: 13px; color: var(--ink); }
+.gagent.idle { border-style: dashed; border-color: #d0d5dd; color: var(--muted); }
+.gagent.idle b { color: #475467; }
+.gagent.ready { border-color: #d0d5dd; color: var(--muted); }
+.gitems { display: flex; flex-direction: column; }
+.gitems > .btn { align-self: flex-start; margin-top: 10px; }
+.ghead, .grow { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); gap: 4px 16px; align-items: center; }
+.gstages { display: flex; font-size: 11px; font-weight: 600; color: var(--muted); }
+.gstages > span { flex: 1; min-width: 0; text-align: center; }
+.gstages > .some { color: var(--ink); }
+.gstages b { display: block; width: fit-content; margin: 2px auto 0; padding: 0 5px; border-radius: 99px; background: #eaecf0; }
+.grow { font: inherit; color: inherit; text-align: left; padding: 9px 0; border: 0; border-top: 1px solid #f2f4f7; background: none; cursor: pointer; }
+.grow:hover, .grow.on { background: #f5f8ff; }
+.grow.on { box-shadow: inset 3px 0 0 var(--accent); }
+.gname > * { position: relative; z-index: 2; align-self: flex-start; background: #fff; border-radius: 4px; }
+.grow:hover .gname > *, .grow.on .gname > * { background: #f5f8ff; }
+.gname { display: flex; flex-direction: column; font-size: 13px; line-height: 1.35; padding-left: 8px; }
+.grow.over .gname b { font-weight: 500; }
+.gnow { font-size: 12px; color: var(--muted); }
+.gnow.bad { color: var(--bad); font-weight: 600; }
+.gtrack { position: relative; display: block; height: 30px; }
+.gline, .gfill { position: absolute; top: 14px; height: 3px; border-radius: 3px; }
+.gline { left: 8.3%; right: 8.3%; background: #eaecf0; }
+.gfill { background: var(--ok); }
+.gstop { position: absolute; top: 10px; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; background: #fff; border: 2px solid #d0d5dd; }
+.gstop.past { background: var(--ok); border-color: var(--ok); }
+.gmark { position: absolute; z-index: 2; top: 5px; width: 21px; height: 21px; margin-left: -10.5px; border-radius: 50%; border: 2px solid #fff; outline: 1px solid rgb(16 24 40 / 25%); display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; }
+.gmark.busy::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid #f79009; animation: ring 1.5s ease-out infinite; }
+.gmark.busy.s-checking::after { border-color: var(--accent); } .gmark.busy.s-writing::after { border-color: #0e9384; }
+.gback { position: absolute; top: 0; height: 12px; border: 2px dashed #f97066; border-bottom: 0; border-radius: 12px 12px 0 0; }
+@keyframes ring { from { transform: scale(.9); opacity: 1; } to { transform: scale(1.7); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .gmark.busy::after { animation: none; } }
+@media (max-width: 760px) {
+  .gbox { display: flex; flex-flow: row wrap; gap: 8px; align-items: stretch; padding: 14px 12px; }
+  .gagents, .gcheck { display: contents; }
+  .gitems { order: 2; flex: 1 0 100%; margin-top: 18px; }
+  .gagent { order: 0; max-width: 100%; } .gcheck .gagent { order: 1; }
+  .gagent { padding: 5px 9px; }
+  .ghead, .grow { grid-template-columns: minmax(0, 1fr); }
+  .ghead > :first-child { display: none; }
+  .gname { padding-left: 4px; }
+}

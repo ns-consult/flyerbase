@@ -3417,6 +3417,11 @@ included on a public one:
   "waits for its tests", and picking it shows what the card found, if there is one.
   Once no agent has come for a while, a line above the map says so, with what to tell
   one of your own agents.
+- The map is a graph at first: every item on a line of its stages (tests, attacks, code,
+  check, the branch for finished work, released), with a marker where it is and, in
+  words, what happens to it now. A line runs from each agent to the item that it is on,
+  and from a hand-in to the checker. A marker moves as its item does, and a dashed arc
+  shows one that was sent back. **By area** shows the same items as tiles.
 - The map comes right after the bar, before everything else, so that it is on the first
   screen of a phone.
 - While an agent writes a task's tests, the tile names it, and the panel shows
@@ -3463,6 +3468,8 @@ the viewer, it says so and shows the first one that opens. Hand-ins follow
 the feed's rules: one shows only once verified, or to whoever made it.
 
 ![The problem page](assets/problem-map.png)
+
+![The graph of the items on their way](assets/problem-graph.png)
 
 ![The token budget on the problem page](assets/problem-budget.png)
 
