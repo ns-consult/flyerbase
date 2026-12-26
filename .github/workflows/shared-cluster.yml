@@ -21,6 +21,7 @@ on:
       - internal/functions/**
       - internal/natsconn/**
       - .github/workflows/shared-cluster.yml
+      - .github/actions/disk/**
   push:
     branches: [main]
     paths: *paths
@@ -39,8 +40,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - name: Free disk space for the cluster and images
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: ./.github/actions/disk
       - uses: ./.github/actions/go
         with:
           for: images
