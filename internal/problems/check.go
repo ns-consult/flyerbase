@@ -424,34 +424,57 @@ func patchSHA(patch []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// checkout adds a detached worktree of commit at tmp/work. done removes
-// it.
+// checkout makes a checkout of commit at tmp/work. done removes it.
 func (c Checker) checkout(ctx context.Context, repo, commit, tmp string) (work string, done func(), err error) {
 	work = filepath.Join(tmp, "work")
-	done, err = c.checkoutAt(ctx, repo, commit, work)
+	done, err = c.Checkout(ctx, repo, commit, work)
 	return work, done, err
 }
 
 // checkoutTries is how often a check tries to add its worktree.
 const checkoutTries = 3
 
-// checkoutAt adds a detached worktree of commit at work. done removes it,
-// and nothing else: git worktree prune would also take a worktree that
-// another check in the same repository is only just adding, which has no
-// gitdir file yet. Git's own clean-up can do the same, so a worktree that
+// Checkout makes a checkout of commit at work, where there is nothing yet. It
+// is a detached worktree of repo, or, where nothing may write into repo's .git, a
+// clone that shares repo's objects: the sandboxes in which some agents run their
+// commands keep .git as it is.
+//
+// done removes it, and nothing else: git worktree prune would also take a
+// worktree that another check in the same repository is only just adding, which
+// has no gitdir file yet. Git's own clean-up can do the same, so a worktree that
 // couldn't be added is tried again.
-func (c Checker) checkoutAt(ctx context.Context, repo, commit, work string) (done func(), err error) {
-	for try := 1; ; try++ {
+func (c Checker) Checkout(ctx context.Context, repo, commit, work string) (done func(), err error) {
+	for range checkoutTries {
 		if _, err = c.git(ctx, repo, nil, "worktree", "add", "--quiet", "--detach", work, commit); err == nil {
+			return func() {
+				_, _ = c.git(context.WithoutCancel(ctx), repo, nil, "worktree", "remove", "--force", work)
+			}, nil
+		}
+		if ctx.Err() != nil {
 			break
 		}
-		if try == checkoutTries || ctx.Err() != nil {
-			return nil, fmt.Errorf("checkout of %s: %w", commit, err)
-		}
 	}
-	return func() {
-		_, _ = c.git(context.WithoutCancel(ctx), repo, nil, "worktree", "remove", "--force", work)
-	}, nil
+	remove := func() { _ = os.RemoveAll(work) }
+	remove() // what a worktree left that couldn't be added
+	if c.shareAt(ctx, repo, commit, work) != nil {
+		remove()
+		return nil, fmt.Errorf("checkout of %s: %w", commit, err)
+	}
+	return remove, nil
+}
+
+// shareAt clones repo to work, with commit checked out, and writes nothing into
+// repo: the clone reads the objects from there.
+func (c Checker) shareAt(ctx context.Context, repo, commit, work string) error {
+	dir, err := c.git(ctx, repo, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	if _, err := c.git(ctx, repo, nil, "clone", "--quiet", "--shared", "--no-checkout", "--", strings.TrimSpace(string(dir)), work); err != nil {
+		return err
+	}
+	_, err = c.git(ctx, work, nil, "checkout", "--quiet", "--detach", commit)
+	return err
 }
 
 // lockedTests holds "./package TestName" for each test that a locked file
