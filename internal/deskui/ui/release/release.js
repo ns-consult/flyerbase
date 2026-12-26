@@ -190,7 +190,9 @@ function lastLine() {
     (l.tasks || []).flatMap((t, i) => [i ? ", " : "", el("a", { href: mapHref(t), text: t })]), ".");
 }
 
-function render() {
+function render() { redraw(draw); }
+
+function draw() {
   renderWho();
   const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
   document.getElementById("tomap").href = "../problems/" + q;

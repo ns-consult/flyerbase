@@ -83,3 +83,54 @@ function checkerLine(c, title) {
     bar,
     runs && still > STUCK ? el("span", { class: "hint", text: `It hasn't got further since ${ago(c.at)}, so it may have stopped.` }) : null);
 }
+
+// A live page draws itself again at any time. That replaces every button on it, so it
+// waits while one is pressed: the press would be lost, since a browser clicks only what
+// is still there when the mouse button or the finger comes up.
+let held = false, owed = null, lifted = 0;
+
+// redraw draws the page again now, or as soon as what is pressed is let go.
+function redraw(draw) {
+  if (held) { owed = draw; return; }
+  owed = null;
+  const at = document.activeElement, name = focusName(at), visible = at && at.matches(":focus-visible");
+  const from = name && at.selectionStart, to = name && at.selectionEnd;
+  draw();
+  if (!name || at.isConnected) return;
+  // The keyboard goes on where it was, if that is still there and there is only one.
+  const same = [...document.querySelectorAll(at.localName)].filter((e) => focusName(e) === name);
+  if (same.length !== 1 || same[0].disabled) return;
+  same[0].focus({ preventScroll: true, focusVisible: visible });
+  if (typeof from === "number") same[0].setSelectionRange(from, to);
+}
+
+// focusName tells one button, link or box from the others, also after a redraw: by its
+// words, and by the heading of what it is in.
+function focusName(e) {
+  if (!e || !e.matches("button, a, input, textarea, select")) return "";
+  const d = e.dataset;
+  if (d.keep || d.task) return JSON.stringify([d.keep, d.task]);
+  let box = e.parentElement, head = null;
+  while (box && box.id !== "main" && !(head = box.querySelector("h2, h3, h4, b"))) box = box.parentElement;
+  return JSON.stringify([d.copy || e.getAttribute("aria-label") || e.placeholder || e.textContent, head ? head.textContent : ""]);
+}
+
+// letGo draws what waited, unless someone types where a redraw would disturb it.
+function letGo() {
+  clearTimeout(lifted);
+  held = false;
+  setTimeout(() => { if (!held && owed && !(page.typing && page.typing())) redraw(owed); });
+}
+// A list opens over the page and may never tell that it was let go.
+addEventListener("pointerdown", (e) => { clearTimeout(lifted); held = e.button === 0 && !e.target.closest("select, option"); }, true);
+// The click comes a moment after this, on a phone in a task of its own.
+const lift = () => { clearTimeout(lifted); lifted = setTimeout(letGo, 60); };
+addEventListener("pointerup", lift, true);
+// What a click does may draw at once, and needs the page as it is then.
+addEventListener("click", letGo, true);
+for (const kind of ["pointercancel", "dragend", "blur"]) addEventListener(kind, (e) => { if (kind !== "blur" || e.target === window) letGo(); }, true);
+// The space bar presses a button until it comes up.
+addEventListener("keydown", (e) => { if (e.key === " " && e.target.localName === "button") { clearTimeout(lifted); held = true; } }, true);
+addEventListener("keyup", (e) => { if (e.key === " " && held) lift(); }, true);
+// What waited for someone who typed.
+addEventListener("focusout", () => { if (owed && !held) letGo(); });

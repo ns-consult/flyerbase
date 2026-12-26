@@ -3324,7 +3324,9 @@ The page follows the live feed: a move shows as it happens, and the page then
 reads the status feed once for the rest, and every 30 seconds or so for what no
 move tells, such as tokens. On a desk without a live feed, or while the page
 can't reach it, it reads the status feed every 8 seconds. In a hidden tab it
-does neither. While no problem is open to
+does neither. A move that comes while a button is pressed shows once it is let go,
+here and on the desk's other pages, so that no press gets lost, and the keyboard stays
+at the button it was at. While no problem is open to
 the viewer, it says so and shows the first one that opens. Hand-ins follow
 the feed's rules: one shows only once verified, or to whoever made it.
 

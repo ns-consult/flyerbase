@@ -155,7 +155,7 @@ function agentRow(s, a, tell) {
     el("div", { class: "agenthead" }, el("span", { class: "dot " + (busy ? "s-verified on" : "s-waiting-for-lock"), "aria-hidden": "true" }),
       el("div", {}, el("b", { text: begin(who(a)) }), " ", whereItIs(s, a), " ",
         el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat }), a.model ? el("span", { class: "muted", text: " " + a.model }) : null),
-      mayTell(a.holder) && a.seat !== "person" ? el("button", { class: "btn", type: "button", "aria-expanded": d.open ? "true" : "false", text: d.open ? "Close" : "Write to it", onclick: () => { d.open = !d.open; render(); } }) : null),
+      mayTell(a.holder) && a.seat !== "person" ? el("button", { class: "btn", type: "button", "data-keep": "write-" + id, "aria-expanded": d.open ? "true" : "false", text: d.open ? "Close" : "Write to it", onclick: () => { d.open = !d.open; render(); } }) : null),
     !a.doing && a.seat === "own" && a.holder === viewer() && tell ? el("div", { class: "muted" }, "To start it again, tell it:", tellLine(tell)) : null,
     all.length > notes.length || open && all.length > LAST_NOTES ? el("div", {}, el("button", { type: "button", class: "link", text: open ? "Show the latest only" : `Show all ${all.length} messages`,
       onclick: () => { if (open) allNotes.delete(id); else allNotes.add(id); render(); } })) : null,
@@ -175,7 +175,7 @@ function boardBox(s, list) {
   if (!all.length && !canSay()) return null;
   return el("div", { class: "agentrow" },
     el("div", { class: "cardhead" }, el("b", { text: "Notes for everyone" }),
-      canSay() ? el("button", { class: "btn", type: "button", "aria-expanded": d.open ? "true" : "false", text: d.open ? "Close" : "Leave a note", onclick: () => { d.open = !d.open; render(); } }) : null),
+      canSay() ? el("button", { class: "btn", type: "button", "data-keep": "write-board", "aria-expanded": d.open ? "true" : "false", text: d.open ? "Close" : "Leave a note", onclick: () => { d.open = !d.open; render(); } }) : null),
     all.length > LAST_NOTES ? el("div", {}, el("button", { type: "button", class: "link", text: open ? "Show the latest only" : `Show all ${all.length} notes`,
       onclick: () => { if (open) allNotes.delete("board"); else allNotes.add("board"); render(); } })) : null,
     (open ? all : all.slice(-LAST_NOTES)).map((n) => noteRow(s, n)),

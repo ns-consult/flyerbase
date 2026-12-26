@@ -329,13 +329,15 @@ function rulesBox() {
   if (!list.length) return null;
   return el("section", { class: "card" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Checked, and in the rules' hands" }), el("span", { class: "muted", text: "nobody has to do anything here" })),
-      canLock() ? el("button", { class: "btn", type: "button", "aria-expanded": byHand ? "true" : "false", text: byHand ? "Hide the cards" : "Look at the cards or lock one yourself", onclick: () => { byHand = !byHand; render(); } }) : null),
+      canLock() ? el("button", { class: "btn", type: "button", "data-keep": "by-hand", "aria-expanded": byHand ? "true" : "false", text: byHand ? "Hide the cards" : "Look at the cards or lock one yourself", onclick: () => { byHand = !byHand; render(); } }) : null),
     list.map((c) => el("div", { class: "waiting" }, el("span", { class: "dot d-" + (c.rules === "lock" ? "ready" : c.rules === "rewrite" ? "blocked" : "unchecked") }),
       el("span", {}, el("b", { text: c.taskTitle || c.task }), ` · ${rulesText[c.rules] || "waits while somebody works on its task"}`,
         c.round ? el("span", { class: "muted", text: ` · ${c.round} of at most ${queue.lockAfterAttacks} attacked version${queue.lockAfterAttacks === 1 ? "" : "s"}` }) : null))));
 }
 
-function render() {
+function render() { redraw(draw); }
+
+function draw() {
   renderWho();
   const mp = document.getElementById("tomap");
   if (mp && problem) mp.href = "../problems/?problem=" + encodeURIComponent(problem);
@@ -392,7 +394,7 @@ async function load() {
 
 // typing says whether someone writes in a text box, which drawing the page
 // again would take the cursor out of. The next round draws it.
-const typing = () => document.activeElement instanceof HTMLTextAreaElement;
+const typing = page.typing = () => document.activeElement instanceof HTMLTextAreaElement;
 
 // refreshQueue reads the queue again, keeping what was picked and opened.
 let reading = false, again = false, later = 0;
