@@ -1,0 +1,84 @@
+# From item.md. The tests lock by the problem's rules (docs/problems.md#locks-without-a-person).
+apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: bring-remote-config-from-firebase
+spec:
+  problem: roadmap
+  title: Bring your Remote Config over from Firebase
+  area: config
+  says: >-
+    One command turns your Firebase Remote Config into flags that Flyerbase can publish, and tells you which conditions
+    it couldn't bring along.
+  brief:
+    objective: >-
+      `flyerbase config import FILE` reads a Remote Config template, as `firebase remoteconfig:get` saves it, and prints a flag
+      set to the standard output that `flyerbase config publish` takes, the same each time. It needs no NATS and publishes nothing.
+
+
+      Every parameter, in a group or not, becomes a flag that is ENABLED and has the parameter's name. Its values have the
+      parameter's type: BOOLEAN, NUMBER and JSON as such, everything else as text, also where the text looks like
+      a number. Its default is the parameter's default. A parameter that leaves its default to the app (useInAppDefault) has a flag
+      without a defaultVariant, so that flagd gives none either.
+
+
+      A condition has a counterpart if it is made of random percentages alone: percent or percent('seed') with <= N, > N or
+      between A and B, or several of these with && between them. N can have decimals. Think of one random number from 0
+      to 100 for each user and seed: "<= N" takes in who is at N or below, "> N" the others, and "between A and B" who is above A and
+      not above B. So who is in "percent <= 10" is in "percent <= 20" too, and a condition takes in the same users in every
+      flag. Another seed, or none, gives other numbers. Targeting goes by the targetingKey, with flagd's own operations (v0.19), and
+      by nothing else that an app says about the user. Where several conditions apply to a user, the first in the
+      template's conditions wins, whatever the order in the parameter.
+
+
+      Any other condition, also one that has a percentage and something else, has no counterpart. The parameters that use it go without its value, and are
+      otherwise as if it weren't there. The same goes for a value under a condition that isn't a plain value (personalizationValue, rolloutValue, or
+      useInAppDefault where the parameter has a default of its own). For each such condition, the error output has a line with its name and the names of the
+      parameters that lose something by it, and of no others. It says nothing of what came over whole.
+
+
+      A file that is no template, a template without parameters, and a value that isn't of its parameter's type, which the error names by the parameter,
+      are errors with nothing on the standard output.
+    doneWhen:
+    - id: parameters
+      text: Every parameter is a flag with its name, type and default, and publish takes the set.
+      tests: [TestImportConfigKeepsEveryParameter]
+    - id: percentages
+      text: A condition on percentages takes in about that share of the users, the same ones in every flag.
+      tests: [TestImportConfigPercentages, TestImportConfigDemo]
+    - id: order
+      text: Of several conditions that apply, the first in the template's order gives the value.
+      tests: [TestImportConfigFirstConditionWins]
+    - id: lost
+      text: What has no counterpart is named on the error output, with the parameters that go without it.
+      tests: [TestImportConfigSaysWhatIsLost, TestImportConfigDemo]
+    - id: refused
+      text: What isn't a template, or has a value of the wrong type, is an error and no flag set.
+      tests: [TestImportConfigRefuses]
+  base: 2315e844f915b7dcff93ea8a6b6ee6f4fd415378
+  allowedPaths:
+  - cmd/flyerbase/config*.go
+  - internal/config/*.go
+  - docs/config.md
+  - docs/migrating-from-firebase.md
+  tests:
+    files:
+    - path: cmd/flyerbase/config_import_test.go
+      source: testdata/config_import_test.go
+      sha256: 720734f8de5973b4ae5881a3104fd8f2ee0cf7caf78474aa74b3c14ddcb75451
+    mustPass:
+    - package: ./cmd/flyerbase
+      tests:
+      - TestImportConfigKeepsEveryParameter
+      - TestImportConfigPercentages
+      - TestImportConfigFirstConditionWins
+      - TestImportConfigSaysWhatIsLost
+      - TestImportConfigRefuses
+      - TestImportConfigDemo
+    keepPassing:
+    - ./internal/config
+  timeout: 5m
+  demo:
+    watch: The flag set has the condition on a quarter of all users. The one on iPhones has no counterpart, and a line says so.
+    package: ./cmd/flyerbase
+    test: TestImportConfigDemo
