@@ -3362,6 +3362,8 @@ anyone. The pages link to it where the desk has that tool.
 - **Before and After** show what the change's demo printed without it and with
   it, side by side, with the lines that differ set apart. A change without a demo
   says that its locked tests failed before it and pass with it.
+- **Tests that go away** with a change (`drops`) are named on its card, with their file
+  and why.
 - **What another agent found** when it read the change (`readings`): whether it
   objects and why, or that nobody has read it yet. Changes that an agent objects to are
   named at the top as well. Nothing waits for a reading, and an objection stops no

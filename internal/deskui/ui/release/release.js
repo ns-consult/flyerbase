@@ -130,6 +130,14 @@ function wholeBox(c) {
   });
 }
 
+// dropsBox names the repository's own tests that go away with a change, and why. What
+// they checked is no longer checked, so whoever approves sees it without opening anything.
+function dropsBox(c) {
+  const files = (c.drops || []).filter((d) => (d.tests || []).length), n = files.reduce((sum, d) => sum + d.tests.length, 0);
+  return n ? el("div", { class: "banner warn" }, el("b", { text: n === 1 ? "A test of the repository goes away with it." : `${n} tests of the repository go away with it.` }),
+    files.map((d) => el("div", { class: "said" }, el("code", { text: d.tests.join(", ") }), " in ", el("code", { text: d.path }), d.why ? `: ${d.why}` : ""))) : null;
+}
+
 function changeCard(c) {
   const needs = c.needs || [], open = unfolded.has(c.task), look = (c.readFirst || []).length + (c.gap ? 1 : 0);
   return el("section", { class: "card change" },
@@ -144,6 +152,7 @@ function changeCard(c) {
     wholeBox(c),
     readingsBox(c),
     demoBox(c),
+    dropsBox(c),
     (c.doneWhen || []).length ? el("div", {}, el("b", { text: "What it makes true" }), el("ul", {}, c.doneWhen.map((d) => el("li", { text: d })))) : null,
     needs.length ? el("div", { class: "banner info", text: `It can only go out together with ${needs.map((t) => `"${titleOf(t)}"`).join(" and ")}.` }) : null,
     el("details", { open, ontoggle: (e) => { if (e.target.open) unfolded.add(c.task); else unfolded.delete(c.task); } },
