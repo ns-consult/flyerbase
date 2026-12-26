@@ -217,9 +217,9 @@ func TestDeskRunTokensReached(t *testing.T) {
 	}
 }
 
-// step prints a step as Antigravity does, which took so many tokens, 1,000 of them read again.
+// step prints a step as Antigravity does, which took so many tokens, and read 30,000 again.
 func step(index, total int) string {
-	return fmt.Sprintf(`echo '{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":%d,"state":"DONE","step_type":"agent_response","usage":{"total_tokens":%d,"cache_read_tokens":1000}}}'`+"\n", index, total)
+	return fmt.Sprintf(`echo '{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":%d,"state":"DONE","step_type":"agent_response","usage":{"total_tokens":%d,"cache_read_tokens":30000}}}'`+"\n", index, total)
 }
 
 // Antigravity prints what it takes. So its agents' own commands tell the desk, and the run
@@ -229,8 +229,8 @@ func TestDeskRunAntigravity(t *testing.T) {
 	w.login()
 	w.app()
 	w.release, w.last = noLease, func() desk.LastVisit { return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"} }
-	tried := isTried(step(1, 1500))
-	agent := w.script(tried + step(3, 3000) + handsIn + step(5, 1500) + `echo '{"event":"result","result":{"status":"SUCCESS","usage":{"total_tokens":4500,"cache_read_tokens":2000}}}'`)
+	tried := isTried(step(1, 500))
+	agent := w.script(tried + step(3, 2000) + handsIn + step(5, 500) + `echo '{"event":"result","result":{"status":"SUCCESS","usage":{"total_tokens":2500,"cache_read_tokens":60000}}}'`)
 	m := w.runs("-tokens", "10000", "-pieces", "1", "--", agent)
 	m.begins()
 	m.saysThat("The agent handed t1 in (under a minute, 2,500 tokens; 3,000 of 10,000 by now).")
@@ -284,10 +284,10 @@ func TestDeskRunTokensSpentOnNothing(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
 	w.app()
-	m := w.runs("-tokens", "1000", "--", w.script(isTried(step(1, 1500))+step(1, 1500)+"exit 1"))
+	m := w.runs("-tokens", "1000", "--", w.script(isTried(step(1, 500))+step(1, 500)+"exit 1"))
 	m.begins()
 	m.saysThat("The agent failed before it was through: exit status 1 (under a minute, 500 tokens; 1,000 of 1,000 by now). Task t1 is back on the desk."+unread+" It said last: "+
-		strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(step(1, 1500), "echo '"), "'\n")),
+		strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(step(1, 500), "echo '"), "'\n")),
 		"The agents took 1,000 of the 1,000 tokens that they may. What is left is less than a piece of work can take, so this ends. To go on, start it with more -tokens, or with -every to have that many anew each time, such as -every 24h.")
 	if err := m.ends(); err != nil || len(m.pieces()) != 4 {
 		t.Errorf("it ended with %v, and logged %+v", err, m.pieces())
@@ -302,7 +302,7 @@ func TestDeskRunAntigravityUnfinished(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
 	w.app()
-	m := w.runs("-pieces", "1", "--", w.script(`echo '{"event":"result","result":{"status":"SUCCESS","usage":{"total_tokens":4500,"cache_read_tokens":2000}}}'`))
+	m := w.runs("-pieces", "1", "--", w.script(`echo '{"event":"result","result":{"status":"SUCCESS","usage":{"total_tokens":2500,"cache_read_tokens":60000}}}'`))
 	m.begins()
 	m.saysThat("The agent ended before it was through (under a minute, 2,500 tokens). Task t1 is back on the desk." + unread)
 	if err := m.ends(); err != nil {
