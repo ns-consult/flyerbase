@@ -1,0 +1,82 @@
+# From item.md, beside this file. Nobody has to lock it: the problem's rules do, once an
+# agent of another model family finds nothing more that gets past the tests
+# (docs/problems.md, "Locks without a person").
+apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: take-down-a-preview-site
+spec:
+  problem: roadmap
+  title: "Take down a preview site when you're done with it"
+  area: hosting
+  says: "`flyerbase hosting remove www pr-12` takes a preview site down: its address stops working within seconds, and the site itself stays as it is."
+  brief:
+    objective: >-
+      `flyerbase hosting remove SITE CHANNEL` takes a preview channel down. Every hosting server that runs stops
+      serving the channel within seconds and without a restart, under each of its addresses and for every path, and
+      one that starts later doesn't serve it either. `flyerbase hosting channels SITE` no longer lists it. The next
+      deploy or release to the channel brings it back, also when it is the very release that it had, and what it
+      served before is still in its history then. A channel that the site doesn't have, or no longer has, is an error
+      that names it, and changes nothing. So is the channel live, which this command never takes down: the error says
+      why. All other channels, of this site and of others, stay as they are, and so do the stored releases. A removal
+      is an event on the channel's subject of the hosting stream, as a move is, published like one with the subject's
+      expected last sequence. Its type is dev.flyerbase.hosting.v1.removed, and its data are site, channel and
+      previousRelease, which is the release that the channel served. With -json the command prints these three.
+      `flyerbase hosting -h` names the new command.
+    doneWhen:
+    - id: taken-down
+      text: The channel's addresses answer with 404 within seconds, whatever they are asked for, on servers that run and on ones that start later, and the list of channels leaves it out.
+      tests: [TestHostingRemoveTakesAPreviewDown, TestHostingRemoveOfTheOnlyChannel, TestHostingRemoveDemo]
+    - id: others-stay
+      text: The site's other channels stay as they are, also with the same release, and so does a channel of the same name on another site.
+      tests: [TestHostingRemoveTakesAPreviewDown]
+    - id: comes-back
+      text: A deploy or a release to the channel brings it back, with the same files or with others, and its history has all that it served.
+      tests: [TestHostingRemoveThenDeployAgain]
+    - id: no-such-channel
+      text: A channel that isn't there is an error that names it, and nothing changes.
+      tests: [TestHostingRemoveOfNoSuchChannel]
+    - id: never-live
+      text: The channel live stays, with an error that says why.
+      tests: [TestHostingRemoveRefusesLive]
+    - id: help
+      text: The help of flyerbase hosting names the command.
+      tests: [TestHostingRemoveIsInTheHelp]
+    - id: event
+      text: A removal is an event that says what was taken down, and it has a schema.
+      tests: [TestHostingRemoveIsAnEvent, TestGoldenEventsValidate, TestCheckGoldens, TestSchemaDiff]
+  base: 2315e844f915b7dcff93ea8a6b6ee6f4fd415378
+  allowedPaths:
+  - cmd/flyerbase/hosting.go
+  - internal/hosting/*.go
+  - internal/event/event.go
+  - docs/hosting.md
+  - docs/events.md
+  - docs/schemas/channels.go
+  - docs/schemas/events/*.json
+  - docs/schemas/asyncapi/*.json
+  tests:
+    files:
+    - path: cmd/flyerbase/hosting_remove_test.go
+      source: testdata/hosting_remove_test.go
+      sha256: ecd01c680fccd238451641925dfe47d6f4c7f0e6f0c152c4eae8f3a779fb3e93
+    # Each type of event has a golden one, which has to pass its schema for as long as Flyerbase
+    # is there.
+    - path: internal/event/testdata/hosting-removed.json
+      source: testdata/hosting-removed.json
+      sha256: 9e5fd76abacd1ceeadebd3014da7df0aa40ce76519fbfa22cb84537600823e4b
+    mustPass:
+    - package: ./cmd/flyerbase
+      tests: [TestHostingRemoveTakesAPreviewDown, TestHostingRemoveOfTheOnlyChannel, TestHostingRemoveThenDeployAgain, TestHostingRemoveOfNoSuchChannel, TestHostingRemoveRefusesLive, TestHostingRemoveIsAnEvent, TestHostingRemoveIsInTheHelp, TestHostingRemoveDemo, TestSchemaDiff]
+    - package: ./docs/schemas
+      tests: [TestGoldenEventsValidate, TestCheckGoldens]
+    keepPassing:
+    - ./internal/hosting/...
+    - ./internal/event/...
+    - ./docs/schemas/...
+    - ./cmd/flyerbase-hosting/...
+  timeout: 10m
+  demo:
+    watch: The preview's address, and the list of channels, before and after the command. The site's own address stays.
+    package: ./cmd/flyerbase
+    test: TestHostingRemoveDemo
