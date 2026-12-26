@@ -73,7 +73,7 @@ function itemRow(s, t, stages, busy, foe) {
   if (!was) drawnAt.set(key, { at, from: at, when: 0 });
   else if (was.at !== at) drawnAt.set(key, { at, from: was.at, when: Date.now() });
   const over = at === n - 1 && isDone(t), pos = (i) => (100 * (i + 0.5)) / n + "%";
-  const fill = el("span", { class: "gfill" }), mark = el("span", { class: `gmark s-${st}${busy ? " busy" : ""}${foe ? " foe" : ""}`, "data-task": t.task, text: st === "attention" ? "!" : over || t.state === "verified" ? "✓" : "" });
+  const fill = el("span", { class: "gfill" }), mark = el("span", { class: `gmark s-${st}${busy ? " busy" : ""}${foe ? " foe" : ""}${s.checking && s.checking.task === t.task ? " tested" : ""}`, "data-task": t.task, text: st === "attention" ? "!" : over || t.state === "verified" ? "✓" : "" });
   fill.style.width = `calc(${pos(at)} - ${50 / n}%)`; fill.style.left = pos(0);
   mark.style.left = pos(at);
   const d = drawnAt.get(key), gone = Date.now() - d.when;
@@ -83,10 +83,11 @@ function itemRow(s, t, stages, busy, foe) {
     mark.animate([{ left: pos(d.from) }, { left: pos(at) }], how).currentTime = gone;
     fill.animate([{ width: `calc(${pos(d.from)} - ${50 / n}%)` }, { width: fill.style.width }], how).currentTime = gone;
   }
-  const back = sentBack(t) ? el("span", { class: "gback", "aria-hidden": "true" }) : null;
-  if (back) { back.style.left = pos(2); back.style.width = 100 / n + "%"; }
+  // The arc goes from where it was sent back to where it is.
+  const weak = needsStronger(t), back = weak || sentBack(t) ? el("span", { class: "gback", "aria-hidden": "true" }) : null;
+  if (back) { back.style.left = pos(at); back.style.width = 100 / n + "%"; }
   return el("button", { type: "button", class: "grow" + (picked === t.task ? " on" : "") + (over ? " over" : ""), "data-keep": "item-" + t.task, "aria-pressed": picked === t.task ? "true" : "false", onclick: () => pickTask(t.task) },
-    el("span", { class: "gname" }, el("b", { text: t.title || t.task }), el("span", { class: "gnow" + (st === "attention" ? " bad" : ""), text: nowText(s, t) + (back ? ", after it was sent back" : "") })),
+    el("span", { class: "gname" }, el("b", { text: t.title || t.task }), el("span", { class: "gnow" + (st === "attention" ? " bad" : ""), text: nowText(s, t) + (back && !weak ? ", after it was sent back" : "") })),
     el("span", { class: "gtrack", role: "img", "aria-label": `Stage ${at + 1} of ${n}: ${stages[at]}` }, el("span", { class: "gline" }), fill, back,
       stages.map((_, i) => { const x = el("span", { class: "gstop" + (i < at || over ? " past" : "") }); x.style.left = pos(i); return x; }), mark));
 }
