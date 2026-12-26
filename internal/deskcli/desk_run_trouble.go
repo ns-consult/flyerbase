@@ -95,6 +95,9 @@ func (d *deskCLI) isReady() error {
 	if err != nil {
 		return err
 	}
+	// It has nothing to do with what somebody said to the agent. That comes once, so it
+	// waits for one that has work.
+	d.unattended = true
 	if _, err := d.problemsOn(context.Background(), path); err != nil {
 		return err
 	}
