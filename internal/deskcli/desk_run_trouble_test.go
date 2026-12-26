@@ -327,7 +327,7 @@ func TestDeskRunCannotWorkWithoutALease(t *testing.T) {
 		skip        []string
 	}{
 		"for now":         {"exit 1", "This machine may get that again.", nil},
-		"over that alone": {"flyerbase desk run-ready; exit", "That goes to another agent.", []string{"s-t2"}},
+		"over that alone": {"flyerbase desk run-ready; exit", "", []string{"s-t2"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newDeskWorld(t)
@@ -342,7 +342,7 @@ func TestDeskRunCannotWorkWithoutALease(t *testing.T) {
 			}
 			m := w.runs("--", w.script("case $PWD in *-trial*/repo) [ -e "+began+" ] || { flyerbase desk run-ready; exit; }; rm "+began+"; "+c.trial+" ;; esac\ntouch "+began))
 			m.begins()
-			m.saysThat("The agent ended before it was through (under a minute). " + c.says + unread)
+			m.saysThat("The agent ended before it was through (under a minute). " + cmpOr(c.says, m.elsewhere(15*time.Minute)) + unread)
 			if c.skip == nil {
 				m.waitsUntil(m.cannotWork(5, "exit status 1"))
 				m.saysThat("The agent can work (under a minute).")

@@ -39,6 +39,10 @@ const (
 	// a row came to nothing. That gets twice as long with each further one, up to
 	// longBreak.
 	shortBreak, longBreak = time.Hour, 24 * time.Hour
+	// leftFor is how long a machine leaves a piece of work to others that its agent didn't
+	// get through with, if there is no lease on it. That gets four times as long with each
+	// further agent, up to longBreak.
+	leftFor = 15 * time.Minute
 )
 
 // These are commands of flyerbase desk that a run needs, and no person: one is the guard of

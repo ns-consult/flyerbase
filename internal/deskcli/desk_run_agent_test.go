@@ -6,6 +6,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
@@ -65,7 +66,7 @@ func TestDeskRunGoesOnOnce(t *testing.T) {
 		"a change": {kind: desk.WorkChange, again: "echo Again?", out: "Again?\n",
 			says: "The agent ended before it was through (under a minute). Task t1 is back on the desk."},
 		"an attack": {kind: desk.WorkAttack, again: "exit 0",
-			says: "The agent ended before it was through (under a minute). That goes to another agent."},
+			says: "The agent ended before it was through (under a minute). ELSEWHERE"},
 		"and fails then": {kind: desk.WorkChange, again: "echo Broken. >&2; exit 3", errOut: "Broken.\n",
 			says: "The agent failed before it was through: exit status 3 (under a minute). Task t1 is back on the desk.", err: "the agent failed: exit status 3"},
 	} {
@@ -81,7 +82,7 @@ func TestDeskRunGoesOnOnce(t *testing.T) {
 			files := tree(t, dir)
 			_, session, _ := strings.Cut(files["args"], "\n--session-id\n")
 			session, _, _ = strings.Cut(session, "\n")
-			want := c.says + " What it said is there, in again.out and again.err, and its session opens with claude --resume " + session + " in repo."
+			want := strings.Replace(c.says, "ELSEWHERE", m.elsewhere(15*time.Minute), 1) + " What it said is there, in again.out and again.err, and its session opens with claude --resume " + session + " in repo."
 			if c.err != "" {
 				want += " It said last: Broken."
 			}

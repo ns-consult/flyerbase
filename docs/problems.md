@@ -1628,7 +1628,10 @@ other work, whatever it asks for.
   itself and the desk doesn't have its work yet.
 - **What an agent leaves unfinished** is somebody else's again. A task goes back on the
   desk with a note about how the agent ended. Tests to attack, a change to read and so on
-  go to another agent, and this machine isn't given them again.
+  have no lease to give back: any other agent can take them at once. If none does, this
+  machine starts a new agent on them after a quarter of an hour. If that one doesn't get
+  through either, the next one begins after an hour, then one after 4 and one after 16
+  hours, and from then on one a day.
 - **A Mac doesn't go to sleep** by itself while this runs, as long as it is plugged in.
   Leave a MacBook open, though: closing it sends it to sleep, as a rule. Any other machine
   is yours to keep awake.
