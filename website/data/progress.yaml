@@ -1,13 +1,18 @@
 # "Latest progress" on /roadmap/, newest first; the home page shows the first three. Add an entry when a track
 # lands something a visitor would notice. `link` is a site path (a docs page)
 # or empty; keep it to pages on this site.
-updated: 2026-12-23
+updated: 2026-12-26
 demo:
   title: Flyer triage demo
   done: 9
   total: 9
   note: The whole walkthrough runs end to end, and it is hosted at demo.flyer-base.com, where you can upload a flyer of your own and watch the agents work.
 items:
+  - date: 2026-12-26
+    area: Firebase
+    title: Firestore compatibility is done
+    text: The Firebase JS SDK's own Firestore tests pass 198 of 198 over REST and 549 of 553 over gRPC. The four that fail are differences that stay, and the docs explain each. A listener now also always sees a batch whole.
+    link: /docs/guides/firestore-api/
   - date: 2026-12-23
     area: Agents
     title: The roadmap is open on the public desk

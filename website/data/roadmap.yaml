@@ -33,14 +33,6 @@ now:
     phase: "5"
     text: A command that says what a task's tests never vary and never look at, before anyone attacks them. In a trial it would have named what 17 of 22 wrong fixes used.
     issues: [658]
-  - title: Last Firestore edge cases
-    area: Firebase
-    phase: F
-    text: Four tests of the Firebase JS SDK's own suite wait on two fixes, one in merges and one in filter lists that hold null. Both are tasks on the desk.
-    issues: [530]
-    tasks: [merge-masks, null-in-lists]
-    link: /docs/guides/firestore-api/
-    link_text: Compatibility table
 
 backlog:
   - title: One pasted line brings your agent in
