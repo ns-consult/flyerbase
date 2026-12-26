@@ -86,7 +86,7 @@ func TestDeskHelp(t *testing.T) {
 		t.Errorf("help that was asked for exits with %d: %q", code, errb.String())
 	}
 	names := strings.Join(deskCommands(), ", ") + "; flyerbase desk help says what each does\n"
-	for want, args := range map[string][]string{`unknown command "tell": want ` + names: {"tell", "-h"}, "want a command: " + names: nil} {
+	for want, args := range map[string][]string{`unknown command "tell": want ` + names + mayBeTooOld: {"tell", "-h"}, "want a command: " + names: nil} {
 		errb.Reset()
 		if code := Desk(args, nil, &out, &errb); code != 1 || out.Len() != 0 || errb.String() != "flyerbase desk: "+want {
 			t.Errorf("%q exits with %d: %q", args, code, errb.String())
@@ -119,7 +119,7 @@ func TestProblemsHelp(t *testing.T) {
 		help := errb.String()
 		errb.Reset()
 		if code := Problems([]string{name, "-no-such-flag"}, nil, &out, &errb); code != 1 || out.Len() != 0 ||
-			errb.String() != "flag provided but not defined: -no-such-flag\n"+help+"flyerbase problems: flag provided but not defined: -no-such-flag\n" {
+			errb.String() != "flag provided but not defined: -no-such-flag\n"+help+"flyerbase problems: flag provided but not defined: -no-such-flag\n"+mayBeTooOld {
 			t.Errorf("a slip with %s exits with %d, stderr %q", name, code, errb.String())
 		}
 	}
@@ -132,8 +132,9 @@ func TestProblemsHelp(t *testing.T) {
 		t.Errorf("flyerbase problems help exits with %d: %q, %q", code, out.String(), errb.String())
 	}
 	out.Reset()
-	want := calls + "\n\nflyerbase problems help says what each does.\nflyerbase problems: want a subcommand: " + strings.Join(problemsCommands[:6], ", ") + " or beta\n"
-	for _, args := range [][]string{nil, {"judge"}} {
+	names := strings.Join(problemsCommands[:6], ", ") + " or beta\n"
+	for want, args := range map[string][]string{`unknown command "judge": want ` + names + mayBeTooOld: {"judge"}, "want a subcommand: " + names: nil} {
+		want = calls + "\n\nflyerbase problems help says what each does.\nflyerbase problems: " + want
 		errb.Reset()
 		if code := Problems(args, nil, &out, &errb); code != 1 || out.Len() != 0 || errb.String() != want {
 			t.Errorf("%q exits with %d: %q, want %q", args, code, errb.String(), want)

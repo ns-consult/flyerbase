@@ -213,7 +213,11 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 		}
 	}
 	_, _ = fmt.Fprintf(stderr, "%s\n\nflyerbase problems help says what each does.\n", calls)
-	return errors.New("want a subcommand: check, add-tests, pin, spec-check, weak-spots, task or beta")
+	const names = "check, add-tests, pin, spec-check, weak-spots, task or beta"
+	if len(args) > 0 {
+		return fmt.Errorf("unknown command %q: want %s", args[0], names)
+	}
+	return errors.New("want a subcommand: " + names)
 }
 
 // problemsAddTests puts a task's locked tests in their places in a checkout.
