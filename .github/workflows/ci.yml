@@ -40,8 +40,9 @@ jobs:
   go:
     name: Go build, test and lint
     runs-on: ubuntu-latest
-    # Cold builds of the Kubernetes client libraries with -race take several
-    # minutes; the module and build cache brings later runs back down.
+    # From nothing, the Kubernetes client libraries and the rest take nine minutes to
+    # compile, half of them with -race. go-cache.yml does that on main, and this job
+    # begins with what it has.
     timeout-minutes: 25
     services:
       # Integration tests (projection, Data API) use it; NATS is embedded.
@@ -69,9 +70,9 @@ jobs:
           . deploy/dev/versions.env
           docker run -d --name seaweedfs -p 18333:8333 -v "$PWD/hack/seaweedfs-s3.json:/etc/s3.json:ro" \
             "chrislusf/seaweedfs:$SEAWEEDFS_VERSION" server -dir=/data -volume.max=100 -s3 -s3.config=/etc/s3.json
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
+          for: tests
       # TestQuickstart's emulator runs a Postgres of its own, whose binaries
       # it downloads from Maven Central. That limits how often one address may
       # ask, and runners share theirs, so keep the download between runs.
@@ -178,9 +179,9 @@ jobs:
           docker run -d --name seaweedfs -p 18333:8333 -v "$PWD/hack/seaweedfs-s3.json:/etc/s3.json:ro" \
             "chrislusf/seaweedfs:$SEAWEEDFS_VERSION" server -dir=/data -volume.max=100 -s3 -s3.config=/etc/s3.json
           for _ in $(seq 60); do curl -s -o /dev/null localhost:18333 && exit 0; sleep 1; done; docker logs seaweedfs; exit 1
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
+          for: tests
       - name: go test -race
         shell: bash # which fails when any command of a pipe does
         run: go list ./... | grep -E "$SHARED_PROBLEMS" | grep ${{ matrix.grep }} | xargs go test -race
@@ -204,10 +205,10 @@ jobs:
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         if: steps.specs.outputs.changed == 'true'
         with:
-          go-version-file: go.mod
+          for: tests
       - name: Put the tasks' locked tests in their places
         id: place
         if: steps.specs.outputs.changed == 'true'

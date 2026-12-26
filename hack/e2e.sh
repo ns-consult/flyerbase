@@ -26,8 +26,9 @@ for svc in "${SERVICES[@]}"; do
   (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/$svc" "./cmd/$svc")
   docker build -q --build-arg CMD=$svc -t flyerbase-e2e/$svc:e2e "$OUT" >/dev/null
 done
-# The CLI runs on this host, to publish flag sets and deploy a site.
-(cd "$ROOT" && go build -trimpath -o "$OUT/flyerbase-cli" ./cmd/flyerbase)
+# The CLI runs on this host, to publish flag sets and deploy a site. Without cgo, as the
+# others are, it needs nothing compiled twice.
+(cd "$ROOT" && CGO_ENABLED=0 go build -trimpath -o "$OUT/flyerbase-cli" ./cmd/flyerbase)
 # A fake Web Push service for flyerbase-messaging to deliver to.
 (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/pushsink" ./hack/e2e/pushsink)
 docker build -q --build-arg CMD=pushsink -t flyerbase-e2e/pushsink:e2e "$OUT" >/dev/null
