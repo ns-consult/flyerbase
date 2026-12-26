@@ -13,6 +13,7 @@
 # provider credentials from the Secret named by DEMO_MODEL_SECRET.
 #
 # Usage: make dev-up && make demo     (runs make e2e first if needed)
+# SKIP_BUILD=1 uses the images that hack/e2e-images.sh has built already.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -43,17 +44,11 @@ if ! kubectl -n $NS get deploy/flyerbase-data >/dev/null 2>&1 || ! kubectl -n $N
   "$ROOT/hack/e2e.sh"
 fi
 
-say "build the model gateway and the agents"
-(cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/flyerbase-modelgw" ./cmd/flyerbase-modelgw)
-docker build -q --build-arg CMD=flyerbase-modelgw -t flyerbase-e2e/flyerbase-modelgw:e2e -f "$ROOT/hack/e2e/Dockerfile" "$OUT" >/dev/null
+say "the model gateway and the agents"
+[ "${SKIP_BUILD:-}" = 1 ] || "$ROOT/hack/e2e-images.sh" demo
+# shellcheck disable=SC2046 # each line is an image
+kind load docker-image --name "$CLUSTER" $(cat "$OUT/images") >/dev/null
 CTX=$OUT/agents-image
-rm -rf "$CTX" && mkdir -p "$CTX"
-(cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$CTX/flyerbase-agent" ./cmd/flyerbase-agent)
-(cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$CTX/flyer-checker" ./examples/flyer-triage/cmd/flyer-checker)
-cp -r "$ROOT/examples/flyer-triage/agents" "$CTX/agents"
-# dev.local: Knative runs it as tagged, without asking a registry for a digest.
-docker build -q -t dev.local/flyer-triage:demo -f "$DEMO/Dockerfile" "$CTX" >/dev/null
-kind load docker-image --name "$CLUSTER" flyerbase-e2e/flyerbase-modelgw:e2e dev.local/flyer-triage:demo >/dev/null
 
 say "register the agents with the Auth API"
 EXTRACTOR_REV=$("$CTX/flyerbase-agent" revision "$CTX/agents/extractor/agent.yaml")

@@ -7,6 +7,7 @@
 # trigger fires for the write, and that the write left a trace.
 #
 # Usage: make dev-up && hack/e2e.sh
+# SKIP_BUILD=1 uses the images that hack/e2e-images.sh has built already.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,26 +18,11 @@ NS=fb-demo-dev
 log() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
-log "build images"
-SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting flyerbase-messaging flyerbase-hibernate flyerbase-tools flyerbase-sandbox flyerbase-console)
+log "images"
 OUT=$ROOT/.dev/e2e
-mkdir -p "$OUT"
-cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
-for svc in "${SERVICES[@]}"; do
-  (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/$svc" "./cmd/$svc")
-  docker build -q --build-arg CMD=$svc -t flyerbase-e2e/$svc:e2e "$OUT" >/dev/null
-done
-# The CLI runs on this host, to publish flag sets and deploy a site. Without cgo, as the
-# others are, it needs nothing compiled twice.
-(cd "$ROOT" && CGO_ENABLED=0 go build -trimpath -o "$OUT/flyerbase-cli" ./cmd/flyerbase)
-# A fake Web Push service for flyerbase-messaging to deliver to.
-(cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/pushsink" ./hack/e2e/pushsink)
-docker build -q --build-arg CMD=pushsink -t flyerbase-e2e/pushsink:e2e "$OUT" >/dev/null
-# The sandbox runtime: the executor plus python3, node and bash (ADR-0012).
-docker build -q -f "$ROOT/deploy/sandbox/Dockerfile" -t flyerbase-e2e/flyerbase-sandbox-runtime:e2e "$ROOT" >/dev/null
-IMAGES=(flyerbase-e2e/pushsink:e2e flyerbase-e2e/flyerbase-sandbox-runtime:e2e)
-for svc in "${SERVICES[@]}"; do IMAGES+=("flyerbase-e2e/$svc:e2e"); done
-kind load docker-image --name "$CLUSTER" "${IMAGES[@]}" >/dev/null
+[ "${SKIP_BUILD:-}" = 1 ] || "$ROOT/hack/e2e-images.sh" platform
+# shellcheck disable=SC2046 # each line is an image
+kind load docker-image --name "$CLUSTER" $(cat "$OUT/images") >/dev/null
 
 log "jaeger"
 kubectl apply -f "$ROOT/hack/e2e/jaeger.yaml" >/dev/null

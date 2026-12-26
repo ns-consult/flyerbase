@@ -16,6 +16,12 @@ them into kind, installs the Function controller and the
 that an anonymous user can sign in, write a document and read it back, that a
 function's trigger fires, and that the write left a trace in Jaeger.
 
+The images need no cluster, so they can be built while it comes up, as CI does:
+
+```sh
+make -j2 dev-up e2e-images && SKIP_BUILD=1 make e2e
+```
+
 Every version, including the Kubernetes node image, is pinned in
 [`deploy/dev/versions.env`](../deploy/dev/versions.env). `dev-up` downloads the
 pinned `kind`, `kubectl` and `helm` into `.dev/bin` and writes the kubeconfig to

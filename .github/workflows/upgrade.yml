@@ -32,6 +32,7 @@ on:
       - hack/dev-up.sh
       - deploy/dev/versions.env
       - .github/workflows/upgrade.yml
+      - .github/actions/disk/**
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
@@ -73,10 +74,7 @@ jobs:
           fi
           echo "ref=$from" >> "$GITHUB_OUTPUT"
           echo "Upgrading from \`$from\` ($(git rev-parse --short "$from^{commit}")) to \`$(git rev-parse --short HEAD)\`" >> "$GITHUB_STEP_SUMMARY"
-      - name: Free disk space for the cluster and two sets of images
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+      - uses: ./.github/actions/disk
       - uses: ./.github/actions/go
         with:
           for: images
