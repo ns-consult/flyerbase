@@ -9,6 +9,7 @@ on:
       - cmd/flyerbase/**
       - internal/antigravity/**
       - internal/claudecode/**
+      - internal/deskcli/**
       - internal/problems/**
       - .github/workflows/cli-mac.yml
   push:
@@ -35,6 +36,6 @@ jobs:
           go-version-file: go.mod
       # Tests that need Postgres or another service are skipped here. These go by the clock,
       # and the others keep all of this small machine busy, so they don't run side by side.
-      - run: go test -count=1 ./cmd/flyerbase
-      - run: go test -count=1 ./internal/antigravity ./internal/claudecode ./internal/problems
+      - run: go test -count=1 ./internal/deskcli
+      - run: go test -count=1 ./cmd/flyerbase ./internal/antigravity ./internal/claudecode ./internal/problems
         if: ${{ !cancelled() }}

@@ -50,7 +50,7 @@ need those.
 
 | Path | What it is |
 | --- | --- |
-| `cmd/flyerbase` | The command line, a file for each command |
+| `cmd/flyerbase` | The command line, a file for each command. `flyerbase desk` and `flyerbase problems` are in `internal/deskcli` |
 | `cmd/flyerbase-*` | One program for each service |
 | `internal/` | The code of both, by what it does: `internal/storage` is the Storage API |
 | `sdk/` | The SDKs, for Go and for the web |
