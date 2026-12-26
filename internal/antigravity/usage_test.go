@@ -19,6 +19,9 @@ const (
 `
 	saves = `{"event":"step_update","step_update":{"conversation_id":"c3b66b04-872b-4fbe-a3a4-058a026ef20a","step_index":4,"state":"DONE","step_type":"checkpoint","duration_seconds":0.53,"usage":{"input_tokens":116,"output_tokens":7,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":123}}}
 `
+	// The second answer of a session, which reads the first one's again.
+	goesOn = `{"event":"step_update","step_update":{"conversation_id":"c3b66b04-872b-4fbe-a3a4-058a026ef20a","step_index":5,"state":"DONE","step_type":"agent_response","text_delta":"apple\n","duration_seconds":0.895679386,"usage":{"input_tokens":278,"output_tokens":4,"thinking_tokens":0,"cache_read_tokens":30214,"total_tokens":282}}}
+`
 	ends = `{"event":"result","result":{"conversation_id":"c3b66b04-872b-4fbe-a3a4-058a026ef20a","status":"SUCCESS","response":"Git rebase …\n","duration_seconds":6.88,"num_turns":1,"usage":{"input_tokens":10418,"output_tokens":589,"thinking_tokens":551,"cache_read_tokens":8113,"total_tokens":11007}}}
 `
 )
@@ -29,22 +32,22 @@ func TestSpent(t *testing.T) {
 		printed string
 		want    int64
 	}{
-		"at the end, as JSON":           {whole, 2959},
-		"nothing yet":                   {"", 0},
-		"before the first answer":       {begins, 0},
-		"while it answers":              {begins + active, 0},
-		"after an answer":               {begins + active + answers, 2771},
-		"after two":                     {begins + answers + saves, 2894},
-		"an answer that is there twice": {begins + answers + answers + saves, 2894},
-		"at the end of a stream":        {begins + answers + saves + ends, 2894},
-		"a stream that lacks a step":    {begins + saves + ends, 2894},
-		"with a line half written":      {begins + answers + saves[:len(saves)/2], 2771},
-		"without a line's end":          {strings.TrimSuffix(whole, "\n"), 2959},
-		"with other lines":              {"Warning: \"usage\"\n\n" + begins + "{}\n[1]\n" + answers, 2771},
-		"in another conversation":       {answers + strings.ReplaceAll(answers, "c3b66b04", "00000000"), 5542},
-		"with more read than there was": {`{"usage":{"cache_read_tokens":5,"total_tokens":3}}`, 0},
-		"with a step like that":         {begins + answers + strings.Replace(saves, `"cache_read_tokens":0`, `"cache_read_tokens":500`, 1), 2771},
-		"in words":                      {"A git rebase takes tokens.\n", 0},
+		"at the end, as JSON":             {whole, 11072},
+		"nothing yet":                     {"", 0},
+		"before the first answer":         {begins, 0},
+		"while it answers":                {begins + active, 0},
+		"after an answer":                 {begins + active + answers, 10884},
+		"after two":                       {begins + answers + saves, 11007},
+		"an answer that is there twice":   {begins + answers + answers + saves, 11007},
+		"at the end of a stream":          {begins + answers + saves + ends, 11007},
+		"a stream that lacks a step":      {begins + saves + ends, 11007},
+		"with a line half written":        {begins + answers + saves[:len(saves)/2], 10884},
+		"without a line's end":            {strings.TrimSuffix(whole, "\n"), 11072},
+		"with other lines":                {"Warning: \"usage\"\n\n" + begins + "{}\n[1]\n" + answers, 10884},
+		"in another conversation":         {answers + strings.ReplaceAll(answers, "c3b66b04", "00000000"), 21768},
+		"after one that reads much again": {begins + answers + saves + goesOn, 11289},
+		"with less than nothing":          {`{"usage":{"total_tokens":-3}}`, 0},
+		"in words":                        {"A git rebase takes tokens.\n", 0},
 	} {
 		if got, err := Spent(strings.NewReader(c.printed)); err != nil || got != c.want {
 			t.Errorf("%s: %d, %v, want %d", name, got, err, c.want)

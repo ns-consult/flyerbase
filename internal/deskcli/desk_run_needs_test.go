@@ -335,7 +335,7 @@ func TestDeskRunAsksForHelpAtItsEnd(t *testing.T) {
 			w.list = func(int) error { return errors.New(gone) }
 			m.waitsUntil(next)
 		}},
-		"no count": {args: []string{"-tokens", "10000"}, agent: isTried(step(1, 1500)) + untilItGoes + handsIn, why: errUncounted.Error(), ends: func(w *deskWorld, m *machine) {
+		"no count": {args: []string{"-tokens", "10000"}, agent: isTried(step(1, 500)) + untilItGoes + handsIn, why: errUncounted.Error(), ends: func(w *deskWorld, m *machine) {
 			dir := m.begins()
 			appears(w.t, dir, "began")
 			w.advance(time.Hour)

@@ -14,11 +14,11 @@ import (
 	"io"
 )
 
-// usage is what one answer of the model took, or a whole run. The total has in it what the
-// model thought, and what it read again from its cache.
+// usage is what one answer of the model took, or a whole run. The total is what the model
+// read for the first time and what it wrote, with its thoughts. What it read again from its
+// cache is told beside that, and isn't in the total.
 type usage struct {
 	Total int64 `json:"total_tokens"`
-	Again int64 `json:"cache_read_tokens"`
 }
 
 // line is what is printed on one line: all of it with --output-format json, once the run
@@ -74,5 +74,5 @@ func (u *usage) took() int64 {
 	if u == nil {
 		return 0
 	}
-	return max(u.Total-u.Again, 0)
+	return max(u.Total, 0)
 }
