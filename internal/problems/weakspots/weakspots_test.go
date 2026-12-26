@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -370,6 +371,36 @@ func TestCounts(t *testing.T) {
 	}
 	r.Spec, r.Base = strings.Repeat("5", 64), strings.Repeat("b", 40)
 	golden(t, "strict.txt", r.Summary())
+}
+
+// The installed go is too old to load any module here, but finds a newer one,
+// as each go since 1.21 does.
+func TestFindPicksItsGo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for an older go is a shell script")
+	}
+	newer, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(t.TempDir(), "go")
+	if err := os.WriteFile(old, []byte(`#!/bin/sh
+case "$1 $GOTOOLCHAIN" in
+"env local") "`+newer+`" "$@" | sed 's/"GOVERSION": ".*"/"GOVERSION": "go1.21.0"/' ;;
+"env "*) exec "`+newer+`" "$@" ;;
+*) echo "go: go.mod requires go >= 1.22 (running go 1.21.0; GOTOOLCHAIN=$GOTOOLCHAIN)" >&2; exit 1 ;;
+esac
+`), 0o700); err != nil { //nolint:gosec // a program
+		t.Fatal(err)
+	}
+	t.Setenv("GOTOOLCHAIN", "auto")
+	f := newFixture(t, lockedTest, nil, nil)
+	finder := f.finder(nil)
+	finder.Go = old
+	r, err := finder.Find(t.Context(), Input{Spec: f.spec, Repo: f.repo, Fixes: []Fix{f.fix("right.diff", fixShop)}})
+	if err != nil || !r.Accepted() || len(r.Same) == 0 {
+		t.Fatalf("%+v, %v", r, err)
+	}
 }
 
 // A change of a table is no change of a function, but it can matter to each

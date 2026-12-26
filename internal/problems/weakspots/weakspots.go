@@ -117,6 +117,10 @@ func (f Finder) Find(ctx context.Context, in Input) (*Report, error) {
 		r.Coverage, r.NotRun = nil, nil
 		return r, nil
 	}
+	var err error
+	if f.Go, err = f.GoOf(ctx, in.Repo, r.Base); err != nil {
+		return nil, err
+	}
 	w, err := f.workspace(ctx, in, r.Base)
 	if err != nil {
 		return nil, err

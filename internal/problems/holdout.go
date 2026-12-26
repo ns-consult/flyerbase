@@ -274,7 +274,7 @@ func (c Checker) Holdout(ctx context.Context, in Input) (*HoldoutReport, error) 
 		return nil, err
 	}
 	var report *HoldoutReport
-	err = c.apart(ctx, in, func(r Resolved, tmp string, genv goEnvVars, locked [][]byte) error {
+	err = c.apart(ctx, in, func(c Checker, r Resolved, tmp string, genv goEnvVars, locked [][]byte) error {
 		var err error
 		report, err = c.hiddenRun(ctx, in, firstOf(in.Repo, "."), r.Base, r.Patch, tmp, genv, locked, hidden)
 		return err

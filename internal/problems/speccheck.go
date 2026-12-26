@@ -349,22 +349,27 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	genv, err := c.goEnv(ctx, tmp)
-	if err != nil {
-		return nil, err
-	}
-	card.Runner.Go = genv.GOVERSION
 	repo := firstOf(in.Repo, ".")
 	base := firstOf(in.Base, s.Base, "HEAD")
 	if card.Base, err = c.commit(ctx, repo, base); err != nil {
 		return nil, fmt.Errorf("base %s: %w", base, err)
 	}
+	c, genv, err := c.goFor(ctx, repo, card.Base, tmp)
+	if err != nil {
+		return nil, err
+	}
+	card.Runner.Go = genv.GOVERSION
 
 	work, done, err := c.checkout(ctx, repo, card.Base, tmp)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
+	// As for a hand-in: where go can't load the base, every test would look
+	// broken, and that isn't the spec's fault.
+	if _, err := c.baseLoads(ctx, work, tmp, genv, testPackages(in.Spec)); err != nil {
+		return nil, err
+	}
 	if err := writeLocked(work, in.Spec, locked); err != nil {
 		return nil, err
 	}

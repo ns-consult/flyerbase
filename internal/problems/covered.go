@@ -59,7 +59,7 @@ const maxNotRun = 10
 // its coverage say anything: AddCoverage takes no more than numbers from it.
 func (c Checker) Coverage(ctx context.Context, in Input) (*CoverageReport, error) {
 	var report *CoverageReport
-	err := c.apart(ctx, in, func(r Resolved, tmp string, genv goEnvVars, locked [][]byte) error {
+	err := c.apart(ctx, in, func(c Checker, r Resolved, tmp string, genv goEnvVars, locked [][]byte) error {
 		var err error
 		report, err = c.coverage(ctx, in, r.Base, r.Patch, tmp, genv, locked)
 		return err
