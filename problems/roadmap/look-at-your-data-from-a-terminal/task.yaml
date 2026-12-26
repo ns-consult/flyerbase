@@ -1,0 +1,77 @@
+# From item.md. The tests lock by the problem's rules (docs/problems.md#locks-without-a-person).
+apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: look-at-your-data-from-a-terminal
+spec:
+  problem: roadmap
+  title: Look at your data from the terminal
+  area: data
+  says: >-
+    You can read a document, or list, filter and sort a collection, with one command in a terminal, and see just what
+    your own sign-in may see.
+  brief:
+    objective: >-
+      `flyerbase data get [flags] PATH` prints a document, and `flyerbase data list [flags] COLLECTION` the documents of a
+      collection, one per line, in the order that the Data API gives. Flags may stand before or after the path. Without
+      -json, get prints the document's fields as a JSON object, and each line of list is the document's path, a tab and
+      its fields as a JSON object. With -json, get prints the document as the API answers with it, field for field
+      (path, data, version, times and types), and list prints one such object per line.
+
+
+      list takes -where 'FIELD OP VALUE', any number of times, and all of them have to match. FIELD is a field path and
+      OP an operator, both as in docs/data-api.md, and VALUE is JSON, such as true, 3, "text", null or ["a", "b"], with
+      spaces between the three. It takes -order-by 'FIELD', 'FIELD asc' or 'FIELD desc', any number of times, the first
+      one first. With -limit N, which is at least 1, it prints the first N documents, also where N is more than the API gives in one
+      page, and asks for no more than N at once. Without -limit it prints all of them, however many pages that takes.
+
+
+      The API's address is -url, else $FLYERBASE_DATA_URL, else http://localhost:8080. The token is in the file that
+      -token-file names, else in $FLYERBASE_TOKEN, and without either the request goes out without one. No flag takes the token
+      itself. It is never printed, also not where the API's answer has it in its words.
+
+
+      An error goes to the error output and exits with 1. On a 404, get says that PATH "does not exist", and on a 403 that
+      you "may not read" it, each with the path and the status. On any other refusal both commands give the status and the API's own words for it. A
+      command that makes no sense, such as a filter that isn't one, asks the API nothing. The commands only read.
+    doneWhen:
+    - id: get
+      text: A document is printed, its fields alone or as the API gives it, whatever its id and its fields hold.
+      tests: [TestLookAtDataGet, TestLookAtDataDemo]
+    - id: list
+      text: A collection's documents are printed one per line, filtered, sorted and limited, all pages of them.
+      tests: [TestLookAtDataList, TestLookAtDataListGoesOn, TestLookAtDataDemo]
+    - id: refused
+      text: An error says what the API answered, a missing document and one you may not read apart, and exits with an error.
+      tests: [TestLookAtDataSaysWhatTheAPIAnswered, TestLookAtDataDemo]
+    - id: token
+      text: The token comes from a file or the environment, reaches the API, and is never printed.
+      tests: [TestLookAtDataToken, TestLookAtDataSaysWhatTheAPIAnswered]
+    - id: only-reads
+      text: Nothing that the command can't make sense of reaches the API, and no command writes.
+      tests: [TestLookAtDataRefuses]
+  base: 2315e844f915b7dcff93ea8a6b6ee6f4fd415378
+  allowedPaths:
+  - cmd/flyerbase/data*.go
+  - cmd/flyerbase/main.go
+  - docs/data-api.md
+  tests:
+    files:
+    - path: cmd/flyerbase/data_look_test.go
+      source: testdata/data_look_test.go
+      sha256: 1052cd5fa2a7cbf2572af5e2ae329f7f9f3f7b3b4e70ac7b3698686b76eeaf24
+    mustPass:
+    - package: ./cmd/flyerbase
+      tests:
+      - TestLookAtDataGet
+      - TestLookAtDataList
+      - TestLookAtDataListGoesOn
+      - TestLookAtDataSaysWhatTheAPIAnswered
+      - TestLookAtDataToken
+      - TestLookAtDataRefuses
+      - TestLookAtDataDemo
+  timeout: 5m
+  demo:
+    watch: One command prints a document, another a filtered and sorted list. A post that isn't yours to read and one that isn't there are told apart.
+    package: ./cmd/flyerbase
+    test: TestLookAtDataDemo
