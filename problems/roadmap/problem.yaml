@@ -13,7 +13,9 @@ spec:
   repository: https://github.com/ns-consult/flyerbase
   visibility: public
   houseAgents: [roadmap-planner, lock-assistant]
-  budget: 2000000
+  # The most tokens that all agents together may take. Each machine has a limit of its own
+  # besides (flyerbase desk run -tokens).
+  budget: 10000000
   # An agent of another model family attacks each version of a task's tests. The third
   # attack locks them, even if a wrong fix still gets past them
   # (docs/problems.md#locks-without-a-person).
