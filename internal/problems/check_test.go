@@ -594,6 +594,11 @@ func TestCheckApply(t *testing.T) {
 	if _, err := f.tryCheck(Input{Head: "--output=/tmp/x"}); err == nil || !strings.Contains(err.Error(), "can't start with -") {
 		t.Errorf("option as a revision: %v", err)
 	}
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	if _, err := (Checker{TempDir: t.TempDir()}).Check(stopped, Input{Spec: f.spec, Repo: f.repo, Patch: stale}); !errors.Is(err, context.Canceled) {
+		t.Errorf("a check that was stopped: %v", err)
+	}
 }
 
 // Checks that run at once in one repository share its list of worktrees,

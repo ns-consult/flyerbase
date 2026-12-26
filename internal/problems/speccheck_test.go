@@ -137,6 +137,14 @@ func mappedTask() Task {
 
 func (f *fixture) specCheck(in SpecInput) *Card {
 	f.t.Helper()
+	card, err := f.trySpecCheck(in)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return card
+}
+
+func (f *fixture) trySpecCheck(in SpecInput) (*Card, error) {
 	if in.Repo == "" {
 		in.Repo = f.repo
 	}
@@ -145,11 +153,7 @@ func (f *fixture) specCheck(in SpecInput) *Card {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), MaxTimeout)
 	defer cancel()
-	card, err := Checker{TempDir: f.t.TempDir()}.SpecCheck(ctx, in)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return card
+	return Checker{TempDir: f.t.TempDir()}.SpecCheck(ctx, in)
 }
 
 func kinds(c *Card) []string {

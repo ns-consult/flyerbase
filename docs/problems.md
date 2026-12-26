@@ -434,19 +434,24 @@ flags.
 must-pass and keep-passing read one `go test -json` run, and rerun another.
 Each runs in a scrubbed environment: `HOME` and `TMPDIR` point into the
 check's own directory, nothing from your environment reaches the tests except
-`PATH`, the locale, `TZ` and the C compilers, modules come only from the
-local cache (`GOPROXY=off`), and the toolchain is the one installed
-(`GOTOOLCHAIN=local`). On Unix the run gets its own process group, so a
+`PATH`, the locale, `TZ` and the C compilers, and modules come only from the
+local cache (`GOPROXY=off`). On Unix the run gets its own process group, so a
 timeout stops the test binaries too.
+
+The Go is the one that the base's `go.mod` asks for. Where yours is older,
+go fetches that one before the check begins, as each go command in the
+repository does ([toolchains](https://go.dev/doc/toolchain)), unless your own
+`GOTOOLCHAIN` forbids it. From then on the check keeps to it
+(`GOTOOLCHAIN=local`), whatever the hand-in's `go.mod` says.
 
 Before the first gate, the check loads the tested packages, their tests and
 their dependencies at the base, in the same environment. If go would have to
-download a module, or the base's `go` line is newer than the installed Go,
-the check stops with an error and gives no verdict. The hand-in isn't at
-fault, and the check can run again once the module cache or the toolchain
-has what the base needs. A tested package the base doesn't have yet is fine,
-since the hand-in may add it. A module that only the hand-in needs fails the
-hand-in at the test gates.
+download a module, or the Go that the base needs can't be had, the check
+stops with an error and gives no verdict. The hand-in isn't at fault, and the
+check can run again once the module cache or the toolchain has what the base
+needs: `go mod download` fetches the modules. A tested package the base
+doesn't have yet is fine, since the hand-in may add it. A module that only
+the hand-in needs fails the hand-in at the test gates.
 
 ## The verdict
 
@@ -970,7 +975,7 @@ for people you trust. It is not a sandbox:
   [a pod of its own](#the-platforms-checker), and [holdout tests](#holdouts)
   are ones that such code can't know.
 - **The toolchain is yours.** A local check records the spec's pinned image
-  but uses the installed Go.
+  but uses your machine's Go, or the newer one that `go.mod` asks for.
 - **Process groups are Unix only.** Elsewhere a timeout stops `go test`, and
   the test binaries it started may outlive it.
 
@@ -1195,7 +1200,8 @@ findings (1 of 1 block the lock):
 ```
 
 Exit status 0 means the spec can be locked, 3 that a finding blocks the
-lock, and 1 that the checks couldn't run.
+lock, and 1 that the checks couldn't run. They don't where go can't load the
+base ([The gates](#the-gates)), since each test would then look broken.
 
 ### Where a mistake does the most harm
 

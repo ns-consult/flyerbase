@@ -46,7 +46,7 @@ type RerunReport struct {
 // passed them, and add its report to that verdict with AddRerun.
 func (c Checker) Rerun(ctx context.Context, in Input, skipped []PackageTests) (*RerunReport, error) {
 	var report *RerunReport
-	err := c.apart(ctx, in, func(r Resolved, tmp string, genv goEnvVars, locked [][]byte) error {
+	err := c.apart(ctx, in, func(c Checker, r Resolved, tmp string, genv goEnvVars, locked [][]byte) error {
 		var err error
 		report, err = c.secondRun(ctx, in, skipped, r.Base, r.Patch, tmp, genv, locked)
 		return err
@@ -55,8 +55,8 @@ func (c Checker) Rerun(ctx context.Context, in Input, skipped []PackageTests) (*
 }
 
 // apart sets up a run of a hand-in's tests in a place of its own, for the
-// gates that Check can leave to one.
-func (c Checker) apart(ctx context.Context, in Input, run func(r Resolved, tmp string, genv goEnvVars, locked [][]byte) error) error {
+// gates that Check can leave to one. run gets the checker to do it with.
+func (c Checker) apart(ctx context.Context, in Input, run func(c Checker, r Resolved, tmp string, genv goEnvVars, locked [][]byte) error) error {
 	locked, _, err := in.Spec.lockedFiles()
 	if err != nil {
 		return err
@@ -66,15 +66,15 @@ func (c Checker) apart(ctx context.Context, in Input, run func(r Resolved, tmp s
 		return err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	genv, err := c.goEnv(ctx, tmp)
-	if err != nil {
-		return err
-	}
 	r, err := c.Resolve(ctx, in)
 	if err != nil {
 		return err
 	}
-	return run(r, tmp, genv, locked)
+	c, genv, err := c.goFor(ctx, firstOf(in.Repo, "."), r.Base, tmp)
+	if err != nil {
+		return err
+	}
+	return run(c, r, tmp, genv, locked)
 }
 
 // AddRerun adds the report of a second run apart from the other gates

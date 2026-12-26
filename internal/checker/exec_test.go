@@ -170,6 +170,7 @@ func TestExecRefusesBadRequests(t *testing.T) {
 }
 
 func TestExecErrors(t *testing.T) {
+	t.Setenv("GOTOOLCHAIN", "local") // as in the checker's image
 	j := sandboxJob(t, rightDouble, true)
 	ctx := context.Background()
 	r, err := problems.Checker{}.Resolve(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Head: j.Head})
@@ -268,6 +269,13 @@ func TestExecErrors(t *testing.T) {
 	if status, res := run(newerGates, newerPack, files); status != http.StatusInternalServerError || res.Kind != kindEnvironment ||
 		!strings.Contains(res.Error, "requires go >= 1.99") {
 		t.Errorf("a newer go line: %d %+v", status, res)
+	}
+	if body, err = tarJob(request{Phase: PhaseSpec, Base: newer, Spec: specFile, Runs: 1}, newerPack, nil, files); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := post(t, &Exec{Dir: t.TempDir()}, body); status != http.StatusInternalServerError || res.Kind != kindEnvironment || res.Card != nil ||
+		!strings.Contains(res.Error, "requires go >= 1.99") {
+		t.Errorf("a spec whose base has a newer go line: %d %+v", status, res)
 	}
 	// A pack that doesn't hold the base.
 	other := gates

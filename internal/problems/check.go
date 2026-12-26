@@ -135,12 +135,6 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	genv, err := c.goEnv(ctx, tmp)
-	if err != nil {
-		return nil, err
-	}
-	v.Runner.Go = genv.GOVERSION
-
 	repo := firstOf(in.Repo, ".")
 	r, err := c.Resolve(ctx, in)
 	if err != nil {
@@ -148,6 +142,11 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	}
 	v.Base, v.Head, v.Patch.SHA256 = r.Base, r.Head, patchSHA(r.Patch)
 	patch := r.Patch
+	c, genv, err := c.goFor(ctx, repo, v.Base, tmp)
+	if err != nil {
+		return nil, err
+	}
+	v.Runner.Go = genv.GOVERSION
 
 	work, done, err := c.checkout(ctx, repo, v.Base, tmp)
 	if err != nil {
@@ -969,17 +968,24 @@ func relPackage(mod, ip string) string {
 }
 
 type goEnvVars struct {
-	GOPATH, GOMODCACHE, GOCACHE, GOVERSION, CGO_ENABLED string //nolint:revive // go env's own names
+	GOPATH, GOMODCACHE, GOCACHE, GOVERSION, GOROOT, CGO_ENABLED string //nolint:revive // go env's own names
+	// missing is why the go that go.mod asks for can't be had here.
+	missing string
 }
 
 // goEnv asks the host's go where its caches are, so the scrubbed test
-// environment can reuse them.
-func (c Checker) goEnv(ctx context.Context, dir string) (goEnvVars, error) {
-	cmd := exec.CommandContext(ctx, firstOf(c.Go, "go"), "env", "-json", "GOPATH", "GOMODCACHE", "GOCACHE", "GOVERSION", "CGO_ENABLED")
+// environment can reuse them. set is added to the caller's environment.
+func (c Checker) goEnv(ctx context.Context, dir string, set ...string) (goEnvVars, error) {
+	cmd := exec.CommandContext(ctx, firstOf(c.Go, "go"), "env", "-json", "GOPATH", "GOMODCACHE", "GOCACHE", "GOVERSION", "GOROOT", "CGO_ENABLED")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOWORK=off")
+	cmd.Env = append(append(os.Environ(), "GOWORK=off"), set...)
 	out, err := cmd.Output()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) > 0 {
+			said := strings.Split(strings.TrimSpace(string(exit.Stderr)), "\n")
+			return goEnvVars{}, errors.New(cutLine(said[len(said)-1], maxBuildError))
+		}
 		return goEnvVars{}, fmt.Errorf("go env: %w", err)
 	}
 	var g goEnvVars
@@ -1036,7 +1042,10 @@ func (c Checker) commit(ctx context.Context, repo, rev string) (string, error) {
 		return "", errors.New("a revision can't start with -")
 	}
 	out, err := c.git(ctx, repo, nil, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
-	if err != nil {
+	switch {
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil:
 		return "", errors.New("not a commit in " + repo)
 	}
 	return strings.TrimSpace(string(out)), nil
