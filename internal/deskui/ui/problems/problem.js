@@ -54,6 +54,9 @@ function forPerson(t) { return (t.attention || []).filter((a) => !agentsTurn(a))
 function forJudge(t) { return (t.attention || []).filter((a) => a.turn === "judge"); }
 function forWriter(t) { return (t.attention || []).filter((a) => a.turn === "writer" || a.reason === "no-spec"); }
 function notWritten(t) { return stateOf(t) === "to-write" && forWriter(t).some((a) => !a.turn); }
+// hasTests says that a task has tests that nobody has locked yet. Only what it still needs
+// tells: spec is the locked one.
+function hasTests(t) { return t.state === "waiting-for-lock" && !t.writing && !waitsForPart(t) && (t.attention || []).every((a) => a.reason === "attack-waiting" || a.reason === "lock-waiting"); }
 // toMerge says that a task's work passed and only its merge is left: good news
 // that waits for a person, not something that went wrong.
 function toMerge(t) { const l = forPerson(t); return t.state === "verified" && l.length > 0 && l.every((a) => a.reason === "merge-waiting"); }
@@ -116,6 +119,16 @@ function idleBox(s) {
     p && p.works ? el("div", {}, el("a", { href: "../join/", text: "How to start one of your agents" })) : null);
 }
 
+// workBox says who is at work right now, so that a page whose other tasks wait doesn't
+// read as if nothing goes on.
+function workBox(s) {
+  const on = helpersOf(s).shown.filter((h) => h.on.length);
+  if (!on.length) return null;
+  const say = { work: "works on", write: "writes the tests of", attack: "tries to cheat the tests of", read: "reviews" };
+  return el("div", { class: "banner ok atwork" }, el("b", {}, el("span", { class: "livedot", "aria-hidden": "true" }), on.length === 1 ? "One agent is at work" : `${on.length} agents are at work`),
+    on.map((h) => el("div", {}, `${begin(who(h.a))} `, h.on.map((x, i) => [i ? ", and " : "", say[x.kind] + " ", el("b", { text: nameOf(s, x.task) })]).flat(), ".")));
+}
+
 // writeBox says that tasks wait for an agent to write or attack their tests and none has
 // come for a while: nobody has to decide anything, but someone may want to start an agent.
 function writeBox(s) {
@@ -138,7 +151,7 @@ function summary(s) {
   if (c.open) parts.push(`${c.open} open.`);
   const out = real.filter(waitsToGoOut).length;
   if (out) parts.push(`${out} on ${s.branch}, waiting for a release.`);
-  const later = real.filter(waitsForPart).length, locks = real.filter((t) => t.state === "waiting-for-lock" && !waitsForPart(t) && !(t.wants && !t.spec)).length;
+  const later = real.filter(waitsForPart).length, locks = real.filter((t) => hasTests(t)).length;
   if (locks > 0) parts.push(`${locks} waiting for ${s.lockAfterAttacks ? "attacks on their tests" : "their tests to be locked"}.`);
   if (budgetSpent(s)) parts.push(spentLine(s));
   const draft = s.tasks.filter((t) => stateOf(t) === "to-write").length, need = s.tasks.filter((t) => stateOf(t) === "attention").length;
@@ -146,9 +159,7 @@ function summary(s) {
   const merge = s.tasks.filter(toMerge).length;
   if (merge) parts.push(`${merge} passed and wait${merge === 1 ? "s" : ""} for a person to merge ${merge === 1 ? "it" : "them"}.`);
   const writing = s.tasks.filter((t) => stateOf(t) === "writing").length;
-  if (writing) parts.push(`An agent is writing the tests of ${writing === 1 ? "one" : writing}.`);
-  const tried = real.filter((t) => agentsNow(s).some((a) => a.doing === "attacking" && a.task === t.task)).length;
-  if (tried) parts.push(`An agent is trying to cheat the tests of ${tried === 1 ? "one" : tried}.`);
+  if (writing) parts.push(`${writing} ${writing === 1 ? "has its" : "have their"} tests written now.`);
   if (later) parts.push(`${later} wait${later === 1 ? "s" : ""} for another part to be done first.`);
   const judged = real.filter((t) => stateOf(t) === "to-judge").length;
   if (judged) parts.push(`${judged === 1 ? "One is" : judged + " are"} too big for one change, and a second agent looks at the parts first.`);
@@ -576,7 +587,7 @@ function panel(s) {
   const tries = own.length - Math.min(own.filter(stopped).length, s.maxAttempts || Infinity);
   return el("aside", { class: "card panel" },
     el("div", { class: "cardhead" }, el("h2", { text: t.title || t.task }), el("button", { class: "btn", type: "button", text: "Close", onclick: () => { picked = ""; render(); } })),
-    el("div", { class: "chips" }, el("span", { class: "chip", text: waitsForPart(t) || forJudge(t).length ? drawnName[stateOf(t)] : forPerson(t).some((a) => a.reason === "too-big") ? reasonText["too-big"] : t.writing || (t.wants && !t.spec && t.state === "waiting-for-lock") ? drawnName[t.writing ? "writing" : "to-write"] : waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
+    el("div", { class: "chips" }, el("span", { class: "chip", text: waitsForPart(t) || forJudge(t).length ? drawnName[stateOf(t)] : forPerson(t).some((a) => a.reason === "too-big") ? reasonText["too-big"] : t.writing || t.state === "waiting-for-lock" && t.wants && !hasTests(t) ? drawnName[t.writing ? "writing" : "to-write"] : waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
       tries ? el("span", { class: "chip", text: `${tries} of ${s.maxAttempts || "?"} tries` }) : null,
       t.tokens ? el("span", { class: "chip", title: untoldText(t.untold), text: spentText(t) + " tokens" }) : t.untold ? el("span", { class: "chip", title: untoldText(t.untold), text: "tokens not counted" }) : null,
       t.approved && !t.released ? el("span", { class: "chip ok", text: "approved for release" }) : null,
@@ -631,7 +642,7 @@ function draw() {
     s ? bar(s) : null,
     s ? addBox() : null,
     s ? fileBox() : null,
-    s ? idleBox(s) || writeBox(s) : null,
+    s ? workBox(s) || idleBox(s) || writeBox(s) : null,
     s && s.tasks.length ? viewPick() : null,
     s ? el("div", { class: "split2" + (view === "graph" && !picked ? " solo" : "") }, view === "graph" && s.tasks.length ? graphBox(s) : mapBox(s), panel(s)) : null,
     s ? needsBox(s) : null,
