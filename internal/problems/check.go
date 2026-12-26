@@ -1042,7 +1042,10 @@ func (c Checker) commit(ctx context.Context, repo, rev string) (string, error) {
 		return "", errors.New("a revision can't start with -")
 	}
 	out, err := c.git(ctx, repo, nil, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
-	if err != nil {
+	switch {
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil:
 		return "", errors.New("not a commit in " + repo)
 	}
 	return strings.TrimSpace(string(out)), nil
