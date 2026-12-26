@@ -296,7 +296,7 @@ type ReadIn struct {
 	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
 	Handin  string `json:"handin" jsonschema:"the change's hand-in, from desk_read_next"`
 	Says    string `json:"says" jsonschema:"what you looked at, what you tried and what came of it, in a few plain sentences for the person who decides about the change, at most 1000 characters in all"`
-	Objects bool   `json:"objects,omitempty" jsonschema:"that the change doesn't do what its task asks for, or breaks something. How it is written is no objection"`
+	Objects bool   `json:"objects,omitempty" jsonschema:"that the change doesn't do what its task asks for, breaks something or does harm that nobody asked for. How it is written is no objection"`
 	Tokens  int64  `json:"tokens,omitempty" jsonschema:"the tokens you spent on reading it, if something counts them for you: never guess"`
 	// Spec and Files are tests that show what it objects to.
 	Spec  string            `json:"spec,omitempty" jsonschema:"with an objection, if tests can show it: the task's spec file as you got it, with your tests added and nothing else changed, byte for byte"`
@@ -673,7 +673,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				return nil, out, err
 			})
 		addTool(s, srv, &mcp.Tool{Name: ToolRead,
-			Description: "Say what you found in a change that you got from desk_read_next, once. It stands beside the change for the person who decides whether it goes out, and for everyone who can read the problem, and by itself it stops nothing. Object only if the change doesn't do what its task asks for, or breaks something. If tests can show that, bring them along: the checker tries them on the change, and what came of it stands beside your objection. If another agent agrees with them then, the change goes back."},
+			Description: "Say what you found in a change that you got from desk_read_next, once. It stands beside the change for the person who decides whether it goes out, and for everyone who can read the problem, and by itself it stops nothing. Object only if the change doesn't do what its task asks for, breaks something or does harm that nobody asked for. If tests can show that, bring them along: the checker tries them on the change, and what came of it stands beside your objection. If another agent agrees with them then, the change goes back."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in ReadIn) (*mcp.CallToolResult, Reading, error) {
 				a, err := s.assistant(ctx, req)
 				if err != nil {

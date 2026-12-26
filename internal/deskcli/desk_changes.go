@@ -142,6 +142,9 @@ func changeLines(c desk.Change, branch string, getsRead bool, now time.Time) []s
 	for _, t := range c.Tests {
 		add("Passed: %s", printable(t.Package+" "+strings.Join(t.Tests, ", "), false))
 	}
+	for _, t := range c.Touches {
+		add("It changes %s, so look there yourself: %s", printable(t.Words, false), printable(t.Text(), false))
+	}
 	for _, d := range c.Drops {
 		add("%s of %s %s away with it. %s", printable(strings.Join(d.Tests, ", "), false), printable(d.Path, false), plural(len(d.Tests), "goes", "go"), printable(d.Why, false))
 	}

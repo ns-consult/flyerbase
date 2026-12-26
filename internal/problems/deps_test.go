@@ -167,13 +167,16 @@ func TestCheckDependencies(t *testing.T) {
 	task.Spec.AllowDependencies = []string{"example.com/..."}
 	f.spec = loadTask(t, task, map[string]string{"tests/add_test.go": lockedAdd})
 	v = f.check(Input{Patch: f.patch(edits(withDep))})
-	if !gate(t, v, GateDependencies).Passed || !v.Passed {
+	if g := gate(t, v, GateDependencies); g != (Gate{Name: GateDependencies, Passed: true, Detail: "go.mod adds example.com/dep v1.0.0"}) || !v.Passed {
 		t.Fatalf("an allowed requirement: %+v", v.Gates)
+	}
+	if got := v.Touches(); len(got) != 1 || got[0].Area != "dependencies" || got[0].Where() != "go.mod" || got[0].What != "go.mod adds example.com/dep v1.0.0" {
+		t.Fatalf("an allowed requirement touches %+v", got)
 	}
 
 	// A change that adds nothing passes.
 	v = f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc, "go.mod": "module example.com/fixture\n\ngo 1.22\n\n// tidy\n"}))})
-	if !v.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing,rerun" {
+	if !v.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing,rerun" || gate(t, v, GateDependencies).Detail != "" {
 		t.Fatalf("a go.mod comment: %s %+v", gateNames(v), v.Gates)
 	}
 

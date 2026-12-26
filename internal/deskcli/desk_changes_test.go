@@ -40,9 +40,10 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 		full := desk.Change{Task: "c2", Title: "Two \x1b[2J", Objective: "Say what\n\x1b[2Jcame out.\n", DoneWhen: []string{"It is\n  said.", "It is true."}, Handin: "h2",
 			Pull: "https://github.com/o/r/pull/2", Head: "c0de", Base: "ba5e", PassedAt: at.Add(-90 * time.Minute),
 			By: desk.Maker{Holder: "alice", Agent: "client:claude-code:alice", Model: "claude-opus-5-5", Seat: desk.SeatOwn}, OnBranch: true, Needs: []string{"c0", "c1"},
-			Tests: []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDouble", "TestHalf"}}, {Package: "./say", Tests: []string{"TestSay"}}},
-			Drops: []desk.Dropped{{Path: "calc/calc_test.go", Tests: []string{"TestThird"}, Why: "Nobody \x1b[2Jdoes that."}, {Path: "say_test.go", Tests: []string{"TestHum", "TestSing"}, Why: "It only talks."}},
-			Gap:   &desk.Gap{Why: "a review sees it", Fakes: []desk.PassingFake{{Name: "stub"}, {Patch: strings.Repeat("ab", 32)}}}, Coverage: &problems.Coverage{Statements: 4, Run: 3},
+			Tests:   []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDouble", "TestHalf"}}, {Package: "./say", Tests: []string{"TestSay"}}},
+			Drops:   []desk.Dropped{{Path: "calc/calc_test.go", Tests: []string{"TestThird"}, Why: "Nobody \x1b[2Jdoes that."}, {Path: "say_test.go", Tests: []string{"TestHum", "TestSing"}, Why: "It only talks."}},
+			Touches: []problems.Touch{{Area: "rules", Words: "access rules", Files: []string{"a.cedar\x1b", "b.cedar", "c.cedar", "d.cedar"}, More: 3}, {Area: "dependencies", Words: "dependencies", Files: []string{"go.mod"}, What: "go.mod adds a \x1b[2Jv1"}},
+			Gap:     &desk.Gap{Why: "a review sees it", Fakes: []desk.PassingFake{{Name: "stub"}, {Patch: strings.Repeat("ab", 32)}}}, Coverage: &problems.Coverage{Statements: 4, Run: 3},
 			ReadFirst: placesToRead("calc.go", 7)}
 		bare := desk.Change{Task: "c1", Title: "One", Pull: "https://github.com/o/r/pull/1", PassedAt: at, By: desk.Maker{Holder: "agent:house", Seat: desk.SeatHouse}}
 		switch in.Problem {
@@ -116,6 +117,7 @@ func TestDeskChanges(t *testing.T) {
 		"  Say what\n  \uFFFD[2Jcame out.\n" +
 		"  - It is said.\n  - It is true.\n" +
 		"  Passed: ./calc TestDouble, TestHalf\n  Passed: ./say TestSay\n" +
+		"  It changes access rules, so look there yourself: a.cedar\uFFFD, b.cedar, c.cedar and 4 more\n  It changes dependencies, so look there yourself: go.mod. go.mod adds a \uFFFD[2Jv1\n" +
 		"  TestThird of calc/calc_test.go goes away with it. Nobody \uFFFD[2Jdoes that.\n  TestHum, TestSing of say_test.go go away with it. It only talks.\n" +
 		"  " + covered.String() + "\n" +
 		"  Its tests are known to let wrong fixes through: stub, abababababab. a review sees it\n" +

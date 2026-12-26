@@ -236,7 +236,7 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 
 	// Gate 3: no dependency changes the task doesn't allow. Still nothing
 	// the hand-in brought has run.
-	refused, err := c.dependencies(ctx, work, in.Spec, changes)
+	allowed, refused, err := c.dependencies(ctx, work, in.Spec, changes)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +244,7 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		v.add(Gate{Name: GateDependencies, Detail: dependencyDetail(refused)})
 		return v, nil
 	}
-	v.add(Gate{Name: GateDependencies, Passed: true})
+	v.add(Gate{Name: GateDependencies, Passed: true, Detail: dependencyDetail(allowed)})
 
 	// What a reviewer reads first, from the hand-in as it came: none of its
 	// code has run yet.

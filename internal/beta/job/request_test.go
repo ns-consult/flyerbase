@@ -40,13 +40,15 @@ func some4() (line, map[string]desk.Change) {
 			Test: &desk.Brought{Result: desk.TestsShow, Detail: "./internal/agent TestDone_stays: the task is paused,\nwant done",
 				Opinion: &desk.Opinion{Model: "claude-opus-5-5", Maker: true, Says: "The item says nothing of a task\nthat is *done*."}}},
 			{Model: "gemini-3-pro", Says: "Fine.", WroteTests: true}}, Drops: []desk.Dropped{{Path: "internal/agent/swarm_test.go", Tests: []string{"TestStall_goal"}, Why: "The *goal*\nisn't what stalls."},
-			{Path: "a_test.go", Tests: []string{"TestA", "TestB", "TestC"}, Why: "They checked the goal too."}}, Gap: &desk.Gap{Fakes: []desk.PassingFake{{Name: "only-done-tasks"}, {Name: "raw_sql"}}},
+			{Path: "a_test.go", Tests: []string{"TestA", "TestB", "TestC"}, Why: "They checked the goal too."}}, Touches: []problems.Touch{
+			{Area: "rules", Words: "access rules", Files: []string{"rules/a_b.cedar", "rules/b.cedar", "rules/c.cedar", "rules/d.cedar"}, More: 1},
+			{Area: "dependencies", Words: "dependencies", Files: []string{"go.mod"}, What: "go.mod adds example.org/*a* v1.2.3"}}, Gap: &desk.Gap{Fakes: []desk.PassingFake{{Name: "only-done-tasks"}, {Name: "raw_sql"}}},
 			Demo: &desk.Demo{Watch: "The task is paused.", Before: &problems.Shown{Result: "build-failed"}, After: &problems.Shown{Result: "pass", Printed: "review: paused"}}},
 		// Its check was by a checker that didn't keep what the demo prints.
 		"lists-4": {Demo: &desk.Demo{Watch: "Null comes first."}, Tests: []problems.PackageTests{{Package: "./a", Tests: []string{"TestLists"}}}},
 	} {
 		c := about[id]
-		c.Says, c.Demo, c.Tests, c.Drops, c.Gap, c.Readings = more.Says, more.Demo, more.Tests, more.Drops, more.Gap, more.Readings
+		c.Says, c.Demo, c.Tests, c.Drops, c.Touches, c.Gap, c.Readings = more.Says, more.Demo, more.Tests, more.Drops, more.Touches, more.Gap, more.Readings
 		about[id] = c
 	}
 	return l, about
@@ -220,9 +222,27 @@ func TestTextFits(t *testing.T) {
 			t.Errorf("%d changes: %d of their tests are named, and %d more counted in %d places", n, named, more, len(counted))
 		}
 	}
+	// Which areas a change touches is there in any case, once, and where only if it fits.
+	touch := []problems.Touch{{Area: "auth", Words: "sign-in and secrets", Files: slices.Repeat([]string{"internal/" + strings.Repeat("long/", 30) + "a.go"}, 4)},
+		{Area: "dependencies", Words: "dependencies", Files: []string{"go.mod"}, What: strings.Repeat("go.mod adds example.org/a v1; ", 40)}}
+	var all, first, none int // in how many texts each says where it touches both, one only where it touches the first, one neither
+	for n := 1; n <= 150; n += 3 {
+		got := text(n, desk.Change{Touches: touch, Readings: []desk.Reading{read}}, page)
+		where, areas := strings.Count(got, "**It changes sign-in and secrets:** internal/long/"), strings.Count(got, "**It changes sign-in and secrets and dependencies.**")
+		deps, dep := strings.Count(got, "**It changes dependencies:** go.mod. go.mod adds example"), strings.Count(got, "**It changes dependencies.**")
+		if where+areas != n || where != deps+dep || n == 1 && deps != 1 {
+			t.Fatalf("%d changes: %d say where they touch the first area and %d the second, %d name both and %d the second alone", n, where, deps, areas, dep)
+		}
+		all, first, none = all+min(1, deps/n), first+min(1, dep), none+min(1, areas)
+	}
+	if all == 0 || first == 0 || none == 0 {
+		t.Errorf("of 50 texts %d say all, %d leave out the second area somewhere and %d both", all, first, none)
+	}
+	demo.Touches = touch
 	demo.TakenBack = &desk.TakenBack{Commit: strings.Repeat("c0de", 10), Reason: strings.Repeat("<", 1000)}
-	for _, n := range []int{3, 20, 60, 150} {
+	for _, n := range []int{3, 20, 60, 75, 76, 150} {
 		demo.Readings = slices.Repeat([]desk.Reading{read}, 20)
+		demo.Readings[19].Objects = true
 		if got := text(n, demo, page); n < 60 && !strings.Contains(got, "has no objection: ") {
 			t.Errorf("%d changes: nothing says what agents found", n)
 		}

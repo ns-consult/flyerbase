@@ -4,6 +4,8 @@ Release 3 changes from beta
 
 **An agent that read it objects to “A stalled goal pauses its rejected task”.** What it found is below. That doesn't stop a release: you decide.
 
+**Look at “A stalled goal pauses its rejected task” for yourself.** It changes something where a mistake does the most harm. What and where is below.
+
 [See what they do](https://desk.example/release/?problem=roadmap) on the release page: what each makes true, who made it and how it was checked.
 
 ### What it brings
@@ -57,6 +59,10 @@ Release 3 changes from beta
   <pre>review: paused</pre>
 
   </details>
+
+  **It changes access rules:** rules/a\_b.cedar, rules/b.cedar, rules/c.cedar and 2 more
+
+  **It changes dependencies:** go.mod. go.mod adds example.org/\*a\* v1.2.3
 
   **TestStall\_goal of internal/agent/swarm\_test.go goes away with it:** The \*goal\* isn't what stalls.
 

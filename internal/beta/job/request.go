@@ -135,7 +135,7 @@ func (b builder) write(items []item, st standing, page string, room int) string 
 	var m strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&m, format+"\n\n", args...) }
 	n, goes := len(items), 0
-	var objected []string
+	var objected, touches []string
 	for _, it := range items {
 		if !it.goes() {
 			continue
@@ -143,6 +143,9 @@ func (b builder) write(items []item, st standing, page string, room int) string 
 		goes++
 		if it.objected() {
 			objected = append(objected, it.titled())
+		}
+		if len(it.Touches) > 0 {
+			touches = append(touches, it.titled())
 		}
 	}
 	look := ""
@@ -167,7 +170,11 @@ func (b builder) write(items []item, st standing, page string, room int) string 
 	}
 	if len(objected) > 0 {
 		p("**An agent that read %s objects to %s.** What it found is below. That doesn't stop a release: you decide.", plural(len(objected), "it", "them"),
-			list(quoted(objected)))
+			some(quoted(objected)))
+	}
+	if len(touches) > 0 {
+		p("**Look at %s for yourself.** %s something where a mistake does the most harm. What and where is below.", some(quoted(touches)),
+			plural(len(touches), "It changes", "Each changes"))
 	}
 	if page != "" {
 		p("[See what %s](%s) on the release page: what each makes true, who made it and how it was checked.", plural(n, "it does", "they do"), page)
@@ -186,7 +193,9 @@ func (b builder) write(items []item, st standing, page string, room int) string 
 			in("%s", md(cut(says, min(500, 15_000/n))))
 		}
 		if d := it.Demo; d != nil && d.After != nil {
-			in("**Watch:** %s", md(cut(d.Watch, min(problems.MaxSays, 7_500/n))))
+			if most := min(problems.MaxSays, 7_500/n); most >= 100 { // fewer characters don't make a sentence
+				in("**Watch:** %s", md(cut(d.Watch, most)))
+			}
 			switch shows := beforeAfter(d, n <= 3); {
 			case fits(shows):
 				p("%s", shows)
@@ -204,6 +213,18 @@ func (b builder) write(items []item, st standing, page string, room int) string 
 		}
 		if len(it.waits) > 0 && !it.off {
 			in("_Waits, because it doesn't merge without %s._", list(quoted(it.waits)))
+		}
+		for j, t := range it.Touches {
+			says := fmt.Sprintf("**It changes %s:** %s", md(t.Words), md(cut(t.Text(), min(500, 7_500/n))))
+			if !fits(says) {
+				var areas []string
+				for _, t := range it.Touches[j:] {
+					areas = append(areas, md(t.Words))
+				}
+				in("**It changes %s.**", list(areas))
+				break
+			}
+			in("%s", says)
 		}
 		for j, d := range it.Drops {
 			says := fmt.Sprintf("**%s of %s %s away with it:** %s", some(plain(d.Tests)), md(d.Path), plural(len(d.Tests), "goes", "go"),

@@ -74,7 +74,7 @@ func TestDeskRead(t *testing.T) {
 		return "Read the change for task t1 of problem " + problem + "; " + waits + " for you to read.\n\n<change-brief>\nthe change\uFFFD[2J\n</change-brief>\n\n" + desk.ReadThen + "\n" + wrote +
 			"\nThis gets the change, in a clone of the repository, and shows it:\n  git fetch origin " + b + " " + a + "\n  git diff " + b + "..." + a + "\n" +
 			"\nThen say what you found:\n  flyerbase desk read -problem " + problem + " -handin t1-7 -text 'WHAT YOU FOUND' -config '" + w.config + "'\n" +
-			"Add -objects if it doesn't do what the task asks for, or breaks something.\n" + tests
+			"Add -objects if it doesn't do what the task asks for, breaks something or does harm that nobody asked for.\n" + tests
 	}
 	if got, want := w.must("read", "-problem", "pilot"), says("pilot", "1 change waits", "", ""); got != want {
 		t.Errorf("read says\n%s\nwant\n%s", got, want)
