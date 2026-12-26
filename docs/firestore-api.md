@@ -179,12 +179,12 @@ The Firebase JS SDK's own Firestore integration tests run weekly against
 ([`firestore-conformance.yml`](../.github/workflows/firestore-conformance.yml),
 [test/firestore-conformance](../test/firestore-conformance/README.md)). Each
 run's summary gives the pass rate and every failing test. The last numbers,
-for `firebase@13.5.1` (2026-12-23):
+for `firebase@13.5.1` (2026-12-26):
 
 | Suite | Protocol | Passed | Failed | Pass rate |
 |---|---|---|---|---|
 | `firestore/lite` | REST | 198 | 0 | 100% |
-| `firestore` in Node | gRPC | 545 | 8 | 98.6% |
+| `firestore` in Node | gRPC | 549 | 4 | 99.3% |
 
 Tests the suite itself skips against an emulator (pipelines, and features
 the Firestore emulator lacks) aren't counted.
@@ -193,7 +193,7 @@ One difference is here to stay: a string can't hold a NUL character (`\u0000`),
 which Postgres can't store. Such a write or query gets `invalid-argument`. One
 of the suite's tests writes random characters and fails when it draws a NUL.
 
-More differences stay, and the suite's tests for the first three fail:
+More differences stay. The four tests that fail are about the first three:
 
 - An endpoint has one database (above), so documents can't be kept apart
   across two.
@@ -213,7 +213,7 @@ document ID filters, collection groups, aggregations, listeners and
 metadata changes, offline persistence in memory, and field transforms.
 
 One behaviour comes from the SDK, and Google's emulator shows it too: a `null`
-in the list of `in` matches nothing on the server, but the web SDK matches it
-on the client. An app that has just written a document with `null` in that field
-and then runs such a query waits on `getDocs` without end. Other clients get
-the right answer.
+in the list of `in` or `array-contains-any` matches nothing on the server, but
+the web SDK matches it on the client. A client that already holds a document
+with `null` there, because it wrote or read it, then waits on `getDocs` without
+end. Other clients get the right answer.

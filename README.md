@@ -72,9 +72,9 @@ The full reasoning, alternatives and trade-offs are in the
 
 ## Roadmap
 
-Flyerbase is pre-alpha. Phases 0 to 4 and the Firebase migration tooling are
-done. Phase 5 (shared problems), Firestore compatibility (two issues with the
-last edge cases) and the trust work are in progress. In phase 6, sharding and
+Flyerbase is pre-alpha. Phases 0 to 4, the Firebase migration tooling and
+Firestore compatibility are done. Phase 5 (shared problems) and the trust work
+are in progress. In phase 6, sharding and
 cross-project sharing are built, multi-cluster is a design only and the
 WebAssembly runtime is parked. What is done, in progress, in the backlog and
 parked is on the [roadmap page](https://flyer-base.com/roadmap/).
