@@ -128,6 +128,9 @@ func (c *Cluster) Size() int { return len(c.nodes) }
 // restarts.
 func (c *Cluster) Addr(i int) string { return fmt.Sprintf("127.0.0.1:%d", c.nodes[i].clientPort) }
 
+// Dir is node i's store directory; it does not change across restarts.
+func (c *Cluster) Dir(i int) string { return c.nodes[i].dir }
+
 // URLs is a client URL list of every node, for connections that bypass any
 // proxy (setup and final checks).
 func (c *Cluster) URLs() string {
