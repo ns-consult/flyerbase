@@ -412,7 +412,7 @@ func TestDeskRunAtLogin(t *testing.T) {
 		w.env[name] = v
 	}
 	began := time.Now().Truncate(time.Second)
-	if out, err := m.takes("-only", "attack,change", "-tokens", "2000000", "-every", "24h", "-repo", near(t, repository), "-dir", near(t, m.dir), "-agent", "claude", "-background", "--", "--effort", "high", `it's "<so>"`); err != nil {
+	if out, err := m.takes("-only", "attack,change", "-tokens", "2000000", "-every", "24h", "-repo", near(t, repository), "-dir", near(t, m.dir), "-agent", "claude", "-billed", "-background", "--", "--effort", "high", `it's "<so>"`); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	files := m.begins()
@@ -448,6 +448,7 @@ func TestDeskRunAtLogin(t *testing.T) {
 		<string>run</string>
 		<string>-agent</string>
 		<string>claude</string>
+		<string>-billed=true</string>
 		<string>-dir</string>
 		<string>` + m.dir + `</string>
 		<string>-every</string>

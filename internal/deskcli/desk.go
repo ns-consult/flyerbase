@@ -106,7 +106,7 @@ for you: a guess is worse than nothing.
 
 Keeping this machine at work, with nobody at the keyboard:
   run        -problem P -dir DIR [-tokens N [-every 24h]] [-pieces N]
-             [-only KIND,...] [-repo URL]
+             [-only KIND,...] [-repo URL] [-billed]
              -agent claude [-- ARG...]: wait for work, as work does, and start
              a fresh agent for each piece of it, one after the other, until
              you stop this. Waiting takes no tokens. With -agent claude that is
@@ -119,7 +119,9 @@ Keeping this machine at work, with nobody at the keyboard:
              once. -tokens is the most that the agents may take, also after you
              start this again, and with -every that many anew each time. -pieces
              ends it after so many pieces of work, and -repo says where to clone
-             from, if not from the address that the problem names
+             from, if not from the address that the problem names. Claude Code
+             works on your plan alone, unless -billed lets it use an API key or
+             another cloud's account, to which every token is billed
   run        ... -- COMMAND [ARG...]: the same with an agent of your own,
              which gets what it has to do on its standard input, and in the
              file whose path takes the place of {brief} in an ARG

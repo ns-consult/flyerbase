@@ -146,6 +146,9 @@ func (r *runner) arguments(flags *flag.FlagSet) (args []string, err error) {
 		switch f.Name {
 		case "background", "config":
 			return
+		case "billed": // which takes no word after it
+			args = append(args, "-billed="+v)
+			return
 		case "dir":
 			v = r.dir
 		case "only":
