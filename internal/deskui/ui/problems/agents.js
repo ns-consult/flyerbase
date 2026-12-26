@@ -148,16 +148,19 @@ function talk(s, a) {
   return notes.filter((n) => !(n.question && !n.answered)).filter((n) => by(n) || n.to === id || its.has(n.answers)).slice().sort((x, y) => new Date(x.at) - new Date(y.at));
 }
 
+// recent keeps a note in view for a day, and longer while its agent hasn't read it.
+const recent = (n) => Date.now() - new Date(n.at) < 864e5 || !!n.to && !n.read;
+
 function agentRow(s, a, tell) {
   const id = agentId(a), busy = !!a.doing, d = draftOf("to-" + id);
-  const all = talk(s, a), open = allNotes.has(id), notes = open ? all : all.slice(-LAST_NOTES);
+  const all = talk(s, a), open = allNotes.has(id), notes = open ? all : all.filter(recent).slice(-LAST_NOTES);
   return el("div", { class: "agentrow" },
     el("div", { class: "agenthead" }, el("span", { class: "dot " + (busy ? "s-verified on" : "s-waiting-for-lock"), "aria-hidden": "true" }),
       el("div", {}, el("b", { text: begin(who(a)) }), " ", whereItIs(s, a), " ",
         el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat }), a.model ? el("span", { class: "muted", text: " " + a.model }) : null),
       mayTell(a.holder) && a.seat !== "person" ? el("button", { class: "btn", type: "button", "data-keep": "write-" + id, "aria-expanded": d.open ? "true" : "false", text: d.open ? "Close" : "Write to it", onclick: () => { d.open = !d.open; render(); } }) : null),
     !a.doing && a.seat === "own" && a.holder === viewer() && tell ? el("div", { class: "muted" }, "To start it again, tell it:", tellLine(tell)) : null,
-    all.length > notes.length || open && all.length > LAST_NOTES ? el("div", {}, el("button", { type: "button", class: "link", text: open ? "Show the latest only" : `Show all ${all.length} messages`,
+    all.length > notes.length || open ? el("div", {}, el("button", { type: "button", class: "link", text: open ? "Show the latest only" : all.length === 1 ? "Show the last message" : `Show all ${all.length} messages`,
       onclick: () => { if (open) allNotes.delete(id); else allNotes.add(id); render(); } })) : null,
     notes.map((n) => noteRow(s, n)),
     d.open ? sayBox(s, "to-" + id, `Write to ${who(a)}`, "Send", { to: id }) : null);
