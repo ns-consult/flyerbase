@@ -51,15 +51,16 @@ func fieldSegs(f string) []string {
 	return s
 }
 
+// checkTransforms checks the mask's paths and the transforms. A field may be
+// in both: the mask writes or removes it, then the transform applies to that,
+// as in Firestore, whose SDKs send an increment with mergeFields so.
 func checkTransforms(ts []Transform, mask []string) error {
-	seen := map[string]bool{}
 	for _, m := range mask {
-		s, err := query.FieldPath(m)
-		if err != nil {
+		if _, err := query.FieldPath(m); err != nil {
 			return fmt.Errorf("%w: update mask: %w", ErrBadInput, err)
 		}
-		seen[query.FormatFieldPath(s)] = true
 	}
+	seen := map[string]bool{}
 	for _, t := range ts {
 		s, err := query.FieldPath(t.Field)
 		if err != nil {
@@ -67,7 +68,7 @@ func checkTransforms(ts []Transform, mask []string) error {
 		}
 		f := query.FormatFieldPath(s)
 		if seen[f] {
-			return fmt.Errorf("%w: %s is both written and transformed", ErrBadInput, t.Field)
+			return fmt.Errorf("%w: %s is transformed twice", ErrBadInput, t.Field)
 		}
 		seen[f] = true
 		switch t.Op {

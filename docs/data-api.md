@@ -349,8 +349,9 @@ order.
   batch, as UTC RFC 3339 with six fraction digits, so timestamps order as
   strings),
   `increment`, `maximum`, `minimum` (a field that is not a number counts as
-  absent), `arrayUnion` or `arrayRemove`. A field can't be both written and
-  transformed. Each write's result carries `transformResults`: the new value,
+  absent), `arrayUnion` or `arrayRemove`. A field takes one transform. One that
+  is in the mask too is written first, or removed if `data` has no value for
+  it, and then transformed. Each write's result carries `transformResults`: the new value,
   or `null` for the array transforms. The rules see the transformed document,
   and the update mask they and the event get is the set of top-level fields
   touched, as Firestore's `affectedKeys()`.
