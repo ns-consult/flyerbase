@@ -60,6 +60,23 @@ func TestJoinText(t *testing.T) {
 	}
 }
 
+// Each heartbeat that an agent sends itself has its model read everything so far once
+// more. So a text that asks for one every minute or two has said before what else keeps the
+// lease, and asks only whoever can't run that.
+func TestFewHeartbeats(t *testing.T) {
+	const often, keeps = "every minute or two", "flyerbase desk heartbeat -task "
+	s := &Server{Desk: &Desk{}}
+	for name, text := range map[string]string{"join.txt": joinText, "an agent's instructions": s.instructions(false), "a person's": s.instructions(true), "to write tests": WriteThen} {
+		before, _, found := strings.Cut(text, often)
+		if at := strings.LastIndex(before, keeps); !found || at < 0 || len(before)-at > 500 || !strings.Contains(before[at:], " -keep") {
+			t.Errorf("%s: it asks for heartbeats %s, but not after the command that keeps the lease", name, often)
+		}
+		if n := strings.Count(text, often); n != 1 {
+			t.Errorf("%s: it asks for heartbeats %s %d times", name, often, n)
+		}
+	}
+}
+
 func TestJoinTextRefuses(t *testing.T) {
 	ok := JoinConfig{Desk: "https://desk.example.com", Auth: "https://auth.example.com", Lease: time.Minute, MaxHold: time.Hour}
 	for name, c := range map[string]JoinConfig{

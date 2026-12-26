@@ -11,7 +11,8 @@ import (
 )
 
 // The spec file that a writer starts from says which task it is for, and holds
-// together once what is in capitals is filled in. Nobody can publish it before.
+// together once what is in capitals is filled in. Nobody can publish it before. It
+// explains itself: another document would cost its reader more than the task.
 func TestSpecToFill(t *testing.T) {
 	const title = `Bills say "how many": Gäste & <b>more</b>`
 	body := SpecToFill("shop", "count-items", title)
@@ -19,6 +20,9 @@ func TestSpecToFill(t *testing.T) {
 	files := map[string]string{"testdata/count_test.go": source}
 	if _, err := CheckVersion(body, files); !errors.Is(err, ErrSpec) {
 		t.Errorf("publishing it as it is says %v", err)
+	}
+	if s := regexp.MustCompile(`\S*(docs/|\.md|https?:)\S*`).FindString(body); s != "" {
+		t.Errorf("it sends its reader to %s", s)
 	}
 	sum := sha256.Sum256([]byte(source))
 	body = strings.NewReplacer("AREA", "bills", "id: ID", "id: count", "TestNAME", "TestCount", "COMMIT", strings.Repeat("a", 40),
@@ -42,7 +46,7 @@ func TestSpecToFill(t *testing.T) {
 		t.Fatalf("%v\n%s", err, body)
 	}
 	if l.Metadata.Name != "count-items" || l.Spec.Problem != "shop" || l.Spec.Title != title || l.Spec.Demo == nil || l.Spec.Demo.Test != "TestCount" ||
-		l.Spec.Says == "" || len(l.Spec.Brief.DoneWhen) != 1 || len(l.Spec.Tests.KeepPassing) != 1 || l.Spec.Timeout != "5m" {
+		l.Spec.Says == "" || len(l.Spec.Brief.DoneWhen) != 1 || len(l.Spec.Tests.KeepPassing) != 1 || l.Spec.Timeout != "10m" {
 		t.Errorf("filled in, it is %+v", l.Spec)
 	}
 }

@@ -124,7 +124,7 @@ func TestWorkNext(t *testing.T) {
 	}
 	adds("a4") // whose tests can wait: a1 is nearer to being done
 	change := gets(oliviasGemini, WorkChange, "a1").Change
-	if change.Lease.For != "" || change.Files[SpecFile] == "" || !strings.HasPrefix(change.Then, "Call desk_heartbeat every minute or two while you work. ") {
+	if change.Lease.For != "" || change.Files[SpecFile] == "" || !strings.HasPrefix(change.Then, "Keep your lease while you work: flyerbase desk heartbeat -task TASK -keep does that from the background. ") {
 		t.Fatalf("what it gets to make the change: %s", mustJSON(t, change))
 	}
 	is(oliviasGemini, DoingTask, "a1")
