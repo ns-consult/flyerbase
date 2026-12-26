@@ -196,8 +196,8 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
-        # The image's entrypoint: flyerbase-check-exec -dir /work, with
-        # the image's own build cache to start each check off (-warm-cache).
+        # The image's entrypoint: flyerbase-check-exec -dir /work under tini,
+        # with the image's own build cache to start each check off (-warm-cache).
         - name: executor
           image: {{ include "fb.image" $ctx }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}

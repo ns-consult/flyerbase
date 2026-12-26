@@ -102,10 +102,17 @@ func TestDeskRunLeavesGhAlone(t *testing.T) {
 	w.login()
 	w.app()
 	at := t.TempDir()
-	w.program("gh", "trap 'touch "+at+"/cut' INT TERM HUP\necho $$ $(ps -o pgid= -p $$) > "+at+"/ids; touch "+at+"/began; while [ ! -e "+at+"/go ]; do sleep 0.02; done; touch "+at+"/through")
+	w.program("gh", "trap 'touch "+at+"/cut' INT TERM HUP\necho $$ > "+at+"/id; touch "+at+"/began; while [ ! -e "+at+"/go ]; do sleep 0.02; done; touch "+at+"/through")
 	m := w.runs("-pieces", "1", "--", w.script("exit 0"))
 	m.says() // that it clones
 	appears(t, at, "began")
+	id, err := strconv.Atoi(strings.TrimSpace(tree(t, at)["id"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group, err := syscall.Getpgid(id); err != nil || group != id {
+		t.Errorf("a Ctrl-C in the terminal would end it, too: it is process %d of group %d (%v)", id, group, err)
+	}
 	m.passes(time.Minute)
 	m.begins()
 	if err := m.ends(); err != nil {
@@ -119,9 +126,6 @@ func TestDeskRunLeavesGhAlone(t *testing.T) {
 	files := tree(t, at)
 	if _, cut := files["cut"]; cut {
 		t.Error("it was cut off")
-	}
-	if ids := strings.Fields(files["ids"]); len(ids) != 2 || ids[0] != ids[1] {
-		t.Errorf("a Ctrl-C in the terminal would end it, too: it is process %q, with its group", ids)
 	}
 }
 

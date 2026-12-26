@@ -51,9 +51,9 @@ RUN --mount=type=bind,from=modules,source=/go/pkg/mod,target=/go/pkg/mod \
 # compiler, so checks build with cgo off, like the services.
 FROM golang:1.27-alpine
 # images.yml passes the date, so that it installs git anew each day rather
-# than take the layer with an older one from its cache.
+# than take the layer with an older one from its cache. tini is process 1.
 ARG DAY
-RUN apk add --no-cache git && \
+RUN apk add --no-cache git tini && \
     addgroup -g 65532 checker && adduser -D -H -u 65532 -G checker -h /work checker && \
     mkdir -p /work && chown checker:checker /work
 WORKDIR /work
@@ -68,4 +68,6 @@ COPY --link --from=build /out/flyerbase-checker /out/flyerbase-check-exec /out/f
 ENV GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local HOME=/work GOCACHE=/work/.cache/go-build
 USER 65532:65532
 EXPOSE 8888
-ENTRYPOINT ["/usr/local/bin/flyerbase-check-exec", "-dir", "/work", "-warm-cache", "/opt/go-build"]
+# A program that a test leaves behind becomes a child of process 1. tini has it
+# go once it has ended, so that a test can wait for that, as anywhere else.
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/flyerbase-check-exec", "-dir", "/work", "-warm-cache", "/opt/go-build"]

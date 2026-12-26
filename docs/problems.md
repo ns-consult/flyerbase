@@ -792,6 +792,10 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   package of those modules that the repository uses. Each check's own cache
   starts off with links to it, so a check compiles only the repository's own
   packages: seconds, where Go's library, gRPC and the like take minutes.
+- **Tests find a small Linux.** It is Alpine with Go, git and Alpine's own `sh`, and they
+  run as a user without privileges. They can write only below `/work`, where `TMPDIR` is.
+  There is no network but the pod's own, no database, no C compiler and no `bash`. A
+  program that a test leaves behind is gone once it has ended, as anywhere else.
 - **The second run gets a pod of its own.** A hand-in that passed the gates
   up to keep-passing gets a second, fresh pod for the
   [rerun gate](#the-gates). Its code ran in the first one, and could have
