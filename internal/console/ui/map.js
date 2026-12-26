@@ -163,7 +163,7 @@ class TaskMap {
         el("h4", {}, name, el("span", { text: `${fin} of ${items.length}` })),
         el("div", { class: "tiles" }, items.map(({ t, st }) => {
           const who = st === "working" && t.claim ? t.claim.agent : st === "attention" ? needsLine(1) : mapStates[st].toLowerCase();
-          const b = el("button", { type: "button", class: `tile s-${st}${fresh.has(t.id) ? " pop" : ""}${this.picked === t.id ? " on" : ""}`,
+          const b = el("button", { type: "button", "data-keep": "task-" + t.id, class: `tile s-${st}${fresh.has(t.id) ? " pop" : ""}${this.picked === t.id ? " on" : ""}`,
             "aria-pressed": this.picked === t.id ? "true" : "false", title: `${t.topic || t.id}: ${mapStates[st]}` },
             el("b", { text: t.topic || t.id }), el("span", { text: who }));
           b.addEventListener("click", () => { this.picked = t.id; this.update(this.real); });
@@ -174,19 +174,19 @@ class TaskMap {
     this.names = new Map(all.map((t) => [t.id, t.topic || t.id]));
     const sel = tasks.find((t) => t.id === this.picked);
     const toggle = el("div", { class: "seg", role: "group", "aria-label": "View" }, [["graph", "Graph"], ["tiles", "Tiles"]].map(([k, label]) => {
-      const b = el("button", { type: "button", "aria-pressed": this.view === k ? "true" : "false", text: label });
+      const b = el("button", { type: "button", "data-keep": "view-" + k, "aria-pressed": this.view === k ? "true" : "false", text: label });
       b.addEventListener("click", () => { this.view = k; this.update(this.real); });
       return b;
     }));
     const body = !total ? this.emptyBox() :
       this.view === "graph" ? this.graph(tasks, goals, fresh, board) : grid;
-    this.root.replaceChildren(...[
+    keepFocus(() => this.root.replaceChildren(...[
       this.sample ? this.sampleBanner() : null,
       el("p", { class: "mapsum", text: [summaryLine(counts, total, pace(tasks.filter((t) => !this.ended.has(t.correlation)), this.spec, now)), endedLine(left)].filter(Boolean).join(" ") }),
       total ? bar : null,
       total ? el("div", { class: "row maphead" }, toggle, legend) : null,
       el("div", { class: "mapwrap" + (this.view === "graph" ? " wide" : "") }, body, sel ? this.detail(sel) : null),
-    ].filter((x) => x != null));
+    ].filter((x) => x != null)));
   }
 
   stateOf(t) {
@@ -213,7 +213,7 @@ class TaskMap {
   }
 
   startSample() {
-    this.sample = new SampleRun(() => this.update(this.real));
+    this.sample = new SampleRun(() => letGo().then(() => this.update(this.real)));
     this.view = "graph";
     this.picked = null;
     this.seen.clear();
@@ -313,7 +313,7 @@ class TaskMap {
     }
     const nodes = tasks.map((t) => {
       const p = pos.get(t.id), st = this.stateOf(t);
-      const b = el("button", { type: "button", class: `gnode s-${st}${fresh.has(t.id) ? " pop" : ""}${this.picked === t.id ? " on" : ""}`,
+      const b = el("button", { type: "button", "data-keep": "task-" + t.id, class: `gnode s-${st}${fresh.has(t.id) ? " pop" : ""}${this.picked === t.id ? " on" : ""}`,
         title: `${t.topic || t.id}: ${mapStates[st]}`, "aria-pressed": this.picked === t.id ? "true" : "false", text: t.topic || t.id });
       b.style.left = p.x + "px"; b.style.top = p.y + "px"; b.style.width = NW + "px"; b.style.height = NH + "px";
       b.addEventListener("click", () => { this.picked = t.id; this.update(this.real); });
