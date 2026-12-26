@@ -3764,14 +3764,17 @@ what it needs, and only once 3 of them do:
 
 - `tokensLow` to `tokensHigh`: the tasks left times the lower and upper
   quartile of the tokens a done task took, all its attempts included;
-- `finishLow` to `finishHigh`: now plus the tasks left times the lower and
-  upper quartile of the time from one task's `doneAt` to the next.
+- `finishLow` to `finishHigh`: now plus the tasks left times what one took so
+  far, which is the time in which there was anything to do, divided by the
+  tasks that got done in it. Few done tasks say little, so the range is wide
+  at first: from 0.6 to 2.4 times that after 3 tasks, and from 0.8 to 1.25 times
+  after 25.
 
 With fewer than 3 done, `need` says how many more it waits for. The
 quartiles are rounded outward to values the done tasks have, so a few
-tasks give a wide range rather than a narrow one they can't back. The
-time between finishes already counts work done side by side, and idle
-days too.
+tasks give a wide range rather than a narrow one they can't back. Time in
+which several tasks were worked on side by side counts once, and so do days
+on which nobody worked though there was something to do.
 
 Its `checking` is what the checker is on right now, as
 [the live feed](#the-live-feed) has it, its `agents` say
