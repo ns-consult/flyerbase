@@ -20,7 +20,7 @@ function stagesOf(s) {
 // stageOf is the stage that an item is at.
 function stageOf(s, t) {
   switch (t.state) {
-    case "waiting-for-lock": return t.spec && !t.writing && stateOf(t) !== "to-write" ? 1 : 0;
+    case "waiting-for-lock": return hasTests(t) ? 1 : 0;
     case "open": case "leased": return 2;
     case "checking": case "verified": return 3;
     case "merged": return s.branch && t.released ? 5 : 4;
