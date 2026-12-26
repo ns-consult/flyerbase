@@ -3404,8 +3404,12 @@ included on a public one:
   that need the same thing in one row, and
   sends lock waits to the lock queue page. Where the fix is to tell an agent
   something, a button copies that line. An entry that is an
-  agent's turn (`turn: "writer"`) isn't listed there: its tile says "waits for its
-  tests", and picking it shows what the card found, if there is one.
+  agent's turn (`turn: "writer"`, and any `no-spec`) isn't listed there: its tile says
+  "waits for its tests", and picking it shows what the card found, if there is one.
+  Once no agent has come for a while, a line above the map says so, with what to tell
+  one of your own agents.
+- The map comes right after the bar, before everything else, so that it is on the first
+  screen of a phone.
 - While an agent writes a task's tests, the tile names it, and the panel shows
   since when. Below that is who wrote them before, and how it went.
 - **Just happened** tells the latest moves in words, who made them and when,

@@ -47,10 +47,13 @@ page.signedIn = () => "Signed in.";
 
 // An entry in a task's attention is an agent's turn while one may still come
 // and write its tests, or judge the parts that another one would make of it, as the
-// desk says. Every other entry is a person's.
-function forPerson(t) { return (t.attention || []).filter((a) => a.turn !== "writer" && a.turn !== "judge"); }
+// desk says. Tests that nobody has written stay an agent's to write once none has come
+// for a while (notWritten): a person at most starts one. Every other entry is a person's.
+const agentsTurn = (a) => a.turn === "writer" || a.turn === "judge" || a.reason === "no-spec";
+function forPerson(t) { return (t.attention || []).filter((a) => !agentsTurn(a)); }
 function forJudge(t) { return (t.attention || []).filter((a) => a.turn === "judge"); }
-function forWriter(t) { return (t.attention || []).filter((a) => a.turn === "writer"); }
+function forWriter(t) { return (t.attention || []).filter((a) => a.turn === "writer" || a.reason === "no-spec"); }
+function notWritten(t) { return stateOf(t) === "to-write" && forWriter(t).some((a) => !a.turn); }
 // toMerge says that a task's work passed and only its merge is left: good news
 // that waits for a person, not something that went wrong.
 function toMerge(t) { const l = forPerson(t); return t.state === "verified" && l.length > 0 && l.every((a) => a.reason === "merge-waiting"); }
@@ -112,6 +115,19 @@ function idleBox(s) {
     last ? el("div", { text: `${begin(who(last))} was on "${last.title}" until the desk stopped hearing from it, ${ago(last.ended)}. It may have lost its connection.` }) : null,
     p && p.works ? el("div", {}, el("a", { href: "../join/", text: "How to start one of your agents" })) : null);
 }
+
+// writeBox says that tasks wait for an agent to write their tests and none has come for
+// a while: nobody has to decide anything, but someone may want to start an agent.
+function writeBox(s) {
+  const l = s.tasks.filter(notWritten), one = l.length === 1;
+  if (!l.length || budgetSpent(s)) return null;
+  const tell = l.flatMap((t) => forWriter(t)).map((a) => a.tell).find(Boolean);
+  return el("div", { class: "banner info idle" },
+    el("b", { text: `${one ? "One task waits" : l.length + " tasks wait"} for an agent to write ${one ? "its" : "their"} tests.` }),
+    el("div", { text: `No agent is on ${one ? "it" : "them"} yet, and there is nothing to decide here.` }),
+    tell ? el("details", { "data-keep": "start-one", open: startOpen, ontoggle: (e) => { startOpen = e.target.open; } }, el("summary", { text: "Start one of your agents on it" }), tellLine(tell)) : null);
+}
+let startOpen = false;
 
 function summary(s) {
   const c = s.counts || {}, real = realTasks(s), off = real.filter((t) => t.state === "closed").length, total = real.length - off;
@@ -543,7 +559,7 @@ function panel(s) {
       t.tokens ? el("span", { class: "chip", title: untoldText(t.untold), text: spentText(t) + " tokens" }) : t.untold ? el("span", { class: "chip", title: untoldText(t.untold), text: "tokens not counted" }) : null,
       t.approved && !t.released ? el("span", { class: "chip ok", text: "approved for release" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
-    (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.turn ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), asked(s, a) && t.split ? "An agent asks whether to make it in parts." : withoutIds(a.detail), a.fix && !(asked(s, a) && t.split) ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null, asked(s, a) ? el("div", {}, el("a", { href: "#q-" + a.note, text: "Go to the question" })) : null)),
+    (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (agentsTurn(a) ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), asked(s, a) && t.split ? "An agent asks whether to make it in parts." : withoutIds(a.detail), a.fix && !(asked(s, a) && t.split) ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null, asked(s, a) ? el("div", {}, el("a", { href: "#q-" + a.note, text: "Go to the question" })) : null)),
     refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down. Its pull request is still open, so close it yourself", refused.patch ? [": ", safeLink(refused.patch, refused.patch)] : null, ".") : null,
     t.held && t.approved ? el("div", { class: "banner info" }, el("b", { text: "Approved, but it can't go out yet. " }), String(t.held)) : null,
     wantsNote(t),
@@ -593,13 +609,13 @@ function draw() {
     s ? bar(s) : null,
     s ? addBox() : null,
     s ? fileBox() : null,
-    s ? idleBox(s) : null,
-    s ? said(s) : null,
-    s ? outlook(s) : null,
-    s ? agentsBox(s) : null,
+    s ? idleBox(s) || writeBox(s) : null,
+    s ? el("div", { class: "split2" }, mapBox(s), panel(s)) : null,
     s ? needsBox(s) : null,
     s && following && live !== null ? movesBox(s) : s && s.checking ? checkerCard(s) : null,
-    s ? el("div", { class: "split2" }, mapBox(s), panel(s)) : null,
+    s ? agentsBox(s) : null,
+    s ? outlook(s) : null,
+    s ? said(s) : null,
     s ? el("p", { class: "muted", text: `Updated ${ago(s.at)}. A hand-in shows here once it is verified, or to whoever made it.` }) : null,
   ].flat().filter((x) => x != null && x !== false));
 }

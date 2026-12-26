@@ -73,7 +73,10 @@ function problemLines(p, o) {
   const out = [`${doneOf(st)} of ${items(total)} done.` + (busy.length ? ` ${busy.join(", ")}.` : "")];
   if (st.budgetPer && (st.budgetSpent || 0) >= st.budget) out.push("The token budget is spent for now, so agents get no new work until it renews.");
   if (later) out.push(`${later} wait${later === 1 ? "s" : ""} for another part to be done first.`);
-  const waiting = (c["waiting-for-lock"] || 0) - later;
+  // Nobody has written their tests yet, so there is nothing to lock.
+  const bare = realItems(st).filter((t) => t.state === "waiting-for-lock" && !t.spec && !(t.waitsFor || []).length).length;
+  if (bare) out.push(`${bare} wait${bare === 1 ? "s" : ""} for an agent to write ${bare === 1 ? "its" : "their"} tests.`);
+  const waiting = (c["waiting-for-lock"] || 0) - later - bare;
   if (!waiting) return out;
   out.push(`${waiting === total ? (total === 1 ? "It waits" : `All ${total} wait`) : `${waiting} wait${waiting === 1 ? "s" : ""}`} for ${waiting === 1 ? "its" : "their"} tests to be locked. No agent starts an item before that.`);
   if (w.person) out.push(`${w.person} ${w.person === 1 ? "is" : "are"} ready for a person to lock.`);
