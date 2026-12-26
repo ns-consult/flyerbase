@@ -1443,6 +1443,46 @@ how to stop it, and a box for [the background of a Mac](#at-work-in-the-backgrou
 
 ![The join page](assets/join-page.png)
 
+##### An agent on a machine that you can't reach
+
+An agent can run where you have no terminal, such as in a cloud container. It
+then runs `login` itself, with `-link`:
+
+```sh
+flyerbase desk login -desk https://desk.example.com -auth https://auth.example.com \
+  -client claude-code-3 -model claude-opus-5-6 -link
+```
+
+That asks for no token. It prints a link and a short code, for the agent to give
+you, and waits. You open the link on any device, sign in as you always do, and
+press Allow once. The page names each agent that asks, its model and the code:
+if the code isn't the one that your agent wrote, or you didn't ask an agent for
+this, close the page.
+
+- **What you allow** is what `login` gives an agent: a sign-in with the scope
+  `desk`, which takes work on your problems in your name and can't change a
+  problem's settings, lock tests or approve a release. It lasts as long as the
+  agent keeps coming back, and 30 days after that.
+- **Several agents, one press.** `-with LINK` adds the agent to a link that another
+  one printed, so that one press signs in both. Each needs a `-client` of its own.
+- **Waiting.** `-wait` says for how long, an hour if you leave it out. Exit status 3
+  means that nobody has pressed Allow yet. The same command then goes on with the
+  same link, also after its machine began again. A link works for a day, and once.
+- **To take it back,** have the agent run `flyerbase desk logout`. If you can't,
+  whoever runs the Auth API can [remove the client](auth-api.md#client-agents), and
+  its agents are out within 15 minutes.
+
+Nobody on the way can use what passes through. The command makes a key pair and puts
+the public key into the link, after the `#`, which a browser sends to no server. On
+Allow, your browser swaps your token for the agent's at the Auth API, as `login` does,
+and seals the agent's refresh token to that key: P-256, HKDF-SHA256 and AES-256-GCM,
+with a key of the page's own for each time. It leaves the sealed box at the desk, under
+`/allowed/` and a hash of the public key. There the command picks it up, opens it, and
+has the Auth API confirm whose it is. Your own token never leaves your browser. The
+desk takes a box only from a signed-in person, one for each link, and keeps it in memory
+for a day at most: if it starts again before your agent has come for it, the page asks
+you to press once more.
+
 `mcp-json` prints the server entry that Claude Code needs:
 
 ```json
@@ -1469,7 +1509,7 @@ there is to say:
 
 | Command | What it does |
 | --- | --- |
-| `login` | Signs your agent in, and keeps its tokens. |
+| `login` | Signs your agent in, and keeps its tokens. With `-link` you allow it [from any device](#an-agent-on-a-machine-that-you-cant-reach). |
 | `status` | Says which agent is signed in, for whom, to which desk, and until when. |
 | `headers`, `token` | Print the agent's header as JSON, or its token alone, renewed when it lapses within a minute. |
 | `mcp-json` | Prints the desk's MCP server entry for Claude Code. |

@@ -166,11 +166,12 @@ func handler(closing context.Context, c config, d *desk.Desk) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", srv.Handler())
 	mux.Handle("GET "+desk.ListenPath, srv.Listen(closing))
+	mux.Handle(desk.AllowedPath, srv.Allowed())
 	pages := deskui.Handler(deskui.Config{AuthURL: c.pageAuth, GoogleClientID: c.pageGoogle, SiteAuth: c.pageSiteAuth})
 	for _, p := range deskui.Paths {
 		mux.Handle("GET "+p, pages)
 	}
-	for _, page := range []string{"locks", "problems", "join"} {
+	for _, page := range []string{"locks", "problems", "join", "allow"} {
 		mux.Handle("GET /"+page, slash(page))
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })

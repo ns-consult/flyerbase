@@ -25,8 +25,8 @@ import (
 const (
 	// deskBody is the largest request body passed on to the desk.
 	deskBody = 4 << 20
-	// Each address may call the desk's MCP endpoint at deskRate, and all
-	// callers together at deskAllRate.
+	// Each address may call the desk's MCP endpoint and /allowed/ at deskRate,
+	// and all callers together at deskAllRate.
 	deskRate, deskBurst       = rate.Limit(2), 20
 	deskAllRate, deskAllBurst = rate.Limit(50), 200
 	// Each address may have deskStreams live feeds open, and all callers
@@ -38,7 +38,7 @@ const (
 )
 
 // deskHandler serves target's public paths, under a stripped /desk prefix:
-// the pages, join.txt, /mcp and the live feeds. Everything else, such as the
+// the pages, join.txt, /mcp, /allowed/ and the live feeds. Everything else, such as the
 // desk's /metrics, is not found.
 func (s *Server) deskHandler(target *url.URL) http.Handler {
 	proxy := &httputil.ReverseProxy{
@@ -60,7 +60,7 @@ func (s *Server) deskHandler(target *url.URL) http.Handler {
 		mux.Handle("GET "+strings.TrimSuffix(p, "/"), proxy) // the desk redirects to the page
 	}
 	mux.Handle("GET /join.txt", proxy)
-	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+	limited := func(w http.ResponseWriter, r *http.Request) {
 		if !limit.allow(r) {
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "Too many requests. Slow down and try again.", http.StatusTooManyRequests)
@@ -68,7 +68,11 @@ func (s *Server) deskHandler(target *url.URL) http.Handler {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, deskBody)
 		proxy.ServeHTTP(w, r)
-	})
+	}
+	mux.HandleFunc("/mcp", limited)
+	// Where a sign-in waits that a person allowed at /allow/, for their agent.
+	mux.HandleFunc("GET /allowed/{id}", limited)
+	mux.HandleFunc("POST /allowed/{id}", limited)
 	streams := &streamLimit{from: map[netip.Addr]int{}}
 	mux.HandleFunc("GET /v1/listen", func(w http.ResponseWriter, r *http.Request) {
 		// Any site may show what a guest sees of a feed, as flyer-base.com's

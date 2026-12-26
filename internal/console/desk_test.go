@@ -65,6 +65,8 @@ func TestDeskPaths(t *testing.T) {
 		"/desk/problems/?problem=x": "GET /problems/?problem=x ",
 		"/desk/locks/":              "GET /locks/ ",
 		"/desk/shared/config.json":  "GET /shared/config.json ",
+		"/desk/allow/":              "GET /allow/ ",
+		"/desk/allowed/0a?state":    "GET /allowed/0a?state ",
 		"/desk/join.txt":            "GET /join.txt ",
 	} {
 		res, body := deskDo(t, "GET", base+path, "", nil)
@@ -75,7 +77,7 @@ func TestDeskPaths(t *testing.T) {
 			t.Errorf("GET %s: policy %q, want only the desk's own", path, got)
 		}
 	}
-	for _, path := range []string{"/desk/metrics", "/desk/healthz", "/desk/x", "/desk/problems/../metrics", "/desk/%6detrics"} {
+	for _, path := range []string{"/desk/metrics", "/desk/healthz", "/desk/x", "/desk/problems/../metrics", "/desk/%6detrics", "/desk/allowed/", "/desk/allowed/x/../../metrics"} {
 		if res, body := deskDo(t, "GET", base+path, "", nil); res.StatusCode == 200 {
 			t.Errorf("GET %s: 200 %q, want it refused", path, body)
 		}
@@ -95,6 +97,15 @@ func TestDeskPaths(t *testing.T) {
 	}
 	if seen.Get("Cookie") != "" || seen.Get("X-Jwt-Payload") != "" {
 		t.Errorf("the desk got the console's cookie or unverified claims: %v", *seen)
+	}
+	// So does what a person leaves for their agent at /allow/, and nothing else there.
+	if res, body := deskDo(t, "POST", base+"/desk/allowed/0a", "{}", map[string]string{"Authorization": "Bearer t2"}); res.StatusCode != 200 || body != "POST /allowed/0a {}" || seen.Get("Authorization") != "Bearer t2" {
+		t.Errorf("POST /desk/allowed/0a: %d %q", res.StatusCode, body)
+	}
+	for _, method := range []string{"PUT", "DELETE"} {
+		if res, _ := deskDo(t, method, base+"/desk/allowed/0a", "", nil); res.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("%s /desk/allowed/0a: %d", method, res.StatusCode)
+		}
 	}
 }
 
@@ -117,6 +128,9 @@ func TestDeskLimit(t *testing.T) {
 	}
 	if c := call("192.0.2.200, 203.0.113.7"); c != http.StatusTooManyRequests {
 		t.Fatalf("over the limit: %d, want 429", c)
+	}
+	if res, _ := deskDo(t, "GET", base+"/desk/allowed/0a", "", map[string]string{"X-Forwarded-For": "203.0.113.7"}); res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("looking for a sign-in counts as a call too: %d, want 429", res.StatusCode)
 	}
 	// Opening a live feed counts as a call. Another site's page may read its
 	// answer, a refusal too, but not with credentials.

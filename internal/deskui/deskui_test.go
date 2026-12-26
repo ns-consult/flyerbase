@@ -24,7 +24,8 @@ func TestPage(t *testing.T) {
 	for path, want := range map[string]string{"/locks/": `src="locks.js"`, "/locks/locks.js": "accepted: gaps.map", "/shared/desk.css": ".card",
 		"/shared/common.js": "readingRow", "/problems/": `src="problem.js"`, "/problems/problem.js": "desk_reject", "/problems/agents.js": "desk_say", "/problems/file.js": "desk_open", "/problems/add.js": "desk_add", "/problems/close.js": "desk_close", "/problems/writers.js": "writersBox", "/problems/parts.js": "partsBox", "/problems/budget.js": "budgetBar", "/problems/graph.js": "graphBox", "/shared/live.js": "text/event-stream",
 		"/release/": `src="release.js"`, "/release/release.js": "desk_changes", "/release/approve.js": "desk_approve",
-		"/join/": `src="join.js"`, "/join/join.js": "flyerbase desk open"} {
+		"/join/": `src="join.js"`, "/join/join.js": "flyerbase desk open",
+		"/allow/": `src="allow.js"`, "/allow/allow.js": "AES-GCM", "/allow/allow.css": ".allowcode"} {
 		res, body := get(t, h, path)
 		if res.StatusCode != http.StatusOK || !strings.Contains(body, want) {
 			t.Fatalf("%s: %d, %q not in it", path, res.StatusCode, want)
