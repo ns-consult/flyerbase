@@ -3422,6 +3422,10 @@ anyone. The pages link to it where the desk has that tool.
 - **Before and After** show what the change's demo printed without it and with
   it, side by side, with the lines that differ set apart. A change without a demo
   says that its locked tests failed before it and pass with it.
+- **What it touches** where a mistake does the most harm (`touches`), such as access
+  rules or the deployment, stands on its card with the files, and those changes are named
+  at the top until they are approved. The button that picks many changes leaves them out,
+  as it does those that an agent objects to: pick them one by one.
 - **Tests that go away** with a change (`drops`) are named on its card, with their file
   and why.
 - **What another agent found** when it read the change (`readings`): whether it

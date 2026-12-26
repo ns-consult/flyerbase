@@ -96,12 +96,12 @@ function approveBar() {
   const wrong = approving.error ? el("div", { class: "banner err", role: "alert", text: approving.error }) : null;
   const news = approving.news ? el("div", { class: "banner info", role: "status", text: approving.news }) : null;
   if (!open.length) return msg || wrong || news ? el("div", {}, wrong, news, msg) : null;
-  const n = pickedViews.size, clear = open.filter((c) => ![...withNeeds(c)].some((x) => objected(x) || x.takenBack)), left = clear.filter((c) => !pickedViews.has(c.handin)).length;
+  const n = pickedViews.size, clear = open.filter((c) => ![...withNeeds(c)].some((x) => objected(x) || x.takenBack || touches(x))), left = clear.filter((c) => !pickedViews.has(c.handin)).length;
   return el("section", { class: "card approvebar", "aria-label": "Approve a release" }, wrong, news, msg,
     el("div", { class: "chips" },
       el("button", { class: "btn pri", type: "button", disabled: !n || approving.busy, text: approving.busy ? "Sending…" : n ? `Approve ${n === 1 ? "one change" : n + " changes"}` : "Pick changes to approve",
         onclick: () => sayApprove([...pickedViews].map(([handin, view]) => ({ handin, view }))) }),
-      left ? el("button", { class: "btn", type: "button", disabled: approving.busy, text: clear.length === open.length ? `Pick all ${open.length}` : `Pick the ${clear.length === 1 ? "one" : clear.length} that nothing speaks against`, onclick: () => { approving.done = approving.news = ""; clear.forEach(pickChange); render(); } }) : null,
+      left ? el("button", { class: "btn", type: "button", disabled: approving.busy, text: clear.length === open.length ? `Pick all ${open.length}` : `Pick the ${clear.length === 1 ? "one" : clear.length} that ${clear.length === 1 ? "needs" : "need"} no closer look`, onclick: () => { approving.done = approving.news = ""; clear.forEach(pickChange); render(); } }) : null,
       n ? el("button", { class: "btn", type: "button", disabled: approving.busy, text: "Pick none", onclick: () => { pickedViews.clear(); render(); } }) : null),
     el("span", { class: "muted", text: "What you approve goes to the main branch by itself, once the repository's own checks pass with exactly that. Until then you can take it back. A change brings along those that it can't go without." }));
 }
