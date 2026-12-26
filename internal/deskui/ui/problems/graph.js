@@ -66,13 +66,14 @@ function helperNode(h) {
 }
 
 // itemRow is one item on its way: what it is, what happens to it now, and its line of
-// stages with the marker where it is.
-function itemRow(s, t, stages, busy) {
+// stages with the marker where it is. foe says that an agent attacks its tests, which
+// its state doesn't.
+function itemRow(s, t, stages, busy, foe) {
   const at = stageOf(s, t), st = stateOf(t), key = s.problem + "/" + t.task, was = drawnAt.get(key), n = stages.length;
   if (!was) drawnAt.set(key, { at, from: at, when: 0 });
   else if (was.at !== at) drawnAt.set(key, { at, from: was.at, when: Date.now() });
   const over = at === n - 1 && isDone(t), pos = (i) => (100 * (i + 0.5)) / n + "%";
-  const fill = el("span", { class: "gfill" }), mark = el("span", { class: `gmark s-${st}${busy ? " busy" : ""}`, "data-task": t.task, text: st === "attention" ? "!" : over || t.state === "verified" ? "✓" : "" });
+  const fill = el("span", { class: "gfill" }), mark = el("span", { class: `gmark s-${st}${busy ? " busy" : ""}${foe ? " foe" : ""}`, "data-task": t.task, text: st === "attention" ? "!" : over || t.state === "verified" ? "✓" : "" });
   fill.style.width = `calc(${pos(at)} - ${50 / n}%)`; fill.style.left = pos(0);
   mark.style.left = pos(at);
   const d = drawnAt.get(key), gone = Date.now() - d.when;
@@ -96,8 +97,9 @@ function graphBox(s) {
   // What is made in parts goes by its parts, and what is off the board isn't on its way.
   const items = realTasks(s).filter((t) => t.state !== "closed");
   const on = new Set(shown.flatMap((h) => h.on.map((x) => x.task)));
+  const foes = new Set(shown.flatMap((h) => h.on.filter((x) => x.kind === "attack").map((x) => x.task)));
   if (s.checking) on.add(s.checking.task);
-  const weight = (t) => isDone(t) && !waitsToGoOut(t) && stateOf(t) !== "to-merge" ? 3 : on.has(t.task) ? 0 : stateOf(t) === "attention" ? 1 : 2;
+  const weight = (t) => on.has(t.task) ? 0 : isDone(t) && !waitsToGoOut(t) && stateOf(t) !== "to-merge" ? 3 : stateOf(t) === "attention" ? 1 : 2;
   const sorted = items.map((t, i) => [t, i]).sort(([a, i], [b, j]) => weight(a) - weight(b) || stageOf(s, b) - stageOf(s, a) || i - j).map(([t]) => t);
   const list = allRows || sorted.length <= ROWS + 2 ? sorted : sorted.slice(0, ROWS);
   // Agents stand in the order of their items, so that few lines cross.
@@ -114,7 +116,7 @@ function graphBox(s) {
         const k = items.filter((t) => stageOf(s, t) === i).length;
         return el("span", { class: k ? "some" : "" }, name, k ? el("b", { text: String(k) }) : null);
       }))),
-      list.map((t) => itemRow(s, t, stages, on.has(t.task))),
+      list.map((t) => itemRow(s, t, stages, on.has(t.task), foes.has(t.task))),
       list.length < sorted.length || allRows && sorted.length > ROWS + 2 ? el("button", { type: "button", class: "btn", "data-keep": "all-items", text: allRows ? "Show fewer" : `Show all ${sorted.length} items`, onclick: () => { allRows = !allRows; render(); } }) : null));
   box.links = [...shown.flatMap((h) => h.on.map((x) => ({ from: h.id, ...x }))), ...(checked ? [{ from: "checker", task: checked.task, kind: "check" }] : [])];
   if (grown) grown.disconnect();
