@@ -813,7 +813,11 @@ func (l Loaded) outOfScope(changes []Change, extra []string) []string {
 			bad = append(bad, ch.Path+" is a submodule, and hand-ins may not change one")
 		case slices.Contains(l.lockedPaths(), ch.Path):
 		case l.Protected(ch.Path) || matchAny(extra, ch.Path):
-			bad = append(bad, ch.Path+" is protected")
+			why := ch.Path + " is protected"
+			if ch.Status == "A" && matchAny(testPaths, ch.Path) {
+				why += ": a new test or testdata file can only come with the task's locked tests"
+			}
+			bad = append(bad, why)
 		case !l.Allowed(ch.Path):
 			bad = append(bad, ch.Path+" is outside the allowed paths")
 		}

@@ -34,6 +34,7 @@ func TestCheckLockedTestsComeAlong(t *testing.T) {
 		altered = "changes these locked tests, which have to stay as they were locked: calc/add_test.go"
 		how     = "; flyerbase problems add-tests puts the locked tests in their places"
 		remark  = "a pull request also has to bring these locked tests along: calc/add_test.go"
+		fresh   = ": a new test or testdata file can only come with the task's locked tests"
 	)
 	fix := edits(map[string]string{"calc/calc.go": fixedCalc})
 	other := strings.Replace(lockedAdd, "{10, 5, 15}", "{10, 5, 16}", 1)
@@ -65,7 +66,7 @@ func TestCheckLockedTestsComeAlong(t *testing.T) {
 			patch: "calc/add_test.go is a symlink, and hand-ins may not add one; " + altered + how},
 		"another file of tests too": {edit: func(f *fixture) func(string) {
 			return f.withLocked(edits(map[string]string{"calc/calc.go": fixedCalc, "calc/more_test.go": "package calc\n"}))
-		}, pull: "calc/more_test.go is protected", patch: "calc/more_test.go is protected"},
+		}, pull: "calc/more_test.go is protected" + fresh, patch: "calc/more_test.go is protected" + fresh},
 
 		"the base has it":          {base: lockedAdd, edit: func(*fixture) func(string) { return fix }},
 		"the base has another one": {base: other, edit: func(*fixture) func(string) { return fix }, pull: leftOut + how, patch: remark},
@@ -190,7 +191,7 @@ func TestCheckTakesLockedPathsLiterally(t *testing.T) {
 	}
 	more := edits(map[string]string{"calc/calc.go": fixedCalc, "calc/testdata/a.golden": "4\n"})
 	other := f.check(Input{Patch: f.patch(f.withLocked(more)), PullRequest: true})
-	if sc := gate(t, other, GateScope); sc.Detail != "calc/testdata/a.golden is protected" {
+	if sc := gate(t, other, GateScope); sc.Detail != "calc/testdata/a.golden is protected: a new test or testdata file can only come with the task's locked tests" {
 		t.Errorf("with another file: scope %+v", sc)
 	}
 	if other.Patch.ChangeID == v.Patch.ChangeID {

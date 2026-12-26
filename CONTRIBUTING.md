@@ -34,6 +34,12 @@ go test ./internal/query/... ./internal/dataapi/...
 golangci-lint run ./internal/query/...
 ```
 
+If you don't have the linter, Go can fetch and run the one that CI uses:
+
+```sh
+go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./internal/query/...
+```
+
 Tests start a NATS server of their own. One that needs another service skips without it,
 and only `-v` shows that. Most of those need Postgres:
 

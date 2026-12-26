@@ -834,6 +834,8 @@ func TestTestsRefused(t *testing.T) {
 	}
 	other, files := adding(specBody("auto", "a2")+"# two\n", "TestSeven")
 	elsewhere, _ := adding(specBody("pub", "a1")+"# one\n", "TestSeven")
+	w.write(writer, create("specs/three", map[string]any{"problem": "auto", "task": "a2", "hash": sum(other), "body": other, "files": files,
+		"agent": writer.Sub, "model": writer.AgentRev}))
 	for name, c := range map[string]struct {
 		f    Found
 		want string
@@ -852,12 +854,15 @@ func TestTestsRefused(t *testing.T) {
 			"the spec has to be the one that the change passed (one), with tests added: it changes more than it adds: clause twice has to stay in spec.brief.doneWhen, with the tests that it names"},
 		"nothing added": {with(func(f *Found) { f.Spec, f.Files = specBody("auto", "a1")+"# one\n# more\n", testFiles() }),
 			"the spec has to be the one that the change passed (one), with tests added: it changes more than it adds: it brings no test file that the version it adds to doesn't have"},
+		"a name that another task's tests have": {with(func(f *Found) { f.Spec = strings.Replace(f.Spec, "calc/testseven_test.go", "calc/seven_test.go", 1) }),
+			"its tests can't be there together with another task's: those of a2 declare TestSeven in calc too, and Go builds no package that has a name twice. " +
+				"Name each test file after its task, and begin the names of what it declares with the task's too"},
 	} {
 		if r, err := w.desk.Read(ctx, gemini, "auto", id, c.f); err == nil || !strings.HasSuffix(err.Error(), c.want) || !reflect.DeepEqual(r, Reading{}) {
 			t.Errorf("%s: %+v, %v; want %q", name, r, err, c.want)
 		}
 	}
-	if n, m := len(w.docs("specs", "auto")), len(w.docs("readings", "auto")); n != 2 || m != 0 {
+	if n, m := len(w.docs("specs", "auto")), len(w.docs("readings", "auto")); n != 3 || m != 0 {
 		t.Fatalf("the desk keeps %d versions and %d readings", n, m)
 	}
 	// Two bring the same tests at the same moment. The later one can still object.

@@ -940,6 +940,18 @@ for people you trust. It is not a sandbox:
 - Work out what is right in the test itself. A test that asks the repository's
   own helper what to expect passes when the helper is wrong.
 - Try the empty case, a single entry and many entries.
+- Put the tests into files of their own, named after the task, and begin the names of
+  what they declare with the task's too, such as `TestCountItems` and
+  `newCountItemsShop`. The tests of other tasks land in the same packages, and Go
+  builds no package that has a name twice. The desk [refuses](#publishing-tasks) a
+  version whose tests clash with another task's.
+- Run what the repository's CI runs, its linter above all, on a right change with the
+  tests in their places. The checker runs only tests, and once the tests are locked, no
+  change can mend them.
+- If the change needs a file that no change may add, such as one under `testdata`, lock
+  that file too, and name in `mustPass` the repository's own tests that need it. Here, a
+  new type of event is one of those: it needs a golden event in
+  `internal/event/testdata`.
 - Keep tests that need a service (a database, NATS) out of `mustPass` unless
   the check provides it, with `-env` locally or in CI.
 - Name, under each done-when clause, the must-pass tests that check it.
@@ -1092,7 +1104,7 @@ Each finding comes with a one-line suggested fix:
 | `takes-a-place` | yes | A version written against a change adds a test file where the repository has another one, whose tests would go away. |
 | `same-family` | yes | A lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
-| `no-build-on-base` | no | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. |
+| `no-build-on-base` | only if a name is there twice | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. If the tests declare a name that the package has already, no hand-in can pass, and the finding names the files. |
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake, or it had some of those skip. |
 | `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, or writes test results itself. |
@@ -2188,6 +2200,15 @@ agent. The desk refuses a spec that would leave nobody to lock it. Where [the
 problem's rules lock its specs](#locks-without-a-person), it refuses one that
 they would never lock.
 
+It also refuses a version whose tests can't be in the repository together with those
+of another task of the problem. They may bring a file that the other's bring too, with
+something else in it, or declare a name that the other's declare in the same package,
+which then doesn't build. Each of the two passes a check of its own, so it would only
+show once both changes are made. The answer names the task, and the file or the names.
+What the tests of a [closed](#closing-a-task) task have is in nobody's way, nor what
+those of an item have that is made [in parts](#an-item-in-parts). Once a task is
+done, a later one may bring another version of its files.
+
 #### Publishing from CI
 
 A CI job can be the house agent. Its platform signs a token for it, and the
@@ -3027,9 +3048,10 @@ own, or files under `testdata`, in `tests.files`. A test that fails without the
 change too is named in `mustPass`, and may be named under a clause. One that passes
 without it is left out there, since it then has to keep passing, like every other
 test of a package under test: the change broke what worked. The desk refuses a version
-that does anything else, one against a change that no longer counts or that a release
-took, and a second one while another agent's waits for the checker or has shown
-something already. `desk_read` takes it as `spec` and `files`, and a terminal so:
+that does anything else, one whose tests [clash with another task's](#publishing-tasks),
+one against a change that no longer counts or that a release took, and a second one
+while another agent's waits for the checker or has shown something already. `desk_read`
+takes it as `spec` and `files`, and a terminal so:
 
 ```sh
 flyerbase problems pin -spec read/t5/task.yaml       # puts the new files' hashes in

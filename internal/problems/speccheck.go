@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -570,6 +571,12 @@ func (b baseRuns) mustPass() ([]BaseTest, []Finding) {
 					Fix:    fmt.Sprintf("Make %s check the behavior the task adds, or take it out of mustPass.", name)})
 			case rs[0] == "build-failed" && !unbuilt[ip]:
 				unbuilt[ip] = true
+				if twice := b.twice(ip); twice != "" {
+					out = append(out, Finding{Kind: FindNoBuildOnBase, Blocks: true, Subject: m.Package,
+						Detail: fmt.Sprintf("The tests of %s don't build, whatever a hand-in does: %s.", m.Package, twice),
+						Fix:    "Give what the locked tests declare names that nothing else in the package has, such as ones that begin with the task's."})
+					continue
+				}
 				out = append(out, Finding{Kind: FindNoBuildOnBase, Subject: m.Package,
 					Detail: fmt.Sprintf("The tests of %s don't build on the base%s. That is right if the task has to add what they lack, and else no hand-in can pass.", m.Package, b.buildError(ip)),
 					Fix:    "If the task adds it, name it in the brief, so that every hand-in calls it what the tests do. If not, fix the test file."})
@@ -586,15 +593,35 @@ func (b baseRuns) mustPass() ([]BaseTest, []Finding) {
 // buildError is the first error of the build of ip's tests in the first
 // run, after a colon, or empty if go gave none.
 func (b baseRuns) buildError(ip string) string {
-	run := b.runs[0].run
-	if p := run.pkgs[ip]; p != nil && run.builds[p.failedBuild] != nil {
-		for line := range strings.Lines(run.builds[p.failedBuild].String()) {
-			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
-				return ": " + oneLine(line)
-			}
+	for line := range strings.Lines(b.build(ip)) {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			return ": " + oneLine(line)
 		}
 	}
 	return ""
+}
+
+// build is what go said in the first run when it couldn't build ip's tests.
+func (b baseRuns) build(ip string) string {
+	run := b.runs[0].run
+	if p := run.pkgs[ip]; p != nil && run.builds[p.failedBuild] != nil {
+		return run.builds[p.failedBuild].String()
+	}
+	return ""
+}
+
+// redeclared is what go says of a name that two files of a package declare: where the
+// second one is, the name, and where the first one is.
+var redeclared = regexp.MustCompile(`(?m)^(.+?):\d+(?::\d+)?: (\S+) redeclared in this block\n\t(.+?):\d+(?::\d+)?: other declaration of `)
+
+// twice says which names ip and its tests declare twice, and where, or nothing if there is
+// no such name. A test of the repository, or of another task, can have the name already.
+func (b baseRuns) twice(ip string) string {
+	var out []string
+	for _, m := range redeclared.FindAllStringSubmatch(b.build(ip), maxNoted) {
+		out = append(out, fmt.Sprintf("%s declares %s, and so does %s", m[1], m[2], m[3]))
+	}
+	return strings.Join(out, "; ")
 }
 
 // others finds the tests, other than must-pass ones, that flake or fail on
@@ -643,9 +670,13 @@ func (b baseRuns) others() []Finding {
 					Detail: fmt.Sprintf("%s is a locked test that fails on the base but isn't in mustPass, so every hand-in has to make it pass all the same.", subject),
 					Fix:    fmt.Sprintf("Add %s to mustPass, or make it pass on the base.", name)})
 			case rs[0] == "fail" || (!musts[ip] && (rs[0] == "missing" || rs[0] == "timeout")):
+				leave := fmt.Sprintf("leave %s out of keepPassing", rel)
+				if musts[ip] {
+					leave = "put the must-pass tests of that package in another one"
+				}
 				out = append(out, Finding{Kind: FindBaseFails, Blocks: true, Subject: subject,
 					Detail: fmt.Sprintf("%s %s on the base, so no hand-in can keep it passing.", subject, resultText(rs[0])),
-					Fix:    fmt.Sprintf("Fix %s on the base first, or leave %s out of keepPassing.", name, rel)})
+					Fix:    fmt.Sprintf("If what the task asks for makes %s pass, add it to mustPass. Otherwise fix it on the base first, or %s.", name, leave)})
 			}
 		}
 	}
