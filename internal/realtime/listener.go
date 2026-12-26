@@ -204,9 +204,38 @@ func (l *listener) diff(old map[string]item, seq uint64) []Change {
 	return out
 }
 
-// apply folds one log event into the view and returns the changes the
-// client should see.
-func (l *listener) apply(ctx context.Context, m logMsg) ([]Change, error) {
+// apply folds the events of one step into the view and returns the changes
+// the client should see: how the view differs after all of them.
+func (l *listener) apply(ctx context.Context, ms []logMsg) ([]Change, error) {
+	if len(ms) == 1 {
+		return l.applyEvent(ctx, ms[0])
+	}
+	old := l.snapshotOfWindow()
+	byPath := map[string]Change{} // the last change an event made to its document
+	for _, m := range ms {
+		changes, err := l.applyEvent(ctx, m)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range changes {
+			if c.EventID != "" {
+				byPath[c.Path] = c
+			}
+		}
+	}
+	changes := l.diff(old, ms[len(ms)-1].seq)
+	for i := range changes {
+		c := &changes[i]
+		if by, ok := byPath[c.Path]; ok && by.Type == Removed == (c.Type == Removed) {
+			c.Version, c.EventID, c.TransactionID = by.Version, by.EventID, by.TransactionID
+		}
+	}
+	return changes, nil
+}
+
+// applyEvent folds one log event into the view and returns the changes it
+// makes.
+func (l *listener) applyEvent(ctx context.Context, m logMsg) ([]Change, error) {
 	seq := m.seq
 	if l.reflected(seq) {
 		return nil, nil
