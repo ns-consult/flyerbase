@@ -1152,7 +1152,7 @@ func TestDeskRunTakesTooLong(t *testing.T) {
 	w.app()
 	w.gives(desk.WorkAttack)
 	for _, c := range []struct{ limit, exits, took string }{{"0", "130", "2h0m"}, {"1000", "0", "2h0m; 500 of 1,000 by now"}} { // it has said nothing yet of what it took
-		m := w.runs("-pieces", "1", "-tokens", c.limit, "--", w.script(isTried(step(1, 1500))+"trap 'exit "+c.exits+"' INT\n"+untilItGoes))
+		m := w.runs("-pieces", "1", "-tokens", c.limit, "--", w.script(isTried(step(1, 500))+"trap 'exit "+c.exits+"' INT\n"+untilItGoes))
 		appears(t, m.begins(), "began")
 		m.passes(2 * time.Hour)
 		m.saysThat("The agent was stopped, since it was at it for 2h0m (" + c.took + "). " + m.elsewhere(15*time.Minute) + unread)
