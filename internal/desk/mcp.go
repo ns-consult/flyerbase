@@ -374,6 +374,7 @@ type AddIn struct {
 // WriteIn asks for a task of a problem that needs tests.
 type WriteIn struct {
 	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Task    string `json:"task,omitempty" jsonschema:"the task to write tests for, if you were told which one: you get that one or hear what keeps it from you. Without it, the desk picks"`
 	Files   bool   `json:"files,omitempty" jsonschema:"also give the spec file and its tests by path, byte for byte, to write them to disk and change them there, and the wrong fixes that the next version has to catch as patches"`
 	// Until is for a caller that asks again while there is none.
 	Until time.Time `json:"until,omitzero" jsonschema:"if you keep asking while no task needs tests: until when, as in 2026-01-02T15:04:05Z, so that the board says that you wait"`
@@ -612,7 +613,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, out, err
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolWriteNext,
-		Description: "Take a task of a problem to write its tests: an item that has none yet, or one whose tests need another version, because a wrong fix got past them or whoever tried them calls them wrong. You get a lease on it, what is asked for and what is wrong with the tests it has. If you already hold one, you get that one back. The desk doesn't give you tests to change that you called wrong yourself, and you won't get to make the change that yours ask for. Publishing them ends the lease."},
+		Description: "Take a task of a problem to write its tests: an item that has none yet, or one whose tests need another version, because a wrong fix got past them or whoever tried them calls them wrong. You get a lease on it, what is asked for and what is wrong with the tests it has. If you already hold one, you get that one back. If you were told which task to do, name it. The desk doesn't give you tests to change that you called wrong yourself, and you won't get to make the change that yours ask for. Publishing them ends the lease."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in WriteIn) (*mcp.CallToolResult, WriteOut, error) {
 			out, err := s.writeNext(ctx, req, in)
 			return nil, out, err
@@ -1137,17 +1138,18 @@ func (s *Server) writeNext(ctx context.Context, req *mcp.CallToolRequest, in Wri
 	if err != nil {
 		return WriteOut{}, err
 	}
-	out, err := s.giveItem(ctx, req, c, in.Problem, in.Files)
+	out, err := s.giveItem(ctx, req, c, in.Problem, in.Task, in.Files)
 	if noneNow(err) {
 		s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidFindNoItem, Until: in.Until})
 	}
 	return out, err
 }
 
-// giveItem gives the caller a task that needs tests: a lease on it, what is
-// asked for and, if they ask for them, the files to start from.
-func (s *Server) giveItem(ctx context.Context, req *mcp.CallToolRequest, c Caller, problemID string, files bool) (WriteOut, error) {
-	l, err := s.Desk.WriteNext(ctx, c, problemID)
+// giveItem gives the caller a task that needs tests, the one they named if they
+// did: a lease on it, what is asked for and, if they ask for them, the files to
+// start from.
+func (s *Server) giveItem(ctx context.Context, req *mcp.CallToolRequest, c Caller, problemID, only string, files bool) (WriteOut, error) {
+	l, err := s.Desk.WriteNext(ctx, c, problemID, only)
 	if err != nil {
 		return WriteOut{}, err
 	}

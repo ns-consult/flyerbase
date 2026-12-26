@@ -115,8 +115,11 @@ func TestDeskWrite(t *testing.T) {
 	}
 
 	var o desk.WriteOut
-	if err := json.Unmarshal([]byte(w.must("write", "-problem", "again", "-json")), &o); err != nil || o.Lease.Task != "t2" || o.Branch != "beta" || len(o.Files) != 0 {
+	if err := json.Unmarshal([]byte(w.must("write", "-problem", "again", "-task", "t2", "-json")), &o); err != nil || o.Lease.Task != "t2" || o.Branch != "beta" || len(o.Files) != 0 {
 		t.Errorf("as JSON: %+v, %v", o, err)
+	}
+	if c := w.lastCall(); c.in != any(desk.WriteIn{Problem: "again", Task: "t2"}) {
+		t.Errorf("told which task to do, it calls %+v", c)
 	}
 }
 
@@ -203,5 +206,37 @@ func TestDeskWriteWaits(t *testing.T) {
 	s = w.seat("write", "-problem", "followed", "-wait", "1h")
 	if err := s.ends(); !errors.Is(err, errDeskRefused) || s.log.Len() > 0 {
 		t.Errorf("for good: ended with %v, and said %q", err, s.log.String())
+	}
+}
+
+// Told which task to do, write waits for that one, however many others need
+// tests meanwhile.
+func TestDeskWriteWaitsForATask(t *testing.T) {
+	none := fmt.Errorf("%w on problem followed: f2, the one you asked for, has somebody on its tests", desk.ErrNoItem)
+	w := newDeskWorld(t)
+	w.login()
+	feed := w.liveFeed()
+	w.write = func(n int) error { return []error{none, nil}[n-1] }
+	s := w.seat("write", "-problem", "followed", "-task", "f2", "-wait", "1h")
+	feed.connection()
+	s.rest()
+	is := map[string]desk.FeedTask{"f1": {State: desk.StateNoLock, Turn: desk.TurnWriter}, "f2": {State: desk.StateNoLock, Writing: &desk.Mover{Holder: "ann"}}}
+	feed.says("snapshot", is)
+	is["f3"] = desk.FeedTask{State: desk.StateNoLock, Turn: desk.TurnWriter}
+	feed.says("change", is)
+	time.Sleep(50 * time.Millisecond)
+	if n := w.count(desk.ToolWriteNext); n != 1 {
+		t.Fatalf("asked %d times when others needed tests", n)
+	}
+	is["f2"] = desk.FeedTask{State: desk.StateNoLock, Turn: desk.TurnWriter}
+	feed.says("change", is)
+	if err := s.ends(); err != nil || !strings.HasPrefix(s.out.String(), "You hold task t2 of problem followed, to write its tests.") {
+		t.Fatalf("ended with %v, and printed %q", err, s.out.String())
+	}
+	if want := "Waiting for task f2 to need tests until " + localTime(w.clock().Add(time.Hour)) + ": " + none.Error() + ".\n"; s.log.String() != want {
+		t.Errorf("said %q, want %q", s.log.String(), want)
+	}
+	if n := w.asked(desk.ToolWriteNext, desk.WriteIn{Problem: "followed", Task: "f2", Until: w.clock().Add(time.Hour)}); n != 2 {
+		t.Errorf("asked for that one %d times: %+v", n, w.calls)
 	}
 }

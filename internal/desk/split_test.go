@@ -485,7 +485,7 @@ func TestYesWhileTheDeskReads(t *testing.T) {
 	const parts = "a0=in-parts " + whole + "=waiting-for-lock " + fractions + "=waiting-for-lock " + page + "=waiting-for-lock"
 	for name, does := range map[string]func(w *world, d *Desk) (got, want string, err error){
 		"asking for tests to write": func(_ *world, d *Desk) (string, string, error) {
-			l, err := d.WriteNext(context.Background(), bobsHelper.caller(), "auto")
+			l, err := d.WriteNext(context.Background(), bobsHelper.caller(), "auto", "")
 			return l.Task, whole, err
 		},
 		"the status feed": func(w *world, d *Desk) (string, string, error) {
