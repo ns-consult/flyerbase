@@ -1,0 +1,65 @@
+# From item.md, beside this file. Nobody has to lock it: the problem's rules do, once an
+# agent of another model family finds nothing more that gets past the tests
+# (docs/problems.md, "Locks without a person").
+apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: send-a-push-message-from-go
+spec:
+  problem: roadmap
+  title: "Send a push message from Go"
+  area: sdk
+  says: A Go program can send a push message to a person, a topic or a device, and ask who got it.
+  brief:
+    objective: >-
+      A program sends a push message with id, err := db.SendMessage(ctx, flyerbase.Message{...}), where db is
+      a *flyerbase.Client. Message has User, Topic and Device, of which exactly one picks who gets it, Title and
+      Body, Data (a map[string]string), Priority ("high" or "normal") and TTL, a time.Duration that says how long
+      the message is worth delivering. The API takes whole seconds, so the SDK rounds a TTL up to the next one, and
+      refuses a negative one. With the id, db.MessageReceipts(ctx, id) returns a []flyerbase.Receipt, one for each
+      device, with Device (its id), Delivered, and Error, which says why the device didn't get the message. The id
+      may have any characters: the SDK escapes it. Both calls go to the Messaging API (docs/messaging.md) at the
+      client's URL, with its token and its http.Client, as the SDK's other calls do. What the API refuses comes back
+      as an *Error.
+    doneWhen:
+    - id: target
+      text: A message reaches the devices of the person, the topic or the device that it names, with its title and text, and no others.
+      tests: [TestPushMessageTargets]
+    - id: options
+      text: Data, the priority and the time that it is worth delivering arrive as given, and nothing is made up for what wasn't given.
+      tests: [TestPushMessageOptions]
+    - id: receipts
+      text: The receipts of a message say which devices got it and which didn't, and why. A message that nobody gets has none.
+      tests: [TestPushMessageReceipts, TestPushMessageReceiptsOfAnyID, TestPushMessageDemo]
+    - id: refused
+      text: What the rules don't allow, and a message that is too large, come back as an *Error like that of the SDK's other calls. So is a message with nothing in it refused, and one with a priority or a time that can't be.
+      tests: [TestPushMessageRefused]
+    - id: one-target
+      text: A message without a target, or with more than one, is refused before anything is sent.
+      tests: [TestPushMessageOneTarget]
+    - id: alone
+      text: The SDK still imports nothing but the standard library.
+      tests: [TestPushMessageImports]
+    - id: docs
+      text: docs/sdk-go.md has an example of both calls.
+      tests: [TestPushMessageDocs]
+  base: f544dd4ab9b9a4adaec87b0330aa3e98a1562bf5
+  allowedPaths:
+  - sdk/go/flyerbase/*.go
+  - docs/sdk-go.md
+  - docs/messaging.md
+  tests:
+    files:
+    - path: sdk/go/flyerbase/push_message_test.go
+      source: testdata/push_message_test.go
+      sha256: "e26c904956833b0a1c523ce4c8a8902b5467238fe16d6cc40577795f8015c796"
+    mustPass:
+    - package: ./sdk/go/flyerbase
+      tests: [TestPushMessageTargets, TestPushMessageOptions, TestPushMessageReceipts, TestPushMessageReceiptsOfAnyID, TestPushMessageRefused, TestPushMessageOneTarget, TestPushMessageImports, TestPushMessageDocs, TestPushMessageDemo]
+    keepPassing:
+    - ./internal/messaging
+  timeout: 10m
+  demo:
+    watch: What a Go program sees when it sends a message to a topic that two phones follow, one of them long gone.
+    package: ./sdk/go/flyerbase
+    test: TestPushMessageDemo
