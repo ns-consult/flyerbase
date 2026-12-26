@@ -31,7 +31,7 @@ const usage = `usage: flyerbase <command>
   contract    compile data product contracts into chart values (flyerbase contract -h)
   rules       import Firestore Security Rules as a Cedar ruleset, check rulesets (flyerbase rules -h)
   ruleset     push a ruleset to an OCI registry and pull it back by digest (flyerbase ruleset -h)
-  problems    check a hand-in to a shared problem's task, or a task's spec before it is locked (flyerbase problems check -h)`
+  problems    check a hand-in to a shared problem's task, or a task's spec before it is locked (flyerbase problems -h)`
 
 func main() {
 	if len(os.Args) < 2 {
