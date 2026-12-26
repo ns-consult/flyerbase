@@ -1,0 +1,61 @@
+# From item.md. The tests lock by the problem's rules (docs/problems.md#locks-without-a-person).
+apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: ask-the-rules-who-may-do-what
+spec:
+  problem: roadmap
+  title: Ask your rules who may do what
+  area: rules
+  says: >-
+    You can ask your access rules on your own computer whether someone may do something, and they
+    answer yes or no and say which rule decided it.
+  brief:
+    objective: >-
+      `flyerbase rules ask -entities FILE DIR WHO ACTION WHAT` answers whether the ruleset in DIR lets WHO do ACTION to
+      WHAT, without a server. WHO and WHAT are written TYPE::ID, as in
+      `flyerbase rules ask -entities data.json rules/ User::bob get Post::shared`, and an id can hold any characters. FILE
+      has the people and documents, in the format of `flyerbase-rules diff -entities`. The answer goes to the standard
+      output and begins with the word yes or no. It names every policy that decided it, by the names that the rules
+      engine gives as its reasons, and no other. Where no policy allows it and none forbids it, the answer has the words "no policy allows".
+      It is what the rules engine decides on a request with no context but the time, reading everything else from FILE:
+      where a document points to one that isn't there, too. Both answers exit with 0. Where there is no answer, the command prints nothing to the standard output and
+      exits with an error. That is so when the ruleset or FILE doesn't know WHO, WHAT or their types, or the ruleset
+      doesn't know ACTION, and then the error names what it is. It is also so for whatever the engine refuses to decide,
+      and for a ruleset or a file that can't be read.
+    doneWhen:
+    - id: answers
+      text: The answer is the engine's, yes or no, with all the policies that decided it, or that no policy allows it.
+      tests: [TestAskRulesAnswers, TestAskRulesDemo]
+    - id: unknown
+      text: A person, a document, an action or a type that the ruleset or the file doesn't know is an error that names it.
+      tests: [TestAskRulesNamesWhatItDoesNotKnow, TestAskRulesDemo]
+    - id: gaps
+      text: Where a document points to one that isn't in the file, the answer is still the engine's.
+      tests: [TestAskRulesWithGapsInTheData]
+    - id: unreadable
+      text: A ruleset, a file or a question that can't be read, or data that doesn't fit the schema, is an error and no answer.
+      tests: [TestAskRulesRefusesWhatItCannotRead]
+  base: 2315e844f915b7dcff93ea8a6b6ee6f4fd415378
+  allowedPaths:
+  - cmd/flyerbase/rules*.go
+  - cmd/flyerbase/main.go
+  - docs/rules.md
+  tests:
+    files:
+    - path: cmd/flyerbase/rules_ask_test.go
+      source: testdata/rules_ask_test.go
+      sha256: 3aebb13d54eb681aeb4e9489388315ee1890dee74d21ba47979554982341a046
+    mustPass:
+    - package: ./cmd/flyerbase
+      tests:
+      - TestAskRulesAnswers
+      - TestAskRulesNamesWhatItDoesNotKnow
+      - TestAskRulesWithGapsInTheData
+      - TestAskRulesRefusesWhatItCannotRead
+      - TestAskRulesDemo
+  timeout: 5m
+  demo:
+    watch: Bob may read the post, and the answer names the rule that lets them. A misspelled post is an error, not a no.
+    package: ./cmd/flyerbase
+    test: TestAskRulesDemo
