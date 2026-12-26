@@ -107,7 +107,8 @@ func TestWords(t *testing.T) {
 }
 
 // An agent that is started for one piece of work is told how to go about it in the words of
-// join.txt, with the names filled in, and nothing of what it wasn't started for.
+// join.txt, with the names filled in, and nothing of what it wasn't started for. Its clone is
+// on the branch that a change starts from and goes to, so it reads of that one alone.
 func TestPieceText(t *testing.T) {
 	join, err := JoinText(JoinConfig{Desk: "https://desk.example.com", Auth: "https://auth.example.com", Lease: DefaultLease, MaxHold: DefaultMaxHold})
 	if err != nil {
@@ -115,23 +116,31 @@ func TestPieceText(t *testing.T) {
 	}
 	join = strings.NewReplacer("<problem>", "app", "<task>", "t1", "<new directory>", "/w/brief").Replace(join)
 	either := []string{"flyerbase desk heartbeat -task t1 -note ", "flyerbase desk say -problem app -task t1 -question ", "flyerbase desk release -task t1 -why "}
+	onBranch := []string{
+		"Put the task's locked tests in their places in the repository:",
+		"  flyerbase problems check -spec /w/brief/task.yaml -base origin/team/beta -head HEAD",
+		"Then push a branch and open a pull request on the problem's repository,\nagainst its branch team/beta, with this line in its body:",
+	}
 	for kind, commands := range map[string][]string{
-		WorkChange: append(either, "flyerbase problems add-tests -spec /w/brief/task.yaml", "flyerbase problems check -spec /w/brief/task.yaml -base origin/main -head HEAD",
-			"Task: problems/app/t1", "flyerbase desk handin -task t1 -pr "),
-		WorkTests: append(either, "flyerbase desk release -task t1 -parts "),
+		WorkChange: append(either, "flyerbase problems add-tests -spec /w/brief/task.yaml", "Task: problems/app/t1", "flyerbase desk handin -task t1 -pr "),
+		WorkTests:  append(either, "flyerbase desk release -task t1 -parts "),
 	} {
-		text := PieceText(kind, "app", "t1", "/w/brief")
+		text := PieceText(kind, "app", "t1", "/w/brief", "team/beta")
+		var own []string
 		for _, part := range strings.Split(strings.TrimSpace(text), "\n\n") {
 			if !strings.Contains(join, part) {
-				t.Errorf("%s: join.txt lacks %q", kind, part)
+				own = append(own, part)
 			}
+		}
+		if kind == WorkChange && !slices.Equal(own, onBranch) || kind != WorkChange && own != nil {
+			t.Errorf("%s: join.txt lacks %q", kind, own)
 		}
 		for _, want := range commands {
 			if !strings.Contains(text, "\n  "+want) {
 				t.Errorf("%s: it lacks %q:\n%s", kind, want, text)
 			}
 		}
-		for _, no := range []string{"<task>", "<problem>", "<new directory>", "{", "flyerbase desk work", "flyerbase desk login", " step "} {
+		for _, no := range []string{"<task>", "<problem>", "<new directory>", "{", "flyerbase desk work", "flyerbase desk login", " step ", "origin/main", "names a branch", "one instead"} {
 			if strings.Contains(text, no) {
 				t.Errorf("%s: it has %q:\n%s", kind, no, text)
 			}
@@ -139,7 +148,7 @@ func TestPieceText(t *testing.T) {
 	}
 	// What comes with any other kind of work says all of it.
 	for _, kind := range []string{WorkJudge, WorkAttack, WorkSplit, WorkRead} {
-		if text := PieceText(kind, "app", "t1", "/w/brief"); text != "" {
+		if text := PieceText(kind, "app", "t1", "/w/brief", "team/beta"); text != "" {
 			t.Errorf("%s: %q", kind, text)
 		}
 	}

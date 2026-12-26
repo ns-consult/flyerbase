@@ -628,7 +628,7 @@ env > ../env`), "{brief}")
 - Where the text below names a tool of the desk, such as desk_release, run the command for it: flyerbase desk release.
 ` + says.lines + `- Then end, and leave no program running. Never ask the desk for more work, whatever the text below says: another agent gets that, and starts as fresh as you did.
 `
-		if how := desk.PieceText(kind, "pilot", says.task, dir+"/brief"); how != "" {
+		if how := desk.PieceText(kind, "pilot", says.task, dir+"/brief", "main"); how != "" {
 			want += "\n# How to go about it\n\n" + strings.TrimSpace(how) + "\n"
 		}
 		if want += "\n# Your work\n\n" + work; got["brief.md"] != want {
@@ -1239,6 +1239,10 @@ func TestDeskRunAgain(t *testing.T) {
 		brief := tree(t, piece)["brief.md"]
 		if !strings.Contains(brief, "- You are in a clone of https://github.com/acme/app that is yours alone, at the newest commit of its branch "+of+". ") {
 			t.Errorf("it doesn't say that it starts from %s: %s", of, brief)
+		}
+		// Of two commands for the same check, an agent may take the first one.
+		if !strings.Contains(brief, " -base origin/"+of+" -head HEAD\n\nWhen your change passes") || of != "main" && strings.Contains(brief, "origin/main") {
+			t.Errorf("it doesn't say to check the change on %s: %s", of, brief)
 		}
 		return tree(t, piece)["agent.out"]
 	}
