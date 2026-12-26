@@ -20,7 +20,8 @@ import (
 type github struct {
 	api, token string // https://api.github.com, and the job's token
 	name       string // owner/name
-	ci         string // the file of the workflow that tests a commit, such as ci.yml
+	ci         string // the file of the workflow that tests the main branch and pull requests, such as ci.yml
+	candidates string // and of the one that the job starts
 	dry        bool   // changes nothing
 	http       *http.Client
 	calls      *int // how many it has taken
@@ -159,13 +160,13 @@ func of(runs []run, commit string) (run, result) {
 
 func (r run) failed() bool { return r.Conclusion == "failure" || r.Conclusion == "timed_out" }
 
-// runs are the CI's newest runs that fit a query, newest first.
-func (g github) runs(ctx context.Context, query url.Values) ([]run, error) {
+// runs are the newest runs of a workflow that fit a query, newest first.
+func (g github) runs(ctx context.Context, workflow string, query url.Values) ([]run, error) {
 	query.Set("per_page", "100")
 	var out struct {
 		Runs []run `json:"workflow_runs"`
 	}
-	if err := g.call(ctx, http.MethodGet, g.repo("/actions/workflows/"+url.PathEscape(g.ci)+"/runs?"+query.Encode()), nil, &out); err != nil {
+	if err := g.call(ctx, http.MethodGet, g.repo("/actions/workflows/"+url.PathEscape(workflow)+"/runs?"+query.Encode()), nil, &out); err != nil {
 		return nil, err
 	}
 	slices.SortStableFunc(out.Runs, func(x, y run) int { return cmp.Or(y.Created.Compare(x.Created), cmp.Compare(y.ID, x.ID)) })
@@ -174,7 +175,7 @@ func (g github) runs(ctx context.Context, query url.Values) ([]run, error) {
 
 // start has the CI test a branch's newest commit.
 func (g github) start(ctx context.Context, branch string) error {
-	return g.call(ctx, http.MethodPost, g.repo("/actions/workflows/"+url.PathEscape(g.ci)+"/dispatches"), map[string]any{"ref": branch}, nil)
+	return g.call(ctx, http.MethodPost, g.repo("/actions/workflows/"+url.PathEscape(g.candidates)+"/dispatches"), map[string]any{"ref": branch}, nil)
 }
 
 // retry runs the jobs of a run that failed once more.

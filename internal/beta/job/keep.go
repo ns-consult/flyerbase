@@ -104,7 +104,7 @@ func (k *keeper) wanted(ctx context.Context) (want, error) {
 // stays says why a new change stays off the branch for now, or for good if it says
 // what is broken too.
 func (k *keeper) stays(ctx context.Context, e entry) (why string, broke []string, err error) {
-	runs, err := k.gh.runs(ctx, url.Values{"head_sha": {e.Head}})
+	runs, err := k.gh.runs(ctx, k.gh.ci, url.Values{"head_sha": {e.Head}})
 	if err != nil {
 		return "", nil, err
 	}
@@ -269,7 +269,7 @@ func (k *keeper) fits(ctx context.Context, commit string) (bool, error) {
 // branch can be built on, or "". It isn't one that failed on the branch that the CI
 // tests, with nothing else on it.
 func (k *keeper) green(ctx context.Context, tested []run) (string, error) {
-	runs, err := k.gh.runs(ctx, url.Values{"branch": {k.main}, "status": {"success"}})
+	runs, err := k.gh.runs(ctx, k.gh.ci, url.Values{"branch": {k.main}, "status": {"success"}})
 	if err != nil {
 		return "", err
 	}
@@ -338,7 +338,7 @@ func (k *keeper) landed(ctx context.Context) ([]string, error) {
 // may write to the repository started count: anyone can open a pull request from a
 // branch of the same name.
 func (k *keeper) tested(ctx context.Context, branch string) ([]run, error) {
-	return k.gh.runs(ctx, url.Values{"branch": {branch}, "event": {"workflow_dispatch"}})
+	return k.gh.runs(ctx, k.gh.candidates, url.Values{"branch": {branch}, "event": {"workflow_dispatch"}})
 }
 
 // underway says whether the CI is on a line, or has said something of it that the

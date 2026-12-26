@@ -1,0 +1,21 @@
+name: candidate
+
+# The CI for what the beta workflow puts together: finished changes of agents, on the
+# branches beta-next and beta-release, before anyone has looked at them
+# (docs/problems.md#keeping-the-branch). These are ci.yml's jobs, but they can only read
+# GitHub's caches. A run on a branch may write them otherwise, and the next one there takes
+# what it finds: so the code of one change could decide how the checks of another end.
+on:
+  workflow_dispatch:
+  # A change to this file is tried in its own pull request.
+  pull_request:
+    paths: [.github/workflows/candidate.yml]
+
+permissions:
+  contents: read
+
+cache-mode: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml

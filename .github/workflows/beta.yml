@@ -6,8 +6,8 @@ name: beta
 #
 # This is the only workflow that may write to the repository while it handles what
 # agents wrote. So it runs main's own code, whatever started it, and never theirs: git
-# puts their commits together without checking them out, and the CI, which has a
-# read-only token, runs them on the branches that this pushes. A change after which a
+# puts their commits together without checking them out, and candidate.yml, which can't
+# write anything, tests them on the branches that this pushes. A change after which a
 # file in .github/ would differ from main's stays off.
 
 on:
@@ -56,7 +56,7 @@ jobs:
     timeout-minutes: 350
     permissions:
       contents: write # to push the branch and the two next to it
-      actions: write # to start the CI on those, run it again and stop it
+      actions: write # to start candidate.yml on those, run it again and stop it
       pull-requests: write # to write the release request, and close what it released
     env:
       DESK: https://console.flyer-base.com/desk
@@ -82,5 +82,5 @@ jobs:
           how=(-wait 5h)
           [ "$DRY" != true ] || how=(-dry-run)
           "$RUNNER_TEMP/flyerbase" problems beta -problem "$PROBLEM" -guest "$DESK" \
-            -markdown "$GITHUB_STEP_SUMMARY" "${how[@]}" ||
+            -candidates candidate.yml -markdown "$GITHUB_STEP_SUMMARY" "${how[@]}" ||
             echo "::warning title=It couldn't do everything::The summary of this run says what."

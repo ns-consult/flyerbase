@@ -158,8 +158,10 @@ Flags:
   -repo DIR          the clone (default .)
   -remote NAME       what the clone calls GitHub (default origin)
   -main BRANCH       the main branch (default main)
-  -ci FILE           the workflow that tests a commit (default ci.yml). It has to
-                     run on workflow_dispatch
+  -ci FILE           the workflow that tests the main branch and pull requests
+                     (default ci.yml)
+  -candidates FILE   the one that tests what this puts together, which has to run on
+                     workflow_dispatch (default: the one of -ci)
   -every DURATION    how old the branch may get while the main one moves on and
                      nothing else is new (default 6h)
   -page URL          the problem's release page, for the pull request to link to
