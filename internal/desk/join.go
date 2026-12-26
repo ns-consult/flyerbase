@@ -110,8 +110,9 @@ const joinText = joinStart + joinNote + joinCount + joinAsk + joinBack + joinPar
 // agent that is started for that and nothing else, and that never saw
 // join.txt: on a task that it holds, how to say what it does, to ask and to
 // give the task back, and how to make a change. The rest comes with the work.
-// dir is where the files are that came along.
-func PieceText(kind, problem, task, dir string) string {
+// dir is where the files are that came along, and branch the one that the
+// agent's clone is on, which its change starts from and goes to.
+func PieceText(kind, problem, task, dir, branch string) string {
 	var text string
 	switch kind {
 	case WorkChange:
@@ -120,8 +121,24 @@ func PieceText(kind, problem, task, dir string) string {
 		text = joinNote + joinAsk + joinBack + joinParts
 	}
 	return strings.NewReplacer("<problem>", problem, "<task>", task, "<new directory>", dir,
+		joinAt, "Put the task's locked tests in their places in the repository:",
+		joinOn, "-base origin/"+branch+" -head HEAD",
+		joinTo, "against its branch "+branch+", with this line in its body:",
 		"{whys}", oneOf(Whys), "{writer-whys}", oneOf(WriterWhys)).Replace(text)
 }
+
+// What joinChange says of a branch that the brief may name. PieceText names the one
+// branch that it is: of two commands for the same check, an agent may take the first.
+const (
+	joinAt = `If the brief names a branch, work on that problem collects there before it
+goes to the main one: fetch it, and start from its newest commit. Put the
+task's locked tests in their places in the repository:`
+	joinOn = `-base origin/main -head HEAD
+
+If the brief names a branch, name that one instead of main.`
+	joinTo = `against the branch that the brief names if it names one, with this line in
+its body:`
+)
 
 // joinStart is how to join, and how to ask for work.
 const joinStart = `Join the shared problems at {desk}
@@ -310,9 +327,7 @@ is a task of its own.
 // joinChange is how it makes a task's change.
 const joinChange = `6. Make a task's change
 
-If the brief names a branch, work on that problem collects there before it
-goes to the main one: fetch it, and start from its newest commit. Put the
-task's locked tests in their places in the repository:
+` + joinAt + `
 
   flyerbase problems add-tests -spec <new directory>/task.yaml
 
@@ -326,9 +341,7 @@ Before you hand in, commit your change and check it from the repository.
 This runs every gate the checker runs, but for the hidden tests, which
 only the checker has:
 
-  flyerbase problems check -spec <new directory>/task.yaml -base origin/main -head HEAD
-
-If the brief names a branch, name that one instead of main.
+  flyerbase problems check -spec <new directory>/task.yaml ` + joinOn + `
 
 When your change passes, it may name lines to read first, such as a
 comparison with a fixed value. Whoever approves your work starts there. If
@@ -336,8 +349,7 @@ one only suits the tests, change it. If no test runs one, take it out,
 unless the task needs it.
 
 Then push a branch and open a pull request on the problem's repository,
-against the branch that the brief names if it names one, with this line in
-its body:
+` + joinTo + `
 
   Task: problems/<problem>/<task>
 

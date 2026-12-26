@@ -732,7 +732,7 @@ func (r *runner) brief(u unit, o desk.WorkOut, dir, branch string) (string, erro
 	for _, l := range lines {
 		w.WriteString("- " + l + "\n")
 	}
-	if how := desk.PieceText(u.kind, printable(r.problem.ID, false), printable(u.task, false), files); how != "" {
+	if how := desk.PieceText(u.kind, printable(r.problem.ID, false), printable(u.task, false), files, printable(branch, false)); how != "" {
 		w.WriteString("\n# How to go about it\n\n" + strings.TrimSpace(how) + "\n")
 	}
 	w.WriteString("\n# Your work\n\n" + work.String())
