@@ -21,7 +21,7 @@ func TestExitCodes(t *testing.T) {
 	}{
 		"the desk answers":        {Desk, []string{"brief", "-problem", "pilot", "-task", "t1", "-guest", w.desk.URL}, 0, ""},
 		"the desk refuses":        {Desk, []string{"brief", "-problem", "gone", "-task", "t1", "-guest", w.desk.URL}, 3, "flyerbase desk: the desk refused: not allowed: no problem gone"},
-		"no such command":         {Desk, []string{"sit"}, 1, `flyerbase desk: unknown command "sit"`},
+		"no such command":         {Desk, []string{"sit"}, 1, `flyerbase desk: unknown command "sit": want ` + strings.Join(deskCommands(), ", ") + "; flyerbase desk help says what each does"},
 		"a hand-in that is wrong": {Problems, []string{"check", "-spec", spec, "-repo", repo, "-patch", "-"}, 3, "flyerbase problems: the hand-in failed"},
 		"nothing to do":           {Problems, nil, 1, "flyerbase problems: want a subcommand: check, add-tests, pin, spec-check, weak-spots, task or beta"},
 	} {

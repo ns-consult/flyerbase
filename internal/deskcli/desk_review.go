@@ -99,7 +99,7 @@ func (d *deskCLI) tookReview(o desk.ReviewOut, dir, config string, says bool) er
 		_, _ = fmt.Fprintf(d.stdout, "The %d %s in %s got past earlier versions of the spec. The checker tries %s again by itself, so write others.\n",
 			len(earlier), plural(len(earlier), "fake", "fakes"), filepath.Dir(earlier[0]), plural(len(earlier), "it", "them"))
 	}
-	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake stub:stub=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY%s\n",
+	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake hard-coded:knows-the-answers=answers.diff -fake stub:returns-nothing=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY%s\n",
 		printable(r.Problem, false), printable(r.Spec, false), config)
 	return err
 }

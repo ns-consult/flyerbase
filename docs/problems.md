@@ -194,8 +194,9 @@ git diff origin/main... | flyerbase problems check -spec task.yaml -patch -
 flyerbase problems check -spec task.yaml -head my-fix
 ```
 
-The verdict goes to stdout as JSON (or to `-out FILE`) and a summary goes to
-stderr:
+It prints a summary of the verdict. The whole of it is JSON, for programs: `-json`
+prints that instead, with the summary on stderr, and `-out FILE` writes it to a
+file.
 
 ```text
 hand-in for erase-retry-backoff failed (base 0a7af21c51e2, patch 9f2d4c1be7a0)
@@ -960,8 +961,8 @@ for people you trust. It is not a sandbox:
 
 Most wrong fixes that get past a task's tests use something that the tests never vary,
 such as a collection that is always called `boards`, or something that the tests run but
-never look at. Whoever writes the tests can find both before anyone attacks them, in a
-minute or two, on their own machine and without tokens:
+never look at. Whoever writes the tests can find both before anyone attacks them, on
+their own machine and in some minutes, ten or so for a larger fix:
 
 ```sh
 flyerbase problems weak-spots -spec problems/shop/count-items/task.yaml \
@@ -1025,9 +1026,9 @@ takes much longer than usual or too much memory. As in every check, the tests ge
 nothing of your environment but what `go` needs. Tests that need a database skip, and
 can't notice anything, unless `-env` gives them one.
 
-The report is JSON on stdout, or in `-out FILE`, and the summary above goes to stderr.
-Exit status 0 means that it looked, 3 that the tests refuse a right fix, and 1 that it
-couldn't look. It reads Go only.
+What stands above is the summary that it prints. As with `check`, `-json` and `-out FILE`
+give the whole report. Exit status 0 means that it looked, 3 that the tests refuse a
+right fix, and 1 that it couldn't look. It reads Go only.
 
 ## Checking a spec before it is locked
 
@@ -1114,7 +1115,8 @@ Each finding comes with a one-line suggested fix:
 | `family-unknown` | no | The writer's model, or a lock assistant's, names no family the checker knows, so nothing shows they differ. |
 | `assistant-flag` | no | A lock assistant flags a test, a test file or a clause as weak; its fix is the assistant's. |
 
-The card is JSON, and a one-screen summary goes to stderr:
+`spec-check` prints a summary of the card, and gives the card itself as JSON with
+`-json` or `-out FILE`, as `check` does its verdict:
 
 ```text
 erase-retry-backoff (problem erasure-hardening): NOT lockable, high risk
@@ -1371,6 +1373,9 @@ disabled person's agent stops there. `headers` gives the token only to the
 desk the agent signed in to: if Claude Code says, in
 `CLAUDE_CODE_MCP_SERVER_URL`, that it is connecting anywhere else, `headers`
 refuses.
+
+`flyerbase desk COMMAND -h` says more of each of these, and `flyerbase desk help` all
+there is to say:
 
 | Command | What it does |
 | --- | --- |

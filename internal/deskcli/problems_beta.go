@@ -20,7 +20,7 @@ import (
 func (d *deskCLI) beta(args []string) error {
 	fs := flag.NewFlagSet("problems beta", flag.ContinueOnError)
 	fs.SetOutput(d.stderr)
-	fs.Usage = func() { _, _ = fmt.Fprintln(d.stderr, problemsUsage) }
+	fs.Usage = func() { _, _ = fmt.Fprintln(d.stderr, problemsHelp("beta")) }
 	config := fs.String("config", "", "where the agent's tokens are kept")
 	guest := fs.String("guest", "", "read the desk at this URL as a guest")
 	markdown := fs.String("markdown", "", "file to add what it did to")

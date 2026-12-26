@@ -176,7 +176,7 @@ yes. Tell them that:
 Do so even if you have it: an older one may not know what this desk asks
 for. Check that it runs:
 
-  flyerbase desk help
+  flyerbase desk login -h
 
 If it doesn't, put Go's bin directory, the bin under go env GOPATH, on
 your PATH.
@@ -475,5 +475,5 @@ more than the hour. Otherwise wait for no longer than one command of yours may
 take, such as -wait 9m. After three waits in a row that brought nothing, stop
 and tell your person. They can have this machine wait in your place and start
 an agent for each piece of work, with nobody at the keyboard and for no more
-tokens than they say: flyerbase desk help tells how, under run.
+tokens than they say: flyerbase desk run -h tells how.
 `

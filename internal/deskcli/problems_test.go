@@ -146,8 +146,19 @@ func TestProblemsPinCmd(t *testing.T) {
 func TestProblemsCheckCmd(t *testing.T) {
 	repo, spec := problemsFixture(t)
 
+	// Whoever reads along gets the summary alone.
 	var out, errb bytes.Buffer
-	err := problemsCmd([]string{"check", "-spec", spec, "-repo", repo, "-patch", "-", "-runner", "ci"}, strings.NewReader(diffFor("2 * n")), &out, &errb)
+	err := problemsCmd([]string{"check", "-spec", spec, "-repo", repo, "-patch", "-"}, strings.NewReader(diffFor("2 * n")), &out, &errb)
+	const summary = "%s\n  apply         passed\n  scope         passed: a pull request also has to bring these locked tests along: calc/double_test.go\n" +
+		"  dependencies  passed\n  must-pass     passed\n  keep-passing  passed\n  rerun         passed\n  The tests run its one new statement.\n"
+	first, _, _ := strings.Cut(out.String(), "\n")
+	if err != nil || !strings.HasPrefix(first, "hand-in for fix-double passed (base ") || out.String() != fmt.Sprintf(summary, first) || errb.Len() != 0 {
+		t.Fatalf("%v, stdout %q, stderr %q", err, out.String(), errb.String())
+	}
+
+	// With -json, programs get all of it.
+	out.Reset()
+	err = problemsCmd([]string{"check", "-spec", spec, "-repo", repo, "-patch", "-", "-runner", "ci", "-json"}, strings.NewReader(diffFor("2 * n")), &out, &errb)
 	if err != nil {
 		t.Fatal(err, errb.String())
 	}
@@ -155,18 +166,17 @@ func TestProblemsCheckCmd(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &v); err != nil {
 		t.Fatal(err, out.String())
 	}
-	if !v.Passed || v.Task != "fix-double" || v.Runner.Kind != "ci" {
+	if !v.Passed || v.Task != "fix-double" || v.Runner.Kind != "ci" || v.Coverage == nil || *v.Coverage != (problems.Coverage{Statements: 1, Run: 1}) {
 		t.Fatalf("verdict %+v", v)
 	}
-	if !strings.Contains(errb.String(), "hand-in for fix-double passed") || !strings.Contains(errb.String(), "must-pass     passed") ||
-		!strings.HasSuffix(errb.String(), "\n  The tests run its one new statement.\n") || v.Coverage == nil || *v.Coverage != (problems.Coverage{Statements: 1, Run: 1}) {
+	if errb.String() != fmt.Sprintf(summary, first) {
 		t.Errorf("summary %q", errb.String())
 	}
 
 	// One with a special case passes too, and the summary says where to look.
 	out.Reset()
 	errb.Reset()
-	err = problemsCmd([]string{"check", "-spec", spec, "-repo", repo, "-patch", "-"}, strings.NewReader(diffFor("map[bool]int{true: 2 * n}[n != 900]")), &out, &errb)
+	err = problemsCmd([]string{"check", "-spec", spec, "-repo", repo, "-patch", "-", "-json"}, strings.NewReader(diffFor("map[bool]int{true: 2 * n}[n != 900]")), &out, &errb)
 	if err != nil || !strings.Contains(errb.String(), "\n  calc/calc.go:3  compares with 900\n      func Double(n int) int { return") ||
 		!strings.Contains(out.String(), `"why": "compares with 900"`) {
 		t.Errorf("a special case: %v, summary %q, verdict %s", err, errb.String(), out.String())
@@ -184,11 +194,14 @@ func TestProblemsCheckCmd(t *testing.T) {
 		t.Fatalf("wrong fix: %v", err)
 	}
 	b, err := os.ReadFile(verdict)
-	if err != nil || json.Unmarshal(b, &v) != nil || v.Passed || out.Len() != 0 {
-		t.Fatalf("verdict file %s: %v, stdout %q", b, err, out.String())
+	if err != nil || json.Unmarshal(b, &v) != nil || v.Passed {
+		t.Fatalf("verdict file %s: %v", b, err)
 	}
-	if !strings.Contains(errb.String(), "must-pass     failed: ./calc TestDouble failed") {
-		t.Errorf("summary %q", errb.String())
+	first, _, _ = strings.Cut(out.String(), "\n")
+	const failed = "%s\n  apply         passed\n  scope         passed: a pull request also has to bring these locked tests along: calc/double_test.go\n" +
+		"  dependencies  passed\n  must-pass     failed: ./calc TestDouble failed\n  keep-passing  passed\n"
+	if !strings.HasPrefix(first, "hand-in for fix-double failed (base ") || out.String() != fmt.Sprintf(failed, first) || errb.Len() != 0 {
+		t.Errorf("stdout %q, stderr %q", out.String(), errb.String())
 	}
 }
 
@@ -204,10 +217,10 @@ func TestProblemsAddTestsCmd(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	run := func(args ...string) (string, string, error) {
-		var out, errb bytes.Buffer
-		err := problemsCmd(append(args, "-spec", spec, "-repo", repo), nil, &out, &errb)
-		return out.String(), errb.String(), err
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		err := problemsCmd(append(args, "-spec", spec, "-repo", repo), nil, &out, io.Discard)
+		return out.String(), err
 	}
 	git("checkout", "-q", "-b", "fix")
 	if err := os.WriteFile(filepath.Join(repo, "calc", "calc.go"), []byte("package calc\n\nfunc Double(n int) int { return 2 * n }\n"), 0o644); err != nil {
@@ -216,7 +229,7 @@ func TestProblemsAddTestsCmd(t *testing.T) {
 	git("commit", "-q", "-am", "Double doubles")
 	const missing = "\n  scope         failed: leaves out these locked tests, which have to be merged with the change: calc/double_test.go; " +
 		"flyerbase problems add-tests puts the locked tests in their places\n"
-	if _, summary, err := run("check", "-base", "main", "-head", "fix"); !errors.Is(err, errHandInFailed) || !strings.Contains(summary, missing) {
+	if summary, err := run("check", "-base", "main", "-head", "fix"); !errors.Is(err, errHandInFailed) || !strings.Contains(summary, missing) {
 		t.Fatalf("a commit without the tests: %v, %q", err, summary)
 	}
 	patch := filepath.Join(t.TempDir(), "fix.diff")
@@ -225,20 +238,20 @@ func TestProblemsAddTestsCmd(t *testing.T) {
 	}
 	summary := filepath.Join(t.TempDir(), "summary.md")
 	const also = "a pull request also has to bring these locked tests along: calc/double_test.go"
-	if _, printed, err := run("check", "-base", "main", "-patch", patch, "-markdown", summary); err != nil || !strings.Contains(printed, "\n  scope         passed: "+also+"\n") {
+	if printed, err := run("check", "-base", "main", "-patch", patch, "-markdown", summary); err != nil || !strings.Contains(printed, "\n  scope         passed: "+also+"\n") {
 		t.Fatalf("a diff without the tests: %v, %q", err, printed)
 	}
 	if b, err := os.ReadFile(summary); err != nil || !strings.Contains(string(b), "\n| scope | ✅ passed: `"+also+"` |\n") || !strings.Contains(string(b), "\n| apply | ✅ passed |\n") {
 		t.Errorf("the summary for a diff without the tests: %v, %q", err, b)
 	}
 
-	out, _, err := run("add-tests")
+	out, err := run("add-tests")
 	if err != nil || out != "The locked tests are in their places. Commit them with your change, as they are:\n  calc/double_test.go\n" {
 		t.Fatalf("add-tests: %v, %q", err, out)
 	}
 	git("add", "-A")
 	git("commit", "-q", "-m", "Its tests")
-	if _, summary, err := run("check", "-base", "main", "-head", "fix"); err != nil || !strings.Contains(summary, "\n  scope         passed\n") {
+	if summary, err := run("check", "-base", "main", "-head", "fix"); err != nil || !strings.Contains(summary, "\n  scope         passed\n") {
 		t.Fatalf("with the tests: %v, %q", err, summary)
 	}
 
@@ -256,7 +269,7 @@ func TestProblemsAddTestsCmd(t *testing.T) {
 		if err := os.WriteFile(spec, []byte(before+c.files+"    mustPass:\n"+after), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if out, _, err := run("add-tests"); err != nil || out != c.want {
+		if out, err := run("add-tests"); err != nil || out != c.want {
 			t.Errorf("%s: %v, %q", c.name, err, out)
 		}
 	}
@@ -278,7 +291,7 @@ func TestProblemsCmdUsage(t *testing.T) {
 		{[]string{"check", "-spec", spec, "-head", "main", "-env", "NOEQUALS"}, "not K=V"},
 		{[]string{"check", "-spec", spec, "-head", "main", "extra"}, "unexpected arguments"},
 		{[]string{"check", "-spec", spec, "-repo", repo, "-head", "no-such-branch"}, "no-such-branch"},
-		{[]string{"check", "-spec", spec, "-head", "main", "-annotate"}, "give -out"},
+		{[]string{"check", "-spec", spec, "-head", "main", "-annotate", "-json"}, "give -out"},
 		{[]string{"task", "extra"}, `unexpected argument "extra"`},
 		{[]string{"task", "-guest", "https://desk.example.com"}, "-guest and -dir go together"},
 		{[]string{"task", "-dir", "new"}, "-guest and -dir go together"},
@@ -305,6 +318,7 @@ func TestProblemsCmdUsage(t *testing.T) {
 func TestProblemsCheckCmdForCI(t *testing.T) {
 	repo, spec := problemsFixture(t)
 	dir := t.TempDir()
+	var says string // what goes to stderr
 	run := func(diff string, extra ...string) (string, string, error) {
 		t.Helper()
 		summary := filepath.Join(dir, "summary.md")
@@ -322,12 +336,14 @@ func TestProblemsCheckCmdForCI(t *testing.T) {
 		if !strings.HasPrefix(string(b), "earlier steps\n") {
 			t.Fatalf("the summary replaced what earlier steps wrote: %q", b)
 		}
+		says = errb.String()
 		return string(b), out.String(), err
 	}
 
 	md, out, err := run(diffFor("2 * n"))
-	if err != nil || !strings.Contains(md, "### Hand-in for `fix-double` passed") || !strings.Contains(md, "\nThe tests run its one new statement.\n") || out != "" {
-		t.Fatalf("pass: %v, summary %q, stdout %q", err, md, out)
+	if err != nil || !strings.Contains(md, "### Hand-in for `fix-double` passed") || !strings.Contains(md, "\nThe tests run its one new statement.\n") ||
+		out != "" || !strings.HasPrefix(says, "hand-in for fix-double passed") {
+		t.Fatalf("pass: %v, summary %q, stdout %q, stderr %q", err, md, out, says)
 	}
 
 	// One that passed has a notice beside each line that a reviewer reads
@@ -423,7 +439,7 @@ func TestProblemsSpecCheckCmd(t *testing.T) {
 	}
 
 	var out, errb bytes.Buffer
-	if err := problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-fake", stub, "-runs", "2"}, nil, &out, &errb); err != nil {
+	if err := problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-fake", stub, "-runs", "2", "-json"}, nil, &out, &errb); err != nil {
 		t.Fatal(err, errb.String())
 	}
 	var card problems.Card
@@ -447,11 +463,11 @@ func TestProblemsSpecCheckCmd(t *testing.T) {
 		t.Fatalf("a fake got through: %v", err)
 	}
 	b, err := os.ReadFile(file)
-	if err != nil || json.Unmarshal(b, &card) != nil || card.Lockable || out.Len() != 0 || card.Findings[0].Kind != problems.FindFakePasses {
-		t.Fatalf("card file %s: %v, stdout %q", b, err, out.String())
+	if err != nil || json.Unmarshal(b, &card) != nil || card.Lockable || card.Findings[0].Kind != problems.FindFakePasses {
+		t.Fatalf("card file %s: %v", b, err)
 	}
-	if !strings.Contains(errb.String(), "BLOCKS Fake "+hard+" passes every gate") {
-		t.Errorf("summary %q", errb.String())
+	if out.String() != card.Summary() || !strings.Contains(out.String(), "BLOCKS Fake "+hard+" passes every gate") || errb.Len() != 0 {
+		t.Errorf("stdout %q, stderr %q", out.String(), errb.String())
 	}
 
 	notJSON, otherSpec := filepath.Join(dir, "attack.txt"), filepath.Join(dir, "other.json")
@@ -508,7 +524,7 @@ func TestProblemsSpecCheckAgainst(t *testing.T) {
 	check := func(ref string) (card problems.Card, says string, err error) {
 		t.Helper()
 		var out, errb bytes.Buffer
-		if err = problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-base", "main", "-runs", "1", "-against", ref}, nil, &out, &errb); err != nil && !errors.Is(err, errNotLockable) {
+		if err = problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-base", "main", "-runs", "1", "-against", ref, "-json"}, nil, &out, &errb); err != nil && !errors.Is(err, errNotLockable) {
 			return card, errb.String(), err
 		}
 		if err := json.Unmarshal(out.Bytes(), &card); err != nil {
@@ -551,23 +567,28 @@ func TestProblemsWeakSpotsCmd(t *testing.T) {
 	}
 	var report weakspots.Report
 	b, err := os.ReadFile(file)
-	if err != nil || json.Unmarshal(b, &report) != nil || out.Len() != 0 {
-		t.Fatalf("report file %s: %v, stdout %q", b, err, out.String())
+	if err != nil || json.Unmarshal(b, &report) != nil {
+		t.Fatalf("report file %s: %v", b, err)
+	}
+	// It says a lot about the right fix, which nobody else may see yet.
+	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the report file: %v, %v", fi.Mode(), err)
 	}
 	if len(report.Same) != 1 || report.Same[0].Func != "Double" || report.Same[0].Is != "always 4" || report.Tried == 0 || len(report.Mistakes) != 0 {
 		t.Errorf("report %+v", report)
 	}
-	for _, want := range []string{"checking " + right + " ...\n", "n: always 4", "the tests notice each one"} {
-		if !strings.Contains(errb.String(), want) {
-			t.Errorf("no %q in\n%s", want, errb.String())
-		}
+	if out.String() != report.Summary() || !strings.Contains(out.String(), "n: always 4") || !strings.Contains(out.String(), "the tests notice each one") {
+		t.Errorf("stdout %q", out.String())
+	}
+	if at := errb.String(); !strings.HasPrefix(at, "checking "+right+" ...\n") || !strings.HasSuffix(at, " ...\n\n") {
+		t.Errorf("what it is at: %q", at)
 	}
 
-	// Without -out, the report goes to stdout, also when a right fix is
+	// With -json, the report goes to stdout, also when a right fix is
 	// refused.
 	out.Reset()
 	errb.Reset()
-	err = problemsCmd([]string{"weak-spots", "-spec", spec, "-repo", repo, "-fix", right, "-fix", wrong}, nil, &out, &errb)
+	err = problemsCmd([]string{"weak-spots", "-spec", spec, "-repo", repo, "-fix", right, "-fix", wrong, "-json"}, nil, &out, &errb)
 	if !errors.Is(err, errFixRefused) || json.Unmarshal(out.Bytes(), &report) != nil || report.Accepted() {
 		t.Errorf("a refused fix: %v, %s", err, out.String())
 	}
@@ -651,7 +672,7 @@ func TestProblemsCheckHoldout(t *testing.T) {
 	check := func(body string, extra ...string) (problems.Verdict, string, error) {
 		t.Helper()
 		var out, errb bytes.Buffer
-		args := append([]string{"check", "-spec", spec, "-repo", repo, "-patch", "-"}, extra...)
+		args := append([]string{"check", "-spec", spec, "-repo", repo, "-patch", "-", "-json"}, extra...)
 		err := problemsCmd(args, strings.NewReader(diffFor(body)), &out, &errb)
 		var v problems.Verdict
 		if jerr := json.Unmarshal(out.Bytes(), &v); jerr != nil && err == nil {
@@ -749,7 +770,7 @@ func TestProblemsSpecCheckAttack(t *testing.T) {
 		Fakes: []problems.AttackFake{{Name: "doubles-zero", Kind: problems.FakeStub, Patch: diffFor("0")}},
 	})
 	var out, errb bytes.Buffer
-	if err := problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-attack", first, "-attack", second, "-runs", "1"}, nil, &out, &errb); err != nil {
+	if err := problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-attack", first, "-attack", second, "-runs", "1", "-json"}, nil, &out, &errb); err != nil {
 		t.Fatal(err, errb.String())
 	}
 	var card problems.Card
