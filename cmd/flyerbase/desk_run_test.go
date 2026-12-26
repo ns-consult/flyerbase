@@ -565,7 +565,7 @@ func TestDeskRunBrief(t *testing.T) {
 { echo "$PWD"; git rev-parse HEAD; git status --porcelain --branch; git config remote.origin.url; command -v flyerbase; echo "$1"; } > ../where
 env > ../env`), "{brief}")
 	const (
-		held = "- Your lease on the task is kept for as long as you work. Send a heartbeat only to say what you are doing.\n"
+		held = "- The lease on your task is kept for you, so run no flyerbase desk heartbeat -keep, and send no heartbeat every minute or two, whatever the text below says.\n"
 		push = "- Push nothing, and open no pull request.\n"
 		give = " If you can't do that, give the task back and say why: whoever gets it next reads that.\n"
 		skip = " If you can't do that, end without it, and another agent gets the work.\n"

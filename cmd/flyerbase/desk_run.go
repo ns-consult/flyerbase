@@ -708,7 +708,7 @@ func (r *runner) brief(u unit, o desk.WorkOut, dir, branch string) (string, erro
 	}
 	var lines []string
 	if u.lease.Task != "" {
-		lines = append(lines, "Your lease on the task is kept for as long as you work. Send a heartbeat only to say what you are doing.")
+		lines = append(lines, "The lease on your task is kept for you, so run no flyerbase desk heartbeat -keep, and send no heartbeat every minute or two, whatever the text below says.")
 	}
 	if u.kind != desk.WorkChange {
 		lines = append(lines, "Push nothing, and open no pull request.")
