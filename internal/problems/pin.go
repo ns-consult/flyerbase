@@ -2,8 +2,8 @@ package problems
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -15,9 +15,11 @@ import (
 )
 
 // Pin puts the hash of each test file that a spec names into its spec file, for
-// whoever is still writing them, and leaves everything else in it as it is. It
-// says which ones it had to change. The rest of the spec needn't be right yet.
-func Pin(file string) ([]string, error) {
+// whoever is still writing them, and leaves everything else in it as it is. Where a
+// test file takes the place of one that the repository has, that one's hash goes there
+// too: base is the commit to look at, or else the spec's own base, or HEAD. It says
+// which hashes it had to change. The rest of the spec needn't be right yet.
+func (c Checker) Pin(ctx context.Context, repo, base, file string) ([]string, error) {
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
@@ -26,20 +28,32 @@ func Pin(file string) ([]string, error) {
 	if err := yaml.Unmarshal(b, &doc); err != nil {
 		return nil, fmt.Errorf("%w %s: %w", ErrSpec, file, err)
 	}
-	files := &doc
+	spec := &doc
 	if len(doc.Content) > 0 {
-		files = doc.Content[0]
+		spec = doc.Content[0]
 	}
-	for _, name := range []string{"spec", "tests", "files"} {
-		files = fieldOf(files, name)
-	}
+	spec = fieldOf(spec, "spec")
+	files := fieldOf(fieldOf(spec, "tests"), "files")
 	if files == nil || files.Kind != yaml.SequenceNode || len(files.Content) == 0 {
 		return nil, fmt.Errorf("%w %s: spec.tests.files names no test files to pin", ErrSpec, file)
 	}
+	if own := fieldOf(spec, "base"); base == "" && own != nil {
+		base = own.Value
+	}
+	type pin struct {
+		value *yaml.Node
+		hash  string
+	}
+	var pins []pin
 	var pinned []string
-	for i := len(files.Content) - 1; i >= 0; i-- { // the last one first, so that the others stay where they are
+	for i, f := range files.Content {
 		wrong := func(err error) error { return fmt.Errorf("%w %s: spec.tests.files[%d]: %w", ErrSpec, file, i, err) }
-		source := fieldOf(files.Content[i], "source")
+		put := func(value *yaml.Node, content []byte, what string) {
+			if hash := sha256Of(content); value.Value != hash {
+				pins, pinned = append(pins, pin{value, hash}), append(pinned, what)
+			}
+		}
+		source, sum := fieldOf(f, "source"), fieldOf(f, "sha256")
 		if source == nil {
 			return nil, wrong(errors.New("it has no source: say where the test file is, relative to the spec file"))
 		}
@@ -50,24 +64,51 @@ func Pin(file string) ([]string, error) {
 		if err != nil {
 			return nil, wrong(err)
 		}
-		sum := sha256.Sum256(test)
-		hash := hex.EncodeToString(sum[:])
-		pin := fieldOf(files.Content[i], "sha256")
-		switch {
-		case pin == nil:
+		if sum == nil {
 			return nil, wrong(errors.New("it has no sha256: add one, with nothing in it"))
-		case pin.Value == hash:
-			continue
 		}
-		if b, err = putPin(b, pin, hash); err != nil {
-			return nil, wrong(err)
+		put(sum, test, source.Value)
+		if was := fieldOf(f, "replaces"); was != nil {
+			p := ""
+			if at := fieldOf(f, "path"); at != nil {
+				p = at.Value
+			}
+			there, err := c.toReplace(ctx, repo, firstOf(base, "HEAD"), p)
+			if err != nil {
+				return nil, wrong(fmt.Errorf("replaces: %w", err))
+			}
+			put(was, there, p+" as the repository has it")
 		}
-		pinned = slices.Insert(pinned, 0, source.Value)
 	}
-	if len(pinned) == 0 {
+	// The last one first, so that the others stay where they are.
+	slices.SortFunc(pins, func(x, y pin) int {
+		return cmp.Or(cmp.Compare(y.value.Line, x.value.Line), cmp.Compare(y.value.Column, x.value.Column))
+	})
+	for _, p := range pins {
+		if b, err = putPin(b, p.value, p.hash); err != nil {
+			return nil, fmt.Errorf("%w %s: %w", ErrSpec, file, err)
+		}
+	}
+	if len(pins) == 0 {
 		return nil, nil
 	}
 	return pinned, os.WriteFile(file, b, 0o644)
+}
+
+// toReplace is the file that a commit of repo has at p.
+func (c Checker) toReplace(ctx context.Context, repo, rev, p string) ([]byte, error) {
+	if err := checkRepoPath(p); err != nil {
+		return nil, fmt.Errorf("path: %w", err)
+	}
+	commit, err := c.commit(ctx, repo, rev)
+	if err != nil {
+		return nil, fmt.Errorf("%s is %w", rev, err)
+	}
+	f, err := c.fileAt(ctx, repo, commit, p)
+	if err == nil && (f.gone || f.other) {
+		err = fmt.Errorf("the repository has no file at %s at commit %s", p, short(commit))
+	}
+	return f.content, err
 }
 
 // fieldOf is the value of a YAML mapping's field, or nil. Anything else than a

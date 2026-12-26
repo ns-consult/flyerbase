@@ -21,7 +21,7 @@ const (
 	MaxRuns     = 10
 )
 
-// Kinds of finding on a lock card. The first eight block the lock; the rest
+// Kinds of finding on a lock card. The first nine block the lock; the rest
 // are for the person confirming it to weigh.
 const (
 	FindNoSuchTest     = "no-such-test"
@@ -32,6 +32,7 @@ const (
 	FindRerunDiffers   = "rerun-differs"
 	FindFakePasses     = "fake-passes"
 	FindSameFamily     = "same-family"
+	FindTakesPlace     = "takes-a-place"
 	FindSkipsOnBase    = "skips-on-base"
 	FindNoBuildOnBase  = "no-build-on-base"
 	FindUnlistedTest   = "unlisted-test"
@@ -45,10 +46,12 @@ const (
 	FindFamilyUnknown  = "family-unknown"
 	FindDemoSilent     = "demo-prints-nothing"
 	FindAssistantFlag  = "assistant-flag"
-	// The last two block the lock too, and only of a version that was written
+	FindChangesTests   = "changes-tests"
+	// This one blocks the lock unless the spec says which tests go away, and why.
+	FindDropsTests = "drops-tests"
+	// The last one blocks the lock too, and only of a version that was written
 	// against a change.
 	FindShowsNothing = "shows-nothing"
-	FindTakesPlace   = "takes-a-place"
 )
 
 // againstRuns is how often a spec check runs the tests on the change that the
@@ -397,7 +400,7 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 
 // laterFindings are the kinds of finding only FinishCard makes.
 var laterFindings = []string{FindNoFakes, FindFakePasses, FindFakeUntested, FindFakeMustPass,
-	FindSameFamily, FindFamilyUnknown, FindAssistantFlag, FindShowsNothing, FindTakesPlace}
+	FindSameFamily, FindFamilyUnknown, FindAssistantFlag, FindShowsNothing, FindTakesPlace, FindDropsTests, FindChangesTests}
 
 // FinishCard is the last step of a spec check: it makes the lock card
 // from SpecBase's card and each fake's verdict, in the order FakesToRun
@@ -423,7 +426,7 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 	if err != nil {
 		return nil, err
 	}
-	_, digests, err := in.Spec.lockedFiles()
+	locked, digests, err := in.Spec.lockedFiles()
 	if err != nil {
 		return nil, err
 	}
@@ -489,23 +492,22 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 			findings = append(findings, *f)
 		}
 	}
+	taken, err := c.replaced(ctx, repo, commit, in.Spec, locked)
+	if err != nil {
+		return nil, err
+	}
+	stays := in.Spec.declared(locked)
+	for _, r := range taken {
+		found := r.findings(stays)
+		if in.Against != nil && r.Replaces == "" {
+			found[0].Fix = "Put the tests that this version adds in a file of a name that nothing has yet."
+		}
+		findings = append(findings, found...)
+	}
 	if in.Against != nil {
-		runs := verdicts[len(fakes):]
 		var f *Finding
-		if card.Against, f = judgeAgainst(*in.Against, runs); f != nil {
+		if card.Against, f = judgeAgainst(*in.Against, verdicts[len(fakes):]); f != nil {
 			findings = append(findings, *f)
-		}
-		taken, err := c.takesPlace(ctx, repo, commit, in.Spec)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range taken {
-			if slices.ContainsFunc(runs[0].Patch.Changed, func(ch Change) bool { return ch.Path == p }) {
-				continue // the version before did, and the change brought it along
-			}
-			findings = append(findings, Finding{Kind: FindTakesPlace, Blocks: true, Subject: p,
-				Detail: fmt.Sprintf("%s would take the place of a file that the repository has. Whatever tests are in that one would go away with it.", p),
-				Fix:    "Put the tests that this version adds in a file of a name that nothing has yet."})
 		}
 	}
 	findings = append(findings, card.assistantFindings()...)

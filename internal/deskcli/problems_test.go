@@ -104,10 +104,10 @@ func diffFor(body string) string {
 // pin puts the hashes of a spec's tests into its file, and says what else keeps
 // the desk from taking it.
 func TestProblemsPinCmd(t *testing.T) {
-	_, spec := problemsFixture(t)
-	pin := func() (string, error) {
+	repo, spec := problemsFixture(t)
+	pin := func(more ...string) (string, error) {
 		var out, errb bytes.Buffer
-		err := problemsCmd([]string{"pin", "-spec", spec}, nil, &out, &errb)
+		err := problemsCmd(append([]string{"pin", "-spec", spec}, more...), nil, &out, &errb)
 		return out.String(), err
 	}
 	const pinned, same = "The spec now has the hash of:\n  tests/double_test.go\n", "The spec has the hashes of its tests as they are.\n"
@@ -128,6 +128,33 @@ func TestProblemsPinCmd(t *testing.T) {
 		t.Error(err)
 	} else if _, _, err := l.Version(); err != nil {
 		t.Errorf("the desk wouldn't take it: %v", err)
+	}
+
+	// A test that takes the place of one that the repository has pins that one too.
+	theirs := "package calc\n\nimport \"testing\"\n\nfunc TestHalf(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(repo, "calc", "double_test.go"), []byte(theirs), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "half")
+	replaces := strings.Replace(cliSpecToPin("pilot"), "      sha256: ", "      replaces:\n      sha256: ", 1)
+	is(replaces)
+	if out, err := pin("-repo", repo); err != nil || out != pinned+"  calc/double_test.go as the repository has it\n" {
+		t.Errorf("in the place of a file: %v, %q", err, out)
+	}
+	h := sha256.Sum256([]byte(theirs))
+	if l, err := problems.Load(spec); err != nil || l.Spec.Tests.Files[0].Replaces != hex.EncodeToString(h[:]) {
+		t.Errorf("in the place of a file, the spec has %+v, %v", l.Spec.Tests.Files, err)
+	}
+	is(replaces)
+	if out, err := pin("-repo", repo, "-base", "HEAD~1"); err == nil || !strings.Contains(err.Error(), "replaces: the repository has no file at calc/double_test.go at commit ") || out != "" {
+		t.Errorf("before the file was there: %v, %q", err, out)
 	}
 
 	// One that isn't right yet has the hashes all the same.
@@ -254,6 +281,22 @@ func TestProblemsAddTestsCmd(t *testing.T) {
 	if summary, err := run("check", "-base", "main", "-head", "fix"); err != nil || !strings.Contains(summary, "\n  scope         passed\n") {
 		t.Fatalf("with the tests: %v, %q", err, summary)
 	}
+
+	// Whoever starts from a file that has come there since the tests were locked hears of
+	// it before they do the work.
+	git("checkout", "-q", "-b", "later", "main")
+	if err := os.WriteFile(filepath.Join(repo, "calc", "double_test.go"), []byte("package calc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "Another one")
+	if out, err := run("add-tests"); err != nil || out != "The locked tests are in their places. Commit them with your change, as they are:\n  calc/double_test.go\n"+
+		"\nThe newest commit here has something else than these tests were written to take the place of:\n  calc/double_test.go\n"+
+		"If that is an earlier version of the task's tests, all is well. If it is the repository's own, the check refuses\n"+
+		"every change, since it would go away: give the task back with spec_seems_wrong.\n" {
+		t.Errorf("over another file: %v, %q", err, out)
+	}
+	git("checkout", "-q", "-f", "fix")
 
 	b, err := os.ReadFile(spec)
 	if err != nil {

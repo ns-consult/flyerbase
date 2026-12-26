@@ -42,6 +42,10 @@ spec:
     - path: DIRECTORY/NAME_test.go
       source: testdata/NAME_test.go
       sha256: SHA256
+      # Only for a file that takes the place of one that the repository has: the sha256 of
+      # that one, which pin puts here too, and the tests of it that go away, if any do.
+      # replaces: SHA256
+      # drops: {tests: [TestNAME], why: WHY}
     # These fail on the base, and pass once the task is done. A subtest is TestNAME/subtest.
     # Each check runs every test of these packages a few times, and the others have to go on
     # passing.

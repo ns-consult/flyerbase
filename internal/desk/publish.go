@@ -174,6 +174,7 @@ func (p problem) drafts(c Caller) error {
 // would say so until the second one gets there, when its change is made already.
 func (b *board) clashes(mine problems.TestFiles) error {
 	var why []string
+	ours := false // both change a file of the repository's own
 	locks := newestLocks(b.locks)
 	for _, id := range slices.Sorted(maps.Keys(b.tasks)) {
 		status := str(b.tasks[id].Data, "status")
@@ -191,6 +192,7 @@ func (b *board) clashes(mine problems.TestFiles) error {
 			// a later task may change it.
 			if same := mine.SameFiles(theirs); len(same) > 0 && status == "open" {
 				found = append(found, fmt.Sprintf("those of %s bring %s too, with something else in it", id, clip(strings.Join(same, ", "))))
+				ours = ours || slices.ContainsFunc(mine.Spec.Tests.Files, func(f problems.LockedFile) bool { return f.Replaces != "" && slices.Contains(same, f.Path) })
 			}
 			same := mine.SameNames(theirs)
 			for _, dir := range slices.Sorted(maps.Keys(same)) {
@@ -206,7 +208,11 @@ func (b *board) clashes(mine problems.TestFiles) error {
 	if len(why) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: %s. Name each test file after its task, and begin the names of what it declares with the task's too", ErrClash, strings.Join(why, "; "))
+	how := "Name each test file after its task, and begin the names of what it declares with the task's too"
+	if ours {
+		how += ". Only one task at a time can change a test file that the repository has: if yours has to, it needs that other task to be merged first"
+	}
+	return fmt.Errorf("%w: %s. %s", ErrClash, strings.Join(why, "; "), how)
 }
 
 // versions finds a task's spec version with the hash: newest is its id if

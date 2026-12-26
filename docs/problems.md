@@ -70,7 +70,7 @@ spec:
 | `spec.allowedPaths` | The only paths a hand-in may change. Slash-separated globs where `*` matches within one segment and a `**` segment matches any number of directories. |
 | `spec.protectedPaths` | Paths no hand-in may change, on top of the defaults below. |
 | `spec.allowDependencies` | The modules and packages a hand-in may add to a `go.mod` or a `package.json`, or change the version of: a name, or `name/...` for the name and everything under it, such as `golang.org/x/...` or `@types/...`. By default a hand-in changes no dependency. |
-| `spec.tests.files` | The locked test files: where each goes in the repository (`path`), where its locked content lives relative to the spec file (`source`), and its `sha256`, which `flyerbase problems pin -spec FILE` puts there. Keep the sources in a `testdata` directory, which `go build ./...` and `go test ./...` skip: the tests fail until the task is done. |
+| `spec.tests.files` | The locked test files: where each goes in the repository (`path`), where its locked content lives relative to the spec file (`source`), and its `sha256`, which `flyerbase problems pin -spec FILE` puts there. Keep the sources in a `testdata` directory, which `go build ./...` and `go test ./...` skip: the tests fail until the task is done. One that [takes the place of a file that the repository has](#a-test-file-that-the-repository-has-already) says so with `replaces` and `drops`. |
 | `spec.tests.mustPass` | Tests that must report passed, by package. A subtest is `TestName/subtest`. |
 | `spec.tests.keepPassing` | Package patterns, such as `./internal/erasure/...`, whose tests must keep passing. The must-pass packages are always tested in full. |
 | `spec.tests.holdout` | The sha256 of the task's [holdout](#holdouts): hidden tests that live outside the repository. |
@@ -251,6 +251,52 @@ every pull request for its task red. Put them in their places and run the linter
 before anyone locks the spec. In this repository, CI does so with the tasks in
 `problems/`.
 
+### A test file that the repository has already
+
+A locked test goes over whatever is at its path. If that is one of the repository's own
+test files, its tests would be gone, and nobody would hear of it. So the spec has to say
+that it wants that, and of which file:
+
+```yaml
+tests:
+  files:
+  - path: internal/board/board_test.go
+    source: testdata/board_test.go
+    sha256: 9f2d…
+    replaces: 1c04…      # the sha256 of the repository's file, which pin puts here
+    drops:
+      tests: [TestOpensAtNoon]
+      why: The board has no opening hours any more.
+```
+
+- **`replaces`** is the hash of the file that this one takes the place of. Write
+  `replaces:` with nothing behind it, and `flyerbase problems pin -spec FILE` fills it in,
+  from the clone that you run it in. It takes the spec's `base`, or `-base REV`.
+- **`drops`** names the tests of that file which no locked file in its directory has any
+  more, with why, in a sentence. Leave it out if they are all still there.
+
+Most tasks need neither: their tests go into files of their own. A task needs it when it
+changes what one of the repository's own tests checks. A change that is right can't pass
+that test, and may not touch it either. Lock its file too then: start from it as it is,
+have the one test ask for what the task asks for, and keep the others.
+
+What comes of it:
+
+- **[The spec check](#checking-a-spec-before-it-is-locked)** keeps a version from being
+  locked that would take the place of a file without saying so, or that leaves out a test
+  and doesn't name it. It also says which of the old tests the new file has in another
+  form.
+- **The scope gate** fails a hand-in if its base has something else at a locked test's
+  path than the spec was written for. Somebody may have added a test to that file on the
+  main branch since the task's tests were locked, and the change would take it away. No
+  hand-in can mend that, so the gate says to give the task back
+  ([`spec_seems_wrong`](#giving-a-task-back)), for tests that start from what is there now.
+  `flyerbase problems add-tests` says so too, before anyone does the work.
+- **Whoever approves the change** reads which tests go away with it, and why: in [the
+  release request](#keeping-the-branch) and in [`desk_changes`](#what-a-release-would-bring).
+  So do the agents that [attack the tests](#the-lock-assistant) and [read the
+  change](#another-agent-reads-each-change).
+
 ## Hand-ins as pull requests
 
 A hand-in is a pull request with a line in its body that names the task:
@@ -331,7 +377,9 @@ it.
    changes something.
 2. **scope**: every changed path is allowed and none is protected, the hand-in
    adds no symlink and changes no submodule, and the locked tests
-   [come along](#the-locked-tests-come-along) as they were locked. Nothing the
+   [come along](#the-locked-tests-come-along) as they were locked. Where they go, the
+   base has nothing yet, or has the same, or the file that the spec has them [take the
+   place of](#a-test-file-that-the-repository-has-already). Nothing the
    hand-in brought has run yet.
 3. **dependencies**: in each `go.mod` the hand-in changes, it adds or changes
    no requirement, replacement or exclusion of a module the spec's
@@ -949,6 +997,9 @@ for people you trust. It is not a sandbox:
 - Run what the repository's CI runs, its linter above all, on a right change with the
   tests in their places. The checker runs only tests, and once the tests are locked, no
   change can mend them.
+- If a right change can't pass one of the repository's own tests, because that one checks
+  what the task changes, lock its file too, and [say
+  so](#a-test-file-that-the-repository-has-already).
 - If the change needs a file that no change may add, such as one under `testdata`, lock
   that file too, and name in `mustPass` the repository's own tests that need it. Here, a
   new type of event is one of those: it needs a golden event in
@@ -1102,11 +1153,13 @@ Each finding comes with a one-line suggested fix:
 | `rerun-differs` | yes | A test or package comes out another way when the checker makes every test fail as its last step. |
 | `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the tests once and not a second time. |
 | `shows-nothing` | yes | The change that the version was written [against](#an-objection-with-a-test) passes its tests, fails them only some of the time, or doesn't build with them. |
-| `takes-a-place` | yes | A version written against a change adds a test file where the repository has another one, whose tests would go away. |
+| `takes-a-place` | yes | A locked file would take the place of one that the repository has, and the spec doesn't say so with [`replaces`](#a-test-file-that-the-repository-has-already), or says it of another one, such as an earlier version of it. |
+| `drops-tests` | unless the spec says so | A test of a file that a locked one takes the place of is in none of the locked files. It blocks when the spec's [`drops`](#a-test-file-that-the-repository-has-already) doesn't name it, or names one that is still there. |
 | `same-family` | yes | A lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
 | `no-build-on-base` | only if a name is there twice | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. If the tests declare a name that the package has already, no hand-in can pass, and the finding names the files. |
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
+| `changes-tests` | no | A locked file takes the place of one that the repository has, and has some of its tests in another form. It names them, so that somebody looks at what they checked before. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake, or it had some of those skip. |
 | `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, or writes test results itself. |
 | `no-fakes` | no | No fakes were tried. |
@@ -2210,6 +2263,9 @@ of another task of the problem. They may bring a file that the other's bring too
 something else in it, or declare a name that the other's declare in the same package,
 which then doesn't build. Each of the two passes a check of its own, so it would only
 show once both changes are made. The answer names the task, and the file or the names.
+So two open tasks can't both change [a test file that the repository
+has](#a-test-file-that-the-repository-has-already): the second one needs the first to be
+merged.
 What the tests of a [closed](#closing-a-task) task have is in nobody's way, nor what
 those of an item have that is made [in parts](#an-item-in-parts). Once a task is
 done, a later one may bring another version of its files.
@@ -2725,7 +2781,8 @@ release or a revert there, when the two conflict, and when nothing is on it,
 which takes no test. Otherwise it follows once it is 6 hours old.
 
 **The release request** has a box for each change. It says what the change is for,
-shows it [before and after](#showing-what-a-change-does), names the wrong fixes that
+shows it [before and after](#showing-what-a-change-does), names the tests that [go
+away](#a-test-file-that-the-repository-has-already) with it and the wrong fixes that
 its tests are known to miss, and says what [an agent
 found](#another-agent-reads-each-change) that read it. It links to the CI's run on exactly
 what it brings, because GitHub
@@ -2862,6 +2919,9 @@ Each change has:
   changes that a release takes can tell;
 - the locked `tests` that it passed, and the wrong fixes that they are known to
   let through (`gap`);
+- the repository's own tests that [go away with
+  it](#a-test-file-that-the-repository-has-already) (`drops`): for each file its `path`,
+  the `tests`, and `why`;
 - how much of its new code the tests run (`coverage`), and
   [where a review starts](#what-a-reviewer-reads-first) (`readFirst`);
 - what [agents found that read it](#another-agent-reads-each-change) (`readings`).

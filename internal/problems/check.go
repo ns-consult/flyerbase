@@ -214,6 +214,14 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	if len(altered) > 0 || len(left) > 0 && in.PullRequest {
 		bad = append(bad, "flyerbase problems add-tests puts the locked tests in their places")
 	}
+	changed, err := c.changedSince(ctx, work, v.Base, in.Spec, locked)
+	if err != nil {
+		return nil, err
+	}
+	if len(changed) > 0 {
+		bad = append(bad, fmt.Sprintf("the repository has changed at %s since the task's locked tests were written, and they would undo that: "+
+			"no change to the code can mend it, so give the task back with spec_seems_wrong, for tests that start from what is there now", strings.Join(changed, ", ")))
+	}
 	if len(bad) > 0 {
 		v.add(Gate{Name: GateScope, Detail: strings.Join(bad, "; ")})
 		return v, nil
@@ -470,20 +478,24 @@ func (l Loaded) lockedPaths() []string {
 
 // AddTests puts the spec's locked tests in their places in the repository
 // that dir is in, over whatever is there, and returns their paths. A
-// contributor starts from them, and hands them in with the change.
-func (c Checker) AddTests(ctx context.Context, dir string, spec Loaded) ([]string, error) {
+// contributor starts from them, and hands them in with the change. changed are
+// those of the paths where the newest commit has something else than what the
+// tests were written to take the place of. A check refuses every hand-in to the
+// task if that is the repository's own, and not an earlier version of the tests.
+func (c Checker) AddTests(ctx context.Context, dir string, spec Loaded) (paths, changed []string, err error) {
 	locked, _, err := spec.lockedFiles()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	top, err := c.git(ctx, dir, nil, "rev-parse", "--show-toplevel")
+	out, err := c.git(ctx, dir, nil, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := writeLocked(strings.TrimRight(string(top), "\r\n"), spec, locked); err != nil {
-		return nil, err
+	top := strings.TrimRight(string(out), "\r\n")
+	if changed, err = c.changedSince(ctx, top, "HEAD", spec, locked); err != nil {
+		return nil, nil, err
 	}
-	return spec.lockedPaths(), nil
+	return spec.lockedPaths(), changed, writeLocked(top, spec, locked)
 }
 
 // writeLocked copies the locked tests into work, over whatever is there.

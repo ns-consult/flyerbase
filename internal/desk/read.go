@@ -360,6 +360,9 @@ func (r ToRead) Render() string {
 		}
 		fmt.Fprintf(&w, "- %s: %s\n", p.Where(), indent(p.Why))
 	}
+	for _, d := range c.Drops {
+		line("Tests of the repository that go away", fmt.Sprintf("%s in %s. %s", strings.Join(d.Tests, ", "), d.Path, d.Why))
+	}
 	if c.Gap != nil {
 		var names []string
 		for _, f := range c.Gap.Fakes {
@@ -373,7 +376,7 @@ func (r ToRead) Render() string {
 		w.WriteString("\n")
 	}
 	for _, f := range s.Tests.Files {
-		fmt.Fprintf(&w, "\nLocked test %s, which is in the change as %s:\n%s", f.Source, f.Path, b.Files[f.Source])
+		fmt.Fprintf(&w, "\nLocked test %s, which is in the change as %s:\n%s", f.Source, placeOf(f), b.Files[f.Source])
 		if !strings.HasSuffix(b.Files[f.Source], "\n") {
 			w.WriteString("\n")
 		}
@@ -387,7 +390,7 @@ func (r ToRead) Render() string {
 // ReadThen is what an agent does with a change to read.
 const ReadThen = `You read a finished change for the person who decides whether it goes out. It passed every test already, so look for what those don't see.
 1. Get the change: in a clone of the repository that the brief names, run git fetch origin with the two commits from the brief, the one that passed and the one that it was checked on top of. git diff with three dots between them, the older one first, shows what it changes. Read the code around that too, and what calls it.
-2. Ask three things. Does it do what the task asks for, also where the tests don't look? Does it get something wrong that a wrong fix in the brief does? Those are known to pass the tests. Does it break or change anything else that people or other code go by?
+2. Ask three things. Does it do what the task asks for, also where the tests don't look? Does it get something wrong that a wrong fix in the brief does? Those are known to pass the tests. Does it break or change anything else that people or other code go by? If the brief says that a locked test takes the place of one that the repository has, look in the diff at what that one checked and nothing checks now.
 3. Try what you doubt, in a copy of your own, with a test that you write there. It is somebody else's code, so read it before you run it.
 4. If something is wrong and a Go test can show it, get that test ready to go with what you say. Take the task's spec and its tests as the desk sends them with the change. Put your test into a _test.go file of its own, beside the others that the spec locks, and add that file to the spec, and nothing else but your tests. If your test fails without the change too, name it in mustPass. If it passes there, the change broke what worked, so leave it out: then it is one that has to keep passing. Your test may ask only for what the task asks for, so that every right change passes it.
 5. Call desk_read with the hand-in and what you found, in a few plain sentences for a person who won't read the code: what you looked at, what you tried and what came of it. Set objects only if the change doesn't do what the task asks for, or breaks something, and say how to see that. How it is written is no objection. Send your test along in spec and files, if you have one: the checker runs it on the change, and what came of it stands beside your objection. If you couldn't find something out, say so.

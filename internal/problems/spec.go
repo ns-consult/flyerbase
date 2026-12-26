@@ -156,6 +156,19 @@ type LockedFile struct {
 	Source string `json:"source"`
 	// SHA256 is the hex sha256 of Source, pinned when the spec is locked.
 	SHA256 string `json:"sha256"`
+	// Replaces is the file that the repository has at Path, by its hex sha256, if
+	// this one takes its place. Nothing else may be there: whatever somebody put
+	// into it that the spec's writer hasn't seen would be gone.
+	Replaces string `json:"replaces,omitempty"`
+	// Drops are the tests of that file that this task takes away.
+	Drops *Dropped `json:"drops,omitempty"`
+}
+
+// Dropped are tests of the repository's own that go away with a task, and why, in a
+// sentence for whoever approves its change.
+type Dropped struct {
+	Tests []string `json:"tests"`
+	Why   string   `json:"why"`
 }
 
 // PackageTests are tests in one package that must report passed.
@@ -279,6 +292,9 @@ func (l *Loaded) validate() error {
 		if !hexRE.MatchString(f.SHA256) {
 			return fmt.Errorf("spec.tests.files[%d].sha256 must be 64 lowercase hex digits", i)
 		}
+		if err := f.checkPlace(); err != nil {
+			return fmt.Errorf("spec.tests.files[%d].%w", i, err)
+		}
 	}
 	if len(s.Tests.MustPass) == 0 {
 		return errors.New("spec.tests.mustPass is empty, so nothing would have to start passing")
@@ -321,6 +337,30 @@ func (l *Loaded) validate() error {
 		l.Timeout = d
 	}
 	return nil
+}
+
+// checkPlace checks what the spec says of the file whose place f takes.
+func (f LockedFile) checkPlace() error {
+	switch {
+	case f.Replaces != "" && !hexRE.MatchString(f.Replaces):
+		return errors.New("replaces must be 64 lowercase hex digits: the sha256 of the file that the repository has there")
+	case f.Replaces != "" && f.Replaces == f.SHA256:
+		return errors.New("replaces is the file's own hash: leave it out if the file stays as it is")
+	case f.Drops == nil:
+		return nil
+	case f.Replaces == "":
+		return errors.New("drops names tests of the file that this one replaces, and there is no replaces")
+	case len(f.Drops.Tests) == 0:
+		return errors.New("drops names no tests")
+	case f.Drops.Why == "":
+		return errors.New("drops.why is empty: say in a sentence why they go away")
+	}
+	for i, n := range f.Drops.Tests {
+		if !isTest(n) || slices.Contains(f.Drops.Tests[:i], n) {
+			return fmt.Errorf("drops.tests[%d]: %q isn't the name of another whole test", i, n)
+		}
+	}
+	return checkField("drops.why", f.Drops.Why, MaxSays)
 }
 
 // Allowed reports whether a hand-in may change path p at all.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -104,9 +105,11 @@ func TestLoadValid(t *testing.T) {
 	task.Spec.Timeout = ""
 	task.Spec.Title, task.Spec.Says = strings.Repeat("é", MaxTitle), strings.Repeat("é", MaxSays)
 	task.Spec.Demo = &Demo{Watch: strings.Repeat("é", MaxSays), Package: "./calc", Test: "TestAdd"}
+	task.Spec.Tests.Files[0].Replaces = sum("package calc\n")
+	task.Spec.Tests.Files[0].Drops = &Dropped{Tests: []string{"TestSub", "FuzzSub", "ExampleSub", "BenchmarkSub", "TestMain"}, Why: strings.Repeat("é", MaxSays)}
 	l, err = Load(writeSpec(t, task, nil))
-	if err != nil || l.Timeout != DefaultTimeout || *l.Spec.Demo != *task.Spec.Demo {
-		t.Fatalf("default timeout and the longest texts: %v, %v", l.Timeout, err)
+	if err != nil || l.Timeout != DefaultTimeout || *l.Spec.Demo != *task.Spec.Demo || !reflect.DeepEqual(l.Spec.Tests.Files, task.Spec.Tests.Files) {
+		t.Fatalf("default timeout and the longest texts: %v, %+v, %v", l.Timeout, l.Spec.Tests.Files, err)
 	}
 }
 
@@ -153,6 +156,25 @@ func TestLoadRefuses(t *testing.T) {
 		"clause names a non-test": func(x *Task) { x.Spec.Brief.DoneWhen[0].Tests = []string{"Add"} },
 		"bad dependency":          func(x *Task) { x.Spec.AllowDependencies = []string{"golang.org/x/... and more"} },
 		"short holdout pin":       func(x *Task) { x.Spec.Tests.Holdout = "abc" },
+	}
+	takes := sum("package calc\n")
+	drops := func(why string, tests ...string) *Dropped { return &Dropped{Tests: tests, Why: why} }
+	for name, c := range map[string]struct {
+		replaces string
+		drops    *Dropped
+	}{
+		"replaces a short sha":  {replaces: "abc"},
+		"replaces itself":       {replaces: sum(lockedAdd)},
+		"drops from no file":    {drops: drops("It is wrong.", "TestSub")},
+		"drops no test":         {replaces: takes, drops: drops("It is wrong.")},
+		"drops without a word":  {replaces: takes, drops: drops("", "TestSub")},
+		"drops two lines":       {replaces: takes, drops: drops("It is\nwrong.", "TestSub")},
+		"drops a long story":    {replaces: takes, drops: drops(strings.Repeat("é", MaxSays+1), "TestSub")},
+		"drops a subtest":       {replaces: takes, drops: drops("It is wrong.", "TestSub/zero")},
+		"drops what is no test": {replaces: takes, drops: drops("It is wrong.", "TestSub", "sub")},
+		"drops a test twice":    {replaces: takes, drops: drops("It is wrong.", "TestSub", "TestSub")},
+	} {
+		cases[name] = func(x *Task) { x.Spec.Tests.Files[0].Replaces, x.Spec.Tests.Files[0].Drops = c.replaces, c.drops }
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

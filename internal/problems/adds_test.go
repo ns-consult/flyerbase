@@ -84,6 +84,10 @@ func TestAddsTo(t *testing.T) {
 			task.Spec.Tests.MustPass = []PackageTests{{Package: "./report", Tests: []string{"TestAdd"}}}
 			task.Spec.Demo = nil
 		}, "spec.demo has to stay as it is in the version that it adds to"},
+		"a file in another's place": {func(task *Task) { task.Spec.Tests.Files[0].Replaces = sum("other") },
+			"calc/add_test.go has to stay in spec.tests.files as it is; put more tests in a file of their own"},
+		"a file in the place of the repository's": {func(task *Task) { task.Spec.Tests.Files[len(task.Spec.Tests.Files)-1].Replaces = sum("theirs") },
+			"calc/more_test.go takes the place of a file that the repository has; put more tests in a file of their own"},
 		"nothing keeps passing": {func(task *Task) { task.Spec.Tests.KeepPassing = []string{"./calc"} }, "./... has to stay in spec.tests.keepPassing"},
 	} {
 		l := read(func(task *Task) {
@@ -95,6 +99,23 @@ func TestAddsTo(t *testing.T) {
 		if err := l.AddsTo(was); !errors.Is(err, ErrNotAdded) || err.Error() != "it changes more than it adds: "+c.want {
 			t.Errorf("%s: %v\nwant %s", name, err, c.want)
 		}
+	}
+	// What the version before said of a file whose place it takes stays as well.
+	takes := func(why string, edit func(*Task)) Loaded {
+		return read(func(task *Task) {
+			f := &task.Spec.Tests.Files[0]
+			f.Replaces, f.Drops = sum("theirs"), &Dropped{Tests: []string{"TestSub"}, Why: why}
+			if edit != nil {
+				edit(task)
+			}
+		})
+	}
+	if err := takes("Nobody subtracts.", add).AddsTo(takes("Nobody subtracts.", nil)); err != nil {
+		t.Errorf("a file in the place of the repository's, as before: %v", err)
+	}
+	if err := takes("It is wrong.", add).AddsTo(takes("Nobody subtracts.", nil)); err == nil ||
+		err.Error() != "it changes more than it adds: calc/add_test.go has to stay in spec.tests.files as it is; put more tests in a file of their own" {
+		t.Errorf("another reason why a test goes: %v", err)
 	}
 	// A must-pass test that goes, where there is no demo to go with it.
 	plain := func(edit func(*Task)) Loaded {
