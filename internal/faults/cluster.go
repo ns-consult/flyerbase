@@ -29,6 +29,7 @@ import (
 // persistent volume would.
 type Cluster struct {
 	t     testing.TB
+	name  string
 	mu    sync.Mutex
 	nodes []*node
 }
@@ -50,6 +51,9 @@ func NewCluster(t testing.TB, n int) *Cluster {
 			name: fmt.Sprintf("n%d", i), clientPort: freePort(t), clusterPort: freePort(t), dir: t.TempDir(),
 		})
 	}
+	// Another test process may have picked one of these ports too. Clusters of
+	// different names refuse each other's nodes; two of one name would join.
+	c.name = fmt.Sprintf("faults-%d-%d", os.Getpid(), c.nodes[0].clusterPort)
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Add(1)
@@ -114,7 +118,7 @@ func (c *Cluster) options(n *node) *server.Options {
 		return o
 	}
 	o.Cluster = server.ClusterOpts{
-		Name: "faults", Host: "127.0.0.1", Port: n.clusterPort, NoAdvertise: true,
+		Name: c.name, Host: "127.0.0.1", Port: n.clusterPort, NoAdvertise: true,
 		ConnectRetries: 120,
 	}
 	o.Routes = server.RoutesFromStr(strings.Join(routes, ","))
@@ -127,6 +131,9 @@ func (c *Cluster) Size() int { return len(c.nodes) }
 // Addr is node i's client address (host:port); it does not change across
 // restarts.
 func (c *Cluster) Addr(i int) string { return fmt.Sprintf("127.0.0.1:%d", c.nodes[i].clientPort) }
+
+// Dir is node i's store directory; it does not change across restarts.
+func (c *Cluster) Dir(i int) string { return c.nodes[i].dir }
 
 // URLs is a client URL list of every node, for connections that bypass any
 // proxy (setup and final checks).
@@ -229,13 +236,15 @@ func (c *Cluster) RestartAll() {
 }
 
 // Connect opens a client connection straight to the cluster (no proxy) and
-// closes it when the test ends.
+// closes it when the test ends. It is for setup and final checks, so a request
+// without a deadline waits as long for its answer as the cluster may take on a
+// busy machine: the client's own limit is 5 seconds.
 func (c *Cluster) Connect(t testing.TB) (*nats.Conn, jetstream.JetStream) {
 	t.Helper()
-	return connect(t, c.URLs())
+	return connect(t, c.URLs(), jetstream.WithDefaultTimeout(30*time.Second))
 }
 
-func connect(t testing.TB, urls string) (*nats.Conn, jetstream.JetStream) {
+func connect(t testing.TB, urls string, opts ...jetstream.JetStreamOpt) (*nats.Conn, jetstream.JetStream) {
 	t.Helper()
 	nc, err := nats.Connect(urls,
 		nats.MaxReconnects(-1), nats.ReconnectWait(25*time.Millisecond),
@@ -247,7 +256,7 @@ func connect(t testing.TB, urls string) (*nats.Conn, jetstream.JetStream) {
 		t.Fatal(err)
 	}
 	t.Cleanup(nc.Close)
-	js, err := jetstream.New(nc)
+	js, err := jetstream.New(nc, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
