@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -30,6 +31,9 @@ var (
 	// ErrRulesDont means that the problem's rules, which lock its specs, never
 	// lock this one.
 	ErrRulesDont = errors.New("the rules wouldn't lock it")
+	// ErrClash means that the repository can't have the version's tests beside
+	// those of another task.
+	ErrClash = errors.New("its tests can't be there together with another task's")
 )
 
 // Published is a spec version on the desk.
@@ -122,6 +126,13 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 	if err := p.drafts(c); err != nil {
 		return Published{}, err
 	}
+	b, err := d.board(ctx, p)
+	if err != nil {
+		return Published{}, err
+	}
+	if err := b.clashes(problems.TestFiles{Loaded: l, Files: files}); err != nil {
+		return Published{}, err
+	}
 	if !known {
 		if err := d.addTask(ctx, as, c, out, l); err != nil {
 			return Published{}, err
@@ -156,6 +167,46 @@ func (p problem) drafts(c Caller) error {
 		return fmt.Errorf("%w: agent %s's token names no revision, so its spec couldn't say which model drafted it", ErrNotAllowed, c.Agent)
 	}
 	return nil
+}
+
+// clashes refuses a version whose tests can't be in the repository together with those
+// of the problem's other tasks. Each version passes a check of its own, so nothing else
+// would say so until the second one gets there, when its change is made already.
+func (b *board) clashes(mine problems.TestFiles) error {
+	var why []string
+	locks := newestLocks(b.locks)
+	for _, id := range slices.Sorted(maps.Keys(b.tasks)) {
+		status := str(b.tasks[id].Data, "status")
+		if id == mine.Metadata.Name || status == "closed" || b.inParts(id) {
+			continue // nobody makes the change that its tests would come with
+		}
+		for _, spec := range []dataapi.Doc{b.newest[id], b.specs[str(locks[id].Data, "spec")]} {
+			l, err := problems.Parse(SpecFile, []byte(str(spec.Data, "body")))
+			if err != nil {
+				continue // the task has no such version
+			}
+			var found []string
+			theirs := problems.TestFiles{Loaded: l, Files: filesOf(spec)}
+			// A file that came with a task which is done is the repository's by now, and
+			// a later task may change it.
+			if same := mine.SameFiles(theirs); len(same) > 0 && status == "open" {
+				found = append(found, fmt.Sprintf("those of %s bring %s too, with something else in it", id, clip(strings.Join(same, ", "))))
+			}
+			same := mine.SameNames(theirs)
+			for _, dir := range slices.Sorted(maps.Keys(same)) {
+				found = append(found, fmt.Sprintf("those of %s declare %s in %s too, and Go builds no package that has a name twice", id, clip(strings.Join(same[dir], ", ")), dir))
+			}
+			for _, f := range found {
+				if !slices.Contains(why, f) {
+					why = append(why, f)
+				}
+			}
+		}
+	}
+	if len(why) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s. Name each test file after its task, and begin the names of what it declares with the task's too", ErrClash, strings.Join(why, "; "))
 }
 
 // versions finds a task's spec version with the hash: newest is its id if

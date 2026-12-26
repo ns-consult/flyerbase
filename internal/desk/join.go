@@ -343,7 +343,12 @@ only the checker has:
 
   flyerbase problems check -spec <new directory>/task.yaml ` + joinOn + `
 
-When your change passes, it may name lines to read first, such as a
+Run what the repository's own CI runs on a pull request too, its linter above
+all. The checker doesn't, and a change that fails there comes back. If it fails
+over the locked tests, which you can't change, give the task back with
+spec_seems_wrong.
+
+When your change passes the check, it may name lines to read first, such as a
 comparison with a fixed value. Whoever approves your work starts there. If
 one only suits the tests, change it. If no test runs one, take it out,
 unless the task needs it.

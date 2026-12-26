@@ -558,6 +558,9 @@ func (d *Desk) brings(ctx context.Context, a Assistant, p problem, h dataapi.Doc
 	if err := l.AddsTo(was); err != nil {
 		return none, fmt.Errorf("the spec has to be the one that the change passed (%s), with tests added: %w", counts[i].Spec, err)
 	}
+	if err := b.clashes(problems.TestFiles{Loaded: l, Files: f.Files}); err != nil {
+		return none, err
+	}
 	data := map[string]any{"problem": p.id, "task": task, "hash": l.SHA256, "body": f.Spec, "files": f.Files, "agent": a.Agent, "model": a.Model,
 		"against": handin, "adds": counts[i].Spec, "createdAt": stamp(d.now())}
 	if a.Person != "" {

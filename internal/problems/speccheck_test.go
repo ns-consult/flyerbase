@@ -365,6 +365,29 @@ func TestSum(t *testing.T) {
 	}
 }
 
+// A package that has a name twice never builds, whatever a hand-in does: another test of the
+// repository has it, or the code itself.
+func TestSpecCheckNamesTwice(t *testing.T) {
+	t.Parallel()
+	locked := lockedAdd + `
+func TestSub(t *testing.T) { t.Log(Sum(1, 2)) }
+
+type Sub struct{}
+`
+	task := mappedTask()
+	task.Spec.Tests.Files[0].SHA256 = sum(locked)
+	f := newFixture(t, task, map[string]string{"tests/add_test.go": locked})
+	fixed := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc + "\nfunc Sum(ns ...int) int { return 0 }\n"}))
+	card := f.specCheck(SpecInput{Runs: 2, Fakes: []Fake{{Name: "right", Patch: fixed}}})
+	if card.Lockable || !slices.Equal(kinds(card), []string{"no-build-on-base! ./calc", "fake-untested right"}) {
+		t.Fatalf("lockable %v, findings %v", card.Lockable, kinds(card))
+	}
+	if got, want := card.Findings[0].Detail, "The tests of ./calc don't build, whatever a hand-in does: "+
+		"calc/add_test.go declares Sub, and so does calc/calc.go; calc/calc_test.go declares TestSub, and so does calc/add_test.go."; got != want {
+		t.Errorf("the finding says\n%s\nwant\n%s", got, want)
+	}
+}
+
 // A test whose result changes from run to run blocks the lock, and a
 // locked test that fails on the base but isn't must-pass is pointed out.
 func TestSpecCheckFlakyAndUnlisted(t *testing.T) {
@@ -419,6 +442,26 @@ func TestSpecCheckBaseFails(t *testing.T) {
 	card := f.specCheck(SpecInput{Runs: 1})
 	if card.Lockable || !slices.Contains(kinds(card), "base-fails! ./report TestBroken") {
 		t.Fatalf("findings %v", kinds(card))
+	}
+	how := func(subject string) string {
+		i := slices.IndexFunc(card.Findings, func(f Finding) bool { return f.Kind == FindBaseFails && f.Subject == subject })
+		if i < 0 {
+			t.Fatalf("findings %v", kinds(card))
+		}
+		return card.Findings[i].Fix
+	}
+	const either = "If what the task asks for makes TestBroken pass, add it to mustPass. Otherwise fix it on the base first, or "
+	if got, want := how("./report TestBroken"), either+"leave ./report out of keepPassing."; got != want {
+		t.Errorf("what to do is %q, want %q", got, want)
+	}
+
+	// The package of the must-pass tests can't be left out.
+	writeFiles(t, f.repo, map[string]string{"calc/broken_test.go": "package calc\n\nimport \"testing\"\n\nfunc TestBroken(t *testing.T) { t.Fatal(\"broken on main\") }\n"})
+	git(t, f.repo, "add", "-A")
+	git(t, f.repo, "commit", "-q", "-m", "a failing test beside the must-pass ones")
+	card = f.specCheck(SpecInput{Runs: 1})
+	if got, want := how("./calc TestBroken"), either+"put the must-pass tests of that package in another one."; got != want {
+		t.Errorf("what to do is %q, want %q", got, want)
 	}
 
 	writeFiles(t, f.repo, map[string]string{"report/broken_test.go": "package report\n\nfunc broken() int { return \"no\" }\n"})

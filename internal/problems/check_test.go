@@ -293,11 +293,11 @@ func TestCheckScope(t *testing.T) {
 		},
 		"writes the locked test": {
 			edits(map[string]string{"calc/add_test.go": "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {}\n"}),
-			"changes these locked tests, which have to stay as they were locked: calc/add_test.go",
+			"changes these locked tests, which have to stay as they were locked: calc/add_test.go; flyerbase problems add-tests puts the locked tests in their places",
 		},
 		"adds test data": {
 			edits(map[string]string{"calc/testdata/cases.json": "[]\n"}),
-			"calc/testdata/cases.json is protected",
+			"calc/testdata/cases.json is protected: a new test or testdata file can only come with the task's locked tests",
 		},
 		"changes CI": {
 			edits(map[string]string{".github/workflows/ci.yml": "on: push\n"}),
@@ -317,7 +317,7 @@ func TestCheckScope(t *testing.T) {
 					panic(err)
 				}
 			},
-			"calc/link is a symlink",
+			"calc/link is a symlink, and hand-ins may not add one",
 		},
 	}
 	for name, c := range cases {
@@ -326,7 +326,7 @@ func TestCheckScope(t *testing.T) {
 			f := newFixture(t, fixtureTask(), nil)
 			v := f.check(Input{Patch: f.patch(c.edit)})
 			sc := gate(t, v, GateScope)
-			if v.Passed || sc.Passed || !strings.Contains(sc.Detail, c.want) {
+			if v.Passed || sc.Passed || sc.Detail != c.want {
 				t.Fatalf("scope %+v, want %q", sc, c.want)
 			}
 			if gateNames(v) != "apply,scope" || len(v.Tests) != 0 {

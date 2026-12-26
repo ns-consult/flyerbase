@@ -1241,7 +1241,7 @@ func TestDeskRunAgain(t *testing.T) {
 			t.Errorf("it doesn't say that it starts from %s: %s", of, brief)
 		}
 		// Of two commands for the same check, an agent may take the first one.
-		if !strings.Contains(brief, " -base origin/"+of+" -head HEAD\n\nWhen your change passes") || of != "main" && strings.Contains(brief, "origin/main") {
+		if !strings.Contains(brief, " -base origin/"+of+" -head HEAD\n\n") || strings.Contains(brief, "f the brief names a branch") || of != "main" && strings.Contains(brief, "origin/main") {
 			t.Errorf("it doesn't say to check the change on %s: %s", of, brief)
 		}
 		return tree(t, piece)["agent.out"]
