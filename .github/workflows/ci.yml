@@ -141,16 +141,18 @@ jobs:
   go-shared-problems:
     name: Go tests, shared problems (${{ matrix.part }})
     # Go stops a package's tests after ten minutes. The desk's are many and run side by side,
-    # which keeps all of a runner's processors busy, so they have one to themselves. The
-    # command's run one after the other, and took from four to over ten minutes when others
-    # kept the runner busy.
+    # which keeps all of a runner's processors busy, so they have one to themselves. So do
+    # the command's and the checker's, which run one after the other: with others beside them
+    # the command's took from four to over ten minutes, and the checker's four and a half to
+    # seven, longer than all the rest of this file.
     strategy:
       fail-fast: false
       matrix:
         include:
           - { part: the desk, grep: "-E '/internal/desk$'" }
           - { part: the command, grep: "-E '/cmd/flyerbase$'" }
-          - { part: the others, grep: "-vE '/(internal/desk|cmd/flyerbase)$'" }
+          - { part: the checker, grep: "-E '/internal/checker(/|$)'" }
+          - { part: the others, grep: "-vE '/(internal/desk|cmd/flyerbase|internal/checker(/.*)?)$'" }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -542,16 +544,32 @@ jobs:
       - name: Build and smoke-test deploy/sandbox/Dockerfile under gVisor
         run: RUNTIME=runsc hack/sandbox-image-smoke.sh
 
+  # This takes eight to eleven minutes, longer than all the rest of this file. So what isn't
+  # main yet goes without it, unless it changes the image or the checks that run in there.
   checker-image:
     name: Checker image
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: See whether the image or its checks changed
+        id: image
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          if [ "$GITHUB_REF" != refs/heads/main ] && git diff --quiet FETCH_HEAD HEAD -- \
+            deploy/checker hack/checker-image-smoke.sh internal/checker internal/problems \
+            cmd/flyerbase-check-exec cmd/flyerbase-checker cmd/flyerbase-lock-assistant \
+            go.mod go.sum deploy/dev/versions.env .github/workflows/ci.yml; then
+            echo "Neither did." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@v7
+        if: steps.image.outputs.changed == 'true'
         with:
           go-version-file: go.mod
       - name: Install gVisor
+        if: steps.image.outputs.changed == 'true'
         run: |
           source deploy/dev/versions.env
           curl -fsSL "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/x86_64/gvisor.tar.bz2" | sudo tar -xj -C /usr/local/bin
@@ -560,6 +578,7 @@ jobs:
       # Real hand-ins checked in deploy/checker/Dockerfile's executor, with a
       # read-only root under gVisor, must come out as the local runner's do.
       - name: Build the checker image and check hand-ins in it under gVisor
+        if: steps.image.outputs.changed == 'true'
         run: RUNTIME=runsc hack/checker-image-smoke.sh
 
   edge:
