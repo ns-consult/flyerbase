@@ -55,7 +55,7 @@ spec:
     files:
     - path: cmd/flyerbase/hosting_serve_test.go
       source: testdata/hosting_serve_test.go
-      sha256: 20e1f62e34e05d5bc1a5370f032fda2df36a766bcb56816577c14c02fe186c80
+      sha256: 922a9f57702e5ccd3ef55f1b7e956a001c2773ef37e2f3ff06385e730b1f1ca5
     mustPass:
     - package: ./cmd/flyerbase
       tests:

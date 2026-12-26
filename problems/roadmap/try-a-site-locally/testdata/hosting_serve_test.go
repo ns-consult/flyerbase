@@ -564,7 +564,8 @@ func TestServeSiteProgram(t *testing.T) {
 			t.Cleanup(func() {
 				_ = cmd.Process.Signal(os.Interrupt)
 				select {
-				case <-o.done:
+				case err := <-o.done:
+					t.Logf("it ended after Ctrl-C: %v", err)
 				case <-time.After(20 * time.Second):
 					t.Error("it goes on after Ctrl-C")
 				}
