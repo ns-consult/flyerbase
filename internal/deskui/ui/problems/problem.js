@@ -54,12 +54,32 @@ function forPerson(t) { return (t.attention || []).filter((a) => !agentsTurn(a))
 function forJudge(t) { return (t.attention || []).filter((a) => a.turn === "judge"); }
 function forWriter(t) { return (t.attention || []).filter((a) => a.turn === "writer" || a.reason === "no-spec"); }
 function notWritten(t) { return stateOf(t) === "to-write" && forWriter(t).some((a) => !a.turn); }
-// hasTests says that a task has tests that nobody has locked yet. Only what it still needs
-// tells: spec is the locked one.
-function hasTests(t) { return t.state === "waiting-for-lock" && !t.writing && !waitsForPart(t) && (t.attention || []).every((a) => a.reason === "attack-waiting" || a.reason === "lock-waiting"); }
+// cardOf is what the lock queue has on a task's newest tests, or nothing if nobody has
+// written any. A task's own spec is the locked one, so it doesn't tell.
+const cardOf = (t) => (status && status.cards || []).find((c) => c.task === t.task);
+const sentForStronger = (c) => c.state === "blocked" || c.rules === "rewrite";
+// hasTests says that a task has tests that nobody has locked yet. Where the queue can't be
+// read, what the task still needs tells.
+function hasTests(t) {
+  if (t.state !== "waiting-for-lock" || t.writing || waitsForPart(t)) return false;
+  const c = cardOf(t);
+  if (status && status.cards) return !!c && !sentForStronger(c);
+  return (t.attention || []).every((a) => a.reason === "attack-waiting" || a.reason === "lock-waiting");
+}
+// inLine says that a task's tests were attacked, or its work handed in, and the checker
+// hasn't come to it yet.
+function inLine(s, t) {
+  if (s.checking && s.checking.task === t.task) return false;
+  const c = hasTests(t) && cardOf(t);
+  return t.state === "checking" || !!c && c.state === "unchecked" && c.attacks > 0 && !agentsNow(s).some((a) => a.doing === "attacking" && a.task === t.task);
+}
 // needsStronger says that a task has tests, and what checked them sent them back to an
 // agent: wrong fixes get past them, or the rules can't lock them.
-function needsStronger(t) { return stateOf(t) === "to-write" && !t.spec && forWriter(t).some((a) => a.reason === "no-spec" && !/^Nobody has drafted/.test(a.detail || "")); }
+function needsStronger(t) {
+  const c = cardOf(t);
+  if (status && status.cards) return t.state === "waiting-for-lock" && !t.writing && !!c && sentForStronger(c);
+  return stateOf(t) === "to-write" && !t.spec && forWriter(t).some((a) => a.reason === "no-spec" && !/^Nobody has drafted/.test(a.detail || ""));
+}
 // toMerge says that a task's work passed and only its merge is left: good news
 // that waits for a person, not something that went wrong.
 function toMerge(t) { const l = forPerson(t); return t.state === "verified" && l.length > 0 && l.every((a) => a.reason === "merge-waiting"); }
@@ -126,10 +146,12 @@ function idleBox(s) {
 // read as if nothing goes on.
 function workBox(s) {
   const on = helpersOf(s).shown.filter((h) => h.on.length);
-  if (!on.length) return null;
+  const c = s.checking && s.tasks.find((t) => t.task === s.checking.task), line = s.tasks.filter((t) => inLine(s, t)).length;
+  if (!on.length && !c) return null;
   const say = { work: "works on", write: "writes the tests of", attack: "tries to cheat the tests of", read: "reviews" };
-  return el("div", { class: "banner ok atwork" }, el("b", {}, el("span", { class: "livedot", "aria-hidden": "true" }), on.length === 1 ? "One agent is at work" : `${on.length} agents are at work`),
-    on.map((h) => el("div", {}, `${begin(who(h.a))} `, h.on.map((x, i) => [i ? ", and " : "", say[x.kind] + " ", el("b", { text: nameOf(s, x.task) })]).flat(), ".")));
+  return el("div", { class: "banner ok atwork" }, el("b", {}, el("span", { class: "livedot", "aria-hidden": "true" }), !on.length ? "The checker is at work" : on.length === 1 ? "One agent is at work" : `${on.length} agents are at work`),
+    on.map((h) => el("div", {}, `${begin(who(h.a))} `, h.on.map((x, i) => [i ? ", and " : "", say[x.kind] + " ", el("b", { text: nameOf(s, x.task) })]).flat(), ".")),
+    c ? el("div", {}, s.checking.for === "card" ? "The checker runs the tests of " : "The checker checks ", el("b", { text: nameOf(s, c.task) }), s.checking.steps ? `, step ${s.checking.step} of ${s.checking.steps}` : "", line ? `. ${line} more ${line === 1 ? "waits" : "wait"} for it.` : ".") : null);
 }
 
 // writeBox says that tasks wait for an agent to write or attack their tests and none has
@@ -155,7 +177,7 @@ function summary(s) {
   const out = real.filter(waitsToGoOut).length;
   if (out) parts.push(`${out} on ${s.branch}, waiting for a release.`);
   const later = real.filter(waitsForPart).length, locks = real.filter((t) => hasTests(t)).length;
-  if (locks > 0) parts.push(`${locks} waiting for ${s.lockAfterAttacks ? "attacks on their tests" : "their tests to be locked"}.`);
+  if (locks > 0) parts.push(s.lockAfterAttacks ? `${locks} ${locks === 1 ? "has its" : "have their"} tests attacked and checked.` : `${locks} waiting for their tests to be locked.`);
   if (budgetSpent(s)) parts.push(spentLine(s));
   const draft = s.tasks.filter((t) => stateOf(t) === "to-write").length, need = s.tasks.filter((t) => stateOf(t) === "attention").length;
   if (off) parts.push(`${off} taken off the board.`);
@@ -273,7 +295,7 @@ function nowText(s, t) {
   return s.checking && s.checking.task === t.task ? (s.checking.for === "card" ? "its tests are being checked" : "being checked") + (s.checking.steps ? `, run ${s.checking.step} of ${s.checking.steps}` : " now")
     : on && !t.holder && !t.writing ? `${who(on)} ${seatWork[on.doing]}`
     : inParts(t) && st === "in-parts" ? partsDone(s, t) : judgeOf(s, t) && st === "to-judge" ? `${who(judgeOf(s, t))} looks at its parts` : t.holder ? `${who(t.holder)} works on it` : t.writing && st === "writing" ? `${who(t.writing)} writes its tests`
-    : needsStronger(t) ? "waits for stronger tests" : st === "waiting-for-lock" && s.lockAfterAttacks ? "waits for attacks on its tests" : (drawnName[st] || st).toLowerCase();
+    : inLine(s, t) ? "waits for the checker" : needsStronger(t) ? "waits for stronger tests" : st === "waiting-for-lock" && s.lockAfterAttacks ? "waits for attacks on its tests" : (drawnName[st] || st).toLowerCase();
 }
 
 // pickTask opens a task's panel, or closes it. On a narrow screen the panel is
@@ -662,8 +684,11 @@ async function load() {
     // None yet: one may have opened since.
     if (!problem) ({ problems, problem } = await problemList());
     if (!problem) { error = ""; return; }
-    const asked = problem, s = await call("desk_status", { problem });
+    const asked = problem, [s, queue] = await Promise.all([call("desk_status", { problem }),
+      // Says which tasks have tests, and what the checker has yet to look at.
+      call("desk_locks", { problem }).catch(() => null)]);
     if (asked !== problem) return; // another was picked meanwhile
+    if (queue) s.cards = queue.cards || [];
     status = s; error = ""; lastRead = Date.now();
     if (live && feed) status.checking = checking;
     overlay();
