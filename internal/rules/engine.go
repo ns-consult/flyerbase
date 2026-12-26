@@ -241,10 +241,17 @@ func (e *Engine) evaluate(ctx context.Context, rs *RuleSet, r Request, now time.
 	return d, nil
 }
 
-// entities builds the entity map: given refs first, then everything they
-// reference, loaded breadth first up to MaxDepth.
+// entities builds the entity map: the schema's actions with the groups they
+// are in, then the given refs, then everything those reference, loaded breadth
+// first up to MaxDepth.
 func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.EntityMap, error) {
 	out := types.EntityMap{}
+	// Cedar knows the group of an action only from its entity. Without it,
+	// `action in Action::"write"` is false and not an error, so a forbid on a
+	// group would be passed over in silence.
+	for uid, act := range rs.Schema.Actions {
+		out[uid] = act.Entity
+	}
 	var frontier []types.EntityUID
 	add := func(uid types.EntityUID, attrs map[string]any, parents []types.EntityUID) error {
 		if e.Parents != nil {

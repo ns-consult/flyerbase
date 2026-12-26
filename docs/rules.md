@@ -134,6 +134,10 @@ replaced.
 A missing entity makes the rules that touch it fail to apply, so the default is
 deny.
 
+Actions and their groups come from the schema. With `action write;` and
+`action update in [write] ...`, a policy on `action in Action::"write"` is about
+`update` too, also through a group that is in another group.
+
 ## Task queues
 
 The Data API asks before each enqueue (`POST /v1/queues/{queue}/tasks`,
