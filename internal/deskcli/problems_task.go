@@ -22,7 +22,7 @@ import (
 func (d *deskCLI) pullTask(args []string) error {
 	fs := flag.NewFlagSet("problems task", flag.ContinueOnError)
 	fs.SetOutput(d.stderr)
-	fs.Usage = func() { _, _ = fmt.Fprintln(d.stderr, problemsUsage) }
+	fs.Usage = func() { _, _ = fmt.Fprintln(d.stderr, problemsHelp("task")) }
 	bodyFile := fs.String("body", "-", "pull request body, - for stdin")
 	repo := fs.String("repo", ".", "git repository")
 	guest := fs.String("guest", "", "take the spec that is locked on the desk at this URL, as a guest")

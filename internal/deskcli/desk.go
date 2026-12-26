@@ -461,8 +461,7 @@ func newDeskCLI(stdin io.Reader, stdout, stderr io.Writer) *deskCLI {
 
 func (d *deskCLI) run(args []string) error {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(d.stderr, deskUsage)
-		return errors.New("want a command, such as login")
+		return fmt.Errorf("want a command: %s; flyerbase desk help says what each does", strings.Join(deskCommands(), ", "))
 	}
 	switch cmd, rest := args[0], args[1:]; cmd {
 	case "login":
@@ -527,8 +526,7 @@ func (d *deskCLI) run(args []string) error {
 		_, _ = fmt.Fprintln(d.stdout, deskUsage)
 		return nil
 	default:
-		_, _ = fmt.Fprintln(d.stderr, deskUsage)
-		return fmt.Errorf("unknown command %q", cmd)
+		return fmt.Errorf("unknown command %q: want %s; flyerbase desk help says what each does", cmd, strings.Join(deskCommands(), ", "))
 	}
 }
 
@@ -536,7 +534,7 @@ func (d *deskCLI) run(args []string) error {
 func (d *deskCLI) flags(name string) (*flag.FlagSet, *string) {
 	fs := flag.NewFlagSet("desk "+name, flag.ContinueOnError)
 	fs.SetOutput(d.stderr)
-	fs.Usage = func() { _, _ = fmt.Fprintln(d.stderr, deskUsage) }
+	fs.Usage = func() { _, _ = fmt.Fprintln(d.stderr, deskHelp(name)) }
 	return fs, fs.String("config", "", "where the agent's tokens are kept")
 }
 

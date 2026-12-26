@@ -49,16 +49,17 @@ Flags:
   -holdout-report FILE
                  write which hidden tests ran and what they printed there;
                  the verdict only says whether they passed. Needs -holdout
-  -out FILE      write the verdict there instead of stdout
+  -json          print the whole verdict as JSON, and the summary on stderr
+  -out FILE      write the whole verdict to FILE, as JSON
   -markdown FILE add a Markdown summary of the verdict to FILE, such as
                  $GITHUB_STEP_SUMMARY
-  -annotate      print a GitHub Actions error for each failed gate on stdout,
-                 or a notice beside each line to read first; needs -out
+  -annotate      print a GitHub Actions error for each failed gate, or a notice
+                 beside each line to read first, and the summary on stderr
 
-The verdict is JSON; a summary of the gates goes to stderr. For a hand-in
-that passed, both also say how much of its new code the tests run, and name
-the lines that a reviewer reads first, such as a comparison with a fixed
-value or code that no test runs: the tests can't say whether those are right.
+It prints a summary of the gates. For a hand-in that passed, that also says how
+much of its new code the tests run, and names the lines that a reviewer reads
+first, such as a comparison with a fixed value or code that no test runs: the
+tests can't say whether those are right.
 
 Exit status 0
 means the hand-in passed, 3 that it failed a gate, and 1 that the check
@@ -97,11 +98,11 @@ Flags:
                  The spec adds tests to that version to show what is wrong with
                  the change, so this has to fail them each time
   -runs N        how many times the tests run on the base (default 3, at most 10)
-  -base, -repo, -env, -runner and -out as for check
+  -base REV, -repo DIR, -env K=V, -runner KIND, -json and -out FILE
+                 as for check
 
-The card is JSON; a one-screen summary goes to stderr. Exit status 0 means
-the spec can be locked, 3 that a finding blocks the lock, and 1 that the
-checks couldn't run.
+It prints a summary of the card. Exit status 0 means the spec can be locked, 3
+that a finding blocks the lock, and 1 that the checks couldn't run.
 
 weak-spots finds what a task's tests leave open, before anyone attacks them.
 Whoever writes the tests has a right fix at hand, to see that the task can be
@@ -122,10 +123,11 @@ Flags:
   -mistakes      try small mistakes too. Code with a mistake in it then runs on
                  this machine, though no mistake is made in a function that
                  works on files or processes
-  -base, -repo, -env and -out as for check
+  -base REV, -repo DIR, -env K=V, -json and -out FILE
+                 as for check
 
-The report is JSON; a summary goes to stderr. Exit status 0 means that it
-looked, 3 that the tests refuse a right fix, and 1 that it couldn't look.
+It prints a summary of the report. Exit status 0 means that it looked, 3 that
+the tests refuse a right fix, and 1 that it couldn't look.
 
 task reads a pull request's body (-body FILE, or stdin) and finds the line
 "Task: problems/<problem>/<task>" that makes it a hand-in. It prints that
@@ -184,8 +186,12 @@ var (
 )
 
 func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	calls, _, _ := strings.Cut(problemsUsage, "\n\n")
 	if len(args) > 0 {
 		switch args[0] {
+		case "help", "-h", "-help", "--help":
+			_, err := fmt.Fprintln(stdout, problemsUsage)
+			return err
 		case "check":
 			return problemsCheck(args[1:], stdin, stdout, stderr)
 		case "add-tests":
@@ -202,7 +208,7 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 			return newDeskCLI(stdin, stdout, stderr).beta(args[1:])
 		}
 	}
-	_, _ = fmt.Fprintln(stderr, problemsUsage)
+	_, _ = fmt.Fprintf(stderr, "%s\n\nflyerbase problems help says what each does.\n", calls)
 	return errors.New("want a subcommand: check, add-tests, pin, spec-check, weak-spots, task or beta")
 }
 
@@ -210,7 +216,7 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 func problemsAddTests(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("problems add-tests", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsHelp("add-tests")) }
 	specFile := fs.String("spec", "", "task spec")
 	repo := fs.String("repo", ".", "git repository")
 	if err := fs.Parse(args); err != nil {
@@ -243,7 +249,7 @@ func problemsAddTests(args []string, stdout, stderr io.Writer) error {
 func problemsPin(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("problems pin", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsHelp("pin")) }
 	specFile := fs.String("spec", "", "task spec")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -276,14 +282,15 @@ func problemsPin(args []string, stdout, stderr io.Writer) error {
 func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("problems check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsHelp("check")) }
 	specFile := fs.String("spec", "", "task spec")
 	patchFile := fs.String("patch", "", "hand-in as a git diff, - for stdin")
 	head := fs.String("head", "", "hand-in as a commit")
 	base := fs.String("base", "", "commit to check against")
 	repo := fs.String("repo", ".", "git repository")
 	runner := fs.String("runner", "local", "local, ci or sandbox")
-	out := fs.String("out", "", "verdict file")
+	asJSON := fs.Bool("json", false, "print the verdict as JSON, and the summary on stderr")
+	out := fs.String("out", "", "file for the verdict as JSON")
 	markdown := fs.String("markdown", "", "file to add a Markdown summary to")
 	annotate := fs.Bool("annotate", false, "print GitHub Actions errors for failed gates, and notices beside the lines to read first")
 	holdout := fs.String("holdout", "", "the spec's pinned holdout")
@@ -304,8 +311,8 @@ func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		return errors.New("-spec is required")
 	case (*patchFile == "") == (*head == ""):
 		return errors.New("give one of -patch and -head")
-	case *annotate && *out == "":
-		return errors.New("-annotate prints on stdout, so give -out for the verdict")
+	case *annotate && *asJSON:
+		return errors.New("-annotate and -json both print on stdout: give -out for the verdict")
 	case *holdoutReport != "" && *holdout == "":
 		return errors.New("-holdout-report needs -holdout")
 	}
@@ -347,20 +354,14 @@ func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 			return err
 		}
 	}
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
+	if err := inJSON(v, *asJSON, *out, 0o644, stdout); err != nil {
 		return err
 	}
-	b = append(b, '\n')
-	if *out != "" {
-		err = os.WriteFile(*out, b, 0o644)
+	if *asJSON || *annotate {
+		summarize(stderr, v)
 	} else {
-		_, err = stdout.Write(b)
+		summarize(stdout, v)
 	}
-	if err != nil {
-		return err
-	}
-	summarize(stderr, v)
 	if *markdown != "" {
 		if err := appendFile(*markdown, problems.Markdown(v)); err != nil {
 			return err
@@ -430,13 +431,14 @@ func envFlag(fs *flag.FlagSet) *[]string {
 func problemsSpecCheck(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("problems spec-check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsHelp("spec-check")) }
 	specFile := fs.String("spec", "", "task spec")
 	base := fs.String("base", "", "commit to check against")
 	repo := fs.String("repo", ".", "git repository")
 	runner := fs.String("runner", "local", "local, ci or sandbox")
 	runs := fs.Int("runs", problems.DefaultRuns, "how many times the tests run on the base")
-	out := fs.String("out", "", "card file")
+	asJSON := fs.Bool("json", false, "print the card as JSON, and the summary on stderr")
+	out := fs.String("out", "", "file for the card as JSON")
 	env := envFlag(fs)
 	var fakes, attacks []string
 	fs.Func("attack", "a lock assistant's attack, as JSON (repeatable)", func(s string) error {
@@ -501,20 +503,13 @@ func problemsSpecCheck(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(card, "", "  ")
-	if err != nil {
+	if err := inJSON(card, *asJSON, *out, 0o644, stdout); err != nil {
 		return err
 	}
-	b = append(b, '\n')
-	if *out != "" {
-		err = os.WriteFile(*out, b, 0o644)
-	} else {
-		_, err = stdout.Write(b)
+	if *asJSON {
+		stdout = stderr
 	}
-	if err != nil {
-		return err
-	}
-	_, _ = io.WriteString(stderr, card.Summary())
+	_, _ = io.WriteString(stdout, card.Summary())
 	if !card.Lockable {
 		return errNotLockable
 	}
@@ -525,12 +520,13 @@ func problemsSpecCheck(args []string, stdout, stderr io.Writer) error {
 func problemsWeakSpots(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("problems weak-spots", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsHelp("weak-spots")) }
 	specFile := fs.String("spec", "", "task spec")
 	base := fs.String("base", "", "commit the fixes are for")
 	repo := fs.String("repo", ".", "git repository")
 	mistakes := fs.Bool("mistakes", false, "also try small mistakes around the fix")
-	out := fs.String("out", "", "report file")
+	asJSON := fs.Bool("json", false, "print the report as JSON, and the summary on stderr")
+	out := fs.String("out", "", "file for the report as JSON")
 	env := envFlag(fs)
 	var fixes []string
 	fs.Func("fix", "a right fix as a git diff (repeatable)", func(s string) error {
@@ -567,24 +563,38 @@ func problemsWeakSpots(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(report, "", "  ")
-	if err != nil {
+	if err := inJSON(report, *asJSON, *out, 0o600, stdout); err != nil {
 		return err
 	}
-	b = append(b, '\n')
-	if *out != "" {
-		err = os.WriteFile(*out, b, 0o600)
-	} else {
-		_, err = stdout.Write(b)
+	_, _ = fmt.Fprintln(stderr) // what it was at ends here
+	if *asJSON {
+		stdout = stderr
 	}
-	if err != nil {
-		return err
-	}
-	_, _ = io.WriteString(stderr, "\n"+report.Summary())
+	_, _ = io.WriteString(stdout, report.Summary())
 	if !report.Accepted() {
 		return errFixRefused
 	}
 	return nil
+}
+
+// inJSON writes all that a check found as JSON, for programs: to stdout, if asked for, and to
+// the file out, if there is one. It runs to many times the summary that people and agents
+// read.
+func inJSON(found any, show bool, out string, mode os.FileMode, stdout io.Writer) error {
+	b, err := json.MarshalIndent(found, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	if out != "" {
+		if err := os.WriteFile(out, b, mode); err != nil {
+			return err
+		}
+	}
+	if show {
+		_, err = stdout.Write(b)
+	}
+	return err
 }
 
 // summarize prints one line per gate.

@@ -6,6 +6,7 @@ package deskcli
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"slices"
@@ -26,7 +27,7 @@ func Problems(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // exitCode says what went wrong with a command, and what to exit with then: 3 for the
 // answers that are a no, which a script can tell from any other error.
 func exitCode(command string, err error, stderr io.Writer, noes ...error) int {
-	if err == nil {
+	if err == nil || errors.Is(err, flag.ErrHelp) { // which was asked for, and is there
 		return 0
 	}
 	_, _ = fmt.Fprintf(stderr, "flyerbase %s: %v\n", command, err)

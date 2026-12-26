@@ -114,7 +114,7 @@ func TestDeskReview(t *testing.T) {
 	stub := filepath.Join(again, "fakes", "stub.diff")
 	for _, want := range []string{"\n  flyerbase problems check -spec " + filepath.Join(again, "task.yaml") + " -base origin/beta -patch FAKE.diff\n",
 		"\nThe 2 fakes in " + filepath.Join(again, "fakes") + " got past earlier versions of the spec. The checker tries them again by itself, so write others.\n",
-		"\n  flyerbase desk attack -problem again -spec s-t2 -fake stub:stub=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY -config '" + w.config + "'\n"} {
+		"\n  flyerbase desk attack -problem again -spec s-t2 -fake hard-coded:knows-the-answers=answers.diff -fake stub:returns-nothing=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY -config '" + w.config + "'\n"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("a review with earlier fakes lacks %q:\n%s", want, out)
 		}

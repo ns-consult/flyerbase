@@ -123,13 +123,10 @@ func (p *realDesk) signIn(client, model string) string {
 	return config
 }
 
-// problems runs flyerbase problems, and returns what it says to a person.
+// problems runs flyerbase problems, and returns what it prints.
 func (p *realDesk) problems(args ...string) (string, error) {
-	var out, errOut bytes.Buffer
-	err := problemsCmd(args, nil, &out, &errOut)
-	if args[0] == "check" { // whose standard output is the verdict
-		return errOut.String(), err
-	}
+	var out bytes.Buffer
+	err := problemsCmd(args, nil, &out, io.Discard)
 	return out.String(), err
 }
 

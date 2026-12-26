@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -137,7 +137,7 @@ func TestJoinTextCommands(t *testing.T) {
 			o, e, err := w.runIn(stdin, args[2:]...)
 			out.WriteString(o)
 			errOut.WriteString(e)
-			if err != nil {
+			if help := slices.Contains(args, "-h"); help != errors.Is(err, flag.ErrHelp) || !help && err != nil {
 				t.Fatalf("%s: %v\n%s", line, err, errOut.String())
 			}
 		case "problems":
@@ -161,16 +161,15 @@ func TestJoinTextCommands(t *testing.T) {
 				git("add", "-A")
 				git("commit", "-q", "-m", "Double doubles")
 			case "check":
-				var v problems.Verdict
-				if err := json.Unmarshal(out.Bytes(), &v); err != nil || !v.Passed {
-					t.Fatalf("%s: the fix didn't pass: %+v, %v\n%s", line, v, err, errOut.String())
+				if says, _, _ := strings.Cut(out.String(), "\n"); !strings.HasPrefix(says, "hand-in for ") || !strings.Contains(says, " passed (base ") {
+					t.Fatalf("%s: the fix didn't pass: %s", line, out.String())
 				}
 			}
 		default:
 			t.Fatalf("join.txt names %q, which the test doesn't run", line)
 		}
 		cmd := strings.Join(args[:3], " ")
-		for _, f := range []string{"-keep", "-wait"} { // which make it another step
+		for _, f := range []string{"-h", "-keep", "-wait"} { // which make it another step
 			if slices.Contains(args, f) {
 				cmd += " " + f
 			}
@@ -178,7 +177,7 @@ func TestJoinTextCommands(t *testing.T) {
 		ran = append(ran, cmd)
 	}
 
-	want := []string{"flyerbase desk help", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
+	want := []string{"flyerbase desk login -h", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
 		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk say", "flyerbase desk release", "flyerbase desk release",
 		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "flyerbase desk tasks", "flyerbase desk read", "flyerbase desk judge",
 		"flyerbase desk split",
