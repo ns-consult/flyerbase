@@ -67,6 +67,17 @@ func (h *head) add(s string) {
 	h.WriteString(s)
 }
 
+// startBytes bounds what is kept of a test's output after its mark. That is what an
+// example printed and what its comment says, each as long as a locked file can be.
+const startBytes = 2*MaxTestFileBytes + keepBytes
+
+// start keeps how some output starts, as it is.
+type start struct{ strings.Builder }
+
+func (s *start) add(line string) {
+	s.WriteString(line[:min(len(line), startBytes-s.Len())])
+}
+
 // framework finds the lines that go test itself prints of a test, and logged what it puts
 // before what the test logs.
 var (
@@ -80,12 +91,14 @@ type testRun struct {
 	output  tail
 	// printed is how what it printed starts, its subtests' included.
 	printed head
-	// mark is the last of the run's marks that it printed. Its output
-	// leaves those lines out.
-	mark string
+	// mark is the last of the run's marks that it printed, and after is what
+	// came behind the first. Its output leaves those lines out.
+	mark  string
+	after start
 }
 
 type pkgRun struct {
+	path   string
 	result string // pass, fail, skip, or "" if it never finished
 	// failedBuild names the build that failed, such as "example.com/m/x
 	// [example.com/m/x.test]": the key of its output in goTestRun.builds.
@@ -133,7 +146,7 @@ func parseGoTest(r io.Reader, m *marks) (*goTestRun, error) {
 		}
 		p := run.pkgs[e.Package]
 		if p == nil {
-			p = &pkgRun{tests: map[string]*testRun{}}
+			p = &pkgRun{path: e.Package, tests: map[string]*testRun{}}
 			run.pkgs[e.Package] = p
 		}
 		if e.Action == "output" && strings.HasPrefix(e.Output, "panic: test timed out after ") {
@@ -160,8 +173,14 @@ func parseGoTest(r io.Reader, m *marks) (*goTestRun, error) {
 		switch e.Action {
 		case "output":
 			if w := m.in(e.Output); w != "" {
+				// An example that calls another one has a mark in the middle.
+				before, _, _ := strings.Cut(e.Output, w)
+				t.after.add(before)
 				t.mark = w
 				continue
+			}
+			if t.mark != "" {
+				t.after.add(e.Output)
 			}
 			if m != nil && strings.HasPrefix(strings.TrimLeft(e.Output, " "), "--- FAIL: ") {
 				continue // every test fails in such a run
@@ -199,6 +218,27 @@ func (r *goTestRun) buildOutput(p *pkgRun) string {
 		return ": " + strings.TrimSpace(b.String())
 	}
 	return ""
+}
+
+// maxBuildError bounds the one error that is quoted of a build.
+const maxBuildError = 300
+
+// buildError is the first error of the build that failed p, with the lines that go
+// put under it, or "" if p built.
+func (r *goTestRun) buildError(p *pkgRun) string {
+	if p == nil || r.builds[p.failedBuild] == nil {
+		return ""
+	}
+	var first []string
+	for line := range strings.Lines(r.builds[p.failedBuild].String()) {
+		if len(first) > 0 && !strings.HasPrefix(line, "\t") {
+			break
+		}
+		if s := oneLine(line); s != "" && !strings.HasPrefix(s, "#") { // that names the package
+			first = append(first, s)
+		}
+	}
+	return cutLine(strings.Join(first, " "), maxBuildError)
 }
 
 // otherFailures lists the failed tests in p that aren't in except, nor a

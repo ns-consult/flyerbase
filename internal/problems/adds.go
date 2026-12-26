@@ -41,8 +41,15 @@ func (l Loaded) AddsTo(was Loaded) error {
 		}
 	}
 	for _, f := range was.Spec.Tests.Files {
-		if !slices.ContainsFunc(l.Spec.Tests.Files, func(x LockedFile) bool { return x.Path == f.Path && x.SHA256 == f.SHA256 }) {
+		if !slices.ContainsFunc(l.Spec.Tests.Files, func(x LockedFile) bool {
+			return x.Path == f.Path && x.SHA256 == f.SHA256 && x.Replaces == f.Replaces && reflect.DeepEqual(x.Drops, f.Drops)
+		}) {
 			return no("%s has to stay in spec.tests.files as it is; put more tests in a file of their own", f.Path)
+		}
+	}
+	for _, f := range l.Added(was) {
+		if f.Replaces != "" {
+			return no("%s takes the place of a file that the repository has; put more tests in a file of their own", f.Path)
 		}
 	}
 	for _, m := range was.Spec.Tests.MustPass {

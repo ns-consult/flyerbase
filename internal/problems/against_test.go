@@ -154,27 +154,26 @@ func TestSpecCheckTakesNoPlace(t *testing.T) {
 	t.Parallel()
 	task := mappedTask()
 	f := newFixture(t, task, nil)
-	// The version before took the place of a file too, and the change brought that
-	// along; another file is in the repository as it was locked.
+	// The version before took the place of a file too, and said so; another file is in
+	// the repository as it was locked.
 	git(t, f.repo, "rm", "-q", "report/report_test.go")
 	writeFiles(t, f.repo, map[string]string{"calc/add_test.go": strings.ReplaceAll(lockedAdd, "TestAdd", "TestOldAdd"), "calc/same_test.go": subBelowZero})
 	git(t, f.repo, "add", "-A")
 	git(t, f.repo, "commit", "-q", "-m", "more tests")
+	old := &task.Spec.Tests.Files[0]
+	old.Replaces, old.Drops = sum(strings.ReplaceAll(lockedAdd, "TestAdd", "TestOldAdd")), &Dropped{Tests: []string{"TestOldAdd"}, Why: "It is wrong."}
 	task.Spec.Tests.Files = append(task.Spec.Tests.Files, LockedFile{Path: "calc/same_test.go", Source: "same_test.go", SHA256: sum(subBelowZero)},
 		LockedFile{Path: "calc/calc_test.go", Source: "more_test.go", SHA256: sum(moreAdds)})
 	task.Spec.Tests.MustPass[0].Tests = []string{"TestAdd", "TestAddMore"}
 	spec := loadTask(t, task, map[string]string{"tests/add_test.go": lockedAdd, "same_test.go": subBelowZero, "more_test.go": moreAdds})
 	card := f.specCheck(SpecInput{Spec: spec, Runs: 1,
 		Against: &Fake{Name: "task-1", Patch: f.patch(edits(map[string]string{"calc/calc.go": hardcodedAdd, "calc/add_test.go": lockedAdd}))}})
-	var takes []Finding
-	for _, x := range card.Findings {
-		if x.Kind == FindTakesPlace {
-			takes = append(takes, x)
-		}
-	}
-	if len(takes) != 1 || !takes[0].Blocks || takes[0].Subject != "calc/calc_test.go" || card.Lockable || !card.Against.Fails ||
-		takes[0].Detail != "calc/calc_test.go would take the place of a file that the repository has. Whatever tests are in that one would go away with it." {
-		t.Errorf("lockable %v, against %+v, findings %q", card.Lockable, card.Against, kinds(card))
+	want := Finding{Kind: FindTakesPlace, Blocks: true, Subject: "calc/calc_test.go",
+		Detail: "calc/calc_test.go would take the place of a file that the repository has, with TestSub in it. Whatever is in that one would go away.",
+		Fix:    "Put the tests that this version adds in a file of a name that nothing has yet."}
+	if got := kinds(card); card.Lockable || !reflect.DeepEqual(card.Findings[0], want) ||
+		!slices.Equal(got, []string{"takes-a-place! calc/calc_test.go", "shows-nothing! task-1", "unmapped-test ./calc TestAddMore", "no-fakes ", "drops-tests calc/add_test.go"}) {
+		t.Errorf("lockable %v, the first finding is %+v, all are %q", card.Lockable, card.Findings[0], got)
 	}
 }
 

@@ -3,10 +3,10 @@ SHELL := /usr/bin/env bash
 GO    ?= go
 BIN   := bin
 
-.PHONY: shared-cluster drills help build test lint fmt tidy clean generate envtest dev-up dev-down e2e upgrade minimal demo preview site site-serve
+.PHONY: shared-cluster drills help build test lint fmt tidy clean generate envtest dev-up dev-down e2e e2e-images upgrade minimal demo preview site site-serve
 
 help: ## List targets
-	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
 build: ## Build every binary into bin/
 	$(GO) build -o $(BIN)/ ./cmd/...
@@ -49,6 +49,9 @@ dev-down: ## Delete the local kind cluster
 
 e2e: ## Install the walking skeleton on the dev cluster and test it end to end (after dev-up)
 	hack/e2e.sh
+
+e2e-images: ## Build the images of e2e and demo, for SKIP_BUILD=1 (needs no cluster)
+	hack/e2e-images.sh
 
 minimal: ## Install the minimal chart profile (core data, auth, realtime) and check it serves (after dev-up)
 	hack/minimal.sh

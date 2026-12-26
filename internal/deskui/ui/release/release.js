@@ -130,6 +130,25 @@ function wholeBox(c) {
   });
 }
 
+// touchesBox names what a change touches where a mistake does the most harm, by its
+// paths alone, with the files to open.
+const touches = (c) => (c.touches || []).length > 0;
+function touchesBox(c) {
+  return touches(c) ? el("div", { class: "banner warn" }, el("b", { text: "Look at this one yourself." }), c.touches.map((t) => {
+    const files = t.files || [];
+    return el("div", { class: "said" }, `It changes ${t.words || t.area}`, files.length ? ": " : ".",
+      files.flatMap((f, i) => [i ? ", " : "", el("code", { text: f })]), t.more ? ` and ${t.more} more` : "", t.what ? el("div", { text: t.what }) : null);
+  })) : null;
+}
+
+// dropsBox names the repository's own tests that go away with a change, and why. What
+// they checked is no longer checked, so whoever approves sees it without opening anything.
+function dropsBox(c) {
+  const files = (c.drops || []).filter((d) => (d.tests || []).length), n = files.reduce((sum, d) => sum + d.tests.length, 0);
+  return n ? el("div", { class: "banner warn" }, el("b", { text: n === 1 ? "A test of the repository goes away with it." : `${n} tests of the repository go away with it.` }),
+    files.map((d) => el("div", { class: "said" }, el("code", { text: d.tests.join(", ") }), " in ", el("code", { text: d.path }), d.why ? `: ${d.why}` : ""))) : null;
+}
+
 function changeCard(c) {
   const needs = c.needs || [], open = unfolded.has(c.task), look = (c.readFirst || []).length + (c.gap ? 1 : 0);
   return el("section", { class: "card change" },
@@ -144,6 +163,8 @@ function changeCard(c) {
     wholeBox(c),
     readingsBox(c),
     demoBox(c),
+    touchesBox(c),
+    dropsBox(c),
     (c.doneWhen || []).length ? el("div", {}, el("b", { text: "What it makes true" }), el("ul", {}, c.doneWhen.map((d) => el("li", { text: d })))) : null,
     needs.length ? el("div", { class: "banner info", text: `It can only go out together with ${needs.map((t) => `"${titleOf(t)}"`).join(" and ")}.` }) : null,
     el("details", { open, ontoggle: (e) => { if (e.target.open) unfolded.add(c.task); else unfolded.delete(c.task); } },
@@ -182,6 +203,14 @@ function objections() {
     `An agent that read ${list.length === 1 ? "it" : "them"} objects to ${list.map((c) => `"${titleOf(c.task)}"`).join(" and ")}. ${list.length === 1 ? "Its card says" : "Their cards say"} why. That doesn't stop a release: a person decides.`) : null;
 }
 
+// lookFirst names the changes that touch something where a mistake does the most harm,
+// so that they stand out among many. One that is approved was looked at.
+function lookFirst() {
+  const list = got.changes.filter((c) => touches(c) && !c.approved), one = list.length === 1;
+  return list.length ? el("div", { class: "banner warn" }, el("b", { text: `Look at ${list.map((c) => `"${titleOf(c.task)}"`).join(" and ")} for yourself. ` }),
+    `${one ? "It changes" : "They change"} something where a mistake does the most harm. ${one ? "Its card names" : "Their cards name"} the files.`) : null;
+}
+
 function lastLine() {
   const l = got.last;
   if (!l) return null;
@@ -190,7 +219,9 @@ function lastLine() {
     (l.tasks || []).flatMap((t, i) => [i ? ", " : "", el("a", { href: mapHref(t), text: t })]), ".");
 }
 
-function render() {
+function render() { redraw(draw); }
+
+function draw() {
   renderWho();
   const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
   document.getElementById("tomap").href = "../problems/" + q;
@@ -204,7 +235,7 @@ function render() {
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Finished work shows here") : null,
     problem && !got && !error && !tools.has("desk_changes") ? el("div", { class: "banner info", text: "This desk doesn't list finished work yet." }) : null,
-    got ? [el("p", { class: "intro", text: standing() }), lastLine(), sentNote(), objections(), requestBox(), got.changes.map(changeCard), approveBar()] : null,
+    got ? [el("p", { class: "intro", text: standing() }), lastLine(), sentNote(), objections(), lookFirst(), requestBox(), got.changes.map(changeCard), approveBar()] : null,
   ].flat(3).filter((x) => x != null && x !== false));
 }
 

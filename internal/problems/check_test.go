@@ -293,11 +293,11 @@ func TestCheckScope(t *testing.T) {
 		},
 		"writes the locked test": {
 			edits(map[string]string{"calc/add_test.go": "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {}\n"}),
-			"changes these locked tests, which have to stay as they were locked: calc/add_test.go",
+			"changes these locked tests, which have to stay as they were locked: calc/add_test.go; flyerbase problems add-tests puts the locked tests in their places",
 		},
 		"adds test data": {
 			edits(map[string]string{"calc/testdata/cases.json": "[]\n"}),
-			"calc/testdata/cases.json is protected",
+			"calc/testdata/cases.json is protected: a new test or testdata file can only come with the task's locked tests",
 		},
 		"changes CI": {
 			edits(map[string]string{".github/workflows/ci.yml": "on: push\n"}),
@@ -317,7 +317,7 @@ func TestCheckScope(t *testing.T) {
 					panic(err)
 				}
 			},
-			"calc/link is a symlink",
+			"calc/link is a symlink, and hand-ins may not add one",
 		},
 	}
 	for name, c := range cases {
@@ -326,7 +326,7 @@ func TestCheckScope(t *testing.T) {
 			f := newFixture(t, fixtureTask(), nil)
 			v := f.check(Input{Patch: f.patch(c.edit)})
 			sc := gate(t, v, GateScope)
-			if v.Passed || sc.Passed || !strings.Contains(sc.Detail, c.want) {
+			if v.Passed || sc.Passed || sc.Detail != c.want {
 				t.Fatalf("scope %+v, want %q", sc, c.want)
 			}
 			if gateNames(v) != "apply,scope" || len(v.Tests) != 0 {
@@ -425,6 +425,10 @@ func TestCheckKeepPassing(t *testing.T) {
 		kp := gate(t, v, GateKeepPassing)
 		if v.Passed || v.Tests[0].Result != "build-failed" || kp.Passed || !strings.Contains(kp.Detail, "./calc didn't build") || !strings.Contains(kp.Detail, "cannot use") {
 			t.Fatalf("verdict %+v", v)
+		}
+		const says = `calc/calc.go:4:33: cannot use "x" (untyped string constant) as int value in return statement`
+		if mp := gate(t, v, GateMustPass); v.Tests[0].BuildError != says || mp.Detail != "./calc TestAdd didn't build: "+says {
+			t.Errorf("the test's build error is %s\nand the gate says %s", v.Tests[0].BuildError, mp.Detail)
 		}
 	})
 	t.Run("times out", func(t *testing.T) {
@@ -589,6 +593,11 @@ func TestCheckApply(t *testing.T) {
 	}
 	if _, err := f.tryCheck(Input{Head: "--output=/tmp/x"}); err == nil || !strings.Contains(err.Error(), "can't start with -") {
 		t.Errorf("option as a revision: %v", err)
+	}
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	if _, err := (Checker{TempDir: t.TempDir()}).Check(stopped, Input{Spec: f.spec, Repo: f.repo, Patch: stale}); !errors.Is(err, context.Canceled) {
+		t.Errorf("a check that was stopped: %v", err)
 	}
 }
 

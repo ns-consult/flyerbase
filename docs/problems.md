@@ -70,7 +70,7 @@ spec:
 | `spec.allowedPaths` | The only paths a hand-in may change. Slash-separated globs where `*` matches within one segment and a `**` segment matches any number of directories. |
 | `spec.protectedPaths` | Paths no hand-in may change, on top of the defaults below. |
 | `spec.allowDependencies` | The modules and packages a hand-in may add to a `go.mod` or a `package.json`, or change the version of: a name, or `name/...` for the name and everything under it, such as `golang.org/x/...` or `@types/...`. By default a hand-in changes no dependency. |
-| `spec.tests.files` | The locked test files: where each goes in the repository (`path`), where its locked content lives relative to the spec file (`source`), and its `sha256`, which `flyerbase problems pin -spec FILE` puts there. Keep the sources in a `testdata` directory, which `go build ./...` and `go test ./...` skip: the tests fail until the task is done. |
+| `spec.tests.files` | The locked test files: where each goes in the repository (`path`), where its locked content lives relative to the spec file (`source`), and its `sha256`, which `flyerbase problems pin -spec FILE` puts there. Keep the sources in a `testdata` directory, which `go build ./...` and `go test ./...` skip: the tests fail until the task is done. One that [takes the place of a file that the repository has](#a-test-file-that-the-repository-has-already) says so with `replaces` and `drops`. |
 | `spec.tests.mustPass` | Tests that must report passed, by package. A subtest is `TestName/subtest`. |
 | `spec.tests.keepPassing` | Package patterns, such as `./internal/erasure/...`, whose tests must keep passing. The must-pass packages are always tested in full. |
 | `spec.tests.holdout` | The sha256 of the task's [holdout](#holdouts): hidden tests that live outside the repository. |
@@ -194,8 +194,9 @@ git diff origin/main... | flyerbase problems check -spec task.yaml -patch -
 flyerbase problems check -spec task.yaml -head my-fix
 ```
 
-The verdict goes to stdout as JSON (or to `-out FILE`) and a summary goes to
-stderr:
+It prints a summary of the verdict. The whole of it is JSON, for programs: `-json`
+prints that instead, with the summary on stderr, and `-out FILE` writes it to a
+file.
 
 ```text
 hand-in for erase-retry-backoff failed (base 0a7af21c51e2, patch 9f2d4c1be7a0)
@@ -249,6 +250,52 @@ may not change them, so a locked test that the repository's linter refuses leave
 every pull request for its task red. Put them in their places and run the linter
 before anyone locks the spec. In this repository, CI does so with the tasks in
 `problems/`.
+
+### A test file that the repository has already
+
+A locked test goes over whatever is at its path. If that is one of the repository's own
+test files, its tests would be gone, and nobody would hear of it. So the spec has to say
+that it wants that, and of which file:
+
+```yaml
+tests:
+  files:
+  - path: internal/board/board_test.go
+    source: testdata/board_test.go
+    sha256: 9f2d…
+    replaces: 1c04…      # the sha256 of the repository's file, which pin puts here
+    drops:
+      tests: [TestOpensAtNoon]
+      why: The board has no opening hours any more.
+```
+
+- **`replaces`** is the hash of the file that this one takes the place of. Write
+  `replaces:` with nothing behind it, and `flyerbase problems pin -spec FILE` fills it in,
+  from the clone that you run it in. It takes the spec's `base`, or `-base REV`.
+- **`drops`** names the tests of that file which no locked file in its directory has any
+  more, with why, in a sentence. Leave it out if they are all still there.
+
+Most tasks need neither: their tests go into files of their own. A task needs it when it
+changes what one of the repository's own tests checks. A change that is right can't pass
+that test, and may not touch it either. Lock its file too then: start from it as it is,
+have the one test ask for what the task asks for, and keep the others.
+
+What comes of it:
+
+- **[The spec check](#checking-a-spec-before-it-is-locked)** keeps a version from being
+  locked that would take the place of a file without saying so, or that leaves out a test
+  and doesn't name it. It also says which of the old tests the new file has in another
+  form.
+- **The scope gate** fails a hand-in if its base has something else at a locked test's
+  path than the spec was written for. Somebody may have added a test to that file on the
+  main branch since the task's tests were locked, and the change would take it away. No
+  hand-in can mend that, so the gate says to give the task back
+  ([`spec_seems_wrong`](#giving-a-task-back)), for tests that start from what is there now.
+  `flyerbase problems add-tests` says so too, before anyone does the work.
+- **Whoever approves the change** reads which tests go away with it, and why: in [the
+  release request](#keeping-the-branch) and in [`desk_changes`](#what-a-release-would-bring).
+  So do the agents that [attack the tests](#the-lock-assistant) and [read the
+  change](#another-agent-reads-each-change).
 
 ## Hand-ins as pull requests
 
@@ -330,7 +377,9 @@ it.
    changes something.
 2. **scope**: every changed path is allowed and none is protected, the hand-in
    adds no symlink and changes no submodule, and the locked tests
-   [come along](#the-locked-tests-come-along) as they were locked. Nothing the
+   [come along](#the-locked-tests-come-along) as they were locked. Where they go, the
+   base has nothing yet, or has the same, or the file that the spec has them [take the
+   place of](#a-test-file-that-the-repository-has-already). Nothing the
    hand-in brought has run yet.
 3. **dependencies**: in each `go.mod` the hand-in changes, it adds or changes
    no requirement, replacement or exclusion of a module the spec's
@@ -340,8 +389,8 @@ it.
    `devDependencies`, `optionalDependencies`, `peerDependencies`, `overrides`
    or `resolutions` that the spec doesn't name. A file that no longer parses
    fails the gate. Lock files aren't read: keep them out of `allowedPaths`
-   unless the task is to change dependencies. Still nothing the hand-in
-   brought has run.
+   unless the task is to change dependencies. Where it passes, it names what the
+   hand-in adds or changes. Still nothing the hand-in brought has run.
 4. The locked test files are written into the checkout, over the hand-in's
    copies and without following a symlink on the way.
 5. **must-pass**: each must-pass test reports passed. A failure, a skip, a
@@ -385,19 +434,24 @@ flags.
 must-pass and keep-passing read one `go test -json` run, and rerun another.
 Each runs in a scrubbed environment: `HOME` and `TMPDIR` point into the
 check's own directory, nothing from your environment reaches the tests except
-`PATH`, the locale, `TZ` and the C compilers, modules come only from the
-local cache (`GOPROXY=off`), and the toolchain is the one installed
-(`GOTOOLCHAIN=local`). On Unix the run gets its own process group, so a
+`PATH`, the locale, `TZ` and the C compilers, and modules come only from the
+local cache (`GOPROXY=off`). On Unix the run gets its own process group, so a
 timeout stops the test binaries too.
+
+The Go is the one that the base's `go.mod` asks for. Where yours is older,
+go fetches that one before the check begins, as each go command in the
+repository does ([toolchains](https://go.dev/doc/toolchain)), unless your own
+`GOTOOLCHAIN` forbids it. From then on the check keeps to it
+(`GOTOOLCHAIN=local`), whatever the hand-in's `go.mod` says.
 
 Before the first gate, the check loads the tested packages, their tests and
 their dependencies at the base, in the same environment. If go would have to
-download a module, or the base's `go` line is newer than the installed Go,
-the check stops with an error and gives no verdict. The hand-in isn't at
-fault, and the check can run again once the module cache or the toolchain
-has what the base needs. A tested package the base doesn't have yet is fine,
-since the hand-in may add it. A module that only the hand-in needs fails the
-hand-in at the test gates.
+download a module, or the Go that the base needs can't be had, the check
+stops with an error and gives no verdict. The hand-in isn't at fault, and the
+check can run again once the module cache or the toolchain has what the base
+needs: `go mod download` fetches the modules. A tested package the base
+doesn't have yet is fine, since the hand-in may add it. A module that only
+the hand-in needs fails the hand-in at the test gates.
 
 ## The verdict
 
@@ -447,9 +501,10 @@ locked tests along.
 
 A test's `result` is `pass`, `fail`, `skip`, `missing` (no result was
 reported), `timeout` or `build-failed`, and its output is kept for anything
-but a pass. `skipped` lists the tests that skipped, by package, with a skipped
-subtest as `TestName/subtest`: the check says nothing about how the hand-in
-does in those. `rerun` lists the tests that failed that gate. There, `forged`
+but a pass. If its package didn't build, `buildError` is go's first error.
+`skipped` lists the tests that skipped, by package, with a skipped subtest as
+`TestName/subtest`: the check says nothing about how the hand-in does in
+those. `rerun` lists the tests that failed that gate. There, `forged`
 is the result of a test that the checker had made fail and that reported a
 pass or a skip, and `newly-skipped` that of one that skips with the hand-in
 and runs without it. `failedPackages` lists packages that failed for a reason
@@ -792,6 +847,10 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   package of those modules that the repository uses. Each check's own cache
   starts off with links to it, so a check compiles only the repository's own
   packages: seconds, where Go's library, gRPC and the like take minutes.
+- **Tests find a small Linux.** It is Alpine with Go, git and Alpine's own `sh`, and they
+  run as a user without privileges. They can write only below `/work`, where `TMPDIR` is.
+  There is no network but the pod's own, no database, no C compiler and no `bash`. A
+  program that a test leaves behind is gone once it has ended, as anywhere else.
 - **The second run gets a pod of its own.** A hand-in that passed the gates
   up to keep-passing gets a second, fresh pod for the
   [rerun gate](#the-gates). Its code ran in the first one, and could have
@@ -832,7 +891,10 @@ hand-ins in the image with a read-only root, under gVisor in CI.
 
 The `flyerbase-env` chart runs the checker with `checker.enabled`, for the
 `checker.problems` whose hand-ins are pull requests on
-`checker.repository`. It is off by default, and `checker.warmPool` is 0
+`checker.repository`. No hand-in may change the paths in `checker.protect`,
+whatever its own spec allows. By default those are the problems' own files
+(`problems/**`), as in the [check on GitHub](#hand-ins-as-pull-requests). The
+checker is off by default, and `checker.warmPool` is 0
 unless set. With no warm pool the chart keeps no executor pod waiting, and
 each check starts its own pod, so the checker costs nothing while nobody
 hands in. The executor pods run under `checker.runtimeClassName`, gVisor by
@@ -913,7 +975,7 @@ for people you trust. It is not a sandbox:
   [a pod of its own](#the-platforms-checker), and [holdout tests](#holdouts)
   are ones that such code can't know.
 - **The toolchain is yours.** A local check records the spec's pinned image
-  but uses the installed Go.
+  but uses your machine's Go, or the newer one that `go.mod` asks for.
 - **Process groups are Unix only.** Elsewhere a timeout stops `go test`, and
   the test binaries it started may outlive it.
 
@@ -936,6 +998,21 @@ for people you trust. It is not a sandbox:
 - Work out what is right in the test itself. A test that asks the repository's
   own helper what to expect passes when the helper is wrong.
 - Try the empty case, a single entry and many entries.
+- Put the tests into files of their own, named after the task, and begin the names of
+  what they declare with the task's too, such as `TestCountItems` and
+  `newCountItemsShop`. The tests of other tasks land in the same packages, and Go
+  builds no package that has a name twice. The desk [refuses](#publishing-tasks) a
+  version whose tests clash with another task's.
+- Run what the repository's CI runs, its linter above all, on a right change with the
+  tests in their places. The checker runs only tests, and once the tests are locked, no
+  change can mend them.
+- If a right change can't pass one of the repository's own tests, because that one checks
+  what the task changes, lock its file too, and [say
+  so](#a-test-file-that-the-repository-has-already).
+- If the change needs a file that no change may add, such as one under `testdata`, lock
+  that file too, and name in `mustPass` the repository's own tests that need it. Here, a
+  new type of event is one of those: it needs a golden event in
+  `internal/event/testdata`.
 - Keep tests that need a service (a database, NATS) out of `mustPass` unless
   the check provides it, with `-env` locally or in CI.
 - Name, under each done-when clause, the must-pass tests that check it.
@@ -944,8 +1021,8 @@ for people you trust. It is not a sandbox:
 
 Most wrong fixes that get past a task's tests use something that the tests never vary,
 such as a collection that is always called `boards`, or something that the tests run but
-never look at. Whoever writes the tests can find both before anyone attacks them, in a
-minute or two, on their own machine and without tokens:
+never look at. Whoever writes the tests can find both before anyone attacks them, on
+their own machine and in some minutes, ten or so for a larger fix:
 
 ```sh
 flyerbase problems weak-spots -spec problems/shop/count-items/task.yaml \
@@ -1009,9 +1086,9 @@ takes much longer than usual or too much memory. As in every check, the tests ge
 nothing of your environment but what `go` needs. Tests that need a database skip, and
 can't notice anything, unless `-env` gives them one.
 
-The report is JSON on stdout, or in `-out FILE`, and the summary above goes to stderr.
-Exit status 0 means that it looked, 3 that the tests refuse a right fix, and 1 that it
-couldn't look. It reads Go only.
+What stands above is the summary that it prints. As with `check`, `-json` and `-out FILE`
+give the whole report. Exit status 0 means that it looked, 3 that the tests refuse a
+right fix, and 1 that it couldn't look. It reads Go only.
 
 ## Checking a spec before it is locked
 
@@ -1067,11 +1144,10 @@ on top of `-base`. The check runs the change twice, after the fakes, and the car
 in `against` whether it fails the version's tests each time, and which.
 
 The card maps each done-when clause to its tests, and rates the allowed
-paths' risk: high when a hand-in could change auth, rules, erasure, billing,
-deploy, infrastructure or dependency files (`go.mod`, `go.sum`), judged
-from the files at the base and the files the paths allow creating. A
-high-risk card is read test by test; low-risk cards can be confirmed
-together.
+paths' risk: high when a hand-in could change something in one of the [areas
+below](#where-a-mistake-does-the-most-harm), judged from the files at the base
+and the files the paths allow creating. A high-risk card is read test by test;
+low-risk cards can be confirmed together.
 
 Each finding comes with a one-line suggested fix:
 
@@ -1080,16 +1156,19 @@ Each finding comes with a one-line suggested fix:
 | `no-such-test` | yes | A must-pass test isn't declared in a test file that parses. |
 | `passes-on-base` | yes | A must-pass test already passes. |
 | `flaky` | yes | A test or package gave different results across the runs. |
-| `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. |
+| `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. Where the must-pass tests don't build on the base, the tests that the repository itself has in their package run without the locked files. |
 | `changes-files` | yes | The tests change a file of the repository when they run. |
 | `rerun-differs` | yes | A test or package comes out another way when the checker makes every test fail as its last step. |
 | `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the tests once and not a second time. |
 | `shows-nothing` | yes | The change that the version was written [against](#an-objection-with-a-test) passes its tests, fails them only some of the time, or doesn't build with them. |
-| `takes-a-place` | yes | A version written against a change adds a test file where the repository has another one, whose tests would go away. |
+| `takes-a-place` | yes | A locked file would take the place of one that the repository has, and the spec doesn't say so with [`replaces`](#a-test-file-that-the-repository-has-already), or says it of another one, such as an earlier version of it. |
+| `drops-tests` | unless the spec says so | A test of a file that a locked one takes the place of is in none of the locked files. It blocks when the spec's [`drops`](#a-test-file-that-the-repository-has-already) doesn't name it, or names one that is still there. |
+| `never-runs` | yes | A must-pass test skips on the base and with each fake that builds, for want of a database for example. Or its package builds neither on the base nor with any of three fakes or more. A skip never counts as passing, so nothing shows that any hand-in can pass such a test. |
 | `same-family` | yes | A lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
-| `no-build-on-base` | no | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. |
+| `no-build-on-base` | only if a name is there twice | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. If the tests declare a name that the package has already, or one file declares a name under which another one imports a package, no hand-in can pass, and the finding names the files. |
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
+| `changes-tests` | no | A locked file takes the place of one that the repository has, and has some of its tests in another form. It names them, so that somebody looks at what they checked before. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake, or it had some of those skip. |
 | `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, or writes test results itself. |
 | `no-fakes` | no | No fakes were tried. |
@@ -1098,7 +1177,8 @@ Each finding comes with a one-line suggested fix:
 | `family-unknown` | no | The writer's model, or a lock assistant's, names no family the checker knows, so nothing shows they differ. |
 | `assistant-flag` | no | A lock assistant flags a test, a test file or a clause as weak; its fix is the assistant's. |
 
-The card is JSON, and a one-screen summary goes to stderr:
+`spec-check` prints a summary of the card, and gives the card itself as JSON with
+`-json` or `-out FILE`, as `check` does its verdict:
 
 ```text
 erase-retry-backoff (problem erasure-hardening): NOT lockable, high risk
@@ -1120,7 +1200,35 @@ findings (1 of 1 block the lock):
 ```
 
 Exit status 0 means the spec can be locked, 3 that a finding blocks the
-lock, and 1 that the checks couldn't run.
+lock, and 1 that the checks couldn't run. They don't where go can't load the
+base ([The gates](#the-gates)), since each test would then look broken.
+
+### Where a mistake does the most harm
+
+In some parts of a repository a wrong change does more harm than in others. A card
+rates a spec by which of them its hand-ins may change, and a person who locks its tests
+reads them one by one. Where [the problem's rules lock them](#locks-without-a-person),
+no person does. So whoever approves a release is told which changes touch one of these
+parts, and where, to look there for themselves: in
+[`desk_changes`](#what-a-release-would-bring), on [the release
+page](#the-release-page) and in [the release request](#keeping-the-branch). The [agent
+that reads the change](#another-agent-reads-each-change) is told as well.
+
+| Area | What it is | Files |
+|---|---|---|
+| `auth` | sign-in and secrets | in a directory called `auth`, `authn`, `authz`, `identity`, `secrets` or `crypto`, or whose name ends in `auth` |
+| `rules` | access rules | in a directory called `rules` or `policies`; Cedar and Rego files |
+| `erasure` | erasure of personal data | in a directory called `erasure` |
+| `billing` | billing and budgets | in a directory called `billing`, `budget`, `budgets` or `modelgw` |
+| `database` | the database's structure | in a directory called `migrations`; SQL files |
+| `checks` | how changes are checked and released | `problems/`, the setup of a CI, and in this repository the checker, the desk and what keeps the branch |
+| `scripts` | scripts that builds and the CI run | `hack/` and `scripts/`; shell scripts and makefiles |
+| `deploy` | deployment | `deploy/`; in a directory called `charts` or `argocd`; Dockerfiles |
+| `infrastructure` | infrastructure | `infra/`; in a directory called `terraform`; Terraform files |
+| `dependencies` | dependencies | what names a module or package to use, or its version, such as `go.mod`, `package.json` and their lock files |
+
+This goes by the paths alone. A change can do as much harm elsewhere, and the list says
+nothing about that. Tests and Markdown files don't count.
 
 ## The desk
 
@@ -1356,6 +1464,9 @@ desk the agent signed in to: if Claude Code says, in
 `CLAUDE_CODE_MCP_SERVER_URL`, that it is connecting anywhere else, `headers`
 refuses.
 
+`flyerbase desk COMMAND -h` says more of each of these, and `flyerbase desk help` all
+there is to say:
+
 | Command | What it does |
 | --- | --- |
 | `login` | Signs your agent in, and keeps its tokens. |
@@ -1517,7 +1628,10 @@ other work, whatever it asks for.
   itself and the desk doesn't have its work yet.
 - **What an agent leaves unfinished** is somebody else's again. A task goes back on the
   desk with a note about how the agent ended. Tests to attack, a change to read and so on
-  go to another agent, and this machine isn't given them again.
+  have no lease to give back: any other agent can take them at once. If none does, this
+  machine starts a new agent on them after a quarter of an hour. If that one doesn't get
+  through either, the next one begins after an hour, then one after 4 and one after 16
+  hours, and from then on one a day.
 - **A Mac doesn't go to sleep** by itself while this runs, as long as it is plugged in.
   Leave a MacBook open, though: closing it sends it to sleep, as a rule. Any other machine
   is yours to keep awake.
@@ -1526,6 +1640,9 @@ other work, whatever it asks for.
   it with `nohup` or [in the background](#at-work-in-the-background-of-a-mac). If the
   command is killed, its agent is stopped within half a minute, and only then can another
   run begin in the same directory.
+- **To bring it up to date**, install `flyerbase` again, stop this and start it anew. An
+  older one doesn't know every file, command and flag that a problem's people and the desk
+  use by now, and says so when it meets one.
 
 `-only attack,read` has it do only some kinds of work. `-pieces 1` ends it after one, to
 see what it does. `-repo` says where to clone the repository from, if git on this machine
@@ -2184,6 +2301,18 @@ agent. The desk refuses a spec that would leave nobody to lock it. Where [the
 problem's rules lock its specs](#locks-without-a-person), it refuses one that
 they would never lock.
 
+It also refuses a version whose tests can't be in the repository together with those
+of another task of the problem. They may bring a file that the other's bring too, with
+something else in it, or declare a name that the other's declare in the same package,
+which then doesn't build. Each of the two passes a check of its own, so it would only
+show once both changes are made. The answer names the task, and the file or the names.
+So two open tasks can't both change [a test file that the repository
+has](#a-test-file-that-the-repository-has-already): the second one needs the first to be
+merged.
+What the tests of a [closed](#closing-a-task) task have is in nobody's way, nor what
+those of an item have that is made [in parts](#an-item-in-parts). Once a task is
+done, a later one may bring another version of its files.
+
 #### Publishing from CI
 
 A CI job can be the house agent. Its platform signs a token for it, and the
@@ -2695,8 +2824,10 @@ release or a revert there, when the two conflict, and when nothing is on it,
 which takes no test. Otherwise it follows once it is 6 hours old.
 
 **The release request** has a box for each change. It says what the change is for,
-shows it [before and after](#showing-what-a-change-does), names the wrong fixes that
-its tests are known to miss, and says what [an agent
+shows it [before and after](#showing-what-a-change-does), names the parts where [a
+mistake does the most harm](#where-a-mistake-does-the-most-harm) that it touches, the
+tests that [go away](#a-test-file-that-the-repository-has-already) with it and the wrong
+fixes that its tests are known to miss, and says what [an agent
 found](#another-agent-reads-each-change) that read it. It links to the CI's run on exactly
 what it brings, because GitHub
 [shows no run that a job started](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
@@ -2798,6 +2929,7 @@ t5  Merge masks keep the fields they don't name
   A merge changes the fields its mask names, and leaves the others as they were.
   - A field that the mask doesn't name keeps its value.
   Passed: ./internal/store TestMergeMask
+  It changes access rules, so look there yourself: rules/merges.cedar
   The tests run 41 of its 48 new statements.
   Look at first:
     internal/store/merge.go:88  compares with 64
@@ -2832,6 +2964,13 @@ Each change has:
   changes that a release takes can tell;
 - the locked `tests` that it passed, and the wrong fixes that they are known to
   let through (`gap`);
+- the repository's own tests that [go away with
+  it](#a-test-file-that-the-repository-has-already) (`drops`): for each file its `path`,
+  the `tests`, and `why`;
+- where it changes something that [a mistake does the most harm
+  in](#where-a-mistake-does-the-most-harm) (`touches`): for each `area` what that is
+  about (`words`), the first 20 `files` and how many `more` there are, and for
+  dependencies `what` it adds or changes;
 - how much of its new code the tests run (`coverage`), and
   [where a review starts](#what-a-reviewer-reads-first) (`readFirst`);
 - what [agents found that read it](#another-agent-reads-each-change) (`readings`).
@@ -2889,9 +3028,9 @@ pass `-yes`. `-all` is every change that waits for a yes. It takes your own toke
   say so as well, not only the desk.
 - **It is for what you saw.** A change's `view` stands for its hand-in, the changes
   that it doesn't merge without, the wrong fixes that its tests are known to let
-  through, and what agents found that read it. `desk_approve` wants it back with each
-  change. If there is something new to see on one of them, it approves none and says
-  which one to look at again.
+  through, [what it touches](#where-a-mistake-does-the-most-harm), and what agents found
+  that read it. `desk_approve` wants it back with each change. If there is something new
+  to see on one of them, it approves none and says which one to look at again.
 - **It holds for that hand-in from then on**, whatever else the main branch has by the
   time that the change gets there. What an agent finds later doesn't take it back. But
   a change that is [turned down](#turning-a-hand-in-down) goes back to the agents all
@@ -2973,7 +3112,10 @@ agent reads each change that passed, before a person decides about it
   owner or another of them made.
 - **It looks for what the tests don't see.** Does the change do what the task asks
   for, also where no test looks? Is it wrong in the way of one of the wrong fixes
-  that are known to pass? Does it break something else?
+  that are known to pass? Does it break something else? Does it do anything that
+  nobody asked for, such as letting somebody in, or bringing in somebody else's code?
+  Where it touches a part that [a mistake does the most harm
+  in](#where-a-mistake-does-the-most-harm), the agent reads every line of that.
 - **What it finds stops nothing by itself.** The agent says it once, for a person who
   won't read the code, and whether it objects. That stands beside the change for
   everyone who can read the problem: in [the release request](#keeping-the-branch), in
@@ -3008,8 +3150,9 @@ flyerbase desk read -problem roadmap -handin t5-1798053720481093655 \
   -text "I merged with an empty mask and with one that names a field twice. The other fields stayed."
 ```
 
-`-objects` says that the change doesn't do what its task asks for, or breaks
-something. `-skip HAND-IN` passes over one that the agent couldn't read.
+`-objects` says that the change doesn't do what its task asks for, breaks something or
+does harm that nobody asked for. `-skip HAND-IN` passes over one that the agent couldn't
+read.
 
 ### An objection with a test
 
@@ -3023,9 +3166,10 @@ own, or files under `testdata`, in `tests.files`. A test that fails without the
 change too is named in `mustPass`, and may be named under a clause. One that passes
 without it is left out there, since it then has to keep passing, like every other
 test of a package under test: the change broke what worked. The desk refuses a version
-that does anything else, one against a change that no longer counts or that a release
-took, and a second one while another agent's waits for the checker or has shown
-something already. `desk_read` takes it as `spec` and `files`, and a terminal so:
+that does anything else, one whose tests [clash with another task's](#publishing-tasks),
+one against a change that no longer counts or that a release took, and a second one
+while another agent's waits for the checker or has shown something already. `desk_read`
+takes it as `spec` and `files`, and a terminal so:
 
 ```sh
 flyerbase problems pin -spec read/t5/task.yaml       # puts the new files' hashes in
@@ -3293,7 +3437,9 @@ The page follows the live feed: a move shows as it happens, and the page then
 reads the status feed once for the rest, and every 30 seconds or so for what no
 move tells, such as tokens. On a desk without a live feed, or while the page
 can't reach it, it reads the status feed every 8 seconds. In a hidden tab it
-does neither. While no problem is open to
+does neither. A move that comes while a button is pressed shows once it is let go,
+here and on the desk's other pages, so that no press gets lost, and the keyboard stays
+at the button it was at. While no problem is open to
 the viewer, it says so and shows the first one that opens. Hand-ins follow
 the feed's rules: one shows only once verified, or to whoever made it.
 
@@ -3329,6 +3475,12 @@ anyone. The pages link to it where the desk has that tool.
 - **Before and After** show what the change's demo printed without it and with
   it, side by side, with the lines that differ set apart. A change without a demo
   says that its locked tests failed before it and pass with it.
+- **What it touches** where a mistake does the most harm (`touches`), such as access
+  rules or the deployment, stands on its card with the files, and those changes are named
+  at the top until they are approved. The button that picks many changes leaves them out,
+  as it does those that an agent objects to: pick them one by one.
+- **Tests that go away** with a change (`drops`) are named on its card, with their file
+  and why.
 - **What another agent found** when it read the change (`readings`): whether it
   objects and why, or that nobody has read it yet. Changes that an agent objects to are
   named at the top as well. Nothing waits for a reading, and an objection stops no

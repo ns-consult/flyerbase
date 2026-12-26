@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/ns-consult/flyerbase/internal/deskcli"
 	"github.com/ns-consult/flyerbase/internal/version"
 )
 
@@ -30,7 +31,7 @@ const usage = `usage: flyerbase <command>
   contract    compile data product contracts into chart values (flyerbase contract -h)
   rules       import Firestore Security Rules as a Cedar ruleset, check rulesets (flyerbase rules -h)
   ruleset     push a ruleset to an OCI registry and pull it back by digest (flyerbase ruleset -h)
-  problems    check a hand-in to a shared problem's task, or a task's spec before it is locked (flyerbase problems check -h)`
+  problems    check a hand-in to a shared problem's task, or a task's spec before it is locked (flyerbase problems -h)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -127,21 +128,9 @@ func main() {
 			os.Exit(1)
 		}
 	case "problems":
-		if err := problemsCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-			fmt.Fprintln(os.Stderr, "flyerbase problems:", err)
-			if errors.Is(err, errHandInFailed) || errors.Is(err, errNotLockable) || errors.Is(err, errFixRefused) {
-				os.Exit(3)
-			}
-			os.Exit(1)
-		}
+		os.Exit(deskcli.Problems(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "desk":
-		if err := deskCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-			fmt.Fprintln(os.Stderr, "flyerbase desk:", err)
-			if errors.Is(err, errDeskRefused) || errors.Is(err, errNoAnswer) {
-				os.Exit(3)
-			}
-			os.Exit(1)
-		}
+		os.Exit(deskcli.Desk(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "users":
 		if err := usersCmd(os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase users:", err)

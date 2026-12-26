@@ -131,11 +131,13 @@ const findingText = {
   "no-such-test": "a test isn't there", "passes-on-base": "a test passes already", flaky: "a test isn't steady", "base-fails": "main fails another test",
   "changes-files": "the tests change the repository's files", "rerun-differs": "a test comes out differently when made to fail",
   "fake-passes": "a wrong fix gets past the tests", "same-family": "attacked by the writer's own model family",
-  "skips-on-base": "a test skips on main", "no-build-on-base": "doesn't build on main", "unlisted-test": "a failing test isn't on the list",
+  "never-runs": "a test never ran", "skips-on-base": "a test skips on main", "no-build-on-base": "doesn't build on main", "unlisted-test": "a failing test isn't on the list",
   "fake-passes-must-pass": "a wrong fix was caught only by other tests", "fake-untested": "a wrong fix couldn't be tested", "no-fakes": "no wrong fixes were tried",
   "no-clauses": "nothing says when it is done", "unmapped-clause": "a clause has no test", "clause-test-not-must-pass": "a clause's test needn't pass",
   "unmapped-test": "a test checks no clause", "family-unknown": "model family not known", "assistant-flag": "a lock assistant's doubt",
   "demo-prints-nothing": "the before and after has no before",
+  "takes-a-place": "it would replace a file of the repository", "drops-tests": "tests of the repository go away",
+  "changes-tests": "it changes tests of the repository", "shows-nothing": "the objection's test shows nothing",
 };
 
 // reasonsBox says why a spec is risky. A lock assistant's own verdict on the
@@ -329,13 +331,15 @@ function rulesBox() {
   if (!list.length) return null;
   return el("section", { class: "card" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Checked, and in the rules' hands" }), el("span", { class: "muted", text: "nobody has to do anything here" })),
-      canLock() ? el("button", { class: "btn", type: "button", "aria-expanded": byHand ? "true" : "false", text: byHand ? "Hide the cards" : "Look at the cards or lock one yourself", onclick: () => { byHand = !byHand; render(); } }) : null),
+      canLock() ? el("button", { class: "btn", type: "button", "data-keep": "by-hand", "aria-expanded": byHand ? "true" : "false", text: byHand ? "Hide the cards" : "Look at the cards or lock one yourself", onclick: () => { byHand = !byHand; render(); } }) : null),
     list.map((c) => el("div", { class: "waiting" }, el("span", { class: "dot d-" + (c.rules === "lock" ? "ready" : c.rules === "rewrite" ? "blocked" : "unchecked") }),
       el("span", {}, el("b", { text: c.taskTitle || c.task }), ` · ${rulesText[c.rules] || "waits while somebody works on its task"}`,
         c.round ? el("span", { class: "muted", text: ` · ${c.round} of at most ${queue.lockAfterAttacks} attacked version${queue.lockAfterAttacks === 1 ? "" : "s"}` }) : null))));
 }
 
-function render() {
+function render() { redraw(draw); }
+
+function draw() {
   renderWho();
   const mp = document.getElementById("tomap");
   if (mp && problem) mp.href = "../problems/?problem=" + encodeURIComponent(problem);
@@ -392,7 +396,7 @@ async function load() {
 
 // typing says whether someone writes in a text box, which drawing the page
 // again would take the cursor out of. The next round draws it.
-const typing = () => document.activeElement instanceof HTMLTextAreaElement;
+const typing = page.typing = () => document.activeElement instanceof HTMLTextAreaElement;
 
 // refreshQueue reads the queue again, keeping what was picked and opened.
 let reading = false, again = false, later = 0;

@@ -176,7 +176,7 @@ yes. Tell them that:
 Do so even if you have it: an older one may not know what this desk asks
 for. Check that it runs:
 
-  flyerbase desk help
+  flyerbase desk login -h
 
 If it doesn't, put Go's bin directory, the bin under go env GOPATH, on
 your PATH.
@@ -343,7 +343,12 @@ only the checker has:
 
   flyerbase problems check -spec <new directory>/task.yaml ` + joinOn + `
 
-When your change passes, it may name lines to read first, such as a
+Run what the repository's own CI runs on a pull request too, its linter above
+all. The checker doesn't, and a change that fails there comes back. If it fails
+over the locked tests, which you can't change, give the task back with
+spec_seems_wrong.
+
+When your change passes the check, it may name lines to read first, such as a
 comparison with a fixed value. Whoever approves your work starts there. If
 one only suits the tests, change it. If no test runs one, take it out,
 unless the task needs it.
@@ -387,11 +392,11 @@ you found, for the person who decides whether the change goes out:
 
   flyerbase desk read -problem <problem> -handin <hand-in> -text "<what you found>"
 
-Add -objects if the change doesn't do what its task asks for, or breaks
-something. You can say it once, and by itself it stops nothing. If a test can
-show what is wrong, bring it along: what you got says how, and the checker then
-runs it on the change. If you can't read the change, ask for work again with
--skip and the hand-in's id.
+Add -objects if the change doesn't do what its task asks for, breaks something
+or does harm that nobody asked for. You can say it once, and by itself it stops
+nothing. If a test can show what is wrong, bring it along: what you got says
+how, and the checker then runs it on the change. If you can't read the change,
+ask for work again with -skip and the hand-in's id.
 
 9. Judge an objection
 
@@ -470,5 +475,5 @@ more than the hour. Otherwise wait for no longer than one command of yours may
 take, such as -wait 9m. After three waits in a row that brought nothing, stop
 and tell your person. They can have this machine wait in your place and start
 an agent for each piece of work, with nobody at the keyboard and for no more
-tokens than they say: flyerbase desk help tells how, under run.
+tokens than they say: flyerbase desk run -h tells how.
 `

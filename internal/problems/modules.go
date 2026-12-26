@@ -15,15 +15,62 @@ import (
 )
 
 // ErrEnvironment marks a check that can't run where it is: the base needs
-// a module the module cache doesn't have, or a newer Go than the installed
-// one. Nothing is wrong with the hand-in, so there is no verdict, and the
-// check can run again once the cache or the toolchain has what the base
-// needs.
+// a module the module cache doesn't have, or a Go that can't be had here.
+// Nothing is wrong with the hand-in or the spec, so there is no verdict and
+// no card, and the check can run again once the cache or the toolchain has
+// what the base needs.
 var ErrEnvironment = errors.New("the check's Go and modules can't load the base")
 
 // moduleMissing is what go says about a module it would have to download
 // while GOPROXY is off.
 const moduleMissing = "module lookup disabled by GOPROXY=off"
+
+// goFor returns the checker with the go that the go.mod of base asks for, and
+// what that go says of its environment. It is the one that every go command
+// in the repository runs: the installed one, or a newer one, which go fetches
+// if this machine's settings let it (https://go.dev/doc/toolchain). From then
+// on GOTOOLCHAIN=local keeps it at that, so the hand-in has no say. Where the
+// right one can't be had, the installed one has to do, and baseLoads says so
+// if it doesn't.
+func (c Checker) goFor(ctx context.Context, repo, base, tmp string) (Checker, goEnvVars, error) {
+	dir := filepath.Join(tmp, "go")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return c, goEnvVars{}, err
+	}
+	installed, err := c.goEnv(ctx, dir, "GOTOOLCHAIN=local")
+	if err != nil {
+		return c, goEnvVars{}, err
+	}
+	mod, err := c.git(ctx, repo, nil, "show", base+":go.mod")
+	if err != nil {
+		return c, installed, nil // baseLoads says that the base has none
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), mod, 0o600); err != nil {
+		return c, goEnvVars{}, err
+	}
+	asked, err := c.goEnv(ctx, dir)
+	switch {
+	case err != nil:
+		installed.missing = err.Error()
+		return c, installed, nil
+	case asked.GOVERSION == installed.GOVERSION:
+		return c, installed, nil
+	}
+	c.Go = filepath.Join(asked.GOROOT, "bin", "go")
+	return c, asked, nil
+}
+
+// GoOf returns the go command that a check runs for base, a commit of repo,
+// for whoever runs that commit's tests in a way of their own.
+func (c Checker) GoOf(ctx context.Context, repo, base string) (string, error) {
+	tmp, err := os.MkdirTemp(c.TempDir, "flyerbase-go-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	c, _, err = c.goFor(ctx, firstOf(repo, "."), base, tmp)
+	return firstOf(c.Go, "go"), err
+}
 
 // baseLoads lists pkgs, their tests and their dependencies in work, a
 // checkout of the base before the hand-in is applied, in the environment
@@ -49,14 +96,18 @@ func (c Checker) baseLoads(ctx context.Context, work, tmp string, genv goEnvVars
 	if err != nil {
 		// With -e, go list fails only when it can't load the module at
 		// all, as when the base's go line is newer than this Go.
-		return nil, fmt.Errorf("%w: go list: %s", ErrEnvironment, firstOf(strings.TrimSpace(stderr.String()), err.Error()))
+		why := firstOf(strings.TrimSpace(stderr.String()), err.Error())
+		if genv.missing != "" {
+			why += ". The go that go.mod asks for can't be had: " + genv.missing
+		}
+		return nil, fmt.Errorf("%w: go list: %s", ErrEnvironment, why)
 	}
 	missing, tested, err := readPackages(out)
 	if err != nil {
 		return nil, fmt.Errorf("go list: %w", err)
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("%w: %s: %s", ErrEnvironment, moduleMissing, strings.Join(missing, ", "))
+		return nil, fmt.Errorf("%w: %s: %s. A check downloads no modules, so run go mod download first", ErrEnvironment, moduleMissing, listSome(missing, maxNoted))
 	}
 	return tested, nil
 }

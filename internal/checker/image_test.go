@@ -64,7 +64,8 @@ func TestCheckerImage(t *testing.T) {
 
 // A hand-in to this repository passes in the image, in a package that
 // builds with a few hundred of other modules: the image has them all. The
-// smoke check then counts what the checks compiled.
+// smoke check then counts what the checks compiled. A program that a test
+// leaves behind is gone there once it has ended.
 func TestCheckerImageModules(t *testing.T) {
 	url := imageURL(t)
 	top, repo := git(t, ".", "rev-parse", "--show-toplevel"), t.TempDir()
@@ -72,7 +73,39 @@ func TestCheckerImageModules(t *testing.T) {
 	git(t, repo, "fetch", "-q", "--depth=1", "file://"+top, "HEAD")
 	git(t, repo, "reset", "-q", "--hard", "FETCH_HEAD")
 	git(t, repo, "checkout", "-q", "-b", "hand-in")
-	locked := "package sandbox\n\nimport \"testing\"\n\nfunc TestNamed(t *testing.T) {\n\tif !named() {\n\t\tt.Fatal(\"no name\")\n\t}\n}\n"
+	const locked = `package sandbox
+
+import (
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestNamed(t *testing.T) {
+	if !named() {
+		t.Fatal("no name")
+	}
+}
+
+func TestLeftBehind(t *testing.T) {
+	out, err := exec.Command("sh", "-c", "sleep 300 >/dev/null 2>&1 & echo $!").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); syscall.Kill(pid, syscall.SIGKILL) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("it is still there after its end")
+		}
+	}
+}
+`
 	writeFile(t, repo, "internal/sandbox/named.go", "package sandbox\n\nfunc named() bool { return true }\n")
 	writeFile(t, repo, "internal/sandbox/named_test.go", locked)
 	git(t, repo, "add", "-A")
@@ -97,7 +130,7 @@ spec:
       sha256: %s
     mustPass:
     - package: ./internal/sandbox
-      tests: [TestNamed]
+      tests: [TestNamed, TestLeftBehind]
   timeout: 5m
 `, sha(locked)), map[string]any{"tests/named_test.go": locked})
 	if err != nil {

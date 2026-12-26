@@ -1,15 +1,23 @@
 package problems
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// pinTests pins a spec none of whose tests takes the place of a file. That needs no
+// repository.
+func pinTests(spec string) ([]string, error) {
+	return Checker{Git: "none"}.Pin(context.Background(), "nowhere", "", spec)
+}
 
 // Pinning a spec changes the hashes of its tests in the file, wherever they are
 // and whatever stood there, and nothing else.
@@ -51,7 +59,7 @@ func TestPin(t *testing.T) {
 			if err := os.WriteFile(spec, []byte(with(c.was[0], c.was[1])), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			got, err := Pin(spec)
+			got, err := pinTests(spec)
 			if err != nil || !reflect.DeepEqual(got, c.want) {
 				t.Fatalf("pinned %q, %v; want %q", got, err, c.want)
 			}
@@ -62,7 +70,7 @@ func TestPin(t *testing.T) {
 			if b, err := os.ReadFile(spec); err != nil || string(b) != want {
 				t.Errorf("%v, the file is now\n%s\nwant\n%s", err, b, want)
 			}
-			if got, err := Pin(spec); err != nil || got != nil {
+			if got, err := pinTests(spec); err != nil || got != nil {
 				t.Errorf("once more, pinned %q, %v", got, err)
 			}
 		})
@@ -98,7 +106,7 @@ func TestPinRefuses(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got, err := Pin(spec); !errors.Is(err, ErrSpec) || !strings.Contains(err.Error(), c.want) {
+			if got, err := pinTests(spec); !errors.Is(err, ErrSpec) || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("pinned %q, %v; want an error with %q", got, err, c.want)
 			}
 			if b, err := os.ReadFile(spec); err != nil || string(b) != c.body {
@@ -106,7 +114,71 @@ func TestPinRefuses(t *testing.T) {
 			}
 		})
 	}
-	if _, err := Pin(filepath.Join(t.TempDir(), SpecFile)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := pinTests(filepath.Join(t.TempDir(), SpecFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("without a file: %v", err)
+	}
+}
+
+// Where a test file takes the place of one that the repository has, pinning puts that
+// one's hash into the spec too, as it is at the commit that the spec was written against.
+func TestPinWhatIsReplaced(t *testing.T) {
+	const first, second, mine = "package calc // first\n", "package calc // second\n", "package calc // mine\n"
+	f := newFixture(t, fixtureTask(), nil)
+	commit := func(content string) string {
+		writeFiles(t, f.repo, map[string]string{"calc/über_test.go": content})
+		git(t, f.repo, "add", "-A")
+		git(t, f.repo, "commit", "-q", "-m", "a test")
+		return git(t, f.repo, "rev-parse", "HEAD")
+	}
+	before, after := commit(first), commit(second)
+	const has = "calc/über_test.go as the repository has it"
+	for name, c := range map[string]struct {
+		rev, base string // what the caller names, and the spec
+		file      string // in the list; REPLACES and SHA256 are to be put in
+		was       string // what stands for REPLACES
+		want      string // the content of the file whose hash goes there
+		pinned    []string
+		err       string
+	}{
+		"at the spec's base": {base: before, file: "{path: calc/über_test.go, source: mine_test.go, sha256: SHA256, replaces: REPLACES}", was: "x", want: first, pinned: []string{"mine_test.go", has}},
+		"before its own":     {base: before, file: "{path: calc/über_test.go, replaces: REPLACES, source: mine_test.go, sha256: SHA256}", was: "x", want: first, pinned: []string{"mine_test.go", has}},
+		"left empty":         {base: before, file: "path: calc/über_test.go\n      source: mine_test.go\n      replaces:REPLACES\n      sha256: SHA256", want: first, pinned: []string{"mine_test.go", has}},
+		"at the newest":      {file: "{path: calc/über_test.go, source: mine_test.go, sha256: SHA256, replaces: REPLACES}", was: "x", want: second, pinned: []string{"mine_test.go", has}},
+		"at another commit":  {rev: "HEAD", base: before, file: "{path: calc/über_test.go, source: mine_test.go, sha256: SHA256, replaces: REPLACES}", was: "x", want: second, pinned: []string{"mine_test.go", has}},
+		"as it is":           {base: after, file: "{path: calc/über_test.go, source: mine_test.go, sha256: SHA256, replaces: REPLACES}", was: sum(second), want: second, pinned: []string{"mine_test.go"}},
+
+		"no such file":   {file: "{path: calc/other_test.go, source: mine_test.go, sha256: SHA256, replaces: REPLACES}", was: "x", err: "replaces: the repository has no file at calc/other_test.go at commit " + after[:12]},
+		"a directory":    {file: "{path: calc, source: mine_test.go, sha256: SHA256, replaces: REPLACES}", was: "x", err: "replaces: the repository has no file at calc at commit " + after[:12]},
+		"no such commit": {base: "COMMIT", file: "{path: calc/über_test.go, source: mine_test.go, sha256: SHA256, replaces: REPLACES}", was: "x", err: "replaces: COMMIT is not a commit in " + f.repo},
+		"no path":        {file: "{source: mine_test.go, sha256: SHA256, replaces: REPLACES}", was: "x", err: `replaces: path: "" must be a clean relative path inside the repository`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), SpecFile)
+			with := func(hash, replaces string) string {
+				base := ""
+				if c.base != "" {
+					base = "  base: " + c.base + "\n"
+				}
+				return "spec:\n" + base + "  tests:\n    files:\n    - " + strings.NewReplacer("SHA256", hash, "REPLACES", replaces).Replace(c.file) + "\n    mustPass: []\n"
+			}
+			writeFiles(t, filepath.Dir(file), map[string]string{SpecFile: with("y", c.was), "mine_test.go": mine})
+			got, err := Checker{}.Pin(t.Context(), f.repo, c.rev, file)
+			want := with(sum(mine), sum(c.want))
+			switch {
+			case c.err != "":
+				want = with("y", c.was)
+				if !errors.Is(err, ErrSpec) || !strings.HasSuffix(err.Error(), "spec.tests.files[0]: "+c.err) {
+					t.Errorf("pinned %q, %v; want an error that ends in %q", got, err, c.err)
+				}
+			case err != nil || !slices.Equal(got, c.pinned):
+				t.Errorf("pinned %q, %v; want %q", got, err, c.pinned)
+			}
+			if name == "left empty" {
+				want = with(sum(mine), " "+sum(c.want))
+			}
+			if b, err := os.ReadFile(file); err != nil || string(b) != want {
+				t.Errorf("%v, the file is now\n%s\nwant\n%s", err, b, want)
+			}
+		})
 	}
 }

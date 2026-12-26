@@ -183,9 +183,10 @@ check <<<"$(render "${CHK[@]}")"
 CK=$(render "${CHK[@]}" -s templates/checker.yaml)
 for want in '- -runner=sandbox' '- -sandbox-warm-pool=demo-dev-checker' '- -problems=roadmap,docs' '- -repository=https://github.com/acme/app' \
   'runtimeClassName: gvisor' 'automountServiceAccountToken: false' 'egress: []' 'audience: flyerbase-auth' \
-  '- -grace=3600s' 'terminationGracePeriodSeconds: 3630' 'expirationSeconds: 21780'; do
+  '- "-protect=problems/**"' '- -grace=3600s' 'terminationGracePeriodSeconds: 3630' 'expirationSeconds: 21780'; do
   grep -qF -- "$want" <<<"$CK" || { echo "checker lacks: $want" >&2; exit 1; }
 done
+grep -qF -- '- "-protect=b/*.go"' <<<"$(render "${CHK[@]}" --set 'checker.protect={a/**,b/*.go}')" || { echo "checker.protect not rendered" >&2; exit 1; }
 # In a rollout the new pod starts before the old one stops, and they take
 # turns by a lease. Each program has rights to its own only.
 doc() { awk -v head="apiVersion: $1\nkind: $2\nmetadata:\n  name: $3\n" 'BEGIN { RS = "\n---\n" } index($0 "\n", head)'; }

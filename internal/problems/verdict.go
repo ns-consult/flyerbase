@@ -116,6 +116,8 @@ type TestResult struct {
 	Elapsed float64 `json:"elapsed,omitempty"`
 	// Output is the test's own output, trimmed, when it didn't pass.
 	Output string `json:"output,omitempty"`
+	// BuildError is go's first error when its package didn't build.
+	BuildError string `json:"buildError,omitempty"`
 }
 
 // Runner says where and with what a check ran.

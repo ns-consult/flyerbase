@@ -570,12 +570,7 @@ function until(t) {
 }
 
 function render() {
-  // Drawing the page again takes the cursor out of a text box: put it back.
-  const at = document.activeElement, keep = at && at.dataset && at.dataset.keep;
-  const from = keep ? at.selectionStart : 0, to = keep ? at.selectionEnd : 0;
-  draw();
-  const box = keep && document.querySelector(`[data-keep="${CSS.escape(keep)}"]`);
-  if (box && !box.disabled) { box.focus({ preventScroll: true }); box.setSelectionRange(from, to); }
+  redraw(draw);
   showAsked();
 }
 

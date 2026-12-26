@@ -279,8 +279,9 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 		}
 	}
 	step(1)
-	// The tests run once more, made to fail.
-	res, err := s.call(ctx, time.Duration(runs+1)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files)
+	// The tests run once more, made to fail. All of that can come twice: packages that
+	// don't build with the locked tests run without them too.
+	res, err := s.call(ctx, 2*time.Duration(runs+1)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files)
 	if err != nil {
 		return nil, err
 	}

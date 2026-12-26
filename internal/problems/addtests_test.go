@@ -33,7 +33,10 @@ func TestCheckLockedTestsComeAlong(t *testing.T) {
 		leftOut = "leaves out these locked tests, which have to be merged with the change: calc/add_test.go"
 		altered = "changes these locked tests, which have to stay as they were locked: calc/add_test.go"
 		how     = "; flyerbase problems add-tests puts the locked tests in their places"
-		remark  = "a pull request also has to bring these locked tests along: calc/add_test.go"
+		since   = "the repository has changed at calc/add_test.go since the task's locked tests were written, and they would undo that: " +
+			"no change to the code can mend it, so give the task back with spec_seems_wrong, for tests that start from what is there now"
+		remark = "a pull request also has to bring these locked tests along: calc/add_test.go"
+		fresh  = ": a new test or testdata file can only come with the task's locked tests"
 	)
 	fix := edits(map[string]string{"calc/calc.go": fixedCalc})
 	other := strings.Replace(lockedAdd, "{10, 5, 15}", "{10, 5, 16}", 1)
@@ -45,6 +48,7 @@ func TestCheckLockedTestsComeAlong(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		base        string // what the base has at the locked test's path, if anything
+		was         string // what the spec says that it takes the place of, if anything
 		edit        func(f *fixture) func(dir string)
 		pull, patch string // the scope gate's detail for a pull request and for a diff, "" if it passes without one
 	}{
@@ -65,19 +69,28 @@ func TestCheckLockedTestsComeAlong(t *testing.T) {
 			patch: "calc/add_test.go is a symlink, and hand-ins may not add one; " + altered + how},
 		"another file of tests too": {edit: func(f *fixture) func(string) {
 			return f.withLocked(edits(map[string]string{"calc/calc.go": fixedCalc, "calc/more_test.go": "package calc\n"}))
-		}, pull: "calc/more_test.go is protected", patch: "calc/more_test.go is protected"},
+		}, pull: "calc/more_test.go is protected" + fresh, patch: "calc/more_test.go is protected" + fresh},
 
-		"the base has it":          {base: lockedAdd, edit: func(*fixture) func(string) { return fix }},
-		"the base has another one": {base: other, edit: func(*fixture) func(string) { return fix }, pull: leftOut + how, patch: remark},
-		"it replaces the base's":   {base: other, edit: func(f *fixture) func(string) { return f.withLocked(fix) }},
-		"it takes the base's away": {base: lockedAdd, edit: func(*fixture) func(string) { return func(dir string) { fix(dir); must(os.Remove(in(dir))) } }, pull: altered + how, patch: altered + how},
+		"the base has it":                             {base: lockedAdd, edit: func(*fixture) func(string) { return fix }},
+		"the base has another one":                    {base: other, was: other, edit: func(*fixture) func(string) { return fix }, pull: leftOut + how, patch: remark},
+		"it replaces the base's":                      {base: other, was: other, edit: func(f *fixture) func(string) { return f.withLocked(fix) }},
+		"the base has one that the spec doesn't know": {base: other, edit: func(f *fixture) func(string) { return f.withLocked(fix) }, pull: since, patch: since},
+		"the base's has changed since":                {base: other + "\n", was: other, edit: func(f *fixture) func(string) { return f.withLocked(fix) }, pull: since, patch: since},
+		"the base's has changed, and it leaves it":    {base: other + "\n", was: other, edit: func(*fixture) func(string) { return fix }, pull: leftOut + how + "; " + since, patch: since},
+		"the base's has gone":                         {was: other, edit: func(f *fixture) func(string) { return f.withLocked(fix) }, pull: since, patch: since},
+		"the base has it by now":                      {base: lockedAdd, was: other, edit: func(*fixture) func(string) { return fix }},
+		"it takes the base's away":                    {base: lockedAdd, edit: func(*fixture) func(string) { return func(dir string) { fix(dir); must(os.Remove(in(dir))) } }, pull: altered + how, patch: altered + how},
 		"it changes the base's one": {base: lockedAdd, edit: func(*fixture) func(string) {
 			return edits(map[string]string{"calc/calc.go": fixedCalc, "calc/add_test.go": other})
 		}, pull: altered + how, patch: altered + how},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newFixture(t, fixtureTask(), nil)
+			task := fixtureTask()
+			if c.was != "" {
+				task.Spec.Tests.Files[0].Replaces = sum(c.was)
+			}
+			f := newFixture(t, task, nil)
 			if c.base != "" {
 				writeFiles(t, f.repo, map[string]string{"calc/add_test.go": c.base})
 				git(t, f.repo, "add", "-A")
@@ -190,7 +203,7 @@ func TestCheckTakesLockedPathsLiterally(t *testing.T) {
 	}
 	more := edits(map[string]string{"calc/calc.go": fixedCalc, "calc/testdata/a.golden": "4\n"})
 	other := f.check(Input{Patch: f.patch(f.withLocked(more)), PullRequest: true})
-	if sc := gate(t, other, GateScope); sc.Detail != "calc/testdata/a.golden is protected" {
+	if sc := gate(t, other, GateScope); sc.Detail != "calc/testdata/a.golden is protected: a new test or testdata file can only come with the task's locked tests" {
 		t.Errorf("with another file: scope %+v", sc)
 	}
 	if other.Patch.ChangeID == v.Patch.ChangeID {
@@ -208,9 +221,9 @@ func TestAddTests(t *testing.T) {
 	ctx := t.Context()
 
 	// From anywhere in the repository, over what is there.
-	paths, err := Checker{}.AddTests(ctx, filepath.Join(dir, "report"), f.spec)
-	if err != nil || !slices.Equal(paths, []string{"calc/add_test.go", "calc/testdata/sums/1 2.golden"}) {
-		t.Fatalf("AddTests = %q, %v", paths, err)
+	paths, changed, err := Checker{}.AddTests(ctx, filepath.Join(dir, "report"), f.spec)
+	if err != nil || !slices.Equal(paths, []string{"calc/add_test.go", "calc/testdata/sums/1 2.golden"}) || changed != nil {
+		t.Fatalf("AddTests = %q, %q, %v", paths, changed, err)
 	}
 	for p, want := range map[string]string{"calc/add_test.go": lockedAdd, "calc/testdata/sums/1 2.golden": golden, "calc/calc.go": fixedCalc} {
 		if b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(p))); err != nil || string(b) != want {
@@ -225,7 +238,23 @@ func TestAddTests(t *testing.T) {
 		t.Errorf("the fix with the tests: %+v", v.Gates)
 	}
 
-	if _, err := (Checker{}).AddTests(ctx, t.TempDir(), f.spec); err == nil || !strings.Contains(err.Error(), "not a git repository") {
+	// It says where the newest commit has something else than the tests were written to
+	// take the place of. What nobody has committed doesn't count.
+	writeFiles(t, dir, map[string]string{"calc/add_test.go": "package calc\n"})
+	if _, changed, err := (Checker{}).AddTests(ctx, dir, f.spec); err != nil || changed != nil {
+		t.Errorf("over an edit, changed %q, %v", changed, err)
+	}
+	writeFiles(t, dir, map[string]string{"calc/add_test.go": "package calc\n"})
+	git(t, dir, "commit", "-q", "-a", "-m", "another")
+	paths, changed, err = Checker{}.AddTests(ctx, dir, f.spec)
+	if err != nil || len(paths) != 2 || !slices.Equal(changed, []string{"calc/add_test.go"}) {
+		t.Errorf("over another file, AddTests = %q, %q, %v", paths, changed, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "calc", "add_test.go")); err != nil || string(b) != lockedAdd {
+		t.Errorf("over another file, it wrote %q, %v", b, err)
+	}
+
+	if _, _, err := (Checker{}).AddTests(ctx, t.TempDir(), f.spec); err == nil || !strings.Contains(err.Error(), "not a git repository") {
 		t.Errorf("outside a repository: %v", err)
 	}
 	// Nothing is written through a link.
@@ -238,7 +267,7 @@ func TestAddTests(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := (Checker{}).AddTests(ctx, linked, f.spec); err == nil || !strings.Contains(err.Error(), "calc is not a plain directory") {
+	if _, _, err := (Checker{}).AddTests(ctx, linked, f.spec); err == nil || !strings.Contains(err.Error(), "calc is not a plain directory") {
 		t.Errorf("through a link: %v", err)
 	}
 	if left, _ := os.ReadDir(away); len(left) > 0 {
@@ -246,12 +275,12 @@ func TestAddTests(t *testing.T) {
 	}
 	// Nor anything that isn't what was locked.
 	writeFiles(t, f.spec.Dir, map[string]string{"tests/1 2.golden": "4\n"})
-	if _, err := (Checker{}).AddTests(ctx, dir, f.spec); !errors.Is(err, ErrSpec) {
+	if _, _, err := (Checker{}).AddTests(ctx, dir, f.spec); !errors.Is(err, ErrSpec) {
 		t.Errorf("a source that isn't as it was locked: %v", err)
 	}
 	none := fixtureTask()
 	none.Spec.Tests.Files = nil
-	if paths, err := (Checker{}).AddTests(ctx, dir, loadTask(t, none, nil)); err != nil || len(paths) != 0 {
-		t.Errorf("a task that locks no files: %q, %v", paths, err)
+	if paths, changed, err := (Checker{}).AddTests(ctx, dir, loadTask(t, none, nil)); err != nil || len(paths) != 0 || changed != nil {
+		t.Errorf("a task that locks no files: %q, %q, %v", paths, changed, err)
 	}
 }

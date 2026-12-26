@@ -233,6 +233,9 @@ func TestDemoBeforeAndAfter(t *testing.T) {
 	if card.Demo == nil || *card.Demo != (Shown{Result: "fail", Printed: "$ add <1> 2\n  -1\nnot the sum"}) {
 		t.Errorf("the card has %+v", card.Demo)
 	}
+	if !card.Lockable {
+		t.Errorf("tests and examples that fail on the base, as they should: %v", kinds(card))
+	}
 	if s := card.Summary(); !strings.Contains(s, "\nwhat the demo shows on the base (fail):\n    $ add <1> 2\n      -1\n    not the sum\nclauses:\n") {
 		t.Errorf("the summary is\n%s", s)
 	}
@@ -262,10 +265,10 @@ func TestDemoBeforeAndAfter(t *testing.T) {
 func TestDemoOfSomethingNew(t *testing.T) {
 	t.Parallel()
 	task := mappedTask()
-	task.Spec.Demo = &Demo{Watch: "The difference of 1 and 2.", Package: "./calc", Test: "TestSub"}
-	const locked = "package calc\n\nimport \"testing\"\n\nfunc TestSub(t *testing.T) {\n\tif Sub(1, 2) != -1 {\n\t\tt.FailNow()\n\t}\n}\n"
+	task.Spec.Demo = &Demo{Watch: "The product of 2 and 3.", Package: "./calc", Test: "TestMul"}
+	const locked = "package calc\n\nimport \"testing\"\n\nfunc TestMul(t *testing.T) {\n\tif Mul(2, 3) != 6 {\n\t\tt.FailNow()\n\t}\n}\n"
 	task.Spec.Tests.Files[0].SHA256 = sum(locked)
-	task.Spec.Tests.MustPass[0].Tests = []string{"TestSub"}
+	task.Spec.Tests.MustPass[0].Tests = []string{"TestMul"}
 	card := newFixture(t, task, map[string]string{"tests/add_test.go": locked}).specCheck(SpecInput{Runs: 1})
 	if ks := kinds(card); card.Demo == nil || *card.Demo != (Shown{Result: "build-failed"}) || !slices.Contains(ks, FindNoBuildOnBase+" ./calc") ||
 		slices.ContainsFunc(ks, func(k string) bool { return strings.HasPrefix(k, FindDemoSilent) }) {

@@ -148,6 +148,9 @@ func (h *LoadedHoldout) validate() error {
 		if !hexRE.MatchString(f.SHA256) {
 			return fmt.Errorf("spec.files[%d].sha256 must be 64 lowercase hex digits", i)
 		}
+		if f.Replaces != "" || f.Drops != nil {
+			return fmt.Errorf("spec.files[%d] has replaces or drops, which are for a task's locked tests: hidden ones never get into the repository", i)
+		}
 	}
 	if len(h.Spec.Tests) == 0 {
 		return errors.New("spec.tests is empty, so no hidden test would have to pass")
@@ -271,7 +274,7 @@ func (c Checker) Holdout(ctx context.Context, in Input) (*HoldoutReport, error) 
 		return nil, err
 	}
 	var report *HoldoutReport
-	err = c.apart(ctx, in, func(r Resolved, tmp string, genv goEnvVars, locked [][]byte) error {
+	err = c.apart(ctx, in, func(c Checker, r Resolved, tmp string, genv goEnvVars, locked [][]byte) error {
 		var err error
 		report, err = c.hiddenRun(ctx, in, firstOf(in.Repo, "."), r.Base, r.Patch, tmp, genv, locked, hidden)
 		return err

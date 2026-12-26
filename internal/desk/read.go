@@ -95,8 +95,9 @@ type Reading struct {
 	Seat   string `json:"seat"`
 	// WroteTests says that it also wrote the tests that the change passed.
 	WroteTests bool `json:"wroteTests,omitempty"`
-	// Objects says that the change doesn't do what its task asks for, or breaks
-	// something, and Says what the agent looked at and what it found.
+	// Objects says that the change doesn't do what its task asks for, breaks
+	// something or does harm that nobody asked for, and Says what the agent looked
+	// at and what it found.
 	Objects bool   `json:"objects,omitempty"`
 	Says    string `json:"says"`
 	// Test are the tests that it brought to show what it objects to, if it did.
@@ -354,11 +355,20 @@ func (r ToRead) Render() string {
 	if c.Coverage != nil {
 		line("Coverage", c.Coverage.String())
 	}
+	for i, t := range c.Touches {
+		if i == 0 {
+			w.WriteString("Where a mistake does the most harm, it changes:\n")
+		}
+		fmt.Fprintf(&w, "- %s: %s\n", t.Words, indent(t.Text()))
+	}
 	for i, p := range c.ReadFirst {
 		if i == 0 {
 			w.WriteString("Where to start, by what the checker saw:\n")
 		}
 		fmt.Fprintf(&w, "- %s: %s\n", p.Where(), indent(p.Why))
+	}
+	for _, d := range c.Drops {
+		line("Tests of the repository that go away", fmt.Sprintf("%s in %s. %s", strings.Join(d.Tests, ", "), d.Path, d.Why))
 	}
 	if c.Gap != nil {
 		var names []string
@@ -373,7 +383,7 @@ func (r ToRead) Render() string {
 		w.WriteString("\n")
 	}
 	for _, f := range s.Tests.Files {
-		fmt.Fprintf(&w, "\nLocked test %s, which is in the change as %s:\n%s", f.Source, f.Path, b.Files[f.Source])
+		fmt.Fprintf(&w, "\nLocked test %s, which is in the change as %s:\n%s", f.Source, placeOf(f), b.Files[f.Source])
 		if !strings.HasSuffix(b.Files[f.Source], "\n") {
 			w.WriteString("\n")
 		}
@@ -387,10 +397,10 @@ func (r ToRead) Render() string {
 // ReadThen is what an agent does with a change to read.
 const ReadThen = `You read a finished change for the person who decides whether it goes out. It passed every test already, so look for what those don't see.
 1. Get the change: in a clone of the repository that the brief names, run git fetch origin with the two commits from the brief, the one that passed and the one that it was checked on top of. git diff with three dots between them, the older one first, shows what it changes. Read the code around that too, and what calls it.
-2. Ask three things. Does it do what the task asks for, also where the tests don't look? Does it get something wrong that a wrong fix in the brief does? Those are known to pass the tests. Does it break or change anything else that people or other code go by?
+2. Ask four things. Does it do what the task asks for, also where the tests don't look? Does it get something wrong that a wrong fix in the brief does? Those are known to pass the tests. Does it break or change anything else that people or other code go by? If the brief says that a locked test takes the place of one that the repository has, look in the diff at what that one checked and nothing checks now. Does it do anything that the task doesn't ask for: let somebody see or do what they couldn't before, send or log what should stay inside, turn a check off, or bring in somebody else's code? If the brief names places where a mistake does the most harm, read every line that changes there.
 3. Try what you doubt, in a copy of your own, with a test that you write there. It is somebody else's code, so read it before you run it.
 4. If something is wrong and a Go test can show it, get that test ready to go with what you say. Take the task's spec and its tests as the desk sends them with the change. Put your test into a _test.go file of its own, beside the others that the spec locks, and add that file to the spec, and nothing else but your tests. If your test fails without the change too, name it in mustPass. If it passes there, the change broke what worked, so leave it out: then it is one that has to keep passing. Your test may ask only for what the task asks for, so that every right change passes it.
-5. Call desk_read with the hand-in and what you found, in a few plain sentences for a person who won't read the code: what you looked at, what you tried and what came of it. Set objects only if the change doesn't do what the task asks for, or breaks something, and say how to see that. How it is written is no objection. Send your test along in spec and files, if you have one: the checker runs it on the change, and what came of it stands beside your objection. If you couldn't find something out, say so.
+5. Call desk_read with the hand-in and what you found, in a few plain sentences for a person who won't read the code: what you looked at, what you tried and what came of it. Set objects only if the change doesn't do what the task asks for, breaks something or does harm that nobody asked for, and say how to see that. How it is written is no objection. Send your test along in spec and files, if you have one: the checker runs it on the change, and what came of it stands beside your objection. If you couldn't find something out, say so.
 You can say it once, and nobody changes it afterwards. It stands beside the change, and by itself it stops nothing. If another agent agrees with your test, though, the change goes back, so bring only one that you are sure of. Leave the pull request as it is: don't push to it, and don't comment on it.`
 
 // Found is what an agent has to say about a change that it read.
@@ -557,6 +567,9 @@ func (d *Desk) brings(ctx context.Context, a Assistant, p problem, h dataapi.Doc
 	}
 	if err := l.AddsTo(was); err != nil {
 		return none, fmt.Errorf("the spec has to be the one that the change passed (%s), with tests added: %w", counts[i].Spec, err)
+	}
+	if err := b.clashes(problems.TestFiles{Loaded: l, Files: f.Files}); err != nil {
+		return none, err
 	}
 	data := map[string]any{"problem": p.id, "task": task, "hash": l.SHA256, "body": f.Spec, "files": f.Files, "agent": a.Agent, "model": a.Model,
 		"against": handin, "adds": counts[i].Spec, "createdAt": stamp(d.now())}

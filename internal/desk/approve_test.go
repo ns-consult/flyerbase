@@ -15,6 +15,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 // saw are the changes for tasks as they stand in is, for an approval of them.
@@ -448,6 +449,8 @@ func TestView(t *testing.T) {
 		"NEW a gap":        func(c *Change) { c.Gap = &Gap{Why: "fine", Fakes: []PassingFake{{Name: "f1"}, {Name: "f2"}}} },
 		"NEW taken back":   func(c *Change) { c.TakenBack = &TakenBack{Commit: "a"} },
 		"NEW and again":    func(c *Change) { c.TakenBack = &TakenBack{Commit: "b"} },
+		"NEW a risky area": func(c *Change) { c.Touches = []problems.Touch{{Area: "rules", Files: []string{"a.cedar"}}} },
+		"NEW another file": func(c *Change) { c.Touches = []problems.Touch{{Area: "rules", Files: []string{"b.cedar"}}} },
 	} {
 		changed := c
 		change(&changed)

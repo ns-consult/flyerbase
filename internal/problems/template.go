@@ -8,7 +8,7 @@ import (
 
 // specToFill is a spec file with the parts in capitals still to write.
 const specToFill = `# The tests of a task, and what a change that passes them may touch. Fill in what is in
-# capitals. docs/problems.md in the Flyerbase repository describes each field.
+# capitals.
 apiVersion: ` + APIVersion + `
 kind: ` + Kind + `
 metadata:
@@ -31,26 +31,36 @@ spec:
       tests: [TestNAME]
   # The commit that you wrote the tests against.
   base: COMMIT
-  # The only files that the change may touch. Tests, testdata and .github are never among them.
+  # The only files that the change may touch. A * is any part of one name, and a ** any number
+  # of directories. Tests, testdata and .github are never among them.
   allowedPaths:
   - DIRECTORY/*.go
   tests:
     # Where the checker puts each file in the repository, where it is beside this one, and
-    # the sha256 of its bytes in hex.
+    # the sha256 of its bytes in hex, which flyerbase problems pin puts here.
     files:
     - path: DIRECTORY/NAME_test.go
       source: testdata/NAME_test.go
       sha256: SHA256
-    # These fail on the base, and pass once the task is done.
+      # Only for a file that takes the place of one that the repository has: the sha256 of
+      # that one, which pin puts here too, and the tests of it that go away, if any do.
+      # replaces: SHA256
+      # drops: {tests: [TestNAME], why: WHY}
+    # These fail on the base, and pass once the task is done. A subtest is TestNAME/subtest.
+    # Each check runs every test of these packages a few times, and the others have to go on
+    # passing.
     mustPass:
     - package: ./DIRECTORY
       tests: [TestNAME]
-    # What passes on the base and has to go on passing.
+    # Other packages whose tests pass on the base and have to go on passing.
     keepPassing:
     - ./DIRECTORY/...
-  # How long one test binary may run: at most 1h, and 10m if this is left out.
-  timeout: 5m
-  # If there is something to see, a must-pass test that prints it, on the base as well.
+  # How long the tests of one package may take: at most 1h. The checker can need three times
+  # as long for them as your machine.
+  timeout: 10m
+  # If there is something to see, a must-pass test that shows it the way people meet it: a
+  # command and what it prints, a request and its answer. It prints that before it checks it,
+  # since what it prints on the base is the "before", and it prints the same each time.
   # demo:
   #   watch: WHAT TO LOOK AT
   #   package: ./DIRECTORY

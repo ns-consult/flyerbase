@@ -128,6 +128,8 @@ func TestParseHoldout(t *testing.T) {
 		"a file twice":    {func(h *Holdout) { h.Spec.Files = append(h.Spec.Files, h.Spec.Files[0]) }, "listed twice"},
 		"a source in git": {func(h *Holdout) { h.Spec.Files[0].Source = ".git/x" }, "spec.files[0].source"},
 		"a short hash":    {func(h *Holdout) { h.Spec.Files[0].SHA256 = "abc" }, "spec.files[0].sha256"},
+		"another's place": {func(h *Holdout) { h.Spec.Files[0].Replaces = sum("theirs") }, "spec.files[0] has replaces or drops, which are for a task's locked tests"},
+		"tests that go":   {func(h *Holdout) { h.Spec.Files[0].Drops = &Dropped{Tests: []string{"TestSub"}, Why: "It is wrong."} }, "spec.files[0] has replaces or drops"},
 		"no tests":        {func(h *Holdout) { h.Spec.Tests = nil }, "spec.tests is empty"},
 		"a wildcard":      {func(h *Holdout) { h.Spec.Tests[0].Package = "./..." }, "spec.tests[0].package"},
 		"no test names":   {func(h *Holdout) { h.Spec.Tests[0].Tests = nil }, "names no tests"},
@@ -246,6 +248,39 @@ func init() {
 	v = f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fakeAdd}))})
 	if !v.Passed || *v.Holdout != (HoldoutDigest{SHA256: h.SHA256}) || v.HoldoutReport() != nil {
 		t.Fatalf("without the holdout: %+v %+v", v.Gates, v.Holdout)
+	}
+}
+
+// A hidden example says how the hand-in does as well as a hidden test.
+func TestCheckHoldoutExample(t *testing.T) {
+	t.Parallel()
+	const hidden = `package calc
+
+import "fmt"
+
+func ExampleAdd() {
+	fmt.Println("in all:", Add(1000, 2000))
+	// Output: in all: 3000
+}
+`
+	h := validHoldout()
+	h.Spec.Files[0].SHA256 = sum(hidden)
+	h.Spec.Tests[0].Tests = []string{"ExampleAdd"}
+	loaded := writeHoldoutFiles(t, h, map[string]string{"hidden/add_test.go": hidden})
+	task := fixtureTask()
+	task.Spec.Tests.Holdout = loaded.SHA256
+	f := newFixture(t, task, map[string]string{"tests/add_test.go": lockedAdd})
+	for name, tc := range map[string]struct {
+		code, result string
+	}{"a fix": {fixedCalc, "pass"}, "a fake": {fakeAdd, "fail"}} {
+		v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": tc.code})), Holdout: &loaded})
+		r := v.HoldoutReport()
+		if v.Passed != (tc.result == "pass") || !gate(t, v, GateKeepPassing).Passed || r == nil || len(r.Tests) != 1 || r.Tests[0].Result != tc.result {
+			t.Errorf("%s: %+v, and its report %+v", name, v.Gates, r)
+		}
+		if tc.result == "fail" && r != nil && r.Tests[0].Output != "=== RUN   ExampleAdd\ngot:\nin all: 0\nwant:\nin all: 3000\n" {
+			t.Errorf("the output of %s is %q", name, r.Tests[0].Output)
+		}
 	}
 }
 

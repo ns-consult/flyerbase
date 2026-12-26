@@ -403,12 +403,13 @@ func TestJudgeRerun(t *testing.T) {
 func TestCheckLockedTestSkips(t *testing.T) {
 	t.Parallel()
 	const later = "\nfunc TestLater(t *testing.T) { t.Skip(\"once there is a database\") }\n"
+	const before = "package calc\n\nimport \"testing\"\n\nfunc TestLater(t *testing.T) {}\n"
 	task := fixtureTask()
-	task.Spec.Tests.Files[0].SHA256 = sum(lockedAdd + later)
+	task.Spec.Tests.Files[0].SHA256, task.Spec.Tests.Files[0].Replaces = sum(lockedAdd+later), sum(before)
 	f := shortFixture(t, task, map[string]string{"tests/add_test.go": lockedAdd + later})
-	writeFiles(t, f.repo, map[string]string{"calc/add_test.go": "package calc\n\nimport \"testing\"\n\nfunc TestLater(t *testing.T) {}\n"})
+	writeFiles(t, f.repo, map[string]string{"calc/add_test.go": before})
 	git(t, f.repo, "add", "-A")
-	git(t, f.repo, "commit", "-q", "-m", "an older version of the locked test")
+	git(t, f.repo, "commit", "-q", "-m", "a test that the locked one takes the place of")
 	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))})
 	if !v.Passed || skipsOf(v) != "./calc TestDatabase TestLater TestParts/database" {
 		t.Fatalf("skipped %q, gates %+v", skipsOf(v), v.Gates)

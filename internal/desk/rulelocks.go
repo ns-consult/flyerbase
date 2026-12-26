@@ -29,7 +29,7 @@ const (
 	// MinFakes is how many new fakes have to run before a problem's rules
 	// count an attack. A fake that doesn't apply or doesn't build says
 	// nothing about the tests.
-	MinFakes = 3
+	MinFakes = problems.MinFakes
 	// maxTries is how often one agent may attack a version of a spec while
 	// its attacks don't count.
 	maxTries = 3

@@ -165,7 +165,9 @@ func TestMCPBranch(t *testing.T) {
 		t.Fatalf("before there is a branch, it starts from %q: %s", next.Branch, next.Then)
 	}
 	w.onBeta(commitOf("b1"), []BranchChange{{Task: "t1", Handin: id, Head: passedHead}}, merged("t1"))
-	const then = "Start from the newest commit of the branch beta, which has what passed on this problem so far. Call desk_heartbeat every minute or two while you work. " +
+	const then = "Start from the newest commit of the branch beta, which has what passed on this problem so far. " +
+		"Keep your lease while you work: flyerbase desk heartbeat -task TASK -keep does that from the background. Only where you can't run it, call desk_heartbeat every minute or two. " +
+		"Either way, call desk_heartbeat when you begin something new, with a few words on what that is. " +
 		"Hand in with a pull request against its branch beta whose body has the line Task: problems/p1/t3, then call desk_handin with its URL. If you can't finish, call desk_release."
 	if next, brief := take(); next.Branch != "beta" || brief.Branch != "beta" || next.Then != then || !strings.Contains(next.Brief, "\nBranch: beta. Start from") {
 		t.Fatalf("it starts from %q: %s\n%s", next.Branch, next.Then, next.Brief)

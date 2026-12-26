@@ -135,12 +135,6 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	genv, err := c.goEnv(ctx, tmp)
-	if err != nil {
-		return nil, err
-	}
-	v.Runner.Go = genv.GOVERSION
-
 	repo := firstOf(in.Repo, ".")
 	r, err := c.Resolve(ctx, in)
 	if err != nil {
@@ -148,6 +142,11 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	}
 	v.Base, v.Head, v.Patch.SHA256 = r.Base, r.Head, patchSHA(r.Patch)
 	patch := r.Patch
+	c, genv, err := c.goFor(ctx, repo, v.Base, tmp)
+	if err != nil {
+		return nil, err
+	}
+	v.Runner.Go = genv.GOVERSION
 
 	work, done, err := c.checkout(ctx, repo, v.Base, tmp)
 	if err != nil {
@@ -214,6 +213,14 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	if len(altered) > 0 || len(left) > 0 && in.PullRequest {
 		bad = append(bad, "flyerbase problems add-tests puts the locked tests in their places")
 	}
+	changed, err := c.changedSince(ctx, work, v.Base, in.Spec, locked)
+	if err != nil {
+		return nil, err
+	}
+	if len(changed) > 0 {
+		bad = append(bad, fmt.Sprintf("the repository has changed at %s since the task's locked tests were written, and they would undo that: "+
+			"no change to the code can mend it, so give the task back with spec_seems_wrong, for tests that start from what is there now", strings.Join(changed, ", ")))
+	}
 	if len(bad) > 0 {
 		v.add(Gate{Name: GateScope, Detail: strings.Join(bad, "; ")})
 		return v, nil
@@ -228,7 +235,7 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 
 	// Gate 3: no dependency changes the task doesn't allow. Still nothing
 	// the hand-in brought has run.
-	refused, err := c.dependencies(ctx, work, in.Spec, changes)
+	allowed, refused, err := c.dependencies(ctx, work, in.Spec, changes)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +243,7 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		v.add(Gate{Name: GateDependencies, Detail: dependencyDetail(refused)})
 		return v, nil
 	}
-	v.add(Gate{Name: GateDependencies, Passed: true})
+	v.add(Gate{Name: GateDependencies, Passed: true, Detail: dependencyDetail(allowed)})
 
 	// What a reviewer reads first, from the hand-in as it came: none of its
 	// code has run yet.
@@ -470,20 +477,24 @@ func (l Loaded) lockedPaths() []string {
 
 // AddTests puts the spec's locked tests in their places in the repository
 // that dir is in, over whatever is there, and returns their paths. A
-// contributor starts from them, and hands them in with the change.
-func (c Checker) AddTests(ctx context.Context, dir string, spec Loaded) ([]string, error) {
+// contributor starts from them, and hands them in with the change. changed are
+// those of the paths where the newest commit has something else than what the
+// tests were written to take the place of. A check refuses every hand-in to the
+// task if that is the repository's own, and not an earlier version of the tests.
+func (c Checker) AddTests(ctx context.Context, dir string, spec Loaded) (paths, changed []string, err error) {
 	locked, _, err := spec.lockedFiles()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	top, err := c.git(ctx, dir, nil, "rev-parse", "--show-toplevel")
+	out, err := c.git(ctx, dir, nil, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := writeLocked(strings.TrimRight(string(top), "\r\n"), spec, locked); err != nil {
-		return nil, err
+	top := strings.TrimRight(string(out), "\r\n")
+	if changed, err = c.changedSince(ctx, top, "HEAD", spec, locked); err != nil {
+		return nil, nil, err
 	}
-	return spec.lockedPaths(), nil
+	return spec.lockedPaths(), changed, writeLocked(top, spec, locked)
 }
 
 // writeLocked copies the locked tests into work, over whatever is there.
@@ -539,7 +550,9 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 		args = append(args, "-run", r.run)
 	}
 	if r.marks != nil {
-		overlay, err := r.marks.overlay(filepath.Join(tmp, "made-to-fail"), files)
+		dir := filepath.Join(tmp, "made-to-fail")
+		defer func() { _ = os.RemoveAll(dir) }()
+		overlay, err := r.marks.overlay(dir, files)
 		if err != nil {
 			return outcome{}, err
 		}
@@ -594,8 +607,8 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 type outcome struct {
 	mod      string
 	run      *goTestRun
-	declared map[string][]string          // tests found in each package's test files
-	examples map[string]map[string]string // what examples print, by package and name
+	declared map[string][]string                 // tests found in each package's test files
+	examples map[string]map[string]outputComment // by package and name
 	stderr   string
 	timeout  time.Duration
 	// killedAfter is set when go test as a whole ran out of time.
@@ -626,9 +639,9 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 			musts[ip] = map[string]bool{}
 		}
 		p := o.run.pkgs[ip]
-		for _, name := range m.Tests {
+		for i, name := range m.Tests {
 			musts[ip][name] = true
-			r := TestResult{Package: m.Package, Test: name}
+			r := TestResult{Package: m.Package, Test: name, BuildError: o.run.buildError(p)}
 			var t *testRun
 			r.Result, t = resultOf(p, name)
 			if t != nil && t.result != "" {
@@ -639,7 +652,11 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 					r.Output = t.output.String()
 				}
 				mp.Passed = false
-				why = append(why, fmt.Sprintf("%s %s %s", m.Package, name, o.describe(r.Result)))
+				failed := fmt.Sprintf("%s %s %s", m.Package, name, o.describe(r.Result))
+				if i == 0 && r.BuildError != "" {
+					failed += ": " + r.BuildError
+				}
+				why = append(why, failed)
 			}
 			v.Tests = append(v.Tests, r)
 		}
@@ -729,7 +746,8 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 
 // result is a test's result, as resultOf gives it. In a run that made every
 // test fail, it is what the test's mark says of how it had gone until then,
-// or forged when the test reported anything but a failure.
+// or forged when the test reported anything but a failure. An example's mark
+// can't say how it goes, but go test does, in what follows it.
 func (o outcome) result(p *pkgRun, name string) (string, *testRun) {
 	r, t := resultOf(p, name)
 	if o.marks == nil || t == nil || t.result == "" {
@@ -747,6 +765,9 @@ func (o outcome) result(p *pkgRun, name string) (string, *testRun) {
 	case r != "fail":
 		return resultForged, t
 	case t.mark == o.marks.passed:
+		if c, ok := o.examples[p.path][name]; ok && !c.holds(t.after.String()) {
+			return "fail", t
+		}
 		return "pass", t
 	case t.mark == o.marks.skipped:
 		return "skip", t
@@ -813,7 +834,11 @@ func (l Loaded) outOfScope(changes []Change, extra []string) []string {
 			bad = append(bad, ch.Path+" is a submodule, and hand-ins may not change one")
 		case slices.Contains(l.lockedPaths(), ch.Path):
 		case l.Protected(ch.Path) || matchAny(extra, ch.Path):
-			bad = append(bad, ch.Path+" is protected")
+			why := ch.Path + " is protected"
+			if ch.Status == "A" && matchAny(testPaths, ch.Path) {
+				why += ": a new test or testdata file can only come with the task's locked tests"
+			}
+			bad = append(bad, why)
 		case !l.Allowed(ch.Path):
 			bad = append(bad, ch.Path+" is outside the allowed paths")
 		}
@@ -943,17 +968,24 @@ func relPackage(mod, ip string) string {
 }
 
 type goEnvVars struct {
-	GOPATH, GOMODCACHE, GOCACHE, GOVERSION, CGO_ENABLED string //nolint:revive // go env's own names
+	GOPATH, GOMODCACHE, GOCACHE, GOVERSION, GOROOT, CGO_ENABLED string //nolint:revive // go env's own names
+	// missing is why the go that go.mod asks for can't be had here.
+	missing string
 }
 
 // goEnv asks the host's go where its caches are, so the scrubbed test
-// environment can reuse them.
-func (c Checker) goEnv(ctx context.Context, dir string) (goEnvVars, error) {
-	cmd := exec.CommandContext(ctx, firstOf(c.Go, "go"), "env", "-json", "GOPATH", "GOMODCACHE", "GOCACHE", "GOVERSION", "CGO_ENABLED")
+// environment can reuse them. set is added to the caller's environment.
+func (c Checker) goEnv(ctx context.Context, dir string, set ...string) (goEnvVars, error) {
+	cmd := exec.CommandContext(ctx, firstOf(c.Go, "go"), "env", "-json", "GOPATH", "GOMODCACHE", "GOCACHE", "GOVERSION", "GOROOT", "CGO_ENABLED")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOWORK=off")
+	cmd.Env = append(append(os.Environ(), "GOWORK=off"), set...)
 	out, err := cmd.Output()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) > 0 {
+			said := strings.Split(strings.TrimSpace(string(exit.Stderr)), "\n")
+			return goEnvVars{}, errors.New(cutLine(said[len(said)-1], maxBuildError))
+		}
 		return goEnvVars{}, fmt.Errorf("go env: %w", err)
 	}
 	var g goEnvVars
@@ -1010,7 +1042,10 @@ func (c Checker) commit(ctx context.Context, repo, rev string) (string, error) {
 		return "", errors.New("a revision can't start with -")
 	}
 	out, err := c.git(ctx, repo, nil, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
-	if err != nil {
+	switch {
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil:
 		return "", errors.New("not a commit in " + repo)
 	}
 	return strings.TrimSpace(string(out)), nil

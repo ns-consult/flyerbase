@@ -189,6 +189,92 @@ func TestPublishRefuses(t *testing.T) {
 	}
 }
 
+// A version's tests have to fit into the repository beside those of the problem's other
+// tasks: a second file in one's place, or a name that a package then has twice, would only
+// show once a change is made.
+func TestPublishClashes(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	for _, task := range []string{"t1", "t2", "t3"} {
+		if _, err := w.desk.Close(ctx, as(w.url, asOlivia), "olivia", "p1", task, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// publish puts a task's test at path, with body in it.
+	var published Published
+	var spec string
+	publish := func(task, path, body string) (err error) {
+		w.advance(time.Minute)
+		spec = strings.NewReplacer("calc/double_test.go", path, sum(lockedTest), sum(body)).Replace(specBody("p1", task))
+		published, err = w.desk.Publish(ctx, as(w.url, planning), houseCaller, "p1", spec, map[string]string{"tests/double_test.go": body}, 0)
+		return err
+	}
+	const calc = "package calc\n\nimport \"testing\"\n\nfunc TestDouble(t *testing.T) {}\n"
+	clash := func(err error, why string) {
+		t.Helper()
+		want := "its tests can't be there together with another task's: " + why + ". Name each test file after its task, and begin the names of what it declares with the task's too"
+		if !errors.Is(err, ErrClash) || err.Error() != want {
+			t.Errorf("the desk says %v\nwant %s", err, want)
+		}
+	}
+	// What the closed ones have is in nobody's way.
+	if err := publish("one", "calc/double_test.go", calc+"\nfunc check() {}\n\ntype box int\n"); err != nil {
+		t.Fatal(err)
+	}
+	clash(publish("two", "calc/double_test.go", calc), "those of one bring calc/double_test.go too, with something else in it")
+	clash(publish("two", "calc/two_test.go", calc+"\nvar box, check, other int\n"),
+		"those of one declare TestDouble, box, check in calc too, and Go builds no package that has a name twice")
+	// Two tasks that change the same file of the repository's go one after the other.
+	theirs := strings.NewReplacer(sum(lockedTest), sum(calc)+"\n      replaces: "+sum("theirs")).Replace(specBody("p1", "two"))
+	if _, err := w.desk.Publish(ctx, as(w.url, planning), houseCaller, "p1", theirs, map[string]string{"tests/double_test.go": calc}, 0); !errors.Is(err, ErrClash) ||
+		err.Error() != "its tests can't be there together with another task's: those of one bring calc/double_test.go too, with something else in it. "+
+			"Name each test file after its task, and begin the names of what it declares with the task's too. "+
+			"Only one task at a time can change a test file that the repository has: if yours has to, it needs that other task to be merged first" {
+		t.Errorf("the desk says %v", err)
+	}
+	if _, err := w.desk.Data.Get(ctx, "tasks/two"); status(err) != 404 {
+		t.Errorf("a refused task was added: %v", err)
+	}
+	two := strings.ReplaceAll(calc, "TestDouble", "TestTwo")
+	if err := publish("two", "calc/two_test.go", two); err != nil {
+		t.Fatal(err)
+	}
+	// A task's own versions take each other's place.
+	if err := publish("two", "calc/two_test.go", two+"\nfunc twos() {}\n"); err != nil {
+		t.Fatal(err)
+	}
+	clash(publish("three", "calc/three_test.go", calc+"\nfunc twos() {}\n"), "those of one declare TestDouble in calc too, and Go builds no package that has a name twice; "+
+		"those of two declare twos in calc too, and Go builds no package that has a name twice")
+
+	// The locked version counts as long as it is the one to work on, and so does the one after it.
+	if err := publish("two", "calc/two_test.go", two+"\nfunc twos() {}\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.lock("p1", "two", published.Spec, spec, 0)
+	if err := publish("two", "calc/two_test.go", two+"\nfunc more() {}\n"); err != nil {
+		t.Fatal(err)
+	}
+	clash(publish("three", "calc/three_test.go", "package calc\n\nfunc twos() {}\n\nfunc more() {}\n"),
+		"those of two declare more in calc too, and Go builds no package that has a name twice; "+
+			"those of two declare twos in calc too, and Go builds no package that has a name twice")
+	clash(publish("three", "calc/three_test.go", two), "those of two declare TestTwo in calc too, and Go builds no package that has a name twice") // in both
+
+	// Nobody makes the change of an item in parts, so its tests are in nobody's way, and
+	// least of all in that of its parts'.
+	w.write(deskClaims, create("tasks/part", map[string]any{"problem": "p1", "title": "Twos", "wants": "Twos.", "contentHash": sum("Twos."), "status": "open", "partOf": "two", "createdAt": stamp(w.now())}))
+	if err := publish("part", "calc/two_test.go", two); err != nil {
+		t.Errorf("a part can't have tests like its item's: %v", err)
+	}
+
+	// Once a task is done its files are the repository's, and the next task may change them.
+	w.write(olivia, update("tasks/one", map[string]any{"status": "done"}))
+	clash(publish("three", "calc/three_test.go", "package calc\n\ntype box int\n"),
+		"those of one declare box in calc too, and Go builds no package that has a name twice")
+	if err := publish("three", "calc/double_test.go", calc+"\nfunc check() {}\n\ntype box int\n\nfunc threes() {}\n"); err != nil {
+		t.Errorf("a file of a task that is done can't be changed: %v", err)
+	}
+}
+
 // A problem with no lockers yet takes specs: its owner names them later.
 func TestPublishWithNoLockersYet(t *testing.T) {
 	w := newWorld(t)

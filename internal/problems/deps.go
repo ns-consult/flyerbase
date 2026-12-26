@@ -14,8 +14,8 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-// maxDependencyNotes is how many refused changes the dependencies gate's
-// detail lists.
+// maxDependencyNotes is how many changes the dependencies gate's detail
+// lists.
 const maxDependencyNotes = 10
 
 // packageLists are the lists of a package.json that name packages to
@@ -54,10 +54,10 @@ func (l Loaded) DependencyAllowed(name string) bool {
 type dependency struct{ name, what string }
 
 // dependencies lists what the hand-in changes in go.mod and package.json
-// files that the spec doesn't allow. work is the base's checkout with the
-// hand-in applied and staged; none of the hand-in's code runs.
-func (c Checker) dependencies(ctx context.Context, work string, spec Loaded, changes []Change) ([]string, error) {
-	var refused []string
+// files: what the spec allows, and what it doesn't. work is the base's
+// checkout with the hand-in applied and staged; none of the hand-in's code
+// runs.
+func (c Checker) dependencies(ctx context.Context, work string, spec Loaded, changes []Change) (allowed, refused []string, err error) {
 	for _, ch := range changes {
 		kind := path.Base(ch.Path)
 		if kind != "go.mod" && kind != "package.json" {
@@ -67,14 +67,14 @@ func (c Checker) dependencies(ctx context.Context, work string, spec Loaded, cha
 		if ch.Status != "A" {
 			b, err := c.git(ctx, work, nil, "show", "HEAD:"+ch.Path)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			before = b
 		}
 		if ch.Status != "D" {
 			b, err := os.ReadFile(filepath.Join(work, filepath.FromSlash(ch.Path)))
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			after = b
 		}
@@ -87,20 +87,24 @@ func (c Checker) dependencies(ctx context.Context, work string, spec Loaded, cha
 		}
 		refused = append(refused, notes...)
 		for _, d := range found {
-			if !spec.DependencyAllowed(d.name) {
-				refused = append(refused, fmt.Sprintf("%s %s, which the task doesn't allow", ch.Path, d.what))
+			says := ch.Path + " " + d.what
+			if spec.DependencyAllowed(d.name) {
+				allowed = append(allowed, says)
+			} else {
+				refused = append(refused, says+", which the task doesn't allow")
 			}
 		}
 	}
-	return refused, nil
+	return allowed, refused, nil
 }
 
-// dependencyDetail is the dependencies gate's detail for what it refused.
-func dependencyDetail(refused []string) string {
-	if len(refused) <= maxDependencyNotes {
-		return strings.Join(refused, "; ")
+// dependencyDetail is the dependencies gate's detail: what it refused, or else
+// what it let through.
+func dependencyDetail(notes []string) string {
+	if len(notes) <= maxDependencyNotes {
+		return strings.Join(notes, "; ")
 	}
-	return fmt.Sprintf("%s; and %d more", strings.Join(refused[:maxDependencyNotes], "; "), len(refused)-maxDependencyNotes)
+	return fmt.Sprintf("%s; and %d more", strings.Join(notes[:maxDependencyNotes], "; "), len(notes)-maxDependencyNotes)
 }
 
 // goModChanges lists the requirements, replacements and exclusions a
