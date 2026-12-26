@@ -249,6 +249,39 @@ func init() {
 	}
 }
 
+// A hidden example says how the hand-in does as well as a hidden test.
+func TestCheckHoldoutExample(t *testing.T) {
+	t.Parallel()
+	const hidden = `package calc
+
+import "fmt"
+
+func ExampleAdd() {
+	fmt.Println("in all:", Add(1000, 2000))
+	// Output: in all: 3000
+}
+`
+	h := validHoldout()
+	h.Spec.Files[0].SHA256 = sum(hidden)
+	h.Spec.Tests[0].Tests = []string{"ExampleAdd"}
+	loaded := writeHoldoutFiles(t, h, map[string]string{"hidden/add_test.go": hidden})
+	task := fixtureTask()
+	task.Spec.Tests.Holdout = loaded.SHA256
+	f := newFixture(t, task, map[string]string{"tests/add_test.go": lockedAdd})
+	for name, tc := range map[string]struct {
+		code, result string
+	}{"a fix": {fixedCalc, "pass"}, "a fake": {fakeAdd, "fail"}} {
+		v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": tc.code})), Holdout: &loaded})
+		r := v.HoldoutReport()
+		if v.Passed != (tc.result == "pass") || !gate(t, v, GateKeepPassing).Passed || r == nil || len(r.Tests) != 1 || r.Tests[0].Result != tc.result {
+			t.Errorf("%s: %+v, and its report %+v", name, v.Gates, r)
+		}
+		if tc.result == "fail" && r != nil && r.Tests[0].Output != "=== RUN   ExampleAdd\ngot:\nin all: 0\nwant:\nin all: 3000\n" {
+			t.Errorf("the output of %s is %q", name, r.Tests[0].Output)
+		}
+	}
+}
+
 func TestCheckHoldoutRefused(t *testing.T) {
 	t.Parallel()
 	f, h := holdoutFixture(t)

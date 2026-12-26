@@ -81,7 +81,8 @@ func (m *marks) overlay(dir string, files map[string][]testFile) (string, error)
 // A test's cleanups run last to first, once its subtests are done too. So one
 // that is there before the test does anything is its last step. An example
 // has no way to fail but to print something else than it says, so it prints
-// the mark first.
+// the mark first. go test then says what it printed after that, and what it
+// should have (outputComment.holds).
 //
 // A test may call another, or run it as a subtest. It has one last step all
 // the same, so a test fails only under its own name.
@@ -96,13 +97,13 @@ func (m *marks) failing(f testFile) []byte {
 	}
 	flags, format, param := m.id+"flag", m.id+"fmt", m.id+"t"
 	imports := fmt.Sprintf("; import %s %q", flags, "flag")
-	if slices.ContainsFunc(f.tests, func(t testFunc) bool { return t.example }) {
+	if slices.ContainsFunc(f.tests, func(t testFunc) bool { return t.example != nil }) {
 		imports += fmt.Sprintf("; import %s %q", format, "fmt")
 	}
 	var edits []edit
 	for _, t := range f.tests {
 		when, step := fmt.Sprintf("%s.Lookup(%q).Value.String() == %q", flags, "test.v", "test2json"), ""
-		if t.example {
+		if t.example != nil {
 			step = fmt.Sprintf("%s.Println(%q)", format, m.passed)
 		} else {
 			name := t.param

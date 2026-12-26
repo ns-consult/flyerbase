@@ -71,9 +71,9 @@ func (o outcome) shown(spec Loaded) *Shown {
 	if t != nil {
 		printed, cut = t.printed.String(), t.printed.cut
 	}
-	if says, ok := o.examples[ip][d.Test]; ok {
+	if c, ok := o.examples[ip][d.Test]; ok {
 		if result == "pass" {
-			printed = says // go test only says that it printed that
+			printed = c.text // go test only says that it printed that
 		} else if got, _, ok := strings.Cut(printed, "\nwant"); ok {
 			printed = strings.TrimPrefix(got, "got:\n")
 		}

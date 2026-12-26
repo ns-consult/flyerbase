@@ -233,6 +233,9 @@ func TestDemoBeforeAndAfter(t *testing.T) {
 	if card.Demo == nil || *card.Demo != (Shown{Result: "fail", Printed: "$ add <1> 2\n  -1\nnot the sum"}) {
 		t.Errorf("the card has %+v", card.Demo)
 	}
+	if !card.Lockable {
+		t.Errorf("tests and examples that fail on the base, as they should: %v", kinds(card))
+	}
 	if s := card.Summary(); !strings.Contains(s, "\nwhat the demo shows on the base (fail):\n    $ add <1> 2\n      -1\n    not the sum\nclauses:\n") {
 		t.Errorf("the summary is\n%s", s)
 	}

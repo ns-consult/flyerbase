@@ -2,8 +2,10 @@ package problems
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -163,6 +165,7 @@ func helper(t *testing.T) { t.Helper() }
 
 import (
 	"fmt"
+	"os"
 	tt "testing"
 
 	"example.com/kinds"
@@ -195,6 +198,74 @@ func ExampleHalf_nothing() {
 }
 
 func ExampleHalf_unchecked() { panic("go test doesn't run it") }
+
+func ExampleHalf_wrong() {
+	fmt.Println(kinds.Half(10))
+	// Output: 6
+}
+
+func ExampleHalf_wrongUnordered() {
+	fmt.Println(kinds.Half(4))
+	fmt.Println(kinds.Half(2))
+	// Unordered output:
+	// 1
+	// 3
+}
+
+func ExampleHalf_silent() {
+	kinds.Half(2)
+	// Output: 1
+}
+
+func ExampleHalf_talks() {
+	fmt.Println(kinds.Half(2))
+	// Output:
+}
+
+// go test passes over blank lines and spaces before the first word and after the last.
+func ExampleHalf_spaced() {
+	fmt.Print("\n  \n   five: ", kinds.Half(10), "  \n\n")
+	// Output: five: 5
+}
+
+func ExampleHalf_spacedUnordered() {
+	fmt.Print("\n\n   2\n", kinds.Half(2), "\n\n")
+	// Unordered output:
+	//
+	// 1
+	// 2
+}
+
+// What it prints looks like what go test says of an example that fails.
+func ExampleHalf_quotes() {
+	fmt.Printf("%d\nwant:\n5\n", kinds.Half(10))
+	// Output:
+	// 5
+	// want:
+	// 5
+}
+
+func ExampleHalf_quotesWrong() {
+	fmt.Printf("%d\nwant:\n5\n", kinds.Half(10))
+	// Output: 5
+}
+
+func ExampleHalf_callsOthers() {
+	ExampleHalf()
+	fmt.Print("and again: ")
+	ExampleHalf()
+	// Output:
+	// 5
+	// and again: 5
+}
+
+// What goes to stderr isn't the example's output.
+func ExampleHalf_logs() {
+	fmt.Fprintln(os.Stderr, "got:\n6\nwant:\n6")
+	fmt.Println(kinds.Half(10))
+	fmt.Fprintln(os.Stderr, "want:")
+	// Output: 5
+}
 `,
 	"dot/dot_test.go": `package dot
 
@@ -228,6 +299,8 @@ var everyResult = map[string]string{
 	". TestCleanupFails": "fail", ". TestSetsEnv": "pass", ". TestReadsItself": "pass", ". TestStartsItself": "pass",
 	". TestCallsAnother": "pass", ". TestCallsOneThatFails": "fail", ". TestRunsAnother": "pass", ". FuzzHalf": "pass", ". FuzzFails": "fail",
 	". TestAlias": "pass", ". ExampleHalf": "pass", ". ExampleHalf_unordered": "pass", ". ExampleHalf_nothing": "pass",
+	". ExampleHalf_wrong": "fail", ". ExampleHalf_wrongUnordered": "fail", ". ExampleHalf_silent": "fail", ". ExampleHalf_talks": "fail",
+	". ExampleHalf_spaced": "pass", ". ExampleHalf_spacedUnordered": "pass", ". ExampleHalf_quotes": "pass", ". ExampleHalf_quotesWrong": "fail", ". ExampleHalf_callsOthers": "pass", ". ExampleHalf_logs": "pass",
 	"./dot TestDot": "pass", "./dot TestDotSkips": "skip", "./whole Example": "pass",
 }
 
@@ -307,6 +380,42 @@ func testOutput(p *pkgRun, name string) string {
 		return t.output.String()
 	}
 	return ""
+}
+
+// No more is kept of what an example prints than a locked file could say, and one that
+// prints more isn't right.
+func TestExampleThatPrintsTooMuch(t *testing.T) {
+	t.Parallel()
+	m := newMarks()
+	var lines []string
+	outputs := func(out string) {
+		b, err := json.Marshal(event{Action: "output", Package: "m/a", Test: "Example", Output: out})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(b))
+	}
+	long := strings.Repeat(strings.Repeat("a", 1023)+"\n", MaxTestFileBytes>>10)
+	for _, out := range []string{"--- FAIL: Example (0.00s)\n", "got:\n", m.passed + "\n", long, "want:\n", long} {
+		outputs(out)
+	}
+	lines = append(lines, `{"Action":"fail","Package":"m/a","Test":"Example"}`, `{"Action":"fail","Package":"m/a"}`)
+	result := func(says string) (string, int) {
+		run, err := parseGoTest(strings.NewReader(strings.Join(lines, "\n")), m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := outcome{run: run, marks: m, examples: map[string]map[string]outputComment{"m/a": {"Example": {text: says}}}}
+		r, test := o.result(run.pkgs["m/a"], "Example")
+		return r, test.after.Len()
+	}
+	if r, n := result(long); r != "pass" || n != 2*len(long)+len("want:\n") {
+		t.Errorf("as long as a locked file: %s, of %d bytes", r, n)
+	}
+	lines = slices.Insert(lines, 4, lines[3])
+	if r, n := result(long + long); r != "fail" || n != startBytes {
+		t.Errorf("longer than a locked file: %s, of %d bytes", r, n)
+	}
 }
 
 // What a test that is made to fail reported is worth something only if it

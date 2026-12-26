@@ -557,6 +557,11 @@ func TestSpecCheckRerunDiffers(t *testing.T) {
 	if !slices.Equal(kinds(card), []string{"rerun-differs! ./report", "no-fakes "}) || !strings.HasPrefix(card.Findings[0].Detail, "./report runs on the base, but hits its timeout when the checker made every test fail") {
 		t.Fatalf("findings %+v", card.Findings)
 	}
+	report("}\n\nfunc Example() {\n\tif os.Mkdir(\"ran\", 0o700) != nil {\n\t\tos.Stdout.WriteString(\"again\")\n\t}\n\t// Output:\n")
+	card = f.specCheck(SpecInput{Runs: 1})
+	if !slices.Equal(kinds(card), []string{"rerun-differs! ./report Example", "no-fakes "}) || !strings.HasPrefix(card.Findings[0].Detail, "./report Example gave pass in 1 runs on the base, but fail when the checker made every test fail") {
+		t.Fatalf("an example that goes another way the second time: findings %+v", card.Findings)
+	}
 }
 
 // A changed test file that doesn't build is named with what the compiler
