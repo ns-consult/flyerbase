@@ -139,11 +139,11 @@ type Change struct {
 	EventID       string            `json:"eventId"`
 	TransactionID string            `json:"transactionId,omitempty"`
 	// NewIndex is the document's position in the view after the change,
-	// -1 for a removal. To apply one event's changes, take every changed
+	// -1 for a removal. To apply one step's changes, take every changed
 	// document out of the view, then insert the rest at NewIndex in order.
 	NewIndex int `json:"newIndex"`
-	// More is set on every change of an event but the last, so a client
-	// can apply the event's changes together.
+	// More is set on every change of a step (an event, or an atomic
+	// batch) but the last, so a client can apply them together.
 	More bool `json:"more,omitempty"`
 }
 
@@ -272,14 +272,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 // own when the buffer no longer reaches back to pos. pos and the sequences
 // sent are the listener's positions (on a sharded database, its shard's
 // API versions); the hub works in the stream's own sequences.
-func (g *Gateway) feed(ctx context.Context, l *listener, at position, msgs chan<- logMsg) error {
+func (g *Gateway) feed(ctx context.Context, l *listener, at position, steps chan<- step) error {
 	if at.vec != nil {
 		// A query listener on a sharded database: one feed per shard,
 		// each turning its sequences into the shard's API versions.
 		for k, sh := range l.shardList() {
 			filter, _ := sh.Rebase(l.filter)
 			n, k := uint64(len(at.vec)), uint64(k)
-			if err := g.feedStream(ctx, sh, filter, at.vec[k], func(seq uint64) uint64 { return seq*n + k }, msgs); err != nil {
+			if err := g.feedStream(ctx, sh, filter, at.vec[k], func(seq uint64) uint64 { return seq*n + k }, steps); err != nil {
 				return err
 			}
 		}
@@ -289,25 +289,25 @@ func (g *Gateway) feed(ctx context.Context, l *listener, at position, msgs chan<
 	if err != nil {
 		return err
 	}
-	return g.feedStream(ctx, l.sh, l.filter, pos, l.toAPI, msgs)
+	return g.feedStream(ctx, l.sh, l.filter, pos, l.toAPI, steps)
 }
 
 // feedStream feeds the events after sequence pos of one stream (the
-// database's when sh is zero, else the shard's) on filter to msgs, as the
+// database's when sh is zero, else the shard's) on filter to steps, as the
 // positions toAPI gives.
-func (g *Gateway) feedStream(ctx context.Context, sh subject.Shard, filter string, pos uint64, toAPI func(uint64) uint64, msgs chan<- logMsg) error {
+func (g *Gateway) feedStream(ctx context.Context, sh subject.Shard, filter string, pos uint64, toAPI func(uint64) uint64, steps chan<- step) error {
 	h, err := g.hub(sh)
 	if err != nil {
 		return err
 	}
-	stream := g.Scope.Stream()
-	if sh.N > 1 {
-		stream = sh.Stream()
-	}
-	send := func(m logMsg) bool {
-		m.seq = toAPI(m.seq)
+	send := func(s step) bool {
+		out := step{pos: toAPI(s.pos)}
+		for _, m := range s.events {
+			m.seq = toAPI(m.seq)
+			out.events = append(out.events, m)
+		}
 		select {
-		case msgs <- m:
+		case steps <- out:
 			return true
 		case <-ctx.Done():
 			return false
@@ -315,63 +315,30 @@ func (g *Gateway) feedStream(ctx context.Context, sh subject.Shard, filter strin
 	}
 	go func() {
 		for {
-			ms, scanned, err := h.wait(ctx, pos, filter)
+			ss, err := h.wait(ctx, pos, filter)
 			if errors.Is(err, errTooOld) {
-				g.feedFromConsumer(ctx, stream, filter, pos, send)
+				err := g.readLog(ctx, sh, pos+1, func(ms []logMsg) {
+					if s := (step{events: ms, pos: ms[len(ms)-1].seq}).on(filter, pos); len(s.events) > 0 {
+						send(s)
+					}
+				})
+				if err != nil {
+					g.logger().WarnContext(ctx, "realtime: catch-up consumer", "err", err)
+				}
 				return
 			}
 			if err != nil {
 				return
 			}
-			if len(ms) == 0 {
-				if !send(logMsg{seq: scanned, progress: true}) {
+			for _, s := range ss {
+				if !send(s) {
 					return
 				}
-				pos = scanned
-				continue
-			}
-			for _, m := range ms {
-				if !send(m) {
-					return
-				}
-				pos = m.seq
+				pos = s.pos
 			}
 		}
 	}()
 	return nil
-}
-
-func (g *Gateway) feedFromConsumer(ctx context.Context, stream, filter string, pos uint64, send func(logMsg) bool) {
-	cons, err := g.JS.OrderedConsumer(ctx, stream, jetstream.OrderedConsumerConfig{
-		FilterSubjects: []string{filter},
-		DeliverPolicy:  jetstream.DeliverByStartSequencePolicy,
-		OptStartSeq:    pos + 1,
-	})
-	if err != nil {
-		g.logger().WarnContext(ctx, "realtime: catch-up consumer", "err", err)
-		return
-	}
-	it, err := cons.Messages()
-	if err != nil {
-		return
-	}
-	go func() {
-		<-ctx.Done()
-		it.Stop()
-	}()
-	for {
-		m, err := it.Next()
-		if err != nil {
-			return
-		}
-		md, err := m.Metadata()
-		if err != nil {
-			continue
-		}
-		if !send(logMsg{seq: md.Sequence.Stream, subject: m.Subject(), data: m.Data()}) {
-			return
-		}
-	}
 }
 
 // hub returns the gateway's shared reader of a stream (the database's when
@@ -386,11 +353,7 @@ func (g *Gateway) hub(sh subject.Shard) (*hub, error) {
 	if n == 0 {
 		n = 10000
 	}
-	stream, prefix := g.Scope.Stream(), g.Scope.Prefix()
-	if sh.N > 1 {
-		stream, prefix = sh.Stream(), sh.Prefix()
-	}
-	h, err := startHub(g, n, stream, prefix)
+	h, err := startHub(g, n, sh)
 	if err != nil {
 		return nil, err
 	}
@@ -454,10 +417,17 @@ func (g *Gateway) Close() {
 	}
 }
 
-func sendChanges(out sink, pos position, changes []Change) {
+// sendChanges sends the changes that take the client's view from before to
+// pos. Only the last one carries pos: a client that loses its connection
+// between them resumes from before and misses none.
+func sendChanges(out sink, before, pos position, changes []Change) {
 	for i, c := range changes {
 		c.More = i < len(changes)-1
-		out.send("change", pos, c)
+		if c.More {
+			out.send("change", before, c)
+		} else {
+			out.send("change", pos, c)
+		}
 	}
 }
 
@@ -540,8 +510,8 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos positio
 	}
 	defer cancel()
 
-	msgs := make(chan logMsg, 64)
-	if err := g.feed(ctx, l, pos, msgs); err != nil {
+	steps := make(chan step, 64)
+	if err := g.feed(ctx, l, pos, steps); err != nil {
 		out.send("error", pos, map[string]string{"error": err.Error()})
 		return
 	}
@@ -581,26 +551,27 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos positio
 				}
 				return
 			}
-			sendChanges(out, pos, changes)
-		case m := <-msgs:
-			pos = pos.advance(m.seq)
-			if m.progress {
-				if l.progressSync && len(msgs) == 0 {
+			sendChanges(out, pos, pos, changes)
+		case s := <-steps:
+			before := pos
+			pos = pos.advance(s.pos)
+			if len(s.events) == 0 {
+				if l.progressSync && len(steps) == 0 {
 					out.send("sync", pos, pos.sync())
 				}
 				continue
 			}
-			changes, err := l.apply(ctx, m)
+			changes, err := l.apply(ctx, s.events)
 			if err != nil {
 				if ctx.Err() != nil {
 					continue
 				}
 				// The view can no longer be kept: the client starts over.
-				log.WarnContext(ctx, "realtime: resetting listener", "seq", m.seq, "err", err)
+				log.WarnContext(ctx, "realtime: resetting listener", "seq", s.pos, "err", err)
 				out.send("reset", pos, map[string]any{"reason": err.Error()})
 				return
 			}
-			sendChanges(out, pos, changes)
+			sendChanges(out, before, pos, changes)
 		}
 	}
 }

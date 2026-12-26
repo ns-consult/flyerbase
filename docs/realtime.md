@@ -36,7 +36,7 @@ Every event's `id` is a log sequence. The events are:
 | Event | Data |
 |---|---|
 | `snapshot` | `{documents, readAt, nextCursor}`: the current results, consistent with log sequence `readAt`. For a query this is its first page. |
-| `change` | `{type, path, data, types, version, eventId, transactionId, newIndex, more}`. `type` is `added`, `modified` or `removed`; `data` is absent for `removed`, and `types` names the values that are not plain JSON, as on reads ([data-api.md](data-api.md#batches-and-transactions)). `newIndex` is the document's position in the view afterwards (-1 when removed). One log event can cause several changes, which share an id; all but the last carry `more: true`. Apply them together: take every changed document out of the view, then insert the others at `newIndex`, in ascending order. |
+| `change` | `{type, path, data, types, version, eventId, transactionId, newIndex, more}`. `type` is `added`, `modified` or `removed`; `data` is absent for `removed`, and `types` names the values that are not plain JSON, as on reads ([data-api.md](data-api.md#batches-and-transactions)). `newIndex` is the document's position in the view afterwards (-1 when removed). One write, or one batch, can cause several changes: all but the last carry `more: true` and, as their id, the position before them, so a client that is cut off between them resumes without missing any. Apply them together: take every changed document out of the view, then insert the others at `newIndex`, in ascending order. |
 | `sync` | `{position}`: the listener is consistent with the log up to `position`, writes it doesn't follow included. Sent on the heartbeat when the listener is idle (and with `sync=progress`, each time the log moves past it), so the client's resume token keeps up with the log. |
 | `reset` | The gateway could not keep the view (for example the projection did not catch up in time). Reconnect without a resume token to get a fresh snapshot. |
 | `expired` | The listener's token expired, or the listener reached its maximum duration (`-max-duration`, one hour by default), whichever came first, or the gateway is stopping, as in a deploy. Reconnect with a fresh token and resume. |
@@ -47,7 +47,9 @@ no snapshot: it sends `sync` at once and continues. Otherwise, or if the commit 
 sequence after it, it sends a new snapshot, which replaces the client's view.
 
 **Transactions.** Changes from one batch or transaction share a `transactionId`
-and arrive together, with consecutive ids.
+and arrive together, as one set (`more` above): a listener never shows part of
+a batch. The last one's id is the batch's end, also for a listener that follows
+only some of the batch's documents.
 
 ## WebSocket
 
@@ -93,8 +95,9 @@ query order, with their versions. A version of a document is **in view** when it
 matches the query and the rules allow the caller to `list` it (`get` for a
 document listener). For each event the gateway updates the view and sends the
 difference: `added` for a document that entered it, `modified` for one that
-changed in it, `removed` for one that left. Changes caused by one event share
-that event's id, with removals first.
+changed in it, `removed` for one that left. Changes caused by one event arrive
+as one set, with removals first. The events of a batch count as one: the gateway
+holds them until the last is there, and sends the difference after all of them.
 
 The query is matched in memory by `query.Match`, and ordered by `query.Compare`,
 both with the same semantics as the SQL the Data API runs; tests check that they

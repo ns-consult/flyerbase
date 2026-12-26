@@ -410,7 +410,8 @@ func TestLimitWindow(t *testing.T) {
 	if s.status != 200 {
 		t.Fatalf("status %d", s.status)
 	}
-	if got := paths(t, s.next(t)); fmt.Sprint(got) != "[posts/a1 posts/a2 posts/a3]" {
+	snap := s.next(t)
+	if got := paths(t, snap); fmt.Sprint(got) != "[posts/a1 posts/a2 posts/a3]" {
 		t.Fatalf("snapshot %v", got)
 	}
 
@@ -419,7 +420,7 @@ func TestLimitWindow(t *testing.T) {
 	rm, add := s.next(t), s.next(t)
 	change(t, rm, Removed, "posts/a3")
 	change(t, add, Added, "posts/a0")
-	if rm.data["more"] != true || rm.data["newIndex"] != -1.0 || add.data["more"] != nil || add.data["newIndex"] != 0.0 || rm.id != add.id {
+	if rm.data["more"] != true || rm.data["newIndex"] != -1.0 || add.data["more"] != nil || add.data["newIndex"] != 0.0 || rm.id != snap.id || add.id == snap.id {
 		t.Fatalf("one event's changes: %+v %+v", rm, add)
 	}
 	// Removing one refills the window from the projection.
