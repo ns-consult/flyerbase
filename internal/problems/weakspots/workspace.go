@@ -85,7 +85,7 @@ func (f Finder) workspace(ctx context.Context, in Input, base string) (_ *worksp
 	if err := w.findChanges(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := f.AddTests(ctx, w.work, in.Spec); err != nil {
+	if _, _, err := f.AddTests(ctx, w.work, in.Spec); err != nil {
 		return nil, err
 	}
 	return w, w.findGo(ctx)

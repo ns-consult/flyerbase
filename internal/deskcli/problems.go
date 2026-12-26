@@ -17,7 +17,7 @@ import (
 
 const problemsUsage = `usage: flyerbase problems check -spec FILE (-patch FILE | -head REF) [flags]
        flyerbase problems add-tests -spec FILE [-repo DIR]
-       flyerbase problems pin -spec FILE
+       flyerbase problems pin -spec FILE [-repo DIR] [-base REV]
        flyerbase problems spec-check -spec FILE [-fake FILE]... [-attack FILE]... [-against REF] [flags]
        flyerbase problems weak-spots -spec FILE -fix FILE [-fix FILE]... [-mistakes] [flags]
        flyerbase problems task [-body FILE] [-repo DIR] [-guest URL -dir DIR]
@@ -68,11 +68,15 @@ unknown commit.
 
 add-tests puts the locked tests of the spec at -spec in their places in the
 repository at -repo (default .), over whatever is there. Commit them with your
-change, as they are.
+change, as they are. It says if the newest commit has something at one of those
+places that the spec doesn't know of.
 
 pin is for whoever writes a spec. It puts the hash of each test file that the
 spec at -spec names into it, where its sha256 goes, and changes nothing else.
-Then it says what else keeps the desk from taking the spec, if anything does.
+Where one takes the place of a file that the repository has, and says so with
+replaces, the hash of that file goes there too: from the repository at -repo
+(default .), at -base (default: the spec's base, then HEAD). Then it says what
+else keeps the desk from taking the spec, if anything does.
 Run it again whenever you have changed a test. The other commands refuse a test
 that isn't the one the spec has the hash of.
 
@@ -232,7 +236,7 @@ func problemsAddTests(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	paths, err := problems.Checker{}.AddTests(context.Background(), *repo, spec)
+	paths, changed, err := problems.Checker{}.AddTests(context.Background(), *repo, spec)
 	if err != nil {
 		return err
 	}
@@ -240,7 +244,12 @@ func problemsAddTests(args []string, stdout, stderr io.Writer) error {
 		_, err = fmt.Fprintln(stdout, "The task locks no test files, so there is nothing to add.")
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "The locked tests are in their places. Commit them with your change, as they are:\n  %s\n", strings.Join(paths, "\n  "))
+	if _, err := fmt.Fprintf(stdout, "The locked tests are in their places. Commit them with your change, as they are:\n  %s\n", strings.Join(paths, "\n  ")); err != nil || len(changed) == 0 {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "\nThe newest commit here has something else than these tests were written to take the place of:\n  %s\n"+
+		"If that is an earlier version of the task's tests, all is well. If it is the repository's own, the check refuses\n"+
+		"every change, since it would go away: give the task back with spec_seems_wrong.\n", strings.Join(changed, "\n  "))
 	return err
 }
 
@@ -251,6 +260,8 @@ func problemsPin(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsHelp("pin")) }
 	specFile := fs.String("spec", "", "task spec")
+	repo := fs.String("repo", ".", "git repository")
+	base := fs.String("base", "", "commit whose files the tests take the place of")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -260,7 +271,7 @@ func problemsPin(args []string, stdout, stderr io.Writer) error {
 	case *specFile == "":
 		return errors.New("-spec is required")
 	}
-	pinned, err := problems.Pin(*specFile)
+	pinned, err := problems.Checker{}.Pin(context.Background(), *repo, *base, *specFile)
 	if err != nil {
 		return err
 	}

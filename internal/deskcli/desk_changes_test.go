@@ -41,6 +41,7 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 			Pull: "https://github.com/o/r/pull/2", Head: "c0de", Base: "ba5e", PassedAt: at.Add(-90 * time.Minute),
 			By: desk.Maker{Holder: "alice", Agent: "client:claude-code:alice", Model: "claude-opus-5-5", Seat: desk.SeatOwn}, OnBranch: true, Needs: []string{"c0", "c1"},
 			Tests: []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDouble", "TestHalf"}}, {Package: "./say", Tests: []string{"TestSay"}}},
+			Drops: []desk.Dropped{{Path: "calc/calc_test.go", Tests: []string{"TestThird"}, Why: "Nobody \x1b[2Jdoes that."}, {Path: "say_test.go", Tests: []string{"TestHum", "TestSing"}, Why: "It only talks."}},
 			Gap:   &desk.Gap{Why: "a review sees it", Fakes: []desk.PassingFake{{Name: "stub"}, {Patch: strings.Repeat("ab", 32)}}}, Coverage: &problems.Coverage{Statements: 4, Run: 3},
 			ReadFirst: placesToRead("calc.go", 7)}
 		bare := desk.Change{Task: "c1", Title: "One", Pull: "https://github.com/o/r/pull/1", PassedAt: at, By: desk.Maker{Holder: "agent:house", Seat: desk.SeatHouse}}
@@ -115,6 +116,7 @@ func TestDeskChanges(t *testing.T) {
 		"  Say what\n  \uFFFD[2Jcame out.\n" +
 		"  - It is said.\n  - It is true.\n" +
 		"  Passed: ./calc TestDouble, TestHalf\n  Passed: ./say TestSay\n" +
+		"  TestThird of calc/calc_test.go goes away with it. Nobody \uFFFD[2Jdoes that.\n  TestHum, TestSing of say_test.go go away with it. It only talks.\n" +
 		"  " + covered.String() + "\n" +
 		"  Its tests are known to let wrong fixes through: stub, abababababab. a review sees it\n" +
 		"  Look at first:\n    calc.go:10  compares with \uFFFD\"0\"\n    calc.go:20-21  compares with \uFFFD\"1\"\n    calc.go:30-32  compares with \uFFFD\"2\"\n" +

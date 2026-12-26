@@ -205,6 +205,19 @@ func (b builder) write(items []item, st standing, page string, room int) string 
 		if len(it.waits) > 0 && !it.off {
 			in("_Waits, because it doesn't merge without %s._", list(quoted(it.waits)))
 		}
+		for j, d := range it.Drops {
+			says := fmt.Sprintf("**%s of %s %s away with it:** %s", some(plain(d.Tests)), md(d.Path), plural(len(d.Tests), "goes", "go"),
+				md(cut(d.Why, min(problems.MaxSays, 7_500/n))))
+			if !fits(says) {
+				which := ""
+				if page != "" {
+					which = " The release page says which, and why."
+				}
+				in("**%d %s of `%s` %s tests with it.**%s", len(it.Drops)-j, plural(len(it.Drops)-j, "file", "files"), b.main, plural(len(it.Drops)-j, "loses", "lose"), which)
+				break
+			}
+			in("%s", says)
+		}
 		if g := it.Gap; g != nil && len(g.Fakes) > 0 {
 			var names []string
 			for _, f := range g.Fakes {

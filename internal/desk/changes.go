@@ -229,6 +229,8 @@ type Change struct {
 	// they were known to let through when they were locked, if any.
 	Tests []problems.PackageTests `json:"tests,omitempty"`
 	Gap   *Gap                    `json:"gap,omitempty"`
+	// Drops are the repository's own tests that go away with it.
+	Drops []Dropped `json:"drops,omitempty"`
 	// Coverage is how much of its new code the tests run, and ReadFirst the
 	// places in it where a review starts.
 	Coverage  *problems.Coverage `json:"coverage,omitempty"`
@@ -250,6 +252,14 @@ type Change struct {
 	// TakenBack is how the main branch took a release back that had brought it along
 	// with others. It takes a new approval to get there again.
 	TakenBack *TakenBack `json:"takenBack,omitempty"`
+}
+
+// Dropped are tests that go away with a change, the file that they are in, and why, in the
+// words of whoever wrote the task's tests.
+type Dropped struct {
+	Path  string   `json:"path"`
+	Tests []string `json:"tests"`
+	Why   string   `json:"why"`
 }
 
 // Demo is what a locked test that shows a change printed without it and with it.
@@ -340,6 +350,11 @@ func (b *board) change(ts TaskStatus) Change {
 		c.Says, c.Objective, c.Tests = l.Spec.Says, l.Spec.Brief.Objective, l.Spec.Tests.MustPass
 		for _, w := range l.Spec.Brief.DoneWhen {
 			c.DoneWhen = append(c.DoneWhen, w.Text)
+		}
+		for _, f := range l.Spec.Tests.Files {
+			if f.Drops != nil {
+				c.Drops = append(c.Drops, Dropped{Path: f.Path, Tests: f.Drops.Tests, Why: f.Drops.Why})
+			}
 		}
 		if d := l.Spec.Demo; d != nil {
 			c.Demo = &Demo{Watch: d.Watch, After: body.Demo}

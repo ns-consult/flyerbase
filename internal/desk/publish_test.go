@@ -224,6 +224,14 @@ func TestPublishClashes(t *testing.T) {
 	clash(publish("two", "calc/double_test.go", calc), "those of one bring calc/double_test.go too, with something else in it")
 	clash(publish("two", "calc/two_test.go", calc+"\nvar box, check, other int\n"),
 		"those of one declare TestDouble, box, check in calc too, and Go builds no package that has a name twice")
+	// Two tasks that change the same file of the repository's go one after the other.
+	theirs := strings.NewReplacer(sum(lockedTest), sum(calc)+"\n      replaces: "+sum("theirs")).Replace(specBody("p1", "two"))
+	if _, err := w.desk.Publish(ctx, as(w.url, planning), houseCaller, "p1", theirs, map[string]string{"tests/double_test.go": calc}, 0); !errors.Is(err, ErrClash) ||
+		err.Error() != "its tests can't be there together with another task's: those of one bring calc/double_test.go too, with something else in it. "+
+			"Name each test file after its task, and begin the names of what it declares with the task's too. "+
+			"Only one task at a time can change a test file that the repository has: if yours has to, it needs that other task to be merged first" {
+		t.Errorf("the desk says %v", err)
+	}
 	if _, err := w.desk.Data.Get(ctx, "tasks/two"); status(err) != 404 {
 		t.Errorf("a refused task was added: %v", err)
 	}

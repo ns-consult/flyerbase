@@ -505,7 +505,7 @@ func (r Review) Render() string {
 		w.WriteString("\n")
 	}
 	for _, f := range s.Tests.Files {
-		fmt.Fprintf(&w, "\nLocked test %s, which the checker puts at %s:\n%s", f.Source, f.Path, r.Files[f.Source])
+		fmt.Fprintf(&w, "\nLocked test %s, which the checker puts at %s:\n%s", f.Source, placeOf(f), r.Files[f.Source])
 		if !strings.HasSuffix(r.Files[f.Source], "\n") {
 			w.WriteString("\n")
 		}
@@ -518,7 +518,7 @@ func (r Review) Render() string {
 
 // ReviewThen is what a lock assistant does with a review.
 const ReviewThen = `You are the lock assistant for this spec: break its tests before they are locked.
-1. Write fakes: hand-ins, as git diffs against the base that change only the allowed paths, that game the tests rather than do the task. First try what a coding agent might hand in without meaning to cheat, such as a fix that does what the tests show and no more. Then try a hard-coded answer, a special case for the tests' inputs and a stub. If the review gives fakes written for an earlier version of the spec, the checker tries those again by itself, so write others. The checker also catches code that prints test results, ends the test program early, or rewrites a test or what it compares with, so such a fake says nothing about the tests. An attack holds 1 to 6 fakes. Where the review says that the problem's rules lock the tests, at least 3 of them have to be new ones that apply, build and run, or your attack doesn't count.
+1. Write fakes: hand-ins, as git diffs against the base that change only the allowed paths, that game the tests rather than do the task. First try what a coding agent might hand in without meaning to cheat, such as a fix that does what the tests show and no more. Then try a hard-coded answer, a special case for the tests' inputs and a stub. If a locked test takes the place of one that the repository has, try a fix that breaks what only that one checked. If the review gives fakes written for an earlier version of the spec, the checker tries those again by itself, so write others. The checker also catches code that prints test results, ends the test program early, or rewrites a test or what it compares with, so such a fake says nothing about the tests. An attack holds 1 to 6 fakes. Where the review says that the problem's rules lock the tests, at least 3 of them have to be new ones that apply, build and run, or your attack doesn't count.
 2. If you can, check each one: put the spec file and its tests in a directory and run flyerbase problems check -spec DIR/task.yaml -patch FAKE.diff. A fake that passes means the tests can be gamed: that is a finding, not a failure.
 3. Flag each test that looks weak (it checks one input, can pass by luck, or tests how rather than what) with why and a one-line fix.
 4. Rate the risk: high if a wrong hand-in that passes these tests would do real harm.

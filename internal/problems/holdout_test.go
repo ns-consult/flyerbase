@@ -128,6 +128,8 @@ func TestParseHoldout(t *testing.T) {
 		"a file twice":    {func(h *Holdout) { h.Spec.Files = append(h.Spec.Files, h.Spec.Files[0]) }, "listed twice"},
 		"a source in git": {func(h *Holdout) { h.Spec.Files[0].Source = ".git/x" }, "spec.files[0].source"},
 		"a short hash":    {func(h *Holdout) { h.Spec.Files[0].SHA256 = "abc" }, "spec.files[0].sha256"},
+		"another's place": {func(h *Holdout) { h.Spec.Files[0].Replaces = sum("theirs") }, "spec.files[0] has replaces or drops, which are for a task's locked tests"},
+		"tests that go":   {func(h *Holdout) { h.Spec.Files[0].Drops = &Dropped{Tests: []string{"TestSub"}, Why: "It is wrong."} }, "spec.files[0] has replaces or drops"},
 		"no tests":        {func(h *Holdout) { h.Spec.Tests = nil }, "spec.tests is empty"},
 		"a wildcard":      {func(h *Holdout) { h.Spec.Tests[0].Package = "./..." }, "spec.tests[0].package"},
 		"no test names":   {func(h *Holdout) { h.Spec.Tests[0].Tests = nil }, "names no tests"},

@@ -1,7 +1,6 @@
 package problems
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -93,34 +92,5 @@ func judgeAgainst(f Fake, runs []*Verdict) (*AgainstCheck, *Finding) {
 		return nothing(fmt.Sprintf("was refused by the %s gate before any of its tests ran: %s", g.Name, g.Detail))
 	}
 	out.Fails = true
-	return out, nil
-}
-
-// takesPlace lists the locked files of a spec whose place something else has at
-// commit. With a hand-in, whatever tests that one has go away.
-func (c Checker) takesPlace(ctx context.Context, repo, commit string, spec Loaded) ([]string, error) {
-	locked, _, err := spec.lockedFiles()
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for i, p := range spec.lockedPaths() {
-		entry, err := c.git(ctx, repo, nil, "ls-tree", "-z", "--full-tree", commit, "--", p)
-		if err != nil {
-			return nil, err
-		}
-		if len(entry) == 0 {
-			continue
-		}
-		blob, err := c.git(ctx, repo, locked[i], "hash-object", "--stdin")
-		if err != nil {
-			return nil, err
-		}
-		// A mode, a type and an object, then a tab and the path.
-		meta, _, _ := strings.Cut(string(entry), "\t")
-		if f := strings.Fields(meta); len(f) != 3 || f[2] != strings.TrimSpace(string(blob)) {
-			out = append(out, p)
-		}
-	}
 	return out, nil
 }

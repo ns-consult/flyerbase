@@ -207,6 +207,15 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	return b, err
 }
 
+// placeOf is where a locked test goes in the repository, and whether that has another
+// one there.
+func placeOf(f problems.LockedFile) string {
+	if f.Replaces == "" {
+		return f.Path
+	}
+	return f.Path + ", in place of the one that the repository has"
+}
+
 // filesOf are a spec's locked test files, each under the source that the spec gives
 // it.
 func filesOf(spec dataapi.Doc) map[string]string {
@@ -367,7 +376,7 @@ func (b Brief) text() string {
 		w.WriteString("\n")
 	}
 	for _, f := range b.spec.Spec.Tests.Files {
-		fmt.Fprintf(&w, "\nLocked test %s, which goes to %s:\n%s", path.Clean(f.Source), f.Path, b.Files[f.Source])
+		fmt.Fprintf(&w, "\nLocked test %s, which goes to %s:\n%s", path.Clean(f.Source), placeOf(f), b.Files[f.Source])
 		if !strings.HasSuffix(b.Files[f.Source], "\n") {
 			w.WriteString("\n")
 		}

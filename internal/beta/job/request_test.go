@@ -38,13 +38,14 @@ func some4() (line, map[string]desk.Change) {
 		"stall-3": {Readings: []desk.Reading{{Model: "gpt-5.1", Says: "It also pauses a task that is done, as only-done-tasks does.", Objects: true,
 			Test: &desk.Brought{Result: desk.TestsShow, Detail: "./internal/agent TestDone_stays: the task is paused,\nwant done",
 				Opinion: &desk.Opinion{Model: "claude-opus-5-5", Maker: true, Says: "The item says nothing of a task\nthat is *done*."}}},
-			{Model: "gemini-3-pro", Says: "Fine.", WroteTests: true}}, Gap: &desk.Gap{Fakes: []desk.PassingFake{{Name: "only-done-tasks"}, {Name: "raw_sql"}}},
+			{Model: "gemini-3-pro", Says: "Fine.", WroteTests: true}}, Drops: []desk.Dropped{{Path: "internal/agent/swarm_test.go", Tests: []string{"TestStall_goal"}, Why: "The *goal*\nisn't what stalls."},
+			{Path: "a_test.go", Tests: []string{"TestA", "TestB", "TestC"}, Why: "They checked the goal too."}}, Gap: &desk.Gap{Fakes: []desk.PassingFake{{Name: "only-done-tasks"}, {Name: "raw_sql"}}},
 			Demo: &desk.Demo{Watch: "The task is paused.", Before: &problems.Shown{Result: "build-failed"}, After: &problems.Shown{Result: "pass", Printed: "review: paused"}}},
 		// Its check was by a checker that didn't keep what the demo prints.
 		"lists-4": {Demo: &desk.Demo{Watch: "Null comes first."}, Tests: []problems.PackageTests{{Package: "./a", Tests: []string{"TestLists"}}}},
 	} {
 		c := about[id]
-		c.Says, c.Demo, c.Tests, c.Gap, c.Readings = more.Says, more.Demo, more.Tests, more.Gap, more.Readings
+		c.Says, c.Demo, c.Tests, c.Drops, c.Gap, c.Readings = more.Says, more.Demo, more.Tests, more.Drops, more.Gap, more.Readings
 		about[id] = c
 	}
 	return l, about
@@ -173,7 +174,7 @@ func TestTextFits(t *testing.T) {
 			l.on, l.needs = append(l.on, entry{task: "t", handin: id, title: strings.Repeat("title ", 40), pull: i}), append(l.needs, nil)
 			about[id] = c
 		}
-		got := builder{}.text(choose(l, nil, about, true), standing{ready: true}, page)
+		got := builder{main: "main"}.text(choose(l, nil, about, true), standing{ready: true}, page)
 		if len(got) > 65_536 || len(boxes(got)) != n {
 			t.Errorf("%d changes make %d characters with %d boxes", n, len(got), len(boxes(got)))
 		}
@@ -203,6 +204,15 @@ func TestTextFits(t *testing.T) {
 	// Where there isn't, each change has its share of it.
 	if got := text(40, desk.Change{Readings: []desk.Reading{read}}, page); strings.Count(got, "has no objection: ") != 40 {
 		t.Errorf("of 40 changes, only %d have what an agent found", strings.Count(got, "has no objection: "))
+	}
+	// So have the tests that go away. How many files lose some is there in any case.
+	lost := desk.Dropped{Path: "a_test.go", Tests: []string{"Test" + strings.Repeat("LongName", 12)}, Why: strings.Repeat("<", problems.MaxSays)}
+	for n, whole := range map[int]int{1: 40, 150: 20} {
+		got := text(n, desk.Change{Drops: slices.Repeat([]desk.Dropped{lost}, 40)}, page)
+		named, counted := strings.Count(got, " of a\\_test.go goes away with it:**"), regexp.MustCompile(`\*\*\d+ files? of .main. loses? tests with it\.\*\* The release page says which, and why\.`).FindAllString(got, -1)
+		if n == 1 && (named != whole || len(counted) != 0) || n > 1 && (named < whole || len(counted) != n) {
+			t.Errorf("%d changes: %d of their tests are named and %d counted", n, named, len(counted))
+		}
 	}
 	demo.TakenBack = &desk.TakenBack{Commit: strings.Repeat("c0de", 10), Reason: strings.Repeat("<", 1000)}
 	for _, n := range []int{3, 20, 60, 150} {
