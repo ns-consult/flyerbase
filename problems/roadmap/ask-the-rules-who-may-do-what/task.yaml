@@ -17,9 +17,12 @@ spec:
       `flyerbase rules ask -entities data.json rules/ User::bob get Post::shared`, and an id can hold any characters. FILE
       has the people and documents, in the format of `flyerbase-rules diff -entities`. The answer goes to the standard
       output and begins with the word yes or no. It names every policy that decided it, by the names that the rules
-      engine gives as its reasons, and no other. Where no policy allows it and none forbids it, the answer has the words "no policy allows".
-      It is what the rules engine decides on a request with no context but the time, reading everything else from FILE:
-      where a document points to one that isn't there, too. Both answers exit with 0. Where there is no answer, the command prints nothing to the standard output and
+      engine gives as its reasons, and no other, not even one that failed. Where no policy allows it and none forbids it,
+      and only there, the answer has the words "no policy allows".
+      It is what the rules engine decides on a request with no context but the time, reading everything else from FILE as
+      the server reads it from the database (docs/rules.md, "Entities"): each entity once something points to it, no
+      further than the server goes, and also where a document points to one that isn't there. What the question doesn't
+      lead to can't change the answer, not even with a mistake in it. Both answers exit with 0. Where there is no answer, the command prints nothing to the standard output and
       exits with an error. That is so when the ruleset or FILE doesn't know WHO, WHAT or their types, or the ruleset
       doesn't know ACTION, and then the error names what it is. It is also so for whatever the engine refuses to decide,
       and for a ruleset or a file that can't be read.
@@ -33,10 +36,13 @@ spec:
     - id: gaps
       text: Where a document points to one that isn't in the file, the answer is still the engine's.
       tests: [TestAskRulesWithGapsInTheData]
+    - id: as-the-server
+      text: The engine reads from the file what the question leads to, as far as the server goes, and nothing else.
+      tests: [TestAskRulesAsTheServerDoes, TestAskRulesKnowsEveryKindOfField]
     - id: unreadable
       text: A ruleset, a file or a question that can't be read, or data that doesn't fit the schema, is an error and no answer.
       tests: [TestAskRulesRefusesWhatItCannotRead]
-  base: 2315e844f915b7dcff93ea8a6b6ee6f4fd415378
+  base: fe690841efeca99ab6912aa9337755000d711568
   allowedPaths:
   - cmd/flyerbase/rules*.go
   - cmd/flyerbase/main.go
@@ -45,13 +51,15 @@ spec:
     files:
     - path: cmd/flyerbase/rules_ask_test.go
       source: testdata/rules_ask_test.go
-      sha256: 3aebb13d54eb681aeb4e9489388315ee1890dee74d21ba47979554982341a046
+      sha256: e070688abe366a6ad957b11abab7c07016ed89335d88b51e297e36014f45f2ca
     mustPass:
     - package: ./cmd/flyerbase
       tests:
       - TestAskRulesAnswers
       - TestAskRulesNamesWhatItDoesNotKnow
       - TestAskRulesWithGapsInTheData
+      - TestAskRulesAsTheServerDoes
+      - TestAskRulesKnowsEveryKindOfField
       - TestAskRulesRefusesWhatItCannotRead
       - TestAskRulesDemo
   timeout: 5m

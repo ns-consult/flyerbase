@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -12,6 +14,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cedar-policy/cedar-go/types"
+
+	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
 // askRulesWord makes up a word of the given kind of beginning, another one at each call.
@@ -28,7 +34,7 @@ func askRulesWord(begin string) string {
 func askRulesID() string {
 	id := askRulesWord("")
 	for range rand.IntN(3) {
-		id += []string{"-", "_", " ", "/", ".", "::", "é", "ß", "Q", "7", ":", "@"}[rand.IntN(12)] + askRulesWord("")
+		id += []string{"-", "_", " ", "/", ".", "::", "é", "ß", "Q", "7", ":", "@", `"`, `\`, "'", "%s"}[rand.IntN(16)] + askRulesWord("")
 	}
 	return id
 }
@@ -118,8 +124,8 @@ func askRulesCheck(t *testing.T, dir, file, who, action, what string, want bool,
 	if !want && len(by) == 0 && !none {
 		t.Errorf("may %s %s %s: the answer doesn't say that no policy allows it:\n%s", who, action, what, printed)
 	}
-	if want && none {
-		t.Errorf("may %s %s %s: the answer says that no policy allows it, and %q do:\n%s", who, action, what, by, printed)
+	if len(by) > 0 && none {
+		t.Errorf("may %s %s %s: the answer says that no policy allows it, and %q decide it:\n%s", who, action, what, by, printed)
 	}
 }
 
@@ -403,8 +409,8 @@ func TestAskRulesWithGapsInTheData(t *testing.T) {
 	// Its folder isn't in the file. So the policy that looks into the folder can't apply.
 	lost := askRulesRef{Type: w.doc, ID: askRulesPlainID(), Properties: map[string]any{"owner": me.ID, "public": false, "size": 1, "folder": askRulesPlainID()}}
 	file := askRulesFile(t, append(w.entities(), me, other, lost))
-	askRulesCheck(t, w.dir, file, me.arg(), w.change, lost.arg(), true, []string{w.owner}, []string{w.owner, w.large})
-	askRulesCheck(t, w.dir, file, other.arg(), w.change, lost.arg(), false, nil, []string{w.owner, w.large})
+	askRulesCheck(t, w.dir, file, me.arg(), w.change, lost.arg(), true, []string{w.owner}, w.policies())
+	askRulesCheck(t, w.dir, file, other.arg(), w.change, lost.arg(), false, nil, w.policies())
 
 	// A forbid that can't be worked out forbids.
 	keep := askRulesWord("keep-")
@@ -432,7 +438,210 @@ action get, list appliesTo { principal: User, resource: Note, context: { now: da
 	askRulesCheck(t, dir, file, user.arg(), "list", none.arg(), false, []string{"page-cap"}, both)
 	askRulesCheck(t, dir, file, user.arg(), "get", inOpen.arg(), true, []string{"mine"}, both)
 	askRulesCheck(t, dir, file, user.arg(), "get", inLocked.arg(), false, []string{keep}, both)
-	askRulesCheck(t, dir, file, user.arg(), "get", inLost.arg(), false, []string{keep}, []string{"page-cap", keep})
+	askRulesCheck(t, dir, file, user.arg(), "get", inLost.arg(), false, []string{keep}, []string{"shelf", "page-cap", keep})
+}
+
+// askRulesServer is what the engine decides on the same question, when it reads each entity
+// from the file as the server reads it from the database: only once something points to it.
+func askRulesServer(t *testing.T, dir string, refs []askRulesRef, who askRulesRef, action string, what askRulesRef) (rules.Decision, error) {
+	t.Helper()
+	rs, err := rules.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plain []askRulesRef // with the types that JSON has
+	if err := json.Unmarshal(raw, &plain); err != nil {
+		t.Fatal(err)
+	}
+	uid := func(r askRulesRef) types.EntityUID {
+		return types.NewEntityUID(types.EntityType(r.Type), types.String(r.ID))
+	}
+	loader := rules.MapLoader{}
+	for _, r := range plain {
+		var parents []types.EntityUID
+		for _, p := range r.Parents {
+			parents = append(parents, uid(p))
+		}
+		loader[uid(r)] = rules.Loaded{Attrs: r.Properties, Parents: parents}
+	}
+	e := rules.New(rs)
+	e.Loader = loader
+	return e.Evaluate(context.Background(), rules.Request{Subject: rules.Ref{Type: who.Type, ID: who.ID}, Action: action,
+		Resource: rules.Ref{Type: what.Type, ID: what.ID}})
+}
+
+// Whatever a schema can say of a document's fields comes out of the file as it is meant.
+func TestAskRulesKnowsEveryKindOfField(t *testing.T) {
+	city, tag := askRulesWord("c"), askRulesWord("t")
+	schema := `
+entity Person;
+entity Trip = { by: ipaddr, price: decimal, lasts: duration, at: datetime, place: { city: String, hotel?: { stars: Long, night?: decimal } },
+  guide: Person, guests: Set<Person>, tags: Set<String>, days: Set<Long>, stops: Set<{ name: String, by: Person }> };
+action see appliesTo { principal: Person, resource: Trip, context: { now: datetime } };`
+	kinds := []struct {
+		name, when string
+		yes, no    func(me string) map[string]any
+	}{
+		{"address", `resource.by.isInRange(ip("10.1.0.0/16"))`, askRulesField("by", fmt.Sprintf("10.1.%d.7", rand.IntN(250))), askRulesField("by", "10.2.0.7")},
+		{"price", `resource.price.lessThan(decimal("12.5"))`, askRulesField("price", "12.4999"), askRulesField("price", "12.5")},
+		{"length", `resource.lasts < duration("2h")`, askRulesField("lasts", "1h59m"), askRulesField("lasts", "2h")},
+		{"day", `resource.at < datetime("2026-05-01T10:00:00Z")`, askRulesField("at", "2026-05-01T11:59:59.5+02:00"), askRulesField("at", "2026-05-01T09:00:00-01:30")},
+		{"city", fmt.Sprintf(`resource.place.city == %q`, city), askRulesField("place", map[string]any{"city": city, "other": 1}), askRulesField("place", map[string]any{"city": strings.ToUpper(city)})},
+		{"hotel", `resource.place has hotel && resource.place.hotel.stars > 3`, askRulesField("place", map[string]any{"city": "x", "hotel": map[string]any{"stars": 4}}),
+			askRulesField("place", map[string]any{"city": "x", "hotel": map[string]any{"stars": 3, "night": "9.5"}})},
+		{"guide", `resource.guide == principal`, func(me string) map[string]any {
+			return map[string]any{"guide": map[string]any{"type": "Person", "id": me}}
+		}, askRulesField("guide", map[string]any{"id": "else"})},
+		{"guests", `resource.guests.contains(principal)`, func(me string) map[string]any {
+			return map[string]any{"guests": []any{"else", map[string]any{"id": me}}}
+		}, askRulesField("guests", []any{"else"})},
+		{"tags", fmt.Sprintf(`resource.tags.containsAny([%q, "x"])`, tag), askRulesField("tags", []any{"y", tag}), askRulesField("tags", []any{tag + "y"})},
+		{"days", `resource.days.containsAll([3, 5])`, askRulesField("days", []any{5, 4, 3}), askRulesField("days", []any{3, 4})},
+		{"stops", `resource.stops.contains({name: "end", by: principal})`, func(me string) map[string]any {
+			return map[string]any{"stops": []any{map[string]any{"name": "end", "by": me}}}
+		}, askRulesField("stops", []any{map[string]any{"name": "end", "by": "else"}})},
+	}
+	var policies strings.Builder
+	var names []string
+	for i, k := range kinds {
+		names = append(names, askRulesWord(k.name+"-"))
+		_, _ = fmt.Fprintf(&policies, "@id(%q) permit (principal, action, resource) when { %s };\n", names[i], k.when)
+	}
+	dir := askRulesDir(t, schema, map[string]string{askRulesWord("p"): policies.String()})
+	for range 25 {
+		me := askRulesRef{Type: "Person", ID: askRulesID()}
+		trip := askRulesRef{Type: "Trip", ID: askRulesID(), Properties: map[string]any{}}
+		few := rand.IntN(3) == 0
+		var by []string
+		for i, k := range kinds {
+			if k.name == "hotel" {
+				continue // the same field as the city, and the city's has no hotel
+			}
+			field := k.no
+			if !few && rand.IntN(3) == 0 {
+				field, by = k.yes, append(by, names[i])
+			}
+			maps.Copy(trip.Properties, field(me.ID))
+		}
+		file := askRulesFile(t, []askRulesRef{me, trip, {Type: "Person", ID: "else"}})
+		askRulesCheck(t, dir, file, me.arg(), "see", trip.arg(), len(by) > 0, by, names)
+	}
+	// Each of them by itself, and one that doesn't fit.
+	for i, k := range kinds {
+		me := askRulesRef{Type: "Person", ID: askRulesID()}
+		for _, yes := range []bool{true, false} {
+			trip := askRulesRef{Type: "Trip", ID: askRulesPlainID(), Properties: map[string]any{}}
+			for _, other := range kinds {
+				maps.Copy(trip.Properties, other.no(me.ID))
+			}
+			var by []string
+			if yes {
+				by = []string{names[i]}
+				maps.Copy(trip.Properties, k.yes(me.ID))
+			}
+			askRulesCheck(t, dir, askRulesFile(t, []askRulesRef{me, trip}), me.arg(), "see", trip.arg(), yes, by, names)
+			for field := range k.yes(me.ID) {
+				trip.Properties[field] = true
+				askRulesRefused(t, []string{"-entities", askRulesFile(t, []askRulesRef{me, trip}), dir, me.arg(), "see", trip.arg()}, trip.ID, field)
+			}
+		}
+	}
+}
+
+func askRulesField(name string, value any) func(string) map[string]any {
+	return func(string) map[string]any { return map[string]any{name: value} }
+}
+
+// The server follows what points on from a document only so far (docs/rules.md), looks at
+// nothing else, and refuses some questions. Whoever asks here is told what it would say.
+func TestAskRulesAsTheServerDoes(t *testing.T) {
+	word := askRulesWord
+	person, team, step, mood := word("P"), word("T"), word("S"), word("M")
+	see, list, group, single := word("see"), word("list"), word("group"), word("single")
+	calm := word("calm")
+	schema := fmt.Sprintf(`
+entity %[2]s in [%[2]s];
+entity %[1]s in [%[2]s];
+entity %[4]s enum [%[9]q, "wild"];
+entity %[3]s = { keeper: %[1]s, next?: %[3]s, mood?: %[4]s };
+action %[7]q;
+action %[5]q in [%[7]q] appliesTo { principal: [%[1]s], resource: [%[3]s], context: { now: datetime } };
+action %[8]q appliesTo { principal: [%[1]s], resource: [%[3]s], context: { now: datetime } };
+action %[6]q appliesTo { principal: [%[1]s], resource: [%[3]s], context: { now: datetime, limit: Long } };
+`, person, team, step, mood, see, list, group, single, calm)
+	const far = 6
+	crew := askRulesRef{Type: team, ID: askRulesID()}
+	var names []string
+	policies := ""
+	add := func(name, policy string) {
+		names = append(names, name)
+		policies += fmt.Sprintf("@id(%q) %s\n", name, policy)
+	}
+	path := "resource"
+	for i := range far {
+		cond := fmt.Sprintf("%s.keeper == principal", path)
+		for j := i; j > 0; j-- {
+			cond = "resource" + strings.Repeat(".next", j-1) + " has next && " + cond
+		}
+		add(word(fmt.Sprintf("keeper-%d-", i)), "permit (principal, action, resource) when { "+cond+" };")
+		path += ".next"
+	}
+	add(word("crew-"), fmt.Sprintf("permit (principal in %s::%q, action == Action::%q, resource);", team, crew.ID, single))
+	add(word("group-"), fmt.Sprintf("permit (principal, action in Action::%q, resource) when { resource has mood && resource.mood == %s::%q };", group, mood, calm))
+	add(word("wild-"), fmt.Sprintf(`forbid (principal, action, resource) when { resource has mood && resource.mood == %s::"wild" };`, mood))
+	dir := askRulesDir(t, schema, map[string]string{word("p"): policies})
+
+	// Each step is kept by somebody else, and points to the next one. The people are one more
+	// team away from the crew each.
+	people, steps, refs := make([]askRulesRef, far), make([]askRulesRef, far), []askRulesRef{crew}
+	in := crew
+	for i := range far {
+		people[i] = askRulesRef{Type: person, ID: askRulesID(), Parents: []askRulesRef{{Type: in.Type, ID: in.ID}}}
+		further := askRulesRef{Type: team, ID: askRulesID(), Parents: []askRulesRef{{Type: in.Type, ID: in.ID}}}
+		refs = append(refs, people[i], further)
+		in = further
+	}
+	for i := far - 1; i >= 0; i-- {
+		steps[i] = askRulesRef{Type: step, ID: askRulesID(), Properties: map[string]any{"keeper": people[i].ID, "mood": []any{nil, calm, "wild"}[(i+1)%3]}}
+		if i < far-1 {
+			steps[i].Properties["next"] = steps[i+1].ID
+		}
+		refs = append(refs, steps[i])
+	}
+	// Nobody points to these, so it doesn't matter that no rule could read them.
+	refs = append(refs, askRulesRef{Type: step, ID: askRulesID(), Properties: map[string]any{"mood": 7}},
+		askRulesRef{Type: word("Unheard"), ID: askRulesID(), Properties: map[string]any{"keeper": 1}})
+	file := askRulesFile(t, refs)
+
+	said := map[string]bool{}
+	for _, who := range people {
+		for _, what := range steps {
+			for _, action := range []string{see, single} {
+				d, err := askRulesServer(t, dir, refs, who, action, what)
+				if err != nil {
+					t.Fatal(err)
+				}
+				askRulesCheck(t, dir, file, who.arg(), action, what.arg(), d.Allow, d.Reasons, names)
+				for _, r := range d.Reasons {
+					said[r] = true
+				}
+			}
+			// This action takes a limit, and the question has none.
+			askRulesRefused(t, []string{"-entities", file, dir, who.arg(), list, what.arg()})
+		}
+	}
+	if !said[names[1]] || !said[names[far]] || !said[names[len(names)-1]] {
+		t.Errorf("the questions reach too few of the rules: %v", said)
+	}
+
+	// Once a document points to one that no rule could read, there is no answer.
+	bad := askRulesRef{Type: step, ID: askRulesPlainID(), Properties: map[string]any{"mood": calm}}
+	to := askRulesRef{Type: step, ID: askRulesPlainID(), Properties: map[string]any{"keeper": people[0].ID, "next": bad.ID}}
+	askRulesRefused(t, []string{"-entities", askRulesFile(t, append(refs, bad, to)), dir, people[0].arg(), see, to.arg()}, bad.ID, "keeper")
 }
 
 // Without a ruleset, a file or a whole question there is no answer, and no guess either.
@@ -460,6 +669,7 @@ func TestAskRulesRefusesWhatItCannotRead(t *testing.T) {
 	askRulesWrite(t, broken, `[{"type": "`+w.person+`", "id": `)
 	askRulesRefused(t, with(broken, w.dir, ask...))
 	askRulesRefused(t, with(file, w.dir, ask[:2]...))
+	askRulesRefused(t, with(file, w.dir, append(ask[:3:3], fine.arg())...))
 	askRulesRefused(t, with(file, w.dir, me.ID, w.see, fine.arg()), me.ID)
 
 	// A policy that asks for a field that no document can have makes the ruleset invalid.
