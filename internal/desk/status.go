@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -903,8 +904,8 @@ type Forecast struct {
 	// counted their tokens.
 	TokensLow  int64 `json:"tokensLow,omitempty"`
 	TokensHigh int64 `json:"tokensHigh,omitempty"`
-	// FinishLow and FinishHigh are now plus Left times the lower and upper
-	// quartile of the time from one task being done to the next.
+	// FinishLow and FinishHigh are now plus Left times what one task took so
+	// far, by pace: less and more of it, by how little the done ones say.
 	FinishLow  time.Time `json:"finishLow,omitzero"`
 	FinishHigh time.Time `json:"finishHigh,omitzero"`
 }
@@ -940,7 +941,6 @@ func doneAt(ts TaskStatus, hs []dataapi.Doc, verdicts map[string]verdict) time.T
 func forecast(tasks []TaskStatus, now time.Time) Forecast {
 	var f Forecast
 	var tokens []int64
-	var done []time.Time
 	for _, t := range tasks {
 		if len(t.Parts) > 0 { // which count for themselves
 			continue
@@ -950,9 +950,6 @@ func forecast(tasks []TaskStatus, now time.Time) Forecast {
 			f.Done++
 			if t.Tokens > 0 {
 				tokens = append(tokens, t.Tokens)
-			}
-			if !t.DoneAt.IsZero() {
-				done = append(done, t.DoneAt)
 			}
 		case StateClosed:
 		default:
@@ -969,16 +966,48 @@ func forecast(tasks []TaskStatus, now time.Time) Forecast {
 		low, high := quartiles(tokens)
 		f.TokensLow, f.TokensHigh = int64(f.Left)*low, int64(f.Left)*high
 	}
-	if len(done) >= MinForecast {
-		slices.SortFunc(done, time.Time.Compare)
-		gaps := make([]time.Duration, 0, len(done)-1)
-		for i := 1; i < len(done); i++ {
-			gaps = append(gaps, done[i].Sub(done[i-1]))
-		}
-		low, high := quartiles(gaps)
-		f.FinishLow, f.FinishHigh = now.Add(time.Duration(f.Left)*low), now.Add(time.Duration(f.Left)*high)
+	if one, n := pace(tasks, now); n >= MinForecast {
+		rest, off := float64(f.Left)*float64(one), 1/math.Sqrt(float64(n))
+		f.FinishLow, f.FinishHigh = now.Add(time.Duration(rest/(1+off))), now.Add(time.Duration(rest/(1-off)))
 	}
 	return f
+}
+
+// pace is what one of a problem's tasks took so far: the time in which the
+// problem had one to do, by the n that got done in it. Tasks are worked on side
+// by side, so several can be done within minutes after a day of work. That day
+// counts, as does the time since, unless there was nothing to do. A task that
+// somebody marked done by hand or closed says nothing about it.
+func pace(tasks []TaskStatus, now time.Time) (one time.Duration, n int) {
+	type span struct{ from, to time.Time }
+	var spans []span
+	for _, t := range tasks {
+		done := t.State == StateVerified || t.State == StateMerged
+		if t.State == StateClosed || len(t.Parts) > 0 || done && t.DoneAt.IsZero() {
+			continue
+		}
+		to := now
+		if done {
+			to = t.DoneAt
+			n++
+		}
+		spans = append(spans, span{t.created, to})
+	}
+	slices.SortFunc(spans, func(x, y span) int { return x.from.Compare(y.from) })
+	var (
+		busy time.Duration
+		upTo time.Time
+	)
+	for _, s := range spans {
+		if s.from.Before(upTo) {
+			s.from = upTo
+		}
+		if s.to.After(s.from) {
+			busy += s.to.Sub(s.from)
+			upTo = s.to
+		}
+	}
+	return busy / time.Duration(max(n, 1)), n
 }
 
 // quartiles are the lower and upper quartile of xs, rounded outward to

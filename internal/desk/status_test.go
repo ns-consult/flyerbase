@@ -421,18 +421,20 @@ func TestStatusTokens(t *testing.T) {
 }
 
 // A forecast needs MinForecast done tasks. Each range comes from the done
-// tasks that say what it needs, in quartiles of what they took, times the
-// tasks left; closed tasks count as neither.
+// tasks that say what it needs, times the tasks left: from quartiles of the
+// tokens they took, and from the time that they took together. Closed tasks
+// count as neither.
 func TestForecast(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	began := now.Add(-9 * time.Hour)
 	done := func(tokens int64, hours int) TaskStatus {
-		ts := TaskStatus{State: StateVerified, Tokens: tokens}
+		ts := TaskStatus{State: StateVerified, Tokens: tokens, created: began}
 		if hours >= 0 {
 			ts.DoneAt = now.Add(time.Duration(-hours) * time.Hour)
 		}
 		return ts
 	}
-	left := []TaskStatus{{State: StateOpen, Tokens: 7}, {State: StateLeased}, {State: StateNoLock}, {State: StateChecking}, {State: StateClosed, Tokens: 9}}
+	left := []TaskStatus{{State: StateOpen, Tokens: 7, created: began}, {State: StateLeased, created: began}, {State: StateNoLock, created: began}, {State: StateChecking, created: began}, {State: StateClosed, Tokens: 9}}
 	cases := []struct {
 		name  string
 		tasks []TaskStatus
@@ -441,9 +443,9 @@ func TestForecast(t *testing.T) {
 		{"nothing done", left, Forecast{Left: 4, Need: 3}},
 		{"two done", append([]TaskStatus{done(10, 3), {State: StateMerged}}, left...), Forecast{Left: 4, Done: 2, Need: 1}},
 		{"three done", append([]TaskStatus{done(100, 6), done(900, 5), done(200, 3)}, left...),
-			Forecast{Left: 4, Done: 3, TokensLow: 400, TokensHigh: 3600, FinishLow: now.Add(4 * time.Hour), FinishHigh: now.Add(8 * time.Hour)}},
-		{"five done", append([]TaskStatus{done(20, 3), done(50, 9), done(30, 2), done(10, 8), done(40, 6)}, left[:1]...),
-			Forecast{Left: 1, Done: 5, TokensLow: 20, TokensHigh: 40, FinishLow: now.Add(time.Hour), FinishHigh: now.Add(3 * time.Hour)}},
+			Forecast{Left: 4, Done: 3, TokensLow: 400, TokensHigh: 3600, FinishLow: now.Add(7*time.Hour + 36*time.Minute), FinishHigh: now.Add(28*time.Hour + 24*time.Minute)}},
+		{"four done", append([]TaskStatus{done(20, 3), done(50, 8), done(30, 2), done(10, 8)}, left[:1]...),
+			Forecast{Left: 1, Done: 4, TokensLow: 10, TokensHigh: 50, FinishLow: now.Add(90 * time.Minute), FinishHigh: now.Add(4*time.Hour + 30*time.Minute)}},
 		{"done tasks that don't say", append([]TaskStatus{done(0, 3), done(100, -1), done(200, 2), {State: StateMerged}}, left[:1]...),
 			Forecast{Left: 1, Done: 4}},
 		{"only some say", append([]TaskStatus{done(0, 3), done(100, -1), done(200, 2), {State: StateMerged, Tokens: 300}}, left[:1]...),
@@ -451,8 +453,41 @@ func TestForecast(t *testing.T) {
 		{"nothing left", []TaskStatus{done(1, 3), done(2, 2), done(3, 1), {State: StateClosed}}, Forecast{Done: 3}},
 	}
 	for _, c := range cases {
-		if got := forecast(c.tasks, now); got != c.want {
+		got := forecast(c.tasks, now)
+		got.FinishLow, got.FinishHigh = got.FinishLow.Round(time.Minute), got.FinishHigh.Round(time.Minute)
+		if got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+// What a task took so far is the time in which there was something to do, by
+// the tasks that got done in it, so that a few that are done within minutes
+// don't promise the rest within the hour.
+func TestPace(t *testing.T) {
+	now := time.Date(2026, 12, 26, 23, 0, 0, 0, time.UTC)
+	ago := func(hours float64) time.Time { return now.Add(-time.Duration(hours * float64(time.Hour))) }
+	done := func(created, at float64) TaskStatus {
+		return TaskStatus{State: StateMerged, created: ago(created), DoneAt: ago(at)}
+	}
+	open := func(created float64) TaskStatus { return TaskStatus{State: StateNoLock, created: ago(created)} }
+	for _, c := range []struct {
+		name  string
+		tasks []TaskStatus
+		one   time.Duration
+		n     int
+	}{
+		{"no tasks", nil, 0, 0},
+		{"none done", []TaskStatus{open(5)}, 5 * time.Hour, 0},
+		{"three within minutes after a day", []TaskStatus{done(76, 49.8), done(76, 49.7), done(76, 49.6)}, 528 * time.Minute, 3},
+		{"and new ones two days later", []TaskStatus{open(3), done(76, 49.8), open(3), done(76, 49.7), done(76, 49.6)}, 588 * time.Minute, 3},
+		{"one after the other", []TaskStatus{done(10, 8), done(8, 6), done(6, 4)}, 2 * time.Hour, 3},
+		{"one that began while another went on", []TaskStatus{done(10, 5), done(8, 6), done(7, 4)}, 2 * time.Hour, 3},
+		{"others tell nothing", []TaskStatus{done(4, 2), {State: StateClosed, created: ago(90)}, {State: StateVerified, created: ago(80)},
+			{State: StateInParts, created: ago(70), Parts: []string{"a"}}}, 2 * time.Hour, 1},
+	} {
+		if one, n := pace(c.tasks, now); one.Round(time.Second) != c.one || n != c.n {
+			t.Errorf("%s: %s for one of %d, want %s of %d", c.name, one, n, c.one, c.n)
 		}
 	}
 }
