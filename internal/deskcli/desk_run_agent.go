@@ -241,21 +241,43 @@ type started struct {
 	cmd   *exec.Cmd
 	ended chan struct{} // closed once it has ended, with err
 	err   error
+	// relay makes its calls to the desk, until whoever started it closes that.
+	relay *relay
 }
 
 // start has an agent begin with a piece of work, whose files are in dir.
 func (r *runner) start(u unit, dir, session string) (*started, error) {
-	return r.startWith(r.args(u, dir, session, false), dir, briefFile, agentOut, agentErr)
+	relay, err := r.relays(dir)
+	if err != nil {
+		return nil, err
+	}
+	a, err := r.startWith(r.args(u, dir, session, false), dir, briefFile, agentOut, agentErr)
+	if err != nil {
+		relay.close()
+		return nil, err
+	}
+	a.relay = relay
+	return a, nil
 }
 
 // startAgain has an agent go on with that where it ended.
-func (r *runner) startAgain(u unit, dir, session string) (*started, error) {
+func (r *runner) startAgain(u unit, dir, session string, relay *relay) (*started, error) {
 	text := "You ended, but you aren't through: the desk doesn't have your work yet. Nobody reads what you answer here, and nobody can say anything to it. So decide yourself what is still open, and go on where you stopped. Whatever you left running was stopped.\n\n" +
 		u.until() + " Then end.\n"
-	if err := os.WriteFile(filepath.Join(dir, againFile), []byte(text), 0o600); err != nil {
+	f, err := newFile(dir, againFile) // and not one that the agent has linked to from there
+	if err != nil {
 		return nil, err
 	}
-	return r.startWith(r.args(u, dir, session, true), dir, againFile, againOut, againErr)
+	_, err = f.WriteString(text)
+	if err = cmp.Or(err, f.Close()); err != nil {
+		return nil, err
+	}
+	a, err := r.startWith(r.args(u, dir, session, true), dir, againFile, againOut, againErr)
+	if err != nil {
+		return nil, err
+	}
+	a.relay = relay
+	return a, nil
 }
 
 // prints are the files that an agent printed into when it was last started.
@@ -338,14 +360,14 @@ var errOnePiece = errors.New("you were started for one piece of work, and this a
 
 // agentEnv is the environment that an agent works in, whose piece of work is in dir, and
 // which starts in the directory at: its person's, but for what is theirs. Its flyerbase is
-// this one, signed in as this one is.
+// this one, and gets to the desk through the relay.
 func (r *runner) agentEnv(dir, at string) []string {
 	set := map[string]string{
 		// By the name that its brief uses, also where a part of that is a link, as /tmp is
 		// on a Mac.
 		"PWD":                   at,
 		"PATH":                  r.path + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"FLYERBASE_DESK_CONFIG": r.config,
+		"FLYERBASE_DESK_CONFIG": signIn(dir),
 		pieceEnv:                dir,
 		"GIT_TERMINAL_PROMPT":   "0",
 	}

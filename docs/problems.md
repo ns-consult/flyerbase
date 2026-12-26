@@ -1717,6 +1717,14 @@ All of this is a strong habit and no wall. For a wall, run it in a container or 
 virtual machine, or as a user of its own, with a sign-in to GitHub that can do no more
 than push branches and open pull requests.
 
+**An agent gets no sign-in to the desk**, and isn't told where yours is
+([#812](https://github.com/ns-consult/flyerbase/issues/812)). Its `flyerbase desk` leaves
+what it asks for in the directory of its piece of work, in `desk`, and this command asks
+the desk and leaves the answer there. So nothing hands it a token that it could pass on,
+it gets no other work, and it can work in a sandbox that has no network and lets it write
+into that directory alone. What needs a token doesn't work for it, such as `flyerbase desk
+token` or a connection to the desk's tools with `flyerbase desk headers`.
+
 **What it costs.** Claude Code draws on your plan, so on the same limits as your own work
 with it. After that it goes on with
 [usage credits](https://code.claude.com/docs/en/costs#add-usage-credits-to-your-subscription)
@@ -1749,10 +1757,11 @@ flyerbase desk run -problem roadmap -dir ~/roadmap-gemini -config ~/.flyerbase-a
 
 `{brief}` stands for the path of `brief.md`, which the command also gets on its standard
 input. It has to do without a person, to end once it is through, and to end with an exit
-status other than 0 only if something is wrong. `flyerbase` is there for it, signed in
-as the agent is, and it has to be able to run that: a trial has it do so. What it may
-do, and what it loads from the repository by itself, is up to its own options. `-tokens`
-holds for it if it prints what it takes as Antigravity does, which says so [with each
+status other than 0 only if something is wrong. `flyerbase` is there for it, and it has to
+be able to run that and to write into the directory of its piece of work, which `brief.md`
+is in: a trial has it do both. What it may do, and what it loads from the repository by
+itself, is up to its own options. `-tokens` holds for it if it prints what it takes as
+Antigravity does, which says so [with each
 step](https://antigravity.google/docs/cli/headless#streaming-json).
 
 #### At work in the background of a Mac

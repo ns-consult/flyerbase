@@ -120,6 +120,8 @@ func TestDeskRunDoesNotGoOn(t *testing.T) {
 		"the desk is away":      {down: true, says: "The agent ended before it was through (under a minute, 1,234 tokens). Task t1 is back on the desk once its lease has lapsed, "},
 		"at the limit":          {args: []string{"-tokens", "2468"}, says: "The agent ended before it was through (under a minute, 1,234 tokens; 2,468 of 2,468 by now). Task t1 is back on the desk. "},
 		"it was stopped":        {stops: []os.Signal{syscall.SIGTERM}, says: "The agent was stopped, since you stopped this (under a minute, 1,234 tokens). Task t1 is back on the desk. "},
+		"it left a link where the run writes": {does: "echo Mine. > ../mine; ln -s mine ../again.md",
+			says: "The agent ended before it was through (under a minute, 1,234 tokens). Task t1 is back on the desk. "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newDeskWorld(t)
@@ -140,8 +142,12 @@ func TestDeskRunDoesNotGoOn(t *testing.T) {
 			if got := m.says(); !strings.HasPrefix(got, c.says) {
 				t.Errorf("it says\n%s\nwant\n%s", got, c.says)
 			}
-			if got := tree(t, dir)["starts"]; got != "\n" {
+			files := tree(t, dir)
+			if got := files["starts"]; got != "\n" {
 				t.Errorf("it was started %d times", len(got))
+			}
+			if got := files["mine"]; got != "" && got != "Mine.\n" {
+				t.Errorf("through the agent's link the run wrote %q", got)
 			}
 		})
 	}

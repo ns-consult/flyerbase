@@ -462,7 +462,7 @@ func TestDeskRunSignedOut(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
 	w.app()
-	m := w.runs("--", w.script(`rm "$FLYERBASE_DESK_CONFIG"`))
+	m := w.runs("--", w.script("rm '"+w.config+"'"))
 	m.begins()
 	out := "no agent is signed in here (" + w.config + "): run flyerbase desk login"
 	m.saysThat("The agent ended before it was through (under a minute). Task t1 is back on the desk once its lease has lapsed, since the desk can't be told now (" + out + ")." + unread)

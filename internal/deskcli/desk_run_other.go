@@ -21,6 +21,8 @@ func terminate(*os.Process) {}
 
 func killAll(p *os.Process) { _ = p.Kill() }
 
+const noWait = 0
+
 const signalsOthers = false
 
 func interruptOther(int) error { return nil }

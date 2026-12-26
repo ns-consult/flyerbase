@@ -29,6 +29,9 @@ func terminate(p *os.Process) { _ = syscall.Kill(-p.Pid, syscall.SIGTERM) }
 // killAll ends an agent and all that it started.
 func killAll(p *os.Process) { _ = syscall.Kill(-p.Pid, syscall.SIGKILL) }
 
+// noWait has a file opened at once also if that is a pipe that nobody writes to.
+const noWait = syscall.O_NONBLOCK
+
 // signalsOthers is whether a command can reach a run that somebody else started.
 const signalsOthers = true
 

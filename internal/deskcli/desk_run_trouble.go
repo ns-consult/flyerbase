@@ -77,7 +77,7 @@ func (g guard) ends() {
 
 // trialBrief is all that an agent is told that is only tried.
 const trialBrief = "You are started to see whether an agent can work on this machine, and there is nothing else for you to do.\n\n" +
-	"Run this command. It asks the desk for shared problems whether that answers, and changes nothing:\n\n" +
+	"Run this command. It asks the desk for shared problems whether that answers, and changes nothing. It needs no network, so it works inside a sandbox as well:\n\n" +
 	"    flyerbase desk " + readyCommand + "\n\n" +
 	"Then answer with the last line that it printed, and end.\n"
 
@@ -157,6 +157,7 @@ func (r *runner) trial(limit time.Duration) (tokens int64, cant error) {
 	if err != nil {
 		return 0, err
 	}
+	defer a.relay.close()
 	ctx, cancel := context.WithCancel(r.soon)
 	late := make(chan struct{})
 	var waits sync.WaitGroup
