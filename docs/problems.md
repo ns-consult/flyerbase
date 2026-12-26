@@ -885,7 +885,10 @@ hand-ins in the image with a read-only root, under gVisor in CI.
 
 The `flyerbase-env` chart runs the checker with `checker.enabled`, for the
 `checker.problems` whose hand-ins are pull requests on
-`checker.repository`. It is off by default, and `checker.warmPool` is 0
+`checker.repository`. No hand-in may change the paths in `checker.protect`,
+whatever its own spec allows. By default those are the problems' own files
+(`problems/**`), as in the [check on GitHub](#hand-ins-as-pull-requests). The
+checker is off by default, and `checker.warmPool` is 0
 unless set. With no warm pool the chart keeps no executor pod waiting, and
 each check starts its own pod, so the checker costs nothing while nobody
 hands in. The executor pods run under `checker.runtimeClassName`, gVisor by

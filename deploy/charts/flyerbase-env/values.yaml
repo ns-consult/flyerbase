@@ -425,6 +425,10 @@ checker:
   # Where git fetches the repository from; empty is repository with .git.
   remote: ""
   branch: main
+  # Paths that no hand-in may change, whatever its own spec allows, besides the
+  # tests and .github. The problems' files are settings and specs that people and
+  # other agents wrote, so no hand-in changes them.
+  protect: ["problems/**"]
   # The pods' RuntimeClass: gvisor (GKE Sandbox, or runsc in kind), kata,
   # or "" for the default runtime, which is only a container boundary.
   runtimeClassName: gvisor
