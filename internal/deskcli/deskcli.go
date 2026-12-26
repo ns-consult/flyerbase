@@ -10,6 +10,9 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/version"
 )
 
 // Desk is flyerbase desk. It says on stderr what went wrong, and returns what to exit with:
@@ -31,8 +34,26 @@ func exitCode(command string, err error, stderr io.Writer, noes ...error) int {
 		return 0
 	}
 	_, _ = fmt.Fprintf(stderr, "flyerbase %s: %v\n", command, err)
+	if notKnown(err) {
+		_, _ = fmt.Fprintf(stderr, "If that isn't a mistake, this flyerbase (%s) is too old to know it. Get the newest one: %s\n", version.String(), install)
+	}
 	if slices.ContainsFunc(noes, func(no error) bool { return errors.Is(err, no) }) {
 		return 3
 	}
 	return 1
+}
+
+// install gets the newest flyerbase.
+const install = "go install github.com/ns-consult/flyerbase/cmd/flyerbase@latest"
+
+// notKnown says whether something went wrong since this program doesn't know a field of a
+// file, what runs a task's tests, a command or a flag. A machine can be at work for weeks with
+// the program that it began with, while the problem's files and what the desk says go on, and
+// an agent there would look for the mistake in the file. The desk is newer than most programs
+// that ask it: what that doesn't know is a mistake.
+func notKnown(err error) bool {
+	said := err.Error()
+	return !errors.Is(err, errDeskRefused) &&
+		(strings.Contains(said, "json: unknown field ") || strings.HasSuffix(said, ": only go is supported") ||
+			strings.HasPrefix(said, "unknown command ") || strings.HasPrefix(said, "flag provided but not defined: "))
 }

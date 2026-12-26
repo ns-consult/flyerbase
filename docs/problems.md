@@ -1640,6 +1640,9 @@ other work, whatever it asks for.
   it with `nohup` or [in the background](#at-work-in-the-background-of-a-mac). If the
   command is killed, its agent is stopped within half a minute, and only then can another
   run begin in the same directory.
+- **To bring it up to date**, install `flyerbase` again, stop this and start it anew. An
+  older one doesn't know every file, command and flag that a problem's people and the desk
+  use by now, and says so when it meets one.
 
 `-only attack,read` has it do only some kinds of work. `-pieces 1` ends it after one, to
 see what it does. `-repo` says where to clone the repository from, if git on this machine
