@@ -22,6 +22,7 @@ import (
 
 const hostingUsage = `usage: flyerbase hosting [flags] <command>
 
+  serve <dir>                        try dir on this computer, as a deploy would publish it
   deploy <site> <dir>                upload dir as a release and point -channel at it
   release <site> <channel> <release> point a channel at a stored release
   rollback <site> <channel> [release] point a channel back (default: its previous release)
@@ -29,15 +30,17 @@ const hostingUsage = `usage: flyerbase hosting [flags] <command>
   channels <site>                    list channels and the release each serves
   history <site> <channel>           list a channel's kept moves and removals, oldest first
 
-deploy reads -config, a site config or a whole firebase.json, for redirects,
-rewrites and headers. Use -channel pr-12 for a preview, and -no-release to
-upload only. Deploying or releasing to a removed channel brings it back. Each
-move is a dev.flyerbase.hosting.v1.released event on FB_{P}_{E}_HOSTING, and
-each removal a dev.flyerbase.hosting.v1.removed. Files go to the env bucket;
+serve and deploy read -config, a site config or a whole firebase.json, for
+redirects, rewrites and headers. serve listens on -addr (localhost:5000) and
+needs no NATS and no bucket; what changes in dir shows on the next reload.
+For deploy, use -channel pr-12 for a preview, and -no-release to upload only.
+Deploying or releasing to a removed channel brings it back. Each move is a
+dev.flyerbase.hosting.v1.released event on FB_{P}_{E}_HOSTING, and each
+removal a dev.flyerbase.hosting.v1.removed. Files go to the env bucket;
 S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set for deploy, release and
 rollback.
 Flags: -nats URL -project P -env E -replicas N -channel C -config FILE -no-release
-       -s3-endpoint URL -s3-bucket B -s3-region R -json`
+       -addr HOST:PORT -s3-endpoint URL -s3-bucket B -s3-region R -json`
 
 // hostingCmd runs the hosting CLI. blobs replaces the S3 store in tests.
 func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
@@ -48,7 +51,8 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	env := fs.String("env", "dev", "environment")
 	replicas := fs.Int("replicas", 1, "hosting stream replicas, if this creates the stream")
 	channel := fs.String("channel", "live", "channel deploy points at the release")
-	configFile := fs.String("config", "", "site config or firebase.json for deploy")
+	configFile := fs.String("config", "", "site config or firebase.json for serve and deploy")
+	addr := fs.String("addr", "localhost:5000", "where serve listens")
 	noRelease := fs.Bool("no-release", false, "deploy uploads only and moves no channel")
 	s3Endpoint := fs.String("s3-endpoint", envOr("FLYERBASE_S3_ENDPOINT", "http://localhost:8333"), "S3-compatible endpoint")
 	s3Bucket := fs.String("s3-bucket", "", "physical bucket (default fb-{project}-{env})")
@@ -74,7 +78,7 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			ok = n == 4
 		case "rollback":
 			ok = n == 3 || n == 4
-		case "channels":
+		case "channels", "serve":
 			ok = n == 2
 		default:
 			ok = false
@@ -83,6 +87,9 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	if !ok {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
+	}
+	if pos[0] == "serve" {
+		return hostingServe(pos[1], *configFile, *addr, stdout)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)

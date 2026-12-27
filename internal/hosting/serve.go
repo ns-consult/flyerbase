@@ -206,14 +206,7 @@ func (s *Server) file(ctx context.Context, site string, f File) ([]byte, error) 
 // Lookup finds the file for a URL path: the path itself, then
 // path.html and path/index.html (index.html for a trailing slash).
 func (m *Manifest) Lookup(urlPath string) (string, File, bool) {
-	p := path.Clean("/" + urlPath)
-	var candidates []string
-	if strings.HasSuffix(urlPath, "/") {
-		candidates = []string{strings.TrimSuffix(p, "/") + "/index.html"}
-	} else {
-		candidates = []string{p, p + ".html", p + "/index.html"}
-	}
-	for _, c := range candidates {
+	for _, c := range candidates(urlPath) {
 		if f, ok := m.Files[c]; ok {
 			return c, f, true
 		}
@@ -221,9 +214,17 @@ func (m *Manifest) Lookup(urlPath string) (string, File, bool) {
 	return "", File{}, false
 }
 
-// ServeHTTP serves the site and channel of the request's host. The order
-// is Firebase Hosting's: redirects, then exact static files, then
-// rewrites, then /404.html.
+// candidates are the files that a URL path may mean, the first one that is
+// there first.
+func candidates(urlPath string) []string {
+	p := path.Clean("/" + urlPath)
+	if strings.HasSuffix(urlPath, "/") {
+		return []string{strings.TrimSuffix(p, "/") + "/index.html"}
+	}
+	return []string{p, p + ".html", p + "/index.html"}
+}
+
+// ServeHTTP serves the site and channel of the request's host.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.init()
 	select {
@@ -251,6 +252,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("X-Flyerbase-Release", rel.Release)
+	m.answer(w, r, backend{cache: "public, max-age=3600", function: s.proxy, body: func(f File) ([]byte, error) {
+		body, err := s.file(r.Context(), t.Site, f)
+		if err != nil {
+			slog.Error("hosting: file", "site", t.Site, "hash", f.Hash, "err", err)
+		}
+		return body, err
+	}})
+}
+
+// backend is what differs between the servers that answer with a release.
+type backend struct {
+	body     func(f File) ([]byte, error)
+	function func(w http.ResponseWriter, r *http.Request, name string)
+	// cache is the Cache-Control of files other than HTML, which the config
+	// can change.
+	cache string
+}
+
+// answer answers a request with the files and rules of a release. The order
+// is Firebase Hosting's: redirects, then exact static files, then rewrites,
+// then /404.html.
+func (m *loaded) answer(w http.ResponseWriter, r *http.Request, b backend) {
 	p := path.Clean("/" + r.URL.Path)
 	if loc, code, ok := m.rules.redirect(p); ok {
 		http.Redirect(w, r, loc, code)
@@ -260,7 +283,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		if rw, matched := m.rules.rewrite(p); matched {
 			if rw.Function != "" {
-				s.proxy(w, r, rw.Function)
+				b.function(w, r, rw.Function)
 				return
 			}
 			_, f, ok = m.Lookup(rw.Destination)
@@ -283,7 +306,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(f.ContentType, "text/html") {
 		h.Set("Cache-Control", "no-cache")
 	} else {
-		h.Set("Cache-Control", "public, max-age=3600")
+		h.Set("Cache-Control", b.cache)
 	}
 	m.rules.header(p, h)
 	etag := strconv.Quote(f.Hash)
@@ -292,9 +315,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	body, err := s.file(r.Context(), t.Site, f)
+	body, err := b.body(f)
 	if err != nil {
-		slog.Error("hosting: file", "site", t.Site, "hash", f.Hash, "err", err)
 		http.Error(w, "file unavailable", http.StatusBadGateway)
 		return
 	}
