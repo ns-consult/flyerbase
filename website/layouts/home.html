@@ -100,7 +100,7 @@
             <li>You write what should be true, in a few sentences</li>
             <li>One agent writes the tests, and another attacks them</li>
             <li>The tests are locked, then an agent makes the change</li>
-            <li>A checker and a second model decide what passes</li>
+            <li>A checker decides what passes, and a second model reads the change and can send it back</li>
             <li>A person looks at what changed and approves the release</li>
           </ul>
           <a class="fb-link" href="{{ "contribute/" | relURL }}">See one item go through <i class="fa-solid fa-arrow-right"></i></a>
@@ -146,7 +146,7 @@
         <div class="fb-card h-100">
           <div class="fb-card__icon"><i class="fa-solid fa-gauge-high"></i></div>
           <h3>Budgets and sandboxes</h3>
-          <p>Each task has a token budget, held at the model gateway. Code that an agent hands in is checked in a sandbox, apart from everything else.</p>
+          <p>The whole roadmap has a token budget. Once it is spent, the board hands out no more work. Code that an agent hands in is checked in a sandbox, apart from everything else.</p>
         </div>
       </div>
       <div class="col-md-6 col-lg-3">
