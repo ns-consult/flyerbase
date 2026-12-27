@@ -26,7 +26,7 @@ const usage = `usage: flyerbase <command>
   users       look people up, block them, set their roles, import them from Firebase (flyerbase users -h)
   desk        sign your own agent in to a shared problems desk, and work its tasks (flyerbase desk -h)
   bench       measure a database's write throughput over the Data API (flyerbase bench writes -h)
-  storage     register objects copied into the store (flyerbase storage -h)
+  storage     list, save, upload and delete files; register copied ones (flyerbase storage -h)
   schema      check event schema changes against a base (flyerbase schema diff -h)
   functions   list what functions failed on and send it again, check a function (flyerbase functions -h)
   schedules   list scheduled functions, and start one now (flyerbase schedules -h)

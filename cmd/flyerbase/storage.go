@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -20,16 +21,39 @@ import (
 	"github.com/ns-consult/flyerbase/internal/storage"
 )
 
-const storageUsage = `usage: flyerbase storage [flags] import <bucket> [prefix]
+const storageUsage = `usage: flyerbase storage list <bucket> [folder]
+       flyerbase storage get <bucket> <name> [file]
+       flyerbase storage put <bucket> <name> <file>
+       flyerbase storage delete <bucket> <name>
+       flyerbase storage [flags] import <bucket> [prefix]
 
-Registers objects that were copied into the env's store directly (Storage
+  list    print what is in a folder, or in the bucket: its folders, and its
+          files with their size in bytes and their type
+  get     save a file on this computer, under its own name or as <file>
+  put     upload <file> as <name>, in place of a file that has the name
+  delete  delete one file
+
+These ask the Storage API as whoever the token belongs to, so the rules decide
+(docs/storage.md#from-a-terminal), as in
+  flyerbase storage get uploads flyers/jazz.png
+
+flags of list, get, put and delete:
+  -url URL          the Storage API (default $FLYERBASE_STORAGE_URL, else
+                    http://localhost:8080)
+  -token-file FILE  the file with your token (default: the token in
+                    $FLYERBASE_TOKEN; without one you aren't signed in)
+  -overwrite        get: save the file also in place of one that is there
+  -type TYPE        put: the file's type, such as image/png (default: what the
+                    ending of <name> stands for, or else that of <file>)
+
+import registers objects that were copied into the env's store directly (Storage
 Transfer Service, rclone) so each one is known as if uploaded, with its
 object.v1.finalized event (docs/storage.md#registering-copied-objects).
 Objects that are registered already, or were uploaded, are skipped, so a
 re-run only picks up what is new. It talks to the store and NATS directly,
 as the operator flyerbase-cli; with -rules it also checks writeObject.
 
-flags:
+flags of import:
   -project P -env E -nats URL -replicas N
   -s3-endpoint URL -s3-bucket B -s3-region R
   -rules URL      check each object against the rules engine (default: no check)
@@ -63,6 +87,11 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 	dryRun := fs.Bool("dry-run", false, "change nothing")
 	startAfter := fs.String("start-after", "", "resume after this object name")
 	asJSON := fs.Bool("json", false, "print JSON")
+	files := storageAsked{}
+	fs.StringVar(&files.url, "url", envOr("FLYERBASE_STORAGE_URL", "http://localhost:8080"), "Storage API")
+	tokenFile := fs.String("token-file", "", "file with your token")
+	typ := fs.String("type", "", "type of the uploaded file")
+	fs.BoolVar(&files.overwrite, "overwrite", false, "save in place of a file that is there")
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -74,9 +103,23 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(pos) < 2 || len(pos) > 3 || pos[0] != "import" {
+	var given []string
+	fs.Visit(func(f *flag.Flag) { given = append(given, f.Name) })
+	if err := storageArgs(pos, given); errors.Is(err, errStorageUsage) {
 		fs.Usage()
-		return errors.New("missing or wrong arguments")
+		return err
+	} else if err != nil {
+		return err
+	}
+	if pos[0] != "import" {
+		files.pos = pos
+		if slices.Contains(given, "token-file") {
+			files.tokenFile = tokenFile
+		}
+		if slices.Contains(given, "type") {
+			files.typ = typ
+		}
+		return storageFiles(files, stdout)
 	}
 	bucket, prefix := pos[1], ""
 	if len(pos) == 3 {
