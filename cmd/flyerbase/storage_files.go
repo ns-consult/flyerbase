@@ -424,11 +424,16 @@ func (c *storageClient) download(ctx context.Context, w io.Writer, from string) 
 }
 
 // freeFor is an error if a download can't be saved as file, for what is there.
+// Of a link that is the link itself, whatever it points to, since the new file
+// takes the place of that.
 func freeFor(file string, overwrite bool) error {
-	if info, err := os.Stat(file); err == nil && !info.Mode().IsRegular() {
+	info, err := os.Lstat(file)
+	switch {
+	case err != nil:
+		return nil
+	case !info.Mode().IsRegular() && info.Mode()&fs.ModeSymlink == 0:
 		return fmt.Errorf("%s is there already and isn't a file, so nothing can take its place", file)
-	}
-	if _, err := os.Lstat(file); err == nil && !overwrite {
+	case !overwrite:
 		return errThere(file)
 	}
 	return nil
