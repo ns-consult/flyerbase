@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-kourier
+  namespace: knative-serving
+data:
+  # Add the caller's address to X-Forwarded-For. By default the gateway passes
+  # on whatever the caller wrote there, so a limit for each address (the
+  # console's /desk/) could be dodged with a made-up one.
+  use-remote-address: "true"
