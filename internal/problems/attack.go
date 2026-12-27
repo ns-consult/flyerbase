@@ -111,6 +111,8 @@ func (a Attack) Validate() error {
 			return fmt.Errorf("%w: fake %s's patch is %d bytes; the most is %d", ErrAttack, f.Name, len(f.Patch), MaxFakeBytes)
 		case !utf8.ValidString(f.Patch):
 			return fmt.Errorf("%w: fake %s's patch isn't UTF-8 text", ErrAttack, f.Name)
+		case hides(f.Patch):
+			return fmt.Errorf("%w: fake %s's patch adds a line with a character that nobody would see", ErrAttack, f.Name)
 		}
 		names[f.Name] = true
 	}
@@ -163,9 +165,19 @@ func checkLine(s string, limit int, what string) error {
 	return nil
 }
 
+// hides says that a patch adds a line with something in it that nobody would see.
+func hides(patch string) bool {
+	for l := range strings.Lines(patch) {
+		if strings.HasPrefix(l, "+") && strings.ContainsFunc(strings.TrimRight(l, "\r\n"), Unseen) {
+			return true
+		}
+	}
+	return false
+}
+
 func printableText(s string, lines bool) bool {
 	for _, r := range s {
-		if r == utf8.RuneError || (unicode.IsControl(r) && (!lines || r != '\n')) {
+		if r == utf8.RuneError || Unseen(r) || r == '\t' || r == '\n' && !lines {
 			return false
 		}
 	}
@@ -206,6 +218,8 @@ func cutLine(s string, limit int) string {
 			return -1
 		case unicode.IsControl(r):
 			return ' '
+		case Unseen(r):
+			return -1
 		}
 		return r
 	}, s))

@@ -9,12 +9,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
@@ -135,8 +135,8 @@ func CheckNote(text string) (string, error) {
 		return "", fmt.Errorf("the note has %d characters: keep it to %d", n, MaxNoteText)
 	case !utf8.ValidString(text):
 		return "", errors.New("the note isn't UTF-8 text")
-	case strings.ContainsFunc(text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }):
-		return "", errors.New("the note has a control character, which nobody would see")
+	case strings.ContainsFunc(text, problems.Unseen):
+		return "", errors.New("the note has a control character or an invisible one, which nobody would see")
 	}
 	if what := secretIn(text); what != "" {
 		return "", fmt.Errorf("the note looks as if it had %s in it, which everyone who reads the problem would see, and nobody can take a note back: leave it out", what)

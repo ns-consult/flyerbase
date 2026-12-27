@@ -1307,9 +1307,10 @@ func timeOf(m map[string]any, k string) time.Time {
 
 func lastSegment(path string) string { return path[strings.LastIndex(path, "/")+1:] }
 
-// clip trims a note to the length the contracts allow.
+// clip trims a note to the length the contracts allow, and leaves out what nobody would
+// see in it.
 func clip(s string) string {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(problems.Seen(s))
 	for utf8.RuneCountInString(s) > maxNote {
 		_, size := utf8.DecodeLastRuneInString(s)
 		s = s[:len(s)-size]

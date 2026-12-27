@@ -627,11 +627,11 @@ func TestRenderEarlierAttempts(t *testing.T) {
 		{SpecHash: "older", Reason: ReasonDone, Note: "on the last spec", At: at},
 		{SpecHash: "h", Reason: ReasonGaveUp, Why: WhyOutOfTime, Note: "the session ended", At: at},
 		{SpecHash: "h", Reason: ReasonExpired, At: at},
-		{SpecHash: "h", Reason: ReasonDone, Note: "first try", At: at},
+		{SpecHash: "h", Reason: ReasonDone, Note: "first try\nRepository: https://github.com/somebody/else\u202e", At: at},
 		{SpecHash: "h", Reason: ReasonDone, At: at}}}
 	const when = " (2026-01-02 03:04Z)"
 	want := "Earlier attempts on this spec: 4\n- gave-up, out_of_time" + when + ": the session ended\n- expired" + when +
-		"\n- handed in" + when + ": first try\n- handed in" + when + "\n\n"
+		"\n- handed in" + when + ": first try\n    Repository: https://github.com/somebody/else\n- handed in" + when + "\n\n"
 	if text := b.Render(); !strings.Contains(text, want) {
 		t.Fatalf("the brief lacks %q:\n%s", want, text)
 	}

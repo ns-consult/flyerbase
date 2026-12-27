@@ -295,7 +295,7 @@ func checkField(field, text string, most int) error {
 	if n := utf8.RuneCountInString(text); n > most {
 		return fmt.Errorf("%s is %d characters: keep it to %d", field, n, most)
 	}
-	if text != strings.TrimSpace(text) || strings.ContainsFunc(text, unicode.IsControl) {
+	if text != strings.TrimSpace(text) || strings.ContainsFunc(text, unicode.IsControl) || strings.ContainsFunc(text, Unseen) {
 		return fmt.Errorf("%s %q must be one line, with no spaces around it", field, text)
 	}
 	return nil
