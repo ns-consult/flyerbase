@@ -573,20 +573,31 @@ func TestJudgeWaitsForTheirCard(t *testing.T) {
 	}
 }
 
-// What got past the tests before still may, and two agents who agree on more tests
-// don't weigh that anew: who accepted it, and why, stays as it was.
+// What got past the tests before stays known when two agents agree on more tests, who
+// accepted it, and why, also if the new test catches it: the wrong fixes were often written
+// on top of the same first change, and then fail it for what that one gets wrong.
 func TestAgreedOnWithAKnownGap(t *testing.T) {
-	const why = "The problem's rules lock a task's tests after 2 attacks, whatever still gets past them."
+	const (
+		why      = "The problem's rules lock a task's tests after 2 attacks, whatever still gets past them."
+		onlyAdds = "These tests only add to ones that were locked before, and what still gets past them got past those as well."
+	)
+	byRules := func(w *world, _ string) string {
+		if n := w.byRules(); n != 1 {
+			w.t.Fatalf("the rules locked %d specs", n)
+		}
+		return ""
+	}
 	for name, c := range map[string]struct {
-		lock func(w *world, card string) string // it locks a1's tests with a gap, and says who did
-		gap  Gap
+		lock   func(w *world, card string) string // it locks a1's tests with a gap, and says who did
+		passes []string                           // what still gets past them with the new test
+		gap    Gap
 	}{
-		"that the rules left": {func(w *world, _ string) string {
-			if n := w.byRules(); n != 1 {
-				w.t.Fatalf("the rules locked %d specs", n)
-			}
-			return ""
-		}, Gap{Why: why}},
+		"that the rules left": {byRules, []string{"stub"},
+			Gap{Why: why + " Tests that were added since catch 1 of them, maybe for another mistake that they make too."}},
+		"that the new test catches": {byRules, nil,
+			Gap{Why: why + " Tests that were added since catch 2 of them, maybe for another mistake that they make too."}},
+		"that stays, with one that nobody had tried": {byRules, []string{"constant", "stub", "y"}, Gap{Why: why}},
+		"that is new": {byRules, []string{"constant"}, Gap{Why: onlyAdds}},
 		"that a person accepted": {func(w *world, card string) string {
 			v, err := w.desk.Card(context.Background(), as(w.url, asOlivia), "olivia", card)
 			if err != nil {
@@ -603,44 +614,86 @@ func TestAgreedOnWithAKnownGap(t *testing.T) {
 				w.t.Fatal(err)
 			}
 			return "olivia"
-		}, Gap{By: "olivia", Why: "A review sees it."}},
+		}, []string{"stub"}, Gap{By: "olivia", Why: "A review sees it. Tests that were added since catch 1 of them, maybe for another mistake that they make too."}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := itemWorld(t)
+			ctx := context.Background()
 			w.closed("a0", "a2")
 			w.draft("a1", "one")
-			w.tries(codex, "one", "stub", "constant", "special")
+			one := w.tries(codex, "one", "stub", "constant", "special")
 			w.checked("a1", "one", map[string]string{"stub": "passes"})
 			w.draft("a1", "two")
-			w.tries(codex, "two", "x", "y", "z")
-			by := c.lock(w, w.checked("a1", "two", map[string]string{"stub": "passes", "y": "passes"}))
+			two := w.tries(codex, "two", "x", "y", "z")
+			known := map[string]string{"stub": "passes", "y": "passes"}
+			if c.gap.Why == onlyAdds { // nothing got past them before
+				known = nil
+			}
+			first := w.checked("a1", "two", known)
+			by := c.lock(w, first)
 			opus := alicesOpus
 			w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", stateIs("a1", StateOpen))
 			id := w.finished(opus.claims(), opus.caller(), "a1", seventh)
 			spec := w.founds(oliviasGemini.assistant(), id, objecting("a1", "two", "TestSeven")).Test.Spec
-			card := w.triedOn("a1", spec, func(c *problems.Card) { // the new test catches y
-				c.Fakes[0].Caught, c.Fakes[0].Gate = false, ""
-				blocked(c, problems.FindFakePasses, "Fake stub passes every gate.")
+			all := map[string]PassingFake{"stub": {Name: "stub", Attack: one.ID, Patch: sum(patchOf("stub"))},
+				"constant": {Name: "constant", Attack: one.ID, Patch: sum(patchOf("constant"))}, "y": {Name: "y", Attack: two.ID, Patch: sum(patchOf("y"))}}
+			card := w.triedOn("a1", spec, func(card *problems.Card) { // the new test catches the others
+				card.Fakes = nil
+				for _, f := range all {
+					check := problems.FakeCheck{Name: f.Name, Attack: f.Attack, Patch: f.Patch, Caught: true, Gate: problems.GateMustPass}
+					if slices.Contains(c.passes, f.Name) {
+						check.Caught, check.Gate = false, ""
+						blocked(card, problems.FindFakePasses, "Fake "+f.Name+" passes every gate.")
+					}
+					card.Fakes = append(card.Fakes, check)
+				}
 			})
 			if out := w.judges(codex, spec, Judged{Agrees: true, Says: "Right."}); !out.SentBack {
 				t.Fatalf("the desk answers %s", mustJSON(t, out))
 			}
 			lock := w.get("locks/" + card + "-rules")
 			checkSchema(t, "locks", lock)
-			stub := w.get("cards/" + card)
-			if got := strs(lock, "accepted"); len(got) != 1 || !strings.Contains(str(stub, "body"), got[0]) ||
-				str(lock, "why") != "These tests only add to ones that were locked before, and what still gets past them got past those as well." {
+			said := ""
+			if len(c.passes) > 0 {
+				said = onlyAdds
+			}
+			if got := strs(lock, "accepted"); len(got) != len(c.passes) || str(lock, "why") != said {
 				t.Fatalf("the lock is %v", lock)
 			}
+
+			want, names := c.gap, []string{"stub", "y"}
+			want.Card = first
+			if known == nil {
+				want.Card, names = card, nil
+			}
+			if slices.Contains(c.passes, "constant") {
+				names = append(names, "constant")
+			}
+			for _, n := range names {
+				want.Fakes = append(want.Fakes, all[n])
+			}
 			ts := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", stateIs("a1", StateOpen)), "a1")
-			want := c.gap
-			want.Card, want.Fakes = card, []PassingFake{{Name: "stub", Attack: ts.Gap.Fakes[0].Attack, Patch: strs(lock, "accepted")[0]}}
 			if !sameJSON(ts.Gap, want) {
 				t.Fatalf("the board says %s, want %s", mustJSON(t, ts.Gap), mustJSON(t, want))
 			}
-			b, err := w.desk.Brief(context.Background(), as(w.url, opus.claims()), "auto", "a1")
-			if err != nil || !b.KnownGap || b.LockedBy != by || (len(b.FakePatches) == 1) != (by == "") {
+			b, err := w.desk.Brief(ctx, as(w.url, opus.claims()), "auto", "a1")
+			if err != nil || !b.KnownGap || b.LockedBy != by || (len(b.FakePatches) > 0) != (by == "") {
 				t.Fatalf("its brief says %v, %q, %d, %v", b.KnownGap, b.LockedBy, len(b.FakePatches), err)
+			}
+			last := names[min(1, len(names)-1)] // of those that its card has
+			shown := "\nWrong fix " + last + " (special-case), which passes the tests that were locked first:\n" + patchOf(last)
+			if strings.Contains(b.Render(), shown) != (by == "") {
+				t.Fatalf("its brief is\n%s", b.Render())
+			}
+
+			// Whoever reads the next change for it is told as well.
+			w.advance(time.Minute)
+			next := w.finished(opus.claims(), opus.caller(), "a1", "https://github.com/o/r/pull/8")
+			text := w.toRead(oliviasGemini.assistant(), next, 1).Render()
+			for _, s := range []string{"\nKnown gap: its tests let wrong fixes through: " + strings.Join(names, ", ") + ". ", c.gap.Why + "\n", shown} {
+				if !strings.Contains(text, s) {
+					t.Fatalf("the brief for whoever reads the next change doesn't say %q, but\n%s", s, text)
+				}
 			}
 		})
 	}

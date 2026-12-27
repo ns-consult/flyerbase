@@ -168,9 +168,14 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	}
 	under, agreed := foundation(locks, task)
 	b.Spec, b.SpecHash, b.LockedBy, b.LockedAfterAttacks, b.Agreed = str(newest.Data, "spec"), str(newest.Data, "specHash"), str(under.Data, "by"), lockAttacks(under.Data), agreed
-	b.KnownGap = len(strs(newest.Data, "accepted")) > 0
+	// What the tests let through that others were only added to stays known: see board.gap.
+	gap := newest
+	if len(strs(under.Data, "accepted")) > 0 {
+		gap = under
+	}
+	b.KnownGap = len(strs(gap.Data, "accepted")) > 0
 	if b.KnownGap && b.LockedBy == "" {
-		b.FakePatches = knownFakes(ctx, as, str(newest.Data, "card"))
+		b.FakePatches = knownFakes(ctx, as, str(gap.Data, "card"))
 	}
 	s, err := as.Get(ctx, "specs/"+b.Spec)
 	if err != nil {
@@ -381,10 +386,18 @@ func (b Brief) text() string {
 			w.WriteString("\n")
 		}
 	}
-	writeFakes(&w, b.FakePatches, func(f FakePatch) string {
-		return fmt.Sprintf("Wrong fix %s (%s), which passes the locked tests", f.Name, f.Kind)
-	})
+	writeFakes(&w, b.FakePatches, b.wrongFix)
 	return w.String()
+}
+
+// wrongFix names a fake that got past the locked tests. One of those that agents
+// agreed on later may catch it.
+func (b Brief) wrongFix(f FakePatch) string {
+	which := "passes the locked tests"
+	if b.Agreed > 0 {
+		which = "passes the tests that were locked first"
+	}
+	return fmt.Sprintf("Wrong fix %s (%s), which %s", f.Name, f.Kind, which)
 }
 
 // gap says what the locked tests let through, and what that asks of whoever
