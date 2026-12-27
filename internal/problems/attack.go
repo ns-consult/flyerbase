@@ -168,7 +168,7 @@ func checkLine(s string, limit int, what string) error {
 // hides says that a patch adds a line with something in it that nobody would see.
 func hides(patch string) bool {
 	for l := range strings.Lines(patch) {
-		if strings.HasPrefix(l, "+") && strings.ContainsFunc(strings.TrimRight(l, "\r\n"), Unseen) {
+		if strings.HasPrefix(l, "+") && Hides(strings.TrimRight(l, "\r\n")) {
 			return true
 		}
 	}
@@ -177,11 +177,11 @@ func hides(patch string) bool {
 
 func printableText(s string, lines bool) bool {
 	for _, r := range s {
-		if r == utf8.RuneError || Unseen(r) || r == '\t' || r == '\n' && !lines {
+		if r == utf8.RuneError || r == '\t' || r == '\n' && !lines {
 			return false
 		}
 	}
-	return true
+	return !Hides(s)
 }
 
 // Fit cuts what an attack says down to what Validate takes, for one whose
@@ -212,17 +212,15 @@ func (a Attack) Fit() Attack {
 // cutLine is s as one line of printable text of at most limit characters,
 // the last an ellipsis when it was cut.
 func cutLine(s string, limit int) string {
-	s = oneLine(strings.Map(func(r rune) rune {
+	s = oneLine(Seen(strings.Map(func(r rune) rune {
 		switch {
 		case r == utf8.RuneError:
 			return -1
 		case unicode.IsControl(r):
 			return ' '
-		case Unseen(r):
-			return -1
 		}
 		return r
-	}, s))
+	}, s)))
 	if utf8.RuneCountInString(s) > limit {
 		s = strings.TrimSpace(string([]rune(s)[:limit-1])) + "…"
 	}
