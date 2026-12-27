@@ -9,7 +9,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/encoding/protowire"
 )
 
 // Commits Firestore takes that the Data API alone would refuse: no writes,
@@ -52,7 +51,7 @@ func TestCommitEdgeCases(t *testing.T) {
 	}
 	verify := func(id string, d *pb.Document) *pb.Write {
 		w := &pb.Write{CurrentDocument: &pb.Precondition{ConditionType: &pb.Precondition_UpdateTime{UpdateTime: d.GetUpdateTime()}}}
-		w.ProtoReflect().SetUnknown(protowire.AppendString(protowire.AppendTag(nil, 5, protowire.BytesType), name(id)))
+		setVerify(w, name(id))
 		return w
 	}
 

@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ns-consult/flyerbase/internal/query"
@@ -352,7 +353,41 @@ func isPlainDelete(w *pb.Write) bool {
 	return w.GetDelete() != "" && w.GetCurrentDocument() == nil
 }
 
-// verifyName is the document a verify write names (Write.verify, field 5),
+// fromJSON reads a request's JSON into m. Verify writes, which the Go
+// protos don't know, end up where verifyName finds them, as over gRPC.
+func fromJSON(b []byte, m proto.Message) error {
+	if err := unmarshal.Unmarshal(b, m); err != nil {
+		return err
+	}
+	req, ok := m.(interface{ GetWrites() []*pb.Write })
+	if !ok || len(req.GetWrites()) == 0 {
+		return nil
+	}
+	var raw struct {
+		Writes []struct {
+			Verify string `json:"verify"`
+		} `json:"writes"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	for i, w := range req.GetWrites() {
+		if i < len(raw.Writes) && raw.Writes[i].Verify != "" {
+			setVerify(w, raw.Writes[i].Verify)
+		}
+	}
+	return nil
+}
+
+// setVerify makes w a verify write of the document name.
+func setVerify(w *pb.Write, name string) {
+	w.ProtoReflect().SetUnknown(protowire.AppendString(protowire.AppendTag(nil, verifyField, protowire.BytesType), name))
+}
+
+// verifyField is Write.verify's number.
+const verifyField = 5
+
+// verifyName is the document a verify write names (Write.verify),
 // which the Go protos don't have: the JS SDK sends one for each document a
 // transaction read and did not write, with the precondition it read under.
 func verifyName(w *pb.Write) (string, bool) {
@@ -363,7 +398,7 @@ func verifyName(w *pb.Write) (string, bool) {
 			return "", false
 		}
 		b = b[n:]
-		if num == 5 && typ == protowire.BytesType {
+		if num == verifyField && typ == protowire.BytesType {
 			v, n := protowire.ConsumeBytes(b)
 			if n < 0 {
 				return "", false

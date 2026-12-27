@@ -33,3 +33,22 @@ test("lite: writes, reads, queries, count, transaction", async () => {
   });
   assert.equal((await getDoc(ref)).get("n"), 20);
 });
+
+// The SDK checks the documents that a transaction read and didn't write with
+// a verify write, which REST carries as JSON.
+test("lite: transaction that reads more than it writes", async () => {
+  const [read, written, missing] = ["r", "w", "m"].map((id) => doc(db, "notes", `lite-${id}-${run}`));
+  await setDoc(read, { n: 1 });
+  await runTransaction(db, async (tx) => {
+    const n = (await tx.get(read)).get("n");
+    if (!(await tx.get(missing)).exists()) tx.set(written, { n: n + 1 });
+  });
+  assert.equal((await getDoc(written)).get("n"), 2);
+  let runs = 0;
+  const seen = await runTransaction(db, async (tx) => {
+    const n = (await tx.get(read)).get("n");
+    if (++runs === 1) await updateDoc(read, { n: 5 });
+    return n;
+  });
+  assert.deepEqual([seen, runs], [5, 2]);
+});

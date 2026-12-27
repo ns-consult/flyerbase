@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -190,6 +191,8 @@ type docState struct {
 	exists  bool
 	fields  map[string]*pb.Value
 	touched bool
+	// verified is set when a verify write names the document.
+	verified bool
 }
 
 // apply commits Firestore writes as one Flyerbase batch: directly when the
@@ -286,8 +289,10 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 			}
 		}
 		if verify {
-			// Checked: its precondition above, its read version in state,
-			// and the transaction's reads go with the commit.
+			// Its precondition holds for the version read here, which goes
+			// with the commit as a read: the web SDK sends no transaction,
+			// so the check must hold when the writes are applied too.
+			st.verified = true
 			continue
 		}
 		st.touched = true
@@ -333,6 +338,9 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 	}
 	for _, path := range order {
 		st := states[path]
+		if st.verified && !st.touched && !slices.ContainsFunc(reads, func(r fbRead) bool { return r.Path == path }) {
+			reads = append(reads, fbRead{Path: path, Version: st.version})
+		}
 		if !st.touched {
 			continue
 		}
