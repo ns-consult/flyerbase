@@ -333,6 +333,26 @@ The API server rejects a schedule with both `cron` and `every`, or next to
 another trigger kind; a cron, interval or time zone the scheduler can't use
 makes the Function `Ready=False` with reason `InvalidTrigger`.
 
+To see an environment's schedules, or to start one now, for example to try it:
+
+```sh
+flyerbase schedules list -project acme -env prod
+flyerbase schedules run nightly-digest -project acme -env prod   # prints the event's id
+```
+
+```text
+NAME               TIMETABLE    TIME ZONE         LAST FIRED                  NEXT
+fn-nightly-digest  0 0 2 * * *  America/New_York  2026-12-27T02:00:00-05:00   2026-12-28T02:00:00-05:00
+fn-sync-venues     every 15m    UTC               not yet, or no longer kept  not known yet
+```
+
+- `list` goes by the events that NATS still has. `NEXT` is what NATS said when the
+  timetable last fired, so it isn't known before the first time, nor after a change of
+  the schedule until it fires again. Starts by hand don't count.
+- `run` takes a schedule's name or its Function's. The function gets the same event as at
+  its regular time, with retries as usual. Each start has an event id of its own,
+  `schedule-{name}-run-{unique id}`, and the timetable goes on as it was.
+
 ### Task queues
 
 A trigger with `queue` delivers the tasks enqueued on that queue, like
