@@ -1224,6 +1224,7 @@ Each finding comes with a one-line suggested fix:
 | `changes-tests` | no | A locked file takes the place of one that the repository has, and has some of its tests in another form. It names them, so that somebody looks at what they checked before. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake, or it had some of those skip. |
 | `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, writes test results itself, or never got to the end of its check. |
+| `slow-tests` | no | The must-pass tests take 10 s or longer together once they pass. It names the slowest. The checker runs them several times in each check of a change, also of one that a later task asks for in the same package. |
 | `no-fakes` | no | No fakes were tried. |
 | `demo-prints-nothing` | no | The spec's [demo](#showing-what-a-change-does) prints nothing on the base, so nobody sees what it was like before the change. |
 | `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |

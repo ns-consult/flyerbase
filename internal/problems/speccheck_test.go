@@ -460,6 +460,49 @@ func TestSum(t *testing.T) {
 	}
 }
 
+func TestSlowTests(t *testing.T) {
+	t.Parallel()
+	// with is what the must-pass tests came to with a fake: each its name, result and time.
+	with := func(results ...any) *Verdict {
+		v := &Verdict{}
+		for i := 0; i < len(results); i += 3 {
+			v.Tests = append(v.Tests, TestResult{Package: "./calc", Test: results[i].(string), Result: results[i+1].(string), Elapsed: results[i+2].(float64)})
+		}
+		return v
+	}
+	for name, c := range map[string]struct {
+		verdicts []*Verdict
+		subject  string
+		says     string
+	}{
+		"nothing tried":        {},
+		"refused before":       {verdicts: []*Verdict{with()}},
+		"quick ones":           {verdicts: []*Verdict{with("TestAdd", "pass", 4.9, "TestSum", "pass", 5.0)}},
+		"at the limit":         {verdicts: []*Verdict{with("TestAdd", "pass", 4.5, "TestSum", "pass", 5.5)}, subject: "./calc TestSum", says: "10 s together once they pass: ./calc TestSum (5.5 s), ./calc TestAdd (4.5 s). The"},
+		"no fake passes them":  {verdicts: []*Verdict{with("TestAdd", "fail", 60.0, "TestSum", "timeout", 60.0), with("TestAdd", "skip", 60.0, "TestSum", "missing", 0.0)}},
+		"a fake is slow":       {verdicts: []*Verdict{with("TestAdd", "pass", 50.0, "TestSum", "pass", 50.0), with("TestAdd", "pass", 1.0, "TestSum", "pass", 1.0), with("TestAdd", "pass", 50.0, "TestSum", "pass", 50.0)}},
+		"each passes with one": {verdicts: []*Verdict{with("TestAdd", "pass", 7.0, "TestSum", "fail", 1.0), with("TestAdd", "fail", 1.0, "TestSum", "pass", 6.0)}, subject: "./calc TestAdd", says: "13 s together once they pass: ./calc TestAdd (7.0 s), ./calc TestSum (6.0 s). The"},
+		"with its subtests":    {verdicts: []*Verdict{with("TestAdd/a", "pass", 6.0, "TestAdd", "pass", 9.0, "TestAdd/b", "pass", 3.0)}},
+		"only subtests":        {verdicts: []*Verdict{with("TestAdd/a", "pass", 12.0, "TestAdd/b", "pass", 4.0)}, subject: "./calc TestAdd", says: "12 s together once they pass: ./calc TestAdd (12.0 s). The"},
+		"many": {verdicts: []*Verdict{with("TestA", "pass", 1.0, "TestB", "pass", 2.0, "TestC", "pass", 9.0, "TestD", "pass", 2.0, "TestE", "pass", 3.0)}, subject: "./calc TestC",
+			says: "17 s together once they pass: ./calc TestC (9.0 s), ./calc TestE (3.0 s), ./calc TestB (2.0 s) and 2 more. The"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := slowTests(c.verdicts)
+			if c.subject == "" {
+				if f != nil {
+					t.Fatalf("it warns: %+v", f)
+				}
+				return
+			}
+			if f == nil || f.Kind != FindSlowTests || f.Blocks || f.Subject != c.subject || !strings.Contains(f.Detail, " take "+c.says) || f.Fix == "" {
+				t.Fatalf("it says %+v, want %s: %s", f, c.subject, c.says)
+			}
+		})
+	}
+}
+
 func TestNeverRan(t *testing.T) {
 	t.Parallel()
 	// Each fake is what TestAdd and TestSum came to with it, and what go said.
@@ -1236,6 +1279,21 @@ func TestFinishCard(t *testing.T) {
 		t.Fatalf("an edited base card: %v\n%s", err, cardJSON(t, card))
 	}
 
+	// Slow tests are something to hear of, and no reason to keep them from being locked.
+	slow := slices.Clone(verdicts)
+	for i := range slow {
+		v := *slow[i]
+		v.Tests = []TestResult{{Package: "./calc", Test: "TestAdd", Result: "pass", Elapsed: 12}}
+		slow[i] = &v
+	}
+	if card, err = finish(base, slow); err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(card.Findings, func(f Finding) bool { return f.Kind == FindSlowTests }); i < 0 || card.Findings[i].Blocks ||
+		card.Lockable != want.Lockable || len(card.Findings) != len(want.Findings)+1 {
+		t.Fatalf("with a test that takes 12 s: lockable %t, found %v", card.Lockable, kinds(card))
+	}
+
 	swapped := []*Verdict{verdicts[1], verdicts[0]}
 	for name, c := range map[string]struct {
 		base     func(*Card)
@@ -1281,7 +1339,7 @@ func TestFinishCard(t *testing.T) {
 	}
 	// Each kind of finding that only FinishCard makes.
 	for _, kind := range []string{FindNoFakes, FindFakePasses, FindFakeUntested, FindFakeMustPass, FindNeverRuns, FindSameFamily, FindFamilyUnknown,
-		FindAssistantFlag, FindShowsNothing, FindTakesPlace, FindDropsTests, FindChangesTests} {
+		FindAssistantFlag, FindShowsNothing, FindTakesPlace, FindDropsTests, FindChangesTests, FindSlowTests} {
 		b := *base
 		b.Findings = append(slices.Clone(b.Findings), Finding{Kind: kind})
 		if _, err := finish(&b, verdicts); err == nil || !strings.Contains(err.Error(), "came back with fakes or lock assistants") {

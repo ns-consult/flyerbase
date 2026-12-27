@@ -138,6 +138,7 @@ const findingText = {
   "demo-prints-nothing": "the before and after has no before",
   "takes-a-place": "it would replace a file of the repository", "drops-tests": "tests of the repository go away",
   "changes-tests": "it changes tests of the repository", "shows-nothing": "the objection's test shows nothing",
+  "slow-tests": "its tests take long",
 };
 
 // reasonsBox says why a spec is risky. A lock assistant's own verdict on the

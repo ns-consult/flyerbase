@@ -2,6 +2,7 @@ package problems
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,6 +23,10 @@ const (
 	DefaultRuns = 3
 	MaxRuns     = 10
 )
+
+// SlowAfter is how long a spec's must-pass tests may take together before its writer hears
+// of it. Most take a second or two.
+const SlowAfter = 10 * time.Second
 
 // MinFakes is how many fakes it takes to say something about a spec's tests. Fewer can
 // each be off for a reason of their own.
@@ -54,6 +59,7 @@ const (
 	FindDemoSilent     = "demo-prints-nothing"
 	FindAssistantFlag  = "assistant-flag"
 	FindChangesTests   = "changes-tests"
+	FindSlowTests      = "slow-tests"
 	// This one blocks the lock unless the spec says which tests go away, and why.
 	FindDropsTests = "drops-tests"
 	// The last one blocks the lock too, and only of a version that was written
@@ -474,6 +480,46 @@ func (c *Card) neverRan(found []Finding, verdicts []*Verdict) []Finding {
 	return found
 }
 
+// slowTests warns of must-pass tests that take SlowAfter or longer together once they pass.
+// A fake may be slow by itself, so each test counts with the shortest time that it took to
+// pass with one, and a test that none of them passed doesn't count.
+func slowTests(verdicts []*Verdict) *Finding {
+	type test struct {
+		name string
+		took float64
+	}
+	var tests []test
+	for _, v := range verdicts {
+		mine := map[string]float64{}
+		for _, r := range v.Tests {
+			if r.Result == "pass" {
+				// A test's time has that of its subtests in it.
+				top, _, _ := strings.Cut(r.Test, "/")
+				mine[r.Package+" "+top] = max(mine[r.Package+" "+top], r.Elapsed)
+			}
+		}
+		for name, took := range mine {
+			if i := slices.IndexFunc(tests, func(t test) bool { return t.name == name }); i < 0 {
+				tests = append(tests, test{name, took})
+			} else {
+				tests[i].took = min(tests[i].took, took)
+			}
+		}
+	}
+	slices.SortFunc(tests, func(a, b test) int { return cmp.Or(cmp.Compare(b.took, a.took), strings.Compare(a.name, b.name)) })
+	all, names := 0.0, make([]string, len(tests))
+	for i, t := range tests {
+		all += t.took
+		names[i] = fmt.Sprintf("%s (%.1f s)", t.name, t.took)
+	}
+	if all < SlowAfter.Seconds() {
+		return nil
+	}
+	return &Finding{Kind: FindSlowTests, Subject: tests[0].name,
+		Detail: fmt.Sprintf("The must-pass tests take %.0f s together once they pass: %s. The checker runs them several times in each check of a change, also of one that a later task asks for in the same package.", all, listSome(names, 3)),
+		Fix:    "Make them quicker where that loses nothing: start a program only for what nothing else can show, call the code in the test's own process for the rest, and wait for what happens, not for a time."}
+}
+
 func changesFiles(changed []string) Finding {
 	return Finding{Kind: FindChangesFiles, Blocks: true, Subject: listSome(changed, maxNoted),
 		Detail: fmt.Sprintf("The tests changed %s when they ran on the base. A hand-in fails if a file of the repository changes while its tests run, so none could pass.", listSome(changed, maxNoted)),
@@ -545,7 +591,7 @@ func (c Checker) ownTests(ctx context.Context, spec Loaded, work, tmp string, ge
 
 // laterFindings are the kinds of finding only FinishCard makes.
 var laterFindings = []string{FindNoFakes, FindFakePasses, FindFakeUntested, FindFakeMustPass, FindNeverRuns,
-	FindSameFamily, FindFamilyUnknown, FindAssistantFlag, FindShowsNothing, FindTakesPlace, FindDropsTests, FindChangesTests}
+	FindSameFamily, FindFamilyUnknown, FindAssistantFlag, FindShowsNothing, FindTakesPlace, FindDropsTests, FindChangesTests, FindSlowTests}
 
 // FinishCard is the last step of a spec check: it makes the lock card
 // from SpecBase's card and each fake's verdict, in the order FakesToRun
@@ -638,6 +684,9 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 		}
 	}
 	findings = card.neverRan(findings, verdicts)
+	if f := slowTests(verdicts); f != nil {
+		findings = append(findings, *f)
+	}
 	taken, err := c.replaced(ctx, repo, commit, in.Spec, locked)
 	if err != nil {
 		return nil, err
