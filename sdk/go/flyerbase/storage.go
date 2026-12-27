@@ -2,10 +2,12 @@ package flyerbase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -49,16 +51,21 @@ type ObjectInfo struct {
 	RulesetRevision string `json:"rulesetRevision"`
 }
 
-func (o ObjectRef) url() string {
-	base := o.c.storage
+// url is the address of the bucket's objects.
+func (b BucketRef) url() string {
+	base := b.c.storage
 	if base == "" {
-		base = o.c.url
+		base = b.c.url
 	}
+	return base + "/v1/buckets/" + url.PathEscape(b.Name) + "/objects"
+}
+
+func (o ObjectRef) url() string {
 	segs := strings.Split(o.Name, "/")
 	for i, s := range segs {
 		segs[i] = url.PathEscape(s)
 	}
-	return base + "/v1/buckets/" + url.PathEscape(o.Bucket) + "/objects/" + strings.Join(segs, "/")
+	return o.c.Bucket(o.Bucket).url() + "/" + strings.Join(segs, "/")
 }
 
 // Upload stores size bytes from r with the content type, replacing any
@@ -128,4 +135,83 @@ func (o ObjectRef) Delete(ctx context.Context) (*ObjectInfo, error) {
 		return nil, err
 	}
 	return &info, nil
+}
+
+// ListOptions are the options of List.
+type ListOptions struct {
+	// PageSize is the most files and folders that a page has together, 1000
+	// at most. 0 leaves it to the API.
+	PageSize int
+	// PageToken is the NextPageToken of the page before, from this program
+	// or another one. Without it, List returns the first page.
+	PageToken string
+}
+
+// ListedFile is a file as a listing has it.
+type ListedFile struct {
+	// Name is the full name, such as users/alice/flyer.png.
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	ContentType string `json:"contentType"`
+}
+
+// Listing is what is directly in a folder, or one page of it: the files and
+// folders that the caller may read, all by their full names.
+type Listing struct {
+	Files   []ListedFile `json:"files"`
+	Folders []string     `json:"folders"`
+	// NextPageToken gets the next page. Only the last page has none: one
+	// with a token can be short, or empty.
+	NextPageToken string `json:"nextPageToken"`
+}
+
+// maxPageSize is the largest page that the Storage API gives.
+const maxPageSize = 1000
+
+// List returns one page of the folder, with one request. The folder's name may
+// have a slash at its end, and the empty one is the bucket itself. A folder
+// that is empty or isn't there is an empty page and no error.
+func (b BucketRef) List(ctx context.Context, folder string, opts ListOptions) (*Listing, error) {
+	q := url.Values{"folder": {folder}}
+	if opts.PageSize != 0 {
+		q.Set("pageSize", strconv.Itoa(opts.PageSize))
+	}
+	if opts.PageToken != "" {
+		q.Set("pageToken", opts.PageToken)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.url()+"?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	var page Listing
+	if err := b.c.send(req, &page); err != nil {
+		if ended := ctx.Err(); ended != nil && !errors.Is(err, ended) {
+			err = fmt.Errorf("%w: %w", ended, err) // the context has a cause of its own
+		}
+		return nil, err
+	}
+	if page.Files == nil || page.Folders == nil {
+		return nil, errors.New("flyerbase: the answer is no page of a folder: it has no files or no folders")
+	}
+	return &page, nil
+}
+
+// ListAll returns all files and folders in the folder, from as many pages as
+// that takes. If one of them can't be read, it returns the error and no
+// listing. The folder's name is as for List.
+func (b BucketRef) ListAll(ctx context.Context, folder string) (*Listing, error) {
+	all := &Listing{Files: []ListedFile{}, Folders: []string{}}
+	opts := ListOptions{PageSize: maxPageSize}
+	for {
+		page, err := b.List(ctx, folder, opts)
+		if err != nil {
+			return nil, err
+		}
+		all.Files = append(all.Files, page.Files...)
+		all.Folders = append(all.Folders, page.Folders...)
+		if page.NextPageToken == "" {
+			return all, nil
+		}
+		opts.PageToken = page.NextPageToken
+	}
 }
