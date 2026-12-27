@@ -133,18 +133,31 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 
 	switch pos[0] {
 	case "deploy":
-		m, local, err := hosting.Scan(pos[2])
-		if err != nil {
-			return err
-		}
+		var config *hosting.Config
+		var ignore *hosting.Ignore
 		if *configFile != "" {
 			raw, err := os.ReadFile(*configFile)
 			if err != nil {
 				return err
 			}
-			if m.Config, err = hosting.ParseConfig(raw); err != nil {
+			if config, err = hosting.ParseConfig(raw); err != nil {
 				return err
 			}
+			if ignore, err = hosting.ParseIgnore(raw); err != nil {
+				return err
+			}
+		}
+		m, local, ignored, err := hosting.ScanIgnoring(pos[2], ignore)
+		if err != nil {
+			return err
+		}
+		m.Config = config
+		if ignored > 0 {
+			to := stdout
+			if *asJSON {
+				to = os.Stderr
+			}
+			_, _ = fmt.Fprintf(to, "left out by the config's ignore list: %d files\n", ignored)
 		}
 		id, n, err := he.Upload(ctx, site, m, local)
 		if err != nil {

@@ -76,7 +76,7 @@ Only GET and HEAD are served.
 
 A site config has the shape of the `hosting` section of Firebase's
 `firebase.json`, and a project's existing `firebase.json` is read as is
-(`public`, `ignore` and the other deploy keys are skipped):
+(what that covers is [below](#what-a-firebasejson-brings)):
 
 ```json
 {
@@ -127,6 +127,35 @@ each kind winning:
 Static files are served for GET and HEAD only; other methods reach a site
 only through a function rewrite. Header rules add their headers to static
 responses, matched on the requested path.
+
+## What a firebase.json brings
+
+| In the `hosting` section | Here |
+| --- | --- |
+| `redirects`, `rewrites`, `headers` | followed, as above |
+| `ignore` | followed: a deploy leaves those files out and says how many |
+| `public`, `site`, `target`, `predeploy`, `postdeploy` | skipped: the command names the site and the directory, and runs no scripts |
+| `cleanUrls` | skipped: clean URLs are always on |
+| `trailingSlash`, `i18n`, `appAssociation`, a rewrite to Cloud Run (`run`), a list of several sites, and any other key | refused so far: the deploy stops |
+
+Without an `ignore` list, the defaults that Firebase documents hold: `firebase.json`,
+`**/.*` and `**/node_modules/**`. `"ignore": []` ignores nothing. Hidden files and
+links are left out in any case, and without a `firebase.json` nothing else is.
+
+An `ignore` pattern matches as in Firebase's own command: against the whole path below
+the directory, in upper and lower case as written. That is not quite a `.gitignore`:
+
+| Pattern | Leaves out |
+| --- | --- |
+| `*.map` | the source maps at the top, not those in `js/` |
+| `**/*.map` | every source map |
+| `drafts/**`, `drafts`, `/drafts` | all that is in `drafts` at the top |
+| `**/drafts` | all that is in any `drafts` |
+
+Firebase's command publishes the files in `drafts` if the pattern is only the name, or starts
+with `/`; here they stay back. `*`, `**`, `?`, `[a-z]`, `[!a]`, `{a,b}`, `@(a|b)` and a `\`
+before a character to take it as it is are supported. A deploy refuses what it can't follow,
+such as a pattern that starts with `!`.
 
 ## CLI
 
