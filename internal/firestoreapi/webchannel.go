@@ -293,7 +293,7 @@ func (b *wcBidi[Req, Res]) Recv() (*Req, error) {
 	select {
 	case m := <-b.sess.in:
 		req := new(Req)
-		if err := unmarshal.Unmarshal(m, any(req).(proto.Message)); err != nil {
+		if err := fromJSON(m, any(req).(proto.Message)); err != nil {
 			return nil, err
 		}
 		return req, nil

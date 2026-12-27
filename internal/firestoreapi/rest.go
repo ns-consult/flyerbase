@@ -67,7 +67,7 @@ func restHandler(s *server, self string, peers Peers) http.Handler {
 			if len(body) == 0 {
 				return true
 			}
-			if err := unmarshal.Unmarshal(body, m); err != nil {
+			if err := fromJSON(body, m); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return false
 			}
