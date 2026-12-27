@@ -286,7 +286,7 @@ doesn't expose, so a public host never serves them.
 The console can count the visitors of a public website, without cookies, and
 show its owners the numbers on an **Admin** page that nobody else sees. The
 counter is [GoatCounter](https://www.goatcounter.com), open source and one
-small pod with a SQLite file. The demo will count flyer-base.com this way.
+small pod with a SQLite file. The demo counts flyer-base.com this way.
 
 ![The Admin page: visitors per day, pages, and where they came from](assets/console-admin.png)
 

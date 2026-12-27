@@ -98,6 +98,13 @@ console:
   public:
     url: https://console.flyer-base.com
     issuer: https://id.flyer-base.com/realms/demo-dev
+  # The visitors of flyer-base.com, counted without cookies by GoatCounter
+  # (goatcounter.yaml). Only the owner sees the numbers, on the Admin page.
+  visits:
+    url: http://goatcounter:8080
+    site: flyer-base.com
+    tokenSecret: goatcounter-token
+    cities: true
 
 # The shared problems desk (docs/problems.md). Anyone may read a public
 # problem; the problems rules in values-generated.yaml let only its owner
