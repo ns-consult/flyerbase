@@ -23,25 +23,44 @@ import (
 const dataUsage = `usage: flyerbase data get [flags] <path>
        flyerbase data list [flags] <collection>
        flyerbase data watch [flags] <collection or path>
+       flyerbase data set [flags] <path> <fields>
+       flyerbase data update [flags] <path> <fields>
+       flyerbase data delete [flags] <path>
 
-  get    print a document's fields as JSON, such as those of posts/p1
-  list   print a collection's documents, one per line: the document's path, a
-         tab and its fields as JSON
-  watch  print what is there, one per line, and then a line for each change as
-         it happens, until Ctrl-C: added, changed or removed, a tab, the path,
-         a tab and the fields. It connects again by itself
+  get     print a document's fields as JSON, such as those of posts/p1
+  list    print a collection's documents, one per line: the document's path, a
+          tab and its fields as JSON
+  watch   print what is there, one per line, and then a line for each change as
+          it happens, until Ctrl-C: added, changed or removed, a tab, the path,
+          a tab and the fields. It connects again by itself
+  set     write a whole document: these fields and no others. If it isn't there,
+          that creates it
+  update  change these fields, each as a whole, and leave the others as they
+          are. The document has to be there
+  delete  delete a document. It has to be there
 
-They ask the Data API as whoever the token belongs to, so they print what the
-rules let that caller see (docs/data-api.md#from-a-terminal). They only read.
+<fields> is a JSON object, such as '{"title": "Hello"}'. set and update print
+which version the document is at then.
+
+They ask the Data API as whoever the token belongs to, so the rules decide what
+they print and change (docs/data-api.md#from-a-terminal).
 
 flags:
   -url URL          the Data API (default $FLYERBASE_DATA_URL, else
                     http://localhost:8080)
   -token-file FILE  the file with your token (default: the token in
                     $FLYERBASE_TOKEN; without one you aren't signed in)
-  -json             print each document as the API gives it: path, data,
-                    version, times and types. With watch, "type" is what
-                    happened to it
+  -json             print what the API answers: each document with its path,
+                    data, version, times and types, or what became of a change.
+                    With watch, "type" is what happened to the document
+
+flags of set and update:
+  -file FILE        take the fields from this file, or from the standard input
+                    with -file -
+
+flags of set, update and delete:
+  -if-version N     change the document only if it is still at version N, or with
+                    0 only if it isn't there
 
 flags of list, and of watch with a collection:
   -where 'FIELD OP VALUE'       only the documents that match, such as
@@ -53,8 +72,8 @@ flags of list, and of watch with a collection:
   -limit N                      only the first N documents (watch: at most 1000,
                                 which it also follows without this flag)`
 
-// dataCmd runs the data CLI: it reads over the Data API, so what it prints is
-// what the rules let the token's owner see.
+// dataCmd runs the data CLI: it goes through the Data API, so it prints and
+// changes what the rules let the token's owner see and change.
 func dataCmd(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("data", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -83,6 +102,16 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 		}
 		return nil
 	})
+	ch := dataChange{}
+	fs.StringVar(&ch.file, "file", "", "")
+	fs.Func("if-version", "", func(s string) error {
+		v, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			return errors.New("want the number of a version, or 0 for a document that isn't there")
+		}
+		ch.ifVersion = strconv.FormatUint(v, 10)
+		return nil
+	})
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -97,27 +126,20 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(pos) != 2 || pos[0] != "get" && pos[0] != "list" && pos[0] != "watch" {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if err := dataArgs(pos, given); errors.Is(err, errDataUsage) {
 		fs.Usage()
-		return errors.New("missing or wrong arguments")
-	}
-	var wrong error
-	fromFile := false
-	fs.Visit(func(f *flag.Flag) {
-		fromFile = fromFile || f.Name == "token-file"
-		if pos[0] == "get" && slices.Contains([]string{"where", "order-by", "limit"}, f.Name) {
-			wrong = fmt.Errorf("get prints one document, and -%s is for list", f.Name)
-		}
-	})
-	if wrong != nil {
-		return wrong
+		return err
+	} else if err != nil {
+		return err
 	}
 	base, err := url.Parse(*addr)
 	if err != nil || base.Scheme != "http" && base.Scheme != "https" || base.Host == "" {
 		return fmt.Errorf("the Data API's address %q isn't one like http://localhost:8080", *addr)
 	}
 	token := os.Getenv("FLYERBASE_TOKEN")
-	if fromFile {
+	if given["token-file"] {
 		b, err := os.ReadFile(*tokenFile)
 		if err != nil {
 			return fmt.Errorf("no token: %w", err)
@@ -128,7 +150,7 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	if token = strings.TrimSpace(token); strings.ContainsFunc(token, unicode.IsSpace) {
 		from := "$FLYERBASE_TOKEN"
-		if fromFile {
+		if given["token-file"] {
 			from = *tokenFile
 		}
 		return fmt.Errorf("%s holds something else than a token: there is space in it", from)
@@ -140,13 +162,19 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 		// that one points to.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
-	if pos[0] == "watch" {
+	switch pos[0] {
+	case "watch":
 		q.Limit = limit
 		return c.watch(stdout, stderr, pos[1], q, *tokenFile, *asJSON)
-	}
-	if pos[0] == "get" {
+	case "get":
 		err = c.get(context.Background(), stdout, pos[1], *asJSON)
-	} else {
+	case "set", "update", "delete":
+		ch.command, ch.path = pos[0], pos[1]
+		if len(pos) == 3 {
+			ch.fields = []byte(pos[2])
+		}
+		err = c.change(context.Background(), stdout, ch, *asJSON)
+	default:
 		q.Collection = pos[1]
 		var omitted []string
 		if omitted, err = c.list(context.Background(), stdout, q, limit, *asJSON); err == nil && len(omitted) > 0 {
@@ -160,6 +188,48 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	return err
+}
+
+var errDataUsage = errors.New("missing or wrong arguments")
+
+// dataFlagsOf has the flags that aren't for every command.
+var dataFlagsOf = []struct {
+	flag     string
+	commands []string
+}{
+	{"where", []string{"list", "watch"}}, {"order-by", []string{"list", "watch"}}, {"limit", []string{"list", "watch"}},
+	{"file", []string{"set", "update"}}, {"if-version", []string{"set", "update", "delete"}},
+}
+
+// dataArgs refuses a command with arguments or flags that it doesn't take.
+func dataArgs(pos []string, given map[string]bool) error {
+	if len(pos) < 2 {
+		return errDataUsage
+	}
+	command, args := pos[0], len(pos)-1
+	switch command {
+	case "set", "update":
+		switch {
+		case given["file"] && args > 1:
+			return fmt.Errorf("%s takes the fields either after the path or from -file", command)
+		case !given["file"] && args == 1:
+			return fmt.Errorf("%s needs the fields too: '{\"title\": \"Hello\"}' after the path, or -file FILE", command)
+		case args > 2:
+			return fmt.Errorf("%s takes a path and one JSON object. A shell needs that in single quotes: '{\"title\": \"Hello\"}'", command)
+		}
+	case "get", "list", "watch", "delete":
+		if args > 1 {
+			return errDataUsage
+		}
+	default:
+		return errDataUsage
+	}
+	for _, f := range dataFlagsOf {
+		if given[f.flag] && !slices.Contains(f.commands, command) {
+			return fmt.Errorf("-%s is for %s, and %s doesn't take it", f.flag, strings.Join(f.commands, ", "), command)
+		}
+	}
+	return nil
 }
 
 // dataQuery is the body of POST /v1/query. The values of its filters go to the
@@ -225,7 +295,7 @@ func (q dataQuery) check() error {
 	return err
 }
 
-// dataClient asks a Data API, and only reads.
+// dataClient asks a Data API.
 type dataClient struct {
 	base  *url.URL
 	token string
@@ -234,8 +304,9 @@ type dataClient struct {
 
 // dataRefused is an answer other than 200, with the API's own words if it has any.
 type dataRefused struct {
-	status int
-	words  string
+	status  int
+	words   string
+	version string // that the document is at, if the API says so
 }
 
 func (e *dataRefused) Error() string {
@@ -246,14 +317,33 @@ func (e *dataRefused) Error() string {
 	return s
 }
 
+// dataAsk is a request to the Data API.
+type dataAsk struct {
+	method    string
+	path      []string // its segments, escaped
+	strong    bool     // for a read: wait for every write until now
+	ifVersion string   // for a write: only if the document is at this version
+	body      []byte
+}
+
 // ask sends one request and returns what a 200 has in it.
-func (c dataClient) ask(ctx context.Context, method string, body io.Reader, path ...string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.base.JoinPath(path...).String(), body)
+func (c dataClient) ask(ctx context.Context, a dataAsk) ([]byte, error) {
+	to := c.base.JoinPath(a.path...)
+	if a.strong {
+		q := to.Query()
+		q.Set("consistency", "strong")
+		to.RawQuery = q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, a.method, to.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-	if body != nil {
+	if a.body != nil {
+		req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(a.body)), int64(len(a.body))
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if a.ifVersion != "" {
+		req.Header.Set("If-Match", a.ifVersion)
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
@@ -284,14 +374,15 @@ func (c dataClient) unreachable(err error) error {
 // refusal is the error for an answer other than 200.
 func refusal(res *http.Response) *dataRefused {
 	var said struct {
-		Error string `json:"error"`
+		Error   string `json:"error"`
+		Version any    `json:"version"`
 	}
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
-	_ = json.Unmarshal(b, &said)
+	_ = dataDecode(b, &said)
 	if to := res.Header.Get("Location"); said.Error == "" && to != "" {
 		said.Error = "it points to " + to
 	}
-	return &dataRefused{status: res.StatusCode, words: said.Error}
+	return &dataRefused{status: res.StatusCode, words: said.Error, version: dataVersion(said.Version)}
 }
 
 // notRead says what a refusal means for what was asked for.
@@ -302,19 +393,29 @@ func notRead(err error, what string) error {
 	return err
 }
 
-func (c dataClient) get(ctx context.Context, w io.Writer, path string, whole bool) error {
-	path = strings.Trim(path, "/")
+// dataPath reads the path of a document, and returns it as people write it and
+// where the API has the document.
+func dataPath(s string) (path string, at []string, err error) {
+	path, at = strings.Trim(s, "/"), []string{"v1", "documents"}
 	segs := strings.Split(path, "/")
 	if slices.ContainsFunc(segs, func(s string) bool { return s == "" || s == "." || s == ".." }) {
-		return fmt.Errorf("%q isn't the path of a document", path)
+		return "", nil, fmt.Errorf("%q isn't the path of a document", path)
 	}
 	if len(segs)%2 != 0 {
-		return fmt.Errorf("%s is a collection, not a document. To see its documents: flyerbase data list %[1]s", path)
+		return "", nil, fmt.Errorf("%s is a collection, not a document. To see its documents: flyerbase data list %[1]s", path)
 	}
-	for i, s := range segs {
-		segs[i] = url.PathEscape(s)
+	for _, s := range segs {
+		at = append(at, url.PathEscape(s))
 	}
-	b, err := c.ask(ctx, http.MethodGet, nil, append([]string{"v1", "documents"}, segs...)...)
+	return path, at, nil
+}
+
+func (c dataClient) get(ctx context.Context, w io.Writer, path string, whole bool) error {
+	path, at, err := dataPath(path)
+	if err != nil {
+		return err
+	}
+	b, err := c.ask(ctx, dataAsk{method: http.MethodGet, path: at})
 	if refused := (*dataRefused)(nil); errors.As(err, &refused) && refused.status == http.StatusNotFound {
 		return fmt.Errorf("%s does not exist: %w", path, err)
 	}
@@ -352,7 +453,7 @@ func (c dataClient) list(ctx context.Context, w io.Writer, q dataQuery, limit in
 		if err != nil {
 			return nil, err
 		}
-		b, err := c.ask(ctx, http.MethodPost, bytes.NewReader(body), "v1", "query")
+		b, err := c.ask(ctx, dataAsk{method: http.MethodPost, path: []string{"v1", "query"}, body: body})
 		if err != nil {
 			return nil, notRead(err, q.Collection)
 		}
