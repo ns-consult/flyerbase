@@ -27,7 +27,7 @@ func validProblem() Problem {
 			Branch:      "team_a/beta-2.x",
 			Visibility:  VisibilityPublic,
 			HouseAgents: []string{"planner", "lock-assistant", "client:claude-code:bob"},
-			MaxLeases:   &leases, MaxAttempts: &attempts, Budget: &budget, BudgetPer: "month",
+			MaxLeases:   &leases, MaxAttempts: &attempts, Budget: &budget, BudgetPer: "month", BudgetCounts: "owner",
 			LockAfterAttacks: &attacks, CloseGaps: true,
 		},
 	}
@@ -101,6 +101,8 @@ func TestParseProblem(t *testing.T) {
 		{"too large a budget", "spec.budget is 1000000000001", func(p *Problem) { p.Spec.Budget = over(MaxBudget) }},
 		{"a budget for each year", `spec.budgetPer "year" must be day, week or month, or leave it out`, func(p *Problem) { p.Spec.BudgetPer = "year" }},
 		{"what renews isn't there", "spec.budgetPer says how often spec.budget renews, and there is none", func(p *Problem) { p.Spec.Budget = nil }},
+		{"a budget that counts somebody's", `spec.budgetCounts "members" must be everyone or owner`, func(p *Problem) { p.Spec.BudgetCounts = "members" }},
+		{"what counts against nothing", "spec.budgetCounts says whose tokens count against spec.budget, and there is none", func(p *Problem) { p.Spec.Budget, p.Spec.BudgetPer = nil, "" }},
 		{"no attacks", "spec.lockAfterAttacks is 0: want 1 to 10, or leave it out", func(p *Problem) { p.Spec.LockAfterAttacks = &zero }},
 		{"too many attacks", "spec.lockAfterAttacks is 11", func(p *Problem) { p.Spec.LockAfterAttacks = over(MaxLockAfter) }},
 		{"gaps to close after no attack", "spec.closeGaps says what follows the last of spec.lockAfterAttacks attacks, and that isn't set", func(p *Problem) { p.Spec.LockAfterAttacks = nil }},

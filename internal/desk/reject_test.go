@@ -224,8 +224,8 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 	}
 	// Once someone gave it back, it takes its turn like any other.
 	w.giveBack(alice, "t1", WhyOther, "")
-	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 9}))
-	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", func(s Status) bool { return s.MaxAttempts == 9 })
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 12}))
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", func(s Status) bool { return s.MaxAttempts == 12 })
 	w.giveBack(alice, "t3", WhyOther, "")
 
 	// Brought up to date, the same pull request waits for its merge again.
@@ -279,6 +279,8 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 
 	// A new spec asks for new work, so nobody starts from what conflicted on
 	// the old one: an older task goes first.
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 12})) // half of 5 is what alice has had
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", func(s Status) bool { return s.MaxAttempts == 12 })
 	l3 := w.next(alice)
 	id3 := w.passed(l3, "https://github.com/o/r/pull/9")
 	w.advance(time.Minute)

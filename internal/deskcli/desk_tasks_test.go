@@ -33,7 +33,7 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 			st.Tasks = []desk.TaskStatus{{Task: "b1", Title: "First", Status: "open", State: desk.StateOpen,
 				Attention: []desk.Attention{{Reason: desk.NeedsLock, Detail: "Its spec is ready to lock."}}}}
 			return nil, st, nil
-		case "weekly", "weekly-full", "weekly-busy", "quarterly":
+		case "weekly", "weekly-full", "weekly-busy", "quarterly", "owners":
 			st.Budget, st.BudgetPer, st.BudgetSpent, st.Tokens, st.Untold = 50000, "week", 49999, 1234567, 2
 			st.Counts[desk.StateOpen], st.Tasks = 1, []desk.TaskStatus{{Task: "b1", Title: "First", Status: "open", State: desk.StateOpen}}
 			switch in.Problem {
@@ -43,6 +43,8 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 				st.BudgetSpent = 50001
 			case "quarterly":
 				st.BudgetPer, st.Untold = "quarter\x1b", 0
+			case "owners":
+				st.BudgetPer, st.BudgetCounts, st.Untold = "", "owner", 0
 			}
 			return nil, st, nil
 		case "followed":
@@ -190,6 +192,7 @@ func TestDeskTasks(t *testing.T) {
 		"weekly-busy": "50,001 of 50,000 tokens spent in the last 7 days, 1,234,567 in all, and 2 pieces of work didn't say what they took.\n" +
 			"The budget is spent for now, so the desk gives out no new work.\n\n",
 		"quarterly": "49,999 of 50,000 tokens spent in the last quarter\uFFFD, 1,234,567 in all.\n\n",
+		"owners":    "49,999 of 50,000 tokens spent by the owner's side, 1,234,567 in all.\n\n",
 	} {
 		if out := w.must("tasks", "-problem", problem); !strings.HasPrefix(out, "Problem "+problem+" (Flyerbase \uFFFD[2Jroadmap): 1 open. "+want) {
 			t.Fatalf("a budget that renews:\n%s\nwant %q", out, want)

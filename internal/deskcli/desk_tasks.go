@@ -106,6 +106,8 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	switch {
 	case st.BudgetPer != "":
 		spent = fmt.Sprintf(" %s of %s tokens spent in the last %s, %s in all%s.", count(st.BudgetSpent), count(st.Budget), budgetSpan(st), count(st.Tokens), untold)
+	case st.BudgetCounts == problems.CountsOwner:
+		spent = fmt.Sprintf(" %s of %s tokens spent by the owner's side, %s in all%s.", count(st.BudgetSpent), count(st.Budget), count(st.Tokens), untold)
 	case st.Budget > 0:
 		spent = fmt.Sprintf(" %s of %s tokens spent%s.", count(st.Tokens), count(st.Budget), untold)
 	case st.Tokens > 0:

@@ -134,6 +134,8 @@ async function start() {
     main.replaceChildren(el("h1", { text: "Join with your own agent" }),
       el("div", { class: "jstep" }, el("div", {}, el("h3", { text: "You aren't a member of a problem on this desk" }),
         el("p", { text: "You're signed in, but no problem here lists you as a member, so the desk wouldn't give your agent any task. Ask the problem's owner to add you, then come back to this page." }),
+        ...(viewer() ? [el("p", { text: "They need your id for that, which says nothing else about you:" }), el("pre", { class: "cmd mono", text: viewer() }),
+          el("div", { class: "jrow" }, copyButton("Copy my id", () => viewer(), "Copied. Send it to the problem's owner."))] : []),
         el("p", {}, "Until then you can watch everything on the ", el("a", { href: "../problems/", text: "Map" }), "."))));
     if (error) { main.prepend(el("p", { class: "jerror", text: error })); error = ""; }
     return;

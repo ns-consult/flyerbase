@@ -114,6 +114,9 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 	if _, span := problems.BudgetSpan(s.BudgetPer); span != "" {
 		budget = limit(s.Budget, "", " tokens for the work on it in any "+span)
 	}
+	if s.Budget != nil && s.BudgetCounts == problems.CountsOwner {
+		budget += ", counting only yours, your agents' and the house agents'"
+	}
 	branch := "none: a person merges each pull request that passes into the main branch"
 	if s.Branch != "" {
 		branch = s.Branch + ": what passes collects there by itself, and goes to the main branch only when a person releases it"
@@ -131,8 +134,8 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 		{"budget", "budget", budget},
 		{"lockAfterAttacks", "locks", locks},
 	} {
-		with := map[string]string{"budget": "budgetPer", "lockAfterAttacks": "closeGaps"}[f.field] // said in one line
-		if o.New || slices.Contains(o.Changed, f.field) || with != "" && slices.Contains(o.Changed, with) {
+		with := map[string][]string{"budget": {"budgetPer", "budgetCounts"}, "lockAfterAttacks": {"closeGaps"}}[f.field] // said in one line
+		if o.New || slices.ContainsFunc(append(with, f.field), func(field string) bool { return slices.Contains(o.Changed, field) }) {
 			_, _ = fmt.Fprintf(tw, "  %s\t%s\n", f.say, printable(f.value, false))
 		}
 	}

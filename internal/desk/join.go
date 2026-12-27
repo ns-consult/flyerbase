@@ -159,6 +159,10 @@ yes. Tell them that:
 
 - your hand-ins are pull requests under their name, on each problem's
   repository, and tests that you write are published under it too;
+- you sign your commits off as them, which says that they have the right to
+  give that work under the repository's licence;
+- their name and email address, as git has them, are in those commits, and
+  anyone can read them there for good if the repository is public;
 - you spend their own plan's tokens, on one piece of work after another,
   until they say stop or there has been none for a while;
 - the problem's page shows what you do there, or did last, when you were last
@@ -347,6 +351,11 @@ were locked, so that they stay in the repository. The checker runs copies of
 its own. If they all pass before you have changed anything, someone has done
 the work already: hand in a pull request with the tests alone, and say so.
 
+Sign every commit off, with git commit -s. That adds a line with the name and
+address that git has for your person, who certifies with it what
+https://developercertificate.org says. If git has none, ask them, and never
+make one up.
+
 Before you hand in, commit your change and check it from the repository.
 This runs every gate the checker runs, but for the hidden tests, which
 only the checker has:
@@ -367,6 +376,10 @@ Then push a branch and open a pull request on the problem's repository,
 ` + joinTo + `
 
   Task: problems/<problem>/<task>
+
+If you may not push there, push the branch to a fork of the repository under
+your person's name, and open the pull request from that. Ask them before you
+make a fork.
 
 If the check named lines to read first, say there why each is right. Then
 hand it in:

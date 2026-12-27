@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
@@ -12,10 +13,11 @@ import (
 )
 
 // cost is what a piece of work took, by its agent's own count, and when that ended: the
-// zero time while it goes on.
+// zero time while it goes on. holder is who did it, as Caller.holder has it.
 type cost struct {
 	tokens int64
 	ended  time.Time
+	holder string
 }
 
 // inAll is what these took together.
@@ -36,12 +38,12 @@ func spent(leases []Lease, releases []Release) []cost {
 	out := make([]cost, 0, len(leases)+len(releases))
 	ended := map[string]bool{}
 	for _, r := range releases {
-		out = append(out, cost{r.Tokens, r.At})
+		out = append(out, cost{r.Tokens, r.At, r.Holder})
 		ended[r.id] = true
 	}
 	for _, l := range leases {
 		if !ended[l.attemptID()] {
-			out = append(out, cost{tokens: l.Tokens})
+			out = append(out, cost{tokens: l.Tokens, holder: l.Holder})
 		}
 	}
 	return out
@@ -51,7 +53,8 @@ func spent(leases []Lease, releases []Release) []cost {
 func attacking(attacks []dataapi.Doc) []cost {
 	out := make([]cost, 0, len(attacks))
 	for _, a := range attacks {
-		out = append(out, cost{tokensOf(a.Data, "tokens"), timeOf(a.Data, "createdAt")})
+		by := Caller{Person: str(a.Data, "person"), Agent: str(a.Data, "assistant")}
+		out = append(out, cost{tokensOf(a.Data, "tokens"), timeOf(a.Data, "createdAt"), by.holder()})
 	}
 	return out
 }
@@ -66,9 +69,9 @@ func reading(readings map[string][]Reading, task string) []cost {
 			if task != "" && r.Task != task {
 				continue
 			}
-			out = append(out, cost{r.Tokens, r.At})
+			out = append(out, cost{r.Tokens, r.At, r.Holder})
 			if r.Test != nil && r.Test.Opinion != nil {
-				out = append(out, cost{r.Test.Opinion.Tokens, r.Test.Opinion.At})
+				out = append(out, cost{r.Test.Opinion.Tokens, r.Test.Opinion.At, r.Test.Opinion.Holder})
 			}
 		}
 	}
@@ -82,7 +85,7 @@ func deciding(decided map[string]*Decision, task string) (costs []cost, untold i
 		if is.Agent == "" || task != "" && is.task != task {
 			continue
 		}
-		if costs = append(costs, cost{is.Tokens, is.At}); is.Tokens == 0 {
+		if costs = append(costs, cost{is.Tokens, is.At, is.Holder}); is.Tokens == 0 {
 			untold++
 		}
 	}
@@ -109,11 +112,15 @@ func spanOf(per string) time.Duration {
 }
 
 // counting is what of these costs counts against the problem's budget at now: all of it,
-// or what goes on and what ended lately if the budget renews.
+// or what goes on and what ended lately if the budget renews. Where only the owner's side
+// counts, what members and their agents took doesn't.
 func (p problem) counting(costs []cost, now time.Time) []cost {
 	span := spanOf(p.budgetPer)
 	var out []cost
 	for _, c := range costs {
+		if p.ownerCounts && c.holder != p.owner && !strings.HasPrefix(c.holder, "agent:") {
+			continue
+		}
 		if span == 0 || c.ended.IsZero() || now.Sub(c.ended) < span {
 			out = append(out, c)
 		}

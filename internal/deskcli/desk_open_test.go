@@ -36,6 +36,8 @@ func (w *deskWorld) openTool(srv *mcp.Server) {
 			out.Changed = []string{"title", "budget"}
 		case "renews":
 			out.Changed = []string{"budgetPer"}
+		case "counts":
+			out.Changed = []string{"budgetCounts"}
 		case "closes":
 			out.Changed = []string{"closeGaps"}
 		case "same":
@@ -176,6 +178,10 @@ func TestDeskOpenAgain(t *testing.T) {
 	out, shown, err = w.run("open", "-problem", "renews", "-repo", problemRepo(t, "renews", problemYAML("renews", "  budget: 5000\n  budgetPer: week\n")), "-token-file", token, "-desk", w.desk.URL, "-yes")
 	if err != nil || out != "Changed problem renews: budgetPer.\n" || !strings.Contains(shown, "/mcp:\n  budget  5,000 tokens for the work on it in any 7 days\nThe rest stays") {
 		t.Fatalf("a budget that renews now: %q, %v, and it showed\n%s", out, err, shown)
+	}
+	out, shown, err = w.run("open", "-problem", "counts", "-repo", problemRepo(t, "counts", problemYAML("counts", "  budget: 5000\n  budgetCounts: owner\n")), "-token-file", token, "-desk", w.desk.URL, "-yes")
+	if err != nil || out != "Changed problem counts: budgetCounts.\n" || !strings.Contains(shown, "/mcp:\n  budget  5,000 tokens for all the work on it, counting only yours, your agents' and the house agents'\nThe rest stays") {
+		t.Fatalf("a budget that counts the owner's side: %q, %v, and it showed\n%s", out, err, shown)
 	}
 	out, shown, err = w.run("open", "-problem", "closes", "-repo", problemRepo(t, "closes", problemYAML("closes", "  lockAfterAttacks: 1\n  closeGaps: true\n")), "-token-file", token, "-desk", w.desk.URL, "-yes")
 	if err != nil || out != "Changed problem closes: closeGaps.\n" || !strings.Contains(shown, "/mcp:\n  locks  no person has to lock a task's tests: the problem's rules do, once an attack finds nothing that gets past them, "+

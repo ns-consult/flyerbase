@@ -164,6 +164,7 @@ func TestDeskToolsForPeople(t *testing.T) {
 	olivia := w.userToken("olivia")
 	for tool, args := range map[string][]string{
 		desk.ToolClose:   {"close", "-problem", "closing", "-task", "k1"},
+		desk.ToolMembers: {"members", "-problem", "closing"},
 		desk.ToolReject:  {"reject", "-problem", "reviewed", "-task", "v1", "-why", "no"},
 		desk.ToolApprove: {"approve", "-problem", "approving", "-take-back", "-all"},
 	} {

@@ -384,6 +384,9 @@ type problem struct {
 	// limit, and budgetPer how often that renews: "" if it doesn't.
 	budget    int64
 	budgetPer string
+	// ownerCounts says that only what the owner, their agents and the house agents take
+	// counts against the budget, and not what members do.
+	ownerCounts bool
 	// lockAfter is the most attacks on a task's tests before the problem's
 	// rules lock them, or 0 where only people do. closeGaps says that what gets
 	// past them in the last one sends them back to their writer once more.
@@ -418,6 +421,17 @@ const DefaultMaxLeases = 5
 // the status feed says it needs a person.
 const DefaultMaxAttempts = 5
 
+// triesFor is how many of a locked spec's attempts c gets, together with whoever
+// else works for the same person: half for a member, so that nobody uses up all
+// that a task has. The problem's owner, who may be the only one there, and its
+// house agents get them all.
+func (p problem) triesFor(c Caller) int {
+	if c.Person == "" || c.Person == p.owner {
+		return p.maxAttempts
+	}
+	return max(1, p.maxAttempts/2)
+}
+
 func problemOf(id string, m map[string]any) problem {
 	p := problem{id: id, owner: str(m, "owner"), members: strs(m, "members"), lockers: strs(m, "lockers"),
 		houseAgents: strs(m, "houseAgents"), maxLeases: DefaultMaxLeases, maxAttempts: DefaultMaxAttempts, branch: branchOf(m)}
@@ -432,6 +446,7 @@ func problemOf(id string, m map[string]any) problem {
 		if per := str(m, "budgetPer"); spanOf(per) > 0 {
 			p.budgetPer = per
 		}
+		p.ownerCounts = str(m, "budgetCounts") == problems.CountsOwner
 	}
 	if n, ok := m["lockAfterAttacks"].(float64); ok && n >= 1 {
 		p.lockAfter = int(n)
@@ -672,7 +687,7 @@ func (d *Desk) take(ctx context.Context, p problem, c Caller, cd candidate, held
 
 // kept counts what keeps a problem's open tasks from a caller.
 type kept struct {
-	inParts, waits, noLock, held, checking, verified, wrongSpec, attempts, tooBig, needsOther, leaving, yours int
+	inParts, waits, noLock, held, checking, verified, wrongSpec, attempts, yourTries, tooBig, needsOther, leaving, yours int
 }
 
 // why says it in a sentence's second half.
@@ -690,6 +705,7 @@ func (k kept) why(maxAttempts int) string {
 		attempts = "1 attempt"
 	}
 	of.count(k.attempts, "had its "+attempts+" and needs a new spec", "had their "+attempts+" and need a new spec")
+	of.count(k.yourTries, "is for somebody else to try now, after your tries", "are for somebody else to try now, after your tries")
 	of.count(k.tooBig, "you gave back as too big", "you gave back as too big")
 	of.count(k.needsOther, "you gave back until another task merges", "you gave back until another task merges")
 	of.count(k.leaving, "waits until its last change, which doesn't count any more, is off the branch", "wait until their last changes, which don't count any more, are off the branch")
@@ -800,8 +816,12 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 				had, last = append(had, r), latest(last, r.logged)
 			}
 		}
+		theirs := 0
 		for _, r := range p.tries(had, verdicts) {
 			cd.attempts++
+			if r.Holder == c.holder() {
+				theirs++
+			}
 			if r.Why == WhySpecSeemsWrong || r.Holder == c.holder() && r.withheld(merged) {
 				keeps = r.Why
 			}
@@ -813,6 +833,8 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			k.wrongSpec++
 		case cd.attempts >= p.maxAttempts:
 			k.attempts++
+		case theirs >= p.triesFor(c) && !cd.finished: // what passed once only has to be brought up to date
+			k.yourTries++
 		case keeps == WhyTooBig:
 			k.tooBig++
 		case keeps == WhyNeedsOtherTask:

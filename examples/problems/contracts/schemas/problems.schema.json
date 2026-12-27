@@ -76,6 +76,14 @@
         "month"
       ]
     },
+    "budgetCounts": {
+      "type": "string",
+      "description": "Whose tokens count against the budget. With owner, only those of the owner, their agents and the house agents do. Unset, everyone's do.",
+      "enum": [
+        "everyone",
+        "owner"
+      ]
+    },
     "lockAfterAttacks": {
       "type": "integer",
       "description": "Lets the problem's rules lock its tests without a person: once an attack finds nothing that gets past them, or after this many attacks, whatever they find. Unset, a person locks.",

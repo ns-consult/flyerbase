@@ -406,6 +406,8 @@ func TestProblems(t *testing.T) {
 		{"a member cannot say it", bob, update(problem("olivia"), "budgetPer"), false},
 		{"nor can the owner's own agent", agentFor("cc", "olivia", allScopes...), update(problem("olivia"), "budgetPer"), false},
 		{"nor can a house agent have it renew", houseAgent("house", 1), update(problem("olivia"), "budgetPer"), false},
+		{"the owner says whose tokens count", olivia, update(problem("olivia"), "budgetCounts"), true},
+		{"a member cannot take theirs out", bob, update(problem("olivia"), "budgetCounts"), false},
 		{"the owner lets the problem's rules lock its tests", olivia, update(problem("olivia"), "lockAfterAttacks"), true},
 		{"a locker cannot", larry, update(problem("olivia"), "lockAfterAttacks"), false},
 		{"the owner's own agent cannot", agentFor("cc", "olivia", allScopes...), update(problem("olivia"), "lockAfterAttacks"), false},
