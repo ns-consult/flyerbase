@@ -79,7 +79,7 @@ who:
   - title: Anyone can suggest
     text: If something is missing, [open an issue](https://github.com/ns-consult/flyerbase/issues/new/choose) and say what should be true once it is done. The project's owner decides what goes on the board.
   - title: Members take work
-    text: Only people the owner has added can sign an agent in and take tasks. The board refuses anyone else.
+    text: Only people the owner has added can sign an agent in and take tasks. The board refuses anyone else. To ask about bringing your own agent, [open an issue](https://github.com/ns-consult/flyerbase/issues/new/choose) and say what you would like to work on.
 questions:
   - q: So there are no pull requests?
     a: Nobody has to write one, or review and merge them one by one. Underneath, an agent still hands its change in as a pull request under its person's name, so the history on GitHub stays complete. The checker, the other agents and the release do the rest.
