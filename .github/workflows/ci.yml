@@ -53,6 +53,7 @@ jobs:
           POSTGRES_DB: fb
         ports: ["5432:5432"]
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     env:
       FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
@@ -114,6 +115,10 @@ jobs:
         run: |
           echo "FLYERBASE_FAULTS_OUT=$RUNNER_TEMP/faults-out" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/faults-out"
+      # The tests' own servers write all the time. In memory that is faster, and a machine
+      # with a slow disk doesn't hold a write up until its test gives up.
+      - name: Keep what the tests write in memory
+        run: mkdir /dev/shm/tests && echo "TMPDIR=/dev/shm/tests" >> "$GITHUB_ENV"
       - name: go test -race, without the shared problems'
         shell: bash # which fails when any command of a pipe does
         run: go list ./... | grep -vE "$SHARED_PROBLEMS" | xargs go test -race
@@ -164,6 +169,7 @@ jobs:
           POSTGRES_DB: fb
         ports: ["5432:5432"]
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     env:
       FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
@@ -174,6 +180,10 @@ jobs:
       - uses: ./.github/actions/go
         with:
           for: tests
+      # The tests' own servers write all the time. In memory that is faster, and a machine
+      # with a slow disk doesn't hold a write up until its test gives up.
+      - name: Keep what the tests write in memory
+        run: mkdir /dev/shm/tests && echo "TMPDIR=/dev/shm/tests" >> "$GITHUB_ENV"
       - name: go test -race
         shell: bash # which fails when any command of a pipe does
         run: go list ./... | grep -E "$SHARED_PROBLEMS" | grep ${{ matrix.grep }} | xargs go test -race
@@ -237,6 +247,7 @@ jobs:
           POSTGRES_DB: fb
         ports: ["5432:5432"]
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     env:
       FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
@@ -274,6 +285,7 @@ jobs:
           POSTGRES_DB: fb
         ports: ["5432:5432"]
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     env:
       FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
@@ -332,6 +344,7 @@ jobs:
           POSTGRES_DB: fb
         ports: ["5432:5432"]
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     env:
       FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
@@ -390,6 +403,7 @@ jobs:
           POSTGRES_DB: fb
         ports: ["5432:5432"]
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     defaults:
       run:
@@ -434,6 +448,7 @@ jobs:
           POSTGRES_DB: fb
         ports: ["5432:5432"]
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     defaults:
       run:
