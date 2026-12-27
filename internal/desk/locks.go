@@ -393,6 +393,10 @@ type board struct {
 	// lockAfter is the most attacks on a task's tests before the problem's
 	// rules lock them, or 0 where only people do.
 	lockAfter int
+	// wrong are the versions of tasks' tests that agents gave back as wrong, by
+	// their hash. It is only filled in where the rules need it: on a problem where
+	// a new version waits to take the place of a locked one.
+	wrong map[string]bool
 	// branch is what the problem's branch holds, if it has one.
 	branch *Branch
 	// attackers are the agents on a spec's tests right now, by its id, and
@@ -484,6 +488,13 @@ func (d *Desk) board(ctx context.Context, p problem) (*board, error) {
 	}
 	if b.branch, err = d.onBranch(ctx, p); err != nil {
 		return nil, err
+	}
+	if b.lockAfter > 0 && b.anyReplaces() {
+		releases, err := d.releases(ctx, p.id)
+		if err != nil {
+			return nil, err
+		}
+		b.calledWrong(releases)
 	}
 	return b, nil
 }

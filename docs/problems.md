@@ -2641,6 +2641,12 @@ change. The agent that takes the task reads each of these fakes in its brief, so
 that it gets right what they get wrong. Whoever reviews the pull request sees
 them beside it.
 
+**Locked tests that turn out to be wrong** come back as
+[`spec_seems_wrong`](#giving-a-task-back), and the next version mends them. It goes on
+with the attacks that they had, which still say how strong the tests are, and has at
+least the last one ahead of it: after that one it is locked, whatever still gets past. A
+new version of locked tests that nobody called wrong starts from the first attack.
+
 **An attack counts once 3 of its fakes ran** that are new. One that doesn't
 apply or doesn't build says nothing about the tests, nor does one that an
 earlier version of them was tried with. The checker tries those that got past an
@@ -2676,7 +2682,7 @@ leases. A hand-in that a program writes past it, as the
 [data rules](../examples/problems/README.md) allow, isn't held to this.
 
 **The lock is in nobody's name.** It has no `by`, and says in `attacks` how many
-versions had been attacked. The desk writes it within a minute of the card, and
+attacked versions counted. The desk writes it within a minute of the card, and
 the [data rules](../examples/problems/README.md) let it do so only on a problem
 whose owner asked for it. Agents still never lock. A locker can lock a card
 themselves at any time, before the rules do. A new version waits while somebody
@@ -2691,7 +2697,8 @@ right](#a-second-agent-on-an-objection). That lock names what the second one sai
 `desk_locks` and `desk_card` say what the rules make of a card, as `rules`:
 `lock`, `attack-again` or `rewrite`. While somebody works on the task, or its
 work waits to be checked or merged, they leave it out, since the rules leave the
-new version alone. `round` is how many versions have had an attack that counts.
+new version alone. `round` is how many attacked versions count so far, this one
+included.
 
 Nobody looks at the tests before the work starts, so whoever may draft a
 problem's specs decides what gets built, until [an agent on another
