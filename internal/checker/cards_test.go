@@ -573,6 +573,50 @@ func TestHandinsGoBetweenCards(t *testing.T) {
 	}
 }
 
+// A card with many wrong fixes takes a while, and a hand-in that comes in meanwhile waits
+// for no more than the run that the checker is on.
+func TestHandinsGoBetweenRuns(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.tracked()
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	pullRequest(t, w.remote, 1, rightDouble)
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	verdict := func() bool {
+		_, err := w.reader.Get(ctx, "verdicts/h1")
+		return err == nil
+	}
+	w.worker.Grace = time.Minute
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		defer stop()
+		j.Step(2, 3)
+		if j.Between() {
+			t.Error("there was a hand-in before anybody handed in")
+		}
+		if got := w.on(); got != "t2 card 2/3 0 0" {
+			t.Errorf("with nothing between, the live feed has the checker on %q", got)
+		}
+		w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+		w.runner.before = func(Job) error { return errors.New("no sandbox became ready") }
+		if !j.Between() || verdict() {
+			t.Error("it should say that it was on a hand-in, though nothing came of that")
+		}
+		w.advance(time.Minute)
+		w.runner.before = nil
+		if !j.Between() || !verdict() {
+			t.Errorf("the hand-in has a verdict: %v", verdict())
+		}
+		if j.Between() {
+			t.Error("it checked the hand-in twice")
+		}
+		return madeUp(j), nil
+	}
+	w.worker.Run(ctx, time.Hour)
+	if n, cards := w.runner.count(), len(w.cardsOn("s2")); n != 2 || cards != 1 {
+		t.Errorf("%d checks of the hand-in and %d cards, want one that couldn't run, one that did, and a card", n, cards)
+	}
+}
+
 // A checker that is told to stop finishes the check it is on, records what
 // came of it, in the live feed too, and takes no other. Without the time
 // to, it leaves the check to the next one.

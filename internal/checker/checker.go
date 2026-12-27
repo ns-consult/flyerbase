@@ -152,24 +152,31 @@ type retry struct {
 // run is logged and tried again later; the error is the first problem
 // that couldn't be read at all.
 func (w *Worker) Once(ctx context.Context) (int, error) {
-	work, cancel := drain.Context(ctx, w.Grace)
-	defer cancel()
 	for _, p := range w.Problems {
 		w.idle(ctx, p)
 	}
-	recorded := 0
+	_, recorded, err := w.handins(ctx)
+	return recorded, err
+}
+
+// handins is Once at a moment when the checker may be on something, and also says how
+// many it tried.
+func (w *Worker) handins(ctx context.Context) (tried, recorded int, err error) {
+	work, cancel := drain.Context(ctx, w.Grace)
+	defer cancel()
 	for _, p := range w.Problems {
 		todo, err := w.pending(ctx, p)
 		if err != nil {
-			return recorded, fmt.Errorf("problem %s: %w", p, err)
+			return tried, recorded, fmt.Errorf("problem %s: %w", p, err)
 		}
 		for _, h := range todo {
 			if ctx.Err() != nil {
-				return recorded, ctx.Err()
+				return tried, recorded, ctx.Err()
 			}
 			if !w.due(h.Path) {
 				continue
 			}
+			tried++
 			w.log().InfoContext(ctx, "checking a hand-in", "handin", h.Path, "task", str(h.Data, "task"))
 			w.says(work, p, str(h.Data, "task"), desk.ForHandin)(0, 0)
 			ok, err := w.check(work, h)
@@ -186,21 +193,23 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 			}
 		}
 	}
-	return recorded, nil
+	return tried, recorded, nil
 }
 
 // Run checks hand-ins, marks the tasks whose work has merged and writes the
 // lock cards specs wait for, every interval until ctx ends and the check it
 // is on then is done, or Grace is over. Now and then it also looks for
 // merged work that was reverted, and for pull requests that no longer merge.
-// A card takes minutes and a hand-in's check much less, so before the next
-// card come the hand-ins and merges that didn't wait for this one: agents
-// don't stand still while a whole roadmap's specs wait for their cards.
+// A card takes many minutes and a hand-in's check a few, so the hand-ins and
+// merges that come in while the checker is on a card go before its next run, if
+// Specs has them do so (SpecJob.Between), and before the next card in any case:
+// agents don't stand still while a whole roadmap's specs wait for their cards.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	var looked time.Time
-	handins := func() {
-		if n, err := w.Once(ctx); err != nil && ctx.Err() == nil {
-			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", n)
+	between := func() bool {
+		tried, recorded, err := w.handins(ctx)
+		if err != nil && ctx.Err() == nil {
+			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", recorded)
 		}
 		if n, err := w.Merged(ctx); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "looking for merged pull requests", "err", err, "marked", n)
@@ -214,10 +223,14 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 				w.log().WarnContext(ctx, "looking for pull requests that no longer merge", "err", err, "found", n)
 			}
 		}
+		return tried > 0
 	}
 	for {
-		handins()
-		if n, err := w.cards(ctx, handins); err != nil && ctx.Err() == nil {
+		for _, p := range w.Problems {
+			w.idle(ctx, p)
+		}
+		between()
+		if n, err := w.cards(ctx, between); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "writing lock cards", "err", err, "written", n)
 		}
 		select {
@@ -239,11 +252,13 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 // check couldn't run is logged and tried again later, as a hand-in is; the
 // error is the first problem that couldn't be read at all. One that stops
 // waiting for its card gets none.
-func (w *Worker) Cards(ctx context.Context) (int, error) { return w.cards(ctx, func() {}) }
+func (w *Worker) Cards(ctx context.Context) (int, error) {
+	return w.cards(ctx, func() bool { return false })
+}
 
-// cards is Cards, and calls after once it is through with a spec, before it
-// looks at what waits then.
-func (w *Worker) cards(ctx context.Context, after func()) (int, error) {
+// cards is Cards, and calls between once it is through with a spec, before it
+// looks at what waits then. A spec's check may call it too (SpecJob.Between).
+func (w *Worker) cards(ctx context.Context, between func() bool) (int, error) {
 	if w.Specs == nil {
 		return 0, nil
 	}
@@ -265,7 +280,7 @@ func (w *Worker) cards(ctx context.Context, after func()) (int, error) {
 			}
 			cw := waits[i]
 			w.log().InfoContext(ctx, "checking a spec", "spec", cw.Spec.Path, "task", str(cw.Spec.Data, "task"), "attacks", len(cw.Attacks), "earlier", len(cw.Earlier))
-			ok, err := w.card(work, p, cw)
+			ok, err := w.card(work, p, cw, between)
 			w.checked(work, p)
 			// One that another attack overtook waits for its next card
 			// already.
@@ -283,7 +298,7 @@ func (w *Worker) cards(ctx context.Context, after func()) (int, error) {
 			default:
 				w.done(cw.Spec.Path)
 			}
-			after()
+			between()
 		}
 	}
 	return written, nil
@@ -337,7 +352,7 @@ func (w *Worker) specCheck(ctx context.Context, problem string, cw desk.CardWait
 // card runs the spec check of a spec that waits for its card, and writes
 // the card. It reports false when another checker wrote the same card
 // first.
-func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait) (bool, error) {
+func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait, between func() bool) (bool, error) {
 	id, m := path.Base(cw.Spec.Path), cw.Spec.Data
 	hash, task := str(m, "hash"), str(m, "task")
 	tmp, err := os.MkdirTemp(w.TempDir, "flyerbase-checker-")
@@ -359,7 +374,7 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait) (bo
 	if err != nil {
 		return false, err
 	}
-	j := SpecJob{Spec: spec, Repo: repo.Dir, Fakes: cw.Earlier, Attacks: cw.Attacks, Step: w.says(ctx, problem, task, desk.ForCard)}
+	j := SpecJob{Spec: spec, Repo: repo.Dir, Fakes: cw.Earlier, Attacks: cw.Attacks, Step: w.says(ctx, problem, task, desk.ForCard), Between: between}
 	if j.Base, err = repo.Head(ctx); err != nil {
 		return false, err
 	}
