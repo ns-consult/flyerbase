@@ -374,7 +374,15 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait, bet
 	if err != nil {
 		return false, err
 	}
-	j := SpecJob{Spec: spec, Repo: repo.Dir, Fakes: cw.Earlier, Attacks: cw.Attacks, Step: w.says(ctx, problem, task, desk.ForCard), Between: between}
+	j := SpecJob{Spec: spec, Repo: repo.Dir, Fakes: cw.Earlier, Attacks: cw.Attacks, Step: w.says(ctx, problem, task, desk.ForCard)}
+	var one sync.Mutex
+	j.Between = func() bool { // the others that come while one is at it go on
+		if !one.TryLock() {
+			return false
+		}
+		defer one.Unlock()
+		return between()
+	}
 	if j.Base, err = repo.Head(ctx); err != nil {
 		return false, err
 	}

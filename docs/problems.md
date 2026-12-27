@@ -694,7 +694,8 @@ that head is what hand-ins are checked against.
 A card takes many minutes, and a hand-in's check a few. So the checker sees to the
 hand-ins first: before each card, and with `-runner sandbox` also between two of a
 card's pods. Then it marks what merged, and goes on with the card. So a finished
-change waits for one run of a card, and not for all the cards of a roadmap.
+change waits for one run of a card, and not for all the cards of a roadmap. With
+several pods at a time, one of them waits for that, and the others go on.
 
 The checker looks at what waits before each spec check, and every half a
 minute (`-poll`) during one. It gives a check up once the spec no longer
@@ -892,6 +893,13 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   a hand in it. Without that pod's answer the others compile everything
   themselves. The next pod runs the tests on the base, and says which ones skip
   there, so that the second run of a fake looks only at what else skips.
+- **A spec check can have several pods at work at the same time**, as many as
+  `-sandbox-at-once` or the chart's `checker.atOnce` says. Then the fakes go
+  through the gates next to each other and to the run on the base, and the card
+  comes that much sooner. It takes the same time on the nodes in all, so on a pool
+  that grows and shrinks it costs little more. What one pod can't do is left to the
+  others, such as when there is no room for it or its node goes away, and the check
+  only fails if the last one can't either. The default is one.
 - **The test binary still reports its own results.** The
   [rerun gate](#the-gates) catches a hand-in that writes them, unless its
   code finds out in the second run that the tests were changed, and how. That
@@ -955,7 +963,7 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 | `-problems` | The problems whose hand-ins to check, comma-separated. |
 | `-repository` | The repository whose pull requests are the hand-ins. `-remote` is where git fetches it from, and `-branch` (default `main`) is the branch hand-ins are checked against, where their problem names none [of its own](#a-branch-for-what-passed). |
 | `-runner` | Where checks run: `sandbox`, or `local` for local development. |
-| `-sandbox-warm-pool`, `-sandbox-namespace` | With `-runner sandbox`, the SandboxWarmPool of check executor pods to claim from, and its namespace (default: the checker's). `-sandbox-port` (default 8888) is the executor's port, `-sandbox-ready-timeout` (default 5m) how long to wait for a pod, and `-kubeconfig` the cluster outside one. |
+| `-sandbox-warm-pool`, `-sandbox-namespace` | With `-runner sandbox`, the SandboxWarmPool of check executor pods to claim from, and its namespace (default: the checker's). `-sandbox-port` (default 8888) is the executor's port, `-sandbox-ready-timeout` (default 5m) how long to wait for a pod, `-sandbox-at-once` (default 1) how many pods a spec check may have at work at the same time, and `-kubeconfig` the cluster outside one. |
 | `-protect` | A path no hand-in may change, on top of the spec's own. Repeatable. |
 | `-auth`, `-sa-token` | The Auth API and service account token that give the checker its workload token, which needs the `checker` role. |
 | `-poll`, `-retry` | How often to look for hand-ins and specs waiting for their cards, and at whether the spec it is checking still waits (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |

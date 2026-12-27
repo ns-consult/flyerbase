@@ -574,7 +574,7 @@ func TestHandinsGoBetweenCards(t *testing.T) {
 }
 
 // A card with many wrong fixes takes a while, and a hand-in that comes in meanwhile waits
-// for no more than the run that the checker is on.
+// for no more than the run that the checker is on. If several could see to it, one does.
 func TestHandinsGoBetweenRuns(t *testing.T) {
 	w, s := cardsWorld(t)
 	w.tracked()
@@ -602,7 +602,12 @@ func TestHandinsGoBetweenRuns(t *testing.T) {
 			t.Error("it should say that it was on a hand-in, though nothing came of that")
 		}
 		w.advance(time.Minute)
-		w.runner.before = nil
+		w.runner.before = func(Job) error {
+			if j.Between() {
+				t.Error("two were at the hand-ins at the same time")
+			}
+			return nil
+		}
 		if !j.Between() || !verdict() {
 			t.Errorf("the hand-in has a verdict: %v", verdict())
 		}

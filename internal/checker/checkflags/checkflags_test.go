@@ -56,6 +56,7 @@ func TestCheck(t *testing.T) {
 		{slices.Concat(pods, []string{"-sandbox-port", "0"}), "-sandbox-port 0"},
 		{slices.Concat(pods, []string{"-sandbox-port", "65536"}), "-sandbox-port 65536"},
 		{slices.Concat(pods, []string{"-sandbox-ready-timeout", "0s"}), "a positive wait"},
+		{slices.Concat(pods, []string{"-sandbox-at-once", "0"}), "-sandbox-at-once 0: want at least 1"},
 	} {
 		if _, err := parse(t, c.args...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: %v, want %q", c.args, err, c.want)
@@ -63,12 +64,12 @@ func TestCheck(t *testing.T) {
 	}
 	f, err := parse(t, slices.Concat(pods, []string{"-sandbox-port", "65535"})...)
 	want := Flags{Repo: checker.Repo{URL: "https://github.com/acme/calc", Branch: "main", Dir: filepath.Join(os.TempDir(), "flyerbase-test", "mirror")},
-		Where: "sandbox", Sandbox: sandbox.Cluster{WarmPool: "checks", Port: 65535, ReadyTimeout: 5 * time.Minute}}
+		Where: "sandbox", Sandbox: sandbox.Cluster{WarmPool: "checks", Port: 65535, ReadyTimeout: 5 * time.Minute}, AtOnce: 1}
 	if err != nil || *f != want {
 		t.Errorf("%+v, %v; want %+v", *f, err, want)
 	}
 	// Where the pods are doesn't matter to checks in this process.
-	f, err = parse(t, slices.Concat(repository, []string{"-runner", "local", "-sandbox-port", "0", "-remote", "/srv/calc.git", "-branch", "next", "-mirror", "/work/mirror"})...)
+	f, err = parse(t, slices.Concat(repository, []string{"-runner", "local", "-sandbox-port", "0", "-sandbox-at-once", "0", "-remote", "/srv/calc.git", "-branch", "next", "-mirror", "/work/mirror"})...)
 	if err != nil || f.Repo.Remote != "/srv/calc.git" || f.Repo.Branch != "next" || f.Repo.Dir != "/work/mirror" {
 		t.Errorf("%+v, %v", *f, err)
 	}
@@ -93,7 +94,7 @@ current-context: x
 func TestRunner(t *testing.T) {
 	args := []string{"-repository", "https://github.com/acme/calc", "-runner", "sandbox", "-sandbox-warm-pool", "checks",
 		"-kubeconfig", kubeconfig(t, "https://127.0.0.1:6443")}
-	f, err := parse(t, slices.Concat(args, []string{"-sandbox-namespace", "sandboxes", "-sandbox-port", "9000", "-sandbox-ready-timeout", "30s"})...)
+	f, err := parse(t, slices.Concat(args, []string{"-sandbox-namespace", "sandboxes", "-sandbox-port", "9000", "-sandbox-ready-timeout", "30s", "-sandbox-at-once", "2"})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +103,8 @@ func TestRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, ok := r.(*checker.Sandbox)
-	if !ok {
-		t.Fatalf("runner %T", r)
+	if !ok || s.AtOnce != 2 {
+		t.Fatalf("runner %T %+v", r, r)
 	}
 	if p, ok := s.Pods.(*sandbox.Claims); !ok || p.Namespace != "sandboxes" || p.WarmPool != "checks" || p.Port != 9000 ||
 		p.ReadyTimeout != 30*time.Second || p.Client == nil {

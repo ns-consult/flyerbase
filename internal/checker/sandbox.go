@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/problems"
@@ -151,6 +153,9 @@ type Sandbox struct {
 	// Dir is where what the pods of a spec check start off with is kept while it
 	// goes on, a few hundred MB: os.TempDir() by default.
 	Dir string
+	// AtOnce is how many pods a spec check may have at work at the same time: 1 by
+	// default.
+	AtOnce int
 }
 
 // Run implements Runner.
@@ -234,7 +239,7 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 	if !v.Passed {
 		return v, nil
 	}
-	req.Phase, req.RerunApart, req.PullRequest, req.Skipped, req.SkipAnyway = PhaseRerun, false, false, v.Skipped, b.skips
+	req.Phase, req.RerunApart, req.PullRequest, req.Skipped, req.SkipAnyway = PhaseRerun, false, false, v.Skipped, b.skips.known()
 	timeout := spec.Timeout
 	if len(v.Skipped) > 0 {
 		timeout *= 2 // those run on the base before
@@ -291,33 +296,44 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 	if err != nil {
 		return nil, err
 	}
-	step := func(n int) {
+	var done atomic.Int32
+	tell := func() {
 		if j.Step != nil {
-			j.Step(n, 1+len(fakes))
+			j.Step(1+int(done.Load()), 1+len(fakes))
 		}
 	}
-	between := func() bool { return j.Between != nil && j.Between() }
-	step(1)
+	tell()
 	b.built = s.build(ctx, j.Spec, b, len(fakes))
 	defer b.built.remove()
-	if between() {
-		step(1)
+	b.skips = &skips{}
+	var card *problems.Card
+	base := func(ctx context.Context) error {
+		// The tests run once more, made to fail. All of that can come twice: packages that
+		// don't build with the locked tests run without them too.
+		res, err := s.call(ctx, 2*time.Duration(runs+1)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files, b.built)
+		if err != nil {
+			return err
+		}
+		card = res.Card
+		b.skips.are(res.Skips)
+		return nil
 	}
-	// The tests run once more, made to fail. All of that can come twice: packages that
-	// don't build with the locked tests run without them too.
-	res, err := s.call(ctx, 2*time.Duration(runs+1)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files, b.built)
-	if err != nil {
+	tries, verdicts := s.tries(j.Spec, b, fakes)
+	all := append([]func(context.Context) error{base}, tries...)
+	if j.Between != nil {
+		for i, run := range all {
+			all[i] = func(ctx context.Context) error {
+				if j.Between() {
+					tell()
+				}
+				return run(ctx)
+			}
+		}
+	}
+	if err := each(ctx, s.AtOnce, all, func(n int) { done.Store(int32(n)); tell() }); err != nil {
 		return nil, err
 	}
-	b.skips = res.Skips
-	verdicts, err := s.tryFakes(ctx, j.Spec, b, fakes, func(i int) {
-		between()
-		step(2 + i)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return problems.Checker{Git: s.Git}.FinishCard(ctx, in, res.Card, verdicts)
+	return problems.Checker{Git: s.Git}.FinishCard(ctx, in, card, verdicts)
 }
 
 // TryFakes implements FakeRunner: each fake goes through the gates in a
@@ -333,7 +349,11 @@ func (s *Sandbox) TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict,
 	}
 	b.built = s.build(ctx, j.Spec, b, len(fakes))
 	defer b.built.remove()
-	return s.tryFakes(ctx, j.Spec, b, fakes, func(int) {})
+	tries, verdicts := s.tries(j.Spec, b, fakes)
+	if err := each(ctx, s.AtOnce, tries, func(int) {}); err != nil {
+		return nil, err
+	}
+	return verdicts, nil
 }
 
 // specBase is what every pod of a spec check gets: the base commit, packed,
@@ -346,7 +366,29 @@ type specBase struct {
 	files  map[string][]byte
 	spec   string
 	built  *compiled
-	skips  []problems.PackageTests
+	skips  *skips
+}
+
+// skips are the tests that skip on the base, once the pod that ran them there has said so. A
+// nil one knows of none.
+type skips struct {
+	mu    sync.Mutex
+	tests []problems.PackageTests
+}
+
+func (s *skips) are(tests []problems.PackageTests) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tests = tests
+}
+
+func (s *skips) known() []problems.PackageTests {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tests
 }
 
 func (s *Sandbox) specBase(ctx context.Context, j SpecJob) (specBase, error) {
@@ -364,19 +406,21 @@ func (s *Sandbox) specBase(ctx context.Context, j SpecJob) (specBase, error) {
 	return b, nil
 }
 
-// tryFakes runs each fake in pods of its own, and calls before with its
-// index first.
-func (s *Sandbox) tryFakes(ctx context.Context, spec problems.Loaded, b specBase, fakes []problems.Fake, before func(i int)) ([]*problems.Verdict, error) {
-	verdicts := make([]*problems.Verdict, len(fakes))
+// tries has each fake go through the gates in pods of its own, and the verdicts are there
+// once all of them are done.
+func (s *Sandbox) tries(spec problems.Loaded, b specBase, fakes []problems.Fake) (tries []func(context.Context) error, verdicts []*problems.Verdict) {
+	verdicts = make([]*problems.Verdict, len(fakes))
 	for i, fk := range fakes {
-		before(i)
-		v, err := s.gates(ctx, spec, b, fk.Patch, request{})
-		if err != nil {
-			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
-		}
-		verdicts[i] = v
+		tries = append(tries, func(ctx context.Context) error {
+			v, err := s.gates(ctx, spec, b, fk.Patch, request{})
+			if err != nil {
+				return fmt.Errorf("fake %s: %w", fk.Label(), err)
+			}
+			verdicts[i] = v
+			return nil
+		})
 	}
-	return verdicts, nil
+	return tries, verdicts
 }
 
 // compiled is what a build phase's pod compiled: the entries of its build

@@ -831,7 +831,7 @@ func TestSandboxGivesWay(t *testing.T) {
 	for _, c := range []struct {
 		does  bool
 		steps []int
-	}{{false, []int{1, 2, 3}}, {true, []int{1, 1, 2, 3}}} {
+	}{{false, []int{1, 2, 3}}, {true, []int{1, 1, 2, 2, 3, 3}}} {
 		p, j := &pods{t: t}, specJob(t)
 		var steps, claimed []int
 		j.Step = func(step, _ int) { steps = append(steps, step) }

@@ -102,6 +102,7 @@ spec:
             - -runner=sandbox
             - -sandbox-warm-pool={{ $pool }}
             - -sandbox-namespace={{ .Release.Namespace }}
+            - -sandbox-at-once={{ int64 .Values.checker.atOnce }}
             - -sandbox-ready-timeout={{ .Values.checker.readyTimeout }}
             - -poll={{ .Values.checker.poll }}
             - -grace={{ int64 .Values.checker.graceSeconds }}s
