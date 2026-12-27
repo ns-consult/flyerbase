@@ -39,6 +39,10 @@ const (
 	// WriteWithin is how long a task waits for an agent to write its tests
 	// before it needs a person who sends one.
 	WriteWithin = 15 * time.Minute
+	// WriterStays is how long an agent that wrote tests for a problem may come and
+	// write more of them after it was last at the desk. It makes a change on its own
+	// machine meanwhile, or gets one ready.
+	WriterStays = time.Hour
 	// maxReturns is how many locked versions of a task's tests a writer gets
 	// back from those who tried them. After another, a person has a look: new
 	// tests alone don't seem to help.
@@ -379,6 +383,22 @@ func (b *board) writersTurn(ts *TaskStatus, needs []Attention, tries, writes []R
 		rest = append(rest, a)
 	}
 	return rest
+}
+
+// wroteTests are the agents that wrote tests of one of the problem's tasks and were at the
+// desk not long before now, so they may well write some again.
+func (b *board) wroteTests(p problem, ps []presence, now time.Time) []seat {
+	wrote := map[string]bool{}
+	for _, spec := range b.specs {
+		wrote[str(spec.Data, "agent")] = true
+	}
+	var out []seat
+	for _, a := range ps {
+		if wrote[a.agent] && now.Sub(a.seen) < WriterStays && p.writes(a.caller()) == nil {
+			out = append(out, seat{a.holder, a.agent})
+		}
+	}
+	return out
 }
 
 // stuck says that another writer can't help a task, and what a person has to do
