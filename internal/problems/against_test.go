@@ -265,7 +265,7 @@ func TestFinishCardAgainst(t *testing.T) {
 		t.Errorf("steps %v", steps)
 	}
 	c := Checker{TempDir: t.TempDir()}
-	base, err := c.SpecBase(context.Background(), in)
+	base, _, err := c.SpecBase(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
 	}

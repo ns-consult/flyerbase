@@ -603,6 +603,48 @@ func TestCheckApply(t *testing.T) {
 	}
 }
 
+// A checkout goes to Work, so that go finds what it compiled there before. A
+// second one beside it can't, and goes where they all go without Work.
+func TestCheckoutAtWork(t *testing.T) {
+	f := newFixture(t, fixtureTask(), nil)
+	tmp, at := t.TempDir(), filepath.Join(t.TempDir(), "src")
+	c := Checker{Work: at}
+	for range 2 { // once the first is gone, the place is free again
+		first, gone, err := c.checkout(t.Context(), f.repo, "HEAD", tmp)
+		if err != nil || first != at {
+			t.Fatalf("the first checkout is at %s (%v), want %s", first, err, at)
+		}
+		second, alsoGone, err := c.checkout(t.Context(), f.repo, "HEAD", tmp)
+		if err != nil || second != filepath.Join(tmp, "work") {
+			t.Fatalf("a second checkout is at %s (%v), want one in %s", second, err, tmp)
+		}
+		for _, work := range []string{first, second} {
+			if b, err := os.ReadFile(filepath.Join(work, "calc", "calc.go")); err != nil || string(b) != brokenCalc {
+				t.Errorf("the checkout at %s has %q (%v)", work, b, err)
+			}
+		}
+		gone()
+		alsoGone()
+		for _, work := range []string{first, second} {
+			if _, err := os.Lstat(work); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the checkout at %s is still there: %v", work, err)
+			}
+		}
+	}
+	// What stands there is somebody's, and stays.
+	if err := os.WriteFile(at, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if work, gone, err := c.checkout(t.Context(), f.repo, "HEAD", tmp); err != nil || work == at {
+		t.Errorf("with a file at Work, the checkout is at %s (%v)", work, err)
+	} else {
+		gone()
+	}
+	if b, err := os.ReadFile(at); err != nil || string(b) != "mine" {
+		t.Errorf("the file at Work is %q now (%v)", b, err)
+	}
+}
+
 // Checks that run at once in one repository share its list of worktrees,
 // and git can drop one from it that another check is only just adding. A
 // check tries again then, and never prunes the list, which would do that to

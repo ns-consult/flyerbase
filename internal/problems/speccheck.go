@@ -264,14 +264,14 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 		return nil, err
 	}
 	in.step(1, 1+len(fakes))
-	base, err := c.SpecBase(ctx, in)
+	base, skips, err := c.SpecBase(ctx, in)
 	if err != nil {
 		return nil, err
 	}
 	verdicts := make([]*Verdict, len(fakes))
 	for i, fk := range fakes {
 		in.step(2+i, 1+len(fakes))
-		if verdicts[i], err = c.Check(ctx, Input{Spec: in.Spec, Repo: in.Repo, Base: base.Base, Patch: fk.Patch, Runner: in.Runner}); err != nil {
+		if verdicts[i], err = c.Check(ctx, Input{Spec: in.Spec, Repo: in.Repo, Base: base.Base, Patch: fk.Patch, Runner: in.Runner, SkipAnyway: skips}); err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
 		}
 	}
@@ -321,15 +321,17 @@ func (in SpecInput) andAgainst(fakes []Fake) []Fake {
 // the base, with the locked tests in and no hand-in, and returns a card
 // with the runs, the clauses and what they found. No fake's code runs, so
 // the card has no fakes, lock assistants, risk or findings of theirs:
-// FinishCard adds those. It ignores in.Fakes and in.Attacks.
-func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
+// FinishCard adds those. It ignores in.Fakes and in.Attacks. With the card
+// come the tests that skipped in every run, for the check of each fake
+// (Input.SkipAnyway).
+func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, []PackageTests, error) {
 	now := c.Now
 	if now == nil {
 		now = time.Now
 	}
 	runs, err := in.RunCount()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	s := in.Spec.Spec
 	card := &Card{
@@ -340,54 +342,54 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	defer func() { card.Finished = now().UTC() }()
 	locked, digests, err := in.Spec.lockedFiles()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	card.Spec = SpecDigest{SHA256: in.Spec.SHA256, Tests: digests}
 
 	tmp, err := os.MkdirTemp(c.TempDir, "flyerbase-spec-check-")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	repo := firstOf(in.Repo, ".")
 	base := firstOf(in.Base, s.Base, "HEAD")
 	if card.Base, err = c.commit(ctx, repo, base); err != nil {
-		return nil, fmt.Errorf("base %s: %w", base, err)
+		return nil, nil, fmt.Errorf("base %s: %w", base, err)
 	}
 	c, genv, err := c.goFor(ctx, repo, card.Base, tmp)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	card.Runner.Go = genv.GOVERSION
 
 	work, done, err := c.checkout(ctx, repo, card.Base, tmp)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer done()
 	// As for a hand-in: where go can't load the base, every test would look
 	// broken, and that isn't the spec's fault.
 	if _, err := c.baseLoads(ctx, work, tmp, genv, testPackages(in.Spec)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := writeLocked(work, in.Spec, locked); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	before, err := c.readTree(ctx, work, in.Spec.lockedPaths()...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	b := baseRuns{spec: in.Spec, locked: in.Spec.lockedTests()}
 	for range runs {
 		o, err := c.goTest(ctx, in.Spec, work, tmp, genv, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		b.runs = append(b.runs, o)
 	}
 	marked, err := c.goTest(ctx, in.Spec, work, tmp, genv, newMarks())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var findings []Finding
 	card.Tests, findings = b.mustPass()
@@ -401,18 +403,19 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	if changed := before.changed(work); len(changed) > 0 {
 		findings = append(findings, changesFiles(changed))
 	}
+	skips := b.skips()
 	if pkgs := b.unbuilt(); len(pkgs) > 0 {
-		own, err := c.ownTests(ctx, in.Spec, work, tmp, genv, runs, pkgs)
+		own, theirs, err := c.ownTests(ctx, in.Spec, work, tmp, genv, runs, pkgs)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		findings = append(findings, own...)
+		findings, skips = append(findings, own...), append(skips, theirs...)
 	}
 	var more []Finding
 	card.Clauses, more = mapClauses(s.Brief.DoneWhen, card.Tests)
 	findings = append(findings, more...)
 	card.Findings = findings
-	return card, nil
+	return card, skips, nil
 }
 
 // neverRan adds to found the must-pass tests that never ran, neither on the base nor
@@ -472,13 +475,14 @@ func changesFiles(changed []string) Finding {
 // ownTests finds what keeps every hand-in from passing among the tests that the
 // repository itself has in pkgs. The locked tests there need what the task adds, so
 // the packages don't build with them, and nothing else in them ran. It takes the
-// locked tests out of work, and runs pkgs the way the base has them.
-func (c Checker) ownTests(ctx context.Context, spec Loaded, work, tmp string, genv goEnvVars, runs int, pkgs []string) ([]Finding, error) {
+// locked tests out of work, and runs pkgs the way the base has them. It
+// gives back the tests that skipped in every run too.
+func (c Checker) ownTests(ctx context.Context, spec Loaded, work, tmp string, genv goEnvVars, runs int, pkgs []string) ([]Finding, []PackageTests, error) {
 	b := baseRuns{spec: spec, locked: spec.lockedTests(), alone: true}
 	for _, p := range spec.lockedPaths() {
 		was, err := c.fileAt(ctx, work, "HEAD", p)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		name := filepath.Join(work, filepath.FromSlash(p))
 		if was.gone {
@@ -487,7 +491,7 @@ func (c Checker) ownTests(ctx context.Context, spec Loaded, work, tmp string, ge
 			err = writeInside(work, p, was.content)
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// The locked file changes these, or leaves them out.
 		for _, test := range testsIn(name) {
@@ -496,41 +500,41 @@ func (c Checker) ownTests(ctx context.Context, spec Loaded, work, tmp string, ge
 	}
 	env, err := c.testEnv(genv, tmp)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	mod, err := moduleAt(work)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	has := declaredTests(c.testFiles(ctx, work, env, pkgs))
 	if pkgs = slices.DeleteFunc(pkgs, func(p string) bool { return len(has[importPath(mod, p)]) == 0 }); len(pkgs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	before, err := c.readTree(ctx, work)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	run := testsToRun{pkgs: pkgs, timeout: spec.Timeout}
 	for range runs {
 		o, err := c.runTests(ctx, work, tmp, genv, run)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		b.runs = append(b.runs, o)
 		if slices.ContainsFunc(b.packages(), func(ip string) bool { return stuck(pkgState(o.run.pkgs[ip])) }) {
-			return b.others(), nil // that takes the whole timeout, and once is enough
+			return b.others(), nil, nil // that takes the whole timeout, and once is enough
 		}
 	}
 	run.marks = newMarks()
 	marked, err := c.runTests(ctx, work, tmp, genv, run)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	findings := append(b.others(), b.differ(marked)...)
 	if changed := before.changed(work); len(changed) > 0 {
 		findings = append(findings, changesFiles(changed))
 	}
-	return findings, nil
+	return findings, b.skips(), nil
 }
 
 // laterFindings are the kinds of finding only FinishCard makes.
@@ -884,6 +888,18 @@ func rerunDiffers(subject, what string) Finding {
 	return Finding{Kind: FindRerunDiffers, Blocks: true, Subject: subject,
 		Detail: what + " when the checker made every test fail as its last step. It runs the tests of a hand-in that way too, so none could pass.",
 		Fix:    "Take out what makes it differ: luck, or a second process of the test binary that gets all of go test's own flags."}
+}
+
+// skips lists the tests that skipped in every run, by package.
+func (b baseRuns) skips() []PackageTests {
+	var out []PackageTests
+	for _, ip := range b.packages() {
+		names := slices.DeleteFunc(b.runs[0].run.pkgs[ip].skipped(), func(name string) bool { return !same(b.results(ip, name)) })
+		if len(names) > 0 {
+			out = append(out, PackageTests{Package: relPackage(b.mod(), ip), Tests: names})
+		}
+	}
+	return out
 }
 
 // packages lists every package any run tested or declared, sorted.

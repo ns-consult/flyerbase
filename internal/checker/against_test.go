@@ -331,7 +331,7 @@ func TestSandboxRunsTheChange(t *testing.T) {
 	for _, pd := range p.claimed() {
 		phases = append(phases, pd.phase)
 	}
-	if want := []string{PhaseSpec, PhaseGates, PhaseGates}; !slices.Equal(phases, want) {
+	if want := []string{PhaseBuild, PhaseSpec, PhaseGates, PhaseGates}; !slices.Equal(phases, want) {
 		t.Fatalf("pods for %v, want %v", phases, want)
 	}
 }

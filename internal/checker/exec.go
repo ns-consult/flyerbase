@@ -35,7 +35,7 @@ const DefaultMaxJob = 512 << 20
 // check before it is discarded.
 type Exec struct {
 	Dir string
-	// Checker runs the check. Its TempDir is set for each check.
+	// Checker runs the check. Its TempDir and Work are set for each check.
 	Checker problems.Checker
 	// MaxJob caps a request's body, in bytes; 0 means DefaultMaxJob.
 	MaxJob int64
@@ -47,6 +47,11 @@ type Exec struct {
 	mu   sync.Mutex
 	warm bool // GoCache has been started off
 }
+
+// workDir is where in Dir a check has its checkout. Go's build cache goes by a
+// package's directory too, so what one executor compiled is of use to another
+// one with the same Dir (PhaseBuild).
+const workDir = "src"
 
 // Handler serves the executor's API.
 func (e *Exec) Handler() http.Handler {
@@ -85,7 +90,7 @@ func (e *Exec) serveCheck(w http.ResponseWriter, req *http.Request) {
 		limit = DefaultMaxJob
 	}
 	in := filepath.Join(dir, "in")
-	job, err := readJob(http.MaxBytesReader(w, req.Body, limit), in)
+	job, err := readJob(http.MaxBytesReader(w, req.Body, limit), in, e.GoCache)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, response{Error: err.Error()})
 		return
@@ -99,7 +104,15 @@ func (e *Exec) serveCheck(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, response{Error: msg, Kind: kindOf(err)})
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	if job.Phase != PhaseBuild {
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-tar")
+	if err := packBuildCache(w, e.GoCache); err != nil {
+		slog.WarnContext(req.Context(), "send what was compiled", "err", err)
+		panic(http.ErrAbortHandler) // half of it may have gone out, and looks whole otherwise
+	}
 }
 
 func kindOf(err error) string {
@@ -126,20 +139,26 @@ func (e *Exec) check(ctx context.Context, dir, in string, job request) (response
 		return response{}, err
 	}
 	c := e.Checker
-	c.TempDir = filepath.Join(dir, "tmp")
+	c.TempDir, c.Work = filepath.Join(dir, "tmp"), filepath.Join(e.Dir, workDir)
 	if err := os.Mkdir(c.TempDir, 0o700); err != nil {
 		return response{}, err
 	}
+	if job.Phase == PhaseBuild {
+		if e.GoCache == "" {
+			return response{}, errors.New("this executor doesn't know where go's build cache is")
+		}
+		return response{}, c.Compile(ctx, problems.SpecInput{Spec: spec, Repo: repo, Base: job.Base})
+	}
 	if job.Phase == PhaseSpec {
-		card, err := c.SpecBase(ctx, problems.SpecInput{Spec: spec, Repo: repo, Base: job.Base, Runs: job.Runs, Runner: "sandbox"})
-		return response{Card: card}, err
+		card, skips, err := c.SpecBase(ctx, problems.SpecInput{Spec: spec, Repo: repo, Base: job.Base, Runs: job.Runs, Runner: "sandbox"})
+		return response{Card: card, Skips: skips}, err
 	}
 	patch, err := os.ReadFile(filepath.Join(in, entryPatch))
 	if err != nil {
 		return response{}, err
 	}
 	input := problems.Input{Spec: spec, Repo: repo, Base: job.Base, Patch: patch, PullRequest: job.PullRequest, Runner: "sandbox",
-		Protected: job.Protected, RerunApart: job.RerunApart}
+		Protected: job.Protected, RerunApart: job.RerunApart, SkipAnyway: job.SkipAnyway}
 	switch job.Phase {
 	case PhaseGates:
 		v, err := c.Check(ctx, input)
@@ -162,9 +181,10 @@ func (e *Exec) check(ctx context.Context, dir, in string, job request) (response
 
 var commitRE = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
-// readJob writes a check's tar stream into in and returns its job.json.
-// Only the entries a check has are taken, as regular files, each once.
-func readJob(r io.Reader, in string) (request, error) {
+// readJob writes a check's tar stream into in, but for what is for go's build
+// cache, which goes there, and returns its job.json. Only the entries a check has
+// are taken, as regular files, each once.
+func readJob(r io.Reader, in, cache string) (request, error) {
 	var job request
 	seen := map[string]bool{}
 	tr := tar.NewReader(r)
@@ -183,13 +203,19 @@ func readJob(r io.Reader, in string) (request, error) {
 			return request{}, fmt.Errorf("%w: %s is not a regular file", errJob, name)
 		case !filepath.IsLocal(filepath.FromSlash(name)) || path.Clean(name) != name:
 			return request{}, fmt.Errorf("%w: entry %q", errJob, name)
-		case name != entryJob && name != entryPack && name != entryPatch && top != dirSpec && top != dirHoldout,
-			top == name && (top == dirSpec || top == dirHoldout):
+		case name != entryJob && name != entryPack && name != entryPatch && top != dirSpec && top != dirHoldout && (top != dirCache || cache == ""),
+			top == name && (top == dirSpec || top == dirHoldout || top == dirCache):
 			return request{}, fmt.Errorf("%w: a check has no entry %s", errJob, name)
 		case seen[name]:
 			return request{}, fmt.Errorf("%w: %s comes twice", errJob, name)
 		}
 		seen[name] = true
+		if top == dirCache {
+			if err := addToBuildCache(cache, strings.TrimPrefix(name, dirCache+"/"), tr); err != nil {
+				return request{}, fmt.Errorf("%w: %s: %w", errJob, name, err)
+			}
+			continue
+		}
 		if name == entryJob {
 			dec := json.NewDecoder(io.LimitReader(tr, 1<<20))
 			dec.DisallowUnknownFields()
@@ -218,25 +244,26 @@ func readJob(r io.Reader, in string) (request, error) {
 }
 
 // phases are the ones the executor knows.
-var phases = []string{PhaseGates, PhaseRerun, PhaseHoldout, PhaseCoverage, PhaseSpec}
+var phases = []string{PhaseGates, PhaseRerun, PhaseHoldout, PhaseCoverage, PhaseBuild, PhaseSpec}
 
 // valid checks job.json against the entries that came with it. Only the
 // holdout phase gets a holdout file at all, so no other pod ever holds
-// hidden tests, and the spec phase gets no hand-in.
+// hidden tests, and the phases that look at a spec's base get no hand-in.
 func (job request) valid(seen map[string]bool) error {
 	holdout := false
 	for name := range seen {
 		holdout = holdout || strings.HasPrefix(name, dirHoldout+"/")
 	}
+	base := job.Phase == PhaseBuild || job.Phase == PhaseSpec
 	switch {
 	case !seen[entryJob] || !seen[entryPack]:
 		return fmt.Errorf("%w: a check needs %s and %s", errJob, entryJob, entryPack)
 	case !slices.Contains(phases, job.Phase):
 		return fmt.Errorf("%w: phase %q: want one of %s", errJob, job.Phase, strings.Join(phases, ", "))
-	case job.Phase != PhaseSpec && !seen[entryPatch]:
+	case !base && !seen[entryPatch]:
 		return fmt.Errorf("%w: the %s phase needs %s", errJob, job.Phase, entryPatch)
-	case job.Phase == PhaseSpec && seen[entryPatch]:
-		return fmt.Errorf("%w: the spec phase checks no hand-in", errJob)
+	case base && seen[entryPatch]:
+		return fmt.Errorf("%w: the %s phase checks no hand-in", errJob, job.Phase)
 	case !commitRE.MatchString(job.Base):
 		return fmt.Errorf("%w: base %q is not a commit id", errJob, job.Base)
 	case !strings.HasPrefix(job.Spec, dirSpec+"/") || !seen[job.Spec]:
@@ -251,7 +278,7 @@ func (job request) valid(seen map[string]bool) error {
 		return fmt.Errorf("%w: only the gates phase leaves the second run out", errJob)
 	case job.Phase != PhaseGates && job.PullRequest:
 		return fmt.Errorf("%w: only the gates phase takes a pull request", errJob)
-	case job.Phase != PhaseRerun && len(job.Skipped) > 0:
+	case job.Phase != PhaseRerun && len(job.Skipped)+len(job.SkipAnyway) > 0:
 		return fmt.Errorf("%w: only the rerun phase takes skipped tests", errJob)
 	}
 	return nil

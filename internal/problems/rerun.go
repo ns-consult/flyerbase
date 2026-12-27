@@ -137,7 +137,7 @@ func (c Checker) secondRun(ctx context.Context, in Input, skipped []PackageTests
 // say. A locked test isn't one of them: the base may not have it, or another
 // version of it.
 func (c Checker) newlySkipped(ctx context.Context, in Input, skipped []PackageTests, base, tmp string, genv goEnvVars) ([]TestResult, error) {
-	if len(skipped) == 0 {
+	if skipped = notAmong(skipped, in.SkipAnyway); len(skipped) == 0 {
 		return nil, nil
 	}
 	dir := filepath.Join(tmp, "without")
@@ -194,6 +194,24 @@ func (c Checker) newlySkipped(ctx context.Context, in Input, skipped []PackageTe
 		result, _ := resultOf(o.run.pkgs[importPath(mod, r.Package)], r.Test)
 		return result != "pass" && result != "fail"
 	}), nil
+}
+
+// notAmong are those of tests that known doesn't have.
+func notAmong(tests, known []PackageTests) []PackageTests {
+	has := map[string]bool{}
+	for _, k := range known {
+		for _, name := range k.Tests {
+			has[k.Package+" "+name] = true
+		}
+	}
+	var out []PackageTests
+	for _, t := range tests {
+		names := slices.DeleteFunc(slices.Clone(t.Tests), func(name string) bool { return has[t.Package+" "+name] })
+		if len(names) > 0 {
+			out = append(out, PackageTests{Package: t.Package, Tests: names})
+		}
+	}
+	return out
 }
 
 // onlyTests is go test's -run pattern for these top-level tests, with all

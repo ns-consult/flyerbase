@@ -1,6 +1,10 @@
 package checker
 
 import (
+	"archive/tar"
+	"bytes"
+	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -10,6 +14,18 @@ import (
 	"testing"
 	"time"
 )
+
+// compiles reports whether go compiles anything in src to build pkg with that cache.
+func compiles(t *testing.T, src, cache, pkg string) bool {
+	t.Helper()
+	cmd := exec.Command("go", "build", "-x", pkg)
+	cmd.Dir, cmd.Env = src, append(os.Environ(), "GOCACHE="+cache, "GOFLAGS=", "GOWORK=off")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return strings.Contains(string(out), "/compile")
+}
 
 // With a warm cache go compiles nothing that is in it, however old it is
 // and whatever else was built first. What it does compile goes to its own
@@ -22,13 +38,7 @@ func TestLinkBuildCache(t *testing.T) {
 	writeFile(t, src, "two/two.go", "package two\n\nfunc Two() int { return 2 }\n")
 	compiles := func(cache, pkg string) bool {
 		t.Helper()
-		cmd := exec.Command("go", "build", "-x", pkg)
-		cmd.Dir, cmd.Env = src, append(os.Environ(), "GOCACHE="+cache, "GOFLAGS=", "GOWORK=off")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%v\n%s", err, out)
-		}
-		return strings.Contains(string(out), "/compile")
+		return compiles(t, src, cache, pkg)
 	}
 	files := func() []string {
 		t.Helper()
@@ -111,4 +121,69 @@ func TestExecWarmCache(t *testing.T) {
 		t.Error("the second check started the cache off again")
 	}
 	ask(&Exec{Dir: t.TempDir(), WarmCache: filepath.Join(warm, "nowhere"), GoCache: t.TempDir()})
+}
+
+// What go compiled with one check's cache, go takes from another's once it is there. The
+// links that both of them have to the warm one don't go along.
+func TestPackBuildCache(t *testing.T) {
+	t.Parallel()
+	src, warm, one, two := t.TempDir(), filepath.Join(t.TempDir(), "warm"), t.TempDir(), t.TempDir()
+	writeFile(t, src, "go.mod", "module example.com/p\n\ngo 1.27\n")
+	writeFile(t, src, "base/base.go", "package base\n\nfunc One() int { return 1 }\n")
+	writeFile(t, src, "more/more.go", "package more\n\nimport \"example.com/p/base\"\n\nfunc Two() int { return 2 * base.One() }\n")
+	compiles(t, src, warm, "./base")
+	for _, dir := range []string{one, two} {
+		if _, err := LinkBuildCache(warm, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !compiles(t, src, one, "./more") {
+		t.Fatal("nothing was left to compile")
+	}
+	var packed bytes.Buffer
+	if err := packBuildCache(&packed, one); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for tr := tar.NewReader(&packed); ; {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, ok := strings.CutPrefix(hdr.Name, dirCache+"/")
+		if _, err := os.Stat(filepath.Join(warm, name)); !ok || err == nil {
+			t.Errorf("%s went along (%v)", hdr.Name, err)
+		}
+		if err := addToBuildCache(two, name, tr); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 || compiles(t, src, two, "./more") {
+		t.Errorf("with %d entries of the other cache, go compiled the package again", len(names))
+	}
+
+	// An entry that is there stays, and nothing else gets in.
+	p := filepath.Join(two, filepath.FromSlash(names[0]))
+	was, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := addToBuildCache(two, names[0], strings.NewReader("other")); err != nil {
+		t.Errorf("an entry that is there: %v", err)
+	}
+	if now, err := os.ReadFile(p); err != nil || !bytes.Equal(now, was) {
+		t.Errorf("it changed (%v)", err)
+	}
+	for _, name := range []string{"trim.txt", "../x", names[0] + "x", "ab/../" + names[0], strings.ToUpper(names[0])} {
+		if err := addToBuildCache(two, name, strings.NewReader("x")); err == nil || !strings.Contains(err.Error(), "has no entry") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := packBuildCache(io.Discard, filepath.Join(src, "nowhere")); err == nil {
+		t.Error("a cache that isn't there should be an error")
+	}
 }
