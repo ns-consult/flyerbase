@@ -23,7 +23,7 @@ const usage = `usage: flyerbase <command>
   repair      correct the writes a bad function revision made (flyerbase repair -h)
   config      publish, inspect and roll back flag sets (flyerbase config -h)
   hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)
-  users       import users from a Firebase Auth export (flyerbase users -h)
+  users       look people up, block them, set their roles, import them from Firebase (flyerbase users -h)
   desk        sign your own agent in to a shared problems desk, and work its tasks (flyerbase desk -h)
   bench       measure a database's write throughput over the Data API (flyerbase bench writes -h)
   storage     register objects copied into the store (flyerbase storage -h)
