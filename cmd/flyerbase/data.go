@@ -345,6 +345,9 @@ func (c dataClient) list(ctx context.Context, w io.Writer, q dataQuery, limit in
 		if err := dataDecode(b, &page); err != nil || page.Documents == nil || slices.ContainsFunc(page.Documents, func(d dataDoc) bool { return !d.valid() }) {
 			return nil, fmt.Errorf("the answer from %s isn't a list of documents. Is that the Data API's address?", c.base.Redacted())
 		}
+		if limit > 0 { // no more than that, whatever the answer has
+			page.Documents = page.Documents[:min(len(page.Documents), limit-printed)]
+		}
 		var out bytes.Buffer
 		for _, d := range page.Documents {
 			if whole {
