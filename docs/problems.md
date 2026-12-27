@@ -435,7 +435,9 @@ process whose tests pass as ever, unless it hands on all of go test's own
 flags.
 
 must-pass and keep-passing read one `go test -json` run of all tests, must-pass
-one more of its own tests before that, and rerun another of all. Each runs in a
+one more of its own tests before that, and rerun another of all. Of a package's
+tests that call `t.Parallel`, four run at a time (`-parallel 4`), however many
+processors there are, since such tests mostly wait. Each run has a
 scrubbed environment: `HOME` and `TMPDIR` point into the
 check's own directory, nothing from your environment reaches the tests except
 `PATH`, the locale, `TZ` and the C compilers, and modules come only from the

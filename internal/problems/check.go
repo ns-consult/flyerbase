@@ -27,6 +27,11 @@ import (
 // the spec's timeout for running them.
 const buildAllowance = 10 * time.Minute
 
+// atOnce is how many of a package's tests that may run beside others (t.Parallel) do so. By
+// itself go has as many as there are processors, and the pods of the platform's checker have
+// two. But such tests mostly wait for something, so four of them take about half as long.
+const atOnce = 4
+
 // Checker checks hand-ins with the host's git and go.
 type Checker struct {
 	// Git and Go are the binaries to run: "git" and "go" from PATH by
@@ -627,7 +632,7 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 	limit := r.timeout + buildAllowance
 	rctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	args := []string{"test", "-json", "-count=1", "-timeout", r.timeout.String()}
+	args := []string{"test", "-json", "-count=1", "-parallel", strconv.Itoa(atOnce), "-timeout", r.timeout.String()}
 	if len(r.only) > 0 {
 		args = append(args, "-run", onlyTests(r.only))
 	}
