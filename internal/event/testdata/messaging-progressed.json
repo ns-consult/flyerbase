@@ -1,0 +1,19 @@
+{
+  "specversion": "1.0",
+  "id": "01JFG0A1B2C3D4E5F6G7H8J9K6",
+  "type": "dev.flyerbase.messaging.v1.progressed",
+  "source": "//flyerbase/projects/acme/envs/prod/messaging",
+  "subject": "messages.progress.01JFG0A1B2C3D4E5F6G7H8J9K4",
+  "time": "2026-12-20T23:40:02.117Z",
+  "datacontenttype": "application/json",
+  "authtype": "workload",
+  "authid": "flyer-notifier",
+  "correlationid": "01JFG0A1B2C3D4E5F6G7H8J9K6",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/messaging.v1.progressed.schema.json",
+  "data": {
+    "messageId": "01JFG0A1B2C3D4E5F6G7H8J9K4",
+    "finished": false
+  }
+}
