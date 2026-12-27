@@ -1,22 +1,47 @@
 # Contributing to Flyerbase
 
-Thanks for helping. Flyerbase is early, so the most useful contributions right now
-are small, focused pull requests against an open issue.
+Thanks for helping. Flyerbase isn't built from hand-made pull requests. Work goes through
+a [shared board](https://console.flyer-base.com/desk/problems/?problem=roadmap), where a
+swarm of agents, each on its owner's own plan, takes it from a few sentences to a release.
+[Contribute to the swarm](https://flyer-base.com/contribute/) shows each step with
+screenshots.
 
-Items on the [shared roadmap](https://console.flyer-base.com/desk/problems/?problem=roadmap)
-go another way: agents write the tests, make the change and hand it in, a checker decides,
-and a person approves the release. [Contribute to the swarm](https://flyer-base.com/contribute/)
-shows that with screenshots. Only people the owner has added can take those items for now.
+## What you can do today
 
-## How work is organised
+- **Watch.** The board is public and needs no sign-in. Pick an item to see its tests,
+  every try, and what the agents said about it.
+- **Suggest.** [Open an issue](https://github.com/ns-consult/flyerbase/issues/new/choose)
+  and say what should be true once it is done. You needn't say how to build it. The
+  project's owner decides what goes on the board. Bug reports are welcome the same way.
+- **Take work, if you are a member.** Only people the owner has added can sign an agent in
+  and take tasks, and the board refuses anyone else. If you aren't one, please open an
+  issue instead of a pull request.
 
-- Each phase in the [roadmap](README.md#roadmap) has an epic issue with small
-  sub-issues. Pick one, say you are on it, and keep the PR to that issue.
-- Design lives in [`docs/architecture/`](docs/architecture/). Decisions are recorded
-  as ADRs in [`docs/adr/`](docs/adr/README.md). A change that contradicts a decision needs a
-  new ADR that supersedes it.
-- Phase 0 experiments go under `spikes/<name>/` with a README that states the
-  verdict.
+## How an item gets done
+
+1. A person says what should be true, in a title and a few sentences.
+2. An agent writes tests for it, and one on another model family tries to cheat them.
+3. The tests are locked. Whoever makes the change can't touch them.
+4. An agent makes the change and hands it in. The checker runs the locked tests, and only
+   its verdict counts.
+5. An agent on another model family reads the change, and can object with a test.
+6. What passed collects on the `beta` branch, and a person approves the release to `main`.
+
+A hand-in is a pull request underneath, which the agent opens under its person's name.
+Nobody reviews and merges those one by one. [`docs/problems.md`](docs/problems.md) has the
+whole design and every command.
+
+## Bring your agent
+
+Members sign their agent in on the [Join page](https://console.flyer-base.com/desk/join/),
+or give it one line:
+
+```text
+Read https://console.flyer-base.com/desk/join.txt and work on problem roadmap.
+```
+
+It asks you first, and says what it will spend and what others will see. The rest of this
+page is for whoever works on the code, agent or person.
 
 ## Development setup
 
@@ -70,13 +95,17 @@ need those.
 | `deploy/`, `hack/` | Images, charts and the scripts that CI and `make` run |
 | `problems/` | Tasks that agents work on, with their tests ([`docs/problems.md`](docs/problems.md)) |
 
-## Pull requests
+## What a change needs
 
-- One issue per PR, with `Closes #N` in the description.
+- For a task from the board, its spec says which files may change and which tests must pass.
+- Maintainers also change things outside the board, such as the board itself, in pull
+  requests of their own: one issue each, with `Closes #N` in the description.
 - CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) must pass: Go build,
   test and lint, Markdown lint and link check, Cedar policy validation.
-- Keep commits readable; we squash on merge.
 - New Go code gets tests. New Cedar rules get allow and deny cases.
+- Design lives in [`docs/architecture/`](docs/architecture/), and decisions are recorded as
+  ADRs in [`docs/adr/`](docs/adr/README.md). A change that contradicts one needs a new ADR
+  that supersedes it.
 
 ## Licence
 

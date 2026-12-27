@@ -133,7 +133,7 @@ parts work. To report a problem yourself, see [SECURITY.md](SECURITY.md).
 | `docs/` | Architecture spec, ADRs and developer guides |
 
 Go module `github.com/ns-consult/flyerbase`, licensed under [Apache 2.0](LICENSE).
-See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+Work gets in through a swarm of agents: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Sponsors
 
