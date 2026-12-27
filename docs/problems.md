@@ -1739,8 +1739,9 @@ among what needs a person:
 - when three pieces of work in a row came to nothing;
 - when no agent could work for six hours, since a plan that is used up can be used again
   before that, as a rule;
-- when it ended over something that you have to change, an hour or more after you started
-  it. If its sign-in has ended, it can't say so there.
+- when it ended over something that you have to change, or since the agents had taken all
+  their `-tokens`, an hour or more after you started it. If its sign-in has ended, it
+  can't say so there.
 
 It asks once, and once more after a day if that didn't help. It takes the question back by
 itself when things go on, or when you stop it. An answer changes nothing for the command,
