@@ -41,8 +41,9 @@ type pods struct {
 	mu     sync.Mutex
 	got    []*pod
 	answer func(phase string, status *int, res *response)
-	exec   func() *Exec // each one's executor, instead of one in a new directory
-	gone   func(*pod)   // called once one is released
+	exec   func() *Exec    // each one's executor, instead of one in a new directory
+	ends   func(*pod) bool // whether one goes away with the check that it has
+	gone   func(*pod)      // called once one is released
 }
 
 func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(), error) {
@@ -63,6 +64,9 @@ func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(),
 		}
 		pd.entries, pd.job = tarEntries(p.t, body)
 		pd.phase = pd.job.Phase
+		if p.ends != nil && p.ends(pd) {
+			panic(http.ErrAbortHandler)
+		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		rec := httptest.NewRecorder()
 		e.Handler().ServeHTTP(rec, r)
@@ -282,7 +286,11 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 			}
 			for i, pd := range got {
 				hidden := slices.ContainsFunc(pd.entries, func(e string) bool { return strings.HasPrefix(e, dirHoldout+"/") })
-				if pd.phase != want[i] || hidden != (pd.phase == PhaseHoldout) || !pd.released || pd.lifetime != 2*time.Minute+checkAllowance ||
+				lifetime := 2*time.Minute + checkAllowance
+				if pd.phase == PhaseGates { // the must-pass tests by themselves, and all tests
+					lifetime += 2 * time.Minute
+				}
+				if pd.phase != want[i] || hidden != (pd.phase == PhaseHoldout) || !pd.released || pd.lifetime != lifetime ||
 					pd.job.PullRequest != (pd.phase == PhaseGates) {
 					t.Errorf("pod %d: %+v", i, pd)
 				}
@@ -320,14 +328,14 @@ func TestSandboxNewlySkipped(t *testing.T) {
 		t.Fatalf("verdict %+v, want %+v", v, local.Verdict)
 	}
 	got := p.claimed()
-	if len(got) != 2 || got[0].lifetime != 2*time.Minute+checkAllowance || got[0].job.Skipped != nil ||
+	if len(got) != 2 || got[0].lifetime != 4*time.Minute+checkAllowance || got[0].job.Skipped != nil ||
 		got[1].phase != PhaseRerun || got[1].lifetime != 4*time.Minute+checkAllowance || fmt.Sprint(got[1].job.Skipped) != "[{./calc [TestDoubleZero]}]" {
 		t.Fatalf("pods %+v", got)
 	}
 }
 
-// In a spec check the first pod says what skips on the base, so the pods for the second
-// runs don't run that there again. What else a fake has skip they still find.
+// In a spec check the first pod says what skips on the base, so the fakes' pods don't run
+// that there again. What else a fake has skip they still find.
 func TestSandboxKnowsWhatSkips(t *testing.T) {
 	t.Parallel()
 	j := specJob(t)
@@ -357,9 +365,7 @@ func TestSandboxKnowsWhatSkips(t *testing.T) {
 	for _, pd := range p.claimed() {
 		got = append(got, fmt.Sprint(pd.phase, pd.job.Skipped, pd.job.SkipAnyway))
 	}
-	want := []string{"build[] []", "spec[] []",
-		"gates[] []", "rerun[{./calc [TestDatabase TestDoubleZero]}] [{./calc [TestDatabase]}]",
-		"gates[] []", "rerun[{./calc [TestDatabase]}] [{./calc [TestDatabase]}]"}
+	want := []string{"build[] []", "spec[] []", "fake[] [{./calc [TestDatabase]}]", "fake[] [{./calc [TestDatabase]}]"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the pods got %q, want %q", got, want)
 	}
@@ -373,8 +379,9 @@ func TestSandboxKnowsWhatSkips(t *testing.T) {
 			again = append(again, strings.TrimSpace(run))
 		}
 	}
-	if want := []string{"^(TestDoubleZero)$ example.com/calc/calc"}; !slices.Equal(again, want) {
-		t.Errorf("on the base again: %q, want %q", again, want)
+	// The must-pass tests run by themselves on the base, and each fake meets them first.
+	if want := []string{"^(TestDouble)$ ./calc", "^(TestDouble)$ ./calc", "^(TestDoubleZero)$ example.com/calc/calc", "^(TestDouble)$ ./calc"}; !slices.Equal(again, want) {
+		t.Errorf("only some tests ran for %q, want %q", again, want)
 	}
 }
 
@@ -564,7 +571,7 @@ func TestSandboxDistrustsTheExecutor(t *testing.T) {
 // gates edits the gates' verdict; nil drops it.
 func gates(edit func(*problems.Verdict)) func(string, *int, *response) {
 	return func(phase string, _ *int, res *response) {
-		if phase != PhaseGates {
+		if phase != PhaseGates && phase != PhaseFake {
 			return
 		}
 		if edit == nil {
@@ -732,8 +739,7 @@ func sameCard(t *testing.T, a, b *problems.Card) bool {
 
 // A spec check in the sandbox makes the card the local runner does: the
 // tests run on the base in one pod, and each fake goes through the gates
-// in a pod of its own, and in another if it passed the first time. None of
-// them gets the holdout.
+// in a pod of its own. None of them gets the holdout.
 func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 	ctx := context.Background()
 	j := specJob(t)
@@ -758,21 +764,22 @@ func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"1 of 3 after 0 pods", "2 of 3 after 2 pods", "3 of 3 after 4 pods"}; !slices.Equal(steps, want) {
+	if want := []string{"1 of 3 after 0 pods", "2 of 3 after 2 pods", "3 of 3 after 3 pods"}; !slices.Equal(steps, want) {
 		t.Errorf("the sandbox tells steps %v, want %v", steps, want)
 	}
 	if card.Runner.Kind != "sandbox" || !sameCard(t, card, local) {
 		t.Fatalf("card %+v, want %+v", card, local)
 	}
 	got := p.claimed()
-	want := []string{PhaseBuild, PhaseSpec, PhaseGates, PhaseRerun, PhaseGates}
+	want := []string{PhaseBuild, PhaseSpec, PhaseFake, PhaseFake}
 	if len(got) != len(want) {
 		t.Fatalf("%d pods, want %d", len(got), len(want))
 	}
 	for i, pd := range got {
-		lifetime, entries := 2*time.Minute+checkAllowance, []string{entryJob, entryPack, entryPatch}
+		// For a fake the must-pass tests run, then all, and then some on the base.
+		lifetime, entries := 3*2*time.Minute+checkAllowance, []string{entryJob, entryPack, entryPatch}
 		if i < 2 {
-			entries = entries[:2]
+			lifetime, entries = 2*time.Minute+checkAllowance, entries[:2]
 		}
 		if i == 1 { // twice as they are and once made to fail, with the locked tests and without them
 			lifetime = 2*3*2*time.Minute + checkAllowance
@@ -789,8 +796,7 @@ func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 
 // Trying fakes gives each its verdict, as its spec check will: the spec's
 // own fakes first, then each attack's. In the sandbox each has a pod of its
-// own, and one that passed there a second, and nothing runs on the base, which one
-// more compiles first.
+// own, and nothing runs on the base, which one more compiles first.
 func TestTryFakes(t *testing.T) {
 	ctx := context.Background()
 	j := specJob(t)
@@ -815,11 +821,11 @@ func TestTryFakes(t *testing.T) {
 	var phases []string
 	for i, pd := range p.claimed() {
 		phases = append(phases, pd.phase)
-		if pd.lifetime != 2*time.Minute+checkAllowance || !pd.released {
+		if lifetime := pd.lifetime - checkAllowance; !pd.released || lifetime != 2*time.Minute && i == 0 || lifetime != 6*time.Minute && i > 0 {
 			t.Errorf("pod %d: %+v", i, pd)
 		}
 	}
-	if !slices.Equal(phases, []string{PhaseBuild, PhaseGates, PhaseRerun, PhaseGates}) {
+	if !slices.Equal(phases, []string{PhaseBuild, PhaseFake, PhaseFake}) {
 		t.Errorf("pods for %v", phases)
 	}
 }
@@ -842,8 +848,8 @@ func TestSandboxGivesWay(t *testing.T) {
 		if _, err := (&Sandbox{Pods: p}).SpecCheck(t.Context(), j); err != nil {
 			t.Fatal(err)
 		}
-		// One pod compiles, one has the base, and the first fake takes two.
-		if want := []int{1, 2, 4}; !slices.Equal(claimed, want) || !slices.Equal(steps, c.steps) {
+		// One pod compiles, one has the base, and the first fake has one.
+		if want := []int{1, 2, 3}; !slices.Equal(claimed, want) || !slices.Equal(steps, c.steps) {
 			t.Errorf("it gave way after %v pods and told steps %v, want %v and %v", claimed, steps, want, c.steps)
 		}
 	}
@@ -851,7 +857,9 @@ func TestSandboxGivesWay(t *testing.T) {
 
 // The pods of a spec check compile its base once. The first does, and the others take
 // what they need from that, so they compile only what a fake changes. For a single fake
-// that isn't worth a pod. Either way each of them has a build cache of its own.
+// that isn't worth a pod. What was compiled is there for the checks after that too, a
+// hand-in's as well, and one on another base compiles only what is new. Each pod has a build
+// cache of its own.
 func TestSandboxCompilesOnce(t *testing.T) {
 	j := specJob(t)
 	const same = "package same\n\n// Same is the same.\nfunc Same() string { return \"same\" }\n"
@@ -859,6 +867,10 @@ func TestSandboxCompilesOnce(t *testing.T) {
 	writeFile(t, j.Repo, "calc/same.go", "package calc\n\nimport \"example.com/calc/same\"\n\n// Same is the same.\nfunc Same() string { return same.Same() }\n")
 	git(t, j.Repo, "add", "-A")
 	git(t, j.Repo, "commit", "-q", "-m", "one more package, which no fake changes")
+	first := git(t, j.Repo, "rev-parse", "HEAD")
+	writeFile(t, j.Repo, "calc/more.go", "package calc\n\n// More is more.\nfunc More() int { return 1 }\n")
+	git(t, j.Repo, "add", "-A")
+	git(t, j.Repo, "commit", "-q", "-m", "and another base")
 
 	// As in the image: go's own library is compiled already.
 	src, warm := t.TempDir(), t.TempDir()
@@ -876,14 +888,50 @@ func TestSandboxCompilesOnce(t *testing.T) {
 	if err := os.WriteFile(note, fmt.Appendf(nil, "#!/bin/sh\necho \"$*\" >>%q\nexec \"$@\"\n", said), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	one := j
-	one.Attacks = nil
-	for _, c := range []struct {
-		job   SpecJob
-		wants []string
-	}{
-		{j, []string{"build compiles it", "spec", "gates", "rerun", "gates"}},
-		{one, []string{"spec compiles it", "gates compiles it", "rerun compiles it"}},
+	report := func(base string, fakes int) func(*Sandbox) error {
+		in := j
+		in.Base = base
+		if fakes == 1 {
+			in.Attacks = nil
+		}
+		return func(s *Sandbox) error {
+			card, err := s.SpecCheck(t.Context(), in)
+			if err == nil && (len(card.Fakes) != fakes || card.Fakes[0].Caught) {
+				err = fmt.Errorf("the card's fakes are %+v", card.Fakes)
+			}
+			return err
+		}
+	}
+	handIn := func(s *Sandbox) error {
+		res, err := s.Run(t.Context(), Job{Spec: j.Spec, Repo: j.Repo, Base: first, Head: "refs/pull/1/head"})
+		if err == nil && (!res.Verdict.Passed || res.Verdict.Coverage == nil) {
+			err = fmt.Errorf("the verdict is %+v", res.Verdict)
+		}
+		return err
+	}
+	type step struct {
+		does   func(*Sandbox) error
+		wants  []string
+		breaks bool // there is no pod to compile in
+	}
+	for name, steps := range map[string][]step{
+		"a report": {
+			{does: report(first, 2), wants: []string{"build compiles it", "spec", "fake", "fake"}},
+			{does: report(first, 2), wants: []string{"spec", "fake", "fake"}},
+			{does: report(first, 1), wants: []string{"spec", "fake"}},
+			{does: handIn, wants: []string{"gates", "rerun", "coverage"}},
+			{does: report("main", 2), wants: []string{"build", "spec", "fake", "fake"}},
+			{does: handIn, wants: []string{"gates", "rerun", "coverage"}},
+		},
+		"one of a single fake": {
+			{does: report(first, 1), wants: []string{"spec compiles it", "fake compiles it"}},
+			{does: handIn, wants: []string{"gates compiles it", "rerun compiles it", "coverage compiles it"}},
+		},
+		"no pod for another base": {
+			{does: report(first, 2), wants: []string{"build compiles it", "spec", "fake", "fake"}},
+			{does: report("main", 2), wants: []string{"spec", "fake", "fake"}, breaks: true},
+			{does: report("main", 2), wants: []string{"build compiles it", "spec", "fake", "fake"}},
+		},
 	} {
 		var got []string
 		p := &pods{t: t, exec: func() *Exec {
@@ -906,19 +954,211 @@ func TestSandboxCompilesOnce(t *testing.T) {
 				t.Errorf("the phase %s left %v (%v)", pd.phase, left, err)
 			}
 		}}
-		kept := t.TempDir()
-		card, err := (&Sandbox{Pods: p, Dir: kept}).SpecCheck(t.Context(), c.job)
+		keeps, room := t.TempDir(), &noRoom{Pods: p}
+		s := &Sandbox{Pods: room, Dir: keeps}
+		for i, step := range steps {
+			got, room.once = nil, step.breaks
+			if err := step.does(s); err != nil {
+				t.Fatalf("%s, check %d: %v", name, i+1, err)
+			}
+			if !slices.Equal(got, step.wants) {
+				t.Errorf("%s, check %d: a package that no fake changes: %q, want %q", name, i+1, got, step.wants)
+			}
+		}
+		// Nothing of it is left behind, whenever the checker ends.
+		if left, err := os.ReadDir(keeps); err != nil || len(left) > 0 {
+			t.Errorf("what was compiled has a name: %v (%v)", left, err)
+		}
+	}
+}
+
+// noRoom has no pod for whoever asks next, if once is set.
+type noRoom struct {
+	Pods
+	once bool
+}
+
+func (n *noRoom) Claim(ctx context.Context, lifetime time.Duration) (string, func(), error) {
+	if n.once {
+		n.once = false
+		return "", nil, errors.New("no room")
+	}
+	return n.Pods.Claim(ctx, lifetime)
+}
+
+// What is kept goes if a pod that started off with it went wrong, since that may be why. A
+// check that was given up says nothing about it.
+func TestSandboxDropsWhatWentWrong(t *testing.T) {
+	t.Parallel()
+	j := specJob(t)
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	for name, c := range map[string]struct {
+		ctx context.Context
+		// ended is set for a hand-in that ended its pods, where one without it is to
+		// show that it did.
+		ended *goneError
+		stays bool
+	}{
+		"no pod":                               {t.Context(), nil, false},
+		"it was given up":                      {stopped, nil, true},
+		"no pod without the hand-in":           {t.Context(), &goneError{err: errors.New("EOF"), times: mostGone}, false},
+		"it was given up with the hand-in out": {stopped, &goneError{err: errors.New("EOF"), times: mostGone}, true},
+	} {
+		f, err := os.CreateTemp(t.TempDir(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(card.Fakes) != len(c.job.Fakes)+len(c.job.Attacks) || card.Fakes[0].Caught {
-			t.Errorf("the card's fakes are %+v", card.Fakes)
+		s := &Sandbox{Pods: &noRoom{once: true}, Dir: t.TempDir()}
+		was, done := s.kept.keep(&compiled{file: f, commit: "before"})
+		if c.ended != nil {
+			why, err := s.blame(c.ctx, j.Spec, specBase{commit: "now", built: was}, c.ended)
+			if why != "" || !errors.Is(err, c.ended) {
+				t.Errorf("%s: %q %v", name, why, err)
+			}
+		} else {
+			done()
+			var got *compiled
+			if got, done = s.build(c.ctx, j.Spec, specBase{commit: "now"}, 2); got != was {
+				t.Errorf("%s: the check starts off with %+v, not with what there is", name, got)
+			}
 		}
-		if !slices.Equal(got, c.wants) {
-			t.Errorf("a package that no fake changes: %q, want %q", got, c.wants)
+		if _, err := f.Stat(); err != nil {
+			t.Errorf("%s: closed while a check has it: %v", name, err)
 		}
-		if left, err := os.ReadDir(kept); err != nil || len(left) > 0 {
-			t.Errorf("what the first pod compiled is still there: %v (%v)", left, err)
+		done()
+		now, done := s.kept.take()
+		done()
+		if (now == was) != c.stays || (now == nil) == c.stays {
+			t.Errorf("%s: kept after that: %+v, want it to stay: %v", name, now, c.stays)
+		}
+	}
+}
+
+// What was compiled is there for whoever took it, also once something newer is kept or it
+// is dropped, and nobody else gets it then.
+func TestKept(t *testing.T) {
+	t.Parallel()
+	made := func() *compiled {
+		f, err := os.CreateTemp(t.TempDir(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &compiled{file: f}
+	}
+	open := func(c *compiled) bool { _, err := c.file.Stat(); return err == nil }
+	var k kept
+	k.drop(nil)
+	if c, done := k.take(); c != nil {
+		t.Fatal("something is kept from the start")
+	} else {
+		done()
+	}
+	one, two := made(), made()
+	c, done := k.keep(one)
+	again, doneAgain := k.take()
+	if c != one || again != one {
+		t.Fatal("it isn't what was kept")
+	}
+	done()
+	done() // which counts once
+	c, done = k.keep(two)
+	if c != two || !open(one) {
+		t.Errorf("the one before, which somebody has: open %v", open(one))
+	}
+	doneAgain()
+	if open(one) || !open(two) {
+		t.Errorf("once nobody has it: open %v, the new one %v", open(one), open(two))
+	}
+	k.drop(one)
+	if again, doneAgain = k.take(); again != two {
+		t.Fatal("dropping what isn't kept any more dropped the new one")
+	}
+	doneAgain()
+	if k.drop(two); !open(two) {
+		t.Error("it is gone while somebody has it")
+	}
+	if again, _ = k.take(); again != nil {
+		t.Error("what was dropped is still given out")
+	}
+	if done(); open(two) {
+		t.Error("it is still open once nobody has it")
+	}
+}
+
+// servedBy is a Pods with an executor that answers in one way.
+type servedBy http.HandlerFunc
+
+func (h servedBy) Claim(context.Context, time.Duration) (string, func(), error) {
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	return srv.URL, srv.Close, nil
+}
+
+// What a pod compiles on top of what was there for the same base is for the packages of both.
+// It doesn't start off with too much, or what is kept would only ever grow.
+func TestCompileOnTop(t *testing.T) {
+	t.Parallel()
+	j := specJob(t)
+	own := j.Spec.TestPackages()
+	made := tarOf(t, entry{name: "cache/ab/" + strings.Repeat("ab", 32) + "-a", body: "x"})
+	was := func(commit string, size int64) *compiled {
+		f, err := os.CreateTemp(t.TempDir(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		if _, err := f.Write(made); err != nil {
+			t.Fatal(err)
+		}
+		return &compiled{file: f, size: size, commit: commit, packages: []string{"./other"}}
+	}
+	for name, c := range map[string]struct {
+		was      *compiled
+		starts   bool // the pod starts off with it
+		packages []string
+	}{
+		"nothing":          {nil, false, own},
+		"on the same base": {was("now", int64(len(made))), true, append(slices.Clone(own), "./other")},
+		"on another base":  {was("before", int64(len(made))), true, own},
+		"too much":         {was("now", startsWith+1), false, own},
+	} {
+		starts := false
+		pod := servedBy(func(w http.ResponseWriter, r *http.Request) {
+			for tr := tar.NewReader(r.Body); ; {
+				hdr, err := tr.Next()
+				if err != nil {
+					break
+				}
+				starts = starts || strings.HasPrefix(hdr.Name, dirCache+"/")
+			}
+			_, _ = w.Write(made)
+		})
+		got, n, err := (&Sandbox{Pods: pod, Dir: t.TempDir()}).compile(t.Context(), j.Spec, specBase{commit: "now", spec: "spec/task.yaml"}, c.was)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if starts != c.starts || got.commit != "now" || !slices.Equal(got.packages, c.packages) || got.size != int64(len(made)) || n != 1 {
+			t.Errorf("%s: it starts off with that: %v, and has %d entries, %+v; want %v and packages %v", name, starts, n, got, c.starts, c.packages)
+		}
+		_ = got.file.Close()
+	}
+}
+
+// What is kept says which packages it is for, and on which base.
+func TestCompiledHas(t *testing.T) {
+	t.Parallel()
+	c := &compiled{commit: "c1", packages: []string{"./a", "./b"}}
+	for _, x := range []struct {
+		c        *compiled
+		commit   string
+		packages []string
+		want     bool
+	}{
+		{c, "c1", []string{"./a", "./b"}, true}, {c, "c1", []string{"./b"}, true},
+		{c, "c1", []string{"./b", "./c"}, false}, {c, "c2", []string{"./a"}, false}, {nil, "", nil, false},
+	} {
+		if got := x.c.has(x.commit, x.packages); got != x.want {
+			t.Errorf("%+v has %v on %s: %v", x.c, x.packages, x.commit, got)
 		}
 	}
 }
@@ -1027,23 +1267,19 @@ func TestSandboxSpecCheckDistrustsTheExecutor(t *testing.T) {
 		"a verdict too": {func(_ string, _ *int, res *response) { res.Verdict = &problems.Verdict{} }, "isn't a card"},
 		"a fake's verdict for another patch": {gates(func(v *problems.Verdict) { v.Patch.SHA256 = sha("other") }),
 			"fake hard-coded: the check executor's verdict is for base"},
+		"a fake's verdict that is none": {gates(nil), "fake hard-coded: the check executor's answer to the gates of a fake isn't a verdict"},
 		"a card from the gates": {func(phase string, _ *int, res *response) {
-			if phase == PhaseGates {
+			if phase == PhaseFake {
 				res.Card = &problems.Card{}
 			}
-		}, "fake hard-coded: the check executor's answer to the gates isn't a verdict"},
+		}, "fake hard-coded: the check executor's answer to the gates of a fake isn't a verdict"},
 		"a broken pod": {func(phase string, status *int, res *response) {
-			if phase == PhaseGates {
+			if phase == PhaseFake {
 				*status, *res = http.StatusInternalServerError, response{Error: "out of memory"}
 			}
 		}, "fake hard-coded: the check executor: 500 Internal Server Error: out of memory"},
-		"a fake's second run for another base": {func(phase string, _ *int, res *response) {
-			if phase == PhaseRerun {
-				res.Rerun.Base = strings.Repeat("0", 40)
-			}
-		}, "fake hard-coded: the second run's report: the report is for another check"},
 		"a broken pod for the attack's fake": {func(phase string, status *int, res *response) {
-			if phase == PhaseGates && res.Verdict.Patch.SHA256 != sha(string(j.Fakes[0].Patch)) {
+			if phase == PhaseFake && res.Verdict.Patch.SHA256 != sha(string(j.Fakes[0].Patch)) {
 				*status, *res = http.StatusInternalServerError, response{Error: "out of memory"}
 			}
 		}, "fake s1-0123456789abcdef/wrong: the check executor: 500"},

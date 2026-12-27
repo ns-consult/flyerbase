@@ -538,6 +538,34 @@ func TestNobodyWrites(t *testing.T) {
 	turn("while another waits", "a1", TurnWriter, "")
 }
 
+// An agent that wrote tests for the problem may well write some more, also while the desk
+// knows of nothing that it does: it makes a change on its own machine, say. So a person has
+// to send one only once it wasn't back for a while.
+func TestWriterStays(t *testing.T) {
+	w := itemWorld(t)
+	ctx := context.Background()
+	w.draft("a1", "one")
+	turn := func(when, want string) {
+		t.Helper()
+		if ts, _ := w.auto("a0"); reasons(ts) != NeedsSpec || ts.Attention[0].Turn != want {
+			t.Fatalf("%s, a0 needs %s; want turn %q", when, mustJSON(t, ts.Attention), want)
+		}
+	}
+	w.clock = w.logged("tasks/a0").Add(WriteWithin + time.Second)
+	turn("with nobody there", "")
+	w.desk.Visited(ctx, bobsHelper.caller(), "auto", Visit{Did: DidHandIn, Task: "a2"})
+	turn("with one that never wrote any", "")
+	w.desk.Visited(ctx, Caller{Agent: writer.Sub, Model: writer.AgentRev}, "auto", Visit{Did: DidPublish, Task: "a1", Spec: "one"})
+	turn("with the one that wrote a1's", TurnWriter)
+	w.advance(time.Hour - time.Second)
+	turn("a while later", TurnWriter)
+	w.advance(time.Second)
+	turn("once it wasn't back", "")
+	// Its tests would never lock now.
+	w.desk.Visited(ctx, Caller{Agent: writer.Sub, Model: "model-7"}, "auto", Visit{Did: DidLook})
+	turn("on a model that nobody knows", "")
+}
+
 // The desk takes a task back from whoever writes its tests once it needs none
 // any more, and says why. One who published them is through instead.
 func TestSettle(t *testing.T) {

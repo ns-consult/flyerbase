@@ -16,7 +16,7 @@ import (
 )
 
 func validProblem() Problem {
-	leases, attempts, budget := int64(MaxMaxLeases), int64(MaxMaxAttempts), int64(MaxBudget)
+	leases, attempts, budget, attacks := int64(MaxMaxLeases), int64(MaxMaxAttempts), int64(MaxBudget), int64(MaxLockAfter)
 	return Problem{
 		TypeMeta: v1alpha1.TypeMeta{APIVersion: APIVersion, Kind: KindProblem},
 		Metadata: v1alpha1.ObjectMeta{Name: "calc"},
@@ -28,6 +28,7 @@ func validProblem() Problem {
 			Visibility:  VisibilityPublic,
 			HouseAgents: []string{"planner", "lock-assistant", "client:claude-code:bob"},
 			MaxLeases:   &leases, MaxAttempts: &attempts, Budget: &budget, BudgetPer: "month",
+			LockAfterAttacks: &attacks, CloseGaps: true,
 		},
 	}
 }
@@ -100,6 +101,9 @@ func TestParseProblem(t *testing.T) {
 		{"too large a budget", "spec.budget is 1000000000001", func(p *Problem) { p.Spec.Budget = over(MaxBudget) }},
 		{"a budget for each year", `spec.budgetPer "year" must be day, week or month, or leave it out`, func(p *Problem) { p.Spec.BudgetPer = "year" }},
 		{"what renews isn't there", "spec.budgetPer says how often spec.budget renews, and there is none", func(p *Problem) { p.Spec.Budget = nil }},
+		{"no attacks", "spec.lockAfterAttacks is 0: want 1 to 10, or leave it out", func(p *Problem) { p.Spec.LockAfterAttacks = &zero }},
+		{"too many attacks", "spec.lockAfterAttacks is 11", func(p *Problem) { p.Spec.LockAfterAttacks = over(MaxLockAfter) }},
+		{"gaps to close after no attack", "spec.closeGaps says what follows the last of spec.lockAfterAttacks attacks, and that isn't set", func(p *Problem) { p.Spec.LockAfterAttacks = nil }},
 		{"a house agent with a space", "is not an agent's name", func(p *Problem) { p.Spec.HouseAgents = []string{"the planner"} }},
 		{"a house agent with a long name", "is not an agent's name", func(p *Problem) { p.Spec.HouseAgents = []string{strings.Repeat("a", 129)} }},
 		{"a house agent twice", "spec.houseAgents names planner twice", func(p *Problem) { p.Spec.HouseAgents = []string{"planner", "lead", "planner"} }},

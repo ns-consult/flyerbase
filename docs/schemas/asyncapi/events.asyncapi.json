@@ -267,10 +267,13 @@
     },
     "hosting": {
       "address": "fb.{project}.{env}.hosting.{site}.{channel}",
-      "description": "Hosting releases; the last message per subject is what a channel serves.",
+      "description": "Hosting releases and removals; the last message per subject is what a channel serves, or that it was taken down.",
       "messages": {
         "hosting.v1.released": {
           "$ref": "#/components/messages/hosting.v1.released"
+        },
+        "hosting.v1.removed": {
+          "$ref": "#/components/messages/hosting.v1.removed"
         }
       },
       "parameters": {
@@ -716,6 +719,14 @@
           "$ref": "#/components/schemas/hosting.v1.released"
         },
         "title": "hosting.v1.released"
+      },
+      "hosting.v1.removed": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.hosting.v1.removed",
+        "payload": {
+          "$ref": "#/components/schemas/hosting.v1.removed"
+        },
+        "title": "hosting.v1.removed"
       },
       "messaging.v1.delivered": {
         "contentType": "application/cloudevents+json",
@@ -1476,6 +1487,31 @@
               },
               "type": {
                 "const": "dev.flyerbase.hosting.v1.released"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "hosting.v1.removed": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/hosting.v1.removed.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/hosting.v1.removed.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.hosting.v1.removed"
               }
             },
             "required": [
@@ -2274,6 +2310,9 @@
       "messages": [
         {
           "$ref": "#/channels/hosting/messages/hosting.v1.released"
+        },
+        {
+          "$ref": "#/channels/hosting/messages/hosting.v1.removed"
         }
       ]
     },

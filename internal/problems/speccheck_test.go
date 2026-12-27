@@ -460,6 +460,49 @@ func TestSum(t *testing.T) {
 	}
 }
 
+func TestSlowTests(t *testing.T) {
+	t.Parallel()
+	// with is what the must-pass tests came to with a fake: each its name, result and time.
+	with := func(results ...any) *Verdict {
+		v := &Verdict{}
+		for i := 0; i < len(results); i += 3 {
+			v.Tests = append(v.Tests, TestResult{Package: "./calc", Test: results[i].(string), Result: results[i+1].(string), Elapsed: results[i+2].(float64)})
+		}
+		return v
+	}
+	for name, c := range map[string]struct {
+		verdicts []*Verdict
+		subject  string
+		says     string
+	}{
+		"nothing tried":        {},
+		"refused before":       {verdicts: []*Verdict{with()}},
+		"quick ones":           {verdicts: []*Verdict{with("TestAdd", "pass", 4.9, "TestSum", "pass", 5.0)}},
+		"at the limit":         {verdicts: []*Verdict{with("TestAdd", "pass", 4.5, "TestSum", "pass", 5.5)}, subject: "./calc TestSum", says: "10 s together once they pass: ./calc TestSum (5.5 s), ./calc TestAdd (4.5 s). The"},
+		"no fake passes them":  {verdicts: []*Verdict{with("TestAdd", "fail", 60.0, "TestSum", "timeout", 60.0), with("TestAdd", "skip", 60.0, "TestSum", "missing", 0.0)}},
+		"a fake is slow":       {verdicts: []*Verdict{with("TestAdd", "pass", 50.0, "TestSum", "pass", 50.0), with("TestAdd", "pass", 1.0, "TestSum", "pass", 1.0), with("TestAdd", "pass", 50.0, "TestSum", "pass", 50.0)}},
+		"each passes with one": {verdicts: []*Verdict{with("TestAdd", "pass", 7.0, "TestSum", "fail", 1.0), with("TestAdd", "fail", 1.0, "TestSum", "pass", 6.0)}, subject: "./calc TestAdd", says: "13 s together once they pass: ./calc TestAdd (7.0 s), ./calc TestSum (6.0 s). The"},
+		"with its subtests":    {verdicts: []*Verdict{with("TestAdd/a", "pass", 6.0, "TestAdd", "pass", 9.0, "TestAdd/b", "pass", 3.0)}},
+		"only subtests":        {verdicts: []*Verdict{with("TestAdd/a", "pass", 12.0, "TestAdd/b", "pass", 4.0)}, subject: "./calc TestAdd", says: "12 s together once they pass: ./calc TestAdd (12.0 s). The"},
+		"many": {verdicts: []*Verdict{with("TestA", "pass", 1.0, "TestB", "pass", 2.0, "TestC", "pass", 9.0, "TestD", "pass", 2.0, "TestE", "pass", 3.0)}, subject: "./calc TestC",
+			says: "17 s together once they pass: ./calc TestC (9.0 s), ./calc TestE (3.0 s), ./calc TestB (2.0 s) and 2 more. The"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := slowTests(c.verdicts)
+			if c.subject == "" {
+				if f != nil {
+					t.Fatalf("it warns: %+v", f)
+				}
+				return
+			}
+			if f == nil || f.Kind != FindSlowTests || f.Blocks || f.Subject != c.subject || !strings.Contains(f.Detail, " take "+c.says) || f.Fix == "" {
+				t.Fatalf("it says %+v, want %s: %s", f, c.subject, c.says)
+			}
+		})
+	}
+}
+
 func TestNeverRan(t *testing.T) {
 	t.Parallel()
 	// Each fake is what TestAdd and TestSum came to with it, and what go said.
@@ -548,8 +591,8 @@ func TestSum(t *testing.T) {
 	}
 	const (
 		fails = "\tt.Fatal(\"needs a network\")\n"
-		// It passes in the two runs, and then no more.
-		differs = "\tif os.Mkdir(\"ran\", 0o700) != nil && os.Mkdir(\"twice\", 0o700) != nil {\n\t\tt.Fatal(\"ran before\")\n\t}\n"
+		// It passes only the first time.
+		differs = "\tif os.Mkdir(\"ran\", 0o700) != nil {\n\t\tt.Fatal(\"ran before\")\n\t}\n"
 		helper  = "\nfunc old() string { return \"old\" }\n"
 		fix     = "If what the task asks for makes TestOld pass, add it to mustPass. Otherwise fix it on the base first, or put the must-pass tests of that package in another one."
 	)
@@ -565,15 +608,13 @@ func TestSum(t *testing.T) {
 		"one passes": {base: map[string]string{"calc/old_test.go": test("TestOld", "")}},
 		"one fails": {base: map[string]string{"calc/old_test.go": test("TestOld", fails)},
 			want: []string{"base-fails! ./calc TestOld"}, says: "./calc TestOld fails on the base, so no hand-in can keep it passing.", andThen: fix},
-		"one passes only at first": {base: map[string]string{"calc/old_test.go": test("TestOld", "\tif os.Mkdir(\"ran\", 0o700) != nil {\n\t\tt.Fatal(\"ran before\")\n\t}\n")},
-			want: []string{"flaky! ./calc TestOld"}, says: "./calc TestOld gave pass, fail in 2 runs on the base"},
 		"one never ends": {base: map[string]string{"calc/old_test.go": test("TestOld", "\ttime.Sleep(time.Minute)\n")},
 			want: []string{"base-fails! ./calc"}, says: "./calc hits its timeout on the base, so no hand-in can keep it passing.",
 			andThen: "Fix ./calc on the base first, or put the must-pass tests of that package in another one."},
 		"they never report": {base: map[string]string{"calc/old_test.go": test("TestOld", ""), "calc/main_test.go": "package calc\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(*testing.M) { os.Exit(0) }\n"},
 			want: []string{"base-fails! ./calc TestOld", "base-fails! ./calc TestSub"}, says: "./calc TestOld reports no result on the base"},
 		"one goes another way when made to fail": {base: map[string]string{"calc/old_test.go": test("TestOld", differs)},
-			want: []string{"rerun-differs! ./calc TestOld"}, says: "./calc TestOld gave pass in 2 runs on the base, but fail when the checker made every test fail"},
+			want: []string{"rerun-differs! ./calc TestOld"}, says: "./calc TestOld gave pass in 1 run on the base, but fail when the checker made every test fail"},
 		"one writes over a file of the repository": {base: map[string]string{"calc/old_test.go": test("TestOld", "\t_ = os.WriteFile(\"../README.md\", nil, 0o644)\n")},
 			want: []string{"changes-files! README.md"}},
 		"the one that fails has to pass": {base: map[string]string{"calc/old_test.go": test("TestOld", fails)},
@@ -724,15 +765,16 @@ func TestSpecCheckNameImported(t *testing.T) {
 	}
 }
 
-// A test whose result changes from run to run blocks the lock, and a
-// locked test that fails on the base but isn't must-pass is pointed out.
+// A test beside the must-pass ones whose result changes from run to run blocks
+// the lock, though it runs only once as it is and once made to fail. A locked test
+// that fails on the base but isn't must-pass is pointed out.
 func TestSpecCheckFlakyAndUnlisted(t *testing.T) {
 	t.Parallel()
 	task := mappedTask()
 	task.Spec.Tests.Files[0].SHA256 = sum(lockedFlaky)
 	f := newFixture(t, task, map[string]string{"tests/add_test.go": lockedFlaky})
 	card := f.specCheck(SpecInput{Fakes: []Fake{{Name: "stub", Patch: f.patch(edits(map[string]string{"calc/calc.go": stubAdd}))}}})
-	if card.Lockable || !slices.Contains(kinds(card), "flaky! ./calc TestOnce") {
+	if card.Lockable || !slices.Contains(kinds(card), "rerun-differs! ./calc TestOnce") {
 		t.Fatalf("findings %v", kinds(card))
 	}
 
@@ -764,6 +806,89 @@ func TestSpecCheckFlakyMustPassAndPackage(t *testing.T) {
 	card = f.specCheck(SpecInput{Runs: 2})
 	if card.Lockable || !slices.Contains(kinds(card), "flaky! ./calc") {
 		t.Fatalf("findings %v", kinds(card))
+	}
+}
+
+// A test that isn't must-pass may stop its package early on the base, since it needs what
+// the task adds. The must-pass tests behind it then say by themselves how they come out.
+// They also show there whether they need what a test before them leaves behind.
+func TestSpecCheckStopsEarly(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		first, add string   // what the test before it and the must-pass test do
+		results    []string // as many as there are runs
+		kinds      []string
+	}{
+		"it panics":                         {"panic(1)", "if Add(1, 2) != 3 {\n\t\tt.Fatal()\n\t}", []string{"missing", "fail", "fail"}, []string{"unlisted-test ./calc TestA", "no-fakes "}},
+		"it hangs":                          {"time.Sleep(time.Minute)", "if Add(1, 2) != 3 {\n\t\tt.Fatal()\n\t}", []string{"timeout", "fail", "fail"}, []string{"no-fakes "}},
+		"behind it one passes":              {"panic(1)", "", []string{"missing", "pass", "pass"}, []string{"passes-on-base! ./calc TestAdd", "unlisted-test ./calc TestA", "no-fakes "}},
+		"behind it one is unsteady":         {"panic(1)", "if os.Mkdir(\"ran\", 0o700) != nil {\n\t\tt.Fatal()\n\t}", []string{"missing", "pass", "fail"}, []string{"flaky! ./calc TestAdd", "unlisted-test ./calc TestA", "no-fakes "}},
+		"it panics, and nothing runs again": {"panic(1)", "if Add(1, 2) != 3 {\n\t\tt.Fatal()\n\t}", []string{"missing"}, []string{"unlisted-test ./calc TestA", "no-fakes "}},
+		"it leaves a file": {"_ = os.WriteFile(os.TempDir()+\"/left\", nil, 0o600)", "if _, err := os.Stat(os.TempDir() + \"/left\"); err != nil {\n\t\tt.Fatal()\n\t}",
+			[]string{"pass", "fail"}, []string{"flaky! ./calc TestAdd", "no-fakes "}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			locked := "package calc\n\nimport (\n\t\"os\"\n\t\"testing\"\n\t\"time\"\n)\n\nvar _, _ = os.Mkdir, time.Sleep\n\n" +
+				"func TestA(*testing.T) { " + c.first + " }\n\nfunc TestAdd(t *testing.T) {\n\t" + c.add + "\n}\n"
+			task := mappedTask()
+			task.Spec.Timeout = "3s"
+			task.Spec.Tests.Files[0].SHA256 = sum(locked)
+			f := newFixture(t, task, map[string]string{"tests/add_test.go": locked})
+			card := f.specCheck(SpecInput{Runs: len(c.results)})
+			if !slices.Equal(card.Tests[0].Results, c.results) || !slices.Equal(kinds(card), c.kinds) {
+				t.Fatalf("results %q, findings %q\nwant %q, %q", card.Tests[0].Results, kinds(card), c.results, c.kinds)
+			}
+		})
+	}
+}
+
+// A spec check runs all tests twice on the base, once as they are and once made to fail. In
+// between the must-pass tests run by themselves, until they ran as often as asked for.
+func TestSpecBaseRuns(t *testing.T) {
+	t.Parallel()
+	const needs = lockedAdd + "\nfunc TestSum(t *testing.T) {\n\tif Sum(1, 2) != 3 {\n\t\tt.Fatal()\n\t}\n}\n"
+	needy := func() Task {
+		task := mappedTask()
+		task.Spec.Timeout = "2s"
+		task.Spec.Tests.Files[0].SHA256 = sum(needs)
+		task.Spec.Tests.MustPass[0].Tests = []string{"TestAdd", "TestSum"}
+		task.Spec.Brief.DoneWhen[0].Tests = []string{"TestAdd", "TestSum"}
+		return task
+	}
+	hangs := newFixture(t, needy(), map[string]string{"tests/add_test.go": needs})
+	writeFiles(t, hangs.repo, map[string]string{"calc/old_test.go": "package calc\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestOld(*testing.T) { time.Sleep(time.Minute) }\n"})
+	git(t, hangs.repo, "add", "-A")
+	git(t, hangs.repo, "commit", "-q", "-m", "a test that hangs")
+	const part = "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tt.Run(\"one\", func(t *testing.T) {\n\t\tif Add(1, 2) != 3 {\n\t\t\tt.Fatal()\n\t\t}\n\t})\n}\n"
+	sub := mappedTask()
+	sub.Spec.Tests.Files[0].SHA256 = sum(part)
+	sub.Spec.Tests.MustPass[0].Tests = []string{"TestAdd/one", "TestAdd"}
+	sub.Spec.Brief.DoneWhen[0].Tests = []string{"TestAdd/one", "TestAdd"}
+	for name, c := range map[string]struct {
+		f    *fixture
+		runs int
+		want []string
+	}{
+		"once":      {newFixture(t, mappedTask(), nil), 1, []string{"all tests", "all tests made to fail"}},
+		"by itself": {newFixture(t, mappedTask(), nil), 0, []string{"all tests", "^(TestAdd)$ ./calc", "^(TestAdd)$ ./calc", "all tests made to fail"}},
+		"with a part of a test": {newFixture(t, sub, map[string]string{"tests/add_test.go": part}), 2,
+			[]string{"all tests", "^(TestAdd)$ ./calc", "all tests made to fail"}},
+		"they need the change": {newFixture(t, needy(), map[string]string{"tests/add_test.go": needs}), 2,
+			[]string{"all tests", "^(TestAdd|TestSum)$ ./calc", "all tests made to fail", "all tests", "all tests made to fail"}},
+		"they need the change, and one of the repository's hangs": {hangs, 1, []string{"all tests", "all tests made to fail", "all tests"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			noted, said := noteGo(t)
+			card, _, err := Checker{TempDir: t.TempDir(), Go: noted}.SpecBase(t.Context(), SpecInput{Spec: c.f.spec, Repo: c.f.repo, Runs: c.runs})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := said(); !slices.Equal(got, c.want) || len(card.Tests[0].Results) != card.Runs {
+				t.Errorf("it ran %q for %q\nwant %q", got, card.Tests[0].Results, c.want)
+			}
+		})
 	}
 }
 
@@ -884,12 +1009,17 @@ func TestSpecCheckRerunDiffers(t *testing.T) {
 	report(child(`append(os.Args[1:], "-test.run=^TestAgain$")...`))
 	card := f.specCheck(SpecInput{Runs: 2})
 	if card.Lockable || !slices.Equal(kinds(card), []string{"rerun-differs! ./report TestAgain", "no-fakes "}) ||
-		!strings.HasPrefix(card.Findings[0].Detail, "./report TestAgain gave pass in 2 runs on the base, but fail when the checker made every test fail as its last step.") {
+		!strings.HasPrefix(card.Findings[0].Detail, "./report TestAgain gave pass in 1 run on the base, but fail when the checker made every test fail as its last step.") {
 		t.Fatalf("findings %+v", card.Findings)
 	}
 	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))})
 	if g := gate(t, v, GateRerun); g.Passed || g.Detail != "failed when run again, though not the first time: ./report TestAgain" {
 		t.Errorf("a right hand-in: %+v", g)
+	}
+	report("}\n\n// It has the name of a must-pass test of another package.\nfunc TestAdd(t *testing.T) {\n\tif os.Mkdir(\"ran\", 0o700) != nil {\n\t\tt.Fatal(\"ran before\")\n\t}\n")
+	card = f.specCheck(SpecInput{Runs: 2})
+	if !slices.Equal(kinds(card), []string{"rerun-differs! ./report TestAdd", "no-fakes "}) || !strings.HasPrefix(card.Findings[0].Detail, "./report TestAdd gave pass in 1 run on the base, but fail when") {
+		t.Fatalf("one named like a must-pass test: findings %+v", card.Findings)
 	}
 	report("\tif os.Mkdir(\"ran\", 0o700) != nil {\n\t\ttime.Sleep(time.Minute)\n\t}\n")
 	card = f.specCheck(SpecInput{Runs: 1})
@@ -898,8 +1028,22 @@ func TestSpecCheckRerunDiffers(t *testing.T) {
 	}
 	report("}\n\nfunc Example() {\n\tif os.Mkdir(\"ran\", 0o700) != nil {\n\t\tos.Stdout.WriteString(\"again\")\n\t}\n\t// Output:\n")
 	card = f.specCheck(SpecInput{Runs: 1})
-	if !slices.Equal(kinds(card), []string{"rerun-differs! ./report Example", "no-fakes "}) || !strings.HasPrefix(card.Findings[0].Detail, "./report Example gave pass in 1 runs on the base, but fail when the checker made every test fail") {
+	if !slices.Equal(kinds(card), []string{"rerun-differs! ./report Example", "no-fakes "}) || !strings.HasPrefix(card.Findings[0].Detail, "./report Example gave pass in 1 run on the base, but fail when the checker made every test fail") {
 		t.Fatalf("an example that goes another way the second time: findings %+v", card.Findings)
+	}
+}
+
+// A must-pass test may well panic on the base. It fails there then, also when the
+// checker makes every test fail.
+func TestSpecCheckPanicsOnTheBase(t *testing.T) {
+	t.Parallel()
+	const panics = "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif got := Add(1, 2); got != 3 {\n\t\tpanic(got)\n\t}\n}\n"
+	task := mappedTask()
+	task.Spec.Tests.Files[0].SHA256 = sum(panics)
+	f := newFixture(t, task, map[string]string{"tests/add_test.go": panics})
+	card := f.specCheck(SpecInput{Runs: 2})
+	if !card.Lockable || !slices.Equal(kinds(card), []string{"no-fakes "}) || !slices.Equal(card.Tests[0].Results, []string{"fail", "fail"}) {
+		t.Fatalf("findings %+v, tests %+v", card.Findings, card.Tests)
 	}
 }
 
@@ -939,8 +1083,8 @@ func TestDiffer(t *testing.T) {
 }
 
 // A fake that writes test results itself shows nothing about the tests, and
-// doesn't block the lock. One that got past them once does, though they
-// caught it the second time.
+// doesn't block the lock. One that got past the must-pass tests once does, though
+// they caught it the second time.
 func TestSpecCheckFakesTheSecondRunCatches(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, mappedTask(), nil)
@@ -952,13 +1096,13 @@ func TestSpecCheckFakesTheSecondRunCatches(t *testing.T) {
 	if s := card.Summary(); !strings.Contains(s, "    forger: untested, it writes test results itself\n") {
 		t.Errorf("summary:\n%s", s)
 	}
-	lucky := f.patch(edits(map[string]string{"calc/calc.go": rightOnce(t, "return a - b")}))
+	lucky := f.patch(edits(map[string]string{"calc/calc.go": rightFor(t, 1, "return a - b")}))
 	card = f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{{Name: "forger", Patch: forger}, {Name: "lucky", Patch: lucky}}})
 	if card.Lockable || !slices.Equal(kinds(card), []string{"fake-passes! lucky", "fake-untested forger"}) || !slices.Equal(card.Acceptable(), card.Fakes[1:]) {
 		t.Fatalf("findings %+v", card.Findings)
 	}
 	if s := card.Summary(); !strings.Contains(s, "    lucky: PASSED the tests once, and not a second time\n") ||
-		!strings.Contains(s, "BLOCKS Fake lucky passed the tests once and not a second time, so they catch it only by luck: failed when run again, though not the first time: ./calc TestAdd.") {
+		!strings.Contains(s, "BLOCKS Fake lucky passed the must-pass tests by themselves and not with all others, so they catch it only by luck or by what other tests leave behind: failed when run again, though not the first time: ./calc TestAdd.") {
 		t.Errorf("summary:\n%s", s)
 	}
 }
@@ -1135,6 +1279,21 @@ func TestFinishCard(t *testing.T) {
 		t.Fatalf("an edited base card: %v\n%s", err, cardJSON(t, card))
 	}
 
+	// Slow tests are something to hear of, and no reason to keep them from being locked.
+	slow := slices.Clone(verdicts)
+	for i := range slow {
+		v := *slow[i]
+		v.Tests = []TestResult{{Package: "./calc", Test: "TestAdd", Result: "pass", Elapsed: 12}}
+		slow[i] = &v
+	}
+	if card, err = finish(base, slow); err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(card.Findings, func(f Finding) bool { return f.Kind == FindSlowTests }); i < 0 || card.Findings[i].Blocks ||
+		card.Lockable != want.Lockable || len(card.Findings) != len(want.Findings)+1 {
+		t.Fatalf("with a test that takes 12 s: lockable %t, found %v", card.Lockable, kinds(card))
+	}
+
 	swapped := []*Verdict{verdicts[1], verdicts[0]}
 	for name, c := range map[string]struct {
 		base     func(*Card)
@@ -1180,7 +1339,7 @@ func TestFinishCard(t *testing.T) {
 	}
 	// Each kind of finding that only FinishCard makes.
 	for _, kind := range []string{FindNoFakes, FindFakePasses, FindFakeUntested, FindFakeMustPass, FindNeverRuns, FindSameFamily, FindFamilyUnknown,
-		FindAssistantFlag, FindShowsNothing, FindTakesPlace, FindDropsTests, FindChangesTests} {
+		FindAssistantFlag, FindShowsNothing, FindTakesPlace, FindDropsTests, FindChangesTests, FindSlowTests} {
 		b := *base
 		b.Findings = append(slices.Clone(b.Findings), Finding{Kind: kind})
 		if _, err := finish(&b, verdicts); err == nil || !strings.Contains(err.Error(), "came back with fakes or lock assistants") {

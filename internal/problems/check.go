@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -72,6 +73,12 @@ type Input struct {
 	// hidden tests run in a fresh checkout once every other gate passed,
 	// and only HoldoutReport says which ran and how.
 	Holdout *LoadedHoldout
+	// Fake says that the tests have to catch this hand-in, as a spec check wants to
+	// know of a fake. One that the must-pass tests catch by themselves is through
+	// then, and nothing else runs for it. The other tests run for the rest, one time
+	// in place of two: each is made to fail as its last step, as the rerun gate has
+	// it, which says how it went all the same. All of it runs in one place.
+	Fake bool
 	// RerunApart leaves the rerun gate out, for Rerun to run it where the
 	// hand-in's code hasn't run yet. The verdict of a hand-in that passed
 	// the other gates then waits for AddRerun. The hidden tests come after
@@ -95,10 +102,11 @@ type Input struct {
 // submodule, and has the locked tests as they were locked, if it is to be
 // merged; it adds or changes no dependency the spec doesn't allow;
 // then, with the locked tests copied in, every must-pass test reports
-// passed and every other test in the tested packages keeps passing; run
-// again with each made to fail, the tests say that they had passed, and the
-// ones that skip do so without the hand-in too; and, when the check has the
-// spec's holdout, its hidden tests pass too.
+// passed, both by themselves and with the others, and every other test in
+// the tested packages keeps passing; run again with each made to fail, the
+// tests say that they had passed, and the ones that skip do so without the
+// hand-in too; and, when the check has the spec's holdout, its hidden tests
+// pass too.
 func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	now := c.Now
 	if now == nil {
@@ -121,6 +129,9 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		return nil, err
 	}
 	v.Spec = SpecDigest{SHA256: in.Spec.SHA256, Tests: digests}
+	if in.Fake && (in.RerunApart || in.Holdout != nil) {
+		return nil, errors.New("a fake is checked in one go, and never with the hidden tests")
+	}
 	var hidden [][]byte
 	if in.Holdout != nil {
 		if in.RerunApart {
@@ -159,6 +170,7 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	if err != nil {
 		return nil, err
 	}
+	done = sync.OnceFunc(done)
 	defer done()
 
 	// Before any gate: the tested packages must load at the base with this
@@ -254,9 +266,11 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 
 	// What a reviewer reads first, from the hand-in as it came: none of its
 	// code has run yet.
-	places, err := c.readFirst(ctx, work, changes, patch, locked)
-	if err != nil {
-		return nil, err
+	var places []Place
+	if !in.Fake {
+		if places, err = c.readFirst(ctx, work, changes, patch, locked); err != nil {
+			return nil, err
+		}
 	}
 
 	// The locked tests go in over whatever is there.
@@ -264,19 +278,38 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		return nil, err
 	}
 
-	// Gates 4 and 5 come from one go test run. What it did to the checkout
-	// counts too: the hand-in's code runs now, and could change a file that
-	// its patch may not.
+	// Gates 4 and 5 come from go test runs of the must-pass tests by themselves,
+	// and of all tests. What those did to the checkout counts too: the hand-in's
+	// code runs now, and could change a file that its patch may not.
 	before, err := c.readTree(ctx, work, in.Spec.lockedPaths()...)
 	if err != nil {
 		return nil, err
+	}
+	musts, err := c.goTestMusts(ctx, in.Spec, work, filepath.Join(tmp, "musts"), genv)
+	if err != nil {
+		return nil, err
+	}
+	if in.Fake {
+		musts.changed = before.changed(work)
+		if !musts.catches(in.Spec, v) {
+			o, err := c.goTest(ctx, in.Spec, work, tmp, genv, newMarks())
+			if err != nil {
+				return nil, err
+			}
+			o.onBase, o.changed = tested.named(testPackages(in.Spec)), before.changed(work)
+			done()
+			if err := c.judgeRest(ctx, in, v, o, tmp, genv); err != nil {
+				return nil, err
+			}
+		}
+		return v, nil
 	}
 	o, err := c.goTest(ctx, in.Spec, work, tmp, genv, nil)
 	if err != nil {
 		return nil, err
 	}
 	o.onBase, o.changed = tested.named(testPackages(in.Spec)), before.changed(work)
-	o.judge(in.Spec, v)
+	o.judge(in.Spec, v, musts)
 	if v.Passed {
 		v.ReadFirst = places
 	}
@@ -549,13 +582,26 @@ func (c Checker) goTest(ctx context.Context, spec Loaded, work, tmp string, genv
 	return c.runTests(ctx, work, tmp, genv, testsToRun{pkgs: testPackages(spec), timeout: spec.Timeout, marks: m})
 }
 
+// goTestMusts runs the spec's must-pass tests once in work, and no other tests
+// of their packages. They get a home and a temporary directory of their own
+// below dir, so nothing that they leave there helps the runs after this one.
+func (c Checker) goTestMusts(ctx context.Context, spec Loaded, work, dir string, genv goEnvVars) (outcome, error) {
+	r := testsToRun{timeout: spec.Timeout, only: topTests(spec.Spec.Tests.MustPass)}
+	for _, m := range spec.Spec.Tests.MustPass {
+		if !slices.Contains(r.pkgs, m.Package) {
+			r.pkgs = append(r.pkgs, m.Package)
+		}
+	}
+	return c.runTests(ctx, work, dir, genv, r)
+}
+
 // testsToRun is what one go test runs.
 type testsToRun struct {
 	pkgs []string
 	// timeout is how long each test binary may take.
 	timeout time.Duration
-	// run limits the tests to those it matches, as go test's -run.
-	run string
+	// only are the top-level tests to run, or none for all of them.
+	only []string
 	// marks, if set, have every test fail as its last step.
 	marks *marks
 	// cover are packages whose code the run covers, and profile the file that
@@ -582,8 +628,8 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 	rctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	args := []string{"test", "-json", "-count=1", "-timeout", r.timeout.String()}
-	if r.run != "" {
-		args = append(args, "-run", r.run)
+	if len(r.only) > 0 {
+		args = append(args, "-run", onlyTests(r.only))
 	}
 	if r.marks != nil {
 		dir := filepath.Join(tmp, "made-to-fail")
@@ -631,7 +677,7 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 	}
 	o := outcome{
 		mod: mod, run: res.run, declared: declaredTests(files), examples: examples(files), stderr: stderr.String(),
-		timeout: r.timeout, marks: r.marks,
+		only: r.only, timeout: r.timeout, marks: r.marks,
 	}
 	if errors.Is(rctx.Err(), context.DeadlineExceeded) {
 		o.killedAfter = limit
@@ -646,7 +692,9 @@ type outcome struct {
 	declared map[string][]string                 // tests found in each package's test files
 	examples map[string]map[string]outputComment // by package and name
 	stderr   string
-	timeout  time.Duration
+	// only are the top-level tests that the run was for, or none for all.
+	only    []string
+	timeout time.Duration
 	// killedAfter is set when go test as a whole ran out of time.
 	killedAfter time.Duration
 	// marks are set when every test was made to fail as its last step.
@@ -657,38 +705,56 @@ type outcome struct {
 	onBase, changed []string
 }
 
+// isFor says whether a test of the package ip was a part of the run.
+func (o outcome) isFor(ip, name string) bool {
+	if len(o.only) == 0 {
+		return true
+	}
+	top, _, _ := strings.Cut(name, "/")
+	_, there := o.declared[ip]
+	return there && slices.Contains(o.only, top)
+}
+
 // maxNoted is how many files a note names.
 const maxNoted = 10
 
-// judge adds the must-pass and keep-passing gates. Each must-pass test has
-// to report passed. Every other test the tested packages declare has to
-// report a result and not fail, and each package has to build and finish,
-// those that had tests on the base included. The run may change no file of
-// the checkout.
-func (o outcome) judge(spec Loaded, v *Verdict) {
-	musts := map[string]map[string]bool{}
-	mp := Gate{Name: GateMustPass, Passed: true}
+// judge adds the must-pass and keep-passing gates, by a run of all tests and by
+// musts, one of the must-pass tests by themselves.
+func (o outcome) judge(spec Loaded, v *Verdict, musts outcome) {
+	o.judgeMusts(spec, v, &musts)
+	o.judgeOthers(spec, v)
+}
+
+// catches judges a fake by a run of the must-pass tests by themselves, and says
+// whether that is all there is to say of it. The other tests haven't run then, so
+// the verdict has a keep-passing gate only if something fails it already, as when
+// the fake doesn't build.
+func (o outcome) catches(spec Loaded, v *Verdict) bool {
+	o.judgeMusts(spec, v, nil)
+	o.judgeOthers(spec, v)
+	if last := len(v.Gates) - 1; v.Gates[last].Passed {
+		v.Gates = v.Gates[:last]
+	}
+	return !v.Passed
+}
+
+// judgeMusts adds the must-pass gate. Each must-pass test has to report
+// passed, and if there is a run of those tests by themselves, there too: one
+// that passes only with the others lives on something that they leave behind.
+func (o outcome) judgeMusts(spec Loaded, v *Verdict, alone *outcome) {
+	g := Gate{Name: GateMustPass, Passed: true}
 	var why []string
 	for _, m := range spec.Spec.Tests.MustPass {
-		ip := importPath(o.mod, m.Package)
-		if musts[ip] == nil {
-			musts[ip] = map[string]bool{}
-		}
-		p := o.run.pkgs[ip]
 		for i, name := range m.Tests {
-			musts[ip][name] = true
-			r := TestResult{Package: m.Package, Test: name, BuildError: o.run.buildError(p)}
-			var t *testRun
-			r.Result, t = resultOf(p, name)
-			if t != nil && t.result != "" {
-				r.Elapsed = t.elapsed
+			r, when := o.mustPass(m.Package, name), ""
+			if alone != nil && r.Result == "pass" {
+				if x := alone.mustPass(m.Package, name); x.Result != "pass" {
+					r, when = x, " (when the must-pass tests ran by themselves: with the others it passed)"
+				}
 			}
 			if r.Result != "pass" {
-				if t != nil {
-					r.Output = t.output.String()
-				}
-				mp.Passed = false
-				failed := fmt.Sprintf("%s %s %s", m.Package, name, o.describe(r.Result))
+				g.Passed = false
+				failed := fmt.Sprintf("%s %s %s%s", m.Package, name, o.describe(r), when)
 				if i == 0 && r.BuildError != "" {
 					failed += ": " + r.BuildError
 				}
@@ -698,7 +764,52 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 		}
 	}
 	v.Demo = o.shown(spec)
+	if o.killedAfter > 0 {
+		g.Passed = false
+		why = append(why, o.killed())
+	} else if alone != nil && alone.killedAfter > 0 {
+		g.Passed = false
+		why = append(why, alone.killed()+" (when the must-pass tests ran by themselves)")
+	}
+	g.Detail = strings.Join(why, "; ")
+	v.add(g)
+}
 
+// mustPass is how a must-pass test went.
+func (o outcome) mustPass(pkg, name string) TestResult {
+	p := o.run.pkgs[importPath(o.mod, pkg)]
+	r := TestResult{Package: pkg, Test: name, BuildError: o.run.buildError(p)}
+	var t *testRun
+	r.Result, t = resultOf(p, name)
+	if t != nil && t.result != "" {
+		r.Elapsed = t.elapsed
+	}
+	if t != nil && r.Result != "pass" {
+		r.Output = t.output.String()
+	}
+	if p != nil && r.Result == "missing" {
+		r.crash = p.crash()
+	}
+	return r
+}
+
+func (o outcome) killed() string {
+	return fmt.Sprintf("go test didn't finish within %s and was stopped", o.killedAfter)
+}
+
+// judgeOthers adds the keep-passing gate. Every test that the run was for, and
+// that isn't a must-pass one, has to report a result and not fail, and each
+// package has to build and finish, those that had tests on the base included.
+// The run may change no file of the checkout.
+func (o outcome) judgeOthers(spec Loaded, v *Verdict) {
+	musts := map[string]map[string]bool{}
+	for ip, names := range o.mustTests(spec) {
+		musts[ip] = map[string]bool{}
+		for _, name := range names {
+			musts[ip][name] = true
+		}
+	}
+	v.Skipped, v.FailedPackages = nil, nil
 	var notes []string
 	ips := make([]string, 0, len(o.run.pkgs)+len(o.declared))
 	seen := map[string]bool{}
@@ -716,7 +827,7 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 			notes = append(notes, note)
 			v.FailedPackages = append(v.FailedPackages, relPackage(o.mod, ip))
 		}
-		if names := o.run.pkgs[ip].skipped(); len(names) > 0 {
+		if names := o.having(o.run.pkgs[ip], "skip"); len(names) > 0 {
 			v.Skipped = append(v.Skipped, PackageTests{Package: relPackage(o.mod, ip), Tests: names})
 		}
 	}
@@ -728,14 +839,33 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 			listSome(o.changed, maxNoted)))
 	}
 	if o.killedAfter > 0 {
-		msg := fmt.Sprintf("go test didn't finish within %s and was stopped", o.killedAfter)
-		notes, why = append(notes, msg), append(why, msg)
-		mp.Passed = false
+		notes = append(notes, o.killed())
 	}
-	mp.Detail = strings.Join(why, "; ")
-	v.add(mp)
-	kp := Gate{Name: GateKeepPassing, Passed: len(notes) == 0, Detail: strings.Join(notes, "; ")}
-	v.add(kp)
+	v.add(Gate{Name: GateKeepPassing, Passed: len(notes) == 0, Detail: strings.Join(notes, "; ")})
+}
+
+// mustTests are the spec's must-pass tests by import path.
+func (o outcome) mustTests(spec Loaded) map[string][]string {
+	out := map[string][]string{}
+	for _, m := range spec.Spec.Tests.MustPass {
+		ip := importPath(o.mod, m.Package)
+		out[ip] = append(out[ip], m.Tests...)
+	}
+	return out
+}
+
+// allTests are the must-pass tests and all others that the tested packages
+// declare, by import path.
+func (o outcome) allTests(spec Loaded) map[string][]string {
+	out := o.mustTests(spec)
+	for ip, names := range o.declared {
+		for _, name := range names {
+			if !slices.Contains(out[ip], name) {
+				out[ip] = append(out[ip], name)
+			}
+		}
+	}
+	return out
 }
 
 // packageNote says why a tested package fails the keep-passing gate, or
@@ -756,20 +886,30 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 		return rel + " didn't build" + o.run.buildOutput(p)
 	}
 	if p.timedOut {
-		return fmt.Sprintf("%s hit the %s timeout while running %s", rel, o.timeout, firstOf(strings.Join(p.unfinished(), ", "), "its tests"))
+		names := p.unfinished()
+		if o.marks != nil && len(names) > 0 && !slices.ContainsFunc(names, func(name string) bool { return !musts[name] && !related(name, musts) }) {
+			return "" // the rerun gate names a must-pass test that ended by itself, and not here
+		}
+		return fmt.Sprintf("%s hit the %s timeout while running %s", rel, o.timeout, firstOf(strings.Join(names, ", "), "its tests"))
 	}
-	if others := p.otherFailures(musts); len(others) > 0 {
-		sort.Strings(others)
+	if others := o.otherFailures(p, musts); len(others) > 0 {
 		return rel + ": " + strings.Join(others, ", ") + " failed"
 	}
 	var missing []string
 	for _, name := range o.declared[ip] {
+		if len(o.only) > 0 && !slices.Contains(o.only, name) {
+			continue
+		}
 		if t := p.tests[name]; !musts[name] && (t == nil || t.result == "") {
 			missing = append(missing, name)
 		}
 	}
 	if len(missing) > 0 {
-		return rel + ": " + strings.Join(missing, ", ") + " reported no result, so the test binary exited before they were done"
+		note := rel + ": " + strings.Join(missing, ", ") + " reported no result, so the test binary exited before they were done"
+		if why := p.crash(); why != "" {
+			note += ": " + why
+		}
+		return note
 	}
 	if p.result == "fail" && !anyFailed(p) {
 		return rel + " failed outside any test: " + strings.TrimSpace(p.output.String())
@@ -778,6 +918,27 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 		return rel + " never finished"
 	}
 	return ""
+}
+
+// otherFailures lists, sorted, the failed tests in p that aren't in except, nor
+// a parent or subtest of one: a failing subtest fails its parent too, and both
+// are that one test's failure.
+func (o outcome) otherFailures(p *pkgRun, except map[string]bool) []string {
+	return slices.DeleteFunc(o.having(p, "fail"), func(name string) bool { return except[name] || related(name, except) })
+}
+
+// having lists, sorted, the tests and subtests in p that have this result.
+func (o outcome) having(p *pkgRun, result string) []string {
+	var out []string
+	if p != nil {
+		for name := range p.tests {
+			if r, _ := o.result(p, name); r == result {
+				out = append(out, name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // result is a test's result, as resultOf gives it. In a run that made every
@@ -843,8 +1004,8 @@ func anyFailed(p *pkgRun) bool {
 	return false
 }
 
-func (o outcome) describe(result string) string {
-	switch result {
+func (o outcome) describe(r TestResult) string {
+	switch r.Result {
 	case "fail":
 		return "failed"
 	case "skip":
@@ -853,9 +1014,11 @@ func (o outcome) describe(result string) string {
 		return "didn't build"
 	case "timeout":
 		return fmt.Sprintf("didn't finish within the %s timeout", o.timeout)
-	default:
-		return "reported no result: it doesn't exist, or the test binary exited before it was done"
 	}
+	if r.crash != "" {
+		return "reported no result, since the test binary crashed: " + r.crash
+	}
+	return "reported no result: it doesn't exist, or the test binary exited before it was done"
 }
 
 // outOfScope lists why each change the task doesn't allow is refused, but for
@@ -938,6 +1101,9 @@ func writeInside(root, rel string, data []byte) error {
 	}
 	return os.WriteFile(dst, data, 0o644)
 }
+
+// TestPackages lists the packages whose tests a check of the spec runs.
+func (l Loaded) TestPackages() []string { return testPackages(l) }
 
 // testPackages lists the packages to test, must-pass ones first, once each.
 func testPackages(l Loaded) []string {

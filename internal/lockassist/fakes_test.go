@@ -132,9 +132,9 @@ func TestCompose(t *testing.T) {
 	}
 }
 
-// A fake that writes test results itself says nothing about the tests, and
-// the model is told so. One that the tests caught only when they ran again
-// has shown a hole.
+// A fake that writes test results itself says nothing about the tests, nor does one that
+// ended the machine they ran on, and the model is told so. One that the tests caught
+// only when they ran again has shown a hole.
 func TestFakesTheSecondRunCatches(t *testing.T) {
 	judged := func(name, result string) attempt {
 		v := &problems.Verdict{Gates: []problems.Gate{{Name: problems.GateMustPass, Passed: true}, {Name: problems.GateRerun, Detail: "why"}},
@@ -147,6 +147,12 @@ func TestFakesTheSecondRunCatches(t *testing.T) {
 		t.Errorf("ranks %d and %d", forger.rank(), lucky.rank())
 	}
 	if got := became([]attempt{forger}); got != "forger (other): writes test results itself. The checker catches that whatever the tests are, so it shows nothing about them.\n\n" {
+		t.Errorf("the model is told %q", got)
+	}
+	hungry := judged("hungry", "fail")
+	hungry.verdict = &problems.Verdict{Gates: []problems.Gate{{Name: problems.GateMustPass, Detail: "it ended its machine"}}, Unfinished: true}
+	hungry.check, _ = problems.Fake{Name: "hungry"}.Judge(hungry.verdict)
+	if got := became([]attempt{hungry}); hungry.rank() != untested || got != "hungry (other): never got to the end of its check: it ended its machine\n\n" {
 		t.Errorf("the model is told %q", got)
 	}
 	r := desk.Review{Problem: "p1", Task: "t1", Spec: "s"}

@@ -9,6 +9,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +99,35 @@ func TestOpen(t *testing.T) {
 }
 
 // Who may not open or change a problem, and what a file can't change.
+// The owner has the rules lock a task's tests, and has the gaps closed that the last
+// attack on them finds. Without the first, the second says nothing.
+func TestOpenClosesGaps(t *testing.T) {
+	w := newWorld(t)
+	turn := func(says string, changed []string, want problem) {
+		t.Helper()
+		o, err := w.open(opener, problemFile("maps")+says, false)
+		if err != nil || !slices.Equal(o.Changed, changed) {
+			t.Fatalf("a file that ends in %q: %+v, %v", says, o, err)
+		}
+		doc := w.get("problems/maps")
+		if p := problemOf("maps", doc); p.lockAfter != want.lockAfter || p.closeGaps != want.closeGaps {
+			t.Fatalf("a file that ends in %q makes it lock after %d attacks, and closes the gaps: %v", says, p.lockAfter, p.closeGaps)
+		}
+		if _, has := doc["closeGaps"]; has != want.closeGaps {
+			t.Fatalf("the problem is %v", doc)
+		}
+		checkSchema(t, "problems", doc)
+	}
+	turn("  lockAfterAttacks: 1\n  closeGaps: true\n", nil, problem{lockAfter: 1, closeGaps: true})
+	turn("  lockAfterAttacks: 2\n", []string{"lockAfterAttacks", "closeGaps"}, problem{lockAfter: 2})
+	turn("  lockAfterAttacks: 2\n  closeGaps: false\n", nil, problem{lockAfter: 2})
+	turn("  lockAfterAttacks: 2\n  closeGaps: true\n", []string{"closeGaps"}, problem{lockAfter: 2, closeGaps: true})
+	turn("", []string{"lockAfterAttacks", "closeGaps"}, problem{})
+	if p := problemOf("p", map[string]any{"closeGaps": true}); p.closeGaps {
+		t.Fatal("it closes the gaps that no attack finds")
+	}
+}
+
 func TestOpenRefuses(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()

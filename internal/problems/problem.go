@@ -88,6 +88,10 @@ type ProblemSpec struct {
 	// person: once an attack finds nothing that gets past them, or after this
 	// many attacks, whatever they find. Unset, a person locks.
 	LockAfterAttacks *int64 `json:"lockAfterAttacks,omitempty"`
+	// CloseGaps has tests that something got past in the last of those attacks
+	// written once more, and locks the version that follows without another one.
+	// Unset, the rules lock them as they are.
+	CloseGaps bool `json:"closeGaps,omitempty"`
 }
 
 var (
@@ -170,6 +174,9 @@ func (p Problem) validate() error {
 		if l.n != nil && (*l.n < 1 || *l.n > l.max) {
 			return fmt.Errorf("spec.%s is %d: want 1 to %d, or leave it out", l.field, *l.n, l.max)
 		}
+	}
+	if s.CloseGaps && s.LockAfterAttacks == nil {
+		return errors.New("spec.closeGaps says what follows the last of spec.lockAfterAttacks attacks, and that isn't set")
 	}
 	if s.Branch != "" {
 		if err := CheckBranch(s.Branch); err != nil {

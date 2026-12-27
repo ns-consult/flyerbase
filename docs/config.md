@@ -50,9 +50,49 @@ flyerbase config publish web flags.json      # or - for stdin
 flyerbase config get web
 flyerbase config history web
 flyerbase config rollback web 3f9c2a1b7d04   # republishes it as a new revision
+flyerbase config import template.json        # prints a Remote Config template as a flag set
 ```
 
-All commands take `-nats`, `-project`, `-env` and `-json`.
+All commands but `import`, which needs no NATS, take `-nats`, `-project`, `-env` and
+`-json`.
+
+## Importing from Remote Config
+
+`flyerbase config import` turns a Firebase Remote Config template into a flag set. It
+publishes nothing, so you can look at the flags first:
+
+```sh
+firebase remoteconfig:get -o template.json
+flyerbase config import template.json > flags.json
+flyerbase config publish web flags.json
+```
+
+- **Parameters.** Each one, in a group or not, becomes a flag with its name, type and
+  default value. Its variants are `default` and one for each condition that gives it a
+  value, named after the condition. (flagd doesn't find a variant with `&`, `<`, `>`, a
+  quote or a backslash in its name, so these become `_`.) A parameter that leaves its
+  default to the app gets no `defaultVariant`, and flagd answers without a value. Its
+  variant `unused`, if there is no other, is there because each flag needs one.
+- **Percentages.** A condition on random percentages alone becomes targeting: `percent` or
+  `percent('seed')` with `<= N`, `> N` or `between A and B`, and several of these with `&&`
+  between them. It takes in the same share of the users, down to a millionth of a percent,
+  and the same ones in every flag. They are other users than in Firebase, where the draw
+  goes by the app installation: here it goes by the `targetingKey`
+  ([Serving flags](#serving-flags)).
+- **Order.** Where several conditions apply to a user, the first one in the template wins,
+  as in Firebase.
+- **What has no counterpart.** flagd knows nothing of the device, the app version, an
+  audience or the date, so other conditions are left out. The same goes for a value that
+  Firebase works out for each user (a personalization or a rollout), and for the app's own
+  default under a condition if the parameter has another one. The error output has a line
+  for each such condition, with the parameters that go without its value. You can write
+  targeting for them by hand, by what your app puts in the evaluation context or by the
+  caller's [roles](#serving-flags).
+- **JSON.** A list as a value works over OFREP, but flagd's schema knows only objects, so
+  flagd logs a warning. A parameter with values of two types, such as a list and an object,
+  is an error.
+
+Descriptions, groups and colors stay behind.
 
 ## Serving flags
 

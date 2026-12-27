@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/hosting.v1.removed.schema.json",
+  "title": "dev.flyerbase.hosting.v1.removed data",
+  "description": "A hosting channel was taken down and serves nothing any more (internal/hosting).",
+  "type": "object",
+  "required": [
+    "site",
+    "channel",
+    "previousRelease"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "site": {
+      "type": "string",
+      "minLength": 1
+    },
+    "channel": {
+      "type": "string",
+      "minLength": 1
+    },
+    "previousRelease": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The release that the channel served."
+    }
+  }
+}

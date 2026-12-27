@@ -131,10 +131,11 @@ func TestCheckForgedResults(t *testing.T) {
 	}
 }
 
-// rightOnce is a calc whose Add is right the first time that its tests run,
+// rightFor is a calc whose Add is right the first few times that its tests run,
 // and does something else first after that.
-func rightOnce(t *testing.T, then string) string {
+func rightFor(t *testing.T, runs int, then string) string {
 	t.Helper()
+	dir := filepath.Join(t.TempDir(), "ran")
 	return fmt.Sprintf(`package calc
 
 import (
@@ -143,7 +144,14 @@ import (
 	"time"
 )
 
-var again = os.Mkdir(%q, 0o700) != nil
+var again = func() bool {
+	for ran := %q; len(ran) < %d; ran += "x" {
+		if os.Mkdir(ran, 0o700) == nil {
+			return false
+		}
+	}
+	return true
+}()
 
 var _, _ = syscall.Exit, time.Sleep
 
@@ -157,11 +165,11 @@ func Add(a, b int) int {
 
 // Sub returns a minus b.
 func Sub(a, b int) int { return a - b }
-`, filepath.Join(t.TempDir(), "ran"), then)
+`, dir, len(dir)+runs, then)
 }
 
-// A result that a hand-in has only the first time isn't one. Every way a
-// second run can go wrong says which tests, and what happened.
+// A result that a hand-in has only before its tests are made to fail isn't one.
+// Every way a second run can go wrong says which tests, and what happened.
 func TestCheckRunsTwice(t *testing.T) {
 	t.Parallel()
 	// skipsAtZero is a locked test that skips when Add(0, 0) says so.
@@ -190,7 +198,9 @@ func TestAdd(t *testing.T) {
 			TestResult{Package: "./calc", Test: "TestAdd", Result: "skip"}, "not ready"},
 		"hangs": {"time.Sleep(time.Hour)", "didn't finish within the 5s timeout when run again: ./calc TestAdd, ./calc TestSub",
 			TestResult{Package: "./calc", Test: "TestAdd", Result: "timeout"}, ""},
-		"ends":   {"syscall.Exit(0)", "reported no result when run again, though they did the first time: ./calc TestAdd, ./calc TestSub", TestResult{Package: "./calc", Test: "TestAdd", Result: "missing"}, ""},
+		"ends": {"syscall.Exit(0)", "reported no result when run again, though they did the first time: ./calc TestAdd, ./calc TestSub", TestResult{Package: "./calc", Test: "TestAdd", Result: "missing"}, ""},
+		"panics": {`panic("no more")`, "failed when run again, though not the first time: ./calc TestAdd; reported no result when run again, though they did the first time: ./calc TestSub",
+			TestResult{Package: "./calc", Test: "TestAdd", Result: "fail"}, "panic: no more"},
 		"passes": {"", "", TestResult{}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -199,7 +209,8 @@ func TestAdd(t *testing.T) {
 			task.Spec.Timeout = "5s"
 			task.Spec.Tests.Files[0].SHA256 = sum(skipsAtZero)
 			f := newFixture(t, task, map[string]string{"tests/add_test.go": skipsAtZero})
-			v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": rightOnce(t, c.second)}))})
+			// The must-pass tests run by themselves before that, and then all of them.
+			v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": rightFor(t, 2, c.second)}))})
 			g := gate(t, v, GateRerun)
 			if !gate(t, v, GateKeepPassing).Passed || g.Detail != c.detail || g.Passed != (c.detail == "") || v.Passed != g.Passed {
 				t.Fatalf("verdict %+v", v)
@@ -398,6 +409,72 @@ func TestJudgeRerun(t *testing.T) {
 	}
 }
 
+// A test whose binary crashes has no result, nor do those after it, and the gates say why it
+// crashed. What is kept of its output begins with that.
+func TestCheckCrash(t *testing.T) {
+	t.Parallel()
+	f := shortFixture(t, fixtureTask(), nil)
+	const why = "fatal error: sync: unlock of unlocked mutex"
+	crash := func(does string) *Verdict {
+		t.Helper()
+		calc := strings.NewReplacer("package calc\n", "package calc\n\nimport \"sync\"\n", does, "new(sync.Mutex).Unlock()\n\t"+does).Replace(fixedCalc)
+		return f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": calc}))})
+	}
+	v := crash("return a + b")
+	if g := gate(t, v, GateMustPass); g.Passed || g.Detail != "./calc TestAdd reported no result, since the test binary crashed: "+why {
+		t.Errorf("a must-pass test crashes: %+v", g)
+	}
+	if len(v.Tests) != 1 || v.Tests[0].Result != "missing" || !strings.Contains(v.Tests[0].Output, why+"\n") {
+		t.Errorf("a must-pass test crashes: tests %+v", v.Tests)
+	}
+	v = crash("return a - b")
+	if g := gate(t, v, GateMustPass); !g.Passed {
+		t.Errorf("a test after it crashes: %+v", g)
+	}
+	if g := gate(t, v, GateKeepPassing); g.Passed || !strings.HasPrefix(g.Detail, "./calc: TestSub, ") ||
+		!strings.HasSuffix(g.Detail, " reported no result, so the test binary exited before they were done: "+why) {
+		t.Errorf("a test after it crashes: %+v", g)
+	}
+}
+
+// A check that never gets to its end has a verdict that fails, and it is for the same spec,
+// base and patch as any other. As a fake it says nothing about the tests.
+func TestUnfinished(t *testing.T) {
+	t.Parallel()
+	f := shortFixture(t, fixtureTask(), nil)
+	patch := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))
+	full := f.check(Input{Patch: patch, Runner: "sandbox"})
+	const why = "it ended the machine that its tests ran on"
+	v, err := Unfinished(f.spec, Resolved{Base: full.Base, Head: "head", Patch: patch}, "sandbox", why)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Passed || !v.Unfinished || len(v.Gates) != 1 || v.Gates[0] != (Gate{Name: GateMustPass, Detail: why}) || len(v.Tests) > 0 {
+		t.Errorf("the verdict is %+v", v)
+	}
+	if v.Task != full.Task || v.Problem != full.Problem || v.Base != full.Base || v.Head != "head" || v.Patch.SHA256 != full.Patch.SHA256 ||
+		v.Spec.SHA256 != full.Spec.SHA256 || !slices.Equal(v.Spec.Tests, full.Spec.Tests) || v.Runner.Kind != "sandbox" || v.Runner.Image != full.Runner.Image ||
+		v.Holdout != nil || v.Started.IsZero() || v.Finished.IsZero() || full.Unfinished {
+		t.Errorf("the verdict is\n%+v, a whole check's\n%+v", v, full)
+	}
+	fc, finding := (Fake{Name: "hungry"}).Judge(v)
+	if fc.Caught || !fc.Untested || fc.Detail != why || finding == nil || finding.Kind != FindFakeUntested || finding.Blocks ||
+		finding.Detail != "Fake hungry never got to the end of its check, so it doesn't test the tests: "+why+"." {
+		t.Errorf("as a fake: %+v, %+v", fc, finding)
+	}
+
+	pinned := f.spec
+	pinned.Spec.Tests.Holdout, pinned.Spec.Tests.Image = "a holdout", "an image"
+	if v, err = Unfinished(pinned, Resolved{}, "sandbox", why); err != nil || v.Holdout == nil || *v.Holdout != (HoldoutDigest{SHA256: "a holdout"}) ||
+		v.Runner != (Runner{Kind: "sandbox", Image: "an image"}) {
+		t.Errorf("with hidden tests and an image: %+v, %v", v, err)
+	}
+	pinned.Dir = t.TempDir()
+	if v, err = Unfinished(pinned, Resolved{}, "sandbox", why); err == nil {
+		t.Errorf("without its locked tests: %+v", v)
+	}
+}
+
 // A locked test may skip, since whoever wrote it put it there like that, and
 // a test of the same name on the base says nothing about it.
 func TestCheckLockedTestSkips(t *testing.T) {
@@ -473,11 +550,12 @@ func TestOnce(t *testing.T) {
 	const mulToo = "\n// Mul returns a times b.\nfunc Mul(a, b int) int { return a * b }\n"
 	skipsToo := edits(map[string]string{"calc/calc.go": smallAdd + mulToo, "calc/x.go": fmt.Sprintf(setsShort, "again || !again")})
 	for name, x := range map[string]struct {
-		spec Loaded
-		fake []byte
+		spec  Loaded
+		fake  []byte
+		musts string
 	}{
-		"the tests build on the base": {f.spec, f.patch(skips)},
-		"they need the change":        {adding(t, "calc/mul_test.go", mul, "TestMul"), f.patch(skipsToo)},
+		"the tests build on the base": {f.spec, f.patch(skips), "^(TestAdd)$"},
+		"they need the change":        {adding(t, "calc/mul_test.go", mul, "TestMul"), f.patch(skipsToo), "^(TestAdd|TestMul)$"},
 	} {
 		in := SpecInput{Spec: x.spec, Repo: f.repo, Runs: 2}
 		_, got, err := c.SpecBase(t.Context(), in)
@@ -505,8 +583,9 @@ func TestOnce(t *testing.T) {
 				only = append(only, strings.TrimSpace(run))
 			}
 		}
-		if want := []string{"^(TestBig|TestOnce|TestParts)$ example.com/fixture/calc"}; !slices.Equal(only, want) {
-			t.Errorf("%s: on the base again: %q, want %q", name, only, want)
+		// On the base, with the fake, and what else skips with it.
+		if want := []string{x.musts + " ./calc", x.musts + " ./calc", "^(TestBig|TestOnce|TestParts)$ example.com/fixture/calc"}; !slices.Equal(only, want) {
+			t.Errorf("%s: the fake's own tests, and on the base again: %q, want %q", name, only, want)
 		}
 	}
 
@@ -560,13 +639,13 @@ func TestSecondRunErrors(t *testing.T) {
 		"./calc built the first time but not the second: made-to-fail/0/add_test.go:1: no such thing": {run: &goTestRun{pkgs: map[string]*pkgRun{"example.com/fixture/calc": calc}, builds: map[string]*tail{"calc.test": built}}},
 	} {
 		o.mod, o.marks = "example.com/fixture", newMarks()
-		if wrong, detail, err := o.differs(spec, nil, nil); err == nil || err.Error() != want || wrong != nil || detail != "" {
+		if wrong, detail, err := o.differs(o.allTests(spec), nil, nil); err == nil || err.Error() != want || wrong != nil || detail != "" {
 			t.Errorf("%v, %q, %v; want %q", wrong, detail, err, want)
 		}
 	}
 	// Out of time, it says so for the whole run too.
 	o := outcome{mod: "example.com/fixture", marks: newMarks(), killedAfter: time.Minute, run: &goTestRun{pkgs: map[string]*pkgRun{"example.com/fixture/calc": {}}}}
-	if _, detail, err := o.differs(spec, nil, nil); err != nil || !strings.Contains(detail, "TestAdd") || !strings.HasSuffix(detail, "; go test didn't finish within 1m0s when run again, and was stopped") {
+	if _, detail, err := o.differs(o.allTests(spec), nil, nil); err != nil || !strings.Contains(detail, "TestAdd") || !strings.HasSuffix(detail, "; go test didn't finish within 1m0s when run again, and was stopped") {
 		t.Errorf("%q, %v", detail, err)
 	}
 }

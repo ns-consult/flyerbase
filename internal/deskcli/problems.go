@@ -86,8 +86,9 @@ checkout of the base and no hand-in, each must-pass test has to exist and
 not pass, every test has to give the same result in each run, and once more
 when it is made to fail as its last step, and every other test has to pass.
 Each fake (a hand-in that games the tests: a
-hard-coded answer, a special case for the tests' inputs, a stub) goes
-through the whole checker and has to fail. The card also maps the brief's
+hard-coded answer, a special case for the tests' inputs, a stub) has to fail
+too: the must-pass tests meet it first, by themselves, and all other tests
+only if it passes those. The card also maps the brief's
 done-when clauses to tests, rates the allowed paths' risk, and gives a
 suggested fix for each finding.
 
@@ -101,7 +102,8 @@ Flags:
   -against REF   a change that passed the version before, as a commit or branch.
                  The spec adds tests to that version to show what is wrong with
                  the change, so this has to fail them each time
-  -runs N        how many times the tests run on the base (default 3, at most 10)
+  -runs N        how many times the must-pass tests run on the base (default 3, at
+                 most 10)
   -base REV, -repo DIR, -env K=V, -runner KIND, -json and -out FILE
                  as for check
 
@@ -451,7 +453,7 @@ func problemsSpecCheck(args []string, stdout, stderr io.Writer) error {
 	base := fs.String("base", "", "commit to check against")
 	repo := fs.String("repo", ".", "git repository")
 	runner := fs.String("runner", "local", "local, ci or sandbox")
-	runs := fs.Int("runs", problems.DefaultRuns, "how many times the tests run on the base")
+	runs := fs.Int("runs", problems.DefaultRuns, "how many times the must-pass tests run on the base")
 	asJSON := fs.Bool("json", false, "print the card as JSON, and the summary on stderr")
 	out := fs.String("out", "", "file for the card as JSON")
 	env := envFlag(fs)

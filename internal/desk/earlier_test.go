@@ -250,7 +250,7 @@ func TestCardSaysWhatBecameOfEarlierFakes(t *testing.T) {
 		t.Errorf("a card that leaves b out: %+v, and %q waits", e, w.waiting())
 	}
 	if _, err := w.desk.Confirm(context.Background(), as(w.url, asOlivia), "olivia", "p1", []Confirmation{{Card: lastSegment(path), CardHash: str(data, "hash")}}, ""); err == nil ||
-		!strings.Contains(err.Error(), "misses fake b, which got past an earlier version of spec s-t2d: wait for the checker's card") {
+		!strings.Contains(err.Error(), "misses fake b of an attack on an earlier version of spec s-t2d: wait for the checker's card") {
 		t.Errorf("confirming it: %v", err)
 	}
 

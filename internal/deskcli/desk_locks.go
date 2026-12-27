@@ -28,8 +28,8 @@ import (
 // guest. Locking takes the person's own token, for that one call, and
 // keeps it nowhere: agents never lock (docs/problems.md).
 
-// unattacked is how a queue's count tells an unchecked spec that no lock
-// assistant has attacked yet from one that waits for the checker.
+// unattacked is how a queue's count tells an unchecked spec that waits for a lock
+// assistant's attack from one that waits for the checker.
 const unattacked = "unattacked"
 
 // queueStates are the states a queue lists, in its order, as a count says
@@ -43,7 +43,7 @@ var queueStates = []struct{ state, say string }{
 }
 
 func countedState(c desk.QueueCard) string {
-	if c.State == desk.CardUnchecked && c.Attacks == 0 {
+	if c.State == desk.CardUnchecked && c.Attacks == 0 && !c.Closes {
 		return unattacked
 	}
 	return c.State
@@ -94,7 +94,7 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 			counts = append(counts, fmt.Sprintf("%d %s", n[s.state], s.say))
 		}
 	}
-	_, _ = fmt.Fprintf(d.stdout, "Lock queue of problem %s: %s.\n%s%s\n", problem, strings.Join(counts, ", "), rulesLock(q.LockAfterAttacks), yourLocks(q.YourLocks))
+	_, _ = fmt.Fprintf(d.stdout, "Lock queue of problem %s: %s.\n%s%s\n", problem, strings.Join(counts, ", "), rulesLock(q.LockAfterAttacks, q.CloseGaps), yourLocks(q.YourLocks))
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tRISK\tCARD\tBY\tTITLE")
 	for _, c := range q.Cards {
@@ -163,16 +163,20 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 
 // rulesLock says when a problem's rules lock its specs, or nothing where only
 // people do.
-func rulesLock(after int) string {
+func rulesLock(after int, closeGaps bool) string {
 	if after == 0 {
 		return ""
 	}
-	return "Its rules lock a task's tests: " + rulesWhen(after) + ". A locker can lock them before that.\n"
+	return "Its rules lock a task's tests: " + rulesWhen(after, closeGaps) + ". A locker can lock them before that.\n"
 }
 
 // rulesWhen says when a problem's rules lock a task's tests.
-func rulesWhen(after int) string {
-	return fmt.Sprintf("once an attack finds nothing that gets past them, or after %d %s at the latest", after, plural(after, "attack", "attacks"))
+func rulesWhen(after int, closeGaps bool) string {
+	attacks := plural(after, "attack", "attacks")
+	if closeGaps {
+		return fmt.Sprintf("once an attack finds nothing that gets past them, or after %d %s the version that follows, which nobody attacks", after, attacks)
+	}
+	return fmt.Sprintf("once an attack finds nothing that gets past them, or after %d %s at the latest", after, attacks)
 }
 
 // earlierSays sums up what a card says of the fakes that got past earlier

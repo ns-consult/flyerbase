@@ -14,6 +14,7 @@ const usage = `usage: flyerbase <command>
 
   version     print the version
   projects    create, list and delete projects on a shared cluster (flyerbase projects -h)
+  data        print documents and collections, as the rules let you see them (flyerbase data -h)
   rollout     start, watch, resume and abort rollouts (flyerbase rollout -h)
   projection  rebuild, compare, switch and drop projection generations (flyerbase projection -h)
   preview     plan a pull request's preview Functions (flyerbase preview -h)
@@ -29,7 +30,7 @@ const usage = `usage: flyerbase <command>
   schema      check event schema changes against a base (flyerbase schema diff -h)
   functions   check an event function against the dispatcher's protocol (flyerbase functions conformance -h)
   contract    compile data product contracts into chart values (flyerbase contract -h)
-  rules       import Firestore Security Rules as a Cedar ruleset, check rulesets (flyerbase rules -h)
+  rules       import Firestore Security Rules as a Cedar ruleset, check rulesets, ask who may do what (flyerbase rules -h)
   ruleset     push a ruleset to an OCI registry and pull it back by digest (flyerbase ruleset -h)
   problems    check a hand-in to a shared problem's task, or a task's spec before it is locked (flyerbase problems -h)`
 
@@ -44,6 +45,11 @@ func main() {
 	case "projects":
 		if err := projectsCmd(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase projects:", err)
+			os.Exit(1)
+		}
+	case "data":
+		if err := dataCmd(os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase data:", err)
 			os.Exit(1)
 		}
 	case "rollout":

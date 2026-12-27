@@ -108,6 +108,9 @@ type QueueCard struct {
 	// the attacks after which they lock the task's tests it has had.
 	Rules string `json:"rules,omitempty"`
 	Round int    `json:"round,omitempty"`
+	// Closes says that nobody attacks the spec, since it follows the last attack on
+	// its task's tests: an unchecked one waits for the checker as it is.
+	Closes bool `json:"closes,omitempty"`
 }
 
 // PassingFake is a fake that passed every gate.
@@ -147,8 +150,11 @@ type Queue struct {
 	Problem string `json:"problem"`
 	// LockAfterAttacks is set where the problem's rules lock its specs: once
 	// an attack finds nothing that gets past a spec's tests, or after that
-	// many attacks at most. A person can still lock one before that.
+	// many attacks at most. A person can still lock one before that. CloseGaps
+	// says that tests which something got past in the last of them are written once
+	// more, and that version is locked without another attack.
 	LockAfterAttacks int         `json:"lockAfterAttacks,omitempty"`
+	CloseGaps        bool        `json:"closeGaps,omitempty"`
 	Cards            []QueueCard `json:"cards"`
 	// Checking is what the checker is on right now, as the live feed has it:
 	// the card of an unchecked spec, or a hand-in.
@@ -404,18 +410,23 @@ type board struct {
 	joinURL string                   // the desk's join.txt
 	owner   string                   // the problem's owner
 	// lockAfter is the most attacks on a task's tests before the problem's
-	// rules lock them, or 0 where only people do.
+	// rules lock them, or 0 where only people do, and closeGaps says that the
+	// version after that one closes what it found.
 	lockAfter int
+	closeGaps bool
 	// wrong are the versions of tasks' tests that agents gave back as wrong, by
 	// their hash. It is only filled in where the rules need it: on a problem where
 	// a new version waits to take the place of a locked one.
 	wrong map[string]bool
 	// branch is what the problem's branch holds, if it has one.
 	branch *Branch
-	// attackers are the agents on a spec's tests right now, by its id, and
-	// writers those that write tests or wait for some to write. Only the status
-	// feed fills them in.
+	// attackers are the agents on a spec's tests right now, by its id, and next
+	// those that may get some to attack by themselves, once they are through with what
+	// they do now. writers are those that write tests or wait for some to write, and
+	// those that wrote some for the problem and were at the desk a while ago. Only the
+	// status feed fills them in.
 	attackers map[string][]presence
+	next      []Assistant
 	writers   []seat
 	// readers are the agents that read a change right now, and readings what
 	// agents found in one, both by its hand-in's id. judges are those that judge
@@ -445,7 +456,7 @@ type board struct {
 // can't filter a query.
 func (d *Desk) board(ctx context.Context, p problem) (*board, error) {
 	b := &board{newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{},
-		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, joinURL: d.JoinURL, owner: p.owner, lockAfter: p.lockAfter}
+		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, joinURL: d.JoinURL, owner: p.owner, lockAfter: p.lockAfter, closeGaps: p.closeGaps}
 	tasks, err := d.byProblem(ctx, "tasks", p.id)
 	if err != nil {
 		return nil, err
@@ -644,7 +655,7 @@ func (b *board) misses(c card) string {
 	}
 	for _, f := range b.toRun(b.specs[c.spec]) {
 		if !slices.ContainsFunc(c.body.Fakes, func(x problems.FakeCheck) bool { return x.Patch == f.SHA256 }) {
-			return fmt.Sprintf("fake %s, which got past an earlier version of spec %s", f.Name, c.spec)
+			return fmt.Sprintf("fake %s of an attack on an earlier version of spec %s", f.Name, c.spec)
 		}
 	}
 	if len(c.acceptable) == 0 && len(patches(c.body)) > 0 {
@@ -660,7 +671,9 @@ func (b *board) misses(c card) string {
 // open task, with no lock, that lock assistants have attacked, and whose
 // newest card, if it has one, misses something. Attacks are every attack on
 // it, by id, and Earlier the fakes that its card has to run besides theirs,
-// since an earlier version of it let them through.
+// since an earlier version of it let them through. One that nobody attacks,
+// since it follows the last attack on its task's tests, waits without one, and
+// has to run those that an earlier version caught too.
 //
 // A spec that an agent brought against a change waits for its card without an
 // attack, for as long as that change counts and no release has taken it. The
@@ -682,7 +695,14 @@ type Against struct {
 // card, oldest first. It reads with the desk's Data credentials, so the
 // checker asks it with its own.
 func (d *Desk) WaitingForCards(ctx context.Context, problemID string) ([]CardWait, error) {
-	b, err := d.board(ctx, problem{id: problemID}) // who locks them is all the same to the checker
+	doc, err := d.Data.Get(ctx, "problems/"+problemID)
+	if status(err) == http.StatusNotFound {
+		return nil, nil // nobody has opened it yet
+	}
+	if err != nil {
+		return nil, err
+	}
+	b, err := d.board(ctx, problemOf(problemID, doc.Data))
 	if err != nil {
 		return nil, err
 	}
@@ -692,7 +712,7 @@ func (d *Desk) WaitingForCards(ctx context.Context, problemID string) ([]CardWai
 		if !b.wanted(task) || len(b.locked[id]) > 0 {
 			continue
 		}
-		if cs := b.cards[id]; len(cs) == 0 && len(b.attacks[id]) == 0 || len(cs) > 0 && b.misses(cs[0]) == "" {
+		if cs := b.cards[id]; len(cs) == 0 && b.unattacked(spec) || len(cs) > 0 && b.misses(cs[0]) == "" {
 			continue // no attack yet, or its card has everything on it
 		}
 		out = append(out, b.cardWait(spec))
@@ -783,7 +803,7 @@ func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (
 	if err != nil {
 		return Queue{}, err
 	}
-	q := Queue{Problem: problemID, LockAfterAttacks: b.lockAfter, Cards: []QueueCard{}}
+	q := Queue{Problem: problemID, LockAfterAttacks: b.lockAfter, CloseGaps: b.closeGaps, Cards: []QueueCard{}}
 	for task, spec := range b.newest {
 		t := b.tasks[task]
 		if !b.wanted(task) {
@@ -795,14 +815,14 @@ func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (
 		}
 		if cs := b.cards[id]; len(cs) > 0 && b.misses(cs[0]) == "" {
 			e := cs[0].entry(spec, str(t.Data, "title"), person)
-			e.Attacks, e.Earlier = len(b.attacks[id]), b.earlierFakes(cs[0])
+			e.Attacks, e.Earlier, e.Closes = len(b.attacks[id]), b.earlierFakes(cs[0]), b.closes(spec)
 			e.Rules, e.Round = b.says(spec, busy[task])
 			q.Cards = append(q.Cards, e)
 			continue
 		}
 		q.Cards = append(q.Cards, QueueCard{State: CardUnchecked, Task: task, TaskTitle: str(t.Data, "title"), Spec: id,
 			SpecHash: str(spec.Data, "hash"), Writer: str(spec.Data, "writer"), Agent: str(spec.Data, "agent"),
-			Yours: person != "" && str(spec.Data, "writer") == person, Since: bornAt(spec), Attacks: len(b.attacks[id])})
+			Yours: person != "" && str(spec.Data, "writer") == person, Since: bornAt(spec), Attacks: len(b.attacks[id]), Closes: b.closes(spec)})
 	}
 	order := map[string]int{CardReady: 0, CardReadFirst: 1, CardBlocked: 2, CardUnchecked: 3}
 	slices.SortFunc(q.Cards, func(x, y QueueCard) int {
@@ -880,7 +900,8 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 		}
 		v.Files = append(v.Files, CardFile{Path: f.Path, Source: f.Source, SHA256: f.SHA256, Opened: f.Path + "@" + f.SHA256, Content: content})
 	}
-	if v.FakePatches, err = fakePatches(c.body.Fakes, readingAs(ctx, as)); err != nil {
+	past := slices.DeleteFunc(slices.Clone(c.body.Fakes), func(f problems.FakeCheck) bool { return !gotPast(f) })
+	if v.FakePatches, err = fakePatches(past, readingAs(ctx, as)); err != nil {
 		return CardView{}, err
 	}
 	if p.decides(person) {
@@ -894,13 +915,12 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 // readAttack reads an attack's fakes, by its id: none, if they may not be read.
 type readAttack func(id string) ([]problems.AttackFake, error)
 
-// fakePatches reads the patches of the fakes that got past a spec's must-pass
-// tests from the attacks they came from. Each has to be the one the checker
-// ran.
+// fakePatches reads the patches of fakes that the checker ran from the attacks
+// they came from. Each has to be the one that it ran.
 func fakePatches(checked []problems.FakeCheck, read readAttack) ([]FakePatch, error) {
 	var out []FakePatch
 	for _, f := range checked {
-		if f.Attack == "" || !gotPast(f) {
+		if f.Attack == "" {
 			continue
 		}
 		fakes, err := read(f.Attack)

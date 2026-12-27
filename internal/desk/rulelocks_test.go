@@ -310,26 +310,7 @@ func TestLockedByRulesAtOnce(t *testing.T) {
 
 // What the rules make of a card, by what its attacks were worth.
 func TestRuling(t *testing.T) {
-	w := autoWorld(t)
 	unknown := Assistant{Agent: "client:mystery:bob", Person: "bob", Model: "model-7"}
-	record := func(a Assistant, spec, writerModel string) problems.AttackRecord {
-		return problems.AttackRecord{ID: spec + "-" + a.Agent, Hash: sum(spec + a.Agent), Assistant: a.Agent, Model: a.Model, WriterModel: writerModel}
-	}
-	// A version's card, by its attacks, each an assistant with its fakes. A
-	// fake's name ends in what became of it: ! passes, ? didn't run, and the
-	// tests caught any other.
-	type attack struct {
-		by    Assistant
-		fakes string
-	}
-	type version struct {
-		model   string
-		attacks []attack
-		finding string // one that blocks the lock and isn't a fake
-		brings  string // a locked file besides its test
-		locked  bool
-		wrong   bool // an agent that had it called it so
-	}
 	claude := "writer-claude-2"
 	three := []attack{{codex, "a b c"}}
 	past := []attack{{codex, "a! b c"}}
@@ -380,66 +361,7 @@ func TestRuling(t *testing.T) {
 		{"it brings one that nobody attacked yet", []version{{model: claude, brings: "hack/run.sh"}}, "", 0, ""},
 		{"the desk can't read it", []version{{model: claude, attacks: three, brings: "../up.sh"}}, "", 1, ""},
 	} {
-		b := &board{newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{}, cards: map[string][]card{},
-			locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, lockAfter: 2}
-		var spec dataapi.Doc
-		for i, v := range c.versions {
-			id := fmt.Sprintf("v%d", i+1)
-			at := w.now().Add(time.Duration(i) * time.Hour)
-			text := specBody("auto", "a1")
-			if v.brings != "" {
-				text = bringing(text, v.brings)
-			}
-			spec = dataapi.Doc{Path: "specs/" + id, CreateTime: &at, Data: map[string]any{"task": "a1", "model": v.model, "body": text, "hash": "hash of " + id}}
-			b.specs[id] = spec
-			if v.locked {
-				b.locked[id] = []string{""}
-			}
-			if v.wrong {
-				b.calledWrong([]Release{{SpecHash: "hash of " + id, Why: WhySpecSeemsWrong}})
-			}
-			if len(v.attacks) == 0 {
-				continue
-			}
-			body := testCard("auto", "a1", id, true, problems.RiskLow)
-			for _, a := range v.attacks {
-				rec := record(a.by, id, v.model)
-				b.attacks[id] = append(b.attacks[id], dataapi.Doc{Path: "attacks/" + rec.ID, Data: map[string]any{"hash": rec.Hash, "assistant": a.by.Agent}})
-				body.Assistants = append(body.Assistants, problems.AssistantCheck{Attack: rec.ID, Hash: rec.Hash, Agent: a.by.Agent, Model: a.by.Model,
-					Family: problems.ModelFamily(a.by.Model), WriterModel: v.model, WriterFamily: problems.ModelFamily(v.model)})
-				for _, f := range strings.Fields(a.fakes) {
-					name, of, _ := strings.Cut(strings.TrimRight(f, "!?"), "=")
-					fc := problems.FakeCheck{Name: name, Attack: rec.ID, Patch: sum(f), ChangeID: sum(firstNonEmpty(of, name))}
-					switch f[len(f)-1] {
-					case '!':
-						body.Lockable = false
-						body.Findings = append(body.Findings, problems.Finding{Kind: problems.FindFakePasses, Blocks: true, Subject: name})
-					case '?':
-						fc.Untested, fc.Gate = true, problems.GateApply
-					default:
-						fc.Caught, fc.Gate = true, problems.GateMustPass
-					}
-					body.Fakes = append(body.Fakes, fc)
-				}
-			}
-			if v.finding != "" {
-				body.Lockable = false
-				body.Findings = append(body.Findings, problems.Finding{Kind: v.finding, Blocks: true})
-			}
-			path, data, err := CardDoc(body, id, at)
-			if err != nil {
-				t.Fatal(err)
-			}
-			back := map[string]any{}
-			for k, x := range data {
-				back[k] = x
-			}
-			cd, err := cardOf(dataapi.Doc{Path: path, CreateTime: &at, Data: back})
-			if err != nil {
-				t.Fatal(err)
-			}
-			b.cards[id] = []card{cd}
-		}
+		b, spec := boardOf(t, c.versions)
 		r := b.ruling(spec)
 		if r.say != c.say || r.round != c.round {
 			t.Errorf("%s: %q after %d attacks, want %q after %d", c.name, r.say, r.round, c.say, c.round)
@@ -448,6 +370,100 @@ func TestRuling(t *testing.T) {
 			t.Errorf("%s: it says %q, want %q", c.name, got, c.lacks)
 		}
 	}
+}
+
+// attack is one on a version of a task's tests: who made it, and its fakes. A
+// fake's name ends in what became of it: ! passes, ? didn't run, and the tests caught
+// any other.
+type attack struct {
+	by    Assistant
+	fakes string
+}
+
+// version is one of a task's tests, with a card if something was tried on it.
+type version struct {
+	model   string
+	attacks []attack
+	earlier string // the fakes of an earlier version's attacks that its card has
+	finding string // one that blocks the lock and isn't a fake
+	brings  string // a locked file besides its test
+	locked  bool
+	wrong   bool // an agent that had it called it so
+}
+
+// boardOf is the board of a problem whose rules lock a task's tests after two attacks at
+// most, with some versions of those, oldest first. It returns the newest one too.
+func boardOf(t *testing.T, versions []version) (*board, dataapi.Doc) {
+	t.Helper()
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	record := func(a Assistant, spec, writerModel string) problems.AttackRecord {
+		return problems.AttackRecord{ID: spec + "-" + a.Agent, Hash: sum(spec + a.Agent), Assistant: a.Agent, Model: a.Model, WriterModel: writerModel}
+	}
+	b := &board{newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{}, cards: map[string][]card{},
+		locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, lockAfter: 2}
+	var spec dataapi.Doc
+	for i, v := range versions {
+		id := fmt.Sprintf("v%d", i+1)
+		at := start.Add(time.Duration(i) * time.Hour)
+		text := specBody("auto", "a1")
+		if v.brings != "" {
+			text = bringing(text, v.brings)
+		}
+		spec = dataapi.Doc{Path: "specs/" + id, CreateTime: &at, Data: map[string]any{"task": "a1", "model": v.model, "body": text, "hash": "hash of " + id}}
+		b.specs[id] = spec
+		if v.locked {
+			b.locked[id] = []string{""}
+		}
+		if v.wrong {
+			b.calledWrong([]Release{{SpecHash: "hash of " + id, Why: WhySpecSeemsWrong}})
+		}
+		if len(v.attacks) == 0 && v.earlier == "" && v.finding == "" {
+			continue
+		}
+		body := testCard("auto", "a1", id, true, problems.RiskLow)
+		tried := func(fakes, attack string) {
+			for _, f := range strings.Fields(fakes) {
+				name, of, _ := strings.Cut(strings.TrimRight(f, "!?"), "=")
+				fc := problems.FakeCheck{Name: name, Attack: attack, Patch: sum(f), ChangeID: sum(firstNonEmpty(of, name))}
+				switch f[len(f)-1] {
+				case '!':
+					body.Lockable = false
+					body.Findings = append(body.Findings, problems.Finding{Kind: problems.FindFakePasses, Blocks: true, Subject: name})
+				case '?':
+					fc.Untested, fc.Gate = true, problems.GateApply
+				default:
+					fc.Caught, fc.Gate = true, problems.GateMustPass
+				}
+				body.Fakes = append(body.Fakes, fc)
+			}
+		}
+		tried(v.earlier, "v1-"+codex.Agent)
+		for _, a := range v.attacks {
+			rec := record(a.by, id, v.model)
+			b.attacks[id] = append(b.attacks[id], dataapi.Doc{Path: "attacks/" + rec.ID, Data: map[string]any{"hash": rec.Hash, "assistant": a.by.Agent}})
+			body.Assistants = append(body.Assistants, problems.AssistantCheck{Attack: rec.ID, Hash: rec.Hash, Agent: a.by.Agent, Model: a.by.Model,
+				Family: problems.ModelFamily(a.by.Model), WriterModel: v.model, WriterFamily: problems.ModelFamily(v.model)})
+			tried(a.fakes, rec.ID)
+		}
+		if v.finding != "" {
+			body.Lockable = false
+			body.Findings = append(body.Findings, problems.Finding{Kind: v.finding, Blocks: true})
+		}
+		path, data, err := CardDoc(body, id, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back := map[string]any{}
+		for k, x := range data {
+			back[k] = x
+		}
+		cd, err := cardOf(dataapi.Doc{Path: path, CreateTime: &at, Data: back})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.cards[id] = []card{cd}
+	}
+	return b, spec
 }
 
 // An attack too few of whose fakes ran doesn't lock anything: the desk asks
@@ -487,7 +503,11 @@ func TestAttackAgain(t *testing.T) {
 		!strings.HasPrefix(ts.Attention[0].Fix, "Have one of your agents attack the tests, on a model that isn't from Anthropic.") {
 		t.Fatalf("a1 needs %+v", ts.Attention)
 	}
-	// One that has the tests is at it.
+	// One that attacks others comes to it, and one that has the tests is at it.
+	w.desk.Visited(ctx, codex.caller(), "auto", Visit{Did: DidTakeTests, Task: "a2", Spec: "two"})
+	if ts, _ := w.auto("a1"); len(ts.Attention) != 0 {
+		t.Fatalf("while codex attacks another, a1 needs %+v", ts.Attention)
+	}
 	w.desk.Visited(ctx, codex.caller(), "auto", Visit{Did: DidTakeTests, Task: "a1", Spec: "one"})
 	if ts, _ := w.auto("a1"); len(ts.Attention) != 0 {
 		t.Fatalf("while codex attacks it, a1 needs %+v", ts.Attention)
@@ -522,6 +542,13 @@ func TestAttackAgain(t *testing.T) {
 	if _, err := attack(codex, "g", "h", "i"); !errors.Is(err, ErrNotAllowed) || !strings.HasSuffix(err.Error(), enough) {
 		t.Fatalf("codex attacks once more: %v", err)
 	}
+	at := w.clock
+	w.clock = w.logged("cards/" + w.newestCard("one")).Add(AttackWithin)
+	w.desk.Visited(ctx, codex.caller(), "auto", Visit{Did: DidTakeTests, Task: "a2", Spec: "two"})
+	if ts, _ := w.auto("a1"); reasons(ts) != NeedsAttack {
+		t.Fatalf("while only codex is there, a1 needs %+v", ts.Attention)
+	}
+	w.clock = at
 	if r, err := w.reviewOf(alicesAssistant); err != nil || r.Spec != "one" {
 		t.Fatalf("alice's agent: %+v, %v", r, err)
 	}

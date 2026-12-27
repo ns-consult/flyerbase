@@ -28,6 +28,13 @@ func TestParse(t *testing.T) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
+	for v, ok := range map[string]bool{"": true, "4294967296": true, "4Gi": false, "0": false, "-1": false} {
+		t.Setenv(memoryEnv, v)
+		if c, err := parse([]string{"-dir", dir}); (err == nil) != ok || ok && (c.memory > 0) != (v != "") || !ok && !strings.Contains(err.Error(), memoryEnv) {
+			t.Errorf("%s=%q: %+v %v", memoryEnv, v, c, err)
+		}
+	}
+	t.Setenv(memoryEnv, "")
 	t.Setenv("GOCACHE", "")
 	if _, err := parse([]string{"-dir", dir, "-warm-cache", dir}); err == nil || !strings.Contains(err.Error(), "GOCACHE") {
 		t.Errorf("a warm cache and no GOCACHE: %v", err)

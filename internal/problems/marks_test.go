@@ -291,6 +291,54 @@ func Example() {
 }
 `,
 	"none/none_test.go": "package none\n\nvar nothing = 1\n",
+	// A panic ends the process, so each of these is the last test of its package.
+	"panics/panics_test.go": `package panics
+
+import "testing"
+
+func TestRecovers(t *testing.T) {
+	defer func() { t.Log(recover()) }()
+	panic("which it expects")
+}
+
+func TestPanics(t *testing.T) {
+	var none map[string]int
+	none["a"]++
+}
+`,
+	"panics/deep/deep_test.go": `package deep
+
+import "testing"
+
+func down(n int) int {
+	if n == 0 {
+		panic("at the bottom")
+	}
+	return down(n-1) + 1
+}
+
+func TestPanicsDeep(t *testing.T) {
+	defer func() { t.Log("a deferred call") }()
+	t.Cleanup(func() { t.Log("a cleanup") })
+	down(500)
+}
+`,
+	"panics/late/late_test.go": `package late
+
+import "testing"
+
+func TestCleanupPanics(t *testing.T) {
+	t.Cleanup(func() { panic("late") })
+}
+`,
+	"panics/sub/sub_test.go": `package sub
+
+import "testing"
+
+func TestSubPanics(t *testing.T) {
+	t.Run("bad", func(*testing.T) { panic("in a subtest") })
+}
+`,
 }
 
 var everyResult = map[string]string{
@@ -302,6 +350,7 @@ var everyResult = map[string]string{
 	". ExampleHalf_wrong": "fail", ". ExampleHalf_wrongUnordered": "fail", ". ExampleHalf_silent": "fail", ". ExampleHalf_talks": "fail",
 	". ExampleHalf_spaced": "pass", ". ExampleHalf_spacedUnordered": "pass", ". ExampleHalf_quotes": "pass", ". ExampleHalf_quotesWrong": "fail", ". ExampleHalf_callsOthers": "pass", ". ExampleHalf_logs": "pass",
 	"./dot TestDot": "pass", "./dot TestDotSkips": "skip", "./whole Example": "pass",
+	"./panics TestRecovers": "pass", "./panics TestPanics": "fail", "./panics/deep TestPanicsDeep": "fail", "./panics/late TestCleanupPanics": "fail", "./panics/sub TestSubPanics": "fail",
 }
 
 // goTestIn runs go test on every package of a new module, with the marks

@@ -53,8 +53,9 @@ const (
 	// newest spec says it can't be locked.
 	NeedsSpec = "no-spec"
 	// NeedsAttack: no agent has attacked its newest spec within AttackWithin,
-	// or is on it now, and the checker writes no card before one has. A problem
-	// whose house agents don't attack specs needs a person who sends theirs.
+	// is on it now or comes to it next, and the checker writes no card before one
+	// has. A problem whose house agents don't attack specs needs a person who sends
+	// theirs.
 	NeedsAttack = "attack-waiting"
 	// NeedsLock: the card on its newest spec says it can be locked, and it
 	// waits for a person to lock it.
@@ -130,8 +131,10 @@ type Status struct {
 	MaxAttempts int `json:"maxAttempts"`
 	// LockAfterAttacks is set where the problem's rules lock its tasks'
 	// tests: once an attack finds nothing that gets past them, or after that
-	// many attacks at most.
-	LockAfterAttacks int `json:"lockAfterAttacks,omitempty"`
+	// many attacks at most. CloseGaps says that they then lock the version that
+	// follows the last one, and that nobody attacks it.
+	LockAfterAttacks int  `json:"lockAfterAttacks,omitempty"`
+	CloseGaps        bool `json:"closeGaps,omitempty"`
 	// Branch is the branch that the problem's hand-ins collect on until a
 	// release takes them to the main one, if it has one: what is merged is on
 	// that branch, and the tasks that a release took further say so (Changes).
@@ -457,7 +460,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, Branch: p.branch, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
+		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps, Branch: p.branch, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
@@ -500,7 +503,12 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		return nil, nil, err
 	}
 	b.attackers, b.readers, b.judges, b.splitters = having(there, now, DoingAttack), having(there, now, DoingRead), having(there, now, DoingJudge), having(there, now, DoingSplit)
-	b.writers = p.awaiting(there, now)
+	b.writers = append(p.awaiting(there, now), b.wroteTests(p, there, now)...)
+	for _, a := range there {
+		if c := a.caller(); a.mayAttackNext(now) {
+			b.next = append(b.next, Assistant{Agent: c.Agent, Person: c.Person, Model: c.Model})
+		}
+	}
 	var docs [2][]dataapi.Doc
 	for i, collection := range []string{"leases", "releases"} {
 		if docs[i], err = d.byProblem(ctx, collection, p.id); err != nil {
@@ -625,7 +633,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 				break
 			}
 			tries := p.tries(releases[id], verdicts)
-			ts.Attention = b.writersTurn(&ts, b.attention(ts, tries, p.maxAttempts, now), tries, writes[id], p, now)
+			ts.Attention = b.writersTurn(&ts, b.attention(ts, tries, p, now), tries, writes[id], p, now)
 		case StateVerified:
 			ts.passing, ts.verdict = passing(ts.SpecHash, handins[id], verdicts)
 			// Nobody merges one by one into a branch that collects them.
@@ -1260,14 +1268,14 @@ func (ts TaskStatus) state(hs []dataapi.Doc, verdicts map[string]verdict) string
 // to a lock fixes whatever its locked spec needs, so then the task needs only
 // what that spec waits for: an attack or the lock, and nobody while the checker
 // writes its card.
-func (b *board) attention(ts TaskStatus, tries []Release, maxAttempts int, now time.Time) []Attention {
+func (b *board) attention(ts TaskStatus, tries []Release, p problem, now time.Time) []Attention {
 	newest, drafted := b.newest[ts.Task]
 	if ts.SpecHash == "" {
 		if !drafted {
 			return []Attention{{Reason: NeedsSpec, Detail: "Nobody has drafted a spec for it yet.",
 				Fix: "Draft its spec: tests that fail on the base and pass once the task is done.", since: ts.created}}
 		}
-		return b.toLock(newest, now)
+		return b.toLock(newest, p, now)
 	}
 	var out []Attention
 	n, last := 0, time.Time{}
@@ -1282,20 +1290,20 @@ func (b *board) attention(ts TaskStatus, tries []Release, maxAttempts int, now t
 				Fix: "Read its note, then draft and lock a fixed spec. The desk doesn't hand the task out until then."})
 		}
 	}
-	if len(out) == 0 && n < maxAttempts {
+	if len(out) == 0 && n < p.maxAttempts {
 		out = b.givenBack(ts, tries)
 	}
-	if n >= maxAttempts {
+	if n >= p.maxAttempts {
 		had := fmt.Sprintf("%d attempts", n)
 		if n == 1 {
 			had = "1 attempt"
 		}
 		out = append(out, Attention{Reason: NeedsOverAttempts, since: last,
-			Detail: fmt.Sprintf("Its locked spec has had %s, and the problem allows %d.", had, maxAttempts),
+			Detail: fmt.Sprintf("Its locked spec has had %s, and the problem allows %d.", had, p.maxAttempts),
 			Fix:    "Read the attempts' notes, then split the task or lock a fixed spec, or raise the problem's maxAttempts."})
 	}
 	if len(out) > 0 && len(b.locked[lastSegment(newest.Path)]) == 0 {
-		fix := b.toLock(newest, now)
+		fix := b.toLock(newest, p, now)
 		if len(fix) == 0 || fix[0].Reason != NeedsSpec {
 			return fix
 		}
@@ -1512,19 +1520,20 @@ func inDiff(pull string, p problems.Place) string {
 // toLock is what a spec nobody has locked needs from a person at now: an
 // attack, if no agent makes one by itself; a lock, if the card on it says it
 // can be locked; or a new spec, if the card says it can't. While an agent
-// attacks it, or the checker writes a card with everything on it, it needs
-// nobody. Nor does it where the problem's rules lock it.
-func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
+// attacks it or comes to it next, or the checker writes a card with everything on
+// it, it needs nobody. Nor does it where the problem's rules lock it, or where
+// nobody attacks it any more.
+func (b *board) toLock(spec dataapi.Doc, p problem, now time.Time) []Attention {
 	id := lastSegment(spec.Path)
 	if b.lockAfter > 0 {
 		if r := b.ruling(spec); r.say != "" {
-			return b.byRules(spec, r, now)
+			return b.byRules(spec, r, p, now)
 		}
 	}
 	cs := b.cards[id]
 	switch {
-	case len(cs) == 0 && len(b.attacks[id]) == 0:
-		if now.Sub(bornAt(spec)) < AttackWithin || len(b.attackers[id]) > 0 {
+	case len(cs) == 0 && b.unattacked(spec):
+		if now.Sub(bornAt(spec)) < AttackWithin || b.attackComes(spec, p) {
 			return nil
 		}
 		fix, tell := b.whoAttacks(spec)
@@ -1546,7 +1555,7 @@ func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
 // byRules is what a spec needs at now once the problem's rules have looked at
 // its card: nobody, if they lock it; another attack; or a new version from
 // its writer.
-func (b *board) byRules(spec dataapi.Doc, r ruling, now time.Time) []Attention {
+func (b *board) byRules(spec dataapi.Doc, r ruling, p problem, now time.Time) []Attention {
 	id, c := lastSegment(spec.Path), r.card
 	switch {
 	case r.say == RulesLock:
@@ -1555,7 +1564,7 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, now time.Time) []Attention {
 		return []Attention{{Reason: NeedsSpec, since: c.at, Detail: fmt.Sprintf("The problem's rules lock Go tests and what is in a testdata directory, and nothing else. Its newest spec, %s, also brings %s.", id, clip(strings.Join(r.extra, ", "))),
 			Fix: "Publish a version with what the tests need in a _test.go file or under testdata/, or have a locker who has read it all lock this one."}}
 	case r.say == RulesAttack:
-		if now.Sub(c.at) < AttackWithin || len(b.attackers[id]) > 0 {
+		if now.Sub(c.at) < AttackWithin || b.attackComes(spec, p) {
 			return nil
 		}
 		fix, tell := b.whoAttacks(spec)
@@ -1576,9 +1585,26 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, now time.Time) []Attention {
 	if len(names) != 1 {
 		fakes, them = fmt.Sprintf("%d wrong fixes get", len(names)), "them"
 	}
+	had := fmt.Sprintf("It has had %d of the %d attacks after which the problem's rules lock whatever still gets past.", r.round, b.lockAfter)
+	switch {
+	case b.closeGaps && r.round < b.lockAfter:
+		had = fmt.Sprintf("It has had %d of the %d attacks after which the problem's rules lock the version that follows.", r.round, b.lockAfter)
+	case b.closeGaps:
+		had = "That was the last attack: the problem's rules lock the version that follows, and nobody attacks it."
+	}
 	return []Attention{{Reason: NeedsSpec, since: c.at,
-		Detail: fmt.Sprintf("%s past the tests of its newest spec, %s: %s. It has had %d of the %d attacks after which the problem's rules lock whatever still gets past.", fakes, id, strings.Join(names, ", "), r.round, b.lockAfter),
+		Detail: fmt.Sprintf("%s past the tests of its newest spec, %s: %s. %s", fakes, id, strings.Join(names, ", "), had),
 		Fix:    fmt.Sprintf("Publish a version whose tests catch %s. The patches: flyerbase desk card -card %s -fakes DIR", them, c.id)}}
+}
+
+// attackComes says that an agent which may attack a spec is at work on the problem: it is
+// on this one, or gets it from the desk next, or once it is through with those that waited
+// longer.
+func (b *board) attackComes(spec dataapi.Doc, p problem) bool {
+	task := b.tasks[str(spec.Data, "task")]
+	return slices.ContainsFunc(b.next, func(a Assistant) bool {
+		return p.notIndependent(a, spec.Data, task.Data) == "" && b.barred(a, lastSegment(spec.Path)) == ""
+	})
 }
 
 // whoAttacks says how to get an attack on a spec: from whose agent, on which

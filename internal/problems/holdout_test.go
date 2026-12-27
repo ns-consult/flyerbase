@@ -147,12 +147,12 @@ func TestParseHoldout(t *testing.T) {
 	}
 	b, _ := yaml.Marshal(validHoldout())
 	h, err := ParseHoldout("dir/holdout.yaml", b)
-	if err != nil || h.SHA256 != sum(string(b)) || h.Dir != "dir" || h.runPattern() != "^(TestAddLarge)$" {
+	if err != nil || h.SHA256 != sum(string(b)) || h.Dir != "dir" || onlyTests(topTests(h.Spec.Tests)) != "^(TestAddLarge)$" {
 		t.Fatalf("%+v, %v", h, err)
 	}
 	h.Spec.Tests = append(h.Spec.Tests, PackageTests{Package: "./report", Tests: []string{"TestAddLarge/x", "TestReport.v2"}},
 		PackageTests{Package: "./calc", Tests: []string{"TestAddMore"}})
-	if p := h.runPattern(); p != `^(TestAddLarge|TestReport\.v2|TestAddMore)$` || strings.Join(h.packages(), ",") != "./calc,./report" {
+	if p := onlyTests(topTests(h.Spec.Tests)); p != `^(TestAddLarge|TestReport\.v2|TestAddMore)$` || strings.Join(h.packages(), ",") != "./calc,./report" {
 		t.Errorf("pattern %s, packages %v", p, h.packages())
 	}
 }
@@ -207,6 +207,14 @@ func TestCheckHoldout(t *testing.T) {
 	v = f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": exiting})), Holdout: &h})
 	if r := v.HoldoutReport(); v.Passed || !gate(t, v, GateKeepPassing).Passed || r == nil || r.Passed || r.Tests[0].Result != "missing" {
 		t.Fatalf("a hand-in that exits in the hidden run: %+v %+v", v.Gates, r)
+	}
+
+	// Nor does one that panics there.
+	panics := strings.Replace(fixedCalc, "{ return a + b }", "{\n\tif a == 1000 {\n\t\tpanic(\"too large\")\n\t}\n\treturn a + b\n}", 1)
+	v = f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": panics})), Holdout: &h})
+	if r := v.HoldoutReport(); v.Passed || !gate(t, v, GateRerun).Passed || gate(t, v, GateHoldout).Detail != holdoutFailed || r == nil || r.Passed ||
+		r.Tests[0].Result != "fail" || !strings.Contains(r.Tests[0].Output, "panic: too large") {
+		t.Fatalf("a hand-in that panics in the hidden run: %+v %+v", v.Gates, r)
 	}
 
 	// Nor does one pass that changes a file in the hidden run, such as what

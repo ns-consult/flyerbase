@@ -166,6 +166,9 @@ Providers are configured with flags, and each is optional:
 
 A device whose provider isn't configured gets a failed receipt.
 
+Go programs send messages and read receipts with the
+[Go SDK](sdk-go.md#push-messages).
+
 ## Deploying
 
 The env chart runs `flyerbase-messaging` when `messaging.enabled` is set

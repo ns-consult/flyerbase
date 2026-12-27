@@ -16,6 +16,8 @@
 // locks a spec by itself and in nobody's name: once an attack finds nothing
 // that gets past its tests, or after that many attacks, or once a second agent
 // agrees with tests that another one brought against a change (issue #673).
+// With closeGaps (issue #896), what gets past them in the last attack sends them
+// back once more, and the desk locks the version that follows without another.
 
 @id("lock-read")
 permit (
@@ -52,7 +54,7 @@ when { resource.spec has writer && resource.spec.writer == principal }
 unless { resource.spec has against && resource.problem.owner == principal };
 
 // The desk's own lock counts how many versions of the task's tests have been
-// attacked, this one included.
+// attacked, this one included unless nobody attacks it any more.
 @id("lock-by-rules")
 permit (
   principal is Workload,

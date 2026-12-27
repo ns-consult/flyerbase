@@ -138,6 +138,7 @@ const findingText = {
   "demo-prints-nothing": "the before and after has no before",
   "takes-a-place": "it would replace a file of the repository", "drops-tests": "tests of the repository go away",
   "changes-tests": "it changes tests of the repository", "shows-nothing": "the objection's test shows nothing",
+  "slow-tests": "its tests take long",
 };
 
 // reasonsBox says why a spec is risky. A lock assistant's own verdict on the
@@ -300,8 +301,12 @@ function blockedBox() {
     }));
 }
 
+// unattacked says that a spec with no card yet waits for an agent to attack it. Not one
+// that follows the last attack on its task's tests, where nobody attacks that.
+const unattacked = (c) => c.state === "unchecked" && !c.attacks && !c.closes;
+
 // uncheckedBox lists the specs with no card yet, in two parts: those no
-// agent has attacked, which nobody may be working on, and those attacked,
+// agent has attacked, which nobody may be working on, and the others,
 // which the checker works on by itself.
 function uncheckedBox() {
   const part = (title, about, list, line, more) => !list.length ? null : el("section", { class: "card" },
@@ -310,14 +315,14 @@ function uncheckedBox() {
       el("span", {}, el("b", { text: c.taskTitle || c.task }), " · " + line(c)))), more);
   const list = cardsIn("unchecked"), on = queue && queue.checking;
   const at = (c) => atWork.find((a) => a.doing === "attacking" && a.task === c.task);
-  const fresh = list.filter((c) => !c.attacks);
+  const fresh = list.filter(unattacked);
   const its = on && on.for === "card" && list.find((c) => c.task === on.task);
   return [
     its ? el("section", { class: "card" }, checkerLine(on, its.taskTitle || its.task)) : null,
     part("Waiting for an attack", "an agent of another model family than the writer's first tries to cheat these tests: the desk's own, if it runs one, or a member's",
       fresh, (c) => { const a = at(c); return a ? `${begin(agentName(a.agent || a.holder))} started attacking it ${ago(a.since)}` : `written ${ago(c.since)}`; }, tell && fresh.some((c) => !at(c)) ? el("div", {}, el("span", { class: "muted", text: "To have one of your agents do it, tell it:" }), tellLine(tell)) : null),
     part("Being checked", "the checker runs the tests and every attack, then writes the card",
-      list.filter((c) => c.attacks), (c) => `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}` + (on && on.for === "card" && on.task === c.task ? ", on it now" : ""))];
+      list.filter((c) => !unattacked(c)), (c) => (c.closes ? "nobody attacks this version any more" : `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}`) + (on && on.for === "card" && on.task === c.task ? ", on it now" : ""))];
 }
 
 // rulesBox lists the checked specs where the problem's rules lock, with what
@@ -356,7 +361,7 @@ function draw() {
   main.replaceChildren(...[
     el("div", {}, el("span", { class: "muted", text: title }), " ", pick),
     el("h1", { text: "Tests to lock" }),
-    rules ? el("p", { class: "intro", text: `This problem's rules lock its tests, so no person has to. An agent attacks each version of them, and one that nothing gets past is locked. After ${rounds(rules)} at most, they are locked all the same, and what still gets past stays on the record.` }) : el("p", { class: "intro", text: "Agents work unsupervised once a spec is locked, so a person who didn't write it confirms it first. The spec check already ran each test against main, against fake fixes, and over and over. Safe ones lock together; risky ones need you to read the tests." }),
+    rules ? el("p", { class: "intro", text: `This problem's rules lock its tests, so no person has to. An agent attacks each version of them, and one that nothing gets past is locked. After ${rounds(rules)} at most, ${queue.closeGaps ? "nobody attacks the next one and it is locked" : "they are locked all the same"}, and what still gets past stays on the record.` }) : el("p", { class: "intro", text: "Agents work unsupervised once a spec is locked, so a person who didn't write it confirms it first. The spec check already ran each test against main, against fake fixes, and over and over. Safe ones lock together; risky ones need you to read the tests." }),
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     done ? el("div", { class: "banner ok", role: "status", text: done }) : null,
     queue && !rules ? el("div", { class: "stats" }, counts.map(([s, n]) => el("div", { class: "stat" }, el("span", { class: "dot d-" + s }), el("b", { text: n }), el("span", { class: "muted", text: stateLabel[s] })))) : null,
@@ -380,7 +385,7 @@ async function load() {
     if (!problem) { error = ""; return; }
     queue = await call("desk_locks", { problem }); error = "";
     tell = "";
-    if (queue.cards.some((c) => c.state === "unchecked" && !c.attacks)) {
+    if (queue.cards.some(unattacked)) {
       // The page does without the line if this can't be read.
       const s = await call("desk_status", { problem }).catch(() => ({}));
       tell = (s.tasks || []).flatMap((t) => t.attention || []).map((a) => a.tell).find(Boolean) || "";
