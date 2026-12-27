@@ -2778,6 +2778,9 @@ that the new one is weaker than they were. Then the rules lock it. What still ge
 goes on record as always, so one that a writer can't catch doesn't hold up the task. Only
 [what else blocks a card](#locks-without-a-person) sends the version back again.
 
+The fakes have to say how strong that version is, though. If the repository has moved on
+so far that fewer than three of them still fit, it waits for an attack after all.
+
 With these two lines a task's tests come in two versions, as they do with
 `lockAfterAttacks: 2` alone. But only the first of them is attacked, so they are locked
 sooner, and what is known to get past them is closed. What this gives up is that nobody

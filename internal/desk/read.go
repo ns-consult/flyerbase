@@ -304,7 +304,7 @@ func (d *Desk) ReadNext(ctx context.Context, as Client, a Assistant, problemID s
 	}
 	for _, ts := range tasks {
 		if ts.Task == c.Task {
-			out.unattacked = b.closes(b.specs[ts.Spec])
+			out.unattacked = b.follows(b.specs[ts.Spec])
 		}
 	}
 	return out, nil

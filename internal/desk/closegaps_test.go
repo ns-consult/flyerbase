@@ -3,6 +3,7 @@ package desk
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -35,10 +36,16 @@ func TestRulingClosesGaps(t *testing.T) {
 		{"the version that follows waits for the checker", 2, []version{one, two, {model: claude}}, "", 2, true},
 		{"it catches everything", 2, []version{one, two, {model: claude, earlier: "d a e f b c"}}, RulesLock, 2, true},
 		{"something still gets past it", 2, []version{one, two, {model: claude, earlier: "d! a e f b c"}}, RulesLock, 2, true},
-		{"something else blocks it", 2, []version{one, two, {model: claude, earlier: "d a", finding: problems.FindFlaky}}, RulesRewrite, 2, true},
-		{"something else and a fake", 2, []version{one, two, {model: claude, earlier: "d! a", finding: problems.FindFlaky}}, RulesRewrite, 2, true},
-		{"it brings a program", 2, []version{one, two, {model: claude, earlier: "d a", brings: "calc/helper.go"}}, RulesRewrite, 2, true},
-		{"nor does anybody attack the one after a blocked one", 2, []version{one, two, {model: claude, earlier: "d a", finding: problems.FindFlaky}, {model: claude, earlier: "d a"}}, RulesLock, 2, true},
+		{"something else blocks it", 2, []version{one, two, {model: claude, earlier: "d a e", finding: problems.FindFlaky}}, RulesRewrite, 2, true},
+		{"something else and a fake", 2, []version{one, two, {model: claude, earlier: "d! a e", finding: problems.FindFlaky}}, RulesRewrite, 2, true},
+		{"none of those fakes fits any more", 2, []version{one, two, {model: claude, earlier: "d? a? e? f? b? c?"}}, RulesAttack, 2, false},
+		{"two of them do", 2, []version{one, two, {model: claude, earlier: "d a? e f? b? c?"}}, RulesAttack, 2, false},
+		{"three of them do", 2, []version{one, two, {model: claude, earlier: "d a? e! f? b c?"}}, RulesLock, 2, true},
+		{"two of them do, and one gets past", 2, []version{one, two, {model: claude, earlier: "d a? e! f? b? c?"}}, RulesRewrite, 2, false},
+		{"it had an attack after all", 2, []version{one, two, {model: claude, earlier: "d? a?", attacks: []attack{{codex, "g h i"}}}}, RulesLock, 3, false},
+		{"which found something", 2, []version{one, two, {model: claude, earlier: "d? a?", attacks: []attack{{codex, "g! h i"}}}}, RulesRewrite, 3, false},
+		{"it brings a program", 2, []version{one, two, {model: claude, earlier: "d a e", brings: "calc/helper.go"}}, RulesRewrite, 2, true},
+		{"nor does anybody attack the one after a blocked one", 2, []version{one, two, {model: claude, earlier: "d a e", finding: problems.FindFlaky}, {model: claude, earlier: "d a e"}}, RulesLock, 2, true},
 		{"one attack is the last", 1, []version{one}, RulesRewrite, 1, false},
 		{"the version after one attack", 1, []version{one, {model: claude, earlier: "a b c"}}, RulesLock, 1, true},
 		{"an attack that doesn't count", 1, []version{{model: claude, attacks: []attack{{codex, "a! b"}}}, {model: claude}}, "", 0, false},
@@ -55,8 +62,9 @@ func TestRulingClosesGaps(t *testing.T) {
 		if r.say != c.say || r.round != c.round || r.closes != c.closes || b.closes(spec) != c.closes {
 			t.Errorf("%s: %q after %d attacks, and nobody attacks it: %v; want %q after %d, and %v", c.name, r.say, r.round, r.closes, c.say, c.round, c.closes)
 		}
-		if waits := len(c.versions[len(c.versions)-1].attacks) == 0 && !c.closes; b.unattacked(spec) != waits || b.wantsAttack(spec) != waits {
-			t.Errorf("%s: it waits for an attack: %v, and wants one: %v; want %v", c.name, b.unattacked(spec), b.wantsAttack(spec), waits)
+		waits := len(c.versions[len(c.versions)-1].attacks) == 0 && !c.closes
+		if wants := waits && c.say != RulesRewrite; b.unattacked(spec) != waits || b.wantsAttack(spec) != wants {
+			t.Errorf("%s: it waits for an attack: %v, and wants one: %v; want %v and %v", c.name, b.unattacked(spec), b.wantsAttack(spec), waits, wants)
 		}
 		b.closeGaps = false
 		if b.closes(spec) {
@@ -189,8 +197,11 @@ func TestGapsAreClosed(t *testing.T) {
 		c.Fakes = append(c.Fakes, problems.FakeCheck{Name: n, Attack: lastSegment(rec.Path), Patch: sum(patchOf(n)), Caught: true, Gate: problems.GateMustPass})
 	}
 	w.card(c, "two", w.now())
-	if _, e = w.asClosing("a1", 1); w.byRules() != 0 || e.State != CardUnchecked || w.cardWaits() != "two: stub special constant" {
+	if _, e = w.asClosing("a1", 1); w.byRules() != 0 || e.State != CardUnchecked || !e.Closes || w.cardWaits() != "two: stub special constant" {
 		t.Fatalf("a card without constant: %+v, and the checker's queue is %q", e, w.cardWaits())
+	}
+	if r, err := w.reviewOf(codex); !errors.Is(err, ErrNoReview) {
+		t.Fatalf("somebody gets it to attack meanwhile: %+v, %v", r, err)
 	}
 
 	card := w.checked("a1", "two", nil)
@@ -329,6 +340,70 @@ func TestReadsWhereGapsAreClosed(t *testing.T) {
 	}
 	if text := reads("a2"); strings.Contains(text, "Not attacked") {
 		t.Fatalf("whoever reads a2's change reads\n%s", text)
+	}
+}
+
+// Where the repository has moved on so far that hardly any fake of the attacks before still
+// fits, the version that follows the last one waits for an attack after all.
+func TestGapsThatNothingWasTriedOn(t *testing.T) {
+	w := closing(t, 1)
+	ctx := context.Background()
+	w.draft("a1", "one")
+	w.tries(codex, "one", "stub", "constant", "special")
+	w.checked("a1", "one", map[string]string{"stub": "passes"})
+	w.draft("a1", "two")
+	w.checked("a1", "two", map[string]string{"stub": "untested", "special": "untested"})
+	if ts, e := w.asClosing("a1", 1); w.byRules() != 0 || e.State != CardReady || e.Closes || e.Rules != RulesAttack || e.Round != 1 || len(ts.Attention) != 0 || w.cardWaits() != "" {
+		t.Fatalf("with one that ran: %+v, %s, and the checker's queue is %q", e, mustJSON(t, ts.Attention), w.cardWaits())
+	}
+	w.advance(2 * QuietAttack) // no agent is at the desk any more
+	const why = "ince it follows the last attack on its%s tests. But only 1 of the fakes of the attacks before it ran on it, so nothing says how strong it is."
+	if ts, _ := w.asClosing("a1", 1); reasons(ts) != NeedsAttack || ts.Attention[0].Detail != "Nobody was to attack its newest spec, two, s"+fmt.Sprintf(why, "") {
+		t.Fatalf("the board says %s", mustJSON(t, ts.Attention))
+	}
+	r, err := w.reviewOf(codex)
+	if text := r.Render(); err != nil || r.Spec != "two" || r.Round != 2 || !strings.Contains(text, "\nWhy another attack: Nobody was to attack this version, s"+fmt.Sprintf(why, " task's")+"\n") {
+		t.Fatalf("the review: %v\n%s", err, text)
+	}
+	w.tries(codex, "two", "x", "y", "z")
+	if got := w.cardWaits(); got != "two: stub" {
+		t.Fatalf("one that is attacked has to catch what got past the first alone: %s", got)
+	}
+	card := w.checked("a1", "two", map[string]string{"stub": "untested"})
+	if n := w.byRules(); n != 1 {
+		t.Fatalf("the rules locked %d specs", n)
+	}
+	if l := w.byRulesOn(card); l["spec"] != "two" || l["attacks"] != 2.0 || l["accepted"] != nil {
+		t.Fatalf("the lock: %+v", l)
+	}
+
+	// One where a fake still gets past goes back to its writer instead.
+	w.draft("a2", "three")
+	w.tries(codex, "three", "a", "b", "c")
+	w.checked("a2", "three", map[string]string{"a": "passes"})
+	w.draft("a2", "four")
+	w.checked("a2", "four", map[string]string{"a": "passes", "b": "untested", "c": "untested"})
+	if r, err := w.reviewOf(codex); w.byRules() != 0 || !errors.Is(err, ErrNoReview) {
+		t.Fatalf("somebody gets it to attack: %+v, %v", r, err)
+	}
+	if ts, e := w.asClosing("a2", 1); e.Rules != RulesRewrite || reasons(ts) != NeedsSpec {
+		t.Fatalf("%+v, %s", e, mustJSON(t, ts.Attention))
+	}
+	if b, err := w.desk.WriterBrief(ctx, as(w.url, asOlivia), "auto", "a2"); err != nil || b.Round != 1 || len(b.ToCatch) != 1 {
+		t.Fatalf("its writer reads of %d attacks and %d fakes, %v", b.Round, len(b.ToCatch), err)
+	}
+
+	// A person may lock such a version without an attack. Whoever reads a change for it
+	// hears that it had none.
+	w.draft("a2", "five")
+	card = w.checked("a2", "five", map[string]string{"a": "untested", "b": "untested", "c": "untested"})
+	if _, err := w.desk.Confirm(ctx, as(w.url, asOlivia), "olivia", "auto", []Confirmation{{Card: card, CardHash: str(w.get("cards/"+card), "hash")}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	w.closed("a1") // which would come first
+	id := w.finished(oliviasClaude.claims(), oliviasClaude.caller(), "a2", "https://github.com/flyer/app/pull/2")
+	if text := w.toRead(oliviasGemini.assistant(), id, 1).Render(); !strings.Contains(text, "\nNot attacked: its tests were written once more after the last attack on them, and nobody tried") {
+		t.Fatalf("whoever reads the change reads\n%s", text)
 	}
 }
 

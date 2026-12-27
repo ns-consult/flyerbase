@@ -189,7 +189,7 @@ func TestLockedByRules(t *testing.T) {
 		t.Fatalf("the first review: %+v, %v", r, err)
 	}
 	if text := r.Render(); !strings.Contains(text, "\nLocks: no person locks these tests. The problem's rules do, once an attack finds nothing that gets past them, or after 2 attacks whatever still does. This is attack 1, and it counts once 3 new fakes ran\n") ||
-		strings.Contains(text, "Attacked before") {
+		strings.Contains(text, "Why another attack") {
 		t.Fatalf("the first review says\n%s", text)
 	}
 
@@ -491,7 +491,7 @@ func TestAttackAgain(t *testing.T) {
 	r, err := w.reviewOf(codex)
 	const again = "The problem's rules don't count the attack that it had: it takes 3 new fakes that run, and only 1 of its did. " +
 		"Those that didn't run: b (apply: error: patch failed: calc/calc.go:3); c (apply: error: patch failed: calc/calc.go:3)"
-	if err != nil || r.Spec != "one" || r.Round != 1 || r.Again != again || !strings.Contains(r.Render(), "\nAttacked before: "+again+"\n") {
+	if err != nil || r.Spec != "one" || r.Round != 1 || r.Again != again || !strings.Contains(r.Render(), "\nWhy another attack: "+again+"\n") {
 		t.Fatalf("codex's next review: %+v, %v", r, err)
 	}
 	// Nobody took it up in a while, so somebody has to send their agent.
