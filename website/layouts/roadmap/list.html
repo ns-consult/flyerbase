@@ -36,7 +36,7 @@
       <div class="col-md-6 col-lg-4" id="{{ .title | anchorize }}">{{ partial "roadmap-item.html" (dict "item" . "repo" $repo) }}</div>
       {{ end }}
     </div>
-    <p class="fb-note"><i class="fa-solid fa-circle-info"></i> Every open issue is on <a href="{{ $repo }}/issues">GitHub</a>. If you need something that is not here, <a href="{{ $repo }}/issues/new">open an issue</a>.</p>
+    <p class="fb-note"><i class="fa-solid fa-circle-info"></i> Every open issue is on <a href="{{ $repo }}/issues">GitHub</a>. If you need something that is not here, <a href="{{ $repo }}/issues/new">open an issue</a>. <a href="{{ "contribute/" | relURL }}">How contributions work</a> shows the way from there to a release.</p>
   </div>
 </section>
 

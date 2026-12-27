@@ -30,6 +30,7 @@ make site         # build into website/public
 | `data/home.yaml` | Landing page features, CNCF stack and roadmap |
 | `layouts/sponsors/list.html` | The sponsors page |
 | `layouts/migrate/list.html`, `data/migrate.yaml`, `assets/js/fb-migrate.js` | The interactive Firebase migration page at `/migrate/`. The long form is `docs/migrating-from-firebase.md` |
+| `layouts/contribute/list.html`, `data/contribute.yaml`, `static/images/contribute/` | How contributions work, at `/contribute/`, with screenshots of the live board. Take them again when its pages change |
 | `content/docs/` | Getting started, the docs index, and the adapter for `docs/` |
 | `assets/scss/` | Brand colours and landing styles |
 
