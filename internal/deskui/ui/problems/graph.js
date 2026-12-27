@@ -73,7 +73,7 @@ function itemRow(s, t, stages, busy, foe) {
   if (!was) drawnAt.set(key, { at, from: at, when: 0 });
   else if (was.at !== at) drawnAt.set(key, { at, from: was.at, when: Date.now() });
   const over = at === n - 1 && isDone(t), pos = (i) => (100 * (i + 0.5)) / n + "%";
-  const fill = el("span", { class: "gfill" }), mark = el("span", { class: `gmark s-${st}${busy ? " busy" : ""}${foe ? " foe" : ""}${s.checking && s.checking.task === t.task ? " tested" : ""}`, "data-task": t.task, text: st === "attention" ? "!" : over || t.state === "verified" ? "✓" : "" });
+  const fill = el("span", { class: "gfill" }), mark = el("span", { class: `gmark s-${st}${busy ? " busy" : ""}${foe ? " foe" : ""}${checkOf(s, t.task) ? " tested" : ""}`, "data-task": t.task, text: st === "attention" ? "!" : over || t.state === "verified" ? "✓" : "" });
   fill.style.width = `calc(${pos(at)} - ${50 / n}%)`; fill.style.left = pos(0);
   mark.style.left = pos(at);
   const d = drawnAt.get(key), gone = Date.now() - d.when;
@@ -99,7 +99,7 @@ function graphBox(s) {
   const items = realTasks(s).filter((t) => t.state !== "closed");
   const on = new Set(shown.flatMap((h) => h.on.map((x) => x.task)));
   const foes = new Set(shown.flatMap((h) => h.on.filter((x) => x.kind === "attack").map((x) => x.task)));
-  if (s.checking) on.add(s.checking.task);
+  for (const c of checkerOn(s)) on.add(c.task);
   const weight = (t) => on.has(t.task) ? 0 : isDone(t) && !waitsToGoOut(t) && stateOf(t) !== "to-merge" && stateOf(t) !== "to-look" ? 3 : stateOf(t) === "attention" || stateOf(t) === "to-look" ? 1 : 2;
   const sorted = items.map((t, i) => [t, i]).sort(([a, i], [b, j]) => weight(a) - weight(b) || stageOf(s, b) - stageOf(s, a) || i - j).map(([t]) => t);
   const list = allRows || sorted.length <= ROWS + 2 ? sorted : sorted.slice(0, ROWS);
@@ -107,12 +107,12 @@ function graphBox(s) {
   const row = (h) => h.on.length ? Math.min(...h.on.map((x) => { const i = list.findIndex((t) => t.task === x.task); return i < 0 ? ROWS : i; })) : Infinity;
   shown.sort((x, y) => row(x) - row(y) || (y.a.doing ? 1 : 0) - (x.a.doing ? 1 : 0));
   const line = items.filter((t) => inLine(s, t)).length, waits = line === 1 ? "waits" : "wait";
-  const checked = s.checking && s.tasks.find((t) => t.task === s.checking.task);
+  const checked = checkerOn(s).filter((c) => s.tasks.some((t) => t.task === c.task)), one = checked.length === 1 && checked[0];
   const box = el("section", { class: "card gbox", "aria-label": "The items on their way" },
     el("div", { class: "gagents" }, shown.length ? shown.map(helperNode) : el("div", { class: "gagent idle" }, el("b", { text: "No agent yet" }), el("span", { text: "one shows here once it joins" })),
       more ? el("span", { class: "muted", text: `and ${more} more` }) : null),
-    el("div", { class: "gcheck" }, el("div", { class: "gagent" + (checked ? " k-check" : " ready"), "data-agent": "checker" }, el("b", { text: "Checker" }),
-      el("span", { text: checked ? "runs the tests" + (s.checking.steps ? `, ${s.checking.step} of ${s.checking.steps}` : "") + (line ? ` · ${line} ${waits}` : "") : line ? `${line} ${waits} for it` : "checks each hand-in" }))),
+    el("div", { class: "gcheck" }, el("div", { class: "gagent" + (checked.length ? " k-check" : " ready"), "data-agent": "checker" }, el("b", { text: "Checker" }),
+      el("span", { text: checked.length ? (one ? "runs the tests" + (one.steps ? `, ${one.step} of ${one.steps}` : "") : `checks ${checked.length} items at once`) + (line ? ` · ${line} ${waits}` : "") : line ? `${line} ${waits} for it` : "checks each hand-in" }))),
     el("div", { class: "gitems" },
       el("div", { class: "ghead", "aria-hidden": "true" }, el("span", {}), el("span", { class: "gstages" }, stages.map((name, i) => {
         const k = items.filter((t) => stageOf(s, t) === i).length;
@@ -120,7 +120,7 @@ function graphBox(s) {
       }))),
       list.map((t) => itemRow(s, t, stages, on.has(t.task), foes.has(t.task))),
       list.length < sorted.length || allRows && sorted.length > ROWS + 2 ? el("button", { type: "button", class: "btn", "data-keep": "all-items", text: allRows ? "Show fewer" : `Show all ${sorted.length} items`, onclick: () => { allRows = !allRows; render(); } }) : null));
-  box.links = [...shown.flatMap((h) => h.on.map((x) => ({ from: h.id, ...x }))), ...(checked ? [{ from: "checker", task: checked.task, kind: "check" }] : [])];
+  box.links = [...shown.flatMap((h) => h.on.map((x) => ({ from: h.id, ...x }))), ...checked.map((c) => ({ from: "checker", task: c.task, kind: "check" }))];
   if (grown) grown.disconnect();
   grown = new ResizeObserver(() => drawLinks(box));
   grown.observe(box);

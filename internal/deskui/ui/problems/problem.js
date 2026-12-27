@@ -10,7 +10,7 @@ const seen = new Map();
 // The live feed: whether it is connected, how to stop it, which problem it
 // follows, its last word on each task, and the moves to tell of.
 let live = false, stopFeed = null, following = "", feed = null, moves = [];
-let checking = null; // what the checker is on, by the feed
+let feedChecks = {}; // what the checker is on, by the feed: {checks, checking}
 let feedRest = ""; // the feed's last word on everything else
 // Moves just heard of: desk_status may still trail the feed by a moment.
 const heard = new Map();
@@ -69,7 +69,7 @@ function hasTests(t) {
 // inLine says that a task's tests were attacked, or nobody attacks them any more, or its
 // work was handed in, and the checker hasn't come to it yet.
 function inLine(s, t) {
-  if (s.checking && s.checking.task === t.task) return false;
+  if (checkOf(s, t.task)) return false;
   const c = hasTests(t) && cardOf(t);
   return t.state === "checking" || !!c && c.state === "unchecked" && (c.attacks > 0 || c.closes) && !agentsNow(s).some((a) => a.doing === "attacking" && a.task === t.task);
 }
@@ -150,12 +150,12 @@ function idleBox(s) {
 // read as if nothing goes on.
 function workBox(s) {
   const on = helpersOf(s).shown.filter((h) => h.on.length);
-  const c = s.checking && s.tasks.find((t) => t.task === s.checking.task), line = s.tasks.filter((t) => inLine(s, t)).length;
-  if (!on.length && !c) return null;
+  const checks = checkerOn(s).filter((c) => s.tasks.some((t) => t.task === c.task)), line = s.tasks.filter((t) => inLine(s, t)).length;
+  if (!on.length && !checks.length) return null;
   const say = { work: "works on", write: "writes the tests of", attack: "tries to cheat the tests of", read: "reviews" };
   return el("div", { class: "banner ok atwork" }, el("b", {}, el("span", { class: "livedot", "aria-hidden": "true" }), !on.length ? "The checker is at work" : on.length === 1 ? "One agent is at work" : `${on.length} agents are at work`),
     on.map((h) => el("div", {}, `${begin(who(h.a))} `, h.on.map((x, i) => [i ? ", and " : "", say[x.kind] + " ", el("b", { text: nameOf(s, x.task) })]).flat(), ".")),
-    c ? el("div", {}, s.checking.for === "card" ? "The checker runs the tests of " : "The checker checks ", el("b", { text: nameOf(s, c.task) }), s.checking.steps ? `, step ${s.checking.step} of ${s.checking.steps}` : "", line ? `. ${line} more ${line === 1 ? "waits" : "wait"} for it.` : ".") : null);
+    checks.length ? el("div", {}, "The checker ", checks.flatMap((c, i) => [i ? i === checks.length - 1 ? ", and " : ", " : "", c.for === "card" ? "runs the tests of " : "checks ", el("b", { text: nameOf(s, c.task) }), c.steps ? `, step ${c.step} of ${c.steps}` : ""]), line ? `. ${line} more ${line === 1 ? "waits" : "wait"} for it.` : ".") : null);
 }
 
 // writeBox says that tasks wait for an agent to write or attack their tests and none has
@@ -302,7 +302,8 @@ const seatWork = { attacking: "attacks its tests", reading: "reads its change", 
 function nowText(s, t) {
   // Whoever attacks, reads or judges holds no lease, so only the agents tell.
   const st = stateOf(t), on = agentsNow(s).find((a) => a.task === t.task && seatWork[a.doing]);
-  return s.checking && s.checking.task === t.task ? (s.checking.for === "card" ? "its tests are being checked" : "being checked") + (s.checking.steps ? `, run ${s.checking.step} of ${s.checking.steps}` : " now")
+  const c = checkOf(s, t.task);
+  return c ? (c.for === "card" ? "its tests are being checked" : "being checked") + (c.steps ? `, run ${c.step} of ${c.steps}` : " now")
     : on && !t.holder && !t.writing ? `${who(on)} ${seatWork[on.doing]}`
     : inParts(t) && st === "in-parts" ? partsDone(s, t) : judgeOf(s, t) && st === "to-judge" ? `${who(judgeOf(s, t))} looks at its parts` : t.holder ? `${who(t.holder)} works on it` : t.writing && st === "writing" ? `${who(t.writing)} writes its tests`
     : inLine(s, t) ? "waits for the checker" : needsStronger(t) ? "waits for stronger tests" : st === "waiting-for-lock" && s.lockAfterAttacks ? "waits for attacks on its tests" : (drawnName[st] || st).toLowerCase();
@@ -381,12 +382,12 @@ function moveText(m, t) {
 function movesBox(s) {
   const tasks = new Map(s.tasks.map((t) => [t.task, t]));
   const list = moves.filter((m) => tasks.has(m.task)).slice(0, SHOWN);
-  const on = s.checking && tasks.get(s.checking.task);
-  if (live === null || (!live && !list.length && !on)) return null;
+  const on = checkerOn(s).filter((c) => tasks.has(c.task));
+  if (live === null || (!live && !list.length && !on.length)) return null;
   return el("section", { class: "card moves" },
     el("div", { class: "cardhead" }, el("h2", { text: "Just happened" }),
       el("span", { class: "chip" + (live ? " ok" : "") }, live ? el("span", { class: "livedot", "aria-hidden": "true" }) : null, live ? "Live" : "Reconnecting…")),
-    on ? checkerLine(s.checking, on.title || on.task) : null,
+    on.map((c) => checkerLine(c, tasks.get(c.task).title || c.task)),
     list.length ? el("ol", { "aria-live": "polite" }, list.map((m) => {
       const li = el("li", { class: m.fresh ? "in" : "", "data-move": m.task },
         el("span", { class: "dot s-" + m.state, "aria-hidden": "true" }),
@@ -398,8 +399,8 @@ function movesBox(s) {
 
 // checkerCard says what the checker is on where there is no live feed.
 function checkerCard(s) {
-  const t = s.tasks.find((x) => x.task === s.checking.task);
-  return t ? el("section", { class: "card" }, checkerLine(s.checking, t.title || t.task)) : null;
+  const on = checkerOn(s).filter((c) => s.tasks.some((t) => t.task === c.task));
+  return on.length ? el("section", { class: "card" }, on.map((c) => checkerLine(c, nameOf(s, c.task)))) : null;
 }
 
 // fly sends a dot from a move's line to its task on the map.
@@ -443,9 +444,9 @@ function overlay() {
 // it at once and then reads the rest from desk_status.
 function onFeed(f) {
   const was = feed, tasks = f.tasks || {}, fresh = [];
-  const { checking: on, ...rest } = f, all = JSON.stringify(rest), same = all === feedRest;
-  feed = tasks; checking = on || null; feedAgents = f.agents || null; feedRest = all;
-  if (status) status.checking = checking;
+  const { checks, checking, ...rest } = f, all = JSON.stringify(rest), same = all === feedRest;
+  feed = tasks; feedChecks = { checks, checking }; feedAgents = f.agents || null; feedRest = all;
+  if (status) Object.assign(status, feedChecks);
   // Only the checker got further: desk_status has no more to tell.
   if (was && same) { render(); return; }
   const known = new Set(status ? status.tasks.map((t) => t.task) : []);
@@ -686,7 +687,7 @@ function draw() {
     s && s.tasks.length ? viewPick() : null,
     s ? el("div", { class: "split2" + (view === "graph" && !picked ? " solo" : "") }, view === "graph" && s.tasks.length ? graphBox(s) : mapBox(s), panel(s)) : null,
     s ? needsBox(s) : null,
-    s && following && live !== null ? movesBox(s) : s && s.checking ? checkerCard(s) : null,
+    s && following && live !== null ? movesBox(s) : s ? checkerCard(s) : null,
     s ? agentsBox(s) : null,
     s ? outlook(s) : null,
     s ? said(s) : null,
@@ -705,7 +706,7 @@ async function load() {
     if (asked !== problem) return; // another was picked meanwhile
     if (queue) s.cards = queue.cards || [];
     status = s; error = ""; lastRead = Date.now();
-    if (live && feed) status.checking = checking;
+    if (live && feed) Object.assign(status, feedChecks);
     overlay();
   }
   catch (e) { error = e.message; }

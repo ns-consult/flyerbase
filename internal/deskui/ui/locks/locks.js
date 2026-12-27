@@ -313,16 +313,16 @@ function uncheckedBox() {
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: title }), el("span", { class: "muted", text: about }))),
     list.map((c) => el("div", { class: "waiting" }, el("span", { class: "dot d-unchecked" }),
       el("span", {}, el("b", { text: c.taskTitle || c.task }), " · " + line(c)))), more);
-  const list = cardsIn("unchecked"), on = queue && queue.checking;
+  const list = cardsIn("unchecked"), on = queue ? checkerOn(queue).filter((x) => x.for === "card") : [];
   const at = (c) => atWork.find((a) => a.doing === "attacking" && a.task === c.task);
   const fresh = list.filter(unattacked);
-  const its = on && on.for === "card" && list.find((c) => c.task === on.task);
+  const its = on.map((x) => [x, list.find((c) => c.task === x.task)]).filter(([, c]) => c);
   return [
-    its ? el("section", { class: "card" }, checkerLine(on, its.taskTitle || its.task)) : null,
+    its.length ? el("section", { class: "card" }, its.map(([x, c]) => checkerLine(x, c.taskTitle || c.task))) : null,
     part("Waiting for an attack", "an agent of another model family than the writer's first tries to cheat these tests: the desk's own, if it runs one, or a member's",
       fresh, (c) => { const a = at(c); return a ? `${begin(agentName(a.agent || a.holder))} started attacking it ${ago(a.since)}` : `written ${ago(c.since)}`; }, tell && fresh.some((c) => !at(c)) ? el("div", {}, el("span", { class: "muted", text: "To have one of your agents do it, tell it:" }), tellLine(tell)) : null),
     part("Being checked", "the checker runs the tests and every attack, then writes the card",
-      list.filter((c) => !unattacked(c)), (c) => (c.closes ? "nobody attacks this version any more" : `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}`) + (on && on.for === "card" && on.task === c.task ? ", on it now" : ""))];
+      list.filter((c) => !unattacked(c)), (c) => (c.closes ? "nobody attacks this version any more" : `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}`) + (on.some((x) => x.task === c.task) ? ", on it now" : ""))];
 }
 
 // rulesBox lists the checked specs where the problem's rules lock, with what
@@ -419,7 +419,7 @@ async function refreshQueue() {
 function onFeed(f) {
   const tasks = JSON.stringify(f.tasks || {}), moved = tasksHeard && tasks !== tasksHeard;
   tasksHeard = tasks;
-  if (queue) queue.checking = f.checking || null;
+  if (queue) { queue.checks = f.checks; queue.checking = f.checking || null; }
   atWork = Object.values(f.agents || {});
   // What the desk reads can trail the feed by a moment, so ask once more.
   if (moved) { refreshQueue(); clearTimeout(later); later = setTimeout(refreshQueue, 4000); }
