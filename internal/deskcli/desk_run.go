@@ -90,8 +90,8 @@ func (d *deskCLI) keepWorking(args []string) error {
 	set, cfgFlag := d.flags("run")
 	problem := set.String("problem", "", "the problem")
 	dir := set.String("dir", "", "the directory to work in: a new or an empty one, or that of an earlier run on the same problem")
-	preset := set.String("agent", "", "the agent to start: claude, for Claude Code. Without it, that is the command after --")
-	billed := set.Bool("billed", false, "let Claude Code use an API key or another cloud's account, to which every token is billed (default: only your plan)")
+	preset := set.String("agent", "", "the agent to start: claude, for Claude Code, or antigravity, for Google's Antigravity CLI. Without it, that is the command after --")
+	billed := set.Bool("billed", false, "let the agents use an API key or a cloud's account, to which every token is billed (default: only your plan)")
 	repo := set.String("repo", "", "where to clone the problem's repository from, if not from the address that the problem names")
 	pieces := set.Int("pieces", 0, "stop after this many pieces of work (default: go on until you stop it)")
 	background := set.Bool("background", false, "on a Mac, go on without this terminal, and begin again whenever you log in")
@@ -121,7 +121,7 @@ func (d *deskCLI) keepWorking(args []string) error {
 	case *dir == "":
 		return errors.New("-dir is required")
 	case *billed && *preset == "":
-		return errors.New("-billed is for -agent claude: what the tokens of another agent cost is up to its own command")
+		return errors.New("-billed goes with -agent: what the tokens of any other agent cost is up to its own command")
 	case *background && *pieces > 0:
 		return errors.New("-pieces ends this after some work, and with -background it goes on: want one of them")
 	case *pieces < 0:
@@ -156,6 +156,9 @@ func (d *deskCLI) keepWorking(args []string) error {
 		return err
 	}
 	r.agent.billed = *billed
+	if why := r.agent.knows.noChanges(); why != "" && slices.Contains(r.only, desk.WorkChange) {
+		return fmt.Errorf("-only %s: %s makes no changes so far, since %s", strings.Join(r.only, ","), r.agent.name, why)
+	}
 	if r.dir, err = filepath.Abs(*dir); err != nil {
 		return err
 	}
@@ -314,7 +317,7 @@ func (r *runner) next(wait time.Duration) (desk.WorkOut, error) {
 			return o, err
 		case saysOneOf(err, []error{desk.ErrNoWork, desk.ErrOverBudget}): // the wait is over, and the next one begins
 		case unanswered(err):
-			if r.asksAgain(err) != nil {
+			if r.asksAgain("The desk", err) != nil {
 				return o, err
 			}
 		default:
@@ -368,7 +371,7 @@ func (r *runner) piece(o desk.WorkOut) (end ending, err error) {
 	if err != nil {
 		return end, err
 	}
-	began, session := r.d.now(), newSession(r.agent)
+	began, session := r.d.now(), r.agent.knows.session()
 	dir, err := r.newPiece(u)
 	l := logged{Piece: filepath.Base(dir), Session: session, Began: began.UTC()}
 	// What this command does for the agent, it does as from where the agent is at work, so
@@ -408,11 +411,18 @@ func (r *runner) piece(o desk.WorkOut) (end ending, err error) {
 	defer a.relay.close()
 	r.says("Took %s. Its agent works in %s.", u.has(), dir)
 	why := r.mind(a, over)
-	if why == "" && r.goesOn(u, l, a) {
-		if again, err := r.startAgain(u, dir, session, a.relay); err == nil {
-			r.says("The agent ended before it was through, so it goes on in the same session, once.")
-			a, why = again, r.mind(again, over)
+	for why == "" {
+		text, says := r.agent.knows.goesOn(dir)
+		if text == "" || !r.mayGoOn(u, l, a) {
+			break
 		}
+		again, err := r.startAgain(u, dir, session, text, a.relay)
+		if err != nil {
+			r.says("The agent can't go on: %s", printable(err.Error(), false))
+			break
+		}
+		r.says("%s", says)
+		a, why = again, r.mind(again, over)
 	}
 	atIt := r.d.now().Sub(began)
 	end = r.ended(u, l, a, why)
@@ -439,23 +449,22 @@ func (r *runner) piece(o desk.WorkOut) (end ending, err error) {
 		r.says("The agent %s (%s).", end.did, inAll)
 		return end, err
 	}
-	opens, said := "", ""
-	if session != "" {
-		opens = ", and its session opens with claude --resume " + session + " in " + repoDir
+	opens, said := r.agent.knows.opens(dir, session), ""
+	if opens != "" {
+		opens = ", and its session opens with " + opens + " in " + repoDir
 	}
 	if end.failed != nil {
 		said = r.agent.said(dir)
 	}
-	r.says("The agent %s (%s). %s%s What it said is there, in %s%s.%s", end.left, inAll, end.back, r.agent.refused(dir), strings.Join(prints(dir), " and "), opens, said)
+	r.says("The agent %s (%s). %s%s What it said is there, in %s%s.%s", end.left, inAll, end.back, r.agent.knows.refused(dir), strings.Join(prints(dir), " and "), opens, said)
 	return end, err
 }
 
-// goesOn says whether an agent that has ended by itself is to go on once in the same
-// session: it isn't through, and could be. As a rule it stopped to report or to ask
-// something. What it knows by then would be lost with it, and cost another agent as much
-// again.
-func (r *runner) goesOn(u unit, l logged, a *started) bool {
-	if a.err != nil || r.agent.model == "" || r.budget.spent(r.d.now(), r.spent(l)) {
+// mayGoOn says whether an agent that has ended by itself could go on in the same session: it
+// isn't through, and could be. What it knows by then would be lost with it, and cost another
+// agent as much again.
+func (r *runner) mayGoOn(u unit, l logged, a *started) bool {
+	if a.err != nil || r.budget.spent(r.d.now(), r.spent(l)) {
 		return false
 	}
 	did, back, err := r.did(u, a)
@@ -720,9 +729,6 @@ const (
 	repoDir   = "repo"      // a clone of the problem's repository
 	agentOut  = "agent.out" // what the agent printed
 	agentErr  = "agent.err"
-	againFile = "again.md" // what it is told if it is to go on, and what it printed then
-	againOut  = "again.out"
-	againErr  = "again.err"
 )
 
 // prepare fills the directory of a piece of work with all that its agent needs, which

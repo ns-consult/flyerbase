@@ -112,6 +112,7 @@ func TestDeskRunDoesNotGoOn(t *testing.T) {
 		last  desk.LastVisit
 		down  bool
 		stops []os.Signal
+		cant  string // how the line ends that says why it can't
 		says  string
 	}{
 		"it failed":             {does: "exit 1", says: "The agent failed before it was through: exit status 1 (under a minute, 1,234 tokens). Task t1 is back on the desk. "},
@@ -120,7 +121,7 @@ func TestDeskRunDoesNotGoOn(t *testing.T) {
 		"the desk is away":      {down: true, says: "The agent ended before it was through (under a minute, 1,234 tokens). Task t1 is back on the desk once its lease has lapsed, "},
 		"at the limit":          {args: []string{"-tokens", "2468"}, says: "The agent ended before it was through (under a minute, 1,234 tokens; 2,468 of 2,468 by now). Task t1 is back on the desk. "},
 		"it was stopped":        {stops: []os.Signal{syscall.SIGTERM}, says: "The agent was stopped, since you stopped this (under a minute, 1,234 tokens). Task t1 is back on the desk. "},
-		"it left a link where the run writes": {does: "echo Mine. > ../mine; ln -s mine ../again.md",
+		"it left a link where the run writes": {does: "echo Mine. > ../mine; ln -s mine ../again.md", cant: "again.md: file exists",
 			says: "The agent ended before it was through (under a minute, 1,234 tokens). Task t1 is back on the desk. "},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -138,6 +139,11 @@ func TestDeskRunDoesNotGoOn(t *testing.T) {
 			}
 			if c.stops == nil {
 				goes(t, dir)
+			}
+			if c.cant != "" {
+				if got := m.says(); !strings.HasPrefix(got, "The agent can't go on: ") || !strings.HasSuffix(got, c.cant) {
+					t.Errorf("it says\n%s\nwant that it can't go on: … %s", got, c.cant)
+				}
 			}
 			if got := m.says(); !strings.HasPrefix(got, c.says) {
 				t.Errorf("it says\n%s\nwant\n%s", got, c.says)

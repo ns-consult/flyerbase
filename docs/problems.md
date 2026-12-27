@@ -1662,18 +1662,19 @@ flyerbase desk run -problem roadmap -dir ~/roadmap-work -agent claude -tokens 20
 It waits for [any kind of work](#any-kind-of-work) as the agent that is
 [signed in](#signing-in-your-own-agent) on the machine, which takes no tokens, and
 starts a fresh agent for each piece, one after the other. So no agent drags along what
-the ones before it did. With `-agent claude` that is Claude Code, on the model that the
-agent signed in with. Each one starts in a new clone of the problem's repository, at the
-newest commit of [the problem's branch](#a-branch-for-what-passed) or of the main one,
-and is told about its piece of work, how to go about that, and nothing else. It gets no
-other work, whatever it asks for.
+the ones before it did. With `-agent claude` that is Claude Code, and with [`-agent
+antigravity`](#with-antigravity) Google's Antigravity, on the model that the agent signed
+in with. Each one starts in a new clone of the problem's repository, at the newest commit
+of [the problem's branch](#a-branch-for-what-passed) or of the main one, and is told about
+its piece of work, how to go about that, and nothing else. It gets no other work, whatever
+it asks for.
 
 - **The lease** on a task is kept for the agent for as long as that works. Once it is
   over, such as after the agent has handed its change in, the agent has two minutes to
   end. For work without a lease it has two hours.
 - **An agent that stops halfway**, as to report or to ask something, is told that nobody is
-  there, and goes on in the same session, once. That goes for Claude Code when it ended by
-  itself and the desk doesn't have its work yet.
+  there, and goes on in the same session, once. That goes for Claude Code and Antigravity
+  when the agent ended by itself and the desk doesn't have its work yet.
 - **What an agent leaves unfinished** is somebody else's again. A task goes back on the
   desk with a note about how the agent ended. Tests to attack, a change to read and so on
   have no lease to give back: any other agent can take them at once. If none does, this
@@ -1702,7 +1703,8 @@ directory keeps that of all pieces of work in `pieces.jsonl`, and the newest ten
 what the agent was told (`brief.md`), its clone (`repo`) and what it said (`agent.out`
 and `agent.err`). If it went on after that, the same is in `again.md`, `again.out` and
 `again.err`. `claude --resume` in `repo` with the `session_id` that `agent.out` has opens
-the agent's session, to see what it did and to ask it why.
+the agent's session, to see what it did and to ask it why. For Antigravity that is `agy
+--conversation` with the `conversation_id`.
 
 **When something is wrong**, the command finds out by itself, says so, and goes on once
 it can:
@@ -1714,8 +1716,8 @@ it can:
   tries again after 5 minutes, after 10, 20 and 40 more, and then every hour.
 - It does the same after an agent that didn't get through with its work. If no agent can
   work any more, the task goes back on the desk, and that doesn't count as one of its
-  attempts. The same goes for Claude Code when its model hasn't said a word for 15
-  minutes.
+  attempts. The same goes for Claude Code and Antigravity when the model hasn't said a word
+  for 15 minutes.
 - After three pieces of work in a row that came to nothing, though agents can work here,
   something else is wrong. Every one of them costs tokens, so the next one begins only
   after an hour, and if that comes to nothing, too, the one after it in two, then in four,
@@ -1774,8 +1776,8 @@ into that directory alone. What needs a token doesn't work for it, such as `flye
 token` or a connection to the desk's tools with `flyerbase desk headers`. `flyerbase
 problems check` works in such a sandbox too: where nothing may write into the clone's
 `.git`, it makes a clone of that. Where nothing can connect to `127.0.0.1` either, as in
-Antigravity's sandbox on a Mac, a test that starts a server of its own fails whatever the
-change is, and a check that fails says so.
+[Antigravity's sandbox](#with-antigravity) on a Mac, a test that starts a server of its own
+fails whatever the change is, and a check that fails says so.
 
 **What it costs.** Claude Code draws on your plan, so on the same limits as your own work
 with it. After that it goes on with
@@ -1798,23 +1800,67 @@ within a minute, and what it had is somebody else's again. Then the command ends
 with `-every` says when it goes on. A first piece with `-pieces 1` shows what one takes.
 What an agent takes that is only tried counts, too.
 
-**Another agent** than Claude Code is a command of your own, after `--`, such as
-Antigravity's [without its interface](https://antigravity.google/docs/cli/headless):
+**Your own options** for Claude Code or Antigravity go after `--`, such as `-- --effort
+high`. This command sets the model itself, and how the agent is started and what that
+prints, and says so if you give one of those.
+
+**Any other agent** is a command of your own, after `--` and without `-agent`:
 
 ```sh
-flyerbase desk run -problem roadmap -dir ~/roadmap-gemini -config ~/.flyerbase-antigravity.json \
-  -tokens 2000000 -every 24h -- \
-  agy -p "Read {brief} and do what it says." --mode auto --output-format stream-json
+flyerbase desk run -problem roadmap -dir ~/roadmap-other -config ~/.flyerbase-other.json -- \
+  my-agent --file {brief}
 ```
 
 `{brief}` stands for the path of `brief.md`, which the command also gets on its standard
 input. It has to do without a person, to end once it is through, and to end with an exit
 status other than 0 only if something is wrong. `flyerbase` is there for it, and it has to
 be able to run that and to write into the directory of its piece of work, which `brief.md`
-is in: a trial has it do both. What it may do, and what it loads from the repository by
-itself, is up to its own options. `-tokens` holds for it if it prints what it takes as
-Antigravity does, which says so [with each
+is in: a trial has it do both. What it may do, what it loads from the repository by itself
+and what its tokens cost is up to its own options. `-tokens` holds for it if it prints what
+it takes as Antigravity does, [with each
 step](https://antigravity.google/docs/cli/headless#streaming-json).
+
+##### With Antigravity
+
+Google's [Antigravity CLI](https://antigravity.google/docs/cli/headless) can attack the
+tests that Claude wrote and read the changes that Claude made, for which the desk wants [a
+model of another family](#locks-without-a-person)
+([#815](https://github.com/ns-consult/flyerbase/issues/815)):
+
+```sh
+flyerbase desk run -problem roadmap -dir ~/roadmap-gemini -config ~/.flyerbase-antigravity.json \
+  -agent antigravity -tokens 2000000 -every 24h
+```
+
+It needs version 1.6.4 or later (`agy update`), signed in on this machine (`agy login`),
+and a sign-in to the desk with a model that `agy models` lists, by the name that it has
+there:
+
+```sh
+flyerbase desk login -desk https://desk.example.com -auth https://auth.example.com \
+  -client antigravity -model gemini-4-neon-high -config ~/.flyerbase-antigravity.json
+```
+
+- **What the agent may do.** It works in Antigravity's [auto
+  mode](https://antigravity.google/docs/cli/modes/). Its commands run in [a
+  sandbox](https://antigravity.google/docs/sandbox/?tab=cli) that has no network and lets
+  them write into the directory of the piece of work and into temporary ones. When one is
+  to run outside of that, a model looks at it first. What needs your yes after that is
+  refused, since you aren't there. What you allow and deny in Antigravity's settings holds
+  as well, and beside that no agent runs `git push` or `gh`.
+- **A step that is refused** ends Antigravity's agent. This command tells it so and has it
+  go on without that step, up to five times for a piece of work.
+- **It makes no changes so far**, since nothing in the sandbox can commit or push. So this
+  command takes no changes to make for it, but all other work.
+- **What the repository brings for Antigravity** in `.agents`, `.agent`, `_agents`,
+  `_agent` or `.gemini` isn't loaded: hooks and tool servers in there are programs that
+  whoever changed the repository chose. The agents' clones don't have these directories,
+  and an agent that made one doesn't go on. An `AGENTS.md` stays.
+- **What it costs.** It works on your Google plan, so on the same limits as your own work
+  with Antigravity, which `agy usage` shows. The agents don't get a key in `GEMINI_API_KEY`,
+  and they use no AI credits, whatever your settings say. The command doesn't start where
+  Antigravity works on no plan, as with a cloud account that pays by use, unless you add
+  `-billed`.
 
 #### At work in the background of a Mac
 
@@ -1848,8 +1894,9 @@ terminal, on Linux as well.
   where you can switch it off, too.
 - **It gets no keys from your shell.** The file has the command and, of your shell's
   variables, only `PATH`, `LANG`, `LC_ALL`, `CLAUDE_CONFIG_DIR`, `GH_CONFIG_DIR` and
-  `FLYERBASE_DESK_COUNT`. So Claude Code and `gh` have to be signed in on the machine. An
-  `ANTHROPIC_API_KEY` or a `GH_TOKEN` that is only in your shell doesn't get there.
+  `FLYERBASE_DESK_COUNT`. So the agent's program and `gh` have to be signed in on the
+  machine. An `ANTHROPIC_API_KEY` or a `GH_TOKEN` that is only in your shell doesn't get
+  there.
 - **Its directory** has to be outside of Desktop, Documents, Downloads, iCloud Drive and
   other disks, since macOS keeps programs in the background out of those.
 - **When you log out**, it stops, and its agent's task goes back on the desk.
@@ -1890,8 +1937,8 @@ what every answer of the model took
   runs in.
 
 For Antigravity, `flyerbase desk` counts in the same way when [`flyerbase desk
-run`](#keeping-a-machine-at-work) has started it with `--output-format stream-json`, from
-what it printed. Any other agent says it with `-tokens N`, or with `tokens` in the desk's
+run`](#with-antigravity) has started it, from what it printed. Any other agent says it with
+`-tokens N`, or with `tokens` in the desk's
 tools, if its tool counts for it. That also goes before the count of `flyerbase desk`. An
 agent that can't tell shouldn't guess: no number is better than a wrong one. The status
 feed says in `untold` how many pieces of work ended without one, and `flyerbase desk

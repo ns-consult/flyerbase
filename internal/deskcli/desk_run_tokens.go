@@ -207,8 +207,9 @@ func (r *runner) counted(l logged) (n int64, told bool) {
 	case !r.d.counts():
 		return 0, false
 	case l.Session == "":
-		n = printed(filepath.Join(r.pieces(), l.Piece))
-		return n, n > 0
+		dir := filepath.Join(r.pieces(), l.Piece)
+		n = printed(dir)
+		return n, n > 0 || antigravityIn(dir).Conversation != ""
 	}
 	s, ok := claudecode.Current(func(name string) string {
 		if name == claudecode.SessionEnv {
