@@ -114,7 +114,11 @@ func (s *Server) Run(ctx context.Context) error {
 			slog.Warn("hosting: skipping a pointer that does not decode", "seq", md.Sequence.Stream, "err", err)
 		} else {
 			s.mu.Lock()
-			s.pointers[Target{p.Site, p.Channel}] = p.Released
+			if t := (Target{p.Site, p.Channel}); p.Removed {
+				delete(s.pointers, t)
+			} else {
+				s.pointers[t] = p.Released
+			}
 			s.mu.Unlock()
 		}
 		if !caughtUp && md.NumPending == 0 {
