@@ -36,6 +36,10 @@ func (k *keeper) keep(ctx context.Context) error {
 		return err
 	}
 	for _, e := range l.waits {
+		if len(e.needs) > 0 {
+			k.say("%s waits for another change for %s, which it builds on: %s doesn't have the last one any more.", upper(e.String()), list(e.needs), k.branch)
+			continue
+		}
 		k.say("%s waits until %s is built on a newer commit of %s.", upper(e.String()), k.branch, k.main)
 	}
 	return k.sift(ctx, *l, w, runs)
@@ -199,7 +203,8 @@ func (k *keeper) pick(ctx context.Context, w want, runs []run) (*line, error) {
 // lineOf is the line of the changes that are wanted, on a commit of the main branch. One
 // that only doesn't merge there isn't left out, but waits: it may merge on the newest
 // commit that the CI passed on, in which case more is true, or it may have started from
-// one that is newer still.
+// one that is newer still. So does one that only lacks a change that it builds on: agents
+// make that anew, and there is nothing to mend in this one.
 func (k *keeper) lineOf(ctx context.Context, into string, w want) (l line, more bool, err error) {
 	if l, err = k.line(ctx, into, w.on); err != nil {
 		return line{}, false, err
@@ -224,9 +229,12 @@ func (k *keeper) lineOf(ctx context.Context, into string, w want) (l line, more 
 				return line{}, false, err
 			}
 		}
-		if waits {
-			l.waits = append(l.waits, e)
-		} else {
+		switch {
+		case waits:
+			l.waits = append(l.waits, waiting{e, nil})
+		case len(o.needs) > 0:
+			l.waits = append(l.waits, waiting{e, o.needs})
+		default:
 			l.out = append(l.out, o)
 		}
 	}

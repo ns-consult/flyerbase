@@ -468,8 +468,9 @@ func TestJobTurnedDown(t *testing.T) {
 	w.settle()
 	w.has("pears", "")
 	w.offers("pears", true)
-	if want := "jam: It builds on the change for apples (#101), which beta doesn't have any more, and conflicts without it in a.txt. []"; !slices.Equal(w.left, []string{want}) {
-		t.Errorf("left out %q, want %q", w.left, want)
+	w.saw("The change for jam (#102) waits for another change for apples, which it builds on: beta doesn't have the last one any more.")
+	if w.left != nil {
+		t.Errorf("left out %q", w.left)
 	}
 
 	w.drop("pears")
@@ -505,6 +506,47 @@ func TestJobTurnedDown(t *testing.T) {
 		if n < 900 && p.State != "open" || len(w.hub.Comments[n]) != 0 {
 			t.Errorf("#%d is %s and has the comments %q", n, p.State, w.hub.Comments[n])
 		}
+	}
+}
+
+// What builds on a change that was turned down goes with the next one for the same task,
+// and in one go with it, though it passed before that. Until then the others go on. It only
+// goes back to its agent if the next one is made in a way that it conflicts with.
+func TestJobMadeAnew(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.passes("apples", fruit("a.txt", "apples"))
+	w.settle()
+	w.passes("jam", jam())
+	w.passes("pears", fruit("b.txt", "pears"))
+	w.settle()
+	w.has("apples jam pears", "")
+
+	w.drop("apples")
+	w.settle()
+	w.has("pears", "")
+	w.passes("plums", fruit("c.txt", "plums"))
+	w.settle()
+	w.has("pears plums", "")
+	w.saw("The change for jam (#102) waits for another change for apples")
+	w.passes("apples", fruit("a.txt", "apples"))
+	if n := w.settle(); n != 1 {
+		t.Errorf("the CI ran %d times, not once with both", n)
+	}
+	if s := w.has("pears plums apples jam", ""); !slices.Equal(s.Changes[3].Needs, []string{"apples"}) {
+		t.Errorf("beta says %+v", s.Changes)
+	}
+	if w.left != nil {
+		t.Errorf("left out %q", w.left)
+	}
+
+	w.drop("apples")
+	w.settle()
+	w.passes("apples", map[string]string{"a.txt": with("two", "2 golden ones"), "tests/TestApples": "a.txt 2 golden ones\n"})
+	w.settle()
+	w.has("pears plums apples", "")
+	if want := []string{"jam: It conflicts with the change for apples (#106) in a.txt. []"}; !slices.Equal(w.left, want) {
+		t.Errorf("left out %q, want %q", w.left, want)
 	}
 }
 
