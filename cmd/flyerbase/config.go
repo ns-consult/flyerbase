@@ -22,7 +22,8 @@ import (
 
 const configUsage = `usage: flyerbase config [flags] <command>
 
-  publish <set> <file|->     publish a flagd flag set as a new revision (no-op if unchanged)
+  publish <set> <file|->     publish a flagd flag set as a new revision (no-op if unchanged);
+                             with -dry-run, only print what it would change
   get <set>                  print the current flag set
   history <set>              list kept revisions, oldest first
   rollback <set> <revision>  republish an earlier revision as a new one
@@ -30,7 +31,7 @@ const configUsage = `usage: flyerbase config [flags] <command>
                              to look at and publish; it needs no NATS
 
 Each revision is a dev.flyerbase.config.v1.updated event on FB_{P}_{E}_CONFIG.
-Flags: -nats URL -project P -env E -replicas N -json`
+Flags: -nats URL -project P -env E -replicas N -json -dry-run`
 
 func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("config", flag.ContinueOnError)
@@ -40,6 +41,7 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	env := fs.String("env", "dev", "environment")
 	replicas := fs.Int("replicas", 1, "config stream replicas, if this creates the stream")
 	asJSON := fs.Bool("json", false, "print JSON")
+	dryRun := fs.Bool("dry-run", false, "publish: print what would change, publish nothing")
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -55,6 +57,12 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(pos) == 0 || want[pos[0]] != len(pos) {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
+	}
+	if *dryRun && pos[0] != "publish" {
+		return fmt.Errorf("-dry-run is for publish, not for %s", pos[0])
+	}
+	if *dryRun && *asJSON {
+		return errors.New("-dry-run has no JSON to print: leave out -json")
 	}
 	if pos[0] == "import" {
 		return importConfigFile(pos[1], stdin, stdout, os.Stderr)
@@ -72,6 +80,18 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	ce := config.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
+	if *dryRun {
+		raw, err := fileOrStdin(pos[2], stdin)
+		if err != nil {
+			return err
+		}
+		diff, err := ce.DryRun(ctx, pos[1], raw)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(stdout, diff)
+		return err
+	}
 	if err := ce.Create(ctx); err != nil {
 		return fmt.Errorf("config stream: %w", err)
 	}
