@@ -240,7 +240,7 @@ func resendAll(ctx context.Context, f dispatch.Failures, function string, stdout
 // resendError names the function that isn't there.
 func resendError(function string, err error) error {
 	if errors.Is(err, dispatch.ErrNoFunction) {
-		return fmt.Errorf("%s: %w: no trigger of a running dispatcher has this name", spelled(function, ""), err)
+		return fmt.Errorf("%s: %w", spelled(function, ""), err)
 	}
 	return err
 }

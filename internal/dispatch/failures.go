@@ -77,8 +77,9 @@ type Failure struct {
 	// accepted it nor failed on it since.
 	Resent time.Time
 
-	seq         uint64 // of its message
-	lastRequest uint64 // the newest request's sequence, 0 for none
+	seq          uint64 // of its message
+	lastRequest  uint64 // the newest request's sequence, 0 for none
+	lastAnswered uint64 // the request that At, Reason, Status and Attempts answer
 }
 
 // failureID is the message's sequence and the end of its time in microseconds.
@@ -98,8 +99,8 @@ var (
 	ErrUnreadable = errors.New(ReasonUnparseable + ": what came can't be read as an event, so no function can get it")
 	// ErrTooManyHops is the other of the two.
 	ErrTooManyHops = fmt.Errorf("%s: %d events in a row led to this one, each set off by the one before, and the chain ends there", ReasonTooManyHops, event.MaxHops)
-	// ErrNoFunction means that nothing delivers to the function any more.
-	ErrNoFunction = errors.New("the function no longer exists")
+	// ErrNoFunction means that nothing delivers to the function.
+	ErrNoFunction = errors.New("nothing delivers to this function: no running dispatcher has a trigger of this name")
 )
 
 // Failures reads the dead letter stream of one project env, and asks for its
@@ -153,21 +154,30 @@ func (f Failures) List(ctx context.Context, trigger string) ([]Failure, error) {
 }
 
 func (x *Failure) outcome(h nats.Header, at time.Time) {
-	x.At, x.Reason, x.Resent = at, h.Get(headerReason), time.Time{}
+	x.At, x.Reason = at, h.Get(headerReason)
 	x.Status, _ = strconv.Atoi(h.Get(headerStatus))
 	x.Attempts, _ = strconv.Atoi(h.Get(headerAttempts))
 }
 
-// apply takes in a later message about the failure.
+// apply takes in a later message about the failure. The order of a request and
+// an outcome doesn't matter: the outcome says which request it answers.
 func (x *Failure) apply(kind string, h nats.Header, seq uint64, at time.Time) {
 	switch kind {
 	case tokenResend:
-		x.lastRequest, x.Resent = seq, at
+		x.lastRequest = seq
+		if seq > x.lastAnswered {
+			x.Resent = at
+		}
 	case tokenFailed:
 		// An outcome can be written twice, the second time after the next
 		// request: it doesn't answer that one.
-		if h.Get(headerRequest) == strconv.FormatUint(x.lastRequest, 10) {
-			x.outcome(h, at)
+		answered, err := strconv.ParseUint(h.Get(headerRequest), 10, 64)
+		if err != nil || answered < x.lastAnswered {
+			return
+		}
+		x.outcome(h, at)
+		if x.lastAnswered = answered; answered >= x.lastRequest {
+			x.Resent = time.Time{}
 		}
 	}
 }
@@ -295,11 +305,17 @@ func (f Failures) about(trigger, kind string, seq uint64) string {
 	return fmt.Sprintf("%s.%s.%s.%d", f.Prefix, trigger, kind, seq)
 }
 
-// HasFunction reports whether a dispatcher delivers to the trigger.
-func (f Failures) HasFunction(ctx context.Context, trigger string) (bool, error) {
-	if !validToken(trigger) {
-		return false, nil
-	}
+// deliversSubject is where the dispatchers that deliver a trigger's resends
+// answer, outside of the dead letter stream.
+func deliversSubject(prefix, trigger string) string { return prefix + "-delivers." + trigger }
+
+// dispatcherWait is how long Resend waits for a dispatcher to answer when the
+// last one that had the trigger is gone: the next one may be starting.
+const dispatcherWait = 10 * time.Second
+
+// hasConsumer reports whether the trigger's resend requests are read, by a
+// dispatcher that runs or by the next one that has the trigger.
+func (f Failures) hasConsumer(ctx context.Context, trigger string) (bool, error) {
 	_, err := f.JS.Consumer(ctx, f.Stream, trigger)
 	if errors.Is(err, jetstream.ErrConsumerNotFound) {
 		return false, nil
@@ -307,16 +323,53 @@ func (f Failures) HasFunction(ctx context.Context, trigger string) (bool, error)
 	return err == nil, err
 }
 
+// hasFunction reports whether a running dispatcher delivers to the trigger.
+// The consumer alone doesn't say so: it outlives its dispatcher, and the
+// trigger may have been removed since.
+func (f Failures) hasFunction(ctx context.Context, trigger string) (bool, error) {
+	if !validToken(trigger) {
+		return false, nil
+	}
+	for end := time.Now().Add(dispatcherWait); ; {
+		if ok, err := f.hasConsumer(ctx, trigger); !ok {
+			return false, err
+		}
+		rctx, cancel := context.WithTimeout(ctx, time.Second)
+		_, err := f.JS.Conn().RequestWithContext(rctx, deliversSubject(f.Prefix, trigger), nil)
+		cancel()
+		switch {
+		case err == nil:
+			return true, nil
+		case ctx.Err() != nil:
+			return false, ctx.Err()
+		case !errors.Is(err, nats.ErrNoResponders) && !errors.Is(err, context.DeadlineExceeded):
+			return false, err
+		case time.Now().After(end):
+			return false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // Resend asks the dispatcher to send a trigger's failures, as List or Get
 // returned them, to its function again, in the order given. It returns what
 // kept each from going, in the same order: nil, ErrResent and so on. Of two
 // that ask at once, one gets ErrResent. The second result is an error for all.
 func (f Failures) Resend(ctx context.Context, trigger string, xs []Failure) ([]error, error) {
-	if ok, err := f.HasFunction(ctx, trigger); err != nil {
+	if ok, err := f.hasFunction(ctx, trigger); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, ErrNoFunction
 	}
+	stream, err := f.stream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var requests []uint64
 	errs := make([]error, len(xs))
 	const batch = 256 // requests on their way at one time
 	for start := 0; start < len(xs); start += batch {
@@ -337,7 +390,8 @@ func (f Failures) Resend(ctx context.Context, trigger string, xs []Failure) ([]e
 		}
 		for i, ack := range acks {
 			select {
-			case <-ack.Ok():
+			case ok := <-ack.Ok():
+				requests = append(requests, ok.Sequence)
 			case errs[i] = <-ack.Err():
 			case <-ctx.Done():
 				errs[i] = ctx.Err()
@@ -349,7 +403,59 @@ func (f Failures) Resend(ctx context.Context, trigger string, xs []Failure) ([]e
 			}
 		}
 	}
-	return errs, nil
+	// If the trigger was removed meanwhile, the dispatcher took back the
+	// requests that it saw after it had deleted the consumer. Later ones
+	// find no consumer here, and are taken back here.
+	if ok, err := f.hasConsumer(ctx, trigger); ok || err != nil {
+		return errs, nil //nolint:nilerr // the requests are written, and errs says so
+	}
+	for _, seq := range requests {
+		if err := takeBack(ctx, stream, seq); err != nil {
+			return nil, err
+		}
+	}
+	return nil, ErrNoFunction
+}
+
+// takeBackAll removes the requests that no function has answered of every
+// trigger for which gone is true. Nobody will deliver those: their failures
+// are failures again, and don't go by themselves if the function comes back.
+func (f Failures) takeBackAll(ctx context.Context, gone func(trigger string) bool) error {
+	triggers := map[string]bool{}
+	err := f.each(ctx, []string{f.Prefix + ".*." + tokenResend + ".*"}, func(m jetstream.Msg, _ *jetstream.MsgMetadata) {
+		if t, _, _ := strings.Cut(strings.TrimPrefix(m.Subject(), f.Prefix+"."), "."); gone(t) {
+			triggers[t] = true
+		}
+	})
+	if err != nil || len(triggers) == 0 {
+		return err
+	}
+	stream, err := f.stream(ctx)
+	if err != nil {
+		return err
+	}
+	for t := range triggers {
+		list, err := f.List(ctx, t)
+		if err != nil {
+			return err
+		}
+		for _, x := range list {
+			if x.Resent.IsZero() {
+				continue
+			}
+			if err := takeBack(ctx, stream, x.lastRequest); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func takeBack(ctx context.Context, stream jetstream.Stream, request uint64) error {
+	if err := stream.DeleteMsg(ctx, request); err != nil && !errors.Is(err, jetstream.ErrMsgNotFound) {
+		return fmt.Errorf("take back a resend: %w", err)
+	}
+	return nil
 }
 
 func (x Failure) resendable() error {

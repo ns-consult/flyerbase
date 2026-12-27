@@ -23,8 +23,8 @@ const resendMetadata = "flyerbase-resend"
 // applyResends makes the consumers of resend requests match the triggers:
 // one per function's trigger, on the dead letter stream, however many shards
 // the trigger has. Only the trigger's own function gets what it reads. The
-// consumer is also what tells Failures.HasFunction that the trigger exists,
-// so those that no trigger owns are deleted, also ones from before a restart.
+// consumers that no trigger owns are deleted, also ones from before a restart,
+// and then the requests that nobody will read are taken back.
 func (d *Dispatcher) applyResends(ctx context.Context, triggers map[string]Trigger) error {
 	want, live := map[string]Trigger{}, map[string]Trigger{}
 	for _, t := range triggers {
@@ -37,9 +37,6 @@ func (d *Dispatcher) applyResends(ctx context.Context, triggers map[string]Trigg
 		t.Stream, t.Filter = d.DeadLetterStream, d.DeadLetterPrefix+"."+t.Name+"."+tokenResend+".*"
 		t.Types, t.StartAt, t.Schedule, t.Queue = nil, time.Time{}, nil, ""
 		want[t.Name] = t
-	}
-	if d.resends == nil {
-		d.resends = map[string]*runner{}
 	}
 	for name, r := range d.resends {
 		if t, ok := want[name]; ok && equal(t, r.t) {
@@ -54,6 +51,7 @@ func (d *Dispatcher) applyResends(ctx context.Context, triggers map[string]Trigg
 		return fmt.Errorf("dead letter stream: %w", err)
 	}
 	var errs []error
+	removed := d.resends == nil // the first time, look for what others left
 	list := stream.ListConsumers(ctx)
 	for info := range list.Info() {
 		if _, ok := want[info.Name]; ok || info.Config.Metadata[resendMetadata] == "" {
@@ -62,9 +60,19 @@ func (d *Dispatcher) applyResends(ctx context.Context, triggers map[string]Trigg
 		if err := stream.DeleteConsumer(ctx, info.Name); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
 			errs = append(errs, fmt.Errorf("delete resend consumer %s: %w", info.Name, err))
 		}
+		removed = true
 	}
 	if err := list.Err(); err != nil {
 		errs = append(errs, fmt.Errorf("list resend consumers: %w", err))
+	}
+	if removed {
+		f := Failures{JS: d.JS, Stream: d.DeadLetterStream, Prefix: d.DeadLetterPrefix}
+		if err := f.takeBackAll(ctx, func(t string) bool { _, ok := want[t]; return !ok }); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if d.resends == nil {
+		d.resends = map[string]*runner{}
 	}
 	for name, t := range want {
 		if _, ok := d.resends[name]; ok {
@@ -99,7 +107,17 @@ func (d *Dispatcher) startResends(t, live Trigger) (*runner, error) {
 		cancel()
 		return nil, err
 	}
-	return d.consume(ctx, cancel, t, d.budget(live), cons, (*worker).handleResend)
+	// Whoever asks for a resend asks here first whether somebody delivers it.
+	sub, err := d.JS.Conn().Subscribe(deliversSubject(d.DeadLetterPrefix, t.Name), func(m *nats.Msg) { _ = m.Respond(nil) })
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	stop := func() {
+		_ = sub.Unsubscribe()
+		cancel()
+	}
+	return d.consume(ctx, stop, t, d.budget(live), cons, (*worker).handleResend)
 }
 
 // handleResend sends the failure that a request names to the function, with

@@ -294,6 +294,11 @@ func (d *Dispatcher) Apply(ctx context.Context, ts []Trigger) error {
 		}
 		want[t.Name] = t.withDefaults()
 	}
+	// First, so that whatever a trigger's own consumer delivers and the
+	// function fails on can be sent again.
+	if d.DeadLetterStream != "" {
+		errs = append(errs, d.applyResends(ctx, want))
+	}
 	for name, r := range d.running {
 		if t, ok := want[name]; ok && equal(t, r.t) {
 			continue
@@ -317,9 +322,6 @@ func (d *Dispatcher) Apply(ctx context.Context, ts []Trigger) error {
 			continue
 		}
 		d.running[name] = r
-	}
-	if d.DeadLetterStream != "" {
-		errs = append(errs, d.applyResends(ctx, want))
 	}
 	return errors.Join(errs...)
 }

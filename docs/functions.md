@@ -250,7 +250,11 @@ $ flyerbase functions resend -function fn-mail  # all that fn-mail failed on
 - `unparseable` and `too-many-hops` can't be sent again, nor can the failures
   of a trigger that is gone. `resend -function` names those that can't go and
   sends the others; it is an error only if none goes.
-- While no dispatcher runs, `resend` counts, and the next one delivers.
+- `resend` needs a running dispatcher that has the trigger. If the last one
+  has stopped, it waits up to 10 seconds for the next, and is an error then.
+  What was sent again before that isn't lost: the next dispatcher delivers it.
+  If that one no longer has the trigger, or the trigger is removed before the
+  function has answered, the failure is no longer marked `sent again`.
 - Fourteen days are counted from the first failure, also for an event that
   failed again: its content is stored once, and `resend` only adds messages
   that name it, on `fb.{project}.{env}.dlq.{trigger}.resend.{sequence}` and
