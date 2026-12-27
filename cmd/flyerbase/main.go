@@ -14,7 +14,7 @@ const usage = `usage: flyerbase <command>
 
   version     print the version
   projects    create, list and delete projects on a shared cluster (flyerbase projects -h)
-  data        print, watch and change documents, as the rules let you (flyerbase data -h)
+  data        print, watch and change documents, as the rules let you, and what happened to one (flyerbase data -h)
   rollout     start, watch, resume and abort rollouts (flyerbase rollout -h)
   projection  rebuild, compare, switch and drop projection generations (flyerbase projection -h)
   preview     plan a pull request's preview Functions (flyerbase preview -h)
