@@ -152,7 +152,16 @@ function noProblem(what) {
 
 async function loadConfig() {
   try { config = await (await fetch("../shared/config.json")).json(); } catch { config = {}; }
+  if (config.siteAuth) linkHome();
   if (config.siteAuth && !sessionStorage.getItem(TOKEN)) await siteToken();
+}
+
+// linkHome makes the name in the header lead to the console, where the desk runs behind
+// one: it serves these pages under /desk/.
+function linkHome() {
+  const brand = document.querySelector("header .brand");
+  if (!brand || brand.localName === "a") return;
+  brand.replaceWith(el("a", { class: "brand", href: "../../", title: "To the console" }, [el("span", { class: "muted", "aria-hidden": "true", text: "‹" }), ...brand.childNodes]));
 }
 
 // claims reads a JWT's payload, or {}. It only decides what the page offers
