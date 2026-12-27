@@ -29,11 +29,14 @@ policy does not cover it.
 ## What we collect
 
 **When you browse the site.** Our servers keep a log of requests: the page
-requested, the time and how we answered. Since December 27, 2026 it leaves out
-your IP address and your browser. Lines written before that may hold them until
-they are deleted after 30 days. If a sign-in to the demo fails, our identity
-server may log the IP address it came from. We use the logs to keep the site
-running and to investigate abuse.
+requested, the time, how we answered, your browser's user agent and the page you
+came from. Since December 27, 2026 it leaves out your IP address. Lines written
+before that may hold it until they are deleted after 30 days. We use the log to
+keep the site running and to investigate abuse.
+
+**When you sign in to the demo.** Our identity server may keep the IP address
+you signed in from for as long as you stay signed in, and may log it when a
+sign-in fails.
 
 **When we count visits.** To learn which pages are read, each page on
 `flyer-base.com` tells our own counter ([GoatCounter](https://www.goatcounter.com),
