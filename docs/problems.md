@@ -1429,6 +1429,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_members` | Says who works on a problem, adds people and takes others off it ([who works on a problem](#who-works-on-a-problem)). The problem's owner only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). It ends the lease of whoever had the task to write its tests. |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
+| `desk_history` | Reads [how a task's tests got stronger](#how-a-tasks-tests-got-stronger): every version of them, and what the attacks on it found. |
 | `desk_reject` | Turns down a hand-in that passed its check ([turning a hand-in down](#turning-a-hand-in-down)). People only, as themselves. |
 | `desk_approve` | Approves a release with some of what passed, or takes that back ([approving a release](#approving-a-release)). The problem's owner only, as themselves. |
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
@@ -2709,6 +2710,35 @@ hand-ins will be checked against, and writes its card. An attack that comes
 later gets a new card, with every attack again. The fakes that
 got past earlier versions of the spec go along each time, so a new version can't
 quietly let one through again.
+
+### How a task's tests got stronger
+
+An attack that gets a wrong fix past a task's tests has their writer make stronger ones, so
+a task can go through several versions before one is locked. `desk_history` tells that story
+from what the board keeps:
+
+```json
+{"problem": "roadmap", "task": "watch-in-a-terminal"}
+```
+
+It answers with the `versions`, oldest first. Each has its `spec`, the checker's newest
+`card` on it with the `state` that is in, who wrote it, how many `tests` a change has to pass,
+and what is different from the version before: tests `added`, `changed` and `dropped`, by name,
+and the `clauses` that are new or worded anew. `shared` says that only the code around the
+tests changed. A locked version has `lockedAt`, and `lockedBy` if a person locked it.
+
+Its `attacks` are who tried to get something wrong past it, with what they flagged and each
+wrong fix that they wrote:
+
+| Field | What it says |
+|---|---|
+| `then` | What the version it was written for made of it: `caught`, `passes` (it got past the tests), `untested` (the checker couldn't tell), or `waits` (the checker hasn't tried it yet). |
+| `now` | For one that got past: what the newest later version did that the checker tried it on. |
+| `caughtBy` | The first of the later versions that catches it, and every one that was tried since. |
+| `detail` | What the checker said where it was caught. |
+
+Everyone who can read the board can read it. It leaves out attacks that the caller may not
+read, and it has no patches: those are on the version's card (`desk_card`).
 
 ### Locks without a person
 
