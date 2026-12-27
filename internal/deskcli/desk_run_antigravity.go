@@ -188,7 +188,7 @@ func (a antigravityCLI) args(r *runner, _ unit, dir, _, text string, again bool)
 		return nil, err
 	}
 	args := []string{
-		"--mode", "auto", "--settings", settings, "--add-dir", dir, "--no-server",
+		"--mode", "accept-edits", "--settings", settings, "--add-dir", dir, "--no-server",
 		"--output-format", "stream-json", "--model", a.model,
 	}
 	if again {
@@ -201,14 +201,14 @@ func (a antigravityCLI) args(r *runner, _ unit, dir, _, text string, again bool)
 // inSandbox is what an agent has to know of the sandbox that its commands run in.
 func inSandbox(dir string) string {
 	return "Your commands run in a sandbox: it has no network, and they can write to " + dir + " and to temporary directories only. " +
-		"The command flyerbase desk works in there. A test that starts a server of its own on 127.0.0.1 can fail in there whatever the code does, so ask to run that one outside of the sandbox. " +
+		"The command flyerbase desk works in there. A test that starts a server of its own on 127.0.0.1 can fail in there whatever the code does. Don't ask to run it outside of the sandbox: see with go vet that the code builds, and leave that test to the checker. " +
 		"Nobody is here to allow anything: what can't run by itself is refused, and then you find another way."
 }
 
 // antigravitySettings are what Antigravity goes by for one agent, in place of what its
 // person's settings say of the same things. Commands run in its sandbox and need nobody's
-// yes there. In auto mode it has any other command looked at, and nobody is there to allow
-// what doesn't pass that.
+// yes there. Any other command needs one, and nobody is there to give it: in this mode no
+// model gives it either, as it may in auto mode. An agent reads what strangers wrote.
 func antigravitySettings(r *runner, dir string) (string, error) {
 	// A list of rules takes the place of theirs, which has to hold as well.
 	var theirs struct {
