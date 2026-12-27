@@ -904,8 +904,9 @@ type Forecast struct {
 	// counted their tokens.
 	TokensLow  int64 `json:"tokensLow,omitempty"`
 	TokensHigh int64 `json:"tokensHigh,omitempty"`
-	// FinishLow and FinishHigh are now plus Left times what one task took so
-	// far, by pace: less and more of it, by how little the done ones say.
+	// FinishLow and FinishHigh are when the rest is done if it goes as lately, or if
+	// the desk doesn't know how that went, now plus Left times what one task
+	// took so far, by pace: less and more of it, by how little the done ones say.
 	FinishLow  time.Time `json:"finishLow,omitzero"`
 	FinishHigh time.Time `json:"finishHigh,omitzero"`
 }
@@ -966,11 +967,103 @@ func forecast(tasks []TaskStatus, now time.Time) Forecast {
 		low, high := quartiles(tokens)
 		f.TokensLow, f.TokensHigh = int64(f.Left)*low, int64(f.Left)*high
 	}
-	if one, n := pace(tasks, now); n >= MinForecast {
+	if low, high, ok := asLately(tasks, now); ok {
+		f.FinishLow, f.FinishHigh = now.Add(low), now.Add(high)
+	} else if one, n := pace(tasks, now); n >= MinForecast {
 		rest, off := float64(f.Left)*float64(one), 1/math.Sqrt(float64(n))
 		f.FinishLow, f.FinishHigh = now.Add(time.Duration(rest/(1+off))), now.Add(time.Duration(rest/(1-off)))
 	}
 	return f
+}
+
+// lately is how many of the tasks that were done last a forecast goes by, where it
+// can: more agents, a faster checker or another rule soon make the ones before
+// them say little.
+const lately = 7
+
+// asLately is how long the tasks left take if they go like the last ones: by what one
+// took from when somebody took up its tests until it was done, and by how many
+// were worked on side by side. One that is under way needs what is left of that, or a
+// little more if it is late. The desk has to know of MinForecast of the last ones when
+// somebody took up their tests, which it does if they were written through it.
+func asLately(tasks []TaskStatus, now time.Time) (low, high time.Duration, ok bool) {
+	var done, left []TaskStatus
+	for _, t := range tasks {
+		switch {
+		case t.State == StateClosed || len(t.Parts) > 0:
+		case t.State != StateVerified && t.State != StateMerged:
+			left = append(left, t)
+		case !t.DoneAt.IsZero():
+			done = append(done, t)
+		}
+	}
+	slices.SortFunc(done, func(x, y TaskStatus) int { return x.DoneAt.Compare(y.DoneAt) })
+	var (
+		took  []time.Duration
+		spans []span
+		work  time.Duration
+	)
+	for _, t := range done[max(0, len(done)-lately):] {
+		if from := t.takenUp(); !from.IsZero() && t.DoneAt.After(from) {
+			took, spans, work = append(took, t.DoneAt.Sub(from)), append(spans, span{from, t.DoneAt}), work+t.DoneAt.Sub(from)
+		}
+	}
+	if len(took) < MinForecast {
+		return 0, 0, false
+	}
+	sideBySide := float64(work) / float64(together(spans))
+	one, slow := quartiles(took)
+	var longest, all [2]time.Duration
+	for _, t := range left {
+		var had time.Duration
+		if from := t.takenUp(); !from.IsZero() {
+			had = now.Sub(from)
+		}
+		for i, needs := range [2]time.Duration{max(one-had, one/10), max(slow-had, had/4)} {
+			longest[i], all[i] = max(longest[i], needs), all[i]+needs
+		}
+	}
+	for i := range longest {
+		longest[i] = max(longest[i], time.Duration(float64(all[i])/sideBySide))
+	}
+	return longest[0], longest[1], true
+}
+
+// takenUp is when somebody first took up the task's tests, or the zero time if nobody
+// has, as far as the desk knows: they may have been written somewhere else.
+func (ts TaskStatus) takenUp() time.Time {
+	var at time.Time
+	if ts.Writing != nil {
+		at = ts.Writing.Since
+	}
+	for _, w := range ts.Writes {
+		if from := cmp.Or(w.Started, w.Ended); at.IsZero() || !from.IsZero() && from.Before(at) {
+			at = from
+		}
+	}
+	return at
+}
+
+// span is a time in which a task was there to do, or was worked on.
+type span struct{ from, to time.Time }
+
+// together is how long at least one of the spans went on.
+func together(spans []span) time.Duration {
+	slices.SortFunc(spans, func(x, y span) int { return x.from.Compare(y.from) })
+	var (
+		d    time.Duration
+		upTo time.Time
+	)
+	for _, s := range spans {
+		if s.from.Before(upTo) {
+			s.from = upTo
+		}
+		if s.to.After(s.from) {
+			d += s.to.Sub(s.from)
+			upTo = s.to
+		}
+	}
+	return d
 }
 
 // pace is what one of a problem's tasks took so far: the time in which the
@@ -979,7 +1072,6 @@ func forecast(tasks []TaskStatus, now time.Time) Forecast {
 // counts, as does the time since, unless there was nothing to do. A task that
 // somebody marked done by hand or closed says nothing about it.
 func pace(tasks []TaskStatus, now time.Time) (one time.Duration, n int) {
-	type span struct{ from, to time.Time }
 	var spans []span
 	for _, t := range tasks {
 		done := t.State == StateVerified || t.State == StateMerged
@@ -993,21 +1085,7 @@ func pace(tasks []TaskStatus, now time.Time) (one time.Duration, n int) {
 		}
 		spans = append(spans, span{t.created, to})
 	}
-	slices.SortFunc(spans, func(x, y span) int { return x.from.Compare(y.from) })
-	var (
-		busy time.Duration
-		upTo time.Time
-	)
-	for _, s := range spans {
-		if s.from.Before(upTo) {
-			s.from = upTo
-		}
-		if s.to.After(s.from) {
-			busy += s.to.Sub(s.from)
-			upTo = s.to
-		}
-	}
-	return busy / time.Duration(max(n, 1)), n
+	return together(spans) / time.Duration(max(n, 1)), n
 }
 
 // quartiles are the lower and upper quartile of xs, rounded outward to

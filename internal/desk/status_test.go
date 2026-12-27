@@ -461,6 +461,83 @@ func TestForecast(t *testing.T) {
 	}
 }
 
+// The night of 27 December 2026 on Flyerbase's own board, in minutes: when somebody
+// took up each item's tests, and when its change passed. The third one's first change passed
+// after 535 minutes, and an agent's test took it back after 703. Three others were done days
+// before, with tests that nobody wrote through the desk.
+var night = [][2]int{{12, 444}, {207, 586}, {237, 731}, {260, 679}, {304, 554}, {321, 628}, {356, 589}}
+
+// The next round goes like the last one, so its end is in the forecast's range from the first
+// hour to the last, however many of its items are done or under way by then.
+func TestForecastAsLately(t *testing.T) {
+	const step = 30 * time.Minute // which is as close as it gets: nobody knows when one that is late gets done
+	began := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC)
+	round := func(from, now time.Time, items [][2]int) (tasks []TaskStatus) {
+		for _, m := range items {
+			up, done := from.Add(time.Duration(m[0])*time.Minute), from.Add(time.Duration(m[1])*time.Minute)
+			ts := TaskStatus{State: StateNoLock, created: from}
+			if !up.After(now) {
+				ts.Writes = []Attempt{{Started: up, Ended: up.Add(10 * time.Minute)}, {Started: up.Add(time.Hour)}}
+			}
+			if !done.After(now) {
+				ts.State, ts.DoneAt = StateMerged, done
+			}
+			tasks = append(tasks, ts)
+		}
+		return tasks
+	}
+	before := []TaskStatus{{State: StateMerged, created: began.Add(-71 * time.Hour), DoneAt: began.Add(-46 * time.Hour)}}
+	before = append(before, before[0], before[0])
+	next := began.Add(17 * time.Hour)
+	end := next.Add(731 * time.Minute)
+	for now := next; now.Before(end); now = now.Add(step) {
+		f := forecast(slices.Concat(before, round(began, now, night), round(next, now, night)), now)
+		if f.FinishLow.After(end.Add(step)) || f.FinishHigh.Before(end.Add(-step)) || f.FinishHigh.Sub(f.FinishLow) > 7*time.Hour {
+			t.Errorf("after %s: from %s to %s, and it takes %s", now.Sub(next), f.FinishLow.Sub(now), f.FinishHigh.Sub(now), end.Sub(now))
+		}
+	}
+
+	// Items that one agent makes one after the other take turns, whenever they came up.
+	var inTurn [][2]int
+	for i := range 12 {
+		inTurn = append(inTurn, [2]int{60 * i, 60*i + 60})
+	}
+	for done := 3; done < 12; done++ {
+		now := began.Add(time.Duration(done)*time.Hour + 20*time.Minute)
+		f := forecast(round(began, now, inTurn), now)
+		if want := began.Add(12 * time.Hour); !f.FinishLow.Equal(want) || !f.FinishHigh.Equal(want) {
+			t.Errorf("%d done in turn: from %s to %s, want %s", done, f.FinishLow, f.FinishHigh, want)
+		}
+	}
+
+	// One that is late takes a little longer, and the later it is, the longer it may take.
+	now := began.Add(4 * time.Hour)
+	late := func(had time.Duration) TaskStatus {
+		return TaskStatus{State: StateLeased, Writing: &Holder{Since: now.Add(-had)}}
+	}
+	three := round(began, now, [][2]int{{0, 100}, {20, 140}, {40, 180}})
+	others := []TaskStatus{{State: StateClosed}, {State: StateInParts, Parts: []string{"a"}}} // which nobody works on
+	for _, c := range []struct{ had, low, high time.Duration }{
+		{0, 100 * time.Minute, 140 * time.Minute}, {time.Hour, 40 * time.Minute, 80 * time.Minute}, {130 * time.Minute, 10 * time.Minute, 32*time.Minute + 30*time.Second},
+		{40 * time.Hour, 10 * time.Minute, 10 * time.Hour},
+	} {
+		if f := forecast(slices.Concat(three, others, []TaskStatus{late(c.had)}), now); f.FinishLow.Sub(now) != c.low || f.FinishHigh.Sub(now) != c.high {
+			t.Errorf("under way for %s: from %s to %s, want %s to %s", c.had, f.FinishLow.Sub(now), f.FinishHigh.Sub(now), c.low, c.high)
+		}
+	}
+
+	// Two of the last ones don't say enough, nor do any before the last seven.
+	old := TaskStatus{State: StateMerged, created: began, DoneAt: now.Add(-time.Minute)}
+	for name, tasks := range map[string][]TaskStatus{
+		"two that say":   {old, three[0], three[1], late(0)},
+		"three long ago": {old, old, old, old, old, three[0], three[1], three[2], late(0)},
+	} {
+		if _, _, ok := asLately(tasks, now); ok {
+			t.Errorf("%s are enough", name)
+		}
+	}
+}
+
 // What a task took so far is the time in which there was something to do, by
 // the tasks that got done in it, so that a few that are done within minutes
 // don't promise the rest within the hour.
