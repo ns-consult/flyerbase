@@ -948,16 +948,16 @@ func TestRulesHaveNoRecord(t *testing.T) {
 func TestPublishWhereRulesLock(t *testing.T) {
 	w := autoWorld(t)
 	files := map[string]string{"tests/double_test.go": lockedTest}
-	if p, err := w.desk.Publish(context.Background(), as(w.url, asOlivia), Caller{Person: "olivia"}, "auto", specBody("auto", "a1"), files, 0); err != nil || !p.New {
+	if p, err := w.desk.Publish(context.Background(), as(w.url, asOlivia), Caller{Person: "olivia"}, PublishIn{Problem: "auto", Spec: specBody("auto", "a1"), Files: files}); err != nil || !p.New {
 		t.Fatalf("its only locker writes a spec: %+v, %v", p, err)
 	}
-	if _, err := w.desk.Publish(context.Background(), as(w.url, asOlivia), Caller{Person: "olivia"}, "p1", specBody("p1", "t2")+"# v2\n", files, 0); !errors.Is(err, ErrNobodyLocks) {
+	if _, err := w.desk.Publish(context.Background(), as(w.url, asOlivia), Caller{Person: "olivia"}, PublishIn{Problem: "p1", Spec: specBody("p1", "t2") + "# v2\n", Files: files}); !errors.Is(err, ErrNobodyLocks) {
 		t.Fatalf("where people lock: %v", err)
 	}
 
 	files["tests/more"] = lockedTest
 	publish := func(problem, task, brings string) error {
-		_, err := w.desk.Publish(context.Background(), as(w.url, writer), Caller{Agent: "writer", Model: writer.AgentRev}, problem, bringing(specBody(problem, task), brings), files, 0)
+		_, err := w.desk.Publish(context.Background(), as(w.url, writer), Caller{Agent: "writer", Model: writer.AgentRev}, PublishIn{Problem: problem, Spec: bringing(specBody(problem, task), brings), Files: files})
 		return err
 	}
 	if err := publish("auto", "a2", "hack/run.sh"); !errors.Is(err, ErrRulesDont) || err.Error() != "the rules wouldn't lock it: problem auto's rules lock Go tests and what is in a testdata directory, and nothing else, and this version also brings hack/run.sh; put what its tests need in a _test.go file or under testdata/" {

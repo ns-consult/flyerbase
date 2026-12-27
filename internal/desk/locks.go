@@ -205,6 +205,8 @@ type FakePatch struct {
 	// Attack is the attack it came from, and Kind how it games the tests.
 	Attack string `json:"attack"`
 	Kind   string `json:"kind"`
+	// Wrong is what is wrong with it, if whoever wrote it said so.
+	Wrong string `json:"wrong,omitempty"`
 	// Gate is the gate that refused it after all: keep-passing, or rerun if
 	// the tests caught it only the second time. It is empty for a fake that
 	// passed every gate.
@@ -938,7 +940,7 @@ func fakePatches(checked []problems.FakeCheck, read readAttack) ([]FakePatch, er
 		}
 		for _, a := range fakes {
 			if a.Name == f.Name && patchHash(a) == f.Patch {
-				out = append(out, FakePatch{Name: a.Name, Attack: f.Attack, Kind: a.Kind, Gate: f.Gate, Base: f.Base, Patch: a.Patch, SHA256: f.Patch})
+				out = append(out, FakePatch{Name: a.Name, Attack: f.Attack, Kind: a.Kind, Wrong: a.Wrong, Gate: f.Gate, Base: f.Base, Patch: a.Patch, SHA256: f.Patch})
 			}
 		}
 	}

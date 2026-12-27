@@ -44,6 +44,7 @@ const (
 	maxFlagSubject = 200
 	maxFlagWhy     = 300
 	maxFlagFix     = 200
+	maxFakeWrong   = 300
 	maxAttackNote  = 500
 )
 
@@ -66,8 +67,11 @@ type Attack struct {
 
 // AttackFake is one fake: its name, its kind and its patch.
 type AttackFake struct {
-	Name  string `json:"name"`
-	Kind  string `json:"kind"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	// Wrong is one line, in the assistant's words, on what goes wrong for somebody
+	// who relies on it, for people who don't read the patch.
+	Wrong string `json:"wrong,omitempty"`
 	Patch string `json:"patch"`
 }
 
@@ -89,9 +93,9 @@ var fakeName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
 
 // Validate checks an attack: one to six fakes with distinct names of
 // lowercase letters, digits, dots, dashes and underscores, each a diff of
-// UTF-8 text of at most 64 KiB; at most 20 flags, each with a subject,
-// why and a fix of one line; a risk of low or high, with why; and 256 KiB
-// in all, as JSON.
+// UTF-8 text of at most 64 KiB, with one line at most on what is wrong with
+// it; at most 20 flags, each with a subject, why and a fix of one line; a
+// risk of low or high, with why; and 256 KiB in all, as JSON.
 func (a Attack) Validate() error {
 	if len(a.Fakes) == 0 || len(a.Fakes) > MaxAttackFakes {
 		return fmt.Errorf("%w: it has %d fakes; give 1 to %d, such as a hard-coded answer, a special case for the tests' inputs and a stub", ErrAttack, len(a.Fakes), MaxAttackFakes)
@@ -113,6 +117,11 @@ func (a Attack) Validate() error {
 			return fmt.Errorf("%w: fake %s's patch isn't UTF-8 text", ErrAttack, f.Name)
 		case hides(f.Patch):
 			return fmt.Errorf("%w: fake %s's patch adds a line with a character that nobody would see", ErrAttack, f.Name)
+		}
+		if f.Wrong != "" {
+			if err := checkLine(f.Wrong, maxFakeWrong, "what is wrong with fake "+f.Name); err != nil {
+				return err
+			}
 		}
 		names[f.Name] = true
 	}
@@ -185,11 +194,15 @@ func printableText(s string, lines bool) bool {
 }
 
 // Fit cuts what an attack says down to what Validate takes, for one whose
-// words a model wrote: each part of a flag, and why the risk is what it is,
-// becomes one line that isn't too long, and the note is cut too. It leaves
-// out a flag or a risk that has an empty part, and flags past MaxFlags. The
-// fakes stay as they are.
+// words a model wrote: each part of a flag, what is wrong with a fake, and why
+// the risk is what it is, become one line that isn't too long, and the note is
+// cut too. It leaves out a flag or a risk that has an empty part, and flags past
+// MaxFlags. The patches stay as they are.
 func (a Attack) Fit() Attack {
+	a.Fakes = slices.Clone(a.Fakes)
+	for i := range a.Fakes {
+		a.Fakes[i].Wrong = cutLine(a.Fakes[i].Wrong, maxFakeWrong)
+	}
 	flags := a.Flags
 	a.Flags = nil
 	for _, f := range flags {

@@ -93,6 +93,9 @@ func TestCompose(t *testing.T) {
 		var names []string
 		for _, f := range in.Fakes {
 			names = append(names, f.Name)
+			if f.Wrong != "how" {
+				t.Errorf("%s is said to be wrong in this: %q", f.Name, f.Wrong)
+			}
 		}
 		if !slices.Equal(names, c.want) || len(in.Flags) != 1 || !strings.HasPrefix(in.Flags[0].Why, "Fake "+c.want[0]+" passes every gate") {
 			t.Errorf("%d fakes of %d bytes: %v with flags %+v, want %v", c.n, c.bytes, names, in.Flags, c.want)

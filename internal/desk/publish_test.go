@@ -30,7 +30,7 @@ var (
 func testFiles() map[string]string { return map[string]string{"tests/double_test.go": lockedTest} }
 
 func (w *world) publish(claims caller.Claims, c Caller, body string) (Published, error) {
-	return w.desk.Publish(context.Background(), as(w.url, claims), c, "p1", body, testFiles(), 0)
+	return w.desk.Publish(context.Background(), as(w.url, claims), c, PublishIn{Problem: "p1", Spec: body, Files: testFiles()})
 }
 
 // get reads a document as the desk, or fails.
@@ -86,6 +86,40 @@ func TestPublish(t *testing.T) {
 	if err != nil || b.Spec != want.Spec || b.LockedBy != "olivia" || b.Files["tests/double_test.go"] != lockedTest {
 		t.Fatalf("the brief %+v, %v", b, err)
 	}
+}
+
+// A version can say in one line what is new in it, for people. That is no part of the
+// spec, so another line doesn't make another version.
+func TestPublishSays(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	in := PublishIn{Problem: "p1", Spec: specBody("p1", "half"), Files: testFiles(), Says: "  Naïve doubling of −3 fails now.\n"}
+	p, err := w.desk.Publish(ctx, as(w.url, planning), houseCaller, in)
+	if err != nil || !p.New || p.SpecHash != sum(in.Spec) {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	spec := w.get("specs/" + p.Spec)
+	if spec["says"] != "Naïve doubling of −3 fails now." || spec["body"] != in.Spec {
+		t.Errorf("the version says %q", spec["says"])
+	}
+	checkSchema(t, "specs", spec)
+	in.Says = "Something else."
+	if p, err := w.desk.Publish(ctx, as(w.url, planning), houseCaller, in); err != nil || p.New || w.get("specs/" + p.Spec)["says"] != spec["says"] {
+		t.Errorf("published again with another line: %+v, %v", p, err)
+	}
+
+	in.Spec += "# next\n"
+	for _, says := range []string{"One.\nTwo.", "A \x1b[31mred one.", "Fine.\U000e0050", strings.Repeat("é", maxSays+1)} {
+		in.Says = says
+		if p, err := w.desk.Publish(ctx, as(w.url, planning), houseCaller, in); err == nil || !strings.Contains(err.Error(), "one line of at most 500 characters") || p != (Published{}) {
+			t.Errorf("a version that says %.20q: %+v, %v", says, p, err)
+		}
+	}
+	in.Says = strings.Repeat("é", maxSays)
+	if p, err = w.desk.Publish(ctx, as(w.url, planning), houseCaller, in); err != nil || !p.New {
+		t.Fatalf("as long as it may be: %+v, %v", p, err)
+	}
+	checkSchema(t, "specs", w.get("specs/"+p.Spec))
 }
 
 // A changed spec is the task's newest version, by whoever drafted it: a
@@ -206,7 +240,7 @@ func TestPublishClashes(t *testing.T) {
 	publish := func(task, path, body string) (err error) {
 		w.advance(time.Minute)
 		spec = strings.NewReplacer("calc/double_test.go", path, sum(lockedTest), sum(body)).Replace(specBody("p1", task))
-		published, err = w.desk.Publish(ctx, as(w.url, planning), houseCaller, "p1", spec, map[string]string{"tests/double_test.go": body}, 0)
+		published, err = w.desk.Publish(ctx, as(w.url, planning), houseCaller, PublishIn{Problem: "p1", Spec: spec, Files: map[string]string{"tests/double_test.go": body}})
 		return err
 	}
 	const calc = "package calc\n\nimport \"testing\"\n\nfunc TestDouble(t *testing.T) {}\n"
@@ -226,7 +260,7 @@ func TestPublishClashes(t *testing.T) {
 		"those of one declare TestDouble, box, check in calc too, and Go builds no package that has a name twice")
 	// Two tasks that change the same file of the repository's go one after the other.
 	theirs := strings.NewReplacer(sum(lockedTest), sum(calc)+"\n      replaces: "+sum("theirs")).Replace(specBody("p1", "two"))
-	if _, err := w.desk.Publish(ctx, as(w.url, planning), houseCaller, "p1", theirs, map[string]string{"tests/double_test.go": calc}, 0); !errors.Is(err, ErrClash) ||
+	if _, err := w.desk.Publish(ctx, as(w.url, planning), houseCaller, PublishIn{Problem: "p1", Spec: theirs, Files: map[string]string{"tests/double_test.go": calc}}); !errors.Is(err, ErrClash) ||
 		err.Error() != "its tests can't be there together with another task's: those of one bring calc/double_test.go too, with something else in it. "+
 			"Name each test file after its task, and begin the names of what it declares with the task's too. "+
 			"Only one task at a time can change a test file that the repository has: if yours has to, it needs that other task to be merged first" {
@@ -290,7 +324,7 @@ func TestPublishWithoutFiles(t *testing.T) {
 	body := specBody("p1", "new")
 	from, to := strings.Index(body, "    files:"), strings.Index(body, "    mustPass:")
 	body = body[:from] + body[to:]
-	p, err := w.desk.Publish(context.Background(), as(w.url, planning), houseCaller, "p1", body, nil, 0)
+	p, err := w.desk.Publish(context.Background(), as(w.url, planning), houseCaller, PublishIn{Problem: "p1", Spec: body})
 	if err != nil || !p.New || p.Title != "Double returns twice its argument" {
 		t.Fatalf("published %+v, %v", p, err)
 	}
@@ -387,7 +421,7 @@ func TestPublishWithTheDataAPIDown(t *testing.T) {
 	} {
 		cl := as(w.url, planning)
 		cl.HTTP = &http.Client{Transport: &tap{refuse: c.asked}}
-		p, err := w.through(&tap{refuse: c.desk}).Publish(ctx, cl, houseCaller, "p1", c.body, testFiles(), 0)
+		p, err := w.through(&tap{refuse: c.desk}).Publish(ctx, cl, houseCaller, PublishIn{Problem: "p1", Spec: c.body, Files: testFiles()})
 		if status(err) != http.StatusServiceUnavailable || p != (Published{}) {
 			t.Errorf("%s: %+v, %v", c.name, p, err)
 		}
@@ -397,7 +431,7 @@ func TestPublishWithTheDataAPIDown(t *testing.T) {
 	// The task shows before its spec is sent, and the spec before the desk
 	// answers: the rules and the lock queue read what the projection shows.
 	seen := &tap{}
-	if _, err := w.through(seen).Publish(ctx, as(w.url, planning), houseCaller, "p1", newTask, testFiles(), 0); err != nil {
+	if _, err := w.through(seen).Publish(ctx, as(w.url, planning), houseCaller, PublishIn{Problem: "p1", Spec: newTask, Files: testFiles()}); err != nil {
 		t.Fatal(err)
 	}
 	var waits []string

@@ -64,7 +64,7 @@ func (w *world) noItem(c Caller, why string) {
 
 // newVersion has o publish a version of the tests of a task of problem auto.
 func (w *world) newVersion(o own, task, id string, tokens int64) (Published, error) {
-	return w.desk.Publish(context.Background(), as(w.url, o.claims()), o.caller(), "auto", specBody("auto", task)+"# "+id+"\n", testFiles(), tokens)
+	return w.desk.Publish(context.Background(), as(w.url, o.claims()), o.caller(), PublishIn{Problem: "auto", Spec: specBody("auto", task) + "# " + id + "\n", Files: testFiles(), Tokens: tokens})
 }
 
 // returns has c give a task back. A second later, somebody else can have it.
@@ -810,7 +810,7 @@ func TestPublishEndsTheWriting(t *testing.T) {
 	w.ruled("a1", "one")
 	l := w.toWrite(claude, "a1")
 	again := func() (Published, error) {
-		return w.desk.Publish(ctx, as(w.url, oliviasClaude.claims()), claude, "auto", specBody("auto", "a1")+"# one\n", map[string]string{"tests/double_test.go": lockedTest}, 0)
+		return w.desk.Publish(ctx, as(w.url, oliviasClaude.claims()), claude, PublishIn{Problem: "auto", Spec: specBody("auto", "a1") + "# one\n", Files: map[string]string{"tests/double_test.go": lockedTest}})
 	}
 	p, err := again()
 	if !errors.Is(err, ErrSameTests) || p.Released || p.New || !strings.Contains(err.Error(), "task a1 has this version already, and needs another: change what its brief says is wrong with it, or give the task back with desk_release") {
@@ -856,14 +856,14 @@ func TestPublishEndsTheWriting(t *testing.T) {
 	l = w.toWrite(claude, "a2")
 	w.draftAs(oliviasClaude.claims(), "a2", "mine")
 	w.written("specs/mine")
-	p, err = w.desk.Publish(ctx, as(w.url, oliviasClaude.claims()), claude, "auto", specBody("auto", "a2")+"# mine\n", testFiles(), 900)
+	p, err = w.desk.Publish(ctx, as(w.url, oliviasClaude.claims()), claude, PublishIn{Problem: "auto", Spec: specBody("auto", "a2") + "# mine\n", Files: testFiles(), Tokens: 900})
 	if err != nil || p.New || !p.Released || p.Spec != "mine" {
 		t.Fatalf("sent again: %+v, %v", p, err)
 	}
 	if r := w.written("releases/" + l.attemptID()).Data; r["reason"] != ReasonDone || r["tokens"] != 900.0 {
 		t.Fatalf("release %v", r)
 	}
-	if p, err := w.desk.Publish(ctx, as(w.url, oliviasClaude.claims()), claude, "auto", specBody("auto", "a2")+"# mine\n", testFiles(), 900); err != nil || p.New || p.Released {
+	if p, err := w.desk.Publish(ctx, as(w.url, oliviasClaude.claims()), claude, PublishIn{Problem: "auto", Spec: specBody("auto", "a2") + "# mine\n", Files: testFiles(), Tokens: 900}); err != nil || p.New || p.Released {
 		t.Fatalf("and once more: %+v, %v", p, err)
 	}
 	if _, err := w.newVersion(oliviasClaude, "a2", "more", -1); err == nil || !strings.Contains(err.Error(), "tokens -1") {
@@ -1024,10 +1024,12 @@ func TestWriterBriefFakeFromBefore(t *testing.T) {
 	text := WriterBrief{Spec: "s1", ToCatch: []FakePatch{
 		{Name: "stub", Kind: problems.FakeStub, Patch: patchOf("stub"), Base: "0123456789abcdef0123"},
 		{Name: "new", Kind: problems.FakeStub, Patch: patchOf("new")},
+		{Name: "told", Kind: problems.FakeStub, Wrong: "It loses the sign.", Patch: patchOf("told")},
 	}}.Render()
 	for _, want := range []string{
 		"\nWrong fix stub (stub), which got past the tests so far, and which the next version has to catch. Its patch applies to commit 0123456789ab, and no longer to the newest one:\n" + patchOf("stub"),
 		"\nWrong fix new (stub), which got past the tests so far, and which the next version has to catch:\n" + patchOf("new"),
+		"\nWrong fix told (stub), which got past the tests so far, and which the next version has to catch. What is wrong with it: It loses the sign.\n" + patchOf("told"),
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the brief doesn't say %q:\n%s", want, text)

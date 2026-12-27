@@ -434,7 +434,7 @@ func TestCardFakePatches(t *testing.T) {
 		t.Helper()
 		atk := problems.Attack{}
 		for _, n := range names {
-			atk.Fakes = append(atk.Fakes, problems.AttackFake{Name: n, Kind: problems.FakeSpecialCase, Patch: patch(a.Agent + n)})
+			atk.Fakes = append(atk.Fakes, problems.AttackFake{Name: n, Kind: problems.FakeSpecialCase, Wrong: "It knows " + n + ".", Patch: patch(a.Agent + n)})
 		}
 		rec, err := w.attack(a, "s-t2", atk)
 		if err != nil {
@@ -461,7 +461,7 @@ func TestCardFakePatches(t *testing.T) {
 	path, _ := w.card(covering(c, bobs, alices), "s-t2", w.now())
 	got := func(rec problems.AttackRecord, name, gate string) FakePatch {
 		p := patch(rec.Assistant + name)
-		return FakePatch{Name: name, Attack: rec.ID, Kind: problems.FakeSpecialCase, Gate: gate, Patch: p, SHA256: sum(p)}
+		return FakePatch{Name: name, Attack: rec.ID, Kind: problems.FakeSpecialCase, Wrong: "It knows " + name + ".", Gate: gate, Patch: p, SHA256: sum(p)}
 	}
 	want := []FakePatch{got(bobs, "passes", ""), got(bobs, "other-tests", problems.GateKeepPassing), got(alices, "passes", "")}
 	want[2].Base = earlier

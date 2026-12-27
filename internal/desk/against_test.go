@@ -463,7 +463,7 @@ func TestLockedTestsAgainstAChange(t *testing.T) {
 	f := objecting("a1", "one", "TestSeven")
 	spec := w.founds(oliviasGemini.assistant(), id, f).Test.Spec
 	publish := func() (Published, error) {
-		return w.desk.Publish(ctx, as(w.url, writer), Caller{Agent: "writer", Model: writer.AgentRev}, "auto", f.Spec, f.Files, 0)
+		return w.desk.Publish(ctx, as(w.url, writer), Caller{Agent: "writer", Model: writer.AgentRev}, PublishIn{Problem: "auto", Spec: f.Spec, Files: f.Files})
 	}
 	card := w.triedOn("a1", spec, nil)
 	// It isn't in the lock queue. The problem's owner locks it all the same, by its

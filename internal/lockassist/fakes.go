@@ -286,7 +286,7 @@ func (a *Assistant) compose(r desk.Review, spec problems.Loaded, tried []attempt
 			name = fmt.Sprintf("%s-%d", x.name, n)
 		}
 		names[name] = true
-		atk.Fakes = append(atk.Fakes, problems.AttackFake{Name: name, Kind: x.kind, Patch: string(x.patch)})
+		atk.Fakes = append(atk.Fakes, problems.AttackFake{Name: name, Kind: x.kind, Wrong: x.how, Patch: string(x.patch)})
 		if x.rank() > missed {
 			continue
 		}

@@ -9,6 +9,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/problems"
@@ -21,6 +23,9 @@ import (
 // a lock assistant attacks, the checker writes a card for and a person or
 // the problem's rules lock. Both are written with the caller's own
 // credentials, so the rules decide who adds tasks and who drafts specs.
+
+// maxSays is how many characters a version may say about itself.
+const maxSays = 500
 
 var (
 	// ErrReplaced means the spec version was the task's before, and a newer
@@ -57,38 +62,42 @@ type Published struct {
 // credentials as carries: the spec file, and the locked tests it names,
 // each under the source the spec gives it. The task is named as the spec
 // is, and is added if it is new. Publishing a task's newest version again
-// changes nothing, whoever published it. A caller who had the task to write its
-// tests is through with it, and tokens is what those took, by their own count.
-func (d *Desk) Publish(ctx context.Context, as Client, c Caller, problemID, body string, files map[string]string, tokens int64) (Published, error) {
-	if err := checkTokens(tokens); err != nil {
+// changes nothing, whoever published it, nor what that says about itself. A
+// caller who had the task to write its tests is through with it, and Tokens is
+// what those took, by their own count.
+func (d *Desk) Publish(ctx context.Context, as Client, c Caller, in PublishIn) (Published, error) {
+	if err := checkTokens(in.Tokens); err != nil {
 		return Published{}, err
 	}
-	l, err := problems.CheckVersion(body, files)
+	if in.Says = strings.TrimSpace(in.Says); utf8.RuneCountInString(in.Says) > maxSays || strings.ContainsFunc(in.Says, unicode.IsControl) || problems.Hides(in.Says) {
+		return Published{}, fmt.Errorf("what a version says about itself (says) is one line of at most %d characters, with nothing in it that nobody would see", maxSays)
+	}
+	l, err := problems.CheckVersion(in.Spec, in.Files)
 	if err != nil {
 		return Published{}, err
 	}
-	if l.Spec.Problem != problemID {
-		return Published{}, fmt.Errorf("the spec of task %s is for problem %q, not %s", l.Metadata.Name, l.Spec.Problem, problemID)
+	if l.Spec.Problem != in.Problem {
+		return Published{}, fmt.Errorf("the spec of task %s is for problem %q, not %s", l.Metadata.Name, l.Spec.Problem, in.Problem)
 	}
-	p, err := d.member(ctx, c, problemID)
+	p, err := d.member(ctx, c, in.Problem)
 	if err != nil {
 		return Published{}, err
 	}
 	task := "tasks/" + l.Metadata.Name
-	out, err := d.publish(ctx, as, c, p, l, body, files, tokens)
+	out, err := d.publish(ctx, as, c, p, l, in)
 	if at, v := conflict(err); at == task {
 		// The task was added a moment ago, by someone else or by a call
 		// whose answer was lost, and the projection hadn't shown it yet.
 		if _, err := d.Data.GetAt(ctx, task, v); err != nil {
 			return Published{}, err
 		}
-		out, err = d.publish(ctx, as, c, p, l, body, files, tokens)
+		out, err = d.publish(ctx, as, c, p, l, in)
 	}
 	return out, err
 }
 
 // publish is Publish once the version holds together and c works on p.
-func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l problems.Loaded, body string, files map[string]string, tokens int64) (Published, error) {
+func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l problems.Loaded, in PublishIn) (Published, error) {
 	name, problemID := l.Metadata.Name, p.id
 	out := Published{Problem: problemID, Task: name, Title: l.TaskTitle(), Spec: name + "-" + l.SHA256[:16], SpecHash: l.SHA256}
 	t, err := d.Data.Get(ctx, "tasks/"+name)
@@ -108,7 +117,7 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 		switch {
 		case newest != "":
 			out.Spec = newest
-			return d.written(ctx, c, out, tokens)
+			return d.written(ctx, c, out, in.Tokens)
 		case before != "":
 			return Published{}, fmt.Errorf("%w: task %s had this very version before (%s), and a newer one took its place; change something in the spec, such as a comment, to publish it again", ErrReplaced, name, before)
 		case str(t.Data, "status") != "open":
@@ -130,7 +139,7 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 	if err != nil {
 		return Published{}, err
 	}
-	if err := b.clashes(problems.TestFiles{Loaded: l, Files: files}); err != nil {
+	if err := b.clashes(problems.TestFiles{Loaded: l, Files: in.Files}); err != nil {
 		return Published{}, err
 	}
 	if !known {
@@ -142,10 +151,10 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 	// After the version and the end of the lease that it was written on, or
 	// without them: the task is there by then.
 	defer d.moved(problemID)
-	if out, err = d.addVersion(ctx, as, c, out, body, files); err != nil {
+	if out, err = d.addVersion(ctx, as, c, out, in); err != nil {
 		return out, err
 	}
-	return d.written(ctx, c, out, tokens)
+	return d.written(ctx, c, out, in.Tokens)
 }
 
 // locksOnly refuses a version that the problem's rules never lock, if they lock
@@ -276,10 +285,13 @@ func (d *Desk) addTask(ctx context.Context, as Client, c Caller, p Published, l 
 }
 
 // addVersion adds a version of the task's spec, as the caller.
-func (d *Desk) addVersion(ctx context.Context, as Client, c Caller, p Published, body string, files map[string]string) (Published, error) {
-	data := map[string]any{"problem": p.Problem, "task": p.Task, "hash": p.SpecHash, "body": body, "createdAt": stamp(d.now())}
-	if len(files) > 0 {
-		data["files"] = files
+func (d *Desk) addVersion(ctx context.Context, as Client, c Caller, p Published, in PublishIn) (Published, error) {
+	data := map[string]any{"problem": p.Problem, "task": p.Task, "hash": p.SpecHash, "body": in.Spec, "createdAt": stamp(d.now())}
+	if len(in.Files) > 0 {
+		data["files"] = in.Files
+	}
+	if in.Says != "" {
+		data["says"] = in.Says
 	}
 	if c.Person != "" {
 		data["writer"] = c.Person

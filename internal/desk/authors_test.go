@@ -29,7 +29,7 @@ func TestOwnersAgentsShareTheWork(t *testing.T) {
 	ctx := context.Background()
 	claude, second, gemini := own{"claude", "olivia", "claude-opus-5-5"}, own{"claude-2", "olivia", "claude-opus-5-5"}, own{"antigravity", "olivia", "gemini-3-pro"}
 
-	p, err := w.desk.Publish(ctx, as(w.url, claude.claims()), claude.caller(), "auto", specBody("auto", "a1"), map[string]string{"tests/double_test.go": lockedTest}, 0)
+	p, err := w.desk.Publish(ctx, as(w.url, claude.claims()), claude.caller(), PublishIn{Problem: "auto", Spec: specBody("auto", "a1"), Files: map[string]string{"tests/double_test.go": lockedTest}})
 	if err != nil {
 		t.Fatal(err)
 	}
