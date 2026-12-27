@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -69,6 +70,30 @@ func TestPageWithoutGoogle(t *testing.T) {
 		}
 		if _, body := get(t, h, "/shared/config.json"); strings.TrimSpace(body) != "{}" {
 			t.Fatalf("%+v: config %s", c, body)
+		}
+	}
+}
+
+// The map on flyer-base.com calls an agent what the board calls it. It is built apart
+// from the board, so it has its own copy of how a name comes about.
+func TestSameNames(t *testing.T) {
+	read := func(path string) string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	board, site := read("ui/shared/common.js"), read("../../website/assets/js/fb-roadmap.js")
+	for from, to := range map[string]string{"const FLOCKS = [\n": "\n];\n", "function agentParts(id) {\n": "\n}\n"} {
+		_, rest, ok := strings.Cut(board, from)
+		piece, _, ends := strings.Cut(rest, to)
+		if !ok || !ends {
+			t.Fatalf("the board has no %q", from)
+		}
+		if !strings.Contains(site, from+piece+to) {
+			t.Errorf("website/assets/js/fb-roadmap.js has another %q than the board: copy it from ui/shared/common.js", strings.TrimSpace(from))
 		}
 	}
 }
