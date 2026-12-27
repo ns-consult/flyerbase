@@ -120,6 +120,115 @@ func TestCheckerTriesTestsOnAChange(t *testing.T) {
 	w.cards(0)
 }
 
+// Such tests don't wait for the other cards, of which each can take twenty runs: they go
+// before the next run of the one that the checker is on. What they say comes soon, and a
+// hand-in that comes in meanwhile has its verdict even before that.
+func TestObjectionsGoBetweenRuns(t *testing.T) {
+	w, s := readWorld(t)
+	w.write(olivia, create("tasks/t5", map[string]any{"problem": "p1", "title": "Double, as t5", "contentHash": sha("t5"), "status": "open", "createdAt": w.stamp(7)}))
+	w.spec("t5", "s5", specBody("t5", ""))
+	w.tracked()
+	w.work(3, "calc/double.go", fakeDouble)
+	w.work(4, "calc/double.go", fakeDouble)
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	w.attack(reviewer, "s5", map[string]string{"plus-one": wrongDouble})
+	pullRequest(t, w.remote, 1, rightDouble)
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	var order []string
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		on := j.Spec.Metadata.Name
+		order = append(order, on)
+		j.Step(1, 2)
+		switch on {
+		case "t2":
+			if j.Between() {
+				t.Error("nothing waits, and it says that it was on something")
+			}
+			first, second := w.objects("ht3", "t3", largeTest), w.objects("ht4", "t4", largeTest)
+			if !j.Between() || len(w.cardsOn(first)) != 1 || len(w.cardsOn(second)) != 1 {
+				t.Errorf("before the card's next run, there are %d and %d cards on the tests against the changes", len(w.cardsOn(first)), len(w.cardsOn(second)))
+			}
+			if j.Between() {
+				t.Error("it tried them twice")
+			}
+		case "t3":
+			if got := w.on(); !strings.HasPrefix(got, "t3 card 1/2 ") {
+				t.Errorf("the live feed has the checker on %q", got)
+			}
+			w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+			if _, err := w.reader.Get(ctx, "verdicts/h1"); !j.Between() || err == nil {
+				t.Errorf("it left the hand-in for later: %v", err)
+			}
+			if _, err := w.reader.Get(ctx, "verdicts/h1"); err != nil || j.Between() {
+				t.Errorf("before the next run of these tests, the hand-in has no verdict: %v", err)
+			}
+		case "t5":
+			stop()
+		}
+		return madeUp(j), nil
+	}
+	w.worker.Grace = time.Minute
+	w.worker.Run(ctx, time.Hour)
+	if want := []string{"t2", "t3", "t4", "t5"}; !slices.Equal(order, want) {
+		t.Errorf("it was on the cards of %q, want %q", order, want)
+	}
+}
+
+// Tests that can't be tried now are tried again later, and the card that the checker is on
+// goes on meanwhile.
+func TestObjectionsAreTriedAgainLater(t *testing.T) {
+	w, s := readWorld(t)
+	w.work(3, "calc/double.go", fakeDouble)
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	tried := 0
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		if j.Against != nil {
+			if tried++; tried == 1 {
+				return nil, errors.New("no sandbox became ready")
+			}
+			return madeUp(j), nil
+		}
+		defer stop()
+		spec := w.objects("ht3", "t3", largeTest)
+		if !j.Between() || j.Between() || tried != 1 {
+			t.Errorf("tried %d times in a row, want once", tried)
+		}
+		w.advance(time.Minute)
+		if !j.Between() || tried != 2 || len(w.cardsOn(spec)) != 1 {
+			t.Errorf("a minute later: tried %d times in all, and there are %d cards", tried, len(w.cardsOn(spec)))
+		}
+		return madeUp(j), nil
+	}
+	w.worker.Grace = time.Minute
+	w.worker.Run(ctx, time.Hour)
+	if n := len(w.cardsOn("s2")); n != 1 {
+		t.Errorf("%d cards on the spec that the checker was on", n)
+	}
+}
+
+// A checker that is told to stop finishes the one that it is on, and leaves the others to
+// the next checker.
+func TestObjectionsEndWithTheChecker(t *testing.T) {
+	w, s := readWorld(t)
+	w.work(3, "calc/double.go", fakeDouble)
+	w.work(4, "calc/double.go", fakeDouble)
+	first, second := w.objects("ht3", "t3", largeTest), w.objects("ht4", "t4", largeTest)
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		stop()
+		return madeUp(j), nil
+	}
+	w.worker.Grace = time.Minute
+	w.worker.Run(ctx, time.Hour)
+	if n := s.count(); n != 1 || len(w.cardsOn(first)) != 1 || len(w.cardsOn(second)) != 0 {
+		t.Errorf("%d checks, and %d and %d cards, want one of the first and none of the second", n, len(w.cardsOn(first)), len(w.cardsOn(second)))
+	}
+}
+
 // A card that doesn't say what the change did is no card of a version that was
 // written against one, and one that says it of another change, or where there is
 // none, isn't either.
