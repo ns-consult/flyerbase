@@ -3845,17 +3845,27 @@ what it needs, and only once 3 of them do:
 
 - `tokensLow` to `tokensHigh`: the tasks left times the lower and upper
   quartile of the tokens a done task took, all its attempts included;
-- `finishLow` to `finishHigh`: now plus the tasks left times what one took so
-  far, which is the time in which there was anything to do, divided by the
-  tasks that got done in it. Few done tasks say little, so the range is wide
-  at first: from 0.6 to 2.4 times that after 3 tasks, and from 0.8 to 1.25 times
-  after 25.
+- `finishLow` to `finishHigh`: when the rest is done if it goes like the last 7
+  done tasks. It goes by what one of them took, from when somebody took up its
+  tests until its change passed (the lower and upper quartile), and by how many
+  were worked on side by side. A task left that is under way needs what is left of
+  that, or a little more if it is late: at least a tenth, and at the high end at least
+  a quarter of the time it has had. Together they need as long as the longest of
+  them, or as long as all of them in turn divided by how many go side by side,
+  whichever is longer.
 
 With fewer than 3 done, `need` says how many more it waits for. The
 quartiles are rounded outward to values the done tasks have, so a few
-tasks give a wide range rather than a narrow one they can't back. Time in
-which several tasks were worked on side by side counts once, and so do days
-on which nobody worked though there was something to do.
+tasks give a wide range rather than a narrow one they can't back.
+
+The desk knows when somebody took up a task's tests if they were
+[written through it](#writing-a-tasks-tests). Where fewer than 3 of the last 7
+were, the time goes by all done tasks: now plus the tasks left times what one
+took so far, which is the time in which there was anything to do, divided by the
+tasks that got done in it. Few done tasks say little, so the range is wide
+at first: from 0.6 to 2.4 times that after 3 tasks, and from 0.8 to 1.25 times
+after 25. Time in which several tasks were worked on side by side counts once, and
+so do days on which nobody worked though there was something to do.
 
 Its `checking` is what the checker is on right now, as
 [the live feed](#the-live-feed) has it, its `agents` say
