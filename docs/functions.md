@@ -216,8 +216,45 @@ response would be over the limit. Dead letters go to the stream
 `FB_{P}_{E}_DLQ` on `fb.{project}.{env}.dlq.{trigger}`, kept 14 days, with
 headers `Flyerbase-Reason` (`rejected`, `retries-exhausted`, `unparseable`,
 `too-many-hops`), `Flyerbase-Status`, `Flyerbase-Attempts`,
-`Flyerbase-Source-Stream` and `Flyerbase-Source-Sequence`, so each one can be
-inspected and redriven.
+`Flyerbase-Source-Stream` and `Flyerbase-Source-Sequence`.
+
+`flyerbase functions failed` lists them, the newest first, whether they came
+from a document, a schedule or a task queue:
+
+```console
+$ flyerbase functions failed -project demo -env dev
+4712-9c1e  fn-mail        2027-01-03T08:00:07Z  rejected           status 401  1 attempt
+4711-03fa  fn-thumbnails  2027-01-03T08:00:00Z  retries-exhausted  status 503  5 attempts
+$ flyerbase functions failed 4712-9c1e          # this one, with its event
+$ flyerbase functions resend 4712-9c1e          # once more, to fn-mail only
+$ flyerbase functions resend -function fn-mail  # all that fn-mail failed on
+```
+
+- Each line starts with the failure's id. `-function` takes the whole name of
+  a trigger (`fn-{name}` for a `Function`), and `-json` prints an array of
+  `id`, `function`, `failedAt`, `reason`, `status`, `attempts` and
+  `sentAgain`. `status` is missing if the function gave no answer.
+- An event can hold personal data, so only `failed <id>` prints one. With
+  `-json` it is the field `event`, a string if it isn't JSON.
+- `resend` has the dispatcher deliver the event to the function that failed,
+  at the address its trigger has now, and to no other. The function gets the
+  same event with the same `ce-id`, under the trigger's `timeout`,
+  `maxDeliver` and `backoff`; `Flyerbase-Delivery-Attempt` starts at 1 again.
+  `concurrency` and `rateLimit` hold for new events and those sent again
+  together. An `ordered` trigger gets those sent again one at a time, in the
+  order in which they failed, but between new events.
+- A failure leaves the list once the function has answered 2xx. Until then it
+  is marked `sent again`, and sending it once more is an error. If it fails
+  again, it is listed once, under the same id, with the new reason. Nothing is
+  sent again by itself.
+- `unparseable` and `too-many-hops` can't be sent again, nor can the failures
+  of a trigger that is gone. `resend -function` names those that can't go and
+  sends the others; it is an error only if none goes.
+- While no dispatcher runs, `resend` counts, and the next one delivers.
+- Fourteen days are counted from the first failure, also for an event that
+  failed again: its content is stored once, and `resend` only adds messages
+  that name it, on `fb.{project}.{env}.dlq.{trigger}.resend.{sequence}` and
+  `.failed.{sequence}` in the same stream.
 
 ## Triggers
 
