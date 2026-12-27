@@ -283,6 +283,7 @@ flyerbase data watch posts -where 'published == true'
 flyerbase data set posts/p1 '{"title": "Hello", "likes": 2}'
 flyerbase data update posts/p1 '{"likes": 3}'
 flyerbase data delete posts/p1
+flyerbase data history posts/p1
 ```
 
 `get` prints a document's fields as JSON. `list` prints a line for each document
@@ -291,7 +292,9 @@ of a collection: its path, a tab and its fields. `watch` stays and shows
 document as the API gives it, with its version, times and types, one per line, for
 another program to read. Control characters and the marks that turn the direction of a
 text around come out as JSON escapes, such as `\u009b`, so that a document can't change
-what your terminal shows. Flags can stand before or after the path.
+what your terminal shows. Flags can stand before or after the path. `history` says
+[what happened to a document](#what-happened-to-a-document), and is the only one that
+doesn't ask the API.
 
 `set` writes a whole document, and creates it if it isn't there. `update` changes only
 the fields that you name: one that holds an object is replaced as a whole, not merged.
@@ -358,6 +361,47 @@ removed  posts/p1
   out, and the exit status is 1.
 - **What goes wrong.** If it can't connect or is refused before it has shown the first
   documents, that is an error at once. Later, only a refusal is.
+
+### What happened to a document
+
+`flyerbase data history` lists the changes of one document, oldest first: the version, the
+time, what happened, who it was, and which fields are different since. Tabs stand between
+the parts of a line, here shown as spaces:
+
+```text
+$ flyerbase data history flyers/jazz-night
+41  2026-12-25T18:04:11.52Z   created  user alice                price, title
+57  2026-12-26T18:30:09.107Z  changed  agent helper for alice    price
+63  2026-12-27T19:12:40.9Z    deleted  user alice                price, title
+$ flyerbase data history flyers/jazz-night -version 41 > jazz-night.json
+```
+
+It is for whoever runs the project: it asks neither this API nor the rules, but reads the
+commit log itself over NATS, as [`flyerbase repair`](repair.md) does, and changes nothing there.
+
+- **Where.** `-nats`, else `$FLYERBASE_NATS_URL`, else `nats://127.0.0.1:4222`. Where NATS wants
+  a sign-in, the key is in `$FLYERBASE_NATS_NKEY`, or in the file that
+  `$FLYERBASE_NATS_NKEY_FILE` names. `-project`, `-env` and `-database` say whose log it is
+  (`demo`, `dev` and `default` without them), and `-shards N` how many
+  [shards](scaling.md) the database has.
+- **What happened.** `created`, `changed`, `deleted`, or `erased` for a document that was
+  [erased for good](erasure.md). The order is the log's.
+- **Which fields.** The top-level fields whose value, or its
+  [type](adr/0016-firestore-value-types.md), isn't the same as before: all of them for a document that
+  was made or deleted, and none for one that was erased. Names with other characters than
+  ASCII letters, digits and `_` are JSON strings, such as `"zip code"`.
+- **What it said then.** With `-version N`, a version from the list, it prints the whole document
+  as it was after that change, as `get` does. To bring it back, save that to a file and give the file to
+  `flyerbase data set flyers/jazz-night -file jazz-night.json`. A version at which the
+  document was deleted or erased has nothing to print, which is an error.
+- **When the list begins later.** The log keeps older changes only for a while if it is
+  [compacted](archive.md#compaction), and an [erasure](erasure.md) takes all that was
+  before it. If the first change that is still there didn't make the document, a line on the error output says that
+  the list "begins later". A document that the log has nothing of "was never there".
+- **For another program.** With `-json` the list is one JSON object: `path`, `beginsLater` and
+  `changes`, each with `version`, `time`, `change`, `by` (`type`, `id`, `onBehalfOf`) and
+  `fields`. With `-version` too, it is the document with its `path`, `version`, `updateTime`,
+  `data` and `types`.
 
 ## Search
 
