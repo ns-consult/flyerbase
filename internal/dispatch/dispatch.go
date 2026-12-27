@@ -227,10 +227,36 @@ type Dispatcher struct {
 
 	mu      sync.Mutex
 	running map[string]*runner
+	resends map[string]*runner // by base trigger name
+	budgets map[string]*budget // by trigger name
 	metrics *metrics
 
 	splitMu sync.RWMutex
 	splits  map[string]*Split
+}
+
+// budget is what a trigger may take of its function on this replica. The
+// deliveries of new events and those of events sent again share it.
+type budget struct {
+	inflight chan struct{}
+	rate     float64
+	limiter  *rate.Limiter // nil for no limit
+}
+
+// budget returns the trigger's; one with other settings replaces it.
+func (d *Dispatcher) budget(t Trigger) *budget {
+	if b := d.budgets[t.Name]; b != nil && cap(b.inflight) == t.Concurrency && b.rate == t.RateLimit {
+		return b
+	}
+	b := &budget{inflight: make(chan struct{}, t.Concurrency), rate: t.RateLimit}
+	if t.RateLimit > 0 {
+		b.limiter = rate.NewLimiter(rate.Limit(t.RateLimit), max(1, int(t.RateLimit)))
+	}
+	if d.budgets == nil {
+		d.budgets = map[string]*budget{}
+	}
+	d.budgets[t.Name] = b
+	return b
 }
 
 type runner struct {
@@ -268,6 +294,11 @@ func (d *Dispatcher) Apply(ctx context.Context, ts []Trigger) error {
 		}
 		want[t.Name] = t.withDefaults()
 	}
+	// First, so that whatever a trigger's own consumer delivers and the
+	// function fails on can be sent again.
+	if d.DeadLetterStream != "" {
+		errs = append(errs, d.applyResends(ctx, want))
+	}
 	for name, r := range d.running {
 		if t, ok := want[name]; ok && equal(t, r.t) {
 			continue
@@ -303,6 +334,11 @@ func (d *Dispatcher) Stop() {
 		r.cancel()
 		<-r.done
 		delete(d.running, name)
+	}
+	for name, r := range d.resends {
+		r.cancel()
+		<-r.done
+		delete(d.resends, name)
 	}
 }
 
@@ -348,6 +384,13 @@ func (d *Dispatcher) start(t Trigger) (*runner, error) {
 			return nil, err
 		}
 	}
+	return d.consume(ctx, cancel, t, d.budget(t), cons, (*worker).handle)
+}
+
+// consume gives handle every message of a trigger's consumer, within the
+// trigger's concurrency and rate, until ctx ends.
+func (d *Dispatcher) consume(ctx context.Context, cancel context.CancelFunc, t Trigger, b *budget, cons jetstream.Consumer,
+	handle func(*worker, context.Context, jetstream.Msg)) (*runner, error) {
 	client := d.Client
 	if client == nil {
 		client = &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
@@ -356,20 +399,16 @@ func (d *Dispatcher) start(t Trigger) (*runner, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	w := &worker{t: t, d: d, client: client, log: log.With("trigger", t.Name), inflight: make(chan struct{}, t.Concurrency)}
-	var limiter *rate.Limiter
-	if t.RateLimit > 0 {
-		limiter = rate.NewLimiter(rate.Limit(t.RateLimit), max(1, int(t.RateLimit)))
-	}
+	w := &worker{t: t, d: d, client: client, log: log.With("trigger", t.Name), budget: b}
 	cctx, err := cons.Consume(func(m jetstream.Msg) {
-		if limiter != nil {
-			_ = limiter.Wait(ctx) // holds the pull loop; returns at once when stopping
+		if b.limiter != nil {
+			_ = b.limiter.Wait(ctx) // holds the pull loop; returns at once when stopping
 		}
-		w.inflight <- struct{}{} // backpressure: blocks the pull loop when full
+		b.inflight <- struct{}{} // backpressure: blocks the pull loop when full
 		w.wg.Add(1)
 		go func() {
-			defer func() { <-w.inflight; w.wg.Done() }()
-			w.handle(ctx, m)
+			defer func() { <-b.inflight; w.wg.Done() }()
+			handle(w, ctx, m)
 		}()
 	},
 		jetstream.PullMaxMessages(t.Concurrency),
@@ -397,12 +436,12 @@ func (d *Dispatcher) start(t Trigger) (*runner, error) {
 }
 
 type worker struct {
-	t        Trigger
-	d        *Dispatcher
-	client   *http.Client
-	log      *slog.Logger
-	inflight chan struct{}
-	wg       sync.WaitGroup
+	t      Trigger
+	d      *Dispatcher
+	client *http.Client
+	log    *slog.Logger
+	budget *budget
+	wg     sync.WaitGroup
 }
 
 type outcome int
@@ -427,7 +466,7 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 	raw := schedule.Stamp(m.Headers(), m.Data(), md.Sequence.Stream, md.Timestamp)
 	var ev event.Event
 	if err := json.Unmarshal(raw, &ev); err != nil || ev.ID == "" || ev.Type == "" {
-		w.deadLetter(ctx, m, md, "unparseable", 0)
+		w.deadLetter(ctx, m, raw, md, ReasonUnparseable, 0)
 		return
 	}
 	if len(w.t.Types) > 0 && !slices.Contains(w.t.Types, ev.Type) {
@@ -436,10 +475,45 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 	}
 	// A function reacting to this event would write hops+1, past the limit.
 	if ev.Hops >= event.MaxHops {
-		w.deadLetter(ctx, m, md, "too-many-hops", 0)
+		w.deadLetter(ctx, m, raw, md, ReasonTooManyHops, 0)
 		return
 	}
 
+	sctx, res, status, ra, target, split := w.attempt(ctx, &ev, raw, md)
+	// Mirror once per event, on its first attempt, so retries of the real
+	// delivery do not multiply shadow deliveries.
+	if split != nil && split.Traffic.Mirror && target == targetStable && md.NumDelivered == 1 {
+		w.mirror(sctx, split, raw, md)
+	}
+
+	switch res {
+	case delivered:
+		_ = m.Ack()
+	case permanent:
+		w.deadLetter(ctx, m, raw, md, ReasonRejected, status)
+	case retry:
+		n := int(md.NumDelivered)
+		if n >= w.t.MaxDeliver {
+			w.deadLetter(ctx, m, raw, md, ReasonRetriesExhausted, status)
+			return
+		}
+		_ = m.NakWithDelay(w.t.delay(n, ra))
+	}
+}
+
+// delay is the wait after failed attempt n, given the function's Retry-After.
+func (t Trigger) delay(n int, retryAfter time.Duration) time.Duration {
+	delay := t.Backoff[min(n-1, len(t.Backoff)-1)]
+	if retryAfter > delay {
+		delay = min(retryAfter, t.RetryAfterMax)
+	}
+	return delay
+}
+
+// attempt delivers an event once, to the revision that its key picks, with
+// its span and metrics. The context it returns carries the span.
+func (w *worker) attempt(ctx context.Context, ev *event.Event, raw []byte, md *jetstream.MsgMetadata) (
+	sctx context.Context, res outcome, status int, retryAfter time.Duration, target string, split *Split) {
 	parent := telemetry.FromTraceParent(ctx, ev.TraceParent)
 	sctx, span := tracer.Start(parent, "dispatch.deliver", trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithAttributes(attribute.String("flyerbase.trigger", w.t.base()), attribute.String("flyerbase.event_id", ev.ID),
@@ -451,39 +525,17 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 	if key == "" {
 		key = ev.ID
 	}
-	u, target, split := w.route(key, &ev)
+	u, target, split := w.route(key, ev)
 	span.SetAttributes(attribute.String("flyerbase.target", target))
 	start := time.Now()
-	res, status, ra, _ := w.deliver(sctx, u, raw, md, false)
+	res, status, retryAfter, _ = w.deliver(sctx, u, raw, md, false)
 	span.SetAttributes(attribute.Int("http.response.status_code", status), attribute.String("flyerbase.outcome", res.String()))
 	if res != delivered {
 		span.SetStatus(codes.Error, res.String())
 	}
 	span.End()
 	w.d.metrics.record(ctx, w.t.base(), target, res, time.Since(start))
-	// Mirror once per event, on its first attempt, so retries of the real
-	// delivery do not multiply shadow deliveries.
-	if split != nil && split.Traffic.Mirror && target == targetStable && md.NumDelivered == 1 {
-		w.mirror(sctx, split, raw, md)
-	}
-
-	switch res {
-	case delivered:
-		_ = m.Ack()
-	case permanent:
-		w.deadLetter(ctx, m, md, "rejected", status)
-	case retry:
-		n := int(md.NumDelivered)
-		if n >= w.t.MaxDeliver {
-			w.deadLetter(ctx, m, md, "retries-exhausted", status)
-			return
-		}
-		delay := w.t.Backoff[min(n-1, len(w.t.Backoff)-1)]
-		if ra > delay {
-			delay = min(ra, w.t.RetryAfterMax)
-		}
-		_ = m.NakWithDelay(delay)
-	}
+	return sctx, res, status, retryAfter, target, split
 }
 
 // deliver POSTs the event as a binary-mode CloudEvent. For a dry run it
@@ -569,18 +621,19 @@ func BinaryRequest(ctx context.Context, url string, raw []byte) (*http.Request, 
 	return req, nil
 }
 
-func (w *worker) deadLetter(ctx context.Context, m jetstream.Msg, md *jetstream.MsgMetadata, reason string, status int) {
+func (w *worker) deadLetter(ctx context.Context, m jetstream.Msg, raw []byte, md *jetstream.MsgMetadata, reason string, status int) {
 	w.log.Warn("dead letter", "reason", reason, "status", status, "seq", md.Sequence.Stream, "attempts", md.NumDelivered)
 	w.d.metrics.deadLetters.Add(ctx, 1, metric.WithAttributes(attribute.String("trigger", w.t.base()), attribute.String("reason", reason)))
 	if w.d.DeadLetterStream != "" {
+		ctx = context.WithoutCancel(ctx) // also while stopping: after the last attempt it doesn't come again
 		out := nats.NewMsg(w.d.DeadLetterPrefix + "." + w.t.base())
-		out.Data = m.Data()
-		out.Header.Set("Flyerbase-Trigger", w.t.base())
-		out.Header.Set("Flyerbase-Reason", reason)
-		out.Header.Set("Flyerbase-Status", strconv.Itoa(status))
-		out.Header.Set("Flyerbase-Attempts", strconv.FormatUint(md.NumDelivered, 10))
-		out.Header.Set("Flyerbase-Source-Stream", md.Stream)
-		out.Header.Set("Flyerbase-Source-Sequence", strconv.FormatUint(md.Sequence.Stream, 10))
+		out.Data = raw // as the function got it: a schedule's firing has its id
+		out.Header.Set(headerTrigger, w.t.base())
+		out.Header.Set(headerReason, reason)
+		out.Header.Set(headerStatus, strconv.Itoa(status))
+		out.Header.Set(headerAttempts, strconv.FormatUint(md.NumDelivered, 10))
+		out.Header.Set(headerSourceStream, md.Stream)
+		out.Header.Set(headerSourceSequence, strconv.FormatUint(md.Sequence.Stream, 10))
 		out.Header.Set(nats.MsgIdHdr, fmt.Sprintf("%s-%d", w.t.Name, md.Sequence.Stream))
 		if _, err := w.d.JS.PublishMsg(ctx, out); err != nil {
 			w.log.Error("dead letter publish", "err", err)
