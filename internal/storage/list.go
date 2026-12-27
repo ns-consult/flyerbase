@@ -2,6 +2,10 @@ package storage
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -9,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -50,7 +55,8 @@ type ListedFile struct {
 type Listing struct {
 	Files   []ListedFile `json:"files"`
 	Folders []string     `json:"folders"`
-	// NextPageToken gets the next page; empty on the last one.
+	// NextPageToken gets the next page; empty on the last one. A page with a
+	// token can have fewer entries than asked for, or none: see API.ListTime.
 	NextPageToken string `json:"nextPageToken,omitempty"`
 }
 
@@ -61,7 +67,8 @@ func badPageSize(size any) error {
 // List returns a page of what p may read in a folder of the bucket: the files
 // directly in it, and the folders in it that have such a file anywhere below
 // them. An empty folder is the bucket itself. Whatever p may not read is left
-// out, and nothing in the page or its token says so.
+// out, and nothing in the page or its token says so, but for a page that is
+// short since looking took longer than ListTime.
 func (a *API) List(ctx context.Context, p caller.Principal, bucket, folder string, opts ListOptions) (_ Listing, err error) {
 	ctx, span := tracer.Start(ctx, "storage.list")
 	span.SetAttributes(attribute.String("flyerbase.bucket", bucket), attribute.String("flyerbase.folder", folder))
@@ -87,9 +94,9 @@ func (a *API) List(ctx context.Context, p caller.Principal, bucket, folder strin
 	if size < 0 || size > MaxPageSize {
 		return Listing{}, badPageSize(size)
 	}
-	last := ""
+	last, after := "", ""
 	if opts.PageToken != "" {
-		if last, err = parsePageToken(bucket, folder, opts.PageToken); err != nil {
+		if last, after, err = a.parsePageToken(bucket, folder, opts.PageToken); err != nil {
 			return Listing{}, err
 		}
 	}
@@ -98,12 +105,20 @@ func (a *API) List(ctx context.Context, p caller.Principal, bucket, folder strin
 		return Listing{}, fmt.Errorf("%w: this store cannot list objects", ErrBadInput)
 	}
 
-	w := walk{a: a, reg: reg, p: p, bucket: bucket, folder: folder, last: last}
+	w := walk{a: a, reg: reg, p: p, bucket: bucket, folder: folder, last: last, after: after}
+	if a.ListTime > 0 {
+		w.until = time.Now().Add(a.ListTime)
+	}
 	// One more than the page has says whether there is another page.
 	if err := w.run(ctx, size+1); err != nil {
 		return Listing{}, err
 	}
 	l := Listing{Files: []ListedFile{}, Folders: []string{}}
+	if w.early && len(w.found) <= size {
+		if l.NextPageToken, err = a.sealPageToken(bucket, folder, w.last, w.after); err != nil {
+			return Listing{}, err
+		}
+	}
 	for i, e := range w.found {
 		if i == size {
 			l.NextPageToken = pageToken(bucket, folder, w.found[i-1].name)
@@ -132,15 +147,84 @@ func pageTokenSum(bucket, folder, last string) []byte {
 	return sum[:pageTokenSumSize]
 }
 
-func parsePageToken(bucket, folder, token string) (last string, err error) {
+// parsePageToken returns the last entry of the page before, and the name that
+// List got to if it had to stop there.
+func (a *API) parsePageToken(bucket, folder, token string) (last, after string, err error) {
+	if sealed, ok := strings.CutPrefix(token, sealedToken); ok {
+		if last, after, ok = a.openPageToken(bucket, folder, sealed); ok {
+			return last, after, nil
+		}
+		return "", "", errPageToken
+	}
 	b, err := base64.RawURLEncoding.DecodeString(token)
 	if err == nil && len(b) > pageTokenSumSize {
 		last = string(b[pageTokenSumSize:])
 		if subtle.ConstantTimeCompare(b[:pageTokenSumSize], pageTokenSum(bucket, folder, last)) == 1 {
-			return last, nil
+			return last, "", nil
 		}
 	}
-	return "", fmt.Errorf("%w: pageToken isn't one of this folder", ErrBadInput)
+	return "", "", errPageToken
+}
+
+var errPageToken = fmt.Errorf("%w: pageToken isn't one of this folder", ErrBadInput)
+
+const (
+	// sealedToken is what a sealed token starts with, and no other does.
+	sealedToken = "~"
+	// sealedPad is what the length of what is in one is a multiple of, so that
+	// it doesn't tell the length of a name.
+	sealedPad = 256
+)
+
+var processPageKey = sync.OnceValue(func() []byte {
+	k := make([]byte, 32)
+	_, _ = rand.Read(k) // never fails
+	return k
+})
+
+func (a *API) pageSeal() (cipher.AEAD, error) {
+	from := a.PageKey
+	if len(from) == 0 {
+		from = processPageKey()
+	}
+	k, err := hkdf.Key(sha256.New, from, nil, "flyerbase storage page token", 32)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(k)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+// sealPageToken says that a page of the folder ended after the entry last,
+// and that List had looked at all names up to after.
+func (a *API) sealPageToken(bucket, folder, last, after string) (string, error) {
+	seal, err := a.pageSeal()
+	if err != nil {
+		return "", err
+	}
+	in := []byte(last + "\x00" + after + "\x00")
+	in = append(in, make([]byte, (sealedPad-len(in)%sealedPad)%sealedPad)...)
+	return sealedToken + base64.RawURLEncoding.EncodeToString(seal.Seal(nil, nil, in, []byte(bucket+"\x00"+folder))), nil
+}
+
+func (a *API) openPageToken(bucket, folder, token string) (last, after string, ok bool) {
+	b, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return "", "", false
+	}
+	seal, err := a.pageSeal()
+	if err != nil {
+		return "", "", false
+	}
+	in, err := seal.Open(nil, nil, b, []byte(bucket+"\x00"+folder))
+	if err != nil {
+		return "", "", false
+	}
+	parts := strings.SplitN(string(in), "\x00", 3)
+	return parts[0], parts[1], len(parts) == 3
 }
 
 // walk goes through the keys of a folder and collects its entries. An entry's
@@ -154,6 +238,11 @@ type walk struct {
 	// last is the newest entry that was found, on this page or the one before.
 	last  string
 	found []listEntry
+	// after is the last name that was looked at, if that is past last.
+	after string
+	// until is when to stop, if it isn't zero, and early that this came first.
+	until time.Time
+	early bool
 }
 
 type listEntry struct {
@@ -175,8 +264,8 @@ func isFolder(entry string) bool { return strings.HasSuffix(entry, "/") }
 func (w *walk) run(ctx context.Context, want int) error {
 	prefix := key(w.bucket, w.folder)
 	after := ""
-	if w.last != "" {
-		after = prefix + w.last
+	if from := max(w.last, w.after); from != "" {
+		after = prefix + from
 	}
 	var below string // the folder whose files are being looked at
 	var checks int   // how many of them at a time
@@ -220,7 +309,7 @@ func (w *walk) run(ctx context.Context, want int) error {
 			if err != nil {
 				return err
 			}
-			keys = keys[n:]
+			w.after, keys = keys[n-1], keys[n:]
 			if isFolder(entry) && len(files) > 0 {
 				files = files[:1]
 				files[0].name = entry
@@ -230,6 +319,10 @@ func (w *walk) run(ctx context.Context, want int) error {
 				w.last = files[len(files)-1].name
 			}
 			if len(w.found) >= want {
+				return nil
+			}
+			if !w.until.IsZero() && time.Now().After(w.until) {
+				w.early = true
 				return nil
 			}
 		}

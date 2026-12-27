@@ -68,6 +68,13 @@ type API struct {
 	OwnerFolders []string
 	// URLTTL is how long signed URLs live. Default 15 minutes.
 	URLTTL time.Duration
+	// ListTime is how long List looks for files before it ends its page with
+	// what it has, even if that is nothing. 0 is no limit.
+	ListTime time.Duration
+	// PageKey seals the tokens of pages that ended so, since such a token says
+	// how far List got, which may be a file that the caller can't know of. All
+	// instances need the same one. Default a random key of this process.
+	PageKey []byte
 }
 
 // Object describes a stored object.
