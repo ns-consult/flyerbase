@@ -101,7 +101,7 @@ func (e Env) root() string {
 // RegistryStream is the registry's stream name.
 func (e Env) RegistryStream() string { return subject.EnvStream(e.Project, e.Env, "MESSAGING") }
 
-// MessagesStream is the stream of sends and receipts.
+// MessagesStream is the stream of sends, receipts and progress.
 func (e Env) MessagesStream() string { return subject.EnvStream(e.Project, e.Env, "MESSAGES") }
 
 func (e Env) tokenSubject(id string) string { return e.root() + ".messaging.token." + id }
@@ -120,6 +120,12 @@ func (e Env) SendSubject() string { return e.root() + ".messages.send" }
 // ReceiptSubject is where a message's receipts are published.
 func (e Env) ReceiptSubject(messageID string) string {
 	return e.root() + ".messages.receipt." + messageID
+}
+
+// ProgressSubject is where it is published whether a message is finished. The
+// last event counts.
+func (e Env) ProgressSubject(messageID string) string {
+	return e.root() + ".messages.progress." + messageID
 }
 
 // Ensure creates or updates both streams.
@@ -160,21 +166,30 @@ func (e Env) streamConfigs() []jetstream.StreamConfig {
 }
 
 func (e Env) publish(ctx context.Context, subj, typ string, o event.Origin, data any) (*event.Event, error) {
-	ev, err := event.New(typ, strings.TrimPrefix(subj, e.root()+"."), o, data)
+	ev, err := e.newEvent(subj, typ, o, data)
 	if err != nil {
 		return nil, err
 	}
+	if err := e.store(ctx, subj, ev); err != nil {
+		return nil, err
+	}
+	return ev, nil
+}
+
+func (e Env) newEvent(subj, typ string, o event.Origin, data any) (*event.Event, error) {
+	return event.New(typ, strings.TrimPrefix(subj, e.root()+"."), o, data)
+}
+
+func (e Env) store(ctx context.Context, subj string, ev *event.Event, opts ...jetstream.PublishOpt) error {
 	body, err := json.Marshal(ev)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	msg := nats.NewMsg(subj)
 	msg.Data = body
 	msg.Header.Set(nats.MsgIdHdr, ev.ID)
-	if _, err := e.JS.PublishMsg(ctx, msg); err != nil {
-		return nil, err
-	}
-	return ev, nil
+	_, err = e.JS.PublishMsg(ctx, msg, opts...)
+	return err
 }
 
 func decodeLast[T any](ctx context.Context, e Env, subj string) (*T, error) {
