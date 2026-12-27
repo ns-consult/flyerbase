@@ -37,7 +37,7 @@ A channel, such as `live` or `pr-12`, points at a release. Moving it is a
 ```
 
 The subject's last message is what the channel serves, and the stream keeps
-the last 50 moves per channel as its history. Moves publish with the
+the last 50 moves and removals per channel as its history. Moves publish with the
 subject's expected last sequence, so two deploys racing on one channel can't
 both win: the loser gets a conflict and tries again. Pointing a channel at
 the release it already serves publishes nothing.
@@ -48,6 +48,28 @@ are immutable, a rollback is one event and takes effect at once.
 
 Unlike Firebase Hosting, preview channels and live are the same mechanism:
 promoting a preview is releasing its release id on `live`.
+
+### Taking a preview down
+
+`flyerbase hosting remove www pr-12` takes a preview channel down. Like a
+move, that is one event on the channel's subject, published with the
+subject's expected last sequence: a `dev.flyerbase.hosting.v1.removed`, whose
+`previousRelease` is what the channel served:
+
+```json
+{"site": "www", "channel": "pr-12", "previousRelease": "3f9c0a1d2b4e5f60"}
+```
+
+Every running hosting server then answers 404 for the channel, and
+`flyerbase hosting channels www` no longer lists it. The site's other
+channels and the stored releases stay as they are. The next deploy or release
+to the channel brings it back, and its history still has what it served
+before. If a release or a rollback of the channel lands at the same moment,
+one of the two gets a conflict: a release that nobody has seen is never taken
+down, and a removal is never undone by a move that didn't know of it.
+
+A channel that the site doesn't have is an error, and so is `live`: it is the
+site itself. The command needs NATS alone, no key to the object store.
 
 ## Hosting server
 
@@ -165,6 +187,7 @@ flyerbase hosting deploy www ./dist -config firebase.json   # upload, point live
 flyerbase hosting deploy www ./dist -channel pr-12          # a preview channel
 flyerbase hosting release www live 3f9c0a1d2b4e5f60         # promote a release
 flyerbase hosting rollback www live                         # back to the previous release
+flyerbase hosting remove www pr-12                          # take a preview down
 flyerbase hosting channels www
 flyerbase hosting history www live
 ```
