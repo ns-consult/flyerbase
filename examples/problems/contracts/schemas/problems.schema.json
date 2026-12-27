@@ -82,6 +82,10 @@
       "minimum": 1,
       "maximum": 10
     },
+    "closeGaps": {
+      "type": "boolean",
+      "description": "Sends tests that something got past in the last of those attacks back to their writer once more, and has the rules lock the version that follows without another attack. Unset, they are locked as they are."
+    },
     "visibility": {
       "type": "string",
       "enum": [

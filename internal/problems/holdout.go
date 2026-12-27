@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -239,20 +238,6 @@ func (h LoadedHoldout) packages() []string {
 	return out
 }
 
-// runPattern is go test's -run pattern for the hidden tests' top-level
-// names; a subtest runs with its parent.
-func (h LoadedHoldout) runPattern() string {
-	var names []string
-	for _, m := range h.Spec.Tests {
-		for _, n := range m.Tests {
-			if top, _, _ := strings.Cut(n, "/"); !slices.Contains(names, top) {
-				names = append(names, top)
-			}
-		}
-	}
-	return onlyTests(names)
-}
-
 // Holdout runs only the hidden tests, for a runner that keeps the holdout
 // away from the hand-in's first run: the sandbox runs Check without the
 // holdout in one sandbox and, once that verdict passed, Holdout in a fresh
@@ -359,7 +344,7 @@ func (c Checker) hiddenRun(ctx context.Context, in Input, repo, base string, pat
 	if err != nil {
 		return nil, err
 	}
-	o, err := c.runTests(ctx, work, htmp, genv, testsToRun{pkgs: h.packages(), timeout: in.Spec.Timeout, run: h.runPattern(), marks: newMarks()})
+	o, err := c.runTests(ctx, work, htmp, genv, testsToRun{pkgs: h.packages(), timeout: in.Spec.Timeout, only: topTests(h.Spec.Tests), marks: newMarks()})
 	if err != nil {
 		return nil, err
 	}

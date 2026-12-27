@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,18 +26,21 @@ func TestEach(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%d jobs, %d at once", c.jobs, c.atOnce), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				var now, most atomic.Int32
 				var mu sync.Mutex
+				var now, most int
 				var began, through []int
 				jobs := make([]func(context.Context) error, c.jobs)
 				for i := range jobs {
 					jobs[i] = func(context.Context) error {
 						mu.Lock()
 						began = append(began, i)
+						now++
+						most = max(most, now)
 						mu.Unlock()
-						most.Store(max(most.Load(), now.Add(1)))
-						defer now.Add(-1)
 						time.Sleep(time.Minute)
+						mu.Lock()
+						now--
+						mu.Unlock()
 						return nil
 					}
 				}
@@ -46,8 +48,8 @@ func TestEach(t *testing.T) {
 				if err := each(t.Context(), c.atOnce, jobs, func(n int) { through = append(through, n) }); err != nil {
 					t.Fatal(err)
 				}
-				if took := time.Since(start); took != c.takes || int(most.Load()) != c.most {
-					t.Errorf("it took %s with %d at a time, want %s with %d", took, most.Load(), c.takes, c.most)
+				if took := time.Since(start); took != c.takes || most != c.most {
+					t.Errorf("it took %s with %d at a time, want %s with %d", took, most, c.takes, c.most)
 				}
 				var all, want []int
 				for i := range c.jobs {
@@ -129,19 +131,33 @@ func TestEachLeavesJobs(t *testing.T) {
 // few are pods of which only so many get ready at the same time.
 type few struct {
 	Pods
-	at, most atomic.Int32
-	ready    int32
+	ready    int
+	mu       sync.Mutex
+	at, most int // work now, and did at the same moment
 }
 
 func (f *few) Claim(ctx context.Context, lifetime time.Duration) (string, func(), error) {
-	n := f.at.Add(1)
-	if n > f.ready {
-		f.at.Add(-1)
+	f.mu.Lock()
+	if f.at == f.ready {
+		f.mu.Unlock()
 		return "", nil, errors.New("no sandbox became ready")
 	}
-	f.most.Store(max(f.most.Load(), n))
+	f.at++
+	f.most = max(f.most, f.at)
+	f.mu.Unlock()
 	url, release, err := f.Pods.Claim(ctx, lifetime)
-	return url, func() { release(); f.at.Add(-1) }, err
+	return url, func() {
+		release()
+		f.mu.Lock()
+		f.at--
+		f.mu.Unlock()
+	}, err
+}
+
+func (f *few) together() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.most
 }
 
 // A spec check with several pods at a time makes the same card, also when fewer of them
@@ -153,14 +169,14 @@ func TestSandboxAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ready := range []int32{3, 2, 1} {
+	for _, ready := range []int{3, 2, 1} {
 		p := &pods{t: t}
 		f := &few{Pods: p, ready: ready}
 		p.answer = func(phase string, _ *int, _ *response) {
 			// Each waits until as many are there as get ready, or were for a moment.
-			for start := time.Now(); phase != PhaseBuild && f.most.Load() < ready; time.Sleep(time.Millisecond) {
+			for start := time.Now(); phase != PhaseBuild && f.together() < ready; time.Sleep(time.Millisecond) {
 				if time.Since(start) > 20*time.Second {
-					t.Errorf("only %d of %d pods were at work at the same time", f.most.Load(), ready)
+					t.Errorf("only %d of %d pods were at work at the same time", f.together(), ready)
 					return
 				}
 			}
@@ -182,7 +198,7 @@ func TestSandboxAtOnce(t *testing.T) {
 		if !slices.Equal(steps, []int{1, 2, 3}) {
 			t.Errorf("with %d pods ready it told steps %v", ready, steps)
 		}
-		if got := p.claimed(); got[0].phase != PhaseBuild || !got[0].released || len(got) != 5 {
+		if got := p.claimed(); got[0].phase != PhaseBuild || !got[0].released || len(got) != 4 {
 			t.Errorf("with %d pods ready it took %d, the first one for %s", ready, len(got), got[0].phase)
 		}
 	}

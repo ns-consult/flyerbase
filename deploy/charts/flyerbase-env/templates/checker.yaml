@@ -208,6 +208,13 @@ spec:
           ports:
             - name: exec
               containerPort: 8888
+          env:
+            # So that the executor can hold each program in here below that: a test
+            # that takes ever more memory then fails, and the pod stays.
+            - name: FLYERBASE_CHECK_MEMORY
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
           readinessProbe:
             httpGet:
               path: /healthz

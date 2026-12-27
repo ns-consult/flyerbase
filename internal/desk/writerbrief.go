@@ -34,9 +34,11 @@ type WriterBrief struct {
 	// Needs says why it needs tests, or another version of them.
 	Needs []string `json:"needs,omitempty"`
 	// LockAfterAttacks is set where the problem's rules lock its tests: after
-	// how many attacks at the latest. Round is how many they have had.
-	LockAfterAttacks int `json:"lockAfterAttacks,omitempty"`
-	Round            int `json:"round,omitempty"`
+	// how many attacks at the latest. Round is how many they have had, and
+	// CloseGaps says that nobody attacks the version that follows the last one.
+	LockAfterAttacks int  `json:"lockAfterAttacks,omitempty"`
+	CloseGaps        bool `json:"closeGaps,omitempty"`
+	Round            int  `json:"round,omitempty"`
 	// Spec is the version that needs another one, Body its spec file and Files
 	// its test files by their path relative to that. A task without tests has a
 	// spec file to fill in instead.
@@ -80,7 +82,7 @@ func (d *Desk) WriterBrief(ctx context.Context, as Client, problemID, task strin
 		return WriterBrief{}, err
 	}
 	out := WriterBrief{Problem: problemID, ProblemTitle: str(pd.Data, "title"), Repository: repositoryOf(pd.Data), Task: task,
-		Title: str(t.Data, "title"), Wants: str(t.Data, "wants"), LockAfterAttacks: p.lockAfter}
+		Title: str(t.Data, "title"), Wants: str(t.Data, "wants"), LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps}
 	if b.branch != nil {
 		out.Branch = b.branch.Branch
 	}
@@ -225,13 +227,7 @@ func (b WriterBrief) Render() string {
 	for _, n := range b.Needs {
 		line(why, indent(n))
 	}
-	if n := b.LockAfterAttacks; n > 0 {
-		so := "none"
-		if b.Round > 0 {
-			so = strconv.Itoa(b.Round)
-		}
-		line("Locks", fmt.Sprintf("the problem's rules lock its tests, and no person does: once an attack by a model of another family than yours finds nothing that gets past them, or after %s whatever still does. They have had %s so far", attacksWord(n), so))
-	}
+	line("Locks", b.locks())
 	if b.Locked != "" && b.Locked != b.Spec {
 		line("Locked", "version "+b.Locked+", until a newer one is")
 	}
@@ -275,6 +271,25 @@ func (b WriterBrief) Render() string {
 	return fenced("tests-brief", w.String())
 }
 
+// locks says when the problem's rules lock the tests, or nothing where only people do.
+func (b WriterBrief) locks() string {
+	if b.LockAfterAttacks == 0 {
+		return ""
+	}
+	had, then := "none", "whatever still does"
+	if b.Round > 0 {
+		had = strconv.Itoa(b.Round)
+	}
+	if b.CloseGaps {
+		then = "the version that follows, which nobody attacks"
+	}
+	out := fmt.Sprintf("the problem's rules lock its tests, and no person does: once an attack by a model of another family than yours finds nothing that gets past them, or after %s %s. They have had %s so far", attacksWord(b.LockAfterAttacks), then, had)
+	if b.CloseGaps && b.Round >= b.LockAfterAttacks {
+		out += ", so the next version is the one that is locked, with whatever still gets past it on its record. The checker also tries on it what the versions before caught, and nobody tries anything new: what weak-spots lists is yours to close"
+	}
+	return out
+}
+
 // sentence ends s with a full stop, unless it ends like one already.
 func sentence(s string) string {
 	if s = strings.TrimSpace(s); s == "" || strings.ContainsAny(s[len(s)-1:], ".!?:") {
@@ -290,7 +305,7 @@ const KeepLease = `Keep your lease while you work: flyerbase desk heartbeat -tas
 // WriteThen is what someone does who has a task to write its tests.
 const WriteThen = `You write the tests that decide when this task is done. An agent of another model family then tries to get wrong fixes past them, and once they are locked, somebody else makes the change.
 1. Read the code that the task is about in the repository, at the newest commit of the branch that the brief names, or else of the main branch. Find out what it does now, and what its own tests check already.
-2. Write the spec file, with that commit as its base, and its tests in a new directory outside the repository. Each test file is a Go test, or in a testdata directory. Name it after the task, and begin the names of what it declares with the task's too: the tests of other tasks land in the same packages, and Go builds none that has a name twice. The checker runs them on Linux with Go, git and a plain sh, and without a network or a database: a test that needs anything else fails or skips there. The must-pass tests fail on that commit and pass once the task is done, whichever way somebody does it: check what the code does, not how it is written. Cover each thing that was asked for, and what has to stay as it is. Make up inputs anew in each run and compare with more than one case, so that nobody passes by knowing the answers. Allow the change only the files that it needs. Say in one sentence (says) what people will notice, and if there is something to see, have a must-pass test print it (demo): whoever approves the change goes by those two.
+2. Write the spec file, with that commit as its base, and its tests in a new directory outside the repository. Each test file is a Go test, or in a testdata directory. Name it after the task, and begin the names of what it declares with the task's too: the tests of other tasks land in the same packages, and Go builds none that has a name twice. The checker runs them on Linux with Go, git and a plain sh, and without a network or a database: a test that needs anything else fails or skips there. It runs them many times, on two CPUs and together with the tests of every other task in the same package, so keep all of yours together to a few seconds: start a program only for what nothing else can show. Each must-pass test has to pass, and to catch what it is there for, without the others: a wrong fix meets those by themselves first. The must-pass tests fail on that commit and pass once the task is done, whichever way somebody does it: check what the code does, not how it is written. Cover each thing that was asked for, and what has to stay as it is. Make up inputs anew in each run and compare with more than one case, so that nobody passes by knowing the answers. Allow the change only the files that it needs. Say in one sentence (says) what people will notice, and if there is something to see, have a must-pass test print it (demo): whoever approves the change goes by those two.
 3. If the task has tests already, start from them and change what the brief says is wrong. The next version has to catch every wrong fix in the brief.
 4. Put the tests' hashes into the spec file with flyerbase problems pin -spec DIR/task.yaml, and again whenever you change one. flyerbase problems spec-check -spec DIR/task.yaml, with -fake WRONG.diff for each wrong fix in the brief, has to say that the spec can be locked. Then make a right change yourself in a checkout of its own, to try the tests with, and keep it to yourself: don't push it, publish it or describe it to anyone. flyerbase problems check -spec DIR/task.yaml -patch RIGHT.diff has to pass. So does all that the repository's own CI runs, its linter and go test -race above all, with your tests in their places (flyerbase problems add-tests): the checker runs neither, and once they are locked, nobody can change them to make it pass. If the change needs a file that none may add, such as one in a testdata directory, lock that file as well, and name in mustPass the repository's tests that need it. If a right change fails one of the repository's own tests, because that one checks what the task changes, lock its file too: start from it as it is there, keep all of it that the task leaves alone, and put replaces: beside its path, for pin to fill in. A test of it that has to go is named in drops, with why. flyerbase problems weak-spots -spec DIR/task.yaml -fix RIGHT.diff -mistakes lists what your tests leave open. It can take ten minutes or more: run it in the background if you can.
 5. ` + KeepLease + `

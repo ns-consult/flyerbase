@@ -59,7 +59,7 @@ const laterOf = (st) => realItems(st).filter((t) => t.state === "waiting-for-loc
 // assistantDown: nothing checks new tests until it runs again.
 function waitingOn(p, o) {
   const by = (...states) => p.cards.filter((c) => states.includes(c.state)).length;
-  const fresh = p.cards.filter((c) => c.state === "unchecked" && !c.attacks).length;
+  const fresh = p.cards.filter((c) => c.state === "unchecked" && !c.attacks && !c.closes).length;
   const rules = !!p.status.lockAfterAttacks;
   return { rules, person: rules ? 0 : by("ready", "read-first"), attack: fresh, check: by("unchecked") - fresh, fix: by("blocked"),
     assistantDown: fresh > 0 && (o.services || []).some((s) => s.name === "flyerbase-lock-assistant" && s.state === "down") };

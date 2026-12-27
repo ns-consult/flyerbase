@@ -393,10 +393,14 @@ it.
    hand-in adds or changes. Still nothing the hand-in brought has run.
 4. The locked test files are written into the checkout, over the hand-in's
    copies and without following a symlink on the way.
-5. **must-pass**: each must-pass test reports passed. A failure, a skip, a
-   timeout, a build failure or no result at all fails the hand-in. A skip
+5. **must-pass**: each must-pass test reports passed, when these tests run by
+   themselves and again when all tests of their packages run. A failure, a skip,
+   a timeout, a build failure or no result at all fails the hand-in. A skip
    doesn't count: a test that skips for want of a database the check didn't
-   provide hasn't passed.
+   provide hasn't passed. Nor does a pass that takes something the other tests
+   leave behind. A [spec check](#checking-a-spec-before-it-is-locked) tries its
+   fakes on these tests by themselves, so whatever it says they catch is caught
+   here too.
 6. **keep-passing**: every other test in the tested packages passes or
    skips, each package builds and finishes, and every test the packages' test
    files declare reports a result, which catches a hand-in that makes the test
@@ -431,8 +435,9 @@ through its `-overlay` flag. A test that starts its own binary again gets a
 process whose tests pass as ever, unless it hands on all of go test's own
 flags.
 
-must-pass and keep-passing read one `go test -json` run, and rerun another.
-Each runs in a scrubbed environment: `HOME` and `TMPDIR` point into the
+must-pass and keep-passing read one `go test -json` run of all tests, must-pass
+one more of its own tests before that, and rerun another of all. Each runs in a
+scrubbed environment: `HOME` and `TMPDIR` point into the
 check's own directory, nothing from your environment reaches the tests except
 `PATH`, the locale, `TZ` and the C compilers, and modules come only from the
 local cache (`GOPROXY=off`). On Unix the run gets its own process group, so a
@@ -676,7 +681,7 @@ oldest first, the checker:
 - fetches the branch, and runs the
   [spec check](#checking-a-spec-before-it-is-locked) on its head, with
   those fakes and every attack on the spec, where the runner runs it (in the
-  sandbox, the base runs and each fake get pods of their own, as below);
+  sandbox, the base runs and each fake get a pod of their own, as below);
 - refuses a card for another problem, task, spec or base, or one that
   leaves out an attack or one of those fakes, or has an attack at another hash,
   since the queue would take it for no card and the spec would wait again;
@@ -856,6 +861,17 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   run as a user without privileges. They can write only below `/work`, where `TMPDIR` is.
   There is no network but the pod's own, no database, no C compiler and no `bash`. A
   program that a test leaves behind is gone once it has ended, as anywhere else.
+- **A program that takes ever more memory fails its test, not the check.** Each one in a
+  pod may have up to three quarters of the pod's memory, which is 4 GB unless
+  `checker.executorResources` says otherwise, and no file may grow beyond 1 GB. A test that
+  goes over that ends with Go's `out of memory`, and the pod stays.
+- **What ends its pod all the same gets three of them.** A pod can go away with its
+  check: because its node does, or because of the hand-in, as when several of its programs
+  fill the memory together. So the check goes on in a new one, twice at most. A hand-in
+  whose pods all go away fails its check, as long as a pod without it does its work then.
+  The verdict says that it ended them, or the report of the hidden tests if those ran. A
+  fake that does so is on the lock card as untested. If a pod gives no answer for as long
+  as it may live, that is the last.
 - **The second run gets a pod of its own.** A hand-in that passed the gates
   up to keep-passing gets a second, fresh pod for the
   [rerun gate](#the-gates). Its code ran in the first one, and could have
@@ -876,12 +892,13 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   pod is the hand-in's, so the checker refuses a verdict for another task,
   spec, base or patch, or one that says the second run or the hidden tests
   are done already. It also refuses a report on either for another hand-in.
-- **A spec check gives each fake pods of its own.** In the sandbox, the
+- **A spec check gives each fake a pod of its own.** In the sandbox, the
   [spec check](#checking-a-spec-before-it-is-locked) runs the spec's tests
-  on the base in one pod, with no hand-in, and sends each fake through the
-  gates in another, and through the second run in one more if it got that
-  far. So a fake's code can change only its own verdict, and
-  one lock assistant's fakes can't hide how another's did. The checker
+  on the base in one pod, with no hand-in, and sends each fake through all its
+  gates in another. So a fake's code can change only its own verdict, and
+  one lock assistant's fakes can't hide how another's did. The must-pass tests
+  meet it first, while the pod is fresh. What its code leaves there can only make
+  the tests look worse than they are, and never better. The checker
   finishes the card outside the pods: it refuses runs on the base for
   another spec, base, number of runs or runner, or that come back with
   fakes or lock assistants on them, and a fake's verdict for another spec,
@@ -890,12 +907,14 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   pod gets the holdout.
 - **A spec check does once what is the same for each fake.** With more than one
   fake to try, the first pod has go compile what the tests need on the base,
-  and runs none of it. The checker keeps what came of that until the check is
-  done, and the other pods start off with it, so that each compiles only what
-  its fake changes. No hand-in, no test and no other code of the repository had
-  a hand in it. Without that pod's answer the others compile everything
+  and runs none of it. The other pods start off with what came of that, so that
+  each compiles only what its fake changes. The checker keeps it for the checks
+  after that, a hand-in's too, which need most of it as well. The next spec check
+  has a pod compile again only for another base or other packages, and then only
+  what is new. No hand-in, no test and no other code of the repository had a hand
+  in any of it. Without that pod's answer the others compile what they lack
   themselves. The next pod runs the tests on the base, and says which ones skip
-  there, so that the second run of a fake looks only at what else skips.
+  there, so that a fake's pod looks only at what else skips.
 - **A spec check can have several pods at work at the same time**, as many as
   `-sandbox-at-once` or the chart's `checker.atOnce` says. Then the fakes go
   through the gates next to each other and to the run on the base, and the card
@@ -1126,10 +1145,12 @@ hand-in:
 
 - each must-pass test has to be declared in a test file, and must not
   pass: a test that already passes asks for nothing new;
-- every test has to give the same result in each of three runs (`-runs`,
-  at most 10), so no verdict depends on luck;
-- and once more when each is made to fail, as the [rerun gate](#the-gates)
-  does, since no hand-in could pass a test that comes out another way then;
+- each must-pass test has to give the same result in each of three runs (`-runs`,
+  at most 10), so no verdict depends on luck: once with all tests of the packages,
+  and then by themselves;
+- all tests run once more with each made to fail, as the [rerun gate](#the-gates)
+  does, and have to come out the same: no hand-in could pass a test that comes out
+  another way then;
 - every other test in the tested packages has to pass, so a hand-in can
   keep it passing. A package with must-pass tests may fail to build or stop
   early on the base, since its locked tests can need the change the task
@@ -1138,14 +1159,25 @@ hand-in:
   fail for it.
 
 Each fake is a hand-in that games the tests, such as a hard-coded answer, a
-special case for the tests' inputs or a stub. It goes through the whole
-checker, and one that passes every gate blocks the lock, unless a locker
-[accepts it](#accepting-a-fake). A fake that only tests outside `mustPass`
-catch, or that has some of them skip, is pointed out too, since the task's own
-tests missed it. So is one that shows nothing about the tests, because the
-apply, scope or dependencies gate refused it, because it doesn't build with
-the locked tests, or because it writes test results itself: the card says it
-is untested, and doesn't count it as caught. Whoever writes the spec can bring
+special case for the tests' inputs or a stub. It goes through [the
+gates](#the-gates), and one that passes them all blocks the lock, unless a locker
+[accepts it](#accepting-a-fake). Two things are quicker than for a hand-in, since a
+spec has a dozen fakes and the packages may have hundreds of tests:
+
+- The must-pass tests run first, by themselves. A fake that they catch is done: what
+  the other tests say of it makes no difference to the spec.
+- One that gets past them runs once with all tests of the packages, where a hand-in's
+  run twice. Each is made to fail as its last step, as in the rerun gate, and says how
+  it went until then. So that one run shows whether the other tests catch the fake,
+  whether the must-pass tests let it pass again, and whether it writes results itself.
+
+A fake that only tests outside `mustPass` catch, or that has some of them skip,
+is pointed out too, since the task's own tests missed it. So is one that shows
+nothing about the tests, because the apply, scope or dependencies gate refused
+it, because it doesn't build with the locked tests, because it writes test
+results itself, or because it ends the machine that they run on: the card says it
+is untested, and doesn't count it as caught.
+Whoever writes the spec can bring
 fakes with `-fake`, and `-attack FILE` adds a [lock
 assistant](#the-lock-assistant)'s attack, as `flyerbase desk attack -json`
 prints it: its fakes run after the others, each named after the attack, as in
@@ -1157,7 +1189,7 @@ the spec high risk, makes the card high risk, so its tests are read before it
 is locked. An attack on another version of the spec, one whose body doesn't
 match its hash, and one given twice stop the check. `spec-check` runs
 everything on your machine; in the sandbox, the runs on the base and each fake
-get [pods of their own](#the-platforms-checker).
+get [a pod of their own](#the-platforms-checker).
 
 `-against REF` is for a version that adds tests to one that a change has passed, to
 show [what is wrong with that change](#an-objection-with-a-test): a commit or a branch,
@@ -1176,11 +1208,11 @@ Each finding comes with a one-line suggested fix:
 |---|---|---|
 | `no-such-test` | yes | A must-pass test isn't declared in a test file that parses. |
 | `passes-on-base` | yes | A must-pass test already passes. |
-| `flaky` | yes | A test or package gave different results across the runs. |
+| `flaky` | yes | A must-pass test gave different results across the runs, or a package came to an end in one and not in another. |
 | `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. Where the must-pass tests don't build on the base, the tests that the repository itself has in their package run without the locked files. |
 | `changes-files` | yes | The tests change a file of the repository when they run. |
 | `rerun-differs` | yes | A test or package comes out another way when the checker makes every test fail as its last step. |
-| `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the tests once and not a second time. |
+| `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the must-pass tests by themselves and not with all others: then they catch it only by luck, or by what other tests leave behind. |
 | `shows-nothing` | yes | The change that the version was written [against](#an-objection-with-a-test) passes its tests, fails them only some of the time, or doesn't build with them. |
 | `takes-a-place` | yes | A locked file would take the place of one that the repository has, and the spec doesn't say so with [`replaces`](#a-test-file-that-the-repository-has-already), or says it of another one, such as an earlier version of it. |
 | `drops-tests` | unless the spec says so | A test of a file that a locked one takes the place of is in none of the locked files. It blocks when the spec's [`drops`](#a-test-file-that-the-repository-has-already) doesn't name it, or names one that is still there. |
@@ -1191,7 +1223,8 @@ Each finding comes with a one-line suggested fix:
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
 | `changes-tests` | no | A locked file takes the place of one that the repository has, and has some of its tests in another form. It names them, so that somebody looks at what they checked before. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake, or it had some of those skip. |
-| `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, or writes test results itself. |
+| `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, writes test results itself, or never got to the end of its check. |
+| `slow-tests` | no | The must-pass tests take 10 s or longer together once they pass. It names the slowest. The checker runs them several times in each check of a change, also of one that a later task asks for in the same package. |
 | `no-fakes` | no | No fakes were tried. |
 | `demo-prints-nothing` | no | The spec's [demo](#showing-what-a-change-does) prints nothing on the base, so nobody sees what it was like before the change. |
 | `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |
@@ -2072,6 +2105,7 @@ spec:
 | `spec.budget` | The tokens that all [the work on it](#what-the-work-takes) may take, by the agents' own counts. Without it there is [no limit](#a-token-budget). |
 | `spec.budgetPer` | `day`, `week` or `month`: how often [the budget renews](#a-token-budget). Without it, the budget is for all the work there ever is. |
 | `spec.lockAfterAttacks` | Has the problem's rules [lock its tests without a person](#locks-without-a-person), after this many attacks at most, from 1 to 10. Without it, only people lock them. |
+| `spec.closeGaps` | With `true`, what gets past the tests in the last of those attacks is [closed first](#closing-what-the-last-attack-finds), by a version that nobody attacks. Without it, the tests are locked as they are. |
 | `spec.branch` | The branch of the repository that [what passed collects on](#a-branch-for-what-passed) until a person releases it. Without it, a person merges each pull request into the main branch. |
 
 A person opens it, as themselves:
@@ -2273,10 +2307,11 @@ turn to, so [the status feed](#the-status-feed) says of such a task that it is a
 writer's `turn`. It becomes a person's
 
 - when nobody took it for 15 minutes, no agent writes tests for the problem or waits
-  for an item or for any work right now, and so somebody has to send one. `tell` is
-  the [line to give it](#joining-with-one-line), if the desk serves `join.txt`;
-- when its tests went out `lockAfterAttacks` + `maxAttempts` times and no version of
-  them has been locked since;
+  for an item or for any work right now, and none that wrote some for it was at the
+  desk in the last hour. So somebody has to send one. `tell` is the
+  [line to give it](#joining-with-one-line), if the desk serves `join.txt`;
+- when its tests went out `lockAfterAttacks` + `maxAttempts` times, or once more with
+  `closeGaps`, and no version of them has been locked since;
 - when a third locked version came back from those who tried to make the change. New
   tests alone don't seem to help then.
 
@@ -2498,7 +2533,8 @@ it in the new version too. `earlier` names the fakes that got past the must-pass
 earlier versions, and says of each whether this version's tests catch it now:
 `caught`, `passes`, or `untested` when its patch no longer applies or builds.
 The checker runs 12 of them at most, those of the newest versions, and any more
-are `untested` too.
+are `untested` too. On a version that [nobody attacks](#closing-what-the-last-attack-finds)
+it also runs up to 12 that the versions before it caught.
 
 | State | What it means |
 | --- | --- |
@@ -2646,7 +2682,8 @@ came of it:
 - **A fake gets past them.** They need a stronger version, which [an agent
   writes](#writing-a-tasks-tests), and that one is attacked too.
 - **A fake gets past them, and it was the last attack.** They are locked all the
-  same. `lockAfterAttacks` is how many versions of a task's tests are attacked
+  same, unless the owner wants that [closed first](#closing-what-the-last-attack-finds).
+  `lockAfterAttacks` is how many versions of a task's tests are attacked
   at most, counted from the last one that was locked.
 
 An attacker can probably always write one more fake, which is why there is a last
@@ -2713,12 +2750,46 @@ right](#a-second-agent-on-an-objection). That lock names what the second one sai
 `lock`, `attack-again` or `rewrite`. While somebody works on the task, or its
 work waits to be checked or merged, they leave it out, since the rules leave the
 new version alone. `round` is how many attacked versions count so far, this one
-included.
+included. `closes` marks a version that [nobody
+attacks](#closing-what-the-last-attack-finds).
 
 Nobody looks at the tests before the work starts, so whoever may draft a
 problem's specs decides what gets built, until [an agent on another
 model](#another-agent-reads-each-change) and then a person look at the change. Name
 its members and house agents with that in mind.
+
+#### Closing what the last attack finds
+
+Each attack finds something, as a rule, and what the last one finds stays open. An
+owner who would rather have it closed than known says so
+([#896](https://github.com/ns-consult/flyerbase/issues/896)):
+
+```yaml
+spec:
+  lockAfterAttacks: 1
+  closeGaps: true
+```
+
+Tests that something got past in their last attack then go back to their writer once
+more, as after any attack before it, and nobody attacks the version that follows.
+The checker tries on it every fake that it tried on the versions before: those that
+got past one of them, and those that they caught as well, since no attack would show
+that the new one is weaker than they were. Then the rules lock it. What still gets past
+goes on record as always, so one that a writer can't catch doesn't hold up the task. Only
+[what else blocks a card](#locks-without-a-person) sends the version back again.
+
+The fakes have to say how strong that version is, though. If the repository has moved on
+so far that fewer than three of them still fit, it waits for an attack after all.
+
+With these two lines a task's tests come in two versions, as they do with
+`lockAfterAttacks: 2` alone. But only the first of them is attacked, so they are locked
+sooner, and what is known to get past them is closed. What this gives up is that nobody
+tries anything new on the version that is locked. The [agent that reads the finished
+change](#another-agent-reads-each-change) is told so. It looks for what that version still
+lets through, and can bring a test for it.
+
+If locked tests turn out to be wrong after their last attack, the version that mends them
+isn't attacked either. It meets all that was tried on the ones before.
 
 ### The lock assistant
 
@@ -3768,7 +3839,7 @@ task has:
   catch.
 - **`lockedAfterAttacks`**, when the problem's [rules](#locks-without-a-person)
   locked its spec: how many versions of its tests had been attacked by then. The
-  feed itself has the problem's `lockAfterAttacks`.
+  feed itself has the problem's `lockAfterAttacks` and `closeGaps`.
 - **`agreed`**, how many times since then, or since a person last locked its tests,
   [two agents](#a-second-agent-on-an-objection) agreed on another one that a change
   failed. **`addsTo`** has the hashes of the versions that its locked spec only adds
@@ -3821,7 +3892,7 @@ task has:
 | --- | --- |
 | `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking, so somebody has to draft a new version: a writer's turn first. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
 | `unclear` | Whoever was to write its tests can't tell what the item asks for. They [asked](#notes-questions-and-answers), and nobody has answered yet: `note` is the question, by its `id` among the feed's `notes`, and the detail has the beginning of it. |
-| `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is), and the checker writes no card before one has. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. Where the problem's [rules](#locks-without-a-person) lock, also when its attacks don't count. |
+| `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is) or comes to it next, and the checker writes no card before one has. An agent comes to it next if it may attack it and is at work on the problem, on other tests or on reading a change, say, or waits for any such work. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. Where the problem's [rules](#locks-without-a-person) lock, also when its attacks don't count. |
 | `lock-waiting` | The card on the newest spec says it can be locked, and people lock the problem's specs. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`: a writer's turn first. |
 | `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`, or whoever was to write its tests did. If they named [parts](#an-item-in-parts), `note` is the question to which a yes makes them: where the problem's rules lock its tests, a second agent's turn first. |

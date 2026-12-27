@@ -603,7 +603,7 @@ func TestDeskLocksByRules(t *testing.T) {
 		t.Fatalf("the checker tries what got past the first tests, though nobody sent it again:\n%s", out)
 	}
 	locks(0)
-	if out := p.must("review", "-problem", "app", "-config", attacker); !strings.Contains(out, "Attacked before: ") {
+	if out := p.must("review", "-problem", "app", "-config", attacker); !strings.Contains(out, "Why another attack: ") {
 		t.Fatalf("the same tests again:\n%s", out)
 	}
 	p.attack(attacker, "n + 4", "-n")

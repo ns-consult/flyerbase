@@ -206,6 +206,7 @@ turns() { # turns PROGRAM SERVICEACCOUNT MANIFESTS
 }
 turns flyerbase-checker flyerbase-checker "$CK"
 [ "$(grep -cF 'readOnlyRootFilesystem: true' <<<"$CK")" = 2 ] || { echo "the checker and its executor pods need read-only roots" >&2; exit 1; }
+grep -A3 -F 'name: FLYERBASE_CHECK_MEMORY' <<<"$CK" | grep -qF 'resource: limits.memory' || { echo "the executor pods aren't told how much memory they have" >&2; exit 1; }
 # Turning the checker on keeps no executor pod waiting unless warmPool says.
 pool() { awk 'BEGIN { RS = "\n---\n" } /kind: SandboxWarmPool/ && /name: demo-dev-checker\n/'; }
 grep -qF 'replicas: 0' <<<"$(pool <<<"$CK")" || { echo "the checker's warm pool isn't empty by default" >&2; exit 1; }

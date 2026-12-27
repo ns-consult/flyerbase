@@ -51,8 +51,10 @@ type ToRead struct {
 	brief  Brief
 	change Change
 	// fakes are the wrong fixes that its tests were known to let through when
-	// they were locked.
-	fakes []FakePatch
+	// they were locked, and unattacked says that nobody attacked the version of
+	// them that it passed, which only followed the last attack.
+	fakes      []FakePatch
+	unattacked bool
 }
 
 // What the checker made of the tests that an agent brought with its objection to
@@ -300,6 +302,11 @@ func (d *Desk) ReadNext(ctx context.Context, as Client, a Assistant, problemID s
 			out.fakes, _ = fakePatches(card.body.Acceptable(), b.fakesOf)
 		}
 	}
+	for _, ts := range tasks {
+		if ts.Task == c.Task {
+			out.unattacked = b.follows(b.specs[ts.Spec])
+		}
+	}
 	return out, nil
 }
 
@@ -375,6 +382,9 @@ func (r ToRead) Render() string {
 		}
 		line("Known gap", "its tests let wrong fixes through: "+strings.Join(names, ", ")+". Those that can be shown come after the tests")
 		line("Why its tests were locked all the same", indent(c.Gap.Why))
+	}
+	if r.unattacked {
+		line("Not attacked", "its tests were written once more after the last attack on them, and nobody tried to get anything past this version. So ask what it would still let through, and whether this change is such a fix")
 	}
 	fmt.Fprintf(&w, "\nSpec file (%s):\n%s", SpecFile, b.Body)
 	if !strings.HasSuffix(b.Body, "\n") {

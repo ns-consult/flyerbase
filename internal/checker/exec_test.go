@@ -121,8 +121,19 @@ func TestExecRefusesBadRequests(t *testing.T) {
 		"gates with skipped tests": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Skipped: []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDoubleZero"}}}}),
 			"only the rerun phase takes skipped tests"},
 		"gates that know what skips": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", SkipAnyway: []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDoubleZero"}}}}),
+			"only the fake and the rerun phase take tests that skip anyway"},
+		"a fake without its patch": {[]entry{{name: entryJob, body: jobJSON(t, request{Phase: PhaseFake, Base: base, Spec: "spec/task.yaml"})}, ok[1], ok[3]},
+			"the fake phase needs hand-in.patch"},
+		"a fake with a holdout": {append(job(request{Phase: PhaseFake, Base: base, Spec: "spec/task.yaml"}), entry{name: "holdout/holdout.yaml"}),
+			"the fake phase runs without the holdout"},
+		"a fake without its second run": {job(request{Phase: PhaseFake, Base: base, Spec: "spec/task.yaml", RerunApart: true}),
+			"only the gates phase leaves the second run out"},
+		"a fake's pull request": {job(request{Phase: PhaseFake, Base: base, Spec: "spec/task.yaml", PullRequest: true}),
+			"only the gates phase takes a pull request"},
+		"a fake with skipped tests": {job(request{Phase: PhaseFake, Base: base, Spec: "spec/task.yaml", Skipped: []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDoubleZero"}}}}),
 			"only the rerun phase takes skipped tests"},
-		"gates with runs": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Runs: 3}), "only the spec phase takes runs"},
+		"a fake with runs": {job(request{Phase: PhaseFake, Base: base, Spec: "spec/task.yaml", Runs: 3}), "only the spec phase takes runs"},
+		"gates with runs":  {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Runs: 3}), "only the spec phase takes runs"},
 		"a hidden run without a hand-in": {[]entry{{name: entryJob, body: holdoutJob}, ok[1], ok[3], {name: "holdout/holdout.yaml"}},
 			"the holdout phase needs hand-in.patch"},
 		"a spec check with a hand-in": {append([]entry{{name: entryJob, body: specJob}}, ok[1:]...), "the spec phase checks no hand-in"},
@@ -226,6 +237,17 @@ func TestExecErrors(t *testing.T) {
 	}
 	if status, res := run(second, pack, files); status != http.StatusOK || res.Rerun == nil || !res.Rerun.Passed || res.Rerun.Base != r.Base || res.Verdict != nil {
 		t.Fatalf("the second run: %d %+v", status, res)
+	}
+	// A fake gets all of it from one pod. A checker from before that phase checks it in the
+	// two above, and says in the second one too what skips on the base.
+	fake := gates
+	fake.Phase, fake.SkipAnyway = PhaseFake, []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDatabase"}}}
+	if status, res := run(fake, pack, files); status != http.StatusOK || res.Verdict == nil || !res.Verdict.Passed || last(res.Verdict) != problems.GateRerun || res.Rerun != nil {
+		t.Fatalf("a fake: %d %+v", status, res)
+	}
+	second.SkipAnyway = fake.SkipAnyway
+	if status, res := run(second, pack, files); status != http.StatusOK || res.Rerun == nil || !res.Rerun.Passed {
+		t.Fatalf("a fake's second run: %d %+v", status, res)
 	}
 	third := gates
 	third.Phase = PhaseCoverage

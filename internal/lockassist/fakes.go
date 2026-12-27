@@ -191,6 +191,10 @@ func became(tried []attempt) string {
 		case unusable:
 			fmt.Fprintf(&w, "couldn't be used: %v\n", x.err)
 		case untested:
+			if x.verdict.Unfinished {
+				fmt.Fprintf(&w, "never got to the end of its check: %s\n", clip(x.check.Detail, 1000))
+				break
+			}
 			if x.check.Gate == problems.GateMustPass {
 				w.WriteString("doesn't compile.\n")
 				for _, g := range x.verdict.Gates {

@@ -82,8 +82,10 @@ type Review struct {
 	// LockAfterAttacks is set where the problem's rules lock the spec, and
 	// says after how many attacks they do so at the latest. Round is which of
 	// those this one is, if it counts, and Again, on a spec that was attacked
-	// before, why that attack didn't.
+	// before, why that attack didn't, or why one that nobody was to attack needs
+	// it all the same.
 	LockAfterAttacks int    `json:"lockAfterAttacks,omitempty"`
+	CloseGaps        bool   `json:"closeGaps,omitempty"`
 	Round            int    `json:"round,omitempty"`
 	Again            string `json:"again,omitempty"`
 	// Waiting is how many specs wait for an attack, this one included.
@@ -226,8 +228,12 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 	}
 	if b.lockAfter > 0 {
 		now := b.ruling(listed)
-		r.LockAfterAttacks, r.Round = b.lockAfter, now.round+1
-		if now.say == RulesAttack {
+		r.LockAfterAttacks, r.CloseGaps, r.Round = b.lockAfter, b.closeGaps, now.round+1
+		switch {
+		case now.say != RulesAttack:
+		case b.follows(listed):
+			r.Again = "Nobody was to attack this version, since it follows the last attack on its task's tests. But " + b.untold(now.card) + "."
+		default:
 			r.Again = "The problem's rules don't count the attack that it had: " + b.lacks(now.card) + "."
 			if fakes := now.card.notRun(); fakes != "" {
 				r.Again += " Those that didn't run: " + fakes
@@ -238,7 +244,8 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 }
 
 // maxEarlier is how many fakes of a spec's earlier versions its review gives
-// and its card runs, those of the newest version first.
+// and its card runs, those of the newest version first. The card of a version
+// that nobody attacks runs as many again of those that they caught.
 const maxEarlier = 2 * problems.MaxAttackFakes
 
 // past lists the fakes that some versions of a spec let through, the first
@@ -272,12 +279,42 @@ func (b *board) past(versions []dataapi.Doc) []problems.FakeCheck {
 	return out
 }
 
-// toCatch reads the fakes that the version of a spec after these has to catch,
-// because they didn't. An attack that doesn't hold together gives none, so that
-// it can't hold up every later version of its spec.
-func (b *board) toCatch(versions []dataapi.Doc, read readAttack) ([]FakePatch, error) {
-	var out []FakePatch
+// caught lists the fakes that got past none of some versions of a spec, though the
+// checker tried them on one, as the newest card on each says: the first version's
+// first. The same patch comes once.
+func (b *board) caught(versions []dataapi.Doc) []problems.FakeCheck {
+	seen := map[string]bool{}
 	for _, f := range b.past(versions) {
+		seen[f.Patch] = true
+	}
+	var out []problems.FakeCheck
+	for _, s := range versions {
+		cs := b.cards[lastSegment(s.Path)]
+		if len(cs) == 0 {
+			continue
+		}
+		for _, f := range cs[0].body.Fakes {
+			if !f.Untested && !seen[f.Patch] {
+				seen[f.Patch] = true
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// toCatch reads the fakes that the version of a spec after these has to catch,
+// because they didn't.
+func (b *board) toCatch(versions []dataapi.Doc, read readAttack) ([]FakePatch, error) {
+	return earlierPatches(b.past(versions), read)
+}
+
+// earlierPatches reads the patches of some fakes, of maxEarlier at most. An attack
+// that doesn't hold together gives none, so that it can't hold up every later version
+// of its spec.
+func earlierPatches(fakes []problems.FakeCheck, read readAttack) ([]FakePatch, error) {
+	var out []FakePatch
+	for _, f := range fakes {
 		got, err := fakePatches([]problems.FakeCheck{f}, read)
 		if err != nil && !errors.Is(err, problems.ErrAttack) {
 			return nil, err
@@ -293,8 +330,15 @@ func (b *board) toCatch(versions []dataapi.Doc, read readAttack) ([]FakePatch, e
 // attacks on it: the ones it has to catch. An attacker needn't send them
 // again, and one that leaves them out can't hide that they still get past.
 // Where a spec only adds tests to a version, what that one catches is settled.
+// Where nobody attacks a spec, its card also runs what the versions before it
+// caught: nothing else would show that it is weaker than they were.
 func (b *board) toRun(spec dataapi.Doc) []FakePatch {
-	out, _ := b.toCatch(b.before(spec), b.fakesOf) // which fails only for an attack that doesn't hold together
+	before := b.before(spec)
+	out, _ := b.toCatch(before, b.fakesOf) // which fails only for an attack that doesn't hold together
+	if b.follows(spec) {
+		more, _ := earlierPatches(b.caught(before), b.fakesOf)
+		out = append(out, more...)
+	}
 	caught := b.stillCaught(spec)
 	return slices.DeleteFunc(out, func(f FakePatch) bool { return caught[f.SHA256] != "" })
 }
@@ -380,6 +424,8 @@ func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, sp
 		return problems.AttackRecord{}, fmt.Errorf("spec %s is locked already", specID)
 	case lastSegment(b.newest[task].Path) != specID:
 		return problems.AttackRecord{}, fmt.Errorf("spec %s isn't the newest version of task %s: ask desk_review_next again", specID, task)
+	case b.closes(b.newest[task]):
+		return problems.AttackRecord{}, fmt.Errorf("nobody attacks spec %s any more: it follows the last attack on task %s's tests, and the problem's rules lock it once the checker has tried on it what the versions before were tried with. Ask desk_review_next again", specID, task)
 	case len(mine) > 0 && !b.wantsAttack(b.newest[task]):
 		return problems.AttackRecord{}, again
 	}
@@ -479,10 +525,17 @@ func (r Review) Render() string {
 	line("Writer's model", strings.TrimSpace(firstNonEmpty(r.WriterModel, "none recorded")+" "+familyText(r.WriterFamily)))
 	line("Your model's family", firstNonEmpty(r.Family, "not known"))
 	if n := r.LockAfterAttacks; n > 0 {
-		line("Locks", fmt.Sprintf("no person locks these tests. The problem's rules do, once an attack finds nothing that gets past them, or after %s whatever still does. This is attack %d, and it counts once %d new fakes ran",
-			attacksWord(n), r.Round, MinFakes))
+		then, last := "whatever still does", ""
+		if r.CloseGaps {
+			then = "the version that follows, which nobody attacks"
+			if r.Round >= n {
+				last = ". It is the last one: what you don't find stays open"
+			}
+		}
+		line("Locks", fmt.Sprintf("no person locks these tests. The problem's rules do, once an attack finds nothing that gets past them, or after %s %s. This is attack %d, and it counts once %d new fakes ran%s",
+			attacksWord(n), then, r.Round, MinFakes, last))
 	}
-	line("Attacked before", r.Again)
+	line("Why another attack", r.Again)
 	if r.Branch != "" {
 		line("Branch", r.Branch+". The checker tries your fakes on its newest commit, so write them against that: it has what passed on this problem so far, ahead of the main branch")
 	}

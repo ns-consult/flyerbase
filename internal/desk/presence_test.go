@@ -156,6 +156,49 @@ func TestAttackedSpecNeedsNobody(t *testing.T) {
 	t2(NeedsAttack)
 }
 
+// Tests that wait for an attack need nobody either while an agent that may attack them is at
+// work on the problem: the desk gives it those next, or once it is through with the ones that
+// waited longer.
+func TestAttackComesByItself(t *testing.T) {
+	w := autoWorld(t)
+	ctx := context.Background()
+	w.draft("a1", "one")
+	w.draft("a2", "two")
+	claude, soon := oliviasClaude.caller(), func() time.Time { return w.now().Add(time.Hour) }
+	mystery := Caller{Agent: "client:mystery:bob", Person: "bob", Model: "model-7"}
+	needs := func(when, task, want string) {
+		t.Helper()
+		ts, _ := w.auto(task)
+		if reasons(ts) != want {
+			t.Fatalf("%s, %s needs %q, want %q", when, task, reasons(ts), want)
+		}
+	}
+	w.clock = w.logged("specs/two").Add(AttackWithin)
+	needs("with nobody there", "a2", NeedsAttack)
+
+	w.desk.Visited(ctx, codex.caller(), "auto", Visit{Did: DidTakeTests, Task: "a1", Spec: "one"})
+	needs("while codex attacks it", "a1", "")
+	needs("while codex attacks others", "a2", "")
+	w.advance(QuietAttack + time.Second)
+	needs("once codex is gone", "a2", NeedsAttack)
+	for _, v := range []Visit{{Did: DidTakeChange, Task: "a1", Handin: "h"}, {Did: DidTakeProof, Task: "a1", Spec: "one"}, {Did: DidTakeSplit, Task: "a1"},
+		{Did: DidFindNoTests, Until: soon()}, {Did: DidFindNoWork, Until: soon()}} {
+		w.desk.Visited(ctx, codex.caller(), "auto", v)
+		needs("when codex "+v.Did, "a2", "")
+	}
+	// These look for something else, or for nothing.
+	for _, v := range []Visit{{Did: DidFindNoTask, Until: soon()}, {Did: DidFindNoItem, Until: soon()}, {Did: DidAttack, Task: "a1", Spec: "one"}} {
+		w.desk.Visited(ctx, codex.caller(), "auto", v)
+		needs("when codex "+v.Did, "a2", NeedsAttack)
+	}
+
+	// Nor does one help whose attack the desk wouldn't take, or the rules wouldn't count.
+	w.desk.Visited(ctx, claude, "auto", Visit{Did: DidFindNoWork, Until: soon()})
+	needs("while one of the writer's family waits", "a2", NeedsAttack)
+	w.desk.Visited(ctx, mystery, "auto", Visit{Did: DidFindNoWork, Until: soon()})
+	needs("while one waits whose family nobody knows", "a2", NeedsAttack)
+}
+
 func TestPresenceDoing(t *testing.T) {
 	now := time.Date(2026, 12, 24, 14, 0, 0, 0, time.UTC)
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }

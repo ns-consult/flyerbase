@@ -6,6 +6,10 @@
 // second run or of the hidden tests, or a spec's card. The pod is the
 // isolation boundary: it has no network and no credentials, and it is
 // discarded after one phase.
+//
+// $FLYERBASE_CHECK_MEMORY is how much memory the pod has, in bytes. Each program in it
+// may use up to three quarters of that, so a test whose program takes ever more
+// memory fails, where the pod would have gone and its check with it.
 package main
 
 import (
@@ -18,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -31,9 +36,14 @@ func main() {
 	}
 }
 
+// memoryEnv is the environment variable with the memory that the pod has, in bytes. It isn't a
+// flag, since an executor from before there was one would refuse that.
+const memoryEnv = "FLYERBASE_CHECK_MEMORY"
+
 type config struct {
 	addr, dir, warmCache, goCache string
 	maxJob                        int64
+	memory                        uint64
 }
 
 func parse(args []string) (config, error) {
@@ -60,7 +70,28 @@ func parse(args []string) (config, error) {
 	if c.maxJob <= 0 {
 		return c, fmt.Errorf("-max-job %d: want a positive size", c.maxJob)
 	}
+	if v := os.Getenv(memoryEnv); v != "" {
+		var err error
+		if c.memory, err = strconv.ParseUint(v, 10, 63); err != nil || c.memory == 0 {
+			return c, fmt.Errorf("%s=%q: want a number of bytes", memoryEnv, v)
+		}
+	}
 	return c, nil
+}
+
+const (
+	// reserved is how much of its address space a Go program sets aside at its start and mostly
+	// never uses, some 700 MB. The limit counts that too.
+	reserved = 768 << 20
+	// mostFile is how large a file in the pod may get. The largest that a check has is its
+	// base's pack, which came with the request.
+	mostFile = 2 * checker.DefaultMaxJob
+)
+
+// limits are what each program in the pod may use, by the memory that the pod has. The rest of
+// that is for the others there.
+func (c config) limits() (space, file uint64) {
+	return c.memory/4*3 + reserved, uint64(max(mostFile, 2*c.maxJob))
 }
 
 func run(args []string) error {
@@ -70,6 +101,11 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if c.memory > 0 {
+		if err := hold(c.limits()); err != nil { // the checks work without
+			slog.Warn("what each program may use has no limit", "err", err)
+		}
+	}
 	e := &checker.Exec{Dir: c.dir, MaxJob: c.maxJob, WarmCache: c.warmCache, GoCache: c.goCache}
 	// No read or write timeout beyond the header: a check lasts as long as
 	// its spec's timeout and the build allow.

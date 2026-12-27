@@ -108,7 +108,7 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 	}
 	locks := "a person locks each task's tests"
 	if s.LockAfterAttacks != nil {
-		locks = "no person has to lock a task's tests: the problem's rules do, " + rulesWhen(int(*s.LockAfterAttacks))
+		locks = "no person has to lock a task's tests: the problem's rules do, " + rulesWhen(int(*s.LockAfterAttacks), s.CloseGaps)
 	}
 	budget := limit(s.Budget, "no limit on the tokens that the work on it takes", " tokens for all the work on it")
 	if _, span := problems.BudgetSpan(s.BudgetPer); span != "" {
@@ -131,7 +131,8 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 		{"budget", "budget", budget},
 		{"lockAfterAttacks", "locks", locks},
 	} {
-		if o.New || slices.Contains(o.Changed, f.field) || f.field == "budget" && slices.Contains(o.Changed, "budgetPer") {
+		with := map[string]string{"budget": "budgetPer", "lockAfterAttacks": "closeGaps"}[f.field] // said in one line
+		if o.New || slices.Contains(o.Changed, f.field) || with != "" && slices.Contains(o.Changed, with) {
 			_, _ = fmt.Fprintf(tw, "  %s\t%s\n", f.say, printable(f.value, false))
 		}
 	}

@@ -123,12 +123,53 @@ func (c Checker) secondRun(ctx context.Context, in Input, skipped []PackageTests
 	if err != nil {
 		return nil, err
 	}
-	wrong, detail, err := o.differs(in.Spec, skipped, newly)
+	wrong, detail, err := o.differs(o.allTests(in.Spec), skipped, newly)
 	if err != nil {
 		return nil, err
 	}
 	return &RerunReport{Task: in.Spec.Metadata.Name, Problem: in.Spec.Spec.Problem, Spec: in.Spec.SHA256, Patch: patchSHA(patch), Base: base,
 		Passed: detail == "", Tests: wrong, Detail: detail}, nil
+}
+
+// judgeRest adds the gates that a fake's verdict still lacks once it got past the
+// must-pass tests by themselves. o is a run of all tests that made each fail as
+// its last step.
+//
+// First comes what a must-pass test makes of the fake now, and didn't before: then
+// those catch it by luck, or only in company, and what the other tests do has no
+// say. A result that no test gave comes first too. Then come the other tests, and
+// last a must-pass test that didn't get to its end, for which none of those is to
+// blame, and the tests that skip only with the fake.
+func (c Checker) judgeRest(ctx context.Context, in Input, v *Verdict, o outcome, tmp string, genv goEnvVars) error {
+	musts, first := o.mustTests(in.Spec), map[string][]string{}
+	for ip, names := range o.allTests(in.Spec) {
+		for _, name := range names {
+			result, _ := o.result(o.run.pkgs[ip], name)
+			ended := result == "fail" || result == "skip" || result == "build-failed"
+			if result == resultForged || ended && slices.Contains(musts[ip], name) {
+				first[ip] = append(first[ip], name)
+			}
+		}
+	}
+	wrong, detail, err := o.differs(first, nil, nil)
+	if err != nil {
+		return err
+	}
+	if detail == "" {
+		o.judgeOthers(in.Spec, v)
+		if !v.Passed {
+			return nil
+		}
+		newly, err := c.newlySkipped(ctx, in, v.Skipped, v.Base, tmp, genv)
+		if err != nil {
+			return err
+		}
+		if wrong, detail, err = o.differs(musts, nil, newly); err != nil {
+			return err
+		}
+	}
+	v.setRerun(&RerunReport{Passed: detail == "", Tests: wrong, Detail: detail})
+	return nil
 }
 
 // newlySkipped are those of the tests that skipped with the hand-in, which
@@ -186,7 +227,7 @@ func (c Checker) newlySkipped(ctx context.Context, in Input, skipped []PackageTe
 	if len(look) == 0 {
 		return nil, nil
 	}
-	o, err := c.runTests(ctx, work, dir, genv, testsToRun{pkgs: pkgs, timeout: in.Spec.Timeout, run: onlyTests(tops)})
+	o, err := c.runTests(ctx, work, dir, genv, testsToRun{pkgs: pkgs, timeout: in.Spec.Timeout, only: tops})
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +250,20 @@ func notAmong(tests, known []PackageTests) []PackageTests {
 		names := slices.DeleteFunc(slices.Clone(t.Tests), func(name string) bool { return has[t.Package+" "+name] })
 		if len(names) > 0 {
 			out = append(out, PackageTests{Package: t.Package, Tests: names})
+		}
+	}
+	return out
+}
+
+// topTests are the top-level tests among these, each once. A subtest runs with
+// the test that it is in.
+func topTests(tests []PackageTests) []string {
+	var out []string
+	for _, t := range tests {
+		for _, name := range t.Tests {
+			if top, _, _ := strings.Cut(name, "/"); !slices.Contains(out, top) {
+				out = append(out, top)
+			}
 		}
 	}
 	return out
@@ -255,29 +310,15 @@ func (c Checker) checkoutAgain(ctx context.Context, spec Loaded, repo, base stri
 	return work, remove, nil
 }
 
-// differs lists the tests that a hand-in passed the first time and not the
-// second, and those that newly skip with it, with why. o is the second run,
-// so each test the packages declare had to get to its last step without a
-// failure, and without a skip unless skipped, from the first run, names it.
-// When go ran no package, or no longer builds one, that is an error: the
-// hand-in is the same that built the first time.
-func (o outcome) differs(spec Loaded, skipped []PackageTests, newly []TestResult) (wrong []TestResult, detail string, err error) {
+// differs lists those of tests, by import path, that a hand-in passed the first
+// time and not the second, and those that newly skip with it, with why. o is the
+// second run, so each of tests had to get to its last step without a failure, and
+// without a skip unless skipped, from the first run, names it. When go ran no
+// package, or no longer builds one of theirs, that is an error: the hand-in is the
+// same that built the first time.
+func (o outcome) differs(tests map[string][]string, skipped []PackageTests, newly []TestResult) (wrong []TestResult, detail string, err error) {
 	if len(o.run.pkgs) == 0 {
 		return nil, "", fmt.Errorf("go test ran no package the second time: %s", strings.TrimSpace(o.stderr))
-	}
-	tests, must := map[string][]string{}, map[string]bool{}
-	for _, m := range spec.Spec.Tests.MustPass {
-		ip := importPath(o.mod, m.Package)
-		for _, name := range m.Tests {
-			tests[ip], must[ip+" "+name] = append(tests[ip], name), true
-		}
-	}
-	for ip, names := range o.declared {
-		for _, name := range names {
-			if !must[ip+" "+name] {
-				tests[ip] = append(tests[ip], name)
-			}
-		}
 	}
 	before := map[string]bool{} // skipped the first time
 	for _, s := range skipped {

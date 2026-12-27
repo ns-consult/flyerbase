@@ -49,9 +49,7 @@ const hasField = (text, field) => new RegExp(`^  ${field}:`, "m").test(text);
 function changeText(text, field) {
   const v = valueIn(text, field), n = Number(v), gone = !hasField(text, field), num = !gone && n > 0;
   switch (field) {
-    case "lockAfterAttacks":
-      if (gone) return "People lock the tests again. The rules no longer do.";
-      return num ? `Nobody has to lock tests any more. The problem's rules lock them once an attack finds nothing that gets past them, or after ${n} attacked version${n === 1 ? "" : "s"} at most, whatever still does.` : "The rules for locking tests change.";
+    case "lockAfterAttacks": case "closeGaps": return lockChange(text);
     case "branch": return gone ? "What passes no longer collects on a branch of its own: a person merges each pull request." : v ? `What passes collects on the branch ${v} by itself, and goes to the main branch in releases.` : "The branch for finished work changes.";
     case "budget": case "budgetPer": return budgetChange(text);
     case "maxAttempts": return num ? `A task needs a person after ${n} failed tr${n === 1 ? "y" : "ies"}.` : "The number of tries for a task changes.";
@@ -62,6 +60,16 @@ function changeText(text, field) {
     case "description": return "The description changes.";
     default: return `${field} changes.`;
   }
+}
+
+// lockChange says in one line when the rules lock tests, whichever of the two settings
+// for that changes.
+function lockChange(text) {
+  const n = Number(valueIn(text, "lockAfterAttacks"));
+  if (!hasField(text, "lockAfterAttacks")) return "People lock the tests again. The rules no longer do.";
+  if (!(n > 0)) return "The rules for locking tests change.";
+  const then = valueIn(text, "closeGaps") === "true" ? "the version that follows, which nobody attacks" : "whatever still does";
+  return `Nobody has to lock tests any more. The problem's rules lock them once an attack finds nothing that gets past them, or after ${n} attacked version${n === 1 ? "" : "s"} at most, ${then}.`;
 }
 
 // budgetChange says the budget and how often it renews in one line, whichever of them
@@ -92,7 +100,7 @@ function fileBox() {
   return el("section", { class: "card filenews" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "The problem's file has changed" }), el("span", { class: "muted", text: "only you, its owner, see this" })),
       el("button", { class: "btn pri", type: "button", disabled: f.busy, text: f.busy ? "Applying…" : "Apply the changes", onclick: go })),
-    el("ul", {}, f.changed.filter((c) => c !== "budgetPer" || !f.changed.includes("budget")).map((c) => el("li", { text: changeText(f.text, c) }))),
+    el("ul", {}, f.changed.filter((c) => !f.changed.includes({ budgetPer: "budget", closeGaps: "lockAfterAttacks" }[c])).map((c) => el("li", { text: changeText(f.text, c) }))),
     f.error ? el("div", { class: "banner err", role: "alert", text: f.error }) : null,
     el("span", { class: "muted" }, "From ", safeLink(f.url, "problem.yaml"), ". Its members and lockers stay as they are."));
 }

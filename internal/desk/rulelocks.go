@@ -20,7 +20,10 @@ import (
 // attack counts for that once MinFakes of its fakes ran that no version of
 // the tests had been tried with before, written by an agent on another model
 // than the tests' writer. Until the last attack, a fake that gets past the
-// tests sends them back to their writer. The rules lock tests and what those
+// tests sends them back to their writer. Where the owner wants its gaps closed
+// (#896), so does one that gets past them in the last attack, and nobody attacks
+// the version that follows: the rules lock it once the checker has tried on it
+// what it tried on the ones before. The rules lock tests and what those
 // read, and nothing else: nobody reads what they lock before it gets into the
 // repository. The lock is in nobody's name, and anyone who may lock the
 // problem's specs can still lock one themselves.
@@ -39,8 +42,9 @@ const (
 const (
 	// RulesLock: they lock it.
 	RulesLock = "lock"
-	// RulesAttack: nothing got past its tests, but its attacks don't count,
-	// so it needs another.
+	// RulesAttack: nothing got past its tests, but its attacks don't count, or
+	// too little could be tried on one that nobody was to attack. So it needs
+	// another attack.
 	RulesAttack = "attack-again"
 	// RulesRewrite: it goes back to its writer, for a new version.
 	RulesRewrite = "rewrite"
@@ -57,6 +61,8 @@ type ruling struct {
 	// counts, this one included, as the board counts them.
 	round int
 	card  card
+	// closes says that it is a version that nobody attacks (closes).
+	closes bool
 	// extra are the files that keep them from locking it: neither Go tests nor
 	// in a testdata directory.
 	extra []string
@@ -65,7 +71,7 @@ type ruling struct {
 func (b *board) ruling(spec dataapi.Doc) ruling {
 	id := lastSegment(spec.Path)
 	cs := b.cards[id]
-	r := ruling{round: b.round(spec)}
+	r := ruling{round: b.round(spec), closes: b.closes(spec)}
 	if len(cs) == 0 || b.misses(cs[0]) != "" {
 		return r
 	}
@@ -76,9 +82,11 @@ func (b *board) ruling(spec dataapi.Doc) ruling {
 	r.card, r.extra = cs[0], extra
 	counts := b.newFakes(r.card) >= MinFakes
 	switch {
-	case len(r.extra) > 0:
+	case len(r.extra) > 0, !r.card.lockable && len(r.card.acceptable) == 0:
 		r.say = RulesRewrite
-	case !r.card.lockable && (len(r.card.acceptable) == 0 || !counts || r.round < b.lockAfter):
+	case r.closes: // whatever still gets past it
+		r.say = RulesLock
+	case !r.card.lockable && (!counts || r.round < b.lockAfter || b.closeGaps):
 		r.say = RulesRewrite
 	case counts:
 		r.say = RulesLock
@@ -161,16 +169,70 @@ func (b *board) round(spec dataapi.Doc) int {
 // nextFrom is the count that the version after a spec goes on from. A spec that was
 // locked was good enough, so what comes after it starts anew. But if an agent that
 // had the task called it wrong, the next version mends it: the attacks that it had
-// still say how strong the tests are, and only the last one is due again.
+// still say how strong the tests are, and only the last one is due again. Not even
+// that is where the version after the last one closes the gaps, since the checker
+// tries all that those attacks brought on it.
 func (b *board) nextFrom(spec dataapi.Doc) int {
 	n := b.round(spec)
 	switch {
 	case len(b.locked[lastSegment(spec.Path)]) == 0:
 		return n
+	case b.wrong[str(spec.Data, "hash")] && b.closeGaps:
+		return n
 	case b.wrong[str(spec.Data, "hash")]:
 		return min(n, max(b.lockAfter-1, 0))
 	}
 	return 0
+}
+
+// closes says that nobody attacks a spec, because it follows the last attack on its
+// task's tests. But where its card can't say how strong it is, since the repository has
+// moved on so far that hardly any fake of the attacks before still fits, it waits for an
+// attack after all.
+func (b *board) closes(spec dataapi.Doc) bool {
+	if !b.follows(spec) {
+		return false
+	}
+	cs := b.cards[lastSegment(spec.Path)]
+	return len(cs) == 0 || b.misses(cs[0]) != "" || b.told(cs[0]) >= MinFakes
+}
+
+// follows says that a spec without an attack of its own follows the last one on its
+// task's tests, on a problem whose owner wants the gaps closed that this one found.
+func (b *board) follows(spec dataapi.Doc) bool {
+	if !b.closeGaps || b.aside(spec) || len(b.attacks[lastSegment(spec.Path)]) > 0 {
+		return false
+	}
+	before := b.before(spec)
+	return len(before) > 0 && b.nextFrom(before[0]) >= b.lockAfter
+}
+
+// told is how many fakes a card says something of: that they get past its spec's tests,
+// or that they don't.
+func (b *board) told(c card) int {
+	n := 0
+	for _, now := range b.becameOf(c) {
+		if now != EarlierUntested {
+			n++
+		}
+	}
+	return n
+}
+
+// untold says why a spec that nobody was to attack needs it all the same, as the end of
+// a sentence.
+func (b *board) untold(c card) string {
+	n := "none"
+	if k := b.told(c); k > 0 {
+		n = fmt.Sprintf("only %d", k)
+	}
+	return n + " of the fakes of the attacks before it ran on it, so nothing says how strong it is"
+}
+
+// unattacked says that a spec has had no attack yet, and needs one before it can be
+// locked.
+func (b *board) unattacked(spec dataapi.Doc) bool {
+	return len(b.attacks[lastSegment(spec.Path)]) == 0 && !b.closes(spec)
 }
 
 // calledWrong notes which versions of a task's tests agents gave back as wrong.
@@ -253,9 +315,15 @@ func (c card) notRun() string {
 }
 
 // wantsAttack says that a spec nobody has locked waits for an attack: it has
-// had none, or the problem's rules count none of those it had.
+// had none, or the problem's rules count none of those it had. One that they send back
+// to its writer doesn't.
 func (b *board) wantsAttack(spec dataapi.Doc) bool {
-	return len(b.attacks[lastSegment(spec.Path)]) == 0 || b.lockAfter > 0 && b.ruling(spec).say == RulesAttack
+	if b.lockAfter > 0 {
+		if say := b.ruling(spec).say; say != "" {
+			return say == RulesAttack
+		}
+	}
+	return b.unattacked(spec)
 }
 
 // attacksBy are an agent's attacks on a spec.
@@ -369,6 +437,9 @@ func (d *Desk) lockAs(ctx context.Context, p problem, r ruling) error {
 	if !c.lockable {
 		data["accepted"] = anys(c.acceptable)
 		data["why"] = fmt.Sprintf("The problem's rules lock a task's tests after %s, whatever still gets past them.", attacksWord(p.lockAfter))
+		if r.closes {
+			data["why"] = fmt.Sprintf("The problem's rules lock the version of a task's tests that follows %s, whatever still gets past it.", attacksWord(p.lockAfter))
+		}
 	}
 	path := "locks/" + c.id + "-rules"
 	res, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: data})

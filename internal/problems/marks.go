@@ -95,10 +95,13 @@ func (m *marks) failing(f testFile) []byte {
 		at, drop int // where, and how many bytes to leave out there
 		text     string
 	}
-	flags, format, param := m.id+"flag", m.id+"fmt", m.id+"t"
+	flags, format, calls, param := m.id+"flag", m.id+"fmt", m.id+"runtime", m.id+"t"
 	imports := fmt.Sprintf("; import %s %q", flags, "flag")
 	if slices.ContainsFunc(f.tests, func(t testFunc) bool { return t.example != nil }) {
 		imports += fmt.Sprintf("; import %s %q", format, "fmt")
+	}
+	if slices.ContainsFunc(f.tests, func(t testFunc) bool { return t.example == nil }) {
+		imports += fmt.Sprintf("; import %s %q", calls, "runtime")
 	}
 	var edits []edit
 	for _, t := range f.tests {
@@ -116,7 +119,7 @@ func (m *marks) failing(f testFile) []byte {
 				edits = append(edits, edit{at: t.paramAt, drop: len("_"), text: name})
 			}
 			when += fmt.Sprintf(" && %s.Name() == %q", name, t.name)
-			step = m.last(name)
+			step = m.last(name, calls)
 		}
 		edits = append(edits, edit{at: t.body, text: fmt.Sprintf(" if %s { %s };", when, step)})
 	}
@@ -132,8 +135,17 @@ func (m *marks) failing(f testFile) []byte {
 }
 
 // last is the statement that has the test with this *testing.T say how it
-// went, and fail, as its last step.
-func (m *marks) last(t string) string {
-	return fmt.Sprintf("%[1]s.Cleanup(func() { switch { case %[1]s.Failed(): %[1]s.Log(%[2]q); case %[1]s.Skipped(): %[1]s.Log(%[3]q); default: %[1]s.Log(%[4]q) }; %[1]s.Fail() })",
-		t, m.failed, m.skipped, m.passed)
+// went, and fail, as its last step. When a test panics, its cleanups run before
+// the testing package says that it failed. So this one looks for the panic below
+// itself: calls is the runtime package's name.
+func (m *marks) last(t, calls string) string {
+	panics := fmt.Sprintf("func() bool { at := make([]uintptr, %[2]d); in := %[1]s.CallersFrames(at[:%[1]s.Callers(0, at)]); "+
+		"for { f, more := in.Next(); if f.Function == \"runtime.gopanic\" { return true }; if !more { return false } } }()", calls, panicDepth)
+	return fmt.Sprintf("%[1]s.Cleanup(func() { switch { case %[1]s.Failed() || %[5]s: %[1]s.Log(%[2]q); case %[1]s.Skipped(): %[1]s.Log(%[3]q); default: %[1]s.Log(%[4]q) }; %[1]s.Fail() })",
+		t, m.failed, m.skipped, m.passed, panics)
 }
+
+// panicDepth is how many calls up a test's last step looks for a panic. The
+// testing package makes a few between them, and a few more for each other cleanup
+// that panics.
+const panicDepth = 256

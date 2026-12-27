@@ -356,6 +356,17 @@ func having(ps []presence, now time.Time, doing string) map[string][]presence {
 	return out
 }
 
+// mayAttackNext says that an agent is at work on the problem at now, or waits for some,
+// and that what the desk gives it next can be tests to attack. One that only waits for a
+// task, or for one that needs tests, takes nothing else.
+func (p presence) mayAttackNext(now time.Time) bool {
+	switch p.doing(now) {
+	case DoingAttack, DoingRead, DoingJudge, DoingSplit, DoingWaitTests, DoingWaitWork:
+		return true
+	}
+	return false
+}
+
 // awaiting are the agents that wait at now for a task of the problem that needs
 // tests, or for any kind of work if they may write tests.
 func (p problem) awaiting(ps []presence, now time.Time) []seat {

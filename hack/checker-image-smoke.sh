@@ -3,7 +3,8 @@
 # executor the way a sandbox pod runs it, with a read-only root, /work as
 # its only writable place and no capabilities, and checks real hand-ins in
 # it (TestCheckerImage): the gates and the hidden tests must come out as
-# the local runner's do, this repository must build, and the checks must use
+# the local runner's do, this repository must build, one that takes ever more
+# memory must fail and leave the executor alone, and the checks must use
 # what the image has compiled already. Used by CI; needs docker, curl and go.
 # RUNTIME=runsc runs it under gVisor, as the cluster does (docker needs a
 # runsc runtime configured). IMAGE=name skips the build and uses that image.
@@ -19,7 +20,8 @@ trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 # A tmpfs is noexec unless asked, and go test runs the binaries it builds.
 docker run -d --name "$name" --runtime "${RUNTIME:-runc}" --read-only \
   --tmpfs /work:exec,uid=65532,gid=65532,size=2g --cap-drop ALL \
-  --security-opt no-new-privileges -p 127.0.0.1:18889:8888 "$image" >/dev/null
+  --security-opt no-new-privileges -e FLYERBASE_CHECK_MEMORY=$((4 << 30)) \
+  -p 127.0.0.1:18889:8888 "$image" >/dev/null
 for _ in $(seq 30); do curl -fsS http://127.0.0.1:18889/healthz >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS http://127.0.0.1:18889/healthz >/dev/null
 if [ "$(docker exec "$name" id -u)" != 65532 ]; then

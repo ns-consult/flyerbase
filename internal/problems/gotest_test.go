@@ -1,9 +1,9 @@
 package problems
 
 import (
+	"fmt"
 	"os"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -79,13 +79,11 @@ func TestOtherFailures(t *testing.T) {
 		"TestSub": {result: "fail"}, "TestSub/bad": {result: "fail"}, "TestSub/ok": {result: "pass"},
 		"TestOther": {result: "fail"}, "TestFine": {result: "pass"},
 	}}
-	got := p.otherFailures(map[string]bool{"TestSub": true})
-	sort.Strings(got)
+	got := outcome{}.otherFailures(p, map[string]bool{"TestSub": true})
 	if want := []string{"TestOther"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("must-pass TestSub: other failures %v, want %v", got, want)
 	}
-	got = p.otherFailures(map[string]bool{"TestSub/ok": true})
-	sort.Strings(got)
+	got = outcome{}.otherFailures(p, map[string]bool{"TestSub/ok": true})
 	if want := []string{"TestOther", "TestSub/bad"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("must-pass TestSub/ok: other failures %v, want %v", got, want)
 	}
@@ -126,6 +124,49 @@ func TestTail(t *testing.T) {
 	big.add(strings.Repeat("x", keepBytes*2) + "end\n")
 	if s := big.String(); len(s) > keepBytes+len("…") || !strings.HasSuffix(s, "end\n") {
 		t.Errorf("kept %d bytes ending %q", len(s), s[len(s)-5:])
+	}
+}
+
+// How a crash begins is kept, however long its trace is, and what is left out between that and the
+// last lines shows as such.
+func TestTailCrash(t *testing.T) {
+	// lines are n lines of a trace, from the one with that number on.
+	lines := func(from, n int) string {
+		var s strings.Builder
+		for i := range n {
+			fmt.Fprintf(&s, "\tline %d\n", from+i)
+		}
+		return s.String()
+	}
+	const why = "fatal error: out of memory\n"
+	wide := strings.Repeat("x", keepBytes/8-1) + "\n"
+	for name, c := range map[string]struct {
+		said, kept, why string
+	}{
+		"nothing":                       {"", "", ""},
+		"no crash":                      {"it says panic: at the bottom\n" + lines(0, 3), "it says panic: at the bottom\n" + lines(0, 3), ""},
+		"a short trace":                 {lines(0, 3) + why + lines(0, 30), lines(0, 3) + why + lines(0, 30), "fatal error: out of memory"},
+		"as much as is kept":            {lines(0, 9) + why + lines(0, 39), why + lines(0, 39), "fatal error: out of memory"},
+		"one line more":                 {lines(0, 9) + why + lines(0, 40), why + lines(0, 19) + "…\n" + lines(20, 20), "fatal error: out of memory"},
+		"a long trace":                  {why + lines(0, 300), why + lines(0, 19) + "…\n" + lines(280, 20), "fatal error: out of memory"},
+		"the runtime says more":         {"runtime: out of memory: 4 GB\n" + why + lines(0, 300), "runtime: out of memory: 4 GB\n" + why + lines(0, 18) + "…\n" + lines(280, 20), "fatal error: out of memory"},
+		"a panic":                       {"panic: no such thing\n" + lines(0, 300), "panic: no such thing\n" + lines(0, 19) + "…\n" + lines(280, 20), "panic: no such thing"},
+		"a signal":                      {"SIGXFSZ: file size limit exceeded\n" + lines(0, 1), "SIGXFSZ: file size limit exceeded\n" + lines(0, 1), "SIGXFSZ: file size limit exceeded"},
+		"a second crash":                {"panic: one\n" + lines(0, 30) + "panic: two\n" + lines(0, 30), "panic: one\n" + lines(0, 19) + "…\n" + lines(10, 20), "panic: one"},
+		"a short trace with wide lines": {lines(0, 3) + why + strings.Repeat(wide, 10), why + strings.Repeat(wide, 4)[:keepBytes/2-len(why)] + "…\n", "fatal error: out of memory"},
+		"a long why":                    {"panic: " + strings.Repeat("x", 3000) + "\n", "panic: " + strings.Repeat("x", 3000) + "\n", "panic: " + strings.Repeat("x", keepBytes/16-len("panic: "))},
+		"a longer one than is kept":     {"panic: " + strings.Repeat("x", keepBytes) + "\n", "panic: " + strings.Repeat("x", keepBytes/2-len("panic: ")) + "…\n", "panic: " + strings.Repeat("x", keepBytes/16-len("panic: "))},
+	} {
+		var tl tail
+		for l := range strings.Lines(c.said) {
+			tl.add(l)
+		}
+		if got := tl.String(); got != c.kept {
+			t.Errorf("%s: kept\n%s\nwant\n%s", name, got, c.kept)
+		}
+		if got := tl.why(); got != c.why {
+			t.Errorf("%s: it crashed because of %q, want %q", name, got, c.why)
+		}
 	}
 }
 
