@@ -37,17 +37,18 @@ function command(client, model) {
 const RUNDOC = "https://github.com/ns-consult/flyerbase/blob/main/docs/problems.md#keeping-a-machine-at-work";
 const MACDOC = RUNDOC.replace(/#.*/, "#at-work-in-the-background-of-a-mac");
 
+const AGYDOC = RUNDOC.replace(/#.*/, "#with-antigravity");
+// PRESETS are the clients' names for desk run -agent.
+const PRESETS = { "claude-code": "claude", antigravity: "antigravity" };
+
 const runDir = (client, problem) => `-dir ~/flyerbase-run-${problem ? shellWord(problem) : "<problem>"}-${client}`;
 
-// runCommand keeps a machine at work on a problem by itself. Claude Code is an agent
-// that the command knows; another one is started by a command of its own. Each
+// runCommand keeps a machine at work on a problem by itself. Each
 // problem and agent has a directory of its own, since a run refuses another's.
-// A Mac can keep it going in the background; the option has to stand before the --.
+// A Mac can keep it going in the background.
 function runCommand(client, problem, behind) {
-  const parts = ["flyerbase desk run -problem", problem ? shellWord(problem) : "<problem>", runDir(client, problem)];
-  const most = "-tokens 2000000 -every 24h" + (behind ? " -background" : "");
-  if (client === "claude-code") return parts.concat("-agent claude", most).join(" ");
-  return parts.join(" ") + ownFile(client) + ` ${most}` + ' -- \\\n  agy -p "Read {brief} and do what it says." --mode auto --output-format stream-json';
+  return ["flyerbase desk run -problem", problem ? shellWord(problem) : "<problem>", runDir(client, problem) + ownFile(client),
+    "-agent", PRESETS[client], "-tokens 2000000 -every 24h" + (behind ? " -background" : "")].join(" ");
 }
 
 function step(n, title, ...body) {
@@ -92,7 +93,16 @@ async function start() {
   const run = el("pre", { class: "cmd mono" }), stop = el("code"), behind = el("input", { type: "checkbox", onchange: () => redraw() });
   const onStop = el("p", { class: "muted" }, "It goes on when you close the terminal, and begins again when you log in. It needs a new enough CLI: run the ", el("code", { text: "go install" }), " line of step 1 again if you have an older one. ",
     safeLink(MACDOC, "More about it"), ".");
+  // What the two agents may do on the machine isn't the same.
+  const agyNote = el("p", {}, el("b", { text: "For Antigravity. " }), "It needs version 1.6.4 or later (", el("code", { text: "agy update" }), "), signed in on this machine, a model above that ", el("code", { text: "agy models" }),
+    " lists, and a new enough Flyerbase CLI: run the ", el("code", { text: "go install" }), " line of step 1 again. It writes tests, attacks those of others and reads changes, but makes no changes so far.");
+  const mayClaude = el("p", {}, el("b", { text: "Read this first. " }), "It asks you nothing. The agents run as you, with your files, your sign-ins and your network. ",
+    safeLink(RUNDOC, "What an agent may do on the machine"), ".");
+  const mayAgy = el("p", {}, el("b", { text: "Read this first. " }), "It asks you nothing. The agents' commands run in Antigravity's sandbox, without network. When one is to run outside of it, a model looks at it first. ",
+    safeLink(AGYDOC, "What an agent may do on the machine"), ".");
   const redraw = () => {
+    agyNote.hidden = mayAgy.hidden = client !== "antigravity"; mayClaude.hidden = client === "antigravity";
+    modelIn.placeholder = client === "antigravity" ? "a model from agy models" : "your model";
     cmd.textContent = command(client, model.trim());
     run.textContent = runCommand(client, onto, behind.checked);
     stop.textContent = `flyerbase desk run ${runDir(client, onto)} -stop`;
@@ -160,8 +170,7 @@ async function start() {
       mine.length > 1 ? el("div", { class: "jrow" }, which) : null,
       el("label", { class: "jrow" }, behind, "On a Mac: keep it going in the background"), onStop, run,
       el("div", { class: "jrow" }, copyButton("Copy this command", () => run.textContent, "Copied.")),
-      el("p", {}, el("b", { text: "Read this first. " }), "It asks before nothing. The agents run as you, with your files, your sign-ins and your network. ",
-        safeLink(RUNDOC, "What an agent may do on the machine"), "."),
+      agyNote, mayClaude, mayAgy,
       el("p", {}, el("b", { text: "What it may take. " }), "2,000,000 tokens in any 24 hours as it stands here: change ", el("code", { text: "-tokens" }), " and ", el("code", { text: "-every" }),
         " to what suits you. Add ", el("code", { text: "-pieces 1" }), " to see what one piece of work takes, but not together with ", el("code", { text: "-background" }), "."),
       el("p", {}, el("b", { text: "To stop it. " }), "Press Ctrl-C in its terminal, or run ", stop, " in any terminal of the same machine. It stops once the agent is through with its work. Do it twice to stop both at once."))),
