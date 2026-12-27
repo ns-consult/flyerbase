@@ -15,6 +15,7 @@ import (
 
 const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] firestore.rules
        flyerbase rules check DIR
+       flyerbase rules ask -entities FILE DIR WHO ACTION WHAT
 
 import translates Firestore Security Rules into a ruleset: schema.cedarschema,
 policies.cedar and paths.json, the manifest the Data API shapes requests
@@ -24,11 +25,20 @@ Anything that does not translate becomes false, so the ruleset is never
 wider than the rules file.
 
 check validates a ruleset directory against its schema, as flyerbase-rules
-does at load time.`
+does at load time.
+
+ask answers yes or no to whether the ruleset in DIR lets WHO do ACTION to
+WHAT, and names the policies that decide it, as in
+  flyerbase rules ask -entities data.json rules/ User::bob get Post::shared
+FILE has the people and documents: a JSON array of {"type", "id",
+"properties", "parents"}.`
 
 var errCoverage = errors.New("coverage below -min-coverage")
 
 func rulesCmd(args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "ask" {
+		return rulesAsk(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || (args[0] != "import" && args[0] != "check") {
 		_, _ = fmt.Fprintln(stderr, rulesUsage)
 		return errors.New("unknown command")
