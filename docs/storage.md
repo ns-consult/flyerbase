@@ -14,16 +14,56 @@ Cloud Storage on GKE ([ADR-0007](adr/0007-object-store.md)).
 | `PUT /v1/buckets/{bucket}/objects/{name}` | Upload. `Content-Length` and `Content-Type` are required. Returns 201 with size, content type, `md5Hash`, the event id and its sequence. |
 | `GET /v1/buckets/{bucket}/objects/{name}` | 307 to a signed URL valid for 15 minutes. |
 | `GET /v1/buckets/{bucket}/objects/{name}?alt=url` | The signed URL and its expiry as JSON. |
+| `GET /v1/buckets/{bucket}/objects?folder={name}` | What is in a folder, in pages. See [Listing a folder](#listing-a-folder). |
 | `DELETE /v1/buckets/{bucket}/objects/{name}` | Delete. Returns 200 with what the object was, the event id and its sequence. |
 | `POST /v1/buckets/{bucket}/objects/{name}` | Register an object that was copied into the store directly. Returns 201 when it was registered now, 200 when it was known already. See [Registering copied objects](#registering-copied-objects). |
 
 | Status | When |
 |---|---|
 | 400 | Bad object name (empty segment, `.` or `..`, control characters, over 1024 bytes), bad bucket name, missing `Content-Length`, or a body shorter than it |
+| 400 | Listing: a bad folder name, page size or page token |
 | 401 | The bearer token is invalid |
 | 403 | The rules deny it. Reading a missing object you could not read anyway is also 403, so existence does not leak |
 | 404 | The object does not exist and you may read that path |
 | 413 | Over the hard cap (`-max-size`, 32 MiB by default), checked before the rules |
+
+## Listing a folder
+
+```http
+GET /v1/buckets/uploads/objects?folder=users/alice&pageSize=2
+```
+
+```json
+{"files": [{"name": "users/alice/cv.pdf", "size": 90112, "contentType": "application/pdf"}],
+ "folders": ["users/alice/flyers"],
+ "nextPageToken": "V2Xk..."}
+```
+
+`files` are the files directly in the folder and `folders` the folders in it,
+all by their full names. Both are always there, `[]` when they are empty.
+
+| Parameter | Means |
+|---|---|
+| `folder` | The folder's name, with or without a slash at its end. Without it, or empty, it is the bucket itself. |
+| `pageSize` | How many files and folders a page has together: 1 to 1000, 100 by default. It can change from page to page. |
+| `pageToken` | The `nextPageToken` of the page before. It is good for the same folder of the same bucket alone. |
+
+Every page but the last is full, and the last one alone has no
+`nextPageToken`. Going through all pages gives each file and folder once, also
+when others come or go meanwhile. Each page shows what is there when it is
+asked for.
+
+**You see what you may read.** A file is listed if the rules allow
+`readObject` on it, with the same question as for a download, and a folder if
+there is such a file anywhere below it. The answer is the same as if the others
+weren't there: it doesn't say that something was left out, and a folder that
+isn't there looks like one with nothing for you in it, which is an empty list
+and no error. Objects that were copied into the store with a name that the API
+doesn't take, such as one that ends in a slash, are left out as well.
+
+Each file that you may not read still costs a look at the object and a
+question to the rules, so a page takes longer where many of them come before
+what you may read. A folder that shows isn't read any further.
 
 ## Rules
 
