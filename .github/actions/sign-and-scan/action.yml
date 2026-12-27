@@ -16,6 +16,10 @@ inputs:
   name:
     description: Short name, for the SBOM artifact and the code scanning category
     required: true
+  archive:
+    description: >-
+      An OCI archive of the same image on this machine. The SBOM is made from it
+      if its digest is the pushed one, which saves pulling the image back
 
 outputs:
   scan-result:
@@ -42,11 +46,23 @@ runs:
     - name: Generate the SBOM and attach it as an attestation
       shell: bash
       env:
-        REF: ${{ inputs.image }}@${{ inputs.digest }}
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ inputs.digest }}
+        ARCHIVE: ${{ inputs.archive }}
         SYFT: ${{ steps.syft.outputs.cmd }}
         OUT: ${{ runner.temp }}/sbom-${{ inputs.name }}.spdx.json
       run: |
-        "$SYFT" scan "registry:$REF" -o "spdx-json=$OUT"
+        REF="$IMAGE@$DIGEST"
+        source="registry:$REF"
+        if [ -n "$ARCHIVE" ]; then
+          held=$(tar -xOf "$ARCHIVE" index.json | jq -r '.manifests[].digest')
+          if [ "$held" = "$DIGEST" ]; then
+            source="oci-archive:$ARCHIVE"
+          else
+            echo "::warning::$ARCHIVE holds $held, not $DIGEST; pulling the image instead"
+          fi
+        fi
+        "$SYFT" scan "$source" --source-name "$IMAGE" --source-version "$DIGEST" -o "spdx-json=$OUT"
         cosign attest --yes --type spdxjson --predicate "$OUT" "$REF"
         echo "Signed \`$REF\` and attached its SBOM ($(jq '.packages | length' "$OUT") packages)" >> "$GITHUB_STEP_SUMMARY"
 

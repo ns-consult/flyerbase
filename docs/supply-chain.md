@@ -28,10 +28,11 @@ digest:
 
 `images.yml` also builds the checker image from `deploy/checker/Dockerfile`
 and signs and scans it the same way. It pins that image's digest only once the
-scan has passed, since the image runs other people's code. The registry keeps
-its layers for the next build, as the tag `buildcache`. Every build still takes
-the newest base images, and git as of that day. A manual run uses no cached
-layer.
+scan has passed, since the image runs other people's code. GitHub's cache keeps
+its layers for the next build, and its SBOM is made from a copy on the build
+machine with the pushed digest: Google bills what leaves the registry, and this
+image is over 1 GB. Every build still takes the newest base images, and git as
+of that day. A manual run uses no cached layer.
 
 For the other images, signing and scanning run after the digest is pinned. A
 Sigstore outage or a new vulnerability therefore never holds back a rollout of

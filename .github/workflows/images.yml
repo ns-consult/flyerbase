@@ -218,32 +218,52 @@ jobs:
           fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
           echo "$NAME: $state" >> "$GITHUB_STEP_SUMMARY"
-      # The registry keeps the image's layers for the next build, as the tag
-      # buildcache. The modules and what they compile to, 1 GB, stay the same
-      # layers until go.mod or Go changes: this job doesn't push them again, and
-      # a node that has them doesn't pull them again. The base images and git
-      # are still the newest. A manual run uses no cached layer.
-      - name: Build and push
-        id: image
+      # GitHub's cache keeps the image's layers for the next build. In Artifact
+      # Registry they cost egress: 1.3 GB for each build, and as much again when
+      # the scan pulled the image, which reads the local copy (outputs) instead.
+      # The modules and what they compile to, 1 GB, stay the same layers until
+      # go.mod or Go changes: this job doesn't push them again, and a node that
+      # has them doesn't pull them again. The base images and git are still the
+      # newest. A manual run uses no cached layer.
+      - uses: docker/setup-buildx-action@v4.4.1
         if: steps.code.outputs.state == 'changed'
+      - name: Sign in to the registry
+        if: steps.code.outputs.state == 'changed'
+        id: today
         env:
-          REPO: ${{ vars.GCP_IMAGE_REPOSITORY }}
           REGION: ${{ vars.GCP_REGION }}
         run: |
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-          image="$REPO/$NAME"
-          layers="type=registry,ref=$image:buildcache"
-          from=(--cache-from "$layers")
-          if [ "$GITHUB_EVENT_NAME" != push ]; then from=(--no-cache); fi
-          docker buildx create --use
-          docker buildx build --push --provenance=false "${from[@]}" \
-            --cache-to "$layers,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true" \
-            --build-arg DAY="$(date +%F)" \
-            -t "$image:$GITHUB_SHA" -t "$image:main" -f deploy/checker/Dockerfile .
-          digest=$(gcloud artifacts docker images describe "$image:$GITHUB_SHA" --format='value(image_summary.digest)')
-          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "date=$(date +%F)" >> "$GITHUB_OUTPUT"
+      - name: Build and push
+        id: build
+        if: steps.code.outputs.state == 'changed'
+        uses: docker/build-push-action@v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          file: deploy/checker/Dockerfile
+          provenance: false
+          no-cache: ${{ github.event_name != 'push' }}
+          cache-from: type=gha,scope=flyerbase-checker
+          cache-to: type=gha,scope=flyerbase-checker,mode=max,ignore-error=true
+          build-args: DAY=${{ steps.today.outputs.date }}
+          # The tags are the first output's name, not `tags`: Syft reads an
+          # archive only if it holds one image, and each tag would add an entry.
+          outputs: |
+            "type=image","name=${{ vars.GCP_IMAGE_REPOSITORY }}/flyerbase-checker:${{ github.sha }},${{ vars.GCP_IMAGE_REPOSITORY }}/flyerbase-checker:main",push=true,oci-mediatypes=true
+            type=oci,dest=${{ runner.temp }}/checker.tar
+      - name: Note the digest
+        id: image
+        if: steps.code.outputs.state == 'changed'
+        env:
+          IMAGE: ${{ vars.GCP_IMAGE_REPOSITORY }}/flyerbase-checker
+        run: |
+          digest=$(gcloud artifacts docker images describe "$IMAGE:$GITHUB_SHA" --format='value(image_summary.digest)')
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "Pushed \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pushed \`$IMAGE@$digest\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Sign, attach the SBOM and scan
         id: supply
         if: steps.code.outputs.state == 'changed'
@@ -252,6 +272,7 @@ jobs:
           image: ${{ steps.image.outputs.image }}
           digest: ${{ steps.image.outputs.digest }}
           name: ${{ env.NAME }}
+          archive: ${{ runner.temp }}/checker.tar
       - name: Fail on critical vulnerabilities with a fix
         if: steps.supply.outputs.scan-result == 'fail'
         run: echo "::error::Critical vulnerabilities with a fix; see the job summary and code scanning" && exit 1

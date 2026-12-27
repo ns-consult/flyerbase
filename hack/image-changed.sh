@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Says whether a service's image has to be built again: "same" when nothing
-# that goes into it changed since the commit its pinned digest was built from,
-# and "changed" otherwise. images.yml skips the images that are the same, so
-# that a push to main restarts only the pods it changes.
+# that goes into it changed since the commit its pinned digest was built from
+# (or :main, if nothing pins it), and "changed" otherwise. images.yml skips the
+# images that are the same, so that a push to main restarts only the pods it
+# changes.
 #
 #   hack/image-changed.sh <image> <files> <commands> [<more paths>...]
 #
@@ -27,6 +28,11 @@ digests=$(for f in $files; do
     sed -nE "s/^    ${name}: \"?(sha256:[0-9a-f]{64})\"?.*/\1/p; /^  - name: ${name}\$/{n;n;s/^    digest: (sha256:[0-9a-f]{64}).*/\1/p;}" |
     grep . || echo none
 done | sort -u)
+# No file has a place for a digest of this image: whoever runs it takes :main.
+if [ "$digests" = none ] && ! for f in $files; do git show "$main:$f" 2>/dev/null; done |
+  grep -E "^    ${name}: |^  - name: ${name}\$" >/dev/null; then
+  digests=$(gcloud artifacts docker images describe "$image:main" --format='value(image_summary.digest)')
+fi
 [[ $digests =~ ^sha256:[0-9a-f]{64}$ ]] || changed "no single pinned digest"
 
 # Each image is tagged with the commit it was built from.
