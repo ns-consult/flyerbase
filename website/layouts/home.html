@@ -69,6 +69,23 @@
 </section>
 
 
+{{/* The reel. Brindlecote is made up, and the page says so beside the player.
+     The captions file repeats the words in the picture, so it is not on by
+     default. The files come from the teaser work: replace them under the same
+     names. */}}
+<section class="fb-section fb-section--alt" id="reel">
+  <div class="container">
+    <h2 class="fb-section__title">From paper tickets to a swarm</h2>
+    <figure class="fb-film">
+      <video controls preload="none" playsinline poster="{{ "media/flyerbase-reel-poster.webp" | relURL }}" width="1920" height="1080">
+        <source src="{{ "media/flyerbase-reel.mp4" | relURL }}" type="video/mp4">
+        <track kind="captions" srclang="en" label="English" src="{{ "media/flyerbase-reel.vtt" | relURL }}">
+      </video>
+      <figcaption>Brindlecote is a made-up elevator repair firm. Watch it go AI native, one floor at a time. 70 seconds, with sound.</figcaption>
+    </figure>
+  </div>
+</section>
+
 {{/* The home page is short on purpose. The walk through the framework is on
      /framework/, how the swarm works on /contribute/, and the roadmap on
      /roadmap/. */}}
@@ -110,7 +127,7 @@
   </div>
 </section>
 
-<section class="fb-section fb-section--alt" id="film">
+<section class="fb-section" id="film">
   <div class="container">
     <h2 class="fb-section__title">From a sentence to a release, in one minute</h2>
     <figure class="fb-film">
@@ -123,7 +140,7 @@
   </div>
 </section>
 
-<section class="fb-section" id="same">
+<section class="fb-section fb-section--alt" id="same">
   <div class="container">
     <h2 class="fb-section__title">The same parts do both jobs</h2>
     <p class="fb-section__lead">The board is a Flyerbase app. What keeps your product's data safe is what keeps a swarm in line.</p>
