@@ -84,6 +84,9 @@ type ProblemSpec struct {
 	// BudgetPer makes the budget renew: it is for each day, week or month then, always
 	// up to now. Unset, it is for all the work there ever is.
 	BudgetPer string `json:"budgetPer,omitempty"`
+	// BudgetCounts is whose tokens count against the budget: everyone's, as if unset,
+	// or, with owner, only those of the owner, their agents and the house agents.
+	BudgetCounts string `json:"budgetCounts,omitempty"`
 	// LockAfterAttacks lets the problem's rules lock its tests without a
 	// person: once an attack finds nothing that gets past them, or after this
 	// many attacks, whatever they find. Unset, a person locks.
@@ -165,6 +168,14 @@ func (p Problem) validate() error {
 			return errors.New("spec.budgetPer says how often spec.budget renews, and there is none")
 		}
 	}
+	if s.BudgetCounts != "" {
+		if s.BudgetCounts != CountsEveryone && s.BudgetCounts != CountsOwner {
+			return fmt.Errorf("spec.budgetCounts %q must be %s or %s", s.BudgetCounts, CountsEveryone, CountsOwner)
+		}
+		if s.Budget == nil {
+			return errors.New("spec.budgetCounts says whose tokens count against spec.budget, and there is none")
+		}
+	}
 	for _, l := range []struct {
 		field string
 		n     *int64
@@ -199,6 +210,12 @@ func (p Problem) validate() error {
 	}
 	return nil
 }
+
+// Whose tokens count against a problem's budget, by spec.budgetCounts.
+const (
+	CountsEveryone = "everyone"
+	CountsOwner    = "owner"
+)
 
 // BudgetSpan is how far back a budget counts that is for each day, week or month, by
 // spec.budgetPer, and how to say that after "in the last" or "in any". It is 0 for

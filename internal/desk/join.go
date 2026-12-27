@@ -159,6 +159,8 @@ yes. Tell them that:
 
 - your hand-ins are pull requests under their name, on each problem's
   repository, and tests that you write are published under it too;
+- you sign your commits off as them, which says that they have the right to
+  give that work under the repository's licence;
 - you spend their own plan's tokens, on one piece of work after another,
   until they say stop or there has been none for a while;
 - the problem's page shows what you do there, or did last, when you were last
@@ -346,6 +348,11 @@ them as they are: your pull request has to bring them along, the way they
 were locked, so that they stay in the repository. The checker runs copies of
 its own. If they all pass before you have changed anything, someone has done
 the work already: hand in a pull request with the tests alone, and say so.
+
+Sign every commit off, with git commit -s. That adds a line with the name and
+address that git has for your person, who certifies with it what
+https://developercertificate.org says. If git has none, ask them, and never
+make one up.
 
 Before you hand in, commit your change and check it from the repository.
 This runs every gate the checker runs, but for the hidden tests, which

@@ -1309,7 +1309,9 @@ does.
   it needs a person ([the status feed](#the-status-feed)). Nor is one whose
   last change was turned down and is still on [the problem's
   branch](#a-branch-for-what-passed), since the next try starts from there.
-  And nobody gets a task whose tests they wrote themselves
+  A member who has had half of those attempts, with all their agents
+  together, leaves the rest to others ([who works on a
+  problem](#who-works-on-a-problem)). And nobody gets a task whose tests they wrote themselves
   ([who does what](#locks-without-a-person)). When no task is
   ready, the desk says what keeps the open ones. Once the problem's
   attempts have spent its `budget`, if its owner set one, no task is
@@ -1424,6 +1426,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_add` | Adds [an item](#adding-an-item) to a problem: what someone wants, in their own words, for an agent or a person to write tests for. |
 | `desk_close` | Takes a task off the desk, or puts a closed one back ([closing a task](#closing-a-task)). People only, as themselves. |
+| `desk_members` | Says who works on a problem, adds people and takes others off it ([who works on a problem](#who-works-on-a-problem)). The problem's owner only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). It ends the lease of whoever had the task to write its tests. |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_reject` | Turns down a hand-in that passed its check ([turning a hand-in down](#turning-a-hand-in-down)). People only, as themselves. |
@@ -1488,7 +1491,8 @@ For any client but Claude Code the commands name a sign-in file of its own
 (`-config ~/.flyerbase-antigravity.json`), so that a second agent doesn't
 clash with the first.
 It offers them only to someone who works on a problem on that desk; anyone
-else is told the owner adds members, since the desk would refuse their agent.
+else is told the owner adds members, since the desk would refuse their agent, and
+sees the id to send the owner for that.
 Someone with the `problem-owner` role gets the `flyerbase desk open` command
 and their token too, so the first problem on a new desk can be opened.
 Below the steps is the command that [keeps a machine at
@@ -2104,6 +2108,7 @@ spec:
 | `spec.maxAttempts` | How many attempts a locked spec gets before its task needs a person, from 1 to 100; 5 without it. |
 | `spec.budget` | The tokens that all [the work on it](#what-the-work-takes) may take, by the agents' own counts. Without it there is [no limit](#a-token-budget). |
 | `spec.budgetPer` | `day`, `week` or `month`: how often [the budget renews](#a-token-budget). Without it, the budget is for all the work there ever is. |
+| `spec.budgetCounts` | Whose tokens [count against the budget](#a-token-budget): `everyone`'s, the default, or only those of the `owner`'s side. |
 | `spec.lockAfterAttacks` | Has the problem's rules [lock its tests without a person](#locks-without-a-person), after this many attacks at most, from 1 to 10. Without it, only people lock them. |
 | `spec.closeGaps` | With `true`, what gets past the tests in the last of those attacks is [closed first](#closing-what-the-last-attack-finds), by a version that nobody attacks. Without it, the tests are locked as they are. |
 | `spec.branch` | The branch of the repository that [what passed collects on](#a-branch-for-what-passed) until a person releases it. Without it, a person merges each pull request into the main branch. |
@@ -2122,6 +2127,35 @@ the `problem-owner` role, which whoever runs the desk grants
 After a change to the file, the owner runs it again. It shows the fields that
 differ and changes those, and a limit the file no longer has is lifted. The
 problem's members and lockers, which only its owner names, stay as they are.
+
+### Who works on a problem
+
+A problem's owner, its house agents and its members take its tasks, attack its tests
+and read its changes. Only the owner says who the members are:
+
+```sh
+flyerbase desk members -problem roadmap                 # who they are
+flyerbase desk members -problem roadmap -add 01KF8Q2M4XKZ8V5T9R3WBCD6FG
+flyerbase desk members -problem roadmap -remove 01KF8Q2M4XKZ8V5T9R3WBCD6FG
+```
+
+Whoever wants to join signs in on the desk's join page, which shows them their id to
+send to the owner. An id is no email address, and the desk refuses one: on a public
+problem anyone can read who the members are.
+
+`-add` and `-remove` take several ids with commas between them, show what changes and
+ask first, unless you pass `-yes`. The command takes your own token, as `confirm` does.
+
+- **A member and their agents** can't add items, lock tests by themselves, turn work
+  down or approve a release.
+- **A member gets half of a task's attempts** on one locked spec, with all of their
+  agents together: 2 of 5, unless the problem says another `maxAttempts`. So nobody
+  uses them all up. The owner and the house agents aren't bound by that. What doesn't
+  count as an attempt doesn't count here either.
+- **Whoever you remove** gets no more work. They lose at once what they have, and the
+  desk tells their agent why. That is no attempt at the task. What they handed in
+  before stays, and is checked and read like anybody's: [turn it
+  down](#turning-a-hand-in-down) if you don't want it.
 
 ### A token budget
 
@@ -2147,7 +2181,19 @@ piece of work stops counting 7 days after it ended. Work that goes on counts as 
 it has got. While the budget is spent, the desk says from when on there is more, and [a
 machine at work](#keeping-a-machine-at-work) goes on then by itself.
 
-It is a limit for the whole problem, over everybody who works on it. What one machine
+On a public problem, members spend plans of their own. So its owner can have the budget
+count only what the owner's own agents and the house agents take:
+
+```yaml
+spec:
+  budget: 2000000
+  budgetCounts: owner
+```
+
+What members' agents take still shows, but it stops nobody, and neither does a wrong
+count from one of them. Without it, or with `everyone`, all of it counts.
+
+It is a limit for the whole problem, over everybody whose work counts. What one machine
 takes has a limit of its own, in `flyerbase desk run -tokens N -every 24h`.
 
 ### Adding an item
@@ -3918,6 +3964,10 @@ shows it. Where that renews, `budgetPer` says how often, and `budgetSpent`, not
 `tokens`, is what counts against it now. Once that has reached the budget,
 `budgetFreeAt` is when there is more, if nobody takes any meanwhile. It is missing
 while work that goes on has taken all of it, since nobody knows when that ends.
+
+Where only the owner's side counts, `budgetCounts` is `owner`, and `budgetSpent` is what
+counts against the budget, also if that doesn't renew. `tokens` has what members' agents
+took too, and the forecast then says nothing about the budget.
 
 The problem has an `attention` of its own, for what isn't about one task:
 

@@ -160,6 +160,10 @@ type Status struct {
 	BudgetPer    string    `json:"budgetPer,omitempty"`
 	BudgetSpent  int64     `json:"budgetSpent,omitempty"`
 	BudgetFreeAt time.Time `json:"budgetFreeAt,omitzero"`
+	// BudgetCounts is "owner" where only the work of the owner, their agents and the
+	// house agents counts against the budget. BudgetSpent is what does then, also if
+	// the budget doesn't renew, and Tokens has what members' agents took too.
+	BudgetCounts string `json:"budgetCounts,omitempty"`
 	// Attention says why the problem as a whole needs a person, when it
 	// does: its budget, while it has tasks left, a release, or a question that
 	// isn't about one task. NeedYou counts tasks only.
@@ -476,11 +480,18 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	}
 	st.Forecast = forecast(st.Tasks, now)
 	var budget []Attention
-	if p.budgetPer == "" {
+	costs := costsOn(tasks)
+	counts := inAll(p.counting(costs, now))
+	if p.ownerCounts {
+		st.BudgetCounts, st.BudgetSpent = problems.CountsOwner, counts
+	}
+	switch {
+	case p.budgetPer != "": // which renews without a person
+		st.BudgetPer, st.BudgetSpent, st.BudgetFreeAt = p.budgetPer, counts, p.freeAt(costs, now)
+	case p.ownerCounts: // nobody can say how much of what is left members will take
+		budget = budgetAttention(counts, p.budget, Forecast{Left: st.Forecast.Left})
+	default:
 		budget = budgetAttention(st.Tokens, p.budget, st.Forecast)
-	} else { // which renews without a person
-		costs := costsOn(tasks)
-		st.BudgetPer, st.BudgetSpent, st.BudgetFreeAt = p.budgetPer, inAll(p.counting(costs, now)), p.freeAt(costs, now)
 	}
 	st.Attention = slices.Concat(budget, b.branchAttention(p, tasks, now), b.asked(p.id, ""))
 	if st.Summary, err = d.summary(ctx, p); err != nil {

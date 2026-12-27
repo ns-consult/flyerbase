@@ -279,7 +279,7 @@ func TestGrouped(t *testing.T) {
 func TestBudgetCounts(t *testing.T) {
 	const hour, day = time.Hour, 24 * time.Hour
 	now := time.Date(2026, 12, 25, 20, 0, 30, 0, time.UTC)
-	ago := func(tokens int64, d time.Duration) cost { return cost{tokens, now.Add(-d)} }
+	ago := func(tokens int64, d time.Duration) cost { return cost{tokens: tokens, ended: now.Add(-d)} }
 	goesOn := func(tokens int64) cost { return cost{tokens: tokens} }
 	in := now.Add
 	for _, c := range []struct {
@@ -452,4 +452,52 @@ func (w *world) renews(problem string, ask func() error) {
 		data["budget"] = budget
 	}
 	w.write(olivia, dataapi.BatchWrite{Op: "update", Path: path, Data: data, UpdateMask: []string{"budget", "budgetPer"}})
+}
+
+// Where only the owner's side counts, what members and their agents say they took stops
+// nobody, and stays to be seen.
+func TestBudgetCountsTheOwner(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	costs := []cost{{900, now, "olivia"}, {80, now, "agent:house"}, {5000, now, "alice"}, {7, now.Add(-48 * time.Hour), "olivia"}}
+	for _, c := range []struct {
+		counts, per string
+		want        int64
+	}{{"owner", "", 987}, {"owner", "day", 980}, {"everyone", "", 5987}, {"", "", 5987}} {
+		p := problemOf("p", map[string]any{"owner": "olivia", "budget": 1000.0, "budgetPer": c.per, "budgetCounts": c.counts})
+		if n := inAll(p.counting(costs, now)); n != c.want || (p.within(costs, now) == nil) != (c.want < 1000) {
+			t.Errorf("%q per %q: %d count, want %d; %v", c.counts, c.per, n, c.want, p.within(costs, now))
+		}
+	}
+
+	w := newWorld(t)
+	ctx := context.Background()
+	w.write(olivia, update("problems/p1", map[string]any{"budget": 1000, "budgetCounts": "owner"}))
+	checkSchema(t, "problems", w.written("problems/p1").Data)
+	took := func(c Caller, tokens int64) {
+		t.Helper()
+		if _, err := w.desk.Release(ctx, c, w.next(c).Task, WhyOutOfTime, "", tokens); err != nil {
+			t.Fatal(err)
+		}
+		w.advance(time.Second)
+	}
+	says := func(tokens, counts int64, reasons ...string) {
+		t.Helper()
+		st := w.feed(&olivia, Caller{Person: "olivia"}, "p1", func(st Status) bool { return st.Tokens == tokens })
+		var got []string
+		for _, a := range st.Attention {
+			got = append(got, a.Reason)
+		}
+		if st.BudgetCounts != "owner" || st.BudgetSpent != counts || !slices.Equal(got, reasons) {
+			t.Fatalf("%d of %d count for %q, and it needs %q; want %d, %q", st.BudgetSpent, st.Tokens, st.BudgetCounts, got, counts, reasons)
+		}
+	}
+	took(Caller{Person: "alice", Agent: "cc"}, 999999)
+	says(999999, 0)
+	took(Caller{Agent: "house"}, 850)
+	says(1000849, 850, NeedsBudgetLow)
+	took(Caller{Person: "olivia", Agent: "cc"}, 150)
+	says(1000999, 1000, NeedsBudgetSpent)
+	if _, err := w.desk.Next(ctx, bob, "p1"); !errors.Is(err, ErrOverBudget) {
+		t.Fatalf("bob: %v", err)
+	}
 }

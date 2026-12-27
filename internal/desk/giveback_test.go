@@ -186,6 +186,8 @@ func TestKeptWhy(t *testing.T) {
 		"it has no open tasks": {},
 		"of its open tasks, 3 have no locked tests yet, 2 are being worked on, 4 are being checked, " +
 			"5 passed and wait for their merge": {noLock: 3, held: 2, checking: 4, verified: 5},
+		"of its open tasks, 1 is for somebody else to try now, after your tries, 1 you gave back as too big": {yourTries: 1, tooBig: 1},
+		"of its open tasks, 6 are for somebody else to try now, after your tries":                            {yourTries: 6},
 		"of its open tasks, 2 need a new spec, since an attempt found their spec wrong, 3 had their 5 attempts and need a new spec, " +
 			"4 you gave back as too big, 5 you gave back until another task merges": {wrongSpec: 2, attempts: 3, tooBig: 4, needsOther: 5},
 	} {
@@ -246,6 +248,7 @@ func TestStatusGivenBack(t *testing.T) {
 // on which nothing works would go on with the task for ever.
 func TestStoppedIsNoAttempt(t *testing.T) {
 	w := newWorld(t)
+	mine := Caller{Person: "olivia", Agent: "cc"} // the owner, who gets all of the attempts
 	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 2}))
 	stands := func(when string, attempts int, needs string) {
 		t.Helper()
@@ -254,23 +257,23 @@ func TestStoppedIsNoAttempt(t *testing.T) {
 			t.Fatalf("%s, t1 is %s", when, mustJSON(t, t1))
 		}
 	}
-	w.giveBack(alice, "t1", WhyStopped, "The agent can't work for now.")
+	w.giveBack(mine, "t1", WhyStopped, "The agent can't work for now.")
 	w.giveBack(bob, "t1", WhyStopped, "")
 	stands("stopped twice", 2, "")
-	w.giveBack(alice, "t1", WhyStopped, "") // it still is the one without an attempt that is there the longest
+	w.giveBack(mine, "t1", WhyStopped, "") // it still is the one without an attempt that is there the longest
 	stands("stopped a third time", 3, "")
-	w.giveBack(alice, "t3", WhyOther, "")
-	w.giveBack(alice, "t1", WhyStopped, "")
+	w.giveBack(mine, "t3", WhyOther, "")
+	w.giveBack(mine, "t1", WhyStopped, "")
 	stands("stopped a fourth time", 4, NeedsOverAttempts)
-	w.giveBack(alice, "t3", WhyOther, "")
-	w.nothing(alice, "of its open tasks, 1 has no locked tests yet, 2 had their 2 attempts and need a new spec")
+	w.giveBack(mine, "t3", WhyOther, "")
+	w.nothing(mine, "of its open tasks, 1 has no locked tests yet, 2 had their 2 attempts and need a new spec")
 
 	// On another spec it all begins anew.
 	smaller := specBody("p1", "t1") + "# smaller\n"
 	w.spec("p1", "t1", "s-t1-2", smaller)
 	w.lock("p1", "t1", "s-t1-2", smaller, 5)
 	for range 3 {
-		w.giveBack(alice, "t1", WhyStopped, "")
+		w.giveBack(mine, "t1", WhyStopped, "")
 	}
 	stands("on another spec", 7, "")
 }

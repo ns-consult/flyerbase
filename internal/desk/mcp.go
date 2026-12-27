@@ -96,9 +96,9 @@ var forwarded = []string{"Authorization", caller.PayloadHeader,
 // expired, gets 401 before MCP sees it, so a client that fetches a fresh
 // token on 401 (Claude Code's headersHelper does) retries with it. A
 // request with no token is a guest's. Only a person signed in as
-// themselves is offered desk_confirm, desk_reject, desk_approve, desk_close
-// and desk_open: agents never lock, turn a hand-in down, approve a release,
-// close a task or open a problem, so their tools don't list them. People
+// themselves is offered desk_confirm, desk_reject, desk_approve, desk_close,
+// desk_members and desk_open: agents never lock, turn a hand-in down, approve
+// a release, close a task, name members or open a problem, so their tools don't list them. People
 // aren't offered the lock assistant's tools, or desk_summary, which is a
 // house agent's.
 func (s *Server) Handler() http.Handler {
@@ -157,6 +157,8 @@ const (
 	ToolPublish   = "desk_publish"
 	// The tool that takes a task off the desk again.
 	ToolClose = "desk_close"
+	// The tool that says who works on a problem.
+	ToolMembers = "desk_members"
 	// The tool that hands out any kind of work: an objection or an item's parts to
 	// judge, tests to attack, a change to read or to make, or tests to write.
 	ToolWorkNext = "desk_work_next"
@@ -252,6 +254,13 @@ type CloseIn struct {
 	Problem string `json:"problem"`
 	Task    string `json:"task" jsonschema:"the task's name, from desk_status"`
 	Open    bool   `json:"open,omitempty" jsonschema:"open the closed task again instead"`
+}
+
+// MembersIn names a problem's members, or some to add or to remove.
+type MembersIn struct {
+	Problem string   `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Add     []string `json:"add,omitempty" jsonschema:"ids of people to add, as the join page shows each of them their own"`
+	Remove  []string `json:"remove,omitempty" jsonschema:"ids of people to take off the problem"`
 }
 
 // ReviewIn asks for a spec to attack.
@@ -795,6 +804,19 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 					return nil, Closed{}, fmt.Errorf("%w: closing a task is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 				}
 				out, err := s.Desk.Close(ctx, s.as(req), p.ID, in.Problem, in.Task, in.Open)
+				return nil, out, err
+			})
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolMembers,
+			Description: "Say who works on a problem you own, as yourself: add people by their ids, take others off it, or, with neither, list them. A member and their agents take the problem's tasks, attack tests and read changes. Whoever you take off gets no more work and loses at once what they have."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in MembersIn) (*mcp.CallToolResult, Membership, error) {
+				p, err := s.principal(ctx, req)
+				if err != nil {
+					return nil, Membership{}, err
+				}
+				if p.AuthType != event.AuthUser {
+					return nil, Membership{}, fmt.Errorf("%w: naming a problem's members is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
+				}
+				out, err := s.Desk.Members(ctx, s.as(req), p.ID, in.Problem, in.Add, in.Remove)
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolOpen,
