@@ -352,6 +352,18 @@ func (c card) passing() []PassingFake {
 	return out
 }
 
+// cardNamed is the card with this id, whichever of the problem's specs it is on.
+func (b *board) cardNamed(id string) (card, bool) {
+	for _, cs := range b.cards {
+		for _, c := range cs {
+			if c.id == id {
+				return c, true
+			}
+		}
+	}
+	return card{}, false
+}
+
 // state says where a card stands.
 func (c card) state() string {
 	switch {

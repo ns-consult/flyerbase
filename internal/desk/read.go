@@ -295,11 +295,9 @@ func (d *Desk) ReadNext(ctx context.Context, as Client, a Assistant, problemID s
 		return ToRead{}, err
 	}
 	if c.Gap != nil {
-		for _, card := range b.cards[out.brief.Spec] {
-			if card.id == c.Gap.Card {
-				// Without the patch of one, the brief still has its name.
-				out.fakes, _ = fakePatches(card.body.Acceptable(), b.fakesOf)
-			}
+		if card, ok := b.cardNamed(c.Gap.Card); ok {
+			// Without the patch of one, the brief still has its name.
+			out.fakes, _ = fakePatches(card.body.Acceptable(), b.fakesOf)
 		}
 	}
 	return out, nil
@@ -388,9 +386,7 @@ func (r ToRead) Render() string {
 			w.WriteString("\n")
 		}
 	}
-	writeFakes(&w, r.fakes, func(f FakePatch) string {
-		return fmt.Sprintf("Wrong fix %s (%s), which passes the locked tests", f.Name, f.Kind)
-	})
+	writeFakes(&w, r.fakes, b.wrongFix)
 	return fenced("change-brief", w.String())
 }
 

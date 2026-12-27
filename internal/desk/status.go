@@ -1354,22 +1354,47 @@ func lockAttacks(lock map[string]any) int {
 
 // gap is what a spec's tests were known to let through when a lock was made,
 // or nil if the lock accepts no fakes. Two agents that agree on more tests weigh
-// none of those: then By and Why are those of the lock before.
+// none of those, so what the lock before accepted stays: the fakes were often
+// written on top of the same first change, and an added test that catches one may do
+// so for a mistake that they all have, and not for what got it past the others.
 func (b *board) gap(lock dataapi.Doc) *Gap {
+	g := b.accepts(lock)
+	if str(lock.Data, "opinion") == "" {
+		return g
+	}
+	under, _ := foundation(b.locks, str(lock.Data, "task"))
+	before := b.accepts(under)
+	if before == nil {
+		return g
+	}
+	var still []PassingFake
+	if g != nil {
+		still = g.Fakes
+	}
+	in := func(fs []PassingFake) func(PassingFake) bool {
+		return func(f PassingFake) bool {
+			return slices.ContainsFunc(fs, func(o PassingFake) bool { return o.Patch == f.Patch })
+		}
+	}
+	caught := len(slices.DeleteFunc(slices.Clone(before.Fakes), in(still)))
+	// And what was only tried since.
+	before.Fakes = append(before.Fakes, slices.DeleteFunc(slices.Clone(still), in(before.Fakes))...)
+	if caught > 0 {
+		before.Why = strings.TrimSpace(fmt.Sprintf("%s Tests that were added since catch %d of them, maybe for another mistake that they make too.", before.Why, caught))
+	}
+	return before
+}
+
+// accepts is what whoever made a lock, a person or the problem's rules, knew to get
+// past its tests and accepted.
+func (b *board) accepts(lock dataapi.Doc) *Gap {
 	accepted := strs(lock.Data, "accepted")
 	if len(accepted) == 0 {
 		return nil
 	}
 	g := &Gap{By: str(lock.Data, "by"), Why: str(lock.Data, "why"), Card: str(lock.Data, "card")}
-	if str(lock.Data, "opinion") != "" {
-		if under, _ := foundation(b.locks, str(lock.Data, "task")); str(under.Data, "why") != "" {
-			g.By, g.Why = str(under.Data, "by"), str(under.Data, "why")
-		}
-	}
-	for _, c := range b.cards[str(lock.Data, "spec")] {
-		if c.id == g.Card {
-			g.Fakes = c.passing()
-		}
+	if c, ok := b.cardNamed(g.Card); ok {
+		g.Fakes = c.passing()
 	}
 	if len(g.Fakes) == 0 {
 		for _, p := range accepted {

@@ -3393,7 +3393,10 @@ back without a person ([#673](https://github.com/ns-consult/flyerbase/issues/673
   once. As with [a person's lock](#an-objection-with-a-test), the same step turns the
   change down and puts the task back, and the next change has to pass the test too.
   Its brief says that two agents agreed on that, and what the first one said. The desk
-  leaves the lock where it would refuse a person's.
+  leaves the lock where it would refuse a person's. The [known
+  gap](#accepting-a-fake) of the tests before stays, also if the new test catches every
+  wrong fix in it: those were often written on top of the same first change, and may
+  fail it for the mistake that they all have.
 - **If it doesn't**, the change stays. What both said stands beside it for the person
   who decides about a release, and a locker can still lock the test.
 
@@ -3760,7 +3763,9 @@ task has:
   [accepted fakes](#accepting-a-fake): who that was (`by`), their reason
   (`why`), the lock card (`card`), and each fake's name, attack and patch
   hash (`fakes`). Where the problem's [rules](#locks-without-a-person) locked
-  it, there is no `by`.
+  it, there is no `by`. Once [two agents](#a-second-agent-on-an-objection) have added
+  tests, it is still that lock's, and `why` ends with how many of the fakes those
+  catch.
 - **`lockedAfterAttacks`**, when the problem's [rules](#locks-without-a-person)
   locked its spec: how many versions of its tests had been attacked by then. The
   feed itself has the problem's `lockAfterAttacks`.
