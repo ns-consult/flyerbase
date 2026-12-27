@@ -118,6 +118,10 @@ type Worker struct {
 	// Run, Once or Cards has ended. With none, the check is cut off, and
 	// the next checker starts it from the beginning.
 	Grace time.Duration
+	// Beside has Run check hand-ins and spec checks beside each other. Runner and
+	// Specs have to be able to do both at the same time, such as a Sandbox that may
+	// have more than one pod at work.
+	Beside bool
 	// Watch is how often Cards looks at the spec it is checking again, to
 	// stop once nobody waits for its card: half a minute by default.
 	Watch time.Duration
@@ -129,6 +133,11 @@ type Worker struct {
 
 	mu    sync.Mutex
 	later map[string]retry
+
+	// tells is held by whoever writes to a live feed what the checker is on, and on has
+	// that: what it told of last comes last.
+	tells sync.Mutex
+	on    []checking
 
 	// conflicts are the hand-ins whose pull request conflicted at the last
 	// look, by path, with its head then. Only Conflicting uses it.
@@ -182,7 +191,7 @@ func (w *Worker) handins(ctx context.Context, grace time.Duration, first func())
 			w.log().InfoContext(ctx, "checking a hand-in", "handin", h.Path, "task", str(h.Data, "task"))
 			w.says(work, p, str(h.Data, "task"), desk.ForHandin)(0, 0)
 			ok, err := w.check(work, h)
-			w.checked(work, p)
+			w.checked(work, p, str(h.Data, "task"), desk.ForHandin)
 			switch {
 			case err != nil:
 				n := w.failed(h.Path)
@@ -211,6 +220,9 @@ func (w *Worker) handins(ctx context.Context, grace time.Duration, first func())
 // before the next run as well, go the cards of tests that an agent brought against
 // a change (objections).
 //
+// With Beside none of these waits for another: cards are made, hand-ins and objections
+// are checked, and the branches are looked at, all beside one another.
+//
 // If it is on a card when ctx ends, it goes on with all of these until that is
 // done: the checker that comes after it waits for that long.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
@@ -230,11 +242,15 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 		}
 	}
 	handins := func(ctx context.Context, grace time.Duration) bool {
-		tried, recorded, err := w.handins(ctx, grace, func() { marks(ctx) })
+		look := func() { marks(ctx) }
+		if w.Beside {
+			look = func() {} // beside does that
+		}
+		tried, recorded, err := w.handins(ctx, grace, look)
 		if err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", recorded)
 		}
-		marks(ctx)
+		look()
 		return tried > 0
 	}
 	between := func(ctx context.Context, grace time.Duration) bool {
@@ -245,14 +261,26 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 		}
 		return was || tried > 0
 	}
-	for {
+	idle := func(ctx context.Context) {
 		for _, p := range w.Problems {
 			w.idle(ctx, p)
 		}
-		between(ctx, w.Grace)
+	}
+	cards := func(between func(context.Context, time.Duration) bool) {
 		if n, err := w.cards(ctx, between); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "writing lock cards", "err", err, "written", n)
 		}
+	}
+	if w.Beside {
+		w.beside(ctx, every, func() { cards(nothingBetween) },
+			func(ctx context.Context, _ time.Duration) { idle(ctx); marks(ctx) },
+			func(ctx context.Context, grace time.Duration) { between(ctx, grace) })
+		return
+	}
+	for {
+		idle(ctx)
+		between(ctx, w.Grace)
+		cards(between)
 		select {
 		case <-ctx.Done():
 			return
@@ -260,6 +288,44 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 		}
 	}
 }
+
+// beside does cards and each of the others beside one another, every interval. After ctx's
+// end the others go on for as long as a card is being made, but no longer than Grace.
+func (w *Worker) beside(ctx context.Context, every time.Duration, cards func(), others ...func(ctx context.Context, grace time.Duration)) {
+	last, cancel := drain.Context(ctx, w.Grace)
+	defer cancel()
+	over := make(chan struct{}) // closed once ctx has ended and no card is being made
+	var doing sync.WaitGroup
+	for _, do := range others {
+		doing.Go(func() {
+			for {
+				if ctx.Err() == nil {
+					do(ctx, w.Grace)
+				} else {
+					do(last, 0)
+				}
+				select {
+				case <-over:
+					return
+				case <-time.After(every):
+				}
+			}
+		})
+	}
+	for {
+		cards()
+		select {
+		case <-ctx.Done():
+			close(over)
+			doing.Wait()
+			return
+		case <-time.After(every):
+		}
+	}
+}
+
+// nothingBetween is for cards that nothing goes between.
+func nothingBetween(context.Context, time.Duration) bool { return false }
 
 // Cards writes the lock card each spec waits for, oldest spec first, and
 // returns how many it wrote. A spec waits for its card while a lock
@@ -273,7 +339,7 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 // error is the first problem that couldn't be read at all. One that stops
 // waiting for its card gets none.
 func (w *Worker) Cards(ctx context.Context) (int, error) {
-	return w.cards(ctx, func(context.Context, time.Duration) bool { return false })
+	return w.cards(ctx, nothingBetween)
 }
 
 // cards is Cards, and calls between once it is through with a spec, before it
@@ -295,7 +361,10 @@ func (w *Worker) cards(ctx context.Context, between func(ctx context.Context, gr
 			if err != nil {
 				return written, fmt.Errorf("problem %s: %w", p, err)
 			}
-			i := slices.IndexFunc(waits, func(cw desk.CardWait) bool { return !tried[cw.Spec.Path] && w.due(cw.Spec.Path) })
+			i := slices.IndexFunc(waits, func(cw desk.CardWait) bool {
+				// Those of tests against a change go with the hand-ins (objections).
+				return !tried[cw.Spec.Path] && w.due(cw.Spec.Path) && (cw.Against == nil || !w.Beside)
+			})
 			if i < 0 {
 				break
 			}
@@ -352,7 +421,7 @@ func (w *Worker) writes(ctx context.Context, problem string, cw desk.CardWait, b
 	spec := cw.Spec.Path
 	w.log().InfoContext(ctx, "checking a spec", "spec", spec, "task", str(cw.Spec.Data, "task"), "attacks", len(cw.Attacks), "earlier", len(cw.Earlier))
 	written, err := w.card(ctx, problem, cw, between)
-	w.checked(ctx, problem)
+	w.checked(ctx, problem, str(cw.Spec.Data, "task"), desk.ForCard)
 	switch {
 	case errors.Is(err, errOvertaken):
 		w.log().InfoContext(ctx, "card given up", "spec", spec, "attacks", len(cw.Attacks), "err", err)
@@ -732,30 +801,65 @@ func (w *Worker) track(ctx context.Context, problem string) {
 // sayWithin is how long a check waits for the live feed to say what it is on.
 const sayWithin = 2 * time.Second
 
+// checking is what the checker is on, for one problem.
+type checking struct {
+	problem string
+	desk.Checking
+}
+
 // says returns what tells a problem's live feed that the checker is on a
 // task's card or hand-in, and which run of it, from the first call on until
-// checked.
+// checked. The feed has room for one, so of two beside each other it has the one
+// that was told of last.
 func (w *Worker) says(ctx context.Context, problem, task, what string) func(step, steps int) {
 	since := w.now()
 	return func(step, steps int) {
-		w.feed(ctx, problem, func(ctx context.Context, d *desk.Desk) error {
-			ctx, cancel := context.WithTimeout(ctx, sayWithin)
-			defer cancel()
-			return d.Checking(ctx, problem, desk.Checking{Task: task, For: what, Step: step, Steps: steps, Since: since, At: w.now()})
-		})
+		w.tells.Lock()
+		defer w.tells.Unlock()
+		c := checking{problem, desk.Checking{Task: task, For: what, Step: step, Steps: steps, Since: since, At: w.now()}}
+		w.offIt(problem, task, what)
+		w.on = append(w.on, c)
+		w.tell(ctx, c)
 	}
 }
 
+func (w *Worker) tell(ctx context.Context, c checking) {
+	w.feed(ctx, c.problem, func(ctx context.Context, d *desk.Desk) error {
+		ctx, cancel := context.WithTimeout(ctx, sayWithin)
+		defer cancel()
+		return d.Checking(ctx, c.problem, c.Checking)
+	})
+}
+
+func (w *Worker) offIt(problem, task, what string) {
+	w.on = slices.DeleteFunc(w.on, func(c checking) bool { return c.problem == problem && c.Task == task && c.For == what })
+}
+
 // checked brings a problem's live feed up to date once the checker is
-// through with what it said it was on, whatever came of it.
-func (w *Worker) checked(ctx context.Context, problem string) {
+// through with what it said it was on, whatever came of it. If it is on something
+// else of that problem's beside it, the feed says that then.
+func (w *Worker) checked(ctx context.Context, problem, task, what string) {
+	w.tells.Lock()
+	defer w.tells.Unlock()
+	w.offIt(problem, task, what)
 	w.feed(ctx, problem, func(ctx context.Context, d *desk.Desk) error { return d.Checked(ctx, problem) })
+	for _, c := range slices.Backward(w.on) {
+		if c.problem == problem {
+			w.tell(ctx, c)
+			return
+		}
+	}
 }
 
 // idle takes back what a problem's live feed says the checker is on, at a
 // moment when it is on nothing: a checker that was cut off, or that couldn't
 // write its last word, left it there.
 func (w *Worker) idle(ctx context.Context, problem string) {
+	w.tells.Lock()
+	defer w.tells.Unlock()
+	if slices.ContainsFunc(w.on, func(c checking) bool { return c.problem == problem }) {
+		return
+	}
 	w.feed(ctx, problem, func(ctx context.Context, d *desk.Desk) error {
 		if f, err := d.Feed(ctx, problem); err != nil || f.Checking == nil {
 			return err

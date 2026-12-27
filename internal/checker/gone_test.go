@@ -61,8 +61,11 @@ func TestSendGone(t *testing.T) {
 				}
 				c.does(w, r)
 			})
-			// More than a connection takes in before anyone reads from it.
-			_, err := (&Sandbox{Pods: pod}).call(ctx, c.timeout, request{Phase: PhaseGates}, make([]byte, 32<<20), nil, nil, nil)
+			pack := []byte("a pack")
+			if c.early {
+				pack = make([]byte, 32<<20) // more than a connection takes in before anyone reads from it
+			}
+			_, err := (&Sandbox{Pods: pod}).call(ctx, c.timeout, request{Phase: PhaseGates}, pack, nil, nil, nil)
 			if err == nil {
 				t.Fatal("no error")
 			}

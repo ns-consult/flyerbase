@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ns-consult/flyerbase/internal/beta"
 	"github.com/ns-consult/flyerbase/internal/desk"
@@ -37,8 +38,8 @@ type Repo struct {
 	Remote string
 	// Branch is the branch pull requests merge into: main by default.
 	Branch string
-	// Dir is the local mirror, a bare repository made on first use. One
-	// check at a time uses it.
+	// Dir is the local mirror, a bare repository made on first use. Checks that
+	// run at the same time may share it.
 	Dir string
 	// Git is the git binary: "git" from PATH by default.
 	Git string
@@ -322,11 +323,17 @@ func (r *Repo) remote() string {
 	return strings.TrimSuffix(r.URL, "/") + ".git"
 }
 
+// writes is held by whoever makes a mirror or fetches into one: of two that do that at
+// the same time, git has one fail, since both would move the branch.
+var writes sync.Mutex
+
 // init makes the mirror unless it is already a git repository.
 func (r *Repo) init(ctx context.Context) error {
 	if r.Dir == "" {
 		return errors.New("the repository has no mirror directory")
 	}
+	writes.Lock()
+	defer writes.Unlock()
 	if _, err := os.Stat(r.Dir); err == nil {
 		if _, err := r.git(ctx, "rev-parse", "--git-dir"); err == nil {
 			return nil
@@ -368,6 +375,10 @@ func (r *Repo) gitWith(ctx context.Context, env []string, stdin []byte, args ...
 		bin = "git"
 	}
 	sub := args[0]
+	if sub == "fetch" {
+		writes.Lock()
+		defer writes.Unlock()
+	}
 	args = append([]string{"-C", r.Dir, "-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=off", "-c", "fetch.fsckObjects=true",
 		"-c", "transfer.fsckObjects=true", "-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false"}, args...)
 	cmd := exec.CommandContext(ctx, bin, args...)

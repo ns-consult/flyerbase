@@ -41,9 +41,10 @@ type pods struct {
 	mu     sync.Mutex
 	got    []*pod
 	answer func(phase string, status *int, res *response)
-	exec   func() *Exec    // each one's executor, instead of one in a new directory
-	ends   func(*pod) bool // whether one goes away with the check that it has
-	gone   func(*pod)      // called once one is released
+	exec   func() *Exec                            // each one's executor, instead of one in a new directory
+	ends   func(*pod) bool                         // whether one goes away with the check that it has
+	gone   func(*pod)                              // called once one is released
+	holds  func(ctx context.Context, phase string) // called before one begins with its check, whose caller's ctx is
 }
 
 func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(), error) {
@@ -66,6 +67,9 @@ func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(),
 		pd.phase = pd.job.Phase
 		if p.ends != nil && p.ends(pd) {
 			panic(http.ErrAbortHandler)
+		}
+		if p.holds != nil {
+			p.holds(r.Context(), pd.phase)
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		rec := httptest.NewRecorder()
@@ -97,6 +101,19 @@ func (p *pods) claimed() []*pod {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.got)
+}
+
+// jobTar is a check's whole tar stream, as a pod gets it.
+func jobTar(req request, pack, patch []byte, files map[string][]byte) ([]byte, error) {
+	job, size, err := tarJob(req, pack, patch, files)
+	if err != nil {
+		return nil, err
+	}
+	b, err := io.ReadAll(job)
+	if err == nil && int64(len(b)) != size {
+		err = fmt.Errorf("it says that it has %d bytes, and has %d", size, len(b))
+	}
+	return append(b, make([]byte, tarEnd)...), err
 }
 
 // tarEntries lists a check's tar entries, and its job.json.

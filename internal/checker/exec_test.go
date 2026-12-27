@@ -209,7 +209,7 @@ func TestExecErrors(t *testing.T) {
 	gates := request{Phase: PhaseGates, Base: r.Base, Spec: specFile}
 	run := func(req request, pack []byte, files map[string][]byte) (int, response) {
 		t.Helper()
-		body, err := tarJob(req, pack, r.Patch, files)
+		body, err := jobTar(req, pack, r.Patch, files)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -258,7 +258,7 @@ func TestExecErrors(t *testing.T) {
 	// The spec phase runs the tests on the base, with no hand-in and no
 	// holdout, as many times as asked, and answers with their card.
 	specReq := request{Phase: PhaseSpec, Base: r.Base, Spec: specFile, Runs: 2}
-	body, err := tarJob(specReq, pack, nil, files)
+	body, err := jobTar(specReq, pack, nil, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,14 +272,14 @@ func TestExecErrors(t *testing.T) {
 	}
 	// A spec phase that runs too often is the spec check's own error.
 	specReq.Runs = problems.MaxRuns + 1
-	if body, err = tarJob(specReq, pack, nil, files); err != nil {
+	if body, err = jobTar(specReq, pack, nil, files); err != nil {
 		t.Fatal(err)
 	}
 	if status, res := post(t, &Exec{Dir: t.TempDir()}, body); status != http.StatusInternalServerError || !strings.Contains(res.Error, "want 1 to") {
 		t.Errorf("too many runs: %d %+v", status, res)
 	}
 	// The build phase answers with what is in go's build cache, so it has to know where that is.
-	if body, err = tarJob(request{Phase: PhaseBuild, Base: r.Base, Spec: specFile}, pack, nil, files); err != nil {
+	if body, err = jobTar(request{Phase: PhaseBuild, Base: r.Base, Spec: specFile}, pack, nil, files); err != nil {
 		t.Fatal(err)
 	}
 	if status, res := post(t, &Exec{Dir: t.TempDir()}, body); status != http.StatusInternalServerError || !strings.Contains(res.Error, "doesn't know where go's build cache is") {
@@ -305,7 +305,7 @@ func TestExecErrors(t *testing.T) {
 		!strings.Contains(res.Error, "requires go >= 1.99") {
 		t.Errorf("a newer go line: %d %+v", status, res)
 	}
-	if body, err = tarJob(request{Phase: PhaseSpec, Base: newer, Spec: specFile, Runs: 1}, newerPack, nil, files); err != nil {
+	if body, err = jobTar(request{Phase: PhaseSpec, Base: newer, Spec: specFile, Runs: 1}, newerPack, nil, files); err != nil {
 		t.Fatal(err)
 	}
 	if status, res := post(t, &Exec{Dir: t.TempDir()}, body); status != http.StatusInternalServerError || res.Kind != kindEnvironment || res.Card != nil ||
@@ -354,7 +354,7 @@ func TestExecErrors(t *testing.T) {
 	// writable place is Dir can check.
 	dir := t.TempDir()
 	t.Setenv("TMPDIR", filepath.Join(dir, "nowhere"))
-	body, err = tarJob(gates, pack, r.Patch, files)
+	body, err = jobTar(gates, pack, r.Patch, files)
 	if err != nil {
 		t.Fatal(err)
 	}

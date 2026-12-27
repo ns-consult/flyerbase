@@ -143,8 +143,8 @@ type Pods interface {
 // run of its tests, and only one that passed that too gets a third for the
 // hidden tests. So its code never runs where it could have prepared
 // anything, nor where the hidden tests are until they are what it is tested
-// with. Once it passed everything, one more pod finds out how much of its new
-// code the tests run.
+// with. One more pod finds out how much of the new code of one that passed the
+// tests run, beside the second run if there may be two pods at work.
 //
 // A spec check needs a pod for each fake, all on the same base. So one compiles
 // that first, and the others start off with what came of it. So do the pods of the
@@ -159,11 +159,28 @@ type Sandbox struct {
 	// Dir is where what the pods start off with is kept, a few hundred MB:
 	// os.TempDir() by default.
 	Dir string
-	// AtOnce is how many pods a spec check may have at work at the same time: 1 by
-	// default.
+	// AtOnce is how many pods may be at work at the same time, for all checks together:
+	// 1 by default.
 	AtOnce int
 
 	kept kept
+	// places has one of these for each pod at work, and room for no more.
+	places struct {
+		once  sync.Once
+		taken chan struct{}
+	}
+}
+
+// place waits until one more pod may be at work, and done is to be called once it is through.
+// Whoever has waited longest is the next one.
+func (s *Sandbox) place(ctx context.Context) (done func(), err error) {
+	s.places.once.Do(func() { s.places.taken = make(chan struct{}, max(1, s.AtOnce)) })
+	select {
+	case s.places.taken <- struct{}{}:
+		return func() { <-s.places.taken }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Run implements Runner.
@@ -184,11 +201,28 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 	var done func()
 	b.built, done = s.kept.take()
 	defer done()
-	v, err := s.gates(ctx, j.Spec, b, r.Patch, request{Protected: j.Protected, PullRequest: true})
+	req := request{Protected: j.Protected, PullRequest: true}
+	v, err := s.gates(ctx, j.Spec, b, r.Patch, req)
 	if err != nil {
 		return Result{}, err
 	}
 	v.Head = r.Head
+	covered := func() (*problems.CoverageReport, error) { return s.coverage(ctx, j.Spec, b, r.Patch) }
+	if v.Passed && s.AtOnce > 1 {
+		// Beside the second run: a hand-in that this one stops had it for nothing.
+		beside, cancel := context.WithCancel(ctx)
+		var doing sync.WaitGroup
+		var report *problems.CoverageReport
+		var err error
+		doing.Go(func() { report, err = s.coverage(beside, j.Spec, b, r.Patch) })
+		defer func() { cancel(); doing.Wait() }() // before done takes back what its pod starts off with
+		covered = func() (*problems.CoverageReport, error) { doing.Wait(); return report, err }
+	}
+	if v.Passed {
+		if err := s.rerun(ctx, j.Spec, b, r.Patch, req, v); err != nil {
+			return Result{}, err
+		}
+	}
 	out := Result{Verdict: v}
 	if j.Holdout != nil && v.Passed {
 		if err := s.holdout(ctx, j, b, r.Patch, v); err != nil {
@@ -197,8 +231,11 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 		out.Hidden = v.HoldoutReport()
 	}
 	if v.Passed {
-		// The verdict stands without it.
-		if err := s.coverage(ctx, j.Spec, b, r.Patch, v); err != nil {
+		report, err := covered()
+		if err == nil {
+			err = v.AddCoverage(report, r.Patch)
+		}
+		if err != nil { // the verdict stands without it
 			slog.WarnContext(ctx, "how much of the new code the tests run", "task", v.Task, "err", err)
 		}
 	}
@@ -233,18 +270,14 @@ func (s *Sandbox) holdout(ctx context.Context, j Job, b specBase, patch []byte, 
 }
 
 // coverage runs the tests of a hand-in that passed once more, in a pod of
-// their own, and adds how much of its new code they run to the verdict.
-func (s *Sandbox) coverage(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, v *problems.Verdict) error {
+// their own, and says how much of its new code they run.
+func (s *Sandbox) coverage(ctx context.Context, spec problems.Loaded, b specBase, patch []byte) (*problems.CoverageReport, error) {
 	res, err := s.call(ctx, spec.Timeout, request{Phase: PhaseCoverage, Base: b.commit, Spec: b.spec}, b.pack, patch, b.files, b.built)
-	if err != nil {
-		return err
-	}
-	return v.AddCoverage(res.Coverage, patch)
+	return res.Coverage, err
 }
 
-// gates runs every gate but the holdout on a hand-in: up to the tests in
-// one pod and, if it passed, the second run of the tests in a fresh one. req
-// says what is particular to this hand-in.
+// gates runs every gate on a hand-in in one pod, but for the second run of
+// its tests and the holdout. req says what is particular to this hand-in.
 func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request) (*problems.Verdict, error) {
 	req.Phase, req.Base, req.Spec, req.RerunApart = PhaseGates, b.commit, b.spec, true
 	r := problems.Resolved{Base: b.commit, Patch: patch}
@@ -259,33 +292,35 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 		}
 		return problems.Unfinished(spec, r, "sandbox", why)
 	}
-	v := res.Verdict
-	if err := matches(v, spec, r); err != nil {
+	if err := matches(res.Verdict, spec, r); err != nil {
 		return nil, err
 	}
-	if !v.Passed {
-		return v, nil
-	}
-	req.Phase, req.RerunApart, req.PullRequest, req.Skipped = PhaseRerun, false, false, v.Skipped
+	return res.Verdict, nil
+}
+
+// rerun runs the tests of a hand-in that passed the gates a second time, in a
+// fresh pod, and adds what came of that to its verdict.
+func (s *Sandbox) rerun(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request, v *problems.Verdict) error {
+	req.Phase, req.Base, req.Spec, req.PullRequest, req.Skipped = PhaseRerun, b.commit, b.spec, false, v.Skipped
 	timeout := spec.Timeout
 	if len(v.Skipped) > 0 {
 		timeout *= 2 // those run on the base before
 	}
-	res, err = again(ctx, func() (response, error) {
+	res, err := again(ctx, func() (response, error) {
 		return s.call(ctx, timeout, req, b.pack, patch, b.files, b.built)
 	})
 	if err != nil {
 		why, err := s.blame(ctx, spec, b, err)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		v.Unfinished = true
 		res.Rerun = &problems.RerunReport{Task: v.Task, Problem: v.Problem, Spec: v.Spec.SHA256, Patch: v.Patch.SHA256, Base: v.Base, Detail: why}
 	}
 	if err := v.AddRerun(res.Rerun); err != nil {
-		return nil, fmt.Errorf("the second run's report: %w", err)
+		return fmt.Errorf("the second run's report: %w", err)
 	}
-	return v, nil
+	return nil
 }
 
 // fake runs every gate on a fake, in one pod. What that pod can't get to the end of says
@@ -644,15 +679,21 @@ const tarEnd = 1024
 // send claims a pod, sends it one phase of the check, and has read take its answer. The
 // error is a goneError if the pod got all of that and then went away, or never answered.
 func (s *Sandbox) send(ctx context.Context, timeout time.Duration, req request, pack, patch []byte, files map[string][]byte, built *compiled, read func(io.Reader) error) error {
-	job, err := tarJob(req, pack, patch, files)
+	job, size, err := tarJob(req, pack, patch, files)
 	if err != nil {
 		return err
 	}
-	body, size := io.Reader(bytes.NewReader(job)), int64(len(job))
+	end, more := io.Reader(bytes.NewReader(make([]byte, tarEnd))), int64(tarEnd)
 	if built != nil {
-		size += built.size - tarEnd
-		body = io.MultiReader(io.LimitReader(body, int64(len(job)-tarEnd)), io.NewSectionReader(built.file, 0, built.size))
+		end, more = io.NewSectionReader(built.file, 0, built.size), built.size
 	}
+	body := io.MultiReader(job, end)
+	size += more
+	done, err := s.place(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	lifetime := timeout + checkAllowance
 	// It ends no later than the pod does by itself, whose time begins with the claim.
 	pctx, cancel := context.WithTimeout(ctx, lifetime)
@@ -815,49 +856,46 @@ func filesOf(prefix, file, dir string, sources []string) (map[string][]byte, str
 	return out, name, nil
 }
 
-// tarJob writes a check's tar stream: job.json, the pack, the patch
-// unless it is the spec phase, then the files by name.
-func tarJob(req request, pack, patch []byte, files map[string][]byte) ([]byte, error) {
+// tarJob is a check's tar stream up to its end (tarEnd), and how long that is. It reads
+// the pack from where it is, since that has tens of MB, and a check's pods all get it.
+func tarJob(req request, pack, patch []byte, files map[string][]byte) (io.Reader, int64, error) {
 	job, err := json.Marshal(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	add := func(name string, b []byte) error {
+	add := func(tw *tar.Writer, name string, b []byte) error {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(b)), Typeflag: tar.TypeReg}); err != nil {
 			return err
+		}
+		if name == entryPack {
+			return nil // its content follows
 		}
 		_, err := tw.Write(b)
 		return err
 	}
-	names := make([]string, 0, len(files))
-	for k := range files {
-		names = append(names, k)
+	var before, after bytes.Buffer
+	tw := tar.NewWriter(&before)
+	if err := errors.Join(add(tw, entryJob, job), add(tw, entryPack, pack)); err != nil {
+		return nil, 0, err
 	}
-	slices.Sort(names)
-	entries := []string{entryJob, entryPack, entryPatch}
-	if req.Phase == PhaseBuild || req.Phase == PhaseSpec {
-		entries = entries[:2]
-	}
-	for _, e := range append(entries, names...) {
-		b := files[e]
-		switch e {
-		case entryJob:
-			b = job
-		case entryPack:
-			b = pack
-		case entryPatch:
-			b = patch
-		}
-		if err := add(e, b); err != nil {
-			return nil, err
+	tw = tar.NewWriter(&after)
+	if req.Phase != PhaseBuild && req.Phase != PhaseSpec {
+		if err := add(tw, entryPatch, patch); err != nil {
+			return nil, 0, err
 		}
 	}
-	if err := tw.Close(); err != nil {
-		return nil, err
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if err := add(tw, name, files[name]); err != nil {
+			return nil, 0, err
+		}
 	}
-	return buf.Bytes(), nil
+	if err := tw.Flush(); err != nil {
+		return nil, 0, err
+	}
+	const block = 512 // which each entry fills up
+	rest := make([]byte, (block-len(pack)%block)%block)
+	size := before.Len() + len(pack) + len(rest) + after.Len()
+	return io.MultiReader(&before, bytes.NewReader(pack), bytes.NewReader(rest), &after), int64(size), nil
 }
 
 func firstOf(s ...string) string {
