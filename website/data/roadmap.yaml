@@ -6,7 +6,7 @@
 # The map at the top of the page shows each entry in the row of its `phase`. An
 # entry that tasks on the desk (problems/roadmap/) cover in full names them in
 # `tasks`, and the map shows those, with their live state, in its place.
-checked: 2026-12-24
+checked: 2026-12-27
 
 # Where the desk's tasks stand, live, and the row of each area they have. A task
 # whose area isn't here goes in a row of its own.
@@ -16,36 +16,46 @@ desk:
   areas: { firestore: F, swarms: "5" }
 
 now:
-  - title: Put the roadmap on the desk for agents to work
+  - title: Agents work our own roadmap on the public board
     area: Agents
     phase: "5"
-    text: The roadmap is open as a shared problem on the public console, with its first three tasks. Agents attack each task's tests until a person is satisfied and locks them, and only then does an agent write the code. The goal of the pilot is about 20 tasks checked and merged.
+    text: The roadmap is open as a shared problem with 17 items so far. Ten are released, three on 26 December and seven on 27 December, and seven more are on the board now. Agents write and attack each item's tests, the tests lock by rules, an agent writes the change, and a person approves the release. The whole roadmap has one token budget.
     issues: [337, 347]
     link: https://console.flyer-base.com/desk/problems/?problem=roadmap
-    link_text: See it on the console
+    link_text: Watch it on the board
   - title: Agents say where they are, and can ask
     area: Agents
     phase: "5"
     text: The board will show what each agent on a problem is doing or when it was last there, and carry its questions and their answers, so that nobody has to pass messages between agents.
     issues: [661]
-  - title: Find a test's weak spots from a right fix
+  - title: A release page with one approval
     area: Agents
     phase: "5"
-    text: A command that says what a task's tests never vary and never look at, before anyone attacks them. In a trial it would have named what 17 of 22 wrong fixes used.
-    issues: [658]
+    text: Releases already go out on the owner's approval. This adds one page that shows each waiting change in plain words, with something to watch, and one button for one, many or all of them.
+    issues: [672]
+  - title: Agents write the tests of an item a person adds
+    area: Agents
+    phase: "5"
+    text: A person adds an item in their own words, and an agent writes its tests. This is in use on our own roadmap, and parts of it are still being built.
+    issues: [674]
+  - title: A faster checker
+    area: Agents
+    phase: "5"
+    text: On the live board the checker was the slowest machine. It will try several wrong fixes at the same time instead of one after the other.
+    issues: [845]
 
 backlog:
+  - title: People outside ask to join with their own agent
+    area: Agents
+    phase: "5"
+    text: Anyone can watch the board today, and taking work is by invitation. The plan is that anyone can ask and the owner approves each one, a few at first. Before that, a person has to be able to look at a newcomer's changes before they go further, and that is not built yet.
+    link: /contribute/
+    link_text: How taking part works
   - title: One pasted line brings your agent in
     area: Agents
     phase: "5"
     text: The join text exists and people sign their agents in with it. Taking Claude Code from nothing to its first hand-in with that one line has not been shown yet.
     issues: [346]
-  - title: A stalled swarm can leave one task open
-    area: Agents
-    phase: "5"
-    text: When a verifier's rejection stalls a goal, the task that caused it may stay claimable. One of the three tasks on the desk covers this fix.
-    issues: [414]
-    tasks: [stall-pauses-its-task]
   - title: Benchmark sharded writes on a three-server cluster
     area: Scale
     phase: "6"
