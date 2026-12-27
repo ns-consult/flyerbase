@@ -134,26 +134,17 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 	} else if err != nil {
 		return err
 	}
-	base, err := url.Parse(*addr)
-	if err != nil || base.Scheme != "http" && base.Scheme != "https" || base.Host == "" {
-		return fmt.Errorf("the Data API's address %q isn't one like http://localhost:8080", *addr)
+	base, err := apiAddress("Data API", *addr)
+	if err != nil {
+		return err
 	}
-	token := os.Getenv("FLYERBASE_TOKEN")
-	if given["token-file"] {
-		b, err := os.ReadFile(*tokenFile)
-		if err != nil {
-			return fmt.Errorf("no token: %w", err)
-		}
-		if token = string(b); strings.TrimSpace(token) == "" {
-			return fmt.Errorf("there is no token in %s", *tokenFile)
-		}
+	fromFile := tokenFile
+	if !given["token-file"] {
+		fromFile = nil
 	}
-	if token = strings.TrimSpace(token); strings.ContainsFunc(token, unicode.IsSpace) {
-		from := "$FLYERBASE_TOKEN"
-		if given["token-file"] {
-			from = *tokenFile
-		}
-		return fmt.Errorf("%s holds something else than a token: there is space in it", from)
+	token, err := apiToken(fromFile)
+	if err != nil {
+		return err
 	}
 
 	c := dataClient{base: base, token: token, http: &http.Client{
@@ -181,8 +172,41 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 			_, _ = fmt.Fprintln(stderr, "flyerbase data: documents may be missing. These rules allow you to read them, but can't be turned into a filter for a list:", strings.Join(omitted, ", "))
 		}
 	}
+	return withoutToken(err, token)
+}
+
+// apiAddress reads the address of one of Flyerbase's APIs.
+func apiAddress(api, addr string) (*url.URL, error) {
+	base, err := url.Parse(addr)
+	if err != nil || base.Scheme != "http" && base.Scheme != "https" || base.Host == "" {
+		return nil, fmt.Errorf("the %s's address %q isn't one like http://localhost:8080", api, addr)
+	}
+	return base, nil
+}
+
+// apiToken is the token in file or, if that is nil, in the environment. It is
+// empty for somebody who isn't signed in.
+func apiToken(file *string) (string, error) {
+	token, from := os.Getenv("FLYERBASE_TOKEN"), "$FLYERBASE_TOKEN"
+	if file != nil {
+		b, err := os.ReadFile(*file)
+		if err != nil {
+			return "", fmt.Errorf("no token: %w", err)
+		}
+		if token, from = string(b), *file; strings.TrimSpace(token) == "" {
+			return "", fmt.Errorf("there is no token in %s", from)
+		}
+	}
+	if token = strings.TrimSpace(token); strings.ContainsFunc(token, unicode.IsSpace) {
+		return "", fmt.Errorf("%s holds something else than a token: there is space in it", from)
+	}
+	return token, nil
+}
+
+// withoutToken is err without the token: the API's words, or a proxy's, can
+// have it in them.
+func withoutToken(err error, token string) error {
 	if err != nil && token != "" {
-		// The API's words, or a proxy's, can have the token in them.
 		if s := err.Error(); strings.Contains(s, token) {
 			return errors.New(strings.ReplaceAll(s, token, "[your token]"))
 		}
