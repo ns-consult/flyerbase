@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +19,10 @@ type Config struct {
 	Redirects []Redirect   `json:"redirects,omitempty"`
 	Rewrites  []Rewrite    `json:"rewrites,omitempty"`
 	Headers   []HeaderRule `json:"headers,omitempty"`
+	// TrailingSlash says at which address each page is: at the one with a
+	// slash at its end, or at the one without. The other one leads there. Nil
+	// leaves every address as it is.
+	TrailingSlash *bool `json:"trailingSlash,omitempty"`
 }
 
 // Pattern selects request paths: a glob in Source or an RE2 Regex.
@@ -71,6 +78,13 @@ func ParseConfig(raw []byte) (*Config, error) {
 	if json.Unmarshal(raw, &wrapper) == nil && len(wrapper.Hosting) > 0 {
 		raw = stripFirebaseOnly(wrapper.Hosting)
 	}
+	// Config would take null for a setting that isn't there.
+	var given struct {
+		TrailingSlash json.RawMessage `json:"trailingSlash"`
+	}
+	if json.NewDecoder(bytes.NewReader(raw)).Decode(&given) == nil && !slices.Contains([]string{"", "true", "false"}, string(given.TrailingSlash)) {
+		return nil, fmt.Errorf("%w: site config: trailingSlash must be true or false", ErrInvalid)
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var c Config
@@ -93,7 +107,7 @@ func stripFirebaseOnly(raw json.RawMessage) json.RawMessage {
 	}
 	for k := range m {
 		switch k {
-		case "redirects", "rewrites", "headers":
+		case "redirects", "rewrites", "headers", "trailingSlash":
 		case "public", "ignore", "site", "target", "predeploy", "postdeploy", "cleanUrls":
 			delete(m, k)
 		}
@@ -277,20 +291,88 @@ func expand(re *regexp.Regexp, match []string, dest string) string {
 	})
 }
 
-// redirect returns the location and status for a path, if a redirect
-// matches. The first matching rule wins.
-func (c *compiled) redirect(p string) (string, int, bool) {
+// redirect returns the location and status for a request to the path p, if a
+// redirect matches. The first matching rule wins. With trailingSlash one that
+// leads back to p counts for nothing: a rule matches p with and without a
+// slash, so it would lead in a circle.
+func (c *compiled) redirect(req *http.Request, p string) (string, int, bool) {
 	for _, r := range c.redirects {
 		if m := r.re.FindStringSubmatch(p); m != nil {
 			rd := c.cfg.Redirects[r.i]
+			to := expand(r.re, m, rd.Destination)
+			if c.cfg.TrailingSlash != nil && leadsBack(req, p, to) {
+				continue
+			}
 			t := rd.Type
 			if t == 0 {
 				t = http.StatusMovedPermanently
 			}
-			return expand(r.re, m, rd.Destination), t, true
+			return to, t, true
 		}
 	}
 	return "", 0, false
+}
+
+// leadsBack says if a redirect to the location to brings a request for the
+// path p back to p, with or without a slash at the end. What follows a ? or a
+// # makes no difference, since rules match only paths.
+func leadsBack(r *http.Request, p, to string) bool {
+	if strings.TrimSuffix(to, "/") == strings.TrimSuffix(p, "/") {
+		return true // also where a name has a ? or a %, which makes it another address or none
+	}
+	u, err := url.Parse(to)
+	if err != nil {
+		return false
+	}
+	at := u.Path
+	switch {
+	case u.Host != "":
+		if u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https" || bareHost(u.Host) != bareHost(r.Host) {
+			return false
+		}
+	case u.Scheme != "":
+		return false
+	case !strings.HasPrefix(to, "/"):
+		dir, _ := path.Split(r.URL.Path) // as http.Redirect does it
+		at = dir + at
+	}
+	return path.Clean("/"+at) == p
+}
+
+// bareHost is a host as it is compared: in lower case, without the port that
+// goes without saying.
+func bareHost(host string) string {
+	host = strings.ToLower(host)
+	host = strings.TrimSuffix(strings.TrimSuffix(host, ":80"), ":443")
+	return strings.TrimSuffix(host, ".")
+}
+
+// slash says if a page's address ends with a slash, for a request to which
+// trailingSlash applies. It does to GET and HEAD, but not of the home page.
+func (c *compiled) slash(r *http.Request) (with, applies bool) {
+	if c.cfg == nil || c.cfg.TrailingSlash == nil || path.Clean("/"+r.URL.Path) == "/" ||
+		r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false, false
+	}
+	return *c.cfg.TrailingSlash, true
+}
+
+// files are those that a request may mean, the first one that is there
+// first. With trailingSlash a page is found with and without a slash.
+func (c *compiled) files(r *http.Request) []string {
+	with, applies := c.slash(r)
+	if !applies {
+		return candidates(r.URL.Path)
+	}
+	p := path.Clean("/" + r.URL.Path)
+	pages := []string{p + ".html", p + "/index.html"}
+	if with {
+		slices.Reverse(pages)
+	}
+	if strings.HasSuffix(r.URL.Path, "/") {
+		return pages
+	}
+	return slices.Concat([]string{p}, pages)
 }
 
 // rewrite returns the first rewrite that matches a path.

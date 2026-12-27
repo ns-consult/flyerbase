@@ -206,9 +206,14 @@ func (s *Server) file(ctx context.Context, site string, f File) ([]byte, error) 
 // Lookup finds the file for a URL path: the path itself, then
 // path.html and path/index.html (index.html for a trailing slash).
 func (m *Manifest) Lookup(urlPath string) (string, File, bool) {
-	for _, c := range candidates(urlPath) {
-		if f, ok := m.Files[c]; ok {
-			return c, f, true
+	return m.first(candidates(urlPath))
+}
+
+// first is the first file of those names that the release has.
+func (m *Manifest) first(names []string) (string, File, bool) {
+	for _, name := range names {
+		if f, ok := m.Files[name]; ok {
+			return name, f, true
 		}
 	}
 	return "", File{}, false
@@ -271,15 +276,27 @@ type backend struct {
 }
 
 // answer answers a request with the files and rules of a release. The order
-// is Firebase Hosting's: redirects, then exact static files, then rewrites,
-// then /404.html.
+// is Firebase Hosting's: redirects, then exact static files, then pages, which
+// trailingSlash may have at another address, then rewrites, then /404.html.
 func (m *loaded) answer(w http.ResponseWriter, r *http.Request, b backend) {
 	p := path.Clean("/" + r.URL.Path)
-	if loc, code, ok := m.rules.redirect(p); ok {
+	if loc, code, ok := m.rules.redirect(r, p); ok {
 		http.Redirect(w, r, loc, code)
 		return
 	}
-	_, f, ok := m.Lookup(r.URL.Path)
+	name, f, ok := m.first(m.rules.files(r))
+	if with, applies := m.rules.slash(r); applies && ok && name != p && with != strings.HasSuffix(r.URL.Path, "/") {
+		to := url.URL{Path: p, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
+		if with {
+			to.Path += "/"
+		}
+		// A browser keeps a 301 for good otherwise. Once a release has the
+		// setting the other way around, it would go back and forth.
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Location", to.String())
+		w.WriteHeader(http.StatusMovedPermanently)
+		return
+	}
 	if !ok {
 		if rw, matched := m.rules.rewrite(p); matched {
 			if rw.Function != "" {
