@@ -183,6 +183,7 @@ such as a pattern that starts with `!`.
 
 ```sh
 export S3_ACCESS_KEY_ID=... S3_SECRET_ACCESS_KEY=...
+flyerbase hosting serve ./dist -config firebase.json        # try it on your own computer first
 flyerbase hosting deploy www ./dist -config firebase.json   # upload, point live at it
 flyerbase hosting deploy www ./dist -channel pr-12          # a preview channel
 flyerbase hosting release www live 3f9c0a1d2b4e5f60         # promote a release
@@ -195,6 +196,30 @@ flyerbase hosting history www live
 `deploy -no-release` uploads without moving a channel. Every command takes
 `-nats`, `-project`, `-env` and `-json`; deploy and the moves also take
 `-s3-endpoint`, `-s3-bucket` and `-s3-region`.
+
+## Trying a site on your own computer
+
+```sh
+flyerbase hosting serve ./dist -config firebase.json
+Serving ./dist at http://localhost:5000 (Ctrl-C stops it)
+```
+
+`serve` answers as the hosting server will after a deploy of the same
+directory with the same config: the same clean URLs, redirects, rewrites,
+headers, ETags and 404 page, for the same files. It needs no NATS, no bucket
+and no keys. These things differ:
+
+- What you change, add or remove in the directory or in the config shows on
+  the next reload, so nothing is cached: where the config sets no
+  `Cache-Control`, it is `no-cache`.
+- What a deploy refuses is an error at the start, in the same words. If a
+  change makes the site one that a deploy would refuse, the pages say why until
+  it is mended.
+- A rewrite to a Function answers 502 with a page that names the Function.
+
+It listens on `localhost:5000`, which nobody else in your network can reach.
+`-addr` takes another address: `localhost:0` finds a free port, and `:5000`
+lets a phone in the same network see the site too.
 
 ## Server
 
