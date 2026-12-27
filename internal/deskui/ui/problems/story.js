@@ -149,7 +149,7 @@ function versionPart(v, i, all) {
   return el("li", { class: v.lockedAt ? "sv locked" : "sv" },
     el("div", { class: "svh" }, el("b", { text: v.against ? `Version ${i + 1}, from an objection` : `Version ${i + 1}` }),
       el("span", { class: "muted", text: [v.agent || v.writer ? "by " + maker(v) : "", v.at && !v.at.startsWith("0001") ? ago(v.at) : ""].filter(Boolean).join(" · ") })),
-    i ? changesOf(v, all[i - 1]) : el("p", { text: count(v.tests, "test") + " to begin with." }),
+    i ? changesOf(v, all[i - 1]) : [el("p", { text: count(v.tests, "test") + " to begin with." }), v.says ? el("p", { text: `"${v.says}"` }) : null],
     (v.attacks || []).map((a) => attackPart(a, v, number)),
     end ? el("p", { class: "muted", text: end }) : null);
 }
