@@ -412,10 +412,13 @@ type board struct {
 	wrong map[string]bool
 	// branch is what the problem's branch holds, if it has one.
 	branch *Branch
-	// attackers are the agents on a spec's tests right now, by its id, and
-	// writers those that write tests or wait for some to write. Only the status
-	// feed fills them in.
+	// attackers are the agents on a spec's tests right now, by its id, and next
+	// those that may get some to attack by themselves, once they are through with what
+	// they do now. writers are those that write tests or wait for some to write, and
+	// those that wrote some for the problem and were at the desk a while ago. Only the
+	// status feed fills them in.
 	attackers map[string][]presence
+	next      []Assistant
 	writers   []seat
 	// readers are the agents that read a change right now, and readings what
 	// agents found in one, both by its hand-in's id. judges are those that judge

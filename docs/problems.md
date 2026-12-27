@@ -2273,8 +2273,9 @@ turn to, so [the status feed](#the-status-feed) says of such a task that it is a
 writer's `turn`. It becomes a person's
 
 - when nobody took it for 15 minutes, no agent writes tests for the problem or waits
-  for an item or for any work right now, and so somebody has to send one. `tell` is
-  the [line to give it](#joining-with-one-line), if the desk serves `join.txt`;
+  for an item or for any work right now, and none that wrote some for it was at the
+  desk in the last hour. So somebody has to send one. `tell` is the
+  [line to give it](#joining-with-one-line), if the desk serves `join.txt`;
 - when its tests went out `lockAfterAttacks` + `maxAttempts` times and no version of
   them has been locked since;
 - when a third locked version came back from those who tried to make the change. New
@@ -3821,7 +3822,7 @@ task has:
 | --- | --- |
 | `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking, so somebody has to draft a new version: a writer's turn first. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
 | `unclear` | Whoever was to write its tests can't tell what the item asks for. They [asked](#notes-questions-and-answers), and nobody has answered yet: `note` is the question, by its `id` among the feed's `notes`, and the detail has the beginning of it. |
-| `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is), and the checker writes no card before one has. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. Where the problem's [rules](#locks-without-a-person) lock, also when its attacks don't count. |
+| `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is) or comes to it next, and the checker writes no card before one has. An agent comes to it next if it may attack it and is at work on the problem, on other tests or on reading a change, say, or waits for any such work. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. Where the problem's [rules](#locks-without-a-person) lock, also when its attacks don't count. |
 | `lock-waiting` | The card on the newest spec says it can be locked, and people lock the problem's specs. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`: a writer's turn first. |
 | `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`, or whoever was to write its tests did. If they named [parts](#an-item-in-parts), `note` is the question to which a yes makes them: where the problem's rules lock its tests, a second agent's turn first. |

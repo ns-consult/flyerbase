@@ -487,7 +487,11 @@ func TestAttackAgain(t *testing.T) {
 		!strings.HasPrefix(ts.Attention[0].Fix, "Have one of your agents attack the tests, on a model that isn't from Anthropic.") {
 		t.Fatalf("a1 needs %+v", ts.Attention)
 	}
-	// One that has the tests is at it.
+	// One that attacks others comes to it, and one that has the tests is at it.
+	w.desk.Visited(ctx, codex.caller(), "auto", Visit{Did: DidTakeTests, Task: "a2", Spec: "two"})
+	if ts, _ := w.auto("a1"); len(ts.Attention) != 0 {
+		t.Fatalf("while codex attacks another, a1 needs %+v", ts.Attention)
+	}
 	w.desk.Visited(ctx, codex.caller(), "auto", Visit{Did: DidTakeTests, Task: "a1", Spec: "one"})
 	if ts, _ := w.auto("a1"); len(ts.Attention) != 0 {
 		t.Fatalf("while codex attacks it, a1 needs %+v", ts.Attention)
@@ -522,6 +526,13 @@ func TestAttackAgain(t *testing.T) {
 	if _, err := attack(codex, "g", "h", "i"); !errors.Is(err, ErrNotAllowed) || !strings.HasSuffix(err.Error(), enough) {
 		t.Fatalf("codex attacks once more: %v", err)
 	}
+	at := w.clock
+	w.clock = w.logged("cards/" + w.newestCard("one")).Add(AttackWithin)
+	w.desk.Visited(ctx, codex.caller(), "auto", Visit{Did: DidTakeTests, Task: "a2", Spec: "two"})
+	if ts, _ := w.auto("a1"); reasons(ts) != NeedsAttack {
+		t.Fatalf("while only codex is there, a1 needs %+v", ts.Attention)
+	}
+	w.clock = at
 	if r, err := w.reviewOf(alicesAssistant); err != nil || r.Spec != "one" {
 		t.Fatalf("alice's agent: %+v, %v", r, err)
 	}
