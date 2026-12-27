@@ -1,4 +1,4 @@
-// The Admin page: what only the console's owners see. Each section reads
+// The Analytics page, which only the console's owners see. Each section reads
 // its own /api/admin/ path, which the server refuses to anyone else. Add a
 // section to adminSections and it joins the page. Plain DOM like app.js;
 // values set with textContent.
@@ -7,15 +7,37 @@
 // {when: may this viewer see it, view: its element, which loads itself}
 const adminSections = [{ when: (o) => o.visits, view: visitsSection }];
 
-async function pageAdmin() {
-  setNav("admin");
+// The page's parts, as the menu lists them. A part's element has the id
+// "part-" and its own.
+const analyticsParts = [{ id: "visitors", text: "Visitors" }, { id: "pages", text: "Pages" }, { id: "sources", text: "Came from" },
+  { id: "places", text: "Places" }, { id: "devices", text: "Devices" }];
+let partAsked = ""; // to go to once the numbers are there
+
+async function pageAnalytics(part) {
+  setNav("analytics:" + part);
   const o = await loadOverview();
   const mine = adminSections.filter((s) => s.when(o));
   const v = o.viewer || {};
-  show(el("h1", { text: "Admin" }),
+  partAsked = part === analyticsParts[0].id ? "" : part;
+  show(el("h1", { text: "Analytics" }),
     el("p", { class: "sub", text: mine.length ? "Only you see this page. Visitors to the console don't." : "Nothing to show here." }),
     !mine.length && v.signInUrl ? el("p", {}, "This page is for the console's owner. ", el("a", { href: v.signInUrl, text: "Sign in" })) : null,
     ...mine.map((s) => s.view()));
+}
+
+// showPart goes to one part of the page, now or once its numbers are read.
+function showPart(part) {
+  setNav("analytics:" + part);
+  if (part === analyticsParts[0].id) { partAsked = ""; scrollTo({ top: 0 }); main.focus({ preventScroll: true }); return; }
+  const at = document.getElementById("part-" + part);
+  partAsked = at ? "" : part;
+  if (!at) return;
+  at.tabIndex = -1;
+  at.focus({ preventScroll: true });
+  at.scrollIntoView({ block: "start" });
+  at.classList.remove("found");
+  void at.offsetWidth; // so the flash starts again
+  at.classList.add("found");
 }
 
 const visitRanges = [7, 30, 90];
@@ -30,7 +52,10 @@ function visitsSection() {
     body.classList.add("stale");
     try {
       const v = await get("api/admin/visits?days=" + days);
-      if (mine === asked) body.replaceChildren(...visitsBody(v));
+      if (mine === asked) {
+        body.replaceChildren(...visitsBody(v));
+        if (partAsked && body.isConnected) showPart(partAsked);
+      }
     } catch (e) {
       if (mine === asked) body.replaceChildren(el("p", { class: "errors", role: "alert", text: "The visitor numbers could not be read: " + (e.message || e) }));
     }
@@ -62,20 +87,21 @@ function visitsBody(v) {
         el("div", { class: "muted", text: v.visitors ? `${(v.pages / v.visitors).toFixed(1)} for each visitor` : "" }))),
     visitsChart(v),
     el("div", { class: "grid lists" },
-      visitList("Pages", "Visitors", v.top.map((p) => ({ ...p, href: `https://${v.site}${p.name}` }))),
-      visitList("Came from", "Visitors", v.referrers), visitList("Countries", "Visitors", v.countries),
+      visitList("Pages", "Visitors", v.top.map((p) => ({ ...p, href: `https://${v.site}${p.name}` })), "pages"),
+      visitList("Came from", "Visitors", v.referrers, "sources"), visitList("Countries", "Visitors", v.countries, "places"),
       v.cities ? visitList("Cities (rough)", "Visitors", v.cities) : null,
-      visitList("Browsers", "Visitors", v.browsers), visitList("Screens", "Visitors", v.screens)),
+      visitList("Browsers", "Visitors", v.browsers, "devices"), visitList("Screens", "Visitors", v.screens)),
     el("p", { class: "muted note", text: `Counted on ${v.site} without cookies. The same browser counts again as a new visitor after 8 hours, and visitors with an ad blocker may be missed. Days are in UTC.` }),
     v.cities ? el("p", { class: "muted note" }, "Cities come from shortened addresses and are often a town or two off, most of all for phones and VPNs. ",
       el("a", { href: "https://db-ip.com", rel: "noopener", text: "IP Geolocation by DB-IP" })) : null,
   ].filter(Boolean);
 }
 
-// visitList is one top list, with a bar behind each count.
-function visitList(title, what, rows) {
+// visitList is one top list, with a bar behind each count. part is its id
+// for the menu, if it starts one.
+function visitList(title, what, rows, part) {
   const most = Math.max(1, ...rows.map((r) => r.count));
-  return el("div", { class: "card" }, rows.length ? el("table", { class: "plain" },
+  return el("div", { class: "card", id: part && "part-" + part }, rows.length ? el("table", { class: "plain" },
     el("thead", {}, el("tr", {}, el("th", { text: title }), el("th", { class: "num", text: what }))),
     el("tbody", {}, rows.map((r) => {
       const bar = el("span", { class: "vbar", "aria-hidden": "true" });

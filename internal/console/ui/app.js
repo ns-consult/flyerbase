@@ -65,19 +65,6 @@ function budget(b) {
     `${n(b.used)} of ${n(b.limit)} tokens this ${b.window} window, resets ${ago(b.resetsAt)}`));
 }
 
-function setNav(active) {
-  for (const a of document.querySelectorAll(".nav nav a")) a.classList.toggle("on", a.dataset.nav === active);
-}
-
-function renderNav() {
-  document.getElementById("env").textContent = `${overview.project} / ${overview.env}`;
-  const box = document.getElementById("nav-swarms");
-  box.replaceChildren(...(overview.swarms.length ? overview.swarms.map((s) =>
-    el("a", { href: "#/swarms/" + encodeURIComponent(s.name), "data-nav": "swarm:" + s.name },
-      s.name, el("span", { class: "muted", text: `${s.ready}/${s.members.length}` }))) :
-    [el("div", { class: "empty", text: "None configured" })]));
-}
-
 // renderViewer says who is looking: a visitor gets the public view and a
 // sign-in link, the owner their email and a sign-out button. The server
 // refuses changes from anyone but the owner either way.
@@ -106,8 +93,6 @@ async function loadOverview() {
   renderViewer(overview.viewer || {});
   viewAsVisitor(!!overview.viewer && overview.viewer.canWrite === false);
   renderNav();
-  problemsNav(overview);
-  document.getElementById("nav-admin").hidden = !overview.visits;
   return overview;
 }
 
@@ -366,12 +351,18 @@ async function route() {
       await pageSwarm(name, kind === "task" ? id : null);
     }
     else if (h === "services") await pageServices();
-    else if (h === "admin") await pageAdmin();
+    else if (h === "admin" || /^analytics(\/|$)/.test(h)) {
+      const part = h.split("/")[1] || analyticsParts[0].id;
+      if (main.querySelector(".visits")) { showPart(part); return; }
+      await pageAnalytics(part);
+    }
     else await pageOverview();
   } catch (err) {
     show(el("h1", { text: "Could not load" }), el("p", { class: "errors", text: String(err.message || err) }));
   }
-  main.focus();
+  // The bar at the top of a phone stays, so the page starts under it.
+  scrollTo({ top: 0 });
+  main.focus({ preventScroll: true });
 }
 
 window.addEventListener("hashchange", route);

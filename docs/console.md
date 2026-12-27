@@ -281,14 +281,23 @@ How it decides ([`internal/siteauth`](../internal/siteauth)):
 Metrics are on their own port (`-metrics-addr`, 9090), which the Service
 doesn't expose, so a public host never serves them.
 
+### The menu
+
+A shared problem, the swarms and Analytics are groups that open to their pages. A
+problem's group has the desk's pages for it: live map, progress, tests to lock,
+release and join, and for its owner the people view. Going to a page opens its group;
+apart from that, a group stays as you left it, in this browser. The button at the top
+shrinks the menu to its icons. On a phone it opens and closes the menu.
+The entries are in `navEntries` (`internal/console/ui/menu.js`).
+
 ### Website visitors
 
 The console can count the visitors of a public website, without cookies, and
-show its owners the numbers on an **Admin** page that nobody else sees. The
+show its owners the numbers on an **Analytics** page that nobody else sees. The
 counter is [GoatCounter](https://www.goatcounter.com), open source and one
 small pod with a SQLite file. The demo counts flyer-base.com this way.
 
-![The Admin page: visitors per day, pages, and where they came from](assets/console-admin.png)
+![The Analytics page: visitors per day, pages, and where they came from](assets/console-admin.png)
 
 ```yaml
 # flyerbase-env values
@@ -325,7 +334,8 @@ its endpoint. Say in the site's privacy policy what it collects.
 - **Who sees it.** `GET /api/admin/visits` answers only a signed-in owner; others
   get a 403, and the menu doesn't mention the page.
 
-More admin views go in `adminSections` (`internal/console/ui/admin.js`), each
+The menu's Analytics group goes straight to each part of the page: visitors, pages,
+where they came from, places and devices. More views go in `adminSections` (`internal/console/ui/admin.js`), each
 reading a path under `/api/admin/` that is wrapped in `adminOnly`.
 
 ### Shared problems beside the swarms
