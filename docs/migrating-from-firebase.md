@@ -370,7 +370,9 @@ Also in this stage:
   working only while the old bucket exists, so rewrite them with the bridge's
   [`rewriteCollection`](../migrate/firebase-bridge/README.md#download-urls)
   once the reverse bridge is off, before the bucket goes.
-- **Remote Config.** Publish the parameters as a [flag set](config.md) and
+- **Remote Config.** `flyerbase config import` turns the template into a
+  [flag set](config.md#importing-from-remote-config), and names the conditions
+  that have no counterpart. Publish it and
   point the seam's flag reader at an OpenFeature provider. Leave the migration
   flags themselves on Remote Config until the last slice has moved: a system
   should not carry the switch that turns it off.
@@ -431,7 +433,7 @@ Dependencies decide the order across products:
 | Cloud Functions, HTTP and callable | Function on Knative | Weighted route at the edge | Runs today |
 | Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other | Runs today |
 | Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`, the bridge's Storage triggers and download URL rewrite. |
-| Remote Config | Config API, flagd, OpenFeature | Republish as flag sets | Runs today |
+| Remote Config | Config API, flagd, OpenFeature | Import the template as a flag set | Runs today |
 | Hosting | Hosting server | Point DNS at the edge when it exists | On the roadmap |
 | Cloud Messaging | Messaging API | Delivery still passes through FCM and APNs. Only the token registry and fan-out move. | On the roadmap |
 | App Check | App attestation service | Verify both tokens at the edge during the overlap | On the roadmap |
