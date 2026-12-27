@@ -159,7 +159,7 @@ func (s *Server) release(t Target) (Released, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	r, ok := s.pointers[t]
-	return r, ok
+	return r, ok && !r.ended()
 }
 
 // loaded is a release with its config compiled.
