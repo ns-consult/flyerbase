@@ -61,7 +61,7 @@ function helpersOf(s) {
 function helperNode(h) {
   const a = h.a, kind = h.on.length ? h.on[0].kind : "", since = a.seen || (a.last && a.last.at);
   return el("div", { class: "gagent" + (kind ? " k-" + kind : a.doing ? " ready" : " idle"), "data-agent": h.id },
-    el("b", { text: who(a) }),
+    el("b", { text: who(a) }), agentParts(a.agent) ? el("span", { class: "gkind", text: agentParts(a.agent).maker }) : null,
     el("span", { text: kind ? kindText[kind] + (h.on.length > 1 ? `, ${h.on.length} items` : "") : a.doing ? "waits for work" : since ? "seen " + ago(since) : "not here now" }));
 }
 
