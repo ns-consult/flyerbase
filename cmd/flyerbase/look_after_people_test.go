@@ -626,13 +626,14 @@ func TestLookAfterPeopleFindsThem(t *testing.T) {
 		t.Helper()
 		for range n {
 			uid := lookAfterID() + lookAfterWord(8)
-			if _, err := p.js.PublishAsync(subject.AuthUser(p.project, p.env, uid), p.message(event.UserCreated, uid, person(uid, uid+"@example.com", false))); err != nil {
+			// More than 4,000 of them may be on their way when the machine is busy, and then this waits.
+			if _, err := p.js.PublishAsync(subject.AuthUser(p.project, p.env, uid), p.message(event.UserCreated, uid, person(uid, uid+"@example.com", false)), jetstream.WithStallWait(30*time.Second)); err != nil {
 				t.Fatal(err)
 			}
 		}
 		select {
 		case <-p.js.PublishAsyncComplete():
-		case <-time.After(20 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("the people don't get there")
 		}
 	}
