@@ -22,7 +22,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/drain"
-	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rollout"
@@ -97,13 +96,14 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("nats: %w", err)
 		}
-		js, err = jetstream.New(nc)
+		pub, err := newAsyncPublisher(nc, ackTimeout)
 		if err != nil {
 			nc.Close()
 			return fmt.Errorf("jetstream: %w", err)
 		}
 		defer func() { _ = nc.Drain() }()
-		eng.Sink = rules.LogSink{Pub: asyncPublisher{js}, Subject: *subj, Source: *source}
+		js = pub.js
+		eng.Sink = rules.LogSink{Pub: pub, Subject: *subj, Source: *source}
 	}
 
 	told, stop := drain.Signals()
@@ -301,19 +301,6 @@ func (w *watcher) run(ctx context.Context, every time.Duration) {
 		}
 		w.reload()
 	}
-}
-
-// asyncPublisher does not wait for the JetStream ack, so the decision log
-// never adds latency to a decision.
-type asyncPublisher struct{ js jetstream.JetStream }
-
-func (p asyncPublisher) Publish(_ context.Context, subject string, ev *event.Event) error {
-	b, err := rules.MarshalEvent(ev)
-	if err != nil {
-		return err
-	}
-	_, err = p.js.PublishAsync(subject, b, jetstream.WithMsgID(ev.ID))
-	return err
 }
 
 // sharesOption reads the shares file for a ruleset load. A file that fails
