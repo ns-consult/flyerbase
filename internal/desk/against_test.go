@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -82,10 +83,11 @@ func TestObjectionBringsTests(t *testing.T) {
 	ctx := context.Background()
 	w.closed("a0", "a2")
 	gemini, claude := oliviasGemini.assistant(), oliviasClaude
-	// Its tests are locked although two wrong fixes get past them.
+	// Its tests are locked although two wrong fixes get past them. They catch one that
+	// got past the version before, so they still do with more tests beside them.
 	w.draft("a1", "one")
 	w.tries(codex, "one", "stub", "constant", "special")
-	w.checked("a1", "one", map[string]string{"stub": "passes"})
+	w.checked("a1", "one", map[string]string{"stub": "passes", "constant": "passes"})
 	w.draft("a1", "two")
 	w.tries(codex, "two", "x", "y", "z")
 	w.checked("a1", "two", map[string]string{"stub": "passes", "y": "passes"})
@@ -179,8 +181,9 @@ func TestObjectionBringsTests(t *testing.T) {
 	if n := w.byRules(); n != 0 {
 		t.Fatalf("the rules locked %d specs", n)
 	}
-	if v, err := w.desk.Card(ctx, as(w.url, asOlivia), "olivia", card); err != nil || v.State != CardAgainst || v.Against != id || v.Rules != "" {
-		t.Fatalf("its card is %s of %q, %q, %v", v.State, v.Against, v.Rules, err)
+	if v, err := w.desk.Card(ctx, as(w.url, asOlivia), "olivia", card); err != nil || v.State != CardAgainst || v.Against != id || v.Rules != "" ||
+		!reflect.DeepEqual(v.Earlier, []EarlierFake{{Name: "stub", Spec: "two", Now: EarlierPasses}, {Name: "y", Spec: "two", Now: EarlierCaught}, {Name: "constant", Spec: "one", Now: EarlierCaught}}) {
+		t.Fatalf("its card is %s of %q, %q, and says of fakes before it %+v, %v", v.State, v.Against, v.Rules, v.Earlier, err)
 	}
 	if err := w.desk.Track(ctx, "auto"); err != nil {
 		t.Fatal(err)
@@ -213,8 +216,66 @@ func TestObjectionBringsTests(t *testing.T) {
 	w.tries(codex, "three", "p", "q", "r")
 	third := w.checked("a1", "three", map[string]string{"y": "passes"})
 	if v, err := w.desk.Card(ctx, as(w.url, asOlivia), "olivia", third); err != nil ||
-		!reflect.DeepEqual(v.Earlier, []EarlierFake{{Name: "stub", Spec: "two", Now: EarlierCaught}, {Name: "y", Spec: "two", Now: EarlierPasses}}) {
+		!reflect.DeepEqual(v.Earlier, []EarlierFake{{Name: "stub", Spec: "two", Now: EarlierCaught}, {Name: "y", Spec: "two", Now: EarlierPasses}, {Name: "constant", Spec: "one", Now: EarlierCaught}}) {
 		t.Fatalf("the next version's card says of fakes before it %+v, %v", v.Earlier, err)
+	}
+}
+
+// The card on tests that only add to others runs the wrong fixes that nothing shows
+// those to catch. The rest is caught with more tests beside them too, also once the next
+// ones add to these.
+func TestAddedTestsRunWhatIsOpen(t *testing.T) {
+	w := itemWorld(t)
+	w.closed("a0", "a2")
+	opus, gemini := alicesOpus, oliviasGemini.assistant()
+	w.draft("a1", "one")
+	w.tries(codex, "one", "stub", "constant", "special")
+	w.checked("a1", "one", map[string]string{"stub": "passes", "constant": "passes", "special": "passes"})
+	w.draft("a1", "two")
+	w.tries(codex, "two", "x", "y", "z")
+	w.checked("a1", "two", map[string]string{"stub": "passes", "constant": "passes", "special": "passes", "y": "passes"})
+	w.tries(gemini, "two", "v") // so it gets another card, and that one counts
+	w.checked("a1", "two", map[string]string{"stub": "passes", "special": "untested", "y": "passes"})
+	if n := w.byRules(); n != 1 {
+		t.Fatalf("the rules locked %d specs", n)
+	}
+
+	// brings has gemini object to opus' next change, and the checker try that, whose
+	// card it returns.
+	brings := func(pull string, f Found, want []string, how func(c *problems.Card)) CardView {
+		t.Helper()
+		spec := w.founds(gemini, w.finished(opus.claims(), opus.caller(), "a1", pull), f).Test.Spec
+		var got []string
+		for _, e := range w.waits()[0].Earlier {
+			got = append(got, e.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("the card on %s runs %q, want %q", spec, got, want)
+		}
+		v, err := w.desk.Card(context.Background(), as(w.url, asOlivia), "olivia", w.triedOn("a1", spec, how))
+		if err != nil || v.State != CardAgainst {
+			t.Fatalf("its card is %s, %v", v.State, err)
+		}
+		return v
+	}
+	f := objecting("a1", "two", "TestSeven")
+	v := brings(seventh, f, []string{"stub", "y", "special"}, func(c *problems.Card) {
+		c.Fakes[1].Caught, c.Fakes[1].Untested, c.Fakes[1].Gate = false, true, problems.GateApply
+	})
+	if want := []EarlierFake{{"stub", "two", EarlierCaught}, {"y", "two", EarlierUntested}, {"constant", "one", EarlierCaught}, {"special", "one", EarlierCaught}}; !slices.Equal(v.Earlier, want) {
+		t.Fatalf("it says of the ones before %+v, want %+v", v.Earlier, want)
+	}
+	if _, err := w.yes(as(w.url, asOlivia), v.Card); err != nil {
+		t.Fatal(err)
+	}
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", stateIs("a1", StateOpen))
+
+	next := Found{Says: "It is wrong for 8.", Objects: true}
+	next.Spec, next.Files = adding(f.Spec, "TestEight")
+	maps.Copy(next.Files, f.Files)
+	v = brings("https://github.com/o/r/pull/8", next, []string{"y"}, nil)
+	if want := []EarlierFake{{"stub", "two", EarlierCaught}, {"y", "two", EarlierCaught}, {"constant", "one", EarlierCaught}, {"special", "one", EarlierCaught}}; !slices.Equal(v.Earlier, want) {
+		t.Fatalf("the next one says of the ones before %+v, want %+v", v.Earlier, want)
 	}
 }
 

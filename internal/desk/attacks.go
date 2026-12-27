@@ -292,9 +292,11 @@ func (b *board) toCatch(versions []dataapi.Doc, read readAttack) ([]FakePatch, e
 // toRun are the fakes that the card on a spec has to run besides those of the
 // attacks on it: the ones it has to catch. An attacker needn't send them
 // again, and one that leaves them out can't hide that they still get past.
+// Where a spec only adds tests to a version, what that one catches is settled.
 func (b *board) toRun(spec dataapi.Doc) []FakePatch {
 	out, _ := b.toCatch(b.before(spec), b.fakesOf) // which fails only for an attack that doesn't hold together
-	return out
+	caught := b.stillCaught(spec)
+	return slices.DeleteFunc(out, func(f FakePatch) bool { return caught[f.SHA256] != "" })
 }
 
 // notIndependent says why an assistant may not attack a spec, or "" if
