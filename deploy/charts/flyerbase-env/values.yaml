@@ -585,6 +585,10 @@ console:
     url: ""
     site: ""
     tokenSecret: ""
+    # Rough cities too, from DB-IP's free city database (CC BY 4.0). The
+    # console downloads it at every start and each month: 60 MB, some 130 MB
+    # unpacked, on scratch disk.
+    cities: false
 
 # Agents, each run as a Function (templates/agents.yaml). The image holds
 # the program and its Agent manifest. For example, the flyer triage demo:

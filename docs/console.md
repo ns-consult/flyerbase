@@ -297,6 +297,7 @@ console:
     url: http://goatcounter:8080     # inside the cluster only
     site: example.com                # www.example.com counts too
     tokenSecret: goatcounter-token   # key token: may read statistics
+    cities: true                     # rough cities too, from DB-IP
 ```
 
 The chart installs no GoatCounter:
@@ -315,6 +316,12 @@ its endpoint. Say in the site's privacy policy what it collects.
   hours. Two people on one network with the same browser version count as one. If
   the ingress only sees its own nodes' addresses, everybody with the same
   browser version does, and no country is known.
+- **Cities.** GoatCounter knows countries. With `cities: true` the console looks the
+  shortened address up in
+  [DB-IP's free city database](https://db-ip.com/db/download/ip-to-city-lite)
+  (CC BY 4.0), which it downloads itself each month, and tells GoatCounter the
+  city's name. They are rough, most of all for phones and VPNs. Without the
+  database everything else is still counted.
 - **Who sees it.** `GET /api/admin/visits` answers only a signed-in owner; others
   get a 403, and the menu doesn't mention the page.
 

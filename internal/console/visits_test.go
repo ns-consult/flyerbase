@@ -38,14 +38,17 @@ func (g *goatFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body := `{"error":"unexpected"}`
 	switch what := strings.TrimPrefix(r.URL.Path, "/api/v0/stats/"); {
 	case what == "total" && q.Get("start") == "2026-12-21T00:00:00Z" && q.Get("end") == "2026-12-27T23:59:59Z":
-		body = `{"total":9,"total_events":3,"stats":[{"day":"2026-12-26","daily":2},{"day":"2026-12-27","daily":7}]}`
-	case what == "total" && q.Get("start") == "2026-12-14T00:00:00Z" && q.Get("end") == "2026-12-20T23:59:59Z":
-		body = `{"total":4,"total_events":1}`
-	case what == "total" && q.Get("end") != "2026-12-27T23:59:59Z" && q.Get("end") != "2026-12-20T23:59:59Z":
+		body = `{"total":9,"total_events":5,"stats":[{"day":"2026-12-26","daily":2},{"day":"2026-12-27","daily":7}]}`
+	case what == "total" && q.Get("end") != "2026-12-27T23:59:59Z":
 		body = `{}`
 	case what == "hits" && visit:
-		body = `{"hits":[{"path":"visit","count":3,"stats":[{"day":"2026-12-26","daily":1},{"day":"2026-12-27","daily":2}]}]}`
-	case what == "hits" && q.Get("exclude_paths") == visitPath:
+		body = `{"hits":[{"path":"visit","count":1}]}`
+	case what == "hits" && q.Get("include_paths") == "visit,city" && q.Get("path_by_name") == "true":
+		body = `{"hits":[{"path":"visit","count":3,"stats":[{"day":"2026-12-26","daily":1},{"day":"2026-12-27","daily":2}]},
+			{"path":"city","count":2,"stats":[{"day":"2026-12-27","daily":2}]}]}`
+	case what == "toprefs" && q.Get("include_paths") == cityPath && q.Get("path_by_name") == "true":
+		body = `{"stats":[{"id":"x","name":"Austin,%20Texas,%20United%20States","count":2}]}`
+	case what == "hits" && q.Get("exclude_paths") == "visit,city" && q.Get("path_by_name") == "true":
 		body = `{"hits":[{"path":"/docs","title":"Docs","count":4},{"path":"/","count":2},{"path":"/old","count":0}]}`
 	case what == "toprefs" && visit:
 		body = `{"stats":[{"id":"Hacker News","name":"Hacker News","count":2},{"id":"","name":"","count":1}]}`
@@ -201,14 +204,15 @@ func TestVisitsAreTheOwners(t *testing.T) {
 
 func TestVisitsView(t *testing.T) {
 	v, _ := goatVisits(t)
+	v.Cities = &Cities{}
 	got, err := v.View(t.Context(), time.Date(2026, 12, 27, 23, 0, 0, 0, time.UTC), 7)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Visitors != 3 || got.Pages != 6 || got.Before != 1 || len(got.Daily) != 7 {
+	if got.Visitors != 3 || got.Pages != 4 || got.Before != 1 || len(got.Daily) != 7 {
 		t.Errorf("totals: %+v", got)
 	}
-	if d := got.Daily[6]; d != (VisitDay{Day: "2026-12-27", Visitors: 2, Pages: 5}) {
+	if d := got.Daily[6]; d != (VisitDay{Day: "2026-12-27", Visitors: 2, Pages: 3}) {
 		t.Errorf("today: %+v", d)
 	}
 	if d := got.Daily[0]; d != (VisitDay{Day: "2026-12-21"}) {
@@ -219,6 +223,9 @@ func TestVisitsView(t *testing.T) {
 	}
 	if got.Referrer[1].Name != "Typed in, or not said" || got.Country[1].Name != "Unknown" || len(got.Screen) != 2 || got.Screen[0].Name != "Phone" {
 		t.Errorf("lists: %+v", got)
+	}
+	if len(got.City) != 1 || got.City[0] != (VisitCount{Name: "Austin, Texas, United States", Count: 2}) {
+		t.Errorf("cities: %+v", got.City)
 	}
 	v.Token = "wrong"
 	if _, err := v.View(t.Context(), time.Now(), 7); err == nil {

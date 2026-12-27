@@ -68,6 +68,7 @@ func run() error {
 	visitsURL := flag.String("visits", "", "GoatCounter's URL inside the cluster; the console then takes the counted website's page views at /count and shows its owners the numbers (with -visits-site and -visits-token-file)")
 	visitsSite := flag.String("visits-site", "", "host of the website whose visitors are counted, such as flyer-base.com")
 	visitsTokenFile := flag.String("visits-token-file", "", "file with a GoatCounter API token that may read statistics")
+	visitsCities := flag.String("visits-cities", "", "directory for DB-IP's free city database, some 130 MB, which the console then downloads each month to show the visitors' rough cities (with -visits)")
 	flag.Parse()
 
 	if *namespace == "" {
@@ -104,6 +105,10 @@ func run() error {
 			return fmt.Errorf("-visits-token-file: %w", err)
 		}
 		s.Visits = &console.Visits{URL: u, Site: *visitsSite, Token: string(bytes.TrimSpace(token))}
+		if *visitsCities != "" {
+			s.Visits.Cities = &console.Cities{Dir: *visitsCities}
+			go s.Visits.Cities.Run(ctx)
+		}
 	}
 	if *publicURL != "" {
 		owners, err := siteauth.ReadOwners(*ownersFile)

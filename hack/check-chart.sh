@@ -77,9 +77,9 @@ check <<<"$PUB"
 for want in 'name: http-80' 'targetPort: 8080' '- -public-url=https://console.example' '- -owners-file=/etc/flyerbase/console-access/owners' 'secretName: flyerbase-console-access'; do
   grep -qF -- "$want" <<<"$PUB" || { echo "console.public did not render $want" >&2; exit 1; }
 done
-VIS=$(render -f "$ROOT/hack/e2e/values.yaml" --set console.visits.url=http://goatcounter:8080 --set console.visits.site=example.com --set console.visits.tokenSecret=visits)
+VIS=$(render -f "$ROOT/hack/e2e/values.yaml" --set console.visits.url=http://goatcounter:8080 --set console.visits.site=example.com --set console.visits.tokenSecret=visits --set console.visits.cities=true)
 check <<<"$VIS"
-for want in '- -visits=http://goatcounter:8080' '- -visits-site=example.com' 'secretName: visits'; do
+for want in '- -visits=http://goatcounter:8080' '- -visits-site=example.com' 'secretName: visits' '- -visits-cities=/var/lib/flyerbase/cities' 'sizeLimit: 600Mi'; do
   grep -qF -- "$want" <<<"$VIS" || { echo "console.visits did not render $want" >&2; exit 1; }
 done
 if grep -qF -- '-visits' <<<"$CON"; then echo "the console counts visits while that is off" >&2; exit 1; fi
