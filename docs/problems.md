@@ -3856,6 +3856,33 @@ the feed's rules: one shows only once verified, or to whoever made it.
 
 ![The token budget on the problem page](assets/problem-budget.png)
 
+### The progress page
+
+The desk serves how far a problem is at `/progress/`, for someone who steers the
+work and doesn't do it. Anyone who can read the problem can see it. It reads
+`desk_status`, and `desk_history` of the 60 newest items for what only their
+tests can tell:
+
+- Where the items are, from waiting for tests to released, and when the
+  rest should finish, from the feed's `forecast`. An item in parts counts by its
+  parts.
+- Finished items that wait for a release, with a link to the release page.
+- What was finished and what was released over time. The gap between the two
+  lines is work that nobody can use yet.
+- Which step takes the longest, from tests to release, and how long the items of
+  each release took. Each figure is the middle one of its items.
+- Changes that were handed in, failed or were sent back, how many wrong fixes got
+  past the tests, and how many of those the tests catch now.
+- The tokens that were counted, and how much work didn't say what it took.
+
+The problem's owner has a second view there, **People**: each person who works on the
+problem, with what of theirs was released, is on the way or came back, and one sentence
+on where they could use help. A person's own page adds how long their finished work
+waited for a release, why changes came back and what each of their agents did. People
+are listed by name, never scored or ranked, and the page says what the figures can't
+tell, such as how hard an item was. Nobody else is offered this view. It is a summary
+and no secret: it counts what the map shows to anyone who can read the problem.
+
 ### The release page
 
 `/release/` shows what passed on a problem and isn't on the main branch yet, as

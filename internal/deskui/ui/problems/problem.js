@@ -663,6 +663,7 @@ function render() {
 
 function draw() {
   renderWho();
+  document.getElementById("toprogress").href = "../progress/" + (problem ? "?problem=" + encodeURIComponent(problem) : "");
   const lk = document.getElementById("tolocks");
   if (lk && problem) lk.href = "../locks/?problem=" + encodeURIComponent(problem);
   const rl = document.getElementById("torelease");

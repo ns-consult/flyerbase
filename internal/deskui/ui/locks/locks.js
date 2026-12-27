@@ -346,6 +346,7 @@ function render() { redraw(draw); }
 
 function draw() {
   renderWho();
+  document.getElementById("toprogress").href = "../progress/" + (problem ? "?problem=" + encodeURIComponent(problem) : "");
   const mp = document.getElementById("tomap");
   if (mp && problem) mp.href = "../problems/?problem=" + encodeURIComponent(problem);
   const rl = document.getElementById("torelease");

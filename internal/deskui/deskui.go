@@ -4,7 +4,8 @@
 // a person reads waiting specs and their cards, opens the test files a
 // risky card asks for, and locks specs, as themselves (ADR-0017, AI
 // assisted locking). /release/ is what passed and isn't on the main branch
-// yet, with what a person needs to decide about it. /join/ signs a person's
+// yet, with what a person needs to decide about it. /progress/ is how far a
+// problem is and where its time goes. /join/ signs a person's
 // own agent in at their terminal, and /allow/ one that runs where they have
 // none. The desk serves them beside its MCP endpoint, and the
 // pages call the same tools an agent's client does (desk_status,
@@ -41,7 +42,7 @@ type Config struct {
 }
 
 // Paths are where the desk mounts Handler.
-var Paths = []string{"/problems/", "/locks/", "/release/", "/join/", "/allow/", "/shared/"}
+var Paths = []string{"/problems/", "/locks/", "/progress/", "/release/", "/join/", "/allow/", "/shared/"}
 
 // clientConfig is /shared/config.json.
 type clientConfig struct {
