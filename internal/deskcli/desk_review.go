@@ -88,12 +88,12 @@ func (d *deskCLI) tookReview(o desk.ReviewOut, dir, config string, says bool) er
 		printable(r.Spec, false), printable(r.Task, false), printable(r.Problem, false), r.Waiting, plural(r.Waiting, "spec waits", "specs wait"),
 		printable(o.Brief, true), printable(o.Then, true))
 	if len(wrote) > 0 {
-		spec, base := filepath.Join(dir, wrote[0]), ""
+		at := ""
 		if r.Branch != "" {
-			base = " -base origin/" + printable(r.Branch, false)
+			at = " at origin/" + printable(r.Branch, false)
 		}
-		_, _ = fmt.Fprintf(d.stdout, "\nWrote the spec and its locked %s to %s. Check a fake with:\n  flyerbase problems check -spec %s%s -patch FAKE.diff\n",
-			plural(len(wrote)-1, "test", "tests"), dir, spec, base)
+		_, _ = fmt.Fprintf(d.stdout, "\nWrote the spec and its locked %s to %s. Try a fake in a checkout%s, and leave the rest to the checker:\n  flyerbase problems add-tests -spec %s\n  git apply FAKE.diff && go test PACKAGE -run 'TESTS'; git apply -R FAKE.diff\n",
+			plural(len(wrote)-1, "test", "tests"), dir, at, filepath.Join(dir, wrote[0]))
 	}
 	if len(earlier) > 0 {
 		_, _ = fmt.Fprintf(d.stdout, "The %d %s in %s got past earlier versions of the spec. The checker tries %s again by itself, so write others.\n",
