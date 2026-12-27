@@ -132,6 +132,7 @@ func worker(c config, r checker.Runner) *checker.Worker {
 		Retry:     c.retry,
 		Grace:     c.grace,
 		Watch:     c.poll,
+		Beside:    c.checks.Where == "sandbox" && c.checks.AtOnce > 1,
 	}
 	if s, ok := r.(checker.SpecRunner); ok {
 		w.Specs = s

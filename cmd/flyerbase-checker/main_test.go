@@ -78,6 +78,17 @@ func TestParse(t *testing.T) {
 	if w := worker(c, handinsOnly{}); w.Specs != nil {
 		t.Fatalf("a runner that runs no spec checks writes cards: %+v", w.Specs)
 	}
+	// Two checks at the same time only where each has a pod of its own.
+	for _, tc := range []struct {
+		where  string
+		atOnce int
+		want   bool
+	}{{"sandbox", 4, true}, {"sandbox", 2, true}, {"sandbox", 1, false}, {"local", 4, false}} {
+		c.checks.Where, c.checks.AtOnce = tc.where, tc.atOnce
+		if got := worker(c, checker.Local{}).Beside; got != tc.want {
+			t.Errorf("-runner %s -sandbox-at-once %d checks beside each other: %t, want %t", tc.where, tc.atOnce, got, tc.want)
+		}
+	}
 }
 
 // In local development the checker sends its own claims unsigned, with

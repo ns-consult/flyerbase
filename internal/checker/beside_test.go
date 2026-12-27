@@ -1,0 +1,399 @@
+package checker
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// soon waits until yes is true, for as long as a check may take here.
+func soon(t *testing.T, what string, yes func() bool) {
+	t.Helper()
+	for start := time.Now(); !yes(); time.Sleep(5 * time.Millisecond) {
+		if time.Since(start) > 40*time.Second {
+			t.Errorf("not after 40 seconds: %s", what)
+			return
+		}
+	}
+}
+
+func (w *world) has(path string) bool {
+	_, err := w.reader.Get(context.Background(), path)
+	return err == nil
+}
+
+// With Beside, a card is made while a hand-in is checked and the other way round, and work
+// that has merged is on the board meanwhile. The live feed says what is still going on.
+func TestBeside(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.tracked()
+	w.write(olivia, create("tasks/t3", map[string]any{"problem": "p1", "title": "Double, a third time", "contentHash": sha("t3"),
+		"status": "open", "createdAt": w.stamp(6)}))
+	w.spec("t3", "s3", specBody("t3", ""))
+	w.lock("t3", "s3", specBody("t3", ""))
+	pullRequest(t, w.remote, 1, rightDouble)
+	w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+	w.once(1)
+
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	pullRequest(t, w.remote, 2, otherRight)
+	w.handin(alice, "h2", "t3", specBody("t3", ""), pr(2), 11)
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	carding, checking, merged := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	begun := func(what string, c chan struct{}) {
+		select {
+		case <-c:
+		case <-ctx.Done():
+			t.Errorf("it waits with %s until it is through with the other", what)
+		}
+	}
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		j.Step(1, 2)
+		close(carding)
+		begun("the hand-in", checking)
+		soon(t, "the hand-in's verdict, while the card is being made", func() bool { return w.has("verdicts/h2") })
+		soon(t, "the live feed is back to the card", func() bool { return strings.HasPrefix(w.on(), "t2 card 1/2 ") })
+		stop()
+		return madeUp(j), nil
+	}
+	w.runner.before = func(Job) error {
+		close(checking)
+		begun("the card", carding)
+		squash(t, w.remote, 1)
+		close(merged)
+		soon(t, "what merged is on the board, while the hand-in is being checked", func() bool { return str(w.get("tasks/t1"), "status") == "done" })
+		return nil
+	}
+	w.worker.Beside, w.worker.Grace = true, time.Minute
+	w.worker.Run(ctx, 10*time.Millisecond)
+	if cards := len(w.cardsOn("s2")); cards != 1 || s.count() != 1 || w.runner.count() != 2 {
+		t.Errorf("%d cards after %d spec checks, and %d hand-ins checked, want one card of one, and two", cards, s.count(), w.runner.count())
+	}
+	if got := w.on(); got != "" {
+		t.Errorf("once it is through with all, the live feed has it on %q", got)
+	}
+}
+
+// Told to stop, it goes on with the card that it is on, and with the hand-ins that come in until
+// that is made. Without the time to, it leaves both to the next checker at once.
+func TestBesideStops(t *testing.T) {
+	for _, grace := range []time.Duration{time.Minute, 0} {
+		t.Run(grace.String(), func(t *testing.T) {
+			w, s := cardsWorld(t)
+			w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+			pullRequest(t, w.remote, 1, rightDouble)
+			ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+			defer stop()
+			s.during = func(ctx context.Context, _ SpecJob) {
+				stop()
+				w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+				if grace == 0 {
+					<-ctx.Done()
+					return
+				}
+				soon(t, "a verdict for the hand-in that came last", func() bool { return w.has("verdicts/h1") })
+			}
+			s.check = func(j SpecJob) (*problems.Card, error) { return madeUp(j), nil }
+			w.worker.Beside, w.worker.Grace = true, grace
+			w.worker.Run(ctx, 10*time.Millisecond)
+			if cards, all := len(w.cardsOn("s2")), w.has("verdicts/h1"); cards != 1 && grace > 0 || (cards > 0 || all) && grace == 0 {
+				t.Errorf("%d cards, and the hand-in has a verdict: %v", cards, all)
+			}
+		})
+	}
+}
+
+type runnerFunc func(context.Context, Job) (Result, error)
+
+func (f runnerFunc) Run(ctx context.Context, j Job) (Result, error) { return f(ctx, j) }
+
+// The time that it has after it was told to stop is for all that it is on, also for a hand-in that
+// it took only then.
+func TestBesideStopsAll(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	pullRequest(t, w.remote, 1, rightDouble)
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	s.during = func(ctx context.Context, _ SpecJob) {
+		stop()
+		w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+		<-ctx.Done()
+	}
+	took := make(chan struct{})
+	began := sync.OnceFunc(func() { close(took) })
+	w.worker.Runner = runnerFunc(func(ctx context.Context, _ Job) (Result, error) {
+		began()
+		<-ctx.Done()
+		return Result{}, ctx.Err()
+	})
+	w.worker.Beside, w.worker.Grace = true, 2*time.Second
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		w.worker.Run(ctx, 10*time.Millisecond)
+	}()
+	for what, c := range map[string]chan struct{}{"it has taken the hand-in": took, "it has ended": ended} {
+		select {
+		case <-c:
+		case <-time.After(30 * time.Second):
+			t.Errorf("not after 30 seconds: %s", what)
+		}
+	}
+}
+
+// Tests that an agent brought against a change go with the hand-ins. So they are tried once, and
+// don't wait for the card of another item.
+func TestBesideObjections(t *testing.T) {
+	w, s := readWorld(t)
+	w.work(3, "calc/double.go", fakeDouble)
+	w.work(4, "calc/double.go", fakeDouble)
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	specs := []string{w.objects("ht3", "t3", largeTest), "", "s2"}
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		switch j.Spec.Metadata.Name {
+		case "t3":
+			time.Sleep(300 * time.Millisecond) // whoever makes the cards has nothing else to do
+			w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+		case "t2":
+			specs[1] = w.objects("ht4", "t4", largeTest)
+			soon(t, "a card for the tests against the other change", func() bool { return len(w.cardsOn(specs[1])) > 0 })
+			stop()
+		}
+		return madeUp(j), nil
+	}
+	w.worker.Beside, w.worker.Grace = true, time.Minute
+	w.worker.Run(ctx, 10*time.Millisecond)
+	for _, spec := range specs {
+		if n := len(w.cardsOn(spec)); n != 1 {
+			t.Errorf("%d cards on %s, want one", n, spec)
+		}
+	}
+	if n := s.count(); n != 3 {
+		t.Errorf("%d spec checks for three cards", n)
+	}
+}
+
+// The live feed has room for one thing that the checker is on. It has the one that it told of last,
+// and then what is left of the others.
+func TestCheckerSaysWhatElseItIsOn(t *testing.T) {
+	w, _ := cardsWorld(t)
+	w.tracked()
+	ctx := t.Context()
+	is := func(when, want string) {
+		t.Helper()
+		if got := w.on(); got != want {
+			t.Errorf("%s, the live feed has the checker on %q, want %q", when, got, want)
+		}
+	}
+	card, handin := w.worker.says(ctx, "p1", "t2", desk.ForCard), w.worker.says(ctx, "p1", "t1", desk.ForHandin)
+	card(1, 3)
+	is("on a card", "t2 card 1/3 0 0")
+	handin(0, 0)
+	is("on a hand-in too", "t1 hand-in 0/0 0 0")
+	w.worker.idle(ctx, "p1")
+	is("after a look at an idle moment that wasn't one", "t1 hand-in 0/0 0 0")
+	w.advance(time.Minute)
+	card(2, 3)
+	is("further with the card", "t2 card 2/3 0 1")
+	w.worker.checked(ctx, "p1", "t2", desk.ForCard)
+	is("through with the card", "t1 hand-in 0/0 0 0")
+	w.worker.checked(ctx, "p1", "t1", desk.ForHandin)
+	is("through with both", "")
+	card(3, 3)
+	w.worker.checked(ctx, "p1", "t1", desk.ForHandin)
+	is("through with what it wasn't on", "t2 card 3/3 0 1")
+}
+
+// AtOnce is for all checks together: a hand-in's beside a spec check has a pod only once there is
+// room for one more. Both say what they say alone.
+func TestSandboxAtOnceForAll(t *testing.T) {
+	spec, handin := specJob(t), sandboxJob(t, rightDouble, true)
+	wantCard, err := (&Sandbox{Pods: &pods{t: t}}).SpecCheck(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := (&Sandbox{Pods: &pods{t: t}}).Run(t.Context(), handin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &pods{t: t}
+	f := &few{Pods: p, ready: 100}
+	s := &Sandbox{Pods: f, AtOnce: 2}
+	var both sync.WaitGroup
+	both.Go(func() {
+		if card, err := s.SpecCheck(t.Context(), spec); err != nil || !sameCard(t, card, wantCard) {
+			t.Errorf("beside a hand-in the card is %+v, %v, want %+v", card, err, wantCard)
+		}
+	})
+	both.Go(func() {
+		res, err := s.Run(t.Context(), handin)
+		if err != nil || !same(t, res.Verdict, want.Verdict) || !sameReport(t, res.Hidden, want.Hidden) || res.Verdict.CoverageText() != want.Verdict.CoverageText() {
+			t.Errorf("beside a spec check the hand-in has %+v, %v, want %+v", res.Verdict, err, want.Verdict)
+		}
+	})
+	both.Wait()
+	if most := f.together(); most != 2 || len(p.claimed()) != 8 {
+		t.Errorf("%d pods, and up to %d at the same time, want 8 and 2", len(p.claimed()), most)
+	}
+	// Whoever waits for a place stops when the check does.
+	ctx, cancel := context.WithCancel(t.Context())
+	for range 2 {
+		if _, err := s.place(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel()
+	if done, err := s.place(ctx); done != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("a place for a check that is over: %v, %v", done != nil, err)
+	}
+}
+
+// How much of its new code the tests run is found out beside the second run. A hand-in that the
+// second run stops doesn't wait for that, and leaves no pod behind.
+func TestSandboxCoversBeside(t *testing.T) {
+	for name, c := range map[string]struct {
+		pull   string
+		passed bool
+		phases []string
+	}{
+		"a fix":                        {knownDouble, true, []string{PhaseCoverage, PhaseGates, PhaseHoldout, PhaseRerun}},
+		"one that writes its own pass": {forgedDouble, false, []string{PhaseCoverage, PhaseGates, PhaseRerun}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			j := sandboxJob(t, c.pull, true)
+			alone, err := (&Sandbox{Pods: &pods{t: t}}).Run(t.Context(), j)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := &pods{t: t}
+			f := &few{Pods: p, ready: 100}
+			covering := make(chan struct{})
+			p.holds = func(ctx context.Context, phase string) {
+				until := func(what string, c <-chan struct{}) {
+					select {
+					case <-c:
+					case <-time.After(30 * time.Second):
+						t.Errorf("not after 30 seconds: %s", what)
+					}
+				}
+				switch phase {
+				case PhaseRerun:
+					until("the run with coverage is at work too", covering)
+				case PhaseCoverage:
+					close(covering)
+					if !c.passed {
+						until("nobody waits for it any more", ctx.Done())
+					}
+				}
+			}
+			res, err := (&Sandbox{Pods: f, AtOnce: 2}).Run(t.Context(), j)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v := res.Verdict; v.Passed != c.passed || (v.Coverage != nil) != c.passed || !same(t, v, alone.Verdict) || v.CoverageText() != alone.Verdict.CoverageText() {
+				t.Errorf("verdict %+v, want %+v", v, alone.Verdict)
+			}
+			var phases []string
+			for _, pd := range p.claimed() {
+				phases = append(phases, pd.phase)
+				if !pd.released {
+					t.Errorf("the pod for %s is still there", pd.phase)
+				}
+			}
+			if slices.Sort(phases); !slices.Equal(phases, c.phases) || f.together() != 2 {
+				t.Errorf("pods for %q, up to %d at the same time, want %q and 2", phases, f.together(), c.phases)
+			}
+		})
+	}
+}
+
+// A pod's tar stream has the pack as it is, without a copy of it, whatever its length.
+func TestTarJobReadsThePack(t *testing.T) {
+	for _, n := range []int{0, 1, 511, 512, 513, 1 << 20} {
+		pack := bytes.Repeat([]byte{7}, n)
+		for _, phase := range []string{PhaseGates, PhaseBuild} {
+			b, err := jobTar(request{Phase: phase}, pack, []byte("a patch"), map[string][]byte{"spec/task.yaml": []byte("a spec"), "spec/a": nil})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{entryJob, entryPack, entryPatch, "spec/a", "spec/task.yaml"}
+			if phase == PhaseBuild {
+				want = slices.Delete(want, 2, 3)
+			}
+			if names, job := tarEntries(t, b); !slices.Equal(names, want) || job.Phase != phase || len(b)%512 != 0 || !bytes.Contains(b, pack) {
+				t.Errorf("with a pack of %d bytes, the %s phase has %q", n, phase, names)
+			}
+		}
+	}
+	pack := make([]byte, 64<<20)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	job, size, err := tarJob(request{Phase: PhaseGates}, pack, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := io.Copy(io.Discard, job)
+	runtime.ReadMemStats(&after)
+	if took := after.TotalAlloc - before.TotalAlloc; err != nil || n != size || took > 8<<20 {
+		t.Errorf("a stream of %d bytes, %v, took %d bytes of memory beside its pack of %d", n, err, took, len(pack))
+	}
+}
+
+// Checks that run at the same time share the mirror, from its making on and while the branch
+// moves.
+func TestRepoFetchesAtOnce(t *testing.T) {
+	remote := newRemote(t, map[int]string{1: rightDouble, 2: otherRight, 3: thirdRight})
+	for range 20 {
+		r := &Repo{URL: "https://github.com/ns-consult/calc", Remote: remote, Dir: filepath.Join(t.TempDir(), "mirror")}
+		var all sync.WaitGroup
+		for range 8 {
+			all.Go(func() {
+				if err := r.init(t.Context()); err != nil {
+					t.Errorf("a new mirror: %v", err)
+				}
+			})
+		}
+		all.Wait()
+	}
+	r := &Repo{URL: "https://github.com/ns-consult/calc", Remote: remote, Dir: filepath.Join(t.TempDir(), "mirror")}
+	var all sync.WaitGroup
+	for n := range 5 {
+		all.Go(func() {
+			for range 4 {
+				if head, err := r.Head(t.Context()); err != nil || len(head) != 40 {
+					t.Errorf("the branch's head: %q, %v", head, err)
+				}
+				if base, head, err := r.Fetch(t.Context(), 1+n%3); err != nil || len(base) != 40 || len(head) != 40 {
+					t.Errorf("a pull request: %q on %q, %v", head, base, err)
+				}
+			}
+		})
+		if err := os.WriteFile(filepath.Join(remote, "n.txt"), fmt.Append(nil, n), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(t, remote, "add", "n.txt")
+		git(t, remote, "commit", "-q", "-m", fmt.Sprint("commit ", n))
+	}
+	all.Wait()
+	head, err := r.Head(t.Context())
+	if want := git(t, remote, "rev-parse", "HEAD"); err != nil || head != want {
+		t.Errorf("the branch's head is %q, %v, want %q", head, err, want)
+	}
+}
