@@ -292,6 +292,27 @@
       },
       "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_HOSTING"
     },
+    "messageProgress": {
+      "address": "fb.{project}.{env}.messages.progress.{message}",
+      "description": "Whether each sent message is finished; the last message per subject counts.",
+      "messages": {
+        "messaging.v1.progressed": {
+          "$ref": "#/components/messages/messaging.v1.progressed"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "message": {
+          "description": "Message id: the sendRequested event's id."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_MESSAGES"
+    },
     "messageReceipts": {
       "address": "fb.{project}.{env}.messages.receipt.{message}",
       "description": "What happened to each sent message.",
@@ -743,6 +764,14 @@
           "$ref": "#/components/schemas/messaging.v1.failed"
         },
         "title": "messaging.v1.failed"
+      },
+      "messaging.v1.progressed": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.messaging.v1.progressed",
+        "payload": {
+          "$ref": "#/components/schemas/messaging.v1.progressed"
+        },
+        "title": "messaging.v1.progressed"
       },
       "messaging.v1.sendRequested": {
         "contentType": "application/cloudevents+json",
@@ -1572,6 +1601,31 @@
           }
         ]
       },
+      "messaging.v1.progressed": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/messaging.v1.progressed.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/messaging.v1.progressed.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.messaging.v1.progressed"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "messaging.v1.sendRequested": {
         "allOf": [
           {
@@ -2313,6 +2367,17 @@
         },
         {
           "$ref": "#/channels/hosting/messages/hosting.v1.removed"
+        }
+      ]
+    },
+    "receiveMessageProgress": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/messageProgress"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/messageProgress/messages/messaging.v1.progressed"
         }
       ]
     },

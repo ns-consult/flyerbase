@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/messaging.v1.progressed.schema.json",
+  "title": "dev.flyerbase.messaging.v1.progressed data",
+  "description": "Whether the workers are through with a message; the last event of a message counts.",
+  "type": "object",
+  "required": [
+    "messageId",
+    "finished"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The id of the messaging.v1.sendRequested event."
+    },
+    "finished": {
+      "type": "boolean",
+      "description": "False when the message is sent, true once every device has its receipt."
+    },
+    "devices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many devices have a receipt, once finished."
+    }
+  },
+  "if": {
+    "properties": {
+      "finished": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "devices"
+    ]
+  },
+  "else": {
+    "properties": {
+      "devices": false
+    }
+  }
+}

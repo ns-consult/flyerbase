@@ -36,7 +36,7 @@ const (
 //	PUT    /v1/messaging/topics/{topic}/devices/{id}
 //	DELETE /v1/messaging/topics/{topic}/devices/{id}
 //	POST   /v1/messaging/messages                         Message -> {"id"}
-//	GET    /v1/messaging/messages/{id}/receipts
+//	GET    /v1/messaging/messages/{id}/receipts           -> {"receipts", "finished", "devices"}
 //
 // A device registered by a signed-in user belongs to that user. Its owner
 // may unregister it and move it between topics; anyone else needs
@@ -306,7 +306,7 @@ func (a *API) receipts(w http.ResponseWriter, r *http.Request) {
 		fail(w, "receipts", err)
 		return
 	}
-	rcs, err := a.Env.Receipts(r.Context(), id)
+	progress, rcs, err := a.Env.Status(r.Context(), id)
 	if err != nil {
 		fail(w, "receipts", err)
 		return
@@ -314,7 +314,15 @@ func (a *API) receipts(w http.ResponseWriter, r *http.Request) {
 	if rcs == nil {
 		rcs = []Receipt{}
 	}
-	reply(w, http.StatusOK, map[string]any{"receipts": rcs})
+	answer := struct {
+		Receipts []Receipt `json:"receipts"`
+		Finished *bool     `json:"finished,omitempty"` // left out if nobody knows
+		Devices  *int      `json:"devices,omitempty"`
+	}{Receipts: rcs}
+	if progress != nil {
+		answer.Finished, answer.Devices = &progress.Finished, progress.Devices
+	}
+	reply(w, http.StatusOK, answer)
 }
 
 func reply(w http.ResponseWriter, status int, v any) {
