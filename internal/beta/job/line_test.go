@@ -64,7 +64,11 @@ func TestLine(t *testing.T) {
 	// The next change for a does the same and more, or something else in the same place.
 	anew := work("a", main, map[string]string{"a.txt": lines(map[int]string{1: "a"}), "d.txt": "more"})
 	other := work("a", main, map[string]string{"a.txt": lines(map[int]string{1: "another"})})
-	// The main branch may change what i does, or what a does, or neither.
+	// m builds on k in one file, and k on j in another.
+	j := work("j", main, map[string]string{"b.txt": lines(map[int]string{1: "j"})})
+	k := work("k", line(main, j).head(), map[string]string{"a.txt": lines(map[int]string{1: "k"}), "b.txt": lines(map[int]string{1: "j k"})})
+	m := work("m", line(main, j, k).head(), map[string]string{"a.txt": lines(map[int]string{1: "k m", 5: "m"})})
+	// The main branch may change what i and m do, or what a does.
 	on := func(files map[string]string) string {
 		w.git("checkout", "-q", "--detach", main)
 		defer w.git("checkout", "-q", "main")
@@ -82,11 +86,12 @@ func TestLine(t *testing.T) {
 		entries []entry
 		on, out []string // with what each needs, and why each doesn't go
 	}{
-		"each on the one before":   {main, []entry{a, b1, c}, []string{"a", "b a", "c b"}, nil},
-		"side by side":             {main, []entry{a, d, e, f}, []string{"a", "d", "e", "f"}, nil},
-		"in another order":         {main, []entry{d, a, e, b1, c}, []string{"d", "a", "e", "b a", "c b"}, nil},
-		"before what it is on":     {main, []entry{b1, a}, []string{"a", "b a"}, nil},
-		"before two that it needs": {main, []entry{c, d, b1, a}, []string{"d", "a", "b a", "c b"}, nil},
+		"each on the one before":               {main, []entry{a, b1, c}, []string{"a", "b a", "c b"}, nil},
+		"side by side":                         {main, []entry{a, d, e, f}, []string{"a", "d", "e", "f"}, nil},
+		"in another order":                     {main, []entry{d, a, e, b1, c}, []string{"d", "a", "e", "b a", "c b"}, nil},
+		"before what it is on":                 {main, []entry{b1, a}, []string{"a", "b a"}, nil},
+		"before two that it needs":             {main, []entry{c, d, b1, a}, []string{"d", "a", "b a", "c b"}, nil},
+		"before it, after one that doesn't go": {main, []entry{d, h, b1, a}, []string{"d", "a", "b a"}, []string{"h: It conflicts with the change for d (#104) in a.txt."}},
 		"without what it is on": {main, []entry{b1, e}, []string{"e"},
 			[]string{"b: It builds on the change for a (#101), which beta doesn't have any more, and conflicts without it in a.txt. Lacks a"}},
 		"without either": {main, []entry{c}, nil,
@@ -101,12 +106,18 @@ func TestLine(t *testing.T) {
 		"without it, and against main":    {central, []entry{i}, nil, []string{"i: It conflicts with main in a.txt."}},
 		"neither goes there": {elsewhere, []entry{b1}, nil,
 			[]string{"b: It builds on the change for a (#101), which beta doesn't have any more, and conflicts without it in a.txt. Lacks a"}},
-		"a file that is gone":          {main, []entry{f, g}, []string{"f"}, []string{"g: It conflicts with the change for f (#106) in c.txt."}},
-		"with two":                     {main, []entry{d, e, h}, []string{"d", "e"}, []string{"h: It conflicts with the change for d (#104) and the change for e (#105) in a.txt and b.txt."}},
-		"with one it isn't on":         {main, []entry{a, d, i}, []string{"a", "d"}, []string{"i: It conflicts with the change for d (#104) in a.txt."}},
-		"with main":                    {moved, []entry{a, e}, []string{"a"}, []string{"e: It conflicts with main in b.txt."}},
-		"on what main has":             {landed, []entry{b1, c}, []string{"b", "c b"}, nil},
-		"against main, on what it has": {later, []entry{i}, nil, []string{"i: It conflicts with main in a.txt."}},
+		"without two, one elsewhere": {main, []entry{m}, nil,
+			[]string{"m: It builds on the change for k (#113), which beta doesn't have any more, and conflicts without it in a.txt. Lacks k"}},
+		"without two, and against main":    {central, []entry{m}, nil, []string{"m: It conflicts with main in a.txt."}},
+		"a file that is gone":              {main, []entry{f, g}, []string{"f"}, []string{"g: It conflicts with the change for f (#106) in c.txt."}},
+		"with two":                         {main, []entry{d, e, h}, []string{"d", "e"}, []string{"h: It conflicts with the change for d (#104) and the change for e (#105) in a.txt and b.txt."}},
+		"with one it isn't on":             {main, []entry{a, d, i}, []string{"a", "d"}, []string{"i: It conflicts with the change for d (#104) in a.txt."}},
+		"with main":                        {moved, []entry{a, e}, []string{"a"}, []string{"e: It conflicts with main in b.txt."}},
+		"on what main has":                 {landed, []entry{b1, c}, []string{"b", "c b"}, nil},
+		"against main, on what it has":     {later, []entry{i}, nil, []string{"i: It conflicts with main in a.txt."}},
+		"against main, with what it is on": {central, []entry{a, i}, []string{"a"}, []string{"i: It conflicts with main in a.txt."}},
+		"without one, and main has the other": {landed, []entry{c}, nil,
+			[]string{"c: It builds on the change for b (#102), which beta doesn't have any more, and conflicts without it in a.txt. Lacks b"}},
 	} {
 		l := line(tc.into, tc.entries...)
 		var on, out []string
