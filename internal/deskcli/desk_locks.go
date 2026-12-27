@@ -311,7 +311,11 @@ func (d *deskCLI) saveFakes(dir string, fakes []desk.FakePatch) ([]string, error
 		if err := os.WriteFile(file, []byte(f.Patch), 0o644); err != nil {
 			return nil, err
 		}
-		_, _ = fmt.Fprintln(d.stderr, "Saved", file)
+		where := ""
+		if f.Base != "" {
+			where = fmt.Sprintf(", which applies to commit %.12s and no longer to the newest one", printable(f.Base, false))
+		}
+		_, _ = fmt.Fprintf(d.stderr, "Saved %s%s\n", file, where)
 		files = append(files, file)
 	}
 	return files, nil

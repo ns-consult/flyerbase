@@ -1176,6 +1176,15 @@ nothing about the tests, because the apply, scope or dependencies gate refused
 it, because it doesn't build with the locked tests, because it writes test
 results itself, or because it ends the machine that they run on: the card says it
 is untested, and doesn't count it as caught.
+
+A fake is written for the repository as it was that day, and says as much about the
+tests there. Where its patch no longer applies to the base, the check goes back from
+there on the same branch, over the last 20 versions of the files that the fake changes,
+and tries it on the newest commit that it does apply to. The card names that commit. Only
+where there is none is the fake untested. On [a branch that work collects
+on](#a-branch-for-what-passed), which moves on many times a day, most attacks would
+otherwise come to nothing.
+
 Whoever writes the spec can bring
 fakes with `-fake`, and `-attack FILE` adds a [lock
 assistant](#the-lock-assistant)'s attack, as `flyerbase desk attack -json`
@@ -2580,7 +2589,8 @@ that has it all. The card on a version that [only adds tests](#an-objection-with
 to another one doesn't run what that one's card says is caught: the same tests catch
 it in the new version too. `earlier` names the fakes that got past the must-pass tests of
 earlier versions, and says of each whether this version's tests catch it now:
-`caught`, `passes`, or `untested` when its patch no longer applies or builds.
+`caught`, `passes`, or `untested` when it no longer builds, or [applies to nothing
+recent](#checking-a-spec-before-it-is-locked).
 The checker runs 12 of them at most, those of the newest versions, and any more
 are `untested` too. On a version that [nobody attacks](#closing-what-the-last-attack-finds)
 it also runs up to 12 that the versions before it caught.
@@ -2827,8 +2837,9 @@ that the new one is weaker than they were. Then the rules lock it. What still ge
 goes on record as always, so one that a writer can't catch doesn't hold up the task. Only
 [what else blocks a card](#locks-without-a-person) sends the version back again.
 
-The fakes have to say how strong that version is, though. If the repository has moved on
-so far that fewer than three of them still fit, it waits for an attack after all.
+The fakes have to say how strong that version is, though. One that no longer applies to
+the branch [is tried where it still does](#checking-a-spec-before-it-is-locked). If fewer
+than three of them can be tried at all, it waits for an attack after all.
 
 With these two lines a task's tests come in two versions, as they do with
 `lockAfterAttacks: 2` alone. But only the first of them is attacked, so they are locked

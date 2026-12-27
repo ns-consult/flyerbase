@@ -189,6 +189,9 @@ type FakeCheck struct {
 	// its patch was written.
 	Patch    string `json:"patch"`
 	ChangeID string `json:"changeId,omitempty"`
+	// Base is the commit that it was tried on, where that isn't the card's: its
+	// patch no longer applies to that one (Checker.FakeBase).
+	Base string `json:"base,omitempty"`
 	// Caught is true when a test caught the fake. Untested is true when no
 	// test had a say: a gate refused the fake before any ran, it doesn't
 	// build with the locked tests, it writes test results itself, or its check
@@ -278,7 +281,15 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 	verdicts := make([]*Verdict, len(fakes))
 	for i, fk := range fakes {
 		in.step(2+i, 1+len(fakes))
-		if verdicts[i], err = c.Check(ctx, Input{Spec: in.Spec, Repo: in.Repo, Base: base.Base, Patch: fk.Patch, Fake: true, Runner: in.Runner, SkipAnyway: skips}); err != nil {
+		on, err := c.FakeBase(ctx, firstOf(in.Repo, "."), base.Base, fk.Patch)
+		if err != nil {
+			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
+		}
+		known := skips
+		if on != base.Base {
+			known = nil // nobody has seen what skips there
+		}
+		if verdicts[i], err = c.Check(ctx, Input{Spec: in.Spec, Repo: in.Repo, Base: on, Patch: fk.Patch, Fake: true, Runner: in.Runner, SkipAnyway: known}); err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
 		}
 	}
@@ -652,11 +663,16 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 		return nil, fmt.Errorf("%d verdicts for %d fakes", len(verdicts), len(all))
 	}
 	for i, fk := range all {
-		v := verdicts[i]
+		v, on := verdicts[i], commit
+		if v != nil && v.Base != commit {
+			if on, err = c.FakeBase(ctx, repo, commit, fk.Patch); err != nil {
+				return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
+			}
+		}
 		switch {
 		case v == nil:
 			return nil, fmt.Errorf("fake %s has no verdict", fk.Label())
-		case v.Task != base.Task || v.Problem != base.Problem || v.Spec.SHA256 != in.Spec.SHA256 || v.Base != commit ||
+		case v.Task != base.Task || v.Problem != base.Problem || v.Spec.SHA256 != in.Spec.SHA256 || v.Base != on ||
 			v.Patch.SHA256 != patchSHA(fk.Patch) || v.Runner.Kind != runner:
 			return nil, fmt.Errorf("fake %s's verdict is for spec %s, base %s and patch %s from runner %q",
 				fk.Label(), short(v.Spec.SHA256), short(v.Base), short(v.Patch.SHA256), v.Runner.Kind)
@@ -678,6 +694,12 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 	}
 	for i, fk := range fakes {
 		fc, f := fk.Judge(verdicts[i])
+		if on := verdicts[i].Base; on != commit {
+			fc.Base = on
+			if f != nil {
+				f.Detail += fmt.Sprintf(" It was tried on %.12s, the newest commit that its patch still applies to.", on)
+			}
+		}
 		card.Fakes = append(card.Fakes, fc)
 		if f != nil {
 			findings = append(findings, *f)

@@ -71,6 +71,9 @@ func (c *Card) Summary() string {
 			case f.Untested:
 				how = "untested, refused by " + f.Gate
 			}
+			if f.Base != "" {
+				how += fmt.Sprintf(", on %.12s, since it no longer applies to the base", f.Base)
+			}
 			return fmt.Sprintf("    %s: %s", fakeLabel(f.Attack, f.Name), how)
 		})
 	}

@@ -266,7 +266,11 @@ func (b WriterBrief) Render() string {
 		file("Test file "+name, b.Files[name])
 	}
 	writeFakes(&w, b.ToCatch, func(f FakePatch) string {
-		return fmt.Sprintf("Wrong fix %s (%s), which got past the tests so far, and which the next version has to catch", f.Name, f.Kind)
+		where := ""
+		if f.Base != "" {
+			where = fmt.Sprintf(". Its patch applies to commit %s, and no longer to the newest one", short(f.Base))
+		}
+		return fmt.Sprintf("Wrong fix %s (%s), which got past the tests so far, and which the next version has to catch%s", f.Name, f.Kind, where)
 	})
 	return fenced("tests-brief", w.String())
 }

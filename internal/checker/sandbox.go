@@ -376,7 +376,7 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 		b.skips.are(res.Skips)
 		return nil
 	}
-	tries, verdicts := s.tries(j.Spec, b, fakes)
+	tries, verdicts := s.tries(j, b, fakes)
 	all := append([]func(context.Context) error{base}, tries...)
 	if j.Between != nil {
 		for i, run := range all {
@@ -408,7 +408,7 @@ func (s *Sandbox) TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict,
 	var through func()
 	b.built, through = s.build(ctx, j.Spec, b, len(fakes))
 	defer through()
-	tries, verdicts := s.tries(j.Spec, b, fakes)
+	tries, verdicts := s.tries(j, b, fakes)
 	if err := each(ctx, s.AtOnce, tries, func(int) {}); err != nil {
 		return nil, err
 	}
@@ -467,11 +467,16 @@ func (s *Sandbox) specBase(ctx context.Context, j SpecJob) (specBase, error) {
 
 // tries has each fake go through the gates in pods of its own, and the verdicts are there
 // once all of them are done.
-func (s *Sandbox) tries(spec problems.Loaded, b specBase, fakes []problems.Fake) (tries []func(context.Context) error, verdicts []*problems.Verdict) {
+func (s *Sandbox) tries(j SpecJob, b specBase, fakes []problems.Fake) (tries []func(context.Context) error, verdicts []*problems.Verdict) {
 	verdicts = make([]*problems.Verdict, len(fakes))
+	bases := fakeBases{git: s.Git, repo: j.Repo, base: b}
 	for i, fk := range fakes {
 		tries = append(tries, func(ctx context.Context) error {
-			v, err := s.fake(ctx, spec, b, fk.Patch)
+			on, err := bases.of(ctx, fk.Patch)
+			if err != nil {
+				return fmt.Errorf("fake %s: %w", fk.Label(), err)
+			}
+			v, err := s.fake(ctx, j.Spec, on, fk.Patch)
 			if err != nil {
 				return fmt.Errorf("fake %s: %w", fk.Label(), err)
 			}
@@ -480,6 +485,39 @@ func (s *Sandbox) tries(spec problems.Loaded, b specBase, fakes []problems.Fake)
 		})
 	}
 	return tries, verdicts
+}
+
+// fakeBases has what the pods get that a spec check's fakes run in: the spec's base, or for
+// one that no longer applies to that, an earlier commit of its branch
+// (problems.Checker.FakeBase), which is packed once.
+type fakeBases struct {
+	git, repo string
+	base      specBase
+
+	mu      sync.Mutex
+	earlier map[string]specBase
+}
+
+func (f *fakeBases) of(ctx context.Context, patch []byte) (specBase, error) {
+	commit, err := problems.Checker{Git: f.git}.FakeBase(ctx, f.repo, f.base.commit, patch)
+	if err != nil || commit == f.base.commit {
+		return f.base, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.earlier[commit]
+	if !ok {
+		b = f.base
+		b.commit, b.skips = commit, nil // nobody has seen what skips there
+		if b.pack, err = packCommit(ctx, firstOf(f.git, "git"), f.repo, commit); err != nil {
+			return specBase{}, err
+		}
+		if f.earlier == nil {
+			f.earlier = map[string]specBase{}
+		}
+		f.earlier[commit] = b
+	}
+	return b, nil
 }
 
 const (
