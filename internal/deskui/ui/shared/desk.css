@@ -87,10 +87,11 @@ pre.summary { white-space: pre-wrap; font-size: 12px; background: var(--bg); pad
 @media (prefers-reduced-motion: reduce) { pre.code, .banner, .pop, .waiting .dot { animation: none; } .row { transition: none; } }
 
 /* Navigation between the desk's pages. */
-.tabs { display: flex; gap: 4px; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
 .tabs a { color: #c9d1dd; text-decoration: none; padding: 6px 12px; border-radius: 7px; font-weight: 600; }
 .tabs a:hover { background: #ffffff14; color: #fff; }
 .tabs a[aria-current="page"] { background: #2f6fed33; color: #fff; }
+@media (max-width: 480px) { .tabs { gap: 2px; } .tabs a { padding: 6px; } }
 main.wide { max-width: 1240px; }
 
 /* The problem page: a bar of states, what needs a person, the map. */

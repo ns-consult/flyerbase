@@ -1,0 +1,39 @@
+/* The progress page: cards of few numbers, one column on a phone. */
+.pcards { display: flex; flex-direction: column; gap: 14px; }
+.pcards > .card { gap: 10px; min-width: 0; }
+.pcards .btn { align-self: flex-start; min-height: 44px; }
+@media (min-width: 800px) {
+  .pcards { display: block; columns: 2; column-gap: 14px; }
+  .pcards > .card { break-inside: avoid; margin-bottom: 14px; }
+}
+.num { display: flex; align-items: center; gap: 10px; }
+.num > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.num b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.num i { flex: none; width: 12px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px #00000022; }
+.stagebar { display: flex; gap: 2px; height: 22px; border-radius: 6px; overflow: hidden; background: #fff; }
+.g-released { background: #1e4fb8; } .g-beta { background: #5b8df2; } .g-passed { background: #a9c4f9; } .g-checking { background: #dbe6fd; } .g-working { background: #d0d5dd; } .g-ahead { background: #eef0f3; }
+.took { display: flex; flex-direction: column; gap: 3px; }
+.took .num { align-items: baseline; }
+.took div:last-child { height: 10px; min-width: 3px; border-radius: 0 4px 4px 0; background: #2f6fed; }
+.took.most div:last-child { background: #b54708; }
+.burn { width: 100%; height: auto; display: block; font-size: 12px; fill: #5b6475; }
+.burn .end { font-size: 13px; font-weight: 700; fill: #1d2330; }
+.burn path { fill: none; stroke-width: 2.5; stroke-linejoin: round; }
+.burn .finished { stroke: #2f6fed; } .burn .out { stroke: #b54708; }
+.burn circle.finished { fill: #2f6fed; } .burn circle.out { fill: #b54708; }
+.burn circle { stroke: #fff; stroke-width: 2; }
+.burn line { stroke: #e4e7ec; } .burn line.goal { stroke: #98a2b3; }
+.burn .soon { fill: #2f6fed; fill-opacity: .3; }
+.key { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: #5b6475; }
+.key span { display: inline-flex; align-items: center; gap: 6px; }
+.key i { width: 14px; height: 3px; } .key .finished { background: #2f6fed; } .key .out { background: #b54708; }
+.small { font-size: 13px; color: #5b6475; }
+.pcards summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; color: var(--accent); font-weight: 600; }
+.pviews { display: flex; border-bottom: 1px solid var(--line); }
+.pviews a { min-height: 44px; padding: 0 18px; display: flex; align-items: center; text-decoration: none; font-weight: 600; color: #475467; border-bottom: 3px solid transparent; }
+.pviews a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+.back { min-height: 44px; display: inline-flex; align-items: center; align-self: flex-start; font-weight: 600; }
+.did { display: flex; gap: 12px; padding-top: 10px; border-top: 1px solid #eef0f3; }
+.did > div:first-child { flex: none; width: 104px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.did > div:last-child { flex: 1; min-width: 0; }
+.pcards .chip.good { background: #ecfdf3; color: #0b6b4c; }

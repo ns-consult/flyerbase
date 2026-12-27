@@ -229,6 +229,7 @@ function draw() {
   renderWho();
   const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
   document.getElementById("tomap").href = "../problems/" + q;
+  document.getElementById("toprogress").href = "../progress/" + q;
   document.getElementById("tolocks").href = "../locks/" + q;
   const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); got = null; sending = sent = null; resetApproving(); resetAdmit(); unfolded.clear(); load().then(() => { render(); followFeed(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
