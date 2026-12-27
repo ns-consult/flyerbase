@@ -8,3 +8,7 @@ data:
   # on whatever the caller wrote there, so a limit for each address (the
   # console's /desk/) could be dodged with a made-up one.
   use-remote-address: "true"
+  # One line for each request, without the caller's address, browser or query
+  # string: the log is kept for weeks, and a sign-in's codes are in the query.
+  service-access-log-template: |
+    [%START_TIME%] "%REQ(:METHOD)% %PATH(NQ:ORIG_OR_PATH)% %PROTOCOL%" %RESPONSE_CODE% %RESPONSE_FLAGS% %BYTES_RECEIVED% %BYTES_SENT% %DURATION% %RESP(X-ENVOY-UPSTREAM-SERVICE-TIME)% "%REQ(X-REQUEST-ID)%" "%REQ(:AUTHORITY)%" "%UPSTREAM_HOST%"
