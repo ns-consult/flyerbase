@@ -18,6 +18,25 @@ const STATES = {
   closed: "Closed",
 };
 
+// The names of people's own agents, as on the board (internal/deskui/ui/shared/common.js).
+// TestSameNames in internal/deskui keeps the two alike.
+const FLOCKS = [
+  { is: /^claude/, maker: "Claude", birds: ["Heron", "Wren", "Finch", "Plover", "Lark", "Starling", "Dove", "Sparrow", "Thrush", "Oriole", "Warbler", "Avocet", "Egret", "Linnet", "Siskin", "Bunting"] },
+  { is: /^(antigravity|gemini)/, maker: "Antigravity", birds: ["Kestrel", "Osprey", "Falcon", "Harrier", "Kite", "Buzzard", "Hawk", "Eagle", "Owl", "Peregrine", "Condor", "Goshawk"] },
+  { is: /./, maker: "", birds: ["Puffin", "Tern", "Gannet", "Petrel", "Cormorant", "Curlew", "Sandpiper", "Pelican", "Albatross", "Skua", "Gull", "Grebe", "Dunlin", "Turnstone"] },
+];
+
+function agentParts(id) {
+  const m = /^client:([^:]+):(.+)$/.exec(id || "");
+  if (!m) return null;
+  const [, base, n] = /^(.*?)(?:-(\d+))?$/.exec(m[1]), flock = FLOCKS.find((f) => f.is.test(base)), size = flock.birds.length;
+  // Another maker's client starts by its name too: many of them share a list.
+  let start = 0;
+  for (const c of flock.maker ? m[2] : base + m[2]) start = (start * 31 + c.charCodeAt(0)) % size;
+  const at = Math.max(0, Number(n || 1) - 1), round = Math.floor(at / size);
+  return { name: flock.birds[(start + at) % size] + (round ? ` ${round + 1}` : ""), maker: flock.maker || base, client: m[1], of: m[2] };
+}
+
 function start(root) {
   const rows = root.querySelector(".fr-rows");
   const say = root.querySelector("[data-say]");
@@ -70,7 +89,8 @@ function start(root) {
       const state = beta ? "beta" : t.state;
       let text = STATES[state] || state;
       if (t.state === "leased" && t.by && t.by.agent) {
-        text = `${t.by.agent.replace(/^client:([^:]+):.*$/, "$1").replace(/^agent:/, "")} is on it`;
+        const bird = agentParts(t.by.agent);
+        text = `${bird ? bird.name : t.by.agent.replace(/^agent:/, "")} is on it`;
       } else if (checking && on.for === "card") {
         text = "Its tests are being tried";
       }
