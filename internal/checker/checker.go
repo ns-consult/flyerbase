@@ -155,13 +155,13 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 	for _, p := range w.Problems {
 		w.idle(ctx, p)
 	}
-	_, recorded, err := w.handins(ctx)
+	_, recorded, err := w.handins(ctx, func() {})
 	return recorded, err
 }
 
 // handins is Once at a moment when the checker may be on something, and also says how
-// many it tried.
-func (w *Worker) handins(ctx context.Context) (tried, recorded int, err error) {
+// many it tried. It calls first before each of them.
+func (w *Worker) handins(ctx context.Context, first func()) (tried, recorded int, err error) {
 	work, cancel := drain.Context(ctx, w.Grace)
 	defer cancel()
 	for _, p := range w.Problems {
@@ -176,6 +176,7 @@ func (w *Worker) handins(ctx context.Context) (tried, recorded int, err error) {
 			if !w.due(h.Path) {
 				continue
 			}
+			first()
 			tried++
 			w.log().InfoContext(ctx, "checking a hand-in", "handin", h.Path, "task", str(h.Data, "task"))
 			w.says(work, p, str(h.Data, "task"), desk.ForHandin)(0, 0)
@@ -204,13 +205,11 @@ func (w *Worker) handins(ctx context.Context) (tried, recorded int, err error) {
 // merges that come in while the checker is on a card go before its next run, if
 // Specs has them do so (SpecJob.Between), and before the next card in any case:
 // agents don't stand still while a whole roadmap's specs wait for their cards.
+// To look at what merged or was left out takes seconds, and an agent may have
+// that task back, so it does that before each hand-in too.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	var looked time.Time
-	between := func() bool {
-		tried, recorded, err := w.handins(ctx)
-		if err != nil && ctx.Err() == nil {
-			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", recorded)
-		}
+	marks := func() {
 		if n, err := w.Merged(ctx); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "looking for merged pull requests", "err", err, "marked", n)
 		}
@@ -223,6 +222,13 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 				w.log().WarnContext(ctx, "looking for pull requests that no longer merge", "err", err, "found", n)
 			}
 		}
+	}
+	between := func() bool {
+		tried, recorded, err := w.handins(ctx, marks)
+		if err != nil && ctx.Err() == nil {
+			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", recorded)
+		}
+		marks()
 		return tried > 0
 	}
 	for {

@@ -622,6 +622,46 @@ func TestHandinsGoBetweenRuns(t *testing.T) {
 	}
 }
 
+// Work that merged is on the board before the next hand-in's check, not after all that wait.
+func TestMergesGoBetweenHandins(t *testing.T) {
+	w, _ := cardsWorld(t)
+	for n, id := range []string{"t3", "t4", "t5"} {
+		w.write(olivia, create("tasks/"+id, map[string]any{"problem": "p1", "title": "Double, as " + id, "contentHash": sha(id),
+			"status": "open", "createdAt": w.stamp(6 + n)}))
+		w.spec(id, "s-"+id, specBody(id, ""))
+		w.lock(id, "s-"+id, specBody(id, ""))
+	}
+	pullRequest(t, w.remote, 1, rightDouble)
+	w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+	w.once(1)
+	squash(t, w.remote, 1)
+	pullRequest(t, w.remote, 2, otherRight)
+	w.handin(alice, "h2", "t3", specBody("t3", ""), pr(2), 11)
+	w.once(1)
+	for n, id := range []string{"t4", "t5"} {
+		pullRequest(t, w.remote, 3+n, thirdRight)
+		w.handin(alice, fmt.Sprintf("h%d", 3+n), id, specBody(id, ""), pr(3+n), 20+n)
+	}
+
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	var saw []string
+	w.runner.before = func(Job) error {
+		saw = append(saw, str(w.get("tasks/t1"), "status")+" "+str(w.get("tasks/t3"), "status"))
+		if len(saw) == 1 {
+			squash(t, w.remote, 2)
+		} else {
+			stop()
+		}
+		return nil
+	}
+	w.worker.Grace = time.Minute
+	w.worker.Run(ctx, time.Hour)
+	if want := []string{"done open", "done done"}; !slices.Equal(saw, want) {
+		t.Fatalf("before the two checks, the tasks whose work merged were %q, want %q", saw, want)
+	}
+}
+
 // A checker that is told to stop finishes the check it is on, records what
 // came of it, in the live feed too, and takes no other. Without the time
 // to, it leaves the check to the next one.
