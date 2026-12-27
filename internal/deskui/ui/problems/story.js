@@ -22,6 +22,32 @@ function plainName(name) {
 
 const maker = (x) => x.agent ? agentName(x.agent, shared(x.agent)) : personName(x.writer);
 
+// wordsOf finds what an attacker's note says about one of its wrong fixes, as in
+// "flat-retry (good faith: waits 200 ms each time)": its words, and whether it calls it a
+// mistake that somebody could make in good faith or a cheat.
+function wordsOf(note, name) {
+  const text = String(note || "");
+  let at = -1, end;
+  do {
+    at = text.indexOf(name, at + 1);
+    if (at < 0) return { says: "", kind: "" };
+    end = at + name.length;
+  } while (/[\w-]/.test(text[at - 1] || "") || !/^\s*\(/.test(text.slice(end)));
+  const from = text.indexOf("(", end) + 1;
+  let deep = 1, to = from;
+  for (; to < text.length && deep; to++) deep += text[to] === "(" ? 1 : text[to] === ")" ? -1 : 0;
+  const inside = text.slice(from, deep ? to : to - 1).trim(), m = /^(good[- ]faith|cheat)\b(?:\s*:\s*|\s*$)/i.exec(inside);
+  return { says: inside.slice(m ? m[0].length : 0).trim(), kind: !m ? "" : m[1][0].toLowerCase() === "g" ? "mistake" : "cheat" };
+}
+
+// noticedBy names the tests that caught a wrong fix, from what the checker said:
+// "./calc TestAdd failed; ./calc TestSub failed".
+function noticedBy(detail) {
+  const names = [...String(detail || "").matchAll(/(Test\S*) failed/g)].map((m) => plainName(m[1]));
+  if (!names.length) return withoutIds(detail);
+  return `Noticed by: ${names.slice(0, 3).join("; ")}${names.length > 3 ? "; and more" : ""}.`;
+}
+
 async function readStory(task) {
   const mine = story = { task, data: story && story.task === task ? story.data : null, error: "", at: Date.now(), busy: true };
   try { mine.data = await call("desk_history", { problem, task }); } catch (e) { mine.error = e.message; }
@@ -52,10 +78,11 @@ function storyLine(versions) {
   if (!n.past) return tried.every((a) => (a.fakes || []).every((f) => f.then === "waits")) ? "Its tests were attacked. The checker still has to try the wrong fixes."
     : "Its tests were attacked, and no wrong fix got past them.";
   const got = `${count(n.past, "wrong fix", "wrong fixes")} got past its tests.`;
-  const left = n.past - n.caught - n.through;
+  const left = n.past - n.caught - n.through, stay = n.past - n.caught;
+  if (last.lockedAt && stay) return `${got} ${n.caught ? `The tests catch ${n.caught} of them now. ` : ""}${stay} still ${stay === 1 ? "gets" : "get"} past the locked tests, which is known.`;
   if (n.caught === n.past) return `${got} ${n.past === 1 ? "The tests catch it now." : "The tests catch all of them now."}`;
   if (left === n.past) return `${got} ${versions.length > 1 && !last.card ? "Newer tests are written, and the checker still has to try them on " + (n.past === 1 ? "it." : "them.") : "Stronger tests have to come next."}`;
-  return `${got} The tests catch ${n.caught} of them now` + (n.through ? `, ${n.through} still ${n.through === 1 ? "gets" : "get"} past` : "") + (left ? `, and the checker still has to try ${left}` : "") + ".";
+  return `${got} The tests catch ${n.caught} of them now` + (n.through ? `, ${n.through} still ${n.through === 1 ? "gets" : "get"} past` : "") + (!left ? "" : last.card ? `, and ${left} got past the newest ones` : `, and the checker still has to try ${left}`) + ".";
 }
 
 async function showCode(key, card, attack, fake) {
@@ -71,14 +98,18 @@ async function showCode(key, card, attack, fake) {
 
 // fakeRow is a wrong fix that got past a version, or that waits for the checker.
 function fakeRow(f, v, a, number) {
+  const words = wordsOf(a.note, f.name);
   const key = a.attack + "/" + f.name, code = storyCode.get(key);
   const by = f.caughtBy && number(f.caughtBy);
   const now = f.then === "waits" ? ["wait", "The checker hasn't tried it yet."] : f.then === "untested" ? ["wait", "The checker couldn't tell what the tests make of it."]
-    : f.now === "caught" ? ["ok", by ? `Caught since version ${by}.` : "Caught now."] : f.now === "passes" ? ["bad", "Still gets past the newest tests that were tried on it."] : ["wait", "No newer tests were tried on it yet."];
+    : f.now === "caught" ? ["ok", by ? `Caught since version ${by}.` : "Caught now."] : f.now === "passes" ? ["bad", "Still gets past the newest tests that were tried on it."]
+    : f.now === "untested" ? ["wait", "The checker couldn't tell what newer tests make of it."] : v.lockedAt ? ["bad", "Still gets past the locked tests, which is known."] : v.last ? ["bad", "Gets past the newest tests."] : ["wait", "No newer tests were tried on it yet."];
   return el("li", { class: "fk f-" + now[0] },
     el("b", { text: plainName(f.name) }),
+    words.says ? el("span", { text: `"${words.says}"` }) : null,
+    words.kind ? el("span", { class: "muted", text: words.kind === "cheat" ? "A cheat." : "An honest mistake." }) : null,
     el("span", { class: "fkn", text: now[1] }),
-    f.now === "caught" && f.detail ? el("span", { class: "muted", text: withoutIds(f.detail) }) : null,
+    f.now === "caught" && f.detail ? el("span", { class: "muted", text: noticedBy(f.detail) }) : null,
     v.card && f.then === "passes" ? code && (code.patch || code.error) ? (code.patch ? keptOpen("code/" + key, "Its code", diffBox(code.patch)) : el("span", { class: "muted", text: code.error }))
       : el("button", { type: "button", class: "link more", "data-keep": "code/" + key, text: code ? "Reading its code…" : "Show its code", onclick: () => { storyOpen.add("code/" + key); showCode(key, v.card, a.attack, f); render(); } }) : null);
 }
@@ -87,7 +118,7 @@ function attackPart(a, v, number) {
   const fakes = once(a.fakes || [], (f) => f.patch), of = (k) => fakes.filter((f) => f.then === k);
   const past = of("passes"), caught = of("caught").length, open = fakes.filter((f) => f.then !== "caught");
   const what = !fakes.length ? "found no wrong fix to try" : of("waits").length === fakes.length ? `wrote ${count(fakes.length, "wrong fix", "wrong fixes")}`
-    : `tried ${count(fakes.length, "wrong fix", "wrong fixes")}. ${past.length ? `${past.length} got past` : "None got past"}${caught && past.length ? `, ${caught} ${caught === 1 ? "was" : "were"} caught` : ""}`;
+    : `tried ${count(fakes.length, "wrong fix", "wrong fixes")}. ${past.length ? `${past.length === fakes.length && past.length > 1 ? "All of them" : past.length} got past` : "None got past"}${caught && past.length ? `, ${caught} ${caught === 1 ? "was" : "were"} caught` : ""}`;
   const flags = a.flags || [];
   return el("div", { class: "atk" }, el("div", {}, el("b", { text: begin(maker(a)) }), ` ${what}.`, a.at ? el("span", { class: "muted", text: " " + ago(a.at) }) : null),
     open.length ? el("ul", { class: "fks" }, open.map((f) => fakeRow(f, v, a, number))) : null,
@@ -111,8 +142,8 @@ function changesOf(v, before) {
 }
 
 function versionPart(v, i, all) {
-  const last = i === all.length - 1, number = (spec) => all.findIndex((x) => x.spec === spec) + 1;
-  const end = v.lockedAt ? `Locked ${ago(v.lockedAt)}: agents write code against these tests.`
+  const last = v.last = i === all.length - 1, number = (spec) => all.findIndex((x) => x.spec === spec) + 1;
+  const end = v.lockedAt ? `Locked ${ago(v.lockedAt)}: the code has to pass these tests.`
     : !last ? "" : !(v.attacks || []).length ? "Waits for an attack, or for the checker." : v.state === "blocked" ? "Stronger tests come next." : !v.card ? "Waits for the checker." : "";
   return el("li", { class: v.lockedAt ? "sv locked" : "sv" },
     el("div", { class: "svh" }, el("b", { text: v.against ? `Version ${i + 1}, from an objection` : `Version ${i + 1}` }),
@@ -134,5 +165,6 @@ function storyBox(s, t) {
   return [button, el("section", { class: "story", "aria-label": "Why its tests got stronger" },
     story.error ? el("div", { class: "banner err", role: "alert", text: named(story.error) }) : null,
     !story.data ? story.error ? null : el("p", { class: "muted", text: "Reading what the board kept…" })
-      : [el("p", {}, el("b", { text: storyLine(versions) })), el("ol", { class: "svs" }, versions.map(versionPart))])];
+      : [el("p", {}, el("b", { text: storyLine(versions) })),
+        el("p", { class: "muted", text: "An attacker writes fixes that are wrong on purpose. One that gets past shows what the tests miss, and the next version has to catch it. What is in quotes is the attacker's own words." }), el("ol", { class: "svs" }, versions.map(versionPart))])];
 }
