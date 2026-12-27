@@ -53,8 +53,12 @@ type SpecJob struct {
 	Runs int
 	// Step, if set, is told by SpecCheck each run as it starts, and of how
 	// many: the tests on the base, then each fake, then the change that the spec
-	// was written against, each time that it runs.
+	// was written against, each time that it runs, and the run it is at once more
+	// after Between did something.
 	Step func(step, steps int)
+	// Between, if set, does what needn't wait for the card, and says whether it did
+	// anything. A Sandbox calls it before the run on the base and before each fake.
+	Between func() bool
 }
 
 // SpecRunner runs spec checks somewhere, and returns the lock card. An

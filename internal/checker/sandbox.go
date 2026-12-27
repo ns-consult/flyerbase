@@ -296,9 +296,13 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 			j.Step(n, 1+len(fakes))
 		}
 	}
+	between := func() bool { return j.Between != nil && j.Between() }
 	step(1)
 	b.built = s.build(ctx, j.Spec, b, len(fakes))
 	defer b.built.remove()
+	if between() {
+		step(1)
+	}
 	// The tests run once more, made to fail. All of that can come twice: packages that
 	// don't build with the locked tests run without them too.
 	res, err := s.call(ctx, 2*time.Duration(runs+1)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files, b.built)
@@ -306,7 +310,10 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 		return nil, err
 	}
 	b.skips = res.Skips
-	verdicts, err := s.tryFakes(ctx, j.Spec, b, fakes, func(i int) { step(2 + i) })
+	verdicts, err := s.tryFakes(ctx, j.Spec, b, fakes, func(i int) {
+		between()
+		step(2 + i)
+	})
 	if err != nil {
 		return nil, err
 	}

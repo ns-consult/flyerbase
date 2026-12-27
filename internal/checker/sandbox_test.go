@@ -824,6 +824,31 @@ func TestTryFakes(t *testing.T) {
 	}
 }
 
+// What needn't wait for the card goes before the run on the base and before each fake,
+// whether there is anything to do or not. Where there was, the check says again which run
+// it is at.
+func TestSandboxGivesWay(t *testing.T) {
+	for _, c := range []struct {
+		does  bool
+		steps []int
+	}{{false, []int{1, 2, 3}}, {true, []int{1, 1, 2, 3}}} {
+		p, j := &pods{t: t}, specJob(t)
+		var steps, claimed []int
+		j.Step = func(step, _ int) { steps = append(steps, step) }
+		j.Between = func() bool {
+			claimed = append(claimed, len(p.claimed()))
+			return c.does
+		}
+		if _, err := (&Sandbox{Pods: p}).SpecCheck(t.Context(), j); err != nil {
+			t.Fatal(err)
+		}
+		// One pod compiles, one has the base, and the first fake takes two.
+		if want := []int{1, 2, 4}; !slices.Equal(claimed, want) || !slices.Equal(steps, c.steps) {
+			t.Errorf("it gave way after %v pods and told steps %v, want %v and %v", claimed, steps, want, c.steps)
+		}
+	}
+}
+
 // The pods of a spec check compile its base once. The first does, and the others take
 // what they need from that, so they compile only what a fake changes. For a single fake
 // that isn't worth a pod. Either way each of them has a build cache of its own.
