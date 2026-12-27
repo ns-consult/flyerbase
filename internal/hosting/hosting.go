@@ -9,7 +9,8 @@
 // env's hosting stream, one subject per site and channel, so the subject's
 // last message is the channel's current release and earlier ones are its
 // history. The hosting server follows the stream and serves the new release
-// as soon as the event lands.
+// as soon as the event lands. Taking a channel down is a
+// dev.flyerbase.hosting.v1.removed event on the same subject.
 package hosting
 
 import (
@@ -51,8 +52,11 @@ type Blobs interface {
 // MaxFile is the largest file a release may hold.
 const MaxFile = 32 << 20
 
-// History is how many pointer moves the stream keeps per channel.
+// History is how many pointer moves and removals the stream keeps per channel.
 const History = 50
+
+// Live is the channel of a site itself, which can't be removed.
+const Live = "live"
 
 var namePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
@@ -61,6 +65,7 @@ var (
 	ErrInvalid  = errors.New("invalid release")
 	ErrNotFound = errors.New("not found")
 	ErrConflict = errors.New("channel moved concurrently; try again")
+	ErrLive     = errors.New("the live channel is the site itself and is never taken down")
 )
 
 // ValidName checks a site or channel name.
@@ -160,6 +165,14 @@ type Released struct {
 	RolledBackTo string `json:"rolledBackTo,omitempty"`
 }
 
+// Removed is the data of a hosting.v1.removed event: a channel that served
+// PreviousRelease was taken down.
+type Removed struct {
+	Site            string `json:"site"`
+	Channel         string `json:"channel"`
+	PreviousRelease string `json:"previousRelease"`
+}
+
 // Env is one project env's sites.
 type Env struct {
 	JS           jetstream.JetStream
@@ -197,7 +210,7 @@ func (e Env) Subject(site, channel string) string {
 	return fmt.Sprintf("%s.%s.%s.hosting.%s.%s", subject.Root, e.Project, e.Env, site, channel)
 }
 
-// StreamConfig keeps History moves per channel.
+// StreamConfig keeps History moves and removals per channel.
 func (e Env) StreamConfig() jetstream.StreamConfig {
 	return jetstream.StreamConfig{
 		Name:              e.Stream(),
@@ -283,9 +296,12 @@ func (e Env) Manifest(ctx context.Context, site, release string) (*Manifest, err
 	return &m, nil
 }
 
-// Pointer is one move of a channel.
+// Pointer is one move of a channel, or its removal.
 type Pointer struct {
 	Released
+	// Removed is set when the channel was taken down. Release is empty
+	// then, and PreviousRelease is what the channel served.
+	Removed  bool         `json:"removed,omitempty"`
 	Sequence uint64       `json:"sequence"`
 	Event    *event.Event `json:"-"`
 }
@@ -295,22 +311,39 @@ func decode(data []byte, seq uint64) (*Pointer, error) {
 	if err := json.Unmarshal(data, &ev); err != nil {
 		return nil, err
 	}
-	p := &Pointer{Sequence: seq, Event: &ev}
+	p := &Pointer{Removed: ev.Type == event.HostingRemoved, Sequence: seq, Event: &ev}
 	if err := json.Unmarshal(ev.Data, &p.Released); err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
-// Current is the release a channel serves.
+// Current is the release a channel serves. A channel that was taken down is
+// ErrNotFound, like one that never was.
 func (e Env) Current(ctx context.Context, site, channel string) (*Pointer, error) {
+	p, err := e.last(ctx, site, channel)
+	if err != nil {
+		return nil, err
+	}
+	if p.Removed {
+		return nil, noChannel(site, channel)
+	}
+	return p, nil
+}
+
+func noChannel(site, channel string) error {
+	return fmt.Errorf("%w: channel %s of %s", ErrNotFound, channel, site)
+}
+
+// last is the newest event of a channel, a move or its removal.
+func (e Env) last(ctx context.Context, site, channel string) (*Pointer, error) {
 	st, err := e.JS.Stream(ctx, e.Stream())
 	if err != nil {
 		return nil, err
 	}
 	m, err := st.GetLastMsgForSubject(ctx, e.Subject(site, channel))
 	if errors.Is(err, jetstream.ErrMsgNotFound) {
-		return nil, fmt.Errorf("%w: channel %s of %s", ErrNotFound, channel, site)
+		return nil, noChannel(site, channel)
 	}
 	if err != nil {
 		return nil, err
@@ -353,8 +386,10 @@ func (e Env) move(ctx context.Context, site, channel, release string, o event.Or
 	}
 	r := Released{Site: site, Channel: channel, Release: release, Files: len(m.Files), RolledBackTo: rollback}
 	var lastSeq uint64
-	cur, err := e.Current(ctx, site, channel)
+	cur, err := e.last(ctx, site, channel)
 	switch {
+	case err == nil && cur.Removed:
+		lastSeq = cur.Sequence
 	case err == nil:
 		if cur.Release == release {
 			return nil, nil
@@ -363,13 +398,50 @@ func (e Env) move(ctx context.Context, site, channel, release string, o event.Or
 	case !errors.Is(err, ErrNotFound):
 		return nil, err
 	}
-	ev, err := event.New(event.HostingReleased, "sites/"+site+"/channels/"+channel, o, r)
+	ev, seq, err := e.publish(ctx, event.HostingReleased, site, channel, o, r, lastSeq)
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(ev)
+	return &Pointer{Released: r, Sequence: seq, Event: ev}, nil
+}
+
+// Remove takes a channel down: the hosting servers stop serving it, and
+// Channels no longer lists it, until the next Release. The channel live is
+// refused. Releases stay stored.
+func (e Env) Remove(ctx context.Context, site, channel string, o event.Origin) (*Removed, error) {
+	if err := ValidName("site", site); err != nil {
+		return nil, err
+	}
+	if err := ValidName("channel", channel); err != nil {
+		return nil, err
+	}
+	if channel == Live {
+		return nil, fmt.Errorf("%s/%s: %w", site, channel, ErrLive)
+	}
+	cur, err := e.Current(ctx, site, channel)
+	if errors.Is(err, jetstream.ErrStreamNotFound) {
+		return nil, noChannel(site, channel)
+	}
 	if err != nil {
 		return nil, err
+	}
+	r := Removed{Site: site, Channel: channel, PreviousRelease: cur.Release}
+	if _, _, err := e.publish(ctx, event.HostingRemoved, site, channel, o, r, cur.Sequence); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// publish appends an event to a channel's subject if lastSeq is still the
+// subject's last sequence, and is ErrConflict otherwise.
+func (e Env) publish(ctx context.Context, typ, site, channel string, o event.Origin, data any, lastSeq uint64) (*event.Event, uint64, error) {
+	ev, err := event.New(typ, "sites/"+site+"/channels/"+channel, o, data)
+	if err != nil {
+		return nil, 0, err
+	}
+	body, err := json.Marshal(ev)
+	if err != nil {
+		return nil, 0, err
 	}
 	msg := nats.NewMsg(e.Subject(site, channel))
 	msg.Data = body
@@ -379,17 +451,18 @@ func (e Env) move(ctx context.Context, site, channel, release string, o event.Or
 	var apiErr *jetstream.APIError
 	if errors.As(err, &apiErr) && (apiErr.ErrorCode == jetstream.JSErrCodeStreamWrongLastSequence ||
 		apiErr.ErrorCode == jetstream.JSErrCodeStreamWrongLastSequenceConstant || apiErr.ErrorCode == 10164) {
-		return nil, ErrConflict
+		return nil, 0, ErrConflict
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return &Pointer{Released: r, Sequence: ack.Sequence, Event: ev}, nil
+	return ev, ack.Sequence, nil
 }
 
-// History lists a channel's kept moves, oldest first.
+// History lists a channel's kept moves and removals, oldest first, also of
+// a channel that was taken down.
 func (e Env) History(ctx context.Context, site, channel string) ([]Pointer, error) {
-	cur, err := e.Current(ctx, site, channel)
+	cur, err := e.last(ctx, site, channel)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +492,8 @@ func (e Env) History(ctx context.Context, site, channel string) ([]Pointer, erro
 	}
 }
 
-// Channels lists a site's channels with their current release.
+// Channels lists a site's channels with their current release, without those
+// that were taken down.
 func (e Env) Channels(ctx context.Context, site string) ([]Pointer, error) {
 	if err := ValidName("site", site); err != nil {
 		return nil, err
@@ -436,6 +510,9 @@ func (e Env) Channels(ctx context.Context, site string) ([]Pointer, error) {
 	var out []Pointer
 	for _, subj := range slices.Sorted(maps.Keys(info.State.Subjects)) {
 		p, err := e.Current(ctx, site, strings.TrimPrefix(subj, prefix))
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
