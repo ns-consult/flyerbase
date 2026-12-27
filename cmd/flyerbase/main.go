@@ -29,7 +29,7 @@ const usage = `usage: flyerbase <command>
   schema      check event schema changes against a base (flyerbase schema diff -h)
   functions   check an event function against the dispatcher's protocol (flyerbase functions conformance -h)
   contract    compile data product contracts into chart values (flyerbase contract -h)
-  rules       import Firestore Security Rules as a Cedar ruleset, check rulesets (flyerbase rules -h)
+  rules       import Firestore Security Rules as a Cedar ruleset, check rulesets, ask who may do what (flyerbase rules -h)
   ruleset     push a ruleset to an OCI registry and pull it back by digest (flyerbase ruleset -h)
   problems    check a hand-in to a shared problem's task, or a task's spec before it is locked (flyerbase problems -h)`
 
