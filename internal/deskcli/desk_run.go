@@ -74,6 +74,8 @@ type runner struct {
 	state runState
 	// skipped is work without a lease that an agent here didn't get through with.
 	skipped []skippedWork
+	// said is what somebody said to the agent, which none that began here was told yet.
+	said []desk.Message
 }
 
 // skippedWork is what the desk is to pass over until then, since so many agents here
@@ -415,6 +417,7 @@ func (r *runner) piece(o desk.WorkOut) (end ending, err error) {
 		return ending{failed: err, cant: cant}, nil
 	}
 	defer a.relay.close()
+	r.said = nil // it has been told
 	r.says("Took %s. Its agent works in %s.", u.has(), dir)
 	why := r.mind(a, over)
 	for why == "" {
@@ -744,6 +747,7 @@ func (r *runner) prepare(u unit, o desk.WorkOut, dir string) error {
 	if err != nil {
 		return err
 	}
+	r.hears()
 	text, err := r.brief(u, o, dir, branch)
 	if err != nil {
 		return err
@@ -751,9 +755,21 @@ func (r *runner) prepare(u unit, o desk.WorkOut, dir string) error {
 	return os.WriteFile(filepath.Join(dir, briefFile), []byte(text), 0o600)
 }
 
-// brief is all that an agent is told: what it is started for, how to go about that, and
-// the piece of work as flyerbase desk work prints it. It writes the files that came with
-// the work, too.
+// hears asks what somebody said to the agent, for the one that begins next. That comes with
+// whatever an agent asks the desk for, and many an agent asks for nothing before it is
+// through: too late to go by it, or to answer it. If the desk doesn't say now, it still
+// comes then.
+func (r *runner) hears() {
+	ctx, cancel := context.WithTimeout(context.Background(), callTime)
+	defer cancel()
+	call := &toolCall{tool: desk.ToolLocks, in: desk.ProblemIn{Problem: r.problem.ID}, out: &desk.Queue{}} // of all answers the shortest
+	_ = r.d.call(ctx, r.config, "", call)
+	r.said = append(r.said, call.said...)
+}
+
+// brief is all that an agent is told: what it is started for, what somebody said to it, how
+// to go about its work, and that as flyerbase desk work prints it. It writes the files that
+// came with the work, too.
 func (r *runner) brief(u unit, o desk.WorkOut, dir, branch string) (string, error) {
 	var work bytes.Buffer
 	d, files := *r.d, filepath.Join(dir, briefDir)
@@ -790,6 +806,10 @@ func (r *runner) brief(u unit, o desk.WorkOut, dir, branch string) (string, erro
 		printable(r.problem.ID, false), title)
 	for _, l := range lines {
 		w.WriteString("- " + l + "\n")
+	}
+	if len(r.said) > 0 {
+		w.WriteString("\n# What was said to you\n\nSomebody wrote this to you on the problem's board, and no other agent gets it. If it asks you something, answer that before you are through with your work.\n\n" +
+			inWords(r.said, "") + "\n")
 	}
 	if how := desk.PieceText(u.kind, printable(r.problem.ID, false), printable(u.task, false), files, printable(branch, false)); how != "" {
 		w.WriteString("\n# How to go about it\n\n" + strings.TrimSpace(how) + "\n")

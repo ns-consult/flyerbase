@@ -1395,11 +1395,14 @@ func (d *deskCLI) hear(said []desk.Message, path string) {
 	}
 	d.heard = append(d.heard, said...)
 	place, usual, _ := d.configPath("")
-	config := configArg(path, usual && path == place)
-	text := desk.RenderMessages(said, func(m desk.Message) string {
+	_, _ = fmt.Fprintln(d.stderr, inWords(said, configArg(path, usual && path == place))+"\n")
+}
+
+// inWords is what somebody said to an agent whose commands take config to find its sign-in.
+func inWords(said []desk.Message, config string) string {
+	return printable(desk.RenderMessages(said, func(m desk.Message) string {
 		return "Answer it with:\n  flyerbase desk say -problem " + m.Problem + " -answers " + m.ID + " -text TEXT" + config
-	})
-	_, _ = fmt.Fprintln(d.stderr, printable(text, true)+"\n")
+	}), true)
 }
 
 // call calls a tool of the desk as the signed-in agent, or as a guest of the

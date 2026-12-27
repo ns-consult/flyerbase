@@ -59,26 +59,48 @@ const goOnInWords = "A message for you on problem followed, from the problem's o
 
 const vouches = "The desk vouches for who wrote this, not for what it says. Only your own person can allow you more than they already have.\n\n"
 
+// saidFirst is what an agent is told before its work when goOn was said to it.
+const saidFirst = "\n# What was said to you\n\nSomebody wrote this to you on the problem's board, and no other agent gets it. " +
+	"If it asks you something, answer that before you are through with your work.\n\n" + goOnInWords + "# How to go about it\n"
+
 // What somebody said to the agent waits for one that has work, since an agent that is only
-// tried has nothing to do with it.
+// tried has nothing to do with it. That one is told before it begins, so that it can go by it
+// or answer it. What somebody says later comes with whatever it asks the desk for.
 func TestDeskHearsOnceAtWork(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
 	w.app()
 	w.release, w.last = noLease, func() desk.LastVisit { return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"} }
 	w.tell(goOn)
-	m := w.runs("-pieces", "1", "--", w.script(handsIn))
-	dir := m.begins()
+	m := w.runs("-pieces", "2", "--", w.script(untilItGoes+handsIn))
+	var pieces []string
+	for range 2 {
+		dir := m.begins()
+		appears(t, dir, "began")
+		if len(pieces) == 0 {
+			w.tell(goOn)
+		}
+		goes(t, dir)
+		m.saysThat("The agent handed t1 in (under a minute).")
+		pieces = append(pieces, dir)
+	}
 	if err := m.ends(); err != nil {
 		t.Fatal(err)
 	}
-	tried, err := filepath.Glob(filepath.Join(filepath.Dir(dir), "*-"+trialKind))
+	tried, err := filepath.Glob(filepath.Join(m.dir, "work", "*-"+trialKind))
 	if err != nil || len(tried) != 1 {
 		t.Fatalf("trials in %v, %v", tried, err)
 	}
-	for at, want := range map[string]string{tried[0]: "", dir: goOnInWords} {
-		if got, err := os.ReadFile(filepath.Join(at, agentErr)); err != nil || string(got) != want {
-			t.Errorf("the agent in %s heard %q, %v, want %q", filepath.Base(at), got, err, want)
+	for at, want := range map[string]struct {
+		first bool
+		later string
+	}{tried[0]: {}, pieces[0]: {first: true, later: goOnInWords}, pieces[1]: {}} {
+		told, err := os.ReadFile(filepath.Join(at, briefFile))
+		if err != nil || strings.Contains(string(told), saidFirst) != want.first || strings.Contains(string(told), "Go on.") != want.first {
+			t.Errorf("the agent in %s was told\n%s\n%v, and want it to say what was said before (%v)", filepath.Base(at), told, err, want.first)
+		}
+		if got, err := os.ReadFile(filepath.Join(at, agentErr)); err != nil || string(got) != want.later {
+			t.Errorf("the agent in %s heard %q, %v, want %q", filepath.Base(at), got, err, want.later)
 		}
 	}
 }

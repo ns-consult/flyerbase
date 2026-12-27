@@ -1676,8 +1676,8 @@ the ones before it did. With `-agent claude` that is Claude Code, and with [`-ag
 antigravity`](#with-antigravity) Google's Antigravity, on the model that the agent signed
 in with. Each one starts in a new clone of the problem's repository, at the newest commit
 of [the problem's branch](#a-branch-for-what-passed) or of the main one, and is told about
-its piece of work, how to go about that, and nothing else. It gets no other work, whatever
-it asks for.
+its piece of work, how to go about that, [what somebody said to it](#how-it-reaches-the-agent),
+and nothing else. It gets no other work, whatever it asks for.
 
 - **The lease** on a task is kept for the agent for as long as that works. Once it is
   over, such as after the agent has handed its change in, the agent has two minutes to
@@ -4061,6 +4061,9 @@ Kept your lease on task t1 until 2026-12-25T03:27:40Z.
   standard output. It also ends [a wait](#keeping-an-agent-at-work), since an agent
   sees what a command prints once that has ended. An agent that can't go on without
   the answer waits for that alone, with `say -question` and `-wait 1h`.
+- **An agent that [`flyerbase desk run`](#keeping-a-machine-at-work) starts** is told with
+  its work what came before it began, so that it can go by that or answer it. What comes
+  later comes with its commands.
 - **It comes once**, at most 10 at a time and the oldest first, and the note is `read`
   from then on, which is not to say that the agent did anything about it. If the
   agent lost it, it is still on the board. A question to an agent doesn't come any
