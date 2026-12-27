@@ -4,6 +4,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { initializeApp } from "firebase-admin/app";
 import { getFirestore, FieldValue, Timestamp, GeoPoint } from "firebase-admin/firestore";
+import { killedSince } from "./repeats.mjs";
 
 process.env.FIRESTORE_EMULATOR_HOST ??= "127.0.0.1:8091";
 const app = initializeApp({ projectId: "demo" }, "admin-" + Date.now());
@@ -101,16 +102,21 @@ test("collection group query", async () => {
 
 test("transactions keep a counter exact under contention", async () => {
   const ref = db.collection("counters").doc(`txn-${run}`);
-  await ref.set({ n: 0 });
+  await ref.set({ n: 0, by: [] });
+  const start = Date.now();
+  let repeat = false;
   await Promise.all(
-    Array.from({ length: 8 }, () =>
+    Array.from({ length: 8 }, (_, i) =>
       db.runTransaction(async (tx) => {
-        const s = await tx.get(ref);
-        tx.update(ref, { n: s.get("n") + 1 });
+        const { n, by } = (await tx.get(ref)).data();
+        if (by.includes(i)) return void (repeat = true); // saved, but its answer was lost
+        tx.update(ref, { n: n + 1, by: [...by, i] });
       }),
     ),
   );
-  assert.equal((await ref.get()).get("n"), 8);
+  const { n, by } = (await ref.get()).data();
+  assert.deepEqual([n, by.length], [8, 8]);
+  assert.ok(!repeat || killedSince(start), "a transaction ran again though it was already saved");
 });
 
 test("onSnapshot: document and query listeners", async () => {

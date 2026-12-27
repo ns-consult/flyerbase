@@ -111,7 +111,10 @@ stream carries no stream token or other id that ties it to the first
 attempt (the web SDK leaves the token off on purpose), so neither Firestore
 nor this service can tell it is a repeat. A set, an update, an array union
 or an array removal applies again with the same result. An increment counts
-twice, as it does on Firestore.
+twice, as it does on Firestore. The same goes for a transaction whose commit was
+saved but whose answer never reached the SDK: the web SDK runs its function
+again. If that must not count twice, have the transaction write an id of its own
+and check for it first.
 
 Firestore's types that JSON can't carry go in the Data API's `types` map
 beside the document (ADR-0016, [data-api.md](data-api.md#batches-and-transactions)),

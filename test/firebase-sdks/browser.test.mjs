@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { build } from "esbuild";
 import { chromium } from "playwright";
+import { killedSince } from "./repeats.mjs";
 
 test("full web SDK in Chromium", async (t) => {
   const out = await build({ entryPoints: [new URL("./browser-app.mjs", import.meta.url).pathname], bundle: true, write: false, format: "esm" });
@@ -18,6 +19,7 @@ test("full web SDK in Chromium", async (t) => {
   try {
     for (const mode of ["", "longpoll"]) {
       await t.test(mode || "streaming", async () => {
+        const start = Date.now();
         const page = await browser.newPage();
         page.on("console", (m) => m.type() === "error" && console.error("[browser]", m.text()));
         await page.goto(`http://127.0.0.1:${srv.address().port}/?${mode}`);
@@ -25,6 +27,8 @@ test("full web SDK in Chromium", async (t) => {
         for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"} ${r.name}${r.ok ? "" : ": " + r.detail}`);
         assert.ok(results.length >= 8, `${results.length} checks ran`);
         assert.ok(results.every((r) => r.ok));
+        const repeats = results.filter((r) => r.repeat).map((r) => r.name);
+        assert.ok(repeats.length === 0 || killedSince(start), `sent again though already saved: ${repeats}`);
         await page.close();
       });
     }

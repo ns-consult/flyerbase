@@ -61,6 +61,9 @@ sleep 2 # first health checks
 
 # Kill the second replica mid-run, without warning: its open streams and
 # WebChannel sessions break, and the SDKs have to carry on through the others.
-( sleep "$kill_after"; kill -9 "${replica[1]}"; echo "killed replica 127.0.0.3 after ${kill_after}s" ) &
+# The time goes to $KILLED first, for the tests (repeats.mjs).
+export KILLED=$logs/killed-at
+rm -f "$KILLED"
+( sleep "$kill_after"; node -p 'Date.now()' > "$KILLED"; kill -9 "${replica[1]}"; echo "killed replica 127.0.0.3 after ${kill_after}s" ) &
 cd test/firebase-sdks
 npm test
