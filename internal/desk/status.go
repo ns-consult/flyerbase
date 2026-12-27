@@ -1587,13 +1587,13 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, p problem, now time.Time) []
 		Fix:    fmt.Sprintf("Publish a version whose tests catch %s. The patches: flyerbase desk card -card %s -fakes DIR", them, c.id)}}
 }
 
-// attackComes says that an agent attacks a spec now, or that one which may do so is at
-// work on the problem and gets it from the desk next, or once it is through with those
-// that waited longer.
+// attackComes says that an agent which may attack a spec is at work on the problem: it is
+// on this one, or gets it from the desk next, or once it is through with those that waited
+// longer.
 func (b *board) attackComes(spec dataapi.Doc, p problem) bool {
-	id, task := lastSegment(spec.Path), b.tasks[str(spec.Data, "task")]
-	return len(b.attackers[id]) > 0 || slices.ContainsFunc(b.next, func(a Assistant) bool {
-		return p.notIndependent(a, spec.Data, task.Data) == "" && b.barred(a, id) == ""
+	task := b.tasks[str(spec.Data, "task")]
+	return slices.ContainsFunc(b.next, func(a Assistant) bool {
+		return p.notIndependent(a, spec.Data, task.Data) == "" && b.barred(a, lastSegment(spec.Path)) == ""
 	})
 }
 

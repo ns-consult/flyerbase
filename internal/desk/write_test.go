@@ -557,7 +557,7 @@ func TestWriterStays(t *testing.T) {
 	turn("with one that never wrote any", "")
 	w.desk.Visited(ctx, Caller{Agent: writer.Sub, Model: writer.AgentRev}, "auto", Visit{Did: DidPublish, Task: "a1", Spec: "one"})
 	turn("with the one that wrote a1's", TurnWriter)
-	w.advance(WriterStays - time.Second)
+	w.advance(time.Hour - time.Second)
 	turn("a while later", TurnWriter)
 	w.advance(time.Second)
 	turn("once it wasn't back", "")
