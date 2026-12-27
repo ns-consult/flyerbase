@@ -191,8 +191,14 @@ jobs:
     if: vars.GCP_IMAGE_REPOSITORY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions: # the workflow's, and packages for the layer cache
+      contents: write
+      id-token: write
+      security-events: write
+      packages: write
     env:
       NAME: flyerbase-checker
+      LAYERS: ghcr.io/${{ github.repository }}/checker-buildcache:main
       VALUES: deploy/demo/values-checker.yaml
     steps:
       - uses: actions/checkout@v7
@@ -218,22 +224,26 @@ jobs:
           fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
           echo "$NAME: $state" >> "$GITHUB_STEP_SUMMARY"
-      # GitHub's cache keeps the image's layers for the next build. In Artifact
-      # Registry they cost egress: 1.3 GB for each build, and as much again when
-      # the scan pulled the image, which reads the local copy (outputs) instead.
+      # GitHub's container registry keeps the image's layers for the next build,
+      # free of charge. In Artifact Registry they cost egress: 1.3 GB for each
+      # build, and as much again when the scan pulled the image, which reads the
+      # local copy (outputs) instead. GitHub's Actions cache holds 10 GB for the
+      # whole repository and dropped them within hours.
       # The modules and what they compile to, 1 GB, stay the same layers until
       # go.mod or Go changes: this job doesn't push them again, and a node that
       # has them doesn't pull them again. The base images and git are still the
       # newest. A manual run uses no cached layer.
       - uses: docker/setup-buildx-action@v4.4.1
         if: steps.code.outputs.state == 'changed'
-      - name: Sign in to the registry
+      - name: Sign in to the registries
         if: steps.code.outputs.state == 'changed'
         id: today
         env:
           REGION: ${{ vars.GCP_REGION }}
+          TOKEN: ${{ github.token }}
         run: |
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
           echo "date=$(date +%F)" >> "$GITHUB_OUTPUT"
       - name: Build and push
         id: build
@@ -246,8 +256,8 @@ jobs:
           file: deploy/checker/Dockerfile
           provenance: false
           no-cache: ${{ github.event_name != 'push' }}
-          cache-from: type=gha,scope=flyerbase-checker
-          cache-to: type=gha,scope=flyerbase-checker,mode=max,ignore-error=true
+          cache-from: type=registry,ref=${{ env.LAYERS }}
+          cache-to: type=registry,ref=${{ env.LAYERS }},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
           build-args: DAY=${{ steps.today.outputs.date }}
           # The tags are the first output's name, not `tags`: Syft reads an
           # archive only if it holds one image, and each tag would add an entry.
