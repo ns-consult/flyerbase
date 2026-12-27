@@ -72,11 +72,12 @@ func (f Finder) workspace(ctx context.Context, in Input, base string) (_ *worksp
 	if repo == "" {
 		repo = "."
 	}
-	if _, err := f.git(ctx, repo, nil, "worktree", "add", "--quiet", "--detach", w.work, base); err != nil {
-		return nil, fmt.Errorf("checkout of %s: %w", base, err)
+	done, err := f.Checkout(ctx, repo, base, w.work)
+	if err != nil {
+		return nil, err
 	}
 	w.remove = func() {
-		_, _ = f.git(context.WithoutCancel(ctx), repo, nil, "worktree", "remove", "--force", w.work)
+		done()
 		_ = os.RemoveAll(tmp)
 	}
 	if _, err := f.git(ctx, w.work, in.Fixes[0].Patch, "apply", "--index", "--whitespace=nowarn", "-"); err != nil {

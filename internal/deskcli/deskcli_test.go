@@ -2,8 +2,10 @@ package deskcli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +44,44 @@ func TestExitCodes(t *testing.T) {
 		if last := lines[len(lines)-1]; code != c.code || last != c.says {
 			t.Errorf("%s: it exits with %d and says %q, want %d and %q", name, code, last, c.code, c.says)
 		}
+	}
+}
+
+// Where no program can connect to another one on the same machine, a check that says no says
+// that too: a test that starts a server of its own can't pass there.
+func TestProblemsCodeWithoutLoopback(t *testing.T) {
+	refused := func(string, string) (net.Listener, error) { return nil, errors.New("operation not permitted") }
+	closed := func(network, address string) (net.Listener, error) { // one that takes no connection
+		l, err := net.Listen(network, address)
+		if err == nil {
+			_ = l.Close()
+		}
+		return l, err
+	}
+	const says = "\nNothing here can connect to 127.0.0.1 ("
+	for name, c := range map[string]struct {
+		err    error
+		listen listener
+		code   int
+		says   bool
+	}{
+		"it can't listen":                    {errHandInFailed, refused, 3, true},
+		"it can't connect":                   {errNotLockable, closed, 3, true},
+		"the tests refuse a right fix":       {errFixRefused, refused, 3, true},
+		"it can do both":                     {errHandInFailed, net.Listen, 3, false},
+		"the check couldn't be done":         {errors.New("no such file"), refused, 1, false},
+		"it can't connect, and doesn't care": {nil, closed, 0, false},
+	} {
+		var errb bytes.Buffer
+		if code := problemsCode(c.err, &errb, c.listen); code != c.code || strings.Contains(errb.String(), says) != c.says {
+			t.Errorf("%s: it exits with %d and says %q", name, code, errb.String())
+		}
+	}
+	var errb bytes.Buffer
+	problemsCode(errHandInFailed, &errb, refused)
+	if want := "flyerbase problems: the hand-in failed\nNothing here can connect to 127.0.0.1 (operation not permitted). A test that starts a server of\n" +
+		"its own fails here for that alone, whatever the change is. The desk's checker lets it connect.\n"; errb.String() != want {
+		t.Errorf("it says %q, want %q", errb.String(), want)
 	}
 }
 

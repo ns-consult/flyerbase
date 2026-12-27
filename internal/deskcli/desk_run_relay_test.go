@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
 
@@ -313,6 +315,10 @@ func TestDeskRelayAnswers(t *testing.T) {
 		defer cancel()
 		return out, d.callDesk(ctx, config, "", desk.ToolBrief, in, &out)
 	}
+	// The connection may have closed by the time that the SDK looks at why a call failed, and then it says that first.
+	words := func(err error) string {
+		return strings.ReplaceAll(fmt.Sprint(err), mcp.ErrConnectionClosed.Error()+": ", "")
+	}
 	for _, c := range []struct {
 		name    string
 		first   func()
@@ -333,7 +339,7 @@ func TestDeskRelayAnswers(t *testing.T) {
 		_, _, _ = w.cli("", func(d *deskCLI) error {
 			want, direct := ask(d, w.config, in)
 			got, err := ask(d, signIn(dir), in)
-			if !reflect.DeepEqual(got, want) || fmt.Sprint(err) != fmt.Sprint(direct) {
+			if !reflect.DeepEqual(got, want) || words(err) != words(direct) {
 				t.Errorf("%s: %+v, %v\nwant %+v, %v", c.name, got, err, want, direct)
 			}
 			if c.is != nil && !errors.Is(err, c.is) || unanswered(err) != c.again || unanswered(direct) != c.again {

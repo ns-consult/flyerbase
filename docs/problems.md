@@ -373,8 +373,8 @@ The checker runs the gates in order, and a failed gate stops the ones after
 it.
 
 1. **apply**: the hand-in applies cleanly to a fresh checkout of the base
-   (a detached git worktree, with the repository's hooks turned off) and
-   changes something.
+   (a detached git worktree, or a clone where nothing may write into `.git`,
+   with the repository's hooks turned off) and changes something.
 2. **scope**: every changed path is allowed and none is protected, the hand-in
    adds no symlink and changes no submodule, and the locked tests
    [come along](#the-locked-tests-come-along) as they were locked. Where they go, the
@@ -1763,7 +1763,11 @@ what it asks for in the directory of its piece of work, in `desk`, and this comm
 the desk and leaves the answer there. So nothing hands it a token that it could pass on,
 it gets no other work, and it can work in a sandbox that has no network and lets it write
 into that directory alone. What needs a token doesn't work for it, such as `flyerbase desk
-token` or a connection to the desk's tools with `flyerbase desk headers`.
+token` or a connection to the desk's tools with `flyerbase desk headers`. `flyerbase
+problems check` works in such a sandbox too: where nothing may write into the clone's
+`.git`, it makes a clone of that. Where nothing can connect to `127.0.0.1` either, as in
+Antigravity's sandbox on a Mac, a test that starts a server of its own fails whatever the
+change is, and a check that fails says so.
 
 **What it costs.** Claude Code draws on your plan, so on the same limits as your own work
 with it. After that it goes on with

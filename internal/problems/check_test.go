@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -604,47 +606,83 @@ func TestCheckApply(t *testing.T) {
 // Checks that run at once in one repository share its list of worktrees,
 // and git can drop one from it that another check is only just adding. A
 // check tries again then, and never prunes the list, which would do that to
-// another check. Not parallel, as the test runs a script it has just written.
+// another check. Where git can never add one, as in a sandbox that keeps .git as
+// it is, the check works in a clone, and says what git said if there can't be one
+// either. Not parallel, as the test runs a script it has just written.
 func TestCheckAddsItsWorktreeAgain(t *testing.T) {
 	f := newFixture(t, fixtureTask(), nil)
 	patch := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))
+	wrong := f.patch(edits(map[string]string{"calc/calc.go": strings.Replace(brokenCalc, "a - b }", "a * b }", 1)}))
 	for _, c := range []struct {
-		fails, adds int
-		want        string
+		name         string
+		fails        int // so many of the first tries to add a worktree
+		clones       bool
+		patch        []byte
+		passes       bool
+		adds, shares int
+		want         string
 	}{
-		{2, 4, ""}, // two that fail, and one for each run of the tests
-		{3, 3, "could not open 'worktrees/work/gitdir'"},
+		{"twice", 2, true, patch, true, 4, 0, ""}, // two that fail, and one for each run of the tests
+		{"always", 1000, true, patch, true, 2 * checkoutTries, 2, ""},
+		{"always, and the change is wrong", 1000, true, wrong, false, checkoutTries, 1, ""},
+		{"always, and nothing can be cloned", 1000, false, patch, false, checkoutTries, 1, "could not open 'worktrees/work/gitdir'"},
 	} {
-		dir := t.TempDir()
-		asked := filepath.Join(dir, "asked")
+		dir, temp := t.TempDir(), t.TempDir()
+		asked, was := filepath.Join(dir, "asked"), listed(t, filepath.Join(f.repo, ".git"))
 		script := fmt.Sprintf(`#!/bin/sh
 echo "$*" >> %[1]q
-case "$*" in *"worktree add"*)
+case "$*" in
+*"worktree add"*)
   if [ "$(grep -c "worktree add" %[1]q)" -le %[2]d ]; then
     echo "fatal: could not open 'worktrees/work/gitdir' for writing: No such file or directory" >&2
     exit 128
-  fi
+  fi ;;
+*"clone "*) %[3]t || exit 128 ;;
 esac
 exec git "$@"
-`, asked, c.fails)
+`, asked, c.fails, c.clones)
 		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		v, err := Checker{TempDir: t.TempDir(), Git: filepath.Join(dir, "git")}.Check(context.Background(), Input{Spec: f.spec, Repo: f.repo, Patch: patch})
-		if c.want == "" && (err != nil || !v.Passed) || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
-			t.Errorf("git fails %d times: %+v, %v; want %q", c.fails, v, err, c.want)
+		v, err := Checker{TempDir: temp, Git: filepath.Join(dir, "git")}.Check(context.Background(), Input{Spec: f.spec, Repo: f.repo, Patch: c.patch})
+		if c.want == "" && (err != nil || v.Passed != c.passes) || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("git fails %s: %+v, %v; want %v, %q", c.name, v, err, c.passes, c.want)
 		}
 		b, err := os.ReadFile(asked)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if n := strings.Count(string(b), "worktree add"); n != c.adds || strings.Contains(string(b), "worktree prune") {
-			t.Errorf("git fails %d times: added the worktree %d times, want %d, and never prune:\n%s", c.fails, n, c.adds, b)
+			t.Errorf("git fails %s: added the worktree %d times, want %d, and never prune:\n%s", c.name, n, c.adds, b)
+		}
+		if n := strings.Count(string(b), "clone "); n != c.shares {
+			t.Errorf("git fails %s: %d clones, want %d:\n%s", c.name, n, c.shares, b)
+		}
+		if left := listed(t, temp); len(left) != 0 {
+			t.Errorf("git fails %s: left behind %q", c.name, left)
+		}
+		if is := listed(t, filepath.Join(f.repo, ".git")); c.shares > 0 && !slices.Equal(is, was) {
+			t.Errorf("git fails %s: .git isn't as it was: %q, before %q", c.name, is, was)
 		}
 	}
 	if wt := git(t, f.repo, "worktree", "list"); strings.Count(wt, "\n") != 0 {
 		t.Errorf("worktrees left behind:\n%s", wt)
 	}
+}
+
+// listed is every file and directory below dir.
+func listed(t *testing.T, dir string) (paths []string) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+		if err == nil && path != dir {
+			paths = append(paths, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paths
 }
 
 func TestCheckHead(t *testing.T) {
