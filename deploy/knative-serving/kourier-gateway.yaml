@@ -1,5 +1,15 @@
-# The gateway in front of every public domain: two pods on different nodes, so
-# an update of one leaves the other serving.
+# The gateway in front of every public domain.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kourier
+  namespace: kourier-system
+spec:
+  # Keep callers' addresses: with the default, Cluster, each arrives as the
+  # node that took the connection. The load balancer then sends traffic only
+  # to nodes that run a gateway pod, so there are two (below).
+  externalTrafficPolicy: Local
+---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
