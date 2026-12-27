@@ -1012,9 +1012,10 @@ for people you trust. It is not a sandbox:
   `newCountItemsShop`. The tests of other tasks land in the same packages, and Go
   builds no package that has a name twice. The desk [refuses](#publishing-tasks) a
   version whose tests clash with another task's.
-- Run what the repository's CI runs, its linter above all, on a right change with the
-  tests in their places. The checker runs only tests, and once the tests are locked, no
-  change can mend them.
+- Run what the repository's CI runs, its linter and `go test -race` above all, on a right
+  change with the tests in their places. The checker runs neither, and once the tests are
+  locked, no change can mend them. A test that sets a field of its stand-in server while
+  that one runs, say, passes the checker, and fails every change in such a CI.
 - If a right change can't pass one of the repository's own tests, because that one checks
   what the task changes, lock its file too, and [say
   so](#a-test-file-that-the-repository-has-already).
