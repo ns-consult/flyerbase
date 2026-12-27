@@ -25,7 +25,7 @@ spec:
       A condition has a counterpart if it is made of random percentages alone: percent or percent('seed') with <= N, > N or
       between A and B, or two or more of these with && between them. N can have decimals, and three of them count: 0.004 isn't 0. Think of one random number from 0
       to 100 for each user and seed: "<= N" takes in who is at N or below, "> N" the others, and "between A and B" who is above A and
-      not above B, so nobody if B isn't more than A. So who is in "percent <= 10" is in "percent <= 20" too, and a condition takes in the same users in every
+      not above B, so nobody if B isn't more than A. Two conditions on the same seed with && take in who is in both. So who is in "percent <= 10" is in "percent <= 20" too, and a condition takes in the same users in every
       flag. Every seed, and none, gives numbers that have nothing to do with another's. Targeting goes by the targetingKey, with flagd's own operations (v0.19), and
       by nothing else that an app says about the user. Where several conditions apply to a user, the first in the
       template's conditions wins, whatever the order in the parameter.
@@ -34,17 +34,21 @@ spec:
       Any other condition has no counterpart, also one that has a percentage and something else, or percentages with ||, !, <, >= or ==. The parameters that use it go without its value, and are
       otherwise as if it weren't there. The same goes for a value under a condition that isn't a plain value (personalizationValue, rolloutValue, or
       useInAppDefault where the parameter has a default of its own); another parameter with a plain value under the same condition keeps it. Where
-      the parameter's default is useInAppDefault too, nothing is lost: who is under that condition gets no value from flagd. For each such condition, the error output has a line with its name and the names of the
-      parameters, in a group or not, that lose something by it, and of no others. It says nothing of what came over whole.
+      the parameter's default is useInAppDefault too, nothing is lost by it: who is under that condition gets no value from flagd. Under a condition
+      without a counterpart it is lost like any other value. For each condition by which a parameter loses something, the error output has one line, with
+      its name and the names of the parameters, in a group or not, that lose something by it, and of no others. It says nothing else: not of what
+      came over whole, nor of a condition that no parameter uses, and nothing at all if nothing is lost.
 
 
       A file that is no template, a template without parameters, and a value that isn't of its parameter's type are errors with nothing on
-      the standard output. The error names the parameter of such a value, in a group or not, whether it is the default or stands under a condition. A
-      BOOLEAN is true or false, and not 1 or f; a NUMBER is what JSON can hold, so not NaN.
+      the standard output. The error names the parameter of such a value, in a group or not, whether it is the default or stands under a condition,
+      with a counterpart or without. A BOOLEAN is true or false, and not 1, f or TRUE; a NUMBER is a number as JSON writes it, so not NaN, Inf or
+      0x10. JSON that flagd can't hold is such a value too: null, or a value of another type than the parameter's others.
 
 
-      The flag set keeps to flagd's schema: a flag's variants are all of one type and never null, targeting is an object, and the weights of
-      fractional are whole numbers from 0.
+      The flag set keeps to flagd's schema: a flag's variants are all of one type and never null, targeting is an object, and
+      fractional has texts to choose from, with whole numbers from 0 as weights. Who gets the app's own default gets it by a targeting that gives
+      null, and never an empty name.
     doneWhen:
     - id: parameters
       text: Every parameter is a flag with its name, type and default, and publish takes the set.
@@ -71,7 +75,7 @@ spec:
     files:
     - path: cmd/flyerbase/config_import_test.go
       source: testdata/config_import_test.go
-      sha256: 734ea9d9d68de945e605cec0bd9f82ff39e717351f7eb550e0b8aadba70df122
+      sha256: fc7be581c5a9d143a68b05c7190ea9b13ba83ff50ed83aaa5e82aca39c2c9969
     mustPass:
     - package: ./cmd/flyerbase
       tests:
