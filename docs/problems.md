@@ -2932,8 +2932,8 @@ releases what is on it. With `-releases`, it takes what the problem's owner
 [approves on the desk](#approving-a-release) to the main branch instead. A workflow
 of the repository runs it over and over: each run takes the steps that the last
 one's results allow, and says what it did. With `-wait`, one call goes on by itself
-for as long as the CI is testing something for it. `-dry-run` says what it would do
-now.
+for as long as the CI is testing something for it, or the desk is at something that
+can change what goes on the branch. `-dry-run` says what it would do now.
 
 ```console
 $ flyerbase problems beta -problem roadmap -guest https://console.example.com/desk/
@@ -2962,6 +2962,18 @@ The release request is ready: https://github.com/acme/app/pull/712
 The branch follows the main one when it has something new to take, after a
 release or a revert there, when the two conflict, and when nothing is on it,
 which takes no test. Otherwise it follows once it is 6 hours old.
+
+**What it waits for on the desk.** GitHub starts a workflow when the CI is through with
+a pull request, and knows nothing of the desk. A verdict that comes after that, or a
+change that agents turn down in the night, would wait for whatever starts the workflow
+next. So a call with `-wait` also goes on while:
+
+- a hand-in waits for the checker's verdict;
+- no agent has [read](#another-agent-reads-each-change) a change that passed within the
+  last hour, where the desk has them read;
+- [an objection with a test](#an-objection-with-a-test) isn't settled: the checker hasn't
+  tried the test on the change, or the change fails it and no other agent disagrees with
+  it. After four hours that takes a person.
 
 **The release request** has a box for each change. It says what the change is for,
 shows it [before and after](#showing-what-a-change-does), names the parts where [a
@@ -3033,7 +3045,7 @@ sees to that, whatever the CI's jobs do (`-candidates`).
 | `-candidates` | The file of the workflow that the job starts for what it puts together (default: the one of `-ci`). |
 | `-every` | How old the branch may get while the main one moves on and nothing else is new (default 6h). |
 | `-releases` | Take what the problem's owner approves on the desk to the main branch, in place of the release request. The desk takes approvals once the branch says that the job does so. |
-| `-wait` | How long to go on, at most, while the CI is testing something for it (default 0: take the next steps once). It looks again every two minutes, or less often if a look takes many calls of GitHub's API. |
+| `-wait` | How long to go on, at most, while the CI is testing something for it or the desk is at something that it waits for (default 0: take the next steps once). It looks again every two minutes, or less often if a look takes many calls of GitHub's API. |
 | `-page` | The problem's [release page](#the-release-page), which the request links to (default: the one of the desk at `-guest`). |
 | `-dry-run` | Say what it would do, push nothing and change nothing on GitHub. |
 | `-markdown` | A file to add what it did to, such as `$GITHUB_STEP_SUMMARY`. |
@@ -3128,7 +3140,8 @@ Each change has:
 `request` is where a person opens [the release request](#keeping-the-branch), or finds
 it if it is open. It is there once something is on the branch, if the repository is on
 GitHub. `last` is the newest release: its `commit`, when (`at`) and the `tasks` it
-brought. `commit` and `readAt` say what the checker last read of the branch.
+brought. `commit` and `readAt` say what the checker last read of the branch, and
+`checking` how many more tasks have a hand-in that waits for its verdict.
 
 #### Approving a release
 

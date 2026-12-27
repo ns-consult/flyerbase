@@ -170,6 +170,9 @@ type Changes struct {
 	ReadAt time.Time `json:"readAt,omitzero"`
 	// Changes are in the order in which they passed, one for each task.
 	Changes []Change `json:"changes"`
+	// Checking is how many tasks have a hand-in that waits for its verdict. One that
+	// passes comes on the list.
+	Checking int `json:"checking,omitempty"`
 	// Releases says that a job in the repository takes what the problem's owner
 	// approves here to the main branch, and CanApprove that whoever asks is that
 	// owner, signed in as themselves.
@@ -306,6 +309,11 @@ func (d *Desk) Changes(ctx context.Context, as Client, c Caller, problemID strin
 	out.CanApprove = out.Releases && c.Agent == "" && c.Person != "" && c.Person == p.owner
 	for _, ts := range p.unreleased(tasks) {
 		out.Changes = append(out.Changes, b.change(ts))
+	}
+	for _, ts := range tasks {
+		if ts.State == StateChecking {
+			out.Checking++
+		}
 	}
 	for task, on := range waits(out.Changes) {
 		i := slices.IndexFunc(out.Changes, func(c Change) bool { return c.Task == task })
