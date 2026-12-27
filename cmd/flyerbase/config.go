@@ -26,6 +26,8 @@ const configUsage = `usage: flyerbase config [flags] <command>
   get <set>                  print the current flag set
   history <set>              list kept revisions, oldest first
   rollback <set> <revision>  republish an earlier revision as a new one
+  import <file|->            print a Firebase Remote Config template as a flag set,
+                             to look at and publish; it needs no NATS
 
 Each revision is a dev.flyerbase.config.v1.updated event on FB_{P}_{E}_CONFIG.
 Flags: -nats URL -project P -env E -replicas N -json`
@@ -49,10 +51,13 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	want := map[string]int{"publish": 3, "get": 2, "history": 2, "rollback": 3}
+	want := map[string]int{"publish": 3, "get": 2, "history": 2, "rollback": 3, "import": 2}
 	if len(pos) == 0 || want[pos[0]] != len(pos) {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
+	}
+	if pos[0] == "import" {
+		return importConfigFile(pos[1], stdin, stdout, os.Stderr)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -88,12 +93,7 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 
 	switch pos[0] {
 	case "publish":
-		var raw []byte
-		if pos[2] == "-" {
-			raw, err = io.ReadAll(stdin)
-		} else {
-			raw, err = os.ReadFile(pos[2])
-		}
+		raw, err := fileOrStdin(pos[2], stdin)
 		if err != nil {
 			return err
 		}
@@ -152,6 +152,34 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		return tw.Flush()
 	}
+}
+
+// importConfigFile prints a Remote Config template as a flag set, and on
+// stderr what has no counterpart there.
+func importConfigFile(file string, stdin io.Reader, stdout, stderr io.Writer) error {
+	raw, err := fileOrStdin(file, stdin)
+	if err != nil {
+		return err
+	}
+	set, lost, err := config.FromRemoteConfig(raw)
+	if err != nil {
+		return err
+	}
+	for _, line := range lost {
+		_, _ = fmt.Fprintln(stderr, "flyerbase config:", line)
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(set)
+}
+
+// fileOrStdin reads a file, or stdin for "-".
+func fileOrStdin(file string, stdin io.Reader) ([]byte, error) {
+	if file == "-" {
+		return io.ReadAll(stdin)
+	}
+	return os.ReadFile(file)
 }
 
 func orNone(s string) string {
