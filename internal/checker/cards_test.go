@@ -622,6 +622,37 @@ func TestHandinsGoBetweenRuns(t *testing.T) {
 	}
 }
 
+// A rollout tells the checker to stop while it is on a card. It finishes that, and the next
+// checker waits. So it goes on with the hand-ins for as long, and takes nothing after that.
+func TestHandinsGoWhileTheLastCardIsMade(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	body := specBody("t1", sha(holdoutBody("t1")))
+	for n := 1; n <= 2; n++ {
+		pullRequest(t, w.remote, n, rightDouble)
+	}
+	verdict := func(id string) bool {
+		_, err := w.reader.Get(context.Background(), "verdicts/"+id)
+		return err == nil
+	}
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	w.worker.Grace = time.Minute
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		stop()
+		w.handin(alice, "h1", "t1", body, pr(1), 10)
+		if !j.Between() || !verdict("h1") {
+			t.Errorf("told to stop while it was on a card, it left a hand-in to the next checker: %v", verdict("h1"))
+		}
+		w.handin(alice, "h2", "t1", body, pr(2), 11)
+		return madeUp(j), nil
+	}
+	w.worker.Run(ctx, time.Hour)
+	if cards := len(w.cardsOn("s2")); cards != 1 || verdict("h2") {
+		t.Errorf("%d cards, and it took a hand-in after that: %v", cards, verdict("h2"))
+	}
+}
+
 // Work that merged is on the board before the next hand-in's check, not after all that wait.
 func TestMergesGoBetweenHandins(t *testing.T) {
 	w, _ := cardsWorld(t)
