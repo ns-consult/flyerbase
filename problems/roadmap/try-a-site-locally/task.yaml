@@ -14,7 +14,8 @@ spec:
     objective: >-
       `flyerbase hosting serve DIR [-config FILE] [-addr HOST:PORT]` serves the files in DIR, as the hosting server would
       after `flyerbase hosting deploy` of the same folder with the same config: the same clean URLs, redirects, rewrites,
-      headers, ETags, 404 page and methods, for the same files. It is one more command of hostingCmd, takes its flags before or
+      headers, ETags, 404 page and methods, for the same files. So a redirect goes before a file, and a file before a rewrite. Every
+      headers rule that matches the path asked for counts. Hidden files and links are left out as in a deploy. It is one more command of hostingCmd, takes its flags before or
       after DIR, and asks for no NATS, no storage and no keys.
 
 
@@ -23,17 +24,18 @@ spec:
 
 
       Whatever is changed, added or removed in DIR shows on the next request, also where the file's time and size
-      stay as they were. So a browser has to ask again each time: where the config sets no Cache-Control, the answer has
-      no-cache, for scripts and styles as well. One that the config sets is sent as it is.
+      stay as they were. That goes for 404.html too, and for a build that empties or deletes DIR and writes it again: while DIR
+      is empty, it has a 404 for every page. A browser has to ask again each time: where the config sets no
+      Cache-Control, it is no-cache, for scripts and styles as well. One that the config sets is sent as it is, whatever it says.
 
 
       What a deploy refuses is an error as it starts, before there is an address: a mistake in the config, in the
-      words that a deploy uses for it, a folder without files, or a file that isn't there. A rewrite to a function answers any method with
+      words that a deploy uses for it, a folder without files, a file over the limit, or a file that isn't there. A rewrite to a function answers any method with
       status 502 and an HTML page that names the function.
     doneWhen:
     - id: as-hosted
       text: A folder answers as the hosting server does after a deploy, with a config and without one.
-      tests: [TestServeSiteLikeTheHostingServer, TestServeSiteWithoutConfig, TestServeSiteDemo]
+      tests: [TestServeSiteLikeTheHostingServer, TestServeSiteWithoutConfig, TestServeSiteWithoutConfigLikeTheHostingServer, TestServeSiteDemo]
     - id: changes
       text: A file that is changed, added or removed shows on the next request.
       tests: [TestServeSiteShowsChanges, TestServeSiteDemo]
@@ -46,7 +48,7 @@ spec:
     - id: program
       text: The program says its address, serves on this computer alone, and needs no NATS, storage or keys.
       tests: [TestServeSiteProgram]
-  base: 2315e844f915b7dcff93ea8a6b6ee6f4fd415378
+  base: fe690841efeca99ab6912aa9337755000d711568
   allowedPaths:
   - cmd/flyerbase/hosting*.go
   - internal/hosting/*.go
@@ -55,12 +57,13 @@ spec:
     files:
     - path: cmd/flyerbase/hosting_serve_test.go
       source: testdata/hosting_serve_test.go
-      sha256: 922a9f57702e5ccd3ef55f1b7e956a001c2773ef37e2f3ff06385e730b1f1ca5
+      sha256: c6400e41223b35c2b20b42388359a8ae5c3417c32e7897e0a9ff097a4f413751
     mustPass:
     - package: ./cmd/flyerbase
       tests:
       - TestServeSiteLikeTheHostingServer
       - TestServeSiteWithoutConfig
+      - TestServeSiteWithoutConfigLikeTheHostingServer
       - TestServeSiteShowsChanges
       - TestServeSiteNamesTheFunction
       - TestServeSiteRefusesWhatADeployDoes

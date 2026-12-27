@@ -23,29 +23,35 @@ spec:
 
 
       A condition has a counterpart if it is made of random percentages alone: percent or percent('seed') with <= N, > N or
-      between A and B, or several of these with && between them. N can have decimals. Think of one random number from 0
+      between A and B, or two or more of these with && between them. N can have decimals, and three of them count: 0.004 isn't 0. Think of one random number from 0
       to 100 for each user and seed: "<= N" takes in who is at N or below, "> N" the others, and "between A and B" who is above A and
-      not above B. So who is in "percent <= 10" is in "percent <= 20" too, and a condition takes in the same users in every
-      flag. Another seed, or none, gives other numbers. Targeting goes by the targetingKey, with flagd's own operations (v0.19), and
+      not above B, so nobody if B isn't more than A. So who is in "percent <= 10" is in "percent <= 20" too, and a condition takes in the same users in every
+      flag. Every seed, and none, gives numbers that have nothing to do with another's. Targeting goes by the targetingKey, with flagd's own operations (v0.19), and
       by nothing else that an app says about the user. Where several conditions apply to a user, the first in the
       template's conditions wins, whatever the order in the parameter.
 
 
-      Any other condition, also one that has a percentage and something else, has no counterpart. The parameters that use it go without its value, and are
+      Any other condition has no counterpart, also one that has a percentage and something else, or percentages with ||, !, <, >= or ==. The parameters that use it go without its value, and are
       otherwise as if it weren't there. The same goes for a value under a condition that isn't a plain value (personalizationValue, rolloutValue, or
-      useInAppDefault where the parameter has a default of its own). For each such condition, the error output has a line with its name and the names of the
-      parameters that lose something by it, and of no others. It says nothing of what came over whole.
+      useInAppDefault where the parameter has a default of its own); another parameter with a plain value under the same condition keeps it. Where
+      the parameter's default is useInAppDefault too, nothing is lost: who is under that condition gets no value from flagd. For each such condition, the error output has a line with its name and the names of the
+      parameters, in a group or not, that lose something by it, and of no others. It says nothing of what came over whole.
 
 
-      A file that is no template, a template without parameters, and a value that isn't of its parameter's type, which the error names by the parameter,
-      are errors with nothing on the standard output.
+      A file that is no template, a template without parameters, and a value that isn't of its parameter's type are errors with nothing on
+      the standard output. The error names the parameter of such a value, in a group or not, whether it is the default or stands under a condition. A
+      BOOLEAN is true or false, and not 1 or f; a NUMBER is what JSON can hold, so not NaN.
+
+
+      The flag set keeps to flagd's schema: a flag's variants are all of one type and never null, targeting is an object, and the weights of
+      fractional are whole numbers from 0.
     doneWhen:
     - id: parameters
       text: Every parameter is a flag with its name, type and default, and publish takes the set.
       tests: [TestImportConfigKeepsEveryParameter]
     - id: percentages
       text: A condition on percentages takes in about that share of the users, the same ones in every flag.
-      tests: [TestImportConfigPercentages, TestImportConfigDemo]
+      tests: [TestImportConfigPercentages, TestImportConfigSmallPercentages, TestImportConfigDemo]
     - id: order
       text: Of several conditions that apply, the first in the template's order gives the value.
       tests: [TestImportConfigFirstConditionWins]
@@ -55,7 +61,7 @@ spec:
     - id: refused
       text: What isn't a template, or has a value of the wrong type, is an error and no flag set.
       tests: [TestImportConfigRefuses]
-  base: 2315e844f915b7dcff93ea8a6b6ee6f4fd415378
+  base: fe690841efeca99ab6912aa9337755000d711568
   allowedPaths:
   - cmd/flyerbase/config*.go
   - internal/config/*.go
@@ -65,12 +71,13 @@ spec:
     files:
     - path: cmd/flyerbase/config_import_test.go
       source: testdata/config_import_test.go
-      sha256: 720734f8de5973b4ae5881a3104fd8f2ee0cf7caf78474aa74b3c14ddcb75451
+      sha256: 734ea9d9d68de945e605cec0bd9f82ff39e717351f7eb550e0b8aadba70df122
     mustPass:
     - package: ./cmd/flyerbase
       tests:
       - TestImportConfigKeepsEveryParameter
       - TestImportConfigPercentages
+      - TestImportConfigSmallPercentages
       - TestImportConfigFirstConditionWins
       - TestImportConfigSaysWhatIsLost
       - TestImportConfigRefuses

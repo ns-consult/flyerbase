@@ -183,19 +183,17 @@ func serveSiteAsk(t *testing.T, method, at, path string, header ...string) serve
 	return serveSiteAnswer{resp.StatusCode, resp.Header, string(body)}
 }
 
-// serveSiteFresh is whether a browser asks again before it shows what it has.
-func serveSiteFresh(cacheControl string) bool {
-	c := strings.ToLower(cacheControl)
-	return strings.Contains(c, "no-cache") || strings.Contains(c, "no-store") || regexp.MustCompile(`max-age=0\b`).MatchString(c)
-}
-
 // serveSiteAsHosted deploys the directory and serves it with the hosting server, NATS and all.
 func serveSiteAsHosted(t *testing.T, dir, config string) string {
 	t.Helper()
 	nc, js := testenv.NATS(t)
 	blobs := &memBlobs{objs: map[string][]byte{}}
 	var out bytes.Buffer
-	if err := hostingCmd([]string{"deploy", "www", dir, "-config", config, "-nats", nc.ConnectedUrl()}, &out, blobs); err != nil {
+	args := []string{"deploy", "www", dir, "-nats", nc.ConnectedUrl()}
+	if config != "" {
+		args = append(args, "-config", config)
+	}
+	if err := hostingCmd(args, &out, blobs); err != nil {
 		t.Fatal(err)
 	}
 	return serveSiteHosted(t, js, blobs)
@@ -217,6 +215,7 @@ func serveSiteHosted(t *testing.T, js jetstream.JetStream, blobs hosting.Blobs) 
 func TestServeSiteLikeTheHostingServer(t *testing.T) {
 	word := func() string { return serveSiteWord("") }
 	page, docs, guide, old, app, fn, user := word(), word(), word(), word(), word(), serveSiteWord("fn-"), word()
+	moved, late, hour, plain := word(), word(), word(), word()
 	text := map[string]string{}
 	file := func(name string) string {
 		text[name] = "This is " + name + ": " + serveSiteWord("") + "\n"
@@ -232,30 +231,52 @@ func TestServeSiteLikeTheHostingServer(t *testing.T) {
 	file("assets/" + app + ".css")
 	file("assets/a " + app + " é.svg")
 	file("assets/" + app + ".unheardof")
+	file("assets/" + hour + ".js")
+	file("plain/" + plain + ".js")
+	file("plain/" + plain + ".css")
+	file("plain/" + plain + ".json")
 	file("spa/" + app + ".html")
+	file("spa/" + guide + ".html") // a rewrite of /spa/** is only for what isn't there
+	file(moved + ".html")          // and these two have a redirect, which goes before the file
+	file("moved/" + late + ".txt")
 	file("fn/" + page + ".html")
 	file(".env")
 	file(docs + "/.hidden/" + page + ".html")
 	dir := serveSiteDir(t, text)
 	serveSiteWrite(t, filepath.Dir(dir), "secret.html", "beside the site")
+	serveSiteWrite(t, filepath.Dir(dir), "beside/secret.html", "beside the site")
+	// A deploy leaves links out, wherever they lead.
+	for link, to := range map[string]string{"link.html": "../secret.html", "within.html": page + ".html", "linked": "../beside", "docs-linked": docs} {
+		if err := os.Symlink(to, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	routes := fmt.Sprintf(`"redirects": [
     {"source": "/%[1]s/:slug*", "destination": "/%[2]s/:slug"},
     {"regex": "/u/(?P<id>[0-9]+)", "destination": "https://example.com/%[3]s/:id?from=u", "type": 302},
     {"source": "/%[1]s/never", "destination": "/second-rule"},
-    {"source": "/assets/moved.{js,css}", "destination": "/assets/%[4]s.js"}
+    {"source": "/assets/moved.{js,css}", "destination": "/assets/%[4]s.js"},
+    {"source": "/%[7]s", "destination": "/%[6]s"},
+    {"regex": "/moved/[a-z]+[.]txt", "destination": "/%[2]s", "type": 302}
   ],
   "rewrites": [
     {"source": "/fn/**", "function": "%[5]s"},
     {"source": "/spa/**", "destination": "/spa/%[4]s.html"},
     {"source": "/clean/*", "destination": "/%[6]s"},
+    {"regex": "/number/[0-9]+", "destination": "/%[2]s/%[8]s"},
+    {"source": "/number/*", "destination": "/%[6]s"},
     {"source": "/lost", "destination": "/not-there.html"}
   ],
   "headers": [
-    {"source": "**/*.@(js|css)", "headers": [{"key": "Cache-Control", "value": "max-age=31536000"}]},
+    {"source": "/assets/*.@(js|css)", "headers": [{"key": "Cache-Control", "value": "max-age=31536000"}, {"key": "X-Sets-Cache", "value": "1"}]},
+    {"source": "/assets/%[9]s.js", "headers": [{"key": "Cache-Control", "value": "public, max-age=3600"}]},
+    {"source": "/%[2]s/**", "headers": [{"key": "Cache-Control", "value": "public, max-age=3600"}, {"key": "X-Sets-Cache", "value": "2"}]},
+    {"source": "**", "headers": [{"key": "X-Everywhere", "value": "%[3]s"}, {"key": "Content-Language", "value": "en"}]},
+    {"regex": "/(clean|number)/.+", "headers": [{"key": "X-Asked-For", "value": "%[3]s"}]},
     {"source": "/%[6]s", "headers": [{"key": "X-Robots-Tag", "value": "%[3]s"}, {"key": "Content-Language", "value": "de"}]},
     {"source": "/nowhere/**", "headers": [{"key": "X-Nowhere", "value": "%[3]s"}]}
-  ]`, old, docs, user, app, fn, page)
+  ]`, old, docs, user, app, fn, page, moved, guide, hour)
 	config := serveSiteConfig(t, "{"+routes+"}")
 	if rand.IntN(2) == 0 {
 		config = serveSiteConfig(t, `{"hosting": {"public": "dist", "ignore": ["**/.*"], "cleanUrls": true, `+routes+`}, "functions": {"source": "fn"}}`)
@@ -283,6 +304,16 @@ func TestServeSiteLikeTheHostingServer(t *testing.T) {
 		{"/u/42", 302, "", "https://example.com/" + user + "/42?from=u"},
 		{"/spa/some/where", 200, "spa/" + app + ".html", ""},
 		{"/clean/" + user, 200, page + ".html", ""},
+		{"/spa/" + guide, 200, "spa/" + guide + ".html", ""},
+		{"/number/7", 200, docs + "/" + guide + ".html", ""},
+		{"/number/seven", 200, page + ".html", ""},
+		{"/" + moved, 301, "", "/" + page},
+		{"/moved/" + late + ".txt", 302, "", "/" + docs},
+		{"/link", 404, "404.html", ""},
+		{"/link.html", 404, "404.html", ""},
+		{"/within", 404, "404.html", ""},
+		{"/linked/secret", 404, "404.html", ""},
+		{"/docs-linked/" + guide, 404, "404.html", ""},
 		{"/fn/" + page, 200, "fn/" + page + ".html", ""}, // a file goes before a rewrite
 		{"/lost", 404, "404.html", ""},
 		{"/" + user, 404, "404.html", ""},
@@ -314,6 +345,16 @@ func TestServeSiteLikeTheHostingServer(t *testing.T) {
 	if got := serveSiteAsk(t, http.MethodGet, local, "/"+page).header; got.Get("X-Robots-Tag") != user || got.Get("Content-Language") != "de" {
 		t.Errorf("GET /%s has the headers %v, want the two of the config too", page, got)
 	}
+	// Every rule for headers that matches the path that was asked for counts, and none for the file that a rewrite gives.
+	if got := serveSiteAsk(t, http.MethodGet, local, "/clean/"+user).header; got.Get("X-Everywhere") != user || got.Get("X-Asked-For") != user || got.Get("X-Robots-Tag") != "" {
+		t.Errorf("GET /clean/%s has the headers %v, want those of its own path", user, got)
+	}
+	for path, want := range map[string]string{"/" + page: "no-cache", "/plain/" + plain + ".js": "no-cache", "/plain/" + plain + ".css": "no-cache", "/plain/" + plain + ".json": "no-cache",
+		"/assets/" + app + ".js": "max-age=31536000", "/assets/" + hour + ".js": "public, max-age=3600", "/" + docs + "/" + guide: "public, max-age=3600"} {
+		if got := serveSiteAsk(t, http.MethodGet, local, path).header.Get("Cache-Control"); got != want {
+			t.Errorf("GET %s: Cache-Control is %q, want %q", path, got, want)
+		}
+	}
 	if got := serveSiteAsk(t, http.MethodPost, local, "/"+page); got.status != http.StatusMethodNotAllowed || got.header.Get("Allow") != "GET, HEAD" {
 		t.Errorf("POST /%s: %d, allowed is %q, want 405 with GET, HEAD", page, got.status, got.header.Get("Allow"))
 	}
@@ -326,22 +367,33 @@ func TestServeSiteLikeTheHostingServer(t *testing.T) {
 	paths := []string{"", "/%2F", "//" + page, "/" + page + "/" + guide + ".txt", "/" + page + "/" + guide, "/" + strings.ToUpper(page), "/" + docs + "/index", "/./" + page,
 		"/" + docs + "/../" + page, "/" + docs + "//" + guide, "/" + docs + "/" + guide + "/", "/assets/moved.js", "/assets/moved.css", "/assets/moved.png",
 		"/u/x", "/u/7/", "/" + old, "/" + old + "/", "/spa", "/spa/", "/spa/" + app, "/clean", "/clean/a/b", "/404", "/404.html", "/nowhere/at/all",
-		"/index", "/assets/" + app + ".unheardof", "/assets/" + app + ".css", "/assets/" + app, "/" + page + "?" + user, "/" + docs + "/.hidden/", "/lost/"}
+		"/index", "/assets/" + app + ".unheardof", "/assets/" + app + ".css", "/assets/" + app, "/" + page + "?" + user, "/" + docs + "/.hidden/", "/lost/",
+		"/clean/" + user, "/number/12", "/number/twelve", "/number/", "/spa/" + guide, "/" + moved, "/" + moved + "/", "/moved/", "/plain/" + plain, "/link", "/within", "/linked/secret", "/docs-linked"}
 	for name := range text {
 		paths = append(paths, "/"+(&url.URL{Path: name}).EscapedPath())
 	}
 	for _, path := range paths {
-		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
-			serveSiteCompare(t, local, hosted, method, path)
-		}
+		serveSiteCompareAll(t, local, hosted, path)
+	}
+}
+
+func serveSiteCompareAll(t *testing.T, local, hosted, path string) {
+	t.Helper()
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+		serveSiteCompare(t, local, hosted, method, path)
+	}
+	// Who has the file already asks with its ETag.
+	if tag := serveSiteAsk(t, http.MethodGet, hosted, path).header.Get("Etag"); tag != "" {
+		serveSiteCompare(t, local, hosted, http.MethodGet, path, "If-None-Match", tag)
+		serveSiteCompare(t, local, hosted, http.MethodHead, path, "If-None-Match", tag)
 	}
 }
 
 // serveSiteCompare asks both servers for the same.
-func serveSiteCompare(t *testing.T, local, hosted, method, path string) {
+func serveSiteCompare(t *testing.T, local, hosted, method, path string, header ...string) {
 	t.Helper()
-	got, want := serveSiteAsk(t, method, local, path), serveSiteAsk(t, method, hosted, path)
-	where := method + " " + path
+	got, want := serveSiteAsk(t, method, local, path, header...), serveSiteAsk(t, method, hosted, path, header...)
+	where := strings.Join(append([]string{method, path}, header...), " ")
 	if got.status != want.status || got.header.Get("Location") != want.header.Get("Location") {
 		t.Errorf("%s: %d to %q, and the hosting server answers %d to %q", where, got.status, got.header.Get("Location"), want.status, want.header.Get("Location"))
 		return
@@ -353,15 +405,17 @@ func serveSiteCompare(t *testing.T, local, hosted, method, path string) {
 	if got.body != want.body {
 		t.Errorf("%s: %q, and the hosting server answers %q", where, got.body, want.body)
 	}
-	cache, theirs := got.header.Get("Cache-Control"), want.header.Get("Cache-Control")
-	if set := theirs != "no-cache" && theirs != "public, max-age=3600"; set && cache != theirs {
-		t.Errorf("%s: Cache-Control %q, and the config sets %q", where, cache, theirs)
-	} else if !set && !serveSiteFresh(cache) {
-		t.Errorf("%s: with Cache-Control %q, a browser doesn't ask for the file again", where, cache)
+	// A rule of the config that sets this one sets X-Sets-Cache too.
+	cache := want.header.Get("Cache-Control")
+	if want.header.Get("X-Sets-Cache") == "" {
+		cache = "no-cache"
+	}
+	if got := got.header.Get("Cache-Control"); got != cache {
+		t.Errorf("%s: Cache-Control is %q, want %q", where, got, cache)
 	}
 	for _, k := range slices.Sorted(maps.Keys(want.header)) {
 		switch k {
-		case "Date", "Cache-Control", "X-Flyerbase-Release", "Etag":
+		case "Date", "Cache-Control", "X-Flyerbase-Release":
 			continue
 		}
 		if !slices.Equal(got.header[k], want.header[k]) {
@@ -369,7 +423,7 @@ func serveSiteCompare(t *testing.T, local, hosted, method, path string) {
 		}
 	}
 	for k := range got.header {
-		if k != "Etag" && k != "Last-Modified" && k != "Accept-Ranges" && !strings.HasPrefix(k, "X-Flyerbase-") && want.header[k] == nil {
+		if k != "Last-Modified" && k != "Accept-Ranges" && !strings.HasPrefix(k, "X-Flyerbase-") && want.header[k] == nil {
 			t.Errorf("%s: a header %s: %q, which the hosting server doesn't send", where, k, got.header[k])
 		}
 	}
@@ -388,6 +442,30 @@ func TestServeSiteWithoutConfig(t *testing.T) {
 		if got := serveSiteAsk(t, http.MethodGet, at, path); got.status != http.StatusNotFound || strings.Contains(got.body, name+".css") {
 			t.Errorf("GET %s: %d %q, want 404", path, got.status, got.body)
 		}
+	}
+}
+
+// Nor does a site need a config to answer as it would after a deploy.
+func TestServeSiteWithoutConfigLikeTheHostingServer(t *testing.T) {
+	name := serveSiteWord("")
+	files := map[string]string{}
+	for _, f := range []string{"index.html", "404.html", name + ".html", name + ".css", name + ".js", name + ".png", "sub/index.html", "sub/" + name + ".html", ".env", ".git/" + name + ".html"} {
+		files[f] = serveSiteWord(f + " ")
+	}
+	dir := serveSiteDir(t, files)
+	serveSiteWrite(t, filepath.Dir(dir), "secret.html", "beside the site")
+	if err := os.Symlink("../secret.html", filepath.Join(dir, "link.html")); err != nil {
+		t.Fatal(err)
+	}
+	local, hosted := serveSite(t, dir), serveSiteAsHosted(t, dir, "")
+	for path, want := range map[string]string{"/.env": "404.html", "/link": "404.html", "/" + name + "x": "404.html", "/sub": "sub/index.html"} {
+		if got := serveSiteAsk(t, http.MethodGet, local, path); got.body != files[want] {
+			t.Errorf("GET %s: %d %q, want the text of %s", path, got.status, got.body, want)
+		}
+	}
+	for _, path := range []string{"/", "/index", "/404", "/404.html", "/" + name, "/" + name + ".html", "/" + name + ".css", "/" + name + ".js", "/" + name + ".png", "/" + name + "/", "/sub", "/sub/",
+		"/sub/" + name, "/.env", "/.git/" + name, "/link", "/link.html", "/../secret.html", "/" + serveSiteWord("no")} {
+		serveSiteCompareAll(t, local, hosted, path)
 	}
 }
 
@@ -420,6 +498,9 @@ func TestServeSiteShowsChanges(t *testing.T) {
 		if tag == "" {
 			t.Fatalf("GET %s has no ETag", path)
 		}
+		if got := serveSiteAsk(t, http.MethodGet, at, path).header.Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("GET %s has Cache-Control %q, want no-cache", path, got)
+		}
 		want(path, http.StatusNotModified, "", "If-None-Match", tag)
 		// Some tools give what they write the same time each time.
 		file := filepath.Join(dir, name)
@@ -450,6 +531,37 @@ func TestServeSiteShowsChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("/"+page, http.StatusNotFound, first)
+	// The 404 page is a file like any other.
+	serveSiteWrite(t, dir, "404.html", second)
+	want("/"+page, http.StatusNotFound, second)
+	if err := os.Remove(filepath.Join(dir, "404.html")); err != nil {
+		t.Fatal(err)
+	}
+	if got := want("/"+page, http.StatusNotFound, ""); strings.Contains(got.body, second) {
+		t.Errorf("GET /%s gives the 404 page that is gone: %q", page, got.body)
+	}
+	// A build often clears the folder, or deletes it, and then writes it again.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want("/", http.StatusNotFound, "")
+	want("/"+style, http.StatusNotFound, "")
+	serveSiteWrite(t, dir, "index.html", second)
+	want("/", http.StatusOK, second)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := serveSiteAsk(t, http.MethodGet, at, "/"); got.status < 400 {
+		t.Errorf("GET / without the folder: %d %q, want an error", got.status, got.body)
+	}
+	serveSiteWrite(t, dir, "index.html", first)
+	want("/", http.StatusOK, first)
 }
 
 // Nothing is there to call for a function, so its name is on the page.
@@ -466,6 +578,10 @@ func TestServeSiteNamesTheFunction(t *testing.T) {
 		{http.MethodDelete, "/api/save/1", one, two},
 		{http.MethodGet, "/hook/" + serveSiteWord(""), two, one},
 		{http.MethodPut, "/hook/" + serveSiteWord(""), two, one},
+		{http.MethodPatch, "/api/save/1", one, two},
+		{http.MethodOptions, "/api/save", one, two},
+		{http.MethodHead, "/api/save", "", two},
+		{http.MethodHead, "/hook/" + serveSiteWord(""), "", one},
 	} {
 		got := serveSiteAsk(t, c.method, at, c.path)
 		if got.status != http.StatusBadGateway || !strings.Contains(got.body, c.names) || strings.Contains(got.body, c.not) {
@@ -526,6 +642,15 @@ func TestServeSiteRefusesWhatADeployDoes(t *testing.T) {
 		if at, err := serveSiteStart(t, append(c.args, "-addr", "127.0.0.1:0")...); err == nil || !strings.Contains(err.Error(), c.words) {
 			t.Errorf("flyerbase hosting serve %q: at %q, %v, want an error with %q", c.args, at, err, c.words)
 		}
+	}
+	// And one of a file that is too large, which takes no room on the disk here.
+	large := serveSiteDir(t, map[string]string{"index.html": "home", "sub/large.bin": ""})
+	if err := os.Truncate(filepath.Join(large, "sub", "large.bin"), hosting.MaxFile+1); err != nil {
+		t.Fatal(err)
+	}
+	_, _, deploy := hosting.Scan(large)
+	if at, err := serveSiteStart(t, large, "-addr", "127.0.0.1:0"); deploy == nil || err == nil || !strings.Contains(err.Error(), deploy.Error()) {
+		t.Errorf("a file of more than %d bytes: at %q, %v, want the words of a deploy, %v", hosting.MaxFile, at, err, deploy)
 	}
 	// Somebody else has the port.
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -593,13 +718,24 @@ func TestServeSiteProgram(t *testing.T) {
 	}
 	check(at)
 
-	// Without -addr it is at port 5000, unless somebody else is.
-	for _, host := range []string{"127.0.0.1", ""} {
-		l, err := net.Listen("tcp", host+":5000")
-		if err != nil {
-			return
+	// Without -addr it is at port 5000. Another run of these tests may be there for a moment.
+	free := func() error {
+		for _, host := range []string{"127.0.0.1", ""} {
+			l, err := net.Listen("tcp", host+":5000")
+			if err != nil {
+				return err
+			}
+			_ = l.Close()
 		}
-		_ = l.Close()
+		return nil
+	}
+	taken := free()
+	for until := time.Now().Add(30 * time.Second); taken != nil && time.Now().Before(until); taken = free() {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if taken != nil {
+		t.Logf("another program has the port, so this isn't tried here: %v", taken)
+		return
 	}
 	if at, _, said = start(); at == "" {
 		t.Fatalf("it ends with %s", said)

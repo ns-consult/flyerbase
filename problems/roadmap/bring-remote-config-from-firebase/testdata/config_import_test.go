@@ -83,7 +83,7 @@ func importConfigAgain(t *testing.T, file, want string) {
 	func() {
 		defer func() {
 			os.Args, os.Stdout, os.Stderr = args, stdout, stderr
-			_ = recover() // in a test, os.Exit(0) panics
+			_ = recover() // the testing package makes os.Exit(0) panic here
 			_, _ = out.Close(), errs.Close()
 		}()
 		os.Args, os.Stdout, os.Stderr = []string{"flyerbase", "config", "import", file}, out, errs
@@ -148,7 +148,34 @@ func importConfigFlags(t *testing.T, template importConfigTemplate) (*importConf
 	if err != nil {
 		t.Fatalf("flyerbase config publish doesn't take what the import printed: %v\n%s", err, r.stdout)
 	}
-	return &importConfigFlagd{t: t, set: set, printed: r.stdout, targeting: map[string]any{}}, r.stderr
+	return newImportConfigFlagd(t, set, r.stdout), r.stderr
+}
+
+// newImportConfigFlagd wants what flagd's schema asks of a flag set, beyond what publish looks at.
+func newImportConfigFlagd(t *testing.T, set *config.FlagSet, printed string) *importConfigFlagd {
+	t.Helper()
+	for key, flag := range set.Flags {
+		var kind reflect.Type
+		for name, raw := range flag.Variants {
+			var v any
+			if err := json.Unmarshal(raw, &v); err != nil || v == nil {
+				t.Fatalf("flag %s: flagd has no type for the value of %q: %s\n%s", key, name, raw, printed)
+			}
+			if kind == nil {
+				kind = reflect.TypeOf(v)
+			}
+			if kind != reflect.TypeOf(v) {
+				t.Fatalf("flag %s has values of two types, %v and %v:\n%s", key, kind, reflect.TypeOf(v), printed)
+			}
+		}
+		if len(flag.Targeting) > 0 {
+			var rule map[string]any
+			if err := json.Unmarshal(flag.Targeting, &rule); err != nil || rule == nil {
+				t.Fatalf("flag %s: flagd takes an object as targeting, and not %s", key, flag.Targeting)
+			}
+		}
+	}
+	return &importConfigFlagd{t: t, set: set, printed: printed, targeting: map[string]any{}}
 }
 
 // importConfigFlagd evaluates a flag set as flagd does, for the JSON Logic that such a set
@@ -174,7 +201,7 @@ func (f *importConfigFlagd) value(key, user string) any {
 		f.t.Fatalf("flag %s is %s:\n%s", key, flag.State, f.printed)
 	}
 	variant := flag.DefaultVariant
-	if len(flag.Targeting) > 0 {
+	if len(flag.Targeting) > 0 && string(flag.Targeting) != "{}" {
 		rule, ok := f.targeting[key]
 		if !ok {
 			if err := json.Unmarshal(flag.Targeting, &rule); err != nil {
@@ -261,9 +288,12 @@ func (f *importConfigFlagd) eval(rule any, about map[string]any) any {
 	}
 	if op == "$ref" {
 		name, _ := raw.(string)
-		var shared any
-		if err := json.Unmarshal(f.set.Evaluators[name], &shared); err != nil {
-			f.t.Fatalf("no $evaluators has the name %v:\n%s", raw, f.printed)
+		shared, ok := f.targeting["$ref "+name]
+		if !ok {
+			if err := json.Unmarshal(f.set.Evaluators[name], &shared); err != nil {
+				f.t.Fatalf("no $evaluators has the name %v:\n%s", raw, f.printed)
+			}
+			f.targeting["$ref "+name] = shared
 		}
 		return f.eval(shared, about)
 	}
@@ -392,6 +422,9 @@ func (f *importConfigFlagd) fractional(args []any, about map[string]any) any {
 	} else {
 		by, parts = first, args[1:]
 	}
+	if _, ok := by.(string); !ok && len(parts) < len(args) {
+		f.t.Fatalf("flagd's fractional goes by a text, and not by %v:\n%s", by, f.printed)
+	}
 	if by == nil || len(parts) == 0 {
 		f.t.Fatalf("fractional has nothing to go by, or nothing to choose from: %v\n%s", args, f.printed)
 	}
@@ -404,11 +437,11 @@ func (f *importConfigFlagd) fractional(args []any, about map[string]any) any {
 		weight := 1.0
 		if len(pair) == 2 {
 			weight, ok = pair[1].(float64)
-			if !ok || weight != math.Trunc(weight) || weight > math.MaxInt32 {
-				f.t.Fatalf("flagd takes whole numbers as weights, and not %v:\n%s", pair[1], f.printed)
+			if !ok || weight != math.Trunc(weight) || weight < 0 || weight > math.MaxInt32 {
+				f.t.Fatalf("flagd takes whole numbers from 0 as weights, and not %v:\n%s", pair[1], f.printed)
 			}
 		}
-		total += uint64(max(weight, 0))
+		total += uint64(weight)
 		names, ends = append(names, pair[0]), append(ends, total)
 	}
 	if total > math.MaxInt32 {
@@ -600,6 +633,16 @@ func TestImportConfigPercentages(t *testing.T) {
 	want("percent between 0 and 100", 100)
 	mixed := want(fmt.Sprintf("percent <= %s && percent('%s') <= %s", pct(high), other, pct(low)), high*low/100)
 	impossible := want(fmt.Sprintf("percent <= %s && percent > %s", pct(low), pct(high)), 0)
+	// Two seeds have nothing to do with each other either, and more than two parts all count.
+	third := importConfigWord("seed-")
+	thirdLow := want(fmt.Sprintf("percent('%s') <= %s", third, pct(high)), high)
+	seeds := want(fmt.Sprintf("percent('%s') <= %s && percent('%s') <= %s", other, pct(high), third, pct(high)), high*high/100)
+	three := want(fmt.Sprintf("percent <= %s && percent('%s') <= %s && percent('%s') <= %s", pct(high), other, pct(high), third, pct(high)), high*high*high/1e4)
+	want("percent > 0", 100)
+	want("percent('"+other+"') > 0", 100)
+	want("percent > 100", 0)
+	want(fmt.Sprintf("percent between %s and %s", pct(high), pct(low)), 0)
+	want(fmt.Sprintf("percent('%s') between %s and %s", other, pct(low), pct(low)), 0)
 	rand.Shuffle(len(g.conditions), func(i, j int) { g.conditions[i], g.conditions[j] = g.conditions[j], g.conditions[i] })
 
 	flagd, lost := importConfigFlags(t, importConfigTemplate{Conditions: g.conditions, Parameters: g.probes()})
@@ -624,7 +667,41 @@ func TestImportConfigPercentages(t *testing.T) {
 		if !in(everyone) || in(nobody) || in(impossible) || in(mixed) != (in(plain.high) && in(seeded.low)) {
 			t.Fatalf("user %s is in %q: %v, %q: %v, %q: %v, %q: %v", u, everyone, in(everyone), nobody, in(nobody), impossible, in(impossible), mixed, in(mixed))
 		}
+		if in(seeds) != (in(seeded.high) && in(thirdLow)) || in(three) != (in(plain.high) && in(seeded.high) && in(thirdLow)) {
+			t.Fatalf("user %s is in %q: %v, %q: %v, %q: %v, %q: %v, %q: %v", u, plain.high, in(plain.high), seeded.high, in(seeded.high), thirdLow, in(thirdLow), seeds, in(seeds), three, in(three))
+		}
 	}
+}
+
+// Decimals count, also the third one: slices of 0.003 of a percent, one in each 0.03, take in a
+// tenth of the users there.
+func TestImportConfigSmallPercentages(t *testing.T) {
+	from := 1000 * (5 + rand.IntN(80))
+	pct := func(thousandths int) string { return strconv.FormatFloat(float64(thousandths)/1000, 'f', -1, 64) }
+	const slices = 333
+	template := importConfigTemplate{Conditions: []importConfigCondition{{Name: "All of it", Expression: fmt.Sprintf("percent between %s and %s", pct(from), pct(from+30*slices))}}}
+	values := map[string]map[string]any{}
+	for i := range slices {
+		name := fmt.Sprintf("Slice %d", i)
+		template.Conditions = append(template.Conditions, importConfigCondition{Name: name,
+			Expression: fmt.Sprintf("percent between %s and %s", pct(from+30*i+1), pct(from+30*i+4))})
+		values[name] = importConfigValue("in")
+	}
+	template.Parameters = map[string]importConfigParameter{
+		"whole": {DefaultValue: importConfigValue("out"), ConditionalValues: map[string]map[string]any{"All of it": importConfigValue("in")}},
+		"thin":  {DefaultValue: importConfigValue("out"), ConditionalValues: values},
+	}
+	flagd, _ := importConfigFlags(t, template)
+	var in []bool
+	for _, u := range importConfigUsers() {
+		if flagd.value("whole", u) == "in" {
+			in = append(in, flagd.value("thin", u) == "in")
+		}
+	}
+	if len(in) < 600 {
+		t.Fatalf("%d of 12000 users in %q", len(in), template.Conditions[0].Expression)
+	}
+	importConfigShare(t, fmt.Sprintf("%d conditions such as %q, of those in %q", slices, template.Conditions[1].Expression, template.Conditions[0].Expression), in, 0.1)
 }
 
 // Where several conditions apply, the first one in the template's order wins, and that is
@@ -635,6 +712,10 @@ func TestImportConfigFirstConditionWins(t *testing.T) {
 	for i := range 6 + rand.IntN(3) {
 		percent := []string{"percent", "percent('" + importConfigWord("") + "')"}[i%2]
 		from := 5 + rand.IntN(40)
+		if i > 3 {
+			g.add(fmt.Sprintf("%s > %d && percent('%s') <= %d", percent, from, importConfigWord(""), 40+from))
+			continue
+		}
 		g.add([]string{fmt.Sprintf("%s <= %d", percent, 2*from), fmt.Sprintf("%s > %d", percent, from),
 			fmt.Sprintf("%s between %d and %d", percent, from, from+30)}[rand.IntN(3)])
 	}
@@ -711,6 +792,9 @@ func TestImportConfigSaysWhatIsLost(t *testing.T) {
 		"app.userProperty['plan'].exactlyMatches(['percent <= 10'])", "app.customSignal['percent'] <= 10",
 		"percent <= 20 && device.os == 'android'", "device.language in ['de'] && percent('" + seed + "') <= 30",
 		"percent('" + seed + "') between 10 and 20 && app.audiences.inAtLeastOne(['x'])",
+		"percent <= 60 && percent('" + seed + "') <= 70 && device.os == 'ios'",
+		"percent <= 10 || percent('" + seed + "') <= 10", "percent <= 10 || percent > 90", "!(percent <= 10)",
+		"percent < 10", "percent('" + seed + "') >= 90", "percent == 10", "percent != 10",
 	} {
 		lost = append(lost, importConfigCondition{Name: importConfigWord("Lost ") + " " + importConfigWord(""), Expression: expression})
 	}
@@ -741,25 +825,53 @@ func TestImportConfigSaysWhatIsLost(t *testing.T) {
 	parameters[whole] = importConfigParameter{DefaultValue: importConfigValue("default")}
 	all, keeps[whole] = append(all, whole), kept{}
 
-	// Values that Firebase works out itself, or leaves to the app, have none either.
+	// Values that Firebase works out itself, or leaves to the app, have none either. Another
+	// parameter with a plain value under the same condition loses nothing.
+	shared := map[string]string{} // parameters with a plain value, by condition
+	var shares []importConfigCondition
 	for _, v := range []map[string]any{
 		{"personalizationValue": map[string]any{"personalizationId": importConfigWord("id")}},
 		{"rolloutValue": map[string]any{"rolloutId": "rollout_1", "value": "rolled", "percent": 10}},
 		{"useInAppDefault": true},
 	} {
-		c := importConfigCondition{Name: importConfigWord("Worked out "), Expression: "percent <= 90"}
-		name := importConfigWord("p")
+		c := g.add(fmt.Sprintf("percent('%s') <= %d", importConfigWord(""), 30+rand.IntN(40)))
+		name, plain := importConfigWord("p"), importConfigWord("p")
 		parameters[name] = importConfigParameter{DefaultValue: importConfigValue("default"), ConditionalValues: map[string]map[string]any{c.Name: v, first.Name: importConfigValue("first")}}
-		lost, uses[c.Name], keeps[name], all = append(lost, c), []string{name}, kept{first: true}, append(all, name)
+		parameters[plain] = importConfigParameter{DefaultValue: importConfigValue("default"), ConditionalValues: map[string]map[string]any{c.Name: importConfigValue("shared")}}
+		shares, shared[c.Name] = append(shares, c), plain
+		lost, uses[c.Name], keeps[name], all = append(lost, c), []string{name}, kept{first: true}, append(all, name, plain)
 	}
+
+	for name, p := range g.probes() {
+		parameters[name] = p
+	}
+
+	// Where the parameter's default is the app's as well, the app's under a condition is just that.
+	inApp := importConfigWord("p")
+	parameters[inApp] = importConfigParameter{DefaultValue: map[string]any{"useInAppDefault": true}, ConditionalValues: map[string]map[string]any{
+		first.Name: {"useInAppDefault": true}, second.Name: importConfigValue("second")}}
+	all = append(all, inApp)
 
 	// The ones that are lost come first, last and between.
 	conditions := slices.Clone(lost)
 	rand.Shuffle(len(conditions), func(i, j int) { conditions[i], conditions[j] = conditions[j], conditions[i] })
 	at := 1 + rand.IntN(len(conditions)-1)
 	conditions = slices.Concat(conditions[:at], []importConfigCondition{first}, conditions[at:at+1], []importConfigCondition{second}, conditions[at+1:])
+	conditions = append(conditions, importConfigCondition{Name: importConfigWord("Unused "), Expression: "device.os == 'ios'"})
 
-	template := importConfigTemplate{Conditions: conditions, Parameters: parameters}
+	// Parameters in groups lose what they lose like any other.
+	template := importConfigTemplate{Conditions: conditions, Parameters: map[string]importConfigParameter{}, ParameterGroups: map[string]importConfigGroup{}}
+	for name, p := range parameters {
+		group := []string{"", "One", "Another"}[rand.IntN(3)]
+		if group == "" {
+			template.Parameters[name] = p
+			continue
+		}
+		if template.ParameterGroups[group].Parameters == nil {
+			template.ParameterGroups[group] = importConfigGroup{Parameters: map[string]importConfigParameter{}}
+		}
+		template.ParameterGroups[group].Parameters[name] = p
+	}
 	flagd, said := importConfigFlags(t, template)
 	for _, c := range lost {
 		var line string
@@ -774,7 +886,7 @@ func TestImportConfigSaysWhatIsLost(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{first.Name, second.Name, whole} {
+	for _, name := range []string{first.Name, second.Name, whole, inApp} {
 		if strings.Contains(said, name) {
 			t.Errorf("%q came over whole, and still the command says of it:\n%s", name, said)
 		}
@@ -785,6 +897,24 @@ func TestImportConfigSaysWhatIsLost(t *testing.T) {
 		}
 	}
 	g.read(flagd, users)
+	for i, u := range users {
+		for _, c := range shares {
+			want := "default"
+			if g.in[c.Expression][i] {
+				want = "shared"
+			}
+			if got := flagd.value(shared[c.Name], u); got != want {
+				t.Fatalf("user %s gets %v for %s, want %s\n%s", u, got, shared[c.Name], want, template)
+			}
+		}
+		want := importConfigNone
+		if !g.in[first.Expression][i] && g.in[second.Expression][i] {
+			want = "second"
+		}
+		if got := flagd.value(inApp, u); got != want {
+			t.Fatalf("user %s gets %v for %s, want %s\n%s", u, got, inApp, want, template)
+		}
+	}
 	for name, k := range keeps {
 		for i, u := range users {
 			want := "default"
@@ -806,6 +936,20 @@ func TestImportConfigRefuses(t *testing.T) {
 	one := func(kind, value string) string {
 		return importConfigTemplate{Parameters: map[string]importConfigParameter{name: {DefaultValue: importConfigValue(value), ValueType: kind}}}.String()
 	}
+	grouped := func(kind, value string) string {
+		return importConfigTemplate{Parameters: map[string]importConfigParameter{"fine": {DefaultValue: importConfigValue("fine")}},
+			ParameterGroups: map[string]importConfigGroup{"Some": {Parameters: map[string]importConfigParameter{name: {DefaultValue: importConfigValue(value), ValueType: kind}}}}}.String()
+	}
+	under := func(kind, value, other string) string {
+		return importConfigTemplate{Conditions: []importConfigCondition{{Name: "Some", Expression: "percent <= 10"}},
+			Parameters: map[string]importConfigParameter{name: {DefaultValue: importConfigValue(value), ValueType: kind,
+				ConditionalValues: map[string]map[string]any{"Some": importConfigValue(other)}}}}.String()
+	}
+	for _, template := range []string{grouped("NUMBER", "7"), under("BOOLEAN", "true", "false")} {
+		if r := importConfig(t, template); r.exit != 0 {
+			t.Fatalf("a template with nothing wrong: exits with %d: %s\n%s", r.exit, r.stderr, template)
+		}
+	}
 	if r := importConfig(t, one("NUMBER", "7")); r.exit != 0 {
 		t.Fatalf("a template with one number: exits with %d: %s", r.exit, r.stderr)
 	}
@@ -816,6 +960,18 @@ func TestImportConfigRefuses(t *testing.T) {
 		{"a number that is none", one("NUMBER", "seven"), name},
 		{"neither yes nor no", one("BOOLEAN", "perhaps"), name},
 		{"broken JSON", one("JSON", `{"a": `), name},
+		{"two of JSON", one("JSON", `{"a": 1} {"b": 2}`), name},
+		{"a digit that is no boolean", one("BOOLEAN", "1"), name},
+		{"a letter that is no boolean", one("BOOLEAN", "f"), name},
+		{"no value where one has to be a number", one("NUMBER", ""), name},
+		{"what no JSON can hold as a number", one("NUMBER", "NaN"), name},
+		{"a number without an end", one("NUMBER", "Infinity"), name},
+		{"no groups with parameters", `{"parameterGroups": {"Some": {"parameters": {}}}}`, ""},
+		{"a number that is none, in a group", grouped("NUMBER", "seven"), name},
+		{"neither yes nor no, in a group", grouped("BOOLEAN", "0"), name},
+		{"a number that is none, under a condition", under("NUMBER", "7", "seven"), name},
+		{"neither yes nor no, under a condition", under("BOOLEAN", "true", "1"), name},
+		{"broken JSON, under a condition", under("JSON", "{}", "{"), name},
 	} {
 		if r := importConfig(t, c.template); r.exit == 0 || r.stdout != "" || r.stderr == "" || !strings.Contains(r.stderr, c.names) {
 			t.Errorf("%s: exits with %d and prints %q, want an error with %q in it, and nothing on the standard output: %s", c.what, r.exit, r.stdout, c.names, r.stderr)
@@ -849,7 +1005,7 @@ func TestImportConfigDemo(t *testing.T) {
 	if !strings.Contains(r.stderr, "iPhones") || !strings.Contains(r.stderr, "new_checkout") || strings.Contains(r.stderr, "A quarter") {
 		t.Errorf("want a word on iPhones and new_checkout, and none on A quarter: %s", r.stderr)
 	}
-	flagd := &importConfigFlagd{t: t, set: set, printed: r.stdout, targeting: map[string]any{}}
+	flagd := newImportConfigFlagd(t, set, r.stdout)
 	users := importConfigUsers()
 	on := make([]bool, len(users))
 	n := 0
