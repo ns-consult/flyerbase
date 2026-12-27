@@ -605,6 +605,18 @@ func TestWaitingForCards(t *testing.T) {
 	}
 }
 
+// Nothing waits on a problem that nobody has opened yet. A Data API at a wrong
+// address doesn't have it either, and the checker hears of that.
+func TestWaitingForCardsUnopened(t *testing.T) {
+	w := attackWorld(t)
+	for url, want := range map[string]string{w.url: "", w.url + "/nope": "404"} {
+		waits, err := (&Desk{Data: as(url, checkerClaims)}).WaitingForCards(context.Background(), "unopened")
+		if len(waits) != 0 || (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {
+			t.Fatalf("at %s: %v, %v", url, waits, err)
+		}
+	}
+}
+
 func TestAttacksWord(t *testing.T) {
 	for n, want := range map[int]string{1: "an attack", 2: "2 attacks", 5: "5 attacks"} {
 		if got := attacksWord(n); got != want {
