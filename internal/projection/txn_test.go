@@ -45,13 +45,23 @@ func TestBatchAppliedWhole(t *testing.T) {
 
 	var mu sync.Mutex
 	var applied []uint64
+	reported := make(chan struct{})
 	run(t, &Materializer{JS: js, Scope: scope, Store: st, Gen: 1, MaxBatch: 3, OnApplied: func(seq uint64, _ int) {
 		mu.Lock()
 		applied = append(applied, seq)
 		mu.Unlock()
+		if seq == after {
+			close(reported)
+		}
 	}})
 	if err := st.WaitFor(ctx, after, 5*time.Second); err != nil {
 		t.Fatal(err)
+	}
+	// A pass is reported after its commit, so WaitFor can return first.
+	select {
+	case <-reported:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the last pass was never reported")
 	}
 	mu.Lock()
 	defer mu.Unlock()
