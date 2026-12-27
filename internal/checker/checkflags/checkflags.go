@@ -62,7 +62,7 @@ func (f *Flags) Add(fs *flag.FlagSet) {
 	fs.StringVar(&f.Sandbox.Namespace, "sandbox-namespace", "", "namespace of the warm pool, its claims and -lease (default: this pod's)")
 	fs.IntVar(&f.Sandbox.Port, "sandbox-port", 8888, "the check executor's port in its pod")
 	fs.DurationVar(&f.Sandbox.ReadyTimeout, "sandbox-ready-timeout", 5*time.Minute, "how long to wait for a claimed pod")
-	fs.IntVar(&f.AtOnce, "sandbox-at-once", 1, "how many pods may be at work at the same time; with more than one, a spec check tries its wrong fixes beside each other, and hand-ins and spec checks don't wait for one another")
+	fs.IntVar(&f.AtOnce, "sandbox-at-once", 1, "how many pods may be at work at the same time; with more than one, a spec check tries its wrong fixes beside each other, and hand-ins and spec checks don't wait for one another; from four on, there is a spec check for every two of them at a time")
 	fs.StringVar(&f.Sandbox.Kubeconfig, "kubeconfig", "", "kubeconfig file for claiming pods and for -lease (default: in-cluster config)")
 	fs.StringVar(&f.Lease, "lease", "", "work only while this pod holds the Kubernetes Lease of this name, and stand by while another does; empty works at once, whoever else does")
 }

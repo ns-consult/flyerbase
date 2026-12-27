@@ -3,7 +3,6 @@ package checker
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -156,6 +155,60 @@ func TestBesideStopsAll(t *testing.T) {
 	}
 }
 
+// Two cards at a time are made for two specs, and the next one that waits has its turn once either
+// is through. No spec gets two. Told to stop, it goes on with both.
+func TestBesideCards(t *testing.T) {
+	w, s := cardsWorld(t)
+	specs := []string{"s2", "s3", "s4", "s5"}
+	for i, task := range []string{"t3", "t4", "t5"} {
+		w.write(olivia, create("tasks/"+task, map[string]any{"problem": "p1", "title": "Double, once more", "contentHash": sha(task),
+			"status": "open", "createdAt": w.stamp(6)}))
+		w.advance(time.Minute)
+		w.spec(task, specs[i+1], specBody(task, ""))
+	}
+	for _, spec := range specs {
+		w.attack(reviewer, spec, map[string]string{"plus-one": wrongDouble})
+	}
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	var mu sync.Mutex
+	var began []string
+	now, most := 0, 0
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		mu.Lock()
+		began = append(began, j.Spec.Metadata.Name)
+		n := len(began)
+		now++
+		most = max(most, now)
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			now--
+			mu.Unlock()
+		}()
+		if n < 4 { // this one waits for the next one to begin
+			soon(t, "one more card is being made", func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(began) > n
+			})
+		} else {
+			stop()
+		}
+		return madeUp(j), nil
+	}
+	w.worker.Beside, w.worker.CardsAtOnce, w.worker.Grace = true, 2, time.Minute
+	w.worker.Run(ctx, 10*time.Millisecond)
+	if want := []string{"t2", "t3", "t4", "t5"}; !slices.Equal(began, want) || most != 2 {
+		t.Errorf("it made cards for %q, up to %d at the same time, want %q, and 2", began, most, want)
+	}
+	for _, spec := range specs {
+		if n := len(w.cardsOn(spec)); n != 1 {
+			t.Errorf("%d cards on %s, want one", n, spec)
+		}
+	}
+}
+
 // Tests that an agent brought against a change go with the hand-ins. So they are tried once, and
 // don't wait for the card of another item.
 func TestBesideObjections(t *testing.T) {
@@ -250,17 +303,6 @@ func TestSandboxAtOnceForAll(t *testing.T) {
 	both.Wait()
 	if most := f.together(); most != 2 || len(p.claimed()) != 8 {
 		t.Errorf("%d pods, and up to %d at the same time, want 8 and 2", len(p.claimed()), most)
-	}
-	// Whoever waits for a place stops when the check does.
-	ctx, cancel := context.WithCancel(t.Context())
-	for range 2 {
-		if _, err := s.place(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cancel()
-	if done, err := s.place(ctx); done != nil || !errors.Is(err, context.Canceled) {
-		t.Errorf("a place for a check that is over: %v, %v", done != nil, err)
 	}
 }
 

@@ -928,6 +928,11 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   spec check is left to the others, such as when there is no room for it or its node
   goes away, and the check only fails if the last one can't either. The default is
   one.
+- **From four pods on, several cards are made at the same time**, one for every two
+  pods. A spec's tests run on the base in one pod, one run after the other, and once
+  its fakes are through a card has nothing for the other pods to do. The spec that
+  the checker took up first goes first, and the next one gets the pods that this one
+  has no use for. A hand-in's pods go before those of any card.
 - **The test binary still reports its own results.** The
   [rerun gate](#the-gates) catches a hand-in that writes them, unless its
   code finds out in the second run that the tests were changed, and how. That
@@ -4545,7 +4550,7 @@ its agents do, when somebody last wrote on its board, and what the checker is on
   `steps`. `at` is when it last got further, so an old one says that the
   checker has stopped or its run hangs. With one pod at a time, whatever else
   waits for the checker waits for this first. With more (`checker.atOnce`), it can
-  be on a hand-in and on a card, and this is the one that it told of last.
+  be on a hand-in and on several cards, and this is the one that it told of last.
 
 Listen to it at the desk: `GET /v1/listen?doc=feeds/roadmap`, under the desk's
 address, which the status feed gives as `live`. The desk passes the stream on

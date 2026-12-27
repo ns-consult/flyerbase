@@ -65,7 +65,7 @@ func TestSendGone(t *testing.T) {
 			if c.early {
 				pack = make([]byte, 32<<20) // more than a connection takes in before anyone reads from it
 			}
-			_, err := (&Sandbox{Pods: pod}).call(ctx, c.timeout, request{Phase: PhaseGates}, pack, nil, nil, nil)
+			_, err := (&Sandbox{Pods: pod}).call(ctx, c.timeout, request{Phase: PhaseGates}, specBase{pack: pack}, nil)
 			if err == nil {
 				t.Fatal("no error")
 			}
@@ -99,7 +99,7 @@ func (l *late) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestSendEndsWithItsPod(t *testing.T) {
 	t.Parallel()
 	l, began := &late{}, time.Now()
-	if _, err := (&Sandbox{Pods: l, HTTP: &http.Client{Transport: l}}).call(t.Context(), time.Hour, request{Phase: PhaseGates}, nil, nil, nil, nil); err == nil {
+	if _, err := (&Sandbox{Pods: l, HTTP: &http.Client{Transport: l}}).call(t.Context(), time.Hour, request{Phase: PhaseGates}, specBase{}, nil); err == nil {
 		t.Fatal("no error")
 	}
 	if most := time.Hour + checkAllowance; l.ends.Before(began.Add(most)) || l.ends.After(l.claimed.Add(most)) {

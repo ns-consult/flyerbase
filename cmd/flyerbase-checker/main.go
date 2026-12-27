@@ -133,6 +133,9 @@ func worker(c config, r checker.Runner) *checker.Worker {
 		Grace:     c.grace,
 		Watch:     c.poll,
 		Beside:    c.checks.Where == "sandbox" && c.checks.AtOnce > 1,
+		// A card's runs on the base go one after the other in one pod, and take about as
+		// long as all of its fakes' together. So two pods are what it keeps at work.
+		CardsAtOnce: c.checks.AtOnce / 2,
 	}
 	if s, ok := r.(checker.SpecRunner); ok {
 		w.Specs = s
