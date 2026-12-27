@@ -1093,6 +1093,9 @@ func writeInside(root, rel string, data []byte) error {
 	return os.WriteFile(dst, data, 0o644)
 }
 
+// TestPackages lists the packages whose tests a check of the spec runs.
+func (l Loaded) TestPackages() []string { return testPackages(l) }
+
 // testPackages lists the packages to test, must-pass ones first, once each.
 func testPackages(l Loaded) []string {
 	var out []string

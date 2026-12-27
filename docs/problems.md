@@ -896,10 +896,12 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   pod gets the holdout.
 - **A spec check does once what is the same for each fake.** With more than one
   fake to try, the first pod has go compile what the tests need on the base,
-  and runs none of it. The checker keeps what came of that until the check is
-  done, and the other pods start off with it, so that each compiles only what
-  its fake changes. No hand-in, no test and no other code of the repository had
-  a hand in it. Without that pod's answer the others compile everything
+  and runs none of it. The other pods start off with what came of that, so that
+  each compiles only what its fake changes. The checker keeps it for the checks
+  after that, a hand-in's too, which need most of it as well. The next spec check
+  has a pod compile again only for another base or other packages, and then only
+  what is new. No hand-in, no test and no other code of the repository had a hand
+  in any of it. Without that pod's answer the others compile what they lack
   themselves. The next pod runs the tests on the base, and says which ones skip
   there, so that a fake's pod looks only at what else skips.
 - **A spec check can have several pods at work at the same time**, as many as
