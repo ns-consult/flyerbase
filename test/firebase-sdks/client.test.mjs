@@ -9,6 +9,7 @@ import {
   query, where, orderBy, limit, getDocs, onSnapshot, runTransaction, writeBatch, increment, serverTimestamp,
   getCountFromServer, Timestamp, terminate,
 } from "firebase/firestore";
+import { killedSince } from "./repeats.mjs";
 
 const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8091").split(":");
 const app = initializeApp({ projectId: "demo", apiKey: "x" }, "client-" + Date.now());
@@ -18,11 +19,12 @@ const run = Date.now().toString(36);
 after(() => terminate(db));
 
 test("writes and reads", async () => {
+  const start = Date.now();
   const ref = doc(db, "notes", `c-${run}`);
   await setDoc(ref, { title: "hi", at: Timestamp.fromMillis(1700000000000), n: 1 });
   await updateDoc(ref, { n: increment(2), seen: serverTimestamp() });
   const s = await getDoc(ref);
-  assert.equal(s.get("n"), 3);
+  assert.ok(s.get("n") === 3 || (s.get("n") === 5 && killedSince(start)), `n is ${s.get("n")}, want 3`);
   assert.ok(s.get("at") instanceof Timestamp);
   assert.ok(s.get("seen") instanceof Timestamp);
   const added = await addDoc(collection(db, "notes"), { run, kind: "added" });
@@ -43,12 +45,17 @@ test("queries and count", async () => {
 
 test("transaction", async () => {
   const ref = doc(db, "counters", `ct-${run}`);
-  await setDoc(ref, { n: 0 });
-  await Promise.all(Array.from({ length: 5 }, () => runTransaction(db, async (tx) => {
-    const s = await tx.get(ref);
-    tx.update(ref, { n: s.get("n") + 1 });
+  await setDoc(ref, { n: 0, by: [] });
+  const start = Date.now();
+  let repeat = false;
+  await Promise.all(Array.from({ length: 5 }, (_, i) => runTransaction(db, async (tx) => {
+    const { n, by } = (await tx.get(ref)).data();
+    if (by.includes(i)) return void (repeat = true); // saved, but its answer was lost
+    tx.update(ref, { n: n + 1, by: [...by, i] });
   })));
-  assert.equal((await getDoc(ref)).get("n"), 5);
+  const { n, by } = (await getDoc(ref)).data();
+  assert.deepEqual([n, by.length], [5, 5]);
+  assert.ok(!repeat || killedSince(start), "a transaction ran again though it was already saved");
 });
 
 test("onSnapshot with local writes and server confirmation", async () => {

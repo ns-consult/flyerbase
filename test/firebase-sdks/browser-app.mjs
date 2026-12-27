@@ -13,7 +13,8 @@ const db = initializeFirestore(app, { experimentalForceLongPolling: params.has("
 connectFirestoreEmulator(db, "127.0.0.1", 8092, { mockUserToken: { user_id: "alice", sub: "alice" } });
 const run = Date.now().toString(36) + (params.has("longpoll") ? "lp" : "st");
 const results = [];
-const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail: String(detail) });
+// repeat: the SDK sent a write again that was already saved (repeats.mjs).
+const check = (name, ok, detail = "", repeat = false) => results.push({ name, ok: !!ok, detail: String(detail), repeat });
 
 // A plain fetch has none of the SDK's retries: with replicas.sh, one in
 // flight to the replica being killed fails. The write sets a value, so
@@ -35,7 +36,7 @@ async function main() {
   await setDoc(ref, { n: 1, at: Timestamp.fromMillis(1700000000000), text: "héllo ✓" });
   await updateDoc(ref, { n: increment(2), seen: serverTimestamp() });
   const s = await getDoc(ref);
-  check("write + read (Write stream)", s.get("n") === 3 && s.get("text") === "héllo ✓", JSON.stringify(s.data()));
+  check("write + read (Write stream)", [3, 5].includes(s.get("n")) && s.get("text") === "héllo ✓", JSON.stringify(s.data()), s.get("n") === 5);
   check("timestamp type", s.get("at") instanceof Timestamp && s.get("seen") instanceof Timestamp);
 
   const c = collection(db, "cities", run, "cities");
@@ -48,13 +49,15 @@ async function main() {
   check("count (REST)", count === 2, count);
 
   const ctr = doc(db, "counters", `web-${run}`);
-  await setDoc(ctr, { n: 0 });
-  await Promise.all(Array.from({ length: 4 }, () => runTransaction(db, async (tx) => {
-    const cur = await tx.get(ctr);
-    tx.update(ctr, { n: cur.get("n") + 1 });
+  await setDoc(ctr, { n: 0, by: [] });
+  let repeat = false;
+  await Promise.all(Array.from({ length: 4 }, (_, i) => runTransaction(db, async (tx) => {
+    const { n, by } = (await tx.get(ctr)).data();
+    if (by.includes(i)) return void (repeat = true); // saved, but its answer was lost
+    tx.update(ctr, { n: n + 1, by: [...by, i] });
   })));
-  const n = (await getDoc(ctr)).get("n");
-  check("transactions (REST)", n === 4, n);
+  const sum = (await getDoc(ctr)).data();
+  check("transactions (REST)", sum.n === 4 && sum.by.length === 4, JSON.stringify(sum), repeat);
 
   const room = collection(db, "rooms", run, "messages");
   const seen = [];

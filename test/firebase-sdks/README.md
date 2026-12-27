@@ -34,6 +34,12 @@ the way the gateway's routes do (`deploy/gateway/env`). A few seconds into
 the run it kills one replica with `SIGKILL`; the log says when
 (`KILL_AFTER` sets it).
 
+If the killed replica had saved a commit but not answered yet, the SDK can't
+know, and sends the write or runs the transaction again, as it does against
+Firestore. The tests accept such a repeat only if the kill came while they ran
+([`repeats.mjs`](repeats.mjs)), and the counters stay exact because each
+transaction checks whether it was already saved.
+
 ```sh
 npm ci
 ENVOY=$(which envoy) ./replicas.sh "$FLYERBASE_TEST_PG"   # or Envoy in Docker
