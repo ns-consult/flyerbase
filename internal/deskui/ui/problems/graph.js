@@ -100,7 +100,7 @@ function graphBox(s) {
   const on = new Set(shown.flatMap((h) => h.on.map((x) => x.task)));
   const foes = new Set(shown.flatMap((h) => h.on.filter((x) => x.kind === "attack").map((x) => x.task)));
   if (s.checking) on.add(s.checking.task);
-  const weight = (t) => on.has(t.task) ? 0 : isDone(t) && !waitsToGoOut(t) && stateOf(t) !== "to-merge" ? 3 : stateOf(t) === "attention" ? 1 : 2;
+  const weight = (t) => on.has(t.task) ? 0 : isDone(t) && !waitsToGoOut(t) && stateOf(t) !== "to-merge" && stateOf(t) !== "to-look" ? 3 : stateOf(t) === "attention" || stateOf(t) === "to-look" ? 1 : 2;
   const sorted = items.map((t, i) => [t, i]).sort(([a, i], [b, j]) => weight(a) - weight(b) || stageOf(s, b) - stageOf(s, a) || i - j).map(([t]) => t);
   const list = allRows || sorted.length <= ROWS + 2 ? sorted : sorted.slice(0, ROWS);
   // Agents stand in the order of their items, so that few lines cross.

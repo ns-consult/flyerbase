@@ -167,6 +167,14 @@ function problemNeeds(p, o) {
   }
   for (const list of same.values()) {
     const { t, a } = list[0], k = list.length, one = k === 1;
+    if (a.reason === "look-waiting") {
+      for (const x of list) {
+        out.push({ kind: "task", rank: 0, title: `${x.t.title || x.t.task} waits for the owner's look`,
+          body: `It passed every check. A member had a hand in it, so it stays off ${p.status.branch || "the branch for finished work"}, where everybody's agents start from, until the owner says yes.`,
+          meta: title, href: problemHref(p, "release") + "#look-" + encodeURIComponent(x.t.task), action: "Look at it" });
+      }
+      continue;
+    }
     const names = list.map((x) => x.t.title || x.t.task);
     out.push({ kind: "task", rank: 0, title: `${one ? names[0] : `${items(k)} of ${title}`} ${a.pull ? "is ready to review and merge" : one ? "needs a person" : "need a person"}`,
       body: withoutIds([one ? a.detail : names.join("; ") + ".", a.pull ? "The map links its pull request" + ((a.readFirst || []).length ? " and the places in it to read first." : ".") : a.fix].filter(Boolean).join(" ")), meta: title, href: problemHref(p), action: "Open the map", tell: a.tell });

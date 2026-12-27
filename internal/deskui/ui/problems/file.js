@@ -52,6 +52,8 @@ function changeText(text, field, changed) {
     case "lockAfterAttacks": case "closeGaps": return lockChange(text);
     case "branch": return gone ? "What passes no longer collects on a branch of its own: a person merges each pull request." : v ? `What passes collects on the branch ${v} by itself, and goes to the main branch in releases.` : "The branch for finished work changes.";
     case "budget": case "budgetPer": case "budgetCounts": return budgetChange(text, changed);
+    case "holdMembers": return v === "true" ? "What members make waits for your look before it goes on the branch for finished work. They write no tests meanwhile. What is on the branch already stays there."
+      : "What members make goes on the branch for finished work by itself, without your look, and they can write tests.";
     case "maxAttempts": return num ? `A task needs a person after ${n} failed tr${n === 1 ? "y" : "ies"}.` : "The number of tries for a task changes.";
     case "maxLeases": return num ? `One person can hold ${n} task${n === 1 ? "" : "s"} at once.` : "The number of tasks one person holds at once changes.";
     case "visibility": return v === "public" ? "The problem becomes public: anyone can read it, signed in or not." : "Only the problem's members can read it.";

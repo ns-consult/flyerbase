@@ -30,7 +30,7 @@ const stateName = Object.fromEntries(states);
 const reasonText = {
   "no-spec": "It waits for an agent to write its tests", "attack-waiting": "Tests wait for an attack", "lock-waiting": "Tests wait for a lock",
   "spec-seems-wrong": "The spec seems wrong", "too-big": "Too big for one task", "needs-other-task": "Needs another task first",
-  "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge",
+  "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge", "look-waiting": "A member's change waits for the owner's look",
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
   question: "An agent asks", unclear: "It isn't clear what is meant",
   "release-waiting": "Finished work waits for a release", "branch-late": "The branch for finished work isn't keeping up",
@@ -83,11 +83,15 @@ function needsStronger(t) {
 // toMerge says that a task's work passed and only its merge is left: good news
 // that waits for a person, not something that went wrong.
 function toMerge(t) { const l = forPerson(t); return t.state === "verified" && l.length > 0 && l.every((a) => a.reason === "merge-waiting"); }
-function stateOf(t) { return toMerge(t) ? "to-merge" : forPerson(t).length ? "attention" : t.writing ? "writing" : forWriter(t).length ? "to-write" : forJudge(t).length ? "to-judge" : waitsForPart(t) ? "waits-for-part" : waitsToGoOut(t) ? "on-branch" : t.released ? "released" : t.state; }
+// toLook says that a member's work passed, and stays off the problem's branch until its
+// owner has looked at it.
+function toLook(t) { const l = forPerson(t); return t.state === "verified" && l.length > 0 && l.every((a) => a.reason === "look-waiting"); }
+const lookHref = (s, t) => "../release/?problem=" + encodeURIComponent(s.problem) + "#look-" + encodeURIComponent(t.task);
+function stateOf(t) { return toMerge(t) ? "to-merge" : toLook(t) ? "to-look" : forPerson(t).length ? "attention" : t.writing ? "writing" : forWriter(t).length ? "to-write" : forJudge(t).length ? "to-judge" : waitsForPart(t) ? "waits-for-part" : waitsToGoOut(t) ? "on-branch" : t.released ? "released" : t.state; }
 // waitsToGoOut says that a task's work is on the problem's branch for finished
 // work, and no release has taken it to the main one yet.
 function waitsToGoOut(t) { return t.state === "merged" && !!(status && status.branch) && !t.released && (!inParts(t) || partsOf(status, t).some(waitsToGoOut)); }
-const drawnName = { ...stateName, attention: "Needs a person", writing: "Tests being written", "to-write": "Waits for its tests", "waits-for-part": "Waits for another part", "to-judge": "Its parts wait for a second agent", "to-merge": "Passed, waits for its merge", "on-branch": "Waits for a release", released: "Released" };
+const drawnName = { ...stateName, attention: "Needs a person", writing: "Tests being written", "to-write": "Waits for its tests", "waits-for-part": "Waits for another part", "to-judge": "Its parts wait for a second agent", "to-merge": "Passed, waits for its merge", "to-look": "Passed, waits for the owner's look", "on-branch": "Waits for a release", released: "Released" };
 // who names a holder. A house agent holds a task itself, as agent:{name}.
 function who(h) {
   if (!h.agent) return h.holder.startsWith("agent:") ? h.holder.slice(6) : personName(h.holder);
@@ -183,6 +187,8 @@ function summary(s) {
   if (off) parts.push(`${off} taken off the board.`);
   const merge = s.tasks.filter(toMerge).length;
   if (merge) parts.push(`${merge} passed and wait${merge === 1 ? "s" : ""} for a person to merge ${merge === 1 ? "it" : "them"}.`);
+  const look = s.tasks.filter(toLook).length;
+  if (look) parts.push(`${look} passed and wait${look === 1 ? "s" : ""} for the owner's look before ${look === 1 ? "it goes" : "they go"} on ${s.branch || "the branch for finished work"}.`);
   const writing = s.tasks.filter((t) => stateOf(t) === "writing").length;
   if (writing) parts.push(`${writing} ${writing === 1 ? "has its" : "have their"} tests written now.`);
   if (later) parts.push(`${later} wait${later === 1 ? "s" : ""} for another part to be done first.`);
@@ -249,7 +255,7 @@ function outlook(s) {
 
 function bar(s) {
   const all = realTasks(s), total = Math.max(1, all.length);
-  const segs = [...states.map(([k]) => k), "to-merge", "on-branch", "released", "waits-for-part", "to-judge", "to-write", "writing", "attention"].map((k) => [k, all.filter((t) => stateOf(t) === k).length]);
+  const segs = [...states.map(([k]) => k), "to-merge", "to-look", "on-branch", "released", "waits-for-part", "to-judge", "to-write", "writing", "attention"].map((k) => [k, all.filter((t) => stateOf(t) === k).length]);
   return el("div", {},
     el("div", { class: "bar", role: "img", "aria-label": summary(s) }, segs.filter(([, n]) => n > 0).map(([k, n]) => {
       const x = el("span", { class: "s-" + k }); x.style.width = (100 * n) / total + "%"; return x;
@@ -258,6 +264,9 @@ function bar(s) {
     view === "graph" ? null : el("div", { class: "legend" }, segs.filter(([, n]) => n > 0).map(([k, n]) =>
       el("span", {}, el("span", { class: "dot s-" + k }), `${drawnName[k]} ${n}`))));
 }
+
+// calmNeed: the work passed, and only a person's yes is left.
+const calmNeed = (a) => a.reason === "merge-waiting" || a.reason === "look-waiting";
 
 function needsBox(s) {
   // Tasks that need the same thing from a person share a row.
@@ -277,13 +286,14 @@ function needsBox(s) {
   return el("section", { class: "card" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Needs a person" }), el("span", { class: "muted", text: "the agents carry on with everything else" }))),
     whole,
-    list.map((row) => ({ row, t: row[0].t, a: row[0].a })).map(({ row, t, a }) => el("div", { class: "need" + (a.reason === "merge-waiting" ? " good" : "") },
-      el("span", { class: "glyph", "aria-hidden": "true", text: a.reason === "merge-waiting" ? "✓" : "!" }),
+    list.map((row) => ({ row, t: row[0].t, a: row[0].a })).map(({ row, t, a }) => el("div", { class: "need" + (calmNeed(a) ? " good" : "") },
+      el("span", { class: "glyph", "aria-hidden": "true", text: calmNeed(a) ? "✓" : "!" }),
       el("div", {}, el("b", { text: `${row.length > 1 ? row.length + " tasks" : t.title || t.task}: ${reasonText[a.reason] || a.reason}` }),
         row.length > 1 ? el("ul", {}, row.map((r) => el("li", {}, el("button", { type: "button", class: "link", text: r.t.title || r.t.task, onclick: () => open(r.t) }))))
-          : el("div", { text: withoutIds(a.detail) }),
-        a.pull ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), "Review and merge ", safeLink(a.pull, pullName(a.pull)), startWith(a)) : a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), fixText(a)) : null),
-      a.reason === "lock-waiting" ? el("a", { class: "btn", href: "../locks/?problem=" + encodeURIComponent(s.problem), text: "Lock tests" })
+          : el("div", { text: named(withoutIds(a.detail)) }),
+        a.reason === "look-waiting" ? null : a.pull ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), "Review and merge ", safeLink(a.pull, pullName(a.pull)), startWith(a)) : a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), fixText(a)) : null),
+      a.reason === "look-waiting" && row.length === 1 && tools.has("desk_changes") ? el("a", { class: "btn", href: lookHref(s, t), text: "Look at it" })
+        : a.reason === "lock-waiting" ? el("a", { class: "btn", href: "../locks/?problem=" + encodeURIComponent(s.problem), text: "Lock tests" })
         : row.length > 1 ? el("span", {}) : el("button", { class: "btn", type: "button", text: "Open", onclick: () => open(t) }))));
 }
 
@@ -565,11 +575,12 @@ function startWith(a) {
 const allPlaces = new Set(); // tasks whose whole list is open
 const FIRST = 5;
 function reviewBox(t, a) {
+  const look = a.reason === "look-waiting";
   const places = a.readFirst || [], open = allPlaces.has(t.task);
   const kinds = [...new Set(places.map((p) => p.kind))];
   const shown = open ? places : places.slice(0, FIRST);
   return el("div", { class: "banner info review" },
-    el("div", {}, el("b", { text: "Ready for a person to review and merge. " }), withoutIds(a.detail)),
+    el("div", {}, el("b", { text: look ? "It waits for the owner's look. " : "Ready for a person to review and merge. " }), named(withoutIds(a.detail))),
     coverageBar(a.coverage),
     el("div", {}, safeLink(a.pull, "Open " + pullName(a.pull))),
     places.length ? [el("b", { text: "Read these places first" }),
@@ -580,7 +591,8 @@ function reviewBox(t, a) {
     }),
     places.length > FIRST ? el("div", {}, el("button", { type: "button", class: "btn", "aria-expanded": open ? "true" : "false", text: open ? "Show fewer" : `Show all ${places.length}`,
       onclick: () => { if (open) allPlaces.delete(t.task); else allPlaces.add(t.task); render(); } })) : null,
-    el("div", { text: "If it only suits its tests, turn it down instead of merging it." }));
+    look ? tools.has("desk_changes") ? el("div", {}, el("a", { href: lookHref(status, t), text: `Let it on ${status.branch || "the branch"}, or turn it down` })) : null
+      : el("div", { text: "If it only suits its tests, turn it down instead of merging it." }));
 }
 
 function panel(s) {
