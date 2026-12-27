@@ -281,6 +281,46 @@ How it decides ([`internal/siteauth`](../internal/siteauth)):
 Metrics are on their own port (`-metrics-addr`, 9090), which the Service
 doesn't expose, so a public host never serves them.
 
+### Website visitors
+
+The console can count the visitors of a public website, without cookies, and
+show its owners the numbers on an **Admin** page that nobody else sees. The
+counter is [GoatCounter](https://www.goatcounter.com), open source and one
+small pod with a SQLite file. The demo will count flyer-base.com this way.
+
+![The Admin page: visitors per day, pages, and where they came from](assets/console-admin.png)
+
+```yaml
+# flyerbase-env values
+console:
+  visits:
+    url: http://goatcounter:8080     # inside the cluster only
+    site: example.com                # www.example.com counts too
+    tokenSecret: goatcounter-token   # key token: may read statistics
+```
+
+The chart installs no GoatCounter:
+[`deploy/demo/goatcounter.yaml`](../deploy/demo/goatcounter.yaml) is one to
+copy, with a NetworkPolicy that lets in only the console. On the website, load
+`fb-count.js` (`website/assets/js/`) with the console's `/count` as
+its endpoint. Say in the site's privacy policy what it collects.
+
+- **What is taken.** `POST /count` accepts page views only from the site's own
+  pages (the `Origin` header), at the same rates as the desk but with limits of
+  its own. The console passes on the path, title, referrer, screen width and
+  browser, and the caller's address cut to its /24 (IPv6: /48). GoatCounter gets no
+  cookie, no token and no full address, and none of its own pages can be reached
+  from outside.
+- **What a visitor is.** One browser, by its name and shortened address, within 8
+  hours. Two people on one network with the same browser version count as one. If
+  the ingress only sees its own nodes' addresses, everybody with the same
+  browser version does, and no country is known.
+- **Who sees it.** `GET /api/admin/visits` answers only a signed-in owner; others
+  get a 403, and the menu doesn't mention the page.
+
+More admin views go in `adminSections` (`internal/console/ui/admin.js`), each
+reading a path under `/api/admin/` that is wrapped in `adminOnly`.
+
 ### Shared problems beside the swarms
 
 With the desk on (next section), its shared problems show on the overview,

@@ -65,6 +65,9 @@ func run() error {
 	oidcClient := flag.String("oidc-client", "flyerbase-console", "public client id at the issuer (with -public-url)")
 	ownersFile := flag.String("owners-file", "", "file of owner emails, one per line (with -public-url; mount it from a Secret)")
 	sessionKeyFile := flag.String("session-key-file", "", "file with at least 32 random bytes that sign session cookies (with -public-url)")
+	visitsURL := flag.String("visits", "", "GoatCounter's URL inside the cluster; the console then takes the counted website's page views at /count and shows its owners the numbers (with -visits-site and -visits-token-file)")
+	visitsSite := flag.String("visits-site", "", "host of the website whose visitors are counted, such as flyer-base.com")
+	visitsTokenFile := flag.String("visits-token-file", "", "file with a GoatCounter API token that may read statistics")
 	flag.Parse()
 
 	if *namespace == "" {
@@ -90,6 +93,17 @@ func run() error {
 		if s.Desk, err = url.Parse(*deskURL); err != nil || s.Desk.Host == "" {
 			return fmt.Errorf("-desk %q is not a URL", *deskURL)
 		}
+	}
+	if *visitsURL != "" {
+		u, err := url.Parse(*visitsURL)
+		if err != nil || u.Host == "" || *visitsSite == "" {
+			return fmt.Errorf("-visits %q needs a URL and -visits-site", *visitsURL)
+		}
+		token, err := os.ReadFile(*visitsTokenFile)
+		if err != nil {
+			return fmt.Errorf("-visits-token-file: %w", err)
+		}
+		s.Visits = &console.Visits{URL: u, Site: *visitsSite, Token: string(bytes.TrimSpace(token))}
 	}
 	if *publicURL != "" {
 		owners, err := siteauth.ReadOwners(*ownersFile)

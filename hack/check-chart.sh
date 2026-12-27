@@ -77,6 +77,12 @@ check <<<"$PUB"
 for want in 'name: http-80' 'targetPort: 8080' '- -public-url=https://console.example' '- -owners-file=/etc/flyerbase/console-access/owners' 'secretName: flyerbase-console-access'; do
   grep -qF -- "$want" <<<"$PUB" || { echo "console.public did not render $want" >&2; exit 1; }
 done
+VIS=$(render -f "$ROOT/hack/e2e/values.yaml" --set console.visits.url=http://goatcounter:8080 --set console.visits.site=example.com --set console.visits.tokenSecret=visits)
+check <<<"$VIS"
+for want in '- -visits=http://goatcounter:8080' '- -visits-site=example.com' 'secretName: visits'; do
+  grep -qF -- "$want" <<<"$VIS" || { echo "console.visits did not render $want" >&2; exit 1; }
+done
+if grep -qF -- '-visits' <<<"$CON"; then echo "the console counts visits while that is off" >&2; exit 1; fi
 if grep -qF 'console-access' <<<"$CON"; then echo "console mounts access secret while not public" >&2; exit 1; fi
 if render -f "$ROOT/hack/e2e/values.yaml" --set console.public.url=https://console.example >/dev/null 2>&1; then
   echo "console.public.url without issuer rendered" >&2; exit 1

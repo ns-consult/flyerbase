@@ -107,6 +107,7 @@ async function loadOverview() {
   viewAsVisitor(!!overview.viewer && overview.viewer.canWrite === false);
   renderNav();
   problemsNav(overview);
+  document.getElementById("nav-admin").hidden = !overview.visits;
   return overview;
 }
 
@@ -365,6 +366,7 @@ async function route() {
       await pageSwarm(name, kind === "task" ? id : null);
     }
     else if (h === "services") await pageServices();
+    else if (h === "admin") await pageAdmin();
     else await pageOverview();
   } catch (err) {
     show(el("h1", { text: "Could not load" }), el("p", { class: "errors", text: String(err.message || err) }));

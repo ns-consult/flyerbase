@@ -575,6 +575,16 @@ console:
     issuer: ""
     clientId: flyerbase-console
     secretName: flyerbase-console-access
+  # A public website's visitors (docs/console.md, "Website visitors"): with
+  # url set to a GoatCounter inside the cluster, the console takes the page
+  # views of site at /count, and shows its owners the numbers on the Admin
+  # page. tokenSecret holds the key token, a GoatCounter API token that may
+  # read statistics. The chart installs no GoatCounter
+  # (deploy/demo/goatcounter.yaml is one).
+  visits:
+    url: ""
+    site: ""
+    tokenSecret: ""
 
 # Agents, each run as a Function (templates/agents.yaml). The image holds
 # the program and its Agent manifest. For example, the flyer triage demo:

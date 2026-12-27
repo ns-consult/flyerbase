@@ -231,3 +231,27 @@ a.btn { display: inline-block; text-decoration: none; }
 .sample-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; background: #fffaeb; border: 1px solid #fedf89; color: #93370d; margin-bottom: 10px; }
 .sample-banner span { flex: 1; min-width: 240px; }
 .sample-banner .btn.ghost { color: #93370d; border-color: #f79009; padding: 4px 12px; font-size: 13px; }
+
+/* Admin page (admin.js): the website's visitors. */
+.visits .seg { margin-bottom: 14px; }
+.visits .stale { opacity: .55; }
+.visits .grid { margin-bottom: 14px; }
+.visits .tiles2 { grid-template-columns: repeat(auto-fit, minmax(200px, 300px)); }
+.visits .lists { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); align-items: start; }
+.visits .figure { font-size: 32px; font-weight: 650; line-height: 1.3; }
+.visits .note { font-size: 12px; max-width: 760px; line-height: 1.5; }
+.visits .vchart { margin-bottom: 14px; }
+.visits summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 8px 0; }
+.vplot { position: relative; }
+.vplot svg { display: block; width: 100%; height: auto; }
+.vgrid { stroke: var(--line); stroke-width: 1; }
+.vaxis { fill: var(--muted); font-size: 12px; }
+.vhit { fill: transparent; } .vcol { fill: var(--accent); }
+.vday { outline: none; } .vday:hover .vhit, .vday:focus-visible .vhit { fill: color-mix(in srgb, var(--accent) 12%, transparent); }
+.vtip { position: absolute; top: 0; transform: translateX(-50%); pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 4px 14px #0003; padding: 7px 11px; font-size: 13px; display: flex; flex-direction: column; white-space: nowrap; }
+.vtip[hidden] { display: none; }
+table.plain { border: 0; border-radius: 0; background: none; table-layout: fixed; }
+table.plain th, table.plain td { padding: 7px 0; background: none; overflow-wrap: anywhere; }
+table.plain .num { width: 84px; text-align: right; font-variant-numeric: tabular-nums; }
+.vbar { display: block; height: 4px; margin-top: 5px; border-radius: 0 2px 2px 0; background: var(--accent); min-width: 2px; }

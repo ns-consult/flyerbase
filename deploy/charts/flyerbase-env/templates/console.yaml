@@ -122,6 +122,16 @@ spec:
             {{- if and .Values.modelgw.enabled .Values.modelgw.swarms }}
             - -swarms=/etc/flyerbase/swarms
             {{- end }}
+            {{- with .Values.console.visits }}
+            {{- if .url }}
+            {{- if not (and .site .tokenSecret) }}
+            {{- fail "console.visits.url needs console.visits.site and console.visits.tokenSecret" }}
+            {{- end }}
+            - -visits={{ .url }}
+            - -visits-site={{ .site }}
+            - -visits-token-file=/etc/flyerbase/visits/token
+            {{- end }}
+            {{- end }}
             {{- with .Values.console.public }}
             {{- if .url }}
             {{- if not (and .issuer .secretName) }}
@@ -152,7 +162,8 @@ spec:
           {{- include "fb.containerSecurity" . | nindent 10 }}
           {{- $swarms := and .Values.modelgw.enabled .Values.modelgw.swarms }}
           {{- $public := .Values.console.public.url }}
-          {{- if or $swarms $public }}
+          {{- $visits := .Values.console.visits.url }}
+          {{- if or $swarms $public $visits }}
           volumeMounts:
             {{- if $swarms }}
             - name: swarms
@@ -164,8 +175,13 @@ spec:
               mountPath: /etc/flyerbase/console-access
               readOnly: true
             {{- end }}
+            {{- if $visits }}
+            - name: visits
+              mountPath: /etc/flyerbase/visits
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if or $swarms $public }}
+      {{- if or $swarms $public $visits }}
       volumes:
         {{- if $swarms }}
         - name: swarms
@@ -178,6 +194,11 @@ spec:
         - name: console-access
           secret:
             secretName: {{ .Values.console.public.secretName }}
+        {{- end }}
+        {{- if $visits }}
+        - name: visits
+          secret:
+            secretName: {{ .Values.console.visits.tokenSecret }}
         {{- end }}
       {{- end }}
 {{- end }}
