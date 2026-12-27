@@ -435,6 +435,10 @@ checker:
   # Ready executor pods kept waiting for a check. 0 starts one for each
   # check, which costs nothing while idle and adds the pod's start-up time.
   warmPool: 0
+  # How many pods a spec check may have at work at the same time. A lock card
+  # comes sooner with more of them, and they need nodes with room for as many,
+  # such as a pool that grows. A hand-in's check has one at a time.
+  atOnce: 1
   # How long to wait for a pod: a new node may have to start first, and then
   # fetch the image, which is over 1 GB with its modules and build cache.
   readyTimeout: 5m

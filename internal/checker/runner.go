@@ -51,13 +51,14 @@ type SpecJob struct {
 	// Runs is how many times the tests run on the base: problems.DefaultRuns
 	// by default.
 	Runs int
-	// Step, if set, is told by SpecCheck each run as it starts, and of how
-	// many: the tests on the base, then each fake, then the change that the spec
-	// was written against, each time that it runs, and the run it is at once more
-	// after Between did something.
+	// Step, if set, is told by SpecCheck which run it is at, and of how many: the
+	// tests on the base, then each fake, then the change that the spec was written
+	// against. With several at the same time that is the one after those that are
+	// done. It is told the same once more after Between did something.
 	Step func(step, steps int)
 	// Between, if set, does what needn't wait for the card, and says whether it did
-	// anything. A Sandbox calls it before the run on the base and before each fake.
+	// anything. A Sandbox calls it before the run on the base and before each fake,
+	// and maybe for two of them at the same time.
 	Between func() bool
 }
 

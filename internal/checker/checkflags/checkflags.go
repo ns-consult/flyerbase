@@ -36,6 +36,9 @@ type Flags struct {
 	// claims, or "local", in this process.
 	Where   string
 	Sandbox sandbox.Cluster
+	// AtOnce is how many of those pods a spec check may have at work at the same
+	// time.
+	AtOnce int
 	// Lease is the Lease in Sandbox's namespace by which the command's pods
 	// take turns, if they do.
 	Lease string
@@ -60,6 +63,7 @@ func (f *Flags) Add(fs *flag.FlagSet) {
 	fs.StringVar(&f.Sandbox.Namespace, "sandbox-namespace", "", "namespace of the warm pool, its claims and -lease (default: this pod's)")
 	fs.IntVar(&f.Sandbox.Port, "sandbox-port", 8888, "the check executor's port in its pod")
 	fs.DurationVar(&f.Sandbox.ReadyTimeout, "sandbox-ready-timeout", 5*time.Minute, "how long to wait for a claimed pod")
+	fs.IntVar(&f.AtOnce, "sandbox-at-once", 1, "how many pods a spec check may have at work at the same time, for the base and for each wrong fix; a hand-in's check has one at a time")
 	fs.StringVar(&f.Sandbox.Kubeconfig, "kubeconfig", "", "kubeconfig file for claiming pods and for -lease (default: in-cluster config)")
 	fs.StringVar(&f.Lease, "lease", "", "work only while this pod holds the Kubernetes Lease of this name, and stand by while another does; empty works at once, whoever else does")
 }
@@ -76,6 +80,8 @@ func (f *Flags) Check() error {
 		return errors.New("-runner sandbox needs -sandbox-warm-pool, the warm pool of check executor pods")
 	case f.Where == "sandbox" && (f.Sandbox.Port <= 0 || f.Sandbox.Port > 65535 || f.Sandbox.ReadyTimeout <= 0):
 		return fmt.Errorf("-sandbox-port %d and -sandbox-ready-timeout %s: want a port and a positive wait", f.Sandbox.Port, f.Sandbox.ReadyTimeout)
+	case f.Where == "sandbox" && f.AtOnce < 1:
+		return fmt.Errorf("-sandbox-at-once %d: want at least 1", f.AtOnce)
 	}
 	return nil
 }
@@ -91,8 +97,8 @@ func (f *Flags) Runner() (Runner, error) {
 	if err != nil {
 		return nil, flagFor(err)
 	}
-	slog.Info("checking in sandbox pods", "namespace", claims.Namespace, "warmPool", claims.WarmPool)
-	return &checker.Sandbox{Pods: claims}, nil
+	slog.Info("checking in sandbox pods", "namespace", claims.Namespace, "warmPool", claims.WarmPool, "atOnce", f.AtOnce)
+	return &checker.Sandbox{Pods: claims, AtOnce: f.AtOnce}, nil
 }
 
 // Turns are the turns that the command's pods take by -lease, each under its
