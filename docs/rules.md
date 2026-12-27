@@ -112,6 +112,40 @@ Moving from Firestore? `flyerbase rules import firestore.rules` writes a
 ruleset from Firestore Security Rules: see [Importing Firestore Security
 Rules](rules-firestore.md).
 
+## Asking on your own computer
+
+`flyerbase rules ask` puts one question to a ruleset, without a server:
+
+```sh
+flyerbase rules ask -entities data.json rules/ User::bob get Post::shared
+yes: "shared-with" allows it
+flyerbase rules ask -entities data.json rules/ User::alice delete Post::shared
+no: "keep-locked" forbids it
+flyerbase rules ask -entities data.json rules/ User::carol get Post::shared
+no: no policy allows it
+```
+
+The question is WHO, the action and WHAT. WHO and WHAT are written `TYPE::ID`;
+the type ends at the first `::`, and the id can have any characters. The file
+stands for the database. It is a JSON array of `{type, id, properties,
+parents}`:
+
+```json
+[{"type": "User", "id": "bob"},
+ {"type": "Post", "id": "shared",
+  "properties": {"owner": "alice", "readers": ["bob"], "locked": true}}]
+```
+
+The answer is the engine's for a request with no context but `context.now`. It
+loads from the file what it would load from the database ([Entities](#entities)),
+and what the question doesn't lead to plays no part. The answer begins with
+`yes` or `no` and names every policy that decided it. Both exit with 0.
+
+Where there is no answer, the command prints nothing but an error and exits
+with 1: for somebody, a document, a type or an action that the file or the
+ruleset doesn't know, for data that doesn't fit the schema, and for an action
+that needs more context than the time.
+
 ## Entities
 
 Callers send references, not Cedar. The engine loads each entity through a
