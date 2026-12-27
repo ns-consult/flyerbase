@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"strconv"
 	"text/tabwriter"
 	"time"
 
@@ -34,13 +36,16 @@ serve and deploy read -config, a site config or a whole firebase.json, for
 redirects, rewrites and headers. serve listens on -addr (localhost:5000) and
 needs no NATS and no bucket; what changes in dir shows on the next reload.
 For deploy, use -channel pr-12 for a preview, and -no-release to upload only.
+-expires 7d makes the preview end by itself that long after the deploy: a whole
+number of d, h, m or s, never for live. Each deploy sets the end anew, without
+-expires to none; release and rollback leave it as it is.
 Deploying or releasing to a removed channel brings it back. Each move is a
 dev.flyerbase.hosting.v1.released event on FB_{P}_{E}_HOSTING, and each
 removal a dev.flyerbase.hosting.v1.removed. Files go to the env bucket;
 S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set for deploy, release and
 rollback.
 Flags: -nats URL -project P -env E -replicas N -channel C -config FILE -no-release
-       -addr HOST:PORT -s3-endpoint URL -s3-bucket B -s3-region R -json`
+       -expires 7d|12h|30m|90s -addr HOST:PORT -s3-endpoint URL -s3-bucket B -s3-region R -json`
 
 // hostingCmd runs the hosting CLI. blobs replaces the S3 store in tests.
 func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
@@ -52,6 +57,11 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	replicas := fs.Int("replicas", 1, "hosting stream replicas, if this creates the stream")
 	channel := fs.String("channel", "live", "channel deploy points at the release")
 	configFile := fs.String("config", "", "site config or firebase.json for serve and deploy")
+	var expires *string // nil without the flag
+	fs.Func("expires", "how long after a deploy the preview ends, such as 7d, 12h, 30m or 90s", func(s string) error {
+		expires = &s
+		return nil
+	})
 	addr := fs.String("addr", "localhost:5000", "where serve listens")
 	noRelease := fs.Bool("no-release", false, "deploy uploads only and moves no channel")
 	s3Endpoint := fs.String("s3-endpoint", envOr("FLYERBASE_S3_ENDPOINT", "http://localhost:8333"), "S3-compatible endpoint")
@@ -87,6 +97,24 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	if !ok {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
+	}
+	var lasts int64 // seconds, 0 without an end
+	if expires != nil {
+		switch {
+		case pos[0] != "deploy":
+			return fmt.Errorf("-expires is for deploy, and %s takes none", pos[0])
+		case *noRelease:
+			return errors.New("-expires gives a channel an end, and with -no-release the deploy moves none")
+		case *channel == hosting.Live:
+			return fmt.Errorf("-expires is for previews, use -channel: %w", hosting.ErrLive)
+		}
+		var err error
+		if lasts, err = parseExpires(*expires); err != nil {
+			return err
+		}
+		if _, err := endAfter(lasts); err != nil {
+			return err
+		}
 	}
 	if pos[0] == "serve" {
 		return hostingServe(pos[1], *configFile, *addr, stdout)
@@ -127,19 +155,24 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 		AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal}
 	site := pos[1]
 
-	printMove := func(p *hosting.Pointer, ch, release string) error {
+	// end is the one that a deploy gave the channel, for when that moved nothing.
+	printMove := func(p *hosting.Pointer, ch, release string, end time.Time) error {
 		if p == nil {
 			if *asJSON {
-				return json.NewEncoder(stdout).Encode(map[string]string{"site": site, "channel": ch, "release": release})
+				out := map[string]any{"site": site, "channel": ch, "release": release}
+				if !end.IsZero() {
+					out["expires"] = end
+				}
+				return json.NewEncoder(stdout).Encode(out)
 			}
-			_, err := fmt.Fprintf(stdout, "%s/%s already serves release %s\n", site, ch, release)
+			_, err := fmt.Fprintf(stdout, "%s/%s already serves release %s%s\n", site, ch, release, untilEnd(end))
 			return err
 		}
 		if *asJSON {
 			return json.NewEncoder(stdout).Encode(p.Released)
 		}
-		_, err := fmt.Fprintf(stdout, "%s/%s now serves release %s (was %s, %d files)\n",
-			site, ch, p.Release, orNone(p.PreviousRelease), p.Files)
+		_, err := fmt.Fprintf(stdout, "%s/%s now serves release %s (was %s, %d files)%s\n",
+			site, ch, p.Release, orNone(p.PreviousRelease), p.Files, untilEnd(p.Expires))
 		return err
 	}
 
@@ -184,17 +217,21 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			}
 			return nil
 		}
-		p, err := he.Release(ctx, site, *channel, id, origin)
+		end, err := endAfter(lasts)
 		if err != nil {
 			return err
 		}
-		return printMove(p, *channel, id)
+		p, err := he.ReleaseUntil(ctx, site, *channel, id, end, origin)
+		if err != nil {
+			return err
+		}
+		return printMove(p, *channel, id, end)
 	case "release":
 		p, err := he.Release(ctx, site, pos[2], pos[3], origin)
 		if err != nil {
 			return err
 		}
-		return printMove(p, pos[2], pos[3])
+		return printMove(p, pos[2], pos[3], time.Time{})
 	case "rollback":
 		to := ""
 		if len(pos) == 4 {
@@ -204,7 +241,7 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 		if err != nil {
 			return err
 		}
-		return printMove(p, pos[2], to)
+		return printMove(p, pos[2], to, time.Time{})
 	case "remove":
 		r, err := he.Remove(ctx, site, pos[2], origin)
 		if err != nil {
@@ -228,9 +265,13 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			return json.NewEncoder(stdout).Encode(out)
 		}
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "CHANNEL\tRELEASE\tFILES\tSINCE")
+		_, _ = fmt.Fprintln(tw, "CHANNEL\tRELEASE\tFILES\tSINCE\tENDS")
 		for _, c := range chs {
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", c.Channel, c.Release, c.Files, c.Event.Time.Format(time.RFC3339))
+			ends := "never"
+			if !c.Expires.IsZero() {
+				ends = c.Expires.UTC().Format(time.RFC3339)
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n", c.Channel, c.Release, c.Files, c.Event.Time.Format(time.RFC3339), ends)
 		}
 		return tw.Flush()
 	default: // history
@@ -261,4 +302,53 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 		}
 		return tw.Flush()
 	}
+}
+
+// expiresPattern is what -expires takes.
+var expiresPattern = regexp.MustCompile(`^([0-9]+)([dhms])$`)
+
+// lastEnd is the last second of the year 9999, after which RFC 3339 has no
+// time.
+const lastEnd = 253402300799
+
+// parseExpires is how many seconds -expires says.
+func parseExpires(s string) (int64, error) {
+	m := expiresPattern.FindStringSubmatch(s)
+	if m == nil {
+		return 0, fmt.Errorf("-expires %q: use a whole number and d, h, m or s, such as 7d, 12h, 30m or 90s", s)
+	}
+	unit := map[string]int64{"d": 24 * 60 * 60, "h": 60 * 60, "m": 60, "s": 1}[m[2]]
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil || n > lastEnd/unit {
+		return 0, fmt.Errorf("-expires %q is too long: a preview ends by the year 9999", s)
+	}
+	if n == 0 {
+		return 0, fmt.Errorf("-expires %q: a preview lasts longer than nothing", s)
+	}
+	return n * unit, nil
+}
+
+// endAfter is the first whole second that is at least so many seconds from
+// now, and the zero time for 0.
+func endAfter(seconds int64) (time.Time, error) {
+	if seconds == 0 {
+		return time.Time{}, nil
+	}
+	now := time.Now()
+	end := now.Unix() + seconds
+	if now.Nanosecond() > 0 {
+		end++
+	}
+	if end > lastEnd {
+		return time.Time{}, errors.New("-expires is too long: a preview ends by the year 9999")
+	}
+	return time.Unix(end, 0).UTC(), nil
+}
+
+// untilEnd says when a channel ends, and nothing if it doesn't.
+func untilEnd(end time.Time) string {
+	if end.IsZero() {
+		return ""
+	}
+	return " until " + end.UTC().Format(time.RFC3339)
 }
