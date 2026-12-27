@@ -98,7 +98,8 @@ const budgetSpans = { day: "24 hours", week: "7 days", month: "30 days" };
 // budgetText is what a problem has spent of its budget. Work that ended without
 // a word on what it took is not work that took nothing.
 function budgetText(st) {
-  if (st.budgetPer) return `${n(st.budgetSpent)} of ${n(st.budget)} tokens in the last ${budgetSpans[st.budgetPer] || st.budgetPer}`;
+  // Where only the owner's side counts, tokens has what members' agents took too.
+  if (st.budgetPer || st.budgetCounts === "owner") return `${n(st.budgetSpent)} of ${n(st.budget)} tokens` + (st.budgetPer ? ` in the last ${budgetSpans[st.budgetPer] || st.budgetPer}` : "") + (st.budgetCounts === "owner" ? ", without members' own" : "");
   if (st.untold && !st.tokens) return `budget of ${n(st.budget)} tokens, none counted yet`;
   return `${st.untold ? "at least " : ""}${n(st.tokens)} of ${n(st.budget)} tokens`;
 }
