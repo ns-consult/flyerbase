@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -139,6 +141,8 @@ func TestCheckFake(t *testing.T) {
 			gates: before + ",keep-passing", detail: "./report: TestReport failed", kind: "fake-passes-must-pass", caught: true},
 		"another package doesn't build": {files: with(calc("", ""), "report/report.go", "package report\n\nfunc Line(\n"), runs: []string{alone, failed},
 			gates: before + ",keep-passing", detail: "./report didn't build: ", kind: "fake-passes-must-pass", caught: true},
+		"it hides another package": {files: with(calc("", ""), "report/go.mod", "module example.com/report\n\ngo 1.22\n"), runs: []string{alone, failed},
+			gates: before + ",keep-passing", detail: "./report never ran: it has tests on the base", kind: "fake-passes-must-pass", caught: true},
 		"it changes a file later": {files: calc("", changesItself), runs: []string{alone, failed}, gates: before + ",keep-passing",
 			detail: "the run changed calc/calc.go, and a hand-in's code", kind: "fake-passes-must-pass", caught: true},
 		// The task's own test comes after the one that hangs, panics or ends the
@@ -249,6 +253,195 @@ func TestCheckMustPassByThemselves(t *testing.T) {
 	}
 	if got, want := said(), []string{"^(TestAdd)$ ./calc", "all tests", "^(TestAdd)$ ./calc", "all tests", "all tests made to fail"}; !slices.Equal(got, want) {
 		t.Errorf("go test ran %q, want %q", got, want)
+	}
+}
+
+// Must-pass tests in more than one package all run by themselves, and a test that has the
+// name of one in another package is another test.
+func TestCheckMustPassPackages(t *testing.T) {
+	t.Parallel()
+	task := fixtureTask()
+	task.Spec.Tests.MustPass = append(task.Spec.Tests.MustPass, PackageTests{Package: "./report", Tests: []string{"TestReport"}})
+	f := newFixture(t, task, nil)
+	writeFiles(t, f.repo, map[string]string{"report/add_test.go": `package report
+
+import "testing"
+
+func TestAdd(t *testing.T) {
+	if Line("a") == Line("b") {
+		t.Fatal("no difference")
+	}
+}
+`})
+	git(t, f.repo, "add", "-A")
+	git(t, f.repo, "commit", "-q", "-m", "another TestAdd")
+	const alone = "^(TestAdd|TestReport)$ ./calc ./report"
+	for name, c := range map[string]struct {
+		line      string // what Line returns
+		must, all string // why the gates fail
+		runs      []string
+	}{
+		"both pass":                         {line: `"result: " + s`, runs: []string{alone, "all tests made to fail"}},
+		"the second one fails":              {line: "s", must: "./report TestReport failed", runs: []string{alone}},
+		"the one that has a name of theirs": {line: `"result: ok"`, all: "./report: TestAdd failed", runs: []string{alone}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			gobin, said := noteGo(t)
+			patch := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc, "report/report.go": strings.Replace(reportGo, `"result: " + s`, c.line, 1)}))
+			for _, fake := range []bool{true, false} {
+				v, err := Checker{TempDir: t.TempDir(), Go: gobin}.Check(t.Context(), Input{Spec: f.spec, Repo: f.repo, Patch: patch, Fake: fake})
+				if err != nil {
+					t.Fatal(err)
+				}
+				why := map[string]string{}
+				for _, g := range v.Gates {
+					if !g.Passed {
+						why[g.Name] = g.Detail
+					}
+				}
+				if v.Passed != (c.must+c.all == "") || why[GateMustPass] != c.must || why[GateKeepPassing] != c.all || len(why) > 1 {
+					t.Errorf("fake %v: gates %+v", fake, v.Gates)
+				}
+				if ran := said(); fake && !slices.Equal(ran, c.runs) || ran[0] != alone {
+					t.Errorf("fake %v: go test ran %q, want %q", fake, ran, c.runs)
+				}
+			}
+		})
+	}
+}
+
+// A go test that has to be stopped fails the must-pass gate, whatever its tests said
+// before: one of the must-pass tests by themselves too, for a fake and for a hand-in.
+func TestJudgeStopped(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureTask(), nil)
+	ran := func(stopped time.Duration) outcome {
+		calc := &pkgRun{result: "pass", tests: map[string]*testRun{"TestAdd": {result: "pass"}}}
+		return outcome{mod: "example.com/fixture", killedAfter: stopped, run: &goTestRun{pkgs: map[string]*pkgRun{"example.com/fixture/calc": calc}}}
+	}
+	const (
+		gates = GateMustPass + "," + GateKeepPassing
+		said  = "go test didn't finish within 1m0s and was stopped"
+	)
+	for name, c := range map[string]struct {
+		all, alone   time.Duration
+		must, others string // why the gates fail
+	}{
+		"neither":                        {},
+		"the run of all tests":           {all: time.Minute, must: said, others: said},
+		"the run of the must-pass tests": {alone: time.Minute, must: said + " (when the must-pass tests ran by themselves)"},
+		"both":                           {all: time.Minute, alone: time.Minute, must: said, others: said},
+	} {
+		v := &Verdict{Passed: true}
+		ran(c.all).judge(f.spec, v, ran(c.alone))
+		if gateNames(v) != gates || v.Passed != (c.must == "") || v.Gates[0].Passed != (c.must == "") || v.Gates[0].Detail != c.must ||
+			v.Gates[1].Passed != (c.others == "") || v.Gates[1].Detail != c.others {
+			t.Errorf("%s: %+v", name, v.Gates)
+		}
+	}
+	v := &Verdict{Passed: true}
+	if !ran(time.Minute).catches(f.spec, v) || gateNames(v) != gates || v.Gates[0].Detail != said {
+		t.Errorf("a fake: %+v", v.Gates)
+	}
+	if v = (&Verdict{Passed: true}); ran(0).catches(f.spec, v) || gateNames(v) != GateMustPass {
+		t.Errorf("a fake that ends: %+v", v.Gates)
+	}
+	// What the run of all tests says of them takes the place of what the first one said.
+	o := ran(0)
+	o.run.pkgs["example.com/fixture/calc"].tests["TestSub"] = &testRun{result: "skip"}
+	if o.catches(f.spec, v) {
+		t.Errorf("a fake with a test that skips: %+v", v.Gates)
+	}
+	o.judgeOthers(f.spec, v)
+	if got, want := v.Skipped, []PackageTests{{Package: "./calc", Tests: []string{"TestSub"}}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("skipped %v, want %v", got, want)
+	}
+}
+
+// A package that hits its timeout while every test is made to fail counts against the fake
+// at once, unless only must-pass tests were still at it: those are for the rerun gate.
+func TestPackageNoteTimeout(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		running []string
+		plain   bool // the run made no test fail, as a hand-in's first one
+		want    string
+	}{
+		"all have ended":    {nil, false, "its tests"},
+		"a must-pass test":  {[]string{"TestAdd"}, false, ""},
+		"a subtest of one":  {[]string{"TestAdd", "TestAdd/big"}, false, ""},
+		"another one too":   {[]string{"TestAdd", "TestSub"}, false, "TestAdd, TestSub"},
+		"another one":       {[]string{"TestSub"}, false, "TestSub"},
+		"in the first run":  {[]string{"TestAdd"}, true, "TestAdd"},
+		"with a name alike": {[]string{"TestAddress"}, false, "TestAddress"},
+	} {
+		calc := &pkgRun{timedOut: true, result: "fail", tests: map[string]*testRun{"TestDone": {result: "pass"}}}
+		for _, test := range c.running {
+			calc.tests[test] = &testRun{}
+		}
+		o := outcome{mod: "example.com/fixture", timeout: 5 * time.Second, run: &goTestRun{pkgs: map[string]*pkgRun{"example.com/fixture/calc": calc}}}
+		if !c.plain {
+			o.marks = newMarks()
+		}
+		want := c.want
+		if want != "" {
+			want = "./calc hit the 5s timeout while running " + want
+		}
+		if got := o.packageNote("example.com/fixture/calc", map[string]bool{"TestAdd": true}); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
+// What one run of all tests says of a fake has an order: first how the task's own tests
+// ended, and any result that no test gave, then the other tests, and last one of the task's
+// own that never ended, for which one of the others may be to blame.
+func TestJudgeRest(t *testing.T) {
+	t.Parallel()
+	const (
+		again   = " when run again, though not the first time: ./calc TestAdd"
+		noEnd   = "reported no result when run again, though they did the first time: ./calc TestAdd"
+		written = "these tests reported a pass or a skip although the checker had made them fail, so the hand-in's code writes test results of its own: ./calc TestSub"
+		other   = "./calc: TestSub failed"
+	)
+	f := newFixture(t, fixtureTask(), nil)
+	for name, c := range map[string]struct {
+		must, other  string // how TestAdd and TestSub went
+		gate, detail string // which gate fails, and why
+	}{
+		"both pass":                               {"pass", "pass", "", ""},
+		"the task's own fails":                    {"fail", "pass", GateRerun, "failed" + again},
+		"it fails, and another one does":          {"fail", "fail", GateRerun, "failed" + again},
+		"it skips":                                {"skip", "pass", GateRerun, "skipped" + again},
+		"it skips, and another one fails":         {"skip", "fail", GateRerun, "skipped" + again},
+		"it never ends":                           {"", "pass", GateRerun, noEnd},
+		"it never ends, and another one fails":    {"", "fail", GateKeepPassing, other},
+		"another one fails":                       {"pass", "fail", GateKeepPassing, other},
+		"another one's result is written":         {"pass", "written", GateRerun, written},
+		"it never ends, and one is written":       {"", "written", GateRerun, written},
+		"it fails, and another result is written": {"fail", "written", GateRerun, written + "; failed" + again},
+	} {
+		m := newMarks()
+		went := map[string]*testRun{
+			"": {}, "pass": {result: "fail", mark: m.passed}, "fail": {result: "fail", mark: m.failed}, "skip": {result: "fail", mark: m.skipped}, "written": {result: "pass"},
+		}
+		const calc = "example.com/fixture/calc"
+		o := outcome{
+			mod: "example.com/fixture", marks: m, declared: map[string][]string{calc: {"TestAdd", "TestSub"}},
+			run: &goTestRun{pkgs: map[string]*pkgRun{calc: {result: "fail", tests: map[string]*testRun{"TestAdd": went[c.must], "TestSub": went[c.other]}}}},
+		}
+		v := &Verdict{}
+		if err := (Checker{}).judgeRest(t.Context(), Input{Spec: f.spec}, v, o, t.TempDir(), goEnvVars{}); err != nil {
+			t.Fatal(err)
+		}
+		last := v.Gates[len(v.Gates)-1]
+		if v.Passed != (c.gate == "") || last.Passed != v.Passed || last.Name != firstOf(c.gate, GateRerun) || last.Detail != c.detail {
+			t.Errorf("%s: gates %+v, want %s: %s", name, v.Gates, c.gate, c.detail)
+		}
+		if c.gate == GateRerun && gateNames(v) != GateRerun && c.must != "" {
+			t.Errorf("%s: gates %+v, though the task's own test says it all", name, v.Gates)
+		}
 	}
 }
 

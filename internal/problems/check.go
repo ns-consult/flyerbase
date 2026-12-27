@@ -757,6 +757,9 @@ func (o outcome) judgeMusts(spec Loaded, v *Verdict, alone *outcome) {
 	if o.killedAfter > 0 {
 		g.Passed = false
 		why = append(why, o.killed())
+	} else if alone != nil && alone.killedAfter > 0 {
+		g.Passed = false
+		why = append(why, alone.killed()+" (when the must-pass tests ran by themselves)")
 	}
 	g.Detail = strings.Join(why, "; ")
 	v.add(g)
