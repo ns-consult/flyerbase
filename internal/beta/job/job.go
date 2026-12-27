@@ -88,11 +88,19 @@ const (
 	perCall = 12 * time.Second
 )
 
+// How long the job stays awake for an agent to read a change that passed, and for what
+// comes of an objection to one. After that it takes a person.
+const (
+	unread    = time.Hour
+	unsettled = 4 * time.Hour
+)
+
 // Run takes the next steps for the problem's branch and its release request, as far as
 // it gets now: the CI can take longer than a run should. If there is more to do soon,
-// such as when the CI is through, again is how long to wait before the next run, and else
-// it is 0. Nothing but that would wake it: GitHub tells no workflow that a run is through
-// which another one's token started.
+// such as when the CI is through or the checker has its verdict on a hand-in, again is
+// how long to wait before the next run, and else it is 0. Nothing but that would wake it:
+// GitHub tells no workflow that a run is through which another one's token started, and
+// knows nothing of the desk.
 func (j Job) Run(ctx context.Context) (again time.Duration, err error) {
 	if j.Dry {
 		j.Settle = 0
@@ -125,6 +133,10 @@ func (j Job) Run(ctx context.Context) (again time.Duration, err error) {
 	}
 	// What failed in one of these doesn't stop the next one.
 	err = errors.Join(append(errs, k.finish(ctx), k.keep(ctx), out(ctx), k.mark(ctx))...)
+	for _, what := range k.awaits() {
+		k.say("%s. The next run goes on from there.", what)
+		k.wake = true
+	}
 	if k.wake && !k.Dry {
 		again = max(soon, time.Duration(*k.gh.calls)*perCall)
 	}
@@ -186,9 +198,44 @@ type keeper struct {
 	// writers are the people that GitHub was asked about, and whether each may push to
 	// the repository.
 	writers map[string]bool
-	// wake says that another run has to follow soon: the CI is at something that the next
-	// steps wait for, or this one changed what they go by.
+	// wake says that another run has to follow soon: the CI or the desk is at something
+	// that the next steps wait for, or this one changed what they go by.
 	wake bool
+}
+
+// awaits says what the desk's checker and its agents are at that can put a change on the
+// list that this run went by, or take one off.
+func (k *keeper) awaits() []string {
+	var what []string
+	switch n := k.ch.Checking; {
+	case n == 1:
+		what = append(what, "A hand-in waits for the checker's verdict")
+	case n > 1:
+		what = append(what, fmt.Sprintf("%d hand-ins wait for the checker's verdict", n))
+	}
+	var fresh, disputed []string
+	for _, c := range k.ch.Changes {
+		if k.ch.GetsRead && len(c.Readings) == 0 && k.now().Sub(c.PassedAt) < unread {
+			fresh = append(fresh, c.Task)
+		}
+		if slices.ContainsFunc(c.Readings, func(r desk.Reading) bool { return open(r) && k.now().Sub(r.At) < unsettled }) {
+			disputed = append(disputed, c.Task)
+		}
+	}
+	if len(fresh) > 0 {
+		what = append(what, "No agent has read what passed for "+some(fresh)+" yet")
+	}
+	if len(disputed) > 0 {
+		what = append(what, "An agent's test against what passed for "+some(disputed)+" isn't settled yet")
+	}
+	return what
+}
+
+// open says that the desk can still turn a change down for what an agent found that read
+// it: the checker hasn't tried the agent's test on it yet, or the change fails that and
+// no other agent disagrees with it.
+func open(r desk.Reading) bool {
+	return r.Test != nil && r.Test.Result != desk.TestsShowNothing && (r.Test.Opinion == nil || r.Test.Opinion.Agrees)
 }
 
 // ref is where the clone keeps a branch.

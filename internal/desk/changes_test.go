@@ -75,7 +75,15 @@ func TestWorkCollectsOnABranch(t *testing.T) {
 	id1 := w.passed(w.next(alice), seven)
 	theirs := Caller{Person: "bob", Agent: bobsClaude.Sub, Model: bobsClaude.AgentRev}
 	l3 := w.next(theirs)
+	atChecker := func(when string, want int) {
+		t.Helper()
+		if got := w.changes(asBob, "bob"); got.Checking != want || len(got.Changes) != 1 {
+			t.Fatalf("%s: %s", when, mustJSON(t, got))
+		}
+	}
+	atChecker("before t3 is handed in", 0)
 	id3 := w.handIn(bobsClaude, theirs, l3, eight)
+	atChecker("with t3 at the checker", 1)
 	w.advance(time.Minute)
 	first := problems.Place{Kind: problems.PlaceFixedValue, Path: "calc/double.go", Line: 3, Why: "compares with 3", Code: "if n == 3 {"}
 	w.verdict(l3, id3, "pass", first)

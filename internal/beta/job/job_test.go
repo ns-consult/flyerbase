@@ -858,6 +858,7 @@ func TestJobSaysWhatAgentsFound(t *testing.T) {
 		t.Fatalf("before anyone has read them, it says\n%s", p.Body)
 	}
 	mark(p, "Make pears right", false)
+	w.now = w.now.Add(time.Hour) // the job doesn't stay awake for the first reading any more
 	w.settle()
 	runs := len(w.hub.Runs)
 
@@ -881,6 +882,86 @@ func TestJobSaysWhatAgentsFound(t *testing.T) {
 	if p = w.offers("apples", true); !strings.Contains(p.Body, "objects to “Make apples right”.**") || !strings.Contains(p.Body, "read it and objects:** Too soft.") {
 		t.Fatalf("it says\n%s", p.Body)
 	}
+}
+
+// GitHub tells nobody what the desk's checker and its agents are at. So the job stays
+// awake while that can still put a change on the list or take one off, and acts on it. It
+// doesn't for what takes a person.
+func TestJobWaitsForTheDesk(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.passes("apples", fruit("a.txt", "apples"))
+	w.settle()
+	goesOn := " The next run goes on from there."
+	awake := func(when string, want ...string) {
+		t.Helper()
+		w.runs()
+		var got []string
+		for _, l := range w.said {
+			if l, ok := strings.CutSuffix(l, goesOn); ok {
+				got = append(got, l)
+			}
+		}
+		if !slices.Equal(got, want) || (w.again != 0) != (len(want) > 0) {
+			t.Fatalf("%s, it goes on in %s for %q, want %q. It said:\n%s", when, w.again, got, want, strings.Join(w.said, "\n"))
+		}
+	}
+	awake("with nothing under way")
+
+	// The CI on a change's own pull request can be through before the checker is.
+	w.desk.Checking = 1
+	awake("with one hand-in", "A hand-in waits for the checker's verdict.")
+	w.desk.Checking = 2
+	awake("with two", "2 hand-ins wait for the checker's verdict.")
+	w.desk.Checking = 0
+	w.passes("pears", fruit("b.txt", "pears"))
+	w.settle()
+	w.has("apples pears", "")
+
+	// A change that nobody has read may still come off for what they find.
+	w.desk.GetsRead = true
+	w.now = w.desk.Changes[0].PassedAt.Add(58 * time.Minute)
+	awake("59 minutes after the first one passed", "No agent has read what passed for apples and pears yet.")
+	awake("after an hour", "No agent has read what passed for pears yet.")
+	reading := desk.Reading{Handin: "pears-102", Task: "pears", Model: "gemini-3-pro", Says: "Fine.", At: w.now}
+	reads := func(change func(r *desk.Reading)) {
+		change(&reading)
+		w.desk.Changes[1].Readings = []desk.Reading{{Handin: "pears-102", Says: "Fine too.", At: w.now}, reading}
+	}
+	reads(func(*desk.Reading) {})
+	awake("once they were read")
+	reads(func(r *desk.Reading) { r.Objects = true })
+	awake("after an objection without a test, which takes a person")
+
+	const unsettled = "An agent's test against what passed for pears isn't settled yet."
+	for _, tc := range []struct {
+		when string
+		test desk.Brought
+		want []string
+	}{
+		{"before the checker has tried its test", desk.Brought{}, []string{unsettled}},
+		{"with a test that shows nothing", desk.Brought{Result: desk.TestsShowNothing}, nil},
+		{"with one that the change fails", desk.Brought{Result: desk.TestsShow}, []string{unsettled}},
+		{"with a second agent against it", desk.Brought{Result: desk.TestsShow, Opinion: &desk.Opinion{}}, nil},
+		{"with a second agent for it", desk.Brought{Result: desk.TestsShow, Opinion: &desk.Opinion{Agrees: true}}, []string{unsettled}},
+	} {
+		reads(func(r *desk.Reading) { r.Test = &tc.test })
+		awake(tc.when, tc.want...)
+	}
+	reads(func(r *desk.Reading) { r.At = w.now.Add(-4*time.Hour + 2*time.Minute) })
+	awake("almost four hours after the objection", unsettled)
+	awake("after four hours")
+
+	w.job.Dry = true
+	w.desk.Checking = 1
+	w.runs() // world checks that a dry run doesn't come back
+	w.saw("A hand-in waits for the checker's verdict." + goesOn)
+	w.job.Dry, w.desk.Checking = false, 0
+
+	// The desk turned it down.
+	w.drop("pears")
+	w.settle()
+	w.has("apples", "")
 }
 
 // The request is a person's: the job opens none that they closed, goes on with one that
