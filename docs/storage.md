@@ -73,6 +73,39 @@ store was slow, but not which: the token is encrypted. The key comes from the st
 secret key, so when that changes, a listing under way gets a 400 and has to begin
 again.
 
+## From a terminal
+
+```sh
+$ flyerbase storage list uploads flyers
+flyers/2026/
+flyers/jazz.png  48213  image/png
+$ flyerbase storage get uploads flyers/jazz.png
+jazz.png  48213 bytes
+$ flyerbase storage put uploads flyers/fair.txt ./fair.txt
+flyers/fair.txt  19  text/plain
+$ flyerbase storage delete uploads flyers/fair.txt
+flyers/fair.txt  deleted
+```
+
+These go through the Storage API, so the rules decide as they do for an app.
+`-url`, or `FLYERBASE_STORAGE_URL`, is its address, `http://localhost:8080` by
+default. Your token is in the file that `-token-file` names, or in
+`FLYERBASE_TOKEN`, as for [`flyerbase data`](data-api.md#from-a-terminal). It
+goes to that address and never to the store.
+
+- `flyerbase storage list BUCKET [FOLDER]` prints the folders, with a slash at
+  their end, and the files with their size in bytes and their type, all by their
+  full names, with a tab between them. Characters that a terminal would act on are printed as escapes,
+  such as `\u001b`.
+- `flyerbase storage get BUCKET NAME [FILE]` saves a file under the last part of
+  its name, or as `FILE`, or in it if that is a directory. A file that is there
+  already stays, unless you give `-overwrite`. The name is taken only once the
+  download is whole, so a broken one leaves nothing behind.
+- `flyerbase storage put BUCKET NAME FILE` uploads a file, in place of one that
+  has the name. `-type` sets its type. Without it, the ending of `NAME` decides, or
+  else that of `FILE`, or it is `application/octet-stream`.
+- `flyerbase storage delete BUCKET NAME` deletes one file, never a folder.
+
 ## Rules
 
 Each object is a `StorageObject` whose id is its path, with `path`, `size` and
