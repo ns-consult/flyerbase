@@ -328,7 +328,7 @@ function uncheckedBox() {
 // rulesBox lists the checked specs where the problem's rules lock, with what
 // they make of each. Nobody has to act on any of them.
 const rulesText = {
-  lock: "the rules lock it within a minute", "attack-again": "too few new wrong fixes ran to count as an attack, so it waits for another",
+  lock: "the rules lock it within a minute", "attack-again": "too few wrong fixes ran to say how strong it is, so it waits for an attack",
   rewrite: "back to the tests' writer, for a stronger version",
 };
 function rulesBox() {

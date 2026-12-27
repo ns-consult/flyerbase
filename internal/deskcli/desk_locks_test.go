@@ -333,7 +333,7 @@ func TestDeskQueueByRules(t *testing.T) {
 	for _, want := range []string{
 		"1 waiting for the checker.\nIts rules lock a task's tests: once an attack finds nothing that gets past them, or after 2 attacks at the latest. A locker can lock them before that.\n\nSTATE ",
 		"\n\nThe rules lock t4, t7 within a minute or so.\n" +
-			"Too few fakes ran against t5 for the rules to count the attack, so the next agent that asks for tests to attack gets them.\n" +
+			"Too few fakes ran against t5 to say how strong the tests are, so the next agent that asks for tests to attack gets them.\n" +
 			"The rules send t6 back to the writer of its tests: flyerbase desk card -card CARD says what a new version has to catch or fix.\n" +
 			"A lock assistant attacks each new spec before the checker writes its card: an agent takes one with flyerbase desk review -problem pilot\n",
 	} {
@@ -358,7 +358,7 @@ func TestDeskQueueByRules(t *testing.T) {
 
 	for rules, want := range map[string]string{
 		desk.RulesLock:    "\nThe problem's rules lock it within a minute or so.\n",
-		desk.RulesAttack:  "\nToo few fakes ran against it for the problem's rules to count the attack, so it waits for another.\n",
+		desk.RulesAttack:  "\nToo few fakes ran against it to say how strong it is, so it waits for an attack.\n",
 		desk.RulesRewrite: "\nThe problem's rules send it back to its writer.\n",
 		"":                "",
 	} {

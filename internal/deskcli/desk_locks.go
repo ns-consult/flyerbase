@@ -124,7 +124,7 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 	var next []string
 	for _, r := range []struct{ rules, say string }{
 		{desk.RulesLock, "The rules lock %s within a minute or so."},
-		{desk.RulesAttack, "Too few fakes ran against %s for the rules to count the attack, so the next agent that asks for tests to attack gets them."},
+		{desk.RulesAttack, "Too few fakes ran against %s to say how strong the tests are, so the next agent that asks for tests to attack gets them."},
 		{desk.RulesRewrite, "The rules send %s back to the writer of its tests: flyerbase desk card -card CARD says what a new version has to catch or fix."},
 	} {
 		if tasks := byRules[r.rules]; len(tasks) > 0 {
@@ -355,7 +355,7 @@ func (d *deskCLI) printCard(v desk.CardView) error {
 	case desk.RulesLock:
 		_, _ = fmt.Fprint(w, "\nThe problem's rules lock it within a minute or so.\n")
 	case desk.RulesAttack:
-		_, _ = fmt.Fprint(w, "\nToo few fakes ran against it for the problem's rules to count the attack, so it waits for another.\n")
+		_, _ = fmt.Fprint(w, "\nToo few fakes ran against it to say how strong it is, so it waits for an attack.\n")
 	case desk.RulesRewrite:
 		_, _ = fmt.Fprint(w, "\nThe problem's rules send it back to its writer.\n")
 	}

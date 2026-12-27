@@ -82,7 +82,8 @@ type Review struct {
 	// LockAfterAttacks is set where the problem's rules lock the spec, and
 	// says after how many attacks they do so at the latest. Round is which of
 	// those this one is, if it counts, and Again, on a spec that was attacked
-	// before, why that attack didn't.
+	// before, why that attack didn't, or why one that nobody was to attack needs
+	// it all the same.
 	LockAfterAttacks int    `json:"lockAfterAttacks,omitempty"`
 	CloseGaps        bool   `json:"closeGaps,omitempty"`
 	Round            int    `json:"round,omitempty"`
@@ -228,7 +229,11 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 	if b.lockAfter > 0 {
 		now := b.ruling(listed)
 		r.LockAfterAttacks, r.CloseGaps, r.Round = b.lockAfter, b.closeGaps, now.round+1
-		if now.say == RulesAttack {
+		switch {
+		case now.say != RulesAttack:
+		case b.follows(listed):
+			r.Again = "Nobody was to attack this version, since it follows the last attack on its task's tests. But " + b.untold(now.card) + "."
+		default:
 			r.Again = "The problem's rules don't count the attack that it had: " + b.lacks(now.card) + "."
 			if fakes := now.card.notRun(); fakes != "" {
 				r.Again += " Those that didn't run: " + fakes
@@ -330,7 +335,7 @@ func earlierPatches(fakes []problems.FakeCheck, read readAttack) ([]FakePatch, e
 func (b *board) toRun(spec dataapi.Doc) []FakePatch {
 	before := b.before(spec)
 	out, _ := b.toCatch(before, b.fakesOf) // which fails only for an attack that doesn't hold together
-	if b.closes(spec) {
+	if b.follows(spec) {
 		more, _ := earlierPatches(b.caught(before), b.fakesOf)
 		out = append(out, more...)
 	}
@@ -530,7 +535,7 @@ func (r Review) Render() string {
 		line("Locks", fmt.Sprintf("no person locks these tests. The problem's rules do, once an attack finds nothing that gets past them, or after %s %s. This is attack %d, and it counts once %d new fakes ran%s",
 			attacksWord(n), then, r.Round, MinFakes, last))
 	}
-	line("Attacked before", r.Again)
+	line("Why another attack", r.Again)
 	if r.Branch != "" {
 		line("Branch", r.Branch+". The checker tries your fakes on its newest commit, so write them against that: it has what passed on this problem so far, ahead of the main branch")
 	}

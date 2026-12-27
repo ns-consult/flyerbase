@@ -1567,9 +1567,12 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, p problem, now time.Time) []
 		if now.Sub(c.at) < AttackWithin || b.attackComes(spec, p) {
 			return nil
 		}
+		why := fmt.Sprintf("The attack on its newest spec, %s, doesn't count for the problem's rules: %s.", id, b.lacks(c))
+		if b.follows(spec) {
+			why = fmt.Sprintf("Nobody was to attack its newest spec, %s, since it follows the last attack on its tests. But %s.", id, b.untold(c))
+		}
 		fix, tell := b.whoAttacks(spec)
-		return []Attention{{Reason: NeedsAttack, Fix: fix, Tell: tell,
-			Detail: fmt.Sprintf("The attack on its newest spec, %s, doesn't count for the problem's rules: %s.", id, b.lacks(c))}}
+		return []Attention{{Reason: NeedsAttack, Fix: fix, Tell: tell, Detail: why}}
 	case c.lockable:
 		return []Attention{{Reason: NeedsSpec, since: c.at, Detail: fmt.Sprintf("The problem's rules can't lock its newest spec, %s: its writer's model, %s, names no family that they know, so nothing shows that an attack comes from another.", id, str(spec.Data, "model")),
 			Fix: "Publish it again from an agent whose revision names its model, or have a locker lock it."}}

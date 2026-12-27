@@ -42,8 +42,9 @@ const (
 const (
 	// RulesLock: they lock it.
 	RulesLock = "lock"
-	// RulesAttack: nothing got past its tests, but its attacks don't count,
-	// so it needs another.
+	// RulesAttack: nothing got past its tests, but its attacks don't count, or
+	// too little could be tried on one that nobody was to attack. So it needs
+	// another attack.
 	RulesAttack = "attack-again"
 	// RulesRewrite: it goes back to its writer, for a new version.
 	RulesRewrite = "rewrite"
@@ -185,13 +186,47 @@ func (b *board) nextFrom(spec dataapi.Doc) int {
 }
 
 // closes says that nobody attacks a spec, because it follows the last attack on its
-// task's tests on a problem whose owner wants the gaps closed that this one found.
+// task's tests. But where its card can't say how strong it is, since the repository has
+// moved on so far that hardly any fake of the attacks before still fits, it waits for an
+// attack after all.
 func (b *board) closes(spec dataapi.Doc) bool {
+	if !b.follows(spec) {
+		return false
+	}
+	cs := b.cards[lastSegment(spec.Path)]
+	return len(cs) == 0 || b.misses(cs[0]) != "" || b.told(cs[0]) >= MinFakes
+}
+
+// follows says that a spec without an attack of its own follows the last one on its
+// task's tests, on a problem whose owner wants the gaps closed that this one found.
+func (b *board) follows(spec dataapi.Doc) bool {
 	if !b.closeGaps || b.aside(spec) || len(b.attacks[lastSegment(spec.Path)]) > 0 {
 		return false
 	}
 	before := b.before(spec)
 	return len(before) > 0 && b.nextFrom(before[0]) >= b.lockAfter
+}
+
+// told is how many fakes a card says something of: that they get past its spec's tests,
+// or that they don't.
+func (b *board) told(c card) int {
+	n := 0
+	for _, now := range b.becameOf(c) {
+		if now != EarlierUntested {
+			n++
+		}
+	}
+	return n
+}
+
+// untold says why a spec that nobody was to attack needs it all the same, as the end of
+// a sentence.
+func (b *board) untold(c card) string {
+	n := "none"
+	if k := b.told(c); k > 0 {
+		n = fmt.Sprintf("only %d", k)
+	}
+	return n + " of the fakes of the attacks before it ran on it, so nothing says how strong it is"
 }
 
 // unattacked says that a spec has had no attack yet, and needs one before it can be
@@ -280,9 +315,15 @@ func (c card) notRun() string {
 }
 
 // wantsAttack says that a spec nobody has locked waits for an attack: it has
-// had none, or the problem's rules count none of those it had.
+// had none, or the problem's rules count none of those it had. One that they send back
+// to its writer doesn't.
 func (b *board) wantsAttack(spec dataapi.Doc) bool {
-	return b.unattacked(spec) || b.lockAfter > 0 && b.ruling(spec).say == RulesAttack
+	if b.lockAfter > 0 {
+		if say := b.ruling(spec).say; say != "" {
+			return say == RulesAttack
+		}
+	}
+	return b.unattacked(spec)
 }
 
 // attacksBy are an agent's attacks on a spec.
