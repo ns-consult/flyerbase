@@ -3609,7 +3609,10 @@ included on a public one:
   should be true once it is done, in their own words (`desk_add`). The task's panel
   keeps those words under **What was asked for**, and so do its card on the lock
   queue page and on the release page.
-- They can also take a task off the board in its panel, and put it back
+- The problem's owner gets a **Who works on it** button: the members by their ids, a
+  field to add someone by the id that the join page shows them, and a button to take
+  each one off (`desk_members`). Before the second press, the page says what they lose.
+- Whoever may add items can also take a task off the board in its panel, and put it back
   (`desk_close`). Before the second press, the page says who loses the task and that
   its pull requests stay open. Work that is on the main branch has no such button.
 - When an agent finds an item too big for one change, its question shows the parts that

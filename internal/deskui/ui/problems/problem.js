@@ -235,8 +235,8 @@ function outlook(s) {
   const f = s.forecast || {};
   const stat = (label, value, sub) => el("div", { class: "stat" }, el("span", { class: "muted", text: label }), el("b", { text: value }), sub ? el("span", { class: "muted", text: sub }) : null);
   const left = f.left != null ? f.left : realTasks(s).filter((t) => !isDone(t)).length;
-  const kids = [stat("Tokens spent", s.budget && !renews(s) && (s.tokens || !s.untold) ? `${spentText(s)} of ${tok(s.budget)}` : spentText(s),
-    untoldText(s.untold) || (renews(s) ? "in all" : s.budget ? `${Math.round((100 * (s.tokens || 0)) / s.budget)}% of the budget` : "by all the work so far")), stat("Tasks left", String(left), `${f.done || 0} done`)];
+  const kids = [stat("Tokens spent", s.budget && !renews(s) && !ownersOnly(s) && (s.tokens || !s.untold) ? `${spentText(s)} of ${tok(s.budget)}` : spentText(s),
+    untoldText(s.untold) || (s.budget && ownersOnly(s) ? "by everybody, members too" : renews(s) ? "in all" : s.budget ? `${Math.round((100 * (s.tokens || 0)) / s.budget)}% of the budget` : "by all the work so far")), stat("Tasks left", String(left), `${f.done || 0} done`)];
   if (left === 0) kids.push(stat("Forecast", "Done", "every task is verified or merged"));
   else if (f.need >= left) kids.push(stat("Forecast", "Too few tasks", "it needs some done and more still to do"));
   else if (f.need) kids.push(stat("Forecast", "Not yet", `after ${f.need} more task${f.need === 1 ? " is" : "s are"} done`));
@@ -655,17 +655,18 @@ function draw() {
   const rl = document.getElementById("torelease");
   if (rl && problem) rl.href = "../release/?problem=" + encodeURIComponent(problem);
   const main = document.getElementById("main");
-  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; adding = null; added = null; closing = null; seen.clear(); load().then(() => { render(); followFeed(); checkFile(); }); } },
+  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; adding = null; added = null; closing = null; crew = null; seen.clear(); load().then(() => { render(); followFeed(); checkFile(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const s = status;
   main.replaceChildren(...[
     el("div", { class: "row0" }, s ? el("span", { class: "chip", text: s.visibility === "public" ? "Public" : "Members only" }) : null, " ", pick),
-    el("div", { class: "cardhead" }, el("h1", { text: s ? s.title || s.problem : "Shared problem" }), s ? addButton() : null),
+    el("div", { class: "cardhead" }, el("h1", { text: s ? s.title || s.problem : "Shared problem" }), s ? el("div", { class: "chips" }, membersButton(), addButton()) : null),
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Its live map shows here") : null,
     s ? el("p", { class: "intro", text: summary(s) }) : null,
     s ? bar(s) : null,
     s ? addBox() : null,
+    s ? membersBox() : null,
     s ? fileBox() : null,
     s ? workBox(s) || idleBox(s) || writeBox(s) : null,
     s && s.tasks.length ? viewPick() : null,
