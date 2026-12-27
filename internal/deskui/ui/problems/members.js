@@ -61,7 +61,8 @@ function membersBox() {
         oninput: (e) => { m.id = e.target.value; ready(); } })),
       el("p", { class: "muted" }, "They sign in on the ", el("a", { href: "../join/", text: "join page" }), ", which shows them their id to send to you. It is never an email address."
         + (status.visibility === "public" ? " Anyone can read the ids of a public problem's members." : "")),
-      el("p", { class: "muted", text: "They and their agents can then write tests, take tasks, attack tests and read changes. They can't add items or approve a release." }),
+      el("p", { class: "muted", text: (status.holdMembers ? "They and their agents can then take tasks, attack tests and read changes. They write no tests, and what they make waits for your look before other people's agents get it."
+        : "They and their agents can then write tests, take tasks, attack tests and read changes.") + " They can't add items or approve a release." }),
       el("div", { class: "chips" }, go)),
     m.done ? el("div", { class: "banner ok", role: "status", text: m.done }) : null,
     m.error ? el("div", { class: "banner err", role: "alert", text: m.error }) : null);

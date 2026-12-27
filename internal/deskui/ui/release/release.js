@@ -11,11 +11,12 @@ const unfolded = new Set(); // tasks whose checks are open
 // error}, and what came of the last one.
 let sending = null, sent = null;
 
-const titleOf = (task) => { const c = got.changes.find((x) => x.task === task); return c ? c.title || task : task; };
+const everyChange = () => [...got.changes, ...(got.waiting || [])];
+const titleOf = (task) => { const c = everyChange().find((x) => x.task === task); return c ? c.title || task : task; };
 const mapHref = (task) => "../problems/?" + new URLSearchParams({ problem, task });
 
 function maker(by) {
-  const kin = got.changes.flatMap((c) => [c.by, ...(c.readings || []).flatMap((r) => [r, r.test && r.test.opinion || r])]).some((o) => o.agent && o.agent !== by.agent && agentName(o.agent) === agentName(by.agent));
+  const kin = everyChange().flatMap((c) => [c.by, ...(c.readings || []).flatMap((r) => [r, r.test && r.test.opinion || r])]).some((o) => o.agent && o.agent !== by.agent && agentName(o.agent) === agentName(by.agent));
   return by.agent ? agentName(by.agent, kin) : by.holder.startsWith("agent:") ? by.holder.slice(6) : personName(by.holder);
 }
 
@@ -151,11 +152,13 @@ function dropsBox(c) {
 
 function changeCard(c) {
   const needs = c.needs || [], open = unfolded.has(c.task), look = (c.readFirst || []).length + (c.gap ? 1 : 0);
-  return el("section", { class: "card change" },
+  return el("section", { class: "card change", id: c.hold ? "look-" + c.task : null },
     el("div", { class: "cardhead" }, pickBox(c), el("div", { class: "grow" }, el("h2", { text: c.title || c.task }),
       el("span", { class: "muted", text: [`by ${maker(c.by)}`, c.by.model, c.passedAt ? "passed " + ago(c.passedAt) : ""].filter(Boolean).join(" · ") })),
       el("div", { class: "chips" }, c.area ? el("span", { class: "chip", text: c.area }) : null,
-        !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
+        c.hold ? el("span", { class: "chip warn", text: "waits for a look" }) : !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
+    c.hold ? el("p", { class: "muted", text: holdLine(c) }) : null,
+    c.admitted && !c.approved ? el("p", { class: "muted", text: `A member made it. ${begin(personName(c.admitted.by))} let it on ${branchName()} ${ago(c.admitted.at)}.` }) : null,
     takenBackBox(c),
     approvedBox(c),
     c.says || c.objective ? el("p", { text: c.says || c.objective }) : null,
@@ -169,7 +172,8 @@ function changeCard(c) {
     needs.length ? el("div", { class: "banner info", text: `It can only go out together with ${needs.map((t) => `"${titleOf(t)}"`).join(" and ")}.` }) : null,
     el("details", { open, ontoggle: (e) => { if (e.target.open) unfolded.add(c.task); else unfolded.delete(c.task); } },
       el("summary", { text: "How it was checked" + (look ? ", and where to look first" : "") }), checksOf(c)),
-    el("div", { class: "links" }, safeLink(c.pull, "Open its pull request"), el("a", { href: mapHref(c.task), text: "Its tries, and turning it down" })));
+    c.hold ? admitBox(c) : null,
+    el("div", { class: "links" }, safeLink(c.pull, "Open its pull request"), el("a", { href: mapHref(c.task), text: c.hold ? "Its tries on the map" : "Its tries, and turning it down" })));
 }
 
 function standing() {
@@ -219,14 +223,14 @@ function lastLine() {
     (l.tasks || []).flatMap((t, i) => [i ? ", " : "", el("a", { href: mapHref(t), text: t })]), ".");
 }
 
-function render() { redraw(draw); }
+function render() { redraw(draw); if (got) goToAsked(); }
 
 function draw() {
   renderWho();
   const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
   document.getElementById("tomap").href = "../problems/" + q;
   document.getElementById("tolocks").href = "../locks/" + q;
-  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); got = null; sending = sent = null; resetApproving(); unfolded.clear(); load().then(() => { render(); followFeed(); }); } },
+  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); got = null; sending = sent = null; resetApproving(); resetAdmit(); unfolded.clear(); load().then(() => { render(); followFeed(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const title = (problems.find((p) => p.id === problem) || {}).title || problem;
   document.getElementById("main").replaceChildren(...[
@@ -235,7 +239,7 @@ function draw() {
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Finished work shows here") : null,
     problem && !got && !error && !tools.has("desk_changes") ? el("div", { class: "banner info", text: "This desk doesn't list finished work yet." }) : null,
-    got ? [el("p", { class: "intro", text: standing() }), lastLine(), sentNote(), objections(), lookFirst(), requestBox(), got.changes.map(changeCard), approveBar()] : null,
+    got ? [el("p", { class: "intro", text: standing() }), lastLine(), sentNote(), ...waitingPart(), objections(), lookFirst(), requestBox(), got.changes.map(changeCard), approveBar()] : null,
   ].flat(3).filter((x) => x != null && x !== false));
 }
 
@@ -245,7 +249,7 @@ async function load() {
     if (!problem || !tools.has("desk_changes")) { error = ""; return; }
     const asked = problem, r = await call("desk_changes", { problem });
     if (asked !== problem) return; // another was picked meanwhile
-    got = r; checkPicks(); error = ""; lastRead = Date.now();
+    got = r; checkPicks(); checkDeciding(); error = ""; lastRead = Date.now();
   } catch (e) { error = e.message; }
 }
 
@@ -278,7 +282,7 @@ function followFeed() {
 page.signedIn = () => "Signed in.";
 
 addEventListener("DOMContentLoaded", async () => {
-  page.start = async () => { problems = []; problem = ""; got = null; sending = sent = null; resetApproving(); error = ""; await load(); render(); followFeed(); };
+  page.start = async () => { problems = []; problem = ""; got = null; sending = sent = null; resetApproving(); resetAdmit(); error = ""; await load(); render(); followFeed(); };
   await loadConfig();
   await page.start();
   setInterval(() => { if (document.visibilityState === "visible" && Date.now() - lastRead > (live ? 60000 : 15000)) reread(); }, 5000);

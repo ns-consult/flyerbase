@@ -12,7 +12,7 @@ let approving = { busy: false, error: "", done: "", news: "" };
 
 function resetApproving() { pickedViews.clear(); approving = { busy: false, error: "", done: "", news: "" }; }
 
-const canPick = (c) => !!got.canApprove && tools.has("desk_approve") && !c.approved;
+const canPick = (c) => !!got.canApprove && tools.has("desk_approve") && !c.approved && !c.hold;
 const byTask = (task) => got.changes.find((c) => c.task === task);
 
 // withNeeds is a change and all that it doesn't merge without, of those that

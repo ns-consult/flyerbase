@@ -3815,6 +3815,11 @@ anyone. The pages link to it where the desk has that tool.
   (`held`), and has a button to take the approval back. One that the main branch had in
   a release that was taken back says so first (`takenBack`), with the reason if there
   is one, and waits for a new approval.
+- **Members' changes that wait for the owner's look** (`waiting`) come before all of
+  these, where the problem has them wait. The owner (`canAdmit`) opens each one's files,
+  and then lets it on the branch (`desk_admit`) or turns it down (`desk_reject`), one at a
+  time. The page asks once more first, and again if something new came in on the change
+  meanwhile. Everybody else sees who the change waits for.
 - **A card for each change** says what it does and what it makes true, in the words
   of its spec, who made it, whether it is on the problem's branch, and which
   other changes it can't go out without.
