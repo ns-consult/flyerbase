@@ -389,7 +389,7 @@ func (m *machine) begins() string {
 	m.t.Helper()
 	for {
 		line := m.says()
-		if slices.ContainsFunc([]string{"Cloning ", "This machine doesn't go to sleep ", "At work on ", "The agents may take ", "Starts an agent ", "The agent can work ", "Waits for work. "}, func(s string) bool { return strings.HasPrefix(line, s) }) {
+		if slices.ContainsFunc([]string{"Cloning ", "This takes no changes to make: ", "This machine doesn't go to sleep ", "At work on ", "The agents may take ", "Starts an agent ", "The agent can work ", "Waits for work. "}, func(s string) bool { return strings.HasPrefix(line, s) }) {
 			continue
 		}
 		_, dir, ok := strings.Cut(strings.TrimSuffix(line, "."), "Its agent works in DIR/")
@@ -1226,13 +1226,13 @@ func TestDeskRunRefuses(t *testing.T) {
 		"-dir is required":            {"-problem", "pilot", "--", agent},
 		"-pieces -1: want at least 1": on("pilot", "-pieces", "-1", "--", agent),
 		"-tokens -1: want at least 1": on("pilot", "-tokens", "-1", "--", agent),
-		"-billed is for -agent claude: what the tokens of another agent cost is up to its own command": on("pilot", "-billed", "--", agent),
-		"-every says how often the agents may take -tokens anew: say how many":                         on("pilot", "-every", "24h", "--", agent),
+		"-billed goes with -agent: what the tokens of any other agent cost is up to its own command": on("pilot", "-billed", "--", agent),
+		"-every says how often the agents may take -tokens anew: say how many":                       on("pilot", "-every", "24h", "--", agent),
 		"-every 59m0s: want at least 1h":                                                                               on("pilot", "-tokens", "1000", "-every", "59m", "--", agent),
 		`unexpected argument "x": what to start goes after --`:                                                         on("pilot", "x"),
 		`unexpected argument "y": what to start goes after --`:                                                         {"y"},
-		"say which agent to start: -agent claude, or your agent's own command after --":                                on("pilot"),
-		"-agent codex: want claude, or leave it out and give your agent's own command after --":                        on("pilot", "-agent", "codex", "--", agent),
+		"say which agent to start: -agent claude, -agent antigravity, or your agent's own command after --":            on("pilot"),
+		"-agent codex: want claude or antigravity, or leave it out and give your agent's own command after --":         on("pilot", "-agent", "codex", "--", agent),
 		"-only read,write: want some of judge, attack, split, read, change and tests, with commas between them":        on("pilot", "-only", "read,write", "--", agent),
 		"the agent's command can't be run: exec: \"" + agent + "x\": stat " + agent + "x: no such file or directory":   on("pilot", "--", agent+"x"),
 		"there is no problem nope on this desk that you can see":                                                       on("nope", "--", agent),

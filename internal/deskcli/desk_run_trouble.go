@@ -2,14 +2,12 @@ package deskcli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 )
@@ -28,7 +26,7 @@ const (
 	// it had an attempt. Any other trial may take as long as a piece of work: Claude Code waits
 	// for a plan itself that can be used again soon.
 	trialTime = 2 * time.Minute
-	// firstAnswer is how long Claude Code may be at work before it has the first answer from
+	// firstAnswer is how long an agent may be at work before it has the first answer from
 	// its model. It asks again and again if that is away or nobody is signed in to it any
 	// more, for hours, and nobody else could have its task all that time.
 	firstAnswer = 15 * time.Minute
@@ -149,7 +147,7 @@ func (r *runner) trial(limit time.Duration) (tokens int64, cant error) {
 	if err := os.WriteFile(filepath.Join(dir, briefFile), []byte(trialBrief), 0o600); err != nil {
 		return 0, err
 	}
-	l := logged{Piece: filepath.Base(dir), Session: newSession(r.agent), Began: r.d.now().UTC()}
+	l := logged{Piece: filepath.Base(dir), Session: r.agent.knows.session(), Began: r.d.now().UTC()}
 	if err := r.log(l); err != nil {
 		return 0, err
 	}
@@ -194,7 +192,7 @@ func (r *runner) trial(limit time.Duration) (tokens int64, cant error) {
 	default:
 		return l.Tokens, nil
 	}
-	if more := r.agent.refused(dir) + r.agent.said(dir); more != "" {
+	if more := r.agent.knows.refused(dir) + r.agent.said(dir); more != "" {
 		return l.Tokens, fmt.Errorf("%w.%s", cant, more)
 	}
 	return l.Tokens, cant
@@ -264,15 +262,15 @@ func (r *runner) answers() error {
 		if r.soon.Err() != nil || !unanswered(err) {
 			return err
 		}
-		if r.asksAgain(err) != nil {
+		if r.asksAgain("The desk", err) != nil {
 			return nil
 		}
 	}
 }
 
-// asksAgain waits for a while after the desk didn't answer.
-func (r *runner) asksAgain(why error) error {
-	r.says("The desk doesn't answer, so it gets asked again in %s: %s", held(blindly), printable(why.Error(), false))
+// asksAgain waits for a while after somebody didn't answer.
+func (r *runner) asksAgain(who string, why error) error {
+	r.says("%s doesn't answer, so it gets asked again in %s: %s", who, held(blindly), printable(why.Error(), false))
 	return r.d.sleep(r.soon, blindly)
 }
 
@@ -306,37 +304,6 @@ func (r *runner) until(at time.Time) bool {
 
 // clockTime is a time as a run writes it.
 func clockTime(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
-
-// refused says what Claude Code didn't let an agent do, which can be why it didn't get
-// through with its work.
-func (a agentCommand) refused(dir string) string {
-	if a.model == "" {
-		return ""
-	}
-	type step struct {
-		Tool  string          `json:"tool_name"`
-		Input json.RawMessage `json:"tool_input"`
-	}
-	var denied []step
-	for _, name := range []string{agentOut, againOut} {
-		var out struct {
-			Denied []step `json:"permission_denials"`
-		}
-		if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil && json.Unmarshal(b, &out) == nil {
-			denied = append(denied, out.Denied...)
-		}
-	}
-	n := len(denied)
-	if n == 0 {
-		return ""
-	}
-	last := denied[n-1]
-	var in struct {
-		Command string `json:"command"`
-	}
-	_ = json.Unmarshal(last.Input, &in) // most tools take no command
-	return fmt.Sprintf(" Claude Code didn't let it take %d %s, the last one %s.", n, plural(n, "step", "steps"), inShort(strings.Join(nonEmpty(last.Tool, in.Command), " ")))
-}
 
 // inShort is what an agent said or did as a run repeats it, on one line.
 func inShort(s string) string {

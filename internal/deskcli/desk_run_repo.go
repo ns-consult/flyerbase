@@ -248,16 +248,42 @@ func (r *runner) checkout(to, branch string) (string, error) {
 		}
 	}
 	branch = cmpOr(branch, r.branch)
-	for _, args := range [][]string{
+	gits := [][]string{
 		{"clone", "--quiet", "--no-checkout", "--", r.mirror(), to},
 		{"-C", to, "remote", "set-url", "origin", r.repo},
-		{"-C", to, "checkout", "--quiet", "--detach", "refs/remotes/origin/" + branch},
-	} {
+	}
+	without := r.agent.knows.without()
+	if len(without) > 0 {
+		gits = append(gits,
+			[]string{"-C", to, "config", "core.sparseCheckout", "true"},
+			[]string{"-C", to, "config", "core.sparseCheckoutCone", "false"})
+	}
+	for _, args := range gits {
 		if _, err := r.git(r.now, gitTime, args...); err != nil {
 			return "", err
 		}
 	}
-	return branch, nil
+	if len(without) > 0 {
+		// Git says of these files that they are there and unchanged.
+		if err := leavesOut(to, without); err != nil {
+			return "", err
+		}
+	}
+	_, err := r.git(r.now, gitTime, "-C", to, "checkout", "--quiet", "--detach", "refs/remotes/origin/"+branch)
+	return branch, err
+}
+
+// leavesOut has git not check out what is at the top of a clone under these names.
+func leavesOut(clone string, names []string) error {
+	info := filepath.Join(clone, ".git", "info")
+	if err := os.MkdirAll(info, 0o700); err != nil {
+		return err
+	}
+	all := "/*\n"
+	for _, name := range names {
+		all += "!/" + name + "\n"
+	}
+	return os.WriteFile(filepath.Join(info, "sparse-checkout"), []byte(all), 0o600)
 }
 
 // pushes leaves changes out of the work that this machine takes if an agent couldn't bring
@@ -265,6 +291,12 @@ func (r *runner) checkout(to, branch string) (string, error) {
 // person who names the kinds of work knows better, as when their agents push to a fork.
 func (r *runner) pushes() error {
 	if len(r.only) > 0 {
+		return nil
+	}
+	allButChanges := []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkTests}
+	if why := r.agent.knows.noChanges(); why != "" {
+		r.says("This takes no changes to make: %s makes none so far, since %s.", r.agent.name, why)
+		r.only = allButChanges
 		return nil
 	}
 	what, other, err := "push to", "If git gets there some other way, such as over ssh, say how with -repo. If agents push to a fork", r.triesToPush()
@@ -276,7 +308,7 @@ func (r *runner) pushes() error {
 	}
 	r.says("This takes no changes to make, since no agent could %s %s from here: %s. Once one can, start this again. %s, name the kinds of work that they take with -only.",
 		what, printable(r.repo, false), inShort(err.Error()), other)
-	r.only = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkTests}
+	r.only = allButChanges
 	return nil
 }
 

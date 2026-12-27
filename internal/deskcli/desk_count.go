@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -99,12 +100,16 @@ func (d *deskCLI) session() (claudecode.Session, bool) {
 // printed is what an agent has taken so far by what it printed in this directory, where
 // flyerbase desk run started it for one piece of work. It is 0 if that doesn't say.
 func printed(dir string) int64 {
-	f, err := os.Open(filepath.Join(dir, agentOut))
-	if err != nil {
-		return 0
+	var all []io.Reader
+	for _, name := range outputs(dir) {
+		f, err := os.Open(name)
+		if err != nil {
+			return 0
+		}
+		defer func() { _ = f.Close() }()
+		all = append(all, f, strings.NewReader("\n")) // since the last line can be half written
 	}
-	defer func() { _ = f.Close() }()
-	n, err := antigravity.Spent(f)
+	n, err := antigravity.Spent(io.MultiReader(all...))
 	if err != nil {
 		return 0
 	}

@@ -633,7 +633,7 @@ func TestDeskRunBackgroundRefuses(t *testing.T) {
 		"another's":          {dir: repository, want: "-dir " + repository + ": want a directory that is new or empty, or that flyerbase desk run made"},
 		"without a launchd":  {want: "-background is for a Mac so far: anywhere else have your system start flyerbase desk run, without it"},
 		"with go run":        {want: "-background needs a flyerbase that stays where it is, and go run throws this one away: install it first, with go install"},
-		"for an unknown one": {args: []string{"-agent", "codex"}, want: "-agent codex: want claude, or leave it out and give your agent's own command after --"},
+		"for an unknown one": {args: []string{"-agent", "codex"}, want: "-agent codex: want claude or antigravity, or leave it out and give your agent's own command after --"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, was := *m, program
