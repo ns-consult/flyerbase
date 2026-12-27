@@ -1,0 +1,6 @@
+{{/* Counts page views without cookies (assets/js/fb-count.js). Off unless
+     params.visits is set. */ -}}
+{{ with site.Params.visits -}}
+{{ $js := resources.Get "js/fb-count.js" | minify | fingerprint -}}
+<script src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}" data-endpoint="{{ .endpoint }}" data-site="{{ .site }}" defer></script>
+{{ end -}}

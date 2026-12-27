@@ -94,6 +94,11 @@ params:
     same architecture. Open source.
   github_repo: https://github.com/ns-consult/flyerbase
   privacy_policy: /privacy/
+  # Page views are counted without cookies, by the console (docs/console.md,
+  # "Website visitors"). What it collects is in content/privacy: keep in step.
+  visits:
+    endpoint: https://console.flyer-base.com/count
+    site: flyer-base.com
   github_branch: main
   github_subdir: docs
   copyright:

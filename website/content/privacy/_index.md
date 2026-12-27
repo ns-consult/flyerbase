@@ -3,7 +3,7 @@ title: Privacy policy
 description: What flyer-base.com and the Flyerbase live demo collect, why, and how to have it deleted.
 type: legal
 body_class: fb-landing
-updated: 2026-12-18
+updated: 2026-12-27
 ---
 
 This policy covers the website at `flyer-base.com` and the live demo that runs
@@ -16,8 +16,9 @@ policy does not cover it.
 
 ## The short version
 
-- Reading the website needs no account. We set no advertising or analytics
-  cookies and use no third-party trackers.
+- Reading the website needs no account. We count visits to our pages with a
+  counter we run ourselves. It sets no cookies, and no third party gets the
+  data. We set no advertising cookies and use no third-party trackers.
 - If you sign in to the demo with Google, we receive your name, email address
   and profile picture from Google, and use them only to sign you in and show the
   demo working.
@@ -27,9 +28,28 @@ policy does not cover it.
 
 ## What we collect
 
-**When you browse the site.** Our servers and hosting provider keep standard
-request logs: IP address, browser user agent, the page requested and the time.
-We use them to keep the site running and to investigate abuse.
+**When you browse the site.** Our servers keep a log of requests: the page
+requested, the time and how we answered. Since December 27, 2026 it leaves out
+your IP address and your browser. Lines written before that may hold them until
+they are deleted after 30 days. If a sign-in to the demo fails, our identity
+server may log the IP address it came from. We use the logs to keep the site
+running and to investigate abuse.
+
+**When we count visits.** To learn which pages are read, each page on
+`flyer-base.com` tells our own counter ([GoatCounter](https://www.goatcounter.com),
+open source, on our own servers) its address and title, the website you came
+from, and the width of your screen. The counter also takes your browser's name
+from the request and, if our servers can see your IP address, the country and
+the rough city it belongs to. We cut the address down to its network (the last
+part is removed) before we look either up, and we do that on our own servers
+with a downloaded list of places from [DB-IP](https://db-ip.com).
+
+The counter sets no cookies and stores nothing in your browser. To avoid
+counting you twice, it remembers your browser's name and the shortened address
+for up to 8 hours after your last page, and then forgets them. What it keeps
+are totals, such as how many visitors read a page on a day or came from a
+country or a city. We cannot tell from them who you are or what you read. The
+live demo and the console are not counted.
 
 **When you sign in with Google.** We ask Google for the `openid`, `email` and
 `profile` scopes. Google then tells us your Google account ID, name, email
@@ -53,6 +73,8 @@ information into the demo.
 - To sign you in and issue the Flyerbase tokens the demo displays.
 - To show Flyerbase working: applying access rules to your requests and
   recording them in the demo's event log.
+- To see how many people visit the website, what they read and how they found
+  it.
 - To keep the service secure and fix problems.
 
 We do not use it for advertising or profiling.
@@ -80,8 +102,9 @@ Nobody else. We do not sell personal data.
 
 This is a demo, not a production service. Demo accounts and demo data may be
 reset or deleted at any time without notice, and we delete an account on
-request. Request logs are kept for a limited period for operations and
-security.
+request. Request logs are kept for 30 days, for operations and
+security. Visit totals contain no personal data, and we keep them for as long as
+we run the site.
 
 ## Your choices
 
