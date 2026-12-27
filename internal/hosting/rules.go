@@ -85,7 +85,7 @@ func ParseConfig(raw []byte) (*Config, error) {
 
 // stripFirebaseOnly drops firebase.json hosting keys that describe the
 // deploy rather than routing (public, ignore, site, ...), so a project's
-// existing firebase.json can be used as is.
+// existing firebase.json can be used as is. ParseIgnore reads the ignore list.
 func stripFirebaseOnly(raw json.RawMessage) json.RawMessage {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(raw, &m) != nil {

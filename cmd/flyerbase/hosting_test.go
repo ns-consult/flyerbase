@@ -106,6 +106,31 @@ func TestHostingCLI(t *testing.T) {
 	if out := run("deploy", "www", dir, "-no-release"); !strings.Contains(out, "0 new") || strings.Contains(out, "now serves") {
 		t.Fatalf("upload only: %q", out)
 	}
+
+	// The files that a firebase.json ignores stay here, and a config that can't
+	// be followed deploys nothing.
+	if err := os.Mkdir(filepath.Join(dir, "drafts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write("drafts/next.html", "not yet")
+	if err := os.WriteFile(cfg, []byte(`{"hosting": {"ignore": ["drafts/**"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := run("deploy", "www", dir, "-config", cfg); !strings.Contains(out, "ignore list: 1 files\n") || !strings.Contains(out, ": 1 files, 0 new") {
+		t.Fatalf("deploy with an ignore list: %q", out)
+	}
+	for k, v := range blobs.objs {
+		if strings.Contains(string(v), "not yet") || strings.Contains(string(v), "drafts") {
+			t.Fatalf("an ignored file is in %s", k)
+		}
+	}
+	if err := os.WriteFile(cfg, []byte(`{"hosting": {"ignore": ["!drafts/**"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := len(blobs.objs)
+	if err := hostingCmd([]string{"deploy", "www", dir, "-config", cfg, "-nats", url}, io.Discard, blobs); err == nil || len(blobs.objs) != before {
+		t.Fatalf("an ignore pattern that isn't followed should stop the deploy: %v", err)
+	}
 	if err := hostingCmd([]string{"deploy", "www"}, io.Discard, blobs); err == nil {
 		t.Fatal("missing dir should fail")
 	}

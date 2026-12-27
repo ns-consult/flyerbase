@@ -95,6 +95,14 @@ func (m *Manifest) ID() string {
 // Scan builds the manifest of a directory tree. Hidden files and
 // directories (a leading dot) are left out.
 func Scan(dir string) (*Manifest, map[string]string, error) {
+	m, local, _, err := ScanIgnoring(dir, nil)
+	return m, local, err
+}
+
+// ScanIgnoring is Scan without the files that ig names, and says how many
+// those were.
+func ScanIgnoring(dir string, ig *Ignore) (*Manifest, map[string]string, int, error) {
+	ignored := 0
 	m := &Manifest{Files: map[string]File{}}
 	local := map[string]string{} // URL path -> file on disk
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -110,24 +118,31 @@ func Scan(dir string) (*Manifest, map[string]string, error) {
 		if d.IsDir() || !d.Type().IsRegular() {
 			return nil
 		}
+		rel, _ := filepath.Rel(dir, p)
+		urlPath := "/" + filepath.ToSlash(rel)
+		if ig.match(urlPath) {
+			ignored++
+			return nil
+		}
 		raw, err := readLimited(p)
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, p)
-		urlPath := "/" + filepath.ToSlash(rel)
 		sum := sha256.Sum256(raw)
 		m.Files[urlPath] = File{Hash: hex.EncodeToString(sum[:]), Size: int64(len(raw)), ContentType: contentType(urlPath)}
 		local[urlPath] = p
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	if len(m.Files) == 0 {
-		return nil, nil, fmt.Errorf("%w: %s has no files", ErrInvalid, dir)
+		if ignored > 0 {
+			return nil, nil, ignored, fmt.Errorf("%w: the config's ignore list names every file in %s", ErrInvalid, dir)
+		}
+		return nil, nil, 0, fmt.Errorf("%w: %s has no files", ErrInvalid, dir)
 	}
-	return m, local, nil
+	return m, local, ignored, nil
 }
 
 func readLimited(p string) ([]byte, error) {
