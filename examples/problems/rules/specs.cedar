@@ -26,6 +26,21 @@ when {
   resource.task.problem == resource.problem && resource.task.status == "open"
 };
 
+// Where members' changes wait for the owner's look, members write no tests: the
+// problem's rules may lock those without a person, and other people's agents run them
+// before the owner has looked at anything. The desk still brings a test in a member's
+// name that shows what is wrong with a change: that change waits then.
+@id("spec-held-members-write-none")
+forbid (
+  principal,
+  action == Action::"create",
+  resource is Spec
+)
+when {
+  resource.problem has holdMembers && resource.problem.holdMembers &&
+  resource has writer && resource.writer != resource.problem.owner && !(resource has against)
+};
+
 // An agent drafts a spec, names itself on it, and names the model it ran
 // as its token's revision says, so a lock assistant of another model
 // family can be found for it. For a person, that person must be the

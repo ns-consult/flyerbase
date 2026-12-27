@@ -17,8 +17,8 @@ func TestContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cs) != 23 {
-		t.Fatalf("%d contracts, want 23", len(cs))
+	if len(cs) != 24 {
+		t.Fatalf("%d contracts, want 24", len(cs))
 	}
 	res, err := contract.Compile(cs)
 	if err != nil {
@@ -38,7 +38,7 @@ func TestContracts(t *testing.T) {
 
 	for coll, typ := range map[string]string{
 		"problems": "Problem", "tasks": "Task", "specs": "Spec", "locks": "Lock", "cards": "Card", "attacks": "Attack", "holders": "Holder",
-		"leases": "Lease", "releases": "Release", "handins": "Handin", "verdicts": "Verdict", "rejections": "Rejection", "releaseApprovals": "ReleaseApproval", "holdouts": "Holdout",
+		"leases": "Lease", "releases": "Release", "handins": "Handin", "verdicts": "Verdict", "rejections": "Rejection", "releaseApprovals": "ReleaseApproval", "admissions": "Admission", "holdouts": "Holdout",
 		"holdoutRuns": "HoldoutRun", "summaries": "Summary", "feeds": "Feed", "branches": "Branch", "presence": "Presence", "notes": "Note", "readings": "Reading",
 		"opinions": "Opinion", "splits": "Split",
 	} {

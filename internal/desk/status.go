@@ -81,6 +81,9 @@ const (
 	// NeedsMerge: a hand-in on its locked spec passed the checker, and its
 	// pull request hasn't merged yet.
 	NeedsMerge = "merge-waiting"
+	// NeedsLook: a member's change passed the checker, and stays off the
+	// problem's branch until the problem's owner has looked at it.
+	NeedsLook = "look-waiting"
 	// NeedsReply: an agent asks something about the task, or about the problem
 	// as a whole, and nobody has answered yet.
 	NeedsReply = "question"
@@ -139,6 +142,9 @@ type Status struct {
 	// release takes them to the main one, if it has one: what is merged is on
 	// that branch, and the tasks that a release took further say so (Changes).
 	Branch string `json:"branch,omitempty"`
+	// HoldMembers says that members' changes wait for the owner's yes before they go
+	// on that branch.
+	HoldMembers bool `json:"holdMembers,omitempty"`
 	// Counts are how many tasks are in each state, every state listed, and
 	// NeedYou how many tasks need a person. One that waits for an agent to
 	// write its tests doesn't.
@@ -255,6 +261,10 @@ type TaskStatus struct {
 	// DoneAt is when a verified or merged task was done: when a hand-in on
 	// its locked spec first passed the checker.
 	DoneAt time.Time `json:"doneAt,omitzero"`
+	// Hold is whose work a verified task's change is while it waits for the problem's
+	// owner to let it on the problem's branch, and Admitted their yes to that.
+	Hold     *Hold     `json:"hold,omitempty"`
+	Admitted *Approved `json:"admitted,omitempty"`
 	// Approved is the yes of the problem's owner to a release with the change that
 	// it is done with, and Released where a release took that to the main branch,
 	// where the problem's hand-ins collect on another one first. Held says why none
@@ -464,7 +474,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps, Branch: p.branch, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
+		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps, Branch: p.branch, HoldMembers: p.holdMembers, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
@@ -535,6 +545,11 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	}
 	if p.branch != "" {
 		if b.approved, b.takenBack, err = d.approvals(ctx, p.id); err != nil {
+			return nil, nil, err
+		}
+	}
+	if p.holdMembers {
+		if b.admitted, err = d.admissions(ctx, p.id); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -651,6 +666,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 			if p.branch == "" {
 				ts.Attention = toMerge(ts, p.id)
 			}
+			if ts.Hold = b.hold(p, ts); ts.Hold != nil {
+				ts.Attention = toAdmit(ts, p)
+			}
 		case StateMerged:
 			ts.passing, ts.verdict = passing(ts.SpecHash, handins[id], verdicts)
 			if c := str(t.Data, "released"); c != "" {
@@ -659,7 +677,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		}
 		ts.Split = b.splitOf(p, ts, writes[id])
 		if ts.passing != nil {
-			ts.Approved = b.approved[lastSegment(ts.passing.Path)]
+			ts.Approved, ts.Admitted = b.approved[lastSegment(ts.passing.Path)], b.admitted[lastSegment(ts.passing.Path)]
 			ts.Held = b.held(id, lastSegment(ts.passing.Path))
 		}
 		if ts.State != StateClosed { // what an agent wants to know about that can wait

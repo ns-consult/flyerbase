@@ -418,6 +418,9 @@ type board struct {
 	// their hash. It is only filled in where the rules need it: on a problem where
 	// a new version waits to take the place of a locked one.
 	wrong map[string]bool
+	// admitted are the yeses of the problem's owner to members' changes on that
+	// branch, by the hand-in's id, if those wait for one.
+	admitted map[string]*Approved
 	// branch is what the problem's branch holds, if it has one.
 	branch *Branch
 	// attackers are the agents on a spec's tests right now, by its id, and next

@@ -106,6 +106,7 @@ func TestParseProblem(t *testing.T) {
 		{"no attacks", "spec.lockAfterAttacks is 0: want 1 to 10, or leave it out", func(p *Problem) { p.Spec.LockAfterAttacks = &zero }},
 		{"too many attacks", "spec.lockAfterAttacks is 11", func(p *Problem) { p.Spec.LockAfterAttacks = over(MaxLockAfter) }},
 		{"gaps to close after no attack", "spec.closeGaps says what follows the last of spec.lockAfterAttacks attacks, and that isn't set", func(p *Problem) { p.Spec.LockAfterAttacks = nil }},
+		{"members' changes kept off no branch", "spec.holdMembers keeps members' changes off spec.branch until the owner has looked at them, and there is none", func(p *Problem) { p.Spec.Branch, p.Spec.HoldMembers = "", true }},
 		{"a house agent with a space", "is not an agent's name", func(p *Problem) { p.Spec.HouseAgents = []string{"the planner"} }},
 		{"a house agent with a long name", "is not an agent's name", func(p *Problem) { p.Spec.HouseAgents = []string{strings.Repeat("a", 129)} }},
 		{"a house agent twice", "spec.houseAgents names planner twice", func(p *Problem) { p.Spec.HouseAgents = []string{"planner", "lead", "planner"} }},

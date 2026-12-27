@@ -94,6 +94,10 @@
       "type": "boolean",
       "description": "Sends tests that something got past in the last of those attacks back to their writer once more, and has the rules lock the version that follows without another attack. Unset, they are locked as they are."
     },
+    "holdMembers": {
+      "type": "boolean",
+      "description": "Has members' changes that passed wait for the owner's yes before they go on the branch, where agents start from them. Unset, they go there by themselves, as the owner's do."
+    },
     "visibility": {
       "type": "string",
       "enum": [

@@ -108,6 +108,14 @@ func engine(t *testing.T) *rules.Engine {
 			"owner": "olivia", "title": "Epic with a branch", "branch": "beta",
 			"members": []any{"bob"}, "lockers": []any{"larry"}, "houseAgents": []any{"house"},
 		}, Parents: coll("problems")},
+		// On held, members' changes wait for the owner's look. hh1 passed.
+		uid("Problem", "held"): {Attrs: map[string]any{
+			"owner": "olivia", "title": "Epic with newcomers", "branch": "beta", "holdMembers": true, "lockAfterAttacks": int64(1),
+			"members": []any{"bob"}, "lockers": []any{"larry"}, "houseAgents": []any{"house"},
+		}, Parents: coll("problems")},
+		uid("Task", "ht1"):    {Attrs: map[string]any{"problem": "held", "title": "Task", "contentHash": "c8", "status": "open"}, Parents: coll("tasks")},
+		uid("Spec", "hs1"):    {Attrs: map[string]any{"problem": "held", "task": "ht1", "hash": "hh", "agent": "house"}, Parents: coll("specs")},
+		uid("Handin", "hh1"):  {Attrs: map[string]any{"problem": "held", "task": "ht1", "specHash": "hh", "agent": "house", "patch": "https://github.com/o/r/pull/1", "verified": true}, Parents: coll("handins")},
 		uid("Task", "bt1"):    {Attrs: map[string]any{"problem": "beta", "title": "Task", "contentHash": "c8", "status": "open"}, Parents: coll("tasks")},
 		uid("Task", "bt2"):    {Attrs: map[string]any{"problem": "beta", "title": "Task", "contentHash": "c8", "status": "done"}, Parents: coll("tasks")},
 		uid("Task", "bt3"):    {Attrs: map[string]any{"problem": "beta", "title": "Task", "contentHash": "c8", "status": "done", "released": commit}, Parents: coll("tasks")},
@@ -314,7 +322,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
 		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence", "Note": "notes", "Reading": "readings",
-		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Split": "splits",
+		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Admission": "admissions", "Split": "splits",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -415,6 +423,9 @@ func TestProblems(t *testing.T) {
 		{"nor can the desk that would lock them", desk, update(problem("olivia"), "lockAfterAttacks"), false},
 		{"the owner has the gaps closed that the last attack finds", olivia, update(problem("olivia"), "closeGaps"), true},
 		{"a locker cannot", larry, update(problem("olivia"), "closeGaps"), false},
+		{"the owner has members' changes wait for a yes", olivia, update(problem("olivia"), "holdMembers"), true},
+		{"a member cannot let their own through", bob, update(problem("olivia"), "holdMembers"), false},
+		{"nor can the owner's own agent", agentFor("cc", "olivia", allScopes...), update(problem("olivia"), "holdMembers"), false},
 		{"the owner's own agent cannot", agentFor("cc", "olivia", allScopes...), update(problem("olivia"), "closeGaps"), false},
 		{"nor can the house agent whose tests would be locked without another attack", houseAgent("house", 1), update(problem("olivia"), "closeGaps"), false},
 		{"nor can the desk that would lock them", desk, update(problem("olivia"), "closeGaps"), false},
@@ -620,6 +631,28 @@ func spec(task string, props map[string]any) rules.Ref {
 		p[k] = v
 	}
 	return doc("Spec", "sn", p)
+}
+
+// Where members' changes wait for the owner's look, members write no tests either.
+func TestHeldMembersWriteNoTests(t *testing.T) {
+	by := func(who string, props map[string]any) rules.Ref {
+		p := map[string]any{"problem": "held", "writer": who}
+		maps.Copy(p, props)
+		return spec("ht1", p)
+	}
+	bobs, olivias := agentFor("cc", "bob", allScopes...), agentFor("cc", "olivia", allScopes...)
+	with := func(a caller.Principal, more map[string]any) map[string]any {
+		p := map[string]any{"agent": "cc", "model": a.AgentRev}
+		maps.Copy(p, more)
+		return p
+	}
+	run(t, []check{
+		{"a member writes none", bob, create(by("bob", nil)), false},
+		{"nor does their agent", bobs, create(by("bob", with(bobs, nil))), false},
+		{"the owner does", olivia, create(by("olivia", nil)), true},
+		{"and the owner's agent", olivias, create(by("olivia", with(olivias, nil))), true},
+		{"the desk brings one that shows what is wrong with a change", desk, create(by("bob", with(bobs, map[string]any{"against": "hh1", "adds": "hs1"}))), true},
+	})
 }
 
 func TestSpecs(t *testing.T) {
@@ -1675,6 +1708,51 @@ func back(props map[string]any) rules.Ref {
 	p := map[string]any{"approved": false, "by": nil, "commit": "c0ffee"}
 	maps.Copy(p, props)
 	return approval("", p)
+}
+
+func admission(by string, props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "beta", "task": "bt2", "handin": "bh2", "by": by}
+	maps.Copy(p, props)
+	return doc("Admission", "bh2", p)
+}
+
+func TestAdmissions(t *testing.T) {
+	yes, pub := admission("olivia", nil), admission("olivia", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1"})
+	run(t, []check{
+		{"the owner lets a member's change on the branch", olivia, create(yes), true},
+		{"in their own name", olivia, create(admission("bob", nil)), false},
+		{"a locker cannot", larry, create(admission("larry", nil)), false},
+		{"nor a member", bob, create(admission("bob", nil)), false},
+		{"nor a member in the owner's name", bob, create(yes), false},
+		{"nor an outsider", eve, create(admission("eve", nil)), false},
+		{"nor a visitor", guest, create(yes), false},
+		{"nor the owner's agent", agentFor("cc", "olivia", append(allScopes, "desk", "problems:review")...), create(yes), false},
+		{"nor a house agent", houseAgent("house", 1), create(yes), false},
+		{"nor the desk", desk, create(yes), false},
+		{"nor the checker", checker, create(yes), false},
+		{"what hasn't passed waits for the checker", olivia, create(admission("olivia", map[string]any{"handin": "bh2x"})), false},
+		{"a made-up hand-in does not count", olivia, create(admission("olivia", map[string]any{"handin": "nope"})), false},
+		{"it names the hand-in's task", olivia, create(admission("olivia", map[string]any{"task": "bt1"})), false},
+		{"and its problem", olivia, create(admission("olivia", map[string]any{"problem": "ab"})), false},
+		{"what a release has taken is past that", olivia, create(admission("olivia", map[string]any{"task": "bt3", "handin": "bh3"})), false},
+		{"and a closed task's goes nowhere", olivia, create(admission("olivia", map[string]any{"task": "bt4", "handin": "bh4"})), false},
+		{"a problem without a branch has nowhere to let it", olivia, create(pub), false},
+		{"nobody edits one", olivia, update(yes, "by"), false},
+		{"nobody deletes one", olivia, del(yes), false},
+
+		{"the owner reads it", olivia, get(yes), true},
+		{"a member reads it", bob, get(yes), true},
+		{"a locker who isn't a member reads it", larry, get(yes), true},
+		{"an outsider cannot", eve, get(yes), false},
+		{"a member's agent reads it", agentFor("cc", "bob", "desk"), get(yes), true},
+		{"a house agent reads it", houseAgent("house", 1), get(yes), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(yes), false},
+		{"nor one without a read scope", agentFor("cc", "bob", "problems:handin"), get(yes), false},
+		{"the desk reads it", desk, get(yes), true},
+		{"and the checker", checker, get(yes), true},
+		{"a visitor reads a public problem's", guest, get(pub), true},
+		{"but not a members-only problem's", guest, get(yes), false},
+	})
 }
 
 func TestApprovals(t *testing.T) {

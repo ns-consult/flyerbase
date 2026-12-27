@@ -324,35 +324,34 @@ problems/<problem>/<task>/task.yaml
 problems/<problem>/<task>/tests/...
 ```
 
-Two workflows check every pull request:
+One workflow checks every pull request: **problems check**
+(`.github/workflows/problems.yml`, on `pull_request`). It builds the checker from the
+base branch, takes the spec and its locked tests from the desk, or else from the base
+branch, and checks the pull request's head with `-runner ci -protect 'problems/**'`. The
+job summary shows the gates and the must-pass tests, and a failed gate shows on the pull
+request as an error that names it. Once every gate passed, notices beside the lines point
+out [what to read first](#what-a-reviewer-reads-first). The job has a read-only token and
+no secrets, so a fork's code never sees any, and no cache, so a hand-in can't leave
+anything behind for the next check. Before the hand-in's code runs, the job takes sudo
+and Docker away from the runner's user, so that code can't reach into the checker.
 
-- **problems check** (`.github/workflows/problems.yml`, on `pull_request`)
-  builds the checker from the base branch, takes the spec and its locked tests
-  from the desk, or else from the base branch, and checks the pull request's
-  head with `-runner ci -protect 'problems/**'`. The job summary shows the
-  gates and the must-pass tests, and a failed gate shows on the pull request
-  as an error that names it. Once every gate passed, notices beside the lines
-  point out [what to read first](#what-a-reviewer-reads-first). The job has a
-  read-only token and no secrets, so a fork's code never sees any, and no
-  cache, so a hand-in can't leave anything behind for the next check. Before
-  the hand-in's code runs, the job takes sudo and Docker away from the
-  runner's user, so that code can't reach into the checker.
-- **problems guard** (`.github/workflows/problems-guard.yml`, on
-  `pull_request_target`) fails a hand-in that changes anything in `.github`
-  or `problems/`. A pull request can edit the first workflow but not this
-  one, because GitHub runs a `pull_request_target` workflow as the default
-  branch has it, whatever the pull request's base. It never checks out or
-  runs the pull request's code; it only reads the list of files the pull
-  request changes.
+A pull request without a `Task:` line passes at once.
 
-A pull request without a `Task:` line passes both at once, so both can be
-required checks. A hand-in counts only when both pass on a pull request into
-the default branch. Into any other branch, the check runs that branch's
-copy of the workflow and the checker, which nobody reviewed, so it proves
-nothing. That goes for the [branch](#a-branch-for-what-passed) that a problem's
-finished work collects on as well. What counts there is
-[the platform's checker](#the-platforms-checker), which has the locked tests from the
-desk.
+**It is a help for whoever hands in, and proves nothing by itself.** GitHub runs the
+workflow as the pull request has it, so a hand-in could change it. What counts is [the
+platform's checker](#the-platforms-checker), which runs outside the repository, has the
+locked tests from the desk, and refuses a hand-in that changes anything in `.github` or
+`problems/`, whatever its spec allows. [The job that keeps the
+branch](#keeping-the-branch) goes by that verdict, and looks at the workflows once more
+before each push.
+
+A repository without the platform's checker, where people merge by what CI says, needs a
+check that a pull request can't edit. A workflow on `pull_request_target` runs as the
+default branch has it, and can fail a hand-in that changes `.github` or `problems/` by the
+list of its files, without checking out or running any of its code. In public
+repositories, GitHub [blocks that
+event](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/)
+unless a policy in the repository's Actions settings allows it.
 
 What CI doesn't do yet:
 
@@ -1423,6 +1422,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_status` | Gives a problem's tasks as its map shows them, and [where each agent is](#where-each-agent-is) ([the status feed](#the-status-feed)), to anyone who can read the problem. |
 | `desk_say` | Writes [on a problem's board](#notes-questions-and-answers): a note, a question, an answer, or a message to one of its agents. A yes there can make [an item in parts](#an-item-in-parts). For whoever works on the problem. |
 | `desk_changes` | Lists [what passed and isn't on the main branch yet](#what-a-release-would-bring), with what a person needs to decide about it, to anyone who can read the problem. |
+| `desk_admit` | Lets members' changes on the problem's branch, where they [wait for that](#looking-at-members-changes-first). The problem's owner only, as themselves. |
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_add` | Adds [an item](#adding-an-item) to a problem: what someone wants, in their own words, for an agent or a person to write tests for. |
 | `desk_close` | Takes a task off the desk, or puts a closed one back ([closing a task](#closing-a-task)). People only, as themselves. |
@@ -2112,6 +2112,7 @@ spec:
 | `spec.lockAfterAttacks` | Has the problem's rules [lock its tests without a person](#locks-without-a-person), after this many attacks at most, from 1 to 10. Without it, only people lock them. |
 | `spec.closeGaps` | With `true`, what gets past the tests in the last of those attacks is [closed first](#closing-what-the-last-attack-finds), by a version that nobody attacks. Without it, the tests are locked as they are. |
 | `spec.branch` | The branch of the repository that [what passed collects on](#a-branch-for-what-passed) until a person releases it. Without it, a person merges each pull request into the main branch. |
+| `spec.holdMembers` | With `true`, members' changes [wait for the owner's yes](#looking-at-members-changes-first) before they go on that branch. Without it, they go there by themselves. |
 
 A person opens it, as themselves:
 
@@ -2156,6 +2157,8 @@ ask first, unless you pass `-yes`. The command takes your own token, as `confirm
   desk tells their agent why. That is no attempt at the task. What they handed in
   before stays, and is checked and read like anybody's: [turn it
   down](#turning-a-hand-in-down) if you don't want it.
+- **What a member did can wait for you** before other people's agents start from it:
+  [look at it first](#looking-at-members-changes-first).
 
 ### A token budget
 
@@ -3044,6 +3047,55 @@ The name can't be `main` or `master`. The owner can change it, or drop it, with
 [`desk open`](#opening-a-problem), but not while the branch has changes that no
 release has taken: those would be left there.
 
+#### Looking at members' changes first
+
+Everybody's agents start from the branch, and run what is there on their people's
+machines. The checker says that a change passes its tests, and not that it does nothing
+else. So before you let [members](#who-works-on-a-problem) in whom you don't know, have
+what they do wait until you have looked at it:
+
+```yaml
+spec:
+  branch: beta
+  holdMembers: true
+```
+
+A change that passed then waits if a member made it, with an agent or without, or if a
+member wrote some of [the tests that come along](#the-locked-tests-come-along) with it.
+Those of the owner, their agents and the house agents go on the branch by themselves, as
+before. The task stays `verified`, and the board asks for the owner with `look-waiting`.
+`desk_changes` has such a change under `waiting`, and not among the `changes` that [the
+job](#keeping-the-branch) puts on the branch.
+
+```sh
+flyerbase desk changes -problem roadmap    # what waits, with what is known about it
+flyerbase desk admit -problem roadmap t5   # let it on, once you have read its pull request
+```
+
+- **The yes is the owner's**, signed in as themselves. No agent can give it. In an MCP
+  session it is `desk_admit`, which wants the `view` of each change back that
+  `desk_changes` gave, as [an approval](#approving-a-release) does.
+- **It is for one hand-in**, at the commit that passed. The next one for the same task
+  needs its own.
+- **To say no**, [turn the change down](#turning-a-hand-in-down). That also works after a
+  yes, until a release has the change.
+- **Members write no tests** meanwhile. The problem's [rules](#locks-without-a-person) may
+  lock those without a person, and other people's agents would run them before you have
+  looked at anything. Members make changes, attack tests and read what others did. If
+  their agent objects to a change with [a test](#an-objection-with-a-test), and that
+  becomes one of the task's own, the change that brings it along waits for you.
+- **It is no release.** What is on the branch still takes an approval to get to the main
+  one.
+- **What is on the branch already stays there** when you turn this on.
+- **On GitHub you needn't approve anything.** [GitHub holds back the
+  workflows](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
+  of a pull request from a fork until a maintainer lets them run. The job doesn't wait for
+  those: after your yes, the change is tested together with the others on the job's own
+  branch, where the workflow can only read.
+
+An agent that [reads a change](#another-agent-reads-each-change) sees it before you do,
+and so does whoever tries it.
+
 #### Keeping the branch
 
 `flyerbase problems beta` builds the branch, and keeps a pull request open that
@@ -3252,6 +3304,10 @@ Each change has:
 - who [approved it](#approving-a-release) for the main branch and when (`approved`),
   which other tasks' changes it then still waits for (`waits`), why it can't go out yet
   (`held`), and a `view` that an approval names;
+- whose work it is (`hold`: the `maker`, and the `writers` of its tests), while it [waits
+  for the owner's look](#looking-at-members-changes-first), and that yes (`admitted`).
+  Those that wait are in a list of their own, `waiting`, and `canAdmit` says whether
+  whoever asks may let them on;
 - when the main branch had it in a release that was [taken
   back](#taking-a-release-back) there (`takenBack`): the `commit` that did, when (`at`)
   and the `reason` that its message gives.
@@ -3865,6 +3921,10 @@ task has:
   release](#approving-a-release) with the change that the task is done with: who that
   was (`by`) and when (`at`). It stays there once the change is released. Until then,
   **`held`** says why it can't go out yet, if something holds it back.
+- **`hold`**, on a verified task whose change is a member's and [waits for the owner's
+  look](#looking-at-members-changes-first): the `maker`, and the `writers` of its tests.
+  After the yes it has **`admitted`** instead, with `by` and `at`. The feed itself has
+  the problem's `holdMembers`.
 - **`area`**, the label its spec groups it under, for the map: the locked
   spec's, or the newest spec's while none is locked.
 - **`wants`**, what it [was asked for](#adding-an-item), in the words of whoever
@@ -3949,6 +4009,7 @@ task has:
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says: a writer's turn first. Or its tests went out to be written too often. |
 | `question` | An agent [asks something](#notes-questions-and-answers) about the task, and nobody has answered yet. `note` is the question, by its `id` among the feed's `notes`, and the detail has the beginning of it. |
 | `merge-waiting` | A hand-in passed the checker, and its pull request (`pull`) hasn't merged yet. Not where work collects on [a branch](#a-branch-for-what-passed): there it goes on by itself. `coverage` and `detail` say how much of its new code the tests run, if the verdict does. The fix is to review it, and then to merge it or [turn it down](#turning-a-hand-in-down). `readFirst` has the [places to start with](#what-a-reviewer-reads-first), if the verdict names any, each with a `link` to its line in the diff when the pull request is on github.com. When the task has a `gap`, this names its fakes, so that the review can look for one like them. When [an agent that read it](#another-agent-reads-each-change) objects, it says why, and that comes first. |
+| `look-waiting` | A member's change passed the checker, and stays off the problem's branch until the owner [has looked at it](#looking-at-members-changes-first). `pull`, `readFirst` and `coverage` are as for `merge-waiting`. |
 
 A task that is held or being checked needs nobody, unless an agent asks
 something about it: it waits for its holder or the checker. So does one whose

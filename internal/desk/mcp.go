@@ -157,6 +157,8 @@ const (
 	ToolPublish   = "desk_publish"
 	// The tool that takes a task off the desk again.
 	ToolClose = "desk_close"
+	// The tool that lets a member's change on a problem's branch.
+	ToolAdmit = "desk_admit"
 	// The tool that says who works on a problem.
 	ToolMembers = "desk_members"
 	// The tool that hands out any kind of work: an objection or an item's parts to
@@ -247,6 +249,12 @@ type ApproveIn struct {
 	Problem  string `json:"problem"`
 	Changes  []Seen `json:"changes" jsonschema:"the changes, each with the view of it that you saw; all of them go, or none"`
 	TakeBack bool   `json:"takeBack,omitempty" jsonschema:"take your approval of these back instead, which works until a release has taken them"`
+}
+
+// AdmitIn lets members' changes on a problem's branch.
+type AdmitIn struct {
+	Problem string `json:"problem"`
+	Changes []Seen `json:"changes" jsonschema:"the changes, from waiting in desk_changes, each with the view of it that you saw; all of them go, or none"`
 }
 
 // CloseIn closes a task, or opens a closed one again.
@@ -791,6 +799,19 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 					return nil, Approvals{}, fmt.Errorf("%w: approving a release is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 				}
 				out, err := s.Desk.Approve(ctx, s.as(req), p.ID, in.Problem, in.Changes, in.TakeBack)
+				return nil, out, err
+			})
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolAdmit,
+			Description: "Let changes of members that passed on the branch of a problem you own, as yourself, where the problem has them wait for that. Everybody's agents start from that branch and run what is there, so read each pull request first. desk_changes lists those that wait, under waiting: send the view that it gave. If there is something new to see on one of them, none goes. To say no, turn the change down with desk_reject instead, which also works after a yes."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in AdmitIn) (*mcp.CallToolResult, Admissions, error) {
+				p, err := s.principal(ctx, req)
+				if err != nil {
+					return nil, Admissions{}, err
+				}
+				if p.AuthType != event.AuthUser {
+					return nil, Admissions{}, fmt.Errorf("%w: letting a member's change on the branch is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
+				}
+				out, err := s.Desk.Admit(ctx, s.as(req), p.ID, in.Problem, in.Changes)
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolClose,

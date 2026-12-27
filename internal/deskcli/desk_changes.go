@@ -78,6 +78,15 @@ func (d *deskCLI) printChanges(out desk.Changes) error {
 	case out.Releases && slices.ContainsFunc(out.Changes, func(c desk.Change) bool { return c.Approved == nil }):
 		_, _ = fmt.Fprintf(d.stdout, "\nWhat the problem's owner approves goes to the main branch by itself:\nflyerbase desk approve -problem %s -all\n", printable(out.Problem, false))
 	}
+	if n := len(out.Waiting); n > 0 {
+		them := plural(n, "it", "them")
+		_, _ = fmt.Fprintf(d.stdout, "\n%d more %s passed and %s for the problem's owner to look at %s before %s on %s:\n",
+			n, plural(n, "change", "changes"), plural(n, "waits", "wait"), them, plural(n, "it goes", "they go"), branch)
+		for _, c := range out.Waiting {
+			_, _ = fmt.Fprintln(d.stdout, "\n"+strings.Join(changeLines(c, branch, out.GetsRead, out.At), "\n"))
+		}
+		_, _ = fmt.Fprintf(d.stdout, "\nTo let one on, once you have read it: flyerbase desk admit -problem %s TASK\n", printable(out.Problem, false))
+	}
 	return nil
 }
 
@@ -89,7 +98,12 @@ func changeLines(c desk.Change, branch string, getsRead bool, now time.Time) []s
 	add := func(format string, args ...any) { out = append(out, "  "+fmt.Sprintf(format, args...)) }
 	add("%s, by %s (%s), passed %s ago", printable(c.Pull, false), printable(c.By.Holder, false),
 		printable(strings.Join(nonEmpty(c.By.Seat, c.By.Model), ", "), false), held(now.Sub(c.PassedAt)))
-	if branch != "" && !c.OnBranch {
+	switch h := c.Hold; {
+	case h != nil && h.Maker != "":
+		add("Not on %s: it waits for the problem's owner to look at it, since it is by the member %s.", branch, printable(h.Maker, false))
+	case h != nil:
+		add("Not on %s: it waits for the problem's owner to look at it, since it brings tests by %s.", branch, printable(strings.Join(h.Writers, " and "), false))
+	case branch != "" && !c.OnBranch:
 		add("Not on %s yet.", branch)
 	}
 	if len(c.Needs) > 0 {

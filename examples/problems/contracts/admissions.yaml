@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: admissions }
+spec:
+  owner: problems
+  schema: { ref: schemas/admissions.schema.json, compatibility: backward }
+  storage:
+    collection: admissions
+    entityType: Admission
+    indexes:
+      - [problem, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/admissions.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

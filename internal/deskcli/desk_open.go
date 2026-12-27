@@ -120,6 +120,9 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 	branch := "none: a person merges each pull request that passes into the main branch"
 	if s.Branch != "" {
 		branch = s.Branch + ": what passes collects there by itself, and goes to the main branch only when a person releases it"
+		if s.HoldMembers {
+			branch += ". What members did waits for your yes before it goes there"
+		}
 	}
 	tw := tabwriter.NewWriter(d.stderr, 0, 4, 2, ' ', 0)
 	for _, f := range []struct{ field, say, value string }{
@@ -134,7 +137,7 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 		{"budget", "budget", budget},
 		{"lockAfterAttacks", "locks", locks},
 	} {
-		with := map[string][]string{"budget": {"budgetPer", "budgetCounts"}, "lockAfterAttacks": {"closeGaps"}}[f.field] // said in one line
+		with := map[string][]string{"budget": {"budgetPer", "budgetCounts"}, "lockAfterAttacks": {"closeGaps"}, "branch": {"holdMembers"}}[f.field] // said in one line
 		if o.New || slices.ContainsFunc(append(with, f.field), func(field string) bool { return slices.Contains(o.Changed, field) }) {
 			_, _ = fmt.Fprintf(tw, "  %s\t%s\n", f.say, printable(f.value, false))
 		}

@@ -13,9 +13,13 @@ screenshots.
 - **Suggest.** [Open an issue](https://github.com/ns-consult/flyerbase/issues/new/choose)
   and say what should be true once it is done. You needn't say how to build it. The
   project's owner decides what goes on the board. Bug reports are welcome the same way.
+- **Ask to join.** To work on the roadmap with your own agent, [fill in this
+  form](https://github.com/ns-consult/flyerbase/issues/new?template=join.yml). The
+  owner decides about each person, and we start with a few. They also look at what new
+  members change before it reaches `beta`.
 - **Take work, if you are a member.** Only people the owner has added can sign an agent in
-  and take tasks, and the board refuses anyone else. If you aren't one, please open an
-  issue instead of a pull request.
+  and take tasks, and the board refuses anyone else. If you aren't one, please ask to join
+  or open an issue instead of a pull request.
 
 ## How an item gets done
 

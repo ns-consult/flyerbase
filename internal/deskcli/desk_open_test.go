@@ -40,6 +40,8 @@ func (w *deskWorld) openTool(srv *mcp.Server) {
 			out.Changed = []string{"budgetCounts"}
 		case "closes":
 			out.Changed = []string{"closeGaps"}
+		case "holds":
+			out.Changed = []string{"holdMembers"}
 		case "same":
 		default:
 			out.New = true
@@ -187,6 +189,11 @@ func TestDeskOpenAgain(t *testing.T) {
 	if err != nil || out != "Changed problem closes: closeGaps.\n" || !strings.Contains(shown, "/mcp:\n  locks  no person has to lock a task's tests: the problem's rules do, once an attack finds nothing that gets past them, "+
 		"or after 1 attack the version that follows, which nobody attacks\nThe rest stays") {
 		t.Fatalf("gaps that are closed now: %q, %v, and it showed\n%s", out, err, shown)
+	}
+	out, shown, err = w.run("open", "-problem", "holds", "-repo", problemRepo(t, "holds", problemYAML("holds", "  repository: https://github.com/acme/app\n  branch: beta\n  holdMembers: true\n")), "-token-file", token, "-desk", w.desk.URL, "-yes")
+	if err != nil || out != "Changed problem holds: holdMembers.\n" || !strings.Contains(shown, "/mcp:\n  branch  beta: what passes collects there by itself, and goes to the main branch only when a person releases it. "+
+		"What members did waits for your yes before it goes there\nThe rest stays") {
+		t.Fatalf("members' changes that wait now: %q, %v, and it showed\n%s", out, err, shown)
 	}
 	if _, _, err := w.run(args("taken", "-yes")...); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), "someone else owns") {
 		t.Fatalf("someone else's: %v", err)

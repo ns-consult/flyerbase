@@ -160,6 +160,9 @@ func (p problem) locksOnly(l problems.Loaded) error {
 // drafts says why the problem has no use for tests from c, whatever is in them,
 // if it has none.
 func (p problem) drafts(c Caller) error {
+	if p.holdMembers && c.Person != "" && c.Person != p.owner {
+		return fmt.Errorf("%w: on problem %s, members make changes, attack tests and read what others did, but write no tests: other people's agents run those before its owner has looked at anything", ErrNotAllowed, p.id)
+	}
 	if p.lockAfter == 0 && len(p.lockers) > 0 && !slices.ContainsFunc(p.lockers, func(who string) bool { return who != c.Person }) {
 		return fmt.Errorf("%w: you would be the spec's writer, and you are problem %s's only locker, and nobody locks a spec they wrote; publish it as one of the problem's house agents, or have its owner add a locker", ErrNobodyLocks, p.id)
 	}

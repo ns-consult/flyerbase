@@ -175,7 +175,13 @@ Locking specs, for a problem's lockers:
              one when several have passed. It takes your own token and -desk
              as confirm does
 
-Releasing what passed, for a problem's owner:
+Members' changes and releases, for a problem's owner:
+  admit      -problem P [-yes] TASK...: let the changes that members made for
+             these tasks on the branch that the problem's work collects on,
+             as yourself, where the problem has them wait for that, after
+             showing what each does and asking. Read the pull requests first:
+             everybody's agents start from that branch. To say no, use
+             reject. It takes your own token and -desk as confirm does
   approve    -problem P [-all] [-take-back] [-yes] [TASK...]: approve the
              changes of these tasks for the main branch, or with -all every
              one that waits for that, as yourself, after showing what each
@@ -511,6 +517,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.confirm(rest)
 	case "reject":
 		return d.reject(rest)
+	case "admit":
+		return d.admit(rest)
 	case "approve":
 		return d.approve(rest)
 	case "review":

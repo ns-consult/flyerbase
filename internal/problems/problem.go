@@ -95,6 +95,10 @@ type ProblemSpec struct {
 	// written once more, and locks the version that follows without another one.
 	// Unset, the rules lock them as they are.
 	CloseGaps bool `json:"closeGaps,omitempty"`
+	// HoldMembers has a member's change that passed wait for the owner's yes before
+	// it goes on Branch, where everybody's agents start from it. Unset, it goes
+	// there by itself, as the owner's own and the house agents' do.
+	HoldMembers bool `json:"holdMembers,omitempty"`
 }
 
 var (
@@ -196,6 +200,9 @@ func (p Problem) validate() error {
 		if s.Repository == "" {
 			return errors.New("spec.branch is a branch of the problem's repository, which spec.repository has to name")
 		}
+	}
+	if s.HoldMembers && s.Branch == "" {
+		return errors.New("spec.holdMembers keeps members' changes off spec.branch until the owner has looked at them, and there is none: a person merges each change then anyway")
 	}
 	if err := checkTitle(s.Title); err != nil {
 		return err

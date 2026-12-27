@@ -41,8 +41,8 @@ when {
 
 // The owner edits who takes part, the lease and attempt limits, the token
 // budget and how often it renews, whether its rules lock tests without a person,
-// the branch that its hand-ins collect on, and who may read the problem, never
-// the owner.
+// the branch that its hand-ins collect on, whether members' changes wait for a yes
+// before they get there, and who may read the problem, never the owner.
 @id("problem-update-owner")
 permit (
   principal is User,
@@ -60,7 +60,7 @@ forbid (
 unless {
   context has updateMask &&
   ["title", "description", "members", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer", "budgetCounts",
-   "lockAfterAttacks", "closeGaps", "branch", "visibility"]
+   "lockAfterAttacks", "closeGaps", "branch", "holdMembers", "visibility"]
     .containsAll(context.updateMask)
 };
 
