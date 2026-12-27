@@ -395,18 +395,30 @@ func dataDecode(b []byte, v any) error {
 
 // dataPrint prints v as JSON for people: < and & stay as they are.
 func dataPrint(w io.Writer, v any, indent string) error {
-	enc := json.NewEncoder(w)
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", indent)
-	return enc.Encode(v)
+	if err := enc.Encode(v); err != nil {
+		return err
+	}
+	// The line breaks are the ones between fields: in a text they are escaped by now.
+	_, err := io.WriteString(w, spelled(b.String(), "\n"))
+	return err
 }
 
-// onOneLine spells a path's control characters as JSON does. An id can have a
+// onOneLine is a path without the characters that spelled escapes. An id can have a
 // line break in it, and every document has a line of its own.
-func onOneLine(path string) string {
+func onOneLine(path string) string { return spelled(path, "") }
+
+// spelled escapes what a terminal would act on and nobody would see, but for the
+// characters in keep, as JSON does: control characters and the marks that turn the
+// direction of a text around. Whoever may write a document could change with those
+// what someone else sees of it.
+func spelled(text, keep string) string {
 	var b strings.Builder
-	for _, r := range path {
-		if unicode.IsControl(r) {
+	for _, r := range text {
+		if (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) && !strings.ContainsRune(keep, r) {
 			_, _ = fmt.Fprintf(&b, `\u%04x`, r)
 		} else {
 			_, _ = b.WriteRune(r)

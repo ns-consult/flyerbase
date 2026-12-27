@@ -283,7 +283,9 @@ flyerbase data list -token-file token.txt posts -where 'published == true' -orde
 `get` prints a document's fields as JSON. `list` prints a line for each document
 of a collection: its path, a tab and its fields. With `-json` both print the whole
 document as the API gives it, with its version, times and types, one per line, for
-another program to read. Flags can stand before or after the path.
+another program to read. Control characters and the marks that turn the direction of a
+text around come out as JSON escapes, such as `\u009b`, so that a document can't change
+what your terminal shows. Flags can stand before or after the path.
 
 - **Who asks.** The token is in the file that `-token-file` names, else in
   `$FLYERBASE_TOKEN`. Without either, the request goes out without one. The commands
