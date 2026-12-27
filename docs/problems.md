@@ -3838,8 +3838,8 @@ included on a public one:
   since when. Below that is who wrote them before, and how it went.
 - **Just happened** tells the latest moves in words, who made them and when,
   from the [live feed](#the-live-feed). Each new one sends a dot to its tile.
-  Above them stands what the checker is on: the task, and for a card the run
-  it is on, with a bar. It says so when a card's run stands still for more
+  Above them stands everything that the checker is on: each task, and for a
+  card the run it is on, with a bar. It says so when a card's run stands still for more
   than five minutes.
 - **The map** shows every task as a tile, grouped by area and coloured by
   its state. A tile that changes state pops, and a held task glows.

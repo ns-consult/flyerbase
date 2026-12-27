@@ -68,8 +68,13 @@ async function events(body, on) {
   }
 }
 
-// checkerLine says in words what the checker is on, from the feed's
-// checking, with a bar for a card, whose number of runs is known.
+// checkerOn is all that the checker is on, from the feed or the desk: it tries the tests
+// of more than one item at once. An older feed names only the one it told of last.
+const checkerOn = (x) => x.checks && x.checks.length ? x.checks : x.checking ? [x.checking] : [];
+const checkOf = (x, task) => checkerOn(x).find((c) => c.task === task);
+
+// checkerLine says in words one thing that the checker is on, from the feed's
+// checks, with a bar for a card, whose number of runs is known.
 const STUCK = 5 * 60000; // a card's run takes half a minute
 function checkerLine(c, title) {
   if (!c) return null;
