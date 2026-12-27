@@ -131,7 +131,9 @@ func TestServeAddresses(t *testing.T) {
 			t.Errorf("-addr %s:0: %d %.300q", host, got.status, got.body)
 		}
 	}
-	for _, addr := range []string{"5001", "localhost", "nowhere.invalid:80", "localhost:http9"} {
+	// None of these needs a name server. Where none answers, as in a check's pod, a lookup takes
+	// longer than serveSiteStart waits.
+	for _, addr := range []string{"5001", "localhost", "127.0.0.256:80", "localhost:http9"} {
 		if at, err := serveSiteStart(t, dir, "-addr", addr); err == nil {
 			t.Errorf("-addr %s: it serves at %s", addr, at)
 		}
