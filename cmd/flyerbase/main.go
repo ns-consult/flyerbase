@@ -28,7 +28,7 @@ const usage = `usage: flyerbase <command>
   bench       measure a database's write throughput over the Data API (flyerbase bench writes -h)
   storage     register objects copied into the store (flyerbase storage -h)
   schema      check event schema changes against a base (flyerbase schema diff -h)
-  functions   check an event function against the dispatcher's protocol (flyerbase functions conformance -h)
+  functions   list what functions failed on and send it again, check a function (flyerbase functions -h)
   schedules   list scheduled functions, and start one now (flyerbase schedules -h)
   contract    compile data product contracts into chart values (flyerbase contract -h)
   rules       import Firestore Security Rules as a Cedar ruleset, check rulesets, ask who may do what (flyerbase rules -h)
