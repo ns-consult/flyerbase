@@ -2750,6 +2750,11 @@ wrong fix that they wrote:
 Everyone who can read the board can read it. It leaves out attacks that the caller may not
 read, and it has no patches: those are on the version's card (`desk_card`).
 
+On [the problem page](#the-problem-page), "Why its tests got stronger" in an item's panel tells
+the same story in words, version by version: what got past, what the next version checks because
+of it, and which wrong fixes are caught by now. `?problem=roadmap&task=` with the task's id opens
+the panel.
+
 ### Locks without a person
 
 A task can wait longer for the person who locks its tests than an agent takes

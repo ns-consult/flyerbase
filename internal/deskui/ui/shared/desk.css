@@ -317,3 +317,25 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
   .ghead > :first-child { display: none; }
   .gname { padding-left: 4px; }
 }
+
+/* Why an item's tests got stronger: its versions, one under the other. */
+.panel { min-width: 0; } .panel > .btn { align-self: flex-start; }
+.story, .story > *, .sv > *, .atk > * { min-width: 0; max-width: 100%; }
+.story { display: flex; flex-direction: column; gap: 12px; animation: enter .4s ease-out; }
+.svs { list-style: none; margin: 0; padding: 0; }
+.sv { position: relative; padding: 0 0 18px 20px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 8px; margin-left: 6px; }
+.sv:last-child { border-left-color: transparent; padding-bottom: 0; }
+.sv::before { content: ""; position: absolute; left: -8px; top: 4px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 3px solid var(--panel); }
+.sv.locked::before { background: var(--ok); }
+.svh { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.won { color: var(--ok); font-weight: 600; }
+.atk { background: var(--bg); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.fk details { min-width: 0; max-width: 100%; } .fk pre.code { max-height: 320px; }
+.fks { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.fk { display: flex; flex-direction: column; gap: 1px; padding-left: 10px; border-left: 3px solid #98a2b3; overflow-wrap: anywhere; min-width: 0; }
+.fk.f-ok { border-left-color: var(--ok); } .fk.f-bad { border-left-color: var(--bad); }
+.f-ok .fkn { color: var(--ok); } .f-bad .fkn { color: var(--bad); } .f-wait .fkn { color: var(--muted); }
+.fk .more { color: var(--accent); font-size: 13px; padding: 4px 0; }
+.weak { margin-top: 6px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.story summary { padding: 4px 0; }
+@media (prefers-reduced-motion: reduce) { .story { animation: none; } }
