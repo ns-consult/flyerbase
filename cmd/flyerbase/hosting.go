@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -39,13 +40,16 @@ For deploy, use -channel pr-12 for a preview, and -no-release to upload only.
 -expires 7d makes the preview end by itself that long after the deploy: a whole
 number of d, h, m or s, never for live. Each deploy sets the end anew, without
 -expires to none; release and rollback leave it as it is.
+With -dry-run, deploy only says what it would change on the channel: the files
+that are new, changed or gone, and which rules differ. It uploads and moves
+nothing, and refuses what a deploy refuses.
 Deploying or releasing to a removed channel brings it back. Each move is a
 dev.flyerbase.hosting.v1.released event on FB_{P}_{E}_HOSTING, and each
 removal a dev.flyerbase.hosting.v1.removed. Files go to the env bucket;
 S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set for deploy, release and
 rollback.
 Flags: -nats URL -project P -env E -replicas N -channel C -config FILE -no-release
-       -expires 7d|12h|30m|90s -addr HOST:PORT -s3-endpoint URL -s3-bucket B -s3-region R -json`
+       -dry-run -expires 7d|12h|30m|90s -addr HOST:PORT -s3-endpoint URL -s3-bucket B -s3-region R -json`
 
 // hostingCmd runs the hosting CLI. blobs replaces the S3 store in tests.
 func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
@@ -64,6 +68,7 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	})
 	addr := fs.String("addr", "localhost:5000", "where serve listens")
 	noRelease := fs.Bool("no-release", false, "deploy uploads only and moves no channel")
+	dryRun := fs.Bool("dry-run", false, "deploy only says what it would change, and changes nothing")
 	s3Endpoint := fs.String("s3-endpoint", envOr("FLYERBASE_S3_ENDPOINT", "http://localhost:8333"), "S3-compatible endpoint")
 	s3Bucket := fs.String("s3-bucket", "", "physical bucket (default fb-{project}-{env})")
 	s3Region := fs.String("s3-region", "us-east-1", "S3 region")
@@ -97,6 +102,9 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	if !ok {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
+	}
+	if *dryRun && pos[0] != "deploy" {
+		return fmt.Errorf("-dry-run is for deploy, and %s takes none", pos[0])
 	}
 	var lasts int64 // seconds, 0 without an end
 	if expires != nil {
@@ -146,7 +154,8 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			AccessKey: key, SecretKey: secret})
 	}
 	he := hosting.Env{JS: js, Blobs: blobs, Project: *project, Env: *env, Replicas: *replicas}
-	if pos[0] != "remove" { // which has nothing to remove where there is no stream
+	// remove has nothing to remove where there is no stream, and a dry run makes none.
+	if pos[0] != "remove" && !*dryRun {
 		if err := he.Create(ctx); err != nil {
 			return fmt.Errorf("hosting stream: %w", err)
 		}
@@ -197,12 +206,27 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			return err
 		}
 		m.Config = config
+		var changes *hosting.Changes
+		if *dryRun { // before anything is printed, since it may be refused
+			if changes, err = he.Compare(ctx, site, *channel, m); err != nil {
+				return err
+			}
+			if _, err := endAfter(lasts); err != nil {
+				return err
+			}
+		}
 		if ignored > 0 {
 			to := stdout
 			if *asJSON {
 				to = os.Stderr
 			}
 			_, _ = fmt.Fprintf(to, "left out by the config's ignore list: %d files\n", ignored)
+		}
+		if *dryRun {
+			if *asJSON {
+				return json.NewEncoder(stdout).Encode(changes)
+			}
+			return printChanges(stdout, changes)
 		}
 		id, n, err := he.Upload(ctx, site, m, local)
 		if err != nil {
@@ -302,6 +326,33 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 		}
 		return tw.Flush()
 	}
+}
+
+// printChanges says what a deploy would change, for people.
+func printChanges(w io.Writer, c *hosting.Changes) error {
+	var b strings.Builder
+	if c.Release == "" {
+		_, _ = fmt.Fprintf(&b, "%s/%s serves nothing now:\n", c.Site, c.Channel)
+	} else {
+		_, _ = fmt.Fprintf(&b, "%s/%s compared with release %s:\n", c.Site, c.Channel, c.Release)
+	}
+	for _, files := range []struct {
+		what  string
+		paths []string
+	}{{"new", c.New}, {"changed", c.Changed}, {"gone", c.Gone}} {
+		for _, p := range files.paths {
+			_, _ = fmt.Fprintf(&b, "%s file: %s\n", files.what, onOneLine(p))
+		}
+	}
+	if len(c.Rules) > 0 {
+		_, _ = fmt.Fprintf(&b, "changed rules: %s\n", strings.Join(c.Rules, ", "))
+	}
+	if c.None() {
+		_, _ = b.WriteString("nothing would change\n")
+	}
+	_, _ = fmt.Fprintf(&b, "unchanged files: %d\nNothing was deployed.\n", c.Unchanged)
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // expiresPattern is what -expires takes.
