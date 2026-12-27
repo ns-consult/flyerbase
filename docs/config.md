@@ -47,6 +47,7 @@ Each publish of a set is a revision:
 
 ```sh
 flyerbase config publish web flags.json      # or - for stdin
+flyerbase config publish web flags.json -dry-run   # shows what that would change
 flyerbase config get web
 flyerbase config history web
 flyerbase config rollback web 3f9c2a1b7d04   # republishes it as a new revision
@@ -55,6 +56,36 @@ flyerbase config import template.json        # prints a Remote Config template a
 
 All commands but `import`, which needs no NATS, take `-nats`, `-project`, `-env` and
 `-json`.
+
+### What a change does, before you publish it
+
+With `-dry-run`, `publish` compares the file with the newest revision, prints the
+difference and publishes nothing:
+
+```text
+web compared with revision 3f9c2a1b7d04:
+new flag: banner
+gone flag: summer-sale
+changed flag: page-size
+  variant "many"
+    - 50
+    + 80
+changed condition: "staff"
+  - {"var":"staff"}
+  + {"in":["staff",{"var":"flyerbase.roles"}]}
+  used by: banner, new-checkout
+Nothing was published.
+```
+
+- After `-` is what is published, after `+` what the file has. A side that has nothing
+  there has no line. Values are JSON as `publish` would store them.
+- A shared condition (`$evaluators`) that changed is there with every flag of the file
+  that uses it, also through another condition. The set's own metadata and `$schema` come
+  last.
+- Where `publish` would make no new revision, it says `no change`: the layout, the order
+  of keys, and 1 or 1.0 make no difference.
+- It succeeds whether there are differences or not. A file that `publish` would refuse is
+  refused in the same words. It takes no `-json`.
 
 ## Importing from Remote Config
 
