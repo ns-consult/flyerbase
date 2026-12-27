@@ -270,6 +270,44 @@ byte order, read strongly. As with Firestore's `ListCollectionIds`, rules
 can't grant it: only operators, workloads and callers with the `admin` role
 may list collections, and anyone else gets 403.
 
+## From a terminal
+
+`flyerbase data` prints documents without a program around it:
+
+```sh
+export FLYERBASE_DATA_URL=https://data.example.com
+flyerbase data get -token-file token.txt posts/p1
+flyerbase data list -token-file token.txt posts -where 'published == true' -order-by 'title desc' -limit 10
+```
+
+`get` prints a document's fields as JSON. `list` prints a line for each document
+of a collection: its path, a tab and its fields. With `-json` both print the whole
+document as the API gives it, with its version, times and types, one per line, for
+another program to read. Flags can stand before or after the path.
+
+- **Who asks.** The token is in the file that `-token-file` names, else in
+  `$FLYERBASE_TOKEN`. Without either, the request goes out without one. The commands
+  print what the rules let the token's owner see, so they also show whether your rules do
+  what you meant. The token goes to the API's address and nowhere else, also when that
+  address points to another one, and is never printed. No flag takes the token itself,
+  since other programs on the computer could see it there.
+- **Where.** `-url`, else `$FLYERBASE_DATA_URL`, else `http://localhost:8080`.
+- **Filters.** `-where 'FIELD OP VALUE'` takes a field path and an operator as in
+  [Queries](#queries), and a value in JSON, with spaces between the three:
+  `-where 'title == "Jazz night"'`, `-where 'tags array-contains-any ["a", "b"]'`,
+  ``-where '`zip code` == null'``. Give it several times and a document has to match all of
+  them.
+- **Order.** `-order-by 'FIELD'`, `'FIELD asc'` or `'FIELD desc'`, the first one first.
+- **How many.** `-limit N` prints the first N documents. Without it, `list` prints them
+  all. It asks for at most 100 at a time, because rules can cap a page.
+- **What goes wrong** is on the error output, and the exit status is 1. A missing document
+  "does not exist", and one that the rules keep from you, you "may not read". Both come
+  with the API's status and its own words. A query that makes no sense never reaches the
+  API. When a rule that would let you read documents can't be turned into a filter
+  (see `omittedRules` in [Queries](#queries)), `list` names it.
+
+The commands only read.
+
 ## Search
 
 `POST /v1/search {collection, text, limit, minVersion}` returns the documents
