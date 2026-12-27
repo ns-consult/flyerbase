@@ -335,6 +335,11 @@ the ruleset revision and the reasons. It records references, not attribute
 values, so the log does not become a second copy of user data. Publishing is
 asynchronous, so the log adds no latency to a decision.
 
+While NATS is down, decisions are made as before and at the same speed. The
+service keeps thousands of them for when NATS is back. Those that it has no room
+for are missing from the decision log, and its own log says how many, at most
+every 10 seconds.
+
 ## Shadow and canary rulesets
 
 A candidate ruleset can run next to the live one before it is released
