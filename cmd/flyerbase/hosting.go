@@ -25,14 +25,17 @@ const hostingUsage = `usage: flyerbase hosting [flags] <command>
   deploy <site> <dir>                upload dir as a release and point -channel at it
   release <site> <channel> <release> point a channel at a stored release
   rollback <site> <channel> [release] point a channel back (default: its previous release)
+  remove <site> <channel>            take a preview channel down, never live
   channels <site>                    list channels and the release each serves
-  history <site> <channel>           list a channel's kept moves, oldest first
+  history <site> <channel>           list a channel's kept moves and removals, oldest first
 
 deploy reads -config, a site config or a whole firebase.json, for redirects,
 rewrites and headers. Use -channel pr-12 for a preview, and -no-release to
-upload only. Each move is a dev.flyerbase.hosting.v1.released event on
-FB_{P}_{E}_HOSTING. Files go to the env bucket; S3_ACCESS_KEY_ID and
-S3_SECRET_ACCESS_KEY must be set for deploy, release and rollback.
+upload only. Deploying or releasing to a removed channel brings it back. Each
+move is a dev.flyerbase.hosting.v1.released event on FB_{P}_{E}_HOSTING, and
+each removal a dev.flyerbase.hosting.v1.removed. Files go to the env bucket;
+S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set for deploy, release and
+rollback.
 Flags: -nats URL -project P -env E -replicas N -channel C -config FILE -no-release
        -s3-endpoint URL -s3-bucket B -s3-region R -json`
 
@@ -65,7 +68,7 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	ok := len(pos) > 0
 	if ok {
 		switch n := len(pos); pos[0] {
-		case "deploy", "history":
+		case "deploy", "history", "remove":
 			ok = n == 3
 		case "release":
 			ok = n == 4
@@ -108,8 +111,10 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			AccessKey: key, SecretKey: secret})
 	}
 	he := hosting.Env{JS: js, Blobs: blobs, Project: *project, Env: *env, Replicas: *replicas}
-	if err := he.Create(ctx); err != nil {
-		return fmt.Errorf("hosting stream: %w", err)
+	if pos[0] != "remove" { // which has nothing to remove where there is no stream
+		if err := he.Create(ctx); err != nil {
+			return fmt.Errorf("hosting stream: %w", err)
+		}
 	}
 	origin := event.Origin{Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", *project, *env),
 		AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal}
@@ -180,6 +185,16 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			return err
 		}
 		return printMove(p, pos[2], to)
+	case "remove":
+		r, err := he.Remove(ctx, site, pos[2], origin)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(stdout).Encode(r)
+		}
+		_, err = fmt.Fprintf(stdout, "%s/%s is taken down (it served release %s)\n", site, r.Channel, r.PreviousRelease)
+		return err
 	case "channels":
 		chs, err := he.Channels(ctx, site)
 		if err != nil {
@@ -204,9 +219,11 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			return err
 		}
 		if *asJSON {
-			out := make([]hosting.Released, len(hist))
+			out := make([]any, len(hist))
 			for i, h := range hist {
-				out[i] = h.Released
+				if out[i] = h.Released; h.Removed {
+					out[i] = hosting.Removed{Site: h.Site, Channel: h.Channel, PreviousRelease: h.PreviousRelease}
+				}
 			}
 			return json.NewEncoder(stdout).Encode(out)
 		}
@@ -216,6 +233,9 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			by := h.Event.AuthID
 			if h.RolledBackTo != "" {
 				by += " (rollback)"
+			}
+			if h.Removed {
+				h.Release = "(removed)"
 			}
 			_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%d\n", h.Sequence, h.Release, h.Event.Time.Format(time.RFC3339), by, h.Files)
 		}
