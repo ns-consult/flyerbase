@@ -98,7 +98,7 @@ async function showCode(key, card, attack, fake) {
 
 // fakeRow is a wrong fix that got past a version, or that waits for the checker.
 function fakeRow(f, v, a, number) {
-  const words = wordsOf(a.note, f.name);
+  const words = wordsOf(a.note, f.name), says = f.wrong || words.says; // older attacks have only the note
   const key = a.attack + "/" + f.name, code = storyCode.get(key);
   const by = f.caughtBy && number(f.caughtBy);
   const now = f.then === "waits" ? ["wait", "The checker hasn't tried it yet."] : f.then === "untested" ? ["wait", "The checker couldn't tell what the tests make of it."]
@@ -106,7 +106,7 @@ function fakeRow(f, v, a, number) {
     : f.now === "untested" ? ["wait", "The checker couldn't tell what newer tests make of it."] : v.lockedAt ? ["bad", "Still gets past the locked tests, which is known."] : v.last ? ["bad", "Gets past the newest tests."] : ["wait", "No newer tests were tried on it yet."];
   return el("li", { class: "fk f-" + now[0] },
     el("b", { text: plainName(f.name) }),
-    words.says ? el("span", { text: `"${words.says}"` }) : null,
+    says ? el("span", { text: `"${says}"` }) : null,
     words.kind ? el("span", { class: "muted", text: words.kind === "cheat" ? "A cheat." : "An honest mistake." }) : null,
     el("span", { class: "fkn", text: now[1] }),
     f.now === "caught" && f.detail ? el("span", { class: "muted", text: noticedBy(f.detail) }) : null,
@@ -134,6 +134,7 @@ function changesOf(v, before) {
   const caught = past.filter((f) => f.caughtBy === v.spec).length;
   const sum = [added.length ? count(added.length, "new test") : "", changed.length ? count(changed.length, "test") + " reworked" : "", dropped.length ? count(dropped.length, "test") + " dropped" : ""].filter(Boolean);
   return [
+    v.says ? el("p", { text: `"${v.says}"` }) : null,
     caught ? el("p", { class: "won", text: past.length === 1 ? "Catches the wrong fix that got past the version before." : `Catches ${caught === past.length ? "all" : caught + " of the"} ${past.length} wrong fixes that got past the version before.` }) : null,
     el("p", { text: sum.length ? begin(listed(sum)) + "." : v.shared ? "The same tests, and the code that they share changed." : clauses.length ? "The same tests." : "Nothing in its tests changed." }),
     clauses.length ? keptOpen("clauses/" + v.spec, `What it asks for now (${clauses.length} new or reworded)`, el("ul", { class: "weak" }, clauses.map((c) => el("li", { text: c })))) : null,
@@ -166,5 +167,5 @@ function storyBox(s, t) {
     story.error ? el("div", { class: "banner err", role: "alert", text: named(story.error) }) : null,
     !story.data ? story.error ? null : el("p", { class: "muted", text: "Reading what the board kept…" })
       : [el("p", {}, el("b", { text: storyLine(versions) })),
-        el("p", { class: "muted", text: "An attacker writes fixes that are wrong on purpose. One that gets past shows what the tests miss, and the next version has to catch it. What is in quotes is the attacker's own words." }), el("ol", { class: "svs" }, versions.map(versionPart))])];
+        el("p", { class: "muted", text: "An attacker writes fixes that are wrong on purpose. One that gets past shows what the tests miss, and the next version has to catch it. What is in quotes is the agents' own words." }), el("ol", { class: "svs" }, versions.map(versionPart))])];
 }
