@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -77,14 +78,22 @@ func (m *Message) Check() error {
 	return nil
 }
 
-// Send records a send. Workers deliver it; its receipts carry the
-// returned event's id as messageId.
+// Send records a send. Workers deliver it; its receipts and progress carry
+// the returned event's id as messageId.
 func (e Env) Send(ctx context.Context, m Message, o event.Origin) (string, error) {
 	if err := m.Check(); err != nil {
 		return "", err
 	}
-	ev, err := e.publish(ctx, e.SendSubject(), event.MessageSendRequested, o, m)
+	ev, err := e.newEvent(e.SendSubject(), event.MessageSendRequested, o, m)
 	if err != nil {
+		return "", err
+	}
+	// First, that it isn't finished: once the send is there, a worker may be
+	// through with it before this call goes on.
+	if _, err := e.publish(ctx, e.ProgressSubject(ev.ID), event.MessageProgressed, o, Progress{MessageID: ev.ID}); err != nil {
+		return "", err
+	}
+	if err := e.store(ctx, e.SendSubject(), ev); err != nil {
 		return "", err
 	}
 	return ev.ID, nil
@@ -126,6 +135,15 @@ type Receipt struct {
 	Unregistered bool `json:"unregistered,omitempty"`
 }
 
+// Progress is the data of a progressed event: whether the workers are through
+// with a message.
+type Progress struct {
+	MessageID string `json:"messageId"`
+	Finished  bool   `json:"finished"`
+	// Devices is how many devices have a receipt, once Finished is set.
+	Devices *int `json:"devices,omitempty"`
+}
+
 // Worker delivers sends. Several workers share one durable consumer.
 type Worker struct {
 	Env       Env
@@ -141,19 +159,30 @@ type Worker struct {
 // Consumer is the durable consumer name workers share.
 const Consumer = "messaging-workers"
 
+const (
+	// ackWait is how long a send may show no sign of its worker before another
+	// worker gets it.
+	ackWait = 5 * time.Minute
+	// storeWait is how long a worker that is told to stop still takes to store
+	// what became of a device.
+	storeWait = 5 * time.Second
+)
+
 // Run consumes sends until ctx ends.
 func (w *Worker) Run(ctx context.Context) error {
 	c, err := w.Env.JS.CreateOrUpdateConsumer(ctx, w.Env.MessagesStream(), jetstream.ConsumerConfig{
 		Durable:       Consumer,
 		FilterSubject: w.Env.SendSubject(),
 		AckPolicy:     jetstream.AckExplicitPolicy,
-		AckWait:       5 * time.Minute,
+		AckWait:       ackWait,
 		MaxDeliver:    5,
 	})
 	if err != nil {
 		return err
 	}
-	it, err := c.Messages()
+	// One at a time: a send that waits here behind a slow one would be given
+	// to another worker as well, or lie there after this one has stopped.
+	it, err := c.Messages(jetstream.PullMaxMessages(1))
 	if err != nil {
 		return err
 	}
@@ -176,7 +205,14 @@ func (w *Worker) Run(ctx context.Context) error {
 			_ = m.Term()
 			continue
 		}
-		if err := w.Deliver(ctx, ev.ID, msg); err != nil {
+		done := keep(m)
+		err = w.Deliver(ctx, ev.ID, msg)
+		done()
+		if err != nil && ctx.Err() != nil {
+			_ = m.Nak() // for another worker, at once
+			return ctx.Err()
+		}
+		if err != nil {
 			slog.Error("messaging: send", "message", ev.ID, "err", err)
 			_ = m.NakWithDelay(10 * time.Second)
 			continue
@@ -185,12 +221,47 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 }
 
-// Deliver resolves a message's devices and delivers to each, publishing a
-// receipt per device. It returns an error only when the devices can't be
-// resolved, so the send is retried.
+// keep tells NATS that a worker is at m until done is called, so that a
+// message to many devices isn't given to another worker meanwhile.
+func keep(m jetstream.Msg) (done func()) {
+	stop := make(chan struct{})
+	go func() {
+		t := time.NewTicker(ackWait / 5)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				_ = m.InProgress()
+			case <-stop:
+				return
+			}
+		}
+	}()
+	return func() { close(stop) }
+}
+
+// Deliver resolves a message's devices, delivers to each that has no receipt
+// yet, publishing one per device, and then publishes that the message is
+// finished. A finished message is left alone. It returns an error when it
+// isn't through with the message, so the send is retried: the devices can't be
+// resolved, something can't be stored, or ctx ended.
 func (w *Worker) Deliver(ctx context.Context, messageID string, m Message) error {
+	last, seq, err := w.Env.progress(ctx, messageID)
+	if err != nil {
+		return err
+	}
+	if last != nil && last.Finished {
+		return nil
+	}
+	before, err := w.Env.Receipts(ctx, messageID)
+	if err != nil {
+		return err
+	}
+	through := make(map[string]bool, len(before)) // the devices with a receipt
+	for _, rc := range before {
+		through[rc.TokenID] = true
+	}
 	var ids []string
-	var err error
 	switch {
 	case m.TokenID != "":
 		ids = []string{m.TokenID}
@@ -202,37 +273,80 @@ func (w *Worker) Deliver(ctx context.Context, messageID string, m Message) error
 	if err != nil {
 		return err
 	}
+	ids = slices.DeleteFunc(ids, func(id string) bool { return through[id] })
 	conc := w.Concurrency
 	if conc <= 0 {
 		conc = 16
 	}
 	sem := make(chan struct{}, conc)
-	var wg sync.WaitGroup
+	var (
+		wg     sync.WaitGroup
+		mu     sync.Mutex
+		failed error
+	)
 	for _, id := range ids {
-		wg.Add(1)
 		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Go(func() {
 			defer func() { <-sem }()
-			w.deliverOne(ctx, messageID, id, m)
-		}()
+			ok, err := w.deliverOne(ctx, messageID, id, m)
+			mu.Lock()
+			defer mu.Unlock()
+			if ok {
+				through[id] = true
+			}
+			if failed == nil {
+				failed = err
+			}
+		})
 	}
 	wg.Wait()
-	return nil
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if failed != nil {
+		return failed
+	}
+	devices := len(through)
+	ev, err := w.Env.newEvent(w.Env.ProgressSubject(messageID), event.MessageProgressed, w.origin(), Progress{MessageID: messageID, Finished: true, Devices: &devices})
+	if err != nil {
+		return err
+	}
+	// Unless another worker has finished it since.
+	return w.Env.store(ctx, w.Env.ProgressSubject(messageID), ev, jetstream.WithExpectLastSequencePerSubject(seq))
 }
 
-func (w *Worker) deliverOne(ctx context.Context, messageID, tokenID string, m Message) {
-	o := event.Origin{Source: w.Env.Source, AuthType: event.AuthSystem, AuthID: "flyerbase-messaging", Sensitivity: event.Internal}
+func (w *Worker) origin() event.Origin {
+	return event.Origin{Source: w.Env.Source, AuthType: event.AuthSystem, AuthID: "flyerbase-messaging", Sensitivity: event.Internal}
+}
+
+// deliverOne delivers to one device and stores its receipt. It reports
+// whether the device has one now: a device that is no longer registered gets
+// none, and that is no error. An error means that the device needs another try.
+func (w *Worker) deliverOne(ctx context.Context, messageID, tokenID string, m Message) (bool, error) {
+	o := w.origin()
 	rc := Receipt{MessageID: messageID, TokenID: tokenID}
 	reg, err := w.Env.Token(ctx, tokenID)
-	if errors.Is(err, ErrNotFound) {
+	switch {
+	case errors.Is(err, ErrNotFound):
 		// Unregistered since it joined a topic or user; nothing to do.
-		return
-	}
-	if err == nil {
+		return false, nil
+	case err == nil:
 		rc.Provider, rc.UID = reg.Provider, reg.UID
 		err = w.attempt(ctx, &rc, Delivery{MessageID: messageID, Token: *reg, Message: m})
+		var perm Permanent
+		if err != nil && ctx.Err() != nil && !errors.Is(err, ErrUnregistered) && !errors.As(err, &perm) {
+			return false, ctx.Err() // told to stop, not through with the device
+		}
+	case !errors.Is(err, ErrInvalid):
+		return false, err // the registry can't be read now
 	}
+	// What the push service said is stored even if ctx has ended since, or the
+	// device would get the message again.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeWait)
+	defer cancel()
 	typ := event.MessageDelivered
 	if err != nil {
 		typ = event.MessageFailed
@@ -244,8 +358,9 @@ func (w *Worker) deliverOne(ctx context.Context, messageID, tokenID string, m Me
 		}
 	}
 	if _, err := w.Env.publish(ctx, w.Env.ReceiptSubject(messageID), typ, o, rc); err != nil {
-		slog.Error("messaging: receipt", "message", messageID, "token", tokenID, "err", err)
+		return false, fmt.Errorf("receipt of %s: %w", tokenID, err)
 	}
+	return true, nil
 }
 
 func (w *Worker) attempt(ctx context.Context, rc *Receipt, d Delivery) error {
@@ -320,4 +435,58 @@ func (e Env) Receipts(ctx context.Context, messageID string) ([]Receipt, error) 
 		out = append(out, rc)
 	}
 	return out, nil
+}
+
+// progress reads the last progress of a message and its sequence: nil and 0
+// if there is none.
+func (e Env) progress(ctx context.Context, messageID string) (*Progress, uint64, error) {
+	if !msgIDPattern.MatchString(messageID) {
+		return nil, 0, fmt.Errorf("%w: message id %q", ErrInvalid, messageID)
+	}
+	st, err := e.JS.Stream(ctx, e.MessagesStream())
+	if err != nil {
+		return nil, 0, err
+	}
+	m, err := st.GetLastMsgForSubject(ctx, e.ProgressSubject(messageID))
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	var ev event.Event
+	if err := json.Unmarshal(m.Data, &ev); err != nil {
+		return nil, 0, err
+	}
+	var p Progress
+	if err := json.Unmarshal(ev.Data, &p); err != nil {
+		return nil, 0, err
+	}
+	return &p, m.Sequence, nil
+}
+
+// Status reads a message's progress and its receipts so far. The progress is
+// nil if nobody knows it: no message has the id, or it was sent before
+// progress was kept, or its receipts have begun to age out. If it says
+// finished, every receipt is there.
+func (e Env) Status(ctx context.Context, messageID string) (*Progress, []Receipt, error) {
+	// The progress first: no receipt follows the event that says finished.
+	p, _, err := e.progress(ctx, messageID)
+	if err != nil {
+		return nil, nil, err
+	}
+	rcs, err := e.Receipts(ctx, messageID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if p != nil && p.Finished {
+		devices := map[string]bool{}
+		for _, rc := range rcs {
+			devices[rc.TokenID] = true
+		}
+		if p.Devices == nil || len(devices) < *p.Devices {
+			p = nil
+		}
+	}
+	return p, rcs, nil
 }
