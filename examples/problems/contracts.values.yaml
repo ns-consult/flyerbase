@@ -882,7 +882,7 @@ rules:
         action == Action::"update",
         resource is Feed
       )
-      unless { context has updateMask && ["tasks", "agents", "notes", "checking", "branch"].containsAll(context.updateMask) };
+      unless { context has updateMask && ["tasks", "agents", "notes", "checking", "checks", "branch"].containsAll(context.updateMask) };
 
       // Anyone follows a public problem's feed, signed in or not.
       @id("public-read-feed")

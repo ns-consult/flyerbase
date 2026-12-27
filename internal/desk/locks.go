@@ -157,8 +157,9 @@ type Queue struct {
 	CloseGaps        bool        `json:"closeGaps,omitempty"`
 	Cards            []QueueCard `json:"cards"`
 	// Checking is what the checker is on right now, as the live feed has it:
-	// the card of an unchecked spec, or a hand-in.
-	Checking *Checking `json:"checking,omitempty"`
+	// the card of an unchecked spec, or a hand-in. Checks are all that it is on.
+	Checking *Checking  `json:"checking,omitempty"`
+	Checks   []Checking `json:"checks,omitempty"`
 	// YourLocks is the caller's record as a locker: how many of the
 	// problem's specs they locked, and how many of those let a wrong
 	// hand-in through. Nobody else's is given.
@@ -846,7 +847,7 @@ func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (
 	if err != nil {
 		return Queue{}, err
 	}
-	q.Checking = f.Checking
+	q.Checking, q.Checks = f.Checking, ChecksOf(f.Checking, f.Checks)
 	return q, nil
 }
 

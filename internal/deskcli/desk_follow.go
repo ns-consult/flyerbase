@@ -39,7 +39,7 @@ func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st de
 		t.Attention, t.Turn = ts.Needs()
 		shown[ts.Task] = t
 	}
-	agents, checking := desk.FeedAgents(st.Agents), st.Checking
+	agents, checks := desk.FeedAgents(st.Agents), desk.ChecksOf(st.Checking, st.Checks)
 	if agents == nil {
 		agents = map[string]desk.FeedAgent{}
 	}
@@ -73,9 +73,13 @@ func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st de
 		if err := d.printAgents(agents, f, since); err != nil {
 			return err
 		}
-		if c := f.Checking; c != nil && (checking == nil || !c.Since.Equal(checking.Since)) {
-			checking = c
-			if _, err := fmt.Fprintln(d.stdout, startLine(*c)); err != nil {
+		was := checks
+		checks = desk.ChecksOf(f.Checking, f.Checks)
+		for _, c := range checks {
+			if slices.ContainsFunc(was, func(o desk.Checking) bool { return o.Task == c.Task && o.For == c.For && o.Since.Equal(c.Since) }) {
+				continue
+			}
+			if _, err := fmt.Fprintln(d.stdout, startLine(c)); err != nil {
 				return err
 			}
 		}

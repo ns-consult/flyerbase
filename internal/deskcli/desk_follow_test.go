@@ -23,7 +23,8 @@ type liveFeed struct {
 	opened   chan *http.Request
 	events   chan string
 	id       int
-	checking *desk.Checking // what it says the checker is on
+	checking *desk.Checking // what it says the checker is on, and all of that
+	checks   []desk.Checking
 	notes    *desk.FeedNotes
 }
 
@@ -65,7 +66,7 @@ func (f *liveFeed) connection() *http.Request {
 // says sends the feed as an event of kind snapshot or change.
 func (f *liveFeed) says(kind string, tasks map[string]desk.FeedTask) {
 	f.t.Helper()
-	doc := map[string]any{"path": "feeds/followed", "version": f.id + 1, "data": desk.Feed{Problem: "followed", Tasks: tasks, Checking: f.checking, Notes: f.notes}}
+	doc := map[string]any{"path": "feeds/followed", "version": f.id + 1, "data": desk.Feed{Problem: "followed", Tasks: tasks, Checking: f.checking, Checks: f.checks, Notes: f.notes}}
 	if kind == "snapshot" {
 		doc = map[string]any{"documents": []any{doc}}
 	} else {
@@ -219,7 +220,18 @@ func TestDeskFollow(t *testing.T) {
 	}
 	on(37, desk.Checking{Task: "f3\x1b[2J", For: desk.ForCard, Step: 2, Steps: 3})
 	feed.says("change", is)
-	feed.checking = nil
+	// Of several, each that is new, whichever it told of last.
+	f1, f3, f5 := desk.Checking{Task: "f1", For: desk.ForCard, Step: 1, Steps: 7, Since: at(37), At: at(38)}, *feed.checking, desk.Checking{Task: "f5", For: desk.ForHandin, Since: at(38), At: at(38)}
+	feed.checks = []desk.Checking{f1, f3, f5}
+	feed.says("change", is)
+	for _, want := range []string{clock(at(37)) + "  f1  the checker starts on its card, in 7 runs", clock(at(38)) + "  f5  the checker starts on a hand-in"} {
+		if got := next(); got != want {
+			t.Errorf("printed %q, want %q", got, want)
+		}
+	}
+	feed.checking, feed.checks = &f5, []desk.Checking{f3, f5}
+	feed.says("change", is)
+	feed.checking, feed.checks = nil, nil
 	moves("f4", desk.FeedTask{State: desk.StateLeased, From: desk.StateOpen, By: bob, At: at(39)}, clock(at(39))+"  f4  leased (was open), by bob (person)")
 
 	// The gateway ends each stream when its token lapses. If another command

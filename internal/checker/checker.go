@@ -852,26 +852,31 @@ type checking struct {
 
 // says returns what tells a problem's live feed that the checker is on a
 // task's card or hand-in, and which run of it, from the first call on until
-// checked. The feed has room for one, so of two beside each other it has the one
-// that was told of last.
+// checked.
 func (w *Worker) says(ctx context.Context, problem, task, what string) func(step, steps int) {
 	since := w.now()
 	return func(step, steps int) {
 		w.tells.Lock()
 		defer w.tells.Unlock()
-		c := checking{problem, desk.Checking{Task: task, For: what, Step: step, Steps: steps, Since: since, At: w.now()}}
 		w.offIt(problem, task, what)
-		w.on = append(w.on, c)
-		w.tell(ctx, c)
+		w.on = append(w.on, checking{problem, desk.Checking{Task: task, For: what, Step: step, Steps: steps, Since: since, At: w.now()}})
+		w.feed(ctx, problem, func(ctx context.Context, d *desk.Desk) error {
+			ctx, cancel := context.WithTimeout(ctx, sayWithin)
+			defer cancel()
+			return d.Checking(ctx, problem, w.onNow(problem)...)
+		})
 	}
 }
 
-func (w *Worker) tell(ctx context.Context, c checking) {
-	w.feed(ctx, c.problem, func(ctx context.Context, d *desk.Desk) error {
-		ctx, cancel := context.WithTimeout(ctx, sayWithin)
-		defer cancel()
-		return d.Checking(ctx, c.problem, c.Checking)
-	})
+// onNow is what the checker is on for a problem, what it told of last at the end.
+func (w *Worker) onNow(problem string) []desk.Checking {
+	var out []desk.Checking
+	for _, c := range w.on {
+		if c.problem == problem {
+			out = append(out, c.Checking)
+		}
+	}
+	return out
 }
 
 func (w *Worker) offIt(problem, task, what string) {
@@ -879,19 +884,12 @@ func (w *Worker) offIt(problem, task, what string) {
 }
 
 // checked brings a problem's live feed up to date once the checker is
-// through with what it said it was on, whatever came of it. If it is on something
-// else of that problem's beside it, the feed says that then.
+// through with something that it said it was on, whatever came of it.
 func (w *Worker) checked(ctx context.Context, problem, task, what string) {
 	w.tells.Lock()
 	defer w.tells.Unlock()
 	w.offIt(problem, task, what)
-	w.feed(ctx, problem, func(ctx context.Context, d *desk.Desk) error { return d.Checked(ctx, problem) })
-	for _, c := range slices.Backward(w.on) {
-		if c.problem == problem {
-			w.tell(ctx, c)
-			return
-		}
-	}
+	w.feed(ctx, problem, func(ctx context.Context, d *desk.Desk) error { return d.Checked(ctx, problem, w.onNow(problem)...) })
 }
 
 // idle takes back what a problem's live feed says the checker is on, at a
@@ -900,11 +898,11 @@ func (w *Worker) checked(ctx context.Context, problem, task, what string) {
 func (w *Worker) idle(ctx context.Context, problem string) {
 	w.tells.Lock()
 	defer w.tells.Unlock()
-	if slices.ContainsFunc(w.on, func(c checking) bool { return c.problem == problem }) {
+	if len(w.onNow(problem)) > 0 {
 		return
 	}
 	w.feed(ctx, problem, func(ctx context.Context, d *desk.Desk) error {
-		if f, err := d.Feed(ctx, problem); err != nil || f.Checking == nil {
+		if f, err := d.Feed(ctx, problem); err != nil || f.Checking == nil && len(f.Checks) == 0 {
 			return err
 		}
 		return d.Checked(ctx, problem)

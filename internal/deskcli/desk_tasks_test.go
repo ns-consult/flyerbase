@@ -338,6 +338,11 @@ func TestPrintStatus(t *testing.T) {
 	if out := printed(st); !strings.Contains(out, "\n\nDoing now:\n  t1  the checker, for 1m: its card, run 1 of 3\n\nNeeds a person:\n") {
 		t.Fatalf("while the checker is on t1:\n%s", out)
 	}
+	st.Checks = []desk.Checking{{Task: "t2", For: desk.ForHandin, Since: st.At.Add(-2 * time.Minute), At: st.At}, *st.Checking}
+	if out := printed(st); !strings.Contains(out, "\n\nDoing now:\n  t2  the checker, for 2m: a hand-in\n  t1  the checker, for 1m: its card, run 1 of 3\n\nNeeds a person:\n") {
+		t.Fatalf("while the checker is on both:\n%s", out)
+	}
+	st.Checks = nil
 	st.NeedYou, st.Tasks[0].Attention, st.Tasks[1].Attention = 0, nil, nil
 	if out := printed(st); !strings.HasPrefix(out, "Problem p (P): 2 open.\n") || strings.Contains(out, "Needs a person") || strings.Contains(out, "Waits for an agent") {
 		t.Fatalf("nothing needs a person:\n%s", out)
