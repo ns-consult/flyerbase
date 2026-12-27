@@ -2492,7 +2492,9 @@ newest card on that spec, ready cards first. A card counts only if it ran
 every attack on its spec, and every fake that got past an earlier version of
 it, whether or not somebody attacked this version with that one again. One that
 missed something could hide what that would show, so the spec waits for a card
-that has it all. `earlier` names the fakes that got past the must-pass tests of
+that has it all. The card on a version that [only adds tests](#an-objection-with-a-test)
+to another one doesn't run what that one's card says is caught: the same tests catch
+it in the new version too. `earlier` names the fakes that got past the must-pass tests of
 earlier versions, and says of each whether this version's tests catch it now:
 `caught`, `passes`, or `untested` when its patch no longer applies or builds.
 The checker runs 12 of them at most, those of the newest versions, and any more
@@ -3332,7 +3334,8 @@ flyerbase desk read -problem roadmap -handin t5-1798053720481093655 -objects \
 ```
 
 The checker then writes [a card](#checking-a-spec-before-it-is-locked) on that
-version, as on any other, and says on it what the change does with the tests:
+version, as on any other. It tries again only the wrong fixes that got past the locked
+tests. The card says what the change does with the added ones:
 
 - **The change fails them** (`shown`): some of the added tests run with it and fail,
   each of the two times, or something that worked before no longer does. The

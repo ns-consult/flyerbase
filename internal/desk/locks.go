@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -556,11 +557,10 @@ func gotPast(f problems.FakeCheck) bool {
 	return !f.Untested && (!f.Caught || f.Gate == problems.GateKeepPassing)
 }
 
-// earlierFakes are the fakes that got past the versions of a spec before
-// c's, as their newest cards say, and what c says of each. The same patch is
-// the same fake, whatever its name.
-func (b *board) earlierFakes(c card) []EarlierFake {
-	now := map[string]string{} // patch -> what c says of it
+// becameOf is what a spec's tests make of each fake that its card c ran, by the
+// fake's patch, and of those that it needn't run (stillCaught).
+func (b *board) becameOf(c card) map[string]string {
+	now := b.stillCaught(b.specs[c.spec])
 	for _, f := range c.body.Fakes {
 		switch {
 		case f.Untested:
@@ -571,6 +571,26 @@ func (b *board) earlierFakes(c card) []EarlierFake {
 			now[f.Patch] = EarlierCaught
 		}
 	}
+	return now
+}
+
+// stillCaught has EarlierCaught for each fake, by its patch, that a version of a
+// task's tests catches which the spec only adds to, if it does: that one's tests are
+// all in the spec, as they were.
+func (b *board) stillCaught(spec dataapi.Doc) map[string]string {
+	caught := map[string]string{}
+	if cs := b.cards[str(spec.Data, "adds")]; len(cs) > 0 {
+		caught = b.becameOf(cs[0])
+		maps.DeleteFunc(caught, func(_, now string) bool { return now != EarlierCaught })
+	}
+	return caught
+}
+
+// earlierFakes are the fakes that got past the versions of a spec before
+// c's, as their newest cards say, and what c says of each. The same patch is
+// the same fake, whatever its name.
+func (b *board) earlierFakes(c card) []EarlierFake {
+	now := b.becameOf(c)
 	var out []EarlierFake
 	seen := map[string]bool{}
 	for _, s := range b.before(b.specs[c.spec]) {
