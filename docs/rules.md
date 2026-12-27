@@ -168,6 +168,44 @@ with 1: for somebody, a document, a type or an action that the file or the
 ruleset doesn't know, for data that doesn't fit the schema, for a change that a
 flag can't describe, and for an action that needs more context than this.
 
+### Test your rules from a file
+
+`flyerbase rules test` asks a whole file of such questions, for example before
+every deploy. Each line has the answer that you expect, WHO, the action and WHAT:
+
+```text
+# posts.questions: who may read what was shared
+yes User::bob   get Post::shared
+no  User::carol get Post::shared      # not a reader
+yes User::bob   get "Post::summer party"
+```
+
+A word with a space in it goes in double quotes, as a JSON string. From a word
+that begins with `#`, the rest of the line is a comment. Empty lines are fine.
+
+```sh
+flyerbase rules test -entities data.json rules/ posts.questions
+```
+
+It prints each question that doesn't come out as expected, with its line, what
+you expected and what `rules ask` answers, and a count at the end:
+
+```text
+posts.questions:3: no  User::carol get Post::shared      # not a reader
+  expected no, got yes: "public-read" allows it
+posts.questions:4: yes User::bob   get "Post::summer party"
+  expected yes, got no answer: data.json has no "Post::summer party"
+1 of 3 as expected
+```
+
+A question without an answer counts as failed, also where you expect no: a
+misspelled name would else look like a rule that works. So does a line that isn't
+a question. All questions are asked, and if any failed, the command exits with 1,
+so that it can stop a build. A file without a question is an error too.
+
+A question has no place for the fields of an `update` or the document of a `create`.
+Where the answer depends on them, ask with `rules ask` and its flags.
+
 ## Entities
 
 Callers send references, not Cedar. The engine loads each entity through a
