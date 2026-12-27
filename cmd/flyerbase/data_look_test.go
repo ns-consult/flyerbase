@@ -25,8 +25,9 @@ import (
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
-// These tests run the program itself: this test binary, which is flyerbase when it is
-// started with lookDataEnv.
+// These tests call the command in this process, since starting a program for each of some
+// hundred cases takes long. A few of each kind also run the program itself, and have to come
+// out the same: this test binary, which is flyerbase when it is started with lookDataEnv.
 const lookDataEnv = "FLYERBASE_TEST_LOOK_AT_DATA"
 
 func init() {
@@ -47,8 +48,8 @@ func (r lookDataRun) String() string {
 	return fmt.Sprintf("flyerbase %q exits with %d and prints\n%s%s", r.args, r.exit, r.stdout, r.stderr)
 }
 
-// lookData runs flyerbase with these arguments, and of FLYERBASE_* with only these variables.
-func lookData(t *testing.T, env []string, args ...string) lookDataRun {
+// lookDataProgram starts flyerbase with these arguments, and of FLYERBASE_* with only these variables.
+func lookDataProgram(t *testing.T, env []string, args ...string) lookDataRun {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -69,46 +70,77 @@ func lookData(t *testing.T, env []string, args ...string) lookDataRun {
 	if e := (*exec.ExitError)(nil); err != nil && !errors.As(err, &e) {
 		t.Fatal(err)
 	}
-	r := lookDataRun{args: args, stdout: stdout.String(), stderr: stderr.String(), exit: cmd.ProcessState.ExitCode()}
+	return lookDataRun{args: args, stdout: stdout.String(), stderr: stderr.String(), exit: cmd.ProcessState.ExitCode()}.quiet(t)
+}
+
+// quiet wants nothing on the error output of a command that went well.
+func (r lookDataRun) quiet(t *testing.T) lookDataRun {
+	t.Helper()
 	if r.exit == 0 && r.stderr != "" {
 		t.Errorf("nothing went wrong, and still something is on the error output: %.2000v", r)
 	}
 	return r
 }
 
-var lookDataHere sync.Mutex
-
-// lookDataAgain runs the same once more, in this process, so that a coverage profile shows
-// which lines of the command the tests run. It has to print the same.
-func lookDataAgain(t *testing.T, r lookDataRun, env []string) {
+// lookData does what the program does with these arguments, and of FLYERBASE_* with only these
+// variables. It changes what the whole process has, so no test that calls it is parallel.
+func lookData(t *testing.T, env []string, args ...string) lookDataRun {
 	t.Helper()
-	if r.exit != 0 {
-		return
+	if len(args) == 0 || args[0] != "data" {
+		t.Fatalf("flyerbase %q isn't the data command", args)
 	}
-	lookDataHere.Lock()
-	defer lookDataHere.Unlock()
-	out, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
-	if err != nil {
-		t.Fatal(err)
+	for _, kv := range os.Environ() {
+		if k, v, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "FLYERBASE_") {
+			_ = os.Unsetenv(k)
+			defer func() { _ = os.Setenv(k, v) }()
+		}
 	}
-	defer func() { _ = out.Close() }()
-	args, stdout := os.Args, os.Stdout
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
 		_ = os.Setenv(k, v)
 		defer func() { _ = os.Unsetenv(k) }()
 	}
-	func() {
-		defer func() {
-			os.Args, os.Stdout = args, stdout
-			_ = recover() // the testing package makes os.Exit(0) panic here
-		}()
-		os.Args, os.Stdout = append([]string{"flyerbase"}, r.args...), out
-		main()
-	}()
-	if again, err := os.ReadFile(out.Name()); err != nil || string(again) != r.stdout {
-		t.Errorf("a second time, it prints\n%s%v: %v", again, err, r)
+	// These stand in for the program's own outputs, so that whatever is printed past the two
+	// writers is seen too.
+	dir := t.TempDir()
+	var files [2]*os.File
+	for i := range files {
+		f, err := os.Create(filepath.Join(dir, fmt.Sprint(i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		files[i] = f
 	}
+	r := lookDataRun{args: args}
+	func() {
+		stdout, stderr := os.Stdout, os.Stderr
+		defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+		os.Stdout, os.Stderr = files[0], files[1]
+		if err := dataCmd(slices.Clone(args[1:]), os.Stdout, os.Stderr); err != nil { // as in main
+			_, _ = fmt.Fprintln(os.Stderr, "flyerbase data:", err)
+			r.exit = 1
+		}
+	}()
+	http.DefaultTransport.(*http.Transport).CloseIdleConnections() // as when a program ends
+	for i, to := range []*string{&r.stdout, &r.stderr} {
+		b, err := os.ReadFile(files[i].Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		*to = string(b)
+	}
+	return r.quiet(t)
+}
+
+// lookDataBoth is lookData, and wants the program itself to come out the same.
+func lookDataBoth(t *testing.T, env []string, args ...string) lookDataRun {
+	t.Helper()
+	r := lookData(t, env, args...)
+	if p := lookDataProgram(t, env, args...); p.exit != r.exit || p.stdout != r.stdout || p.stderr != r.stderr {
+		t.Errorf("as a program of its own, %.2000v\nand called in this process, %.2000v", p, r)
+	}
+	return r
 }
 
 // lookDataWord makes up a word, another one at each call.
@@ -427,7 +459,6 @@ func lookDataSplit(asJSON bool) [][]string {
 }
 
 func TestLookAtDataGet(t *testing.T) {
-	t.Parallel()
 	coll := lookDataWord("")
 	docs := []map[string]any{lookDataDoc(coll+"/"+lookDataWord(""), map[string]any{})}
 	for _, id := range []string{lookDataWord("P-"), lookDataWord("a b"), lookDataWord("50%25"), lookDataWord("q?x=1&y#"), lookDataWord("naïve+")} {
@@ -442,7 +473,11 @@ func TestLookAtDataGet(t *testing.T) {
 	for i, d := range docs {
 		api.set(func() { api.indent = i%2 == 0 })
 		for _, asJSON := range []bool{false, true} {
-			r := lookData(t, api.env(), lookDataFlags("get", d["path"].(string), lookDataSplit(asJSON)...)...)
+			run := lookData
+			if i < 2 {
+				run = lookDataBoth
+			}
+			r := run(t, api.env(), lookDataFlags("get", d["path"].(string), lookDataSplit(asJSON)...)...)
 			if r.exit != 0 {
 				t.Fatalf("want the document: %v", r)
 			}
@@ -453,11 +488,10 @@ func TestLookAtDataGet(t *testing.T) {
 			if got := lookDataObject(t, r, r.stdout); !reflect.DeepEqual(any(got), want) {
 				t.Fatalf("want %v: %v", want, r)
 			}
-			lookDataAgain(t, r, api.env())
 		}
 	}
-	if n := api.asked(); n != 4*len(docs) {
-		t.Errorf("%d requests for %d documents, each read four times", n, len(docs))
+	if n := api.asked(); n != 2*len(docs)+2*2 {
+		t.Errorf("%d requests for %d documents, each read twice and two of them four times", n, len(docs))
 	}
 }
 
@@ -528,7 +562,6 @@ func (s *lookDataShop) pick(right func(d map[string]any) bool, by func(a, b map[
 }
 
 func TestLookAtDataList(t *testing.T) {
-	t.Parallel()
 	s := newLookDataShop()
 	api := newLookDataAPI(t, lookDataWord("tok."), append(s.others(), s.docs...)...)
 	all := func(map[string]any) bool { return true }
@@ -645,10 +678,12 @@ func TestLookAtDataList(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			for _, asJSON := range []bool{false, true} {
 				api.expects(c.most)
-				r := lookData(t, api.env(), lookDataFlags("list", s.coll, append(lookDataSplit(asJSON), c.flags...)...)...)
+				run := lookData
+				if c.name == "two filters" { // which has no limit, so that the API counts nothing
+					run = lookDataBoth
+				}
+				r := run(t, api.env(), lookDataFlags("list", s.coll, append(lookDataSplit(asJSON), c.flags...)...)...)
 				lookDataList(t, r, asJSON, c.want)
-				api.expects(c.most)
-				lookDataAgain(t, r, api.env())
 			}
 		})
 	}
@@ -656,7 +691,6 @@ func TestLookAtDataList(t *testing.T) {
 
 // Names of fields need no backticks where docs/data-api.md says so, and a value can be any JSON.
 func TestLookAtDataFieldNames(t *testing.T) {
-	t.Parallel()
 	coll := lookDataWord("")
 	upper := strings.ToUpper(lookDataWord(""))
 	names := []string{lookDataWord("a") + "At", upper, lookDataWord("") + "_" + lookDataWord(""), lookDataWord("") + "-" + lookDataWord(""), lookDataWord("") + fmt.Sprint(rand.IntN(100)),
@@ -706,7 +740,6 @@ func TestLookAtDataFieldNames(t *testing.T) {
 // The first order goes first, also where the collection stands between the two, and so do all
 // filters count.
 func TestLookAtDataFlagsOnBothSides(t *testing.T) {
-	t.Parallel()
 	coll, one, two := lookDataWord(""), lookDataWord("a"), lookDataWord("b")
 	var docs []map[string]any
 	for i := range 12 {
@@ -728,9 +761,8 @@ func lookDataNumber(number string) *regexp.Regexp {
 
 // A number is what it is, to the last digit, on the way to the API and back.
 func TestLookAtDataKeepsNumbers(t *testing.T) {
-	t.Parallel()
 	coll, id, field := lookDataWord(""), lookDataWord(""), lookDataWord("n")
-	for _, number := range []string{fmt.Sprintf("9007199254%06d", 740993+2*rand.IntN(1000)), fmt.Sprintf("-90071992547%05d", 1+2*rand.IntN(40000)), "1234567890123456789", "0.1234567890123456",
+	for _, number := range []string{fmt.Sprintf("9007199254%06d", 740995+2*rand.IntN(1000)), fmt.Sprintf("-90071992547%05d", 1+2*rand.IntN(40000)), "1234567890123456789", "0.1234567890123456",
 		"18446744073709551615", fmt.Sprintf("0.12345678901234567%04d", 1+2*rand.IntN(5000)), "-3.1400", "12345678901234567890123.50"} {
 		api := newLookDataAPI(t, lookDataWord("tok."))
 		doc := fmt.Sprintf(`{"path":%q,"data":{%q:%s,"in":{"side":[%s]}},"version":9007199254740993}`, coll+"/"+id, field, number, number)
@@ -767,7 +799,6 @@ func TestLookAtDataKeepsNumbers(t *testing.T) {
 
 // The API gives pages. A list goes on until it has all that was asked for.
 func TestLookAtDataListGoesOn(t *testing.T) {
-	t.Parallel()
 	coll, field := lookDataWord(""), lookDataWord("")
 	var docs []map[string]any
 	for i := range 2*query.MaxLimit + 1 + rand.IntN(300) {
@@ -786,7 +817,7 @@ func TestLookAtDataListGoesOn(t *testing.T) {
 	slices.Reverse(turned)
 	api := newLookDataAPI(t, lookDataWord("tok."), docs...)
 	list(api, docs)
-	lookDataAgain(t, lookData(t, api.env(), "data", "list", coll), api.env())
+	lookDataBoth(t, api.env(), "data", "list", coll)
 	list(api, turned, []string{"-order-by", field + " desc"})
 	some := query.DefaultLimit + 1 + rand.IntN(800)
 	list(api, docs[:some], []string{"-limit", fmt.Sprint(some)})
@@ -918,7 +949,6 @@ func TestLookAtDataListGoesOn(t *testing.T) {
 
 // Whatever the API refuses, the command says what it was, and never the token.
 func TestLookAtDataSaysWhatTheAPIAnswered(t *testing.T) {
-	t.Parallel()
 	coll, id := lookDataWord(""), lookDataWord("")
 	path := coll + "/" + id
 	token := lookDataWord("eyJ") + "." + lookDataWord("") + "-" + lookDataWord("_")
@@ -984,9 +1014,13 @@ func TestLookAtDataSaysWhatTheAPIAnswered(t *testing.T) {
 				if args[0] == "list" {
 					want = c.list
 				}
+				run := lookData
+				if c.name == "missing" || c.name == "a refusal that names the token" || c.name == "null" {
+					run = lookDataBoth
+				}
 				for _, r := range []lookDataRun{
-					lookData(t, api.env(), append([]string{"data"}, args...)...),
-					lookData(t, []string{"FLYERBASE_DATA_URL=" + api.URL}, append([]string{"data", args[0], "-token-file", file}, args[1:]...)...),
+					run(t, api.env(), append([]string{"data"}, args...)...),
+					run(t, []string{"FLYERBASE_DATA_URL=" + api.URL}, append([]string{"data", args[0], "-token-file", file}, args[1:]...)...),
 				} {
 					if r.exit != 1 || r.stdout != "" || r.stderr == "" {
 						t.Errorf("the API answers %d %s, so want an error that exits with 1, and nothing on the standard output: %v", c.status, c.body, r)
@@ -1016,7 +1050,6 @@ func TestLookAtDataSaysWhatTheAPIAnswered(t *testing.T) {
 
 // The token comes from a file or the environment, and goes to the API and nowhere else.
 func TestLookAtDataToken(t *testing.T) {
-	t.Parallel()
 	doc := lookDataDoc(lookDataWord("")+"/"+lookDataWord(""), lookDataAnything())
 	path := doc["path"].(string)
 	coll, _, _ := strings.Cut(path, "/")
@@ -1056,6 +1089,11 @@ func TestLookAtDataToken(t *testing.T) {
 	ask(fromFile, inEnv, []string{"-token-file", file})
 	// Without a token, the API sees somebody who isn't signed in.
 	ask("", nil)
+	// The program itself reads the same variables and the same file.
+	both := newLookDataAPI(t, fromFile, doc)
+	lookDataBoth(t, append(both.env(), inEnv...), "data", "get", path, "-token-file", file)
+	both = newLookDataAPI(t, "", doc)
+	lookDataBoth(t, both.env(), "data", "list", coll)
 
 	// A token that can't be read isn't the same as none: then the API isn't asked.
 	api := newLookDataAPI(t, fromEnv, doc)
@@ -1093,7 +1131,6 @@ func TestLookAtDataToken(t *testing.T) {
 
 // Without an address, the API is the one on this computer.
 func TestLookAtDataHere(t *testing.T) {
-	t.Parallel()
 	doc := lookDataDoc(lookDataWord("")+"/"+lookDataWord(""), lookDataAnything())
 	path := doc["path"].(string)
 	coll, _, _ := strings.Cut(path, "/")
@@ -1112,7 +1149,7 @@ func TestLookAtDataHere(t *testing.T) {
 	api.Start()
 	t.Cleanup(api.Close)
 	env := []string{"FLYERBASE_TOKEN=" + api.token}
-	lookDataList(t, lookData(t, env, "data", "list", coll), false, []map[string]any{doc})
+	lookDataList(t, lookDataBoth(t, env, "data", "list", coll), false, []map[string]any{doc})
 	if r := lookData(t, env, "data", "get", path); r.exit != 0 || !reflect.DeepEqual(any(lookDataObject(t, r, r.stdout)), doc["data"]) {
 		t.Errorf("want the document: %v", r)
 	}
@@ -1120,7 +1157,6 @@ func TestLookAtDataHere(t *testing.T) {
 
 // What the command doesn't understand it doesn't ask, and there is nothing that it could write.
 func TestLookAtDataRefuses(t *testing.T) {
-	t.Parallel()
 	coll := lookDataWord("")
 	doc := lookDataDoc(coll+"/"+lookDataWord(""), map[string]any{"published": true, "title": "a"})
 	path := doc["path"].(string)
@@ -1163,8 +1199,12 @@ func TestLookAtDataRefuses(t *testing.T) {
 	for _, command := range []string{"patch", "put", "rm", "add", "write", "remove", "del", "post", "import", "merge", "GET"} {
 		bad = append(bad, []string{"data", command, path}, []string{"data", command, path, `{"title": "b"}`})
 	}
-	for _, args := range bad {
-		if r := lookData(t, api.env(), args...); r.exit != 1 || r.stdout != "" || r.stderr == "" {
+	for i, args := range bad {
+		run := lookData
+		if i%40 == 0 {
+			run = lookDataBoth
+		}
+		if r := run(t, api.env(), args...); r.exit != 1 || r.stdout != "" || r.stderr == "" {
 			t.Errorf("want an error that exits with 1, and nothing on the standard output: %v", r)
 		}
 		if n := api.asked(); n != asked {
@@ -1191,7 +1231,11 @@ func TestLookAtDataRefuses(t *testing.T) {
 			api.Close()
 		}
 		for _, args := range [][]string{{"get", path}, {"list", coll}, {"list", coll, "-json"}} {
-			for _, r := range []lookDataRun{lookData(t, api.env(), append([]string{"data"}, args...)...),
+			run := lookData
+			if !there && args[0] == "get" {
+				run = lookDataBoth
+			}
+			for _, r := range []lookDataRun{run(t, api.env(), append([]string{"data"}, args...)...),
 				lookData(t, nil, append([]string{"data", args[0], "-url", api.URL, "-token-file", file}, args[1:]...)...)} {
 				if r.exit != 1 || r.stdout != "" || !strings.Contains(r.stderr, api.Listener.Addr().String()) || strings.Contains(r.stderr, api.token) {
 					t.Errorf("the API isn't there, so want an error with its address and without the token: %v", r)
@@ -1216,7 +1260,7 @@ func TestLookAtDataDemo(t *testing.T) {
 	})
 	var wrong []string
 	show := func(line string, exit int, words []string, args ...string) {
-		r := lookData(t, api.env(), args...)
+		r := lookDataBoth(t, api.env(), args...)
 		said := r.stderr
 		if lines := strings.Split(said, "\n"); len(lines) > 3 {
 			said = strings.Join(lines[:2], "\n") + "\n...\n" // the usage, before there is such a command
