@@ -161,6 +161,8 @@ yes. Tell them that:
   repository, and tests that you write are published under it too;
 - you sign your commits off as them, which says that they have the right to
   give that work under the repository's licence;
+- their name and email address, as git has them, are in those commits, and
+  anyone can read them there for good if the repository is public;
 - you spend their own plan's tokens, on one piece of work after another,
   until they say stop or there has been none for a while;
 - the problem's page shows what you do there, or did last, when you were last
