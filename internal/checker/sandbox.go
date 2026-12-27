@@ -164,23 +164,37 @@ type Sandbox struct {
 	AtOnce int
 
 	kept kept
-	// places has one of these for each pod at work, and room for no more.
-	places struct {
-		once  sync.Once
-		taken chan struct{}
-	}
+	// places are those of the pods at work, and builds that of the one that compiles a
+	// base: what comes of that may be all that the next check needs.
+	places, builds line
+	// turns counts the spec checks (turnOf).
+	turns atomic.Int64
 }
 
-// place waits until one more pod may be at work, and done is to be called once it is through.
-// Whoever has waited longest is the next one.
-func (s *Sandbox) place(ctx context.Context) (done func(), err error) {
-	s.places.once.Do(func() { s.places.taken = make(chan struct{}, max(1, s.AtOnce)) })
-	select {
-	case s.places.taken <- struct{}{}:
-		return func() { <-s.places.taken }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
+// first is the turn of what goes before the runs of any spec check: those of a hand-in,
+// and the build that a check begins with, since others may wait for it as well.
+const first = 0
+
+// turnOf is a spec check's turn for its run on the base, behind all that began before it: of
+// two at the same time the first is hardly slower than alone, and the other one gets the
+// places that it leaves. Its fakes have the turn after that, as the run on the base takes
+// longest. The check of tests that an agent brought against a change goes with the hand-ins.
+func (s *Sandbox) turnOf(j SpecJob) int64 {
+	if j.Against != nil {
+		return first
 	}
+	return first + 2*s.turns.Add(1)
+}
+
+// together is how many of a spec check's runs begin at the same time: if there may be
+// several pods, all of them do, and then wait for their places (send). If only as many did
+// as there are places, the next check would get each one that is over before this one asks
+// for it again.
+func (s *Sandbox) together(runs int) int {
+	if s.AtOnce > 1 {
+		return runs
+	}
+	return 1
 }
 
 // Run implements Runner.
@@ -197,7 +211,7 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("spec: %w", err)
 	}
-	b := specBase{commit: r.Base, pack: pack, files: files, spec: specFile}
+	b := specBase{commit: r.Base, pack: pack, files: files, spec: specFile, turn: first}
 	var done func()
 	b.built, done = s.kept.take()
 	defer done()
@@ -250,9 +264,11 @@ func (s *Sandbox) holdout(ctx context.Context, j Job, b specBase, patch []byte, 
 		return &problems.HoldoutError{Err: fmt.Errorf("%w: holdout: %w", problems.ErrSpec, err)}
 	}
 	maps.Copy(files, b.files)
+	hidden := b
+	hidden.files = files
 	req := request{Phase: PhaseHoldout, Base: b.commit, Spec: b.spec, Holdout: holdoutFile, Protected: j.Protected}
 	res, err := again(ctx, func() (response, error) {
-		return s.call(ctx, j.Spec.Timeout, req, b.pack, patch, files, b.built)
+		return s.call(ctx, j.Spec.Timeout, req, hidden, patch)
 	})
 	if err != nil {
 		why, err := s.blame(ctx, j.Spec, b, err)
@@ -272,7 +288,7 @@ func (s *Sandbox) holdout(ctx context.Context, j Job, b specBase, patch []byte, 
 // coverage runs the tests of a hand-in that passed once more, in a pod of
 // their own, and says how much of its new code they run.
 func (s *Sandbox) coverage(ctx context.Context, spec problems.Loaded, b specBase, patch []byte) (*problems.CoverageReport, error) {
-	res, err := s.call(ctx, spec.Timeout, request{Phase: PhaseCoverage, Base: b.commit, Spec: b.spec}, b.pack, patch, b.files, b.built)
+	res, err := s.call(ctx, spec.Timeout, request{Phase: PhaseCoverage, Base: b.commit, Spec: b.spec}, b, patch)
 	return res.Coverage, err
 }
 
@@ -283,7 +299,7 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 	r := problems.Resolved{Base: b.commit, Patch: patch}
 	res, err := again(ctx, func() (response, error) {
 		// The must-pass tests run by themselves, and then with all others.
-		return s.call(ctx, 2*spec.Timeout, req, b.pack, patch, b.files, b.built)
+		return s.call(ctx, 2*spec.Timeout, req, b, patch)
 	})
 	if err != nil {
 		why, err := s.blame(ctx, spec, b, err)
@@ -307,7 +323,7 @@ func (s *Sandbox) rerun(ctx context.Context, spec problems.Loaded, b specBase, p
 		timeout *= 2 // those run on the base before
 	}
 	res, err := again(ctx, func() (response, error) {
-		return s.call(ctx, timeout, req, b.pack, patch, b.files, b.built)
+		return s.call(ctx, timeout, req, b, patch)
 	})
 	if err != nil {
 		why, err := s.blame(ctx, spec, b, err)
@@ -330,7 +346,7 @@ func (s *Sandbox) fake(ctx context.Context, spec problems.Loaded, b specBase, pa
 	r := problems.Resolved{Base: b.commit, Patch: patch}
 	res, err := again(ctx, func() (response, error) {
 		// The must-pass tests run, then all tests, and then some of them on the base.
-		return s.call(ctx, 3*spec.Timeout, request{Phase: PhaseFake, Base: b.commit, Spec: b.spec, SkipAnyway: b.skips.known()}, b.pack, patch, b.files, b.built)
+		return s.call(ctx, 3*spec.Timeout, request{Phase: PhaseFake, Base: b.commit, Spec: b.spec}, b, patch)
 	})
 	var gone *goneError
 	if errors.As(err, &gone) {
@@ -403,15 +419,16 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 	base := func(ctx context.Context) error {
 		// The tests run once more, made to fail. All of that can come twice: packages that
 		// don't build with the locked tests run without them too.
-		res, err := s.call(ctx, 2*time.Duration(runs+1)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files, b.built)
+		res, err := s.call(ctx, 2*time.Duration(runs+1)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b, nil)
 		if err != nil {
 			return err
 		}
 		card = res.Card
-		b.skips.are(res.Skips)
 		return nil
 	}
-	tries, verdicts := s.tries(j, b, fakes)
+	after := b
+	after.turn++
+	tries, verdicts := s.tries(j, after, fakes)
 	all := append([]func(context.Context) error{base}, tries...)
 	if j.Between != nil {
 		for i, run := range all {
@@ -423,7 +440,7 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 			}
 		}
 	}
-	if err := each(ctx, s.AtOnce, all, func(n int) { done.Store(int32(n)); tell() }); err != nil {
+	if err := each(ctx, s.together(len(all)), all, func(n int) { done.Store(int32(n)); tell() }); err != nil {
 		return nil, err
 	}
 	return problems.Checker{Git: s.Git}.FinishCard(ctx, in, card, verdicts)
@@ -444,7 +461,7 @@ func (s *Sandbox) TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict,
 	b.built, through = s.build(ctx, j.Spec, b, len(fakes))
 	defer through()
 	tries, verdicts := s.tries(j, b, fakes)
-	if err := each(ctx, s.AtOnce, tries, func(int) {}); err != nil {
+	if err := each(ctx, s.together(len(tries)), tries, func(int) {}); err != nil {
 		return nil, err
 	}
 	return verdicts, nil
@@ -453,7 +470,8 @@ func (s *Sandbox) TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict,
 // specBase is what every pod of a spec check gets: the base commit, packed,
 // and the spec with its locked tests, with the name of the spec's file
 // among them. It may also start off with what a pod before compiled, and with
-// which tests skip on the base.
+// which tests skip on the base. turn is which of the pods that wait for a place
+// goes first (line).
 type specBase struct {
 	commit string
 	pack   []byte
@@ -461,10 +479,11 @@ type specBase struct {
 	spec   string
 	built  *compiled
 	skips  *skips
+	turn   int64
 }
 
-// skips are the tests that skip on the base, once the pod that ran them there has said so. A
-// nil one knows of none.
+// skips are the tests that skip on the base, once the pod that ran them there has said so
+// (call), for the fakes' pods that begin after that (send). A nil one knows of none.
 type skips struct {
 	mu    sync.Mutex
 	tests []problems.PackageTests
@@ -490,7 +509,7 @@ func (s *Sandbox) specBase(ctx context.Context, j SpecJob) (specBase, error) {
 	if err != nil {
 		return specBase{}, err
 	}
-	b := specBase{commit: r.Base}
+	b := specBase{commit: r.Base, turn: s.turnOf(j)}
 	if b.pack, err = packCommit(ctx, firstOf(s.Git, "git"), j.Repo, r.Base); err != nil {
 		return specBase{}, err
 	}
@@ -534,12 +553,12 @@ type fakeBases struct {
 }
 
 func (f *fakeBases) of(ctx context.Context, patch []byte) (specBase, error) {
+	f.mu.Lock() // one at a time, since all of a check's fakes ask at the same moment
+	defer f.mu.Unlock()
 	commit, err := problems.Checker{Git: f.git}.FakeBase(ctx, f.repo, f.base.commit, patch)
 	if err != nil || commit == f.base.commit {
 		return f.base, err
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	b, ok := f.earlier[commit]
 	if !ok {
 		b = f.base
@@ -567,11 +586,20 @@ const (
 
 // build is what the pods of a spec check start off with, and done is to be called once
 // they are through. A pod of its own compiles the spec's base, if that isn't there yet from
-// a check before, and saves the pods for that many fakes more than it takes. Without
-// it the check goes on, and only takes longer.
+// a check before or beside this one, and saves the pods for that many fakes more than it
+// takes. Without it the check goes on, and only takes longer.
 func (s *Sandbox) build(ctx context.Context, spec problems.Loaded, b specBase, fakes int) (built *compiled, done func()) {
 	was, done := s.kept.take()
 	if fakes < 2 || was.has(b.commit, spec.TestPackages()) {
+		return was, done
+	}
+	through, err := s.builds.wait(ctx, 1, b.turn)
+	if err != nil {
+		return was, done
+	}
+	defer through()
+	done()
+	if was, done = s.kept.take(); was.has(b.commit, spec.TestPackages()) {
 		return was, done
 	}
 	start := time.Now()
@@ -590,7 +618,8 @@ func (s *Sandbox) build(ctx context.Context, spec problems.Loaded, b specBase, f
 
 // compile has a pod compile a spec's base. It starts off with was, so it compiles only
 // what that lacks, and what comes back has all that go may take from either. n is how many
-// entries of a build cache that are.
+// entries of a build cache that are. No other pod goes before this one: whoever wants what
+// it compiles does nothing until then.
 func (s *Sandbox) compile(ctx context.Context, spec problems.Loaded, b specBase, was *compiled) (c *compiled, n int, err error) {
 	f, err := os.CreateTemp(s.Dir, "compiled-*.tar")
 	if err != nil {
@@ -613,7 +642,8 @@ func (s *Sandbox) compile(ctx context.Context, spec problems.Loaded, b specBase,
 	if was != nil && was.commit == b.commit {
 		c.packages = append(c.packages, was.packages...)
 	}
-	err = s.send(ctx, spec.Timeout, request{Phase: PhaseBuild, Base: b.commit, Spec: b.spec}, b.pack, nil, b.files, was, func(body io.Reader) error {
+	b.built, b.turn = was, first
+	err = s.send(ctx, spec.Timeout, request{Phase: PhaseBuild, Base: b.commit, Spec: b.spec}, b, nil, func(body io.Reader) error {
 		n, err = copyCompiled(f, body, maxCompiled)
 		return err
 	})
@@ -655,14 +685,20 @@ func copyCompiled(w io.Writer, body io.Reader, most int64) (entries int, err err
 
 // call claims a pod, sends it one phase of the check and returns its
 // answer. A pod that couldn't check is an error, of the same kind as the
-// check's own error was. The pod starts off with what built has.
-func (s *Sandbox) call(ctx context.Context, timeout time.Duration, req request, pack, patch []byte, files map[string][]byte, built *compiled) (response, error) {
+// check's own error was.
+func (s *Sandbox) call(ctx context.Context, timeout time.Duration, req request, b specBase, patch []byte) (response, error) {
 	var out response
-	err := s.send(ctx, timeout, req, pack, patch, files, built, func(body io.Reader) error {
+	err := s.send(ctx, timeout, req, b, patch, func(body io.Reader) error {
 		if err := json.NewDecoder(io.LimitReader(body, maxAnswer)).Decode(&out); err != nil {
 			return fmt.Errorf("the check executor's answer: %w", err)
 		}
-		return out.answers(req.Phase)
+		if err := out.answers(req.Phase); err != nil {
+			return err
+		}
+		if req.Phase == PhaseSpec {
+			b.skips.are(out.Skips) // now, since a fake's pod may begin as soon as this one is through
+		}
+		return nil
 	})
 	if err != nil {
 		return response{}, err
@@ -676,24 +712,28 @@ const maxAnswer = 64 << 20
 // tarEnd is what a tar stream ends with, in bytes. Another one can follow in its place.
 const tarEnd = 1024
 
-// send claims a pod, sends it one phase of the check, and has read take its answer. The
-// error is a goneError if the pod got all of that and then went away, or never answered.
-func (s *Sandbox) send(ctx context.Context, timeout time.Duration, req request, pack, patch []byte, files map[string][]byte, built *compiled, read func(io.Reader) error) error {
-	job, size, err := tarJob(req, pack, patch, files)
-	if err != nil {
-		return err
-	}
-	end, more := io.Reader(bytes.NewReader(make([]byte, tarEnd))), int64(tarEnd)
-	if built != nil {
-		end, more = io.NewSectionReader(built.file, 0, built.size), built.size
-	}
-	body := io.MultiReader(job, end)
-	size += more
-	done, err := s.place(ctx)
+// send claims a pod once it is this one's turn, sends it one phase of the check, with what b
+// has, and has read take its answer. The error is a goneError if the pod got all of that and
+// then went away, or never answered.
+func (s *Sandbox) send(ctx context.Context, timeout time.Duration, req request, b specBase, patch []byte, read func(io.Reader) error) error {
+	done, err := s.places.wait(ctx, max(1, s.AtOnce), b.turn)
 	if err != nil {
 		return err
 	}
 	defer done()
+	if req.Phase == PhaseFake {
+		req.SkipAnyway = b.skips.known()
+	}
+	job, size, err := tarJob(req, b.pack, patch, b.files)
+	if err != nil {
+		return err
+	}
+	end, more := io.Reader(bytes.NewReader(make([]byte, tarEnd))), int64(tarEnd)
+	if b.built != nil {
+		end, more = io.NewSectionReader(b.built.file, 0, b.built.size), b.built.size
+	}
+	body := io.MultiReader(job, end)
+	size += more
 	lifetime := timeout + checkAllowance
 	// It ends no later than the pod does by itself, whose time begins with the claim.
 	pctx, cancel := context.WithTimeout(ctx, lifetime)

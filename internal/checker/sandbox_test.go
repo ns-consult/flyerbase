@@ -45,6 +45,7 @@ type pods struct {
 	ends   func(*pod) bool                         // whether one goes away with the check that it has
 	gone   func(*pod)                              // called once one is released
 	holds  func(ctx context.Context, phase string) // called before one begins with its check, whose caller's ctx is
+	built  []byte                                  // what one that compiles a base answers, instead of doing it
 }
 
 func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(), error) {
@@ -70,6 +71,10 @@ func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(),
 		}
 		if p.holds != nil {
 			p.holds(r.Context(), pd.phase)
+		}
+		if pd.phase == PhaseBuild && p.built != nil {
+			_, _ = w.Write(p.built)
+			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		rec := httptest.NewRecorder()
@@ -370,7 +375,8 @@ func TestSandboxKnowsWhatSkips(t *testing.T) {
 	if err := os.WriteFile(noted, fmt.Appendf(nil, "#!/bin/sh\necho \"$*\" >>%q\nexec go \"$@\"\n", said), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	p := &pods{t: t, exec: func() *Exec { return &Exec{Dir: t.TempDir(), Checker: problems.Checker{Go: noted}} }}
+	pod := func() *Exec { return &Exec{Dir: t.TempDir(), Checker: problems.Checker{Go: noted}} }
+	p := &pods{t: t, exec: pod}
 	card, err := (&Sandbox{Pods: p}).SpecCheck(t.Context(), j)
 	if err != nil {
 		t.Fatal(err)
@@ -399,6 +405,20 @@ func TestSandboxKnowsWhatSkips(t *testing.T) {
 	// The must-pass tests run by themselves on the base, and each fake meets them first.
 	if want := []string{"^(TestDouble)$ ./calc", "^(TestDouble)$ ./calc", "^(TestDoubleZero)$ example.com/calc/calc", "^(TestDouble)$ ./calc"}; !slices.Equal(again, want) {
 		t.Errorf("only some tests ran for %q, want %q", again, want)
+	}
+	// With two pods at a time the first fake runs beside the base's tests, and the other one
+	// after these.
+	p = &pods{t: t, exec: pod}
+	p.holds = func(_ context.Context, phase string) {
+		if n := len(p.claimed()); phase == PhaseFake && n < 4 {
+			soon(t, "the other fake's pod is at work", func() bool { return len(p.claimed()) == 4 })
+		}
+	}
+	if card, err = (&Sandbox{Pods: p, AtOnce: 2}).SpecCheck(t.Context(), j); err != nil || !sameCard(t, card, local) {
+		t.Errorf("with two pods at a time the card is %+v, %v, want %+v", card, err, local)
+	}
+	if got := p.claimed(); got[3].phase != PhaseFake || fmt.Sprint(got[3].job.SkipAnyway) != "[{./calc [TestDatabase]}]" {
+		t.Errorf("the pod after the one with the base's tests got %+v", got[3].job)
 	}
 }
 

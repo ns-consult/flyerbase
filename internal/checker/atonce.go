@@ -42,7 +42,9 @@ func each(ctx context.Context, atOnce int, jobs []func(ctx context.Context) erro
 					failed, left = err, nil
 					return
 				}
-				slog.WarnContext(ctx, "one of several checks at the same time didn't work, so it is done again", "err", err)
+				if ctx.Err() == nil {
+					slog.WarnContext(ctx, "one of several checks at the same time didn't work, so it is done again", "err", err)
+				}
 				left = append(left, i)
 				return
 			}

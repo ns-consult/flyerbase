@@ -122,6 +122,9 @@ type Worker struct {
 	// Specs have to be able to do both at the same time, such as a Sandbox that may
 	// have more than one pod at work.
 	Beside bool
+	// CardsAtOnce is how many specs Run has checked at the same time, with Beside: 1 by
+	// default. Specs has to be able to do as many.
+	CardsAtOnce int
 	// Watch is how often Cards looks at the spec it is checking again, to
 	// stop once nobody waits for its card: half a minute by default.
 	Watch time.Duration
@@ -133,6 +136,11 @@ type Worker struct {
 
 	mu    sync.Mutex
 	later map[string]retry
+
+	// choice is held by whoever looks for the next spec that waits for its card, and carding
+	// has those that a card is being made for, by path.
+	choice  sync.Mutex
+	carding map[string]bool
 
 	// tells is held by whoever writes to a live feed what the checker is on, and on has
 	// that: what it told of last comes last.
@@ -221,7 +229,8 @@ func (w *Worker) handins(ctx context.Context, grace time.Duration, first func())
 // a change (objections).
 //
 // With Beside none of these waits for another: cards are made, hand-ins and objections
-// are checked, and the branches are looked at, all beside one another.
+// are checked, and the branches are looked at, all beside one another. So are as many
+// cards as CardsAtOnce says.
 //
 // If it is on a card when ctx ends, it goes on with all of these until that is
 // done: the checker that comes after it waits for that long.
@@ -289,8 +298,9 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	}
 }
 
-// beside does cards and each of the others beside one another, every interval. After ctx's
-// end the others go on for as long as a card is being made, but no longer than Grace.
+// beside does cards, as often at the same time as CardsAtOnce says, and each of the others
+// beside one another, every interval. After ctx's end the others go on for as long as a card
+// is being made, but no longer than Grace.
 func (w *Worker) beside(ctx context.Context, every time.Duration, cards func(), others ...func(ctx context.Context, grace time.Duration)) {
 	last, cancel := drain.Context(ctx, w.Grace)
 	defer cancel()
@@ -312,16 +322,22 @@ func (w *Worker) beside(ctx context.Context, every time.Duration, cards func(), 
 			}
 		})
 	}
-	for {
-		cards()
-		select {
-		case <-ctx.Done():
-			close(over)
-			doing.Wait()
-			return
-		case <-time.After(every):
-		}
+	var carding sync.WaitGroup
+	for range max(1, w.CardsAtOnce) {
+		carding.Go(func() {
+			for {
+				cards()
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(every):
+				}
+			}
+		})
 	}
+	carding.Wait()
+	close(over)
+	doing.Wait()
 }
 
 // nothingBetween is for cards that nothing goes between.
@@ -344,7 +360,7 @@ func (w *Worker) Cards(ctx context.Context) (int, error) {
 
 // cards is Cards, and calls between once it is through with a spec, before it
 // looks at what waits then. A spec's check may call it too (SpecJob.Between), in the time
-// that the check has.
+// that the check has. Of several beside each other, each makes other cards (nextCard).
 func (w *Worker) cards(ctx context.Context, between func(ctx context.Context, grace time.Duration) bool) (int, error) {
 	if w.Specs == nil {
 		return 0, nil
@@ -357,19 +373,15 @@ func (w *Worker) cards(ctx context.Context, between func(ctx context.Context, gr
 		// None is checked twice in a pass, even if its card doesn't show.
 		tried := map[string]bool{}
 		for {
-			waits, err := (&desk.Desk{Data: w.Data}).WaitingForCards(ctx, p)
+			cw, through, err := w.nextCard(ctx, p, tried)
 			if err != nil {
 				return written, fmt.Errorf("problem %s: %w", p, err)
 			}
-			i := slices.IndexFunc(waits, func(cw desk.CardWait) bool {
-				// Those of tests against a change go with the hand-ins (objections).
-				return !tried[cw.Spec.Path] && w.due(cw.Spec.Path) && (cw.Against == nil || !w.Beside)
-			})
-			if i < 0 {
+			if through == nil {
 				break
 			}
-			cw := waits[i]
 			ok, overtaken := w.writes(work, p, cw, between)
+			through()
 			if ok {
 				written++
 			}
@@ -380,6 +392,37 @@ func (w *Worker) cards(ctx context.Context, between func(ctx context.Context, gr
 		}
 	}
 	return written, nil
+}
+
+// nextCard finds the spec of a problem that has waited longest for its card, but for those
+// that were tried and those that somebody makes one for right now. It is the caller's until
+// that calls through, which is nil if there is none.
+func (w *Worker) nextCard(ctx context.Context, problem string, tried map[string]bool) (cw desk.CardWait, through func(), err error) {
+	// Whoever is through with one has seen its card, so nobody finds that spec here both
+	// waiting for it still and free to be taken.
+	w.choice.Lock()
+	defer w.choice.Unlock()
+	waits, err := (&desk.Desk{Data: w.Data}).WaitingForCards(ctx, problem)
+	if err != nil {
+		return desk.CardWait{}, nil, err
+	}
+	i := slices.IndexFunc(waits, func(cw desk.CardWait) bool {
+		// Those of tests against a change go with the hand-ins (objections).
+		return !tried[cw.Spec.Path] && !w.carding[cw.Spec.Path] && w.due(cw.Spec.Path) && (cw.Against == nil || !w.Beside)
+	})
+	if i < 0 {
+		return desk.CardWait{}, nil, nil
+	}
+	spec := waits[i].Spec.Path
+	if w.carding == nil {
+		w.carding = map[string]bool{}
+	}
+	w.carding[spec] = true
+	return waits[i], func() {
+		w.choice.Lock()
+		defer w.choice.Unlock()
+		delete(w.carding, spec)
+	}, nil
 }
 
 // objections writes the cards that don't wait for the others, and says how many it
