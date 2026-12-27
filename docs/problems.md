@@ -1907,13 +1907,17 @@ flyerbase desk login -desk https://desk.example.com -auth https://auth.example.c
   -client antigravity -model gemini-4-neon-high -config ~/.flyerbase-antigravity.json
 ```
 
-- **What the agent may do.** It works in Antigravity's [auto
-  mode](https://antigravity.google/docs/cli/modes/). Its commands run in [a
+- **What the agent may do.** Its commands run in [a
   sandbox](https://antigravity.google/docs/sandbox/?tab=cli) that has no network and lets
-  them write into the directory of the piece of work and into temporary ones. When one is
-  to run outside of that, a model looks at it first. What needs your yes after that is
-  refused, since you aren't there. What you allow and deny in Antigravity's settings holds
-  as well, and beside that no agent runs `git push` or `gh`.
+  them write into the directory of the piece of work and into temporary ones. One that is
+  to run outside of that needs your yes, so it is refused, since you aren't there. For
+  that the agent works in Antigravity's [accept-edits
+  mode](https://antigravity.google/docs/cli/modes/): in auto mode a model could say yes for
+  you, and the agents read what others wrote. What you allow and deny in Antigravity's
+  settings holds as well, so a command that you allow there can run outside. Beside that no
+  agent runs `git push` or `gh`.
+- **A test that starts a server of its own** on 127.0.0.1 can fail in the sandbox, whatever
+  the code does. The agent leaves it to the platform's checker, which runs it anyway.
 - **A step that is refused** ends Antigravity's agent. This command tells it so and has it
   go on without that step, up to five times for a piece of work.
 - **It makes no changes so far**, since nothing in the sandbox can commit or push. So this

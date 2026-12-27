@@ -61,7 +61,7 @@ if [ $(grep -c ^models "$HOME/asked") -le %d ]; then echo 'Error: the service is
 printf '%s'; exit ;;
 usage) %s ;;
 esac
-echo '{"event":"init","conversation_id":"c-1","init":{"permission_mode":"auto"}}'
+echo '{"event":"init","conversation_id":"c-1","init":{"permission_mode":"proceed-in-sandbox"}}'
 `, cmpOr(is.version, "1.6.4"), signedIn, is.away, cmpOr(is.models, `gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\n`), usage)+
 		isTried(step(1, 500))+`n=0; while [ -e ../args-$n ]; do n=$((n+1)); done
 printf '%s\0' "$@" > ../args-$n
@@ -129,9 +129,9 @@ func TestDeskRunAgentAntigravity(t *testing.T) {
 	files := tree(t, dir)
 	args := strings.Split(strings.TrimSuffix(files["args-0"], "\x00"), "\x00")
 	given := args[slices.Index(args, "--settings")+1]
-	if want := []string{"--mode", "auto", "--settings", given, "--add-dir", dir, "--no-server", "--output-format", "stream-json", "--model", "gemini-4-neon-high",
+	if want := []string{"--mode", "accept-edits", "--settings", given, "--add-dir", dir, "--no-server", "--output-format", "stream-json", "--model", "gemini-4-neon-high",
 		"-p", "Read " + dir + "/brief.md and do what it says. Your commands run in a sandbox: it has no network, and they can write to " + dir + " and to temporary directories only. " +
-			"The command flyerbase desk works in there. A test that starts a server of its own on 127.0.0.1 can fail in there whatever the code does, so ask to run that one outside of the sandbox. " +
+			"The command flyerbase desk works in there. A test that starts a server of its own on 127.0.0.1 can fail in there whatever the code does. Don't ask to run it outside of the sandbox: see with go vet that the code builds, and leave that test to the checker. " +
 			"Nobody is here to allow anything: what can't run by itself is refused, and then you find another way.",
 		"--effort", "high"}; !slices.Equal(args, want) {
 		t.Errorf("started with\n%q\nwant\n%q", args, want)
