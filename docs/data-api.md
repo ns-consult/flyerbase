@@ -315,14 +315,14 @@ The commands only read.
 ### Watching from a terminal
 
 `flyerbase data watch` prints what is there, and then a line for each change as it
-happens, until Ctrl-C:
+happens, until Ctrl-C. Tabs stand between the parts of a line, here shown as spaces:
 
 ```
 $ flyerbase data watch posts -where 'open == true'
-added	posts/p1	{"open":true,"title":"Jazz night"}
-added	posts/p2	{"open":true,"title":"Book fair"}
-changed	posts/p2	{"open":true,"title":"Book fair, day two"}
-removed	posts/p1
+added    posts/p1  {"open":true,"title":"Jazz night"}
+added    posts/p2  {"open":true,"title":"Book fair"}
+changed  posts/p2  {"open":true,"title":"Book fair, day two"}
+removed  posts/p1
 ```
 
 - **What it follows.** A collection, with the filters, the order and the limit of `list`, or
