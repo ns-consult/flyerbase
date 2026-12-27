@@ -96,6 +96,8 @@ const (
 	ConfigUpdated = TypePrefix + "config.v1.updated"
 	// HostingReleased: a hosting channel now serves a release (internal/hosting).
 	HostingReleased = TypePrefix + "hosting.v1.released"
+	// HostingRemoved: a hosting channel was taken down (internal/hosting).
+	HostingRemoved = TypePrefix + "hosting.v1.removed"
 
 	// Messaging (internal/messaging): the device registry, sends, and one
 	// receipt per device.
