@@ -75,6 +75,10 @@ type Server struct {
 	// Desk is flyerbase-desk's URL; the console serves its public paths
 	// under /desk/ (desk.go). Nil serves none.
 	Desk *url.URL
+	// Visits is the counter of a public website's visitors: the console
+	// passes its page views on and shows owners the numbers (visits.go).
+	// Nil counts and shows none.
+	Visits *Visits
 	// Now is the clock (nil: time.Now).
 	Now func() time.Time
 }
@@ -96,6 +100,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/runs/{run}/stop", s.stopRun)
 	mux.HandleFunc("POST /api/swarms/{name}/tasks", s.addTask)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	if s.Visits != nil {
+		mux.Handle("POST /count", s.countHandler())
+		mux.HandleFunc("GET /api/admin/visits", s.adminOnly(s.visits))
+	}
 	if s.Site != nil {
 		s.Site.Handle(mux)
 	}
@@ -145,6 +153,9 @@ type Overview struct {
 	// Desk says the shared problems desk answers under desk/, for the page
 	// to list its problems beside the swarms.
 	Desk bool `json:"desk,omitempty"`
+	// Visits says this viewer may see the website's visitor numbers, on the
+	// admin page.
+	Visits bool `json:"visits,omitempty"`
 	// Viewer is who is looking and whether they may change things.
 	Viewer    Viewer         `json:"viewer"`
 	Namespace string         `json:"namespace"`
@@ -193,7 +204,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	v := s.viewer(r)
 	o := Overview{Project: s.Project, Env: s.Env, Launch: s.Launch && v.CanWrite, AddTasks: s.Launch && s.BoardLog != nil && v.CanWrite,
-		Desk: s.Desk != nil, Viewer: v, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
+		Desk: s.Desk != nil, Visits: s.Visits != nil && v.CanWrite, Viewer: v, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
 	svcs, err := s.services(ctx)
 	if err != nil {
 		o.Errors = append(o.Errors, err.Error())

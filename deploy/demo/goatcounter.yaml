@@ -1,0 +1,180 @@
+# GoatCounter (EUPL 1.2) counts the visitors of flyer-base.com without
+# cookies (docs/console.md, "Website visitors"). Only the console reaches it:
+# it passes page views on, with addresses cut short, and reads the numbers
+# for its owner. SQLite on a small disk; one replica, since the file has one
+# writer.
+#
+# The token below is in a public repo on purpose, like the object store's
+# keys: it guards nothing by itself. The NetworkPolicy does, by letting in
+# nothing but the console, and the console only ever passes on page views.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: goatcounter-token
+stringData:
+  token: visits-in-cluster-only
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: goatcounter-setup
+data:
+  # Runs before every start, and changes nothing the second time. Nobody
+  # signs in to GoatCounter itself, so its one user gets a password that is
+  # forgotten at once.
+  setup.sh: |
+    set -eu
+    data=/home/goatcounter/goatcounter-data/db.sqlite3
+    db="-db=sqlite+$data"
+    if [ -s "$data" ]; then
+      goatcounter db migrate "$db" all
+    fi
+    if ! goatcounter db show site "$db" -find="$SITE" >/dev/null 2>&1; then
+      goatcounter db create site "$db" -createdb -vhost="$SITE" -user.email=console@flyerbase.invalid \
+        -user.password="$(head -c 32 /dev/urandom | base64)"
+    fi
+    # 64: may read statistics. The command that creates tokens can't grant it.
+    goatcounter db query "$db" "delete from api_tokens where name = 'console'"
+    goatcounter db query "$db" "insert into api_tokens (site_id, user_id, name, token, permissions, created_at)
+      select site_id, user_id, 'console', '$TOKEN', 64, datetime() from users order by user_id limit 1"
+    # Kept: referrer, browser, screen size, country, visit (2+4+8+16+128).
+    # Not kept: region, language, and each page view as a row of its own.
+    goatcounter db query "$db" "update sites set settings = json_set(settings, '$.collect', 158)"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: goatcounter
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: goatcounter
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: goatcounter
+  template:
+    metadata:
+      labels:
+        app: goatcounter
+    spec:
+      enableServiceLinks: false # see fb.podSecurity in the chart
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: setup
+          image: arp242/goatcounter:2.7.0@sha256:791df3317bf5ce379511181a4802aaf29127a318b372d4fe39ec59e1c5af44be
+          command: ["sh", "/setup/setup.sh"]
+          env:
+            - name: SITE
+              value: flyer-base.com
+            - name: TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: goatcounter-token
+                  key: token
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: setup
+              mountPath: /setup
+              readOnly: true
+            - &data
+              name: data
+              mountPath: /home/goatcounter/goatcounter-data
+            - &tmp
+              name: tmp
+              mountPath: /tmp
+      containers:
+        - name: goatcounter
+          image: arp242/goatcounter:2.7.0@sha256:791df3317bf5ce379511181a4802aaf29127a318b372d4fe39ec59e1c5af44be
+          # The console limits page views itself, and every request here
+          # comes from it, so GoatCounter's own limits are out of the way.
+          args:
+            - serve
+            - -automigrate
+            - -listen=:8080
+            - -db=sqlite+/home/goatcounter/goatcounter-data/db.sqlite3
+            - -ratelimit=count:500/1,api:500/1
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /status
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+          securityContext: *locked
+          volumeMounts:
+            - *data
+            - *tmp
+      volumes:
+        - name: setup
+          configMap:
+            name: goatcounter-setup
+        - name: data
+          persistentVolumeClaim:
+            claimName: goatcounter
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: goatcounter
+spec:
+  selector:
+    app: goatcounter
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: goatcounter
+spec:
+  podSelector:
+    matchLabels:
+      app: goatcounter
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: flyerbase-console
+      ports:
+        - port: 8080
+  # It calls nobody.
+  egress: []

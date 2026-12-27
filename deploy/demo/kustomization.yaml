@@ -12,6 +12,7 @@ resources:
   - flyer-demo.yaml
   - auth-pods.yaml
   - console.yaml
+  - goatcounter.yaml
   - march-guide-run.yaml
   - spring-guide-run.yaml
 

@@ -20,7 +20,7 @@ into `fb-demo-dev`, from two sources:
 | Source | What |
 |---|---|
 | [`flyerbase-env`](../charts/flyerbase-env) with [`values.yaml`](values.yaml) and [`values-generated.yaml`](values-generated.yaml) | Data API, rules, Storage API, dispatcher, model gateway, Postgres, and both agents |
-| This folder's [`kustomization.yaml`](kustomization.yaml) | SeaweedFS as the object store, the publisher Functions, and the demo's host |
+| This folder's [`kustomization.yaml`](kustomization.yaml) | SeaweedFS as the object store, the publisher Functions, the demo's host, and GoatCounter, which counts flyer-base.com's visitors ([docs](../../docs/console.md#website-visitors)) |
 
 Users and agents sign in at the cluster's Auth API, which lists the agents,
 the publisher and the demo host in
