@@ -622,6 +622,77 @@ func TestHandinsGoBetweenRuns(t *testing.T) {
 	}
 }
 
+// A rollout tells the checker to stop while it is on a card. It finishes that, and the next
+// checker waits. So it goes on with the hand-ins for as long, and takes nothing after that.
+func TestHandinsGoWhileTheLastCardIsMade(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	body := specBody("t1", sha(holdoutBody("t1")))
+	for n := 1; n <= 2; n++ {
+		pullRequest(t, w.remote, n, rightDouble)
+	}
+	verdict := func(id string) bool {
+		_, err := w.reader.Get(context.Background(), "verdicts/"+id)
+		return err == nil
+	}
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	w.worker.Grace = time.Minute
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		stop()
+		w.handin(alice, "h1", "t1", body, pr(1), 10)
+		if !j.Between() || !verdict("h1") {
+			t.Errorf("told to stop while it was on a card, it left a hand-in to the next checker: %v", verdict("h1"))
+		}
+		w.handin(alice, "h2", "t1", body, pr(2), 11)
+		return madeUp(j), nil
+	}
+	w.worker.Run(ctx, time.Hour)
+	if cards := len(w.cardsOn("s2")); cards != 1 || verdict("h2") {
+		t.Errorf("%d cards, and it took a hand-in after that: %v", cards, verdict("h2"))
+	}
+}
+
+// Work that merged is on the board before the next hand-in's check, not after all that wait.
+func TestMergesGoBetweenHandins(t *testing.T) {
+	w, _ := cardsWorld(t)
+	for n, id := range []string{"t3", "t4", "t5"} {
+		w.write(olivia, create("tasks/"+id, map[string]any{"problem": "p1", "title": "Double, as " + id, "contentHash": sha(id),
+			"status": "open", "createdAt": w.stamp(6 + n)}))
+		w.spec(id, "s-"+id, specBody(id, ""))
+		w.lock(id, "s-"+id, specBody(id, ""))
+	}
+	pullRequest(t, w.remote, 1, rightDouble)
+	w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+	w.once(1)
+	squash(t, w.remote, 1)
+	pullRequest(t, w.remote, 2, otherRight)
+	w.handin(alice, "h2", "t3", specBody("t3", ""), pr(2), 11)
+	w.once(1)
+	for n, id := range []string{"t4", "t5"} {
+		pullRequest(t, w.remote, 3+n, thirdRight)
+		w.handin(alice, fmt.Sprintf("h%d", 3+n), id, specBody(id, ""), pr(3+n), 20+n)
+	}
+
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	var saw []string
+	w.runner.before = func(Job) error {
+		saw = append(saw, str(w.get("tasks/t1"), "status")+" "+str(w.get("tasks/t3"), "status"))
+		if len(saw) == 1 {
+			squash(t, w.remote, 2)
+		} else {
+			stop()
+		}
+		return nil
+	}
+	w.worker.Grace = time.Minute
+	w.worker.Run(ctx, time.Hour)
+	if want := []string{"done open", "done done"}; !slices.Equal(saw, want) {
+		t.Fatalf("before the two checks, the tasks whose work merged were %q, want %q", saw, want)
+	}
+}
+
 // A checker that is told to stop finishes the check it is on, records what
 // came of it, in the live feed too, and takes no other. Without the time
 // to, it leaves the check to the next one.

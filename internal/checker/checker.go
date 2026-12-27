@@ -155,14 +155,15 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 	for _, p := range w.Problems {
 		w.idle(ctx, p)
 	}
-	_, recorded, err := w.handins(ctx)
+	_, recorded, err := w.handins(ctx, w.Grace, func() {})
 	return recorded, err
 }
 
 // handins is Once at a moment when the checker may be on something, and also says how
-// many it tried.
-func (w *Worker) handins(ctx context.Context) (tried, recorded int, err error) {
-	work, cancel := drain.Context(ctx, w.Grace)
+// many it tried. It calls first before each of them. After ctx's end it takes no other,
+// and has up to grace for the one it is on.
+func (w *Worker) handins(ctx context.Context, grace time.Duration, first func()) (tried, recorded int, err error) {
+	work, cancel := drain.Context(ctx, grace)
 	defer cancel()
 	for _, p := range w.Problems {
 		todo, err := w.pending(ctx, p)
@@ -176,6 +177,7 @@ func (w *Worker) handins(ctx context.Context) (tried, recorded int, err error) {
 			if !w.due(h.Path) {
 				continue
 			}
+			first()
 			tried++
 			w.log().InfoContext(ctx, "checking a hand-in", "handin", h.Path, "task", str(h.Data, "task"))
 			w.says(work, p, str(h.Data, "task"), desk.ForHandin)(0, 0)
@@ -204,13 +206,14 @@ func (w *Worker) handins(ctx context.Context) (tried, recorded int, err error) {
 // merges that come in while the checker is on a card go before its next run, if
 // Specs has them do so (SpecJob.Between), and before the next card in any case:
 // agents don't stand still while a whole roadmap's specs wait for their cards.
+// To look at what merged or was left out takes seconds, and an agent may have
+// that task back, so it does that before each hand-in too.
+//
+// If it is on a card when ctx ends, it goes on with the hand-ins until that is
+// done: the checker that comes after it waits for that long.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	var looked time.Time
-	between := func() bool {
-		tried, recorded, err := w.handins(ctx)
-		if err != nil && ctx.Err() == nil {
-			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", recorded)
-		}
+	marks := func(ctx context.Context) {
 		if n, err := w.Merged(ctx); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "looking for merged pull requests", "err", err, "marked", n)
 		}
@@ -223,13 +226,20 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 				w.log().WarnContext(ctx, "looking for pull requests that no longer merge", "err", err, "found", n)
 			}
 		}
+	}
+	between := func(ctx context.Context, grace time.Duration) bool {
+		tried, recorded, err := w.handins(ctx, grace, func() { marks(ctx) })
+		if err != nil && ctx.Err() == nil {
+			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", recorded)
+		}
+		marks(ctx)
 		return tried > 0
 	}
 	for {
 		for _, p := range w.Problems {
 			w.idle(ctx, p)
 		}
-		between()
+		between(ctx, w.Grace)
 		if n, err := w.cards(ctx, between); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "writing lock cards", "err", err, "written", n)
 		}
@@ -253,12 +263,13 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 // error is the first problem that couldn't be read at all. One that stops
 // waiting for its card gets none.
 func (w *Worker) Cards(ctx context.Context) (int, error) {
-	return w.cards(ctx, func() bool { return false })
+	return w.cards(ctx, func(context.Context, time.Duration) bool { return false })
 }
 
 // cards is Cards, and calls between once it is through with a spec, before it
-// looks at what waits then. A spec's check may call it too (SpecJob.Between).
-func (w *Worker) cards(ctx context.Context, between func() bool) (int, error) {
+// looks at what waits then. A spec's check may call it too (SpecJob.Between), in the time
+// that the check has.
+func (w *Worker) cards(ctx context.Context, between func(ctx context.Context, grace time.Duration) bool) (int, error) {
 	if w.Specs == nil {
 		return 0, nil
 	}
@@ -298,7 +309,7 @@ func (w *Worker) cards(ctx context.Context, between func() bool) (int, error) {
 			default:
 				w.done(cw.Spec.Path)
 			}
-			between()
+			between(ctx, w.Grace)
 		}
 	}
 	return written, nil
@@ -352,7 +363,7 @@ func (w *Worker) specCheck(ctx context.Context, problem string, cw desk.CardWait
 // card runs the spec check of a spec that waits for its card, and writes
 // the card. It reports false when another checker wrote the same card
 // first.
-func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait, between func() bool) (bool, error) {
+func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait, between func(context.Context, time.Duration) bool) (bool, error) {
 	id, m := path.Base(cw.Spec.Path), cw.Spec.Data
 	hash, task := str(m, "hash"), str(m, "task")
 	tmp, err := os.MkdirTemp(w.TempDir, "flyerbase-checker-")
@@ -381,7 +392,7 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait, bet
 			return false
 		}
 		defer one.Unlock()
-		return between()
+		return between(ctx, 0)
 	}
 	if j.Base, err = repo.Head(ctx); err != nil {
 		return false, err
