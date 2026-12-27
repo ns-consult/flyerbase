@@ -58,7 +58,27 @@ fails at once. When a provider says the token is no longer valid, the
 worker unregisters it and the receipt has `unregistered: true`. Later sends
 skip it.
 
-The messages stream keeps sends and receipts for 7 days.
+Whether a message is finished is on `fb.{p}.{e}.messages.progress.{messageId}`,
+as `messaging.v1.progressed` events, of which the last one counts:
+
+- `{"messageId", "finished": false}` when the message is sent, just before the
+  send itself;
+- `{"messageId", "finished": true, "devices": 2}` once a worker is through with
+  every device and all receipts are stored. `devices` is how many devices have
+  a receipt, 0 if there was nobody to send to. A device that is unregistered
+  before its turn has no receipt and doesn't count.
+
+A Function can listen to them to act when a message is done.
+
+If a worker stops in the middle, another one goes on with the devices that have
+no receipt yet. A worker that is told to stop doesn't wait for the push
+services: a device that it wasn't through with gets the message from the next
+worker. The same happens when a receipt or the last event can't be stored, so
+a device whose receipt was lost can get a message twice. After five tries a
+message is given up, and stays unfinished. A finished message goes to nobody
+else, whoever joins its topic later.
+
+The messages stream keeps sends, receipts and progress for 7 days.
 
 ## Web Push
 
@@ -137,7 +157,22 @@ A device registered by a signed-in user belongs to that user. In rules,
 `Device` has an optional `owner` (a `User`) and `Recipient` has `user`. A
 device registered without a user is managed by whoever holds its id, which
 only the registering client was told. Registering someone else's device
-needs `manageDevice`. A send answers 202 with the message id. Rules that let
+needs `manageDevice`. A send answers 202 with the message id.
+
+The receipts of a message come with how far it is:
+
+```json
+{"receipts": [{"messageId": "01JFG0A1B2C3D4E5F6G7H8J9K4", "tokenId": "d1", "attempts": 1}],
+ "finished": true, "devices": 1}
+```
+
+`finished` is `false` until the workers are through with every device. Once it
+is `true`, all receipts are in the answer and `devices` says how many devices
+have one. It is left out when nobody knows: for an id that no message has, for
+a message that was sent before Flyerbase kept track, and once the receipts have
+begun to age out.
+
+Rules that let
 users message their own devices and let services send anywhere:
 
 ```cedar
@@ -166,8 +201,8 @@ Providers are configured with flags, and each is optional:
 
 A device whose provider isn't configured gets a failed receipt.
 
-Go programs send messages and read receipts with the
-[Go SDK](sdk-go.md#push-messages).
+Go programs send messages, read receipts and wait until a message is finished
+with the [Go SDK](sdk-go.md#push-messages).
 
 ## Deploying
 
