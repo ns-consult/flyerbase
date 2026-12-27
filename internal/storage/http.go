@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,12 +24,14 @@ import (
 //	GET /v1/buckets/{bucket}/objects/{name...}?alt=url    the signed URL as JSON
 //	POST /v1/buckets/{bucket}/objects/{name...}           register an object copied into the store
 //	DELETE /v1/buckets/{bucket}/objects/{name...}         delete
+//	GET /v1/buckets/{bucket}/objects?folder=NAME          what is in a folder, in pages
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /v1/buckets/{bucket}/objects/{name...}", a.put)
 	mux.HandleFunc("GET /v1/buckets/{bucket}/objects/{name...}", a.get)
 	mux.HandleFunc("POST /v1/buckets/{bucket}/objects/{name...}", a.register)
 	mux.HandleFunc("DELETE /v1/buckets/{bucket}/objects/{name...}", a.delete)
+	mux.HandleFunc("GET /v1/buckets/{bucket}/objects", a.list)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "storage")
@@ -109,6 +113,34 @@ func (a *API) get(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	http.Redirect(w, r, u, http.StatusTemporaryRedirect)
+}
+
+// list takes the query parameters folder, pageSize and pageToken.
+func (a *API) list(w http.ResponseWriter, r *http.Request) {
+	p, err := a.Auth.Principal(r)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		fail(w, fmt.Errorf("%w: query: %w", ErrBadInput, err))
+		return
+	}
+	opts := ListOptions{PageToken: q.Get("pageToken")}
+	if q.Has("pageSize") {
+		if opts.PageSize, err = strconv.Atoi(q.Get("pageSize")); err != nil || opts.PageSize < 1 {
+			fail(w, badPageSize(q.Get("pageSize")))
+			return
+		}
+	}
+	l, err := a.List(r.Context(), p, r.PathValue("bucket"), q.Get("folder"), opts)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	reply(w, http.StatusOK, l)
 }
 
 func reply(w http.ResponseWriter, status int, v any) {
