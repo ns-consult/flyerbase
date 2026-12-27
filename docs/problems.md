@@ -2629,7 +2629,8 @@ its `against` names the hand-in. A lock on it turns that hand-in down.
 
 `checking` says what the checker is on right now, and with a card which run
 of how many, as in [the live feed](#the-live-feed): whoever waits for a card
-sees how far it is, or that the checker is on another task first.
+sees how far it is, or that the checker is on another task first. `checks` has all
+that it is on.
 
 A lock is written with the person's own credentials, so the rules check that
 they are one of the problem's lockers and didn't write the spec, and it
@@ -4198,8 +4199,8 @@ at first: from 0.6 to 2.4 times that after 3 tasks, and from 0.8 to 1.25 times
 after 25. Time in which several tasks were worked on side by side counts once, and
 so do days on which nobody worked though there was something to do.
 
-Its `checking` is what the checker is on right now, as
-[the live feed](#the-live-feed) has it, its `agents` say
+Its `checking` is what the checker is on right now, and its `checks` are all of
+that, as [the live feed](#the-live-feed) has them. Its `agents` say
 [where each agent is](#where-each-agent-is), and its `notes` are what they and
 people [write to each other](#notes-questions-and-answers).
 
@@ -4501,6 +4502,16 @@ its agents do, when somebody last wrote on its board, and what the checker is on
     "since": "2026-12-23T19:19:10Z",
     "at": "2026-12-23T19:19:42Z"
   },
+  "checks": [
+    {
+      "task": "t4",
+      "for": "card",
+      "step": 2,
+      "steps": 5,
+      "since": "2026-12-23T19:19:10Z",
+      "at": "2026-12-23T19:19:42Z"
+    }
+  ],
   "notes": {
     "newest": "roadmap-1798053720481093655",
     "at": "2026-12-23T19:22:00Z"
@@ -4550,7 +4561,8 @@ its agents do, when somebody last wrote on its board, and what the checker is on
   `steps`. `at` is when it last got further, so an old one says that the
   checker has stopped or its run hangs. With one pod at a time, whatever else
   waits for the checker waits for this first. With more (`checker.atOnce`), it can
-  be on a hand-in and on several cards, and this is the one that it told of last.
+  be on a hand-in and on several cards. This is the one that it told of last, and
+  **`checks`** are all of them, the one that it began first coming first.
 
 Listen to it at the desk: `GET /v1/listen?doc=feeds/roadmap`, under the desk's
 address, which the status feed gives as `live`. The desk passes the stream on
@@ -4594,10 +4606,10 @@ problem's rules lock or an agent that has gone quiet.
 Each write names the version it read, so two at once can't undo
 each other.
 
-The checker writes `checking` as it starts on something and before each run,
-and waits no more than two seconds for that. The write that says what came of
-the check also takes it out, so no task shows as checked and being checked at
-once. A checker that is cut off leaves it there, and the next one takes it
+The checker writes `checking` and `checks` as it starts on something and before
+each run, and waits no more than two seconds for that. The write that says what came
+of the check also takes it out, so no task shows as checked and being checked at
+once. A checker that is cut off leaves them there, and the next one takes them
 out as it starts.
 
 ### Reads that lag

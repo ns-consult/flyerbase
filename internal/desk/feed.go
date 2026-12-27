@@ -41,8 +41,10 @@ type Feed struct {
 	// another whenever it moves.
 	Branch string `json:"branch,omitempty"`
 	// Checking is what the checker is on right now, if it is on anything of
-	// this problem's.
+	// this problem's: of several checks beside each other, the one that it told of last.
 	Checking *Checking `json:"checking,omitempty"`
+	// Checks are all that it is on, what it began first coming first.
+	Checks []Checking `json:"checks,omitempty"`
 }
 
 // FeedTask is where a task stands in the live feed, and its last move.
@@ -124,6 +126,15 @@ type Checking struct {
 	// stands still has stopped, or its run hangs.
 	Since time.Time `json:"since"`
 	At    time.Time `json:"at"`
+}
+
+// ChecksOf is all that the checker is on, by what a live feed, a status or a lock queue has
+// as Checking and as Checks: an older checker or desk says the first only.
+func ChecksOf(last *Checking, all []Checking) []Checking {
+	if len(all) == 0 && last != nil {
+		return []Checking{*last}
+	}
+	return all
 }
 
 // What the checker checks for a task.
@@ -256,26 +267,49 @@ func (t FeedTask) next(ts TaskStatus) FeedTask {
 // and the checker. Two at once can't undo each other: each write names the
 // version it read, and the one that loses works the feed out again.
 func (d *Desk) Track(ctx context.Context, problemID string) error {
-	return d.trackAnd(ctx, problemID, false)
+	return d.trackAnd(ctx, problemID, nil)
 }
 
-// Checked is Track for the checker once it is through with what it said it
-// was on (Checking). The feed stops saying so in the write that moves the
-// task, so no screen shows it checked and being checked at once.
-func (d *Desk) Checked(ctx context.Context, problemID string) error {
-	return d.trackAnd(ctx, problemID, true)
+// Checked is Track for the checker once it is through with something that it said it
+// was on (Checking), and still is what it is on beside that. The feed stops saying so in
+// the write that moves the task, so no screen shows it checked and being checked at once.
+func (d *Desk) Checked(ctx context.Context, problemID string, still ...Checking) error {
+	return d.trackAnd(ctx, problemID, newChecks(still))
 }
 
-// Checking has a problem's live feed say what the checker is on. A problem
-// that has no feed yet doesn't get one for it: the first move of a task
-// writes it.
-func (d *Desk) Checking(ctx context.Context, problemID string, c Checking) error {
-	_, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: "feeds/" + problemID, Data: map[string]any{"checking": c},
-		UpdateMask: []string{"checking"}})
+// Checking has a problem's live feed say what the checker is on: all of it, with what it
+// has something new to tell of at the end. A problem that has no feed yet doesn't get one
+// for it: the first move of a task writes it.
+func (d *Desk) Checking(ctx context.Context, problemID string, on ...Checking) error {
+	w := dataapi.BatchWrite{Op: "update", Path: "feeds/" + problemID, Data: map[string]any{}}
+	newChecks(on).in(&w)
+	_, err := d.Data.Commit(ctx, w)
 	if status(err) == http.StatusNotFound {
 		return nil
 	}
 	return err
+}
+
+// checks is what a live feed says that the checker is on.
+type checks struct {
+	last *Checking
+	all  []Checking
+}
+
+// newChecks takes all that the checker is on, what it told of last at the end.
+func newChecks(on []Checking) *checks {
+	if len(on) == 0 {
+		return &checks{}
+	}
+	return &checks{last: &on[len(on)-1], all: slices.SortedStableFunc(slices.Values(on), func(a, b Checking) int { return a.Since.Compare(b.Since) })}
+}
+
+// in has an update of a feed say c. What its mask names and its data doesn't have goes.
+func (c *checks) in(w *dataapi.BatchWrite) {
+	w.UpdateMask = append(w.UpdateMask, "checking", "checks")
+	if c.last != nil {
+		w.Data["checking"], w.Data["checks"] = c.last, c.all
+	}
 }
 
 // Feed reads a problem's live feed with the desk's Data credentials: an
@@ -291,17 +325,18 @@ func (d *Desk) Feed(ctx context.Context, problemID string) (Feed, error) {
 	return feedOf(doc)
 }
 
-func (d *Desk) trackAnd(ctx context.Context, problemID string, checked bool) error {
+// trackAnd is Track, and has the feed say what the checker is on, unless on is nil.
+func (d *Desk) trackAnd(ctx context.Context, problemID string, on *checks) error {
 	var err error
 	for range tries {
-		if err = d.track(ctx, problemID, checked); status(err) != http.StatusConflict {
+		if err = d.track(ctx, problemID, on); status(err) != http.StatusConflict {
 			return err
 		}
 	}
 	return err
 }
 
-func (d *Desk) track(ctx context.Context, problemID string, checked bool) error {
+func (d *Desk) track(ctx context.Context, problemID string, on *checks) error {
 	path := "feeds/" + problemID
 	// This read waits for every write committed before it, so that what is
 	// read next shows the move that this is called for, and whatever moved
@@ -346,8 +381,10 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 	if i < 0 {
 		w.Data["problem"] = problemID
 	} else {
-		checked = checked && was.Checking != nil
-		if sameJSON(was.Tasks, now) && sameJSON(was.Agents, agents) && sameJSON(was.Notes, notes) && was.Branch == branch && !checked {
+		if on != nil && sameJSON(was.Checking, on.last) && sameJSON(was.Checks, on.all) {
+			on = nil
+		}
+		if sameJSON(was.Tasks, now) && sameJSON(was.Agents, agents) && sameJSON(was.Notes, notes) && was.Branch == branch && on == nil {
 			return nil
 		}
 		// What the mask names and the data doesn't have goes.
@@ -355,8 +392,8 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 		if was.Branch != branch {
 			w.UpdateMask = append(w.UpdateMask, "branch")
 		}
-		if checked {
-			w.UpdateMask = append(w.UpdateMask, "checking")
+		if on != nil {
+			on.in(&w)
 		}
 	}
 	_, err = d.Data.Commit(ctx, w)

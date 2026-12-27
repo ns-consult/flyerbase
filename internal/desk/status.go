@@ -180,8 +180,10 @@ type Status struct {
 	// Summary is where the problem stands, in the newest summary from one
 	// of its house agents, with who wrote it and when.
 	Summary *Summary `json:"summary,omitempty"`
-	// Checking is what the checker is on right now, as the live feed has it.
-	Checking *Checking `json:"checking,omitempty"`
+	// Checking is what the checker is on right now, as the live feed has it, and Checks
+	// all of that.
+	Checking *Checking  `json:"checking,omitempty"`
+	Checks   []Checking `json:"checks,omitempty"`
 	// Agents say where each of the problem's agents is, the one that was at
 	// the desk last first.
 	Agents []AgentStatus `json:"agents,omitempty"`
@@ -511,7 +513,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	if err != nil {
 		return Status{}, err
 	}
-	st.Checking = f.Checking
+	st.Checking, st.Checks = f.Checking, ChecksOf(f.Checking, f.Checks)
 	return st, nil
 }
 

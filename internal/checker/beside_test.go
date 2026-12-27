@@ -242,35 +242,39 @@ func TestBesideObjections(t *testing.T) {
 	}
 }
 
-// The live feed has room for one thing that the checker is on. It has the one that it told of last,
-// and then what is left of the others.
+// The live feed has all that the checker is on for its problem, what it began first coming
+// first, and says which of that it told of last.
 func TestCheckerSaysWhatElseItIsOn(t *testing.T) {
 	w, _ := cardsWorld(t)
 	w.tracked()
 	ctx := t.Context()
-	is := func(when, want string) {
+	is := func(when, last, all string) {
 		t.Helper()
-		if got := w.on(); got != want {
-			t.Errorf("%s, the live feed has the checker on %q, want %q", when, got, want)
+		if gotLast, gotAll := w.checks(); gotLast != last || gotAll != all {
+			t.Errorf("%s, the live feed has the checker on %q, and on %q in all, want %q and %q", when, gotLast, gotAll, last, all)
 		}
 	}
-	card, handin := w.worker.says(ctx, "p1", "t2", desk.ForCard), w.worker.says(ctx, "p1", "t1", desk.ForHandin)
-	card(1, 3)
-	is("on a card", "t2 card 1/3 0 0")
+	card := w.worker.says(ctx, "p1", "t2", desk.ForCard)
+	w.advance(time.Minute)
+	handin := w.worker.says(ctx, "p1", "t1", desk.ForHandin)
 	handin(0, 0)
-	is("on a hand-in too", "t1 hand-in 0/0 0 0")
+	is("on a hand-in", "t1 hand-in 0/0 1 1", "t1 hand-in 0/0 1 1")
+	card(1, 3)
+	is("on a card too, which it began before", "t2 card 1/3 0 1", "t2 card 1/3 0 1, t1 hand-in 0/0 1 1")
+	w.worker.says(ctx, "p2", "t2", desk.ForCard)(1, 9)
 	w.worker.idle(ctx, "p1")
-	is("after a look at an idle moment that wasn't one", "t1 hand-in 0/0 0 0")
+	is("after a look at an idle moment that wasn't one, and a word on another problem", "t2 card 1/3 0 1", "t2 card 1/3 0 1, t1 hand-in 0/0 1 1")
+	handin(0, 0)
 	w.advance(time.Minute)
 	card(2, 3)
-	is("further with the card", "t2 card 2/3 0 1")
+	is("further with the card", "t2 card 2/3 0 2", "t2 card 2/3 0 2, t1 hand-in 0/0 1 1")
 	w.worker.checked(ctx, "p1", "t2", desk.ForCard)
-	is("through with the card", "t1 hand-in 0/0 0 0")
+	is("through with the card", "t1 hand-in 0/0 1 1", "t1 hand-in 0/0 1 1")
 	w.worker.checked(ctx, "p1", "t1", desk.ForHandin)
-	is("through with both", "")
+	is("through with both", "", "")
 	card(3, 3)
 	w.worker.checked(ctx, "p1", "t1", desk.ForHandin)
-	is("through with what it wasn't on", "t2 card 3/3 0 1")
+	is("through with what it wasn't on", "t2 card 3/3 0 2", "t2 card 3/3 0 2")
 }
 
 // AtOnce is for all checks together: a hand-in's beside a spec check has a pod only once there is

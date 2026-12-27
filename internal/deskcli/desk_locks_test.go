@@ -299,6 +299,12 @@ func TestDeskLockQueue(t *testing.T) {
 		!strings.Contains(checked.String(), "\n\nDoing now:\n  t2  the checker, for 1m: its card, run 2 of 3\n") || strings.Contains(out, "Doing now") {
 		t.Fatalf("a queue while the checker writes a card: %v\n%s", err, checked.String())
 	}
+	busy.Checks = []desk.Checking{*busy.Checking, {Task: "t3", For: desk.ForCard, Step: 1, Steps: 7, Since: at, At: at}}
+	checked.Reset()
+	if err := (&deskCLI{stdout: &checked, now: func() time.Time { return at }}).printQueue(busy); err != nil ||
+		!strings.Contains(checked.String(), "\n\nDoing now:\n  t2  the checker, for 1m: its card, run 2 of 3\n  t3  the checker, for under a minute: its card, run 1 of 7\n") {
+		t.Fatalf("a queue while the checker writes two cards: %v\n%s", err, checked.String())
+	}
 
 	var q desk.Queue
 	if err := json.Unmarshal([]byte(w.must("locks", "-problem", "pilot", "-json")), &q); err != nil || len(q.Cards) != 6 || q.Cards[0].Hash != strings.Repeat("4", 64) {

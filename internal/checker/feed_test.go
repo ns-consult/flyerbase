@@ -41,25 +41,40 @@ func (w *world) live(task string) string {
 	return strings.Join(out, " ")
 }
 
-// on is what p1's live feed says the checker is on, once the projection
-// shows everything written so far: the task, what for, how far it is, when it
-// started and when it last got further, in minutes after w's first.
+// on is what p1's live feed says the checker is on: of several, the one that it told of last.
 func (w *world) on() string {
+	w.t.Helper()
+	last, _ := w.checks()
+	return last
+}
+
+// checks is what p1's live feed says the checker is on, once the projection
+// shows everything written so far: what it told of last, and all of that. Each has the
+// task, what for, how far it is, when it started and when it last got further, in minutes
+// after w's first.
+func (w *world) checks() (last, all string) {
 	w.t.Helper()
 	docs, err := w.reader.QueryLatest(context.Background(), query.Query{Collection: "feeds",
 		Where: []query.Filter{{Field: "problem", Op: "==", Value: "p1"}}})
 	if err != nil || len(docs) != 1 {
 		w.t.Fatalf("%d live feeds, %v", len(docs), err)
 	}
-	if docs[0].Data["checking"] == nil {
-		return ""
+	if docs[0].Data["checking"] == nil && docs[0].Data["checks"] == nil {
+		return "", ""
 	}
 	f, err := (&desk.Desk{Data: w.reader}).Feed(context.Background(), "p1")
-	if err != nil || f.Checking == nil {
+	if err != nil || f.Checking == nil || len(f.Checks) == 0 {
 		w.t.Fatalf("live feed %+v, %v", f, err)
 	}
-	c, first := f.Checking, time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
-	return fmt.Sprintf("%s %s %d/%d %v %v", c.Task, c.For, c.Step, c.Steps, c.Since.Sub(first).Minutes(), c.At.Sub(first).Minutes())
+	says := func(c desk.Checking) string {
+		first := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+		return fmt.Sprintf("%s %s %d/%d %v %v", c.Task, c.For, c.Step, c.Steps, c.Since.Sub(first).Minutes(), c.At.Sub(first).Minutes())
+	}
+	var each []string
+	for _, c := range f.Checks {
+		each = append(each, says(c))
+	}
+	return says(*f.Checking), strings.Join(each, ", ")
 }
 
 // tracked writes p1's live feed, as the desk does once its first task moves.

@@ -155,9 +155,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	if c := st.Checking; c != nil {
-		doing = append(doing, checkerLine(*c, st.At))
-	}
+	doing = append(doing, checkerLines(desk.ChecksOf(st.Checking, st.Checks), st.At)...)
 	_, err := fmt.Fprint(d.stdout, section("Too big for one change, so made in parts", partLines(st.Tasks))+section("Doing now", doing)+there+
 		section("Your hand-ins that failed their check", failed)+
 		section("Passed their check, and don't count any more", rejected)+
@@ -263,8 +261,16 @@ func section(title string, lines []string) string {
 // it may have stopped: a run seldom takes more than a minute or two.
 const slowRun = 10 * time.Minute
 
-// checkerLine says what the checker is on at now, as the lines on who holds
+// checkerLines say what the checker is on at now, as the lines on who holds
 // a task do.
+func checkerLines(on []desk.Checking, now time.Time) []string {
+	var out []string
+	for _, c := range on {
+		out = append(out, checkerLine(c, now))
+	}
+	return out
+}
+
 func checkerLine(c desk.Checking, now time.Time) string {
 	what := "a hand-in"
 	if c.For == desk.ForCard {

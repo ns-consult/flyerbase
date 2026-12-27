@@ -225,21 +225,29 @@ func TestTrack(t *testing.T) {
 func TestChecking(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	say := func(c Checking) {
+	say := func(on ...Checking) {
 		t.Helper()
-		if err := w.desk.Checking(ctx, "p1", c); err != nil {
+		if err := w.desk.Checking(ctx, "p1", on...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// is checks what the feed, the status and the queue say, and returns the
-	// feed and its version.
-	is := func(when string, want *Checking) (Feed, uint64) {
+	// feed and its version. Last is what the checker told of last, and all is just that
+	// unless it is given.
+	is := func(when string, last *Checking, all ...Checking) (Feed, uint64) {
 		t.Helper()
+		if last != nil && all == nil {
+			all = []Checking{*last}
+		}
+		type says struct {
+			Last *Checking
+			All  []Checking
+		}
 		f, v := w.live("p1")
 		st, q := w.feed(&olivia, Caller{Person: "olivia"}, "p1", nil), w.queue(asOlivia, "olivia")
-		for who, got := range map[string]*Checking{"live feed": f.Checking, "status": st.Checking, "lock queue": q.Checking} {
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("%s, the %s says the checker is on %+v, want %+v", when, who, got, want)
+		for who, got := range map[string]says{"live feed": {f.Checking, f.Checks}, "status": {st.Checking, st.Checks}, "lock queue": {q.Checking, q.Checks}} {
+			if want := (says{last, all}); !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s, the %s says the checker is on %s, want %s", when, who, mustJSON(t, got), mustJSON(t, want))
 			}
 		}
 		return f, v
@@ -292,6 +300,41 @@ func TestChecking(t *testing.T) {
 	if after, v2 := is("after a check that couldn't run", nil); !reflect.DeepEqual(after, f) || v2 <= v {
 		t.Fatalf("the live feed %s, want %s", mustJSON(t, after), mustJSON(t, f))
 	}
+
+	// It can be on several at once.
+	card := Checking{Task: "t2", For: ForCard, Step: 1, Steps: 7, Since: w.now(), At: w.now()}
+	w.advance(time.Minute)
+	other := Checking{Task: "t3", For: ForCard, Step: 1, Steps: 4, Since: w.now(), At: w.now()}
+	handin := Checking{Task: "t1", For: ForHandin, Since: w.now().Add(time.Second), At: w.now().Add(time.Second)}
+	say(handin, other, card)
+	is("on two cards and a hand-in", &card, card, other, handin)
+	if err := counted.Checked(ctx, "p1", handin, card); err != nil || writes != 3 {
+		t.Fatalf("through with one of three in %d writes, %v", writes, err)
+	}
+	is("through with one of them", &card, card, handin)
+	if err := counted.Checked(ctx, "p1", handin, card); err != nil || writes != 3 {
+		t.Fatalf("with nothing new to say, %d writes, %v", writes, err)
+	}
+	if err := counted.Checked(ctx, "p1", card, handin); err != nil || writes != 4 {
+		t.Fatalf("with a word on the other one, %d writes, %v", writes, err)
+	}
+	is("after a word on the other one", &handin, card, handin)
+	say()
+	is("on nothing any more", nil)
+
+	// A checker from before Checks says the one that it told of last, and nothing else.
+	if _, err := w.desk.Data.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: "feeds/p1", Data: map[string]any{"checking": card}, UpdateMask: []string{"checking"}}); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := w.live("p1")
+	st, q := w.feed(&olivia, Caller{Person: "olivia"}, "p1", nil), w.queue(asOlivia, "olivia")
+	if want := []Checking{card}; old.Checks != nil || !reflect.DeepEqual(st.Checks, want) || !reflect.DeepEqual(q.Checks, want) {
+		t.Fatalf("with an older checker the feed has %+v, the status %+v and the lock queue %+v, want none, and twice %+v", old.Checks, st.Checks, q.Checks, want)
+	}
+	if err := counted.Checked(ctx, "p1"); err != nil || writes != 5 {
+		t.Fatalf("its word taken back in %d writes, %v", writes, err)
+	}
+	is("once that is through", nil)
 }
 
 // lockOf is the path of the lock on a spec.
