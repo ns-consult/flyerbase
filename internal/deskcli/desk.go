@@ -1273,7 +1273,7 @@ func printable(s string, multiline bool) string {
 		if multiline && (r == '\n' || r == '\t') {
 			return r
 		}
-		if unicode.IsControl(r) || problems.Unseen(r) {
+		if unicode.IsControl(r) || problems.Unseen(r) || r == '\u2028' || r == '\u2029' {
 			return unicode.ReplacementChar
 		}
 		return r

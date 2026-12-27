@@ -13,7 +13,7 @@ func Unseen(r rune) bool {
 	switch {
 	case r == '\n' || r == '\t' || r == '\u200c' || r == '\u200d':
 		return false
-	case unicode.IsControl(r), r == '\u2028', r == '\u2029', // line breaks that few programs show
+	case unicode.IsControl(r),
 		r == '\u00ad', r == '\u061c', r == '\u180e', r == '\ufeff',
 		r >= '\u200b' && r <= '\u200f', r >= '\u202a' && r <= '\u202e', r >= '\u2060' && r <= '\u206f',
 		r >= '\ufff9' && r <= '\ufffb', r >= '\U000e0000' && r <= '\U000e0fff':
@@ -22,10 +22,14 @@ func Unseen(r rune) bool {
 	return false
 }
 
-// Seen is a text without what nobody would see in it.
+// Seen is a text without what nobody would see in it. The two line breaks that few
+// programs show as such become ones that all do.
 func Seen(s string) string {
 	return strings.Map(func(r rune) rune {
-		if Unseen(r) {
+		switch {
+		case r == '\u2028', r == '\u2029':
+			return '\n'
+		case Unseen(r):
 			return -1
 		}
 		return r
