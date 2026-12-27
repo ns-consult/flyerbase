@@ -3135,6 +3135,11 @@ flyerbase desk admit -problem roadmap t5   # let it on, once you have read its p
 - **Agents that read such a change** or judge such a test are told that you haven't
   looked at it yet: they read it, and run it only in a sandbox without a network and
   without their sign-ins.
+- **What members write** gets to other people's agents too: why their agent gave a task
+  back, what it has against a change, what it flags in a test. A brief quotes that as
+  data, indented so that it can't pass for the desk's own lines, and without characters
+  that a model reads and a person doesn't see. Notes and attacks that have such
+  characters are refused.
 - **It is no release.** What is on the branch still takes an approval to get to the main
   one.
 - **What is on the branch already stays there** when you turn this on.

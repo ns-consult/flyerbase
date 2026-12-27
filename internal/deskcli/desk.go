@@ -1266,14 +1266,14 @@ func localTime(t time.Time) string { return t.Local().Format(time.RFC3339) }
 
 // printable makes text from the desk, which people and agents wrote, safe
 // to print to a terminal: control characters, which could move the cursor
-// or rewrite the screen, become U+FFFD. Multiline text keeps its line
-// breaks and tabs.
+// or rewrite the screen, and what nobody would see become U+FFFD. Multiline
+// text keeps its line breaks and tabs.
 func printable(s string, multiline bool) string {
 	return strings.Map(func(r rune) rune {
 		if multiline && (r == '\n' || r == '\t') {
 			return r
 		}
-		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+		if unicode.IsControl(r) || problems.Unseen(r) || r == '\u2028' || r == '\u2029' {
 			return unicode.ReplacementChar
 		}
 		return r

@@ -43,7 +43,7 @@ func TestItemMistakes(t *testing.T) {
 		{strings.Repeat("é", MaxTitle+1), "All of it.", "item: its title is 121 characters"},
 		{"Two\nlines", "All of it.", "item: its title"},
 		{"A \x1b[2Jtitle", "All of it.", "item: its title"},
-		{"A title", "All\x1b[2J of it.", "item: it has a control character, which nobody would see"},
+		{"A title", "All\x1b[2J of it.", "item: it has a control character or an invisible one, which nobody would see"},
 		{"A title", "All\rof it.", "item: it has a control character"},
 		{"A title", "All \xff of it.", "item: "},
 		{"A \x00 title", "All of it.", "item: "},

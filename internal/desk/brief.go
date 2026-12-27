@@ -340,7 +340,7 @@ func (b Brief) text() string {
 			}
 			fmt.Fprintf(&w, "- %s (%s)", ended, a.At.Format("2006-01-02 15:04Z"))
 			if a.Note != "" {
-				fmt.Fprintf(&w, ": %s", a.Note)
+				fmt.Fprintf(&w, ": %s", indent(a.Note))
 			}
 			w.WriteString("\n")
 			if r, ok := b.refused[a.id]; ok {
@@ -430,7 +430,7 @@ func (r refusal) text() string {
 }
 
 // indent puts the lines after the first under it, in a list's item.
-func indent(s string) string { return strings.ReplaceAll(s, "\n", "\n    ") }
+func indent(s string) string { return strings.ReplaceAll(problems.Seen(s), "\n", "\n    ") }
 
 // repoURL is what a problem's repository may look like: an https address
 // with nothing in it that could read as anything but a repository, since
