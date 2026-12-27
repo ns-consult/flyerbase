@@ -112,7 +112,8 @@ move lands, with no restart. It maps a request's host to a site and channel:
 Paths resolve like Firebase Hosting's clean URLs: `/about` serves
 `/about`, `/about.html` or `/about/index.html`, and `/docs/` serves
 `/docs/index.html`. A missing path serves `/404.html` with status 404 when
-the release has one.
+the release has one. A site can have each page [at one address
+only](#one-address-for-each-page).
 
 Every response carries `X-Flyerbase-Release` and an `ETag` of the file's
 hash; `If-None-Match` gets 304. HTML is `Cache-Control: no-cache`, so a new
@@ -166,7 +167,8 @@ Requests resolve in Firebase Hosting's order, the first matching rule of
 each kind winning:
 
 1. Redirects, 301 unless `type` is 302, with `:name` filled in.
-2. Static files, with clean URLs as above.
+2. Static files, with clean URLs as above. With `trailingSlash` a page's other
+   address is sent to the one that it has.
 3. Rewrites: a `destination` serves that file of the release, and a
    `function` sends the request, with any method, its path, query and body,
    to the Function's in-cluster URL. `X-Forwarded-Host` carries the site's
@@ -177,6 +179,27 @@ Static files are served for GET and HEAD only; other methods reach a site
 only through a function rewrite. Header rules add their headers to static
 responses, matched on the requested path.
 
+### One address for each page
+
+With `"trailingSlash": true` or `"trailingSlash": false` beside `redirects`,
+every page has one address. For the page in `/about.html` or
+`/about/index.html`:
+
+| Request | `true` | `false` |
+| --- | --- | --- |
+| `/about` | 301 to `/about/` | the page |
+| `/about/` | the page | 301 to `/about` |
+
+Where a release has both files, `/about/` shows `/about/index.html` and
+`/about` shows `/about.html`. The query goes along. The 301 is `Cache-Control:
+no-cache`, so a later release, or a rollback, can have the setting the other way
+around. All else stays where it is: the home page, a file by its own name such as
+`/logo.png` or `/about.html`, and what only a rewrite answers.
+
+The site's own redirects still come first, as they are written. But one that leads
+back to where it came from, such as `/blog/:slug` to `/blog/:slug/`, counts for
+nothing then: the setting says where the slash is.
+
 ## What a firebase.json brings
 
 | In the `hosting` section | Here |
@@ -185,7 +208,8 @@ responses, matched on the requested path.
 | `ignore` | followed: `deploy` and `serve` leave those files out and say how many |
 | `public`, `site`, `target`, `predeploy`, `postdeploy` | skipped: the command names the site and the directory, and runs no scripts |
 | `cleanUrls` | skipped: clean URLs are always on |
-| `trailingSlash`, `i18n`, `appAssociation`, a rewrite to Cloud Run (`run`), a list of several sites, and any other key | refused so far: the deploy stops |
+| `trailingSlash` | followed: with `true` a page is at `/about/`, with `false` at `/about`, and [the other address leads there](#one-address-for-each-page) |
+| `i18n`, `appAssociation`, a rewrite to Cloud Run (`run`), a list of several sites, and any other key | refused so far: the deploy stops |
 
 Without an `ignore` list, the defaults that Firebase documents hold: `firebase.json`,
 `**/.*` and `**/node_modules/**`. `"ignore": []` ignores nothing. Hidden files and

@@ -76,7 +76,7 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// For a redirect too: a browser keeps a 301 for good otherwise, and the
 	// next site on this port may not have it.
 	w.Header().Set("Cache-Control", "no-cache")
-	m, bodies, err := l.release(r.URL.Path)
+	m, bodies, err := l.release(r)
 	if err != nil {
 		http.Error(w, "a deploy would refuse this site now: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -87,8 +87,8 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // release is what a deploy would make of the directory now, but only with
-// the files that the answer for a URL path may need. The bodies are by hash.
-func (l *Local) release(urlPath string) (*loaded, map[string][]byte, error) {
+// the files that the answer to a request may need. The bodies are by hash.
+func (l *Local) release(r *http.Request) (*loaded, map[string][]byte, error) {
 	config, ignore, err := l.read()
 	if err != nil {
 		return nil, nil, err
@@ -116,8 +116,8 @@ func (l *Local) release(urlPath string) (*loaded, map[string][]byte, error) {
 		}
 		return nil
 	}
-	err = add(candidates(urlPath)...)
-	if rw, ok := rules.rewrite(path.Clean("/" + urlPath)); ok && rw.Destination != "" && err == nil {
+	err = add(rules.files(r)...)
+	if rw, ok := rules.rewrite(path.Clean("/" + r.URL.Path)); ok && rw.Destination != "" && err == nil {
 		err = add(candidates(rw.Destination)...)
 	}
 	if err == nil {
