@@ -241,6 +241,13 @@ Data API tests print what each worker was doing and its last errors.
   document and its version. The fault tests count conflicts and don't look at
   what they say, so they missed it; a test of the desk with two callers at the
   same moment found it.
+- **A projection held up by a lost reset.** A materializer resets its
+  consumer at the start of each turn. Right after the consumer was created, a
+  cluster now and then loses that request without a word (2 of 613 on three
+  idle nodes), and the materializer waited for as long as its client waits for
+  any answer: 5 seconds by default, and the fault tests' own 30, which
+  failed a CI run before its first fault ("applied 0 of log head 2 in 30s").
+  It now asks again after a second, then after two more, and so on.
 
 ## Limits
 

@@ -2,6 +2,7 @@ package projection
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,4 +92,43 @@ func TestMaterializerOutlivesConsumerSetupFailure(t *testing.T) {
 	}
 	seq := write(t, l, event.DocumentCreated, "posts/late", 0, map[string]any{"title": "x"})
 	waitApplied(t, st, 1, seq)
+}
+
+// losesResets loses the first resets of a consumer, as a cluster does now and
+// then: no answer comes.
+type losesResets struct {
+	jetstream.JetStream
+	lost, asked atomic.Int32
+}
+
+func (l *losesResets) ResetConsumerToSequence(ctx context.Context, stream, consumer string, seq uint64) (*jetstream.ConsumerResetResponse, error) {
+	if l.asked.Add(1) <= l.lost.Load() {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return l.JetStream.ResetConsumerToSequence(ctx, stream, consumer, seq)
+}
+
+// A materializer whose reset got lost asks again soon. It doesn't wait for as
+// long as the client would, and doesn't start its turn again for that.
+func TestLostResetIsAskedAgain(t *testing.T) {
+	pool := testenv.Postgres(t)
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	st := &Store{Pool: pool}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	l := &commitlog.Log{JS: js, Scope: scope}
+	if err := l.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	seq := write(t, l, event.DocumentCreated, "posts/a", 0, map[string]any{"title": "x"})
+	lossy := &losesResets{JetStream: js}
+	lossy.lost.Store(1)
+	run(t, &Materializer{JS: lossy, Scope: scope, Store: st, Gen: 1})
+	waitApplied(t, st, 1, seq)
+	if n := lossy.asked.Load(); n != 2 {
+		t.Errorf("asked for a reset %d times, want 2", n)
+	}
 }

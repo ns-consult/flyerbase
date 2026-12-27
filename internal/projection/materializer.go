@@ -462,7 +462,9 @@ func (m *Materializer) reset(ctx context.Context) (uint64, error) {
 	// be a new, empty one (the old one was lost), while the consumer has
 	// acknowledged everything the old one applied. Its acknowledged floor
 	// would skip all of that.
-	r, err := m.JS.ResetConsumerToSequence(ctx, stream, name, applied+1)
+	r, err := answered(ctx, func(ctx context.Context) (*jetstream.ConsumerResetResponse, error) {
+		return m.JS.ResetConsumerToSequence(ctx, stream, name, applied+1)
+	})
 	// Invalid: before the consumer's start (a scratch generation started
 	// part way through the log), where its acknowledged floor is right.
 	if err != nil && !errors.Is(err, jetstream.ErrConsumerInvalidReset) {
@@ -472,7 +474,9 @@ func (m *Materializer) reset(ctx context.Context) (uint64, error) {
 		r = nil
 	}
 	if r == nil {
-		if r, err = m.JS.ResetConsumer(ctx, stream, name); err != nil {
+		if r, err = answered(ctx, func(ctx context.Context) (*jetstream.ConsumerResetResponse, error) {
+			return m.JS.ResetConsumer(ctx, stream, name)
+		}); err != nil {
 			return 0, err
 		}
 	}
@@ -480,6 +484,22 @@ func (m *Materializer) reset(ctx context.Context) (uint64, error) {
 		return 0, jetstream.ErrConsumerResetResponseEmpty
 	}
 	return r.Delivered.Consumer, nil
+}
+
+// answered asks for a reset again if no answer comes, and waits twice as long
+// each time. A cluster can lose one without a word: right after the consumer
+// was created, the server that the client is connected to may not know yet
+// which of them leads it. Waiting for as long as the client waits for any
+// answer would hold the projection up for all of that time.
+func answered(ctx context.Context, reset func(ctx context.Context) (*jetstream.ConsumerResetResponse, error)) (*jetstream.ConsumerResetResponse, error) {
+	for wait := time.Second; ; wait *= 2 {
+		once, cancel := context.WithTimeout(ctx, wait)
+		r, err := reset(once)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || wait >= 8*time.Second {
+			return r, err
+		}
+	}
 }
 
 // consumer returns the generation's durable consumer, creating it on the
