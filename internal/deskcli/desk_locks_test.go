@@ -1,6 +1,7 @@
 package deskcli
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -516,7 +516,15 @@ func TestDeskCardFakes(t *testing.T) {
 	if _, err := os.Stat(none); err == nil {
 		t.Error("made a directory for no fakes")
 	}
-	d := &deskCLI{stderr: io.Discard}
+
+	// One whose patch no longer fits says where it does.
+	var said bytes.Buffer
+	d := &deskCLI{stderr: &said}
+	dir = t.TempDir()
+	if _, err := d.saveFakes(dir, []desk.FakePatch{{Name: "stub", Base: "0123456789abcdef0123"}, {Name: "new"}}); err != nil ||
+		said.String() != "Saved "+filepath.Join(dir, "stub.diff")+", which applies to commit 0123456789ab and no longer to the newest one\nSaved "+filepath.Join(dir, "new.diff")+"\n" {
+		t.Errorf("%v, and it says %q", err, said.String())
+	}
 	for _, name := range []string{"../evil", "..", "/etc/evil", "a/b", ""} {
 		if _, err := d.saveFakes(t.TempDir(), []desk.FakePatch{{Name: name}}); err == nil || !strings.Contains(err.Error(), "can't be a file's name") {
 			t.Errorf("a fake named %q: %v", name, err)

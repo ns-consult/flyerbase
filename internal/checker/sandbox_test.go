@@ -830,6 +830,87 @@ func TestTryFakes(t *testing.T) {
 	}
 }
 
+// Where the base has moved on, a fake that no longer applies to it gets the newest commit
+// that it does apply to, which is packed once for all of them, with everything else as it
+// is. Nobody has seen what skips there. The others get the base.
+func TestSandboxFakesFromBefore(t *testing.T) {
+	t.Parallel()
+	j := specJob(t)
+	commit := func(file, body string) string {
+		t.Helper()
+		writeFile(t, j.Repo, file, body)
+		git(t, j.Repo, "add", "-A")
+		git(t, j.Repo, "commit", "-q", "-m", "moved on")
+		return git(t, j.Repo, "rev-parse", "HEAD")
+	}
+	before := commit("calc/skips_test.go", "package calc\n\nimport \"testing\"\n\nfunc TestDatabase(t *testing.T) { t.Skip(\"no database\") }\n")
+	now := commit("calc/double.go", "package calc\n\n// Double doubles, in time.\nfunc Double(n int) int { return -n }\n")
+	pullRequest(t, j.Repo, 3, wrongDouble)
+	j.Fakes = append(j.Fakes, problems.Fake{Name: "now", Patch: []byte(git(t, j.Repo, "diff", "main", "refs/pull/3/head", "--", "calc/double.go") + "\n")})
+	local, err := Local{Checker: problems.Checker{TempDir: t.TempDir()}}.SpecCheck(t.Context(), j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, noted := filepath.Join(t.TempDir(), "said"), filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(noted, fmt.Appendf(nil, "#!/bin/sh\necho \"$*\" >>%q\nexec git \"$@\"\n", said), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := &pods{t: t}
+	card, err := (&Sandbox{Pods: p, Git: noted, AtOnce: 2}).SpecCheck(t.Context(), j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameCard(t, card, local) || card.Base != now || len(card.Fakes) != 3 {
+		t.Fatalf("card %+v, want %+v", card, local)
+	}
+	for i, want := range []problems.FakeCheck{{Name: "hard-coded", Base: before}, {Name: "now", Caught: true}, {Name: "wrong", Base: before, Caught: true}} {
+		if f := card.Fakes[i]; f.Name != want.Name || f.Base != want.Base || f.Caught != want.Caught || f.Untested {
+			t.Errorf("fake %d: %+v, want %+v", i, f, want)
+		}
+	}
+	bases := func(p *pods) []string {
+		var out []string
+		for _, pd := range p.claimed() {
+			out = append(out, fmt.Sprint(pd.phase, " on ", pd.job.Base, " knows ", pd.job.SkipAnyway))
+		}
+		slices.Sort(out) // two at the same time
+		return out
+	}
+	old, base := "fake on "+before+" knows []", "fake on "+now+" knows "
+	want := []string{"build on " + now + " knows []", base + "[{./calc [TestDatabase]}]", old, old, "spec on " + now + " knows []"}
+	if got := bases(p); !slices.Equal(got, sorted(want)) {
+		t.Errorf("the pods got %q, want %q", got, sorted(want))
+	}
+	b, err := os.ReadFile(said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(b), " pack-objects "); n != 2 {
+		t.Errorf("it packed %d commits, want 2", n)
+	}
+
+	// Trying fakes does the same with each.
+	p = &pods{t: t}
+	for name, r := range map[string]FakeRunner{"local": Local{Checker: problems.Checker{TempDir: t.TempDir()}}, "sandbox": &Sandbox{Pods: p}} {
+		vs, err := r.TryFakes(t.Context(), j)
+		if err != nil || len(vs) != 3 {
+			t.Fatalf("%s: %+v, %v", name, vs, err)
+		}
+		if vs[0].Base != before || vs[1].Base != now || vs[2].Base != before || !vs[0].Passed || vs[1].Passed || vs[2].Passed {
+			t.Errorf("%s tried them on %.12s, %.12s and %.12s, want %.12s, %.12s and the first one again", name, vs[0].Base, vs[1].Base, vs[2].Base, before, now)
+		}
+	}
+	if got, want := bases(p), []string{"build on " + now + " knows []", old, old, base + "[]"}; !slices.Equal(got, sorted(want)) {
+		t.Errorf("to try them the pods got %q, want %q", got, sorted(want))
+	}
+}
+
+func sorted(s []string) []string {
+	s = slices.Clone(s)
+	slices.Sort(s)
+	return s
+}
+
 // What needn't wait for the card goes before the run on the base and before each fake,
 // whether there is anything to do or not. Where there was, the check says again which run
 // it is at.

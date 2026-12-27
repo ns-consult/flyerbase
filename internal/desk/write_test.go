@@ -1019,6 +1019,22 @@ func TestMCPWhoWritesTests(t *testing.T) {
 	refused(t, connect(t, url, &readOnlyCC), ToolRelease, ReleaseIn{Task: "a1", Why: WhyOther}, "agent cc2 needs the desk scope")
 }
 
+// A wrong fix that no longer applies to the newest commit says to which it does.
+func TestWriterBriefFakeFromBefore(t *testing.T) {
+	text := WriterBrief{Spec: "s1", ToCatch: []FakePatch{
+		{Name: "stub", Kind: problems.FakeStub, Patch: patchOf("stub"), Base: "0123456789abcdef0123"},
+		{Name: "new", Kind: problems.FakeStub, Patch: patchOf("new")},
+	}}.Render()
+	for _, want := range []string{
+		"\nWrong fix stub (stub), which got past the tests so far, and which the next version has to catch. Its patch applies to commit 0123456789ab, and no longer to the newest one:\n" + patchOf("stub"),
+		"\nWrong fix new (stub), which got past the tests so far, and which the next version has to catch:\n" + patchOf("new"),
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the brief doesn't say %q:\n%s", want, text)
+		}
+	}
+}
+
 // A task whose brief the desk can't give out goes back at once.
 func TestMCPWriteWithoutABrief(t *testing.T) {
 	w := itemWorld(t)
