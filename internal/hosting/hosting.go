@@ -10,7 +10,8 @@
 // last message is the channel's current release and earlier ones are its
 // history. The hosting server follows the stream and serves the new release
 // as soon as the event lands. Taking a channel down is a
-// dev.flyerbase.hosting.v1.removed event on the same subject.
+// dev.flyerbase.hosting.v1.removed event on the same subject. A move can also
+// give a preview an end, from which on it is as one that was taken down.
 package hosting
 
 import (
@@ -178,6 +179,14 @@ type Released struct {
 	Files           int    `json:"files"`
 	// RolledBackTo is set when the move restored an earlier release.
 	RolledBackTo string `json:"rolledBackTo,omitempty"`
+	// Expires is when the channel ends by itself, a whole second in UTC. The
+	// zero time means never.
+	Expires time.Time `json:"expires,omitzero"`
+}
+
+// ended says whether the channel's end has come.
+func (r Released) ended() bool {
+	return !r.Expires.IsZero() && !time.Now().Before(r.Expires)
 }
 
 // Removed is the data of a hosting.v1.removed event: a channel that served
@@ -321,6 +330,9 @@ type Pointer struct {
 	Event    *event.Event `json:"-"`
 }
 
+// gone says whether the channel was taken down or has ended.
+func (p *Pointer) gone() bool { return p.Removed || p.ended() }
+
 func decode(data []byte, seq uint64) (*Pointer, error) {
 	var ev event.Event
 	if err := json.Unmarshal(data, &ev); err != nil {
@@ -333,14 +345,14 @@ func decode(data []byte, seq uint64) (*Pointer, error) {
 	return p, nil
 }
 
-// Current is the release a channel serves. A channel that was taken down is
-// ErrNotFound, like one that never was.
+// Current is the release a channel serves. A channel that was taken down or
+// has ended is ErrNotFound, like one that never was.
 func (e Env) Current(ctx context.Context, site, channel string) (*Pointer, error) {
 	p, err := e.last(ctx, site, channel)
 	if err != nil {
 		return nil, err
 	}
-	if p.Removed {
+	if p.gone() {
 		return nil, noChannel(site, channel)
 	}
 	return p, nil
@@ -367,13 +379,25 @@ func (e Env) last(ctx context.Context, site, channel string) (*Pointer, error) {
 }
 
 // Release points channel at release, which must be stored. It returns nil
-// and no error when the channel already serves it.
+// and no error when the channel already serves it. The channel's end stays as
+// it is.
 func (e Env) Release(ctx context.Context, site, channel, release string, o event.Origin) (*Pointer, error) {
-	return e.move(ctx, site, channel, release, o, "", nil)
+	return e.move(ctx, site, channel, release, o, "", nil, nil)
+}
+
+// ReleaseUntil is Release, but it also sets when the channel ends: at expires,
+// or never if that is the zero time. It returns nil and no error when the
+// channel already serves release with this end. The channel live is refused an
+// end.
+func (e Env) ReleaseUntil(ctx context.Context, site, channel, release string, expires time.Time, o event.Origin) (*Pointer, error) {
+	if channel == Live && !expires.IsZero() {
+		return nil, fmt.Errorf("%s/%s: %w", site, channel, ErrLive)
+	}
+	return e.move(ctx, site, channel, release, o, "", nil, &expires)
 }
 
 // Rollback points channel back at an earlier release; empty means the one
-// before the current one.
+// before the current one. The channel's end stays as it is.
 func (e Env) Rollback(ctx context.Context, site, channel, release string, o event.Origin) (*Pointer, error) {
 	var cur *Pointer
 	if release == "" {
@@ -386,14 +410,15 @@ func (e Env) Rollback(ctx context.Context, site, channel, release string, o even
 		}
 		release = cur.PreviousRelease
 	}
-	return e.move(ctx, site, channel, release, o, release, cur)
+	return e.move(ctx, site, channel, release, o, release, cur, nil)
 }
 
 // move points channel at release. from is what the caller took the channel to
 // be when it chose the release: if the channel has changed since, the move is
 // ErrConflict. nil means what it is when move starts, so that a removal that
-// lands while the manifest is read isn't undone.
-func (e Env) move(ctx context.Context, site, channel, release string, o event.Origin, rollback string, from *Pointer) (*Pointer, error) {
+// lands while the manifest is read isn't undone. expires is the channel's new
+// end; nil leaves the one that it has.
+func (e Env) move(ctx context.Context, site, channel, release string, o event.Origin, rollback string, from *Pointer, expires *time.Time) (*Pointer, error) {
 	if err := ValidName("site", site); err != nil {
 		return nil, err
 	}
@@ -412,10 +437,21 @@ func (e Env) move(ctx context.Context, site, channel, release string, o event.Or
 		return nil, err
 	}
 	r := Released{Site: site, Channel: channel, Release: release, Files: len(m.Files), RolledBackTo: rollback}
+	if expires != nil {
+		r.Expires = *expires
+	}
 	var lastSeq uint64
 	if cur != nil {
 		lastSeq = cur.Sequence
-		if !cur.Removed && cur.Release == release {
+		// Its end may have come while the manifest was read.
+		gone := cur.gone()
+		if gone && from != nil {
+			return nil, noChannel(site, channel)
+		}
+		if !gone && expires == nil {
+			r.Expires = cur.Expires
+		}
+		if !gone && cur.Release == release && cur.Expires.Equal(r.Expires) {
 			// Nothing to publish, so nothing would tell of a change since.
 			now, err := e.last(ctx, site, channel)
 			if err != nil {
@@ -426,7 +462,12 @@ func (e Env) move(ctx context.Context, site, channel, release string, o event.Or
 			}
 			return nil, nil
 		}
-		if !cur.Removed {
+		switch {
+		case gone:
+		case cur.Release == release:
+			// Only the end is new, so a rollback still goes to the release before.
+			r.PreviousRelease = cur.PreviousRelease
+		default:
 			r.PreviousRelease = cur.Release
 		}
 	}
@@ -492,7 +533,7 @@ func (e Env) publish(ctx context.Context, typ, site, channel string, o event.Ori
 }
 
 // History lists a channel's kept moves and removals, oldest first, also of
-// a channel that was taken down.
+// a channel that was taken down or has ended.
 func (e Env) History(ctx context.Context, site, channel string) ([]Pointer, error) {
 	cur, err := e.last(ctx, site, channel)
 	if err != nil {
@@ -525,7 +566,7 @@ func (e Env) History(ctx context.Context, site, channel string) ([]Pointer, erro
 }
 
 // Channels lists a site's channels with their current release, without those
-// that were taken down.
+// that were taken down or have ended.
 func (e Env) Channels(ctx context.Context, site string) ([]Pointer, error) {
 	if err := ValidName("site", site); err != nil {
 		return nil, err
