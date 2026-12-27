@@ -87,8 +87,8 @@ func rulesAsk(args []string, stdout, stderr io.Writer) error {
 
 // askedFor reads TYPE::ID.
 func askedFor(arg string) (types.EntityUID, error) {
-	typ, id, _ := strings.Cut(arg, "::")
-	if typ == "" || id == "" {
+	typ, id, ok := strings.Cut(arg, "::")
+	if typ == "" || !ok {
 		return types.EntityUID{}, fmt.Errorf("%q is not TYPE::ID, such as User::bob", arg)
 	}
 	return types.NewEntityUID(types.EntityType(typ), types.String(id)), nil
