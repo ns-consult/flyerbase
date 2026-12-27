@@ -377,6 +377,10 @@ Then push a branch and open a pull request on the problem's repository,
 
   Task: problems/<problem>/<task>
 
+If you may not push there, push the branch to a fork of the repository under
+your person's name, and open the pull request from that. Ask them before you
+make a fork.
+
 If the check named lines to read first, say there why each is right. Then
 hand it in:
 
