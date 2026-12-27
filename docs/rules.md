@@ -136,15 +136,37 @@ parents}`:
   "properties": {"owner": "alice", "readers": ["bob"], "locked": true}}]
 ```
 
-The answer is the engine's for a request with no context but `context.now`. It
-loads from the file what it would load from the database ([Entities](#entities)),
-and what the question doesn't lead to plays no part. The answer begins with
+Two flags ask about a change, as the Data API would for that write:
+
+```sh
+flyerbase rules ask -entities data.json -fields title,meta.rank rules/ User::bob update Post::shared
+yes: "edit-text" allows it
+flyerbase rules ask -entities data.json -document '{"owner": "bob"}' rules/ User::bob create Post::new
+yes: "own-post" allows it
+```
+
+- `-fields` names the fields that an `update` changes, as the Data API's
+  `updateMask` does: paths separated by commas, with backticks around a name
+  that isn't an identifier. The flag can be there more than once. The rules
+  hear the top-level field of each in `context.updateMask`, here `title` and
+  `meta`. Without the flag, an `update` is an error if a policy whose scope
+  takes in the question looks at `context.updateMask`; the error names it.
+- `-document` has the fields of the document that a `create` makes, as one JSON
+  object. The document needn't be in the file. If it is, only its parents there
+  count.
+
+Neither flag works with rules [imported from Firestore](rules-firestore.md),
+for which the Data API makes another request.
+
+The answer is the engine's for a request with no other context but
+`context.now`. It loads from the file what it would load from the database
+([Entities](#entities)), and what the question doesn't lead to plays no part. The answer begins with
 `yes` or `no` and names every policy that decided it. Both exit with 0.
 
 Where there is no answer, the command prints nothing but an error and exits
 with 1: for somebody, a document, a type or an action that the file or the
-ruleset doesn't know, for data that doesn't fit the schema, and for an action
-that needs more context than the time.
+ruleset doesn't know, for data that doesn't fit the schema, for a change that a
+flag can't describe, and for an action that needs more context than this.
 
 ## Entities
 

@@ -15,7 +15,7 @@ import (
 
 const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] firestore.rules
        flyerbase rules check DIR
-       flyerbase rules ask -entities FILE DIR WHO ACTION WHAT
+       flyerbase rules ask -entities FILE [-fields PATHS | -document JSON] DIR WHO ACTION WHAT
 
 import translates Firestore Security Rules into a ruleset: schema.cedarschema,
 policies.cedar and paths.json, the manifest the Data API shapes requests
@@ -31,7 +31,12 @@ ask answers yes or no to whether the ruleset in DIR lets WHO do ACTION to
 WHAT, and names the policies that decide it, as in
   flyerbase rules ask -entities data.json rules/ User::bob get Post::shared
 FILE has the people and documents: a JSON array of {"type", "id",
-"properties", "parents"}.`
+"properties", "parents"}.
+  flyerbase rules ask -entities data.json -fields title,meta.rank rules/ User::bob update Post::shared
+asks about an update of just these fields, written as in the Data API's
+updateMask. If a policy looks at them, an update can't be asked about without.
+  flyerbase rules ask -entities data.json -document '{"owner": "bob"}' rules/ User::bob create Post::new
+asks about a new document with these fields, which needn't be in FILE.`
 
 var errCoverage = errors.New("coverage below -min-coverage")
 
