@@ -14,22 +14,22 @@ spec:
     objective: >-
       `flyerbase rules ask -entities FILE DIR WHO ACTION WHAT` answers whether the ruleset in DIR lets WHO do ACTION to
       WHAT, without a server. WHO and WHAT are written TYPE::ID, as in
-      `flyerbase rules ask -entities data.json rules/ User::bob get Post::shared`, and an id can hold any characters. FILE
+      `flyerbase rules ask -entities data.json rules/ User::bob get Post::shared`, with the type up to the first ::, and an id can hold any characters, also spaces at its ends. FILE
       has the people and documents, in the format of `flyerbase-rules diff -entities`. The answer goes to the standard
-      output and begins with the word yes or no. It names every policy that decided it, by the names that the rules
+      output and begins with the word yes or no, with nothing before it. The error output stays empty then. It names every policy that decided it, by the names that the rules
       engine gives as its reasons, and no other, not even one that failed. Where no policy allows it and none forbids it,
       and only there, the answer has the words "no policy allows".
       It is what the rules engine decides on a request with no context but the time, reading everything else from FILE as
-      the server reads it from the database (docs/rules.md, "Entities"): each entity once something points to it, no
+      the server reads it from the database (docs/rules.md, "Entities"): each entity once something points to it (a field, one in a record or a list, or a parent, from WHO as from WHAT), no
       further than the server goes, and also where a document points to one that isn't there. What the question doesn't
       lead to can't change the answer, not even with a mistake in it. Both answers exit with 0. Where there is no answer, the command prints nothing to the standard output and
       exits with an error. That is so when the ruleset or FILE doesn't know WHO, WHAT or their types, or the ruleset
-      doesn't know ACTION, and then the error names what it is. It is also so for whatever the engine refuses to decide,
-      and for a ruleset or a file that can't be read.
+      doesn't know ACTION, and then the error names what it is, and not the parts of the question that are known. It is also so for whatever the engine refuses to decide,
+      and for a ruleset, a file or a question that can't be read, or an unknown flag.
     doneWhen:
     - id: answers
       text: The answer is the engine's, yes or no, with all the policies that decided it, or that no policy allows it.
-      tests: [TestAskRulesAnswers, TestAskRulesDemo]
+      tests: [TestAskRulesAnswers, TestAskRulesProgram, TestAskRulesDemo]
     - id: unknown
       text: A person, a document, an action or a type that the ruleset or the file doesn't know is an error that names it.
       tests: [TestAskRulesNamesWhatItDoesNotKnow, TestAskRulesDemo]
@@ -38,10 +38,10 @@ spec:
       tests: [TestAskRulesWithGapsInTheData]
     - id: as-the-server
       text: The engine reads from the file what the question leads to, as far as the server goes, and nothing else.
-      tests: [TestAskRulesAsTheServerDoes, TestAskRulesKnowsEveryKindOfField]
+      tests: [TestAskRulesAsTheServerDoes, TestAskRulesFollowsWhateverPointsOn, TestAskRulesKnowsEveryKindOfField]
     - id: unreadable
       text: A ruleset, a file or a question that can't be read, or data that doesn't fit the schema, is an error and no answer.
-      tests: [TestAskRulesRefusesWhatItCannotRead]
+      tests: [TestAskRulesRefusesWhatItCannotRead, TestAskRulesRefusesWhatDoesNotFit, TestAskRulesProgram]
   base: fe690841efeca99ab6912aa9337755000d711568
   allowedPaths:
   - cmd/flyerbase/rules*.go
@@ -51,7 +51,7 @@ spec:
     files:
     - path: cmd/flyerbase/rules_ask_test.go
       source: testdata/rules_ask_test.go
-      sha256: e070688abe366a6ad957b11abab7c07016ed89335d88b51e297e36014f45f2ca
+      sha256: 36978e2b89e430755a61ee53a77c48039f1574390d7974aff93147daf86e9c11
     mustPass:
     - package: ./cmd/flyerbase
       tests:
@@ -59,7 +59,10 @@ spec:
       - TestAskRulesNamesWhatItDoesNotKnow
       - TestAskRulesWithGapsInTheData
       - TestAskRulesAsTheServerDoes
+      - TestAskRulesFollowsWhateverPointsOn
       - TestAskRulesKnowsEveryKindOfField
+      - TestAskRulesRefusesWhatDoesNotFit
+      - TestAskRulesProgram
       - TestAskRulesRefusesWhatItCannotRead
       - TestAskRulesDemo
   timeout: 5m

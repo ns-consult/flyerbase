@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,6 +21,18 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
+
+// One of these tests runs the program itself: this test binary, which is flyerbase when it
+// is started with askRulesEnv.
+const askRulesEnv = "FLYERBASE_TEST_ASK_RULES"
+
+func init() {
+	if os.Getenv(askRulesEnv) != "" {
+		_ = os.Unsetenv(askRulesEnv)
+		main()
+		os.Exit(0)
+	}
+}
 
 // askRulesWord makes up a word of the given kind of beginning, another one at each call.
 func askRulesWord(begin string) string {
@@ -35,6 +49,12 @@ func askRulesID() string {
 	id := askRulesWord("")
 	for range rand.IntN(3) {
 		id += []string{"-", "_", " ", "/", ".", "::", "é", "ß", "Q", "7", ":", "@", `"`, `\`, "'", "%s"}[rand.IntN(16)] + askRulesWord("")
+	}
+	switch rand.IntN(8) {
+	case 0:
+		return " " + id
+	case 1:
+		return id + " "
 	}
 	return id
 }
@@ -91,19 +111,23 @@ func askRulesFile(t *testing.T, refs []askRulesRef) string {
 	return path
 }
 
-var askRulesAnswer = regexp.MustCompile(`(?i)^\s*(yes|no)\b`)
+var askRulesAnswer = regexp.MustCompile(`(?i)^(yes|no)([^\pL\pN_-]|$)`)
 
 // askRulesYesNo asks, and wants an answer: whether it is a yes, and all that was printed.
 func askRulesYesNo(t *testing.T, dir, file, who, action, what string) (yes bool, printed string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	args := []string{"ask", "-entities", file, dir, who, action, what}
+	flags := [][]string{{"-entities", file}, {"--entities", file}, {"-entities=" + file}, {"--entities=" + file}}[rand.IntN(4)]
+	args := slices.Concat([]string{"ask"}, flags, []string{dir, who, action, what})
 	if err := rulesCmd(args, &stdout, &stderr); err != nil {
 		t.Fatalf("flyerbase rules %q: %v, want an answer\n%s%s", args, err, stdout.String(), stderr.String())
 	}
 	m := askRulesAnswer.FindStringSubmatch(stdout.String())
 	if m == nil {
 		t.Fatalf("flyerbase rules %q printed %q, want yes or no as its first word", args, stdout.String())
+	}
+	if stderr.Len() > 0 {
+		t.Errorf("flyerbase rules %q has an answer, and still it printed to the error output:\n%s", args, stderr.String())
 	}
 	return strings.EqualFold(m[1], "yes"), stdout.String()
 }
@@ -388,7 +412,16 @@ func TestAskRulesNamesWhatItDoesNotKnow(t *testing.T) {
 			if c.names == stray.Type {
 				data = withStray
 			}
-			askRulesRefused(t, []string{"-entities", data, w.dir, c.who, c.action, c.that}, c.names)
+			args := []string{"-entities", data, w.dir, c.who, c.action, c.that}
+			askRulesRefused(t, args, c.names)
+			// Who reads it wants to know which one it is, and not all that they typed.
+			for _, known := range []string{named.ID, paper.ID, w.see} {
+				var stdout, stderr bytes.Buffer
+				if err := rulesCmd(append([]string{"ask"}, args...), &stdout, &stderr); err != nil && !strings.Contains(c.who+c.action+c.that, c.names+known) &&
+					!strings.Contains(c.names, known) && c.what != "a document that is a person" && c.what != "a person who is a document" && strings.Contains(stderr.String()+err.Error(), known) {
+					t.Errorf("the error is about %q, and it names %q, which is known: %s%v", c.names, known, stderr.String(), err)
+				}
+			}
 		})
 	}
 
@@ -428,7 +461,8 @@ action get, list appliesTo { principal: User, resource: Note, context: { now: da
 	none, inOpen, inLocked, inLost := note(nil), note(open), note(locked), note(askRulesPlainID())
 	onShelf := askRulesRef{Type: "Note", ID: askRulesPlainID(), Properties: map[string]any{"owner": other.ID}, Parents: []askRulesRef{{Type: "Shelf", ID: "top"}}}
 	onOther := askRulesRef{Type: "Note", ID: askRulesPlainID(), Properties: map[string]any{"owner": other.ID}, Parents: []askRulesRef{{Type: "Shelf", ID: "low"}}}
-	file = askRulesFile(t, []askRulesRef{user, onShelf, onOther, none, inOpen, inLocked, inLost,
+	stranger := askRulesRef{Type: "User", ID: askRulesPlainID()}
+	file = askRulesFile(t, []askRulesRef{user, stranger, onShelf, onOther, none, inOpen, inLocked, inLost,
 		{Type: "Box", ID: open, Properties: map[string]any{"locked": false}}, {Type: "Box", ID: locked, Properties: map[string]any{"locked": true}}})
 	both := []string{"mine", "shelf", "page-cap", keep}
 	askRulesCheck(t, dir, file, user.arg(), "get", none.arg(), true, []string{"mine"}, both)
@@ -439,6 +473,9 @@ action get, list appliesTo { principal: User, resource: Note, context: { now: da
 	askRulesCheck(t, dir, file, user.arg(), "get", inOpen.arg(), true, []string{"mine"}, both)
 	askRulesCheck(t, dir, file, user.arg(), "get", inLocked.arg(), false, []string{keep}, both)
 	askRulesCheck(t, dir, file, user.arg(), "get", inLost.arg(), false, []string{keep}, []string{"shelf", "page-cap", keep})
+	// Also for somebody whom no policy would allow it.
+	askRulesCheck(t, dir, file, stranger.arg(), "get", inLost.arg(), false, []string{keep}, both)
+	askRulesCheck(t, dir, file, stranger.arg(), "get", inOpen.arg(), false, nil, both)
 }
 
 // askRulesServer is what the engine decides on the same question, when it reads each entity
@@ -552,6 +589,52 @@ action see appliesTo { principal: Person, resource: Trip, context: { now: dateti
 	}
 }
 
+// What doesn't fit the schema is refused wherever it stands, as the engine refuses it.
+func TestAskRulesRefusesWhatDoesNotFit(t *testing.T) {
+	const schema = `
+entity Person;
+entity Trip = { days?: Long, list?: Set<Long>, place?: { city: String, hotel?: { stars: Long } }, guide?: Person, guests?: Set<Person>,
+  stops?: Set<{ name: String, by: Person }>, by?: ipaddr, price?: decimal, lasts?: duration, at?: datetime, open?: Bool, text?: String };
+action see appliesTo { principal: Person, resource: Trip, context: { now: datetime } };`
+	dir := askRulesDir(t, schema, map[string]string{"p": `@id("all") permit (principal, action, resource);`})
+	object := func(kv ...any) map[string]any {
+		m := map[string]any{}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	answers, errs := 0, 0
+	for _, c := range []struct {
+		field string
+		value any
+	}{
+		{"days", 12}, {"days", -3}, {"days", 12.5}, {"days", 0.1}, {"days", "12"}, {"days", nil}, {"days", []any{1}},
+		{"list", []any{}}, {"list", []any{1, 2.5}}, {"list", []any{1, "2"}}, {"list", []any{nil}}, {"list", 3}, {"list", object("0", 1)},
+		{"place", object("city", "x", "hotel", object("stars", 3))}, {"place", object("city", 3)}, {"place", object()}, {"place", "x"},
+		{"place", object("city", "x", "hotel", object())}, {"place", object("city", "x", "hotel", object("stars", 3.5))},
+		{"guide", "gone"}, {"guide", object("type", "Person", "id", "gone")}, {"guide", object("id", "gone")}, {"guide", object("type", "Person")}, {"guide", 7}, {"guide", object("id", 7)},
+		{"guests", []any{"gone", object("id", "gone")}}, {"guests", []any{"gone", 7}}, {"guests", "gone"}, {"guests", []any{object("type", "Person")}},
+		{"stops", []any{object("name", "a", "by", "gone")}}, {"stops", []any{object("name", "a")}}, {"stops", []any{object("name", 1, "by", "gone")}}, {"stops", []any{"a"}},
+		{"by", "10.0.0.300"}, {"by", 10}, {"price", "1.23456"}, {"price", 1.5}, {"price", "1.5"}, {"lasts", "2 hours"}, {"lasts", 7200}, {"at", "2026-05-01"}, {"at", 1777777777}, {"at", "yesterday"},
+		{"open", "true"}, {"open", 1}, {"text", 5}, {"text", true}, {"unheard-of", object("a", 1.5)},
+	} {
+		me, trip := askRulesRef{Type: "Person", ID: askRulesPlainID()}, askRulesRef{Type: "Trip", ID: askRulesPlainID(), Properties: map[string]any{c.field: c.value}}
+		refs := []askRulesRef{me, trip}
+		_, err := askRulesServer(t, dir, refs, me, "see", trip)
+		if err == nil {
+			answers++
+			askRulesCheck(t, dir, askRulesFile(t, refs), me.arg(), "see", trip.arg(), true, []string{"all"}, []string{"all"})
+			continue
+		}
+		errs++
+		askRulesRefused(t, []string{"-entities", askRulesFile(t, refs), dir, me.arg(), "see", trip.arg()}, trip.ID, c.field)
+	}
+	if answers < 10 || errs < 20 {
+		t.Errorf("the engine takes %d of these values and refuses %d", answers, errs)
+	}
+}
+
 func askRulesField(name string, value any) func(string) map[string]any {
 	return func(string) map[string]any { return map[string]any{name: value} }
 }
@@ -644,6 +727,155 @@ action %[6]q appliesTo { principal: [%[1]s], resource: [%[3]s], context: { now: 
 	askRulesRefused(t, []string{"-entities", askRulesFile(t, append(refs, bad, to)), dir, people[0].arg(), see, to.arg()}, bad.ID, "keeper")
 }
 
+// People, teams, shelves and documents point to each other in every way that there is: by a
+// field, a field in a field, a list, as a parent, of who asks and of what they ask for. Some
+// point to what isn't there, and some to what no rule could read. The answer is the engine's.
+func TestAskRulesFollowsWhateverPointsOn(t *testing.T) {
+	const schema = `
+entity Team in [Team] = { open: Bool, lead?: Person };
+entity Person in [Team] = { level: Long, boss?: Person, home?: Team };
+entity Shelf in [Shelf] = { keeper?: Person };
+entity Doc in [Shelf] = { open: Bool, owner?: Person, info: { by?: Person, shelf?: Shelf }, readers: Set<Person>, shelves: Set<Shelf>,
+  notes: Set<{ by: Person }>, next?: Doc };
+action all;
+action read in [all];
+action write in [all];
+action see in [read] appliesTo { principal: Person, resource: Doc };
+action edit in [write] appliesTo { principal: Person, resource: Doc, context: { now: datetime } };`
+	var names []string
+	policies := ""
+	for i, p := range []string{
+		`permit (principal, action, resource) when { principal has boss && resource has owner && principal.boss == resource.owner };`,
+		`permit (principal, action, resource) when { principal has boss && principal.boss.level > 7 };`,
+		`permit (principal, action in Action::"read", resource) when { principal has boss && principal.boss has boss && principal.boss.boss.level > 7 };`,
+		`permit (principal, action, resource) when { principal has boss && principal.boss has boss && principal.boss.boss has boss && principal.boss.boss.boss.level > 5 };`,
+		`permit (principal, action in Action::"write", resource) when { principal has home && principal.home.open };`,
+		`permit (principal, action, resource) when { principal has home && principal.home has lead && principal.home.lead.level > 6 };`,
+		`permit (principal in Team::"crew", action == Action::"see", resource);`,
+		`permit (principal, action, resource in Shelf::"root");`,
+		`permit (principal, action, resource) when { resource.info has by && resource.info.by.level > 7 };`,
+		`permit (principal, action, resource) when { resource.info has shelf && resource.info.shelf in Shelf::"root" };`,
+		`permit (principal, action, resource) when { resource.readers.contains(principal) };`,
+		`permit (principal, action, resource) when { resource in resource.shelves };`,
+		`permit (principal, action, resource) when { resource.notes.contains({by: principal}) };`,
+		`permit (principal, action, resource) when { resource has owner && resource.owner in Team::"crew" };`,
+		`permit (principal, action, resource) when { resource has next && resource.next has next && resource.next.next has owner && resource.next.next.owner.level > 5 };`,
+		`permit (principal, action in Action::"all", resource) when { principal.level > 8 };`,
+		`forbid (principal, action in Action::"all", resource) when { resource has next && resource.next has owner && resource.next.owner.level < 2 };`,
+		`forbid (principal, action in Action::"write", resource) when { principal has boss && principal.boss.level < 2 };`,
+		`forbid (principal, action in Action::"read", resource) when { resource.info has shelf && resource.info.shelf has keeper && resource.info.shelf.keeper.level < 2 };`,
+	} {
+		names = append(names, askRulesWord(fmt.Sprintf("rule-%d-", i)))
+		policies += fmt.Sprintf("@id(%q) %s\n", names[i], p)
+	}
+	dir := askRulesDir(t, schema, map[string]string{"p": policies})
+
+	chance := func(percent int) bool { return rand.IntN(100) < percent }
+	said, answers, refused := map[string]bool{}, 0, 0
+	for world := 0; world < 25 || world < 100 && (len(said) < len(names) || refused < 10); world++ {
+		ids := map[string][]string{"Team": {"crew"}, "Shelf": {"root"}}
+		for typ, n := range map[string]int{"Person": 6, "Team": 3, "Shelf": 3, "Doc": 6} {
+			for range n {
+				ids[typ] = append(ids[typ], askRulesID())
+			}
+		}
+		// to points to something of a type, by its id or as an object, and now and then to nothing.
+		to := func(typ string) any {
+			id := ids[typ][rand.IntN(len(ids[typ]))]
+			if chance(3) {
+				id = askRulesID()
+			}
+			return []any{id, map[string]any{"id": id}, map[string]any{"type": typ, "id": id}}[rand.IntN(3)]
+		}
+		list := func(typ string) []any {
+			out := []any{}
+			for range rand.IntN(3) {
+				out = append(out, to(typ))
+			}
+			return out
+		}
+		in := func(typ string) (parents []askRulesRef) {
+			for chance(45) {
+				parents = append(parents, askRulesRef{Type: typ, ID: ids[typ][rand.IntN(len(ids[typ]))]})
+			}
+			return parents
+		}
+		some := func(props map[string]any, name, typ string, percent int) {
+			if chance(percent) {
+				props[name] = to(typ)
+			}
+		}
+		var refs []askRulesRef
+		var people, docs []askRulesRef
+		for _, typ := range []string{"Person", "Team", "Shelf", "Doc"} {
+			for _, id := range ids[typ] {
+				e := askRulesRef{Type: typ, ID: id, Properties: map[string]any{}}
+				switch typ {
+				case "Person":
+					e.Properties["level"] = rand.IntN(10)
+					some(e.Properties, "boss", "Person", 60)
+					some(e.Properties, "home", "Team", 50)
+					e.Parents = in("Team")
+					people = append(people, e)
+				case "Team":
+					e.Properties["open"] = chance(50)
+					some(e.Properties, "lead", "Person", 60)
+					e.Parents = in("Team")
+				case "Shelf":
+					some(e.Properties, "keeper", "Person", 60)
+					e.Parents = in("Shelf")
+				case "Doc":
+					info := map[string]any{}
+					some(info, "by", "Person", 50)
+					some(info, "shelf", "Shelf", 50)
+					notes := []any{}
+					for _, by := range list("Person") {
+						notes = append(notes, map[string]any{"by": by})
+					}
+					e.Properties = map[string]any{"open": true, "info": info, "readers": list("Person"), "shelves": list("Shelf"), "notes": notes}
+					some(e.Properties, "owner", "Person", 60)
+					some(e.Properties, "next", "Doc", 60)
+					e.Parents = in("Shelf")
+					docs = append(docs, e)
+				}
+				if world%3 == 0 && chance(6) {
+					switch typ { // no rule could read this one
+					case "Person":
+						e.Properties["level"] = 2.5
+					case "Shelf":
+						e.Properties["keeper"] = 5
+					default:
+						delete(e.Properties, "open")
+					}
+				}
+				refs = append(refs, e)
+			}
+		}
+		file := askRulesFile(t, refs)
+		for range 12 {
+			who, what, action := people[rand.IntN(len(people))], docs[rand.IntN(len(docs))], []string{"see", "edit"}[rand.IntN(2)]
+			d, err := askRulesServer(t, dir, refs, who, action, what)
+			if err != nil {
+				refused++
+				askRulesRefused(t, []string{"-entities", file, dir, who.arg(), action, what.arg()})
+				continue
+			}
+			answers++
+			askRulesCheck(t, dir, file, who.arg(), action, what.arg(), d.Allow, d.Reasons, names)
+			for _, r := range d.Reasons {
+				said[r] = true
+			}
+			if t.Failed() {
+				raw, _ := json.MarshalIndent(refs, "", " ")
+				t.Fatalf("the policies are\n%s\nand the file has\n%s", policies, raw)
+			}
+		}
+	}
+	if len(said) < len(names) || refused < 10 {
+		t.Errorf("%d answers and %d refusals name %d of %d policies", answers, refused, len(said), len(names))
+	}
+}
+
 // Without a ruleset, a file or a whole question there is no answer, and no guess either.
 func TestAskRulesRefusesWhatItCannotRead(t *testing.T) {
 	w := newAskRulesWorld(t)
@@ -668,6 +900,23 @@ func TestAskRulesRefusesWhatItCannotRead(t *testing.T) {
 	broken := filepath.Join(t.TempDir(), "broken.json")
 	askRulesWrite(t, broken, `[{"type": "`+w.person+`", "id": `)
 	askRulesRefused(t, with(broken, w.dir, ask...))
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{"", "{}", `{"type": "` + me.Type + `", "id": "` + me.ID + `"}`, `"people"`, string(raw) + "]", string(raw) + string(raw), `[1]`} {
+		askRulesWrite(t, broken, content)
+		askRulesRefused(t, with(broken, w.dir, ask...))
+	}
+	// A question of the wrong form is none.
+	for _, not := range []string{"", "::", w.person, w.person + ":" + me.ID, w.person + "::", "::" + me.ID, me.ID + "::" + w.person} {
+		askRulesRefused(t, with(file, w.dir, not, w.see, fine.arg()))
+		askRulesRefused(t, with(file, w.dir, me.arg(), w.see, not))
+	}
+	askRulesRefused(t, with(file, w.dir, me.arg(), "", fine.arg()))
+	askRulesRefused(t, append([]string{w.dir}, ask...))
+	askRulesRefused(t, append([]string{"-nope", "-entities", file, w.dir}, ask...))
+	askRulesRefused(t, nil)
 	askRulesRefused(t, with(file, w.dir, ask[:2]...))
 	askRulesRefused(t, with(file, w.dir, append(ask[:3:3], fine.arg())...))
 	askRulesRefused(t, with(file, w.dir, me.ID, w.see, fine.arg()), me.ID)
@@ -677,6 +926,44 @@ func TestAskRulesRefusesWhatItCannotRead(t *testing.T) {
 	askRulesWrite(t, filepath.Join(w.dir, "zz.cedar"),
 		fmt.Sprintf(`@id(%q) permit (principal, action, resource is %s) when { resource.color == "red" };`, wrong, w.doc))
 	askRulesRefused(t, with(file, w.dir, ask...), wrong)
+}
+
+// The program itself: a no is an answer, and what isn't an answer is an error for a script too.
+func TestAskRulesProgram(t *testing.T) {
+	w := newAskRulesWorld(t)
+	me := askRulesRef{Type: w.person, ID: askRulesPlainID(), Properties: map[string]any{"roles": []string{}}}
+	fine := askRulesRef{Type: w.doc, ID: askRulesPlainID(), Properties: map[string]any{"owner": me.ID, "public": false, "size": 1}}
+	file := askRulesFile(t, append(w.entities(), me, fine))
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		who, action, want, names string
+	}{
+		{me.arg(), w.see, "yes", w.owner}, {me.arg(), w.drop, "no", w.roles}, {w.people[len(w.people)-1].ref.arg(), w.see, "no", "no policy allows"},
+		{me.arg() + "x", w.see, "", me.ID + "x"}, {me.arg(), "frobnicate", "", "frobnicate"}, {me.arg(), w.open, "", ""},
+	} {
+		cmd := exec.CommandContext(t.Context(), self, "rules", "ask", "-entities", file, w.dir, c.who, c.action, fine.arg())
+		cmd.Env = append(os.Environ(), askRulesEnv+"=1")
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		if e := (*exec.ExitError)(nil); err != nil && !errors.As(err, &e) {
+			t.Fatal(err)
+		}
+		printed := fmt.Sprintf("%q exits with %d and prints\n%s%s", cmd.Args[1:], cmd.ProcessState.ExitCode(), stdout.String(), stderr.String())
+		if c.want == "" {
+			if err == nil || stdout.Len() > 0 || stderr.Len() == 0 || !strings.Contains(stderr.String(), c.names) {
+				t.Errorf("want an error with %q, and nothing on the standard output: %s", c.names, printed)
+			}
+			continue
+		}
+		m := askRulesAnswer.FindStringSubmatch(stdout.String())
+		if err != nil || stderr.Len() > 0 || m == nil || !strings.EqualFold(m[1], c.want) || !strings.Contains(strings.ToLower(stdout.String()), strings.ToLower(c.names)) {
+			t.Errorf("want the answer %s with %q, exit 0 and no error output: %s", c.want, c.names, printed)
+		}
+	}
 }
 
 // What a person sees: a yes, two kinds of no, and a slip of the pen.
