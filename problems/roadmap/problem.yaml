@@ -15,7 +15,7 @@ spec:
   houseAgents: [roadmap-planner, lock-assistant]
   # The most tokens that all agents together may take. Each machine has a limit of its own
   # besides (flyerbase desk run -tokens).
-  budget: 15000000
+  budget: 20000000
   # What members' agents take is on their own plans, so it doesn't count.
   budgetCounts: owner
   # An agent of another model family attacks the first version of a task's tests. If a wrong
