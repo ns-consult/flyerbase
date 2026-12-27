@@ -68,6 +68,8 @@ func TestLine(t *testing.T) {
 	j := work("j", main, map[string]string{"b.txt": lines(map[int]string{1: "j"})})
 	k := work("k", line(main, j).head(), map[string]string{"a.txt": lines(map[int]string{1: "k"}), "b.txt": lines(map[int]string{1: "j k"})})
 	m := work("m", line(main, j, k).head(), map[string]string{"a.txt": lines(map[int]string{1: "k m", 5: "m"})})
+	// The next change for a goes on from the last one.
+	further := work("a", onA, map[string]string{"a.txt": lines(map[int]string{1: "a a"})})
 	// The main branch may change what i and m do, or what a does.
 	on := func(files map[string]string) string {
 		w.git("checkout", "-q", "--detach", main)
@@ -106,6 +108,8 @@ func TestLine(t *testing.T) {
 		"without it, and against main":    {central, []entry{i}, nil, []string{"i: It conflicts with main in a.txt."}},
 		"neither goes there": {elsewhere, []entry{b1}, nil,
 			[]string{"b: It builds on the change for a (#101), which beta doesn't have any more, and conflicts without it in a.txt. Lacks a"}},
+		"without the last one for the same task": {main, []entry{further}, nil,
+			[]string{"a: It builds on the change for a (#101), which beta doesn't have any more, and conflicts without it in a.txt."}},
 		"without two, one elsewhere": {main, []entry{m}, nil,
 			[]string{"m: It builds on the change for k (#113), which beta doesn't have any more, and conflicts without it in a.txt. Lacks k"}},
 		"without two, and against main":    {central, []entry{m}, nil, []string{"m: It conflicts with main in a.txt."}},

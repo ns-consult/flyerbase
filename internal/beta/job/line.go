@@ -341,7 +341,7 @@ func (b builder) why(ctx context.Context, l line, e entry, conflicts []string, f
 		}
 		if task := taskOf(u.handin); !slices.ContainsFunc(l.on, func(x entry) bool { return x.task == task }) {
 			lost = append(lost, u)
-			if touches {
+			if touches && task != e.task { // or it would wait for itself
 				needs = append(needs, task)
 			}
 		}
