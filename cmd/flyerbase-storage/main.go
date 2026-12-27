@@ -57,6 +57,7 @@ func run() error {
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	createBucket := flag.Bool("create-bucket", false, "create the physical bucket if it is missing (local development)")
 	ownerFolders := flag.String("owner-folders", "users", "comma-separated top-level folders whose second segment is the owner's uid, e.g. users,flyers")
+	listTime := flag.Duration("list-time", 5*time.Second, "how long a listing looks for files that the caller may read before it ends its page early (0 is no limit)")
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
@@ -120,6 +121,8 @@ func run() error {
 		Project: *project, Env: *env, MaxSize: *maxSize,
 		Source:       fmt.Sprintf("//flyerbase/projects/%s/envs/%s/storage", *project, *env),
 		OwnerFolders: strings.Split(*ownerFolders, ","),
+		ListTime:     *listTime,
+		PageKey:      []byte(secret), // what all instances have
 	}
 	if err := api.Ensure(ctx, *replicas); err != nil {
 		return fmt.Errorf("stream: %w", err)

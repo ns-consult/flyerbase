@@ -48,15 +48,16 @@ all by their full names. Both are always there, `[]` when they are empty.
 | `pageSize` | How many files and folders a page has together: 1 to 1000, 100 by default. It can change from page to page. |
 | `pageToken` | The `nextPageToken` of the page before. It is good for the same folder of the same bucket alone. |
 
-Every page but the last is full, and the last one alone has no
-`nextPageToken`. Going through all pages gives each file and folder once, also
+The last page alone has no `nextPageToken`, so go on until there is none. A page before
+it is full, unless looking for files that you may read took too long (see below): then it has
+fewer than you asked for, or none. Going through all pages gives each file and folder once, also
 when others come or go meanwhile. Each page shows what is there when it is
 asked for.
 
 **You see what you may read.** A file is listed if the rules allow
 `readObject` on it, with the same question as for a download, and a folder if
 there is such a file anywhere below it. The answer is the same as if the others
-weren't there: it doesn't say that something was left out, and a folder that
+weren't there, but for a page that ends early: it doesn't say that something was left out, and a folder that
 isn't there looks like one with nothing for you in it, which is an empty list
 and no error. Objects that were copied into the store with a name that the API
 doesn't take, such as one that ends in a slash, are left out as well.
@@ -64,6 +65,13 @@ doesn't take, such as one that ends in a slash, are left out as well.
 Each file that you may not read still costs a look at the object and a
 question to the rules, so a page takes longer where many of them come before
 what you may read. A folder that shows isn't read any further.
+
+After 5 seconds (`flyerbase-storage -list-time`) a page ends with what it has, so
+that no request goes through a large bucket on its own. Its `nextPageToken` goes on
+from there. Such a page says that there are files that you may not read, or that the
+store was slow, but not which: the token is encrypted. The key comes from the store's
+secret key, so when that changes, a listing under way gets a 400 and has to begin
+again.
 
 ## Rules
 
