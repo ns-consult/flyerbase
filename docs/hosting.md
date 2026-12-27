@@ -211,6 +211,7 @@ such as a pattern that starts with `!`.
 ```sh
 export S3_ACCESS_KEY_ID=... S3_SECRET_ACCESS_KEY=...
 flyerbase hosting serve ./dist -config firebase.json        # try it on your own computer first
+flyerbase hosting deploy www ./dist -config firebase.json -dry-run   # what would that change?
 flyerbase hosting deploy www ./dist -config firebase.json   # upload, point live at it
 flyerbase hosting deploy www ./dist -channel pr-12          # a preview channel
 flyerbase hosting deploy www ./dist -channel pr-12 -expires 7d   # one that ends by itself
@@ -224,6 +225,34 @@ flyerbase hosting history www live
 `deploy -no-release` uploads without moving a channel. Every command takes
 `-nats`, `-project`, `-env` and `-json`; deploy and the moves also take
 `-s3-endpoint`, `-s3-bucket` and `-s3-region`.
+
+### What a deploy would change
+
+With `-dry-run`, `deploy` says what it would change on the channel, and changes
+nothing: it uploads nothing, moves no channel and makes no stream.
+
+```console
+$ flyerbase hosting deploy www ./dist -config firebase.json -dry-run
+www/live compared with release 7a38238c09da4210:
+new file: /winter.html
+changed file: /index.html
+gone file: /summer.html
+changed rules: redirects, headers
+unchanged files: 2
+Nothing was deployed.
+```
+
+- It compares with the release that the channel serves now, for a preview with
+  `-channel`. Where the channel serves nothing, every file is new.
+- A file is changed if its content or its content type is another one. The rules
+  are compared by kind, and their order counts, since the first one that fits
+  decides.
+- If all is the same, it prints `nothing would change`. The exit status is 0 either way.
+- It refuses what a deploy refuses, in the same words, and needs the same keys to
+  the object store. If it can't read what the channel serves, that is an error.
+- `-json` prints one object with `site`, `channel`, `release` (left out if the
+  channel serves nothing), the lists `new`, `changed`, `gone` and `rules`, and
+  the number `unchanged`.
 
 ## Trying a site on your own computer
 
