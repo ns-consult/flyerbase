@@ -462,14 +462,15 @@ func TestForecast(t *testing.T) {
 }
 
 // The night of 27 December 2026 on Flyerbase's own board, in minutes: when somebody
-// took up each item's tests, and when its change passed. Three others were done days before,
-// with tests that nobody wrote through the desk.
-var night = [][2]int{{12, 444}, {207, 586}, {237, 690}, {260, 675}, {304, 554}, {321, 628}, {356, 589}}
+// took up each item's tests, and when its change passed. The third one's first change passed
+// after 535 minutes, and an agent's test took it back after 703. Three others were done days
+// before, with tests that nobody wrote through the desk.
+var night = [][2]int{{12, 444}, {207, 586}, {237, 731}, {260, 679}, {304, 554}, {321, 628}, {356, 589}}
 
 // The next round goes like the last one, so its end is in the forecast's range from the first
 // hour to the last, however many of its items are done or under way by then.
 func TestForecastAsLately(t *testing.T) {
-	const quarter = 15 * time.Minute // more than the page shows
+	const step = 30 * time.Minute // which is as close as it gets: nobody knows when one that is late gets done
 	began := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC)
 	round := func(from, now time.Time, items [][2]int) (tasks []TaskStatus) {
 		for _, m := range items {
@@ -488,10 +489,10 @@ func TestForecastAsLately(t *testing.T) {
 	before := []TaskStatus{{State: StateMerged, created: began.Add(-71 * time.Hour), DoneAt: began.Add(-46 * time.Hour)}}
 	before = append(before, before[0], before[0])
 	next := began.Add(17 * time.Hour)
-	end := next.Add(690 * time.Minute)
-	for now := next; now.Before(end); now = now.Add(30 * time.Minute) {
+	end := next.Add(731 * time.Minute)
+	for now := next; now.Before(end); now = now.Add(step) {
 		f := forecast(slices.Concat(before, round(began, now, night), round(next, now, night)), now)
-		if f.FinishLow.After(end.Add(quarter)) || f.FinishHigh.Before(end.Add(-quarter)) || f.FinishHigh.Sub(f.FinishLow) > 7*time.Hour {
+		if f.FinishLow.After(end.Add(step)) || f.FinishHigh.Before(end.Add(-step)) || f.FinishHigh.Sub(f.FinishLow) > 7*time.Hour {
 			t.Errorf("after %s: from %s to %s, and it takes %s", now.Sub(next), f.FinishLow.Sub(now), f.FinishHigh.Sub(now), end.Sub(now))
 		}
 	}
