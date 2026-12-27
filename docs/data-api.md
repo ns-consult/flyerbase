@@ -317,7 +317,7 @@ The commands only read.
 `flyerbase data watch` prints what is there, and then a line for each change as it
 happens, until Ctrl-C. Tabs stand between the parts of a line, here shown as spaces:
 
-```
+```text
 $ flyerbase data watch posts -where 'open == true'
 added    posts/p1  {"open":true,"title":"Jazz night"}
 added    posts/p2  {"open":true,"title":"Book fair"}
