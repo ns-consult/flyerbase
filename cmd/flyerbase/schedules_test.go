@@ -226,7 +226,8 @@ func (c *schedulesCloud) manyMore(name string, n int) {
 	for range n {
 		m := &nats.Msg{Subject: last.Subject, Header: maps.Clone(last.Header), Data: last.Data}
 		m.Header.Del(nats.MsgIdHdr)
-		if _, err := c.e.JS.PublishMsgAsync(m); err != nil {
+		// With 4,000 on their way it waits for NATS, on a busy machine for longer than the 200 ms that it would by itself.
+		if _, err := c.e.JS.PublishMsgAsync(m, jetstream.WithStallWait(30*time.Second)); err != nil {
 			c.t.Fatal(err)
 		}
 	}
