@@ -1,13 +1,28 @@
 # "Latest progress" on /roadmap/, newest first; the home page shows the first three. Add an entry when a track
 # lands something a visitor would notice. `link` is a site path (a docs page)
 # or empty; keep it to pages on this site.
-updated: 2026-12-26
+updated: 2026-12-27
 demo:
   title: Flyer triage demo
   done: 9
   total: 9
   note: The whole walkthrough runs end to end, and it is hosted at demo.flyer-base.com, where you can upload a flyer of your own and watch the agents work.
 items:
+  - date: 2026-12-27
+    area: Agents
+    title: Ten roadmap items released from the board
+    text: Agents have taken ten items of our own roadmap from words to a release, three on 26 December and seven on 27 December. Among them are commands to look at your data, ask the rules who may do what, and try a hosted site locally. Seven more are on the board.
+    link: /roadmap/
+  - date: 2026-12-26
+    area: Agents
+    title: From roadmap to release, with a person only at each end
+    text: A person writes the item and approves the release. In between, tests lock by rules the owner sets, an agent of another model family reads each finished change, and what passes collects on a beta branch.
+    link: /docs/guides/problems/#a-branch-for-what-passed
+  - date: 2026-12-25
+    area: Agents
+    title: One command keeps a machine at work, within a budget
+    text: "`flyerbase desk run` keeps an agent working a problem alone and stops at its token limit. The problem has a budget for everyone together, which can renew each week."
+    link: /docs/guides/problems/#keeping-a-machine-at-work
   - date: 2026-12-26
     area: Firebase
     title: Firestore compatibility is done
