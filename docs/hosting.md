@@ -155,7 +155,7 @@ responses, matched on the requested path.
 | In the `hosting` section | Here |
 | --- | --- |
 | `redirects`, `rewrites`, `headers` | followed, as above |
-| `ignore` | followed: a deploy leaves those files out and says how many |
+| `ignore` | followed: `deploy` and `serve` leave those files out and say how many |
 | `public`, `site`, `target`, `predeploy`, `postdeploy` | skipped: the command names the site and the directory, and runs no scripts |
 | `cleanUrls` | skipped: clean URLs are always on |
 | `trailingSlash`, `i18n`, `appAssociation`, a rewrite to Cloud Run (`run`), a list of several sites, and any other key | refused so far: the deploy stops |
@@ -206,7 +206,8 @@ Serving ./dist at http://localhost:5000 (Ctrl-C stops it)
 
 `serve` answers as the hosting server will after a deploy of the same
 directory with the same config: the same clean URLs, redirects, rewrites,
-headers, ETags and 404 page, for the same files. It needs no NATS, no bucket
+headers, ETags and 404 page, for the same files, without those that the
+config's `ignore` list names. It needs no NATS, no bucket
 and no keys. These things differ:
 
 - What you change, add or remove in the directory or in the config shows on

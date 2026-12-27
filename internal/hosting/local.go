@@ -21,14 +21,13 @@ import (
 type Local struct {
 	dir    string
 	config func() ([]byte, error) // nil without a config
+	// Ignored is how many files the config's ignore list left out at the start.
+	Ignored int
 }
 
 // NewLocal serves dir with the config in configFile, unless that is "". What
 // a deploy refuses is an error here.
 func NewLocal(dir, configFile string) (*Local, error) {
-	if _, _, err := Scan(dir); err != nil {
-		return nil, err
-	}
 	l := &Local{dir: dir}
 	if configFile != "" {
 		l.config = func() ([]byte, error) {
@@ -42,11 +41,33 @@ func NewLocal(dir, configFile string) (*Local, error) {
 			// A pipe, such as a shell's <(...), gives its text only once.
 			l.config = func() ([]byte, error) { return raw, nil }
 		}
-		if _, err := ParseConfig(raw); err != nil {
-			return nil, err
-		}
+	}
+	_, ignore, err := l.read()
+	if err != nil {
+		return nil, err
+	}
+	if _, _, l.Ignored, err = ScanIgnoring(dir, ignore); err != nil {
+		return nil, err
 	}
 	return l, nil
+}
+
+// read is the config as it is now, and its ignore list. Both are nil without
+// a config.
+func (l *Local) read() (*Config, *Ignore, error) {
+	if l.config == nil {
+		return nil, nil, nil
+	}
+	raw, err := l.config()
+	if err != nil {
+		return nil, nil, err
+	}
+	c, err := ParseConfig(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	ignore, err := ParseIgnore(raw)
+	return c, ignore, err
 }
 
 // ServeHTTP answers any host with the site, as its directory and its config
@@ -68,16 +89,11 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // release is what a deploy would make of the directory now, but only with
 // the files that the answer for a URL path may need. The bodies are by hash.
 func (l *Local) release(urlPath string) (*loaded, map[string][]byte, error) {
-	m := &Manifest{Files: map[string]File{}}
-	if l.config != nil {
-		raw, err := l.config()
-		if err != nil {
-			return nil, nil, err
-		}
-		if m.Config, err = ParseConfig(raw); err != nil {
-			return nil, nil, err
-		}
+	config, ignore, err := l.read()
+	if err != nil {
+		return nil, nil, err
 	}
+	m := &Manifest{Files: map[string]File{}, Config: config}
 	rules, err := m.Config.compile()
 	if err != nil {
 		return nil, nil, err
@@ -85,6 +101,9 @@ func (l *Local) release(urlPath string) (*loaded, map[string][]byte, error) {
 	bodies := map[string][]byte{}
 	add := func(names ...string) error {
 		for _, name := range names {
+			if ignore.match(name) {
+				continue
+			}
 			f, body, err := l.file(name)
 			if errors.Is(err, fs.ErrNotExist) {
 				continue

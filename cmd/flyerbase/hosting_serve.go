@@ -47,6 +47,9 @@ func hostingServe(dir, configFile, addr string, stdout io.Writer) error {
 	if _, err := fmt.Fprintf(stdout, "Serving %s at http://%s (Ctrl-C stops it)\n", dir, net.JoinHostPort(host, port)); err != nil {
 		return err
 	}
+	if site.Ignored > 0 {
+		_, _ = fmt.Fprintf(stdout, "left out by the config's ignore list: %d files\n", site.Ignored)
+	}
 	select {
 	case err := <-ended:
 		return err
