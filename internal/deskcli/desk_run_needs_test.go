@@ -101,6 +101,11 @@ func endedAt(at time.Time) string {
 		"The last thing that it printed says what that is. I go on once it is started again."
 }
 
+func takenAt(at time.Time) string {
+	return "At " + at.UTC().Format("2006-01-02 15:04") + "Z I stopped taking work: my agents have taken all the tokens that my person lets them take on the machine that I work on. " +
+		"If I am to go on, could my person start flyerbase desk run there again with more -tokens, or with -every to have that many anew each time?"
+}
+
 // comesToNothing is what it says then of a reading.
 var comesToNothing = regexp.MustCompile(`^The agent ended before it was through \(under a minute\)\. ` +
 	`Another agent can take that, and this machine again from \d{4}-\d\d-\d\d \d\d:\d\d\.` + regexp.QuoteMeta(unread) + `$`)
@@ -371,6 +376,77 @@ func TestDeskRunAsksForHelpAtItsEnd(t *testing.T) {
 				t.Errorf("the next one ended with %v", err)
 			}
 			b.has()
+		})
+	}
+}
+
+// A run also ends by itself once its agents have taken all the tokens that they may. Work may
+// wait then, and all that shows of it is an agent that has gone quiet. So that stands on the
+// board as well, until an agent gets some again.
+func TestDeskRunAsksForMoreTokens(t *testing.T) {
+	const spent = " What is left is less than a piece of work can take, so this ends. To go on, start it with more -tokens, or with -every to have that many anew each time, such as -every 24h."
+	for name, c := range map[string]struct {
+		dir  func(w *deskWorld) string
+		took time.Duration // by the piece of work before that
+		asks bool
+	}{
+		"an hour later":       {dir: func(w *deskWorld) string { return w.t.TempDir() }, took: time.Hour, asks: true},
+		"with somebody there": {dir: func(w *deskWorld) string { return w.t.TempDir() }, took: 59 * time.Minute},
+		"in the background":   {dir: func(w *deskWorld) string { return w.loggedIn(0) }, took: time.Minute, asks: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newDeskWorld(t)
+			w.login()
+			w.app()
+			w.last = func() desk.LastVisit { return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"} }
+			b := w.questions()
+			dir, agent := c.dir(w), w.script(isTried(step(1, 500))+untilItGoes+step(1, 500)+handsIn)
+			ends := func(most int, took, by string) *machine {
+				t.Helper()
+				m := w.runsIn(dir, "-tokens", fmt.Sprint(most), "--", agent)
+				piece := m.begins()
+				appears(t, piece, "began")
+				w.advance(c.took)
+				goes(t, piece)
+				m.saysThat("The agent handed t1 in ("+took+", 500 tokens; "+by+").", "The agents took 1,000 of the 1,000 tokens that they may."+spent)
+				return m
+			}
+			took := map[time.Duration]string{time.Hour: "1h0m", 59 * time.Minute: "59m", time.Minute: "1m"}[c.took]
+			m := ends(1000, took, "1,000 of 1,000 by now")
+			if c.asks {
+				m.saysThat(askedThere)
+			}
+			if err := m.ends(); err != nil {
+				t.Error(err)
+			}
+			if !c.asks {
+				b.has()
+				return
+			}
+			at := w.clock()
+			b.has(takenAt(at))
+
+			// Started again as it was, it ends at once, and that is still the question.
+			w.advance(time.Minute)
+			m = w.runsIn(dir, "-tokens", "1000", "--", agent)
+			m.says() // what it is at work on
+			m.saysThat("The agents may take 1,000 tokens. So far they took 1,000.", "The agents took 1,000 of the 1,000 tokens that they may."+spent)
+			if err := m.ends(); err != nil || w.count(desk.ToolSay) != 1 {
+				t.Errorf("started again, it ended with %v after %d calls of desk_say", err, w.count(desk.ToolSay))
+			}
+			b.has(takenAt(at))
+
+			// With more of them it goes on.
+			m = w.runsIn(dir, "-tokens", "5000", "--", agent)
+			m.says()
+			m.saysThat("The agents may take 5,000 tokens. So far they took 1,000.", "Starts an agent that has nothing to do, to see whether one can work here.", "The agent can work (under a minute, 500 tokens).")
+			appears(t, m.begins(), "began")
+			b.has()
+			m.signals <- os.Interrupt
+			m.signals <- os.Interrupt
+			if err := m.ends(); err != nil {
+				t.Error(err)
+			}
 		})
 	}
 }

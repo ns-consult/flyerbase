@@ -241,7 +241,8 @@ func (r *runner) work(pieces int) error {
 			return r.ends(err)
 		}
 		if !ok {
-			return nil // since the agents have taken all that they may
+			r.leaves("my agents have taken all the tokens that my person lets them take on the machine that I work on. If I am to go on, could my person start flyerbase desk run there again with more -tokens, or with -every to have that many anew each time?")
+			return nil
 		}
 		o, err := r.next(waitsFor)
 		if r.soon.Err() != nil {
@@ -280,15 +281,20 @@ func (r *runner) work(pieces int) error {
 	return nil
 }
 
-// ends asks on the board for somebody to see to an error over which this ends, unless its
-// person is there. It is for what a person has to change before this can go on.
+// ends asks on the board for somebody to see to an error over which this ends.
 func (r *runner) ends(err error) error {
+	r.leaves("on the machine that I work on, flyerbase desk run has ended over something that my person has to see to. The last thing that it printed says what that is. I go on once it is started again.")
+	return err
+}
+
+// leaves says on the board why this ends, unless its person is there. It is for what a person
+// has to change before this can go on.
+func (r *runner) leaves(why string) {
 	// Whoever starts it in the background stays until an agent was tried.
 	if now := r.d.now(); now.Sub(r.there) >= isAlone || r.inBackground && r.state.Tried {
 		r.over(forNothing, cannotWork)
-		_ = r.puts(hasEnded, "At "+since(now)+" I stopped taking work: on the machine that I work on, flyerbase desk run has ended over something that my person has to see to. The last thing that it printed says what that is. I go on once it is started again.")
+		_ = r.puts(hasEnded, "At "+since(now)+" I stopped taking work: "+why)
 	}
-	return err
 }
 
 // untouched gives back work that the desk gave at the moment at which this was to stop.
