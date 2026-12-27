@@ -328,6 +328,7 @@ func TestRuling(t *testing.T) {
 		finding string // one that blocks the lock and isn't a fake
 		brings  string // a locked file besides its test
 		locked  bool
+		wrong   bool // an agent that had it called it so
 	}
 	claude := "writer-claude-2"
 	three := []attack{{codex, "a b c"}}
@@ -359,6 +360,18 @@ func TestRuling(t *testing.T) {
 		{"nothing but something else", []version{{model: claude, attacks: three, finding: problems.FindPassesOnBase}}, RulesRewrite, 1, ""},
 		{"a version after a locked one starts anew", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "d! e f"}}, locked: true},
 			{model: claude, attacks: []attack{{codex, "g! h i"}}}}, RulesRewrite, 1, ""},
+		{"one that mends a locked one has the last attack ahead of it", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "d! e f"}}, locked: true, wrong: true},
+			{model: claude}}, "", 1, ""},
+		{"and is locked after that", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "d! e f"}}, locked: true, wrong: true},
+			{model: claude, attacks: []attack{{codex, "g! h i"}}}}, RulesLock, 2, ""},
+		{"it needs an attack that counts", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "d! e f"}}, locked: true, wrong: true},
+			{model: claude, attacks: []attack{{codex, "d e g! h"}}}}, RulesRewrite, 1, ""},
+		{"one that mends tests that were locked at once", []version{{model: claude, attacks: three, locked: true, wrong: true}, {model: claude, attacks: []attack{{codex, "d! e f"}}}}, RulesLock, 2, ""},
+		{"a mended one that somebody called wrong again", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "d! e f"}}, locked: true, wrong: true},
+			{model: claude, attacks: []attack{{codex, "g! h i"}}, locked: true, wrong: true}, {model: claude, attacks: []attack{{codex, "j! k l"}}}}, RulesLock, 2, ""},
+		{"a person locked one that nobody had attacked", []version{{model: claude, locked: true, wrong: true}, {model: claude, attacks: past}}, RulesRewrite, 1, ""},
+		{"only the version before was wrong", []version{{model: claude, attacks: three, locked: true, wrong: true}, {model: claude, attacks: []attack{{codex, "d e f"}}, locked: true},
+			{model: claude, attacks: []attack{{codex, "g! h i"}}}}, RulesRewrite, 1, ""},
 		{"one in between that nobody attacked", []version{{model: claude, attacks: past}, {model: claude}, {model: claude, attacks: []attack{{codex, "d! e f"}}}}, RulesLock, 2, ""},
 		{"it brings another Go test", []version{{model: claude, attacks: three, brings: "calc/more_test.go"}}, RulesLock, 1, ""},
 		{"it brings what a test reads", []version{{model: claude, attacks: three, brings: "calc/testdata/in.json"}}, RulesLock, 1, ""},
@@ -377,10 +390,13 @@ func TestRuling(t *testing.T) {
 			if v.brings != "" {
 				text = bringing(text, v.brings)
 			}
-			spec = dataapi.Doc{Path: "specs/" + id, CreateTime: &at, Data: map[string]any{"task": "a1", "model": v.model, "body": text}}
+			spec = dataapi.Doc{Path: "specs/" + id, CreateTime: &at, Data: map[string]any{"task": "a1", "model": v.model, "body": text, "hash": "hash of " + id}}
 			b.specs[id] = spec
 			if v.locked {
 				b.locked[id] = []string{""}
+			}
+			if v.wrong {
+				b.calledWrong([]Release{{SpecHash: "hash of " + id, Why: WhySpecSeemsWrong}})
 			}
 			if len(v.attacks) == 0 {
 				continue
@@ -690,6 +706,79 @@ func TestRulesWaitForTheTask(t *testing.T) {
 	}
 	if v, err := w.desk.Card(ctx, as(w.url, asOlivia), "olivia", other); err != nil || v.State != CardReady || v.Rules != "" || v.Round != 0 {
 		t.Fatalf("the card on a closed task's tests: %+v, %v", v.QueueCard, err)
+	}
+}
+
+// An agent that had a task finds that its locked tests are wrong. The version that
+// mends them goes on with the attacks that those had: it needs the last one again,
+// and the rules lock it then, whatever still gets past.
+func TestRulesGoOnWithMendedTests(t *testing.T) {
+	w := autoWorld(t)
+	ctx := context.Background()
+	attacked := func(id string, fakes ...string) string {
+		t.Helper()
+		w.draft("a1", id)
+		w.tries(codex, id, fakes...)
+		return w.checked("a1", id, map[string]string{fakes[0]: "passes"})
+	}
+	hadSoFar := func(want string) {
+		t.Helper()
+		b, err := w.desk.WriterBrief(ctx, as(w.url, asOlivia), "auto", "a1")
+		if text := b.Render(); err != nil || !strings.Contains(text, "whatever still does. They have had "+want+" so far\n") {
+			t.Fatalf("whoever writes the next version should read that they have had %s: %v\n%s", want, err, text)
+		}
+	}
+	attacked("one", "a", "b", "c")
+	hadSoFar("1")
+	attacked("two", "d", "e", "f")
+	if n := w.byRules(); n != 1 {
+		t.Fatalf("the rules locked %d specs", n)
+	}
+	hadSoFar("none") // while nobody calls it wrong, the next one starts anew
+
+	takes := func() Lease {
+		t.Helper()
+		l, err := w.desk.Next(ctx, alice, "auto")
+		if err != nil || l.Task != "a1" {
+			t.Fatalf("alice gets %+v, %v", l, err)
+		}
+		return l
+	}
+	takes()
+	w.returns(alice, "a1", WhyOutOfTime, "")
+	hadSoFar("none")
+	takes()
+	w.returns(alice, "a1", WhySpecSeemsWrong, "It races with its own server.")
+	hadSoFar("1")
+	w.draft("a1", "three")
+	if r, err := w.reviewOf(codex); err != nil || r.Spec != "three" || r.LockAfterAttacks != 2 || r.Round != 2 {
+		t.Fatalf("the review of the mended version: %+v, %v", r, err)
+	}
+	if n := w.byRules(); n != 0 {
+		t.Fatalf("before anyone attacks it, the rules locked %d specs", n)
+	}
+	w.tries(codex, "three", "g", "h", "i")
+	three := w.checked("a1", "three", map[string]string{"d": "passes", "g": "passes"})
+	if ts, e := w.auto("a1"); e.Rules != RulesLock || e.Round != 2 || len(ts.Attention) != 0 {
+		t.Fatalf("after its attack: %+v, %+v", ts, e)
+	}
+	if n := w.byRules(); n != 1 {
+		t.Fatalf("the rules locked %d specs", n)
+	}
+	doc, err := w.desk.Data.Get(ctx, "locks/"+three+"-rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := []string{sum(patchOf("d")), sum(patchOf("g"))}
+	slices.Sort(accepted)
+	if got := strs(doc.Data, "accepted"); doc.Data["spec"] != "three" || doc.Data["attacks"] != 2.0 || !slices.Equal(slices.Sorted(slices.Values(got)), accepted) {
+		t.Fatalf("the lock: %+v", doc.Data)
+	}
+	if ts, _ := w.auto("a1"); ts.State != StateOpen || ts.Spec != "three" || ts.LockedAfterAttacks != 2 || ts.Gap == nil || len(ts.Gap.Fakes) != 2 {
+		t.Fatalf("once it is locked: %+v", ts)
+	}
+	if l := takes(); l.SpecHash != doc.Data["specHash"] {
+		t.Fatalf("then alice gets %+v", l)
 	}
 }
 

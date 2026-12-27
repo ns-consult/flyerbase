@@ -119,7 +119,8 @@ func (d *Desk) WriterBrief(ctx context.Context, as Client, problemID, task strin
 	if err != nil {
 		return WriterBrief{}, err
 	}
-	out.Spec, out.Body, out.Round = lastSegment(newest.Path), str(spec.Data, "body"), b.round(newest)
+	b.calledWrong(all)
+	out.Spec, out.Body, out.Round = lastSegment(newest.Path), str(spec.Data, "body"), b.nextFrom(newest)
 	files, _ := spec.Data["files"].(map[string]any)
 	for name, v := range files {
 		if s, ok := v.(string); ok {

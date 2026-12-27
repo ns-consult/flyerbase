@@ -54,7 +54,7 @@ type ruling struct {
 	// spec that the desk can't read.
 	say string
 	// round is how many versions of the task's tests have had an attack that
-	// counts since the last one that was locked, this one included.
+	// counts, this one included, as the board counts them.
 	round int
 	card  card
 	// extra are the files that keep them from locking it: neither Go tests nor
@@ -119,7 +119,7 @@ func (b *board) says(spec dataapi.Doc, busy bool) (rules string, round int) {
 // of their tests waits to take the place of a locked one: somebody works on
 // the locked one, or work on it waits to be checked or merged.
 func (d *Desk) busy(ctx context.Context, p problem, b *board) (map[string]bool, error) {
-	if b.lockAfter == 0 || !slices.ContainsFunc(slices.Collect(maps.Values(b.newest)), b.replaces) {
+	if b.lockAfter == 0 || !b.anyReplaces() {
 		return nil, nil
 	}
 	tasks, _, err := d.taskStatuses(ctx, Caller{}, p, b, d.now())
@@ -140,21 +140,49 @@ func (b *board) replaces(spec dataapi.Doc) bool {
 	return !locked(spec) && slices.ContainsFunc(b.before(spec), locked)
 }
 
+// anyReplaces says that there is such a spec.
+func (b *board) anyReplaces() bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(b.newest)), b.replaces)
+}
+
 // round counts the versions of a spec's task that have had an attack that
-// counts, from the spec back to the last one that was locked: that one was
-// good enough, so a version after it starts anew.
+// counts, this one included. Where that starts, nextFrom says.
 func (b *board) round(spec dataapi.Doc) int {
 	n := 0
-	for i, s := range slices.Insert(b.before(spec), 0, spec) {
-		id := lastSegment(s.Path)
-		if i > 0 && len(b.locked[id]) > 0 {
-			break
-		}
-		if cs := b.cards[id]; len(cs) > 0 && b.newFakes(cs[0]) >= MinFakes {
-			n++
-		}
+	if before := b.before(spec); len(before) > 0 {
+		n = b.nextFrom(before[0])
+	}
+	if cs := b.cards[lastSegment(spec.Path)]; len(cs) > 0 && b.newFakes(cs[0]) >= MinFakes {
+		n++
 	}
 	return n
+}
+
+// nextFrom is the count that the version after a spec goes on from. A spec that was
+// locked was good enough, so what comes after it starts anew. But if an agent that
+// had the task called it wrong, the next version mends it: the attacks that it had
+// still say how strong the tests are, and only the last one is due again.
+func (b *board) nextFrom(spec dataapi.Doc) int {
+	n := b.round(spec)
+	switch {
+	case len(b.locked[lastSegment(spec.Path)]) == 0:
+		return n
+	case b.wrong[str(spec.Data, "hash")]:
+		return min(n, max(b.lockAfter-1, 0))
+	}
+	return 0
+}
+
+// calledWrong notes which versions of a task's tests agents gave back as wrong.
+func (b *board) calledWrong(releases []Release) {
+	for _, r := range releases {
+		if r.Why == WhySpecSeemsWrong {
+			if b.wrong == nil {
+				b.wrong = map[string]bool{}
+			}
+			b.wrong[r.SpecHash] = true
+		}
+	}
 }
 
 // newFakes is how many of a card's fakes count as attacks on its spec: they
