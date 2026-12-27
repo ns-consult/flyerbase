@@ -86,6 +86,8 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 			out.Changes, out.GetsRead = []desk.Change{read}, true
 		case "approving", "back", "holding", "moving", "manual":
 			out = approving(in.Problem, who, at)
+		case "newcomers":
+			out = waitingFor(who, at)
 		case "done":
 			out = approving(in.Problem, who, at)
 			out.Changes = out.Changes[2:3]

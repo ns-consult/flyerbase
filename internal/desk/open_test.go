@@ -98,6 +98,26 @@ func TestOpen(t *testing.T) {
 	checkSchema(t, "problems", doc)
 }
 
+// The owner has members' changes wait before they go on the branch, and stops that.
+func TestOpenHoldsMembers(t *testing.T) {
+	w := newWorld(t)
+	for _, c := range []struct {
+		says  string
+		new   bool
+		holds bool
+	}{{"  branch: beta\n", true, false}, {"  branch: beta\n  holdMembers: true\n", false, true}, {"  branch: beta\n", false, false}} {
+		o, err := w.open(opener, problemFile("maps")+c.says, false)
+		if err != nil || o.New != c.new || !c.new && !slices.Equal(o.Changed, []string{"holdMembers"}) {
+			t.Fatalf("a file that ends in %q: %+v, %v", c.says, o, err)
+		}
+		doc := w.get("problems/maps")
+		if _, has := doc["holdMembers"]; has != c.holds || problemOf("maps", doc).holdMembers != c.holds {
+			t.Fatalf("a file that ends in %q makes the problem %v", c.says, doc)
+		}
+		checkSchema(t, "problems", doc)
+	}
+}
+
 // Who may not open or change a problem, and what a file can't change.
 // The owner has the rules lock a task's tests, and has the gaps closed that the last
 // attack on them finds. Without the first, the second says nothing.

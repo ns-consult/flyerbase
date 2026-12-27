@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "handin",
+    "by",
+    "createdAt"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "handin": {
+      "type": "string",
+      "description": "The change: a hand-in that passed its check. It is for good at the commit that passed."
+    },
+    "by": {
+      "type": "string",
+      "description": "The person who owns the problem, and who looked at the change."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

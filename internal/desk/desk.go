@@ -393,8 +393,10 @@ type problem struct {
 	lockAfter int
 	closeGaps bool
 	// branch is the branch that its hand-ins collect on before a release, or
-	// "" where they go to the main one.
-	branch string
+	// "" where they go to the main one. holdMembers says that what members did waits
+	// for the owner's yes before it goes there.
+	branch      string
+	holdMembers bool
 }
 
 // NoProblem is the desk's answer for a problem that nobody has opened on
@@ -451,6 +453,9 @@ func problemOf(id string, m map[string]any) problem {
 	if n, ok := m["lockAfterAttacks"].(float64); ok && n >= 1 {
 		p.lockAfter = int(n)
 		p.closeGaps, _ = m["closeGaps"].(bool)
+	}
+	if p.branch != "" {
+		p.holdMembers, _ = m["holdMembers"].(bool)
 	}
 	return p
 }

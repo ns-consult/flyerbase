@@ -170,6 +170,12 @@ type Changes struct {
 	ReadAt time.Time `json:"readAt,omitzero"`
 	// Changes are in the order in which they passed, one for each task.
 	Changes []Change `json:"changes"`
+	// Waiting are members' changes that passed and stay off the branch until the
+	// problem's owner has looked at them, where the problem has holdMembers. Changes
+	// doesn't have them. CanAdmit says that whoever asks is that owner, signed in as
+	// themselves.
+	Waiting  []Change `json:"waiting,omitempty"`
+	CanAdmit bool     `json:"canAdmit,omitempty"`
 	// Checking is how many tasks have a hand-in that waits for its verdict. One that
 	// passes comes on the list.
 	Checking int `json:"checking,omitempty"`
@@ -222,6 +228,10 @@ type Change struct {
 	Base     string    `json:"base,omitempty"`
 	PassedAt time.Time `json:"passedAt,omitzero"`
 	By       Maker     `json:"by"`
+	// Hold is whose work it is, while it waits for the owner's yes to go on the
+	// problem's branch, and Admitted that yes.
+	Hold     *Hold     `json:"hold,omitempty"`
+	Admitted *Approved `json:"admitted,omitempty"`
 	// OnBranch says that it is on the problem's branch, so that the next
 	// release can bring it, and Needs names the tasks whose changes it doesn't
 	// merge without. It can need another one all the same: only tests of the
@@ -306,9 +316,14 @@ func (d *Desk) Changes(ctx context.Context, as Client, c Caller, problemID strin
 	if b.branch != nil {
 		out.Commit, out.ReadAt, out.Releases = b.branch.Commit, b.branch.At, b.branch.Releases
 	}
-	out.CanApprove = out.Releases && c.Agent == "" && c.Person != "" && c.Person == p.owner
+	owns := c.Agent == "" && c.Person != "" && c.Person == p.owner
+	out.CanApprove, out.CanAdmit = out.Releases && owns, p.holdMembers && owns
 	for _, ts := range p.unreleased(tasks) {
-		out.Changes = append(out.Changes, b.change(ts))
+		if ts.Hold != nil {
+			out.Waiting = append(out.Waiting, b.change(ts))
+		} else {
+			out.Changes = append(out.Changes, b.change(ts))
+		}
 	}
 	for _, ts := range tasks {
 		if ts.State == StateChecking {
@@ -353,7 +368,7 @@ func passedCommits(verdict string) (base, head string) {
 func (b *board) change(ts TaskStatus) Change {
 	id, pull := lastSegment(ts.passing.Path), str(ts.passing.Data, "patch")
 	c := Change{Task: ts.Task, Title: ts.Title, Wants: ts.Wants, Whole: b.whole(ts.Task), Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap, Readings: b.readings[id],
-		Approved: b.approved[id], TakenBack: b.takenBack[id]}
+		Approved: b.approved[id], TakenBack: b.takenBack[id], Hold: ts.Hold, Admitted: ts.Admitted}
 	var body problems.Verdict
 	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
 		c.Base, c.Head, c.Touches = body.Base, body.Head, body.Touches()
@@ -431,14 +446,18 @@ func (b *board) branchAttention(p problem, tasks []TaskStatus, now time.Time) []
 			continue
 		}
 		c, is := b.branch.of(ts.Task)
-		wait := now.Sub(ts.at)
+		since := ts.at
+		if yes := ts.Admitted; yes != nil && yes.At.After(since) {
+			since = yes.At
+		}
+		wait := now.Sub(since)
 		switch counts := ts.passing != nil; {
 		case counts && is && c.Handin == lastSegment(ts.passing.Path):
 			there = append(there, Change{Task: ts.Task, Needs: c.Needs, Approved: ts.Approved, Held: ts.Held})
 			if !releases || ts.Approved == nil {
 				on = append(on, ts.Task)
 			}
-		case ts.at.IsZero() || wait <= BranchWithin:
+		case ts.at.IsZero() || wait <= BranchWithin || ts.Hold != nil:
 		case ts.State == StateVerified:
 			late = append(late, fmt.Sprintf("%s passed %s ago and isn't on it", ts.Task, words(wait.Truncate(time.Hour))))
 		case is && !counts:

@@ -4,8 +4,8 @@ name: problems
 # a line "Task: problems/<problem>/<task>" (docs/problems.md#hand-ins-as-pull-requests).
 # The checker comes from the base branch. The spec and the locked tests are the ones
 # that are locked on the desk, or the base branch's if the desk has none. The pull
-# request's code only ever runs inside the check. A pull request could edit this file,
-# so problems-guard.yml, which GitHub always runs from the default branch, fails any
+# request's code only ever runs inside the check. A pull request could edit this file, so
+# this only helps whoever hands in: what counts is the platform's checker, which refuses a
 # hand-in that changes .github or the task specs.
 
 on:
