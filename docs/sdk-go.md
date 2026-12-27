@@ -3,7 +3,7 @@
 `github.com/ns-consult/flyerbase/sdk/go/flyerbase` is the Go client for the
 [Data API](data-api.md), for servers, functions, agent tools and scripts. It
 uses only the standard library, and nothing from the rest of the repository.
-It covers documents, queries, batches, transactions, listeners, search and storage.
+It covers documents, queries, batches, transactions, listeners, search, storage and push messages.
 
 ```go
 import "github.com/ns-consult/flyerbase/sdk/go/flyerbase"
@@ -155,6 +155,39 @@ gateway routes on the same address as the Data API; `WithStorageURL` points
 them elsewhere. The rules decide with the object's path, size and content
 type, and every upload and delete emits an event on the log
 (`ObjectInfo.EventID`, `Sequence`).
+
+## Push messages
+
+```go
+id, err := db.SendMessage(ctx, flyerbase.Message{
+    Topic:    "jazz",
+    Title:    "Jazz night",
+    Body:     "Friday 8 pm",
+    Data:     map[string]string{"flyer": "events/abc"},
+    Priority: "high",
+    TTL:      time.Hour,
+})
+receipts, err := db.MessageReceipts(ctx, id)
+for _, r := range receipts {
+    fmt.Println(r.Device, r.Delivered, r.Error)
+}
+```
+
+Exactly one of `User` (a uid), `Topic` and `Device` (a device's id) picks who
+gets the message. Without one, or with more than one, `SendMessage` returns an
+error and sends nothing. `Data`, `Priority` (`"high"` or `"normal"`) and `TTL`,
+how long the message is worth delivering, are optional. The API takes whole
+seconds, so a `TTL` is rounded up to the next one; the longest is 28 days.
+
+`SendMessage` returns once the [Messaging API](messaging.md) has accepted the
+message, and the devices get it after that. `MessageReceipts` has a receipt
+for each device that the API is through with: `Delivered`, or the `Error` that
+says why the device didn't get it. A message that nobody gets has none.
+
+Both calls go to `/v1/messaging/` at the client's URL, which the edge gateway
+routes to the Messaging API. The rules decide with the actions `send` and
+`readReceipts`. What the API refuses, such as a title, text and data of more
+than 4 KiB together, is an [`*Error`](#errors).
 
 ## Errors
 
