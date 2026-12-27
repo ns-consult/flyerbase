@@ -635,6 +635,7 @@ function panel(s) {
     wantsNote(t),
     partsBox(s, t),
     gapNote(t),
+    storyBox(s, t),
     t.lockedAfterAttacks && !t.gap ? el("p", { class: "muted", text: `The problem's rules locked its tests after ${rounds(t.lockedAfterAttacks)}: nothing gets past them.` }) : null,
     h ? el("div", { class: "fact" }, el("b", { text: "Right now" }),
       el("div", {}, who(h), " ", el("span", { class: "seat " + h.seat, text: seatName[h.seat] || h.seat }), h.model ? ` · ${h.model}` : "", h.tokens ? ` · ${tok(h.tokens)} tokens so far` : ""),
