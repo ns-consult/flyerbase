@@ -116,8 +116,8 @@ type line struct {
 	needs [][]string
 	// out are the changes that don't go with those before them.
 	out []left
-	// waits are the ones that may go with them once the line is on a newer commit.
-	waits []entry
+	// waits are the ones that may go with them later.
+	waits []waiting
 }
 
 // left is a change that a line doesn't have.
@@ -125,6 +125,17 @@ type left struct {
 	beta.Out
 	// after is how many changes were on the line when this one didn't fit.
 	after int
+	entry entry
+	// needs are the tasks that it only lacks a change for: it builds on one that the
+	// branch doesn't have any more, and may go with the next one for the same task.
+	needs []string
+}
+
+// waiting is a change that isn't on a line yet: until that is built on a newer commit of
+// the main branch, or until there is another change for the tasks that it needs.
+type waiting struct {
+	entry
+	needs []string
 }
 
 // head is the line's newest commit.
@@ -162,46 +173,72 @@ type builder struct {
 }
 
 // line puts changes on a commit of the main branch, one after the other. One that
-// doesn't go with those before it is left out.
+// doesn't go with those before it is left out, unless it goes with one after it.
 func (b builder) line(ctx context.Context, into string, entries []entry) (line, error) {
 	l := line{into: into}
 	files := map[string][]string{} // that each on the line changes, by its hand-in
-	for _, e := range entries {
-		tree, conflicts, ok, err := e.Onto(ctx, b.run, l.head())
-		if err != nil {
-			return line{}, fmt.Errorf("%s: %w", e, err)
+	add := func(e entry) error {
+		if err := b.add(ctx, &l, e, files); err != nil {
+			return fmt.Errorf("%s: %w", e, err)
 		}
-		if !ok {
-			why, err := b.why(ctx, l, e, conflicts, files)
-			if err != nil {
-				return line{}, fmt.Errorf("%s: %w", e, err)
-			}
-			l.out = append(l.out, left{beta.Out{Change: e.change(), Why: why}, len(l.on)})
-			continue
-		}
-		// No hand-in may change these, but the main branch may have moved a file of
-		// this one's there since.
-		if own, err := b.workflows(ctx, into, tree); err != nil {
-			return line{}, fmt.Errorf("%s: %w", e, err)
-		} else if len(own) > 0 {
-			l.out = append(l.out, left{beta.Out{Change: e.change(), Why: fmt.Sprintf(
-				"With it on %s, %s would change. What the repository's own workflows do is for a person to merge.", b.branch, some(own))}, len(l.on)})
-			continue
-		}
-		if files[e.handin], err = b.changes(ctx, e); err != nil {
-			return line{}, fmt.Errorf("%s: %w", e, err)
-		}
-		needs, err := b.needs(ctx, l, e, files)
-		if err != nil {
-			return line{}, fmt.Errorf("%s: %w", e, err)
-		}
-		c, err := b.commit(ctx, tree, e.message(), e.by, e.at, l.head())
-		if err != nil {
-			return line{}, fmt.Errorf("%s: %w", e, err)
-		}
-		l.on, l.commits, l.needs = append(l.on, e), append(l.commits, c), append(l.needs, needs)
+		return nil
 	}
-	return l, nil
+	for _, e := range entries {
+		if err := add(e); err != nil {
+			return line{}, err
+		}
+	}
+	for {
+		// When a change is made anew, those that build on it passed before it did.
+		i := slices.IndexFunc(l.out, func(o left) bool { return len(o.needs) > 0 && o.after < len(l.on) })
+		if i < 0 {
+			return l, nil
+		}
+		e := l.out[i].entry
+		l.out = slices.Delete(l.out, i, i+1)
+		if err := add(e); err != nil {
+			return line{}, err
+		}
+	}
+}
+
+// add puts a change on top of a line, or with those that it leaves out.
+func (b builder) add(ctx context.Context, l *line, e entry, files map[string][]string) error {
+	tree, conflicts, ok, err := e.Onto(ctx, b.run, l.head())
+	if err != nil {
+		return err
+	}
+	out := func(why string, needs ...string) {
+		l.out = append(l.out, left{beta.Out{Change: e.change(), Why: why}, len(l.on), e, needs})
+	}
+	if !ok {
+		why, needs, err := b.why(ctx, *l, e, conflicts, files)
+		if err == nil {
+			out(why, needs...)
+		}
+		return err
+	}
+	// No hand-in may change these, but the main branch may have moved a file of
+	// this one's there since.
+	if own, err := b.workflows(ctx, l.into, tree); err != nil {
+		return err
+	} else if len(own) > 0 {
+		out(fmt.Sprintf("With it on %s, %s would change. What the repository's own workflows do is for a person to merge.", b.branch, some(own)))
+		return nil
+	}
+	if files[e.handin], err = b.changes(ctx, e); err != nil {
+		return err
+	}
+	needs, err := b.needs(ctx, *l, e, files)
+	if err != nil {
+		return err
+	}
+	c, err := b.commit(ctx, tree, e.message(), e.by, e.at, l.head())
+	if err != nil {
+		return err
+	}
+	l.on, l.commits, l.needs = append(l.on, e), append(l.commits, c), append(l.needs, needs)
+	return nil
 }
 
 // workflows are the files that say what the repository's workflows do and that differ
@@ -280,11 +317,12 @@ func (b builder) goes(ctx context.Context, l line, e entry, with []int) (bool, e
 
 // why says what an entry that doesn't merge conflicts with, for whoever takes its
 // task next: other changes on the line, or one that it builds on and that isn't
-// there any more, or else the main branch.
-func (b builder) why(ctx context.Context, l line, e entry, conflicts []string, files map[string][]string) (string, error) {
+// there any more, or else the main branch. If nothing is wrong but that such a change
+// is gone, needs are the tasks that the line has none for.
+func (b builder) why(ctx context.Context, l line, e entry, conflicts []string, files map[string][]string) (why string, needs []string, err error) {
 	under, err := b.buildsOn(ctx, l.into, e)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	var with, gone []string
 	for _, x := range l.on {
@@ -292,33 +330,69 @@ func (b builder) why(ctx context.Context, l line, e entry, conflicts []string, f
 			with = append(with, x.String())
 		}
 	}
+	var lost []below // without another change for the same task
 	for _, u := range under {
-		on := slices.ContainsFunc(l.on, func(x entry) bool { return x.handin == u.handin })
-		if !on && !u.landed && both(u.files, conflicts) {
+		if u.landed || slices.ContainsFunc(l.on, func(x entry) bool { return x.handin == u.handin }) {
+			continue
+		}
+		touches := both(u.files, conflicts)
+		if touches {
 			gone = append(gone, u.name)
+		}
+		if task := taskOf(u.handin); !slices.ContainsFunc(l.on, func(x entry) bool { return x.task == task }) {
+			lost = append(lost, u)
+			if touches && task != e.task { // or it would wait for itself
+				needs = append(needs, task)
+			}
+		}
+	}
+	if len(needs) > 0 {
+		if own, err := b.conflictsWith(ctx, l, e, lost); err != nil {
+			return "", nil, err
+		} else if own {
+			gone, needs = nil, nil
 		}
 	}
 	where := beta.Where(conflicts)
 	switch {
-	case len(with) > 0:
-		return "It conflicts with " + list(with) + where + ".", nil
+	case len(needs) == 0 && len(with) > 0:
+		return "It conflicts with " + list(with) + where + ".", nil, nil
 	case len(gone) > 0:
 		return fmt.Sprintf("It builds on %s, which %s doesn't have any more, and conflicts without %s%s.", list(gone), b.branch,
-			plural(len(gone), "it", "them"), where), nil
+			plural(len(gone), "it", "them"), where), needs, nil
 	default:
-		return "It conflicts with " + b.main + where + ".", nil
+		return "It conflicts with " + b.main + where + ".", nil, nil
 	}
+}
+
+// conflictsWith reports whether an entry conflicts with a line even if that gets back
+// what the entry builds on. If that doesn't go there any more as it was, nobody can tell
+// before there is another change for it, and it reports false.
+func (b builder) conflictsWith(ctx context.Context, l line, e entry, lost []below) (bool, error) {
+	at := l.head()
+	for _, u := range slices.Backward(lost) {
+		tree, _, ok, err := beta.Merge(ctx, b.run, "--merge-base="+u.commit+"^", at, u.commit)
+		if err != nil || !ok {
+			return false, err
+		}
+		if at, err = b.commit(ctx, tree, u.name, bot, e.at, at); err != nil {
+			return false, err
+		}
+	}
+	_, _, ok, err := e.Onto(ctx, b.run, at)
+	return !ok && err == nil, err
 }
 
 // below is a change that was on the branch where an entry started from.
 type below struct {
+	commit       string
 	handin, name string
 	files        []string
 	landed       bool // the main branch has it by now
 }
 
 // buildsOn are the changes that an entry was made on top of, as their commits on
-// the branch say it.
+// the branch say it, the last one first.
 func (b builder) buildsOn(ctx context.Context, into string, e entry) ([]below, error) {
 	fork, err := problems.Fork(ctx, b.run, e.Base, e.Head)
 	if err != nil {
@@ -336,7 +410,7 @@ func (b builder) buildsOn(ctx context.Context, into string, e entry) ([]below, e
 			continue
 		}
 		subject, _, _ := strings.Cut(message, "\n")
-		u := below{handin: handins[0], name: "the change for " + taskOf(handins[0]) + number.FindString(subject)}
+		u := below{commit: id, handin: handins[0], name: "the change for " + taskOf(handins[0]) + number.FindString(subject)}
 		names, err := b.run(ctx, nil, "diff-tree", "-r", "-z", "--name-only", "--no-renames", id+"^", id)
 		if err != nil {
 			return nil, err

@@ -2944,7 +2944,9 @@ The release request is ready: https://github.com/acme/app/pull/712
 
 1. **It asks the desk what passed**, and puts each change in a commit of its own
    on the newest commit of the main branch that the CI passed on. One that
-   doesn't merge with those before it is left out.
+   doesn't merge with those before it is left out. If all that it lacks is a change
+   that it builds on, which came off the branch, it waits for the next change for
+   the same task instead, and goes on the branch with that.
 2. **The CI tests exactly that**, on a branch next to it, `beta-next`. What fails
    there runs once more. If it fails again, the job has the CI test half of the
    changes, and half of those, until it knows which one to leave out. A change
