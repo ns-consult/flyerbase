@@ -184,6 +184,12 @@ spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
       restartPolicy: Never
+      # The cluster's name servers are out of reach, so a test that looks up a name
+      # would wait for them for 20 seconds and more. With none there, it hears at once
+      # that nobody knows the name.
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
