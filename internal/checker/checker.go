@@ -207,9 +207,11 @@ func (w *Worker) handins(ctx context.Context, grace time.Duration, first func())
 // Specs has them do so (SpecJob.Between), and before the next card in any case:
 // agents don't stand still while a whole roadmap's specs wait for their cards.
 // To look at what merged or was left out takes seconds, and an agent may have
-// that task back, so it does that before each hand-in too.
+// that task back, so it does that before each hand-in too. After the hand-ins, and
+// before the next run as well, go the cards of tests that an agent brought against
+// a change (objections).
 //
-// If it is on a card when ctx ends, it goes on with the hand-ins until that is
+// If it is on a card when ctx ends, it goes on with all of these until that is
 // done: the checker that comes after it waits for that long.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	var looked time.Time
@@ -227,13 +229,21 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 			}
 		}
 	}
-	between := func(ctx context.Context, grace time.Duration) bool {
+	handins := func(ctx context.Context, grace time.Duration) bool {
 		tried, recorded, err := w.handins(ctx, grace, func() { marks(ctx) })
 		if err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", recorded)
 		}
 		marks(ctx)
 		return tried > 0
+	}
+	between := func(ctx context.Context, grace time.Duration) bool {
+		was := handins(ctx, grace)
+		tried, written, err := w.objections(ctx, grace, handins)
+		if err != nil && ctx.Err() == nil {
+			w.log().WarnContext(ctx, "trying tests on the changes that they are against", "err", err, "written", written)
+		}
+		return was || tried > 0
 	}
 	for {
 		for _, p := range w.Problems {
@@ -290,29 +300,69 @@ func (w *Worker) cards(ctx context.Context, between func(ctx context.Context, gr
 				break
 			}
 			cw := waits[i]
-			w.log().InfoContext(ctx, "checking a spec", "spec", cw.Spec.Path, "task", str(cw.Spec.Data, "task"), "attacks", len(cw.Attacks), "earlier", len(cw.Earlier))
-			ok, err := w.card(work, p, cw, between)
-			w.checked(work, p)
+			ok, overtaken := w.writes(work, p, cw, between)
+			if ok {
+				written++
+			}
 			// One that another attack overtook waits for its next card
 			// already.
-			tried[cw.Spec.Path] = !errors.Is(err, errOvertaken)
-			switch {
-			case errors.Is(err, errOvertaken):
-				w.done(cw.Spec.Path)
-				w.log().InfoContext(ctx, "card given up", "spec", cw.Spec.Path, "attacks", len(cw.Attacks), "err", err)
-			case err != nil:
-				n := w.failed(cw.Spec.Path)
-				w.log().WarnContext(ctx, "card not written", "spec", cw.Spec.Path, "attacks", len(cw.Attacks), "failures", n, "err", err)
-			case ok:
-				w.done(cw.Spec.Path)
-				written++
-			default:
-				w.done(cw.Spec.Path)
-			}
+			tried[cw.Spec.Path] = !overtaken
 			between(ctx, w.Grace)
 		}
 	}
 	return written, nil
+}
+
+// objections writes the cards that don't wait for the others, and says how many it
+// tried: those of tests that an agent brought against a change. The change is on the
+// problem's branch already, and a release and the next change for its task wait for
+// what comes of them. Such a card takes a few runs, where another can take twenty. It
+// calls between as cards does. After ctx's end it takes no other, and has up to grace
+// for the one it is on.
+func (w *Worker) objections(ctx context.Context, grace time.Duration, between func(context.Context, time.Duration) bool) (tried, written int, err error) {
+	if w.Specs == nil {
+		return 0, 0, nil
+	}
+	work, cancel := drain.Context(ctx, grace)
+	defer cancel()
+	for _, p := range w.Problems {
+		waits, err := (&desk.Desk{Data: w.Data}).WaitingForCards(ctx, p)
+		if err != nil {
+			return tried, written, fmt.Errorf("problem %s: %w", p, err)
+		}
+		for _, cw := range waits {
+			if cw.Against == nil || !w.due(cw.Spec.Path) {
+				continue
+			}
+			if ctx.Err() != nil {
+				return tried, written, ctx.Err()
+			}
+			tried++
+			if ok, _ := w.writes(work, p, cw, between); ok {
+				written++
+			}
+		}
+	}
+	return tried, written, nil
+}
+
+// writes has a spec checked that waits for its card, and says whether that is there now,
+// and if not, whether the spec has stopped waiting for this one (errOvertaken).
+func (w *Worker) writes(ctx context.Context, problem string, cw desk.CardWait, between func(context.Context, time.Duration) bool) (written, overtaken bool) {
+	spec := cw.Spec.Path
+	w.log().InfoContext(ctx, "checking a spec", "spec", spec, "task", str(cw.Spec.Data, "task"), "attacks", len(cw.Attacks), "earlier", len(cw.Earlier))
+	written, err := w.card(ctx, problem, cw, between)
+	w.checked(ctx, problem)
+	switch {
+	case errors.Is(err, errOvertaken):
+		w.log().InfoContext(ctx, "card given up", "spec", spec, "attacks", len(cw.Attacks), "err", err)
+	case err != nil:
+		n := w.failed(spec)
+		w.log().WarnContext(ctx, "card not written", "spec", spec, "attacks", len(cw.Attacks), "failures", n, "err", err)
+		return false, false
+	}
+	w.done(spec)
+	return written, err != nil
 }
 
 // errOvertaken means the spec stopped waiting for its card while its check

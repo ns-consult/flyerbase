@@ -695,7 +695,10 @@ A card takes many minutes, and a hand-in's check a few. So the checker sees to t
 hand-ins first: before each card, and with `-runner sandbox` also between two of a
 card's pods. Then it marks what merged, and goes on with the card. So a finished
 change waits for one run of a card, and not for all the cards of a roadmap. With
-several pods at a time, one of them waits for that, and the others go on.
+several pods at a time, one of them waits for that, and the others go on. Right after
+the hand-ins go the tests that an agent brought [with its objection to a
+change](#an-objection-with-a-test): their card takes a few runs, and the change, its
+task and a release wait for what it says.
 
 The checker looks at what waits before each spec check, and every half a
 minute (`-poll`) during one. It gives a check up once the spec no longer
