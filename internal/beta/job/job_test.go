@@ -323,6 +323,37 @@ func TestJobAsksItsOwnCI(t *testing.T) {
 	}
 }
 
+// The CI cancels what it is at for a pull request when it starts something else there. So
+// it gets no second try at a commit that its maker has already mended.
+func TestJobLeavesTheNewerCommitAlone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.passes("pears", fruit("b.txt", "pears"))
+	w.hub.Flakes = 1
+	old := w.passes("apples", fruit("a.txt", "apples"))
+	failed, handedIn := w.last(), w.hub.Pulls[old].Head.SHA
+	mended := w.head("main")
+	w.hub.Pulls[old].Head.SHA = mended
+	w.hub.Test("pull_request", "work-apples", mended)
+	newer := w.last()
+	w.runs()
+	if failed.RunAttempt != 1 || failed.Status != "completed" || newer.Status != "queued" {
+		t.Errorf("the CI is at try %d of the old commit (%s), and the newer one's is %s", failed.RunAttempt, failed.Status, newer.Status)
+	}
+	w.check()
+	if want := "apples: Its pull request has a newer commit by now. This one failed the CI: Go tests: TestNetwork. [Go tests: TestNetwork]"; !slices.Equal(w.left, []string{want}) {
+		t.Errorf("left out %q, want %q", w.left, want)
+	}
+	w.settle()
+	w.has("pears", "")
+
+	// One that passed is as good as before, whatever its pull request has by now.
+	w.passes("plums", fruit("c.txt", "plums"))
+	w.hub.Pulls[w.n+100].Head.SHA = handedIn
+	w.settle()
+	w.has("pears plums", "")
+}
+
 // Anyone can open a pull request from a branch of the same name. What the CI says there
 // isn't an answer.
 func TestJobAsksForItself(t *testing.T) {
