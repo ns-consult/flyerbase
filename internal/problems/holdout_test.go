@@ -209,6 +209,14 @@ func TestCheckHoldout(t *testing.T) {
 		t.Fatalf("a hand-in that exits in the hidden run: %+v %+v", v.Gates, r)
 	}
 
+	// Nor does one that panics there.
+	panics := strings.Replace(fixedCalc, "{ return a + b }", "{\n\tif a == 1000 {\n\t\tpanic(\"too large\")\n\t}\n\treturn a + b\n}", 1)
+	v = f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": panics})), Holdout: &h})
+	if r := v.HoldoutReport(); v.Passed || !gate(t, v, GateRerun).Passed || gate(t, v, GateHoldout).Detail != holdoutFailed || r == nil || r.Passed ||
+		r.Tests[0].Result != "fail" || !strings.Contains(r.Tests[0].Output, "panic: too large") {
+		t.Fatalf("a hand-in that panics in the hidden run: %+v %+v", v.Gates, r)
+	}
+
 	// Nor does one pass that changes a file in the hidden run, such as what
 	// the hidden tests compare with. Only the report names the file.
 	editing := strings.Replace(fixedCalc, "package calc\n", "package calc\n\nimport \"os\"\n", 1) + `

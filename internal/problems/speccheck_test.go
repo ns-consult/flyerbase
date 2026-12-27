@@ -903,6 +903,20 @@ func TestSpecCheckRerunDiffers(t *testing.T) {
 	}
 }
 
+// A must-pass test may well panic on the base. It fails there then, also when the
+// checker makes every test fail.
+func TestSpecCheckPanicsOnTheBase(t *testing.T) {
+	t.Parallel()
+	const panics = "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif got := Add(1, 2); got != 3 {\n\t\tpanic(got)\n\t}\n}\n"
+	task := mappedTask()
+	task.Spec.Tests.Files[0].SHA256 = sum(panics)
+	f := newFixture(t, task, map[string]string{"tests/add_test.go": panics})
+	card := f.specCheck(SpecInput{Runs: 2})
+	if !card.Lockable || !slices.Equal(kinds(card), []string{"no-fakes "}) || !slices.Equal(card.Tests[0].Results, []string{"fail", "fail"}) {
+		t.Fatalf("findings %+v, tests %+v", card.Findings, card.Tests)
+	}
+}
+
 // A changed test file that doesn't build is named with what the compiler
 // said. A package or a test that is no use on the base as it is has a finding
 // that says so already.

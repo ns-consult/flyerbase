@@ -190,7 +190,9 @@ func TestAdd(t *testing.T) {
 			TestResult{Package: "./calc", Test: "TestAdd", Result: "skip"}, "not ready"},
 		"hangs": {"time.Sleep(time.Hour)", "didn't finish within the 5s timeout when run again: ./calc TestAdd, ./calc TestSub",
 			TestResult{Package: "./calc", Test: "TestAdd", Result: "timeout"}, ""},
-		"ends":   {"syscall.Exit(0)", "reported no result when run again, though they did the first time: ./calc TestAdd, ./calc TestSub", TestResult{Package: "./calc", Test: "TestAdd", Result: "missing"}, ""},
+		"ends": {"syscall.Exit(0)", "reported no result when run again, though they did the first time: ./calc TestAdd, ./calc TestSub", TestResult{Package: "./calc", Test: "TestAdd", Result: "missing"}, ""},
+		"panics": {`panic("no more")`, "failed when run again, though not the first time: ./calc TestAdd; reported no result when run again, though they did the first time: ./calc TestSub",
+			TestResult{Package: "./calc", Test: "TestAdd", Result: "fail"}, "panic: no more"},
 		"passes": {"", "", TestResult{}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
