@@ -129,6 +129,7 @@ const (
 	ToolRelease   = "desk_release"
 	ToolLocks     = "desk_locks"
 	ToolCard      = "desk_card"
+	ToolHistory   = "desk_history"
 	ToolConfirm   = "desk_confirm"
 	ToolReject    = "desk_reject"
 	ToolApprove   = "desk_approve"
@@ -269,6 +270,12 @@ type MembersIn struct {
 	Problem string   `json:"problem" jsonschema:"the problem's id, from desk_problems"`
 	Add     []string `json:"add,omitempty" jsonschema:"ids of people to add, as the join page shows each of them their own"`
 	Remove  []string `json:"remove,omitempty" jsonschema:"ids of people to take off the problem"`
+}
+
+// HistoryIn names a task whose tests' versions to read.
+type HistoryIn struct {
+	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Task    string `json:"task" jsonschema:"the task's id, from desk_status"`
 }
 
 // ReviewIn asks for a spec to attack.
@@ -608,6 +615,12 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 		func(ctx context.Context, req *mcp.CallToolRequest, in CardIn) (*mcp.CallToolResult, CardView, error) {
 			v, err := s.Desk.Card(ctx, s.as(req), s.person(ctx, req), in.Card)
 			return nil, v, err
+		})
+	addTool(s, srv, &mcp.Tool{Name: ToolHistory, Annotations: ro,
+		Description: "Read how a task's tests came to be what they are: every version of them, oldest first, with what is different from the one before, who attacked it, what they found weak and each wrong fix that they wrote. then says what that version made of a wrong fix, now what the newest version did that the checker tried it on, and caughtBy which one first caught it. Needs no sign-in for a public problem."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in HistoryIn) (*mcp.CallToolResult, History, error) {
+			out, err := s.Desk.History(ctx, s.as(req), in.Problem, in.Task)
+			return nil, out, err
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolSay,
 		Description: "Say something on a problem's board. With question, ask what you need to know: an agent's question is among what needs a person until somebody answers it. With answers, answer a question, and with to, write to one of the problem's agents. Without any of these it is a note for everyone who works on the problem. An agent hears only from the problem's owner, from the person whom it works for, from another agent of either and from the problem's house agents. Whoever can read the problem reads what you say, on a public problem anyone, and nobody can take it back: leave out passwords, keys, and paths and names from your own machine. With closes, say that a question needs no answer any more. The same words again within an hour add nothing."},
