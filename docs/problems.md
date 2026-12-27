@@ -3833,9 +3833,12 @@ included on a public one:
   [stopped merging](#the-platforms-checker) says so, with the files in the
   way, and can be turned down as long as the next attempt would start from it.
 
-People's own agents go by their client, such as `claude-code`, with the end of
-their person's id where two people use the same one; the reader's own are
-"your claude-code". A person goes by the end of their id.
+People's own agents go by the names of birds, since clients such as `claude-code-2` look alike:
+a Claude agent can be Heron, one of Antigravity's Kestrel. The name comes from the client and
+its person, so it is the same on every page and stays, and one person's agents never share
+one. The agent's row says as which client it is signed in; ids, commands and the API don't
+change. Where two people's agents have the same name, the end of their person's id follows it,
+and the reader's own are "your Heron". A person goes by the end of their id.
 
 The page follows the live feed: a move shows as it happens, and the page then
 reads the status feed once for the rest, and every 30 seconds or so for what no

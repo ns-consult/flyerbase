@@ -174,12 +174,39 @@ function personName(uid) {
   return new RegExp(`^${UID}$`).test(uid) ? "someone " + tail(uid) : uid;
 }
 
-// agentName names an agent; many says that others here use the same client.
-function agentName(id, many) {
+// People's own agents go by birds, one list for each maker, as client names such as
+// claude-code-2 say little and look alike. A name comes from the id alone, so it is the same
+// on every page and stays. Renaming or reordering birds renames agents: add at the end only
+// with care, as the length counts too.
+const FLOCKS = [
+  { is: /^claude/, maker: "Claude", birds: ["Heron", "Wren", "Finch", "Plover", "Lark", "Starling", "Dove", "Sparrow", "Thrush", "Oriole", "Warbler", "Avocet", "Egret", "Linnet", "Siskin", "Bunting"] },
+  { is: /^(antigravity|gemini)/, maker: "Antigravity", birds: ["Kestrel", "Osprey", "Falcon", "Harrier", "Kite", "Buzzard", "Hawk", "Eagle", "Owl", "Peregrine", "Condor", "Goshawk"] },
+  { is: /./, maker: "", birds: ["Puffin", "Tern", "Gannet", "Petrel", "Cormorant", "Curlew", "Sandpiper", "Pelican", "Albatross", "Skua", "Gull", "Grebe", "Dunlin", "Turnstone"] },
+];
+
+// agentParts reads a person's own agent: its bird, its client and whose it is. The number
+// at the end of a client's name counts through the birds, so that one person's agents never
+// share one, and where to start is by the person.
+function agentParts(id) {
   const m = /^client:([^:]+):(.+)$/.exec(id || "");
-  if (!m) return String(id || "").replace(/^agent:/, "");
-  return m[2] === viewer() ? "your " + m[1] : many ? `${m[1]} ${tail(m[2])}` : m[1];
+  if (!m) return null;
+  const [, base, n] = /^(.*?)(?:-(\d+))?$/.exec(m[1]), flock = FLOCKS.find((f) => f.is.test(base)), size = flock.birds.length;
+  // Another maker's client starts by its name too: many of them share a list.
+  let start = 0;
+  for (const c of flock.maker ? m[2] : base + m[2]) start = (start * 31 + c.charCodeAt(0)) % size;
+  const at = Math.max(0, Number(n || 1) - 1), round = Math.floor(at / size);
+  return { name: flock.birds[(start + at) % size] + (round ? ` ${round + 1}` : ""), maker: flock.maker || base, client: m[1], of: m[2] };
 }
+
+// agentName names an agent; many says that others here go by the same name.
+function agentName(id, many) {
+  const p = agentParts(id);
+  if (!p) return String(id || "").replace(/^agent:/, "");
+  return p.of === viewer() ? "your " + p.name : many ? `${p.name} ${tail(p.of)}` : p.name;
+}
+
+// agentClient is what an agent is called where it runs, such as claude-code-2.
+const agentClient = (id) => (agentParts(id) || { client: "" }).client;
 
 // named puts the ids in a text of the desk's in words.
 function named(s) {

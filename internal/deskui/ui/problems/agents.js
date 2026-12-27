@@ -157,7 +157,7 @@ function agentRow(s, a, tell) {
   return el("div", { class: "agentrow" },
     el("div", { class: "agenthead" }, el("span", { class: "dot " + (busy ? "s-verified on" : "s-waiting-for-lock"), "aria-hidden": "true" }),
       el("div", {}, el("b", { text: begin(who(a)) }), " ", whereItIs(s, a), " ",
-        el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat }), a.model ? el("span", { class: "muted", text: " " + a.model }) : null),
+        el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat }), el("span", { class: "muted", text: [a.model, agentClient(a.agent) ? "signed in as " + agentClient(a.agent) : ""].filter(Boolean).map((x) => " · " + x).join("") })),
       mayTell(a.holder) && a.seat !== "person" ? el("button", { class: "btn", type: "button", "data-keep": "write-" + id, "aria-expanded": d.open ? "true" : "false", text: d.open ? "Close" : "Write to it", onclick: () => { d.open = !d.open; render(); } }) : null),
     !a.doing && a.seat === "own" && a.holder === viewer() && tell ? el("div", { class: "muted" }, "To start it again, tell it:", tellLine(tell)) : null,
     all.length > notes.length || open ? el("div", {}, el("button", { type: "button", class: "link", text: open ? "Show the latest only" : all.length === 1 ? "Show the last message" : `Show all ${all.length} messages`,

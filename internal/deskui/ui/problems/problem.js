@@ -99,11 +99,11 @@ function who(h) {
   return `${h.agent} for ${personName(h.holder)}`;
 }
 
-// shared says whether people here have the same client as agent id, so that
-// its name alone doesn't tell whose it is.
+// shared says whether another agent here goes by the same name as agent id, so that
+// the name alone doesn't tell whose it is.
 function shared(id) {
-  const kin = id.split(":").slice(0, 2).join(":") + ":";
-  const other = (h) => h && h.agent && h.agent.startsWith(kin) && h.agent !== id;
+  const name = (agentParts(id) || {}).name;
+  const other = (h) => h && h.agent && h.agent !== id && !!name && (agentParts(h.agent) || {}).name === name;
   return (status ? status.tasks : []).some((t) => [t.holder, ...(t.attempts || []).flatMap((a) => [a, ...(a.readings || []).flatMap((r) => [r, r.test && r.test.opinion])])].some(other))
     || (status ? [...(status.agents || []), ...(status.notes || [])] : []).some(other);
 }
