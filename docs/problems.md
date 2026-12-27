@@ -1132,10 +1132,12 @@ hand-in:
 
 - each must-pass test has to be declared in a test file, and must not
   pass: a test that already passes asks for nothing new;
-- every test has to give the same result in each of three runs (`-runs`,
-  at most 10), so no verdict depends on luck;
-- and once more when each is made to fail, as the [rerun gate](#the-gates)
-  does, since no hand-in could pass a test that comes out another way then;
+- each must-pass test has to give the same result in each of three runs (`-runs`,
+  at most 10), so no verdict depends on luck: once with all tests of the packages,
+  and then by themselves;
+- all tests run once more with each made to fail, as the [rerun gate](#the-gates)
+  does, and have to come out the same: no hand-in could pass a test that comes out
+  another way then;
 - every other test in the tested packages has to pass, so a hand-in can
   keep it passing. A package with must-pass tests may fail to build or stop
   early on the base, since its locked tests can need the change the task
@@ -1192,7 +1194,7 @@ Each finding comes with a one-line suggested fix:
 |---|---|---|
 | `no-such-test` | yes | A must-pass test isn't declared in a test file that parses. |
 | `passes-on-base` | yes | A must-pass test already passes. |
-| `flaky` | yes | A test or package gave different results across the runs. |
+| `flaky` | yes | A must-pass test gave different results across the runs, or a package came to an end in one and not in another. |
 | `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. Where the must-pass tests don't build on the base, the tests that the repository itself has in their package run without the locked files. |
 | `changes-files` | yes | The tests change a file of the repository when they run. |
 | `rerun-differs` | yes | A test or package comes out another way when the checker makes every test fail as its last step. |

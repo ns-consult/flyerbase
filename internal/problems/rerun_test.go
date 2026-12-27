@@ -517,7 +517,8 @@ func TestOnce(t *testing.T) {
 				only = append(only, strings.TrimSpace(run))
 			}
 		}
-		if want := []string{x.musts + " ./calc", "^(TestBig|TestOnce|TestParts)$ example.com/fixture/calc"}; !slices.Equal(only, want) {
+		// On the base, with the fake, and what else skips with it.
+		if want := []string{x.musts + " ./calc", x.musts + " ./calc", "^(TestBig|TestOnce|TestParts)$ example.com/fixture/calc"}; !slices.Equal(only, want) {
 			t.Errorf("%s: the fake's own tests, and on the base again: %q, want %q", name, only, want)
 		}
 	}

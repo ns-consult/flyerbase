@@ -705,6 +705,16 @@ type outcome struct {
 	onBase, changed []string
 }
 
+// isFor says whether a test of the package ip was a part of the run.
+func (o outcome) isFor(ip, name string) bool {
+	if len(o.only) == 0 {
+		return true
+	}
+	top, _, _ := strings.Cut(name, "/")
+	_, there := o.declared[ip]
+	return there && slices.Contains(o.only, top)
+}
+
 // maxNoted is how many files a note names.
 const maxNoted = 10
 

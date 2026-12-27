@@ -48,7 +48,7 @@ type SpecJob struct {
 	// Against, if set, is the change that the spec was written against, named by
 	// its hand-in's id: the card says whether that fails the spec's tests.
 	Against *problems.Fake
-	// Runs is how many times the tests run on the base: problems.DefaultRuns
+	// Runs is how many times the must-pass tests run on the base: problems.DefaultRuns
 	// by default.
 	Runs int
 	// Step, if set, is told by SpecCheck which run it is at, and of how many: the
