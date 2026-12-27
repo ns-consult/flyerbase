@@ -99,7 +99,7 @@ console:
     url: https://console.flyer-base.com
     issuer: https://id.flyer-base.com/realms/demo-dev
   # The visitors of flyer-base.com, counted without cookies by GoatCounter
-  # (goatcounter.yaml). Only the owner sees the numbers, on the Admin page.
+  # (goatcounter.yaml). Only the owner sees the numbers, on the Analytics page.
   visits:
     url: http://goatcounter:8080
     site: flyer-base.com

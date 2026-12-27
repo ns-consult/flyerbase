@@ -19,7 +19,7 @@ import (
 )
 
 // Cities names the rough place of a network, from DB-IP's free city
-// database (CC BY 4.0: the Admin page links back to DB-IP). Run downloads it
+// database (CC BY 4.0: the Analytics page links back to DB-IP). Run downloads it
 // and gets the new one each month. Until there is one, no place has a name.
 type Cities struct {
 	// Dir is where the database file goes: some 130 MB.

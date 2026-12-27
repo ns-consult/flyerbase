@@ -182,14 +182,6 @@ function problemNeeds(p, o) {
   return out;
 }
 
-// problemsNav lists the problems in the menu, under the swarms.
-function problemsNav(o) {
-  const box = document.getElementById("nav-problems");
-  loadProblems(o).then((ps) => box.replaceChildren(...ps.map((p) => el("a", { href: problemHref(p), title: "Shared problem" },
-    p.title || p.id, p.error ? null : el("span", { class: "muted", text: `${doneOf(p.status)}/${realItems(p.status).length} done` })))))
-    .catch(() => box.replaceChildren());
-}
-
 // problemCards fills box with a card for each problem, and keeps them fresh.
 function problemCards(o, box) {
   return loadProblems(o).then((ps) => letGo().then(() => { keepFocus(() => box.replaceChildren(...ps.map((p) => problemCard(p, o)))); return ps.length; }))
