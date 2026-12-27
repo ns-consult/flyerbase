@@ -883,6 +883,14 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   base or patch. The risk, each fake's check and the lock assistants it
   works out itself, since none of them needs code to run. No spec check's
   pod gets the holdout.
+- **A spec check does once what is the same for each fake.** With more than one
+  fake to try, the first pod has go compile what the tests need on the base,
+  and runs none of it. The checker keeps what came of that until the check is
+  done, and the other pods start off with it, so that each compiles only what
+  its fake changes. No hand-in, no test and no other code of the repository had
+  a hand in it. Without that pod's answer the others compile everything
+  themselves. The next pod runs the tests on the base, and says which ones skip
+  there, so that the second run of a fake looks only at what else skips.
 - **The test binary still reports its own results.** The
   [rerun gate](#the-gates) catches a hand-in that writes them, unless its
   code finds out in the second run that the tests were changed, and how. That

@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -39,10 +41,15 @@ type pods struct {
 	mu     sync.Mutex
 	got    []*pod
 	answer func(phase string, status *int, res *response)
+	exec   func() *Exec // each one's executor, instead of one in a new directory
+	gone   func(*pod)   // called once one is released
 }
 
 func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(), error) {
 	e := &Exec{Dir: p.t.TempDir()}
+	if p.exec != nil {
+		e = p.exec()
+	}
 	pd := &pod{lifetime: lifetime}
 	p.mu.Lock()
 	p.got = append(p.got, pd)
@@ -73,7 +80,13 @@ func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(),
 		writeJSON(w, status, res)
 	}))
 	// With a trailing slash, as another Pods may give it.
-	return srv.URL + "/", func() { pd.released = true; srv.Close() }, nil
+	return srv.URL + "/", func() {
+		pd.released = true
+		srv.Close()
+		if p.gone != nil {
+			p.gone(pd)
+		}
+	}, nil
 }
 
 func (p *pods) claimed() []*pod {
@@ -310,6 +323,58 @@ func TestSandboxNewlySkipped(t *testing.T) {
 	if len(got) != 2 || got[0].lifetime != 2*time.Minute+checkAllowance || got[0].job.Skipped != nil ||
 		got[1].phase != PhaseRerun || got[1].lifetime != 4*time.Minute+checkAllowance || fmt.Sprint(got[1].job.Skipped) != "[{./calc [TestDoubleZero]}]" {
 		t.Fatalf("pods %+v", got)
+	}
+}
+
+// In a spec check the first pod says what skips on the base, so the pods for the second
+// runs don't run that there again. What else a fake has skip they still find.
+func TestSandboxKnowsWhatSkips(t *testing.T) {
+	t.Parallel()
+	j := specJob(t)
+	writeFile(t, j.Repo, "calc/zero_test.go", zeroTest+"\nfunc TestDatabase(t *testing.T) { t.Skip(\"no database\") }\n")
+	git(t, j.Repo, "add", "-A")
+	git(t, j.Repo, "commit", "-q", "-m", "a test that may skip, and one that does")
+	pullRequest(t, j.Repo, 3, skipsDouble)
+	skips := git(t, j.Repo, "diff", "main", "refs/pull/3/head", "--", "calc/double.go") + "\n"
+	j.Fakes, j.Attacks = []problems.Fake{{Name: "skips", Patch: []byte(skips)}, j.Fakes[0]}, nil
+	local, err := Local{Checker: problems.Checker{TempDir: t.TempDir()}}.SpecCheck(t.Context(), j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, noted := filepath.Join(t.TempDir(), "said"), filepath.Join(t.TempDir(), "go")
+	if err := os.WriteFile(noted, fmt.Appendf(nil, "#!/bin/sh\necho \"$*\" >>%q\nexec go \"$@\"\n", said), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := &pods{t: t, exec: func() *Exec { return &Exec{Dir: t.TempDir(), Checker: problems.Checker{Go: noted}} }}
+	card, err := (&Sandbox{Pods: p}).SpecCheck(t.Context(), j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fk := card.Fakes[0]; !sameCard(t, card, local) || !fk.Caught || fk.Detail != "skip with the hand-in, though they run without it: ./calc TestDoubleZero" {
+		t.Errorf("card %+v, want %+v", card, local)
+	}
+	var got []string
+	for _, pd := range p.claimed() {
+		got = append(got, fmt.Sprint(pd.phase, pd.job.Skipped, pd.job.SkipAnyway))
+	}
+	want := []string{"build[] []", "spec[] []",
+		"gates[] []", "rerun[{./calc [TestDatabase TestDoubleZero]}] [{./calc [TestDatabase]}]",
+		"gates[] []", "rerun[{./calc [TestDatabase]}] [{./calc [TestDatabase]}]"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the pods got %q, want %q", got, want)
+	}
+	b, err := os.ReadFile(said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var again []string
+	for line := range strings.Lines(string(b)) {
+		if _, run, ok := strings.Cut(line, " -run "); ok {
+			again = append(again, strings.TrimSpace(run))
+		}
+	}
+	if want := []string{"^(TestDoubleZero)$ example.com/calc/calc"}; !slices.Equal(again, want) {
+		t.Errorf("on the base again: %q, want %q", again, want)
 	}
 }
 
@@ -693,27 +758,30 @@ func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"1 of 3 after 0 pods", "2 of 3 after 1 pods", "3 of 3 after 3 pods"}; !slices.Equal(steps, want) {
+	if want := []string{"1 of 3 after 0 pods", "2 of 3 after 2 pods", "3 of 3 after 4 pods"}; !slices.Equal(steps, want) {
 		t.Errorf("the sandbox tells steps %v, want %v", steps, want)
 	}
 	if card.Runner.Kind != "sandbox" || !sameCard(t, card, local) {
 		t.Fatalf("card %+v, want %+v", card, local)
 	}
 	got := p.claimed()
-	want := []string{PhaseSpec, PhaseGates, PhaseRerun, PhaseGates}
+	want := []string{PhaseBuild, PhaseSpec, PhaseGates, PhaseRerun, PhaseGates}
 	if len(got) != len(want) {
 		t.Fatalf("%d pods, want %d", len(got), len(want))
 	}
 	for i, pd := range got {
 		lifetime, entries := 2*time.Minute+checkAllowance, []string{entryJob, entryPack, entryPatch}
-		if i == 0 { // twice as they are and once made to fail, with the locked tests and without them
-			lifetime, entries = 2*3*2*time.Minute+checkAllowance, entries[:2]
+		if i < 2 {
+			entries = entries[:2]
+		}
+		if i == 1 { // twice as they are and once made to fail, with the locked tests and without them
+			lifetime = 2*3*2*time.Minute + checkAllowance
 		}
 		if pd.phase != want[i] || pd.lifetime != lifetime || !pd.released || pd.job.PullRequest {
 			t.Errorf("pod %d: %+v", i, pd)
 		}
 		if !slices.Equal(pd.entries[:len(entries)], entries) || !slices.Contains(pd.entries, "spec/tests/double_test.go") ||
-			slices.ContainsFunc(pd.entries, func(e string) bool { return strings.HasPrefix(e, dirHoldout+"/") || e == entryPatch && i == 0 }) {
+			slices.ContainsFunc(pd.entries, func(e string) bool { return strings.HasPrefix(e, dirHoldout+"/") || e == entryPatch && i < 2 }) {
 			t.Errorf("pod %d got %v", i, pd.entries)
 		}
 	}
@@ -721,7 +789,8 @@ func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 
 // Trying fakes gives each its verdict, as its spec check will: the spec's
 // own fakes first, then each attack's. In the sandbox each has a pod of its
-// own, and one that passed there a second, and nothing runs on the base.
+// own, and one that passed there a second, and nothing runs on the base, which one
+// more compiles first.
 func TestTryFakes(t *testing.T) {
 	ctx := context.Background()
 	j := specJob(t)
@@ -750,8 +819,112 @@ func TestTryFakes(t *testing.T) {
 			t.Errorf("pod %d: %+v", i, pd)
 		}
 	}
-	if !slices.Equal(phases, []string{PhaseGates, PhaseRerun, PhaseGates}) {
+	if !slices.Equal(phases, []string{PhaseBuild, PhaseGates, PhaseRerun, PhaseGates}) {
 		t.Errorf("pods for %v", phases)
+	}
+}
+
+// The pods of a spec check compile its base once. The first does, and the others take
+// what they need from that, so they compile only what a fake changes. For a single fake
+// that isn't worth a pod. Either way each of them has a build cache of its own.
+func TestSandboxCompilesOnce(t *testing.T) {
+	j := specJob(t)
+	const same = "package same\n\n// Same is the same.\nfunc Same() string { return \"same\" }\n"
+	writeFile(t, j.Repo, "same/same.go", same)
+	writeFile(t, j.Repo, "calc/same.go", "package calc\n\nimport \"example.com/calc/same\"\n\n// Same is the same.\nfunc Same() string { return same.Same() }\n")
+	git(t, j.Repo, "add", "-A")
+	git(t, j.Repo, "commit", "-q", "-m", "one more package, which no fake changes")
+
+	// As in the image: go's own library is compiled already.
+	src, warm := t.TempDir(), t.TempDir()
+	writeFile(t, src, "go.mod", "module example.com/warm\n\ngo 1.24\n")
+	writeFile(t, src, "warm_test.go", "package warm\n\nimport \"testing\"\n\nfunc TestWarm(t *testing.T) {}\n")
+	cmd := exec.Command("go", "test", "-exec", "true", ".")
+	cmd.Dir, cmd.Env = src, append(os.Environ(), "GOCACHE="+warm, "GOFLAGS=", "GOWORK=off", "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Setenv("CGO_ENABLED", "0")
+
+	// Each pod has the same directory, and go writes down what it runs there.
+	dir, note, said := t.TempDir(), filepath.Join(t.TempDir(), "note"), filepath.Join(t.TempDir(), "said")
+	if err := os.WriteFile(note, fmt.Appendf(nil, "#!/bin/sh\necho \"$*\" >>%q\nexec \"$@\"\n", said), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	one := j
+	one.Attacks = nil
+	for _, c := range []struct {
+		job   SpecJob
+		wants []string
+	}{
+		{j, []string{"build compiles it", "spec", "gates", "rerun", "gates"}},
+		{one, []string{"spec compiles it", "gates compiles it", "rerun compiles it"}},
+	} {
+		var got []string
+		p := &pods{t: t, exec: func() *Exec {
+			cache := t.TempDir()
+			t.Setenv("GOCACHE", cache)
+			return &Exec{Dir: dir, WarmCache: warm, GoCache: cache, Checker: problems.Checker{Env: []string{"GOFLAGS=-toolexec=" + note}}}
+		}, gone: func(pd *pod) {
+			b, err := os.ReadFile(said)
+			if err != nil || os.Remove(said) != nil {
+				t.Errorf("what go ran for the phase %s: %v", pd.phase, err)
+			}
+			did := pd.phase
+			for line := range strings.Lines(string(b)) {
+				if strings.Contains(line, "/compile ") && strings.Contains(line, " -p example.com/calc/same ") {
+					did += " compiles it"
+				}
+			}
+			got = append(got, did)
+			if left, err := os.ReadDir(dir); err != nil || len(left) > 0 {
+				t.Errorf("the phase %s left %v (%v)", pd.phase, left, err)
+			}
+		}}
+		kept := t.TempDir()
+		card, err := (&Sandbox{Pods: p, Dir: kept}).SpecCheck(t.Context(), c.job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(card.Fakes) != len(c.job.Fakes)+len(c.job.Attacks) || card.Fakes[0].Caught {
+			t.Errorf("the card's fakes are %+v", card.Fakes)
+		}
+		if !slices.Equal(got, c.wants) {
+			t.Errorf("a package that no fake changes: %q, want %q", got, c.wants)
+		}
+		if left, err := os.ReadDir(kept); err != nil || len(left) > 0 {
+			t.Errorf("what the first pod compiled is still there: %v (%v)", left, err)
+		}
+	}
+}
+
+// Whatever comes back from the pod that compiles a spec's base, the check goes on and says
+// the same. What isn't whole, or no build cache, goes to no other pod.
+func TestCopyCompiled(t *testing.T) {
+	t.Parallel()
+	named := func(name string) string { return "cache/ab/" + strings.Repeat("ab", 32) + name }
+	good := tarOf(t, []entry{{name: named("-a"), body: "x"}, {name: named("-d"), body: strings.Repeat("y", 3000)}}...)
+	for name, c := range map[string]struct {
+		body []byte
+		most int64
+		want string
+	}{
+		"what it should be":       {good, int64(len(good)), ""},
+		"nothing":                 {tarOf(t), 1 << 20, ""},
+		"more than it may be":     {good, int64(len(good)) - 1, "larger than"},
+		"half of an entry":        {good[:2000], 1 << 20, "unexpected EOF"},
+		"something else":          {[]byte(strings.Repeat("no tar at all", 100)), 1 << 20, "tar"},
+		"more after its end":      {append(slices.Clone(good), "and more"...), 1 << 20, "8 bytes follow"},
+		"another file":            {tarOf(t, entry{name: "spec/task.yaml", body: "x"}), 1 << 20, `an entry "spec/task.yaml"`},
+		"a file beside the cache": {tarOf(t, entry{name: "cache/ab/../../x", body: "x"}), 1 << 20, `an entry "cache/ab/../../x"`},
+		"a link":                  {tarOf(t, entry{name: named("-d"), kind: tar.TypeSymlink}), 1 << 20, "which no build cache has"},
+	} {
+		var got bytes.Buffer
+		n, err := copyCompiled(&got, bytes.NewReader(c.body), c.most)
+		if c.want == "" && (err != nil || !bytes.Equal(got.Bytes(), c.body) || n != strings.Count(string(c.body), "cache/ab/")) ||
+			c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %d entries, %d of %d bytes, %v, want %q", name, n, got.Len(), len(c.body), err, c.want)
+		}
 	}
 }
 

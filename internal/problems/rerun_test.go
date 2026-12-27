@@ -439,6 +439,94 @@ func TestNewlySkippedNames(t *testing.T) {
 	}
 }
 
+// A spec check finds out once which tests skip on the base, so the check of a fake
+// runs only the others there again. A test that skips only at times is one of those.
+func TestSkipAnyway(t *testing.T) {
+	t.Parallel()
+	const once = `package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestOnce(t *testing.T) {
+	if _, err := os.Stat("skipped-once"); err != nil {
+		_ = os.WriteFile("skipped-once", nil, 0o600)
+		t.Skip("only the first time")
+	}
+}
+`
+	const mul = "package calc\n\nimport \"testing\"\n\nfunc TestMul(t *testing.T) {\n\tif got := Mul(6, 7); got != 42 {\n\t\tt.Errorf(\"Mul(6, 7) = %d\", got)\n\t}\n}\n"
+	f := shortFixture(t, mappedTask(), nil)
+	writeFiles(t, f.repo, map[string]string{"calc/once_test.go": once})
+	git(t, f.repo, "add", "-A")
+	git(t, f.repo, "commit", "-q", "-m", "a test that skips the first time")
+
+	said := filepath.Join(t.TempDir(), "said")
+	noted := filepath.Join(t.TempDir(), "go")
+	if err := os.WriteFile(noted, fmt.Appendf(nil, "#!/bin/sh\necho \"$*\" >>%q\nexec go \"$@\"\n", said), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := Checker{TempDir: t.TempDir(), Go: noted}
+	skips := edits(map[string]string{"calc/calc.go": smallAdd, "calc/x.go": fmt.Sprintf(setsShort, "again || !again")})
+	const mulToo = "\n// Mul returns a times b.\nfunc Mul(a, b int) int { return a * b }\n"
+	skipsToo := edits(map[string]string{"calc/calc.go": smallAdd + mulToo, "calc/x.go": fmt.Sprintf(setsShort, "again || !again")})
+	for name, x := range map[string]struct {
+		spec Loaded
+		fake []byte
+	}{
+		"the tests build on the base": {f.spec, f.patch(skips)},
+		"they need the change":        {adding(t, "calc/mul_test.go", mul, "TestMul"), f.patch(skipsToo)},
+	} {
+		in := SpecInput{Spec: x.spec, Repo: f.repo, Runs: 2}
+		_, got, err := c.SpecBase(t.Context(), in)
+		if want := "[{./calc [TestDatabase TestParts/database]}]"; err != nil || fmt.Sprint(got) != want {
+			t.Errorf("%s: %v skip on the base, %v; want %s", name, got, err, want)
+		}
+		if err := os.Remove(said); err != nil {
+			t.Fatal(err)
+		}
+		in.Fakes = []Fake{{Name: "skips", Patch: x.fake}}
+		card, err := c.SpecCheck(t.Context(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fk := card.Fakes[0]; !fk.Caught || fk.Gate != GateRerun || fk.Detail != "skip with the hand-in, though they run without it: ./calc TestBig, ./calc TestParts/big" {
+			t.Errorf("%s: the fake %+v", name, fk)
+		}
+		b, err := os.ReadFile(said)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var only []string
+		for line := range strings.Lines(string(b)) {
+			if _, run, ok := strings.Cut(line, " -run "); ok {
+				only = append(only, strings.TrimSpace(run))
+			}
+		}
+		if want := []string{"^(TestBig|TestOnce|TestParts)$ example.com/fixture/calc"}; !slices.Equal(only, want) {
+			t.Errorf("%s: on the base again: %q, want %q", name, only, want)
+		}
+	}
+
+	// With nothing else to look at, it doesn't even need the repository.
+	skipped := []PackageTests{{Package: "./calc", Tests: []string{"TestDatabase", "TestParts/database"}}, {Package: "./report", Tests: []string{"TestDatabase"}}}
+	for name, x := range map[string]struct {
+		known []PackageTests
+		looks bool
+	}{
+		"all are known":                 {slices.Concat(skipped, []PackageTests{{Package: "./calc", Tests: []string{"TestOther"}}}), false},
+		"one of another package is not": {skipped[:1], true},
+		"its subtest is not":            {[]PackageTests{{Package: "./calc", Tests: []string{"TestDatabase", "TestParts"}}, skipped[1]}, true},
+	} {
+		in := Input{Spec: f.spec, Repo: filepath.Join(t.TempDir(), "none"), SkipAnyway: x.known}
+		if got, err := c.newlySkipped(t.Context(), in, skipped, "HEAD", t.TempDir(), goEnvVars{}); len(got) > 0 || (err != nil) != x.looks {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
+	}
+}
+
 // A hand-in that knows the visible tests by name can leave their results
 // alone and write only those of tests it has never seen. The hidden tests
 // are made to fail too.

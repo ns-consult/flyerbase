@@ -1089,7 +1089,7 @@ func TestFinishCard(t *testing.T) {
 	want := f.specCheck(in)
 
 	c := Checker{TempDir: t.TempDir()}
-	base, err := c.SpecBase(ctx, in)
+	base, _, err := c.SpecBase(ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1200,7 +1200,7 @@ func TestFinishCard(t *testing.T) {
 	if _, err := c.FinishCard(ctx, bad, base, verdicts); err == nil || !strings.Contains(err.Error(), "want 1 to") {
 		t.Errorf("too many runs: %v", err)
 	}
-	if _, err := c.SpecBase(ctx, bad); err == nil || !strings.Contains(err.Error(), "want 1 to") {
+	if _, _, err := c.SpecBase(ctx, bad); err == nil || !strings.Contains(err.Error(), "want 1 to") {
 		t.Errorf("SpecBase with too many runs: %v", err)
 	}
 }

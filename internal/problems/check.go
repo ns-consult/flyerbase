@@ -33,6 +33,10 @@ type Checker struct {
 	Git, Go string
 	// TempDir holds the clean checkouts: os.TempDir() by default.
 	TempDir string
+	// Work, if set, is where a checkout goes while no other one is there,
+	// instead of a new directory in TempDir. go's build cache goes by a package's
+	// directory too, so there a check takes what was compiled at that path before.
+	Work string
 	// Env is added to the scrubbed environment the tests run in.
 	Env []string
 	// Now is the clock: time.Now by default.
@@ -73,6 +77,9 @@ type Input struct {
 	// the other gates then waits for AddRerun. The hidden tests come after
 	// it, so they run apart too.
 	RerunApart bool
+	// SkipAnyway are tests that skip on the base too, as SpecBase found them. The
+	// second run doesn't look at those again, of the ones that skip with the hand-in.
+	SkipAnyway []PackageTests
 	// Coverage has the verdict of a hand-in that passed say how much of its
 	// new code the tests run. That takes one more run of them, which decides
 	// nothing.
@@ -424,9 +431,15 @@ func patchSHA(patch []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// checkout makes a checkout of commit at tmp/work. done removes it.
+// checkout makes a checkout of commit at c.Work, or at tmp/work if another one
+// is there. done removes it.
 func (c Checker) checkout(ctx context.Context, repo, commit, tmp string) (work string, done func(), err error) {
 	work = filepath.Join(tmp, "work")
+	if c.Work != "" {
+		if _, err := os.Lstat(c.Work); errors.Is(err, fs.ErrNotExist) {
+			work = c.Work
+		}
+	}
 	done, err = c.Checkout(ctx, repo, commit, work)
 	return work, done, err
 }

@@ -120,10 +120,16 @@ func TestExecRefusesBadRequests(t *testing.T) {
 			"the coverage phase runs without the holdout"},
 		"gates with skipped tests": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Skipped: []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDoubleZero"}}}}),
 			"only the rerun phase takes skipped tests"},
+		"gates that know what skips": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", SkipAnyway: []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDoubleZero"}}}}),
+			"only the rerun phase takes skipped tests"},
 		"gates with runs": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Runs: 3}), "only the spec phase takes runs"},
 		"a hidden run without a hand-in": {[]entry{{name: entryJob, body: holdoutJob}, ok[1], ok[3], {name: "holdout/holdout.yaml"}},
 			"the holdout phase needs hand-in.patch"},
 		"a spec check with a hand-in": {append([]entry{{name: entryJob, body: specJob}}, ok[1:]...), "the spec phase checks no hand-in"},
+		"a build with a hand-in":      {job(request{Phase: PhaseBuild, Base: base, Spec: "spec/task.yaml"}), "the build phase checks no hand-in"},
+		"a build with runs": {[]entry{{name: entryJob, body: jobJSON(t, request{Phase: PhaseBuild, Base: base, Spec: "spec/task.yaml", Runs: 2})}, ok[1], ok[3]},
+			"only the spec phase takes runs"},
+		"what was compiled, and no place for it": {with(entry{name: "cache/ab/" + strings.Repeat("ab", 32) + "-d"}), "no entry cache/ab/"},
 		"a spec check with a holdout": {append(specOK(), entry{name: "holdout/holdout.yaml"}),
 			"the spec phase runs without the holdout"},
 		"a spec check naming a holdout": {[]entry{{name: entryJob, body: jobJSON(t, request{Phase: PhaseSpec, Base: base,
@@ -135,7 +141,7 @@ func TestExecRefusesBadRequests(t *testing.T) {
 			`holdout "holdout/holdout.yaml"`},
 		"a holdout outside holdout": {job(request{Phase: PhaseHoldout, Base: base, Spec: "spec/task.yaml", Holdout: "spec/task.yaml"}),
 			`holdout "spec/task.yaml"`},
-		"another phase": {job(request{Phase: "build", Base: base, Spec: "spec/task.yaml"}), `phase "build"`},
+		"another phase": {job(request{Phase: "deploy", Base: base, Spec: "spec/task.yaml"}), `phase "deploy"`},
 		"not a tar":     {nil, "bad check request"},
 	} {
 		body := tarOf(t, c.entries...)
@@ -249,6 +255,13 @@ func TestExecErrors(t *testing.T) {
 	}
 	if status, res := post(t, &Exec{Dir: t.TempDir()}, body); status != http.StatusInternalServerError || !strings.Contains(res.Error, "want 1 to") {
 		t.Errorf("too many runs: %d %+v", status, res)
+	}
+	// The build phase answers with what is in go's build cache, so it has to know where that is.
+	if body, err = tarJob(request{Phase: PhaseBuild, Base: r.Base, Spec: specFile}, pack, nil, files); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := post(t, &Exec{Dir: t.TempDir()}, body); status != http.StatusInternalServerError || !strings.Contains(res.Error, "doesn't know where go's build cache is") {
+		t.Errorf("a build without a cache: %d %+v", status, res)
 	}
 	// With the paths no hand-in may change.
 	protected := gates

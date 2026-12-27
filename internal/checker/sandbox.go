@@ -41,20 +41,27 @@ const (
 	// that passed every gate, to say how much of its new code they run. It
 	// decides nothing.
 	PhaseCoverage = "coverage"
+	// PhaseBuild compiles what a spec's tests need on its base, for the pods
+	// of a spec check to start off with. It runs none of that, neither the
+	// repository's code nor the spec's, so nothing but go had a hand in what it
+	// answers with: the entries that go added to its build cache, as a tar stream.
+	PhaseBuild = "build"
 	// PhaseSpec runs a spec's tests on its base before the spec is
 	// locked, with no hand-in: the first step of a spec check.
 	PhaseSpec = "spec"
 )
 
 // The entries of a check's tar stream. The spec's files go under spec/,
-// and in the holdout phase the holdout's under holdout/. The spec phase
-// has no hand-in.patch.
+// and in the holdout phase the holdout's under holdout/. The build and the
+// spec phase have no hand-in.patch. What a build phase compiled goes under
+// cache/, last.
 const (
 	entryJob   = "job.json"
 	entryPack  = "base.pack"
 	entryPatch = "hand-in.patch"
 	dirSpec    = "spec"
 	dirHoldout = "holdout"
+	dirCache   = "cache"
 )
 
 // request is job.json.
@@ -78,6 +85,9 @@ type request struct {
 	// Skipped are the tests that skipped in the gates phase, for the rerun
 	// phase to run without the hand-in first.
 	Skipped []problems.PackageTests `json:"skipped,omitempty"`
+	// SkipAnyway are tests that skipped on the base in the spec phase, so that the
+	// rerun phase doesn't have to run those again.
+	SkipAnyway []problems.PackageTests `json:"skipAnyway,omitempty"`
 	// Runs is how many times the spec phase runs the tests on the base.
 	Runs int `json:"runs,omitempty"`
 }
@@ -89,9 +99,11 @@ type response struct {
 	Report  *problems.HoldoutReport `json:"report,omitempty"`
 	// Coverage is the coverage phase's.
 	Coverage *problems.CoverageReport `json:"coverage,omitempty"`
-	// Card is the spec phase's: the runs on the base, not yet finished.
-	Card  *problems.Card `json:"card,omitempty"`
-	Error string         `json:"error,omitempty"`
+	// Card is the spec phase's: the runs on the base, not yet finished. Skips are
+	// the tests that skipped in all of them.
+	Card  *problems.Card          `json:"card,omitempty"`
+	Skips []problems.PackageTests `json:"skips,omitempty"`
+	Error string                  `json:"error,omitempty"`
 	// Kind is the kind of error, so the checker can treat it as Local's:
 	// kindSpec, kindHoldout or kindEnvironment, or none for any other.
 	Kind string `json:"kind,omitempty"`
@@ -126,6 +138,9 @@ type Pods interface {
 // anything, nor where the hidden tests are until they are what it is tested
 // with. Once it passed everything, one more pod finds out how much of its new
 // code the tests run.
+//
+// A spec check needs a pod or two for each fake, all on the same base. So one
+// compiles that first, and the others start off with what came of it.
 type Sandbox struct {
 	Pods Pods
 	// HTTP calls the executors; nil means a client that ignores any proxy,
@@ -133,6 +148,9 @@ type Sandbox struct {
 	HTTP *http.Client
 	// Git is the git binary that packs the base: "git" by default.
 	Git string
+	// Dir is where what the pods of a spec check start off with is kept while it
+	// goes on, a few hundred MB: os.TempDir() by default.
+	Dir string
 }
 
 // Run implements Runner.
@@ -180,7 +198,7 @@ func (s *Sandbox) holdout(ctx context.Context, j Job, b specBase, patch []byte, 
 	}
 	maps.Copy(files, b.files)
 	req := request{Phase: PhaseHoldout, Base: b.commit, Spec: b.spec, Holdout: holdoutFile, Protected: j.Protected}
-	res, err := s.call(ctx, j.Spec.Timeout, req, b.pack, patch, files)
+	res, err := s.call(ctx, j.Spec.Timeout, req, b.pack, patch, files, nil)
 	if err != nil {
 		return err
 	}
@@ -193,7 +211,7 @@ func (s *Sandbox) holdout(ctx context.Context, j Job, b specBase, patch []byte, 
 // coverage runs the tests of a hand-in that passed once more, in a pod of
 // their own, and adds how much of its new code they run to the verdict.
 func (s *Sandbox) coverage(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, v *problems.Verdict) error {
-	res, err := s.call(ctx, spec.Timeout, request{Phase: PhaseCoverage, Base: b.commit, Spec: b.spec}, b.pack, patch, b.files)
+	res, err := s.call(ctx, spec.Timeout, request{Phase: PhaseCoverage, Base: b.commit, Spec: b.spec}, b.pack, patch, b.files, b.built)
 	if err != nil {
 		return err
 	}
@@ -205,7 +223,7 @@ func (s *Sandbox) coverage(ctx context.Context, spec problems.Loaded, b specBase
 // says what is particular to this hand-in.
 func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request) (*problems.Verdict, error) {
 	req.Phase, req.Base, req.Spec, req.RerunApart = PhaseGates, b.commit, b.spec, true
-	res, err := s.call(ctx, spec.Timeout, req, b.pack, patch, b.files)
+	res, err := s.call(ctx, spec.Timeout, req, b.pack, patch, b.files, b.built)
 	if err != nil {
 		return nil, err
 	}
@@ -216,12 +234,12 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 	if !v.Passed {
 		return v, nil
 	}
-	req.Phase, req.RerunApart, req.PullRequest, req.Skipped = PhaseRerun, false, false, v.Skipped
+	req.Phase, req.RerunApart, req.PullRequest, req.Skipped, req.SkipAnyway = PhaseRerun, false, false, v.Skipped, b.skips
 	timeout := spec.Timeout
 	if len(v.Skipped) > 0 {
 		timeout *= 2 // those run on the base before
 	}
-	if res, err = s.call(ctx, timeout, req, b.pack, patch, b.files); err != nil {
+	if res, err = s.call(ctx, timeout, req, b.pack, patch, b.files, b.built); err != nil {
 		return nil, err
 	}
 	if err := v.AddRerun(res.Rerun); err != nil {
@@ -279,12 +297,15 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 		}
 	}
 	step(1)
+	b.built = s.build(ctx, j.Spec, b, len(fakes))
+	defer b.built.remove()
 	// The tests run once more, made to fail. All of that can come twice: packages that
 	// don't build with the locked tests run without them too.
-	res, err := s.call(ctx, 2*time.Duration(runs+1)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files)
+	res, err := s.call(ctx, 2*time.Duration(runs+1)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files, b.built)
 	if err != nil {
 		return nil, err
 	}
+	b.skips = res.Skips
 	verdicts, err := s.tryFakes(ctx, j.Spec, b, fakes, func(i int) { step(2 + i) })
 	if err != nil {
 		return nil, err
@@ -303,17 +324,22 @@ func (s *Sandbox) TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict,
 	if err != nil {
 		return nil, err
 	}
+	b.built = s.build(ctx, j.Spec, b, len(fakes))
+	defer b.built.remove()
 	return s.tryFakes(ctx, j.Spec, b, fakes, func(int) {})
 }
 
 // specBase is what every pod of a spec check gets: the base commit, packed,
 // and the spec with its locked tests, with the name of the spec's file
-// among them.
+// among them. It may also start off with what a pod before compiled, and with
+// which tests skip on the base.
 type specBase struct {
 	commit string
 	pack   []byte
 	files  map[string][]byte
 	spec   string
+	built  *compiled
+	skips  []problems.PackageTests
 }
 
 func (s *Sandbox) specBase(ctx context.Context, j SpecJob) (specBase, error) {
@@ -346,26 +372,129 @@ func (s *Sandbox) tryFakes(ctx context.Context, spec problems.Loaded, b specBase
 	return verdicts, nil
 }
 
+// compiled is what a build phase's pod compiled: the entries of its build
+// cache, as a tar stream in a file. A nil one is nothing.
+type compiled struct {
+	file *os.File
+	size int64
+}
+
+func (c *compiled) remove() {
+	if c != nil {
+		_ = c.file.Close()
+		_ = os.Remove(c.file.Name())
+	}
+}
+
+// maxCompiled is how much a build phase's pod may send, in bytes. The pods
+// after it get it with the rest of a check, up to DefaultMaxJob in all.
+const maxCompiled = 384 << 20
+
+// build has a pod of its own compile a spec's base, if that saves the pods for that
+// many fakes more than it takes. Without it the check goes on, and only takes longer.
+func (s *Sandbox) build(ctx context.Context, spec problems.Loaded, b specBase, fakes int) *compiled {
+	if fakes < 2 {
+		return nil
+	}
+	f, err := os.CreateTemp(s.Dir, "compiled-*.tar")
+	if err != nil {
+		slog.WarnContext(ctx, "compile a spec's base", "err", err)
+		return nil
+	}
+	c := &compiled{file: f}
+	start, n := time.Now(), 0
+	err = s.send(ctx, spec.Timeout, request{Phase: PhaseBuild, Base: b.commit, Spec: b.spec}, b.pack, nil, b.files, nil, func(body io.Reader) error {
+		n, err = copyCompiled(f, body, maxCompiled)
+		return err
+	})
+	if err == nil {
+		c.size, err = f.Seek(0, io.SeekCurrent)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "compile a spec's base", "task", spec.Metadata.Name, "err", err)
+		c.remove()
+		return nil
+	}
+	slog.InfoContext(ctx, "compiled a spec's base", "task", spec.Metadata.Name, "entries", n, "bytes", c.size, "took", time.Since(start))
+	return c
+}
+
+// copyCompiled copies a build phase's answer to w, at most so many bytes, and returns
+// how many entries it has. What isn't whole, or has anything but entries of a build
+// cache, is an error here, since the pods that get it would refuse the whole check.
+func copyCompiled(w io.Writer, body io.Reader, most int64) (entries int, err error) {
+	in := &io.LimitedReader{R: body, N: most + 1}
+	all := io.TeeReader(in, w)
+	tr := tar.NewReader(all)
+	for {
+		hdr, err := tr.Next()
+		if in.N == 0 {
+			return entries, fmt.Errorf("it is larger than %d bytes", most)
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return entries, err
+		}
+		if name, ok := strings.CutPrefix(hdr.Name, dirCache+"/"); !ok || !cacheEntry.MatchString(name) || hdr.Typeflag != tar.TypeReg {
+			return entries, fmt.Errorf("it has an entry %q, which no build cache has", hdr.Name)
+		}
+		entries++
+	}
+	if n, err := io.Copy(io.Discard, all); err != nil || n > 0 {
+		return entries, fmt.Errorf("%d bytes follow its end: %w", n, err)
+	}
+	return entries, nil
+}
+
 // call claims a pod, sends it one phase of the check and returns its
 // answer. A pod that couldn't check is an error, of the same kind as the
-// check's own error was.
-func (s *Sandbox) call(ctx context.Context, timeout time.Duration, req request, pack, patch []byte, files map[string][]byte) (response, error) {
-	body, err := tarJob(req, pack, patch, files)
+// check's own error was. The pod starts off with what built has.
+func (s *Sandbox) call(ctx context.Context, timeout time.Duration, req request, pack, patch []byte, files map[string][]byte, built *compiled) (response, error) {
+	var out response
+	err := s.send(ctx, timeout, req, pack, patch, files, built, func(body io.Reader) error {
+		if err := json.NewDecoder(io.LimitReader(body, maxAnswer)).Decode(&out); err != nil {
+			return fmt.Errorf("the check executor's answer: %w", err)
+		}
+		return out.answers(req.Phase)
+	})
 	if err != nil {
 		return response{}, err
+	}
+	return out, nil
+}
+
+// maxAnswer is how much JSON an executor may answer with, in bytes.
+const maxAnswer = 64 << 20
+
+// tarEnd is what a tar stream ends with, in bytes. Another one can follow in its place.
+const tarEnd = 1024
+
+// send claims a pod, sends it one phase of the check, and has read take its answer.
+func (s *Sandbox) send(ctx context.Context, timeout time.Duration, req request, pack, patch []byte, files map[string][]byte, built *compiled, read func(io.Reader) error) error {
+	job, err := tarJob(req, pack, patch, files)
+	if err != nil {
+		return err
+	}
+	body, size := io.Reader(bytes.NewReader(job)), int64(len(job))
+	if built != nil {
+		size += built.size - tarEnd
+		body = io.MultiReader(io.LimitReader(body, int64(len(job)-tarEnd)), io.NewSectionReader(built.file, 0, built.size))
 	}
 	lifetime := timeout + checkAllowance
 	url, release, err := s.Pods.Claim(ctx, lifetime)
 	if err != nil {
-		return response{}, err
+		return err
 	}
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, lifetime)
 	defer cancel()
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(url, "/")+CheckPath, bytes.NewReader(body))
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(url, "/")+CheckPath, body)
 	if err != nil {
-		return response{}, err
+		return err
 	}
+	hreq.ContentLength = size
 	hreq.Header.Set("Content-Type", "application/x-tar")
 	hc := s.HTTP
 	if hc == nil {
@@ -373,20 +502,17 @@ func (s *Sandbox) call(ctx context.Context, timeout time.Duration, req request, 
 	}
 	hres, err := hc.Do(hreq)
 	if err != nil {
-		return response{}, fmt.Errorf("the check executor: %w", err)
+		return fmt.Errorf("the check executor: %w", err)
 	}
 	defer func() { _ = hres.Body.Close() }()
+	if hres.StatusCode == http.StatusOK {
+		return read(hres.Body)
+	}
 	var out response
-	if err := json.NewDecoder(io.LimitReader(hres.Body, 64<<20)).Decode(&out); err != nil {
-		return response{}, fmt.Errorf("the check executor's answer (%s): %w", hres.Status, err)
+	if err := json.NewDecoder(io.LimitReader(hres.Body, maxAnswer)).Decode(&out); err != nil {
+		return fmt.Errorf("the check executor's answer (%s): %w", hres.Status, err)
 	}
-	if hres.StatusCode != http.StatusOK {
-		return response{}, out.err(hres.Status)
-	}
-	if err := out.answers(req.Phase); err != nil {
-		return response{}, err
-	}
-	return out, nil
+	return out.err(hres.Status)
 }
 
 // answers checks that the response has what a phase answers with, and
@@ -519,7 +645,7 @@ func tarJob(req request, pack, patch []byte, files map[string][]byte) ([]byte, e
 	}
 	slices.Sort(names)
 	entries := []string{entryJob, entryPack, entryPatch}
-	if req.Phase == PhaseSpec {
+	if req.Phase == PhaseBuild || req.Phase == PhaseSpec {
 		entries = entries[:2]
 	}
 	for _, e := range append(entries, names...) {
