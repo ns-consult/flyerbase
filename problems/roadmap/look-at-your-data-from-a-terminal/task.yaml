@@ -15,39 +15,39 @@ spec:
       `flyerbase data get [flags] PATH` prints a document, and `flyerbase data list [flags] COLLECTION` the documents of a
       collection, one per line, in the order that the Data API gives. Flags may stand before or after the path. Without
       -json, get prints the document's fields as a JSON object, and each line of list is the document's path, a tab and
-      its fields as a JSON object. With -json, get prints the document as the API answers with it, field for field
+      its fields as a JSON object. Numbers stay as they are, to the last digit, also those in a filter. With -json, get prints the document as the API answers with it, field for field
       (path, data, version, times and types), and list prints one such object per line.
 
 
       list takes -where 'FIELD OP VALUE', any number of times, and all of them have to match. FIELD is a field path and
       OP an operator, both as in docs/data-api.md, and VALUE is JSON, such as true, 3, "text", null or ["a", "b"], with one
       space or more between the three. A name in backticks can hold anything, also spaces and an operator. It takes
-      -order-by 'FIELD', 'FIELD asc' or 'FIELD desc', any number of times, the first one first. With -limit N, which is at
+      -order-by 'FIELD', 'FIELD asc' or 'FIELD desc', with one space or more too, any number of times, the first one first, wherever the collection stands among the flags. With -limit N, which is at
       least 1, it prints the first N documents, however many pages that takes: a page can hold fewer documents than were asked
       for, as the rules leave some out, and still not be the last. It never asks for more documents than it still has to
       print. Without -limit it prints all of them.
 
 
-      The API's address is -url, else $FLYERBASE_DATA_URL, else http://localhost:8080. The token is in the file that
+      The API's address is -url, which can have a path of its own, else $FLYERBASE_DATA_URL, else http://localhost:8080. The token is in the file that
       -token-file names, else in $FLYERBASE_TOKEN, and without either the request goes out without one. A file that can't be
-      read, or has no token in it, is an error that names the file. No flag takes the token itself. The token is never printed,
+      read, or has no token but white space in it, is an error that names the file. No flag takes the token itself. The token is never printed,
       wherever it came from, also not where the API's answer has it in its words.
 
 
-      Every error goes to the error output and exits with 1. When the API refuses, both commands give the status and the API's
-      own words (its "error"). On a 404, get also says that PATH "does not exist". On a 403, both also say that you "may not
-      read" the path or the collection, and name it. A refusal without such words is told by its status. An answer with status
-      200 that isn't a document or a list, such as a web page or {}, is an error too, and so is an API that can't be reached,
-      with its address. A command that makes no sense asks the API nothing: an unknown flag or command, a field path or an
+      Every error goes to the error output and exits with 1, and without an error nothing goes there. When the API refuses, both commands give the status and the API's
+      own words (its "error"). On a 404, get also says that PATH "does not exist", and list doesn't. On a 403, both also say that you "may not
+      read" the path or the collection, and name it. A refusal without such words, such as a proxy's page, is told the same way without them. An answer with status
+      200 that isn't a document (a path, and an object as its data) or a list of such documents is an error too, such as a web page or {}, and so is an API that can't be reached,
+      with its address. All of that goes for the second page of a list as well. A command that makes no sense asks the API nothing: an unknown flag or command, a flag of list on get, a field path or an
       operator that isn't one, a value that isn't JSON, in, not-in or array-contains-any without a list or with an empty one.
       The commands only read.
     doneWhen:
     - id: get
       text: A document is printed, its fields alone or as the API gives it, whatever its id and its fields hold.
-      tests: [TestLookAtDataGet, TestLookAtDataDemo]
+      tests: [TestLookAtDataGet, TestLookAtDataKeepsNumbers, TestLookAtDataDemo]
     - id: list
       text: A collection's documents are printed one per line, filtered, sorted and limited, all pages of them.
-      tests: [TestLookAtDataList, TestLookAtDataListGoesOn, TestLookAtDataDemo]
+      tests: [TestLookAtDataList, TestLookAtDataFlagsOnBothSides, TestLookAtDataListGoesOn, TestLookAtDataDemo]
     - id: refused
       text: An error says what the API answered, a missing document and one you may not read apart, and exits with an error.
       tests: [TestLookAtDataSaysWhatTheAPIAnswered, TestLookAtDataDemo]
@@ -66,12 +66,14 @@ spec:
     files:
     - path: cmd/flyerbase/data_look_test.go
       source: testdata/data_look_test.go
-      sha256: 9d0f11aa65dbdba2980b2a48927995127b65560d9b0fa6aee3be1552a3c19502
+      sha256: 86b2c968faf450b6d4592326390ca3fcbc0526b4549addfa6b36b629119a6fc9
     mustPass:
     - package: ./cmd/flyerbase
       tests:
       - TestLookAtDataGet
       - TestLookAtDataList
+      - TestLookAtDataFlagsOnBothSides
+      - TestLookAtDataKeepsNumbers
       - TestLookAtDataListGoesOn
       - TestLookAtDataSaysWhatTheAPIAnswered
       - TestLookAtDataToken
