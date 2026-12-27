@@ -3458,7 +3458,8 @@ included on a public one:
   something, a button copies that line. An entry that is an
   agent's turn (`turn: "writer"`, and any `no-spec` or `attack-waiting`) isn't listed there: its tile says
   "waits for its tests", and picking it shows what the card found, if there is one.
-  While an agent is at work, a line above the map says who is on what. Once none is and
+  While an agent is at work, a line above the map says who is on what, and what the
+  checker runs and how many more wait for it. Once none is and
   none has come for a while, it says so, with what to tell
   one of your own agents.
 - The map is a graph at first: every item on a line of its stages (tests, attacks, code,

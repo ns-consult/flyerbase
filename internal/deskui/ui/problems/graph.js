@@ -106,12 +106,13 @@ function graphBox(s) {
   // Agents stand in the order of their items, so that few lines cross.
   const row = (h) => h.on.length ? Math.min(...h.on.map((x) => { const i = list.findIndex((t) => t.task === x.task); return i < 0 ? ROWS : i; })) : Infinity;
   shown.sort((x, y) => row(x) - row(y) || (y.a.doing ? 1 : 0) - (x.a.doing ? 1 : 0));
+  const line = items.filter((t) => inLine(s, t)).length;
   const checked = s.checking && s.tasks.find((t) => t.task === s.checking.task);
   const box = el("section", { class: "card gbox", "aria-label": "The items on their way" },
     el("div", { class: "gagents" }, shown.length ? shown.map(helperNode) : el("div", { class: "gagent idle" }, el("b", { text: "No agent yet" }), el("span", { text: "one shows here once it joins" })),
       more ? el("span", { class: "muted", text: `and ${more} more` }) : null),
     el("div", { class: "gcheck" }, el("div", { class: "gagent" + (checked ? " k-check" : " ready"), "data-agent": "checker" }, el("b", { text: "Checker" }),
-      el("span", { text: checked ? "runs the tests" + (s.checking.steps ? `, ${s.checking.step} of ${s.checking.steps}` : "") : "checks each hand-in" }))),
+      el("span", { text: checked ? "runs the tests" + (s.checking.steps ? `, ${s.checking.step} of ${s.checking.steps}` : "") + (line ? ` · ${line} wait` : "") : line ? `${line} wait for it` : "checks each hand-in" }))),
     el("div", { class: "gitems" },
       el("div", { class: "ghead", "aria-hidden": "true" }, el("span", {}), el("span", { class: "gstages" }, stages.map((name, i) => {
         const k = items.filter((t) => stageOf(s, t) === i).length;
