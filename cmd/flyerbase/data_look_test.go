@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -60,7 +61,8 @@ func lookData(t *testing.T, env []string, args ...string) lookDataRun {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
-	cmd.Env = append(append(cmd.Env, lookDataEnv+"=1"), env...)
+	// Under -race, a program would sleep for a second before it ends.
+	cmd.Env = append(append(cmd.Env, lookDataEnv+"=1", "GORACE=atexit_sleep_ms=0"), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
@@ -141,6 +143,9 @@ type lookDataAPI struct {
 	pageCap int
 	// hides leaves documents out of the pages that they would be on, as the rules do.
 	hides func(path string) bool
+	// indent gives answers on many lines, and more so many documents over the limit of a query.
+	indent bool
+	more   int
 	// fails answers instead, if it is set and says so.
 	fails func(w http.ResponseWriter, r *http.Request, nth int) bool
 
@@ -162,6 +167,17 @@ func newLookDataAPI(t *testing.T, token string, docs ...map[string]any) *lookDat
 	a.Server = httptest.NewServer(a)
 	t.Cleanup(a.Close)
 	return a
+}
+
+// set changes the stand-in while its server runs.
+func (a *lookDataAPI) set(change func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	change()
+}
+
+func (a *lookDataAPI) failsWith(fails func(w http.ResponseWriter, r *http.Request, nth int) bool) {
+	a.set(func() { a.fails = fails })
 }
 
 func (a *lookDataAPI) env() []string {
@@ -189,6 +205,19 @@ func lookDataReply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// reply is an answer with what was asked for.
+func (a *lookDataAPI) reply(w http.ResponseWriter, v any) {
+	if !a.indent {
+		lookDataReply(w, http.StatusOK, v)
+		return
+	}
+	b, err := json.MarshalIndent(v, "", "    ")
+	if err != nil {
+		a.t.Error(err)
+	}
+	_, _ = w.Write(append(b, "\n\n"...))
 }
 
 func lookDataFail(w http.ResponseWriter, status int, msg string) {
@@ -224,7 +253,7 @@ func (a *lookDataAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, d := range a.docs {
 			if d["path"] == path {
-				lookDataReply(w, http.StatusOK, d)
+				a.reply(w, d)
 				return
 			}
 		}
@@ -287,7 +316,7 @@ func (a *lookDataAPI) query(w http.ResponseWriter, r *http.Request) {
 		}
 		from = c.at
 	}
-	to := min(from+limit, len(found))
+	to := min(from+limit+a.more, len(found))
 	page := []map[string]any{}
 	for _, d := range found[from:to] {
 		if a.hides == nil || !a.hides(d.Path) {
@@ -296,13 +325,13 @@ func (a *lookDataAPI) query(w http.ResponseWriter, r *http.Request) {
 	}
 	a.given += len(page)
 	out := map[string]any{"documents": page, "readAt": 7}
-	if to-from == limit {
+	if to-from >= limit {
 		cursor, _ := json.Marshal(query.Cursor{Path: fmt.Sprintf("%s/%d", lookDataWord(""), to)})
 		next := base64.RawURLEncoding.EncodeToString(cursor)
 		a.cursors[next] = lookDataCursor{of: string(of), at: to}
 		out["nextCursor"] = next
 	}
-	lookDataReply(w, http.StatusOK, out)
+	a.reply(w, out)
 }
 
 // lookDataDoc is a document as the API gives it.
@@ -410,7 +439,8 @@ func TestLookAtDataGet(t *testing.T) {
 	delete(typed, "createTime") // as it is for a document from before there was one
 	docs = append(docs, typed)
 	api := newLookDataAPI(t, lookDataWord("tok."), docs...)
-	for _, d := range docs {
+	for i, d := range docs {
+		api.set(func() { api.indent = i%2 == 0 })
 		for _, asJSON := range []bool{false, true} {
 			r := lookData(t, api.env(), lookDataFlags("get", d["path"].(string), lookDataSplit(asJSON)...)...)
 			if r.exit != 0 {
@@ -624,6 +654,55 @@ func TestLookAtDataList(t *testing.T) {
 	}
 }
 
+// Names of fields need no backticks where docs/data-api.md says so, and a value can be any JSON.
+func TestLookAtDataFieldNames(t *testing.T) {
+	t.Parallel()
+	coll := lookDataWord("")
+	upper := strings.ToUpper(lookDataWord(""))
+	names := []string{lookDataWord("a") + "At", upper, lookDataWord("") + "_" + lookDataWord(""), lookDataWord("") + "-" + lookDataWord(""), lookDataWord("") + fmt.Sprint(rand.IntN(100)),
+		"_" + lookDataWord(""), "__" + lookDataWord("") + "__", "Z9_-" + lookDataWord(""), "asc", "desc", "in"}
+	object, list := lookDataWord("o"), lookDataWord("l")
+	var docs []map[string]any
+	for i := range 6 {
+		data, inside := map[string]any{}, map[string]any{}
+		for _, name := range names {
+			data[name], inside[name] = float64(i), float64(-i)
+		}
+		data["In-"+names[0]] = inside
+		data[object] = map[string]any{"a b": []any{float64(i / 2), nil}, "c": "x == y"}
+		data[list] = []any{float64(i / 2), map[string]any{"k": float64(i)}}
+		docs = append(docs, lookDataDoc(fmt.Sprintf("%s/%d%s", coll, i, lookDataWord("")), data))
+	}
+	empty := lookDataDoc(coll+"/9"+lookDataWord(""), map[string]any{})
+	api := newLookDataAPI(t, lookDataWord("tok."), append(slices.Clone(docs), empty)...)
+	run := func(want []map[string]any, flags ...string) {
+		t.Helper()
+		asJSON := rand.IntN(2) == 0
+		lookDataList(t, lookData(t, api.env(), slices.Concat([]string{"data", "list", coll}, flags, slices.Concat(lookDataSplit(asJSON)...))...), asJSON, want)
+	}
+	turned := slices.Clone(docs)
+	slices.Reverse(turned)
+	run(append(slices.Clone(docs), empty))
+	lookDataList(t, lookData(t, api.env(), "data", "list", coll, "-json"), true, append(slices.Clone(docs), empty))
+	for i, name := range names {
+		run(docs[4:], "-where", name+" >= 4")
+		run(turned, "-order-by", name+"   desc")
+		if i%2 == 0 {
+			run(turned, "-order-by", "In-"+names[0]+"."+name+"   asc")
+		} else {
+			run(docs[3:4], "-where", "In-"+names[0]+"."+name+" == -3")
+		}
+	}
+	id := strings.TrimPrefix(docs[2]["path"].(string), coll+"/")
+	run(docs[2:3], "-where", `__name__ == "`+id+`"`)
+	run(append([]map[string]any{empty}, turned...), "-order-by", "__name__ desc")
+	run(docs[2:4], "-where", object+` == {"a b": [1, null], "c": "x == y"}`)
+	run(docs[5:], "-where", list+` == [2, {"k": 5}]`)
+	run(docs[4:5], "-where", list+` array-contains {"k": 4}`)
+	run(docs[1:3], "-where", list+` array-contains-any [{"k": 1}, {"k": 2}]`)
+	run(docs[4:], "-where", object+` in [{"a b": [2, null], "c": "x == y"}, []]`)
+}
+
 // The first order goes first, also where the collection stands between the two, and so do all
 // filters count.
 func TestLookAtDataFlagsOnBothSides(t *testing.T) {
@@ -642,15 +721,21 @@ func TestLookAtDataFlagsOnBothSides(t *testing.T) {
 	lookDataList(t, r, true, want[4:8])
 }
 
+// lookDataNumber finds this number, and no longer one.
+func lookDataNumber(number string) *regexp.Regexp {
+	return regexp.MustCompile(`[^0-9.-]` + regexp.QuoteMeta(number) + `[^0-9.eE]`)
+}
+
 // A number is what it is, to the last digit, on the way to the API and back.
 func TestLookAtDataKeepsNumbers(t *testing.T) {
 	t.Parallel()
 	coll, id, field := lookDataWord(""), lookDataWord(""), lookDataWord("n")
-	for _, number := range []string{fmt.Sprintf("9007199254%06d", 740993+2*rand.IntN(1000)), fmt.Sprintf("-90071992547%05d", 1+2*rand.IntN(40000)), "1234567890123456789", "0.1234567890123456"} {
+	for _, number := range []string{fmt.Sprintf("9007199254%06d", 740993+2*rand.IntN(1000)), fmt.Sprintf("-90071992547%05d", 1+2*rand.IntN(40000)), "1234567890123456789", "0.1234567890123456",
+		"18446744073709551615", fmt.Sprintf("0.12345678901234567%04d", 1+2*rand.IntN(5000)), "-3.1400", "12345678901234567890123.50"} {
 		api := newLookDataAPI(t, lookDataWord("tok."))
-		doc := fmt.Sprintf(`{"path":%q,"data":{%q:%s},"version":9007199254740993}`, coll+"/"+id, field, number)
+		doc := fmt.Sprintf(`{"path":%q,"data":{%q:%s,"in":{"side":[%s]}},"version":9007199254740993}`, coll+"/"+id, field, number, number)
 		asks := ""
-		api.fails = func(w http.ResponseWriter, r *http.Request, _ int) bool {
+		api.failsWith(func(w http.ResponseWriter, r *http.Request, _ int) bool {
 			body := doc
 			if r.Method == http.MethodPost {
 				raw, _ := io.ReadAll(r.Body)
@@ -660,15 +745,21 @@ func TestLookAtDataKeepsNumbers(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(body))
 			return true
-		}
+		})
 		where := []string{"-where", field + " == " + number}
-		for _, args := range [][]string{{"get", coll + "/" + id}, {"get", coll + "/" + id, "-json"}, append([]string{"list", coll}, where...), append([]string{"list", coll, "-json"}, where...)} {
+		among := func(op string) []string {
+			return []string{"list", coll, "-where", field + " " + op + " [7, " + number + "]"}
+		}
+		for _, args := range [][]string{{"get", coll + "/" + id}, {"get", coll + "/" + id, "-json"}, append([]string{"list", coll}, where...), append([]string{"list", coll, "-json"}, where...),
+			among("in"), among("not-in"), among("array-contains-any"), among("=="), {"list", coll, "-where", field + ` == {"a": {"b": ` + number + `}}`}} {
 			r := lookData(t, api.env(), append([]string{"data"}, args...)...)
-			if r.exit != 0 || !strings.Contains(r.stdout, number) || slices.Contains(args, "-json") && !strings.Contains(r.stdout, "9007199254740993") {
+			if r.exit != 0 || len(lookDataNumber(number).FindAllString(r.stdout, -1)) != 2 || slices.Contains(args, "-json") && !strings.Contains(r.stdout, "9007199254740993") {
 				t.Errorf("want the number %s as the API gives it: %v", number, r)
 			}
-			if args[0] == "list" && !strings.Contains(asks, number) {
-				t.Errorf("the API was asked %s, want the number %s in it: %v", asks, number, r)
+			asked := ""
+			api.set(func() { asked = asks })
+			if args[0] == "list" && !lookDataNumber(number).MatchString(asked) {
+				t.Errorf("the API was asked %s, want the number %s in it: %v", asked, number, r)
 			}
 		}
 	}
@@ -708,6 +799,22 @@ func TestLookAtDataListGoesOn(t *testing.T) {
 	even := newLookDataAPI(t, lookDataWord("tok."), docs[:query.MaxLimit]...)
 	list(even, docs[:query.MaxLimit])
 
+	// The API may write its JSON on many lines, and list has one for each document still.
+	lines := newLookDataAPI(t, lookDataWord("tok."), docs...)
+	lines.set(func() { lines.indent = true })
+	lookDataList(t, lookData(t, lines.env(), "data", "list", coll), false, docs)
+	lookDataList(t, lookData(t, lines.env(), "data", "list", "-json", coll), true, docs)
+
+	// Whoever answers with more than was asked for doesn't make the list longer than -limit.
+	generous := newLookDataAPI(t, lookDataWord("tok."), docs...)
+	generous.set(func() { generous.more = 1 + rand.IntN(20) })
+	for _, n := range []int{1, 2 + rand.IntN(50), query.MaxLimit + 1 + rand.IntN(100)} {
+		for _, asJSON := range []bool{false, true} {
+			r := lookData(t, generous.env(), slices.Concat([]string{"data", "list", coll, "-limit", fmt.Sprint(n)}, slices.Concat(lookDataSplit(asJSON)...))...)
+			lookDataList(t, r, asJSON, docs[:n])
+		}
+	}
+
 	// A page can have fewer documents than its place in the list, and still not be the last.
 	gaps := newLookDataAPI(t, lookDataWord("tok."), docs...)
 	hidden := map[string]bool{}
@@ -719,7 +826,7 @@ func TestLookAtDataListGoesOn(t *testing.T) {
 			seen = append(seen, d)
 		}
 	}
-	gaps.hides = func(path string) bool { return hidden[path] }
+	gaps.set(func() { gaps.hides = func(path string) bool { return hidden[path] } })
 	list(gaps, seen)
 	for _, n := range []int{1 + rand.IntN(50), query.DefaultLimit + rand.IntN(100), query.MaxLimit + rand.IntN(200)} {
 		list(gaps, seen[:n], []string{"-limit", fmt.Sprint(n)})
@@ -728,15 +835,16 @@ func TestLookAtDataListGoesOn(t *testing.T) {
 	// Not even with nothing in it at all.
 	empty := newLookDataAPI(t, lookDataWord("tok."), docs...)
 	from := query.MaxLimit + rand.IntN(200)
-	empty.hides = func(path string) bool { return path < docs[from]["path"].(string) }
+	empty.set(func() { empty.hides = func(path string) bool { return path < docs[from]["path"].(string) } })
 	list(empty, docs[from:])
 	list(empty, docs[from:from+7], []string{"-limit", "7"})
 
 	// A rule may cap how many somebody lists at once. Who asks for a few gets them.
 	capped := newLookDataAPI(t, lookDataWord("tok."), docs...)
-	capped.pageCap = 5 + rand.IntN(40)
+	capped.set(func() { capped.pageCap = 5 + rand.IntN(40) })
 	list(capped, docs[:capped.pageCap], []string{"-limit", fmt.Sprint(capped.pageCap)})
 
+	good := `{"path": "` + coll + `/w", "data": {}}`
 	// What breaks off isn't a list, whatever it is that comes instead of the second page.
 	for _, c := range []struct {
 		status int
@@ -747,42 +855,64 @@ func TestLookAtDataListGoesOn(t *testing.T) {
 		{http.StatusForbidden, `{"error": "not any more"}`, []string{"403", "may not read", coll, "not any more"}},
 		{http.StatusUnauthorized, `{"error": "it is over"}`, []string{"401", "it is over"}},
 		{http.StatusOK, `{}`, nil}, {http.StatusOK, `<html>Hello</html>`, nil}, {http.StatusOK, ``, nil}, {http.StatusOK, `{"documents": [{}]}`, nil},
-		{http.StatusOK, `{"documents": [`, nil},
+		{http.StatusOK, `{"documents": [`, nil}, {http.StatusOK, `{"documents": [` + good + `, {"path": "` + coll + `/x"}]}`, nil},
+		{http.StatusOK, `{"documents": [` + good + `, {"path": "` + coll + `/x", "data": []}, ` + good + `]}`, nil}, {http.StatusOK, `{"documents": [` + good + `]} and more`, nil},
 	} {
 		api := newLookDataAPI(t, lookDataWord("tok."), docs...)
-		api.fails = func(w http.ResponseWriter, _ *http.Request, nth int) bool {
+		api.failsWith(func(w http.ResponseWriter, _ *http.Request, nth int) bool {
 			if nth > 1 {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(c.status)
 				_, _ = w.Write([]byte(c.body))
 			}
 			return nth > 1
-		}
+		})
 		for _, args := range [][]string{{"data", "list", coll}, {"data", "list", "-json", "-limit", fmt.Sprint(query.MaxLimit + 5), coll}} {
 			r := lookData(t, api.env(), args...)
 			if r.exit != 1 || r.stderr == "" {
 				t.Errorf("instead of the second page comes %d %s, and the command exits with %d: %.300s", c.status, c.body, r.exit, r.stderr)
+			}
+			if strings.Contains(r.stderr, "does not exist") {
+				t.Errorf("a list is never missing, and with %d for the second page the command says so: %.300s", c.status, r.stderr)
 			}
 			for _, w := range c.says {
 				if !strings.Contains(r.stderr, w) {
 					t.Errorf("instead of the second page comes %d %s, and the command doesn't say %q: %.300s", c.status, c.body, w, r.stderr)
 				}
 			}
-			api.mu.Lock()
-			api.requests = 0
-			api.mu.Unlock()
+			api.set(func() { api.requests = 0 })
 		}
 	}
-	broken := newLookDataAPI(t, lookDataWord("tok."), docs...)
-	why := lookDataWord("why ")
-	broken.fails = func(w http.ResponseWriter, _ *http.Request, nth int) bool {
-		if nth > 1 {
-			lookDataFail(w, http.StatusServiceUnavailable, why+" "+broken.token)
-		}
-		return nth > 1
+	// Nor is the token printed then, or the answer lost, whatever the status is and wherever the token is from.
+	token, why := lookDataWord("tok."), lookDataWord("why ")
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte(token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if r := lookData(t, broken.env(), "data", "list", coll); r.exit != 1 || !strings.Contains(r.stderr, "503") || !strings.Contains(r.stderr, why) || strings.Contains(r.stderr, broken.token) {
-		t.Errorf("the second page fails with 503 %q and the token, and the command exits with %d: %.300s", why, r.exit, r.stderr)
+	broken := newLookDataAPI(t, token, docs...)
+	for _, status := range []int{0, 400, 401, 403, 404, 409, 429, 500, 503} {
+		broken.failsWith(func(w http.ResponseWriter, _ *http.Request, nth int) bool {
+			if nth > 1 && status == 0 {
+				panic(http.ErrAbortHandler) // it hangs up
+			}
+			if nth > 1 {
+				lookDataFail(w, status, why+" "+token)
+			}
+			return nth > 1
+		})
+		says := []string{fmt.Sprint(status), why}
+		if status == 0 {
+			says = []string{broken.Listener.Addr().String()}
+		}
+		for _, r := range []lookDataRun{
+			lookData(t, broken.env(), "data", "list", coll),
+			lookData(t, []string{"FLYERBASE_DATA_URL=" + broken.URL}, "data", "list", coll, "-token-file", file, "-json"),
+		} {
+			if r.exit != 1 || strings.Contains(r.stdout+r.stderr, token) || slices.ContainsFunc(says, func(w string) bool { return !strings.Contains(r.stderr, w) }) {
+				t.Errorf("the second page fails with %d and the token in its words, and the command exits with %d, want %q and no token: %.300s", status, r.exit, says, r.stderr)
+			}
+			broken.set(func() { broken.requests = 0 })
+		}
 	}
 }
 
@@ -817,6 +947,13 @@ func TestLookAtDataSaysWhatTheAPIAnswered(t *testing.T) {
 		{"no database", http.StatusServiceUnavailable, said, []string{"503", why}, []string{"503", why}, []string{missing, denied}},
 		{"an answer that names the token", http.StatusUnauthorized, `{"error": "` + why + ` ` + token + `"}`, []string{"401", why}, []string{"401", why}, nil},
 		{"a refusal that names the token", http.StatusForbidden, `{"error": "` + why + ` ` + token + `"}`, []string{"403", why}, []string{"403", why}, nil},
+		{"no such thing, and the token", http.StatusNotFound, `{"error": "` + why + ` ` + token + `"}`, []string{"404", missing, path, why}, []string{"404", why}, []string{denied}},
+		{"a bad question with the token", http.StatusBadRequest, `{"error": "` + token + ` ` + why + `"}`, []string{"400", why}, []string{"400", why}, []string{missing, denied}},
+		{"a conflict with the token", http.StatusConflict, `{"error": "` + token + ` ` + why + `"}`, []string{"409", why}, []string{"409", why}, []string{missing, denied}},
+		{"a mistake with the token, twice", http.StatusInternalServerError, `{"error": "` + token + ` ` + why + ` ` + token + `"}`, []string{"500", why}, []string{"500", why}, []string{missing, denied}},
+		{"a pause with the token", http.StatusServiceUnavailable, `{"error": "` + token + ` ` + why + `"}`, []string{"503", why}, []string{"503", why}, []string{missing, denied}},
+		{"words after the answer", http.StatusOK, `{"path": "` + path + `", "data": {"a": 1}, "documents": []} and more`, nil, nil, []string{missing, denied}},
+		{"two answers", http.StatusOK, `{"path": "` + path + `", "data": {}, "documents": []}` + "\n" + `{"path": "` + path + `", "data": {}, "documents": []}`, nil, nil, []string{missing, denied}},
 		{"a proxy's answer that names it", http.StatusBadGateway, "<html>Bearer " + token + "</html>", []string{"502"}, []string{"502"}, []string{missing, denied}},
 		{"a page that isn't the API's", http.StatusOK, "<html>Hello " + token + "</html>", nil, nil, []string{missing, denied}},
 		{"JSON that names the token", http.StatusOK, `{"token": "` + token + `", "data": null, "documents": null}`, nil, nil, []string{missing, denied}},
@@ -837,11 +974,11 @@ func TestLookAtDataSaysWhatTheAPIAnswered(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			api := newLookDataAPI(t, token)
-			api.fails = func(w http.ResponseWriter, _ *http.Request, _ int) bool {
+			api.failsWith(func(w http.ResponseWriter, _ *http.Request, _ int) bool {
 				w.WriteHeader(c.status)
 				_, _ = w.Write([]byte(c.body))
 				return true
-			}
+			})
 			for _, args := range [][]string{{"get", path}, {"get", "-json", path}, {"list", coll}, {"list", coll, "-json"}} {
 				want := c.get
 				if args[0] == "list" {
@@ -890,26 +1027,26 @@ func TestLookAtDataToken(t *testing.T) {
 	}
 	ask := func(token string, env []string, flags ...[]string) {
 		t.Helper()
-		api := newLookDataAPI(t, token, doc)
-		api.at = []string{"", "/" + lookDataWord(""), "/" + lookDataWord("") + "/" + lookDataWord("")}[rand.IntN(3)]
-		url := []string{"-url", api.URL + api.at + []string{"", "/"}[rand.IntN(2)]}
-		elsewhere := "FLYERBASE_DATA_URL=http://127.0.0.1:1"
-		for _, asJSON := range []bool{false, true} {
-			r := lookData(t, append([]string{elsewhere}, env...),
-				lookDataFlags("list", coll, slices.Concat([][]string{url}, flags, lookDataSplit(asJSON))...)...)
-			lookDataList(t, r, asJSON, []map[string]any{doc})
-			if token != "" && strings.Contains(r.stdout+r.stderr, token) {
-				t.Errorf("the command prints the token: %v", r)
-			}
-		}
-		for i, env := range [][]string{append([]string{"FLYERBASE_DATA_URL=" + url[1]}, env...), append([]string{elsewhere}, env...), env} {
-			all := slices.Clone(flags)
-			if i > 0 {
-				all = append(all, url)
-			}
-			r := lookData(t, env, lookDataFlags("get", path, all...)...)
-			if r.exit != 0 || !reflect.DeepEqual(any(lookDataObject(t, r, r.stdout)), doc["data"]) {
-				t.Errorf("want the document: %v", r)
+		for _, under := range []string{"", "/" + lookDataWord(""), "/" + lookDataWord("") + "/" + lookDataWord("")} {
+			api := newLookDataAPI(t, token, doc)
+			api.set(func() { api.at = under })
+			base := api.URL + under + []string{"", "/"}[rand.IntN(2)]
+			url, elsewhere := []string{"-url", base}, "FLYERBASE_DATA_URL=http://127.0.0.1:1"
+			for i, env := range [][]string{append([]string{"FLYERBASE_DATA_URL=" + base}, env...), append([]string{elsewhere}, env...), env} {
+				all := slices.Clone(flags)
+				if i > 0 {
+					all = append(all, url)
+				}
+				r := lookData(t, env, lookDataFlags("get", path, all...)...)
+				if r.exit != 0 || !reflect.DeepEqual(any(lookDataObject(t, r, r.stdout)), doc["data"]) {
+					t.Errorf("want the document: %v", r)
+				}
+				asJSON := rand.IntN(2) == 0
+				r = lookData(t, env, lookDataFlags("list", coll, append(all, lookDataSplit(asJSON)...)...)...)
+				lookDataList(t, r, asJSON, []map[string]any{doc})
+				if token != "" && strings.Contains(r.stdout+r.stderr, token) {
+					t.Errorf("the command prints the token: %v", r)
+				}
 			}
 		}
 	}
@@ -922,11 +1059,19 @@ func TestLookAtDataToken(t *testing.T) {
 
 	// A token that can't be read isn't the same as none: then the API isn't asked.
 	api := newLookDataAPI(t, fromEnv, doc)
-	gone, empty := file+"-gone", file+"-empty"
-	if err := os.WriteFile(empty, []byte("\n"), 0o600); err != nil {
-		t.Fatal(err)
+	files := []string{file + "-gone"}
+	for i, white := range []string{"", "\n", "\t", " \t \r\n\n"} {
+		files = append(files, fmt.Sprint(file, "-empty", i))
+		if err := os.WriteFile(files[i+1], []byte(white), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, f := range []string{gone, empty} {
+	for _, args := range [][]string{{"get", path}, {"list", coll}} {
+		if r := lookData(t, api.env(), "data", args[0], "-token-file", "", args[1]); r.exit != 1 || r.stdout != "" || r.stderr == "" {
+			t.Errorf("-token-file names no file, so want an error: %v", r)
+		}
+	}
+	for _, f := range files {
 		for _, args := range [][]string{{"get", path}, {"list", coll}} {
 			if r := lookData(t, api.env(), "data", args[0], "-token-file", f, args[1]); r.exit != 1 || r.stdout != "" || !strings.Contains(r.stderr, filepath.Base(f)) {
 				t.Errorf("there is no token in its file, so want an error that names the file: %v", r)
@@ -935,7 +1080,7 @@ func TestLookAtDataToken(t *testing.T) {
 	}
 	// No flag takes the token itself, where other programs could see it.
 	for _, args := range [][]string{{"get", path}, {"list", coll}} {
-		for _, flag := range []string{"-token", "-bearer", "-auth", "-jwt", "-t"} {
+		for _, flag := range []string{"-token", "-bearer", "-auth", "-jwt", "-t", "-access-token", "-id-token", "-key", "-password"} {
 			if r := lookData(t, api.env(), "data", args[0], flag, fromEnv, args[1]); r.exit != 1 || r.stdout != "" || r.stderr == "" {
 				t.Errorf("there is no flag %s, so want an error: %v", flag, r)
 			}
@@ -958,8 +1103,7 @@ func TestLookAtDataHere(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if err != nil {
-		t.Logf("another program has the port, so this isn't tried here: %v", err)
-		return
+		t.Skipf("another program has the port, so this isn't tried here: %v", err)
 	}
 	api := &lookDataAPI{t: t, token: lookDataWord("tok."), docs: []map[string]any{doc}, cursors: map[string]lookDataCursor{}}
 	api.Server = httptest.NewUnstartedServer(api)
@@ -985,7 +1129,7 @@ func TestLookAtDataRefuses(t *testing.T) {
 		t.Fatalf("want a list: %v", r)
 	}
 	asked := api.asked()
-	for _, args := range [][]string{
+	bad := [][]string{
 		{"data"},
 		{"data", "get"}, {"data", "list"}, {"data", "get", path, path}, {"data", "list", coll, coll},
 		{"data", "list", coll, "-where", "published"}, {"data", "list", coll, "-where", "published =="},
@@ -1009,7 +1153,17 @@ func TestLookAtDataRefuses(t *testing.T) {
 		{"data", "list", coll, "-limit", "0"}, {"data", "list", coll, "-limit", "-3"}, {"data", "list", coll, "-limit", "ten"},
 		{"data", "set", path, `{"title": "b"}`}, {"data", "delete", path}, {"data", "update", path, `{"title": "b"}`},
 		{"data", "create", coll + "/new", `{"title": "b"}`},
-	} {
+	}
+	for _, field := range []string{"a$b", "a/b", "-a", "a[0]", "a@b", "a.1b", "1a", ".a", "a.", "a..b", "a*", "é", "a.-b", "a#", "`a`.`", "`a`b", "a`b`", "/a"} {
+		bad = append(bad, []string{"data", "list", coll, "-where", field + " == 1"}, []string{"data", "list", coll, "-order-by", field}, []string{"data", "list", "-order-by", field + " desc", coll})
+	}
+	for _, order := range []string{"`title`desc", "`title`asc", "title DESC", "title Asc", "title descending", "title, published", "title desc,"} {
+		bad = append(bad, []string{"data", "list", coll, "-order-by", order})
+	}
+	for _, command := range []string{"patch", "put", "rm", "add", "write", "remove", "del", "post", "import", "merge", "GET"} {
+		bad = append(bad, []string{"data", command, path}, []string{"data", command, path, `{"title": "b"}`})
+	}
+	for _, args := range bad {
 		if r := lookData(t, api.env(), args...); r.exit != 1 || r.stdout != "" || r.stderr == "" {
 			t.Errorf("want an error that exits with 1, and nothing on the standard output: %v", r)
 		}
@@ -1025,17 +1179,23 @@ func TestLookAtDataRefuses(t *testing.T) {
 		}
 	}
 	// Nobody is there to answer, or whoever is there hangs up.
-	api.fails = func(http.ResponseWriter, *http.Request, int) bool {
+	api.failsWith(func(http.ResponseWriter, *http.Request, int) bool {
 		panic(http.ErrAbortHandler)
+	})
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte(api.token), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	for _, there := range []bool{true, false} {
 		if !there {
 			api.Close()
 		}
 		for _, args := range [][]string{{"get", path}, {"list", coll}, {"list", coll, "-json"}} {
-			r := lookData(t, api.env(), append([]string{"data"}, args...)...)
-			if r.exit != 1 || r.stdout != "" || !strings.Contains(r.stderr, api.Listener.Addr().String()) || strings.Contains(r.stderr, api.token) {
-				t.Errorf("the API isn't there, so want an error with its address and without the token: %v", r)
+			for _, r := range []lookDataRun{lookData(t, api.env(), append([]string{"data"}, args...)...),
+				lookData(t, nil, append([]string{"data", args[0], "-url", api.URL, "-token-file", file}, args[1:]...)...)} {
+				if r.exit != 1 || r.stdout != "" || !strings.Contains(r.stderr, api.Listener.Addr().String()) || strings.Contains(r.stderr, api.token) {
+					t.Errorf("the API isn't there, so want an error with its address and without the token: %v", r)
+				}
 			}
 		}
 	}
@@ -1047,13 +1207,13 @@ func TestLookAtDataDemo(t *testing.T) {
 		return lookDataDoc("posts/"+id, map[string]any{"title": title, "published": published})
 	}
 	api := newLookDataAPI(t, "demo-token", post("p1", "Jazz night", true), post("p2", "Draft", false), post("p3", "Book fair", true))
-	api.fails = func(w http.ResponseWriter, r *http.Request, _ int) bool {
+	api.failsWith(func(w http.ResponseWriter, r *http.Request, _ int) bool {
 		if strings.HasSuffix(r.URL.Path, "/p2") {
 			lookDataFail(w, http.StatusForbidden, "permission denied")
 			return true
 		}
 		return false
-	}
+	})
 	var wrong []string
 	show := func(line string, exit int, words []string, args ...string) {
 		r := lookData(t, api.env(), args...)
