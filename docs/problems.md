@@ -859,8 +859,8 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   packages: seconds, where Go's library, gRPC and the like take minutes.
 - **Tests find a small Linux.** It is Alpine with Go, git and Alpine's own `sh`, and they
   run as a user without privileges. They can write only below `/work`, where `TMPDIR` is.
-  There is no network but the pod's own, no database, no C compiler and no `bash`. A
-  program that a test leaves behind is gone once it has ended, as anywhere else.
+  There is no network but the pod's own, no name server, no database, no C compiler and no
+  `bash`. A program that a test leaves behind is gone once it has ended, as anywhere else.
 - **A program that takes ever more memory fails its test, not the check.** Each one in a
   pod may have up to three quarters of the pod's memory, which is 4 GB unless
   `checker.executorResources` says otherwise, and no file may grow beyond 1 GB. A test that
