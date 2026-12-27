@@ -12,27 +12,50 @@ import (
 	"github.com/ns-consult/flyerbase/internal/functions/conformance"
 )
 
-const functionsUsage = `usage: flyerbase functions conformance [flags] <url>
+const functionsHelp = `usage: flyerbase functions <command>
 
-Sends binary-mode CloudEvents to an event function the way the dispatcher
-does and checks its answers (docs/functions.md#conformance):
+  failed [-function F] [-json]  list the events that functions didn't take, for 14 days, and why
+  failed [-json] <id>           show one of them with its event, which can hold personal data
+  resend <id>                   send one to the function that failed on it once more
+  resend -function F            send it all that it failed on
+  conformance <url>             check an event function against the dispatcher's protocol
+
+F is the whole name of the function's trigger: fn-thumbnails for the Function
+thumbnails (docs/functions.md#dead-letters).
+Flags of failed and resend: -nats URL (or $FLYERBASE_NATS_URL) -project P -env E
+
+conformance sends binary-mode CloudEvents the way the dispatcher does and
+checks the answers (docs/functions.md#conformance):
 
 `
+
+// functionsUsage is the help, with every check of conformance.
+func functionsUsage() string {
+	usage := functionsHelp
+	for _, c := range conformance.Checks {
+		usage += fmt.Sprintf("  %-17s %s\n", c.Name, c.Doc)
+	}
+	return usage + "\nFlags of conformance: -timeout D (whole run, default 1m)"
+}
 
 var errNonConformant = errors.New("function does not conform")
 
 func functionsCmd(args []string, stdout io.Writer) error {
-	usage := functionsUsage
-	for _, c := range conformance.Checks {
-		usage += fmt.Sprintf("  %-17s %s\n", c.Name, c.Doc)
+	usage := func() { fmt.Fprintln(os.Stderr, functionsUsage()) }
+	if len(args) == 0 {
+		usage()
+		return errors.New("missing command")
 	}
-	usage += "\nFlags: -timeout D (whole run, default 1m)"
-	if len(args) == 0 || args[0] != "conformance" {
-		fmt.Fprintln(os.Stderr, usage)
+	switch args[0] {
+	case "failed", "resend":
+		return failuresCmd(args[0], args[1:], usage, stdout)
+	case "conformance":
+	default:
+		usage()
 		return errors.New("unknown command")
 	}
 	fs := flag.NewFlagSet("functions conformance", flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, usage) }
+	fs.Usage = usage
 	timeout := fs.Duration("timeout", time.Minute, "time for the whole run")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err

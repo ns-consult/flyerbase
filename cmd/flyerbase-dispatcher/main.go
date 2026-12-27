@@ -27,7 +27,6 @@ import (
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rollout/knative"
 	"github.com/ns-consult/flyerbase/internal/schedule"
-	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -68,8 +67,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	dlqStream := subject.EnvStream(*project, *env, "DLQ")
-	dlqPrefix := fmt.Sprintf("%s.%s.%s.dlq", subject.Root, *project, *env)
+	dlqStream, dlqPrefix := dispatch.DeadLetterNames(*project, *env)
 	if _, err := js.CreateOrUpdateStream(ctx, dispatch.DeadLetterConfig(dlqStream, dlqPrefix, *replicas)); err != nil {
 		return fmt.Errorf("dead letter stream: %w", err)
 	}
