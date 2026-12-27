@@ -341,6 +341,45 @@ Firebase's "enforce" mode. App Check is read from request headers, so an
 in-band WebSocket auth message carries none; the WebSocket upgrade request is
 where to send it. `-app-check-jwks` replaces the key URL, for tests.
 
+### Looking after users
+
+To see who somebody is, block them or change their roles, without a token or the
+[admin endpoints](#endpoints):
+
+```sh
+flyerbase users show ana@example.com -project acme -env prod
+flyerbase users disable ana@example.com -project acme -env prod
+flyerbase users enable ana@example.com -project acme -env prod
+flyerbase users roles ana@example.com approver editor -project acme -env prod
+flyerbase users roles ana@example.com -none -project acme -env prod
+```
+
+```text
+id       u1
+name     Ana Costa
+email    Ana@example.com
+sign-in  Google
+roles    approver, editor
+blocked  no
+since    2026-03-01T09:30:00Z
+```
+
+- A person is named by their id, or by the email address that they have now, in
+  which capital letters don't matter. An id counts before an address. If several
+  people have the address, the command fails with their ids and changes nobody.
+- `roles` sets exactly the roles that you name and keeps everything else, custom
+  claims included. Taking all of them away needs `-none`. A
+  [blocking hook](#blocking-hooks) that sets roles can set them anew at the next
+  sign-in.
+- A change is one `auth.v1.userUpdated` event, as from `accounts:setClaims` and
+  `accounts:setDisabled`, so it takes effect
+  [within seconds](#live-roles-and-disabled-users). If the person is as you want
+  them already, there is none.
+- If somebody else changes the person at the same time, the command does its
+  change on top of theirs.
+- Like the import, the commands talk to the environment's `FB_{P}_{E}_AUTH` stream
+  over NATS (`-nats`). To find an address they read every user's latest event.
+
 ### Importing users
 
 `flyerbase users import` creates users with the uids, emails, provider links

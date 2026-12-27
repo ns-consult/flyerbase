@@ -260,15 +260,20 @@ func (d *Directory) claim(ctx context.Context, l ProviderLink, uid string, by ev
 }
 
 func (d *Directory) put(ctx context.Context, typ string, u *User, expect uint64, by event.Origin) error {
-	ev, err := d.event(typ, u.UID, by, u)
+	return d.putData(ctx, typ, u.UID, u, expect, by)
+}
+
+// putData writes a user's record, unless they have had an event after expect.
+func (d *Directory) putData(ctx context.Context, typ, uid string, record any, expect uint64, by event.Origin) error {
+	ev, err := d.event(typ, uid, by, record)
 	if err != nil {
 		return err
 	}
 	b, _ := json.Marshal(ev)
-	_, err = d.JS.Publish(ctx, subject.AuthUser(d.Project, d.Env, u.UID), b,
+	_, err = d.JS.Publish(ctx, subject.AuthUser(d.Project, d.Env, uid), b,
 		jetstream.WithExpectLastSequencePerSubject(expect), jetstream.WithMsgID(ev.ID))
 	if isWrongSeq(err) {
-		return fmt.Errorf("%w of user %s, retry", errConcurrent, u.UID)
+		return fmt.Errorf("%w of user %s, retry", errConcurrent, uid)
 	}
 	return err
 }

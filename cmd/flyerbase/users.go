@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -19,16 +20,28 @@ import (
 	"github.com/ns-consult/flyerbase/internal/natsconn"
 )
 
-const usersUsage = `usage: flyerbase users [flags] import <file|->
+const usersUsage = `usage: flyerbase users [flags] <command>
 
-  import <file|->   import users from 'firebase auth:export --format=json'
-                    with their uids, emails, provider links and custom claims
+  show <who>              print who somebody is, their roles and if they are blocked
+  disable <who>           block somebody: they can't sign in, and their tokens
+                          stop working within seconds
+  enable <who>            let them back in
+  roles <who> <role>...   set exactly these roles, and keep everything else
+  roles <who> -none       take all roles away
+  import <file|->         import users from 'firebase auth:export --format=json'
+                          with their uids, emails, provider links and custom claims
 
-Re-running updates users instead of duplicating them, and merges users who
-already signed in through a preserveSubject upstream. Password hashes are
-not imported. Writes auth.v1.userCreated / userUpdated events to
-FB_{P}_{E}_AUTH, which the Auth API must have created.
-Flags: -nats URL -project P -env E -firebase-project ID -dry-run -json`
+<who> is a user's id, or their email address in any case. If several users
+have the address, the command lists their ids and changes nobody.
+
+Flags: -nats URL -project P -env E
+
+For import: -firebase-project ID -dry-run -json. Re-running updates users
+instead of duplicating them, and merges users who already signed in through a
+preserveSubject upstream. Password hashes are not imported.
+
+The commands write auth.v1.userCreated / userUpdated events to
+FB_{P}_{E}_AUTH, which the Auth API must have created.`
 
 func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("users", flag.ContinueOnError)
@@ -39,6 +52,7 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	fbProject := fs.String("firebase-project", "", "Firebase project id: users are linked to https://securetoken.google.com/{id}")
 	dryRun := fs.Bool("dry-run", false, "report what would change, write nothing")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
+	none := fs.Bool("none", false, "with roles: take all roles away")
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -50,9 +64,33 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(pos) != 2 || pos[0] != "import" {
+	people := len(pos) > 0 && slices.Contains([]string{"show", "disable", "enable", "roles"}, pos[0])
+	if len(pos) < 2 || !people && pos[0] != "import" || len(pos) > 2 && pos[0] != "roles" {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
+	}
+	if *none && pos[0] != "roles" {
+		return errors.New("-none goes with roles only")
+	}
+	if people {
+		var wrong error
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "firebase-project" || f.Name == "dry-run" || f.Name == "json" {
+				wrong = fmt.Errorf("-%s goes with import only", f.Name)
+			}
+		})
+		if wrong != nil {
+			return wrong
+		}
+		if err := checkPeopleArgs(pos, *none); err != nil {
+			return err
+		}
+		dir, done, err := userDirectory(*natsURL, *project, *env)
+		if err != nil {
+			return err
+		}
+		defer done()
+		return peopleCmd(dir, pos[0], pos[1], pos[2:], stdout)
 	}
 	if *fbProject == "" {
 		return errors.New("-firebase-project is required")
@@ -73,21 +111,15 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	nc, err := natsconn.Connect(*natsURL)
-	if err != nil {
-		return fmt.Errorf("nats: %w", err)
-	}
-	defer nc.Close()
-	js, err := jetstream.New(nc)
+	dir, done, err := userDirectory(*natsURL, *project, *env)
 	if err != nil {
 		return err
 	}
-	dir := &auth.Directory{JS: js, Project: *project, Env: *env, Source: "//auth/" + *project + "/" + *env}
-	if _, err := js.Stream(ctx, dir.Stream()); err != nil {
+	defer done()
+	if _, err := dir.JS.Stream(ctx, dir.Stream()); err != nil {
 		return fmt.Errorf("stream %s: %w (start the Auth API for this environment first)", dir.Stream(), err)
 	}
-	origin := event.Origin{AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal}
-	rep, err = dir.Import(ctx, users, *dryRun, rep, origin)
+	rep, err = dir.Import(ctx, users, *dryRun, rep, usersOrigin)
 	if rep != nil {
 		if perr := printImport(stdout, rep, *asJSON); perr != nil && err == nil {
 			err = perr
@@ -97,6 +129,23 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		err = fmt.Errorf("%d users skipped as conflicts", len(rep.Conflicts))
 	}
 	return err
+}
+
+// usersOrigin is who the events of these commands are by.
+var usersOrigin = event.Origin{AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal}
+
+// userDirectory connects to an environment's users. done ends the connection.
+func userDirectory(natsURL, project, env string) (dir *auth.Directory, done func(), err error) {
+	nc, err := natsconn.Connect(natsURL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("nats: %w", err)
+	}
+	js, err := jetstream.New(nc)
+	if err != nil {
+		nc.Close()
+		return nil, nil, err
+	}
+	return &auth.Directory{JS: js, Project: project, Env: env, Source: "//auth/" + project + "/" + env}, nc.Close, nil
 }
 
 func printImport(w io.Writer, rep *auth.ImportReport, asJSON bool) error {
