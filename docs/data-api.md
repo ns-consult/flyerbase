@@ -278,10 +278,12 @@ may list collections, and anyone else gets 403.
 export FLYERBASE_DATA_URL=https://data.example.com
 flyerbase data get -token-file token.txt posts/p1
 flyerbase data list -token-file token.txt posts -where 'published == true' -order-by 'title desc' -limit 10
+flyerbase data watch -token-file token.txt posts -where 'published == true'
 ```
 
 `get` prints a document's fields as JSON. `list` prints a line for each document
-of a collection: its path, a tab and its fields. With `-json` both print the whole
+of a collection: its path, a tab and its fields. `watch` stays and shows
+[what changes](#watching-from-a-terminal). With `-json` they print the whole
 document as the API gives it, with its version, times and types, one per line, for
 another program to read. Control characters and the marks that turn the direction of a
 text around come out as JSON escapes, such as `\u009b`, so that a document can't change
@@ -309,6 +311,36 @@ what your terminal shows. Flags can stand before or after the path.
   (see `omittedRules` in [Queries](#queries)), `list` names it.
 
 The commands only read.
+
+### Watching from a terminal
+
+`flyerbase data watch` prints what is there, and then a line for each change as it
+happens, until Ctrl-C:
+
+```
+$ flyerbase data watch posts -where 'open == true'
+added	posts/p1	{"open":true,"title":"Jazz night"}
+added	posts/p2	{"open":true,"title":"Book fair"}
+changed	posts/p2	{"open":true,"title":"Book fair, day two"}
+removed	posts/p1
+```
+
+- **What it follows.** A collection, with the filters, the order and the limit of `list`, or
+  one document, such as `posts/p1`, which may not exist yet. `removed` means deleted, or
+  that the document no longer fits the filters or the limit, or that the rules keep it from
+  you now. A listener follows at most 1000 documents. Without `-limit`, `watch` says so on
+  the error output when there are that many.
+- **For another program.** With `-json` a line is one JSON object: `type` with `added`,
+  `changed` or `removed`, `path`, and, unless it is removed, `data`, `version` and the rest
+  that the API gives for a document.
+- **When the connection drops**, it connects again by itself, for as long as that takes, and
+  goes on from where it was ([Protocol](realtime.md#protocol)). It then prints only what is
+  different from what it showed last: a document that changed twice meanwhile has one line.
+- **When your token runs out.** It reads the file of `-token-file` again each time that it
+  connects, so keep a newer token there. If there is none, it says that your token has run
+  out, and the exit status is 1.
+- **What goes wrong.** If it can't connect or is refused before it has shown the first
+  documents, that is an error at once. Later, only a refusal is.
 
 ## Search
 
