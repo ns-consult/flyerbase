@@ -7,6 +7,8 @@
 body { margin: 0; }
 header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px clamp(16px, 3vw, 40px); background: #14181f; color: #c9d1dd; }
 .brand { display: flex; align-items: center; gap: 10px; color: #fff; font-weight: 700; font-size: 16px; }
+a.brand { text-decoration: none; min-height: 32px; }
+a.brand:hover { text-decoration: underline; }
 .brand .muted { color: #98a2b3; font-weight: 500; }
 .logo { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, #f2555a, #f79009); }
 .who { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
