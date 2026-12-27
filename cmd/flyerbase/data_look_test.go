@@ -65,7 +65,7 @@ func lookDataProgram(t *testing.T, env []string, args ...string) lookDataRun {
 	// Under -race, a program would sleep for a second before it ends.
 	cmd.Env = append(append(cmd.Env, lookDataEnv+"=1", "GORACE=atexit_sleep_ms=0"), env...)
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, &stdout, &stderr
 	err = cmd.Run()
 	if e := (*exec.ExitError)(nil); err != nil && !errors.As(err, &e) {
 		t.Fatal(err)
@@ -1155,7 +1155,7 @@ func TestLookAtDataHere(t *testing.T) {
 	}
 }
 
-// What the command doesn't understand it doesn't ask, and there is nothing that it could write.
+// What the command doesn't understand it doesn't ask.
 func TestLookAtDataRefuses(t *testing.T) {
 	coll := lookDataWord("")
 	doc := lookDataDoc(coll+"/"+lookDataWord(""), map[string]any{"published": true, "title": "a"})
@@ -1187,7 +1187,6 @@ func TestLookAtDataRefuses(t *testing.T) {
 		{"data", "list", coll, "-order-by", "`a"}, {"data", "list", coll, "-order-by", "title", "-order-by", "title desc asc"},
 		{"data", "list", coll, "-limit", "3x"}, {"data", "list", coll, "-limit", "2.5"}, {"data", "list", coll, "-nope"}, {"data", "get", "-nope", path},
 		{"data", "list", coll, "-limit", "0"}, {"data", "list", coll, "-limit", "-3"}, {"data", "list", coll, "-limit", "ten"},
-		{"data", "set", path, `{"title": "b"}`}, {"data", "delete", path}, {"data", "update", path, `{"title": "b"}`},
 		{"data", "create", coll + "/new", `{"title": "b"}`},
 	}
 	for _, field := range []string{"a$b", "a/b", "-a", "a[0]", "a@b", "a.1b", "1a", ".a", "a.", "a..b", "a*", "é", "a.-b", "a#", "`a`.`", "`a`b", "a`b`", "/a"} {
@@ -1196,7 +1195,7 @@ func TestLookAtDataRefuses(t *testing.T) {
 	for _, order := range []string{"`title`desc", "`title`asc", "title DESC", "title Asc", "title descending", "title, published", "title desc,"} {
 		bad = append(bad, []string{"data", "list", coll, "-order-by", order})
 	}
-	for _, command := range []string{"patch", "put", "rm", "add", "write", "remove", "del", "post", "import", "merge", "GET"} {
+	for _, command := range []string{"patch", "put", "rm", "add", "write", "remove", "del", "post", "Set", "DELETE", "import", "merge", "GET"} {
 		bad = append(bad, []string{"data", command, path}, []string{"data", command, path, `{"title": "b"}`})
 	}
 	for i, args := range bad {
