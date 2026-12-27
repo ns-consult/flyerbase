@@ -22,10 +22,14 @@ import (
 
 const dataUsage = `usage: flyerbase data get [flags] <path>
        flyerbase data list [flags] <collection>
+       flyerbase data watch [flags] <collection or path>
 
   get    print a document's fields as JSON, such as those of posts/p1
   list   print a collection's documents, one per line: the document's path, a
          tab and its fields as JSON
+  watch  print what is there, one per line, and then a line for each change as
+         it happens, until Ctrl-C: added, changed or removed, a tab, the path,
+         a tab and the fields. It connects again by itself
 
 They ask the Data API as whoever the token belongs to, so they print what the
 rules let that caller see (docs/data-api.md#from-a-terminal). They only read.
@@ -36,16 +40,18 @@ flags:
   -token-file FILE  the file with your token (default: the token in
                     $FLYERBASE_TOKEN; without one you aren't signed in)
   -json             print each document as the API gives it: path, data,
-                    version, times and types
+                    version, times and types. With watch, "type" is what
+                    happened to it
 
-flags of list:
+flags of list, and of watch with a collection:
   -where 'FIELD OP VALUE'       only the documents that match, such as
                                 'published == true' or 'tags in ["a", "b"]'.
                                 VALUE is JSON. Give it again for another
                                 filter: all have to match
   -order-by 'FIELD [asc|desc]'  sort by a field. Give it again to sort by
                                 another one after it
-  -limit N                      only the first N documents`
+  -limit N                      only the first N documents (watch: at most 1000,
+                                which it also follows without this flag)`
 
 // dataCmd runs the data CLI: it reads over the Data API, so what it prints is
 // what the rules let the token's owner see.
@@ -91,7 +97,7 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(pos) != 2 || pos[0] != "get" && pos[0] != "list" {
+	if len(pos) != 2 || pos[0] != "get" && pos[0] != "list" && pos[0] != "watch" {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
 	}
@@ -134,6 +140,10 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 		// that one points to.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+	if pos[0] == "watch" {
+		q.Limit = limit
+		return c.watch(stdout, stderr, pos[1], q, *tokenFile, *asJSON)
+	}
 	if pos[0] == "get" {
 		err = c.get(context.Background(), stdout, pos[1], *asJSON)
 	} else {
@@ -250,28 +260,38 @@ func (c dataClient) ask(ctx context.Context, method string, body io.Reader, path
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		if e := (*url.Error)(nil); errors.As(err, &e) {
-			err = e.Err // without the request's whole address
-		}
-		return nil, fmt.Errorf("can't reach the Data API at %s: %w", c.base.Redacted(), err)
+		return nil, c.unreachable(err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		var said struct {
-			Error string `json:"error"`
-		}
-		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
-		_ = json.Unmarshal(b, &said)
-		if to := res.Header.Get("Location"); said.Error == "" && to != "" {
-			said.Error = "it points to " + to
-		}
-		return nil, &dataRefused{status: res.StatusCode, words: said.Error}
+		return nil, refusal(res)
 	}
 	b, err := io.ReadAll(res.Body)
 	if err != nil {
 		return nil, fmt.Errorf("the answer of the Data API at %s broke off: %w", c.base.Redacted(), err)
 	}
 	return b, nil
+}
+
+// unreachable is the error for a request that got no answer.
+func (c dataClient) unreachable(err error) error {
+	if e := (*url.Error)(nil); errors.As(err, &e) {
+		err = e.Err // without the request's whole address
+	}
+	return fmt.Errorf("can't reach the Data API at %s: %w", c.base.Redacted(), err)
+}
+
+// refusal is the error for an answer other than 200.
+func refusal(res *http.Response) *dataRefused {
+	var said struct {
+		Error string `json:"error"`
+	}
+	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+	_ = json.Unmarshal(b, &said)
+	if to := res.Header.Get("Location"); said.Error == "" && to != "" {
+		said.Error = "it points to " + to
+	}
+	return &dataRefused{status: res.StatusCode, words: said.Error}
 }
 
 // notRead says what a refusal means for what was asked for.
