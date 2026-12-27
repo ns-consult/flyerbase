@@ -1182,6 +1182,16 @@ spec has a dozen fakes and the packages may have hundreds of tests:
   it went until then. So that one run shows whether the other tests catch the fake,
   whether the must-pass tests let it pass again, and whether it writes results itself.
 
+Where the problem's rules [send tests back to their
+writer](#locks-without-a-person) as soon as one fake gets past them, the platform's
+checker goes a shorter way. It has one fake at a time meet all tests, and the others
+only the must-pass tests meanwhile. Once one got past everything, the version goes back
+whatever the others do, so none of them has to meet all tests any more. The card says of
+each that got past the must-pass tests that no other test ran on it. In a package whose
+tests take minutes that is most of what such a card takes. A version that the rules may
+lock all the same, since it closes what the last attack found, still has each fake meet
+all tests.
+
 A fake that only tests outside `mustPass` catch, or that has some of them skip,
 is pointed out too, since the task's own tests missed it. So is one that shows
 nothing about the tests, because the apply, scope or dependencies gate refused
@@ -1232,7 +1242,7 @@ Each finding comes with a one-line suggested fix:
 | `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. Where the must-pass tests don't build on the base, the tests that the repository itself has in their package run without the locked files. |
 | `changes-files` | yes | The tests change a file of the repository when they run. |
 | `rerun-differs` | yes | A test or package comes out another way when the checker makes every test fail as its last step. |
-| `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the must-pass tests by themselves and not with all others: then they catch it only by luck, or by what other tests leave behind. |
+| `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the must-pass tests by themselves and not with all others: then they catch it only by luck, or by what other tests leave behind. Or it passed the must-pass tests and [no other test ran on it](#checking-a-spec-before-it-is-locked), since another fake got past everything already. |
 | `shows-nothing` | yes | The change that the version was written [against](#an-objection-with-a-test) passes its tests, fails them only some of the time, or doesn't build with them. |
 | `takes-a-place` | yes | A locked file would take the place of one that the repository has, and the spec doesn't say so with [`replaces`](#a-test-file-that-the-repository-has-already), or says it of another one, such as an earlier version of it. |
 | `drops-tests` | unless the spec says so | A test of a file that a locked one takes the place of is in none of the locked files. It blocks when the spec's [`drops`](#a-test-file-that-the-repository-has-already) doesn't name it, or names one that is still there. |

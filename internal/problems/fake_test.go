@@ -192,8 +192,26 @@ func TestCheckFake(t *testing.T) {
 					kind += "!"
 				}
 			}
-			if kind != c.kind || fc.Caught != c.caught || fc.Untested != (c.kind == FindFakeUntested) {
+			if kind != c.kind || fc.Caught != c.caught || fc.Untested != (c.kind == FindFakeUntested) || v.MustsOnly() {
 				t.Errorf("as a fake: %+v, %+v", fc, finding)
+			}
+
+			// With the must-pass tests only, one that they don't catch is past them, whatever
+			// the others would say. Nothing else changes.
+			quick, err := Checker{TempDir: t.TempDir(), Go: gobin}.Check(t.Context(), Input{Spec: f.spec, Repo: f.repo, Patch: f.patch(edits(c.files)), Fake: true, MustsOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := said(); !slices.Equal(got, []string{alone}) {
+				t.Errorf("with the must-pass tests only, go test ran %q", got)
+			}
+			if fc2, f2 := (Fake{Name: "x"}).Judge(quick); len(c.runs) == 1 {
+				if gateNames(quick) != c.gates || quick.MustsOnly() || !reflect.DeepEqual(fc2, fc) || (f2 == nil) != (finding == nil) || f2 != nil && f2.Kind != finding.Kind {
+					t.Errorf("with the must-pass tests only: %+v, %+v, gates %s", fc2, f2, gateNames(quick))
+				}
+			} else if !quick.Passed || !quick.MustsOnly() || gateNames(quick) != before || fc2.Caught || fc2.Untested || f2 == nil || f2.Kind != FindFakePasses || !f2.Blocks ||
+				!strings.Contains(f2.Detail, "Fake x passes every must-pass test. No other test ran on it") {
+				t.Errorf("with the must-pass tests only: %+v, %+v, gates %s", fc2, f2, gateNames(quick))
 			}
 		})
 	}
@@ -466,5 +484,9 @@ func TestFakeErrors(t *testing.T) {
 		if v, err := f.tryCheck(in); err == nil || errors.Is(err, ErrSpec) || !strings.Contains(err.Error(), "a fake is checked in one go") {
 			t.Errorf("%+v, %v", v, err)
 		}
+	}
+	// A hand-in has to meet all tests.
+	if v, err := f.tryCheck(Input{MustsOnly: true}); err == nil || errors.Is(err, ErrSpec) || !strings.Contains(err.Error(), "only a fake is checked with nothing but the must-pass tests") {
+		t.Errorf("%+v, %v", v, err)
 	}
 }

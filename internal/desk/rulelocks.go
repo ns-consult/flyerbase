@@ -109,6 +109,21 @@ func extraFiles(spec dataapi.Doc) ([]string, error) {
 	return l.NotTests(), nil
 }
 
+// oneIsEnough says that one fake that gets past a spec's tests has the problem's rules send
+// them back to their writer (ruling), whatever else its card says. They lock a version with
+// all that still gets past it after the last attack, or after the version that closes its
+// gaps, so there the card has to say that of each fake.
+func (b *board) oneIsEnough(spec dataapi.Doc) bool {
+	if b.aside(spec) || b.closes(spec) {
+		return false
+	}
+	attacked := 1 // with this version
+	if before := b.before(spec); len(before) > 0 {
+		attacked += b.nextFrom(before[0])
+	}
+	return b.closeGaps || attacked < b.lockAfter
+}
+
 // says is what the queue says of a spec that the problem's rules look at:
 // what they make of it, which is nothing while its task is busy, and its
 // round.

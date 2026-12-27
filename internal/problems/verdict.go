@@ -162,6 +162,10 @@ func (v *Verdict) has(gate string) bool {
 	return slices.ContainsFunc(v.Gates, func(g Gate) bool { return g.Name == gate })
 }
 
+// MustsOnly reports whether a fake got past the must-pass tests and no other test ran on it
+// (Input.MustsOnly).
+func (v *Verdict) MustsOnly() bool { return v.Passed && !v.has(GateKeepPassing) }
+
 func (v *Verdict) add(g Gate) {
 	v.Gates = append(v.Gates, g)
 	v.Passed = true
