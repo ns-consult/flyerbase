@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/contract"
@@ -77,7 +78,9 @@ func DataAPI(t *testing.T) string {
 	}
 	eng := rules.New(rs)
 	eng.Loader = projection.RulesLoader{Store: st, Collections: collections}
-	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types, Indexes: indexes,
+	// A read waits for the projection for as long as a busy machine can stand
+	// still. After a stall the consumer takes seconds to start anew.
+	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types, Indexes: indexes, ReadWait: 30 * time.Second,
 		Source: "//flyerbase/projects/demo/envs/dev/databases/default", TrustPayloadHeader: true}
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope}
 	mux := http.NewServeMux()

@@ -93,7 +93,7 @@ func TestDeskReview(t *testing.T) {
 			t.Fatalf("%s: %q, %v", name, b, err)
 		}
 	}
-	if !strings.Contains(out, "Wrote the spec and its locked test to "+dir+". Check a fake with:\n  flyerbase problems check -spec "+filepath.Join(dir, "task.yaml")+" -patch FAKE.diff\n") {
+	if !strings.Contains(out, "Wrote the spec and its locked test to "+dir+". Try a fake in a checkout, and leave the rest to the checker:\n  flyerbase problems add-tests -spec "+filepath.Join(dir, "task.yaml")+"\n  git apply FAKE.diff && go test PACKAGE -run 'TESTS'; git apply -R FAKE.diff\n") {
 		t.Fatalf("review -dir:\n%s", out)
 	}
 	if _, _, err := w.run("review", "-problem", "pilot", "-dir", dir); err == nil || !strings.Contains(err.Error(), "isn't empty") {
@@ -112,7 +112,7 @@ func TestDeskReview(t *testing.T) {
 	again := filepath.Join(t.TempDir(), "again")
 	out = w.must("review", "-problem", "again", "-dir", again)
 	stub := filepath.Join(again, "fakes", "stub.diff")
-	for _, want := range []string{"\n  flyerbase problems check -spec " + filepath.Join(again, "task.yaml") + " -base origin/beta -patch FAKE.diff\n",
+	for _, want := range []string{" to " + again + ". Try a fake in a checkout at origin/beta, and leave the rest to the checker:\n  flyerbase problems add-tests -spec " + filepath.Join(again, "task.yaml") + "\n",
 		"\nThe 2 fakes in " + filepath.Join(again, "fakes") + " got past earlier versions of the spec. The checker tries them again by itself, so write others.\n",
 		"\n  flyerbase desk attack -problem again -spec s-t2 -fake hard-coded:knows-the-answers=answers.diff -wrong knows-the-answers='WHAT IS WRONG WITH IT' -fake stub:returns-nothing=stub.diff -wrong returns-nothing='WHAT IS WRONG WITH IT' -flag 'TEST | WHY | FIX' -risk low -why WHY -config '" + w.config + "'\n"} {
 		if !strings.Contains(out, want) {

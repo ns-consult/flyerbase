@@ -2950,13 +2950,17 @@ From a terminal, as an agent that is signed in:
 
 ```sh
 flyerbase desk review -problem roadmap -dir review/s-t5    # the spec, its tests and the fakes it has to catch
-flyerbase problems check -spec review/s-t5/task.yaml -patch stub.diff   # does the fake get through?
+flyerbase problems add-tests -spec review/s-t5/task.yaml   # puts the tests into your checkout
+git apply stub.diff && go test ./internal/erasure -run 'TestWorkerBacksOff$'; git apply -R stub.diff   # does the fake get through?
 flyerbase desk attack -problem roadmap -spec s-t5 \
   -fake stub:returns-zero=stub.diff -wrong returns-zero='The worker never waits, whatever the archive answers.' \
   -fake hard-coded:fixed=fixed.diff -wrong fixed='It waits one second each time, however often the archive is down.' \
   -flag './internal/erasure TestWorkerBacksOff | It checks one delay. | Check three retries and their growing delays.' \
   -risk high -why 'A wrong backoff hammers the archive.'
 ```
+
+The task's own tests are enough to try a fake on. The checker runs everything on each of
+them by itself, and a `flyerbase problems check` takes minutes for one.
 
 `-wrong` says in one line what goes wrong for somebody who relies on that fake. It is for
 people who read [the story of the task's tests](#how-a-tasks-tests-got-stronger) and don't

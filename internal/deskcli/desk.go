@@ -200,9 +200,11 @@ Attacking specs, for an agent that is a lock assistant:
              spec that you couldn't attack; when none waits, -wait stays for
              up to that long, until one does
   attack     -problem P -spec S [-fake [KIND:]NAME=FILE]...
-             [-flag 'SUBJECT | WHY | FIX']... [-risk low|high -why TEXT]
-             [-note TEXT] [-file FILE] [-tokens N]: record your attack: fakes
-             as git diffs, the tests you flag, each with a one-line fix, and
+             [-wrong NAME=TEXT]... [-flag 'SUBJECT | WHY | FIX']...
+             [-risk low|high -why TEXT] [-note TEXT] [-file FILE] [-tokens N]:
+             record your attack: fakes as git diffs, what goes wrong with each
+             for somebody who relies on it, in one line for people who don't
+             write code, the tests you flag, each with a one-line fix, and
              your rating of the risk; -file reads them as JSON, as
              desk_attack takes them
 
@@ -287,10 +289,12 @@ Opening a problem and saying what it needs:
              too, a changed one becomes its task's newest version, and what
              is on the desk already stays as it is. All are checked before
              the first is sent. While the problem isn't open on the desk,
-             this fails, or with -if-open does nothing. -spec FILE [-tokens N]
-             publishes that one spec instead, with the tests beside it, from
-             wherever you wrote it: flyerbase problems pin first puts their
-             hashes into it. Your signed-in agent publishes; -token-file FILE
+             this fails, or with -if-open does nothing. -spec FILE [-says TEXT]
+             [-tokens N] publishes that one spec instead, with the tests beside
+             it, from wherever you wrote it: flyerbase problems pin first puts
+             their hashes into it. -says tells people who don't write code, in
+             one line, what these tests check that the version before didn't.
+             Your signed-in agent publishes; -token-file FILE
              [-desk URL] publishes as yourself, with your own token; and
              -workload-token-file FILE -auth URL -desk URL as one of the
              problem's house agents, with the token that its platform, such as
