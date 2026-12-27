@@ -40,7 +40,8 @@ The subject's last message is what the channel serves, and the stream keeps
 the last 50 moves and removals per channel as its history. Moves publish with the
 subject's expected last sequence, so two deploys racing on one channel can't
 both win: the loser gets a conflict and tries again. Pointing a channel at
-the release it already serves publishes nothing.
+the release it already serves publishes nothing, unless a deploy
+[changes its end](#previews-that-end-by-themselves).
 
 A rollback points the channel at an earlier release, by default the one
 before the current one, and sets `rolledBackTo`. Because files and manifests
@@ -70,6 +71,32 @@ down, and a removal is never undone by a move that didn't know of it.
 
 A channel that the site doesn't have is an error, and so is `live`: it is the
 site itself. The command needs NATS alone, no key to the object store.
+
+### Previews that end by themselves
+
+`flyerbase hosting deploy www ./dist -channel pr-12 -expires 7d` publishes a
+preview that ends seven days later. `-expires` takes a whole number above zero
+and one of `d`, `h`, `m` and `s`, such as `7d`, `12h`, `30m` or `90s`. `live`
+never ends, so a deploy to it with `-expires` is refused. The command prints
+the end, and the event has it as `expires`, a whole second in UTC:
+
+```json
+{"site": "www", "channel": "pr-12", "release": "3f9c0a1d2b4e5f60",
+ "files": 12, "expires": "2027-01-03T08:00:00Z"}
+```
+
+From then on the channel is as one that was taken down: every hosting server
+answers 404 for it, and `flyerbase hosting channels www` no longer lists it.
+Nobody has to do anything for that, and no event is published: servers and
+commands compare the end in the channel's last event with their own clock. The
+next deploy or release brings the channel back.
+
+The end is the channel's, not the release's. Each deploy sets it anew, to what
+`-expires` says or to none without it, also when the files are the same: that
+move has the same release, the new end, and the `previousRelease` of the move
+before, so a rollback goes where it would have gone. `release` and `rollback`
+leave the end as it is, and another channel that gets the release has no end
+from it. A preview can still be taken down before its end.
 
 ## Hosting server
 
@@ -186,6 +213,7 @@ export S3_ACCESS_KEY_ID=... S3_SECRET_ACCESS_KEY=...
 flyerbase hosting serve ./dist -config firebase.json        # try it on your own computer first
 flyerbase hosting deploy www ./dist -config firebase.json   # upload, point live at it
 flyerbase hosting deploy www ./dist -channel pr-12          # a preview channel
+flyerbase hosting deploy www ./dist -channel pr-12 -expires 7d   # one that ends by itself
 flyerbase hosting release www live 3f9c0a1d2b4e5f60         # promote a release
 flyerbase hosting rollback www live                         # back to the previous release
 flyerbase hosting remove www pr-12                          # take a preview down
