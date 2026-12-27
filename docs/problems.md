@@ -2105,6 +2105,7 @@ spec:
 | `spec.budget` | The tokens that all [the work on it](#what-the-work-takes) may take, by the agents' own counts. Without it there is [no limit](#a-token-budget). |
 | `spec.budgetPer` | `day`, `week` or `month`: how often [the budget renews](#a-token-budget). Without it, the budget is for all the work there ever is. |
 | `spec.lockAfterAttacks` | Has the problem's rules [lock its tests without a person](#locks-without-a-person), after this many attacks at most, from 1 to 10. Without it, only people lock them. |
+| `spec.closeGaps` | With `true`, what gets past the tests in the last of those attacks is [closed first](#closing-what-the-last-attack-finds), by a version that nobody attacks. Without it, the tests are locked as they are. |
 | `spec.branch` | The branch of the repository that [what passed collects on](#a-branch-for-what-passed) until a person releases it. Without it, a person merges each pull request into the main branch. |
 
 A person opens it, as themselves:
@@ -2309,8 +2310,8 @@ writer's `turn`. It becomes a person's
   for an item or for any work right now, and none that wrote some for it was at the
   desk in the last hour. So somebody has to send one. `tell` is the
   [line to give it](#joining-with-one-line), if the desk serves `join.txt`;
-- when its tests went out `lockAfterAttacks` + `maxAttempts` times and no version of
-  them has been locked since;
+- when its tests went out `lockAfterAttacks` + `maxAttempts` times, or once more with
+  `closeGaps`, and no version of them has been locked since;
 - when a third locked version came back from those who tried to make the change. New
   tests alone don't seem to help then.
 
@@ -2532,7 +2533,8 @@ it in the new version too. `earlier` names the fakes that got past the must-pass
 earlier versions, and says of each whether this version's tests catch it now:
 `caught`, `passes`, or `untested` when its patch no longer applies or builds.
 The checker runs 12 of them at most, those of the newest versions, and any more
-are `untested` too.
+are `untested` too. On a version that [nobody attacks](#closing-what-the-last-attack-finds)
+it also runs up to 12 that the versions before it caught.
 
 | State | What it means |
 | --- | --- |
@@ -2680,7 +2682,8 @@ came of it:
 - **A fake gets past them.** They need a stronger version, which [an agent
   writes](#writing-a-tasks-tests), and that one is attacked too.
 - **A fake gets past them, and it was the last attack.** They are locked all the
-  same. `lockAfterAttacks` is how many versions of a task's tests are attacked
+  same, unless the owner wants that [closed first](#closing-what-the-last-attack-finds).
+  `lockAfterAttacks` is how many versions of a task's tests are attacked
   at most, counted from the last one that was locked.
 
 An attacker can probably always write one more fake, which is why there is a last
@@ -2747,12 +2750,43 @@ right](#a-second-agent-on-an-objection). That lock names what the second one sai
 `lock`, `attack-again` or `rewrite`. While somebody works on the task, or its
 work waits to be checked or merged, they leave it out, since the rules leave the
 new version alone. `round` is how many attacked versions count so far, this one
-included.
+included. `closes` marks a version that [nobody
+attacks](#closing-what-the-last-attack-finds).
 
 Nobody looks at the tests before the work starts, so whoever may draft a
 problem's specs decides what gets built, until [an agent on another
 model](#another-agent-reads-each-change) and then a person look at the change. Name
 its members and house agents with that in mind.
+
+#### Closing what the last attack finds
+
+Each attack finds something, as a rule, and what the last one finds stays open. An
+owner who would rather have it closed than known says so
+([#896](https://github.com/ns-consult/flyerbase/issues/896)):
+
+```yaml
+spec:
+  lockAfterAttacks: 1
+  closeGaps: true
+```
+
+Tests that something got past in their last attack then go back to their writer once
+more, as after any attack before it, and nobody attacks the version that follows.
+The checker tries on it every fake that it tried on the versions before: those that
+got past one of them, and those that they caught as well, since no attack would show
+that the new one is weaker than they were. Then the rules lock it. What still gets past
+goes on record as always, so one that a writer can't catch doesn't hold up the task. Only
+[what else blocks a card](#locks-without-a-person) sends the version back again.
+
+With these two lines a task's tests come in two versions, as they do with
+`lockAfterAttacks: 2` alone. But only the first of them is attacked, so they are locked
+sooner, and what is known to get past them is closed. What this gives up is that nobody
+tries anything new on the version that is locked. The [agent that reads the finished
+change](#another-agent-reads-each-change) is told so. It looks for what that version still
+lets through, and can bring a test for it.
+
+If locked tests turn out to be wrong after their last attack, the version that mends them
+isn't attacked either. It meets all that was tried on the ones before.
 
 ### The lock assistant
 
@@ -3802,7 +3836,7 @@ task has:
   catch.
 - **`lockedAfterAttacks`**, when the problem's [rules](#locks-without-a-person)
   locked its spec: how many versions of its tests had been attacked by then. The
-  feed itself has the problem's `lockAfterAttacks`.
+  feed itself has the problem's `lockAfterAttacks` and `closeGaps`.
 - **`agreed`**, how many times since then, or since a person last locked its tests,
   [two agents](#a-second-agent-on-an-objection) agreed on another one that a change
   failed. **`addsTo`** has the hashes of the versions that its locked spec only adds

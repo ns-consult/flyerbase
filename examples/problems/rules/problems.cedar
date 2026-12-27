@@ -60,7 +60,7 @@ forbid (
 unless {
   context has updateMask &&
   ["title", "description", "members", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer",
-   "lockAfterAttacks", "branch", "visibility"]
+   "lockAfterAttacks", "closeGaps", "branch", "visibility"]
     .containsAll(context.updateMask)
 };
 

@@ -34,9 +34,11 @@ type WriterBrief struct {
 	// Needs says why it needs tests, or another version of them.
 	Needs []string `json:"needs,omitempty"`
 	// LockAfterAttacks is set where the problem's rules lock its tests: after
-	// how many attacks at the latest. Round is how many they have had.
-	LockAfterAttacks int `json:"lockAfterAttacks,omitempty"`
-	Round            int `json:"round,omitempty"`
+	// how many attacks at the latest. Round is how many they have had, and
+	// CloseGaps says that nobody attacks the version that follows the last one.
+	LockAfterAttacks int  `json:"lockAfterAttacks,omitempty"`
+	CloseGaps        bool `json:"closeGaps,omitempty"`
+	Round            int  `json:"round,omitempty"`
 	// Spec is the version that needs another one, Body its spec file and Files
 	// its test files by their path relative to that. A task without tests has a
 	// spec file to fill in instead.
@@ -80,7 +82,7 @@ func (d *Desk) WriterBrief(ctx context.Context, as Client, problemID, task strin
 		return WriterBrief{}, err
 	}
 	out := WriterBrief{Problem: problemID, ProblemTitle: str(pd.Data, "title"), Repository: repositoryOf(pd.Data), Task: task,
-		Title: str(t.Data, "title"), Wants: str(t.Data, "wants"), LockAfterAttacks: p.lockAfter}
+		Title: str(t.Data, "title"), Wants: str(t.Data, "wants"), LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps}
 	if b.branch != nil {
 		out.Branch = b.branch.Branch
 	}
@@ -225,13 +227,7 @@ func (b WriterBrief) Render() string {
 	for _, n := range b.Needs {
 		line(why, indent(n))
 	}
-	if n := b.LockAfterAttacks; n > 0 {
-		so := "none"
-		if b.Round > 0 {
-			so = strconv.Itoa(b.Round)
-		}
-		line("Locks", fmt.Sprintf("the problem's rules lock its tests, and no person does: once an attack by a model of another family than yours finds nothing that gets past them, or after %s whatever still does. They have had %s so far", attacksWord(n), so))
-	}
+	line("Locks", b.locks())
 	if b.Locked != "" && b.Locked != b.Spec {
 		line("Locked", "version "+b.Locked+", until a newer one is")
 	}
@@ -273,6 +269,25 @@ func (b WriterBrief) Render() string {
 		return fmt.Sprintf("Wrong fix %s (%s), which got past the tests so far, and which the next version has to catch", f.Name, f.Kind)
 	})
 	return fenced("tests-brief", w.String())
+}
+
+// locks says when the problem's rules lock the tests, or nothing where only people do.
+func (b WriterBrief) locks() string {
+	if b.LockAfterAttacks == 0 {
+		return ""
+	}
+	had, then := "none", "whatever still does"
+	if b.Round > 0 {
+		had = strconv.Itoa(b.Round)
+	}
+	if b.CloseGaps {
+		then = "the version that follows, which nobody attacks"
+	}
+	out := fmt.Sprintf("the problem's rules lock its tests, and no person does: once an attack by a model of another family than yours finds nothing that gets past them, or after %s %s. They have had %s so far", attacksWord(b.LockAfterAttacks), then, had)
+	if b.CloseGaps && b.Round >= b.LockAfterAttacks {
+		out += ", so the next version is the one that is locked, with whatever still gets past it on its record. The checker also tries on it what the versions before caught, and nobody tries anything new: what weak-spots lists is yours to close"
+	}
+	return out
 }
 
 // sentence ends s with a full stop, unless it ends like one already.

@@ -131,8 +131,10 @@ type Status struct {
 	MaxAttempts int `json:"maxAttempts"`
 	// LockAfterAttacks is set where the problem's rules lock its tasks'
 	// tests: once an attack finds nothing that gets past them, or after that
-	// many attacks at most.
-	LockAfterAttacks int `json:"lockAfterAttacks,omitempty"`
+	// many attacks at most. CloseGaps says that they then lock the version that
+	// follows the last one, and that nobody attacks it.
+	LockAfterAttacks int  `json:"lockAfterAttacks,omitempty"`
+	CloseGaps        bool `json:"closeGaps,omitempty"`
 	// Branch is the branch that the problem's hand-ins collect on until a
 	// release takes them to the main one, if it has one: what is merged is on
 	// that branch, and the tasks that a release took further say so (Changes).
@@ -458,7 +460,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, Branch: p.branch, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
+		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps, Branch: p.branch, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
@@ -1519,7 +1521,8 @@ func inDiff(pull string, p problems.Place) string {
 // attack, if no agent makes one by itself; a lock, if the card on it says it
 // can be locked; or a new spec, if the card says it can't. While an agent
 // attacks it or comes to it next, or the checker writes a card with everything on
-// it, it needs nobody. Nor does it where the problem's rules lock it.
+// it, it needs nobody. Nor does it where the problem's rules lock it, or where
+// nobody attacks it any more.
 func (b *board) toLock(spec dataapi.Doc, p problem, now time.Time) []Attention {
 	id := lastSegment(spec.Path)
 	if b.lockAfter > 0 {
@@ -1529,7 +1532,7 @@ func (b *board) toLock(spec dataapi.Doc, p problem, now time.Time) []Attention {
 	}
 	cs := b.cards[id]
 	switch {
-	case len(cs) == 0 && len(b.attacks[id]) == 0:
+	case len(cs) == 0 && b.unattacked(spec):
 		if now.Sub(bornAt(spec)) < AttackWithin || b.attackComes(spec, p) {
 			return nil
 		}
@@ -1582,8 +1585,15 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, p problem, now time.Time) []
 	if len(names) != 1 {
 		fakes, them = fmt.Sprintf("%d wrong fixes get", len(names)), "them"
 	}
+	had := fmt.Sprintf("It has had %d of the %d attacks after which the problem's rules lock whatever still gets past.", r.round, b.lockAfter)
+	switch {
+	case b.closeGaps && r.round < b.lockAfter:
+		had = fmt.Sprintf("It has had %d of the %d attacks after which the problem's rules lock the version that follows.", r.round, b.lockAfter)
+	case b.closeGaps:
+		had = "That was the last attack: the problem's rules lock the version that follows, and nobody attacks it."
+	}
 	return []Attention{{Reason: NeedsSpec, since: c.at,
-		Detail: fmt.Sprintf("%s past the tests of its newest spec, %s: %s. It has had %d of the %d attacks after which the problem's rules lock whatever still gets past.", fakes, id, strings.Join(names, ", "), r.round, b.lockAfter),
+		Detail: fmt.Sprintf("%s past the tests of its newest spec, %s: %s. %s", fakes, id, strings.Join(names, ", "), had),
 		Fix:    fmt.Sprintf("Publish a version whose tests catch %s. The patches: flyerbase desk card -card %s -fakes DIR", them, c.id)}}
 }
 

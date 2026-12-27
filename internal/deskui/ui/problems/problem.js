@@ -66,12 +66,12 @@ function hasTests(t) {
   if (status && status.cards) return !!c && !sentForStronger(c);
   return (t.attention || []).every((a) => a.reason === "attack-waiting" || a.reason === "lock-waiting");
 }
-// inLine says that a task's tests were attacked, or its work handed in, and the checker
-// hasn't come to it yet.
+// inLine says that a task's tests were attacked, or nobody attacks them any more, or its
+// work was handed in, and the checker hasn't come to it yet.
 function inLine(s, t) {
   if (s.checking && s.checking.task === t.task) return false;
   const c = hasTests(t) && cardOf(t);
-  return t.state === "checking" || !!c && c.state === "unchecked" && c.attacks > 0 && !agentsNow(s).some((a) => a.doing === "attacking" && a.task === t.task);
+  return t.state === "checking" || !!c && c.state === "unchecked" && (c.attacks > 0 || c.closes) && !agentsNow(s).some((a) => a.doing === "attacking" && a.task === t.task);
 }
 // needsStronger says that a task has tests, and what checked them sent them back to an
 // agent: wrong fixes get past them, or the rules can't lock them.

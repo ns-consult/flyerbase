@@ -385,8 +385,10 @@ type problem struct {
 	budget    int64
 	budgetPer string
 	// lockAfter is the most attacks on a task's tests before the problem's
-	// rules lock them, or 0 where only people do.
+	// rules lock them, or 0 where only people do. closeGaps says that what gets
+	// past them in the last one sends them back to their writer once more.
 	lockAfter int
+	closeGaps bool
 	// branch is the branch that its hand-ins collect on before a release, or
 	// "" where they go to the main one.
 	branch string
@@ -433,6 +435,7 @@ func problemOf(id string, m map[string]any) problem {
 	}
 	if n, ok := m["lockAfterAttacks"].(float64); ok && n >= 1 {
 		p.lockAfter = int(n)
+		p.closeGaps, _ = m["closeGaps"].(bool)
 	}
 	return p
 }

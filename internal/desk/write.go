@@ -442,7 +442,11 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem, now ti
 	}
 	locked := b.lastLock(ts.Task)
 	since := slices.DeleteFunc(slices.Clone(writes), func(r Release) bool { return !r.logged.After(locked) })
-	if n := len(p.tries(since, nil)); n >= p.lockAfter+p.maxAttempts {
+	planned := p.lockAfter
+	if p.closeGaps {
+		planned++ // the version that nobody attacks
+	}
+	if n := len(p.tries(since, nil)); n >= planned+p.maxAttempts {
 		so := ", and no version of them is locked"
 		if !locked.IsZero() {
 			so = " since a version of them was last locked"

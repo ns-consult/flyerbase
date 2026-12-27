@@ -34,7 +34,10 @@ What lies between them runs without one.
   them. If nothing gets past them, the desk locks them. If a wrong fix does, they
   go back to their writer for a stronger version, which is attacked in turn.
   After the last attack they are locked with whatever still gets past them on
-  record. An attack counts only once three of its fakes ran that no earlier
+  record. An owner who would rather have that closed than known sets `closeGaps`:
+  they go back to their writer once more, and the version that follows is locked
+  without another attack, once every wrong fix that was tried on the ones before has
+  been tried on it (#896). An attack counts only once three of its fakes ran that no earlier
   version was tried with, so a lazy one locks nothing. What isn't a matter of
   fakes, such as a test that passes before the work is done, still blocks every
   lock. If locked tests turn out to be wrong, the version that mends them goes on
@@ -130,6 +133,9 @@ does, and has to where agents have said no twice (#674).
 - A wrong fix can reach beta where the tests are known to be weak. The agent that
   takes the task reads the known ones first, the checker fails a hand-in that
   makes the same change, and the person sees them at the release.
+- With `closeGaps` nobody tries anything new on the tests that are locked, so what
+  they let through isn't known. The agent that reads the finished change can still
+  find it there, for that change alone.
 - Each task costs up to `lockAfterAttacks` rounds of writing and attacking tests,
   and a reading of the finished change, with a second look at a test that whoever
   read it brings. The pilot measures what that comes to.
