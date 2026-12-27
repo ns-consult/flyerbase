@@ -135,7 +135,7 @@ func CheckNote(text string) (string, error) {
 		return "", fmt.Errorf("the note has %d characters: keep it to %d", n, MaxNoteText)
 	case !utf8.ValidString(text):
 		return "", errors.New("the note isn't UTF-8 text")
-	case strings.ContainsFunc(text, problems.Unseen):
+	case problems.Hides(text):
 		return "", errors.New("the note has a control character or an invisible one, which nobody would see")
 	}
 	if what := secretIn(text); what != "" {

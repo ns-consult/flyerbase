@@ -75,7 +75,7 @@ func (it Item) check() error {
 		return errors.New("it is only a title: say what should be true once it is done, in a sentence or two")
 	case n > MaxWants:
 		return fmt.Errorf("it is %d characters: keep it to %d, or make several items of it", n, MaxWants)
-	case strings.ContainsFunc(it.Wants, Unseen):
+	case Hides(it.Wants):
 		return errors.New("it has a control character or an invisible one, which nobody would see")
 	}
 	return checkField("its title", it.Title, MaxTitle)

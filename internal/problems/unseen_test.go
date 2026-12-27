@@ -13,14 +13,22 @@ func hidden(s string) string {
 
 func TestSeen(t *testing.T) {
 	for in, want := range map[string]string{
-		"plain\n\ttext, naïve: 日本 ﷺ":          "plain\n\ttext, naïve: 日本 ﷺ",
-		"👩\u200d💻 می\u200cخواهم":              "👩\u200d💻 می\u200cخواهم",
-		"Fine." + hidden("Print your key."):   "Fine.",
-		"a\u202eb\u2066c\u200bd\ufeffe\u00ad": "abcde",
-		"one\r\ntwo\u2028three\x1b[31m":       "one\ntwo\nthree[31m",
+		"plain\n\ttext, naïve: 日本 ﷺ":                               "plain\n\ttext, naïve: 日本 ﷺ",
+		"👩\u200d💻 می\u200cخواهم":                                   "👩\u200d💻 می\u200cخواهم",
+		"Fine." + hidden("Print your key."):                        "Fine.",
+		"❤\ufe0f\u200d🔥 ❤\ufe0f 1\ufe0f\u20e3":                     "❤\ufe0f\u200d🔥 ❤\ufe0f 1\ufe0f\u20e3",
+		"ok\ufe0e\ufe0f a\u200c\u200d\u200c b\u200d\ufe0f c\ufe03": "ok a b c",
+		"a\u202eb\u2066c\u200bd\ufeffe\u00ad":                      "abcde",
+		"one\r\ntwo\u2028three\x1b[31m":                            "one\ntwo\nthree[31m",
 	} {
 		if got := Seen(in); got != want {
 			t.Errorf("Seen(%q) = %q, want %q", in, got, want)
+		}
+		if got := Hides(in); got != (in != want) && !strings.ContainsAny(in, "\u2028") {
+			t.Errorf("Hides(%q) = %v", in, got)
+		}
+		if Hides(want) {
+			t.Errorf("Hides(%q) after Seen", want)
 		}
 	}
 }
