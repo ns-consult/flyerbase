@@ -1,0 +1,37 @@
+{{- /* The site's left-hand nav. mode "rail": the fixed rail beside every page
+     that is not under /docs/ (layouts/baseof.html), and on small screens a
+     Menu button that opens the same links. mode "docs": the same
+     links, folded, above the docs tree (layouts/docs/baseof.html). The links
+     are in data/nav.yaml. */ -}}
+{{ $page := .page }}{{ $mode := .mode }}
+{{ $here := $page.RelPermalink }}
+{{ define "_partials/site-rail-links.html" }}
+  {{ $here := .here }}
+  {{ range .groups }}
+  <div class="fb-rail__group">
+    <p class="fb-rail__head">{{ .name }}</p>
+    <ul>
+      {{ range .links }}
+      {{ $ext := hasPrefix .url "https://" }}
+      {{ $url := cond $ext .url (.url | relURL) }}
+      {{ $active := and (not $ext) (or (eq $url $here) (and .section (ne .url "/") (hasPrefix $here $url))) }}
+      <li><a href="{{ $url }}"{{ if $active }} class="is-active" aria-current="page"{{ end }}{{ if $ext }} target="_blank" rel="noopener"{{ end }}><i class="{{ .icon }}" aria-hidden="true"></i><span>{{ .name }}</span>{{ if $ext }}<i class="fa-solid fa-arrow-up-right-from-square fb-rail__ext" aria-hidden="true"></i>{{ end }}</a></li>
+      {{ end }}
+    </ul>
+  </div>
+  {{ end }}
+{{ end }}
+{{ if eq $mode "docs" }}
+<details class="fb-rail fb-rail--docs">
+  <summary><i class="fa-solid fa-bars" aria-hidden="true"></i> Site</summary>
+  <nav aria-label="Site">{{ partial "site-rail-links.html" (dict "groups" hugo.Data.nav.groups "here" $here) }}</nav>
+</details>
+{{ else }}
+<details class="fb-rail fb-rail--menu d-print-none">
+  <summary><i class="fa-solid fa-bars" aria-hidden="true"></i> Menu</summary>
+  <nav aria-label="Site">{{ partial "site-rail-links.html" (dict "groups" hugo.Data.nav.groups "here" $here) }}</nav>
+</details>
+<nav class="fb-rail fb-rail--side d-print-none" aria-label="Site">
+  {{ partial "site-rail-links.html" (dict "groups" hugo.Data.nav.groups "here" $here) }}
+</nav>
+{{ end }}

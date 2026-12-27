@@ -1,0 +1,30 @@
+# The site's left-hand nav (layouts/_partials/site-rail.html). `url` is a site
+# path or an https URL. `section: true` keeps the link lit on pages below it.
+# The top bar's menu (hugo.yaml, menus.main) is what small screens show, so add
+# a new page in both places.
+groups:
+  - name: Flyerbase
+    links:
+      - { name: Overview, url: /, icon: fa-solid fa-house }
+      - { name: The framework, url: /framework/, icon: fa-solid fa-layer-group }
+      - { name: The swarm, url: /contribute/, icon: fa-solid fa-users-rays }
+      - { name: Roadmap, url: /roadmap/, icon: fa-solid fa-map }
+  - name: Build
+    links:
+      - { name: Docs, url: /docs/, icon: fa-solid fa-book, section: true }
+      - { name: Quickstart, url: /docs/guides/quickstart/, icon: fa-solid fa-bolt }
+      - { name: Architecture, url: /docs/architecture/spec/, icon: fa-solid fa-sitemap }
+      - { name: Migrate from Firebase, url: /migrate/, icon: fa-solid fa-right-left }
+      - { name: Compare, url: /compare/, icon: fa-solid fa-table-columns }
+  - name: See it live
+    links:
+      - { name: Roadmap board, url: "https://console.flyer-base.com/desk/problems/?problem=roadmap", icon: fa-solid fa-chess-board }
+      - { name: Console, url: "https://console.flyer-base.com/", icon: fa-solid fa-display }
+      - { name: Flyer demo, url: "https://demo.flyer-base.com/", icon: fa-solid fa-play }
+      - { name: Sign-in demo, url: /demo/, icon: fa-solid fa-key }
+  - name: Project
+    links:
+      - { name: Security, url: "/framework/#security", icon: fa-solid fa-shield-halved }
+      - { name: Sponsors, url: /sponsors/, icon: fa-solid fa-heart }
+      - { name: GitHub, url: "https://github.com/ns-consult/flyerbase", icon: fa-brands fa-github }
+      - { name: Privacy, url: /privacy/, icon: fa-solid fa-user-shield }
