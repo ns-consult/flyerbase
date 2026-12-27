@@ -1,6 +1,7 @@
 ---
 title: Flyerbase
 description: >-
-  The AI native backend: documents, functions, rules and agents that your agents
-  can build on and run inside. Open source and Kubernetes native.
+  A development OS for people and agents: a backend framework for your own
+  Kubernetes, and a board where a swarm works a roadmap to release on the same
+  architecture. Open source.
 ---

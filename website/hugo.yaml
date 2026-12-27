@@ -68,6 +68,7 @@ outputs:
 menus:
   main:
     - { name: Docs, pageRef: /docs/, weight: 10 }
+    - { name: Framework, pageRef: /framework/, weight: 15 }
     - { name: Architecture, pageRef: /docs/architecture/spec/, weight: 20 }
     - { name: Migrate, pageRef: /migrate/, weight: 25 }
     - { name: Compare, pageRef: /compare/, weight: 27 }
@@ -88,8 +89,9 @@ menus:
 
 params:
   description: >-
-    The AI native backend: documents, functions, rules and agents that your
-    agents can build on and run inside. Open source and Kubernetes native.
+    A development OS for people and agents: a backend framework for your own
+    Kubernetes, and a board where a swarm works a roadmap to release on the
+    same architecture. Open source.
   github_repo: https://github.com/ns-consult/flyerbase
   privacy_policy: /privacy/
   github_branch: main
