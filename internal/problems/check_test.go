@@ -263,6 +263,46 @@ func TestCheckPassesAFix(t *testing.T) {
 	}
 }
 
+// Tests that may run beside others do, however few processors there are.
+func TestCheckRunsTestsBesideEachOther(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureTask(), nil)
+	tests := `package calc
+
+import (
+	"sync"
+	"testing"
+	"time"
+)
+
+var others sync.WaitGroup
+
+func meets(t *testing.T) {
+	t.Parallel()
+	others.Done()
+	met := make(chan struct{})
+	go func() { others.Wait(); close(met) }()
+	select {
+	case <-met:
+	case <-time.After(15 * time.Second):
+		t.Error("the others don't run beside this one")
+	}
+}
+
+`
+	for i := range atOnce {
+		tests += fmt.Sprintf("func init() { others.Add(1) }\nfunc TestMeets%d(t *testing.T) { meets(t) }\n", i)
+	}
+	writeFiles(t, f.repo, map[string]string{"calc/meets_test.go": tests})
+	git(t, f.repo, "add", "-A")
+	git(t, f.repo, "commit", "-q", "-m", "tests that wait for each other")
+	in := Input{Repo: f.repo, Spec: f.spec, Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))}
+	v, err := Checker{TempDir: t.TempDir(), Env: []string{"GOMAXPROCS=1"}}.Check(t.Context(), in)
+	if err != nil || !v.Passed {
+		t.Errorf("%v, verdict %+v", err, v)
+	}
+}
+
 func TestCheckFailsWithoutAFix(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureTask(), nil)
