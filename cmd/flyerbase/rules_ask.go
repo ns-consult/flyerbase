@@ -25,6 +25,9 @@ func rulesAsk(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, rulesUsage) }
 	file := fs.String("entities", "", "JSON array of entities ({type,id,properties,parents})")
+	var change askedChange
+	fs.Func("fields", "field paths that an update changes, separated by commas", change.addFields)
+	fs.Func("document", "JSON object that a create makes", change.setDocument)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -38,6 +41,10 @@ func rulesAsk(args []string, stdout, stderr io.Writer) error {
 	}
 	what, err := askedFor(fs.Arg(3))
 	if err != nil {
+		return err
+	}
+	action := fs.Arg(2)
+	if err := change.fits(fs.Arg(0), action); err != nil {
 		return err
 	}
 	rs, err := rules.LoadDir(fs.Arg(0))
@@ -61,11 +68,10 @@ func rulesAsk(args []string, stdout, stderr io.Writer) error {
 			unknown = append(unknown, "the ruleset has no "+arg)
 		case !isEnum && !isEntity:
 			unknown = append(unknown, "the ruleset has no type "+strconv.Quote(string(uid.Type)))
-		case !isEnum && !inFile:
+		case !isEnum && !inFile && (i == 0 || change.document == nil):
 			unknown = append(unknown, *file+" has no "+arg)
 		}
 	}
-	action := fs.Arg(2)
 	if _, ok := rs.Schema.Actions[types.NewEntityUID("Action", types.String(action))]; !ok {
 		unknown = append(unknown, "the ruleset has no action "+strconv.Quote(action))
 	}
@@ -73,11 +79,20 @@ func rulesAsk(args []string, stdout, stderr io.Writer) error {
 		return errors.New(strings.Join(slices.Compact(unknown), ", and "))
 	}
 
+	req := rules.Request{Action: action,
+		Subject:  rules.Ref{Type: string(who.Type), ID: string(who.ID)},
+		Resource: rules.Ref{Type: string(what.Type), ID: string(what.ID)}}
+	change.addTo(&req, loader[what])
+	// Without the fields, the Data API's answer isn't known: it always gives
+	// them with an update.
+	if action == "update" && change.fields == nil {
+		if err := needFields(rs, loader, req); err != nil {
+			return err
+		}
+	}
 	e := rules.New(rs)
 	e.Loader = loader
-	d, err := e.Evaluate(context.Background(), rules.Request{Action: action,
-		Subject:  rules.Ref{Type: string(who.Type), ID: string(who.ID)},
-		Resource: rules.Ref{Type: string(what.Type), ID: string(what.ID)}})
+	d, err := e.Evaluate(context.Background(), req)
 	if err != nil {
 		return err
 	}
