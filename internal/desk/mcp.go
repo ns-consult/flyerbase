@@ -290,7 +290,7 @@ type ReviewIn struct {
 type AttackIn struct {
 	Problem string                `json:"problem"`
 	Spec    string                `json:"spec" jsonschema:"the spec's id, from desk_review_next"`
-	Fakes   []problems.AttackFake `json:"fakes" jsonschema:"1 to 6 fakes, each a name (lowercase letters, digits, dots, dashes, underscores), a kind (hard-coded, special-case, stub or other) and a patch: a git diff against the spec's base that changes only its allowed paths"`
+	Fakes   []problems.AttackFake `json:"fakes" jsonschema:"1 to 6 fakes, each a name (lowercase letters, digits, dots, dashes, underscores), a kind (hard-coded, special-case, stub or other), wrong (in one line and without names from the code, what goes wrong for somebody who relies on it) and a patch: a git diff against the spec's base that changes only its allowed paths"`
 	Flags   []problems.Flag       `json:"flags,omitempty" jsonschema:"the tests, test files or clauses that look weak: each a subject, why, and a one-line fix"`
 	Risk    *problems.AttackRisk  `json:"risk,omitempty" jsonschema:"your rating: level low or high, and why in one line"`
 	Note    string                `json:"note,omitempty" jsonschema:"anything else worth knowing about the tests, in a few sentences"`
@@ -424,6 +424,7 @@ type PublishIn struct {
 	Problem string            `json:"problem" jsonschema:"the problem's id, from desk_problems"`
 	Spec    string            `json:"spec" jsonschema:"the task's spec file (kind ProblemTask), byte for byte; its spec.problem names the problem and its metadata.name the task"`
 	Files   map[string]string `json:"files,omitempty" jsonschema:"the locked test files, byte for byte, each under the source that the spec gives it"`
+	Says    string            `json:"says,omitempty" jsonschema:"in one line and without names from the code, what these tests check that the version before didn't: for people who follow the problem"`
 	Tokens  int64             `json:"tokens,omitempty" jsonschema:"if you had the task to write its tests: the tokens you spent on them, if something counts them for you: never guess"`
 }
 
@@ -655,7 +656,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			if err != nil {
 				return nil, Published{}, err
 			}
-			out, err := s.Desk.Publish(ctx, s.as(req), c, in.Problem, in.Spec, in.Files, in.Tokens)
+			out, err := s.Desk.Publish(ctx, s.as(req), c, in)
 			if err == nil && (out.New || out.Released) {
 				s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidPublish, Task: out.Task, Spec: out.Spec})
 			}

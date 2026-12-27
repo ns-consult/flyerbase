@@ -110,7 +110,7 @@ func TestFromRepositoryToLock(t *testing.T) {
 	}
 	publish := func(body string) desk.Published {
 		t.Helper()
-		p, err := d.Publish(ctx, as(url, planner), desk.Caller{Agent: planner.Sub, Model: planner.AgentRev}, "p1", body, map[string]string{"tests/double_test.go": lockedTest}, 0)
+		p, err := d.Publish(ctx, as(url, planner), desk.Caller{Agent: planner.Sub, Model: planner.AgentRev}, desk.PublishIn{Problem: "p1", Spec: body, Files: map[string]string{"tests/double_test.go": lockedTest}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -224,7 +224,7 @@ func TestFromHoleToStrongerTests(t *testing.T) {
 	// returns the queue's card.
 	round := func(body, test string, answers ...any) (string, desk.QueueCard) {
 		t.Helper()
-		p, err := d.Publish(ctx, as(url, planner), desk.Caller{Agent: planner.Sub, Model: planner.AgentRev}, "p1", body, map[string]string{"tests/double_test.go": test}, 0)
+		p, err := d.Publish(ctx, as(url, planner), desk.Caller{Agent: planner.Sub, Model: planner.AgentRev}, desk.PublishIn{Problem: "p1", Spec: body, Files: map[string]string{"tests/double_test.go": test}})
 		if err != nil {
 			t.Fatal(err)
 		}

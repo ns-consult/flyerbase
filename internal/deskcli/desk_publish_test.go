@@ -209,10 +209,11 @@ func TestDeskPublishSpec(t *testing.T) {
 	repo := roadmap(t, "held-one", "a-new-one", "behind-one")
 	spec := func(task string) string { return filepath.Join(repo, "problems", "roadmap", task, "task.yaml") }
 	t.Chdir(t.TempDir()) // which is no repository
+	says := ""
 	sent := func(task string, tokens int64) {
 		t.Helper()
 		if c := w.lastCall(); c.who != w.saved().Agent || !reflect.DeepEqual(c.in, desk.PublishIn{Problem: "roadmap", Spec: taskFile(task),
-			Files: map[string]string{"testdata/" + task + "_test.go": taskTest(task)}, Tokens: tokens}) {
+			Files: map[string]string{"testdata/" + task + "_test.go": taskTest(task)}, Says: says, Tokens: tokens}) {
 			t.Errorf("sent %+v; want %s with %d tokens", c, task, tokens)
 		}
 	}
@@ -227,7 +228,8 @@ func TestDeskPublishSpec(t *testing.T) {
 	sent("held-one", 52000)
 
 	// Somebody who didn't hold it hears of no lease.
-	out = w.must("publish", "-problem", "roadmap", "-spec", spec("a-new-one"))
+	says = "It checks nothing at all, too."
+	out = w.must("publish", "-problem", "roadmap", "-spec", spec("a-new-one"), "-says", says)
 	if strings.Contains(out, "lease") || !strings.Contains(out, "\na-new-one  new task  ") {
 		t.Errorf("publish -spec of a new task printed\n%s", out)
 	}
@@ -237,6 +239,21 @@ func TestDeskPublishSpec(t *testing.T) {
 	out, _, err := w.run("publish", "-problem", "roadmap", "-spec", spec("behind-one"))
 	if !errors.Is(err, errDeskRefused) || !strings.Contains(out, "\nbehind-one  refused  -     "+desk.ErrReplaced.Error()) {
 		t.Errorf("a version from before: %v\n%s", err, out)
+	}
+
+	// An older desk takes the version without what it says about itself.
+	type olderIn struct {
+		Problem string            `json:"problem"`
+		Spec    string            `json:"spec"`
+		Files   map[string]string `json:"files,omitempty"`
+		Tokens  int64             `json:"tokens,omitempty"`
+	}
+	mcp.AddTool(w.agents, &mcp.Tool{Name: desk.ToolPublish}, func(_ context.Context, req *mcp.CallToolRequest, in olderIn) (*mcp.CallToolResult, desk.Published, error) {
+		w.record(req, desk.ToolPublish, in)
+		return nil, desk.Published{Problem: in.Problem, Task: "a-new-one", Title: "Do a-new-one", Spec: specID("a-new-one"), New: true}, nil
+	})
+	if out = w.must("publish", "-problem", "roadmap", "-spec", spec("a-new-one"), "-says", says); !strings.Contains(out, "\na-new-one  new version  ") {
+		t.Errorf("at an older desk it printed\n%s", out)
 	}
 }
 
@@ -537,6 +554,7 @@ func TestDeskPublishMistakes(t *testing.T) {
 		{[]string{"-problem", "roadmap", "-repo", repo, "-spec", spec("one")}, []string{"leave out -repo and the tasks"}},
 		{[]string{"-problem", "roadmap", "-spec", spec("one"), "one"}, []string{"leave out -repo and the tasks"}},
 		{[]string{"-problem", "roadmap", "-repo", repo, "-tokens", "5", "one"}, []string{"name its spec file with -spec"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-says", "It checks more.", "one"}, []string{"-says is about one version"}},
 		{[]string{"-problem", "roadmap", "-spec", spec("gone")}, []string{"gone/task.yaml: no such file"}},
 		{[]string{"-problem", "pilot", "-spec", spec("one")}, []string{`it is for problem "roadmap", not "pilot"`}},
 		// Whoever wrote the tests reads how to put it right.

@@ -30,14 +30,20 @@ func TestHistory(t *testing.T) {
 	body := strings.NewReplacer(sum(lockedTest), sum(second), "[TestDouble]", "[TestDouble, TestDoubleOfNothing]",
 		"  allowedPaths", "    - id: nothing\n      text: Double(0) is 0.\n  allowedPaths").Replace(specBody("p1", "t2"))
 	w.write(drafter, create("specs/s-t2b", map[string]any{"problem": "p1", "task": "t2", "hash": sum(body), "agent": "drafter",
-		"model": drafter.AgentRev, "body": body, "files": map[string]any{"tests/double_test.go": second}}))
-	two := w.fakes(bobsAssistant, "s-t2b", "new")
+		"model": drafter.AgentRev, "body": body, "files": map[string]any{"tests/double_test.go": second}, "says": "Nothing doubled is nothing."}))
+	two, err := w.attack(bobsAssistant, "s-t2b", problems.Attack{Fakes: []problems.AttackFake{{Name: "new", Kind: problems.FakeStub, Wrong: "It loses the sign.", Patch: patchOf("new")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	card := w.ran("s-t2b", body, two, "passes", "caught", "caught", "passes")
 
 	if h, err = read(as(w.url, deskClaims)); err != nil || len(h.Versions) != 2 {
 		t.Fatalf("%+v, %v", h, err)
 	}
 	v := h.Versions[1]
+	if v.Says != "Nothing doubled is nothing." || h.Versions[0].Says != "" {
+		t.Errorf("the versions say %q and %q", h.Versions[0].Says, v.Says)
+	}
 	if v.Spec != "s-t2b" || v.Card != card || v.State != CardBlocked || v.Agent != "drafter" || v.Tests != 2 || !reflect.DeepEqual(v.Added, []string{"TestDoubleOfNothing"}) ||
 		!reflect.DeepEqual(v.Changed, []string{"TestDouble"}) || v.Dropped != nil || !reflect.DeepEqual(v.Clauses, []string{"Double(0) is 0."}) || v.Shared {
 		t.Errorf("the second version: %+v", v)
@@ -60,7 +66,7 @@ func TestHistory(t *testing.T) {
 		"shut":   {Name: "shut", Then: EarlierCaught},
 		"others": {Name: "others", Then: EarlierPasses, Now: EarlierCaught, CaughtBy: "s-t2b"},
 		"back":   {Name: "back", Then: EarlierPasses, Now: EarlierPasses},
-		"new":    {Name: "new", Then: EarlierPasses},
+		"new":    {Name: "new", Wrong: "It loses the sign.", Then: EarlierPasses},
 	}
 	if !reflect.DeepEqual(by, want) {
 		t.Errorf("the wrong fixes: %+v; want %+v", by, want)

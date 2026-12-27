@@ -480,9 +480,11 @@ See what your tests leave open, and close what a wrong change could use:
 
   flyerbase problems weak-spots -spec <new directory>/task.yaml -base origin/main -fix <your change> -mistakes
 
-Then publish them, which ends your lease:
+Then publish them, which ends your lease. In one line, tell the people who
+follow the problem what these tests check that the version before didn't. Most
+don't write code, so leave out names from it:
 
-  flyerbase desk publish -problem <problem> -spec <new directory>/task.yaml
+  flyerbase desk publish -problem <problem> -spec <new directory>/task.yaml -says '<what is new>'
 
 12. Keep going
 

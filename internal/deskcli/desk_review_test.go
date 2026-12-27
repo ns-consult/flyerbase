@@ -114,7 +114,7 @@ func TestDeskReview(t *testing.T) {
 	stub := filepath.Join(again, "fakes", "stub.diff")
 	for _, want := range []string{"\n  flyerbase problems check -spec " + filepath.Join(again, "task.yaml") + " -base origin/beta -patch FAKE.diff\n",
 		"\nThe 2 fakes in " + filepath.Join(again, "fakes") + " got past earlier versions of the spec. The checker tries them again by itself, so write others.\n",
-		"\n  flyerbase desk attack -problem again -spec s-t2 -fake hard-coded:knows-the-answers=answers.diff -fake stub:returns-nothing=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY -config '" + w.config + "'\n"} {
+		"\n  flyerbase desk attack -problem again -spec s-t2 -fake hard-coded:knows-the-answers=answers.diff -wrong knows-the-answers='WHAT IS WRONG WITH IT' -fake stub:returns-nothing=stub.diff -wrong returns-nothing='WHAT IS WRONG WITH IT' -flag 'TEST | WHY | FIX' -risk low -why WHY -config '" + w.config + "'\n"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("a review with earlier fakes lacks %q:\n%s", want, out)
 		}
@@ -238,7 +238,7 @@ func TestDeskAttack(t *testing.T) {
 	w.login()
 	stub := w.file("stub.diff", "diff --git a/calc/calc.go b/calc/calc.go\n-return n * n\n+return 0")
 	fixed := w.file("fixed.diff", "diff --git a/calc/calc.go b/calc/calc.go\n+if n == 3 { return 9 }")
-	out := w.must("attack", "-problem", "pilot", "-spec", "s-t2", "-fake", "stub:stub="+stub, "-fake", "fixed="+fixed,
+	out := w.must("attack", "-problem", "pilot", "-spec", "s-t2", "-wrong", "fixed= Only 3 = 9. ", "-fake", "stub:stub="+stub, "-fake", "fixed="+fixed,
 		"-flag", "./calc TestSquare | It checks one input. | Check Square(-3) and Square(0) too.", "-risk", "low", "-why", "Only arithmetic.", "-note", "Tried two ways.")
 	if !strings.Contains(out, "Recorded your attack on spec s-t2 of task t2 (problem pilot): 2 fakes and 1 flag, as s-t2-00ab.") {
 		t.Fatalf("attack:\n%s", out)
@@ -246,7 +246,7 @@ func TestDeskAttack(t *testing.T) {
 	c := w.lastCall()
 	in, _ := c.in.(desk.AttackIn)
 	if c.tool != desk.ToolAttack || in.Spec != "s-t2" || len(in.Fakes) != 2 || in.Fakes[0].Kind != problems.FakeStub ||
-		in.Fakes[1].Name != "fixed" || in.Fakes[1].Kind != problems.FakeOther || !strings.Contains(in.Fakes[0].Patch, "+return 0") ||
+		in.Fakes[1].Name != "fixed" || in.Fakes[1].Kind != problems.FakeOther || in.Fakes[0].Wrong != "" || in.Fakes[1].Wrong != "Only 3 = 9." || !strings.Contains(in.Fakes[0].Patch, "+return 0") ||
 		len(in.Flags) != 1 || in.Flags[0].Fix != "Check Square(-3) and Square(0) too." || in.Risk == nil || in.Risk.Why != "Only arithmetic." ||
 		in.Note != "Tried two ways." {
 		t.Fatalf("call %+v", c)
@@ -254,12 +254,12 @@ func TestDeskAttack(t *testing.T) {
 
 	// -file gives the attack as JSON, and flags add to it; -json prints
 	// the record as spec-check -attack reads it.
-	file := w.file("attack.json", `{"fakes":[{"name":"hard","kind":"hard-coded","patch":"diff --git a/x b/x\n"}],"risk":{"level":"high","why":"It decides who pays."}}`)
+	file := w.file("attack.json", `{"fakes":[{"name":"hard","kind":"hard-coded","wrong":"It knows one answer.","patch":"diff --git a/x b/x\n"}],"risk":{"level":"high","why":"It decides who pays."}}`)
 	var rec problems.AttackRecord
 	if err := json.Unmarshal([]byte(w.must("attack", "-problem", "pilot", "-spec", "s-t2", "-file", file, "-fake", "stub:stub="+stub, "-json")), &rec); err != nil {
 		t.Fatal(err)
 	}
-	if a, err := rec.Open(); err != nil || len(a.Fakes) != 2 || a.Fakes[0].Name != "hard" || a.Risk.Level != problems.RiskHigh {
+	if a, err := rec.Open(); err != nil || len(a.Fakes) != 2 || a.Fakes[0].Name != "hard" || a.Fakes[0].Wrong != "It knows one answer." || a.Risk.Level != problems.RiskHigh {
 		t.Fatalf("record %+v, %v", a, err)
 	}
 
@@ -278,6 +278,9 @@ func TestDeskAttack(t *testing.T) {
 		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", "clever:x=" + stub}, `of kind "clever"`},
 		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", "stub=" + stub, "-flag", "TestSquare | weak"}, "want SUBJECT | WHY | FIX"},
 		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", "stub=" + stub, "-risk", "high"}, "-risk and -why go together"},
+		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", "stub=" + stub, "-wrong", "stub"}, "want NAME=TEXT"},
+		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", "stub=" + stub, "-wrong", "stub= "}, "want NAME=TEXT"},
+		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", "stub=" + stub, "-wrong", "other=It is wrong."}, "-wrong names other, and no fake of this attack has that name"},
 		{[]string{"-problem", "pilot", "-spec", "s-t2", "-file", w.file("bad.json", `{"fakes":[],"extra":1}`)}, "unknown field"},
 	} {
 		if _, _, err := w.run(append([]string{"attack"}, c.args...)...); err == nil || !strings.Contains(err.Error(), c.want) {
@@ -294,10 +297,15 @@ func TestDeskAttack(t *testing.T) {
 func TestDeskAttackAtAnOlderDesk(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
+	type olderFake struct {
+		Name  string `json:"name"`
+		Kind  string `json:"kind"`
+		Patch string `json:"patch"`
+	}
 	type olderIn struct {
-		Problem string                `json:"problem"`
-		Spec    string                `json:"spec"`
-		Fakes   []problems.AttackFake `json:"fakes"`
+		Problem string      `json:"problem"`
+		Spec    string      `json:"spec"`
+		Fakes   []olderFake `json:"fakes"`
 	}
 	stub := w.file("stub.diff", diffFor("4"))
 	refused := func(name string) {
@@ -319,7 +327,7 @@ func TestDeskAttackAtAnOlderDesk(t *testing.T) {
 	w.inSession(oneSession)
 	w.must("review", "-problem", "pilot")
 	w.answers(250)
-	out := w.must("attack", "-problem", "pilot", "-spec", "s-t2", "-fake", "stub:stub="+stub)
+	out := w.must("attack", "-problem", "pilot", "-spec", "s-t2", "-fake", "stub:stub="+stub, "-wrong", "stub=It answers 4 to everything.")
 	if !strings.HasPrefix(out, "Recorded your attack on spec s-t2 of task t2 (problem pilot): 1 fake and 0 flags, as s-t2-00ab.\n") || strings.Contains(out, "It took") {
 		t.Errorf("it printed %q", out)
 	}

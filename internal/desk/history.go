@@ -39,6 +39,9 @@ type Version struct {
 	Writer string `json:"writer,omitempty"`
 	Agent  string `json:"agent,omitempty"`
 	Model  string `json:"model,omitempty"`
+	// Says is what it checks that the version before didn't, in its writer's words, if
+	// they said so.
+	Says string `json:"says,omitempty"`
 	// Against says that it was brought against a change, to show what is wrong there.
 	Against bool `json:"against,omitempty"`
 	// Tests is how many tests a change has to pass, and the rest is what is different
@@ -78,6 +81,8 @@ const fakeWaits = "waits"
 type TriedFake struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
+	// Wrong is what is wrong with it, in the words of whoever wrote it, if they said so.
+	Wrong string `json:"wrong,omitempty"`
 	// Patch is the sha256 of its patch, as on the version's card.
 	Patch string `json:"patch"`
 	// Then is what the version it was written for made of it, and Now, if it got past
@@ -117,7 +122,7 @@ func (d *Desk) History(ctx context.Context, as Client, problemID, task string) (
 		if _, err := as.Get(ctx, spec.Path); err != nil {
 			return History{}, err
 		}
-		v := Version{Spec: id, At: bornAt(spec), Writer: str(spec.Data, "writer"), Agent: str(spec.Data, "agent"), Model: str(spec.Data, "model"), Against: str(spec.Data, "against") != ""}
+		v := Version{Spec: id, At: bornAt(spec), Writer: str(spec.Data, "writer"), Agent: str(spec.Data, "agent"), Model: str(spec.Data, "model"), Says: str(spec.Data, "says"), Against: str(spec.Data, "against") != ""}
 		if cs := b.cards[id]; len(cs) > 0 {
 			if _, err := as.Get(ctx, "cards/"+cs[0].id); err != nil {
 				return History{}, err
@@ -176,7 +181,7 @@ func (b *board) attacksOn(ctx context.Context, as Client, spec string, later []d
 		}
 		is := Tried{Attack: rec.ID, Agent: rec.Assistant, Model: rec.Model, At: bornAt(doc), Note: atk.Note, Flags: atk.Flags, Fakes: []TriedFake{}}
 		for _, f := range atk.Fakes {
-			is.Fakes = append(is.Fakes, b.becomes(TriedFake{Name: f.Name, Kind: f.Kind, Patch: patchHash(f)}, spec, later))
+			is.Fakes = append(is.Fakes, b.becomes(TriedFake{Name: f.Name, Kind: f.Kind, Wrong: f.Wrong, Patch: patchHash(f)}, spec, later))
 		}
 		out = append(out, is)
 	}

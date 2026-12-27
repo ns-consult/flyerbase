@@ -71,7 +71,7 @@ func TestDeskWrite(t *testing.T) {
 		"You hold task t2 of problem pilot, to write its tests. Your lease lapses at " + localTime(w.clock().Add(5*time.Minute)) + " without a heartbeat, and ends at " + localTime(w.clock().Add(2*time.Hour)) + " whatever happens.\n",
 		"\nsquare it\uFFFD[2J\n", "\n" + desk.WriteThen + "\n", "\n  flyerbase desk heartbeat -task t2 -keep" + config + "\n",
 		"\n  flyerbase problems pin -spec DIR/task.yaml\n", "\n  flyerbase problems spec-check -spec DIR/task.yaml -base origin/main\n",
-		"\n  flyerbase desk publish -problem pilot -spec DIR/task.yaml" + config + "\n",
+		"\n  flyerbase desk publish -problem pilot -spec DIR/task.yaml -says 'WHAT IS NEW IN THEM'" + config + "\n",
 		"\n  flyerbase desk release -task t2 -parts PARTS.yaml -note WHY" + config + "\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -102,7 +102,7 @@ func TestDeskWrite(t *testing.T) {
 		"\n  flyerbase problems spec-check -spec " + spec + " -base origin/beta -fake " + filepath.Join(fakes, "stub.diff") + " -fake " + filepath.Join(fakes, "stub-2.diff") + "\n",
 		"\n  flyerbase problems check -spec " + spec + " -base origin/beta -patch RIGHT.diff\n",
 		"\n  flyerbase problems weak-spots -spec " + spec + " -base origin/beta -fix RIGHT.diff -mistakes\n",
-		"\n  flyerbase desk publish -problem again -spec " + spec + "" + config + "\n",
+		"\n  flyerbase desk publish -problem again -spec " + spec + " -says 'WHAT IS NEW IN THEM'" + config + "\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("tests that need another version, with -dir, lack %q:\n%s", want, out)

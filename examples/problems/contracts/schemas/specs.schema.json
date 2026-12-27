@@ -47,6 +47,11 @@
       "type": "string",
       "maxLength": 200
     },
+    "says": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "What this version checks that the one before didn't, in one line by whoever wrote it, for people who don't read tests."
+    },
     "against": {
       "type": "string",
       "description": "The hand-in that it was written against: an agent that read its change brought this version with an objection, to show what is wrong with it. It is one of the task's own versions only once it is locked."

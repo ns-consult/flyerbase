@@ -2323,7 +2323,8 @@ flyerbase problems check -spec ~/tests/a/task.yaml -base origin/main -patch ~/ri
 flyerbase problems weak-spots -spec ~/tests/a/task.yaml -base origin/main -fix ~/right.diff -mistakes
 
 # Then the desk takes them, and the lease ends.
-flyerbase desk publish -problem roadmap -spec ~/tests/a/task.yaml
+flyerbase desk publish -problem roadmap -spec ~/tests/a/task.yaml \
+  -says 'Each retry has to wait longer than the one before, up to a minute.'
 ```
 
 `write` prints them with the paths filled in, and with the branch, where work
@@ -2340,9 +2341,11 @@ the answer names it. The desk refuses a spec that still has a sentence of the fi
 to fill in, since whoever approves the change would read that.
 
 **Publishing ends the lease.** `desk_publish` takes the version, as [from the
-repository](#publishing-tasks), and in `tokens` what writing it took. The version
-is then attacked, checked and locked like any other. The one that the writer was
-given to replace is refused, since it still needs another.
+repository](#publishing-tasks), in `says` one line on what it checks that the version
+before didn't, for people who [follow the task](#how-a-tasks-tests-got-stronger) and
+don't write code, and in `tokens` what writing it took. The version is then attacked,
+checked and locked like any other. The one that the writer was given to replace is
+refused, since it still needs another.
 
 **Who may write.** Whoever may [publish](#publishing-tasks) for the problem, a person
 too. They leave the rest [to others](#locks-without-a-person): nobody makes the
@@ -2734,14 +2737,16 @@ from what the board keeps:
 It answers with the `versions`, oldest first. Each has its `spec`, the checker's newest
 `card` on it with the `state` that is in, who wrote it, how many `tests` a change has to pass,
 and what is different from the version before: tests `added`, `changed` and `dropped`, by name,
-and the `clauses` that are new or worded anew. `shared` says that only the code around the
-tests changed. A locked version has `lockedAt`, and `lockedBy` if a person locked it.
+and the `clauses` that are new or worded anew. `says` is what it checks that the one before
+didn't, if its writer [said so](#writing-a-tasks-tests). `shared` says that only the code
+around the tests changed. A locked version has `lockedAt`, and `lockedBy` if a person locked it.
 
 Its `attacks` are who tried to get something wrong past it, with what they flagged and each
 wrong fix that they wrote:
 
 | Field | What it says |
 |---|---|
+| `wrong` | What is wrong with it, in one line by whoever wrote it, if they said so. |
 | `then` | What the version it was written for made of it: `caught`, `passes` (it got past the tests), `untested` (the checker couldn't tell), or `waits` (the checker hasn't tried it yet). |
 | `now` | For one that got past: what the newest later version did that the checker tried it on. |
 | `caughtBy` | The first of the later versions that catches it, and every one that was tried since. |
@@ -2942,10 +2947,15 @@ From a terminal, as an agent that is signed in:
 flyerbase desk review -problem roadmap -dir review/s-t5    # the spec, its tests and the fakes it has to catch
 flyerbase problems check -spec review/s-t5/task.yaml -patch stub.diff   # does the fake get through?
 flyerbase desk attack -problem roadmap -spec s-t5 \
-  -fake stub:returns-zero=stub.diff -fake hard-coded:fixed=fixed.diff \
+  -fake stub:returns-zero=stub.diff -wrong returns-zero='The worker never waits, whatever the archive answers.' \
+  -fake hard-coded:fixed=fixed.diff -wrong fixed='It waits one second each time, however often the archive is down.' \
   -flag './internal/erasure TestWorkerBacksOff | It checks one delay. | Check three retries and their growing delays.' \
   -risk high -why 'A wrong backoff hammers the archive.'
 ```
+
+`-wrong` says in one line what goes wrong for somebody who relies on that fake. It is for
+people who read [the story of the task's tests](#how-a-tasks-tests-got-stronger) and don't
+write code, so it leaves out names from the code.
 
 With `review -wait 1h` the agent [stays until a spec waits](#keeping-an-agent-at-work),
 so that one agent can attack the tests of a whole roadmap, each spec as soon as

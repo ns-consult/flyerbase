@@ -89,6 +89,8 @@ func TestAttackValidate(t *testing.T) {
 		{"no patch", func(a *Attack) { a.Fakes[0].Patch = " \n" }, "has no patch"},
 		{"big patch", func(a *Attack) { a.Fakes[0].Patch = strings.Repeat("x", MaxFakeBytes+1) }, "bytes; the most"},
 		{"binary patch", func(a *Attack) { a.Fakes[0].Patch = "diff \xff\xfe" }, "isn't UTF-8"},
+		{"wrong in two lines", func(a *Attack) { a.Fakes[0].Wrong = "One.\nTwo." }, "what is wrong with fake stub has a line break"},
+		{"long wrong", func(a *Attack) { a.Fakes[0].Wrong = strings.Repeat("w", maxFakeWrong+1) }, "what is wrong with fake stub has 301 characters"},
 		{"too many flags", func(a *Attack) {
 			for range MaxFlags {
 				a.Flags = append(a.Flags, a.Flags[0])
@@ -165,6 +167,7 @@ func TestAttackFit(t *testing.T) {
 		{Subject: "./calc TestAdd", Why: "It is weak.", Fix: "\x00"},
 		{Subject: long, Why: long, Fix: "Check more."},
 	}
+	a.Fakes = append(a.Fakes, AttackFake{Name: "two", Kind: FakeOther, Wrong: " It loses\nthe sign.", Patch: "p"}, AttackFake{Name: "three", Kind: FakeOther, Wrong: long, Patch: "p"})
 	a.Risk = &AttackRisk{Level: RiskHigh, Why: "It moves\nmoney."}
 	a.Note = "One.\nTwo." + long
 	given := *a.Risk
@@ -178,6 +181,9 @@ func TestAttackFit(t *testing.T) {
 	}
 	if *b.Risk != (AttackRisk{Level: RiskHigh, Why: "It moves money."}) || *a.Risk != given || len(a.Flags) != 5 {
 		t.Errorf("risk %+v; the attack given is now %+v", b.Risk, a)
+	}
+	if b.Fakes[0].Wrong != "" || b.Fakes[1].Wrong != "It loses the sign." || b.Fakes[2].Wrong != strings.Repeat("é", maxFakeWrong-1)+"…" || a.Fakes[2].Wrong != long {
+		t.Errorf("what is wrong with the fakes: %+v", b.Fakes)
 	}
 	if !strings.HasPrefix(b.Note, "One. Two.é") || len([]rune(b.Note)) != maxAttackNote {
 		t.Errorf("note %q", b.Note)

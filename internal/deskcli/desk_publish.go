@@ -50,7 +50,9 @@ type publishing struct {
 	call func(tool string, in, out any) error
 	// named says that the person named the tasks, one by one.
 	named bool
-	// tokens is what it took to write the one version that is sent.
+	// says is what the one version that is sent says about itself, and tokens what
+	// it took to write it.
+	says   string
 	tokens int64
 	calls  int
 	out    publishedTasks
@@ -93,7 +95,7 @@ func (p *publishing) task(v taskVersion) {
 	}
 	if v.body != "" {
 		var done desk.Published
-		if p.send(v.task, desk.ToolPublish, desk.PublishIn{Problem: p.out.Problem, Spec: v.body, Files: v.files, Tokens: p.tokens}, &done) {
+		if p.send(v.task, desk.ToolPublish, desk.PublishIn{Problem: p.out.Problem, Spec: v.body, Files: v.files, Says: p.says, Tokens: p.tokens}, &done) {
 			p.out.Published = append(p.out.Published, done)
 		}
 	}
@@ -109,6 +111,7 @@ func (d *deskCLI) publish(args []string) error {
 	problem := set.String("problem", "", "the problem")
 	repo := set.String("repo", "", "the repository that has the problem's tasks (default .)")
 	specFile := set.String("spec", "", "publish this spec file and its tests, wherever they are, instead of what the repository has")
+	says := set.String("says", "", "with -spec, one line without names from the code on what these tests check that the version before didn't, for people who follow the problem")
 	tokens := set.Int64("tokens", 0, "with -spec, the tokens you have spent on writing it, by your own count, unless this can count them itself")
 	as := actingFlags(set, "publish")
 	ifOpen := set.Bool("if-open", false, "say so and change nothing, instead of failing, while the problem isn't open on the desk")
@@ -122,6 +125,8 @@ func (d *deskCLI) publish(args []string) error {
 		return errors.New("-spec names the one version to publish: leave out -repo and the tasks")
 	case *tokens != 0 && *specFile == "":
 		return errors.New("-tokens is what one version took you: name its spec file with -spec")
+	case *says != "" && *specFile == "":
+		return errors.New("-says is about one version: name its spec file with -spec")
 	}
 	if err := as.check(); err != nil {
 		return err
@@ -144,8 +149,17 @@ func (d *deskCLI) publish(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	p := publishing{named: set.NArg() > 0 || *specFile != "", out: publishedTasks{Problem: *problem, Published: []desk.Published{}}}
-	if p.call, err = d.caller(ctx, as, config); err != nil {
+	p := publishing{named: set.NArg() > 0 || *specFile != "", says: *says, out: publishedTasks{Problem: *problem, Published: []desk.Published{}}}
+	call, err := d.caller(ctx, as, config)
+	if err != nil {
+		return err
+	}
+	p.call = func(tool string, in, out any) error {
+		err := call(tool, in, out)
+		if v, ok := in.(desk.PublishIn); ok && strings.Contains(refusal(err), `additional properties ["says"]`) { // an older desk
+			v.Says = ""
+			err = call(tool, v, out)
+		}
 		return err
 	}
 	if *specFile != "" {

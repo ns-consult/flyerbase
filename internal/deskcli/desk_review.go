@@ -99,7 +99,7 @@ func (d *deskCLI) tookReview(o desk.ReviewOut, dir, config string, says bool) er
 		_, _ = fmt.Fprintf(d.stdout, "The %d %s in %s got past earlier versions of the spec. The checker tries %s again by itself, so write others.\n",
 			len(earlier), plural(len(earlier), "fake", "fakes"), filepath.Dir(earlier[0]), plural(len(earlier), "it", "them"))
 	}
-	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake hard-coded:knows-the-answers=answers.diff -fake stub:returns-nothing=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY%s\n",
+	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake hard-coded:knows-the-answers=answers.diff -wrong knows-the-answers='WHAT IS WRONG WITH IT' -fake stub:returns-nothing=stub.diff -wrong returns-nothing='WHAT IS WRONG WITH IT' -flag 'TEST | WHY | FIX' -risk low -why WHY%s\n",
 		printable(r.Problem, false), printable(r.Spec, false), config)
 	return err
 }
@@ -164,6 +164,15 @@ func (d *deskCLI) attack(args []string) error {
 	note := set.String("note", "", "anything else worth knowing about the tests")
 	tokens := set.Int64("tokens", 0, "the tokens that you have spent on it, by your own count, unless this can count them itself")
 	var atk problems.Attack
+	wrong := map[string]string{}
+	set.Func("wrong", "what is wrong with one of the fakes as NAME=TEXT, one line without names from the code on what goes wrong for somebody who relies on it (repeatable)", func(s string) error {
+		name, text, ok := strings.Cut(s, "=")
+		if !ok || name == "" || strings.TrimSpace(text) == "" {
+			return fmt.Errorf("want NAME=TEXT, not %q", s)
+		}
+		wrong[name] = strings.TrimSpace(text)
+		return nil
+	})
 	set.Func("fake", "a fake as [KIND:]NAME=FILE, its patch a git diff in FILE; KIND is hard-coded, special-case, stub or other (repeatable)", func(s string) error {
 		f, err := fakeFlag(s)
 		atk.Fakes = append(atk.Fakes, f)
@@ -203,6 +212,15 @@ func (d *deskCLI) attack(args []string) error {
 		atk.Flags = append(in.Flags, atk.Flags...)
 		atk.Risk, atk.Note = in.Risk, in.Note
 	}
+	for i, f := range atk.Fakes {
+		if text, ok := wrong[f.Name]; ok {
+			atk.Fakes[i].Wrong = text
+			delete(wrong, f.Name)
+		}
+	}
+	if len(wrong) > 0 {
+		return fmt.Errorf("-wrong names %s, and no fake of this attack has that name", strings.Join(sortedKeys(wrong), ", "))
+	}
 	if *risk != "" {
 		atk.Risk = &problems.AttackRisk{Level: *risk, Why: *why}
 	}
@@ -222,7 +240,14 @@ func (d *deskCLI) attack(args []string) error {
 	var rec problems.AttackRecord
 	in := desk.AttackIn{Problem: *problem, Spec: *spec, Fakes: atk.Fakes, Flags: atk.Flags, Risk: atk.Risk, Note: atk.Note, Tokens: d.tookInAll(path, onAttack(*spec), *tokens)}
 	err = d.callDesk(ctx, path, "", desk.ToolAttack, in, &rec)
-	if in.Tokens > 0 && strings.Contains(refusal(err), `additional properties ["tokens"]`) { // an older desk
+	if strings.Contains(refusal(err), `additional properties ["wrong"]`) { // an older desk
+		in.Fakes = slices.Clone(in.Fakes)
+		for i := range in.Fakes {
+			in.Fakes[i].Wrong = ""
+		}
+		err = d.callDesk(ctx, path, "", desk.ToolAttack, in, &rec)
+	}
+	if in.Tokens > 0 && strings.Contains(refusal(err), `additional properties ["tokens"]`) { // one from before that
 		in.Tokens = 0
 		err = d.callDesk(ctx, path, "", desk.ToolAttack, in, &rec)
 	}
