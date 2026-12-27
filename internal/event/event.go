@@ -94,7 +94,8 @@ const (
 	TaskDispatched = TypePrefix + "task.v1.dispatched"
 	// ConfigUpdated: a new revision of a flag set (internal/config).
 	ConfigUpdated = TypePrefix + "config.v1.updated"
-	// HostingReleased: a hosting channel now serves a release (internal/hosting).
+	// HostingReleased: a hosting channel now serves a release, for good or until
+	// the end that the event gives it (internal/hosting).
 	HostingReleased = TypePrefix + "hosting.v1.released"
 	// HostingRemoved: a hosting channel was taken down (internal/hosting).
 	HostingRemoved = TypePrefix + "hosting.v1.removed"
