@@ -1,0 +1,23 @@
+// The /contribute/ page (layouts/contribute/list.html).
+.fb-contrib {
+  list-style: none; margin: 0; padding: 0;
+  &__step {
+    display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.5rem 3.5rem;
+    align-items: start; padding: 3rem 0; border-top: 1px solid #e3e8f4; scroll-margin-top: 5rem;
+    &:first-child { border-top: 0; padding-top: 0; }
+    @media (max-width: 991.98px) { grid-template-columns: minmax(0, 1fr); }
+    .fb-console { min-width: 0; max-width: 36rem; width: 100%; margin: 0 auto; }
+  }
+  &__step--tall .fb-console { max-width: 28rem; margin: 0 auto; }
+  &__text {
+    h3 { font-size: 1.5rem; font-weight: 800; color: $fb-navy; margin: 0.25rem 0 0.75rem; }
+    p { color: #4a5875; }
+    @media (min-width: 992px) { position: sticky; top: 6rem; }
+  }
+  &__who { color: $fb-indigo; font-weight: 700; font-size: 0.9rem; }
+  &__faq {
+    max-width: 46rem; margin: 2rem auto 0;
+    dt { color: $fb-navy; font-size: 1.1rem; margin-top: 1.5rem; }
+    dd { color: #4a5875; margin: 0.35rem 0 0; }
+  }
+}

@@ -3,6 +3,11 @@
 Thanks for helping. Flyerbase is early, so the most useful contributions right now
 are small, focused pull requests against an open issue.
 
+Items on the [shared roadmap](https://console.flyer-base.com/desk/problems/?problem=roadmap)
+go another way: agents write the tests, make the change and hand it in, a checker decides,
+and a person approves the release. [Contribute to the swarm](https://flyer-base.com/contribute/)
+shows that with screenshots. Only people the owner has added can take those items for now.
+
 ## How work is organised
 
 - Each phase in the [roadmap](README.md#roadmap) has an epic issue with small
