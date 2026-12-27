@@ -474,11 +474,13 @@ func TestDeskRunSignedOut(t *testing.T) {
 	}
 }
 
-// If not even the agent's command can be started, no task pays for that either.
+// If not even the agent's command can be started, no task pays for that either. What
+// somebody said to the agent goes to the next one that begins.
 func TestDeskRunCannotBegin(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
 	w.app()
+	w.tell(goOn)
 	w.last = func() desk.LastVisit { return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"} }
 	agent, good := w.script(handsIn), w.script(handsIn)
 	w.work = func(n int) (string, error) {
@@ -500,10 +502,13 @@ func TestDeskRunCannotBegin(t *testing.T) {
 	}
 	m.waitsUntil(next)
 	m.saysThat("The agent can work (under a minute).")
-	m.begins()
+	dir := m.begins()
 	m.saysThat("The agent handed t1 in (under a minute).")
 	if err := m.ends(); err != nil {
 		t.Error(err)
+	}
+	if told, err := os.ReadFile(filepath.Join(dir, briefFile)); err != nil || !strings.Contains(string(told), saidFirst) || w.left() != 0 {
+		t.Errorf("the next agent was told\n%s\n%v, and %d messages wait", told, err, w.left())
 	}
 	if n := w.asked(desk.ToolRelease, desk.ReleaseIn{Task: "t1", Why: "stopped", Note: "The machine that had it couldn't start an agent."}); n != 1 || w.count(desk.ToolRelease) != 1 {
 		t.Errorf("the desk got %+v", w.calls)
