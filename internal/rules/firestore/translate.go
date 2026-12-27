@@ -335,10 +335,10 @@ func (t *translator) emitAll() string {
 				continue
 			}
 			id := fmt.Sprintf("fs-L%d-%s", a.Line, et.Name)
-			if n := ids[id]; n > 0 {
-				id = fmt.Sprintf("%s-%d", id, n+1)
-			}
 			ids[id]++
+			if n := ids[id]; n > 1 {
+				id = fmt.Sprintf("%s-%d", id, n)
+			}
 			fmt.Fprintf(&b, "\n// %s:%d (match /%s): %s\n", src, a.Line, r.tmpl, a.Src)
 			fmt.Fprintf(&b, "@id(%s)\npermit (\n  principal,\n  action in [%s],\n  resource is %s\n)", cedarString(id), strings.Join(actList, ", "), et.Name)
 			if cond != "true" {

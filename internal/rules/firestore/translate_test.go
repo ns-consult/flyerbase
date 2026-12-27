@@ -225,3 +225,33 @@ service cloud.firestore {
 		}
 	}
 }
+
+// Statements on one line share the line and type their policies' ids are
+// made of, and are numbered from the second on.
+func TestAllowsOnOneLine(t *testing.T) {
+	res, err := Translate(`rules_version = '2';
+service cloud.firestore { match /databases/{database}/documents { match /posts/{id} {
+  allow get; allow list: if request.auth != null; allow create: if request.resource.data.title is string; allow delete: if request.auth.uid == "root";
+  allow update: if false || request.auth != null;
+} match /notes/{id} { allow get; allow list; allow delete; } } }`, DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, l := range strings.Split(res.Policies, "\n") {
+		if id, ok := strings.CutPrefix(l, `@id("fs-L`); ok {
+			ids = append(ids, strings.TrimSuffix(id, `")`))
+		}
+	}
+	want := "3-Posts 3-Posts-2 3-Posts-3 3-Posts-4 4-Posts 5-Notes 5-Notes-2 5-Notes-3"
+	if got := strings.Join(ids, " "); got != want {
+		t.Errorf("ids %s, want %s", got, want)
+	}
+	dir := t.TempDir()
+	if err := res.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rules.LoadDir(dir); err != nil {
+		t.Fatalf("translated ruleset does not load: %v\n%s", err, res.Policies)
+	}
+}
