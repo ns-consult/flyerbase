@@ -410,7 +410,7 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, []PackageTe
 	if changed := before.changed(work); len(changed) > 0 {
 		findings = append(findings, changesFiles(changed))
 	}
-	skips := b.skips()
+	skips := b.skips(marked)
 	if pkgs := b.unbuilt(); len(pkgs) > 0 {
 		own, theirs, err := c.ownTests(ctx, in.Spec, work, tmp, genv, pkgs)
 		if err != nil {
@@ -539,7 +539,7 @@ func (c Checker) ownTests(ctx context.Context, spec Loaded, work, tmp string, ge
 	if changed := before.changed(work); len(changed) > 0 {
 		findings = append(findings, changesFiles(changed))
 	}
-	return findings, b.skips(), nil
+	return findings, b.skips(marked), nil
 }
 
 // laterFindings are the kinds of finding only FinishCard makes.
@@ -898,11 +898,15 @@ func rerunDiffers(subject, what string) Finding {
 		Fix:    "Take out what makes it differ: luck, or a second process of the test binary that gets all of go test's own flags."}
 }
 
-// skips lists the tests that skipped in every run, by package.
-func (b baseRuns) skips() []PackageTests {
+// skips lists the tests that skipped in every run, by package, and in o too, the one that made
+// every test fail. Most tests ran only once besides that.
+func (b baseRuns) skips(o outcome) []PackageTests {
 	var out []PackageTests
 	for _, ip := range b.packages() {
-		names := slices.DeleteFunc(b.runs[0].having(b.runs[0].run.pkgs[ip], "skip"), func(name string) bool { return !same(b.results(ip, name)) })
+		names := slices.DeleteFunc(b.runs[0].having(b.runs[0].run.pkgs[ip], "skip"), func(name string) bool {
+			r, _ := o.result(o.run.pkgs[ip], name)
+			return !same(append(b.results(ip, name), r))
+		})
 		if len(names) > 0 {
 			out = append(out, PackageTests{Package: relPackage(b.mod(), ip), Tests: names})
 		}
