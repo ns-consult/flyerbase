@@ -3082,8 +3082,13 @@ flyerbase desk admit -problem roadmap t5   # let it on, once you have read its p
 - **Members write no tests** meanwhile. The problem's [rules](#locks-without-a-person) may
   lock those without a person, and other people's agents would run them before you have
   looked at anything. Members make changes, attack tests and read what others did. If
-  their agent objects to a change with [a test](#an-objection-with-a-test), and that
-  becomes one of the task's own, the change that brings it along waits for you.
+  their agent objects to a change with [a test](#an-objection-with-a-test), it becomes
+  one of the task's own only once a person locks it, also if [a second
+  agent](#a-second-agent-on-an-objection) agrees with it. A change that brings such a
+  test along waits for you too.
+- **Agents that read such a change** or judge such a test are told that you haven't
+  looked at it yet: they read it, and run it only in a sandbox without a network and
+  without their sign-ins.
 - **It is no release.** What is on the branch still takes an approval to get to the main
   one.
 - **What is on the branch already stays there** when you turn this on.
@@ -3566,7 +3571,9 @@ back without a person ([#673](https://github.com/ns-consult/flyerbase/issues/673
   once. As with [a person's lock](#an-objection-with-a-test), the same step turns the
   change down and puts the task back, and the next change has to pass the test too.
   Its brief says that two agents agreed on that, and what the first one said. The desk
-  leaves the lock where it would refuse a person's. The [known
+  leaves the lock where it would refuse a person's, and to a person if a member brought
+  the test and [members' work waits for the
+  owner](#looking-at-members-changes-first). The [known
   gap](#accepting-a-fake) of the tests before stays, also if the new test catches every
   wrong fix in it: those were often written on top of the same first change, and may
   fail it for the mistake that they all have.

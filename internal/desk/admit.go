@@ -50,6 +50,18 @@ func (b *board) hold(p problem, ts TaskStatus) *Hold {
 	return &h
 }
 
+// unseenTests says that a member wrote a version of a task's tests, on a problem whose
+// owner looks at what members do before it reaches other people's agents. Then no rule
+// makes them the task's own: a person's lock does.
+func (p problem) unseenTests(spec dataapi.Doc) bool {
+	w := str(spec.Data, "writer")
+	return p.holdMembers && w != "" && w != p.owner
+}
+
+// onlyRead tells an agent what to do with something of a member's that the problem's
+// owner has yet to look at. The agent's machine may have a network, and sign-ins on it.
+const onlyRead = "a member did, and the problem's owner hasn't looked at it yet. So read it, and run it only in a sandbox that has no network and can't read your sign-ins. Without one, don't run it, and say so"
+
 // admissions are the yeses of a problem's owner to members' changes, by the hand-in's id.
 func (d *Desk) admissions(ctx context.Context, problemID string) (map[string]*Approved, error) {
 	docs, err := d.byProblem(ctx, "admissions", problemID)
@@ -78,6 +90,9 @@ func toAdmit(ts TaskStatus, p problem) []Attention {
 	a.ReadFirst, a.Coverage = ts.verdict.toReview(pull)
 	if rs := ts.read(); len(rs) > 0 && rs[0].Objects {
 		a.Detail += " An agent that read it objects: " + clip(rs[0].Says)
+		if r := rs[0]; r.shown() {
+			a.Fix += fmt.Sprintf(". If the task asks for what the agent's tests check, which flyerbase desk card -card %s shows, lock those instead, which turns the change down as well", r.Test.Card)
+		}
 	}
 	return []Attention{a}
 }

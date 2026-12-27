@@ -247,3 +247,55 @@ func TestHeldMembersWriteNoTests(t *testing.T) {
 		t.Errorf("the desk takes alice's tests: %v", err)
 	}
 }
+
+// Tests that a member's agent brought against a change don't become the task's own
+// because a second agent agrees with them: the next agent on the task would run them
+// before the owner has looked at anything. A person's lock on them works as ever.
+func TestMembersTestsWaitForAPerson(t *testing.T) {
+	w := itemWorld(t)
+	w.write(olivia, update("problems/auto", map[string]any{"branch": "beta", "holdMembers": true}))
+	w.closed("a0", "a2")
+	w.locked("a1", "one")
+	gemini := oliviasGemini.assistant()
+	id := w.finished(alicesOpus.claims(), alicesOpus.caller(), "a1", seventh)
+	r, err := w.desk.ReadNext(context.Background(), as(w.url, bobsClaude), codex, "auto")
+	if err != nil || strings.Count(r.Render(), "\nWho made it, or some of its tests: "+onlyRead+"\n") != 1 {
+		t.Fatalf("bob's agent reads, %v:\n%s", err, r.Render())
+	}
+	spec := w.founds(codex, id, objecting("a1", "one", "TestSeven")).Test.Spec
+	card := w.triedOn("a1", spec, nil)
+	text := w.toJudge(gemini, spec, 1).Render()
+	for _, line := range []string{"Who made it, or some of its tests: " + onlyRead, "Who brought them: " + onlyRead + ". If you agree with them, the change stays until a person locks them"} {
+		if strings.Count(text, "\n"+line+"\n") != 1 {
+			t.Fatalf("no line %q in\n%s", line, text)
+		}
+	}
+	if out := w.judges(gemini, spec, Judged{Agrees: true, Says: "Right."}); out.SentBack {
+		t.Fatalf("the change went back: %s", mustJSON(t, out))
+	}
+	if n := w.byRules(); n != 0 {
+		t.Fatalf("the rules lock %d", n)
+	}
+	ts := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", nil), "a1")
+	if ts.State != StateVerified || reasons(ts) != NeedsLook || !strings.Contains(ts.Attention[0].Fix, "flyerbase desk card -card "+card+" shows, lock those instead") {
+		t.Fatalf("a1 is %s", mustJSON(t, ts))
+	}
+	if out, err := w.yes(as(w.url, asOlivia), card); err != nil || len(out.TurnedDown) != 1 {
+		t.Fatalf("olivia locks them: %+v, %v", out, err)
+	}
+}
+
+// What the owner's own agents and the house brought doesn't wait, and nothing does on
+// a problem that doesn't hold members' work.
+func TestUnseenTests(t *testing.T) {
+	for _, c := range []struct {
+		holds  bool
+		writer string
+		want   bool
+	}{{true, "bob", true}, {true, "olivia", false}, {true, "", false}, {false, "bob", false}} {
+		p := problem{owner: "olivia", holdMembers: c.holds}
+		if got := p.unseenTests(dataapi.Doc{Data: map[string]any{"writer": c.writer}}); got != c.want {
+			t.Errorf("holds %v, by %q: %v", c.holds, c.writer, got)
+		}
+	}
+}
