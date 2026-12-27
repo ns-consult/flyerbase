@@ -116,6 +116,16 @@ func (k *keeper) stays(ctx context.Context, e entry) (why string, broke []string
 	case busy: // GitHub says when that is through, since a person's push started it
 		return "waits for the CI on its own pull request", nil, nil
 	case again:
+		p, err := k.gh.pull(ctx, e.pull)
+		if err != nil {
+			return "", nil, err
+		}
+		if p.Head.SHA != e.Head {
+			// The CI has one run for a pull request at a time. A second try here would
+			// cancel the first one of the newer commit, and nothing starts that again.
+			broke, err := k.gh.failed(ctx, r)
+			return "Its pull request has a newer commit by now. This one failed the CI: " + some(broke) + ".", broke, err
+		}
 		if err := k.gh.retry(ctx, r); err != nil {
 			k.say("%s failed the CI on its own pull request, which can't try again: %v. So it is tested with the others.", upper(e.String()), err)
 			return "", nil, nil
