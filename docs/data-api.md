@@ -272,13 +272,17 @@ may list collections, and anyone else gets 403.
 
 ## From a terminal
 
-`flyerbase data` prints documents without a program around it:
+`flyerbase data` prints and changes documents without a program around it:
 
 ```sh
 export FLYERBASE_DATA_URL=https://data.example.com
-flyerbase data get -token-file token.txt posts/p1
-flyerbase data list -token-file token.txt posts -where 'published == true' -order-by 'title desc' -limit 10
-flyerbase data watch -token-file token.txt posts -where 'published == true'
+export FLYERBASE_TOKEN=$(cat token.txt)
+flyerbase data get posts/p1
+flyerbase data list posts -where 'published == true' -order-by 'title desc' -limit 10
+flyerbase data watch posts -where 'published == true'
+flyerbase data set posts/p1 '{"title": "Hello", "likes": 2}'
+flyerbase data update posts/p1 '{"likes": 3}'
+flyerbase data delete posts/p1
 ```
 
 `get` prints a document's fields as JSON. `list` prints a line for each document
@@ -289,12 +293,18 @@ another program to read. Control characters and the marks that turn the directio
 text around come out as JSON escapes, such as `\u009b`, so that a document can't change
 what your terminal shows. Flags can stand before or after the path.
 
+`set` writes a whole document, and creates it if it isn't there. `update` changes only
+the fields that you name: one that holds an object is replaced as a whole, not merged.
+Both print the document's new version, `posts/p1 is at version 1234`. `delete` deletes a
+document. `update` and `delete` fail if it isn't there. With `-json` all three print the
+API's answer.
+
 - **Who asks.** The token is in the file that `-token-file` names, else in
   `$FLYERBASE_TOKEN`. Without either, the request goes out without one. The commands
-  print what the rules let the token's owner see, so they also show whether your rules do
-  what you meant. The token goes to the API's address and nowhere else, also when that
-  address points to another one, and is never printed. No flag takes the token itself,
-  since other programs on the computer could see it there.
+  print and change what the rules let the token's owner see and change, so they also show
+  whether your rules do what you meant. The token goes to the API's address and nowhere
+  else, also when that address points to another one, and is never printed. No flag takes
+  the token itself, since other programs on the computer could see it there.
 - **Where.** `-url`, else `$FLYERBASE_DATA_URL`, else `http://localhost:8080`.
 - **Filters.** `-where 'FIELD OP VALUE'` takes a field path and an operator as in
   [Queries](#queries), and a value in JSON, with spaces between the three:
@@ -304,13 +314,20 @@ what your terminal shows. Flags can stand before or after the path.
 - **Order.** `-order-by 'FIELD'`, `'FIELD asc'` or `'FIELD desc'`, the first one first.
 - **How many.** `-limit N` prints the first N documents. Without it, `list` prints them
   all. It asks for at most 100 at a time, because rules can cap a page.
+- **What to write.** `set` and `update` take one JSON object: after the path, from a file
+  with `-file post.json`, or from the standard input with `-file -`. In a shell it goes in
+  single quotes. Numbers reach the API as you typed them.
+- **Not over somebody else's change.** With `-if-version 1234`, `set`, `update` and `delete`
+  change the document only if it is still at version 1234 (`get -json` prints it). Else
+  nothing changes, and the error says which version it is at now, or that it "is gone".
+  With `-if-version 0`, `set` writes a document only if it isn't there yet.
 - **What goes wrong** is on the error output, and the exit status is 1. A missing document
-  "does not exist", and one that the rules keep from you, you "may not read". Both come
-  with the API's status and its own words. A query that makes no sense never reaches the
-  API. When a rule that would let you read documents can't be turned into a filter
-  (see `omittedRules` in [Queries](#queries)), `list` names it.
-
-The commands only read.
+  "does not exist", and one that the rules keep from you, you "may not read" or "may not
+  change". All come with the API's status and its own words. A query that makes no sense
+  never reaches the API, and neither does content that isn't a JSON object. When a rule that
+  would let you read documents can't be turned into a filter (see `omittedRules` in
+  [Queries](#queries)), `list` names it. A change is sent once. If the connection breaks off
+  before the answer, the error says that the document may have changed all the same.
 
 ### Watching from a terminal
 
