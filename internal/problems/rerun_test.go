@@ -409,6 +409,72 @@ func TestJudgeRerun(t *testing.T) {
 	}
 }
 
+// A test whose binary crashes has no result, nor do those after it, and the gates say why it
+// crashed. What is kept of its output begins with that.
+func TestCheckCrash(t *testing.T) {
+	t.Parallel()
+	f := shortFixture(t, fixtureTask(), nil)
+	const why = "fatal error: sync: unlock of unlocked mutex"
+	crash := func(does string) *Verdict {
+		t.Helper()
+		calc := strings.NewReplacer("package calc\n", "package calc\n\nimport \"sync\"\n", does, "new(sync.Mutex).Unlock()\n\t"+does).Replace(fixedCalc)
+		return f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": calc}))})
+	}
+	v := crash("return a + b")
+	if g := gate(t, v, GateMustPass); g.Passed || g.Detail != "./calc TestAdd reported no result, since the test binary crashed: "+why {
+		t.Errorf("a must-pass test crashes: %+v", g)
+	}
+	if len(v.Tests) != 1 || v.Tests[0].Result != "missing" || !strings.Contains(v.Tests[0].Output, why+"\n") {
+		t.Errorf("a must-pass test crashes: tests %+v", v.Tests)
+	}
+	v = crash("return a - b")
+	if g := gate(t, v, GateMustPass); !g.Passed {
+		t.Errorf("a test after it crashes: %+v", g)
+	}
+	if g := gate(t, v, GateKeepPassing); g.Passed || !strings.HasPrefix(g.Detail, "./calc: TestSub, ") ||
+		!strings.HasSuffix(g.Detail, " reported no result, so the test binary exited before they were done: "+why) {
+		t.Errorf("a test after it crashes: %+v", g)
+	}
+}
+
+// A check that never gets to its end has a verdict that fails, and it is for the same spec,
+// base and patch as any other. As a fake it says nothing about the tests.
+func TestUnfinished(t *testing.T) {
+	t.Parallel()
+	f := shortFixture(t, fixtureTask(), nil)
+	patch := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))
+	full := f.check(Input{Patch: patch, Runner: "sandbox"})
+	const why = "it ended the machine that its tests ran on"
+	v, err := Unfinished(f.spec, Resolved{Base: full.Base, Head: "head", Patch: patch}, "sandbox", why)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Passed || !v.Unfinished || len(v.Gates) != 1 || v.Gates[0] != (Gate{Name: GateMustPass, Detail: why}) || len(v.Tests) > 0 {
+		t.Errorf("the verdict is %+v", v)
+	}
+	if v.Task != full.Task || v.Problem != full.Problem || v.Base != full.Base || v.Head != "head" || v.Patch.SHA256 != full.Patch.SHA256 ||
+		v.Spec.SHA256 != full.Spec.SHA256 || !slices.Equal(v.Spec.Tests, full.Spec.Tests) || v.Runner.Kind != "sandbox" || v.Runner.Image != full.Runner.Image ||
+		v.Holdout != nil || v.Started.IsZero() || v.Finished.IsZero() || full.Unfinished {
+		t.Errorf("the verdict is\n%+v, a whole check's\n%+v", v, full)
+	}
+	fc, finding := (Fake{Name: "hungry"}).Judge(v)
+	if fc.Caught || !fc.Untested || fc.Detail != why || finding == nil || finding.Kind != FindFakeUntested || finding.Blocks ||
+		finding.Detail != "Fake hungry never got to the end of its check, so it doesn't test the tests: "+why+"." {
+		t.Errorf("as a fake: %+v, %+v", fc, finding)
+	}
+
+	pinned := f.spec
+	pinned.Spec.Tests.Holdout, pinned.Spec.Tests.Image = "a holdout", "an image"
+	if v, err = Unfinished(pinned, Resolved{}, "sandbox", why); err != nil || v.Holdout == nil || *v.Holdout != (HoldoutDigest{SHA256: "a holdout"}) ||
+		v.Runner != (Runner{Kind: "sandbox", Image: "an image"}) {
+		t.Errorf("with hidden tests and an image: %+v, %v", v, err)
+	}
+	pinned.Dir = t.TempDir()
+	if v, err = Unfinished(pinned, Resolved{}, "sandbox", why); err == nil {
+		t.Errorf("without its locked tests: %+v", v)
+	}
+}
+
 // A locked test may skip, since whoever wrote it put it there like that, and
 // a test of the same name on the base says nothing about it.
 func TestCheckLockedTestSkips(t *testing.T) {

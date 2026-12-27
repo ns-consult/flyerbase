@@ -754,7 +754,7 @@ func (o outcome) judgeMusts(spec Loaded, v *Verdict, alone *outcome) {
 			}
 			if r.Result != "pass" {
 				g.Passed = false
-				failed := fmt.Sprintf("%s %s %s%s", m.Package, name, o.describe(r.Result), when)
+				failed := fmt.Sprintf("%s %s %s%s", m.Package, name, o.describe(r), when)
 				if i == 0 && r.BuildError != "" {
 					failed += ": " + r.BuildError
 				}
@@ -786,6 +786,9 @@ func (o outcome) mustPass(pkg, name string) TestResult {
 	}
 	if t != nil && r.Result != "pass" {
 		r.Output = t.output.String()
+	}
+	if p != nil && r.Result == "missing" {
+		r.crash = p.crash()
 	}
 	return r
 }
@@ -902,7 +905,11 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 		}
 	}
 	if len(missing) > 0 {
-		return rel + ": " + strings.Join(missing, ", ") + " reported no result, so the test binary exited before they were done"
+		note := rel + ": " + strings.Join(missing, ", ") + " reported no result, so the test binary exited before they were done"
+		if why := p.crash(); why != "" {
+			note += ": " + why
+		}
+		return note
 	}
 	if p.result == "fail" && !anyFailed(p) {
 		return rel + " failed outside any test: " + strings.TrimSpace(p.output.String())
@@ -997,8 +1004,8 @@ func anyFailed(p *pkgRun) bool {
 	return false
 }
 
-func (o outcome) describe(result string) string {
-	switch result {
+func (o outcome) describe(r TestResult) string {
+	switch r.Result {
 	case "fail":
 		return "failed"
 	case "skip":
@@ -1007,9 +1014,11 @@ func (o outcome) describe(result string) string {
 		return "didn't build"
 	case "timeout":
 		return fmt.Sprintf("didn't finish within the %s timeout", o.timeout)
-	default:
-		return "reported no result: it doesn't exist, or the test binary exited before it was done"
 	}
+	if r.crash != "" {
+		return "reported no result, since the test binary crashed: " + r.crash
+	}
+	return "reported no result: it doesn't exist, or the test binary exited before it was done"
 }
 
 // outOfScope lists why each change the task doesn't allow is refused, but for

@@ -41,8 +41,9 @@ type pods struct {
 	mu     sync.Mutex
 	got    []*pod
 	answer func(phase string, status *int, res *response)
-	exec   func() *Exec // each one's executor, instead of one in a new directory
-	gone   func(*pod)   // called once one is released
+	exec   func() *Exec    // each one's executor, instead of one in a new directory
+	ends   func(*pod) bool // whether one goes away with the check that it has
+	gone   func(*pod)      // called once one is released
 }
 
 func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(), error) {
@@ -63,6 +64,9 @@ func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(),
 		}
 		pd.entries, pd.job = tarEntries(p.t, body)
 		pd.phase = pd.job.Phase
+		if p.ends != nil && p.ends(pd) {
+			panic(http.ErrAbortHandler)
+		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		rec := httptest.NewRecorder()
 		e.Handler().ServeHTTP(rec, r)
@@ -990,11 +994,16 @@ func TestSandboxDropsWhatWentWrong(t *testing.T) {
 	stopped, stop := context.WithCancel(t.Context())
 	stop()
 	for name, c := range map[string]struct {
-		ctx   context.Context
+		ctx context.Context
+		// ended is set for a hand-in that ended its pods, where one without it is to
+		// show that it did.
+		ended *goneError
 		stays bool
 	}{
-		"no pod":          {t.Context(), false},
-		"it was given up": {stopped, true},
+		"no pod":                               {t.Context(), nil, false},
+		"it was given up":                      {stopped, nil, true},
+		"no pod without the hand-in":           {t.Context(), &goneError{err: errors.New("EOF"), times: mostGone}, false},
+		"it was given up with the hand-in out": {stopped, &goneError{err: errors.New("EOF"), times: mostGone}, true},
 	} {
 		f, err := os.CreateTemp(t.TempDir(), "")
 		if err != nil {
@@ -1002,10 +1011,17 @@ func TestSandboxDropsWhatWentWrong(t *testing.T) {
 		}
 		s := &Sandbox{Pods: &noRoom{once: true}, Dir: t.TempDir()}
 		was, done := s.kept.keep(&compiled{file: f, commit: "before"})
-		done()
-		got, done := s.build(c.ctx, j.Spec, specBase{commit: "now"}, 2)
-		if got != was {
-			t.Errorf("%s: the check starts off with %+v, not with what there is", name, got)
+		if c.ended != nil {
+			why, err := s.blame(c.ctx, j.Spec, specBase{commit: "now", built: was}, c.ended)
+			if why != "" || !errors.Is(err, c.ended) {
+				t.Errorf("%s: %q %v", name, why, err)
+			}
+		} else {
+			done()
+			var got *compiled
+			if got, done = s.build(c.ctx, j.Spec, specBase{commit: "now"}, 2); got != was {
+				t.Errorf("%s: the check starts off with %+v, not with what there is", name, got)
+			}
 		}
 		if _, err := f.Stat(); err != nil {
 			t.Errorf("%s: closed while a check has it: %v", name, err)

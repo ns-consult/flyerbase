@@ -185,8 +185,9 @@ type FakeCheck struct {
 	ChangeID string `json:"changeId,omitempty"`
 	// Caught is true when a test caught the fake. Untested is true when no
 	// test had a say: a gate refused the fake before any ran, it doesn't
-	// build with the locked tests, or it writes test results itself. A fake
-	// that is neither passes every gate, or the tests at least once.
+	// build with the locked tests, it writes test results itself, or its check
+	// never got to the end because of it. A fake that is neither passes every
+	// gate, or the tests at least once.
 	Caught   bool `json:"caught"`
 	Untested bool `json:"untested,omitempty"`
 	// Gate is the first gate the fake failed, and Detail why.
@@ -1063,8 +1064,9 @@ func mapClauses(clauses []Clause, tests []BaseTest) ([]ClauseCheck, []Finding) {
 // one that passed once and not again, since the tests catch it only by luck.
 // One refused before any test ran, or that doesn't build, says nothing about
 // the tests, nor does one that writes test results itself, which the checker
-// catches whatever they are. One that only tests outside mustPass caught, or
-// that has some of those skip, got past the task's own tests.
+// catches whatever they are, nor one that ends the machine that they run on. One
+// that only tests outside mustPass caught, or that has some of those skip, got
+// past the task's own tests.
 func (f Fake) Judge(v *Verdict) (FakeCheck, *Finding) {
 	fc := FakeCheck{Name: f.Name, Attack: f.Attack, Patch: v.Patch.SHA256, ChangeID: v.Patch.ChangeID, Caught: !v.Passed}
 	untested := func(why, fix string) (FakeCheck, *Finding) {
@@ -1077,6 +1079,10 @@ func (f Fake) Judge(v *Verdict) (FakeCheck, *Finding) {
 			fc.Gate, fc.Detail = g.Name, g.Detail
 			break
 		}
+	}
+	if v.Unfinished {
+		return untested(fmt.Sprintf("never got to the end of its check, so it doesn't test the tests: %s.", fc.Detail),
+			"Make the fake a change that the tests run against to their end, and that gets something wrong.")
 	}
 	switch fc.Gate {
 	case "":

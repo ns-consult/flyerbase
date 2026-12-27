@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -28,10 +29,28 @@ type event struct {
 	FailedBuild string
 }
 
-// tail keeps the last lines of some output.
-type tail struct{ lines []string }
+// tail keeps the last lines of some output. A Go program that crashes says why, and then what
+// each of its goroutines was at, which can be hundreds of lines. So where the last ones
+// don't go back that far, half of what is kept is how the crash begins.
+type tail struct {
+	lines []string
+	n     int      // how many there were in all
+	crash []string // the first ones of a crash
+	at    int      // how many came before those
+}
+
+// crashed finds the line that a Go program's crash begins with: what its runtime says, a
+// panic that nothing recovered from, or a signal.
+var crashed = regexp.MustCompile(`^(runtime|fatal error|panic|SIG[A-Z0-9]+): `)
 
 func (t *tail) add(s string) {
+	switch n := len(t.crash); {
+	case n == 0 && crashed.MatchString(s):
+		t.crash, t.at = []string{s}, t.n
+	case n > 0 && n < keepLines/2:
+		t.crash = append(t.crash, s)
+	}
+	t.n++
 	t.lines = append(t.lines, s)
 	if len(t.lines) > keepLines {
 		t.lines = t.lines[len(t.lines)-keepLines:]
@@ -39,9 +58,35 @@ func (t *tail) add(s string) {
 }
 
 func (t *tail) String() string {
-	s := strings.Join(t.lines, "")
-	if len(s) > keepBytes {
-		s = "…" + s[len(s)-keepBytes:]
+	first, s := t.n-len(t.lines), strings.Join(t.lines, "")
+	if len(t.crash) == 0 || t.at >= first && len(s) <= keepBytes {
+		return lastBytes(s, keepBytes)
+	}
+	begins := strings.Join(t.crash, "")
+	if len(begins) > keepBytes/2 {
+		begins = begins[:keepBytes/2] + "…\n"
+	}
+	after := max(t.at+len(t.crash)-first, len(t.lines)-keepLines/2)
+	if after > t.at+len(t.crash)-first {
+		begins += "…\n"
+	}
+	return begins + lastBytes(strings.Join(t.lines[after:], ""), keepBytes/2)
+}
+
+// why is the line that says why the program crashed, or "" if it doesn't say that it did.
+func (t *tail) why() string {
+	i := max(0, slices.IndexFunc(t.crash, func(s string) bool { return strings.HasPrefix(s, "fatal error: ") }))
+	if i >= len(t.crash) {
+		return ""
+	}
+	s := strings.TrimSpace(t.crash[i])
+	return s[:min(len(s), keepBytes/16)]
+}
+
+// lastBytes cuts s to its last n bytes, if it has more.
+func lastBytes(s string, n int) string {
+	if len(s) > n {
+		s = "…" + s[len(s)-n:]
 	}
 	return s
 }
@@ -252,6 +297,17 @@ func (p *pkgRun) unfinished() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// crash is why the test binary crashed, as the output of the tests that it was at says, or
+// "" if it doesn't.
+func (p *pkgRun) crash() string {
+	for _, name := range p.unfinished() {
+		if why := p.tests[name].output.why(); why != "" {
+			return why
+		}
+	}
+	return ""
 }
 
 func related(name string, set map[string]bool) bool {

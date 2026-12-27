@@ -214,9 +214,17 @@ func (s *Sandbox) holdout(ctx context.Context, j Job, b specBase, patch []byte, 
 	}
 	maps.Copy(files, b.files)
 	req := request{Phase: PhaseHoldout, Base: b.commit, Spec: b.spec, Holdout: holdoutFile, Protected: j.Protected}
-	res, err := s.call(ctx, j.Spec.Timeout, req, b.pack, patch, files, b.built)
+	res, err := again(ctx, func() (response, error) {
+		return s.call(ctx, j.Spec.Timeout, req, b.pack, patch, files, b.built)
+	})
 	if err != nil {
-		return err
+		why, err := s.blame(ctx, j.Spec, b, err)
+		if err != nil {
+			return err
+		}
+		res.Report = &problems.HoldoutReport{
+			Task: v.Task, Problem: v.Problem, Holdout: v.Holdout.SHA256, Spec: v.Spec.SHA256, Patch: v.Patch.SHA256, Base: v.Base, Detail: why,
+		}
 	}
 	if err := v.AddHoldout(res.Report); err != nil {
 		return fmt.Errorf("the hidden run's report: %w", err)
@@ -239,13 +247,20 @@ func (s *Sandbox) coverage(ctx context.Context, spec problems.Loaded, b specBase
 // says what is particular to this hand-in.
 func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request) (*problems.Verdict, error) {
 	req.Phase, req.Base, req.Spec, req.RerunApart = PhaseGates, b.commit, b.spec, true
-	// The must-pass tests run by themselves, and then with all others.
-	res, err := s.call(ctx, 2*spec.Timeout, req, b.pack, patch, b.files, b.built)
+	r := problems.Resolved{Base: b.commit, Patch: patch}
+	res, err := again(ctx, func() (response, error) {
+		// The must-pass tests run by themselves, and then with all others.
+		return s.call(ctx, 2*spec.Timeout, req, b.pack, patch, b.files, b.built)
+	})
 	if err != nil {
-		return nil, err
+		why, err := s.blame(ctx, spec, b, err)
+		if err != nil {
+			return nil, err
+		}
+		return problems.Unfinished(spec, r, "sandbox", why)
 	}
 	v := res.Verdict
-	if err := matches(v, spec, problems.Resolved{Base: b.commit, Patch: patch}); err != nil {
+	if err := matches(v, spec, r); err != nil {
 		return nil, err
 	}
 	if !v.Passed {
@@ -256,8 +271,16 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 	if len(v.Skipped) > 0 {
 		timeout *= 2 // those run on the base before
 	}
-	if res, err = s.call(ctx, timeout, req, b.pack, patch, b.files, b.built); err != nil {
-		return nil, err
+	res, err = again(ctx, func() (response, error) {
+		return s.call(ctx, timeout, req, b.pack, patch, b.files, b.built)
+	})
+	if err != nil {
+		why, err := s.blame(ctx, spec, b, err)
+		if err != nil {
+			return nil, err
+		}
+		v.Unfinished = true
+		res.Rerun = &problems.RerunReport{Task: v.Task, Problem: v.Problem, Spec: v.Spec.SHA256, Patch: v.Patch.SHA256, Base: v.Base, Detail: why}
 	}
 	if err := v.AddRerun(res.Rerun); err != nil {
 		return nil, fmt.Errorf("the second run's report: %w", err)
@@ -265,14 +288,23 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 	return v, nil
 }
 
-// fake runs every gate on a fake, in one pod.
+// fake runs every gate on a fake, in one pod. What that pod can't get to the end of says
+// nothing about the tests, so a fake that ends each has a verdict that says so. The
+// base's tests ran in such a pod as well, or there is no lock card.
 func (s *Sandbox) fake(ctx context.Context, spec problems.Loaded, b specBase, patch []byte) (*problems.Verdict, error) {
-	// The must-pass tests run, then all tests, and then some of them on the base.
-	res, err := s.call(ctx, 3*spec.Timeout, request{Phase: PhaseFake, Base: b.commit, Spec: b.spec, SkipAnyway: b.skips.known()}, b.pack, patch, b.files, b.built)
+	r := problems.Resolved{Base: b.commit, Patch: patch}
+	res, err := again(ctx, func() (response, error) {
+		// The must-pass tests run, then all tests, and then some of them on the base.
+		return s.call(ctx, 3*spec.Timeout, request{Phase: PhaseFake, Base: b.commit, Spec: b.spec, SkipAnyway: b.skips.known()}, b.pack, patch, b.files, b.built)
+	})
+	var gone *goneError
+	if errors.As(err, &gone) {
+		return problems.Unfinished(spec, r, "sandbox", gone.why())
+	}
 	if err != nil {
 		return nil, err
 	}
-	if err := matches(res.Verdict, spec, problems.Resolved{Base: b.commit, Patch: patch}); err != nil {
+	if err := matches(res.Verdict, spec, r); err != nil {
 		return nil, err
 	}
 	return res.Verdict, nil
@@ -571,7 +603,8 @@ const maxAnswer = 64 << 20
 // tarEnd is what a tar stream ends with, in bytes. Another one can follow in its place.
 const tarEnd = 1024
 
-// send claims a pod, sends it one phase of the check, and has read take its answer.
+// send claims a pod, sends it one phase of the check, and has read take its answer. The
+// error is a goneError if the pod got all of that and then went away, or never answered.
 func (s *Sandbox) send(ctx context.Context, timeout time.Duration, req request, pack, patch []byte, files map[string][]byte, built *compiled, read func(io.Reader) error) error {
 	job, err := tarJob(req, pack, patch, files)
 	if err != nil {
@@ -583,14 +616,16 @@ func (s *Sandbox) send(ctx context.Context, timeout time.Duration, req request, 
 		body = io.MultiReader(io.LimitReader(body, int64(len(job)-tarEnd)), io.NewSectionReader(built.file, 0, built.size))
 	}
 	lifetime := timeout + checkAllowance
+	// It ends no later than the pod does by itself, whose time begins with the claim.
+	pctx, cancel := context.WithTimeout(ctx, lifetime)
+	defer cancel()
 	url, release, err := s.Pods.Claim(ctx, lifetime)
 	if err != nil {
 		return err
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(ctx, lifetime)
-	defer cancel()
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(url, "/")+CheckPath, body)
+	sent := &stream{Reader: body}
+	hreq, err := http.NewRequestWithContext(pctx, http.MethodPost, strings.TrimRight(url, "/")+CheckPath, sent)
 	if err != nil {
 		return err
 	}
@@ -600,19 +635,38 @@ func (s *Sandbox) send(ctx context.Context, timeout time.Duration, req request, 
 	if hc == nil {
 		hc = &http.Client{Transport: &http.Transport{Proxy: nil}}
 	}
+	gone := func(err error) error {
+		if ctx.Err() != nil {
+			return err // nobody waits for the answer any more
+		}
+		g := &goneError{err: err, times: 1}
+		if pctx.Err() != nil {
+			g.after = lifetime
+		}
+		return g
+	}
 	hres, err := hc.Do(hreq)
 	if err != nil {
-		return fmt.Errorf("the check executor: %w", err)
+		err = fmt.Errorf("the check executor: %w", err)
+		if sent.whole.Load() {
+			return gone(err)
+		}
+		return err
 	}
 	defer func() { _ = hres.Body.Close() }()
-	if hres.StatusCode == http.StatusOK {
-		return read(hres.Body)
-	}
+	answer := &stream{Reader: hres.Body}
 	var out response
-	if err := json.NewDecoder(io.LimitReader(hres.Body, maxAnswer)).Decode(&out); err != nil {
-		return fmt.Errorf("the check executor's answer (%s): %w", hres.Status, err)
+	if hres.StatusCode == http.StatusOK {
+		err = read(answer)
+	} else if err = json.NewDecoder(io.LimitReader(answer, maxAnswer)).Decode(&out); err != nil {
+		err = fmt.Errorf("the check executor's answer (%s): %w", hres.Status, err)
+	} else {
+		err = out.err(hres.Status)
 	}
-	return out.err(hres.Status)
+	if err != nil && answer.broke.Load() {
+		return gone(err)
+	}
+	return err
 }
 
 // answers checks that the response has what a phase answers with, and

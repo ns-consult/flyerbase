@@ -53,6 +53,10 @@ type Verdict struct {
 	Coverage *Coverage `json:"coverage,omitempty"`
 	// FailedPackages failed for some reason other than a must-pass test.
 	FailedPackages []string `json:"failedPackages,omitempty"`
+	// Unfinished is true when the check never got to its end, because of what the
+	// hand-in does to the machine that it runs on. The gate that failed says what,
+	// and no test has a say.
+	Unfinished bool `json:"unfinished,omitempty"`
 	// Holdout is the spec's pinned holdout, when it pins one: whether the
 	// check ran its hidden tests and whether they passed. Which tests ran
 	// and what they printed are only in HoldoutReport.
@@ -118,6 +122,8 @@ type TestResult struct {
 	Output string `json:"output,omitempty"`
 	// BuildError is go's first error when its package didn't build.
 	BuildError string `json:"buildError,omitempty"`
+
+	crash string // why its test binary crashed, if it says so
 }
 
 // Runner says where and with what a check ran.
@@ -128,6 +134,27 @@ type Runner struct {
 	Go string `json:"go,omitempty"`
 	// Image is the spec's pinned image; a local run doesn't use it.
 	Image string `json:"image,omitempty"`
+}
+
+// Unfinished returns the verdict on a hand-in, or on a fake, that a check of the kind
+// runner never gets to the end of. why says what it does to the machine that it runs on, as
+// in "it ended the machine that its tests ran on", and is the detail of the must-pass gate.
+func Unfinished(spec Loaded, r Resolved, runner, why string) (*Verdict, error) {
+	_, digests, err := spec.lockedFiles()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	v := &Verdict{
+		Task: spec.Metadata.Name, Problem: spec.Spec.Problem, Base: r.Base, Head: r.Head,
+		Patch: PatchDigest{SHA256: patchSHA(r.Patch)}, Spec: SpecDigest{SHA256: spec.SHA256, Tests: digests},
+		Runner: Runner{Kind: runner, Image: spec.Spec.Tests.Image}, Started: now, Finished: now, Unfinished: true,
+	}
+	if pin := spec.Spec.Tests.Holdout; pin != "" {
+		v.Holdout = &HoldoutDigest{SHA256: pin}
+	}
+	v.add(Gate{Name: GateMustPass, Detail: why})
+	return v, nil
 }
 
 // has reports whether the verdict has a gate, passed or not.

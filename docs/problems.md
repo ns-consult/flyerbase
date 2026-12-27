@@ -861,6 +861,17 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   run as a user without privileges. They can write only below `/work`, where `TMPDIR` is.
   There is no network but the pod's own, no database, no C compiler and no `bash`. A
   program that a test leaves behind is gone once it has ended, as anywhere else.
+- **A program that takes ever more memory fails its test, not the check.** Each one in a
+  pod may have up to three quarters of the pod's memory, which is 4 GB unless
+  `checker.executorResources` says otherwise, and no file may grow beyond 1 GB. A test that
+  goes over that ends with Go's `out of memory`, and the pod stays.
+- **What ends its pod all the same gets three of them.** A pod can go away with its
+  check: because its node does, or because of the hand-in, as when several of its programs
+  fill the memory together. So the check goes on in a new one, twice at most. A hand-in
+  whose pods all go away fails its check, as long as a pod without it does its work then.
+  The verdict says that it ended them, or the report of the hidden tests if those ran. A
+  fake that does so is on the lock card as untested. If a pod gives no answer for as long
+  as it may live, that is the last.
 - **The second run gets a pod of its own.** A hand-in that passed the gates
   up to keep-passing gets a second, fresh pod for the
   [rerun gate](#the-gates). Its code ran in the first one, and could have
@@ -1163,8 +1174,9 @@ spec has a dozen fakes and the packages may have hundreds of tests:
 A fake that only tests outside `mustPass` catch, or that has some of them skip,
 is pointed out too, since the task's own tests missed it. So is one that shows
 nothing about the tests, because the apply, scope or dependencies gate refused
-it, because it doesn't build with the locked tests, or because it writes test
-results itself: the card says it is untested, and doesn't count it as caught.
+it, because it doesn't build with the locked tests, because it writes test
+results itself, or because it ends the machine that they run on: the card says it
+is untested, and doesn't count it as caught.
 Whoever writes the spec can bring
 fakes with `-fake`, and `-attack FILE` adds a [lock
 assistant](#the-lock-assistant)'s attack, as `flyerbase desk attack -json`
@@ -1211,7 +1223,7 @@ Each finding comes with a one-line suggested fix:
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
 | `changes-tests` | no | A locked file takes the place of one that the repository has, and has some of its tests in another form. It names them, so that somebody looks at what they checked before. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake, or it had some of those skip. |
-| `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, or writes test results itself. |
+| `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, writes test results itself, or never got to the end of its check. |
 | `no-fakes` | no | No fakes were tried. |
 | `demo-prints-nothing` | no | The spec's [demo](#showing-what-a-change-does) prints nothing on the base, so nobody sees what it was like before the change. |
 | `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |

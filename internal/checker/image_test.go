@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +60,36 @@ func TestCheckerImage(t *testing.T) {
 	card.Runner.Go = local.Runner.Go
 	if card.Runner.Kind != "sandbox" || !sameCard(t, card, local) {
 		t.Errorf("the spec check in the image:\n%s\nlocally:\n%s", card.Summary(), local.Summary())
+	}
+}
+
+// A hand-in that takes ever more memory fails the test that runs into it, and the gate says
+// that this is why. The executor is still there after it, and so is its pod.
+func TestCheckerImageMemory(t *testing.T) {
+	url := imageURL(t)
+	const hungry = `package calc
+
+var all [][]byte
+
+// Double doubles n.
+func Double(n int) int {
+	for {
+		b := make([]byte, 1<<20)
+		for i := range b {
+			b[i] = 1
+		}
+		all = append(all, b)
+	}
+}
+`
+	res, err := (&Sandbox{Pods: imagePods{url}}).Run(context.Background(), sandboxJob(t, hungry, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := res.Verdict
+	i := slices.IndexFunc(v.Gates, func(g problems.Gate) bool { return g.Name == problems.GateMustPass })
+	if v.Passed || v.Unfinished || i < 0 || !strings.Contains(v.Gates[i].Detail, "since the test binary crashed: fatal error: ") || !strings.HasSuffix(v.Gates[i].Detail, "memory") {
+		t.Errorf("%+v\n%+v", v.Gates, v.Tests)
 	}
 }
 
