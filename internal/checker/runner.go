@@ -109,7 +109,7 @@ func (l Local) TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict, er
 	}
 	out := make([]*problems.Verdict, len(fakes))
 	for i, fk := range fakes {
-		if out[i], err = l.Checker.Check(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Patch: fk.Patch, Runner: "local"}); err != nil {
+		if out[i], err = l.Checker.Check(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Patch: fk.Patch, Fake: true, Runner: "local"}); err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
 		}
 	}

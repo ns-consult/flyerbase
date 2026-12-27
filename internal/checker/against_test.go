@@ -406,7 +406,7 @@ func TestRepoPassed(t *testing.T) {
 	}
 }
 
-// In the sandbox, the change runs as each fake does, in pods of its own, and makes
+// In the sandbox, the change runs as each fake does, in a pod of its own, and makes
 // the card that the local runner does.
 func TestSandboxRunsTheChange(t *testing.T) {
 	ctx := context.Background()
@@ -440,7 +440,7 @@ func TestSandboxRunsTheChange(t *testing.T) {
 	for _, pd := range p.claimed() {
 		phases = append(phases, pd.phase)
 	}
-	if want := []string{PhaseBuild, PhaseSpec, PhaseGates, PhaseGates}; !slices.Equal(phases, want) {
+	if want := []string{PhaseBuild, PhaseSpec, PhaseFake, PhaseFake}; !slices.Equal(phases, want) {
 		t.Fatalf("pods for %v, want %v", phases, want)
 	}
 }

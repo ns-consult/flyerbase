@@ -147,12 +147,12 @@ func TestParseHoldout(t *testing.T) {
 	}
 	b, _ := yaml.Marshal(validHoldout())
 	h, err := ParseHoldout("dir/holdout.yaml", b)
-	if err != nil || h.SHA256 != sum(string(b)) || h.Dir != "dir" || h.runPattern() != "^(TestAddLarge)$" {
+	if err != nil || h.SHA256 != sum(string(b)) || h.Dir != "dir" || onlyTests(topTests(h.Spec.Tests)) != "^(TestAddLarge)$" {
 		t.Fatalf("%+v, %v", h, err)
 	}
 	h.Spec.Tests = append(h.Spec.Tests, PackageTests{Package: "./report", Tests: []string{"TestAddLarge/x", "TestReport.v2"}},
 		PackageTests{Package: "./calc", Tests: []string{"TestAddMore"}})
-	if p := h.runPattern(); p != `^(TestAddLarge|TestReport\.v2|TestAddMore)$` || strings.Join(h.packages(), ",") != "./calc,./report" {
+	if p := onlyTests(topTests(h.Spec.Tests)); p != `^(TestAddLarge|TestReport\.v2|TestAddMore)$` || strings.Join(h.packages(), ",") != "./calc,./report" {
 		t.Errorf("pattern %s, packages %v", p, h.packages())
 	}
 }

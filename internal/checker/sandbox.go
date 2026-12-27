@@ -51,6 +51,10 @@ const (
 	// PhaseSpec runs a spec's tests on its base before the spec is
 	// locked, with no hand-in: the first step of a spec check.
 	PhaseSpec = "spec"
+	// PhaseFake runs every gate on a fake (problems.Input.Fake). The must-pass
+	// tests come first there, so what a fake leaves behind in its pod can't make
+	// it look as if they caught it, and its second run needs no fresh one.
+	PhaseFake = "fake"
 )
 
 // The entries of a check's tar stream. The spec's files go under spec/,
@@ -88,7 +92,7 @@ type request struct {
 	// phase to run without the hand-in first.
 	Skipped []problems.PackageTests `json:"skipped,omitempty"`
 	// SkipAnyway are tests that skipped on the base in the spec phase, so that the
-	// rerun phase doesn't have to run those again.
+	// fake phase doesn't have to run those again. The rerun phase takes them too.
 	SkipAnyway []problems.PackageTests `json:"skipAnyway,omitempty"`
 	// Runs is how many times the spec phase runs the tests on the base.
 	Runs int `json:"runs,omitempty"`
@@ -141,8 +145,8 @@ type Pods interface {
 // with. Once it passed everything, one more pod finds out how much of its new
 // code the tests run.
 //
-// A spec check needs a pod or two for each fake, all on the same base. So one
-// compiles that first, and the others start off with what came of it.
+// A spec check needs a pod for each fake, all on the same base. So one compiles
+// that first, and the others start off with what came of it.
 type Sandbox struct {
 	Pods Pods
 	// HTTP calls the executors; nil means a client that ignores any proxy,
@@ -228,7 +232,8 @@ func (s *Sandbox) coverage(ctx context.Context, spec problems.Loaded, b specBase
 // says what is particular to this hand-in.
 func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request) (*problems.Verdict, error) {
 	req.Phase, req.Base, req.Spec, req.RerunApart = PhaseGates, b.commit, b.spec, true
-	res, err := s.call(ctx, spec.Timeout, req, b.pack, patch, b.files, b.built)
+	// The must-pass tests run by themselves, and then with all others.
+	res, err := s.call(ctx, 2*spec.Timeout, req, b.pack, patch, b.files, b.built)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +244,7 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 	if !v.Passed {
 		return v, nil
 	}
-	req.Phase, req.RerunApart, req.PullRequest, req.Skipped, req.SkipAnyway = PhaseRerun, false, false, v.Skipped, b.skips.known()
+	req.Phase, req.RerunApart, req.PullRequest, req.Skipped = PhaseRerun, false, false, v.Skipped
 	timeout := spec.Timeout
 	if len(v.Skipped) > 0 {
 		timeout *= 2 // those run on the base before
@@ -251,6 +256,19 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 		return nil, fmt.Errorf("the second run's report: %w", err)
 	}
 	return v, nil
+}
+
+// fake runs every gate on a fake, in one pod.
+func (s *Sandbox) fake(ctx context.Context, spec problems.Loaded, b specBase, patch []byte) (*problems.Verdict, error) {
+	// The must-pass tests run, then all tests, and then some of them on the base.
+	res, err := s.call(ctx, 3*spec.Timeout, request{Phase: PhaseFake, Base: b.commit, Spec: b.spec, SkipAnyway: b.skips.known()}, b.pack, patch, b.files, b.built)
+	if err != nil {
+		return nil, err
+	}
+	if err := matches(res.Verdict, spec, problems.Resolved{Base: b.commit, Patch: patch}); err != nil {
+		return nil, err
+	}
+	return res.Verdict, nil
 }
 
 // matches checks that the executor's verdict is for this hand-in, spec and
@@ -412,7 +430,7 @@ func (s *Sandbox) tries(spec problems.Loaded, b specBase, fakes []problems.Fake)
 	verdicts = make([]*problems.Verdict, len(fakes))
 	for i, fk := range fakes {
 		tries = append(tries, func(ctx context.Context) error {
-			v, err := s.gates(ctx, spec, b, fk.Patch, request{})
+			v, err := s.fake(ctx, spec, b, fk.Patch)
 			if err != nil {
 				return fmt.Errorf("fake %s: %w", fk.Label(), err)
 			}
@@ -569,11 +587,11 @@ func (s *Sandbox) send(ctx context.Context, timeout time.Duration, req request, 
 // answers checks that the response has what a phase answers with, and
 // nothing else.
 func (r response) answers(phase string) error {
-	want := map[string]string{PhaseGates: "gates isn't a verdict", PhaseRerun: "second run isn't its report",
+	want := map[string]string{PhaseGates: "gates isn't a verdict", PhaseFake: "gates of a fake isn't a verdict", PhaseRerun: "second run isn't its report",
 		PhaseHoldout: "hidden run isn't a report", PhaseCoverage: "run with coverage isn't its report", PhaseSpec: "runs on the base isn't a card"}
 	for p, has := range map[string]bool{PhaseGates: r.Verdict != nil, PhaseRerun: r.Rerun != nil, PhaseHoldout: r.Report != nil,
 		PhaseCoverage: r.Coverage != nil, PhaseSpec: r.Card != nil} {
-		if has != (p == phase) {
+		if has != (p == phase || p == PhaseGates && phase == PhaseFake) {
 			return errors.New("the check executor's answer to the " + want[phase])
 		}
 	}

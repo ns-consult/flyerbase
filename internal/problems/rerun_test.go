@@ -131,10 +131,11 @@ func TestCheckForgedResults(t *testing.T) {
 	}
 }
 
-// rightOnce is a calc whose Add is right the first time that its tests run,
+// rightFor is a calc whose Add is right the first few times that its tests run,
 // and does something else first after that.
-func rightOnce(t *testing.T, then string) string {
+func rightFor(t *testing.T, runs int, then string) string {
 	t.Helper()
+	dir := filepath.Join(t.TempDir(), "ran")
 	return fmt.Sprintf(`package calc
 
 import (
@@ -143,7 +144,14 @@ import (
 	"time"
 )
 
-var again = os.Mkdir(%q, 0o700) != nil
+var again = func() bool {
+	for ran := %q; len(ran) < %d; ran += "x" {
+		if os.Mkdir(ran, 0o700) == nil {
+			return false
+		}
+	}
+	return true
+}()
 
 var _, _ = syscall.Exit, time.Sleep
 
@@ -157,11 +165,11 @@ func Add(a, b int) int {
 
 // Sub returns a minus b.
 func Sub(a, b int) int { return a - b }
-`, filepath.Join(t.TempDir(), "ran"), then)
+`, dir, len(dir)+runs, then)
 }
 
-// A result that a hand-in has only the first time isn't one. Every way a
-// second run can go wrong says which tests, and what happened.
+// A result that a hand-in has only before its tests are made to fail isn't one.
+// Every way a second run can go wrong says which tests, and what happened.
 func TestCheckRunsTwice(t *testing.T) {
 	t.Parallel()
 	// skipsAtZero is a locked test that skips when Add(0, 0) says so.
@@ -201,7 +209,8 @@ func TestAdd(t *testing.T) {
 			task.Spec.Timeout = "5s"
 			task.Spec.Tests.Files[0].SHA256 = sum(skipsAtZero)
 			f := newFixture(t, task, map[string]string{"tests/add_test.go": skipsAtZero})
-			v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": rightOnce(t, c.second)}))})
+			// The must-pass tests run by themselves before that, and then all of them.
+			v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": rightFor(t, 2, c.second)}))})
 			g := gate(t, v, GateRerun)
 			if !gate(t, v, GateKeepPassing).Passed || g.Detail != c.detail || g.Passed != (c.detail == "") || v.Passed != g.Passed {
 				t.Fatalf("verdict %+v", v)
@@ -475,11 +484,12 @@ func TestOnce(t *testing.T) {
 	const mulToo = "\n// Mul returns a times b.\nfunc Mul(a, b int) int { return a * b }\n"
 	skipsToo := edits(map[string]string{"calc/calc.go": smallAdd + mulToo, "calc/x.go": fmt.Sprintf(setsShort, "again || !again")})
 	for name, x := range map[string]struct {
-		spec Loaded
-		fake []byte
+		spec  Loaded
+		fake  []byte
+		musts string
 	}{
-		"the tests build on the base": {f.spec, f.patch(skips)},
-		"they need the change":        {adding(t, "calc/mul_test.go", mul, "TestMul"), f.patch(skipsToo)},
+		"the tests build on the base": {f.spec, f.patch(skips), "^(TestAdd)$"},
+		"they need the change":        {adding(t, "calc/mul_test.go", mul, "TestMul"), f.patch(skipsToo), "^(TestAdd|TestMul)$"},
 	} {
 		in := SpecInput{Spec: x.spec, Repo: f.repo, Runs: 2}
 		_, got, err := c.SpecBase(t.Context(), in)
@@ -507,8 +517,8 @@ func TestOnce(t *testing.T) {
 				only = append(only, strings.TrimSpace(run))
 			}
 		}
-		if want := []string{"^(TestBig|TestOnce|TestParts)$ example.com/fixture/calc"}; !slices.Equal(only, want) {
-			t.Errorf("%s: on the base again: %q, want %q", name, only, want)
+		if want := []string{x.musts + " ./calc", "^(TestBig|TestOnce|TestParts)$ example.com/fixture/calc"}; !slices.Equal(only, want) {
+			t.Errorf("%s: the fake's own tests, and on the base again: %q, want %q", name, only, want)
 		}
 	}
 
@@ -562,13 +572,13 @@ func TestSecondRunErrors(t *testing.T) {
 		"./calc built the first time but not the second: made-to-fail/0/add_test.go:1: no such thing": {run: &goTestRun{pkgs: map[string]*pkgRun{"example.com/fixture/calc": calc}, builds: map[string]*tail{"calc.test": built}}},
 	} {
 		o.mod, o.marks = "example.com/fixture", newMarks()
-		if wrong, detail, err := o.differs(spec, nil, nil); err == nil || err.Error() != want || wrong != nil || detail != "" {
+		if wrong, detail, err := o.differs(o.allTests(spec), nil, nil); err == nil || err.Error() != want || wrong != nil || detail != "" {
 			t.Errorf("%v, %q, %v; want %q", wrong, detail, err, want)
 		}
 	}
 	// Out of time, it says so for the whole run too.
 	o := outcome{mod: "example.com/fixture", marks: newMarks(), killedAfter: time.Minute, run: &goTestRun{pkgs: map[string]*pkgRun{"example.com/fixture/calc": {}}}}
-	if _, detail, err := o.differs(spec, nil, nil); err != nil || !strings.Contains(detail, "TestAdd") || !strings.HasSuffix(detail, "; go test didn't finish within 1m0s when run again, and was stopped") {
+	if _, detail, err := o.differs(o.allTests(spec), nil, nil); err != nil || !strings.Contains(detail, "TestAdd") || !strings.HasSuffix(detail, "; go test didn't finish within 1m0s when run again, and was stopped") {
 		t.Errorf("%q, %v", detail, err)
 	}
 }

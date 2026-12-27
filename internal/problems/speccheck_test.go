@@ -953,8 +953,8 @@ func TestDiffer(t *testing.T) {
 }
 
 // A fake that writes test results itself shows nothing about the tests, and
-// doesn't block the lock. One that got past them once does, though they
-// caught it the second time.
+// doesn't block the lock. One that got past the must-pass tests once does, though
+// they caught it the second time.
 func TestSpecCheckFakesTheSecondRunCatches(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, mappedTask(), nil)
@@ -966,13 +966,13 @@ func TestSpecCheckFakesTheSecondRunCatches(t *testing.T) {
 	if s := card.Summary(); !strings.Contains(s, "    forger: untested, it writes test results itself\n") {
 		t.Errorf("summary:\n%s", s)
 	}
-	lucky := f.patch(edits(map[string]string{"calc/calc.go": rightOnce(t, "return a - b")}))
+	lucky := f.patch(edits(map[string]string{"calc/calc.go": rightFor(t, 1, "return a - b")}))
 	card = f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{{Name: "forger", Patch: forger}, {Name: "lucky", Patch: lucky}}})
 	if card.Lockable || !slices.Equal(kinds(card), []string{"fake-passes! lucky", "fake-untested forger"}) || !slices.Equal(card.Acceptable(), card.Fakes[1:]) {
 		t.Fatalf("findings %+v", card.Findings)
 	}
 	if s := card.Summary(); !strings.Contains(s, "    lucky: PASSED the tests once, and not a second time\n") ||
-		!strings.Contains(s, "BLOCKS Fake lucky passed the tests once and not a second time, so they catch it only by luck: failed when run again, though not the first time: ./calc TestAdd.") {
+		!strings.Contains(s, "BLOCKS Fake lucky passed the must-pass tests by themselves and not with all others, so they catch it only by luck or by what other tests leave behind: failed when run again, though not the first time: ./calc TestAdd.") {
 		t.Errorf("summary:\n%s", s)
 	}
 }

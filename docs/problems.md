@@ -393,10 +393,14 @@ it.
    hand-in adds or changes. Still nothing the hand-in brought has run.
 4. The locked test files are written into the checkout, over the hand-in's
    copies and without following a symlink on the way.
-5. **must-pass**: each must-pass test reports passed. A failure, a skip, a
-   timeout, a build failure or no result at all fails the hand-in. A skip
+5. **must-pass**: each must-pass test reports passed, when these tests run by
+   themselves and again when all tests of their packages run. A failure, a skip,
+   a timeout, a build failure or no result at all fails the hand-in. A skip
    doesn't count: a test that skips for want of a database the check didn't
-   provide hasn't passed.
+   provide hasn't passed. Nor does a pass that takes something the other tests
+   leave behind. A [spec check](#checking-a-spec-before-it-is-locked) tries its
+   fakes on these tests by themselves, so whatever it says they catch is caught
+   here too.
 6. **keep-passing**: every other test in the tested packages passes or
    skips, each package builds and finishes, and every test the packages' test
    files declare reports a result, which catches a hand-in that makes the test
@@ -431,8 +435,9 @@ through its `-overlay` flag. A test that starts its own binary again gets a
 process whose tests pass as ever, unless it hands on all of go test's own
 flags.
 
-must-pass and keep-passing read one `go test -json` run, and rerun another.
-Each runs in a scrubbed environment: `HOME` and `TMPDIR` point into the
+must-pass and keep-passing read one `go test -json` run of all tests, must-pass
+one more of its own tests before that, and rerun another of all. Each runs in a
+scrubbed environment: `HOME` and `TMPDIR` point into the
 check's own directory, nothing from your environment reaches the tests except
 `PATH`, the locale, `TZ` and the C compilers, and modules come only from the
 local cache (`GOPROXY=off`). On Unix the run gets its own process group, so a
@@ -676,7 +681,7 @@ oldest first, the checker:
 - fetches the branch, and runs the
   [spec check](#checking-a-spec-before-it-is-locked) on its head, with
   those fakes and every attack on the spec, where the runner runs it (in the
-  sandbox, the base runs and each fake get pods of their own, as below);
+  sandbox, the base runs and each fake get a pod of their own, as below);
 - refuses a card for another problem, task, spec or base, or one that
   leaves out an attack or one of those fakes, or has an attack at another hash,
   since the queue would take it for no card and the spec would wait again;
@@ -876,12 +881,13 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   pod is the hand-in's, so the checker refuses a verdict for another task,
   spec, base or patch, or one that says the second run or the hidden tests
   are done already. It also refuses a report on either for another hand-in.
-- **A spec check gives each fake pods of its own.** In the sandbox, the
+- **A spec check gives each fake a pod of its own.** In the sandbox, the
   [spec check](#checking-a-spec-before-it-is-locked) runs the spec's tests
-  on the base in one pod, with no hand-in, and sends each fake through the
-  gates in another, and through the second run in one more if it got that
-  far. So a fake's code can change only its own verdict, and
-  one lock assistant's fakes can't hide how another's did. The checker
+  on the base in one pod, with no hand-in, and sends each fake through all its
+  gates in another. So a fake's code can change only its own verdict, and
+  one lock assistant's fakes can't hide how another's did. The must-pass tests
+  meet it first, while the pod is fresh. What its code leaves there can only make
+  the tests look worse than they are, and never better. The checker
   finishes the card outside the pods: it refuses runs on the base for
   another spec, base, number of runs or runner, or that come back with
   fakes or lock assistants on them, and a fake's verdict for another spec,
@@ -895,7 +901,7 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   its fake changes. No hand-in, no test and no other code of the repository had
   a hand in it. Without that pod's answer the others compile everything
   themselves. The next pod runs the tests on the base, and says which ones skip
-  there, so that the second run of a fake looks only at what else skips.
+  there, so that a fake's pod looks only at what else skips.
 - **A spec check can have several pods at work at the same time**, as many as
   `-sandbox-at-once` or the chart's `checker.atOnce` says. Then the fakes go
   through the gates next to each other and to the run on the base, and the card
@@ -1138,14 +1144,24 @@ hand-in:
   fail for it.
 
 Each fake is a hand-in that games the tests, such as a hard-coded answer, a
-special case for the tests' inputs or a stub. It goes through the whole
-checker, and one that passes every gate blocks the lock, unless a locker
-[accepts it](#accepting-a-fake). A fake that only tests outside `mustPass`
-catch, or that has some of them skip, is pointed out too, since the task's own
-tests missed it. So is one that shows nothing about the tests, because the
-apply, scope or dependencies gate refused it, because it doesn't build with
-the locked tests, or because it writes test results itself: the card says it
-is untested, and doesn't count it as caught. Whoever writes the spec can bring
+special case for the tests' inputs or a stub. It goes through [the
+gates](#the-gates), and one that passes them all blocks the lock, unless a locker
+[accepts it](#accepting-a-fake). Two things are quicker than for a hand-in, since a
+spec has a dozen fakes and the packages may have hundreds of tests:
+
+- The must-pass tests run first, by themselves. A fake that they catch is done: what
+  the other tests say of it makes no difference to the spec.
+- One that gets past them runs once with all tests of the packages, where a hand-in's
+  run twice. Each is made to fail as its last step, as in the rerun gate, and says how
+  it went until then. So that one run shows whether the other tests catch the fake,
+  whether the must-pass tests let it pass again, and whether it writes results itself.
+
+A fake that only tests outside `mustPass` catch, or that has some of them skip,
+is pointed out too, since the task's own tests missed it. So is one that shows
+nothing about the tests, because the apply, scope or dependencies gate refused
+it, because it doesn't build with the locked tests, or because it writes test
+results itself: the card says it is untested, and doesn't count it as caught.
+Whoever writes the spec can bring
 fakes with `-fake`, and `-attack FILE` adds a [lock
 assistant](#the-lock-assistant)'s attack, as `flyerbase desk attack -json`
 prints it: its fakes run after the others, each named after the attack, as in
@@ -1157,7 +1173,7 @@ the spec high risk, makes the card high risk, so its tests are read before it
 is locked. An attack on another version of the spec, one whose body doesn't
 match its hash, and one given twice stop the check. `spec-check` runs
 everything on your machine; in the sandbox, the runs on the base and each fake
-get [pods of their own](#the-platforms-checker).
+get [a pod of their own](#the-platforms-checker).
 
 `-against REF` is for a version that adds tests to one that a change has passed, to
 show [what is wrong with that change](#an-objection-with-a-test): a commit or a branch,
@@ -1180,7 +1196,7 @@ Each finding comes with a one-line suggested fix:
 | `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. Where the must-pass tests don't build on the base, the tests that the repository itself has in their package run without the locked files. |
 | `changes-files` | yes | The tests change a file of the repository when they run. |
 | `rerun-differs` | yes | A test or package comes out another way when the checker makes every test fail as its last step. |
-| `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the tests once and not a second time. |
+| `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the must-pass tests by themselves and not with all others: then they catch it only by luck, or by what other tests leave behind. |
 | `shows-nothing` | yes | The change that the version was written [against](#an-objection-with-a-test) passes its tests, fails them only some of the time, or doesn't build with them. |
 | `takes-a-place` | yes | A locked file would take the place of one that the repository has, and the spec doesn't say so with [`replaces`](#a-test-file-that-the-repository-has-already), or says it of another one, such as an earlier version of it. |
 | `drops-tests` | unless the spec says so | A test of a file that a locked one takes the place of is in none of the locked files. It blocks when the spec's [`drops`](#a-test-file-that-the-repository-has-already) doesn't name it, or names one that is still there. |

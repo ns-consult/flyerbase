@@ -251,7 +251,7 @@ type Finding struct {
 // change the task asks for; the runs may change no file of the checkout;
 // and the tests have to come out the same when the checker makes each fail
 // as its last step. Each fake, the lock assistant's included, goes through the
-// whole checker and has to fail it, and so does the change that the spec was
+// gates (Input.Fake) and has to fail one, and so does the change that the spec was
 // written against, by its tests and each time. The card also maps the brief's
 // clauses to tests, rates the risk of the allowed paths and carries the
 // assistant's flags.
@@ -271,7 +271,7 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 	verdicts := make([]*Verdict, len(fakes))
 	for i, fk := range fakes {
 		in.step(2+i, 1+len(fakes))
-		if verdicts[i], err = c.Check(ctx, Input{Spec: in.Spec, Repo: in.Repo, Base: base.Base, Patch: fk.Patch, Runner: in.Runner, SkipAnyway: skips}); err != nil {
+		if verdicts[i], err = c.Check(ctx, Input{Spec: in.Spec, Repo: in.Repo, Base: base.Base, Patch: fk.Patch, Fake: true, Runner: in.Runner, SkipAnyway: skips}); err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
 		}
 	}
@@ -894,7 +894,7 @@ func rerunDiffers(subject, what string) Finding {
 func (b baseRuns) skips() []PackageTests {
 	var out []PackageTests
 	for _, ip := range b.packages() {
-		names := slices.DeleteFunc(b.runs[0].run.pkgs[ip].skipped(), func(name string) bool { return !same(b.results(ip, name)) })
+		names := slices.DeleteFunc(b.runs[0].having(b.runs[0].run.pkgs[ip], "skip"), func(name string) bool { return !same(b.results(ip, name)) })
 		if len(names) > 0 {
 			out = append(out, PackageTests{Package: relPackage(b.mod(), ip), Tests: names})
 		}
@@ -1098,8 +1098,8 @@ func (f Fake) Judge(v *Verdict) (FakeCheck, *Finding) {
 		}
 		fc.Caught = false
 		return fc, &Finding{Kind: FindFakePasses, Blocks: true, Subject: name,
-			Detail: fmt.Sprintf("Fake %s passed the tests once and not a second time, so they catch it only by luck: %s.", name, fc.Detail),
-			Fix:    "Make the tests catch it every time, and not only when the timing or the order is right."}
+			Detail: fmt.Sprintf("Fake %s passed the must-pass tests by themselves and not with all others, so they catch it only by luck or by what other tests leave behind: %s.", name, fc.Detail),
+			Fix:    "Make the must-pass tests catch it by themselves and every time, not only when the timing or the order is right."}
 	}
 	return fc, nil
 }

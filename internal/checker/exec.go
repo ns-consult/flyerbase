@@ -28,11 +28,11 @@ const DefaultMaxJob = 512 << 20
 // Exec is the check executor in a sandbox pod. It answers POST /v1/check
 // with one phase of a check at a time, each in a fresh directory under Dir.
 // It rebuilds the base from the pack it gets, then runs with Checker the
-// gates and answers with the verdict, or the tests a second time, or only the
-// hidden tests, and answers with their report, or the spec's tests on the
-// base, and answers with the card of those runs. It isolates nothing beyond
-// what Checker does: the pod is the boundary, and it serves one phase of a
-// check before it is discarded.
+// gates, on a hand-in or a fake, and answers with the verdict, or the tests a
+// second time, or only the hidden tests, and answers with their report, or the
+// spec's tests on the base, and answers with the card of those runs. It isolates
+// nothing beyond what Checker does: the pod is the boundary, and it serves one
+// phase of a check before it is discarded.
 type Exec struct {
 	Dir string
 	// Checker runs the check. Its TempDir and Work are set for each check.
@@ -158,9 +158,9 @@ func (e *Exec) check(ctx context.Context, dir, in string, job request) (response
 		return response{}, err
 	}
 	input := problems.Input{Spec: spec, Repo: repo, Base: job.Base, Patch: patch, PullRequest: job.PullRequest, Runner: "sandbox",
-		Protected: job.Protected, RerunApart: job.RerunApart, SkipAnyway: job.SkipAnyway}
+		Protected: job.Protected, Fake: job.Phase == PhaseFake, RerunApart: job.RerunApart, SkipAnyway: job.SkipAnyway}
 	switch job.Phase {
-	case PhaseGates:
+	case PhaseGates, PhaseFake:
 		v, err := c.Check(ctx, input)
 		return response{Verdict: v}, err
 	case PhaseRerun:
@@ -244,7 +244,7 @@ func readJob(r io.Reader, in, cache string) (request, error) {
 }
 
 // phases are the ones the executor knows.
-var phases = []string{PhaseGates, PhaseRerun, PhaseHoldout, PhaseCoverage, PhaseBuild, PhaseSpec}
+var phases = []string{PhaseGates, PhaseRerun, PhaseHoldout, PhaseCoverage, PhaseBuild, PhaseSpec, PhaseFake}
 
 // valid checks job.json against the entries that came with it. Only the
 // holdout phase gets a holdout file at all, so no other pod ever holds
@@ -278,8 +278,10 @@ func (job request) valid(seen map[string]bool) error {
 		return fmt.Errorf("%w: only the gates phase leaves the second run out", errJob)
 	case job.Phase != PhaseGates && job.PullRequest:
 		return fmt.Errorf("%w: only the gates phase takes a pull request", errJob)
-	case job.Phase != PhaseRerun && len(job.Skipped)+len(job.SkipAnyway) > 0:
+	case job.Phase != PhaseRerun && len(job.Skipped) > 0:
 		return fmt.Errorf("%w: only the rerun phase takes skipped tests", errJob)
+	case job.Phase != PhaseFake && job.Phase != PhaseRerun && len(job.SkipAnyway) > 0:
+		return fmt.Errorf("%w: only the fake and the rerun phase take tests that skip anyway", errJob)
 	}
 	return nil
 }

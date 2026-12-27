@@ -3,7 +3,6 @@ package problems
 import (
 	"os"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -79,13 +78,11 @@ func TestOtherFailures(t *testing.T) {
 		"TestSub": {result: "fail"}, "TestSub/bad": {result: "fail"}, "TestSub/ok": {result: "pass"},
 		"TestOther": {result: "fail"}, "TestFine": {result: "pass"},
 	}}
-	got := p.otherFailures(map[string]bool{"TestSub": true})
-	sort.Strings(got)
+	got := outcome{}.otherFailures(p, map[string]bool{"TestSub": true})
 	if want := []string{"TestOther"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("must-pass TestSub: other failures %v, want %v", got, want)
 	}
-	got = p.otherFailures(map[string]bool{"TestSub/ok": true})
-	sort.Strings(got)
+	got = outcome{}.otherFailures(p, map[string]bool{"TestSub/ok": true})
 	if want := []string{"TestOther", "TestSub/bad"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("must-pass TestSub/ok: other failures %v, want %v", got, want)
 	}

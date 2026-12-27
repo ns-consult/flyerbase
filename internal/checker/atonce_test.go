@@ -182,7 +182,7 @@ func TestSandboxAtOnce(t *testing.T) {
 		if !slices.Equal(steps, []int{1, 2, 3}) {
 			t.Errorf("with %d pods ready it told steps %v", ready, steps)
 		}
-		if got := p.claimed(); got[0].phase != PhaseBuild || !got[0].released || len(got) != 5 {
+		if got := p.claimed(); got[0].phase != PhaseBuild || !got[0].released || len(got) != 4 {
 			t.Errorf("with %d pods ready it took %d, the first one for %s", ready, len(got), got[0].phase)
 		}
 	}

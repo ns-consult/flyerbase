@@ -241,33 +241,6 @@ func (r *goTestRun) buildError(p *pkgRun) string {
 	return cutLine(strings.Join(first, " "), maxBuildError)
 }
 
-// otherFailures lists the failed tests in p that aren't in except, nor a
-// parent or subtest of one: a failing subtest fails its parent too, and
-// both are that one test's failure.
-func (p *pkgRun) otherFailures(except map[string]bool) []string {
-	var out []string
-	for name, t := range p.tests {
-		if t.result == "fail" && !except[name] && !related(name, except) {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-// skipped lists, sorted, the tests and subtests that skipped.
-func (p *pkgRun) skipped() []string {
-	var out []string
-	if p != nil {
-		for name, t := range p.tests {
-			if t.result == "skip" {
-				out = append(out, name)
-			}
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 // unfinished lists the tests that started and never reported a result,
 // such as the one running when the binary timed out.
 func (p *pkgRun) unfinished() []string {

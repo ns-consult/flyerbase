@@ -86,8 +86,9 @@ checkout of the base and no hand-in, each must-pass test has to exist and
 not pass, every test has to give the same result in each run, and once more
 when it is made to fail as its last step, and every other test has to pass.
 Each fake (a hand-in that games the tests: a
-hard-coded answer, a special case for the tests' inputs, a stub) goes
-through the whole checker and has to fail. The card also maps the brief's
+hard-coded answer, a special case for the tests' inputs, a stub) has to fail
+too: the must-pass tests meet it first, by themselves, and all other tests
+only if it passes those. The card also maps the brief's
 done-when clauses to tests, rates the allowed paths' risk, and gives a
 suggested fix for each finding.
 
