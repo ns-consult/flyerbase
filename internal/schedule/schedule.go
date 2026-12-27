@@ -218,18 +218,28 @@ func Stamp(h nats.Header, raw []byte, seq uint64, at time.Time) []byte {
 	if h.Get(headerScheduler) == "" || h.Get(headerNext) == "purge" {
 		return raw
 	}
-	var ev map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &ev); err != nil {
+	var def struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &def); err != nil {
 		return raw
 	}
-	var id string
-	_ = json.Unmarshal(ev["id"], &id)
-	ev["id"], _ = json.Marshal(id + "-" + strconv.FormatUint(seq, 10))
-	ev["correlationid"] = ev["id"] // each firing starts its own chain
-	ev["time"], _ = json.Marshal(at.UTC().Format(time.RFC3339Nano))
-	out, err := json.Marshal(ev)
+	out, err := restamp(raw, def.ID+"-"+strconv.FormatUint(seq, 10), at)
 	if err != nil {
 		return raw
 	}
 	return out
+}
+
+// restamp makes an event of a definition's body: with its own id and time,
+// and at the start of its own chain.
+func restamp(def []byte, id string, at time.Time) ([]byte, error) {
+	var ev map[string]json.RawMessage
+	if err := json.Unmarshal(def, &ev); err != nil {
+		return nil, err
+	}
+	ev["id"], _ = json.Marshal(id)
+	ev["correlationid"] = ev["id"]
+	ev["time"], _ = json.Marshal(at.UTC().Format(time.RFC3339Nano))
+	return json.Marshal(ev)
 }
