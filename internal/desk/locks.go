@@ -695,14 +695,17 @@ type Against struct {
 // card, oldest first. It reads with the desk's Data credentials, so the
 // checker asks it with its own.
 func (d *Desk) WaitingForCards(ctx context.Context, problemID string) ([]CardWait, error) {
-	doc, err := d.Data.Get(ctx, "problems/"+problemID)
-	if status(err) == http.StatusNotFound {
-		return nil, nil // nobody has opened it yet
-	}
-	if err != nil {
+	// Nothing waits on a problem that nobody has opened yet. Its tasks are looked
+	// for all the same: a Data API at a wrong address doesn't have it either, and
+	// that is an error only where something is listed.
+	p := problem{id: problemID}
+	switch doc, err := d.Data.Get(ctx, "problems/"+problemID); {
+	case err == nil:
+		p = problemOf(problemID, doc.Data)
+	case status(err) != http.StatusNotFound:
 		return nil, err
 	}
-	b, err := d.board(ctx, problemOf(problemID, doc.Data))
+	b, err := d.board(ctx, p)
 	if err != nil {
 		return nil, err
 	}

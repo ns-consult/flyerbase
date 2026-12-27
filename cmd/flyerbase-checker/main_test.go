@@ -153,7 +153,7 @@ func TestRunOnce(t *testing.T) {
 		t.Fatalf("%q, %v", out.String(), err)
 	}
 	// Any part failing is an error: only the first reads verdicts, the second cards,
-	// and the third the hand-ins that passed. That one and the last read the problem.
+	// and the third the hand-ins that passed. All but the first read the problem.
 	for _, refused := range []string{"verdicts", "cards", "verified", "problems"} {
 		out.Reset()
 		err := run(append([]string{"-once", "-data", empty(refused), "-mirror", t.TempDir()}, base...), &out)
