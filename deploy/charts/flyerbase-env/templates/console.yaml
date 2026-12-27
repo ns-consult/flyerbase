@@ -130,6 +130,9 @@ spec:
             - -visits={{ .url }}
             - -visits-site={{ .site }}
             - -visits-token-file=/etc/flyerbase/visits/token
+            {{- if .cities }}
+            - -visits-cities=/var/lib/flyerbase/cities
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- with .Values.console.public }}
@@ -179,6 +182,10 @@ spec:
             - name: visits
               mountPath: /etc/flyerbase/visits
               readOnly: true
+            {{- if .Values.console.visits.cities }}
+            - name: cities
+              mountPath: /var/lib/flyerbase/cities
+            {{- end }}
             {{- end }}
           {{- end }}
       {{- if or $swarms $public $visits }}
@@ -199,6 +206,12 @@ spec:
         - name: visits
           secret:
             secretName: {{ .Values.console.visits.tokenSecret }}
+        {{- if .Values.console.visits.cities }}
+        # Two databases at once, while a new month's replaces the last.
+        - name: cities
+          emptyDir:
+            sizeLimit: 600Mi
+        {{- end }}
         {{- end }}
       {{- end }}
 {{- end }}

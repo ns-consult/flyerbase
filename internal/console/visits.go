@@ -30,6 +30,8 @@ type Visits struct {
 	Site string
 	// Token is a GoatCounter API token that may read statistics.
 	Token string
+	// Cities names the visitors' rough places; nil shows none.
+	Cities *Cities
 	// Client is for GoatCounter (nil: 5 s timeout).
 	Client *http.Client
 }
@@ -38,6 +40,12 @@ const (
 	// visitPath is the event sent beside every page view. GoatCounter counts
 	// a path once for each visitor in 8 hours, so its count is the visitors.
 	visitPath = "visit"
+	// cityPath is a second such event, with the visitor's city as its
+	// referrer: GoatCounter itself knows countries and regions only.
+	cityPath = "city"
+	// GoatCounter takes a list with commas, and only the first of a
+	// parameter that is repeated.
+	bothEvents = visitPath + "," + cityPath
 	// All page views together, apart from the desk's limits.
 	visitsAllRate, visitsAllBurst = rate.Limit(50), 200
 	// visitsQuery is the longest query a page view may have.
@@ -112,6 +120,14 @@ func (s *Server) countHandler() http.Handler {
 			hit.Set("e", "true")
 			err = s.Visits.count(r, hit)
 		}
+		if a, ok := clientAddr(r); ok && err == nil {
+			if city := s.Visits.Cities.Name(coarse(a)); city != "" {
+				hit.Set("p", cityPath)
+				hit.Set("t", "Cities")
+				hit.Set("r", city)
+				err = s.Visits.count(r, hit)
+			}
+		}
 		if err != nil {
 			slog.Warn("visits: count", "err", err)
 			http.Error(w, "the counter is not answering", http.StatusBadGateway)
@@ -183,8 +199,10 @@ type VisitsView struct {
 	Top      []VisitCount `json:"top"`
 	Referrer []VisitCount `json:"referrers"`
 	Country  []VisitCount `json:"countries"`
-	Browser  []VisitCount `json:"browsers"`
-	Screen   []VisitCount `json:"screens"`
+	// City is nil when the console looks no cities up.
+	City    []VisitCount `json:"cities"`
+	Browser []VisitCount `json:"browsers"`
+	Screen  []VisitCount `json:"screens"`
 }
 
 type goatDays []struct {
@@ -246,21 +264,26 @@ func (v *Visits) View(ctx context.Context, now time.Time, days int) (*VisitsView
 		return q
 	}
 	top := url.Values{"limit": {strconv.Itoa(visitsTop)}}
-	var total, before goatTotal
-	var visits, pages goatHits
-	var refs, countries, browsers, screens goatStats
+	var total goatTotal
+	var visits, before, pages goatHits
+	var refs, cities, countries, browsers, screens goatStats
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return v.read(ctx, "total", first, last, nil, &total) })
 	g.Go(func() error {
-		return v.read(ctx, "total", first.AddDate(0, 0, -days), first.AddDate(0, 0, -1), nil, &before)
+		return v.read(ctx, "hits", first.AddDate(0, 0, -days), first.AddDate(0, 0, -1), visitors(nil), &before)
 	})
 	g.Go(func() error {
-		return v.read(ctx, "hits", first, last, visitors(url.Values{"daily": {"true"}}), &visits)
+		return v.read(ctx, "hits", first, last, visitors(url.Values{"daily": {"true"}, "include_paths": {bothEvents}}), &visits)
 	})
 	g.Go(func() error {
-		return v.read(ctx, "hits", first, last, url.Values{"limit": top["limit"], "exclude_paths": {visitPath}, "path_by_name": {"true"}}, &pages)
+		return v.read(ctx, "hits", first, last, url.Values{"limit": top["limit"], "exclude_paths": {bothEvents}, "path_by_name": {"true"}}, &pages)
 	})
 	g.Go(func() error { return v.read(ctx, "toprefs", first, last, visitors(top), &refs) })
+	if v.Cities != nil {
+		g.Go(func() error {
+			return v.read(ctx, "toprefs", first, last, visitors(url.Values{"limit": top["limit"], "include_paths": {cityPath}}), &cities)
+		})
+	}
 	g.Go(func() error { return v.read(ctx, "locations", first, last, visitors(top), &countries) })
 	g.Go(func() error { return v.read(ctx, "browsers", first, last, visitors(top), &browsers) })
 	g.Go(func() error { return v.read(ctx, "sizes", first, last, visitors(nil), &screens) })
@@ -268,13 +291,30 @@ func (v *Visits) View(ctx context.Context, now time.Time, days int) (*VisitsView
 		return nil, err
 	}
 
-	out := &VisitsView{Site: v.Site, Days: days, Visitors: total.Events, Pages: total.Total - total.Events, Before: before.Events,
+	out := &VisitsView{Site: v.Site, Days: days, Pages: total.Total - total.Events,
 		Top: []VisitCount{}, Referrer: visitCounts(refs, "Typed in, or not said"), Country: visitCounts(countries, "Unknown"),
 		Browser: visitCounts(browsers, "Unknown"), Screen: visitCounts(screens, "Unknown")}
-	perDay := map[string]int{}
+	if v.Cities != nil {
+		out.City = visitCounts(cities, "Unknown")
+		for i, c := range out.City { // GoatCounter escapes a referrer that is no address
+			if name, err := url.PathUnescape(c.Name); err == nil {
+				out.City[i].Name = name
+			}
+		}
+	}
+	for _, h := range before.Hits {
+		out.Before += h.Count
+	}
+	perDay, events := map[string]int{}, map[string]int{}
 	for _, h := range visits.Hits {
+		if h.Path == visitPath {
+			out.Visitors = h.Count
+		}
 		for _, d := range h.Stats {
-			perDay[d.Day] += d.Daily
+			events[d.Day] += d.Daily
+			if h.Path == visitPath {
+				perDay[d.Day] = d.Daily
+			}
 		}
 	}
 	all := map[string]int{}
@@ -283,7 +323,7 @@ func (v *Visits) View(ctx context.Context, now time.Time, days int) (*VisitsView
 	}
 	for i := range days {
 		day := first.AddDate(0, 0, i).Format("2006-01-02")
-		out.Daily = append(out.Daily, VisitDay{Day: day, Visitors: perDay[day], Pages: max(0, all[day]-perDay[day])})
+		out.Daily = append(out.Daily, VisitDay{Day: day, Visitors: perDay[day], Pages: max(0, all[day]-events[day])})
 	}
 	for _, h := range pages.Hits {
 		if h.Count > 0 {

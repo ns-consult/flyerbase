@@ -64,9 +64,12 @@ function visitsBody(v) {
     el("div", { class: "grid lists" },
       visitList("Pages", "Visitors", v.top.map((p) => ({ ...p, href: `https://${v.site}${p.name}` }))),
       visitList("Came from", "Visitors", v.referrers), visitList("Countries", "Visitors", v.countries),
+      v.cities ? visitList("Cities (rough)", "Visitors", v.cities) : null,
       visitList("Browsers", "Visitors", v.browsers), visitList("Screens", "Visitors", v.screens)),
     el("p", { class: "muted note", text: `Counted on ${v.site} without cookies. The same browser counts again as a new visitor after 8 hours, and visitors with an ad blocker may be missed. Days are in UTC.` }),
-  ];
+    v.cities ? el("p", { class: "muted note" }, "Cities come from shortened addresses and are often a town or two off, most of all for phones and VPNs. ",
+      el("a", { href: "https://db-ip.com", rel: "noopener", text: "IP Geolocation by DB-IP" })) : null,
+  ].filter(Boolean);
 }
 
 // visitList is one top list, with a bar behind each count.
