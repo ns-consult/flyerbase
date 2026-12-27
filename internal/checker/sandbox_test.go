@@ -375,8 +375,8 @@ func TestSandboxKnowsWhatSkips(t *testing.T) {
 			again = append(again, strings.TrimSpace(run))
 		}
 	}
-	// Each fake first meets the must-pass tests by themselves.
-	if want := []string{"^(TestDouble)$ ./calc", "^(TestDoubleZero)$ example.com/calc/calc", "^(TestDouble)$ ./calc"}; !slices.Equal(again, want) {
+	// The must-pass tests run by themselves on the base, and each fake meets them first.
+	if want := []string{"^(TestDouble)$ ./calc", "^(TestDouble)$ ./calc", "^(TestDoubleZero)$ example.com/calc/calc", "^(TestDouble)$ ./calc"}; !slices.Equal(again, want) {
 		t.Errorf("only some tests ran for %q, want %q", again, want)
 	}
 }
