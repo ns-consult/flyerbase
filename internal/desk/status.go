@@ -1019,7 +1019,7 @@ func asLately(tasks []TaskStatus, now time.Time) (low, high time.Duration, ok bo
 		if from := t.takenUp(); !from.IsZero() {
 			had = now.Sub(from)
 		}
-		for i, needs := range [2]time.Duration{max(one-had, one/10), max(slow-had, slow/10, had/4)} {
+		for i, needs := range [2]time.Duration{max(one-had, one/10), max(slow-had, had/4)} {
 			longest[i], all[i] = max(longest[i], needs), all[i]+needs
 		}
 	}

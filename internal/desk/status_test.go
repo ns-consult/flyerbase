@@ -515,11 +515,12 @@ func TestForecastAsLately(t *testing.T) {
 		return TaskStatus{State: StateLeased, Writing: &Holder{Since: now.Add(-had)}}
 	}
 	three := round(began, now, [][2]int{{0, 100}, {20, 140}, {40, 180}})
+	others := []TaskStatus{{State: StateClosed}, {State: StateInParts, Parts: []string{"a"}}} // which nobody works on
 	for _, c := range []struct{ had, low, high time.Duration }{
 		{0, 100 * time.Minute, 140 * time.Minute}, {time.Hour, 40 * time.Minute, 80 * time.Minute}, {130 * time.Minute, 10 * time.Minute, 32*time.Minute + 30*time.Second},
 		{40 * time.Hour, 10 * time.Minute, 10 * time.Hour},
 	} {
-		if f := forecast(append(three, late(c.had)), now); f.FinishLow.Sub(now) != c.low || f.FinishHigh.Sub(now) != c.high {
+		if f := forecast(slices.Concat(three, others, []TaskStatus{late(c.had)}), now); f.FinishLow.Sub(now) != c.low || f.FinishHigh.Sub(now) != c.high {
 			t.Errorf("under way for %s: from %s to %s, want %s to %s", c.had, f.FinishLow.Sub(now), f.FinishHigh.Sub(now), c.low, c.high)
 		}
 	}
@@ -527,8 +528,8 @@ func TestForecastAsLately(t *testing.T) {
 	// Two of the last ones don't say enough, nor do any before the last seven.
 	old := TaskStatus{State: StateMerged, created: began, DoneAt: now.Add(-time.Minute)}
 	for name, tasks := range map[string][]TaskStatus{
-		"two that say":   append(slices.Clone(three[:2]), old, late(0)),
-		"three long ago": append(slices.Clone(three), old, old, old, old, old, late(0)),
+		"two that say":   {old, three[0], three[1], late(0)},
+		"three long ago": {old, old, old, old, old, three[0], three[1], three[2], late(0)},
 	} {
 		if _, _, ok := asLately(tasks, now); ok {
 			t.Errorf("%s are enough", name)
