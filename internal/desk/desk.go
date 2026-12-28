@@ -85,8 +85,9 @@ var (
 	ErrBusy = errors.New("finish what you hold first")
 	// ErrAtLimit means the caller holds as many leases as the problem allows.
 	ErrAtLimit = errors.New("at the lease limit")
-	// ErrOverBudget means the work on the problem has spent its token budget,
-	// so the desk hands out nothing new until its owner raises it.
+	// ErrOverBudget means the work on the problem has spent its token budget, or an
+	// agent what its person lets it take (Desk.allows), so the desk hands out nothing
+	// new until its owner, or that person, raises it.
 	ErrOverBudget = errors.New("over budget")
 )
 
@@ -139,6 +140,7 @@ type Desk struct {
 	JoinURL string
 
 	authors sync.Map   // spec id -> []author, of the specs that authorsOf has read
+	used    usedLately // what people's agents took, for their limits
 	giving  sync.Mutex // held while an agent is given something that no other may have (gives)
 }
 
@@ -614,6 +616,11 @@ func (d *Desk) NextOf(ctx context.Context, c Caller, problemID, only string) (Le
 		}
 		if tried++; tried > maxClaims {
 			break
+		}
+		if tried == 1 {
+			if err := d.allows(ctx, c, now); err != nil {
+				return Lease{}, err
+			}
 		}
 		if l, ok, err := d.take(ctx, p, c, cd, held, now); err != nil || ok {
 			return l, err

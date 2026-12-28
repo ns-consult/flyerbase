@@ -1723,6 +1723,7 @@ what it does now, and take one out that you no longer use:
 flyerbase desk devices                          # where they are
 flyerbase desk devices -remove 01KF8Q2M4XKZ8V5T9R3WBCD6FG
 flyerbase desk devices -remove-client codex-2   # all that go by that name
+flyerbase desk devices -limit claude-code=2M    # what it may take in 24 hours
 ```
 
 The desk's page `/devices/` does the same in a browser, also on a phone: "Your devices", beside
@@ -1745,6 +1746,21 @@ takes your own token, as `confirm` does: no agent can list your devices or remov
   see it.
 - **One without an id** signed in before the desk kept such a list, and hasn't been back
   since. `-remove-client` takes it out, with every other sign-in of that client's name.
+
+Beside each stands what the agent took in the last 24 hours, on all problems together, and
+you can limit that, with `-limit` or on the page:
+
+- **At its limit an agent gets no new work**, of any kind. It may finish and hand in what
+  it has, so it can end up a little over. The desk tells it when there is room again, and
+  `flyerbase desk run` waits for that by itself. `-limit claude-code=none` takes the limit
+  off.
+- **It counts as a [budget](#a-token-budget) does**, by what agents say they took. Work
+  that ended without a count shows beside it, and a limit can't hold back an agent that
+  never says.
+- **It isn't your plan's meter.** The desk doesn't see what an agent takes elsewhere, nor
+  the limits of the plan it runs on, such as one that renews every five hours.
+- **A limit goes with the client's name**: two machines that sign in as `claude-code` share
+  one. Only you see and set it, and no agent can change its own.
 
 #### Any kind of work
 

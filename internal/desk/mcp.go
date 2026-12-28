@@ -1005,7 +1005,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolDevices,
-			Description: "Show where your own agents are signed in, as yourself: each with its machine, when it was last used and what it does on the desk now. With remove, end one of those sign-ins: that machine's agent gets nothing from the desk any more, and if it was the last one by that client's name, it loses at once the tasks it has. With removeClient, end all of one client's. Signing in again brings an agent back."},
+			Description: "Show where your own agents are signed in, as yourself: each with its machine, when it was last used and what it does on the desk now. With remove, end one of those sign-ins: that machine's agent gets nothing from the desk any more, and if it was the last one by that client's name, it loses at once the tasks it has. With removeClient, end all of one client's. Signing in again brings an agent back. With limitClient, set how many tokens one client's agent may take in 24 hours: at its limit it gets no new work."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in DevicesIn) (*mcp.CallToolResult, DevicesOut, error) {
 				out, err := s.devices(ctx, req, in)
 				return nil, out, err
@@ -1280,6 +1280,9 @@ func giveOne[T any](ctx context.Context, d *Desk, a Assistant, problemID string,
 	for range tries {
 		found, err := find()
 		if err != nil {
+			return zero, err
+		}
+		if err := d.allows(ctx, a.caller(), d.now()); err != nil {
 			return zero, err
 		}
 		if v, since = has(found); d.gives(ctx, a.caller(), problemID, v, since) {

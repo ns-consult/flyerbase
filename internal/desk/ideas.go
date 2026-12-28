@@ -675,6 +675,11 @@ func (d *Desk) IdeaNext(ctx context.Context, c Caller, problemID string, skip ..
 			}
 		}
 		i := waiting[0]
+		if i.Drafting == nil { // one that it has already, it can finish
+			if err := d.allows(ctx, c, now); err != nil {
+				return ToDraft{}, err
+			}
+		}
 		w := dataapi.BatchWrite{Op: "update", Path: i.doc.Path, Data: map[string]any{"taker": c.holder(), "takerAgent": c.Agent, "takenAt": stamp(now)},
 			UpdateMask: []string{"takenAt", "taker", "takerAgent"}, IfVersion: ptr(i.doc.Version)}
 		res, err := d.Data.Commit(ctx, w)

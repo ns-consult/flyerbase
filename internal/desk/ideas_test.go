@@ -411,3 +411,32 @@ func TestMCPIdeas(t *testing.T) {
 		t.Errorf("the board doesn't say who drafted: %+v", st.Agents)
 	}
 }
+
+// What a draft took counts toward its agent's limit. One at its limit gets no other idea, and
+// keeps the one that it has.
+func TestIdeaLimit(t *testing.T) {
+	w := newIdeas(t)
+	ctx := context.Background()
+	w.must(w.post("bob", "A weekly mail"))
+	w.drafts(bobsDrafter, draft) // for 1200 tokens
+	w.must(w.say("bob", w.list("bob").Ideas[0].ID, "On Tuesdays."))
+	w.waitFor(w.desk.Data, "ideaSays", "holder", "bob", 2)
+	if u, err := w.desk.usedOf(ctx, "bob", w.now()); err != nil || inAll(u.costs[bobsDrafter.Agent]) != 1200 || len(u.untold) != 0 {
+		t.Fatalf("it took %+v, %v", u, err)
+	}
+
+	has, err := w.desk.IdeaNext(ctx, bobsDrafter, w.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.desk.setLimit(ctx, "bob", "claude-code", 1000); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := w.desk.IdeaNext(ctx, bobsDrafter, w.id); err != nil || again.Idea != has.Idea {
+		t.Fatalf("it lost the one that it has: %+v, %v", again, err)
+	}
+	w.advance(ideaTurn + time.Minute)
+	if _, err := w.desk.IdeaNext(ctx, bobsDrafter, w.id); !errors.Is(err, ErrOverBudget) {
+		t.Fatalf("over its limit it gets one: %v", err)
+	}
+}

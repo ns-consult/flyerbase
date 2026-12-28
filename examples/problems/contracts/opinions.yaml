@@ -9,6 +9,7 @@ spec:
     entityType: Opinion
     indexes:
       - [problem, createdAt desc]
+      - [person, createdAt desc]
   serving: { api: true, realtime: true }
   governance: { rules: ../rules/opinions.cedar }
   metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

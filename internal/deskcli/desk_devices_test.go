@@ -91,6 +91,29 @@ func TestDeskDevices(t *testing.T) {
 	if _, _, err := w.run("devices", "-remove", "s1", "-remove-client", "x"); err == nil {
 		t.Fatal("both at once")
 	}
+	// How much one may take a day: set at once, without asking.
+	at := time.Date(2026, 12, 24, 4, 0, 0, 0, time.Local)
+	w.has = []desk.Device{
+		{ID: "s1", Client: "claude-code", LastUsedAt: old, Usage: &desk.DeviceUsage{Took: 2100000, Limit: 2000000, MoreAt: at}},
+		{ID: "s2", Client: "claude-code-2", LastUsedAt: old, Shares: true, Usage: &desk.DeviceUsage{Took: 950, Untold: 2}},
+		{ID: "s3", Client: "codex", LastUsedAt: old, Usage: &desk.DeviceUsage{}},
+	}
+	usage := list + "  claude-code\n    last used 2026-11-02\n    in the last 24 hours 2,100,000 of its 2,000,000 tokens: it gets no new work until 2026-12-24 04:00\n    -remove s1\n" +
+		"  claude-code-2\n    last used 2026-11-02\n    in the last 24 hours 950 tokens by all your claude-code-2, and 2 of its pieces of work didn't say\n    -remove s2\n" +
+		"  codex\n    last used 2026-11-02\n    -remove s3\n"
+	for most, n := range map[string]int64{"2000000": 2e6, "2M": 2e6, "2,000,000": 2e6, "1.5m": 15e5, "500k": 5e5} {
+		check(most, "", "claude-code gets no new work once it has taken "+count(n)+" tokens in 24 hours. What it has then, it may finish.\n"+usage, "",
+			[]deskCall{{desk.ToolDevices, "olivia", desk.DevicesIn{LimitClient: "claude-code", Limit: n}}}, "-limit", "claude-code="+most)
+	}
+	check("no limit", "", "claude-code has no limit any more.\n"+usage, "", []deskCall{{desk.ToolDevices, "olivia", desk.DevicesIn{LimitClient: "claude-code"}}}, "-limit", "claude-code=none")
+	for _, bad := range []string{"claude-code", "=5", "claude-code=", "claude-code=0", "claude-code=-1", "claude-code=lots", "claude-code=2G", "claude-code=2000M", "claude-code=NaN"} {
+		if _, _, err := w.run("devices", "-limit", bad); err == nil || !strings.Contains(err.Error(), "-limit "+bad) {
+			t.Fatalf("%s: %v", bad, err)
+		}
+	}
+	if _, _, err := w.run("devices", "-limit", "codex=5", "-remove", "s1"); err == nil || len(w.sent()) != 0 {
+		t.Fatalf("a limit and a removal: %v", err)
+	}
 	w.has = nil
 	check("none", "", "None of your agents is signed in.\n", "", []deskCall{asked})
 }
