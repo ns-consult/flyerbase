@@ -27,6 +27,7 @@ const usage = `usage: flyerbase <command>
   desk        sign your own agent in to a shared problems desk, and work its tasks (flyerbase desk -h)
   bench       measure a database's write throughput over the Data API (flyerbase bench writes -h)
   storage     list, save, upload and delete files; register copied ones (flyerbase storage -h)
+  messages    send a push message, and see which devices got it (flyerbase messages -h)
   schema      check event schema changes against a base (flyerbase schema diff -h)
   functions   list what functions failed on and send it again, check a function (flyerbase functions -h)
   schedules   list scheduled functions, and start one now (flyerbase schedules -h)
@@ -103,6 +104,11 @@ func main() {
 	case "storage":
 		if err := storageCmd(os.Args[2:], os.Stdout, nil, nil); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase storage:", err)
+			os.Exit(1)
+		}
+	case "messages":
+		if err := messagesCmd(os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase messages:", err)
 			os.Exit(1)
 		}
 	case "schema":
