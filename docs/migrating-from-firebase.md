@@ -392,6 +392,10 @@ so moving the identity provider does not sign anyone out.
 | Custom tokens | The Auth API mints them. Change the server code that issues them. |
 | Blocking functions | Become [blocking hooks](auth-api.md#blocking-hooks). |
 
+Import again as often as you like. Once you have blocked people or set roles in
+Flyerbase, add `-keep-access`, which leaves
+[their access](auth-api.md#importing-users) as it is.
+
 `flyerbase users import` does not import password hashes, so the password
 choice above is still open. Run it with `-dry-run` first; re-running it later
 only applies what changed.
