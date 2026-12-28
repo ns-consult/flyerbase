@@ -69,6 +69,7 @@ have, and deploy the new ruleset.
 | `s.matches('.*@example[.]com')`, `s.matches('https?://.*')` | `s like "*@example.com"`, `s like "https://*" \|\| s like "http://*"` |
 | `request.resource.data.keys() == resource.data.keys()` | equality of the two `__keys__` sets |
 | `request.query.limit` | `context.limit` |
+| `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a document field or claim at any depth, or `request.auth.uid`, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, a given start is not before its end, the end is 0 or before the start), so the rule says no |
 | functions and `let` | inlined at each call |
 
 Names with two leading and trailing underscores are reserved in Firestore,
@@ -186,6 +187,12 @@ These become false and are listed in the report:
   (those read `__sizes__` and `context.paramSizes`, which the enforcement
   point fills in); string functions (`lower`, `split`, concatenation); regular expressions
   beyond literal text, `.*` and a few optional characters (`https?`).
+- Other uses of a range such as `x[1:3]`: a range of a list, a map, a
+  range, a `get()` document or a `=**` wildcard; a bound that is computed, a
+  fraction or no number; `in`, `is`, `size()`, `matches()`, `+` and `<` on a
+  range; a range compared with a number or `null`, alone as a condition, or
+  in the path of `exists()`. A range compared by `==` or `!=` with a text is
+  translated, at any depth of a field or claim (see the table above).
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
 - `getAfter()` and `existsAfter()`, which need the state after a batch.

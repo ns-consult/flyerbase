@@ -114,6 +114,13 @@ entity Collection;
 		}
 		b.WriteString("  },\n")
 	}
+	if len(t.valued) > 0 {
+		b.WriteString("  \"values\"?: {\n")
+		for _, v := range t.valued {
+			fmt.Fprintf(&b, "    %q?: String,\n", v.Name)
+		}
+		b.WriteString("  },\n")
+	}
 	b.WriteString("  \"updateMask\"?: Set<String>,\n  \"limit\"?: Long,\n  \"search\"?: Bool,\n};\n\n")
 	names := make([]string, len(types))
 	for i, et := range types {
@@ -132,6 +139,7 @@ type Manifest struct {
 	Types   []TypeInfo   `json:"types"`
 	Matches []string     `json:"matches"`
 	Lookups []LookupInfo `json:"lookups,omitempty"`
+	Values  []ValueInfo  `json:"values,omitempty"`
 }
 
 // TypeInfo is one entity type: its template and the field types the rules
@@ -145,6 +153,22 @@ type TypeInfo struct {
 	// Sizes are the fields whose size() the rules read; __doc__ is the
 	// document's own key count.
 	Sizes []string `json:"sizes,omitempty"`
+	// Values are the texts the enforcement point works out for the rules
+	// of this type, by name.
+	Values []string `json:"values,omitempty"`
+}
+
+// ValueInfo is a text that the rules need and Cedar cannot compute, so the
+// enforcement point works it out for each request: context.values.<Name>.
+// Kind "cut" is Parts[0][Start:End], counted in UTF-16 units as Firestore
+// counts; kind "join" is the parts joined. A part that is missing or not a
+// text leaves the value out, so rules that read it fail closed.
+type ValueInfo struct {
+	Name  string       `json:"name"`
+	Kind  string       `json:"kind"`
+	Parts []LookupPart `json:"parts"`
+	Start *int         `json:"start,omitempty"`
+	End   *int         `json:"end,omitempty"`
 }
 
 // LookupInfo is a get() or exists() target: context.lookups.<Name>.
@@ -154,15 +178,19 @@ type LookupInfo struct {
 	Path []LookupPart `json:"path"`
 }
 
-// LookupPart is one segment of a lookup path: a literal, a bound wildcard,
-// the caller's uid, or a string field of the current ("resource") or
-// proposed ("request") document.
+// LookupPart is one segment of a lookup path, or one part of a value: a
+// literal, a bound wildcard, the caller's uid, one of the caller's claims,
+// or a string field of the current ("resource") or proposed ("request")
+// document.
 type LookupPart struct {
 	Lit   string `json:"lit,omitempty"`
 	Param string `json:"param,omitempty"`
 	Auth  string `json:"auth,omitempty"`
+	Claim string `json:"claim,omitempty"`
 	Field string `json:"field,omitempty"`
 	Doc   string `json:"doc,omitempty"`
+	// Sub are the keys below a field or claim, for a value of a nested one.
+	Sub []string `json:"sub,omitempty"`
 }
 
 func (t *translator) manifest() *Manifest {
@@ -180,6 +208,10 @@ func (t *translator) manifest() *Manifest {
 			ti.Sizes = append(ti.Sizes, n)
 		}
 		sort.Strings(ti.Sizes)
+		for n := range et.values {
+			ti.Values = append(ti.Values, n)
+		}
+		sort.Strings(ti.Values)
 		m.Types = append(m.Types, ti)
 	}
 	for p := range t.matches {
@@ -188,6 +220,9 @@ func (t *translator) manifest() *Manifest {
 	sort.Strings(m.Matches)
 	for _, l := range t.looked {
 		m.Lookups = append(m.Lookups, LookupInfo{Name: l.Name, Type: l.Type.Name, Path: l.Parts})
+	}
+	for _, v := range t.valued {
+		m.Values = append(m.Values, *v)
 	}
 	return m
 }
