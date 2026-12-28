@@ -126,6 +126,7 @@ func TestObjectionBringsTests(t *testing.T) {
 	ts := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", nil), "a1")
 	before.Attention[0].Detail += " An agent that read it objects: " + f.Says
 	before.Attention[0].Fix = "Find out first whether that agent is right. If it isn't, c" + strings.TrimPrefix(before.Attention[0].Fix, "C")
+	before.TriesNext = "" // it was read, so nobody tries how it could break any more
 	if ts.Attempts[0].Readings, ts.Tokens = nil, before.Tokens; !sameJSON(ts, before) {
 		t.Fatalf("a1 is %s, and was %s", mustJSON(t, ts), mustJSON(t, before))
 	}

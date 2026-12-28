@@ -631,6 +631,7 @@ function panel(s) {
     wantsNote(t),
     partsBox(s, t),
     gapNote(t),
+    anglesBox(s, t),
     storyBox(s, t),
     t.lockedAfterAttacks && !t.gap ? el("p", { class: "muted", text: `The problem's rules locked its tests after ${rounds(t.lockedAfterAttacks)}: nothing gets past them.` }) : null,
     h ? el("div", { class: "fact" }, el("b", { text: "Right now" }),

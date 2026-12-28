@@ -300,6 +300,8 @@ type AttackIn struct {
 	Risk    *problems.AttackRisk  `json:"risk,omitempty" jsonschema:"your rating: level low or high, and why in one line"`
 	Note    string                `json:"note,omitempty" jsonschema:"anything else worth knowing about the tests, in a few sentences"`
 	Tokens  int64                 `json:"tokens,omitempty" jsonschema:"the tokens you spent on it, if something counts them for you: never guess"`
+	// Angles are what came of what people thought could go wrong.
+	Angles []AngleTried `json:"angles,omitempty" jsonschema:"what came of each angle in the brief: your fakes that go wrong in that way, or why none can"`
 }
 
 // ReadNextIn asks for a change to read.
@@ -330,6 +332,8 @@ type ReadIn struct {
 	// Spec and Files are tests that show what it objects to.
 	Spec  string            `json:"spec,omitempty" jsonschema:"with an objection, if tests can show it: the task's spec file as you got it, with your tests added and nothing else changed, byte for byte"`
 	Files map[string]string `json:"files,omitempty" jsonschema:"then, every locked test file that the spec names, yours and those that were there, byte for byte, each under the source that the spec gives it"`
+	// Angles are what came of what people thought could go wrong.
+	Angles []AngleTried `json:"angles,omitempty" jsonschema:"what came of each angle in the brief"`
 }
 
 // JudgeNextIn asks for an objection to judge.
@@ -389,6 +393,8 @@ type SayIn struct {
 	Question bool   `json:"question,omitempty" jsonschema:"that it needs an answer"`
 	Answers  string `json:"answers,omitempty" jsonschema:"the question that it answers: the note's id, from desk_status"`
 	To       string `json:"to,omitempty" jsonschema:"the agent that it is for, if it is for one of the problem's agents alone: the agent's id, from desk_status"`
+	Angle    bool   `json:"angle,omitempty" jsonschema:"that it is how you would break the task, in one sentence of at most 300 characters, for the next agent to try. People only"`
+	Name     string `json:"name,omitempty" jsonschema:"with angle, what you want to be called beside it on the board, where everyone who can read the problem sees it"`
 	Closes   string `json:"closes,omitempty" jsonschema:"a question that needs no answer any more: the note's id, from desk_status. It goes with the problem alone, without a text"`
 }
 
@@ -690,7 +696,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 					return nil, problems.AttackRecord{}, err
 				}
 				atk := problems.Attack{Fakes: in.Fakes, Flags: in.Flags, Risk: in.Risk, Note: in.Note}
-				rec, err := s.Desk.Attack(ctx, s.as(req), a, in.Problem, in.Spec, atk, in.Tokens)
+				rec, err := s.Desk.Attack(ctx, s.as(req), a, in.Problem, in.Spec, atk, in.Tokens, in.Angles...)
 				if err != nil {
 					return nil, problems.AttackRecord{}, err
 				}
@@ -722,7 +728,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 						return nil, Reading{}, err
 					}
 				}
-				out, err := s.Desk.Read(ctx, a, in.Problem, in.Handin, Found{Says: in.Says, Objects: in.Objects, Tokens: in.Tokens, Spec: in.Spec, Files: in.Files})
+				out, err := s.Desk.Read(ctx, a, in.Problem, in.Handin, Found{Says: in.Says, Objects: in.Objects, Tokens: in.Tokens, Spec: in.Spec, Files: in.Files, Angles: in.Angles})
 				if err != nil {
 					return nil, Reading{}, err
 				}

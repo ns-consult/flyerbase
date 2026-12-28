@@ -99,8 +99,8 @@ func (d *deskCLI) tookReview(o desk.ReviewOut, dir, config string, says bool) er
 		_, _ = fmt.Fprintf(d.stdout, "The %d %s in %s got past earlier versions of the spec. The checker tries %s again by itself, so write others.\n",
 			len(earlier), plural(len(earlier), "fake", "fakes"), filepath.Dir(earlier[0]), plural(len(earlier), "it", "them"))
 	}
-	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake hard-coded:knows-the-answers=answers.diff -wrong knows-the-answers='WHAT IS WRONG WITH IT' -fake stub:returns-nothing=stub.diff -wrong returns-nothing='WHAT IS WRONG WITH IT' -flag 'TEST | WHY | FIX' -risk low -why WHY -note 'WHICH FAKES PASSED'%s\n",
-		printable(r.Problem, false), printable(r.Spec, false), config)
+	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake hard-coded:knows-the-answers=answers.diff -wrong knows-the-answers='WHAT IS WRONG WITH IT' -fake stub:returns-nothing=stub.diff -wrong returns-nothing='WHAT IS WRONG WITH IT' -flag 'TEST | WHY | FIX' -risk low -why WHY -note 'WHICH FAKES PASSED'%s%s\n",
+		printable(r.Problem, false), printable(r.Spec, false), angleHint(r.Angles, "-angle", "FAKE"), config)
 	return err
 }
 
@@ -163,6 +163,8 @@ func (d *deskCLI) attack(args []string) error {
 	why := set.String("why", "", "why you rate it so, in one line")
 	note := set.String("note", "", "anything else worth knowing about the tests")
 	tokens := set.Int64("tokens", 0, "the tokens that you have spent on it, by your own count, unless this can count them itself")
+	var angles angleFlags
+	angles.forAttack(set)
 	var atk problems.Attack
 	wrong := map[string]string{}
 	set.Func("wrong", "what is wrong with one of the fakes as NAME=TEXT, one line without names from the code on what goes wrong for somebody who relies on it (repeatable)", func(s string) error {
@@ -238,7 +240,7 @@ func (d *deskCLI) attack(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var rec problems.AttackRecord
-	in := desk.AttackIn{Problem: *problem, Spec: *spec, Fakes: atk.Fakes, Flags: atk.Flags, Risk: atk.Risk, Note: atk.Note, Tokens: d.tookInAll(path, onAttack(*spec), *tokens)}
+	in := desk.AttackIn{Problem: *problem, Spec: *spec, Fakes: atk.Fakes, Flags: atk.Flags, Risk: atk.Risk, Note: atk.Note, Tokens: d.tookInAll(path, onAttack(*spec), *tokens), Angles: angles.tried}
 	err = d.callDesk(ctx, path, "", desk.ToolAttack, in, &rec)
 	if strings.Contains(refusal(err), `additional properties ["wrong"]`) { // an older desk
 		in.Fakes = slices.Clone(in.Fakes)

@@ -67,6 +67,34 @@
       "type": "string",
       "maxLength": 262144
     },
+    "angles": {
+      "type": "array",
+      "description": "What came of how people would break the task.",
+      "items": {
+        "type": "object",
+        "required": [
+          "angle"
+        ],
+        "properties": {
+          "angle": {
+            "type": "string",
+            "description": "The note with the angle."
+          },
+          "fakes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The attack's fakes that go wrong in this way."
+          },
+          "says": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        }
+      }
+    },
     "createdAt": {
       "type": "string",
       "format": "date-time"

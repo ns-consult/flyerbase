@@ -119,7 +119,7 @@ func (w *world) checked(task, spec string, how map[string]string, more ...proble
 		case "untested":
 			fc.Untested, fc.Gate, fc.Detail = true, problems.GateApply, "error: patch failed:\n  calc/calc.go:3"
 		default:
-			fc.Caught, fc.Gate = true, problems.GateMustPass
+			fc.Caught, fc.Gate, fc.Detail = true, problems.GateMustPass, "./calc TestDouble failed"
 		}
 		c.Fakes = append(c.Fakes, fc)
 	}

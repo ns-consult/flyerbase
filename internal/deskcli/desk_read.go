@@ -26,6 +26,8 @@ func (d *deskCLI) read(args []string) error {
 	objects := set.Bool("objects", false, "the change doesn't do what its task asks for, breaks something or does harm that nobody asked for")
 	specFile := set.String("spec", "", "with -objects, the task's spec file with tests of yours added that show what is wrong")
 	tokens := set.Int64("tokens", 0, "the tokens that you have spent on reading it, by your own count, unless this can count them itself")
+	var angles angleFlags
+	angles.forReading(set)
 	in := desk.ReadNextIn{}
 	set.Func("skip", "a hand-in to pass over, such as one you couldn't read (repeatable)", func(s string) error {
 		in.Skip = append(in.Skip, s)
@@ -37,7 +39,7 @@ func (d *deskCLI) read(args []string) error {
 	switch {
 	case *problem == "":
 		return errors.New("-problem is required")
-	case *handin == "" && (*text+*file+*specFile != "" || *objects || *tokens != 0):
+	case *handin == "" && (*text+*file+*specFile != "" || len(angles.tried) > 0 || *objects || *tokens != 0):
 		return errors.New("name the hand-in that you have read with -handin")
 	case *handin != "" && (*dir != "" || len(in.Skip) > 0):
 		return errors.New("-handin says what you found in a change that you have read: -dir and -skip are for taking one")
@@ -53,7 +55,7 @@ func (d *deskCLI) read(args []string) error {
 		}
 		*text = string(b)
 	}
-	found := desk.ReadIn{Problem: *problem, Handin: *handin, Says: *text, Objects: *objects, Tokens: *tokens}
+	found := desk.ReadIn{Problem: *problem, Handin: *handin, Says: *text, Objects: *objects, Tokens: *tokens, Angles: angles.tried}
 	if *handin != "" {
 		// Check here what the desk checks, as for a note.
 		if _, err := desk.CheckNote(*text); err != nil {
@@ -136,10 +138,11 @@ This gets the change, in a clone of the repository, and shows it:
   git diff %[8]s...%[9]s
 
 Then say what you found:
-  flyerbase desk read -problem %[2]s -handin %[10]s -text 'WHAT YOU FOUND'%[11]s
+  flyerbase desk read -problem %[2]s -handin %[10]s -text 'WHAT YOU FOUND'%[12]s%[11]s
 Add -objects if it doesn't do what the task asks for, breaks something or does harm that nobody asked for.
 `, printable(c.Task, false), printable(c.Problem, false), c.Waiting, plural(c.Waiting, "change waits", "changes wait"),
-		printable(o.Brief, true), printable(o.Then, true), wrote, printable(c.Base, false), printable(c.Head, false), printable(c.Handin, false), config); err != nil {
+		printable(o.Brief, true), printable(o.Then, true), wrote, printable(c.Base, false), printable(c.Head, false), printable(c.Handin, false), config,
+		angleHint(c.Angles, "-angle-says", "'WHAT CAME OF IT'")); err != nil {
 		return err
 	}
 	if dir == "" {

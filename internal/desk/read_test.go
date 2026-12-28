@@ -443,7 +443,7 @@ func TestReadRefusals(t *testing.T) {
 	w.noChange(gemini, "no change that passed waits for a release")
 	read := func(name string, a Assistant, problemID, handin string, f Found, want string) {
 		t.Helper()
-		if r, err := w.desk.Read(ctx, a, problemID, handin, f); err == nil || err.Error() != want || r != (Reading{}) {
+		if r, err := w.desk.Read(ctx, a, problemID, handin, f); err == nil || err.Error() != want || !reflect.DeepEqual(r, Reading{}) {
 			t.Errorf("%s: %+v, %v; want %q", name, r, err, want)
 		}
 	}
