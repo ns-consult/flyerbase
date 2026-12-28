@@ -81,6 +81,7 @@ imported again: run a `flyerbase-data` built from this fix or later.
 | `s.matches('.*@example[.]com')`, `s.matches('https?://.*')` | `s like "*@example.com"`, `s like "https://*" \|\| s like "http://*"` |
 | `request.resource.data.keys() == resource.data.keys()` | equality of the two `__keys__` sets |
 | `request.query.limit` | `context.limit` |
+| `request.resource.data.team == (request.auth != null ? request.auth.token.team : null)`, also in a function, and `c ? null : value` | only the side that `c` picks counts. A field compared with a claim, or either with `null`, at any depth, is compared by the enforcement point's encoding of both (`context.values`), so a missing field or claim is a no for `==` and `!=`, a null one equals `null` and differs from any text, and a claim of any type is no error |
 | `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a document field or claim at any depth, or `request.auth.uid`, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, a given start is not before its end, the end is 0 or before the start), so the rule says no |
 | functions and `let` | inlined at each call |
 
