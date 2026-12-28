@@ -14,6 +14,7 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -53,12 +54,22 @@ func (a *API) put(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusCreated, obj)
 }
 
-// register takes an optional JSON body of RegisterOptions. 201 when the
-// object was registered now, 200 when it was known already.
+// register handles POST /v1/buckets/{bucket}/objects/{name...}:
+// with copyFrom, copies (or moves when move=true) an object inside the bucket;
+// without copyFrom, registers an object copied into the store directly (201 new, 200 known).
 func (a *API) register(w http.ResponseWriter, r *http.Request) {
 	p, err := a.Auth.Principal(r)
 	if err != nil {
 		fail(w, err)
+		return
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		fail(w, fmt.Errorf("%w: query: %w", ErrBadInput, err))
+		return
+	}
+	if q.Has("copyFrom") || q.Has("move") {
+		a.copyObject(w, r, p, q)
 		return
 	}
 	var opts RegisterOptions
@@ -80,6 +91,49 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 	}
 	reply(w, status, obj)
+}
+
+func (a *API) copyObject(w http.ResponseWriter, r *http.Request, p caller.Principal, q url.Values) {
+	srcs := q["copyFrom"]
+	if len(srcs) != 1 || srcs[0] == "" {
+		fail(w, fmt.Errorf("%w: copyFrom must be a single non-empty object name", ErrBadInput))
+		return
+	}
+	move := false
+	if q.Has("move") {
+		moves := q["move"]
+		if len(moves) != 1 {
+			fail(w, fmt.Errorf("%w: duplicate move parameter", ErrBadInput))
+			return
+		}
+		switch moves[0] {
+		case "true":
+			move = true
+		case "false":
+			move = false
+		default:
+			fail(w, fmt.Errorf("%w: move must be true or false", ErrBadInput))
+			return
+		}
+	}
+	if r.ContentLength > 0 {
+		fail(w, fmt.Errorf("%w: copy request must not have a body", ErrBadInput))
+		return
+	}
+	if r.Body != nil {
+		var buf [1]byte
+		n, err := io.LimitReader(r.Body, 1).Read(buf[:])
+		if n > 0 || (err != nil && !errors.Is(err, io.EOF)) {
+			fail(w, fmt.Errorf("%w: copy request must not have a body", ErrBadInput))
+			return
+		}
+	}
+	obj, err := a.Copy(r.Context(), p, r.PathValue("bucket"), srcs[0], r.PathValue("name"), move)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusCreated, obj)
 }
 
 func (a *API) delete(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +209,11 @@ func fail(w http.ResponseWriter, err error) {
 	switch status {
 	case http.StatusInternalServerError:
 		slog.Error("storage request failed", "err", err)
-		msg = "internal error"
+		if errors.Is(err, ErrMoveDeleteFailed) {
+			msg = ErrMoveDeleteFailed.Error()
+		} else {
+			msg = "internal error"
+		}
 	case http.StatusUnauthorized:
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		msg = "invalid token"
