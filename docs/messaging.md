@@ -204,6 +204,39 @@ A device whose provider isn't configured gets a failed receipt.
 Go programs send messages, read receipts and wait until a message is finished
 with the [Go SDK](sdk-go.md#push-messages).
 
+## From a terminal
+
+`flyerbase messages` sends a push message and says which devices got it:
+
+```sh
+flyerbase messages send -to-user alice -title "Hello" -body "It works" -wait
+```
+
+```text
+01JFG0A1B2C3D4E5F6G7H8J9K4
+finished: 1 of 2 devices got it
+0f8e3c1d2b4a59687786a5b4c3d2e1f0  the push service no longer knows the token
+```
+
+- `flyerbase messages send` needs exactly one of `-to-user UID`, `-to-topic TOPIC` and
+  `-to-device ID`, and `-title`, `-body` or both. It prints the message's id.
+- With `-wait` it stays until the message is finished and prints what became of it. For
+  each device that didn't get it, there is a line with its id, a tab and the reason. It
+  exits with 1 if there is one, and if the message isn't finished after a minute, or
+  after the time in `-timeout`, such as `10s`.
+- `flyerbase messages show ID` prints the same of a message that was sent before. An id that
+  no message has is an error. It can also say `not finished`, or `unknown whether it is finished` if
+  the API can't say it.
+- `-json` prints one object instead, with `id`, `finished`, `devices`, `delivered` and
+  `failed`. What isn't known is left out.
+
+`send` never sends a message twice. If nobody can know whether it went out, for example because
+the connection broke, the error says that it may have been sent.
+
+`-url`, or `FLYERBASE_MESSAGING_URL`, is the API's address, `http://localhost:8080` by default. You
+sign in as with [`flyerbase data`](data-api.md#from-a-terminal), and the rules decide as
+they do for an app.
+
 ## Deploying
 
 The env chart runs `flyerbase-messaging` when `messaging.enabled` is set
