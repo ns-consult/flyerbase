@@ -140,6 +140,22 @@ nothing to set up.
 - A path for which the config sets `Content-Encoding` is left alone: its files
   are compressed already. Answers of functions pass through unchanged.
 
+### Parts of a file
+
+A browser that plays a video asks for a part of it at a time, and a download that
+broke off goes on where it stopped. Every file says `Accept-Ranges: bytes`, and a
+`GET` with one range, such as `Range: bytes=1000-1999`, `bytes=1000-` or
+`bytes=-500`, gets 206 with that part and its `Content-Range`.
+
+- A range that ends behind the file ends with it. One that begins behind it gets
+  416 with the file's length, as does every range of an empty file.
+- With `If-Range` and the file's `ETag`, the part comes only if the file is still
+  the same, and else the whole one.
+- A range that can't be read, several ranges at once and another unit get the
+  whole file. So does a `HEAD`, and a missing path gets the whole page for 404.
+- A part is always one of the file as it was deployed, never of its compressed
+  form.
+
 ## Redirects, rewrites and headers
 
 A site config has the shape of the `hosting` section of Firebase's
@@ -354,8 +370,8 @@ Serving ./dist at http://localhost:5000 (Ctrl-C stops it)
 
 `serve` answers as the hosting server will after a deploy of the same
 directory with the same config: the same clean URLs, redirects, rewrites,
-headers, ETags, compression and 404 page, for the same files, without those that the
-config's `ignore` list names. It needs no NATS, no bucket
+headers, ETags, compression, parts of files and 404 page, for the same files,
+without those that the config's `ignore` list names. It needs no NATS, no bucket
 and no keys. These things differ:
 
 - What you change, add or remove in the directory or in the config shows on
