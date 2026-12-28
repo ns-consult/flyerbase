@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,11 +13,13 @@ import (
 )
 
 // devices lists where a person's own agents are signed in, as that person, and ends one
-// of those sign-ins, or all of a client's. It shows which first, and asks.
+// of those sign-ins, or all of a client's. It shows which first, and asks. With -limit, it
+// sets how much one agent may take a day instead.
 func (d *deskCLI) devices(args []string) error {
 	set, cfgFlag := d.flags("devices")
 	remove := set.String("remove", "", "the id of the sign-in to end")
 	client := set.String("remove-client", "", "the client whose sign-ins to end, all of them")
+	limit := set.String("limit", "", "how many tokens a client's agent may take in 24 hours, such as claude-code=2000000 or claude-code=2M, or claude-code=none")
 	yes := set.Bool("yes", false, "go ahead without asking")
 	tokenFile := set.String("token-file", "", "your own Flyerbase token, - for stdin")
 	deskURL := set.String("desk", "", "the desk (default: the one your agent signed in to)")
@@ -26,6 +30,17 @@ func (d *deskCLI) devices(args []string) error {
 	if *remove != "" && *client != "" {
 		return errors.New("-remove names one sign-in and -remove-client all of a client's: give one of them")
 	}
+	in := desk.DevicesIn{Remove: *remove, RemoveClient: *client}
+	removes := in != desk.DevicesIn{}
+	if *limit != "" {
+		if removes {
+			return errors.New("-limit goes without -remove and -remove-client")
+		}
+		var err error
+		if in.LimitClient, in.Limit, err = limitOf(*limit); err != nil {
+			return err
+		}
+	}
 	path, _, err := d.configPath(*cfgFlag)
 	if err != nil {
 		return err
@@ -34,8 +49,6 @@ func (d *deskCLI) devices(args []string) error {
 	if err != nil {
 		return err
 	}
-	in := desk.DevicesIn{Remove: *remove, RemoveClient: *client}
-	removes := in != desk.DevicesIn{}
 	token, _, err := d.ownToken("devices", *tokenFile, *yes || !removes)
 	if err != nil {
 		return err
@@ -43,8 +56,12 @@ func (d *deskCLI) devices(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
+	first := in
+	if removes {
+		first = desk.DevicesIn{} // it shows them, and asks
+	}
 	var out desk.DevicesOut
-	if err := d.callAs(ctx, endpoint, token, desk.ToolDevices, desk.DevicesIn{}, &out); err != nil {
+	if err := d.callAs(ctx, endpoint, token, desk.ToolDevices, first, &out); err != nil {
 		return err
 	}
 	if removes {
@@ -90,6 +107,10 @@ func (d *deskCLI) devices(args []string) error {
 		say.WriteString("Removed 1 sign-in.\n")
 	case out.Removed > 1:
 		_, _ = fmt.Fprintf(&say, "Removed %d sign-ins.\n", out.Removed)
+	case in.Limit > 0:
+		_, _ = fmt.Fprintf(&say, "%s gets no new work once it has taken %s tokens in 24 hours. What it has then, it may finish.\n", printable(in.LimitClient, false), count(in.Limit))
+	case *limit != "":
+		_, _ = fmt.Fprintf(&say, "%s has no limit any more.\n", printable(in.LimitClient, false))
 	case *client != "":
 		_, _ = fmt.Fprintf(&say, "Whatever was signed in as %s no longer is.\n", printable(*client, false))
 	}
@@ -127,6 +148,25 @@ func (d *deskCLI) writeDevice(to *strings.Builder, v desk.Device) {
 		used += ", signed in " + v.SignedInAt.Local().Format(time.DateOnly)
 	}
 	line("    %s", used)
+	if u := v.Usage; u != nil && (u.Took > 0 || u.Untold > 0 || u.Limit > 0) {
+		say := count(u.Took) + " tokens"
+		if u.Limit > 0 {
+			say = count(u.Took) + " of its " + count(u.Limit) + " tokens"
+		}
+		if v.Shares {
+			say += " by all your " + printable(v.Client, false)
+		}
+		if u.Untold > 0 {
+			say += fmt.Sprintf(", and %d of its pieces of work didn't say", u.Untold)
+		}
+		if u.Limit > 0 && u.Took >= u.Limit {
+			say += ": it gets no new work"
+			if !u.MoreAt.IsZero() {
+				say += " until " + u.MoreAt.Local().Format("2006-01-02 15:04")
+			}
+		}
+		line("    in the last 24 hours %s", say)
+	}
 	for _, a := range v.Doing {
 		what := "works on"
 		switch a.Doing {
@@ -153,4 +193,27 @@ func (d *deskCLI) writeDevice(to *strings.Builder, v desk.Device) {
 	} else {
 		line("    -remove-client %s", printable(v.Client, false))
 	}
+}
+
+// limitOf reads -limit: a client, and the tokens that it may take, or 0 for none.
+func limitOf(s string) (client string, tokens int64, err error) {
+	client, most, ok := strings.Cut(s, "=")
+	if !ok || client == "" {
+		return "", 0, fmt.Errorf("-limit %s: want a client and its tokens, such as claude-code=2M, or claude-code=none", printable(s, false))
+	}
+	if most == "none" {
+		return client, 0, nil
+	}
+	digits, times := strings.ReplaceAll(most, ",", ""), 1.0
+	for unit, n := range map[string]float64{"k": 1e3, "m": 1e6} {
+		if short, ok := strings.CutSuffix(strings.ToLower(digits), unit); ok {
+			digits, times = short, n
+			break
+		}
+	}
+	n, err := strconv.ParseFloat(digits, 64)
+	if err != nil || !(n*times >= 1 && n*times <= desk.MaxAttemptTokens) {
+		return "", 0, fmt.Errorf("-limit %s: want 1 to %s tokens, such as 2000000 or 2M, or none", printable(s, false), count(desk.MaxAttemptTokens))
+	}
+	return client, int64(math.Round(n * times)), nil
 }

@@ -1,0 +1,12 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: limits }
+spec:
+  owner: problems
+  schema: { ref: schemas/limits.schema.json, compatibility: backward }
+  storage:
+    collection: limits
+    entityType: AgentLimit
+  serving: { api: true }
+  governance: { rules: ../rules/limits.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

@@ -370,3 +370,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .device .cardhead .btn { flex: none; }
 .device .banner .chips { margin-top: 10px; }
 .device .waiting .dot { flex: none; }
+.usage { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.usehead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.usage .bbar { height: 8px; overflow: hidden; }
+.b-over { background: var(--warn); }
+.warnline { color: var(--warn); }
+.uselimit { display: flex; flex-direction: column; gap: 10px; }
+.uselimit label { display: flex; flex-direction: column; gap: 4px; }
+.uselimit input { font: inherit; color: var(--ink); width: 100%; max-width: 260px; min-height: 38px; padding: 0 10px; border: 1px solid #d0d5dd; border-radius: 8px; }

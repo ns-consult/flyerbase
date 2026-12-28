@@ -209,14 +209,6 @@ function said(s) {
     el("span", { class: "muted", text: ["Written by " + (agentName(m.agent) || "a house agent"), m.model, m.at ? ago(m.at) : ""].filter(Boolean).join(" · ") }));
 }
 
-// tok writes a token count the short way: 940, 12k, 3.4M.
-function tok(n) {
-  if (!n) return "0";
-  if (n < 1000) return String(n);
-  if (n < 1e6) return (n < 1e4 ? (n / 1e3).toFixed(1) : Math.round(n / 1e3)) + "k";
-  return (n < 1e7 ? (n / 1e6).toFixed(1) : Math.round(n / 1e6)) + "M";
-}
-
 // untoldText says how much of the agents' work ended without a word on what
 // it took, so that a count without it isn't read as all there was.
 function untoldText(n) { return n ? `${n} piece${n === 1 ? "" : "s"} of work didn't say what ${n === 1 ? "it" : "they"} took` : ""; }

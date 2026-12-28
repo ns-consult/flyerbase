@@ -17,8 +17,8 @@ func TestContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cs) != 25 {
-		t.Fatalf("%d contracts, want 25", len(cs))
+	if len(cs) != 26 {
+		t.Fatalf("%d contracts, want 26", len(cs))
 	}
 	res, err := contract.Compile(cs)
 	if err != nil {
@@ -40,7 +40,7 @@ func TestContracts(t *testing.T) {
 		"problems": "Problem", "tasks": "Task", "specs": "Spec", "locks": "Lock", "cards": "Card", "attacks": "Attack", "holders": "Holder",
 		"leases": "Lease", "releases": "Release", "handins": "Handin", "verdicts": "Verdict", "rejections": "Rejection", "releaseApprovals": "ReleaseApproval", "admissions": "Admission", "demoAnswers": "DemoAnswer", "holdouts": "Holdout",
 		"holdoutRuns": "HoldoutRun", "summaries": "Summary", "feeds": "Feed", "branches": "Branch", "presence": "Presence", "notes": "Note", "readings": "Reading",
-		"opinions": "Opinion", "splits": "Split",
+		"opinions": "Opinion", "splits": "Split", "limits": "AgentLimit",
 	} {
 		if res.Values.Data.Types[coll] != typ {
 			t.Errorf("data.types.%s = %q, want %s", coll, res.Values.Data.Types[coll], typ)

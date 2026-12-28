@@ -21,6 +21,7 @@ instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-p
 | `cards` | `Card` | The checker's lock card for one spec version: what the spec check found, the risk, the locked test files and the fakes a locker may accept, with the card's JSON and its hash | The checker only. Create-only |
 | `locks` | `Lock` | The yes to one exact spec version, by a person or by the problem's rules, naming the card it goes by and any fakes it accepts, with why | A locker who did not write the spec, or the desk where the owner set `lockAfterAttacks`. Create-only |
 | `holders` | `Holder` | Leases a person has claimed and released on a problem | The desk only |
+| `limits` | `AgentLimit` | How many tokens a person lets one of their agents take in 24 hours | The desk only, when that person says so |
 | `leases` | `Lease` | Who has a task now, to make its change by its locked spec or to write its tests, and what they're doing (id = the task's id) | The desk only |
 | `releases` | `Release` | A lease that ended: what it was for and on which spec, how it ended and why, and the parts that whoever gave an item back would make it in | The desk only. Create-only |
 | `splits` | `Split` | A yes to making an item in the parts that a release of it names: who said it, and the tasks that were made of them (id = the release's id) | The desk only, for the problem's owner, a locker who didn't name the parts or, where the problem's rules lock its tests, an agent on a model of another family. Create-only |

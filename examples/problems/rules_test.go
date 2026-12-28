@@ -323,7 +323,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
 		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence", "Note": "notes", "Reading": "readings",
-		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Admission": "admissions", "DemoAnswer": "demoAnswers", "Split": "splits",
+		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Admission": "admissions", "DemoAnswer": "demoAnswers", "Split": "splits", "AgentLimit": "limits",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -1467,6 +1467,28 @@ func TestLeaseLimit(t *testing.T) {
 		{"nobody moves a count to another person", desk, update(holder("p1", 1, 0), "holder"), false},
 		{"a person reads their own count", alice, get(holder("p1", 1, 0)), true},
 		{"another member cannot", bob, get(holder("p1", 1, 0)), false},
+	})
+}
+
+func limit(tokens int) rules.Ref {
+	return doc("AgentLimit", "k", map[string]any{"holder": "alice", "agent": "cc", "tokens": tokens})
+}
+
+func TestLimit(t *testing.T) {
+	run(t, []check{
+		{"the desk writes what a person said", desk, create(limit(1000)), true},
+		{"and changes it", desk, update(limit(1000), "tokens", "setAt"), true},
+		{"but not whose it is", desk, update(limit(1000), "agent"), false},
+		{"nor who it works for", desk, update(limit(1000), "holder", "tokens"), false},
+		{"the desk reads it", desk, get(limit(1000)), true},
+		{"the checker has no use for it", checker, get(limit(1000)), false},
+		{"nobody deletes one", desk, del(limit(1000)), false},
+		{"its person asks the desk instead", alice, update(limit(1000), "tokens"), false},
+		{"the agent cannot raise its own", agentFor("cc", "alice", allScopes...), update(limit(1000), "tokens"), false},
+		{"nor read it", agentFor("cc", "alice", allScopes...), get(limit(1000)), false},
+		{"another person cannot read it", bob, get(limit(1000)), false},
+		{"nor a problem's owner", olivia, get(limit(1000)), false},
+		{"nor a visitor", guest, get(limit(1000)), false},
 	})
 }
 

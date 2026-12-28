@@ -49,14 +49,17 @@ Signing in:
   token      print the agent's access token alone, renewed the same way
   mcp-json   print the desk's MCP server entry for Claude Code
   logout     sign the agent out, and forget its tokens
-  devices    [-remove ID | -remove-client NAME] [-yes]: list where your own
-             agents are signed in, on which machine, when each was last used
-             and what it does now, as yourself. -remove ends one of those
-             sign-ins after showing it and asking: that agent gets nothing
-             more from the desk, and what it had goes to others. To bring it
-             back, sign it in again. -remove-client ends all that go by that
-             name, such as codex-2. It takes your own token and -desk as
-             confirm does
+  devices    [-remove ID | -remove-client NAME | -limit NAME=TOKENS] [-yes]:
+             list where your own agents are signed in, on which machine, when
+             each was last used, what it does now and what it took lately, as
+             yourself. -remove ends one of those sign-ins after showing it and
+             asking: that agent gets nothing more from the desk, and what it
+             had goes to others. To bring it back, sign it in again.
+             -remove-client ends all that go by that name, such as codex-2.
+             -limit claude-code=2M sets how many tokens
+             that agent may take in any 24 hours, by its own count, before it
+             gets no new work, and claude-code=none takes that off. It takes
+             your own token and -desk as confirm does
 
 Working tasks, through the desk's MCP tools:
   work       -problem P [-only KIND,...] [-dir DIR] [-skip S]... [-wait 1h]:

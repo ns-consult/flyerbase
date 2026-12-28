@@ -1,5 +1,5 @@
-// Your devices: where a person's own agents are signed in, what each does now, and a
-// button that takes one out (docs/problems.md, "Your devices"). It is flyerbase desk
+// Your devices: where a person's own agents are signed in, what each does now and
+// took lately, how much it may take a day, and a button that takes one out (docs/problems.md, "Your devices"). It is flyerbase desk
 // devices, without a terminal. Uses ../shared/common.js and ../shared/live.js.
 "use strict";
 
@@ -7,7 +7,8 @@ const EVERY = 15000;
 const LATELY = 24 * 3600000;
 
 // have is what the desk last said, or null. sure is the device whose removal is asked about.
-let have = null, sure = "", busy = false, done = "", failed = "", timer = 0;
+// limiting is the device whose limit is being changed, and typed what stands in its box.
+let have = null, sure = "", limiting = "", typed = "", busy = false, done = "", failed = "", timer = 0;
 
 const keyOf = (d) => d.id || "all:" + d.client;
 const usedLately = (d) => (d.doing || []).length > 0 || Date.now() - new Date(d.lastUsedAt) < LATELY;
@@ -47,6 +48,61 @@ async function removeDevice(d) {
   redraw(render);
 }
 
+const clock = (t) => new Date(t).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+
+// tokensIn reads a number of tokens as people write it: 2000000, 2,000,000, 500k or 2M.
+function tokensIn(s) {
+  const m = /^([\d.,\s]+?)\s*([km]?)$/i.exec(s.trim());
+  const digits = m ? m[1].replace(/,(?=\d{3}(\D|$))|\s/g, "").replace(",", ".") : "";
+  const n = Math.round(Number(digits || NaN) * ({ k: 1e3, m: 1e6 }[m && m[2].toLowerCase()] || 1));
+  return n >= 1 && n <= 1e9 ? n : 0;
+}
+
+async function setLimit(d, tokens) {
+  if (busy) return;
+  busy = true; failed = ""; redraw(render);
+  try {
+    have = (await call("desk_devices", { limitClient: d.client, limit: tokens })).devices || [];
+    limiting = "";
+    const name = begin(agentName(d.agent));
+    done = tokens ? `${name} may take ${tok(tokens)} tokens in any 24 hours.` : `${name} has no limit any more.`;
+  } catch (e) { failed = "That didn't work: " + e.message; }
+  busy = false;
+  redraw(render);
+}
+
+// usageBox says what an agent took in the last 24 hours, and of how much.
+function usageBox(d) {
+  const u = d.usage;
+  if (!u) return null;
+  const key = keyOf(d), who = d.shares ? `all your ${d.client} together` : "", over = u.limit > 0 && u.took >= u.limit;
+  const untold = u.untold ? `${u.untold} piece${u.untold === 1 ? "" : "s"} of work didn't say what ${u.untold === 1 ? "it" : "they"} took, and ${u.untold === 1 ? "isn't" : "aren't"} counted.` : "";
+  const bar = el("span", { class: over ? "b-over" : "b-spent" });
+  bar.style.width = u.limit ? Math.min(100, 100 * u.took / u.limit) + "%" : "0";
+  const line = `${tok(u.took)}${u.limit ? " of " + tok(u.limit) : ""} tokens in the last 24 hours` + (who ? ", " + who : "");
+  const open = () => { limiting = key; typed = u.limit ? String(u.limit) : ""; sure = done = failed = ""; redraw(render);
+    const box = document.querySelector(".uselimit input"); if (box) box.focus(); };
+  const shut = () => { limiting = ""; failed = ""; redraw(render); };
+  return el("div", { class: "usage" },
+    el("div", { class: "usehead" }, el("span", { text: line }),
+      limiting === key ? null : el("button", { class: "btn", type: "button", "data-keep": "limit:" + key, disabled: busy, text: u.limit ? "Change limit" : "Set a limit",
+        "aria-label": `${u.limit ? "Change the limit of" : "Set a limit for"} ${agentName(d.agent)}${d.machine ? " on " + machine(d) : ""}`, onclick: open })),
+    u.limit ? el("div", { class: "bbar", role: "img", "aria-label": line }, bar) : null,
+    over ? el("div", { class: "warnline", text: `At its limit. It finishes what it has, and gets new work ${u.moreAt ? "from " + clock(u.moreAt) + " on" : "some time after that"}.` }) : null,
+    untold ? el("div", { class: "muted", text: untold }) : null,
+    limiting === key ? el("form", { class: "uselimit", onsubmit: (e) => { e.preventDefault();
+      const n = tokensIn(typed);
+      if (!n) { failed = "Type a number of tokens, such as 500k or 2M."; redraw(render); return; }
+      setLimit(d, n); } },
+      el("label", {}, `Tokens in any 24 hours${who ? ", for " + who : ""}`,
+        el("input", { type: "text", "data-keep": "tokens:" + key, autocomplete: "off", placeholder: "Such as 2M", value: typed, disabled: busy, oninput: (e) => { typed = e.target.value; } })),
+      el("div", { class: "chips" },
+        el("button", { class: "btn pri", type: "submit", "data-keep": "set:" + key, disabled: busy, text: "Set" }),
+        u.limit ? el("button", { class: "btn", type: "button", "data-keep": "none:" + key, disabled: busy, text: "No limit", onclick: () => setLimit(d, 0) }) : null,
+        el("button", { class: "btn", type: "button", "data-keep": "shut:" + key, disabled: busy, text: "Cancel", onclick: shut })),
+      el("div", { class: "muted", text: "At the limit it finishes what it has, and gets no new work until there is room again." })) : null);
+}
+
 function deviceCard(d) {
   const key = keyOf(d), name = agentName(d.agent);
   const facts = [d.lastUsedAt ? "Last used " + ago(d.lastUsedAt) : "", d.signedInAt ? "signed in " + day(d.signedInAt) : ""].filter(Boolean).join(" · ");
@@ -54,12 +110,13 @@ function deviceCard(d) {
     el("div", { class: "cardhead" },
       el("div", {}, el("h3", { text: begin(name) + (d.machine ? " on " + machine(d) : "") }), el("span", { class: "muted", text: [d.client, d.model].filter(Boolean).join(" · ") })),
       sure === key ? null : el("button", { class: "btn", type: "button", "data-keep": "remove:" + key, "aria-label": `Remove ${name}${d.machine ? " on " + machine(d) : ""}`, disabled: busy, text: "Remove",
-        onclick: () => { sure = key; done = failed = ""; redraw(render);
+        onclick: () => { sure = key; limiting = ""; done = failed = ""; redraw(render);
           const leave = [...document.querySelectorAll("[data-keep]")].find((b) => b.dataset.keep === "leave:" + key);
           if (leave) leave.focus();
         } })),
     (d.doing || []).map((a) => doingLine(d, a)),
     el("div", { class: "muted", text: facts }),
+    usageBox(d),
     d.id ? null : el("div", { class: "muted", text: "It signed in before this list was kept, so its machine isn't known." }),
     sure === key ? el("div", { class: "banner warn", role: "group", "aria-label": "Remove it?" },
       el("p", {}, el("b", { text: `Remove ${name}? ` }), d.id ? "" : `This signs out every ${d.client} of yours, on all machines, because the board doesn't know which one this is. `, loses(d), d.id ? " To bring this device back, sign it in again." : " To bring one back, sign it in again."),
@@ -91,6 +148,7 @@ function render() {
   const list = have || [];
   main.replaceChildren(...head, ...group("Used lately", list.filter(usedLately)), ...group("Not used lately", list.filter((d) => !usedLately(d))),
     have && !list.length ? el("p", { text: "None of your agents is signed in." }) : "",
+    list.some((d) => d.usage) ? el("p", { class: "muted", text: "Tokens are what your agents tell the board, over all its problems. The board doesn't see what they take elsewhere, or how much is left of the plan they run on." }) : "",
     el("p", { class: "muted" }, "To add one, go to the ", el("a", { href: "../join/", text: "join page" }), "."));
 }
 
@@ -111,5 +169,5 @@ async function load() {
 // A page that nobody looks at asks again once somebody does.
 load.later = () => document.addEventListener("visibilitychange", load, { once: true });
 
-page.start = async () => { have = null; sure = done = failed = ""; tools = new Set(); await load(); };
+page.start = async () => { have = null; sure = limiting = done = failed = ""; tools = new Set(); await load(); };
 loadConfig().then(page.start);

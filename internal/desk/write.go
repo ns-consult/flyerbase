@@ -125,6 +125,11 @@ func (d *Desk) WriteNext(ctx context.Context, c Caller, problemID, only string) 
 		return Lease{}, err
 	}
 	cands, kept := b.forWriter(c, asked)
+	if len(cands) > 0 {
+		if err := d.allows(ctx, c, now); err != nil {
+			return Lease{}, err
+		}
+	}
 	for i, cd := range cands {
 		if i == maxClaims {
 			break
