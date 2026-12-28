@@ -87,6 +87,43 @@ Nothing was published.
 - It succeeds whether there are differences or not. A file that `publish` would refuse is
   refused in the same words. It takes no `-json`.
 
+### How two revisions differ
+
+One revision shows what a rollback to it would change, so it goes from the revision that is
+published now to that earlier one:
+
+```sh
+flyerbase config diff web 3f9c2a1b7d04
+```
+
+Two revisions show what changed from the first to the second, whichever of them is older:
+
+```sh
+flyerbase config diff web 3f9c2a1b7d04 8b1e44c0aa17
+```
+
+The lines are those of `-dry-run`:
+
+```text
+web revision 3f9c2a1b7d04 compared with revision 8b1e44c0aa17:
+gone flag: banner
+changed flag: page-size
+  variant "many"
+    - 80
+    + 50
+```
+
+- If both are the same, it says `no change`. It succeeds whether there are differences or not,
+  and never publishes anything.
+- A set or a revision that was never published, or a revision that is no longer kept, is an
+  error that names it. Give a revision's whole name, as `config history` has it.
+- With `-json` it prints one JSON object: `set`, the revisions `from` and `to`, the names in
+  `newFlags` and `goneFlags`, `changedFlags` (each with its `name` and `changes`),
+  `changedConditions` (each with `name`, `from`, `to` and `usedBy`), and `otherChanges` for the
+  set's own `metadata` and `$schema`. A change has a `field`, for a variant its `name` too, and
+  the values before and after, `from` and `to`. A side that has nothing there has no value, which
+  isn't the same as `null`.
+
 ## Importing from Remote Config
 
 `flyerbase config import` turns a Firebase Remote Config template into a flag set. It
