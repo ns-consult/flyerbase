@@ -452,6 +452,19 @@ attempts and after the last one. A planned one waits for its time, and then goes
 new one. A list never has what is in a task, since that can be personal data. `-json` prints all of
 it for a program. Looking changes nothing: no task is delivered, delayed or taken away.
 
+To take a task out of its queue, such as one that its function keeps failing on, or to empty a queue:
+
+```sh
+flyerbase tasks delete thumbnails photo-42
+flyerbase tasks delete thumbnails -all
+```
+
+The function doesn't get those tasks again, whether they waited, were planned or were in progress. An attempt that
+runs at that moment isn't stopped, so the command names the tasks that the function had been given. If that attempt
+fails for good, the task still gets onto the list of failed events. What is added once `-all` has
+begun stays in the queue. A new task with the id of one that was taken out is dropped until 10 minutes after
+the first was added, as any other with an id that was there. `-json` prints the ids of the tasks that were taken out.
+
 ## Metrics
 
 `flyerbase.dispatch.deliveries` and `flyerbase.dispatch.latency` by trigger
