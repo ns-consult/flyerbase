@@ -156,6 +156,37 @@ them elsewhere. The rules decide with the object's path, size and content
 type, and every upload and delete emits an event on the log
 (`ObjectInfo.EventID`, `Sequence`).
 
+To see what is in a folder, all at once or a page at a time:
+
+```go
+all, err := db.Bucket("uploads").ListAll(ctx, "users/"+uid)
+if err != nil {
+    return err
+}
+for _, f := range all.Files {
+    fmt.Println(f.Name, f.Size, f.ContentType) // users/alice/cv.pdf 90112 application/pdf
+}
+fmt.Println(all.Folders) // [users/alice/flyers]
+
+page, err := db.Bucket("uploads").List(ctx, "users/"+uid, flyerbase.ListOptions{
+    PageSize:  50,
+    PageToken: token, // empty for the first page
+})
+if err != nil {
+    return err
+}
+token = page.NextPageToken // empty after the last page
+```
+
+The names are full ones, and the empty folder is the bucket itself. Both calls
+return only what the caller may read. A folder that is empty or isn't there is an
+empty `Listing` and no error. `List` sends one request; `PageSize` is 1 to 1000, or 0
+for the API's own size. A page can be short or even empty and still not be the
+last one, so go on until `NextPageToken` is empty. It can be kept, and another
+program can go on from it. `ListAll` asks for page after page, and
+if one of them can't be read it returns the error and no files. See
+[Listing a folder](storage.md#listing-a-folder).
+
 ## Push messages
 
 ```go
@@ -167,8 +198,8 @@ id, err := db.SendMessage(ctx, flyerbase.Message{
     Priority: "high",
     TTL:      time.Hour,
 })
-receipts, err := db.MessageReceipts(ctx, id)
-for _, r := range receipts {
+status, err := db.WaitForMessage(ctx, id)
+for _, r := range status.Receipts {
     fmt.Println(r.Device, r.Delivered, r.Error)
 }
 ```
@@ -180,11 +211,31 @@ how long the message is worth delivering, are optional. The API takes whole
 seconds, so a `TTL` is rounded up to the next one; the longest is 28 days.
 
 `SendMessage` returns once the [Messaging API](messaging.md) has accepted the
-message, and the devices get it after that. `MessageReceipts` has a receipt
-for each device that the API is through with: `Delivered`, or the `Error` that
-says why the device didn't get it. A message that nobody gets has none.
+message, and the devices get it after that. `WaitForMessage` returns once the
+API is through with every device, and `MessageStatus` returns at once with how
+far it is:
 
-Both calls go to `/v1/messaging/` at the client's URL, which the edge gateway
+- `Receipts` has a receipt for each device that the API is through with:
+  `Delivered`, or the `Error` that says why the device didn't get it.
+  `MessageReceipts` returns these alone.
+- `Finished` says that no more receipts come, and `Devices` then how many
+  devices have one. A message that nobody gets is finished with 0.
+- `Known` is false if the API can't say whether the message is finished: for an
+  id that no message has, or a message from before the API kept track.
+
+`WaitForMessage` asks again until then, every 2 seconds at most. Give it a
+context with a deadline. When that ends, it returns the last status that it saw
+with the context's error. If the API refuses, or `Known` is false, it returns
+an error at once.
+
+To look without waiting:
+
+```go
+receipts, err := db.MessageReceipts(ctx, id) // so far
+status, err := db.MessageStatus(ctx, id)     // and whether more may come
+```
+
+All these calls go to `/v1/messaging/` at the client's URL, which the edge gateway
 routes to the Messaging API. The rules decide with the actions `send` and
 `readReceipts`. What the API refuses, such as a title, text and data of more
 than 4 KiB together, is an [`*Error`](#errors).

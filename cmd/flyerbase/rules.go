@@ -15,7 +15,8 @@ import (
 
 const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] firestore.rules
        flyerbase rules check DIR
-       flyerbase rules ask -entities FILE DIR WHO ACTION WHAT
+       flyerbase rules ask -entities FILE [-fields PATHS | -document JSON] DIR WHO ACTION WHAT
+       flyerbase rules test -entities FILE DIR QUESTIONS
 
 import translates Firestore Security Rules into a ruleset: schema.cedarschema,
 policies.cedar and paths.json, the manifest the Data API shapes requests
@@ -31,13 +32,27 @@ ask answers yes or no to whether the ruleset in DIR lets WHO do ACTION to
 WHAT, and names the policies that decide it, as in
   flyerbase rules ask -entities data.json rules/ User::bob get Post::shared
 FILE has the people and documents: a JSON array of {"type", "id",
-"properties", "parents"}.`
+"properties", "parents"}.
+  flyerbase rules ask -entities data.json -fields title,meta.rank rules/ User::bob update Post::shared
+asks about an update of just these fields, written as in the Data API's
+updateMask. If a policy looks at them, an update can't be asked about without.
+  flyerbase rules ask -entities data.json -document '{"owner": "bob"}' rules/ User::bob create Post::new
+asks about a new document with these fields, which needn't be in FILE.
+
+test asks all questions of the file QUESTIONS, prints those that don't come
+out as expected and a count, and exits with 1 if there are any. A question is
+a line with the expected answer, WHO, ACTION and WHAT:
+  yes User::bob   get Post::shared
+  no  User::carol get "Post::summer party"   # not a reader`
 
 var errCoverage = errors.New("coverage below -min-coverage")
 
 func rulesCmd(args []string, stdout, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "ask" {
 		return rulesAsk(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "test" {
+		return rulesTest(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || (args[0] != "import" && args[0] != "check") {
 		_, _ = fmt.Fprintln(stderr, rulesUsage)

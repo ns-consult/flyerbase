@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nats-io/nats.go"
+
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
@@ -26,6 +28,7 @@ const dataUsage = `usage: flyerbase data get [flags] <path>
        flyerbase data set [flags] <path> <fields>
        flyerbase data update [flags] <path> <fields>
        flyerbase data delete [flags] <path>
+       flyerbase data history [flags] <path>
 
   get     print a document's fields as JSON, such as those of posts/p1
   list    print a collection's documents, one per line: the document's path, a
@@ -38,14 +41,19 @@ const dataUsage = `usage: flyerbase data get [flags] <path>
   update  change these fields, each as a whole, and leave the others as they
           are. The document has to be there
   delete  delete a document. It has to be there
+  history print what happened to a document, oldest first, one change per line:
+          the version, the time, created, changed, deleted or erased, who it
+          was, and the fields that are different since, with tabs between them.
+          With -version, print the document as it was then
 
 <fields> is a JSON object, such as '{"title": "Hello"}'. set and update print
 which version the document is at then.
 
 They ask the Data API as whoever the token belongs to, so the rules decide what
-they print and change (docs/data-api.md#from-a-terminal).
+they print and change (docs/data-api.md#from-a-terminal). Only history doesn't: it
+is for whoever runs the project, and reads the commit log itself, over NATS.
 
-flags:
+flags (history takes only -json of these):
   -url URL          the Data API (default $FLYERBASE_DATA_URL, else
                     http://localhost:8080)
   -token-file FILE  the file with your token (default: the token in
@@ -70,10 +78,19 @@ flags of list, and of watch with a collection:
   -order-by 'FIELD [asc|desc]'  sort by a field. Give it again to sort by
                                 another one after it
   -limit N                      only the first N documents (watch: at most 1000,
-                                which it also follows without this flag)`
+                                which it also follows without this flag)
+
+flags of history:
+  -version N        print the whole document as it was after this change
+  -nats URL         the NATS server (default $FLYERBASE_NATS_URL, else
+                    nats://127.0.0.1:4222). $FLYERBASE_NATS_NKEY or
+                    $FLYERBASE_NATS_NKEY_FILE signs in, where that is needed
+  -project, -env, -database   whose log it is (default demo, dev, default)
+  -shards N         how many shards the database has (default 1)`
 
 // dataCmd runs the data CLI: it goes through the Data API, so it prints and
-// changes what the rules let the token's owner see and change.
+// changes what the rules let the token's owner see and change. Only history
+// reads the commit log instead.
 func dataCmd(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("data", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -112,6 +129,20 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 		ch.ifVersion = strconv.FormatUint(v, 10)
 		return nil
 	})
+	past := dataHistory{}
+	fs.StringVar(&past.nats, "nats", envOr("FLYERBASE_NATS_URL", nats.DefaultURL), "")
+	fs.StringVar(&past.scope.Project, "project", "demo", "")
+	fs.StringVar(&past.scope.Env, "env", "dev", "")
+	fs.StringVar(&past.scope.Database, "database", "default", "")
+	fs.IntVar(&past.shards, "shards", 1, "")
+	fs.Func("version", "", func(s string) error {
+		v, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			return errors.New("want the number of a version, as the list has it")
+		}
+		past.version = &v
+		return nil
+	})
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -134,26 +165,21 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 	} else if err != nil {
 		return err
 	}
-	base, err := url.Parse(*addr)
-	if err != nil || base.Scheme != "http" && base.Scheme != "https" || base.Host == "" {
-		return fmt.Errorf("the Data API's address %q isn't one like http://localhost:8080", *addr)
+	if pos[0] == "history" { // it asks the log, so neither the API nor the token matters
+		past.path = pos[1]
+		return past.history(context.Background(), stdout, stderr, *asJSON)
 	}
-	token := os.Getenv("FLYERBASE_TOKEN")
-	if given["token-file"] {
-		b, err := os.ReadFile(*tokenFile)
-		if err != nil {
-			return fmt.Errorf("no token: %w", err)
-		}
-		if token = string(b); strings.TrimSpace(token) == "" {
-			return fmt.Errorf("there is no token in %s", *tokenFile)
-		}
+	base, err := apiAddress("Data API", *addr)
+	if err != nil {
+		return err
 	}
-	if token = strings.TrimSpace(token); strings.ContainsFunc(token, unicode.IsSpace) {
-		from := "$FLYERBASE_TOKEN"
-		if given["token-file"] {
-			from = *tokenFile
-		}
-		return fmt.Errorf("%s holds something else than a token: there is space in it", from)
+	fromFile := tokenFile
+	if !given["token-file"] {
+		fromFile = nil
+	}
+	token, err := apiToken(fromFile)
+	if err != nil {
+		return err
 	}
 
 	c := dataClient{base: base, token: token, http: &http.Client{
@@ -181,8 +207,41 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 			_, _ = fmt.Fprintln(stderr, "flyerbase data: documents may be missing. These rules allow you to read them, but can't be turned into a filter for a list:", strings.Join(omitted, ", "))
 		}
 	}
+	return withoutToken(err, token)
+}
+
+// apiAddress reads the address of one of Flyerbase's APIs.
+func apiAddress(api, addr string) (*url.URL, error) {
+	base, err := url.Parse(addr)
+	if err != nil || base.Scheme != "http" && base.Scheme != "https" || base.Host == "" {
+		return nil, fmt.Errorf("the %s's address %q isn't one like http://localhost:8080", api, addr)
+	}
+	return base, nil
+}
+
+// apiToken is the token in file or, if that is nil, in the environment. It is
+// empty for somebody who isn't signed in.
+func apiToken(file *string) (string, error) {
+	token, from := os.Getenv("FLYERBASE_TOKEN"), "$FLYERBASE_TOKEN"
+	if file != nil {
+		b, err := os.ReadFile(*file)
+		if err != nil {
+			return "", fmt.Errorf("no token: %w", err)
+		}
+		if token, from = string(b), *file; strings.TrimSpace(token) == "" {
+			return "", fmt.Errorf("there is no token in %s", from)
+		}
+	}
+	if token = strings.TrimSpace(token); strings.ContainsFunc(token, unicode.IsSpace) {
+		return "", fmt.Errorf("%s holds something else than a token: there is space in it", from)
+	}
+	return token, nil
+}
+
+// withoutToken is err without the token: the API's words, or a proxy's, can
+// have it in them.
+func withoutToken(err error, token string) error {
 	if err != nil && token != "" {
-		// The API's words, or a proxy's, can have the token in them.
 		if s := err.Error(); strings.Contains(s, token) {
 			return errors.New(strings.ReplaceAll(s, token, "[your token]"))
 		}
@@ -192,6 +251,9 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 
 var errDataUsage = errors.New("missing or wrong arguments")
 
+// dataAPICommands are the commands that ask the Data API.
+var dataAPICommands = []string{"get", "list", "watch", "set", "update", "delete"}
+
 // dataFlagsOf has the flags that aren't for every command.
 var dataFlagsOf = []struct {
 	flag     string
@@ -199,6 +261,9 @@ var dataFlagsOf = []struct {
 }{
 	{"where", []string{"list", "watch"}}, {"order-by", []string{"list", "watch"}}, {"limit", []string{"list", "watch"}},
 	{"file", []string{"set", "update"}}, {"if-version", []string{"set", "update", "delete"}},
+	{"url", dataAPICommands}, {"token-file", dataAPICommands},
+	{"nats", []string{"history"}}, {"project", []string{"history"}}, {"env", []string{"history"}}, {"database", []string{"history"}},
+	{"shards", []string{"history"}}, {"version", []string{"history"}},
 }
 
 // dataArgs refuses a command with arguments or flags that it doesn't take.
@@ -217,7 +282,7 @@ func dataArgs(pos []string, given map[string]bool) error {
 		case args > 2:
 			return fmt.Errorf("%s takes a path and one JSON object. A shell needs that in single quotes: '{\"title\": \"Hello\"}'", command)
 		}
-	case "get", "list", "watch", "delete":
+	case "get", "list", "watch", "delete", "history":
 		if args > 1 {
 			return errDataUsage
 		}
@@ -402,7 +467,7 @@ func dataPath(s string) (path string, at []string, err error) {
 		return "", nil, fmt.Errorf("%q isn't the path of a document", path)
 	}
 	if len(segs)%2 != 0 {
-		return "", nil, fmt.Errorf("%s is a collection, not a document. To see its documents: flyerbase data list %[1]s", path)
+		return "", nil, fmt.Errorf("%s is a collection, not a document. To see its documents: flyerbase data list %[1]s", onOneLine(path))
 	}
 	for _, s := range segs {
 		at = append(at, url.PathEscape(s))

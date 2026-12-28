@@ -14,7 +14,7 @@ const usage = `usage: flyerbase <command>
 
   version     print the version
   projects    create, list and delete projects on a shared cluster (flyerbase projects -h)
-  data        print, watch and change documents, as the rules let you (flyerbase data -h)
+  data        print, watch and change documents, as the rules let you, and what happened to one (flyerbase data -h)
   rollout     start, watch, resume and abort rollouts (flyerbase rollout -h)
   projection  rebuild, compare, switch and drop projection generations (flyerbase projection -h)
   preview     plan a pull request's preview Functions (flyerbase preview -h)
@@ -26,12 +26,12 @@ const usage = `usage: flyerbase <command>
   users       look people up, block them, set their roles, import them from Firebase (flyerbase users -h)
   desk        sign your own agent in to a shared problems desk, and work its tasks (flyerbase desk -h)
   bench       measure a database's write throughput over the Data API (flyerbase bench writes -h)
-  storage     register objects copied into the store (flyerbase storage -h)
+  storage     list, save, upload and delete files; register copied ones (flyerbase storage -h)
   schema      check event schema changes against a base (flyerbase schema diff -h)
   functions   list what functions failed on and send it again, check a function (flyerbase functions -h)
   schedules   list scheduled functions, and start one now (flyerbase schedules -h)
   contract    compile data product contracts into chart values (flyerbase contract -h)
-  rules       import Firestore Security Rules as a Cedar ruleset, check rulesets, ask who may do what (flyerbase rules -h)
+  rules       import Firestore Security Rules as a Cedar ruleset, check rulesets, ask who may do what, one question or a file of them (flyerbase rules -h)
   ruleset     push a ruleset to an OCI registry and pull it back by digest (flyerbase ruleset -h)
   problems    check a hand-in to a shared problem's task, or a task's spec before it is locked (flyerbase problems -h)`
 

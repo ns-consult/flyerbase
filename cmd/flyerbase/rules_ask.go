@@ -25,6 +25,9 @@ func rulesAsk(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, rulesUsage) }
 	file := fs.String("entities", "", "JSON array of entities ({type,id,properties,parents})")
+	var change askedChange
+	fs.Func("fields", "field paths that an update changes, separated by commas", change.addFields)
+	fs.Func("document", "JSON object that a create makes", change.setDocument)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -32,57 +35,89 @@ func rulesAsk(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return errors.New("want -entities FILE, and then DIR WHO ACTION WHAT")
 	}
-	who, err := askedFor(fs.Arg(1))
+	if err := change.fits(fs.Arg(0), fs.Arg(2)); err != nil {
+		return err
+	}
+	a, err := newRulesAsker(fs.Arg(0), *file)
 	if err != nil {
 		return err
 	}
-	what, err := askedFor(fs.Arg(3))
+	d, err := a.ask(fs.Arg(1), fs.Arg(2), fs.Arg(3), change)
 	if err != nil {
 		return err
 	}
-	rs, err := rules.LoadDir(fs.Arg(0))
+	_, err = fmt.Fprintln(stdout, inWords(d))
+	return err
+}
+
+// rulesAsker puts questions to a ruleset, with a file for the database.
+type rulesAsker struct {
+	rs     *rules.RuleSet
+	file   string
+	loader rules.MapLoader
+}
+
+func newRulesAsker(dir, file string) (*rulesAsker, error) {
+	rs, err := rules.LoadDir(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	loader, err := entitiesFile(*file)
+	loader, err := entitiesFile(file)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	return &rulesAsker{rs: rs, file: file, loader: loader}, nil
+}
+
+// ask puts one question. who and what are TYPE::ID, and change is what an update
+// or a create does, if that is known.
+func (a *rulesAsker) ask(whoArg, action, whatArg string, change askedChange) (rules.Decision, error) {
+	who, err := askedFor(whoArg)
+	if err != nil {
+		return rules.Decision{}, err
+	}
+	what, err := askedFor(whatArg)
+	if err != nil {
+		return rules.Decision{}, err
 	}
 
 	// The engine's answer for what it can't find is no, so a slip of the pen
 	// would look like a rule.
 	var unknown []string
 	for i, uid := range []types.EntityUID{who, what} {
-		_, isEntity := rs.Schema.Entities[uid.Type]
-		enum, isEnum := rs.Schema.Enums[uid.Type]
-		_, inFile := loader[uid]
-		switch arg := strconv.Quote(fs.Arg(1 + 2*i)); {
+		_, isEntity := a.rs.Schema.Entities[uid.Type]
+		enum, isEnum := a.rs.Schema.Enums[uid.Type]
+		_, inFile := a.loader[uid]
+		switch arg := strconv.Quote([]string{whoArg, whatArg}[i]); {
 		case isEnum && !slices.Contains(enum.Values, uid):
 			unknown = append(unknown, "the ruleset has no "+arg)
 		case !isEnum && !isEntity:
 			unknown = append(unknown, "the ruleset has no type "+strconv.Quote(string(uid.Type)))
-		case !isEnum && !inFile:
-			unknown = append(unknown, *file+" has no "+arg)
+		case !isEnum && !inFile && (i == 0 || change.document == nil):
+			unknown = append(unknown, a.file+" has no "+arg)
 		}
 	}
-	action := fs.Arg(2)
-	if _, ok := rs.Schema.Actions[types.NewEntityUID("Action", types.String(action))]; !ok {
+	if _, ok := a.rs.Schema.Actions[types.NewEntityUID("Action", types.String(action))]; !ok {
 		unknown = append(unknown, "the ruleset has no action "+strconv.Quote(action))
 	}
 	if len(unknown) > 0 {
-		return errors.New(strings.Join(slices.Compact(unknown), ", and "))
+		return rules.Decision{}, errors.New(strings.Join(slices.Compact(unknown), ", and "))
 	}
 
-	e := rules.New(rs)
-	e.Loader = loader
-	d, err := e.Evaluate(context.Background(), rules.Request{Action: action,
+	req := rules.Request{Action: action,
 		Subject:  rules.Ref{Type: string(who.Type), ID: string(who.ID)},
-		Resource: rules.Ref{Type: string(what.Type), ID: string(what.ID)}})
-	if err != nil {
-		return err
+		Resource: rules.Ref{Type: string(what.Type), ID: string(what.ID)}}
+	change.addTo(&req, a.loader[what])
+	// Without the fields, the Data API's answer isn't known: it always gives
+	// them with an update.
+	if action == "update" && change.fields == nil {
+		if err := needFields(a.rs, a.loader, req); err != nil {
+			return rules.Decision{}, err
+		}
 	}
-	_, err = fmt.Fprintln(stdout, inWords(d))
-	return err
+	e := rules.New(a.rs)
+	e.Loader = a.loader
+	return e.Evaluate(context.Background(), req)
 }
 
 // askedFor reads TYPE::ID.
