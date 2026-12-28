@@ -50,6 +50,15 @@ spec:
     - see-and-start-your-schedules
     - send-a-failed-event-again
     - see-your-task-queues
+    - import-goes-on-past-deleted-people
+    - take-a-task-out-of-its-queue
+    - stay-signed-in-while-you-work-with-files
+    - use-every-command-with-the-emulator
+    - load-many-documents-from-a-file
+    - send-a-push-message-from-a-terminal
+    - let-go-of-a-failed-event
+    - save-a-whole-folder-of-files
+    - list-people-from-a-terminal
   - name: safe-changes
     title: Know what a change does before it is live
     description: Rules, flags and deploys say what they would do, and to whom, before anybody meets them.
@@ -61,6 +70,9 @@ spec:
     - see-what-a-flag-change-does
     - compare-two-versions-of-your-flags
     - see-what-a-deploy-changes
+    - test-changes-in-your-rules-file
+    - compare-two-releases-of-your-site
+    - see-whom-new-rules-affect
   - name: websites
     title: Publish and preview your websites
     tasks:
@@ -76,6 +88,9 @@ spec:
     - know-when-a-message-is-done
     - send-a-push-message-with-a-picture-from-go
     - list-a-folder-from-go
+    - count-and-add-up-from-go
+    - start-a-task-from-go
+    - put-devices-in-topics-from-go
   - name: from-firebase
     title: Move over from Firebase without surprises
     tasks:
