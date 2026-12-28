@@ -373,6 +373,15 @@ refresh token in an HttpOnly cookie that only `/auth/` gets, and `POST
 in the Auth API's `upstreams` with the console's client id as its audience. An
 issuer may be listed once for each client.
 
+An owner with two addresses, say one of their own and one from work, can be one
+Flyerbase user with both, so that the desk gives both the same rights. Put both
+in the Secret's `owners`. **Before the first sign-in with the second address**,
+the owner signs in with the first one, opens `{url}/auth/link`, and opens the
+link they get there in a private window, where they sign in with the second
+address. The link works once, for 10 minutes, and only for an address on the
+list. An address that has signed in before has an account of its own, and can't
+be added.
+
 `/desk/mcp`
 takes 2 requests a second from one address (bursts of 20) and 50 a second in
 total (bursts of 200), then answers 429. Opening a live feed counts as a

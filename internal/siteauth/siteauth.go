@@ -82,8 +82,9 @@ type Site struct {
 	verifier *auth.Verifier
 	secure   bool
 
-	mu   sync.Mutex
-	disc *discovery
+	mu    sync.Mutex
+	disc  *discovery
+	links map[string]link // by code
 }
 
 type discovery struct {
@@ -274,12 +275,16 @@ func (s *Site) discover(ctx context.Context) (*discovery, error) {
 }
 
 // Handle adds /auth/login, /auth/callback, /auth/token and /auth/logout to
-// mux.
+// mux, and with an AuthURL /auth/link (link.go).
 func (s *Site) Handle(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/login", s.login)
 	mux.HandleFunc("GET /auth/callback", s.callback)
 	mux.HandleFunc("POST /auth/token", s.token)
 	mux.HandleFunc("POST /auth/logout", s.logout)
+	if s.cfg.AuthURL != "" {
+		mux.HandleFunc("GET /auth/link", s.linkPage)
+		mux.HandleFunc("POST /auth/link", s.newLink)
+	}
 }
 
 type flow struct {
@@ -287,6 +292,7 @@ type flow struct {
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
 	Return   string `json:"r,omitempty"`
+	Link     string `json:"l,omitempty"` // the code of the link that started it
 	Exp      int64  `json:"x"`
 }
 
@@ -309,13 +315,17 @@ func random() string {
 func (s *Site) redirectURI() string { return s.cfg.PublicURL + "/auth/callback" }
 
 func (s *Site) login(w http.ResponseWriter, r *http.Request) {
+	s.start(w, r, localPath(r.URL.Query().Get("return")), "")
+}
+
+func (s *Site) start(w http.ResponseWriter, r *http.Request, back, link string) {
 	d, err := s.discover(r.Context())
 	if err != nil {
 		slog.Warn("siteauth: discovery", "err", err)
 		http.Error(w, "sign-in is unavailable right now", http.StatusBadGateway)
 		return
 	}
-	f := flow{State: random(), Nonce: random(), Verifier: random(), Return: localPath(r.URL.Query().Get("return")), Exp: s.now().Add(flowTTL).Unix()}
+	f := flow{State: random(), Nonce: random(), Verifier: random(), Return: back, Link: link, Exp: s.now().Add(flowTTL).Unix()}
 	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: s.seal("flow", f), Path: "/auth/", MaxAge: int(flowTTL / time.Second),
 		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
 	sum := sha256.Sum256([]byte(f.Verifier))
@@ -361,10 +371,13 @@ func (s *Site) callback(w http.ResponseWriter, r *http.Request) {
 		s.page(w, http.StatusForbidden, "You're signed in, but this page is view only for you. Only its owner can change things.")
 		return
 	}
+	if f.Link != "" && !s.link(w, r, f.Link, email, idToken) {
+		return
+	}
 	se := session{Email: strings.ToLower(email), Exp: s.now().Add(s.cfg.SessionTTL).Unix()}
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: s.seal("session", se), Path: "/", MaxAge: int(s.cfg.SessionTTL / time.Second),
 		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
-	if s.cfg.AuthURL != "" {
+	if s.cfg.AuthURL != "" && f.Link == "" {
 		tok, err := s.authToken(r.Context(), url.Values{"grant_type": {auth.GrantTokenExchange},
 			"subject_token": {idToken}, "subject_token_type": {auth.TokenTypeIDToken}})
 		if err != nil { // the console still works; the token endpoint says to sign in again
