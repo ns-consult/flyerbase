@@ -123,10 +123,10 @@ checker:
   problems: [roadmap]
   repository: https://github.com/ns-consult/flyerbase
   warmPool: 0
-  # Up to four pods at work at a time. Each asks for a CPU of its own, so the sandbox
-  # pool gets up to three more nodes (spot, about 3.5 cents an hour each) while the
+  # Up to eight pods at work at a time. Each asks for a CPU of its own, so the sandbox
+  # pool gets up to seven more nodes (spot, about 3.5 cents an hour each) while the
   # checker has work for them, and gives each back about ten minutes after.
-  atOnce: 4
+  atOnce: 8
 
 # The lock assistant (docs/problems.md), on Gemini: it attacks a spec before
 # a person locks it. It works on these three tasks only, and all its attacks
