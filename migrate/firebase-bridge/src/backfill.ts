@@ -4,7 +4,7 @@
 
 import type { Data } from "@flyerbase/web";
 import { toFlyerbase, timestampString, type TimestampLike } from "./firestore.js";
-import type { Mirror, Outcome } from "./mirror.js";
+import type { Mirror, MirrorOutcome } from "./mirror.js";
 
 /** One source document. */
 export interface SourceDoc {
@@ -30,7 +30,7 @@ export interface Cursor {
   /** The collection in progress and the last document id applied in it. */
   collection?: string;
   lastId?: string;
-  counts: Record<Outcome, number>;
+  counts: Record<MirrorOutcome, number>;
 }
 
 export interface BackfillOptions {
@@ -55,7 +55,7 @@ export interface BackfillOptions {
 export const backfillCollection = "_mirror_backfill";
 export const backfillOrigin = "backfill";
 
-const zero = (): Record<Outcome, number> => ({ applied: 0, duplicate: 0, conflict: 0, echo: 0 });
+const zero = (): Record<MirrorOutcome, number> => ({ applied: 0, duplicate: 0, conflict: 0, echo: 0 });
 
 /** A token bucket: wait() resolves when the next apply may start. */
 class Limiter {

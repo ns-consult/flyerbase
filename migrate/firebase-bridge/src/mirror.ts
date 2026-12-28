@@ -28,11 +28,20 @@ export type Outcome =
   /** The target holds a later value with different data; recorded as a conflict. */
   | "conflict"
   /** Made by the other bridge direction: dropped, never mirrored back. */
-  | "echo";
+  | "echo"
+  /**
+   * Reverse bridge only: the document was deleted in Firestore at a time not
+   * known yet, so nothing says whether the change is older. Not written;
+   * deliver it again once the forward bridge has mirrored the delete.
+   */
+  | "blocked";
+
+/** What Mirror does with a change: it never holds one back. */
+export type MirrorOutcome = Exclude<Outcome, "blocked">;
 
 /** The outcome of apply and the log version it is based on. */
 export interface Result {
-  outcome: Outcome;
+  outcome: MirrorOutcome;
   /**
    * The document's version after the write, or the highest version the
    * decision read; pass it as minVersion to read what the decision saw.
@@ -50,6 +59,20 @@ export interface LedgerEntry {
   /** hashData of the data written, or "" for a delete. */
   hash: string;
   deleted: boolean;
+  /**
+   * Flyerbase's ledger only: the commit time of the latest delete seen in
+   * Firestore, whether it won or lost. A deleted Firestore document has no
+   * time of its own, so the reverse bridge orders late changes against this
+   * one. "" on a tombstone of a delete made on Flyerbase.
+   */
+  sourceDeleted?: string;
+}
+
+/** The latest delete in Firestore that a Flyerbase ledger entry knows of. */
+export function sourceDeletedOf(l: LedgerEntry | undefined): string | undefined {
+  // Tombstones written before the field existed came from Firestore.
+  if (l?.sourceDeleted === undefined) return l?.deleted ? l.time : undefined;
+  return l.sourceDeleted || undefined;
 }
 
 /** A losing change, stored in conflictCollection for someone to look at. */
@@ -59,7 +82,10 @@ export interface ConflictRecord {
   origin: string;
   hash: string;
   deleted: boolean;
-  /** The commit time the target held, or "native" for a write the ledger never saw. */
+  /**
+   * The commit time the target held, "native" for a write the ledger never
+   * saw, or "unknown" for a change the reverse bridge holds back (blocked).
+   */
   heldTime: string;
   heldHash: string;
 }
@@ -139,11 +165,13 @@ export interface Held {
  * held works out the commit time of the value the target holds. The
  * ledger's time counts only while the document is still what the bridge
  * wrote: a document that changed without the ledger (a write made on the
- * target directly) is newer than anything mirrored, so it wins.
+ * target directly) is newer than anything mirrored, so it wins. The entry
+ * is written after the document, so a document with a later version than its
+ * entry was written directly, even if its data is the same again.
  */
-export function held(doc: DocumentSnapshot, ledger: LedgerEntry | undefined): Held {
+export function held(doc: DocumentSnapshot, ledger: LedgerEntry | undefined, ledgerVersion = Infinity): Held {
   const hash = doc.exists ? hashData(doc.data()) : "";
-  if (ledger && ledger.hash === hash && ledger.deleted === !doc.exists) return { time: ledger.time, hash };
+  if (ledger && ledger.hash === hash && ledger.deleted === !doc.exists && doc.version <= ledgerVersion) return { time: ledger.time, hash };
   if (!doc.exists && !ledger) return { hash };
   return { time: "native", hash };
 }
@@ -216,6 +244,7 @@ export class Mirror {
     if (live.length === 0) return results as Result[];
     for (let attempt = 1; ; attempt++) {
       const tx = new Transaction(this.db);
+      let writes = false;
       const decided: { i: number; d: "apply" | "duplicate" | "conflict"; read: number }[] = [];
       // Reads come from a projection that may lag the log, and two reads
       // are not one snapshot. The ledger is written with every mirrored
@@ -238,7 +267,8 @@ export class Mirror {
       if (!moved) {
         live.forEach(({ change, i, time, hash }, k) => {
           const { doc, lsnap } = pairs[k];
-          const h = held(doc, lsnap.data() as LedgerEntry | undefined);
+          const ledger = lsnap.data() as LedgerEntry | undefined;
+          const h = held(doc, ledger, lsnap.version);
           const d = decide(h, time, hash);
           decided.push({ i, d, read: Math.max(doc.version, lsnap.version) });
           // A losing decision must rest on the latest state too, not only a
@@ -252,7 +282,19 @@ export class Mirror {
               deleted: change.data === null, heldTime: h.time ?? "", heldHash: h.hash,
             };
             tx.create(this.db.collection(conflictCollection).doc(), c as unknown as Data);
-          } else if (d === "apply") {
+            writes = true;
+          }
+          const known = sourceDeletedOf(ledger);
+          const sourceDeleted = change.data === null && (known === undefined || time > known) ? time : known;
+          if (d !== "apply" && sourceDeleted !== known) {
+            // A delete that lost still tells the reverse bridge when the
+            // Firestore document went away. Next to a document written
+            // directly the entry must not match it, now that it is newer.
+            const entry: LedgerEntry = ledger && h.time !== "native" ? ledger : { path: change.path, time: "", origin: "", hash: "", deleted: false };
+            tx.set(this.db.doc(ledgerPath(change.path)), { ...entry, sourceDeleted } as unknown as Data);
+            writes = true;
+          }
+          if (d === "apply") {
             const ref = this.db.doc(change.path);
             if (change.data === null) {
               if (doc.exists) tx.delete(ref);
@@ -260,7 +302,9 @@ export class Mirror {
               tx.set(ref, withRefs(change.data, this.db) as Data);
             }
             const entry: LedgerEntry = { path: change.path, time, origin: change.origin, hash, deleted: change.data === null };
+            if (sourceDeleted !== undefined) entry.sourceDeleted = sourceDeleted;
             tx.set(this.db.doc(ledgerPath(change.path)), entry as unknown as Data);
+            writes = true;
           }
         });
       }
@@ -271,7 +315,7 @@ export class Mirror {
       try {
         // A decision that writes nothing (all duplicates) only checks its reads.
         const versions = new Map<string, number>();
-        if (decided.every((x) => x.d === "duplicate")) {
+        if (!writes) {
           await tx.check();
         } else {
           const res = await tx.commit();
