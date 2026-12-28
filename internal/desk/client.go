@@ -27,6 +27,9 @@ type Client struct {
 	// Auth sets the request's credentials. Nil sends none, which the
 	// rules see as a signed-out visitor.
 	Auth func(*http.Request) error
+	// Kept, if set, is what the client has read before of documents that never change
+	// (Desk.byProblem).
+	Kept *Kept
 }
 
 // Error is a Data API refusal. A version conflict names the document

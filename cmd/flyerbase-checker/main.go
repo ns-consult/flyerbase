@@ -124,7 +124,7 @@ func checkerAuth(c config) func(*http.Request) error {
 func worker(c config, r checker.Runner) *checker.Worker {
 	repo := c.checks.Repo
 	w := &checker.Worker{
-		Data:      desk.Client{URL: c.dataURL, Auth: checkerAuth(c)},
+		Data:      desk.Client{URL: c.dataURL, Auth: checkerAuth(c), Kept: &desk.Kept{}},
 		Repo:      &repo,
 		Runner:    r,
 		Problems:  c.problems,

@@ -1000,7 +1000,7 @@ func oldestFirst(docs []dataapi.Doc) {
 }
 
 func (w *Worker) byProblem(ctx context.Context, collection, problem string) ([]dataapi.Doc, error) {
-	return w.Data.Query(ctx, query.Query{Collection: collection, Where: []query.Filter{{Field: "problem", Op: "==", Value: problem}}})
+	return w.Data.OfProblem(ctx, collection, problem)
 }
 
 func (w *Worker) byTask(ctx context.Context, collection, task string) ([]dataapi.Doc, error) {
