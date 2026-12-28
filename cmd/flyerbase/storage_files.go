@@ -28,6 +28,7 @@ var storageFlagsOf = map[string][]string{
 	"recursive": {"get"},
 
 	"url": {"list", "get", "put", "delete"}, "token-file": {"list", "get", "put", "delete"},
+	"refresh-token-file": {"list", "get", "put", "delete"}, "auth-url": {"list", "get", "put", "delete"},
 	"overwrite": {"get"}, "type": {"put"},
 }
 
@@ -73,6 +74,10 @@ var errStorageUsage = errors.New("missing or wrong arguments")
 
 // storageAsked is a command that goes through the Storage API.
 type storageAsked struct {
+	refreshFile *string // nil without the flag
+	authURL     string
+	authGiven   bool // it is from the flag
+
 	pos       []string // the command and its arguments
 	url       string
 	tokenFile *string // nil without the flag
@@ -90,13 +95,30 @@ func storageFiles(a storageAsked, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	token, err := apiToken(a.tokenFile)
+	var token string
+	var signIn *dataSignIn
+	switch {
+	case a.refreshFile != nil && a.tokenFile != nil:
+		return errors.New("-refresh-token-file and -token-file don't go together: give one of them")
+	case a.refreshFile != nil:
+		signIn, err = newDataSignIn(*a.refreshFile, a.authURL, a.authGiven)
+	case a.authGiven:
+		return errors.New("-auth-url goes with -refresh-token-file only")
+	default:
+		token, err = apiToken(a.tokenFile)
+	}
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	c := newStorageClient(base, token, a.pos[1])
+	if signIn != nil {
+		c.signIn = signIn
+		if err := c.renew(ctx); err != nil {
+			return errors.New(spelled(signIn.clean(err).Error(), "\n"))
+		}
+	}
 	switch a.pos[0] {
 	case "list":
 		folder := ""
@@ -137,11 +159,18 @@ func storageFiles(a storageAsked, stdout io.Writer) error {
 	}
 	// The API's words, or a proxy's, can have the token in them, and
 	// characters that a terminal acts on.
+	if signIn != nil {
+		err = signIn.clean(err)
+	}
 	return errors.New(spelled(withoutToken(err, token).Error(), "\n"))
 }
 
 // storageWait is how long the API or the store may be silent.
 const storageWait = time.Minute
+
+// storageLastWord is how long an interrupted command still waits for the Auth
+// API: its answer can have the only refresh token that is good from then on.
+const storageLastWord = 2 * time.Second
 
 // storageClient asks a Storage API for the files of one bucket.
 type storageClient struct {
@@ -149,6 +178,10 @@ type storageClient struct {
 	token  string
 	bucket string
 	http   *http.Client
+
+	signIn *dataSignIn // where the token comes from, or nil
+	got    dataToken   // the one that it gave last
+	listed bool        // a page of a list was asked for
 }
 
 func newStorageClient(base *url.URL, token, bucket string) *storageClient {
@@ -163,6 +196,42 @@ func newStorageClient(base *url.URL, token, bucket string) *storageClient {
 		// that one points to.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+}
+
+// renew gets the next token.
+func (c *storageClient) renew(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	asking, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(storageLastWord, stop) })()
+	t, err := c.signIn.next(asking)
+	if err != nil {
+		return err
+	}
+	c.got, c.token = t, t.text
+	return ctx.Err()
+}
+
+// renewFor gets the next token for a page of a list.
+func (c *storageClient) renewFor(req *http.Request) error {
+	if err := c.renew(req.Context()); err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	return nil
+}
+
+// inTime gets the next token for a page of a list if the last one has run out. The
+// first page goes with the first token, however long that took to come.
+func (c *storageClient) inTime(req *http.Request) error {
+	first := !c.listed
+	c.listed = true
+	if first || !c.got.over() {
+		return nil
+	}
+	return c.renewFor(req)
 }
 
 // request is one to the API, about a file or with "" about the bucket.
@@ -189,7 +258,20 @@ func (c *storageClient) request(ctx context.Context, method, name string, q url.
 // answer sends req and reads the API's JSON into v, if the status is want.
 // may is what a 403 says that you may not do with what.
 func (c *storageClient) answer(req *http.Request, want int, may, what string, v any) error {
+	list := c.signIn != nil && req.Method == http.MethodGet && !req.URL.Query().Has("alt")
+	if list {
+		if err := c.inTime(req); err != nil {
+			return err
+		}
+	}
 	res, err := c.send(req)
+	if list && err == nil && res.StatusCode == http.StatusUnauthorized {
+		_ = res.Body.Close()
+		if err := c.renewFor(req); err != nil {
+			return err
+		}
+		res, err = c.send(req)
+	}
 	if err != nil {
 		return fmt.Errorf("can't reach the Storage API at %s: %w", c.base.Redacted(), err)
 	}
