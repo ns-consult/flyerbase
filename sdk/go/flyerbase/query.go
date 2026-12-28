@@ -257,7 +257,7 @@ func (b *Batch) Commit(ctx context.Context) (*CommitResult, error) {
 		return &CommitResult{}, nil
 	}
 	var r CommitResult
-	if err := b.c.do(ctx, http.MethodPost, "/v1/batch", map[string]any{"writes": b.writes}, nil, &r); err != nil {
+	if err := b.c.doWrite(ctx, http.MethodPost, "/v1/batch", map[string]any{"writes": b.writes}, nil, &r); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -333,7 +333,7 @@ func (t *Tx) commit(ctx context.Context) (*CommitResult, error) {
 	}
 	var r CommitResult
 	body := map[string]any{"reads": t.readList(), "writes": t.writes}
-	if err := t.c.do(ctx, http.MethodPost, "/v1/transactions/commit", body, nil, &r); err != nil {
+	if err := t.c.doWrite(ctx, http.MethodPost, "/v1/transactions/commit", body, nil, &r); err != nil {
 		return nil, err
 	}
 	return &r, nil
