@@ -183,6 +183,7 @@ type OpenIn struct {
 // NextIn asks for a task of a problem.
 type NextIn struct {
 	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Task    string `json:"task,omitempty" jsonschema:"the task to take, if it has to be a certain one, such as one whose change you have ready: you get that one or hear what keeps it from you. Without it, the desk picks"`
 	// Files asks for the spec file and its locked tests as well, as for
 	// desk_brief.
 	Files bool `json:"files,omitempty" jsonschema:"also give the spec file and its locked tests by path, byte for byte, to write them to disk for a local check"`
@@ -1056,7 +1057,7 @@ func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, in NextIn) 
 	if err != nil {
 		return NextOut{}, err
 	}
-	out, err := s.giveTask(ctx, req, c, in.Problem, in.Files)
+	out, err := s.giveTask(ctx, req, c, in)
 	if noneNow(err) {
 		s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidFindNoTask, Until: in.Until})
 	}
@@ -1072,8 +1073,9 @@ func noneNow(err error) bool {
 
 // giveTask gives the caller a task to make its change: a lease on it, its brief
 // and, if they ask for them, its files.
-func (s *Server) giveTask(ctx context.Context, req *mcp.CallToolRequest, c Caller, problemID string, files bool) (NextOut, error) {
-	l, err := s.Desk.Next(ctx, c, problemID)
+func (s *Server) giveTask(ctx context.Context, req *mcp.CallToolRequest, c Caller, in NextIn) (NextOut, error) {
+	problemID := in.Problem
+	l, err := s.Desk.NextOf(ctx, c, problemID, in.Task)
 	if err != nil {
 		return NextOut{}, err
 	}
@@ -1100,7 +1102,7 @@ func (s *Server) giveTask(ctx context.Context, req *mcp.CallToolRequest, c Calle
 	then := fmt.Sprintf("%s%s Hand in with a pull request%s whose body has the line Task: problems/%s/%s, then call desk_handin with its URL. If you can't finish, call desk_release.",
 		from, KeepLease, on, problemID, l.Task)
 	out := NextOut{Lease: l, Brief: b.Render(), Then: then, Branch: b.Branch}
-	if files {
+	if in.Files {
 		out.Files = b.SpecFiles()
 	}
 	return out, nil

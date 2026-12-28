@@ -39,11 +39,18 @@ type awaited struct {
 	noneYet []error                                 // the refusals that only mean there is none for now
 }
 
-// nextTask asks the desk for a task, and waits up to wait for one.
+// nextTask asks the desk for a task, or for the one that in names, and waits up
+// to wait for it.
 func (d *deskCLI) nextTask(path, guest string, in desk.NextIn, wait time.Duration) (desk.NextOut, error) {
-	return await[desk.NextOut](d, path, guest, wait, awaited{what: "a task", tool: desk.ToolNext, problem: in.Problem,
-		in:    func(until time.Time) any { in.Until = until; return in },
-		mayBe: func(_ string, t desk.FeedTask) bool { return t.State == desk.StateOpen },
+	what := "a task"
+	if in.Task != "" {
+		what = "task " + printable(in.Task, false)
+	}
+	return await[desk.NextOut](d, path, guest, wait, awaited{what: what, tool: desk.ToolNext, problem: in.Problem,
+		in: func(until time.Time) any { in.Until = until; return in },
+		mayBe: func(task string, t desk.FeedTask) bool {
+			return t.State == desk.StateOpen && (in.Task == "" || in.Task == task)
+		},
 		// None is ready, or the caller's other agents hold as many as they may.
 		noneYet: []error{desk.ErrNoTask, desk.ErrAtLimit}})
 }

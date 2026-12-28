@@ -332,6 +332,18 @@ func TestMCPNextFiles(t *testing.T) {
 
 // A member takes a task, keeps it, hands it in as a pull request, and the
 // lease ends.
+// desk_next gives the task that its caller names.
+func TestMCPNextOfATask(t *testing.T) {
+	w := newWorld(t)
+	cs := connect(t, w.mcpURL(), &caller.Claims{Sub: "alice"})
+	refused(t, cs, "desk_next", NextIn{Problem: "p1", Task: "t2"}, "t2, the one you asked for, has no locked tests yet")
+	var n NextOut
+	must(t, cs, "desk_next", NextIn{Problem: "p1", Task: "t3", Files: true}, &n)
+	if n.Lease.Task != "t3" || n.Lease.Holder != "alice" || !strings.Contains(n.Brief, "Task: Task t3 (t3)") || len(n.Files) == 0 {
+		t.Fatalf("next %+v", n)
+	}
+}
+
 func TestMCPMember(t *testing.T) {
 	w := newWorld(t)
 	cs := connect(t, w.mcpURL(), &caller.Claims{Sub: "alice"})

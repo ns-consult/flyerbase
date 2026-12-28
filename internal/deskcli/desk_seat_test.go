@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -154,6 +155,38 @@ func TestDeskNextWaits(t *testing.T) {
 	// The board can say until when it waits, each time it asked.
 	if n := w.asked(desk.ToolNext, desk.NextIn{Problem: "followed", Until: w.clock().Add(time.Hour)}); n != 3 {
 		t.Errorf("said until when %d times: %+v", n, w.calls)
+	}
+}
+
+// Told which task to take, next waits for that one, however many others open
+// meanwhile.
+func TestDeskNextWaitsForATask(t *testing.T) {
+	none := fmt.Errorf("%w on problem followed: f2, the one you asked for, has no locked tests yet", desk.ErrNoTask)
+	w := newDeskWorld(t)
+	w.login()
+	feed := w.liveFeed()
+	w.next = func(n int) error { return []error{none, nil}[n-1] }
+	s := w.seat("next", "-problem", "followed", "-task", "f2", "-wait", "1h")
+	feed.connection()
+	s.rest()
+	is := map[string]desk.FeedTask{"f1": {State: desk.StateOpen}, "f2": {State: desk.StateNoLock}}
+	feed.says("snapshot", is)
+	is["f3"] = desk.FeedTask{State: desk.StateOpen}
+	feed.says("change", is)
+	time.Sleep(50 * time.Millisecond)
+	if n := w.count(desk.ToolNext); n != 1 {
+		t.Fatalf("asked %d times when others opened", n)
+	}
+	is["f2"] = desk.FeedTask{State: desk.StateOpen}
+	feed.says("change", is)
+	if err := s.ends(); err != nil || !strings.HasPrefix(s.out.String(), "You hold task t1 of problem followed.") {
+		t.Fatalf("ended with %v, and printed %q", err, s.out.String())
+	}
+	if want := "Waiting for task f2 until " + localTime(w.clock().Add(time.Hour)) + ": " + none.Error() + ".\n"; s.log.String() != want {
+		t.Errorf("said %q, want %q", s.log.String(), want)
+	}
+	if n := w.asked(desk.ToolNext, desk.NextIn{Problem: "followed", Task: "f2", Until: w.clock().Add(time.Hour)}); n != 2 {
+		t.Errorf("asked for that one %d times: %+v", n, w.calls)
 	}
 }
 
