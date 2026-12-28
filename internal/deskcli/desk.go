@@ -291,10 +291,13 @@ Opening a problem and saying what it needs:
              where it stood. It takes your own token and -desk as confirm
              does
   members    -problem P [-add ID,...] [-remove ID,...] [-add-owner ID,...]
-             [-remove-owner ID,...] [-yes]: say who works on your problem and
-             who else owns it, as yourself. Without any of these it lists
-             them. An owner may do all that you may. Whoever wants to join signs in on the desk's join page and
-             sends you the id that it shows them. A person you remove gets no
+             [-remove-owner ID,...] [-add-product-owner ID,...]
+             [-remove-product-owner ID,...] [-yes]: say who works on your
+             problem and who else owns it, as yourself. Without any of these
+             it lists them. An owner may do all that you may, and a product
+             owner is a member who adds items too. Whoever wants to join
+             signs in on the desk's join page and sends you the id that it
+             shows them. A person you remove gets no
              more work, and loses at once what they have. It takes your own
              token and -desk as confirm does
   publish    -problem P [-repo DIR] [-if-open] [TASK...]: put the tasks in

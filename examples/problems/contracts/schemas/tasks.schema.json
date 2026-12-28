@@ -49,6 +49,10 @@
     "lead": {
       "type": "string"
     },
+    "by": {
+      "type": "string",
+      "description": "The person who added it, or whose agent did. A house agent's tasks and parts of an item have none."
+    },
     "partOf": {
       "type": "string",
       "description": "The item that it is a part of, if that was too big for one change."

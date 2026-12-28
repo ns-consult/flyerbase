@@ -23,7 +23,33 @@ when {
   resource.status == "open"
 };
 
-// A lead agent plans tasks: for the owner, or as a house agent. It names
+// A product owner adds items too, in their own name (issue #1092). Renaming and closing
+// them stays with the owners.
+@id("task-create-product-owner")
+permit (
+  principal is User,
+  action == Action::"create",
+  resource is Task
+)
+when {
+  resource.problem has productOwners && resource.problem.productOwners.contains(principal) &&
+  resource has by && resource.by == principal && resource.status == "open"
+};
+
+// Nobody says that somebody else added an item. An agent names its person, for whom the
+// rule is checked as well.
+@id("task-by")
+forbid (
+  principal,
+  action == Action::"create",
+  resource is Task
+)
+when {
+  resource has by &&
+  !((principal is User && resource.by == principal) || (principal is Agent && principal has onBehalfOf))
+};
+
+// A lead agent plans tasks: for an owner or a product owner, or as a house agent. It names
 // itself as the task's lead, so it can't be the lock assistant that
 // attacks the task's specs.
 @id("agent-plan-task")

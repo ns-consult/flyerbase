@@ -12,7 +12,7 @@ let histories = new Map(), historyMissed = false;
 let view = ""; // "people" for the owner's look at who works on it
 const HISTORIES = 60; // the newest items are enough to say what is usual
 
-const owns = () => (problems.find((p) => p.id === problem) || {}).canAdd === true;
+const owns = () => (problems.find((p) => p.id === problem) || {}).owns === true;
 const count = (n, one, many) => n === 1 ? `one ${one}` : `${n} ${many || one + "s"}`;
 const sentence = (text) => text[0].toUpperCase() + text.slice(1);
 const tokens = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n || 0);

@@ -15,6 +15,12 @@ function mayAdd() {
   return tools.has("desk_add") && !!(p.canAdd || (status && status.canAdd));
 }
 
+// mayOwn says whether the reader is one of the problem's owners. A product owner adds
+// items too, and what else its owners do stays with them.
+function mayOwn() {
+  return !!(problems.find((x) => x.id === problem) || {}).owns;
+}
+
 function addButton() {
   if (adding || !mayAdd()) return null;
   return el("button", { class: "btn pri", type: "button", text: "Add an item", onclick: () => {

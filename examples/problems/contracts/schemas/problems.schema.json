@@ -21,6 +21,14 @@
       },
       "uniqueItems": true
     },
+    "productOwners": {
+      "type": "array",
+      "description": "People who add items to the problem besides its owners. They are in members too.",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
     "title": {
       "type": "string"
     },
