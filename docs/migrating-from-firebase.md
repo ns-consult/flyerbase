@@ -326,8 +326,11 @@ them together:
   a larger commit is refused before it is written.
 
 A member written again before the group is mirrored is left to its own
-trigger, since the transaction's value of it is already replaced. A write
-that bypasses the seam, such as one from an old build, has no manifest and
+trigger, since the transaction's value of it is already replaced. Until that
+trigger runs, a reader can see the rest of the group without it. With
+`strictGroups: true` the bridge publishes the whole group in Firestore's
+current state instead, together with every group it hangs together with, and
+records what it can't publish whole. A write that bypasses the seam, such as one from an old build, has no manifest and
 is mirrored on its own.
 
 Keep `S = 1` [commit log shards](adr/0013-commit-log-sharding.md) while the

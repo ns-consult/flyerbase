@@ -40,6 +40,9 @@ function fakeSource(group: Group | undefined, members: GroupMember[], at = T): G
     async manifest(path, time) {
       return group && time === normTime(at) && group.paths.includes(path) ? group : undefined;
     },
+    async manifests(path) {
+      return group && (path === undefined || group.paths.includes(path)) ? [{ ...group, time: normTime(at) }] : [];
+    },
     async getAll(paths) {
       asked.push(paths);
       return paths.map((p) => members.find((m) => m.path === p) ?? { path: p, exists: false });

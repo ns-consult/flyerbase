@@ -4,7 +4,7 @@
 // prove against the switch (docs/migrating-from-firebase.md, "5. Flip reads").
 
 import type { Data, Flyerbase } from "@flyerbase/web";
-import { groupReasons } from "./groups.js";
+import { groupReasons, outstandingGroups, type GroupSource } from "./groups.js";
 import { conflictCollection, readCurrent } from "./mirror.js";
 import { parity, parityCollection, type CollectionCounts, type Difference, type ParityOptions, type Unlisted } from "./parity.js";
 import { unknownTime } from "./reverse.js";
@@ -24,6 +24,8 @@ export interface CutoverOptions extends Omit<ParityOptions, "collections" | "sub
    * was written later is not compared, which makes the check incomplete.
    */
   boundary: string;
+  /** Where the slice's transactions are recorded, if they are: none may be outstanding. */
+  groups?: GroupSource;
 }
 
 /** The result of a check, also stored at cutoverPath(name). */
@@ -45,6 +47,8 @@ export interface CutoverReport {
   skipped: number;
   /** Changes the bridges hold back and groups they could not mirror. */
   unresolved: number;
+  /** When the oldest group that Flyerbase doesn't have whole was committed; "" for none. */
+  oldestGroup: string;
   /** Differences found, and up to maxPaths of them. */
   total: number;
   differences: Difference[];
@@ -69,7 +73,7 @@ export function cutoverPath(name: string): string {
  * interrupted does not leave an older "verified" behind.
  */
 export async function cutoverCheck(opts: CutoverOptions): Promise<CutoverReport> {
-  const { scope, ...rest } = opts;
+  const { scope, groups, ...rest } = opts;
   const now = opts.now ?? Date.now;
   const ref = opts.db.doc(cutoverPath(opts.name));
   const before = (await readCurrent(opts.db, ref.path)).data() as CutoverReport | undefined;
@@ -86,6 +90,7 @@ export async function cutoverCheck(opts: CutoverOptions): Promise<CutoverReport>
     compared: 0,
     skipped: 0,
     unresolved: 0,
+    oldestGroup: "",
     total: 0,
     differences: [],
     unlisted: [],
@@ -111,7 +116,10 @@ export async function cutoverCheck(opts: CutoverOptions): Promise<CutoverReport>
       if (!p.complete) reasons.push("a part of the collections could not be listed");
       const missed = scope.filter((c) => !(c in p.collections));
       if (missed.length > 0) reasons.push(`not visited: ${missed.join(", ")}`);
-      r.unresolved = await openRecords(opts.db, version);
+      const inScope = (path: string) => scope.some((c) => path.startsWith(`${c}/`));
+      const open = groups ? await outstandingGroups(groups, opts.db, { include: inScope }) : undefined;
+      r.oldestGroup = open?.oldest ?? "";
+      r.unresolved = open ? open.count + (await blockedChanges(opts.db, version)) : (await blockedChanges(opts.db, version)) + (await groupRecords(opts.db, version));
       if (r.unresolved > 0) reasons.push(`${r.unresolved} changes or groups in ${conflictCollection} are not settled`);
     } catch (e) {
       reasons.push(`the scan failed: ${String(e)}`);
@@ -127,11 +135,14 @@ export async function cutoverCheck(opts: CutoverOptions): Promise<CutoverReport>
   return r;
 }
 
-/** How many changes the bridges hold back and how many groups they could not mirror, in all slices. */
-async function openRecords(db: Flyerbase, minVersion: number): Promise<number> {
-  const c = db.collection(conflictCollection);
-  const [blocked, groups] = await Promise.all([c.where("heldTime", "==", unknownTime).count({ minVersion }), c.where("reason", "in", groupReasons).count({ minVersion })]);
-  return blocked + groups;
+/** How many changes the reverse bridge holds back, in all slices. */
+function blockedChanges(db: Flyerbase, minVersion: number): Promise<number> {
+  return db.collection(conflictCollection).where("heldTime", "==", unknownTime).count({ minVersion });
+}
+
+/** How many groups could not be mirrored, in all slices. */
+function groupRecords(db: Flyerbase, minVersion: number): Promise<number> {
+  return db.collection(conflictCollection).where("reason", "in", groupReasons).count({ minVersion });
 }
 
 export interface GateOptions {
@@ -167,6 +178,7 @@ export function cutoverMetrics(r: CutoverReport): string {
     ["compared", "Documents the last check compared.", r.compared],
     ["skipped", "Documents the last check could not compare.", r.skipped],
     ["unresolved", "Changes held back and groups not mirrored.", r.unresolved],
+    ["oldest_group_timestamp_seconds", "When the oldest group not mirrored was committed; 0 for none.", seconds(r.oldestGroup)],
     ["differences", "Documents that differ.", r.total],
     ["last_run_timestamp_seconds", "When the last check finished.", seconds(r.finishedAt)],
     ["last_complete_timestamp_seconds", "When a check last compared everything; 0 for never.", seconds(r.lastCompleteAt)],
