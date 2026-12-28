@@ -21,6 +21,7 @@ entity MirrorEntry in [Collection] = {
   origin?: String,
   hash?: String,
   deleted?: Bool,
+  sourceDeleted?: String,
 };
 entity MirrorConflict in [Collection] = {
   path?: String,

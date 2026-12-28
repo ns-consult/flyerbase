@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { Bytes, Flyerbase, GeoPoint, Timestamp, type Data } from "@flyerbase/web";
 import {
+  BlockedError,
   FirestoreMirror,
   Mirror,
   RefPath,
@@ -139,12 +140,15 @@ describe("document events", () => {
     assert.equal(changeFromDocumentEvent({ ...e, type: "dev.flyerbase.document.v1.erased", data: {} }).data, null);
     assert.throws(() => changeFromDocumentEvent({ ...e, subject: "objects/b/x" }), /not a document/);
     assert.throws(() => eventFromHTTP({}, ""), /required/);
+    // What the dispatcher really sends.
+    const real = { "ce-type": "dev.flyerbase.document.v1.updated", "ce-subject": "documents/items/a", "ce-time": at(1), "flyerbase-stream-sequence": "42" };
+    assert.equal(eventFromHTTP(real, "{}").sequence, "42");
   });
 
   test("the server answers 204, 400 and 500", async () => {
-    let fail = false;
+    let fail: Error | undefined;
     const seen: string[] = [];
-    const stub = { handle: async (e: DocumentEvent) => (fail ? Promise.reject(new Error("down")) : (seen.push(e.subject), "applied" as const)) };
+    const stub = { handle: async (e: DocumentEvent) => (fail ? Promise.reject(fail) : (seen.push(e.subject), "applied" as const)) };
     const srv = reverseServer(stub as unknown as ReverseBridge).listen(0, "127.0.0.1");
     await new Promise((r) => srv.once("listening", r));
     const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`;
@@ -154,8 +158,12 @@ describe("document events", () => {
       assert.equal((await post(good)).status, 204);
       assert.deepEqual(seen, ["documents/items/a"]);
       assert.equal((await post({ ...good, "ce-type": "dev.flyerbase.object.v1.finalized" })).status, 400);
-      fail = true;
+      fail = new Error("down");
       assert.equal((await post(good)).status, 500);
+      fail = new BlockedError("items/a", at(1));
+      const wait = await post(good);
+      assert.equal(wait.status, 503);
+      assert.equal(wait.headers.get("retry-after"), "60");
     } finally {
       srv.close();
     }

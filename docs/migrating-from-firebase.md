@@ -240,7 +240,7 @@ collection ([rules](rules.md), with a worked Storage example in
 @id("bridge-mirror")
 permit (
   principal is Workload,
-  action in [Action::"create", Action::"update", Action::"delete"],
+  action in [Action::"get", Action::"list", Action::"create", Action::"update", Action::"delete"],
   resource
 )
 when { principal.roles.contains("firebase-bridge") };
@@ -360,6 +360,13 @@ it can be found and replayed. The two systems' clocks can differ by
 milliseconds, so "later" is only that precise. For documents where that is not
 good enough (balances, counters, inventory), raise the minimum build first so
 that only one side can write them.
+
+**Deletes.** A document that is gone from Firestore no longer says when it was
+deleted. The forward bridge brings that time to Flyerbase, and until it does,
+the reverse bridge holds back changes to that document, so that a late update
+can't restore deleted data ([blocked
+changes](../migrate/firebase-bridge/README.md#blocked-changes)). Keep the forward
+bridge running for as long as the reverse bridge is.
 
 Also in this stage:
 

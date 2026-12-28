@@ -32,7 +32,9 @@ const { outcome, version } = await mirror.apply({
   [transaction](../../docs/data-api.md#batches-and-transactions).
 - The held time is the ledger's while the document still matches the ledger.
   A document that changed without the ledger, a write made on Flyerbase
-  directly, counts as newer than anything mirrored, so it always wins.
+  directly, counts as newer than anything mirrored, so it always wins. That
+  holds for a direct write of the same data too: the document's version is then
+  later than its entry's.
 - A delete leaves its ledger entry as a tombstone, so a create delivered late
   loses to it.
 - A change that is not newer is a **duplicate** when its data equals what is
@@ -287,8 +289,21 @@ await bridge.handle(event); // a document.v1.* CloudEvent
   value back to Flyerbase through the rule, for the case where the forward
   bridge delivered it before the adoption. Either way both sides end at the
   later write.
-- A native Firestore delete leaves no commit time. The ledger's time stands
-  in for it, so a Flyerbase change made after the last mirrored value wins.
+- A native Firestore delete leaves no commit time in Firestore. Its time
+  reaches Flyerbase with the forward bridge, which keeps the latest one in the
+  ledger entry's `sourceDeleted`, even when the delete loses. The reverse
+  bridge orders late changes against it:
+  - a change older than the delete is a conflict, and a later one wins;
+  - while the time is not known, a change to a document that Firestore had
+    and that is now missing is **blocked**: Firestore is left as it is,
+    `handle` throws a `BlockedError`, and the server answers 503 with
+    `Retry-After: 60`. The next delivery after the forward bridge has mirrored
+    the delete settles it;
+  - a document that was created and deleted in Firestore before either bridge
+    ran leaves no trace, so a change can still land there. When the forward
+    bridge delivers that delete, the reverse bridge deletes the document again.
+- `updateTime` tells a native write from a mirrored one, so a document that was
+  deleted and written again with the same data counts as the newer write.
 - A document event's type map turns its data back into value types, and
   `values` (firebase-admin's `Timestamp` and `GeoPoint` constructors, which
   `reverse-main.ts` passes) writes them to Firestore as Firestore types;
@@ -300,15 +315,32 @@ As a Flyerbase Function: [deploy/reverse-function.yaml](deploy/reverse-function.
 runs [src/reverse-main.ts](src/reverse-main.ts) from the backfill's image,
 with one Function per document pattern of the slice. `reverseServer` takes
 binary-mode CloudEvents. It answers 204 when an event is handled, 400 for an
-event that is not a document event, and 500 when the dispatcher should
-deliver again.
+event that is not a document event, 503 for a blocked change, and 500 when the
+dispatcher should deliver again.
+
+### Blocked changes
+
+A blocked change has a record in `_mirror_conflicts` with `heldTime`
+`"unknown"`, at an id that starts with `blocked-`. It goes away when the change
+is settled, so a record that stays needs a look:
+
+- The forward bridge must be running for as long as the reverse bridge is.
+  If its trigger is off or failing, turn it on and let its retries run: the
+  blocked change follows by itself.
+- After `maxDeliver` attempts the dispatcher sets the event aside. Once the
+  delete is mirrored, send it again with
+  [`flyerbase functions resend`](../../docs/functions.md#dead-letters).
+- If the delete's trigger is lost for good, write the document in Firestore
+  as it should be, or delete it again after writing it. Either gives the
+  forward bridge a new event.
 
 ## Rules for the bridge's collections
 
 The bridge writes `_mirror`, `_mirror_conflicts`, `_mirror_backfill` and
 `_mirror_parity` besides the mirrored collections. Each needs an entity type
 in the project's schema and the bridge policy. [test/rules](test/rules) has
-both, to copy from.
+both, to copy from. If you copied the schema before `MirrorEntry` had
+`sourceDeleted`, add that field.
 
 ## Development
 

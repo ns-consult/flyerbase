@@ -1,11 +1,12 @@
 // The reverse bridge as a Flyerbase Function: an HTTP server that takes
 // binary-mode CloudEvents from the dispatcher (docs/functions.md).
 // 204 when handled, 400 for an event it can never handle (not retried),
-// 500 otherwise, so the dispatcher redelivers; the rule makes a redelivery
-// a duplicate.
+// 503 with Retry-After for one that waits for the forward bridge, and 500
+// otherwise, so the dispatcher redelivers; the rule makes a redelivery a
+// duplicate.
 
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
-import type { DocumentEvent, ReverseBridge } from "./reverse.js";
+import { BlockedError, type DocumentEvent, type ReverseBridge } from "./reverse.js";
 import type { Outcome } from "./mirror.js";
 
 const header = (h: IncomingHttpHeaders, k: string) => {
@@ -23,7 +24,9 @@ export function eventFromHTTP(headers: IncomingHttpHeaders, body: string): Docum
     type,
     subject,
     time,
-    sequence: header(headers, "ce-sequence"),
+    // The dispatcher sends the sequence in a header of its own: an event
+    // doesn't know its place in the log when it is written.
+    sequence: header(headers, "ce-sequence") ?? header(headers, "flyerbase-stream-sequence"),
     authtype: header(headers, "ce-authtype"),
     authid: header(headers, "ce-authid"),
     data: body ? JSON.parse(body) : undefined,
@@ -31,6 +34,8 @@ export function eventFromHTTP(headers: IncomingHttpHeaders, body: string): Docum
 }
 
 export interface ReverseServerOptions {
+  /** The Retry-After of a change that waits for the forward bridge. Default 60. */
+  retryAfterSeconds?: number;
   /** Called once per event, for logs and metrics. */
   onOutcome?: (e: DocumentEvent, outcome: Outcome | "failed", err?: unknown) => void;
 }
@@ -53,6 +58,11 @@ export function reverseServer(bridge: ReverseBridge, opts: ReverseServerOptions 
         opts.onOutcome?.(e, outcome);
         res.writeHead(204).end();
       } catch (err) {
+        if (err instanceof BlockedError) {
+          opts.onOutcome?.(e, "blocked", err);
+          res.writeHead(503, { "content-type": "text/plain", "retry-after": String(opts.retryAfterSeconds ?? 60) }).end(String(err));
+          return;
+        }
         opts.onOutcome?.(e, "failed", err);
         res.writeHead(500, { "content-type": "text/plain" }).end(String(err));
       }
