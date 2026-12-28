@@ -147,6 +147,42 @@ a path count once, and only documents that are mirrored count.
   Flyerbase can see part of the group for a moment, so do it before the
   slice's reads flip.
 
+**A member written again** before its group is mirrored is left out by the
+default mode. A header and a detail are created at t10 and only the detail
+changes at t20: until the t20 trigger runs, a reader on Flyerbase can see the
+header alone, which Firestore never held. If readers of the slice can't take
+that, turn on strict mode: `mirrorDocuments(pattern, { mirror, groups, strictGroups: true })`.
+
+- A trigger then takes every group that names its document and isn't mirrored
+  yet, the groups that name their members, and so on. It publishes all of
+  those documents as Firestore has them now, in one Flyerbase transaction.
+  Flyerbase goes from one state Firestore held to a later one. It skips the
+  ones in between.
+- It costs a manifest query and a ledger read for each document of the group.
+- Groups that hang together and hold more than 250 documents are recorded as
+  `too_large`. A change older than six days is recorded as `unproven`, since
+  the manifest of another member may have expired. Nothing of either is
+  written.
+- Every writer of the slice must record its groups. A member that `include`
+  leaves out doesn't count.
+
+**Look for groups that are missing.** `outstandingGroups(source, db)` lists the
+groups that are committed in Firestore and not whole on Flyerbase, and those on
+record. With `PARITY_GROUPS=true` the parity Job pushes them as
+`firebase_groups_outstanding` and `firebase_groups_oldest_timestamp_seconds`.
+Alert when the oldest is older than the bridge usually takes. With
+`CUTOVER_GROUPS=true` each one counts against the
+[cutover check](#cutover-check).
+
+To recover one:
+
+1. No `reason`: its trigger hasn't run or keeps failing. Read the trigger's
+   log. `replayGroup` is for recorded groups only.
+2. `too_large`: `replayGroup` with a narrower `include`, or with
+   `split: true` while nobody reads the slice on Flyerbase.
+3. `unproven`: run parity over the slice, then `replayGroup` with
+   `split: true`.
+
 Set it up in Firestore:
 
 - a TTL policy on `_mirror_txn` for the field `expireAt`;

@@ -20,7 +20,7 @@ import { FakeSource } from "./fake.js";
 
 const report: CutoverReport = {
   name: "n", status: "verified", complete: true, reasons: [], scope: ["posts", "users/u1/notes"], boundary: "2026-12-20T09:00:00Z",
-  startedAt: "2026-12-20T10:00:00.000Z", finishedAt: "2026-12-20T10:00:05.000Z", visited: 2, compared: 5, skipped: 0, unresolved: 0,
+  startedAt: "2026-12-20T10:00:00.000Z", finishedAt: "2026-12-20T10:00:05.000Z", visited: 2, compared: 5, skipped: 0, unresolved: 0, oldestGroup: "",
   total: 0, differences: [], unlisted: [], lastCompleteAt: "2026-12-20T10:00:05.000Z",
 };
 
@@ -143,7 +143,7 @@ describe("cutoverCheck", { skip: pg ? false : "set FLYERBASE_TEST_PG" }, () => {
     assert.deepEqual([unlisted.status, unlisted.unlisted.length], ["incomplete", 2]);
     src.ids = ids;
 
-    await recordGroup(db, { group: "g1", reason: "too_large", time: "", origin: "", paths: [], deletes: [], members: 251, limit: 250 });
+    await recordGroup(db, { group: "g1", reason: "too_large", strict: false, time: "", origin: "", paths: [], deletes: [], members: 251, limit: 250 });
     await db.doc("_mirror_conflicts/blocked-x").set({ heldTime: "unknown" } as Data);
     await db.doc("_mirror_conflicts/lost").set({ heldTime: "native" } as Data); // a plain conflict is settled
     let r = await check();

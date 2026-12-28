@@ -8,6 +8,8 @@
 //   CUTOVER_BOUNDARY       when writes were paused, RFC 3339
 //   CUTOVER_LAG_SECONDS    the bridge lag window (default 60)
 //   CUTOVER_PAGE_SIZE      documents per page (default 300)
+//   CUTOVER_GROUPS         "true" when writers record transaction groups: a
+//                          group that is not mirrored whole counts against it
 //   CUTOVER_GATE           "true" to run no check, and only decide on the
 //                          stored report
 //   CUTOVER_MAX_AGE_SECONDS  the oldest report the gate accepts (default 900)
@@ -19,10 +21,11 @@
 // not run.
 
 import { initializeApp } from "firebase-admin/app";
-import { FieldPath, getFirestore } from "firebase-admin/firestore";
+import { FieldPath, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { Flyerbase } from "@flyerbase/web";
 import { firestoreSource, type FirestoreLike } from "./backfill.js";
 import { cutoverCheck, cutoverMetrics, cutoverPath, mayCutOver, type CutoverReport } from "./cutover.js";
+import { firestoreGroupSource, type GroupFirestoreLike } from "./groups.js";
 import { readCurrent } from "./mirror.js";
 import { googleWorkloadToken } from "./token.js";
 
@@ -46,7 +49,9 @@ async function main(): Promise<number> {
     return reasons.length === 0 ? 0 : 3;
   }
   const app = initializeApp(process.env.FIRESTORE_PROJECT ? { projectId: process.env.FIRESTORE_PROJECT } : undefined);
+  const groups = process.env.CUTOVER_GROUPS === "true" ? firestoreGroupSource(getFirestore(app) as unknown as GroupFirestoreLike, (d) => Timestamp.fromDate(d)) : undefined;
   const report = await cutoverCheck({
+    groups,
     source: firestoreSource(getFirestore(app) as unknown as FirestoreLike, FieldPath.documentId()),
     db,
     name,

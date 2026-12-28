@@ -212,17 +212,34 @@ const perMember = { reads: 2, writes: 2 } as const;
  */
 export const maxGroupMembers = Math.min(Math.floor(transactionLimits.reads / perMember.reads), Math.floor(transactionLimits.writes / perMember.writes));
 
-/** A group with more members than one Flyerbase transaction can mirror. Trying it again can't help. */
-export class GroupTooLargeError extends Error {
+/** Why a group can't be mirrored; see GroupRecord. */
+export type GroupReason = "too_large" | "unproven";
+
+/** A group that can't be mirrored as one, however often its triggers are delivered. */
+export class GroupError extends Error {
+  constructor(
+    readonly reason: GroupReason,
+    /** The documents to mirror. */
+    readonly paths: string[],
+    readonly group: string | undefined,
+    message: string,
+  ) {
+    super(message);
+    this.name = "GroupError";
+  }
+}
+
+/** A group with more members than one Flyerbase transaction can mirror. */
+export class GroupTooLargeError extends GroupError {
   readonly limit = maxGroupMembers;
   /** What mirroring the group would take, and what a transaction may hold. */
   readonly required: { reads: number; writes: number };
   readonly available = transactionLimits;
-  constructor(
-    readonly paths: string[],
-    readonly group?: string,
-  ) {
+  constructor(paths: string[], group?: string) {
     super(
+      "too_large",
+      paths,
+      group,
       `${group ? `group ${group}` : "a transaction"} changes ${paths.length} mirrored documents, and at most ${maxGroupMembers} fit in one Flyerbase transaction ` +
         `(each takes ${perMember.reads} reads and ${perMember.writes} writes of ${transactionLimits.reads} and ${transactionLimits.writes}): ` +
         `commit fewer documents at once, or leave out those that are not mirrored with include`,

@@ -34,6 +34,7 @@ entity MirrorConflict in [Collection] = {
   // A group that could not be mirrored, _mirror_conflicts/group-{id}.
   group?: String,
   reason?: String,
+  strict?: Bool,
   paths?: Set<String>,
   deletes?: Set<String>,
   members?: Long,
@@ -82,6 +83,7 @@ entity MirrorParity in [Collection] = {
   compared?: Long,
   skipped?: Long,
   unresolved?: Long,
+  oldestGroup?: String,
   lastCompleteAt?: String,
 };
 

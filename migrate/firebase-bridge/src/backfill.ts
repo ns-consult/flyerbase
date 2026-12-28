@@ -4,6 +4,7 @@
 
 import type { Data } from "@flyerbase/web";
 import { toFlyerbase, timestampString, type TimestampLike } from "./firestore.js";
+import { pool } from "./pool.js";
 import type { Mirror, MirrorOutcome } from "./mirror.js";
 
 /** One source document. */
@@ -157,15 +158,6 @@ export async function backfill(opts: BackfillOptions): Promise<Cursor> {
     if (sub) for (const c of (await childCollections(opts.source, coll, concurrency)).reverse()) stack.push(c);
   }
   return cur;
-}
-
-/** Runs fn over items with at most n in flight; the first error stops it. */
-export async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>): Promise<void> {
-  let i = 0;
-  const worker = async () => {
-    while (i < items.length) await fn(items[i++]);
-  };
-  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
 }
 
 /** A firebase-admin Query, as far as the source uses it. */

@@ -6,8 +6,9 @@
 import type { Data, Flyerbase } from "@flyerbase/web";
 import { timestampString, toFlyerbase, type TimestampLike } from "./firestore.js";
 import { hashData } from "./mirror.js";
-import { childCollections, isBridgeCollection, pool, type Source, type SourceDoc } from "./backfill.js";
+import { childCollections, isBridgeCollection, type Source, type SourceDoc } from "./backfill.js";
 import { flyerbaseInventory } from "./inventory.js";
+import { pool } from "./pool.js";
 
 /** How a path differs. */
 export type DiffKind = "missing_in_flyerbase" | "missing_in_firestore" | "content_differs";
