@@ -1,9 +1,11 @@
 package problems
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -432,5 +434,28 @@ test("initials", () => {
 				t.Errorf("places %+v", v.ReadFirst)
 			}
 		})
+	}
+}
+
+func TestNodeOptions(t *testing.T) {
+	for version, want := range map[string]bool{"v22.24.0": true, "v24.24.0": false, "v26.15.1": false} {
+		if got := slices.Contains(nodeOptions(version), ownStorage); got != want {
+			t.Errorf("%s gets %s: %v", version, ownStorage, got)
+		}
+	}
+}
+
+// A Node that doesn't know an option says nothing of the hand-in.
+func TestNodeCheckBadOption(t *testing.T) {
+	t.Parallel()
+	f := nodeFixture(t, nodeTask(), nil, nil)
+	node := filepath.Join(t.TempDir(), "node")
+	script := "#!/bin/sh\n[ \"$1\" = --version ] && echo v22.0.0 && exit\ncase \"$*\" in *--test*) echo \"node: bad option: --new\" >&2; exit 9;; esac\nexec node \"$@\"\n"
+	if err := os.WriteFile(node, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Checker{TempDir: t.TempDir(), Node: node}.Check(t.Context(), Input{Spec: f.spec, Repo: f.repo, Base: "main", Patch: f.patch(edits(map[string]string{"sum/src/sum.js": fixedSum}))})
+	if !errors.Is(err, ErrEnvironment) || !strings.Contains(err.Error(), "bad option: --new") {
+		t.Errorf("%v", err)
 	}
 }

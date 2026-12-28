@@ -74,8 +74,7 @@ func (c Checker) nodeFor(ctx context.Context, repo string) (Checker, goEnvVars, 
 		return c, goEnvVars{}, fmt.Errorf("%w: node --version: %w", ErrEnvironment, err)
 	}
 	version := strings.TrimSpace(string(out))
-	major, _, _ := strings.Cut(strings.TrimPrefix(version, "v"), ".")
-	if n, err := strconv.Atoi(major); err != nil || n < oldestNode {
+	if n, err := nodeMajor(version); err != nil || n < oldestNode {
 		return c, goEnvVars{}, fmt.Errorf("%w: this is Node %s, and a check needs %d or newer", ErrEnvironment, version, oldestNode)
 	}
 	// In a bare repository nobody has installed any packages.
@@ -321,6 +320,7 @@ type nodeRun struct {
 	c         Checker
 	work, tmp string
 	env       []string
+	options   []string          // nodeOptions
 	scripts   string            // where nodeFiles are
 	built     map[string]string // what the build of a package that others need said
 }
@@ -335,11 +335,25 @@ const noTrap = "--disable-wasm-trap-handler"
 // These two keep code under test away from node:test's own objects: noSignal has no signal
 // open a debugger, and ownStorage has AsyncLocalStorage keep what it stores by itself, where
 // it would hand each asynchronous resource, such as a test, to a method that anybody can
-// replace.
+// replace. Node 24 always does the latter and no longer knows that option.
 const (
 	noSignal   = "--disable-sigusr1"
 	ownStorage = "--experimental-async-context-frame"
 )
+
+// nodeOptions are what every Node process of a check runs with.
+func nodeOptions(version string) []string {
+	if major, err := nodeMajor(version); err == nil && major < 24 {
+		return []string{noTrap, noSignal, ownStorage}
+	}
+	return []string{noTrap, noSignal}
+}
+
+// nodeMajor is the 22 of v22.24.0.
+func nodeMajor(version string) (int, error) {
+	major, _, _ := strings.Cut(strings.TrimPrefix(version, "v"), ".")
+	return strconv.Atoi(major)
+}
 
 // runNode is runTests for Node.
 func (c Checker) runNode(ctx context.Context, work, tmp string, genv goEnvVars, r testsToRun) (outcome, error) {
@@ -352,11 +366,11 @@ func (c Checker) runNode(ctx context.Context, work, tmp string, genv goEnvVars, 
 		return outcome{}, err
 	}
 	files := c.nodeTestFiles(ctx, work, r.pkgs)
-	env = append(env, "NODE_OPTIONS="+strings.Join([]string{noTrap, noSignal, ownStorage}, " ")) // for the programs that a test starts
+	env = append(env, "NODE_OPTIONS="+strings.Join(nodeOptions(genv.node), " ")) // for the programs that a test starts
 	limit := r.timeout + buildAllowance
 	rctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	n := nodeRun{c: c, work: work, tmp: tmp, env: env, built: map[string]string{}}
+	n := nodeRun{c: c, work: work, tmp: tmp, env: env, options: nodeOptions(genv.node), built: map[string]string{}}
 	if n.scripts, err = os.MkdirTemp(tmp, "node-"); err != nil {
 		return outcome{}, err
 	}
@@ -528,9 +542,10 @@ func (c Checker) nodeScript(ctx context.Context, script, dir string, env []strin
 // test runs a package's test files that r asks for, one after the other, each in a process of
 // its own.
 func (n nodeRun) test(ctx context.Context, p nodePackage, files []testFile, outs map[string]string, r testsToRun, run *pkgRun, o *outcome) error {
-	args := []string{"--import", "file://" + filepath.Join(n.scripts, "preload.mjs"), "--enable-source-maps", noTrap, noSignal, ownStorage,
-		"--test", "--test-force-exit", "--test-timeout=" + strconv.FormatInt(r.timeout.Milliseconds(), 10),
-		"--test-reporter=" + filepath.Join(n.scripts, "reporter.mjs"), "--test-reporter-destination=stdout"}
+	args := []string{"--import", "file://" + filepath.Join(n.scripts, "preload.mjs"), "--enable-source-maps"}
+	args = append(args, n.options...)
+	args = append(args, "--test", "--test-force-exit", "--test-timeout="+strconv.FormatInt(r.timeout.Milliseconds(), 10),
+		"--test-reporter="+filepath.Join(n.scripts, "reporter.mjs"), "--test-reporter-destination=stdout")
 	if len(r.only) > 0 {
 		var names []string
 		for _, name := range r.only {
@@ -582,7 +597,11 @@ func (n nodeRun) testFile(ctx context.Context, p nodePackage, name string, args 
 	if err := os.WriteFile(filepath.Join(n.scripts, "run.json"), secret, 0o600); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, firstOf(n.c.Node, "node"), args...)
+	// Since Node 24 only the file's own process looks at the time, and one that never lets go
+	// of it can't.
+	fctx, cancel := context.WithTimeout(ctx, o.timeout+nodeGrace)
+	defer cancel()
+	cmd := exec.CommandContext(fctx, firstOf(n.c.Node, "node"), args...)
 	cmd.Dir, cmd.Env, cmd.WaitDelay = filepath.Join(n.work, filepath.FromSlash(p.dir())), n.env, 10*time.Second
 	var stderr tail
 	cmd.Stderr = writerFunc(func(p []byte) (int, error) { stderr.add(string(p)); return len(p), nil })
@@ -605,9 +624,21 @@ func (n nodeRun) testFile(ctx context.Context, p nodePackage, name string, args 
 	if err := <-done; err != nil {
 		return fmt.Errorf("reading what node --test found: %w", err)
 	}
+	if fctx.Err() != nil && ctx.Err() == nil {
+		read.run.timedOut = true
+	}
+	if cmd.ProcessState.ExitCode() == badOption {
+		return fmt.Errorf("%w: node --test: %s", ErrEnvironment, cutLine(stderr.String(), maxBuildError))
+	}
 	o.stderr += stderr.String()
 	return nil
 }
+
+// nodeGrace is what a test file has beyond its time, to start and to say that it ran out.
+const nodeGrace = 5 * time.Second
+
+// badOption is how Node exits when it doesn't know one of its options, before it runs anything.
+const badOption = 9
 
 // nodeEvent is a line that reporter.mjs writes.
 type nodeEvent struct {
