@@ -47,6 +47,8 @@ type ToRead struct {
 	// Waiting is how many changes wait for the caller to read them, this one
 	// included.
 	Waiting int `json:"waiting"`
+	// Angles are how people would break it, for whoever reads it to try.
+	Angles []ToTry `json:"angles,omitempty"`
 
 	brief  Brief
 	change Change
@@ -106,6 +108,8 @@ type Reading struct {
 	Says    string `json:"says"`
 	// Test are the tests that it brought to show what it objects to, if it did.
 	Test *Brought `json:"test,omitempty"`
+	// Angles are what came of what people thought could go wrong.
+	Angles []AngleTried `json:"angles,omitempty"`
 	// Tokens is what the reading took, by the agent's own count.
 	Tokens int64     `json:"tokens,omitempty"`
 	At     time.Time `json:"at"`
@@ -118,7 +122,7 @@ func readingOf(doc dataapi.Doc) Reading {
 	c := Caller{Person: str(m, "person"), Agent: str(m, "agent"), Model: str(m, "model")}
 	r := Reading{Handin: str(m, "handin"), Task: str(m, "task"), Holder: c.holder(), Agent: c.Agent, Model: c.Model,
 		Seat: seatOf(c.holder(), c.Agent), WroteTests: wrote, Objects: objects, Says: str(m, "says"),
-		Tokens: tokensOf(m, "tokens"), At: timeOf(m, "createdAt")}
+		Tokens: tokensOf(m, "tokens"), At: timeOf(m, "createdAt"), Angles: anglesTried(m)}
 	if spec := str(m, "spec"); spec != "" {
 		r.Test = &Brought{Spec: spec}
 	}
@@ -294,10 +298,11 @@ func (d *Desk) ReadNext(ctx context.Context, as Client, a Assistant, problemID s
 	}
 	c := waiting[0]
 	out := ToRead{Problem: problemID, Task: c.Task, Title: c.Title, Handin: c.Handin, Pull: c.Pull, Head: c.Head, Base: c.Base,
-		Waiting: len(waiting) + skipped, change: c}
+		Waiting: len(waiting) + skipped, change: c, Angles: p.toTry(tasks, c.Task, WorkRead)}
 	if out.brief, err = d.Brief(ctx, as, problemID, c.Task); err != nil {
 		return ToRead{}, err
 	}
+	out.brief.Said = notAngles(out.brief.Said)
 	if c.Gap != nil {
 		if card, ok := b.cardNamed(c.Gap.Card); ok {
 			// Without the patch of one, the brief still has its name.
@@ -359,6 +364,7 @@ func (r ToRead) Render() string {
 	line := func(k, v string) { field(&w, k, v) }
 	b, c := r.brief, r.change
 	b.asked(&w, c)
+	w.WriteString(toTryText(r.Angles))
 	s := b.spec.Spec
 	if c.Hold != nil {
 		line("Who made it, or some of its tests", onlyRead)
@@ -413,7 +419,7 @@ func (r ToRead) Render() string {
 const ReadThen = `You read a finished change for the person who decides whether it goes out. It passed every test already, so look for what those don't see.
 1. Get the change: in a clone of the repository that the brief names, run git fetch origin with the two commits from the brief, the one that passed and the one that it was checked on top of. git diff with three dots between them, the older one first, shows what it changes. Read the code around that too, and what calls it.
 2. Ask four things. Does it do what the task asks for, also where the tests don't look? Does it get something wrong that a wrong fix in the brief does? Those are known to pass the tests. Does it break or change anything else that people or other code go by? If the brief says that a locked test takes the place of one that the repository has, look in the diff at what that one checked and nothing checks now. Does it do anything that the task doesn't ask for: let somebody see or do what they couldn't before, send or log what should stay inside, turn a check off, or bring in somebody else's code? If the brief names places where a mistake does the most harm, read every line that changes there.
-3. Try what you doubt, in a copy of your own, with a test that you write there. It is somebody else's code, so read it before you run it, and where the brief says that the problem's owner hasn't looked at it, run it only as the brief says.
+3. Try what you doubt, in a copy of your own, with a test that you write there. It is somebody else's code, so read it before you run it, and where the brief says that the problem's owner hasn't looked at it, run it only as the brief says. If the brief has angles, somebody thought of a way in which this could go wrong: try each of them, and say in angles what you tried and what came of it, in one line for whoever thought of it, with breaks if the change does go wrong in that way. flyerbase desk read takes -angle-says ID=TEXT, or -angle-breaks ID=TEXT then.
 4. If something is wrong and a test can show it, get that test ready to go with what you say. Take the task's spec and its tests as the desk sends them with the change. Put your test into a test file of its own (NAME_test.go, or NAME.test.ts where the spec has runner: node), beside the others that the spec locks, and add that file to the spec, and nothing else but your tests. If your test fails without the change too, name it in mustPass. If it passes there, the change broke what worked, so leave it out: then it is one that has to keep passing. Your test may ask only for what the task asks for, so that every right change passes it.
 5. Call desk_read with the hand-in and what you found, in a few plain sentences for a person who won't read the code: what you looked at, what you tried and what came of it. Set objects only if the change doesn't do what the task asks for, breaks something or does harm that nobody asked for, and say how to see that. How it is written is no objection. Send your test along in spec and files, if you have one: the checker runs it on the change, and what came of it stands beside your objection. If you couldn't find something out, say so.
 You can say it once, and nobody changes it afterwards. It stands beside the change, and by itself it stops nothing. If another agent agrees with your test, though, the change goes back, so bring only one that you are sure of. Leave the pull request as it is: don't push to it, and don't comment on it.`
@@ -428,6 +434,8 @@ type Found struct {
 	// names, each under the source that it gives them.
 	Spec  string
 	Files map[string]string
+	// Angles are what came of what people thought could go wrong.
+	Angles []AngleTried
 }
 
 // Read records what an agent found in a change, as the desk, once the hand-in
@@ -487,6 +495,11 @@ func (d *Desk) Read(ctx context.Context, a Assistant, problemID, handin string, 
 	}
 	if f.Tokens > 0 {
 		data["tokens"] = f.Tokens
+	}
+	if angles, err := d.checkTried(ctx, problemID, task, f.Angles, nil, f.Objects); err != nil {
+		return Reading{}, err
+	} else if len(angles) > 0 {
+		data["angles"] = angles
 	}
 	brings := f.Spec != "" || len(f.Files) > 0
 	if brings {

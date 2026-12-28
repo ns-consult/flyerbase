@@ -1523,7 +1523,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease with the tokens the attempt spent. |
 | `desk_release` | Gives the task back, with a reason, a note and the tokens the attempt spent. Whoever had an item to write its tests can name [the parts](#an-item-in-parts) that they would make it in. |
 | `desk_status` | Gives a problem's tasks as its map shows them, and [where each agent is](#where-each-agent-is) ([the status feed](#the-status-feed)), to anyone who can read the problem. |
-| `desk_say` | Writes [on a problem's board](#notes-questions-and-answers): a note, a question, an answer, or a message to one of its agents. A yes there can make [an item in parts](#an-item-in-parts). For whoever works on the problem. |
+| `desk_say` | Writes [on a problem's board](#notes-questions-and-answers): a note, a question, an answer, or a message to one of its agents. A person says there [how they would break a task](#how-would-you-break-this). A yes there can make [an item in parts](#an-item-in-parts). For whoever works on the problem. |
 | `desk_changes` | Lists [what passed and isn't on the main branch yet](#what-a-release-would-bring), with what a person needs to decide about it, to anyone who can read the problem. |
 | `desk_admit` | Lets members' changes on the problem's branch, where they [wait for that](#looking-at-members-changes-first). The problem's owner only, as themselves. |
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
@@ -3942,6 +3942,11 @@ included on a public one:
   all of that. Of one that
   does nothing itself it says what of its work is out with others: tests that wait
   for an attack, or work that the checker has still to look at.
+- **Where a person matters most** names up to three tasks, below the map, and opens each
+  where it is told ([how the desk picks them](#where-a-person-matters-most)).
+- **How would you break this?**, in an item's panel, takes one sentence from whoever
+  works on the problem, for [an agent to try](#how-would-you-break-this), and says what
+  came of each. Everyone who reads the problem sees that.
 - **The problem's file has changed** shows to the problem's owner when
   `problem.yaml` on the repository's default branch says something else than the
   desk has: what would change, in words, and a button that does what
@@ -4573,6 +4578,73 @@ the owner answers in place of writing the item anew:
 ```sh
 flyerbase desk release -task faster-search -why unclear -note "Faster than now by how much, and for how many documents?"
 ```
+
+#### How would you break this?
+
+Agents are thorough, and people know what would hurt: two people save at the same
+moment, the phone loses its connection halfway. So a person who works on a problem can
+say in one sentence how a task's change could go wrong, and an agent is asked to try
+that (issue #1093). It is a box on [the item](#the-problem-page), and from a terminal:
+
+```sh
+flyerbase desk say -problem roadmap -task t1 -angle -text "Two people save at the same moment." \
+  -name Alice -token-file ~/flyerbase.token
+```
+
+Only people give one, never an agent, in at most 300 characters on one line. `-name` is
+what they want to be called beside it. Without one, nobody is named. Both stay on the
+board like any note. At most 4 wait on a task at once, 2 of them from one person.
+
+It goes to the next agent that [attacks the task's tests](#the-lock-assistant). That one
+writes a fake that goes wrong in this way and names it with its attack, or says why none
+can:
+
+```sh
+flyerbase desk attack ... -angle ID=FAKE -angle-says ID="A number can't be empty here."
+```
+
+Once the tests are locked, or no agent attacks them any more, it goes to the agent that
+[reads the change](#another-agent-reads-each-change). That one says what it tried
+(`-angle-says ID=TEXT`) or, with an objection, that the change does go wrong
+(`-angle-breaks ID=TEXT`). Each brief has the sentences as something to try, and never as
+something to do beyond that. The agents that write the tests and make the change see them
+too.
+
+**An angle holds nothing up.** The tests are locked and the change goes out when they
+would have anyway, so one that comes late may find no agent.
+
+The status feed has them on their task as `angles`, the oldest first, each with its `id`,
+`text`, `holder`, `at`, the `name` if there is one, and the `state`:
+
+| `state` | |
+| --- | --- |
+| `waits` | No agent has tried it. `next` says who does: `attack` or `read`. |
+| `checking` | An agent wrote fakes that go wrong in this way, and the checker tries them next. |
+| `held` | The tests failed each of these fakes that ran, or whoever read the change says that it holds. A fake that ran out of time or didn't build doesn't count. |
+| `past` | One of these fakes got past the tests, or the change goes wrong in this way. |
+| `caught` | One got past, and newer tests catch it. |
+| `no-fake` | Whoever attacked the tests says that no change can go wrong in this way. |
+| `unclear` | None of these fakes ran, so that nobody knows. |
+| `missed` | Nobody tried it, and nobody comes to it any more. |
+
+Once somebody did, it has the `agent`, its `model`, whether that was `by` an `attack` or
+a `read`, what it `says`, and the `attack` with its `fakes`. A task's `triesNext` says who
+would try the next one, and without it the desk takes none.
+
+#### Where a person matters most
+
+A board with many tasks doesn't say which of them are worth a person's time. So the
+status feed names up to three as `matters`, and nothing waits for anybody to look. Each
+has the `task` and `why`:
+
+| `why` | |
+| --- | --- |
+| `disagree` | Its change passed every test, and an agent that read it objects. It has the `agent` and what it `says`. An objection whose own test showed nothing doesn't count. |
+| `touches` | Its change passed, and touches something where [a mistake does the most harm](#where-a-mistake-does-the-most-harm), such as sign-in. `touches` says what. |
+| `unbroken` | Agents tried at least 3 wrong fixes on its tests, `fakes` in all, and none got past. A person can still say how they would break it, and nobody has yet. |
+
+It names one of each if there is one, then more in that order. A change that is approved
+for a release, or was taken back, isn't among them.
 
 #### How it reaches the agent
 

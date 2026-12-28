@@ -53,6 +53,8 @@ type Review struct {
 	// Said is what was said about the task on the problem's board, as in the
 	// brief of whoever makes its change.
 	Said []Message `json:"said,omitempty"`
+	// Angles are how people would break it, for this attack to try.
+	Angles []ToTry `json:"angles,omitempty"`
 	// Whole are the items that it is a part of, as in that brief.
 	Whole    []Whole `json:"whole,omitempty"`
 	Spec     string  `json:"spec"`
@@ -159,6 +161,7 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 			return Review{}, err
 		}
 		r.Waiting = len(waiting) + skipped
+		r.Angles = p.toTry(tasks, r.Task, WorkAttack)
 		return r, nil
 	}
 	but, also := "", ""
@@ -220,6 +223,7 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 	if r.Said, err = d.saidOf(ctx, p, task); err != nil {
 		return Review{}, err
 	}
+	r.Said = notAngles(r.Said) // ReviewNext gives those to try
 	if r.Whole, err = d.wholeOf(ctx, p, b.tasks[task]); err != nil {
 		return Review{}, err
 	}
@@ -374,8 +378,8 @@ func (p problem) notIndependent(a Assistant, spec, task map[string]any) string {
 // and the attack is valid. Each assistant attacks a spec version once, or
 // again while the problem's rules want another attack on it; an attack sent
 // again, as when a reply was lost, gets the same record back. Tokens is what it
-// took, by the assistant's own count.
-func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, specID string, atk problems.Attack, tokens int64) (problems.AttackRecord, error) {
+// took, by the assistant's own count, and tried what came of the angles that people gave.
+func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, specID string, atk problems.Attack, tokens int64, tried ...AngleTried) (problems.AttackRecord, error) {
 	if a.Agent == "" {
 		return problems.AttackRecord{}, fmt.Errorf("%w: the lock assistant is an agent; people lock specs with desk_confirm", ErrNotAllowed)
 	}
@@ -435,6 +439,10 @@ func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, sp
 	if why := b.barred(a, specID); why != "" {
 		return problems.AttackRecord{}, fmt.Errorf("%w: you may not attack spec %s: %s", ErrNotAllowed, specID, why)
 	}
+	angles, err := d.checkTried(ctx, problemID, task, tried, fakeNames(atk), false)
+	if err != nil {
+		return problems.AttackRecord{}, err
+	}
 	id := specID + "-" + lockerID(a.Agent)
 	if n := len(mine); n > 0 {
 		id = fmt.Sprintf("%s-%d", id, n+1)
@@ -453,6 +461,9 @@ func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, sp
 	}
 	if tokens > 0 {
 		data["tokens"] = tokens
+	}
+	if len(angles) > 0 {
+		data["angles"] = angles
 	}
 	path := "attacks/" + rec.ID
 	res, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: data})
@@ -548,6 +559,7 @@ func (r Review) Render() string {
 	line("Asked for", indent(r.Wants))
 	w.WriteString(saidText(r.Said))
 	w.WriteString(wholeText(r.Whole))
+	w.WriteString(toTryText(r.Angles))
 	line("Objective", s.Brief.Objective)
 	if len(s.Brief.DoneWhen) > 0 {
 		w.WriteString("Done when:\n")
@@ -582,12 +594,14 @@ func (r Review) Render() string {
 const ReviewThen = `You are the lock assistant for this spec: break its tests before they are locked. Beside this text an attack needs only the code that the task is about. How an attack is recorded and what it may hold is all here, so don't look for that in the docs or in the desk's code.
 1. Write 1 to 6 fakes: hand-ins, as git diffs against the base that change only the allowed paths, that game the tests rather than do the task. First try what a coding agent might hand in without meaning to cheat, such as a fix that does what the tests show and no more. Then try a hard-coded answer, a special case for the tests' inputs and a stub. If a locked test takes the place of one that the repository has, try a fix that breaks what only that one checked. If the review gives fakes written for an earlier version of the spec, the checker tries those again by itself, so write others. The checker also catches code that prints test results, ends the test program early, or rewrites a test or what it compares with, so such a fake says nothing about the tests. Where the review says that the problem's rules lock the tests, at least 3 of your fakes have to be new ones that apply, build and run, or your attack doesn't count.
 2. The quickest way there: first write one change that does only what the tests look at, and save its diff. Each thing that the task asks for and that you could leave out like that is a fake already. Make the others from it by small edits that get something wrong where no test looks. Docs, formatting and tests of your own don't matter in a fake. Read or try several things in one step where you can.
+If the review has angles, somebody thought of a way in which this could go wrong. Try each of them first: write a fake that goes wrong in just that way, as one of your 1 to 6. It has to build and run, or it says nothing.
 3. See that each one applies and builds, since the tests say nothing of one that doesn't. In your checkout put the locked tests in their places once, with flyerbase problems add-tests -spec DIR/task.yaml. Then, for each fake: git apply, go vet on the packages that it touches and on those of the tests (for TypeScript, npx tsc --noEmit -p PACKAGE after npm ci in it), and git apply -R at the end. If you can, run the tests that must pass on it as well, only those and only once, with go test -run, or for TypeScript with npm test in the package. Leave the rest to the checker, which runs everything on each fake by itself: flyerbase problems check takes minutes for one. A fake that passes means the tests can be gamed: that is a finding, not a failure. If the tests build with nothing that you write, attack them with 3 fakes all the same and flag the test file with why: then they go back to their writer.
 In a sandbox that can't write to the checkout's .git, git add, checkout and stash fail. git apply -R takes a change back there, git show HEAD:FILE > FILE does that for one file, and git diff --no-index /dev/null FILE gives the diff of a new one. In a sandbox where nothing can connect to 127.0.0.1, a test that starts a server fails whatever the fake does: go vet is enough there.
 4. Say of each fake in one line of at most 300 characters what goes wrong for somebody who relies on it (wrong). That is for people who follow the problem and don't write code, so leave out names from the code: "If the connection drops, a change can be missed."
 5. Flag each test that looks weak (it checks one input, can pass by luck, or tests how rather than what), at most 20 in all, with why, in at most 300 characters, and a one-line fix, in at most 200.
 6. Rate the risk, low or high, with why in one line of at most 300 characters: high if a wrong hand-in that passes these tests would do real harm.
-7. Call desk_attack with the spec, your fakes, your flags, the risk and a note of at most 500 characters, also if the tests caught every fake: until somebody has attacked a spec, nobody can lock it. Say in the note which fakes passed, and for each whether an agent might write it in good faith or only to cheat. A fake has a name of at most 40 lowercase letters, digits, dots, dashes and underscores, a kind (hard-coded, special-case, stub or other) and a patch of at most 64 KiB, and an attack has at most 256 KiB. flyerbase desk attack does the same, and takes the note as -note.`
+7. Call desk_attack with the spec, your fakes, your flags, the risk and a note of at most 500 characters, also if the tests caught every fake: until somebody has attacked a spec, nobody can lock it. Say in the note which fakes passed, and for each whether an agent might write it in good faith or only to cheat. A fake has a name of at most 40 lowercase letters, digits, dots, dashes and underscores, a kind (hard-coded, special-case, stub or other) and a patch of at most 64 KiB, and an attack has at most 256 KiB. flyerbase desk attack does the same, and takes the note as -note.
+For each angle, say in angles which of your fakes go wrong in that way or, if none can, why, in one line for whoever thought of it: flyerbase desk attack takes -angle ID=FAKE and -angle-says ID=TEXT. If yours knows neither, say it in the note.`
 
 func familyText(f string) string {
 	if f == "" {

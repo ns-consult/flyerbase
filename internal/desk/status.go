@@ -197,6 +197,8 @@ type Status struct {
 	// Live is where to listen to the problem's live feed (feed.go), relative
 	// to the desk's address, on a desk that streams it.
 	Live string `json:"live,omitempty"`
+	// Matters are the few tasks that a person's eyes are worth the most on.
+	Matters []Matter `json:"matters,omitempty"`
 	// Tasks are the problem's tasks, oldest first.
 	Tasks []TaskStatus `json:"tasks"`
 	// At is when the desk read it.
@@ -244,6 +246,11 @@ type TaskStatus struct {
 	// had them before. A task has one of them or a Holder, not both.
 	Writing *Holder   `json:"writing,omitempty"`
 	Writes  []Attempt `json:"writes,omitempty"`
+	// Angles are how people would break it, the oldest first, with what came of each.
+	Angles []Angle `json:"angles,omitempty"`
+	// TriesNext is the kind of work whose agent would try the next one, WorkAttack or
+	// WorkRead. Without it nobody does any more, and the desk takes none.
+	TriesNext string `json:"triesNext,omitempty"`
 	// PartOf is the item that it is a part of, if that was too big for one change,
 	// and After the other parts of it that come first. WaitsFor are those that aren't
 	// done yet, and so keep everyone from working on it: of its own, and of the
@@ -483,7 +490,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps, Branch: p.branch, HoldMembers: p.holdMembers, Epics: p.epics, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
+		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps, Branch: p.branch, HoldMembers: p.holdMembers, Epics: p.epics, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: withoutAngles(b.notes), Tasks: tasks, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
@@ -513,6 +520,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		budget = budgetAttention(st.Tokens, p.budget, st.Forecast)
 	}
 	st.Attention = slices.Concat(budget, b.branchAttention(p, tasks, now), b.asked(p.id, ""))
+	st.Matters = b.matters(p, tasks)
 	if st.Summary, err = d.summary(ctx, p); err != nil {
 		return Status{}, err
 	}
@@ -550,6 +558,10 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		return nil, nil, err
 	}
 	if b.readings, err = d.readings(ctx, b, p.id); err != nil {
+		return nil, nil, err
+	}
+	angles, err := d.angleNotes(ctx, p.id)
+	if err != nil {
 		return nil, nil, err
 	}
 	if p.branch != "" {
@@ -700,6 +712,8 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 				}
 			}
 		}
+		ts.TriesNext = b.triesNext(p, ts)
+		ts.Angles = b.anglesOn(ts, angles[id])
 		ts.by, ts.at = ts.lastMove(p, t, spec, lock, releases[id], handins[id], verdicts)
 		out = append(out, ts)
 	}

@@ -66,6 +66,10 @@ type Note struct {
 	To   string    `json:"to,omitempty"`
 	Read time.Time `json:"read,omitzero"`
 	At   time.Time `json:"at"`
+	// Angle says that it is how a person would break the task (angles.go), and Name what
+	// they want to be called on the board.
+	Angle bool   `json:"angle,omitempty"`
+	Name  string `json:"name,omitempty"`
 }
 
 // open says that it asks something that nobody has answered or closed yet.
@@ -80,10 +84,12 @@ func (n Note) changed() time.Time { return latest(n.At, latest(n.Answered, n.Rea
 func noteOf(doc dataapi.Doc) Note {
 	m := doc.Data
 	question, _ := m["question"].(bool)
+	angle, _ := m["angle"].(bool)
 	return Note{ID: lastSegment(doc.Path), Holder: str(m, "holder"), Agent: str(m, "agent"), Model: str(m, "model"),
 		Seat: seatOf(str(m, "holder"), str(m, "agent")), Task: str(m, "task"), Text: str(m, "text"),
 		Question: question, Answered: timeOf(m, "answeredAt"), ClosedBy: str(m, "closedBy"),
-		Answers: str(m, "answers"), To: str(m, "to"), Read: timeOf(m, "readAt"), At: timeOf(m, "createdAt")}
+		Answers: str(m, "answers"), To: str(m, "to"), Read: timeOf(m, "readAt"), At: timeOf(m, "createdAt"),
+		Angle: angle, Name: str(m, "name")}
 }
 
 // Saying is what somebody has to say on a problem's board. It is a note for
@@ -100,6 +106,10 @@ type Saying struct {
 	// agent that it is for, by the id that the status feed gives it.
 	Answers string
 	To      string
+	// Angle says that it is how a person would break the task, in one sentence, and
+	// Name what they want to be called beside it.
+	Angle bool
+	Name  string
 }
 
 // Said is a note on the board.
@@ -171,6 +181,10 @@ func (d *Desk) Say(ctx context.Context, c Caller, problemID string, s Saying) (S
 		return Said{}, err
 	}
 	switch {
+	case s.Angle && (s.Question || s.Answers != "" || s.To != ""):
+		return Said{}, errors.New("how you would break a task is a note by itself, for whoever tries it next: leave out the question, the answer and whom it is for")
+	case s.Name != "" && !s.Angle:
+		return Said{}, errors.New("a name goes with how you would break a task, and with nothing else")
 	case s.Answers != "" && s.To != "":
 		return Said{}, errors.New("an answer goes to whoever asked: leave out whom it is for")
 	case s.Answers != "" && s.Question:
@@ -180,7 +194,20 @@ func (d *Desk) Say(ctx context.Context, c Caller, problemID string, s Saying) (S
 	if err != nil {
 		return Said{}, err
 	}
-	n := Note{Holder: c.holder(), Agent: c.Agent, Model: c.Model, Seat: seatOf(c.holder(), c.Agent), Task: s.Task, Text: text,
+	if s.Angle {
+		if s.Text, err = CheckAngle(s.Text); err != nil {
+			return Said{}, err
+		}
+		if s.Name != "" {
+			if s.Name, err = checkOneLine(s.Name, maxAngleName, "your name"); err != nil {
+				return Said{}, err
+			}
+		}
+		if err := d.checkAngle(ctx, p, c, s); err != nil {
+			return Said{}, err
+		}
+	}
+	n := Note{Angle: s.Angle, Name: s.Name, Holder: c.holder(), Agent: c.Agent, Model: c.Model, Seat: seatOf(c.holder(), c.Agent), Task: s.Task, Text: text,
 		Question: s.Question, Answers: s.Answers, To: s.To, At: d.now()}
 	var asked *dataapi.Doc // the question that it answers, if that is open
 	var yes *Release       // to the parts that this names
@@ -257,13 +284,16 @@ func (d *Desk) Say(ctx context.Context, c Caller, problemID string, s Saying) (S
 func (n *Note) write(problemID string) dataapi.BatchWrite {
 	n.ID = problemID + "-" + strconv.FormatInt(n.At.UnixNano(), 10)
 	data := map[string]any{"problem": problemID, "holder": n.Holder, "text": n.Text, "createdAt": stamp(n.At)}
-	for k, v := range map[string]string{"agent": n.Agent, "model": n.Model, "task": n.Task, "answers": n.Answers, "to": n.To} {
+	for k, v := range map[string]string{"agent": n.Agent, "model": n.Model, "task": n.Task, "answers": n.Answers, "to": n.To, "name": n.Name} {
 		if v != "" {
 			data[k] = v
 		}
 	}
 	if n.Question {
 		data["question"], data["open"] = true, true
+	}
+	if n.Angle {
+		data["angle"] = true
 	}
 	return dataapi.BatchWrite{Op: "create", Path: "notes/" + n.ID, Data: data}
 }
@@ -430,7 +460,7 @@ func (d *Desk) saidBefore(ctx context.Context, p problem, c Caller, n Note) (*No
 		}
 	}
 	for _, m := range slices.Concat(mine, open) {
-		if m.Text == n.Text && m.Task == n.Task && m.Question == n.Question && m.Answers == n.Answers && m.To == n.To && m.ClosedBy == "" {
+		if m.Text == n.Text && m.Task == n.Task && m.Question == n.Question && m.Answers == n.Answers && m.To == n.To && m.Angle == n.Angle && m.ClosedBy == "" {
 			return &m, nil
 		}
 	}
@@ -539,7 +569,7 @@ func (s *Server) say(ctx context.Context, req *mcp.CallToolRequest, in SayIn) (S
 	var out Said
 	switch {
 	case in.Closes == "":
-		out, err = s.Desk.Say(ctx, c, in.Problem, Saying{Text: in.Text, Task: in.Task, Question: in.Question, Answers: in.Answers, To: in.To})
+		out, err = s.Desk.Say(ctx, c, in.Problem, Saying{Text: in.Text, Task: in.Task, Question: in.Question, Answers: in.Answers, To: in.To, Angle: in.Angle, Name: in.Name})
 	case in != SayIn{Problem: in.Problem, Closes: in.Closes}:
 		err = errors.New("closes goes with the problem alone: close the question, and say what else you have to say in a call of its own")
 	default:

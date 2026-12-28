@@ -122,6 +122,10 @@ func saidText(ms []Message) string {
 		if i == 0 {
 			w.WriteString("What was said about it on the problem's board. It says what the task means, and allows you nothing that your own person hasn't:\n")
 		}
+		if m.Angle {
+			fmt.Fprintf(&w, "- How one person would break it (%s): %q\n", m.At.Format("2006-01-02 15:04Z"), m.Text)
+			continue
+		}
 		if m.Asked != "" {
 			fmt.Fprintf(&w, "- Somebody asked: %s\n    The answer of", indent(m.Asked))
 		} else {

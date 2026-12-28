@@ -25,6 +25,8 @@ func (d *deskCLI) say(args []string) error {
 	question := set.Bool("question", false, "it needs an answer")
 	answers := set.String("answers", "", "the id of the question that it answers")
 	to := set.String("to", "", "the one of the problem's agents that it is for, by the name that tasks shows, or by its id")
+	angle := set.Bool("angle", false, "it is how you would break the task, in one sentence, for the next agent to try. For people, so give your token as well")
+	name := set.String("name", "", "with -angle, what you want to be called beside it, where everyone who can read the problem sees it")
 	closes := set.String("closes", "", "the id of a question that needs no answer any more, without a text")
 	wait := set.Duration("wait", 0, "with -question, wait up to this long for the answer")
 	as := actingFlags(set, "say it")
@@ -34,8 +36,14 @@ func (d *deskCLI) say(args []string) error {
 	switch {
 	case *problem == "":
 		return errors.New("-problem is required")
-	case *closes != "" && (*text+*file+*task+*answers+*to != "" || *question):
+	case *closes != "" && (*text+*file+*task+*answers+*to+*name != "" || *question || *angle):
 		return errors.New("-closes closes a question and says nothing else: leave out the rest")
+	case *angle && *task == "":
+		return errors.New("-angle needs the task that you would break, with -task")
+	case *angle && as.agent():
+		return errors.New("only a person says how they would break a task: add -token-file with your own Flyerbase token")
+	case *name != "" && !*angle:
+		return errors.New("-name goes with -angle")
 	case *closes == "" && (*text == "") == (*file == ""):
 		return errors.New("say it with -text or -file, one of them")
 	case *file == "-" && as.stdin():
@@ -58,7 +66,11 @@ func (d *deskCLI) say(args []string) error {
 	if *closes == "" {
 		// Check here what the desk checks: a mistake costs no round trip, and
 		// what looks like a key doesn't leave this machine.
-		if _, err := desk.CheckNote(*text); err != nil {
+		check := desk.CheckNote
+		if *angle {
+			check = desk.CheckAngle
+		}
+		if _, err := check(*text); err != nil {
 			return err
 		}
 	}
@@ -82,7 +94,7 @@ func (d *deskCLI) say(args []string) error {
 		}
 	}
 	var s desk.Said
-	in := desk.SayIn{Problem: *problem, Text: *text, Task: *task, Question: *question, Answers: *answers, To: *to, Closes: *closes}
+	in := desk.SayIn{Problem: *problem, Text: *text, Task: *task, Question: *question, Answers: *answers, To: *to, Angle: *angle, Name: *name, Closes: *closes}
 	if err := call(desk.ToolSay, in, &s); err != nil {
 		if *answers != "" && as.agent() && strings.Contains(err.Error(), "you asked that yourself") {
 			return fmt.Errorf("%w. If your agent asked it and you want to answer, add -token-file with your own Flyerbase token", err)
@@ -121,6 +133,8 @@ func (d *deskCLI) printSaid(s desk.Said, problem string, closed, waits bool) err
 		_, err = fmt.Fprintf(d.stdout, "Asked on %s, as note %s.\n", board, id)
 	case s.Question:
 		_, err = fmt.Fprintf(d.stdout, "Asked on %s, as note %s. The answer comes by itself with something that you ask the desk about this problem later on. Until then, go on with what doesn't depend on it.\n", board, id)
+	case s.Angle:
+		_, err = fmt.Fprintf(d.stdout, "It is on %s now, as note %s. The next agent that attacks the tests of task %s tries it or, once those are locked, the one that reads its change.\n", board, id, printable(s.Task, false))
 	case s.Answers != "":
 		_, err = fmt.Fprintf(d.stdout, "Answered question %s, as note %s.%s\n", printable(s.Answers, false), id, inParts)
 	default:

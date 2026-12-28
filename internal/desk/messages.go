@@ -56,6 +56,8 @@ type Message struct {
 	// that one said.
 	Answers string `json:"answers,omitempty"`
 	Asked   string `json:"asked,omitempty"`
+	// Angle says that it is how a person would break the task.
+	Angle bool `json:"angle,omitempty"`
 }
 
 // waits says that a note still has something to say to the agent that it is
@@ -140,7 +142,7 @@ func (d *Desk) handOver(ctx context.Context, c Caller, problemID string, docs []
 // message is a note as somebody who works for holder reads it, with the question
 // that it answers.
 func (d *Desk) message(ctx context.Context, p problem, n Note, holder string) (Message, error) {
-	m := Message{ID: n.ID, Problem: p.id, From: p.author(n, holder), At: n.At, Task: n.Task, Text: n.Text, Question: n.Question, Answers: n.Answers}
+	m := Message{ID: n.ID, Problem: p.id, From: p.author(n, holder), At: n.At, Task: n.Task, Text: n.Text, Question: n.Question, Answers: n.Answers, Angle: n.Angle}
 	if n.Answers == "" {
 		return m, nil
 	}
