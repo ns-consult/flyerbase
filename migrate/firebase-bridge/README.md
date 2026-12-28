@@ -290,6 +290,45 @@ As a CronJob: [deploy/parity-cronjob.yaml](deploy/parity-cronjob.yaml) runs
 service account. It prints the report as one JSON line. With
 `PARITY_PUSHGATEWAY` set, it pushes the gauges to a Prometheus Pushgateway.
 
+### Cutover check
+
+The parity job is made for monitoring: a document that changed a moment ago is
+skipped, and a run that skipped everything still reports zero. Before a slice
+switches, run `cutoverCheck({source, db, name, scope, boundary})`, which counts
+whatever it could not prove against the switch.
+
+| Status | Exit code | Meaning |
+|---|---|---|
+| `verified` | 0 | Every document in scope was compared and is equal |
+| `different` | 2 | At least one differs |
+| `incomplete` | 3 | None was found to differ, but something was not compared |
+
+- `scope` lists the collections that switch, each with all below it. An empty
+  collection counts as covered once both sides have listed it as empty.
+- `boundary` is when you paused the slice's writes. A document written later, or
+  inside the lag window, is `skipped` and makes the check incomplete. The check
+  can't notice a write to a document that it has compared already, so keep
+  writes paused until the switch.
+- A listing or a page that fails, and a change or a group that is still
+  [on record as unsettled](#blocked-changes), make it incomplete too. Those
+  records count for every slice.
+- Flyerbase is read at least as new as the start of the check, so a projection
+  that lags can't hide a difference.
+- The report is stored at `_mirror_parity/cutover-{name}`, and says `incomplete`
+  while a check runs, so an interrupted one leaves no old verdict. It has
+  `scope`, `visited`, `compared`, `skipped`, `unresolved`, `unlisted`, `reasons`
+  and `lastCompleteAt`.
+- `mayCutOver(report, {scope, maxAgeSeconds})` gives the reasons not to switch,
+  none meaning yes. It refuses a report that isn't verified, is older than 15
+  minutes or doesn't cover the scope. In a pipeline, run the entry point with
+  `CUTOVER_GATE=true`.
+- `cutoverMetrics(report)` renders `firebase_cutover_*` gauges without labels,
+  `firebase_cutover_ready` among them.
+
+[deploy/cutover-job.yaml](deploy/cutover-job.yaml) runs
+[src/cutover-main.ts](src/cutover-main.ts) as a Job, which completes only when the
+slice is verified. The periodic job's exit codes have not changed.
+
 ## Reverse bridge
 
 When a slice's writes flip to Flyerbase, the reverse bridge writes each of

@@ -156,6 +156,23 @@ export function normTime(t: string | Date): string {
   return `${whole.toISOString().slice(0, 19)}.${frac}Z`;
 }
 
+/** Reads a document as the log has it: a plain read may lag behind. */
+export async function readCurrent(db: Flyerbase, path: string): Promise<DocumentSnapshot> {
+  let minVersion: number | undefined;
+  for (let attempt = 1; ; attempt++) {
+    const tx = new Transaction(db);
+    const snap = await tx.get(db.doc(path), { minVersion });
+    try {
+      await tx.check();
+      return snap;
+    } catch (err) {
+      if (!(err instanceof FlyerbaseError) || !err.conflict || attempt >= 10) throw err;
+      minVersion = err.conflictAt?.version;
+      await new Promise((r) => setTimeout(r, Math.min(25 * 2 ** attempt, 1000) * Math.random()));
+    }
+  }
+}
+
 /** What the target holds for a path, as the rule sees it. */
 export interface Held {
   /** Commit time of the held value; "native" when a write bypassed the ledger. */

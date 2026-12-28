@@ -18,6 +18,7 @@ import {
   held,
   ledgerPath,
   normTime,
+  readCurrent,
   sourceDeletedOf,
   type Change,
   type ConflictRecord,
@@ -353,21 +354,9 @@ export class ReverseBridge {
     return res.outcome;
   }
 
-  /** The document's current entry in Flyerbase's ledger, checked against the log. */
+  /** The document's current entry in Flyerbase's ledger. */
   private async ledger(path: string): Promise<LedgerEntry | undefined> {
-    let minVersion: number | undefined;
-    for (let attempt = 1; ; attempt++) {
-      const tx = new Transaction(this.db);
-      const l = await tx.get(this.db.doc(ledgerPath(path)), { minVersion });
-      try {
-        await tx.check();
-        return l.data() as LedgerEntry | undefined;
-      } catch (err) {
-        if (!(err instanceof FlyerbaseError) || !err.conflict || attempt >= 10) throw err;
-        minVersion = err.conflictAt?.version;
-        await new Promise((r) => setTimeout(r, Math.min(25 * 2 ** attempt, 1000) * Math.random()));
-      }
-    }
+    return (await readCurrent(this.db, ledgerPath(path))).data() as LedgerEntry | undefined;
   }
 
   /**

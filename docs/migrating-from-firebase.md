@@ -282,6 +282,12 @@ that needs the original uid reads it from the ledger entry.
 
 ### 5. Flip reads
 
+Before each slice, pause its writes for a moment and run the
+[cutover check](../migrate/firebase-bridge/README.md#cutover-check). The periodic parity
+job skips documents that have just changed, so its zero doesn't say that all were
+compared. The check does, and only `verified` is a reason to go on. Run it again before
+the slice's writes flip.
+
 Turn on `fb.{slice}.read` for staff, then 1, 10, 50 and 100 percent. The seam
 reads and listens through Flyerbase. Writes still go to Firestore and arrive
 through the bridge.

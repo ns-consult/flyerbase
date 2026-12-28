@@ -73,6 +73,16 @@ entity MirrorParity in [Collection] = {
   truncated?: Bool,
   complete?: Bool,
   unlisted?: Set<ParityUnlisted>,
+  // Only the cutover check's report, _mirror_parity/cutover-{name}, has these.
+  status?: String,
+  reasons?: Set<String>,
+  scope?: Set<String>,
+  boundary?: String,
+  visited?: Long,
+  compared?: Long,
+  skipped?: Long,
+  unresolved?: Long,
+  lastCompleteAt?: String,
 };
 
 type RequestContext = {
