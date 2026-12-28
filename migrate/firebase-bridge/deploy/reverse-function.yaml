@@ -34,6 +34,12 @@ spec:
       value: http://flyerbase-auth.fb-acme-prod.svc
     - name: FIRESTORE_PROJECT
       value: acme-prod
+    # Keeps a batch or transaction whole for readers of Firestore. List every
+    # root collection of the slice, and deploy a Function for each of its patterns.
+    - name: REVERSE_ATOMIC_GROUPS
+      value: "true"
+    - name: REVERSE_COLLECTIONS
+      value: posts
   trigger:
     document:
       path: posts/{id}

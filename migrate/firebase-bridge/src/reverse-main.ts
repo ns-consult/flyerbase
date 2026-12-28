@@ -6,6 +6,11 @@
 //   FLYERBASE_AUTH_URL   Auth API base URL, for the workload token
 //   FLYERBASE_AUDIENCE   audience of the Google ID token (default flyerbase-auth)
 //   FIRESTORE_PROJECT    Firebase project to write (default: the ambient one)
+//   REVERSE_ATOMIC_GROUPS  "true" to keep every Flyerbase transaction whole for
+//                        readers of Firestore. The data service must be able to
+//                        list a document's commits
+//   REVERSE_COLLECTIONS  with atomic groups: the root collections the slice's
+//                        Functions cover, comma-separated (default: all)
 //
 // It writes Firestore and signs in to Flyerbase as the firebase-bridge
 // workload with the pod's Google identity, like the backfill. Changes made
@@ -29,8 +34,10 @@ const db = new Flyerbase({
   url: env("FLYERBASE_URL"),
   token: googleWorkloadToken({ authUrl: env("FLYERBASE_AUTH_URL"), audience: env("FLYERBASE_AUDIENCE", "flyerbase-auth") }),
 });
+const roots = process.env.REVERSE_COLLECTIONS?.split(",").map((c) => c.trim()).filter(Boolean);
 const bridge = new ReverseBridge({
   db,
+  atomicGroups: process.env.REVERSE_ATOMIC_GROUPS === "true" && { include: (p) => !roots || roots.includes(p.split("/")[0]) },
   firestore: new FirestoreMirror({
     firestore: getFirestore(app) as unknown as FsLike,
     conflicts: db,

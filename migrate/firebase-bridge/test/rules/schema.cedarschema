@@ -35,6 +35,7 @@ entity MirrorConflict in [Collection] = {
   group?: String,
   reason?: String,
   strict?: Bool,
+  reverse?: Bool,
   paths?: Set<String>,
   deletes?: Set<String>,
   members?: Long,

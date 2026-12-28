@@ -171,8 +171,8 @@ export async function strictGroupOf(source: GroupSource, db: Flyerbase, change: 
 /** Manifests are kept for groupTTLDays; a day is left for the triggers and the clocks. */
 const provenMs = (groupTTLDays - 1) * 24 * 3600 * 1000;
 
-/** The id for the record of a change that no manifest names. */
-function unnamedGroup(path: string, time: string): string {
+/** The id for the record of a change that no manifest or transaction names. */
+export function unnamedGroup(path: string, time: string): string {
   return `change-${ledgerPath(`${path}@${time}`).split("/")[1]}`;
 }
 
@@ -313,6 +313,8 @@ export interface GroupRecord {
   reason: GroupReason;
   /** Recorded in strict mode: paths are the documents of every group that must be seen together. */
   strict: boolean;
+  /** Set for a group on its way back to Firestore: ReverseBridge.replay applies it, not replayGroup. */
+  reverse?: boolean;
   time: string;
   origin: string;
   paths: string[];
@@ -384,6 +386,7 @@ export async function replayGroup(source: GroupSource, mirror: Mirror, id: strin
   const ref = mirror.db.doc(groupRecordPath(id));
   const r = (await readCurrent(mirror.db, ref.path)).data() as GroupRecord | undefined;
   if (!r) throw new Error(`no record of group ${id}`);
+  if (r.reverse) throw new Error(`group ${id} is on its way back to Firestore: use ReverseBridge.replay`);
   const paths = r.paths.filter((p) => opts.include?.(p) ?? true);
   if (r.reason === "unproven" && !opts.split) throw new GroupError("unproven", paths, id, `group ${id} may have members that are not known any more: compare the slice with parity, then replay it with split`);
   let changes: Change[];
