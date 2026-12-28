@@ -38,7 +38,8 @@ forbid (
 )
 when {
   resource.problem has holdMembers && resource.problem.holdMembers &&
-  resource has writer && resource.writer != resource.problem.owner && !(resource has against)
+  resource has writer && !(resource has against) &&
+  !(resource.problem.owner == resource.writer || (resource.problem has owners && resource.problem.owners.contains(resource.writer)))
 };
 
 // An agent drafts a spec, names itself on it, and names the model it ran
@@ -119,7 +120,7 @@ when {
   resource has against &&
   ((resource has agent && resource.against has agent && resource.against.agent == resource.agent) ||
    (resource has writer && resource.against has author && resource.against.author == resource.writer &&
-    resource.problem.owner != resource.writer))
+    !(resource.problem.owner == resource.writer || (resource.problem has owners && resource.problem.owners.contains(resource.writer)))))
 };
 
 @id("agent-read-spec")

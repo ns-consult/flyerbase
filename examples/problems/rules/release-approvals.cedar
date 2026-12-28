@@ -37,7 +37,8 @@ permit (
 )
 when {
   resource has by && resource.by == principal && !(resource has commit) &&
-  resource.problem.owner == principal && resource.problem has branch &&
+  (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal))) &&
+  resource.problem has branch &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin has verified && resource.handin.verified &&

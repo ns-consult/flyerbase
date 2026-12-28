@@ -68,7 +68,7 @@ forbid (
 )
 when {
   resource has person && resource.spec has writer && resource.spec.writer == resource.person &&
-  !(resource.problem.owner == resource.person && resource has family &&
+  !((resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person))) && resource has family &&
     (if resource has writerFamily then resource.family != resource.writerFamily else !(resource has writerModel)))
 };
 

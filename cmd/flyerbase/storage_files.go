@@ -25,13 +25,15 @@ import (
 // storageFlagsOf has the flags of the commands that go through the Storage
 // API. All others are import's.
 var storageFlagsOf = map[string][]string{
+	"recursive": {"get"},
+
 	"url": {"list", "get", "put", "delete"}, "token-file": {"list", "get", "put", "delete"},
 	"refresh-token-file": {"list", "get", "put", "delete"}, "auth-url": {"list", "get", "put", "delete"},
 	"overwrite": {"get"}, "type": {"put"},
 }
 
 // storageArgs refuses a command with arguments or flags that it doesn't take.
-func storageArgs(pos, given []string) error {
+func storageArgs(pos, given []string, recursive bool) error {
 	if len(pos) == 0 {
 		return errStorageUsage
 	}
@@ -58,6 +60,10 @@ func storageArgs(pos, given []string) error {
 	if command == "list" {
 		return nil
 	}
+	if recursive {
+		_, err := folderToSave(args[1])
+		return err
+	}
 	if slices.ContainsFunc(strings.Split(args[1], "/"), func(s string) bool { return s == "" || s == "." || s == ".." }) {
 		return fmt.Errorf("%q isn't the name of a file", args[1])
 	}
@@ -74,6 +80,7 @@ type storageAsked struct {
 	tokenFile *string // nil without the flag
 	typ       *string // nil without the flag
 	overwrite bool
+	recursive bool
 }
 
 // storageFiles runs one.
@@ -107,6 +114,19 @@ func storageFiles(a storageAsked, stdout io.Writer) error {
 		}
 		err = c.list(ctx, stdout, folder)
 	case "get":
+		if a.recursive {
+			dir := ""
+			if len(a.pos) == 4 {
+				if dir = a.pos[3]; dir == "" {
+					return errors.New("the name of the directory is empty")
+				}
+			}
+			var folder string
+			if folder, err = folderToSave(a.pos[2]); err == nil {
+				err = c.getAll(ctx, stdout, folder, dir, a.overwrite)
+			}
+			break
+		}
 		file := "."
 		if len(a.pos) == 4 {
 			file = a.pos[3]
@@ -126,12 +146,14 @@ func storageFiles(a storageAsked, stdout io.Writer) error {
 	}
 	// The API's words, or a proxy's, can have the token in them, and
 	// characters that a terminal acts on.
+	return errors.New(spelled(c.clean(err).Error(), "\n"))
+}
+
+func (c *storageClient) clean(err error) error {
 	if c.signIn != nil {
-		err = c.signIn.clean(err)
-	} else {
-		err = withoutToken(err, c.token.text)
+		return c.signIn.clean(err)
 	}
-	return errors.New(spelled(err.Error(), "\n"))
+	return withoutToken(err, c.token.text)
 }
 
 // storageWait is how long the API or the store may be silent.
@@ -151,6 +173,7 @@ func newStorageClient(base *url.URL, signIn *dataSignIn, bucket string) *storage
 	t.ResponseHeaderTimeout = storageWait
 	t.ExpectContinueTimeout = 5 * time.Second
 	t.DisableCompression = true // a file is saved as it is stored
+	t.MaxIdleConnsPerHost = storageAtOnce
 	return &storageClient{base: base, signIn: signIn, bucket: bucket, http: &http.Client{
 		Transport: t,
 		// The token is for the address that it was given for, not for where
@@ -275,7 +298,7 @@ func (f storageFile) line() string {
 
 // readPage retries only a rejected page. Keep its cursor unchanged and write
 // nothing until the Storage API has returned the whole page.
-func (c *storageClient) readPage(ctx context.Context, q url.Values, what string, page any) error {
+func (c *storageClient) readPage(ctx context.Context, q url.Values, what string, page *storagePage) error {
 	for retry := false; ; retry = true {
 		if c.signIn != nil && (retry || c.token.over()) {
 			token, err := c.signIn.next(ctx)
@@ -303,17 +326,9 @@ func (c *storageClient) list(ctx context.Context, w io.Writer, folder string) er
 	}
 	q := url.Values{"folder": {folder}, "pageSize": {"1000"}}
 	for {
-		var page struct {
-			Files         []storageFile `json:"files"`
-			Folders       []string      `json:"folders"`
-			NextPageToken string        `json:"nextPageToken"`
-		}
-		if err := c.readPage(ctx, q, what, &page); err != nil {
+		page, err := c.page(ctx, q, what)
+		if err != nil {
 			return err
-		}
-		if page.Files == nil || page.Folders == nil || slices.Contains(page.Folders, "") ||
-			slices.ContainsFunc(page.Files, func(f storageFile) bool { return f.Name == "" || f.Size == nil }) {
-			return c.stranger()
 		}
 		var b strings.Builder
 		for _, f := range page.Folders {
@@ -335,6 +350,25 @@ func (c *storageClient) list(ctx context.Context, w io.Writer, folder string) er
 		}
 		q.Set("pageToken", page.NextPageToken)
 	}
+}
+
+// storagePage is a part of what is in a folder.
+type storagePage struct {
+	Files         []storageFile `json:"files"`
+	Folders       []string      `json:"folders"`
+	NextPageToken string        `json:"nextPageToken"`
+}
+
+// page asks for one part of a list of what.
+func (c *storageClient) page(ctx context.Context, q url.Values, what string) (page storagePage, err error) {
+	if err := c.readPage(ctx, q, what, &page); err != nil {
+		return page, err
+	}
+	if page.Files == nil || page.Folders == nil || slices.Contains(page.Folders, "") ||
+		slices.ContainsFunc(page.Files, func(f storageFile) bool { return f.Name == "" || f.Size == nil }) {
+		return page, c.stranger()
+	}
+	return page, nil
 }
 
 func (c *storageClient) delete(ctx context.Context, w io.Writer, name string) error {
@@ -402,54 +436,81 @@ func (c *storageClient) get(ctx context.Context, w io.Writer, name, file string,
 	if err := freeFor(file, overwrite); err != nil {
 		return err
 	}
-	req, err := c.request(ctx, http.MethodGet, name, url.Values{"alt": {"url"}})
+	from, err := c.signed(ctx, name)
 	if err != nil {
 		return err
-	}
-	var at struct {
-		URL string `json:"url"`
-	}
-	if err := c.answer(req, http.StatusOK, "read", name, &at); err != nil {
-		return err
-	}
-	if u, err := url.Parse(at.URL); err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
-		return c.stranger()
 	}
 
-	part, err := newPart(file)
+	part, partName, err := newPart(anyDir{}, filepath.Dir(file), file)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(part.Name()) }() // unless it has taken its place
-	n, err := c.download(ctx, part, at.URL)
+	defer func() { _ = os.Remove(partName) }() // unless it has taken its place
+	n, err := c.download(ctx, part, from)
 	if closed := part.Close(); err == nil {
 		err = closed
 	}
 	if err != nil {
 		return fmt.Errorf("%s wasn't saved: %w", name, err)
 	}
-	if err := takePlace(part.Name(), file, overwrite); err != nil {
+	if err := takePlace(anyDir{}, partName, file, file, overwrite); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(w, "%s\t%d bytes\n", onOneLine(file), n)
 	return err
 }
 
-// download writes what is at a signed address to w. It isn't the API's, so the
-// token doesn't go there.
+// signed asks for the address that a file can be loaded from.
+func (c *storageClient) signed(ctx context.Context, name string) (string, error) {
+	req, err := c.request(ctx, http.MethodGet, name, url.Values{"alt": {"url"}})
+	if err != nil {
+		return "", err
+	}
+	var at struct {
+		URL string `json:"url"`
+	}
+	if err := c.answer(req, http.StatusOK, "read", name, &at); err != nil {
+		return "", err
+	}
+	if u, err := url.Parse(at.URL); err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+		return "", c.stranger()
+	}
+	return at.URL, nil
+}
+
+// download writes what is at a signed address to w.
 func (c *storageClient) download(ctx context.Context, w io.Writer, from string) (int64, error) {
+	res, err := c.open(ctx, from, "")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	return save(w, res)
+}
+
+// open asks the store for what is at a signed address, unless its MD5 is is. Then
+// the store can answer 304. It isn't the API, so the token doesn't go there.
+func (c *storageClient) open(ctx context.Context, from, is string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, from, nil)
 	if err != nil {
-		return 0, errors.New("the Storage API gave an address that can't be one")
+		return nil, errors.New("the Storage API gave an address that can't be one")
+	}
+	if is != "" {
+		req.Header.Set("If-None-Match", `"`+is+`"`)
 	}
 	res, err := c.send(req)
 	if err != nil {
-		return 0, fmt.Errorf("can't reach the store: %w", err)
+		return nil, fmt.Errorf("can't reach the store: %w", err)
 	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("the store answered %d %s", res.StatusCode, http.StatusText(res.StatusCode))
+	if res.StatusCode != http.StatusOK && (is == "" || res.StatusCode != http.StatusNotModified) {
+		_ = res.Body.Close()
+		return nil, fmt.Errorf("the store answered %d %s", res.StatusCode, http.StatusText(res.StatusCode))
 	}
+	return res, nil
+}
+
+// save writes what is in the store's answer to w.
+func save(w io.Writer, res *http.Response) (int64, error) {
 	n, err := io.Copy(w, res.Body)
 	if err != nil {
 		return n, fmt.Errorf("the download broke off after %d bytes: %w", n, err)
@@ -462,13 +523,19 @@ func (c *storageClient) download(ctx context.Context, w io.Writer, from string) 
 // takes the place of that.
 func freeFor(file string, overwrite bool) error {
 	info, err := os.Lstat(file)
-	switch {
-	case err != nil:
+	if err != nil {
 		return nil
-	case !info.Mode().IsRegular() && info.Mode()&fs.ModeSymlink == 0:
+	}
+	if err := replaceable(info, file); err != nil || overwrite {
+		return err
+	}
+	return errThere(file)
+}
+
+// replaceable is an error if what is there as file is neither a file nor a link.
+func replaceable(info fs.FileInfo, file string) error {
+	if !info.Mode().IsRegular() && info.Mode()&fs.ModeSymlink == 0 {
 		return fmt.Errorf("%s is there already and isn't a file, so nothing can take its place", file)
-	case !overwrite:
-		return errThere(file)
 	}
 	return nil
 }
@@ -477,48 +544,67 @@ func errThere(file string) error {
 	return fmt.Errorf("%s is there already. With -overwrite the new file takes its place", file)
 }
 
-// newPart makes the file that a download goes to until it is whole. It is in
-// the directory of file, so that it can take that name in one step.
-func newPart(file string) (*os.File, error) {
-	name := filepath.Join(filepath.Dir(file), fmt.Sprintf(".flyerbase-%016x.part", rand.Uint64()))
+// storageDir is where files are saved. An os.Root is one.
+type storageDir interface {
+	OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error)
+	Link(old, name string) error
+	Rename(old, name string) error
+	Remove(name string) error
+}
+
+// anyDir takes every path on this computer.
+type anyDir struct{}
+
+func (anyDir) OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error) {
+	return os.OpenFile(name, flag, perm)
+}
+func (anyDir) Link(old, name string) error   { return os.Link(old, name) }
+func (anyDir) Rename(old, name string) error { return os.Rename(old, name) }
+func (anyDir) Remove(name string) error      { return os.Remove(name) }
+
+// newPart makes the file that a download goes to until it is whole. dir is
+// the directory of the file, so that it can take that name in one step, and
+// file its path for people.
+func newPart(in storageDir, dir, file string) (part *os.File, name string, err error) {
+	name = filepath.Join(dir, fmt.Sprintf(".flyerbase-%016x.part", rand.Uint64()))
 	// Not os.CreateTemp, whose files only their owner may read.
-	part, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	part, err = in.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if e := (*fs.PathError)(nil); errors.As(err, &e) {
 		err = fmt.Errorf("can't save %s: %w", file, e.Err)
 	}
-	return part, err
+	return part, name, err
 }
 
 // takePlace gives part the name file. Without overwrite, what has come there
-// since freeFor looked stays.
-func takePlace(part, file string, overwrite bool) error {
+// since freeFor looked stays. shown is file for people.
+func takePlace(in storageDir, part, file, shown string, overwrite bool) error {
 	if !overwrite {
-		err := os.Link(part, file)
+		err := in.Link(part, file)
 		if err == nil {
 			return nil
 		}
 		if !errors.Is(err, fs.ErrExist) {
 			// Some file systems have no links. Take the name with an empty file.
 			var f *os.File
-			if f, err = os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666); err == nil {
+			if f, err = in.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666); err == nil {
 				if err = f.Close(); err == nil {
-					err = os.Rename(part, file)
+					err = in.Rename(part, file)
 				}
 				if err != nil {
-					_ = os.Remove(file)
+					_ = in.Remove(file)
 				}
 			}
 		}
 		if errors.Is(err, fs.ErrExist) {
-			return errThere(file)
+			return errThere(shown)
 		}
 		return err
 	}
-	if err := os.Rename(part, file); err != nil {
+	if err := in.Rename(part, file); err != nil {
 		if e := (*os.LinkError)(nil); errors.As(err, &e) {
 			err = e.Err
 		}
-		return fmt.Errorf("can't save %s: %w", file, err)
+		return fmt.Errorf("can't save %s: %w", shown, err)
 	}
 	return nil
 }

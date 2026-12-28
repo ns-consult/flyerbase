@@ -40,3 +40,6 @@ spec:
       events: [created, updated, deleted]
   delivery:
     timeout: 30s
+    # A change to a document that was just deleted in Firestore waits, a
+    # minute at a time, for the forward bridge to mirror the delete.
+    maxDeliver: 30

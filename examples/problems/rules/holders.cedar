@@ -9,7 +9,10 @@ permit (
   action in [Action::"get", Action::"list"],
   resource is Holder
 )
-when { resource.holder == principal || resource.problem.owner == principal };
+when {
+  resource.holder == principal || resource.problem.owner == principal ||
+  (resource.problem has owners && resource.problem.owners.contains(principal))
+};
 
 @id("holder-desk-write")
 permit (

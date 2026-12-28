@@ -47,9 +47,6 @@ var (
 	ErrUIDInUse     = errors.New("uid already belongs to another user")
 )
 
-// errDeleted is ErrNotFound for somebody who was here and was deleted.
-var errDeleted = fmt.Errorf("%w: they were deleted", ErrNotFound)
-
 // Directory stores users as identity events in the project environment's
 // AUTH stream:
 //
@@ -245,31 +242,21 @@ func (d *Directory) SetDisabled(ctx context.Context, uid string, disabled bool, 
 }
 
 func (d *Directory) claim(ctx context.Context, l ProviderLink, uid string, by event.Origin) error {
-	_, err := d.claimNew(ctx, l, uid, by)
-	return err
-}
-
-// claimNew is claim with the sequence of the event that it wrote, or 0 if the
-// link was the user's already.
-func (d *Directory) claimNew(ctx context.Context, l ProviderLink, uid string, by event.Origin) (uint64, error) {
 	ev, err := d.event(event.IdentityLinked, uid, by, linkData{UID: uid})
 	if err != nil {
-		return 0, err
+		return err
 	}
 	b, _ := json.Marshal(ev)
-	ack, err := d.JS.Publish(ctx, subject.AuthLink(d.Project, d.Env, l.Issuer, l.Subject), b,
+	_, err = d.JS.Publish(ctx, subject.AuthLink(d.Project, d.Env, l.Issuer, l.Subject), b,
 		jetstream.WithExpectLastSequencePerSubject(0), jetstream.WithMsgID(ev.ID))
 	if isWrongSeq(err) {
 		owner, gerr := d.ByProvider(ctx, l)
 		if gerr == nil && owner.UID == uid {
-			return 0, nil // already ours: a retried upgrade
+			return nil // already ours: a retried upgrade
 		}
-		return 0, ErrAlreadyInUse
+		return ErrAlreadyInUse
 	}
-	if err != nil {
-		return 0, err
-	}
-	return ack.Sequence, nil
+	return err
 }
 
 func (d *Directory) put(ctx context.Context, typ string, u *User, expect uint64, by event.Origin) error {

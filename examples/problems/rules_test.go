@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -342,9 +343,53 @@ type check struct {
 	want bool
 }
 
+// noLocker is the one case that isn't so for every owner.
+const noLocker = "the owner who is not a locker cannot"
+
+// run decides each case twice: as it is, and with another person as the one who opened
+// olivia's problems and her as one of their owners, who may do all that she did before.
 func run(t *testing.T, cases []check) {
 	t.Helper()
 	e := engine(t)
+	decide(t, e, cases)
+	t.Run("as one of several owners", func(t *testing.T) {
+		m := rules.MapLoader{}
+		for id, l := range e.Loader.(rules.MapLoader) {
+			if id.Type == "Problem" {
+				l.Attrs = sharedOwner(l.Attrs)
+			}
+			m[id] = l
+		}
+		e.Loader = m
+		// Whoever opened a problem may leave the lockers, and the other owners are some.
+		shared := slices.DeleteFunc(slices.Clone(cases), func(c check) bool { return c.name == noLocker })
+		for i := range shared {
+			if r := &shared[i].r; r.Resource.Type == "Problem" && r.Action != "create" {
+				r.Resource.Properties = sharedOwner(r.Resource.Properties)
+			}
+		}
+		decide(t, e, shared)
+	})
+}
+
+// sharedOwner is a problem of olivia's that oscar opened, who made her an owner too. Each
+// owner is a member and a locker as well, as the desk has it.
+func sharedOwner(attrs map[string]any) map[string]any {
+	if attrs["owner"] != "olivia" {
+		return attrs
+	}
+	attrs = maps.Clone(attrs)
+	attrs["owner"], attrs["owners"] = "oscar", []any{"olivia"}
+	for _, f := range []string{"members", "lockers"} {
+		if l := attrs[f].([]any); !slices.Contains(l, any("olivia")) {
+			attrs[f] = append(slices.Clone(l), "olivia")
+		}
+	}
+	return attrs
+}
+
+func decide(t *testing.T, e *rules.Engine, cases []check) {
+	t.Helper()
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			d, err := caller.Decide(context.Background(), e, c.p, c.r)
@@ -373,6 +418,11 @@ func problem(owner string) rules.Ref {
 		"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice", "lena"}, "houseAgents": []any{"house"}})
 }
 
+func withOwners(r rules.Ref, more ...any) rules.Ref {
+	r.Properties["owners"] = more
+	return r
+}
+
 // withRepository names the repository the problem's hand-ins are pull
 // requests on.
 func withRepository(r rules.Ref) rules.Ref {
@@ -399,6 +449,14 @@ func TestProblems(t *testing.T) {
 		{"a signed-out visitor cannot open one", guest, create(problem("anonymous")), false},
 		{"an anonymous caller cannot open one", caller.Principal{AuthType: event.AuthAnonymous, ID: "anon"}, create(problem("anon")), false},
 		{"the owner adds members", olivia, update(problem("olivia"), "members", "lockers"), true},
+		{"the owner makes somebody an owner too", olivia, update(problem("olivia"), "owners", "members", "lockers"), true},
+		{"a member cannot make themselves one", bob, update(problem("olivia"), "owners"), false},
+		{"nor can a locker", larry, update(problem("olivia"), "owners"), false},
+		{"nor an outsider", eve, update(problem("olivia"), "owners"), false},
+		{"nor the owner's own agent", agentFor("cc", "olivia", allScopes...), update(problem("olivia"), "owners"), false},
+		{"nor a house agent", houseAgent("house", 1), update(problem("olivia"), "owners"), false},
+		{"nor the desk", desk, update(problem("olivia"), "owners"), false},
+		{"a problem has no other owners when it opens", founder, create(withOwners(problem("eve"), "bob")), false},
 		{"the owner cannot hand the problem away", olivia, update(problem("olivia"), "owner"), false},
 		{"a problem names its repository when it opens", founder, create(withRepository(problem("eve"))), true},
 		{"nobody moves a problem to another repository", olivia, update(withRepository(problem("olivia")), "repository"), false},
@@ -782,7 +840,7 @@ func TestLocks(t *testing.T) {
 		{"a locker locks the spec bob's agent wrote", alice, create(lock("s3", "h3", "alice")), true},
 		{"a locker locks a house agent's draft", alice, create(lock("s2", "h2", "alice")), true},
 		{"a member who is not a locker cannot", bob, create(lock("s1", "h1", "bob")), false},
-		{"the owner who is not a locker cannot", olivia, create(lock("s1", "h1", "olivia")), false},
+		{noLocker, olivia, create(lock("s1", "h1", "olivia")), false},
 		{"nobody locks in another's name", larry, create(lock("s1", "h1", "alice")), false},
 		{"a lock names the exact spec version", larry, create(lock("s1", "h2", "larry")), false},
 		{"a made-up spec does not count", larry, create(lock("nope", "h1", "larry")), false},

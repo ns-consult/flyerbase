@@ -240,7 +240,7 @@ collection ([rules](rules.md), with a worked Storage example in
 @id("bridge-mirror")
 permit (
   principal is Workload,
-  action in [Action::"create", Action::"update", Action::"delete"],
+  action in [Action::"get", Action::"list", Action::"create", Action::"update", Action::"delete"],
   resource
 )
 when { principal.roles.contains("firebase-bridge") };
@@ -361,6 +361,13 @@ milliseconds, so "later" is only that precise. For documents where that is not
 good enough (balances, counters, inventory), raise the minimum build first so
 that only one side can write them.
 
+**Deletes.** A document that is gone from Firestore no longer says when it was
+deleted. The forward bridge brings that time to Flyerbase, and until it does,
+the reverse bridge holds back changes to that document, so that a late update
+can't restore deleted data ([blocked
+changes](../migrate/firebase-bridge/README.md#blocked-changes)). Keep the forward
+bridge running for as long as the reverse bridge is.
+
 Also in this stage:
 
 - **Storage.** Copy existing objects into the Flyerbase bucket (Storage
@@ -394,8 +401,7 @@ so moving the identity provider does not sign anyone out.
 
 Import again as often as you like. Once you have blocked people or set roles in
 Flyerbase, add `-keep-access`, which leaves
-[their access](auth-api.md#importing-users) as it is. People you deleted in
-Flyerbase stay deleted, also if the export still has them.
+[their access](auth-api.md#importing-users) as it is.
 
 `flyerbase users import` does not import password hashes, so the password
 choice above is still open. Run it with `-dry-run` first; re-running it later

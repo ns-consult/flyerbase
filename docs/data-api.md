@@ -266,10 +266,22 @@ The reply is `{"result": {"n": 2, "people": 4770000, "mean": 2385000}, "readAt":
 
 `GET /v1/collections?parent={document path}` lists the ids of the
 collections directly under a document, or at the top level without
-`parent`, that hold at least one document: `{"collectionIds": [...]}`, in
+`parent`, that hold at least one document, directly or further below: `{"collectionIds": [...]}`, in
 byte order, read strongly. As with Firestore's `ListCollectionIds`, rules
 can't grant it: only operators, workloads and callers with the `admin` role
 may list collections, and anyone else gets 403.
+
+### Missing documents
+
+A document can be gone, or never have been there, while there are documents
+below it: `items/p/lines/a` without `items/p`. Queries don't return
+`items/p`, so whoever walks a database from document to document misses what is
+below it. `GET /v1/missing?collection=items` lists such ids of one collection:
+`{"documentIds": ["p"], "more": false}`, in byte order, read strongly. A
+document that exists is never among them. `limit` is 1 to 1000 (default 1000),
+and with `more` the next page begins with `after={the last id}`. Who may ask is
+as for collections, which `GET /v1/collections` lists also when they hold only
+missing documents.
 
 ## From a terminal
 

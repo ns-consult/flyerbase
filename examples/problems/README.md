@@ -65,7 +65,12 @@ cannot be edited, because a changed spec is a new spec with no lock.
   through the Auth API's `POST /v1/accounts:setClaims`, so no account is
   named here. One person can run a problem alone: as its owner and only
   locker, they lock the specs a house agent drafts, which have no writer.
-
+- **A problem may have more owners, and each may do all that the first one may.** One of
+  its owners adds a person to `owners`, in their own name: no agent can, not even an
+  owner's own, and nobody makes themselves one, since an update is checked against the
+  problem as it was. Whoever opened it stays in `owner` for good. The others are in
+  `members` and `lockers` as well, which the desk sees to, so the rules for reading and
+  locking say nothing of them.
 - **What a task asks for never changes.** Whoever adds a task may say in `wants`
   what should be true once it is done, for someone to write its tests by (issue
   #674). `task-fields` lets nobody change that afterwards, the owner included, so

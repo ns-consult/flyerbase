@@ -7,6 +7,7 @@
 // Firestore side the document and its ledger entry commit in one Firestore
 // transaction. Structural types only, so this file needs no Firebase SDK.
 
+import { createHash } from "node:crypto";
 import { Bytes, FlyerbaseError, GeoPoint, Timestamp, Transaction, decodeData, type Data, type Flyerbase } from "@flyerbase/web";
 import { RefPath, timestampString, toFlyerbase, type TimestampLike } from "./firestore.js";
 import {
@@ -14,8 +15,10 @@ import {
   conflictCollection,
   decide,
   hashData,
+  held,
   ledgerPath,
   normTime,
+  sourceDeletedOf,
   type Change,
   type ConflictRecord,
   type Held,
@@ -78,20 +81,64 @@ export interface FsResult {
   heldData?: Data;
 }
 
+/** The held time of a document that was deleted in Firestore at a time nobody has reported yet. */
+export const unknownTime = "unknown";
+
 /**
- * held on the Firestore side. A document that is still what the ledger
- * says was mirrored has the ledger's commit time. A document written
- * natively, by an old app build, has its own updateTime, which is a commit
- * time on the same scale. A native delete has no time left, so the
- * ledger's time stands in for it: a change made after the last mirrored
- * value wins over the delete.
+ * Whether the document is the value the reverse bridge wrote with its ledger
+ * entry. The two commit together, so a document written after its entry was
+ * written natively, even if its data is the same.
  */
-export function fsHeld(doc: FsSnapshot, ledger: LedgerEntry | undefined): Held {
-  const hash = doc.exists ? hashData(toFlyerbase(doc.data() ?? {}) as Data) : "";
-  if (ledger && ledger.hash === hash && ledger.deleted === !doc.exists) return { time: ledger.time, hash };
-  if (doc.exists && doc.updateTime) return { time: timestampString(doc.updateTime), hash };
-  if (!doc.exists && ledger) return { time: ledger.time, hash };
-  return { hash };
+function isMirrored(doc: FsSnapshot, hash: string, ledger: LedgerEntry | undefined, ledgerWritten?: TimestampLike): boolean {
+  if (!ledger || ledger.deleted || ledger.hash !== hash) return false;
+  return !doc.updateTime || !ledgerWritten || timestampString(doc.updateTime) <= timestampString(ledgerWritten);
+}
+
+/**
+ * held on the Firestore side. A document that is still what the reverse
+ * bridge wrote has the ledger's commit time. A document written natively, by
+ * an old app build, has its own updateTime, which is a commit time on the
+ * same scale.
+ *
+ * A native delete leaves no time in Firestore. Its commit time reaches
+ * Flyerbase with the forward bridge, in the ledger entry there (source). Until
+ * it does, the held time is unknownTime: a document that is missing although
+ * either ledger says Firestore had it. A document that neither ledger knows
+ * was never in Firestore, as far as anyone can tell.
+ */
+export function fsHeld(doc: FsSnapshot, ledger: LedgerEntry | undefined, source?: LedgerEntry, ledgerWritten?: TimestampLike): Held {
+  if (doc.exists) {
+    const hash = hashData(toFlyerbase(doc.data() ?? {}) as Data);
+    if (isMirrored(doc, hash, ledger, ledgerWritten)) return { time: ledger!.time, hash };
+    return doc.updateTime ? { time: timestampString(doc.updateTime), hash } : { hash };
+  }
+  // Flyerbase may have deleted it later still, which its ledger tells too.
+  const orLater = (t: string) => ({ time: source?.deleted && source.time > t ? source.time : t, hash: "" });
+  const deleted = sourceDeletedOf(source);
+  if (deleted !== undefined && (!ledger || deleted > ledger.time)) return orLater(deleted);
+  if (ledger?.deleted) return orLater(ledger.time);
+  if (ledger || (source && !source.deleted)) return { time: unknownTime, hash: "" };
+  return { hash: "" };
+}
+
+/** Where a change that is held back is recorded, until it is settled: one record for each change. */
+export function blockedPath(path: string, time: string): string {
+  return `${conflictCollection}/blocked-${createHash("sha256").update(`${path}\n${normTime(time)}`).digest("hex").slice(0, 32)}`;
+}
+
+/**
+ * Thrown for a change that can't be ordered yet: its document was deleted in
+ * Firestore, and the forward bridge has not mirrored that delete. Deliver the
+ * event again later.
+ */
+export class BlockedError extends Error {
+  constructor(
+    readonly path: string,
+    readonly time: string,
+  ) {
+    super(`${path}: deleted in Firestore at a time not known yet, so the change of ${time} waits for the forward bridge to mirror the delete`);
+    this.name = "BlockedError";
+  }
 }
 
 /** FirestoreMirror applies changes to Firestore under the rule. */
@@ -122,8 +169,13 @@ export class FirestoreMirror {
    * apply writes the change and its ledger entry in one Firestore
    * transaction if it is newer than what Firestore holds. Firestore reruns
    * the transaction when a read document changed before the commit.
+   *
+   * source reads the document's entry in Flyerbase's ledger, which has the
+   * time of a delete made in Firestore. It is asked only when the document
+   * is missing. A change that can't be ordered against such a delete is
+   * "blocked", and Firestore is left as it is.
    */
-  async apply(change: Change): Promise<FsResult> {
+  async apply(change: Change, source?: () => Promise<LedgerEntry | undefined>): Promise<FsResult> {
     if (this.ignore.has(change.origin)) return { outcome: "echo", held: { hash: "" } };
     const time = normTime(change.time);
     const hash = hashData(change.data);
@@ -132,8 +184,23 @@ export class FirestoreMirror {
     const res = await this.fs.runTransaction(async (tx): Promise<FsResult> => {
       const doc = await tx.get(ref);
       const led = await tx.get(lref);
-      const h = fsHeld(doc, led.exists ? (led.data() as unknown as LedgerEntry) : undefined);
+      const src = doc.exists ? undefined : await source?.();
+      let h = fsHeld(doc, led.exists ? (led.data() as unknown as LedgerEntry) : undefined, src, led.updateTime);
       const heldData = doc.exists ? (toFlyerbase(doc.data() ?? {}) as Data) : undefined;
+      // A change from before Flyerbase's own delete is late, whenever
+      // Firestore's delete was.
+      if (h.time === unknownTime && src?.deleted && time < src.time) h = { time: src.time, hash: "" };
+      if (h.time === unknownTime) {
+        // Keep the evidence that Firestore had the document: the caller may
+        // replace the Flyerbase entry it came from.
+        if (!led.exists && src) {
+          const { sourceDeleted: _, ...entry } = src;
+          tx.set(lref, entry);
+        }
+        // A delete finds what it wants. It leaves the ledger alone, so that a
+        // later change still waits for the time of Firestore's own delete.
+        return { outcome: change.data === null ? "duplicate" : "blocked", held: h, heldData };
+      }
       const d = decide(h, time, hash);
       if (d !== "apply") return { outcome: d, held: h, heldData };
       if (change.data === null) {
@@ -153,6 +220,29 @@ export class FirestoreMirror {
       await this.conflicts.collection(conflictCollection).doc().create(c as unknown as Data);
     }
     return res;
+  }
+
+  /**
+   * settleDelete records that Firestore's document was deleted natively at
+   * time. If an older change was mirrored after the delete, before anyone
+   * knew of it, the document is deleted again.
+   */
+  async settleDelete(path: string, time: string): Promise<void> {
+    const ref = this.fs.doc(path);
+    const lref = this.fs.doc(ledgerPath(path));
+    await this.fs.runTransaction(async (tx) => {
+      const doc = await tx.get(ref);
+      const led = await tx.get(lref);
+      const ledger = led.exists ? (led.data() as unknown as LedgerEntry) : undefined;
+      if (ledger && ledger.time >= time) return;
+      if (doc.exists) {
+        // Written natively since: that write has its own trigger.
+        if (!isMirrored(doc, hashData(toFlyerbase(doc.data() ?? {}) as Data), ledger, led.updateTime)) return;
+        tx.delete(ref);
+      }
+      const entry: LedgerEntry = { path, time, origin: repairOrigin, hash: "", deleted: true };
+      tx.set(lref, entry as unknown as Record<string, unknown>);
+    });
   }
 }
 
@@ -213,24 +303,76 @@ export class ReverseBridge {
     this.mirror = new Mirror({ db: opts.db });
   }
 
+  /**
+   * handle returns once both sides agree on the change. It throws a
+   * BlockedError for a change that must wait, and records it at blockedPath
+   * in _mirror_conflicts until a later delivery settles it.
+   */
   async handle(e: DocumentEvent): Promise<Outcome> {
     const change = changeFromDocumentEvent(e);
-    const res = await this.firestore.apply(change);
-    if (res.outcome === "echo") return "echo";
+    const res = await this.firestore.apply(change, () => this.ledger(change.path));
+    if (res.outcome === "echo") {
+      if (change.data === null) {
+        // The forward bridge mirrored a delete made in Firestore.
+        const deleted = sourceDeletedOf(await this.ledger(change.path));
+        if (deleted !== undefined) await this.firestore.settleDelete(change.path, deleted);
+      }
+      return "echo";
+    }
+    const time = normTime(change.time);
     const version = e.sequence === undefined ? undefined : Number(e.sequence);
-    await this.adopt(change, version);
-    if (res.outcome === "conflict" && res.held.time !== undefined && res.held.time > normTime(change.time)) {
+    const deleted = await this.adopt(change, version);
+    const blocked = this.db.doc(blockedPath(change.path, time));
+    if (res.outcome === "blocked") {
+      const c: ConflictRecord = { path: change.path, time, origin: change.origin, hash: hashData(change.data), deleted: false, heldTime: unknownTime, heldHash: "" };
+      try {
+        await blocked.create(c as unknown as Data);
+      } catch (err) {
+        if (!(err instanceof FlyerbaseError) || !err.conflict) throw err; // recorded by an earlier delivery
+      }
+      throw new BlockedError(change.path, time);
+    }
+    // What Firestore holds is later: Flyerbase takes it over, or only its
+    // commit time if the data is the same.
+    let latest = time;
+    if (res.outcome !== "applied" && res.held.time !== undefined && res.held.time !== unknownTime && res.held.time > time) {
+      latest = res.held.time;
       await this.mirror.apply({ path: change.path, data: res.heldData ?? null, time: res.held.time, origin: repairOrigin });
     }
+    if (deleted !== undefined && deleted > latest) {
+      // The forward bridge delivered a later delete between the decision
+      // above and the adoption, so the change lost on neither side.
+      await this.mirror.apply({ path: change.path, data: null, time: deleted, origin: repairOrigin });
+      await this.firestore.settleDelete(change.path, deleted);
+    }
+    if ((await blocked.get({ source: "server" })).exists) await blocked.delete();
     return res.outcome;
+  }
+
+  /** The document's current entry in Flyerbase's ledger, checked against the log. */
+  private async ledger(path: string): Promise<LedgerEntry | undefined> {
+    let minVersion: number | undefined;
+    for (let attempt = 1; ; attempt++) {
+      const tx = new Transaction(this.db);
+      const l = await tx.get(this.db.doc(ledgerPath(path)), { minVersion });
+      try {
+        await tx.check();
+        return l.data() as LedgerEntry | undefined;
+      } catch (err) {
+        if (!(err instanceof FlyerbaseError) || !err.conflict || attempt >= 10) throw err;
+        minVersion = err.conflictAt?.version;
+        await new Promise((r) => setTimeout(r, Math.min(25 * 2 ** attempt, 1000) * Math.random()));
+      }
+    }
   }
 
   /**
    * adopt records a native Flyerbase write in the Flyerbase ledger, if the
    * document is still at the event's version. A later change has its own
-   * event, so a moved document is left alone.
+   * event, so a moved document is left alone. It returns the time of the
+   * latest delete in Firestore that the ledger knows of.
    */
-  private async adopt(change: Change, version: number | undefined): Promise<void> {
+  private async adopt(change: Change, version: number | undefined): Promise<string | undefined> {
     const time = normTime(change.time);
     const hash = hashData(change.data);
     const ref = this.db.doc(change.path);
@@ -239,14 +381,27 @@ export class ReverseBridge {
       const tx = new Transaction(this.db);
       const led = await tx.get(lref);
       const doc = await tx.get(ref, { minVersion: version ?? led.version });
-      if (change.data === null ? doc.exists : !doc.exists || (version !== undefined && doc.version !== version)) return;
       const cur = led.data() as LedgerEntry | undefined;
-      if (cur && cur.hash === hash && cur.time >= time) return; // already known
-      const entry: LedgerEntry = { path: change.path, time, origin: change.origin, hash, deleted: change.data === null };
-      tx.set(lref, entry as unknown as Data);
+      const deleted = sourceDeletedOf(cur);
+      const moved = change.data === null ? doc.exists : !doc.exists || (version !== undefined && doc.version !== version);
+      const known = cur !== undefined && cur.hash === hash && cur.deleted === (change.data === null) && cur.time >= time && doc.version <= led.version;
       try {
+        const h = held(doc, cur, led.version);
+        if (change.data === null && doc.exists && h.time !== undefined && h.time !== "native" && h.time < time) {
+          // The forward bridge mirrored an older change after this delete: a
+          // missing document has no version to show that it was deleted
+          // later. Delete it again.
+          tx.delete(ref);
+        } else if (moved || known) {
+          await tx.check();
+          return deleted;
+        }
+        const entry: LedgerEntry = { path: change.path, time, origin: change.origin, hash, deleted: change.data === null };
+        // "" says that a tombstone is of a delete on Flyerbase, not in Firestore.
+        if (deleted !== undefined || change.data === null) entry.sourceDeleted = deleted ?? "";
+        tx.set(lref, entry as unknown as Data);
         await tx.commit();
-        return;
+        return deleted;
       } catch (err) {
         if (!(err instanceof FlyerbaseError) || !err.conflict || attempt >= 10) throw err;
         await new Promise((r) => setTimeout(r, Math.min(25 * 2 ** attempt, 1000) * Math.random()));

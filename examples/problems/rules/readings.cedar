@@ -79,7 +79,7 @@ forbid (
 )
 when {
   resource has person && resource.handin has author && resource.handin.author == resource.person &&
-  resource.problem.owner != resource.person
+  !(resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person)))
 };
 
 // A model has the same blind spots as others of its family, so the reader's is

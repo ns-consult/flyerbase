@@ -116,10 +116,37 @@ just that page once.
   its name, or as `FILE`, or in it if that is a directory. A file that is there
   already stays, unless you give `-overwrite`. The name is taken only once the
   download is whole, so a broken one leaves nothing behind.
+- `flyerbase storage get BUCKET FOLDER [DIRECTORY] -recursive` saves all files of a
+  folder and of the folders in it. See [Saving a folder](#saving-a-folder).
 - `flyerbase storage put BUCKET NAME FILE` uploads a file, in place of one that
   has the name. `-type` sets its type. Without it, the ending of `NAME` decides, or
   else that of `FILE`, or it is `application/octet-stream`.
 - `flyerbase storage delete BUCKET NAME` deletes one file, never a folder.
+
+### Saving a folder
+
+```sh
+$ flyerbase storage get uploads flyers backup -recursive
+backup/jazz.png  48213 bytes
+backup/fair.txt  there already
+flyers/2026/a.png  not saved: backup/2026/a.png is there already. With -overwrite the new file takes its place
+1 saved (48213 bytes), 1 there already, 1 not saved
+```
+
+`flyers/2026/a.png` goes to `backup/2026/a.png`. Without `DIRECTORY` the files go to one that
+is called like the folder, or like the bucket if the folder is `/`, which is the whole
+bucket. You get what you may read; if that is nothing, it says so.
+
+- `there already` is a file that is here with the same content. It isn't written again, and
+  isn't loaded if the store knows its MD5. So run the command again to get what is
+  missing.
+- `not saved` says why, and the others are saved all the same. The command then ends with an
+  error. This happens to a file that is here with other content: with `-overwrite` the new one
+  takes its place. It also happens where something here is in the way, such as a
+  directory with the file's name, or a link that leads out of `DIRECTORY`: nothing is
+  written outside of it, also with `-overwrite`.
+
+Each file takes its name only once it is whole, so you can stop the command at any time.
 
 ## Rules
 

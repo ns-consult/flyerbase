@@ -51,7 +51,10 @@ forbid (
   resource is Lock
 )
 when { resource.spec has writer && resource.spec.writer == principal }
-unless { resource.spec has against && resource.problem.owner == principal };
+unless {
+  principal is User && resource.spec has against &&
+  (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal)))
+};
 
 // The desk's own lock counts how many versions of the task's tests have been
 // attacked, this one included unless nobody attacks it any more.

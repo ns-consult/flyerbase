@@ -117,3 +117,22 @@ spec:
     - look-somebody-up-over-the-auth-api
     - copy-or-rename-a-file
     - give-a-download-its-name
+  - name: rules-as-in-firestore
+    title: Prove that your Firestore rules still decide the same
+    description: >-
+      Import your rules, see what doesn't translate, and compare every decision with Firestore's
+      own before you move any traffic (issue 1028).
+    tasks:
+    - import-rules-that-cut-text
+    - import-rules-with-a-value-that-may-be-missing
+    - import-rules-for-ids-made-of-fields
+    - compare-imported-rules-with-firestore
+    - record-what-firestore-decides
+    - import-rules-that-look-at-the-finished-write
+  - name: whole-transactions
+    title: Keep transactions whole while you move from Firebase
+    description: >-
+      Whoever reads on either side sees all of a change or nothing of it, also on the way back
+      (issue 1027).
+    tasks:
+    - see-what-was-written-together

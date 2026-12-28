@@ -114,6 +114,7 @@ function start(root) {
     return li;
   };
 
+  let said = "";
   // strip tells at the top of the page who is at work, or what moved last.
   const strip = (feed, agents, checks, beta) => {
     const names = new Set(agents.map((x) => x.who)).size, list = work.querySelector("[data-work-list]");
@@ -130,6 +131,10 @@ function start(root) {
       more.textContent = `and ${lines.length - LINES + 1} more`;
       lines.splice(LINES - 1, Infinity, more);
     }
+    // A link that is pressed or has the focus stays, unless there is something new to say.
+    const text = head + lines.map((li) => li.innerHTML).join("");
+    if (text === said) return;
+    said = text;
     work.querySelector("[data-work-say]").textContent = head;
     list.replaceChildren(...lines);
     list.hidden = !lines.length;
