@@ -28,6 +28,7 @@ const dataUsage = `usage: flyerbase data get [flags] <path>
        flyerbase data set [flags] <path> <fields>
        flyerbase data update [flags] <path> <fields>
        flyerbase data delete [flags] <path>
+       flyerbase data load [flags] <file>
        flyerbase data history [flags] <path>
 
   get     print a document's fields as JSON, such as those of posts/p1
@@ -41,6 +42,10 @@ const dataUsage = `usage: flyerbase data get [flags] <path>
   update  change these fields, each as a whole, and leave the others as they
           are. The document has to be there
   delete  delete a document. It has to be there
+  load    write the documents of a file, one per line, as list -json prints them,
+          or from the standard input, with - as the file. Many go in one
+          request. A document that is there already is replaced. If something goes
+          wrong, the error says from which line to go on
   history print what happened to a document, oldest first, one change per line:
           the version, the time, created, changed, deleted or erased, who it
           was, and the fields that are different since, with tabs between them.
@@ -53,14 +58,14 @@ They ask the Data API as whoever the token belongs to, so the rules decide what
 they print and change (docs/data-api.md#from-a-terminal). Only history doesn't: it
 is for whoever runs the project, and reads the commit log itself, over NATS.
 
-flags (history takes only -json of these):
+flags (history takes only -json of these, and load all but -json):
   -url URL          the Data API (default $FLYERBASE_DATA_URL, else
                     http://localhost:8080)
   -token-file FILE  the file with your token (default: the token in
                     $FLYERBASE_TOKEN; without one you aren't signed in)
   -refresh-token-file FILE   the file with your refresh token instead: the command
-                    gets its tokens with it, watch each next one in time, and
-                    writes a new refresh token to the file
+                    gets its tokens with it, watch and load each next one in
+                    time, and writes a new refresh token to the file
   -auth-url URL     the Auth API that gives them (default $FLYERBASE_AUTH_URL)
   -json             print what the API answers: each document with its path,
                     data, version, times and types, or what became of a change.
@@ -82,6 +87,14 @@ flags of set:
 flags of set, update and delete:
   -if-version N     change the document only if it is still at version N, or with
                     0 only if it isn't there
+
+flags of load:
+  -only-new         leave a document that is there already as it is, and count it
+                    as skipped
+  -from-line N      begin at this line, and don't look at those before it
+  -dry-run          write nothing and ask nobody: name every line that isn't a
+                    document, and print how many documents of each collection
+                    are in the file
 
 flags of list, and of watch with a collection:
   -where 'FIELD OP VALUE'       only the documents that match, such as
@@ -152,6 +165,15 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 		ch.ifVersion = strconv.FormatUint(v, 10)
 		return nil
 	})
+	load := dataLoad{from: 1}
+	fs.BoolVar(&load.onlyNew, "only-new", false, "")
+	fs.BoolVar(&load.dryRun, "dry-run", false, "")
+	fs.Func("from-line", "", func(s string) (err error) {
+		if load.from, err = strconv.Atoi(s); err != nil || load.from < 1 {
+			return errors.New("want the number of a line, from 1")
+		}
+		return nil
+	})
 	past := dataHistory{}
 	fs.StringVar(&past.nats, "nats", envOr("FLYERBASE_NATS_URL", nats.DefaultURL), "")
 	fs.StringVar(&past.scope.Project, "project", "demo", "")
@@ -192,6 +214,9 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 		past.path = pos[1]
 		return past.history(context.Background(), stdout, stderr, *asJSON)
 	}
+	if load.file = pos[1]; pos[0] == "load" && load.dryRun { // nor do they here
+		return load.check(stdout, stderr)
+	}
 	base, err := apiAddress("Data API", *addr)
 	if err != nil {
 		return err
@@ -199,12 +224,8 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 	var token string
 	var signIn *dataSignIn
 	switch {
-	case given["refresh-token-file"] && given["token-file"]:
-		return errors.New("-refresh-token-file and -token-file don't go together: give one of them")
 	case given["refresh-token-file"]:
 		signIn, err = newDataSignIn(*refreshFile, *authAddr, given["auth-url"])
-	case given["auth-url"]:
-		return errors.New("-auth-url goes with -refresh-token-file only")
 	case given["token-file"]:
 		token, err = apiToken(tokenFile)
 	default:
@@ -232,6 +253,8 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 			ch.fields = []byte(pos[2])
 		}
 		err = c.change(context.Background(), stdout, ch, *asJSON)
+	case "load":
+		err = c.load(stdout, load)
 	default:
 		q.Collection = pos[1]
 		var omitted []string
@@ -287,7 +310,7 @@ func withoutToken(err error, token string) error {
 var errDataUsage = errors.New("missing or wrong arguments")
 
 // dataAPICommands are the commands that ask the Data API.
-var dataAPICommands = []string{"get", "list", "watch", "set", "update", "delete"}
+var dataAPICommands = []string{"get", "list", "watch", "set", "update", "delete", "load"}
 
 // dataFlagsOf has the flags that aren't for every command.
 var dataFlagsOf = []struct {
@@ -298,6 +321,8 @@ var dataFlagsOf = []struct {
 	{"document", []string{"set"}}, {"type", []string{"set", "update"}},
 	{"file", []string{"set", "update"}}, {"if-version", []string{"set", "update", "delete"}},
 	{"url", dataAPICommands}, {"token-file", dataAPICommands}, {"refresh-token-file", dataAPICommands}, {"auth-url", dataAPICommands},
+	{"only-new", []string{"load"}}, {"from-line", []string{"load"}}, {"dry-run", []string{"load"}},
+	{"json", []string{"get", "list", "watch", "set", "update", "delete", "history"}},
 	{"nats", []string{"history"}}, {"project", []string{"history"}}, {"env", []string{"history"}}, {"database", []string{"history"}},
 	{"shards", []string{"history"}}, {"version", []string{"history"}},
 }
@@ -324,7 +349,7 @@ func dataArgs(pos []string, given map[string]bool) error {
 		case args > 2:
 			return fmt.Errorf("%s takes a path and one JSON object. A shell needs that in single quotes: '{\"title\": \"Hello\"}'", command)
 		}
-	case "get", "list", "watch", "delete", "history":
+	case "get", "list", "watch", "delete", "load", "history":
 		if args > 1 {
 			return errDataUsage
 		}
@@ -335,6 +360,12 @@ func dataArgs(pos []string, given map[string]bool) error {
 		if given[f.flag] && !slices.Contains(f.commands, command) {
 			return fmt.Errorf("-%s is for %s, and %s doesn't take it", f.flag, strings.Join(f.commands, ", "), command)
 		}
+	}
+	switch {
+	case given["refresh-token-file"] && given["token-file"]:
+		return errors.New("-refresh-token-file and -token-file don't go together: give one of them")
+	case given["auth-url"] && !given["refresh-token-file"]:
+		return errors.New("-auth-url goes with -refresh-token-file only")
 	}
 	return nil
 }
@@ -414,6 +445,7 @@ type dataClient struct {
 type dataRefused struct {
 	status  int
 	words   string
+	path    string // of the document that it is about, if the API says so
 	version string // that the document is at, if the API says so
 }
 
@@ -495,6 +527,7 @@ func (c dataClient) unreachable(err error) error {
 func refusal(res *http.Response) *dataRefused {
 	var said struct {
 		Error   string `json:"error"`
+		Path    any    `json:"path"`
 		Version any    `json:"version"`
 	}
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
@@ -502,7 +535,8 @@ func refusal(res *http.Response) *dataRefused {
 	if to := res.Header.Get("Location"); said.Error == "" && to != "" {
 		said.Error = "it points to " + to
 	}
-	return &dataRefused{status: res.StatusCode, words: said.Error, version: dataVersion(said.Version)}
+	path, _ := said.Path.(string)
+	return &dataRefused{status: res.StatusCode, words: said.Error, path: path, version: dataVersion(said.Version)}
 }
 
 // notRead says what a refusal means for what was asked for.
@@ -516,18 +550,26 @@ func notRead(err error, what string) error {
 // dataPath reads the path of a document, and returns it as people write it and
 // where the API has the document.
 func dataPath(s string) (path string, at []string, err error) {
-	path, at = strings.Trim(s, "/"), []string{"v1", "documents"}
-	segs := strings.Split(path, "/")
-	if slices.ContainsFunc(segs, func(s string) bool { return s == "" || s == "." || s == ".." }) {
+	path, segs, ok := documentPath(s)
+	if !ok {
 		return "", nil, fmt.Errorf("%q isn't the path of a document", path)
 	}
 	if len(segs)%2 != 0 {
 		return "", nil, fmt.Errorf("%s is a collection, not a document. To see its documents: flyerbase data list %[1]s", onOneLine(path))
 	}
+	at = []string{"v1", "documents"}
 	for _, s := range segs {
 		at = append(at, url.PathEscape(s))
 	}
 	return path, at, nil
+}
+
+// documentPath is a path as people write it, and its segments. It is one of a
+// document if their number is even.
+func documentPath(s string) (path string, segs []string, ok bool) {
+	path = strings.Trim(s, "/")
+	segs = strings.Split(path, "/")
+	return path, segs, !slices.ContainsFunc(segs, func(s string) bool { return s == "" || s == "." || s == ".." })
 }
 
 func (c dataClient) get(ctx context.Context, w io.Writer, path string, whole bool) error {
