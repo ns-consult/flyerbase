@@ -27,7 +27,7 @@ export async function startEmulator(): Promise<Emulator> {
     "-rules",
     path.join(pkg, "test/rules"),
     "-types",
-    "items=Item,others=Item,_mirror=MirrorEntry,_mirror_conflicts=MirrorConflict,_mirror_backfill=MirrorBackfill,_mirror_parity=MirrorParity,_mirror_origins=MirrorOrigin,_mirror_events=MirrorEvent",
+    "items=Item,others=Item,_mirror=MirrorEntry,_mirror_conflicts=MirrorConflict,_mirror_backfill=MirrorBackfill,_mirror_parity=MirrorParity,_mirror_origins=MirrorOrigin,_mirror_events=MirrorEvent,_mirror_objects=MirrorObject",
   ];
   const child: ChildProcess = bin
     ? spawn(bin, args, { stdio: ["ignore", "pipe", "inherit"] })

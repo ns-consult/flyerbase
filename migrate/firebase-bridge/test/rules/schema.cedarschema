@@ -66,6 +66,17 @@ entity MirrorEvent in [Collection] = {
   at?: String,
 };
 
+// What a mirrored object was in Cloud Storage, _mirror_objects/{hash}. The
+// metadata's entries are the app's own.
+entity MirrorObject in [Collection] = {
+  bucket?: String,
+  name?: String,
+  size?: Long,
+  md5Hash?: String,
+  contentType?: String,
+  omitted?: Set<String>,
+};
+
 // The backfill's cursor, _mirror_backfill/{name}.
 type BackfillCounts = { applied: Long, duplicate: Long, conflict: Long, echo: Long };
 entity MirrorBackfill in [Collection] = {
@@ -120,11 +131,11 @@ type RequestContext = {
 
 action get, list appliesTo {
   principal: [User, Workload, Guest],
-  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill, MirrorParity, MirrorOrigin, MirrorEvent],
+  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill, MirrorParity, MirrorOrigin, MirrorEvent, MirrorObject],
   context: RequestContext,
 };
 action create, update, delete appliesTo {
   principal: [User, Workload],
-  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill, MirrorParity, MirrorOrigin, MirrorEvent],
+  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill, MirrorParity, MirrorOrigin, MirrorEvent, MirrorObject],
   context: RequestContext,
 };

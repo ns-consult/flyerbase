@@ -32,7 +32,9 @@ const objects = mirrorObjects({
       storage: new StorageClient({ url: process.env.FLYERBASE_STORAGE_URL!, token }),
       source: getStorage().bucket(),
       bucket: "uploads",
+      metadata: { keys: ["workflow"] }, // custom metadata the app needs
     }),
 });
 export const mirrorUploads = objects.finalized;
 export const mirrorUploadDeletes = objects.deleted;
+export const mirrorUploadMetadata = objects.metadataUpdated;
