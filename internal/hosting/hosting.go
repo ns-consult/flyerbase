@@ -405,12 +405,19 @@ func (e Env) Rollback(ctx context.Context, site, channel, release string, o even
 		if cur, err = e.Current(ctx, site, channel); err != nil {
 			return nil, err
 		}
-		if cur.PreviousRelease == "" {
-			return nil, fmt.Errorf("%w: %s/%s has no earlier release", ErrNotFound, site, channel)
+		if release, err = cur.earlier(); err != nil {
+			return nil, err
 		}
-		release = cur.PreviousRelease
 	}
 	return e.move(ctx, site, channel, release, o, release, cur, nil)
+}
+
+// earlier is the release that a rollback goes back to if none is named.
+func (p *Pointer) earlier() (string, error) {
+	if p.PreviousRelease == "" {
+		return "", fmt.Errorf("%w: %s/%s has no earlier release", ErrNotFound, p.Site, p.Channel)
+	}
+	return p.PreviousRelease, nil
 }
 
 // move points channel at release. from is what the caller took the channel to

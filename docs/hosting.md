@@ -265,6 +265,7 @@ flyerbase hosting deploy www ./dist -config firebase.json   # upload, point live
 flyerbase hosting deploy www ./dist -channel pr-12          # a preview channel
 flyerbase hosting deploy www ./dist -channel pr-12 -expires 7d   # one that ends by itself
 flyerbase hosting release www live 3f9c0a1d2b4e5f60         # promote a release
+flyerbase hosting diff www live                             # what would a rollback change?
 flyerbase hosting rollback www live                         # back to the previous release
 flyerbase hosting remove www pr-12                          # take a preview down
 flyerbase hosting channels www
@@ -302,6 +303,29 @@ Nothing was deployed.
 - `-json` prints one object with `site`, `channel`, `release` (left out if the
   channel serves nothing), the lists `new`, `changed`, `gone` and `rules`, and
   the number `unchanged`.
+
+### What a rollback would change
+
+`diff` says the same of a rollback before you do it, and changes nothing either. It
+compares the release that the channel serves now with the one that `rollback` would
+go back to, or with any stored release that you name:
+
+```sh
+flyerbase hosting diff www live
+flyerbase hosting diff www live 3f9c0a1d2b4e5f60
+```
+
+```text
+www/live release 3f9c0a1d2b4e5f60 compared with release 7a38238c09da4210:
+new file: /summer.html
+changed file: /index.html
+gone file: /winter.html
+unchanged files: 2
+```
+
+A new file is one that would be back, and a gone one is only in the release that the
+channel serves now. With `-json` there is one more key, `to`, with the release that it
+would go to. A channel without an earlier release, or a release that isn't stored, is an error.
 
 ## Trying a site on your own computer
 
