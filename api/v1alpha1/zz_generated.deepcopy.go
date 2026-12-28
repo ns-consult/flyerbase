@@ -136,6 +136,11 @@ func (in *CompiledTrigger) DeepCopyInto(out *CompiledTrigger) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.Fields != nil {
+		in, out := &in.Fields, &out.Fields
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.Schedule != nil {
 		in, out := &in.Schedule, &out.Schedule
 		*out = new(ScheduleTrigger)
@@ -417,6 +422,11 @@ func (in *DocumentTrigger) DeepCopyInto(out *DocumentTrigger) {
 	if in.On != nil {
 		in, out := &in.On, &out.On
 		*out = make([]DocumentOp, len(*in))
+		copy(*out, *in)
+	}
+	if in.Fields != nil {
+		in, out := &in.Fields, &out.Fields
+		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
 }
