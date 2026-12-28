@@ -89,8 +89,8 @@ func limited(tokens int64) problem { return problem{budget: tokens, budgetPer: l
 
 const (
 	// overFor is for how long the desk goes by what it read of an agent that is over its
-	// limit. Such an agent asks again and again, and time alone can only take from that,
-	// until what it was at has ended.
+	// limit and has ended enough to say when it has room again. Such an agent asks again and
+	// again, and time alone can only take from what it took.
 	overFor = 5 * time.Minute
 	// shownFor is for how long the devices' page shows what the desk read.
 	shownFor = time.Minute
@@ -142,8 +142,8 @@ func (d *Desk) allows(ctx context.Context, c Caller, now time.Time) error {
 		return nil
 	}
 	if u, ok := d.used.get(c.Person, now, overFor); ok {
-		if err := overLimit(c, most, u.costs[c.Agent], now); err != nil {
-			return err
+		if costs := u.costs[c.Agent]; !limited(most).freeAt(costs, now).IsZero() {
+			return overLimit(c, most, costs, now)
 		}
 	}
 	u, err := d.usedOf(ctx, c.Person, now)

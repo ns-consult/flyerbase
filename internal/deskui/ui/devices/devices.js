@@ -8,7 +8,7 @@ const LATELY = 24 * 3600000;
 
 // have is what the desk last said, or null. sure is the device whose removal is asked about.
 // limiting is the device whose limit is being changed, and typed what stands in its box.
-let have = null, sure = "", limiting = "", typed = "", busy = false, done = "", failed = "", timer = 0;
+let have = null, sure = "", limiting = "", typed = "", wrong = "", busy = false, done = "", failed = "", timer = 0;
 
 const keyOf = (d) => d.id || "all:" + d.client;
 const usedLately = (d) => (d.doing || []).length > 0 || Date.now() - new Date(d.lastUsedAt) < LATELY;
@@ -77,10 +77,10 @@ function usageBox(d) {
   if (!u) return null;
   const key = keyOf(d), who = d.shares ? `all your ${d.client} together` : "", over = u.limit > 0 && u.took >= u.limit;
   const untold = u.untold ? `${u.untold} piece${u.untold === 1 ? "" : "s"} of work didn't say what ${u.untold === 1 ? "it" : "they"} took, and ${u.untold === 1 ? "isn't" : "aren't"} counted.` : "";
-  const bar = el("span", { class: over ? "b-over" : "b-spent" });
+  const bar = el("span", { class: over ? "b-over" : "b-used" });
   bar.style.width = u.limit ? Math.min(100, 100 * u.took / u.limit) + "%" : "0";
   const line = `${tok(u.took)}${u.limit ? " of " + tok(u.limit) : ""} tokens in the last 24 hours` + (who ? ", " + who : "");
-  const open = () => { limiting = key; typed = u.limit ? String(u.limit) : ""; sure = done = failed = ""; redraw(render);
+  const open = () => { limiting = key; typed = u.limit ? u.limit.toLocaleString("en-US") : ""; wrong = sure = done = failed = ""; redraw(render);
     const box = document.querySelector(".uselimit input"); if (box) box.focus(); };
   const shut = () => { limiting = ""; failed = ""; redraw(render); };
   return el("div", { class: "usage" },
@@ -92,10 +92,12 @@ function usageBox(d) {
     untold ? el("div", { class: "muted", text: untold }) : null,
     limiting === key ? el("form", { class: "uselimit", onsubmit: (e) => { e.preventDefault();
       const n = tokensIn(typed);
-      if (!n) { failed = "Type a number of tokens, such as 500k or 2M."; redraw(render); return; }
+      wrong = n ? "" : "Type a number of tokens up to 1,000M, such as 500k or 2M.";
+      if (!n) { redraw(render); return; }
       setLimit(d, n); } },
       el("label", {}, `Tokens in any 24 hours${who ? ", for " + who : ""}`,
-        el("input", { type: "text", "data-keep": "tokens:" + key, autocomplete: "off", placeholder: "Such as 2M", value: typed, disabled: busy, oninput: (e) => { typed = e.target.value; } })),
+        el("input", { type: "text", "data-keep": "tokens:" + key, autocomplete: "off", placeholder: "Such as 2M", value: typed, disabled: busy, "aria-invalid": wrong ? "true" : null, oninput: (e) => { typed = e.target.value; } })),
+      wrong ? el("div", { class: "warnline", role: "alert", text: wrong }) : null,
       el("div", { class: "chips" },
         el("button", { class: "btn pri", type: "submit", "data-keep": "set:" + key, disabled: busy, text: "Set" }),
         u.limit ? el("button", { class: "btn", type: "button", "data-keep": "none:" + key, disabled: busy, text: "No limit", onclick: () => setLimit(d, 0) }) : null,
