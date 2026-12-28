@@ -78,7 +78,7 @@ service cloud.firestore {
     match /a/{id} {
       allow read: if resource.data.name.lower() == 'x';
       allow write: if request.auth != null && resource.data.score > 1.5;
-      allow delete: if request.auth.uid == 'x' || getAfter(/databases/$(database)/documents/a/$(id)).data.ok;
+      allow delete: if request.auth.uid == 'x' || hashing.md5(resource.data.name) == 'x';
     }
   }
 }
