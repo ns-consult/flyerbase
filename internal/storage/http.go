@@ -156,12 +156,39 @@ func (a *API) get(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	u, exp, err := a.SignedURL(r.Context(), p, r.PathValue("bucket"), r.PathValue("name"))
+	q, qerr := url.ParseQuery(r.URL.RawQuery)
+	hasDownload := q.Has("download")
+	if !hasDownload && qerr != nil {
+		for part := range strings.SplitSeq(r.URL.RawQuery, "&") {
+			k, _, _ := strings.Cut(part, "=")
+			if k == "download" {
+				hasDownload = true
+				break
+			}
+			if uk, uerr := url.QueryUnescape(k); uerr == nil && uk == "download" {
+				hasDownload = true
+				break
+			}
+		}
+	}
+	if hasDownload && qerr != nil {
+		fail(w, fmt.Errorf("%w: query: %w", ErrBadInput, qerr))
+		return
+	}
+	var (
+		u   string
+		exp time.Time
+	)
+	if hasDownload {
+		u, exp, err = a.SignedDownloadURL(r.Context(), p, r.PathValue("bucket"), r.PathValue("name"), q.Get("download"))
+	} else {
+		u, exp, err = a.SignedURL(r.Context(), p, r.PathValue("bucket"), r.PathValue("name"))
+	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	if r.URL.Query().Get("alt") == "url" {
+	if q.Get("alt") == "url" {
 		reply(w, http.StatusOK, map[string]string{"url": u, "expiresAt": exp.UTC().Format(time.RFC3339)})
 		return
 	}

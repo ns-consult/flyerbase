@@ -76,6 +76,12 @@ type Copier interface {
 	Copy(ctx context.Context, srcKey, dstKey, contentType, generation string) error
 }
 
+// DispositionSigner is a store that can sign a GET URL with a
+// response-content-disposition query parameter.
+type DispositionSigner interface {
+	SignGetWithDisposition(ctx context.Context, key string, ttl time.Duration, contentDisposition string) (string, error)
+}
+
 // generationKey is the user metadata key of the generation.
 const generationKey = "fb-generation"
 
@@ -318,8 +324,16 @@ func (s *S3) ListPage(ctx context.Context, prefix, startAfter string, limit int)
 
 // SignGet implements Blobs.
 func (s *S3) SignGet(ctx context.Context, key string, ttl time.Duration) (string, error) {
-	req, err := s.signer.PresignGetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key},
-		s3.WithPresignExpires(ttl))
+	return s.SignGetWithDisposition(ctx, key, ttl, "")
+}
+
+// SignGetWithDisposition implements DispositionSigner.
+func (s *S3) SignGetWithDisposition(ctx context.Context, key string, ttl time.Duration, contentDisposition string) (string, error) {
+	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: &key}
+	if contentDisposition != "" {
+		in.ResponseContentDisposition = aws.String(contentDisposition)
+	}
+	req, err := s.signer.PresignGetObject(ctx, in, s3.WithPresignExpires(ttl))
 	if err != nil {
 		return "", fmt.Errorf("sign: %w", err)
 	}
