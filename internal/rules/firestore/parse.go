@@ -116,6 +116,13 @@ type (
 		X     Expr
 		Index Expr
 	}
+	// Slice is X[Lo:Hi], a range of a text or a list. Lo or Hi is nil when
+	// it is left out, as in x[:3] or x[1:].
+	Slice struct {
+		L      int
+		X      Expr
+		Lo, Hi Expr
+	}
 	// Call is Fn(Args).
 	Call struct {
 		L    int
@@ -159,6 +166,7 @@ func (e *ListLit) line() int { return e.L }
 func (e *MapLit) line() int  { return e.L }
 func (e *Member) line() int  { return e.L }
 func (e *Index) line() int   { return e.L }
+func (e *Slice) line() int   { return e.L }
 func (e *Call) line() int    { return e.L }
 func (e *Unary) line() int   { return e.L }
 func (e *Binary) line() int  { return e.L }
@@ -572,9 +580,24 @@ func (p *parser) postfix(x Expr) Expr {
 		case p.is("["):
 			l := p.tok.line
 			p.next()
-			i := p.expr()
+			var lo Expr
+			if !p.is(":") {
+				lo = p.expr()
+			}
+			if !p.accept(":") {
+				p.expect("]")
+				x = &Index{L: l, X: x, Index: lo}
+				continue
+			}
+			var hi Expr
+			if !p.is("]") && !p.is(":") {
+				hi = p.expr()
+			}
+			if p.is(":") {
+				p.fail("a range is [start:end], without a step")
+			}
 			p.expect("]")
-			x = &Index{L: l, X: x, Index: i}
+			x = &Slice{L: l, X: x, Lo: lo, Hi: hi}
 		case p.is("("):
 			l := p.tok.line
 			p.next()
