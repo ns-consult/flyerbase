@@ -270,6 +270,24 @@ sends nothing then. What the devices do with the two:
 | Apple's devices | show the picture only if the app has a notification service extension that loads it from the `image` in the payload | the newer message replaces one that still waits, and one that is shown already |
 | Browsers | your service worker gets it as `notification.image` and passes it to `showNotification`; not every browser shows it | the newer message replaces one that still waits; one that is shown already stays, unless your service worker gives both the same `tag` |
 
+A `Link` opens a page when somebody taps the message:
+
+```go
+id, err := db.SendMessage(ctx, flyerbase.Message{
+    User:  "alice",
+    Title: "Jazz night",
+    Body:  "Friday 8 pm",
+    Link:  "https://example.com/events/abc",
+})
+```
+
+- `Link` is a full `https` address of at most 2,048 bytes. The message needs a
+  `Title` or a `Body` beside it, and no `link` of its own in `Data`.
+  `SendMessage` refuses anything else and sends nothing.
+- Browsers that get the message through FCM open the page by themselves. In your
+  app and with Web Push,
+  [a few lines of code](messaging.md#open-a-page-on-a-tap) open it.
+
 [How each push service gets them](messaging.md#web-push) is in the Messaging API's
 page.
 
