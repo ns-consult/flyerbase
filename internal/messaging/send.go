@@ -10,8 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/event"
 )
 
@@ -166,9 +168,23 @@ const (
 	// storeWait is how long a worker that is told to stop still takes to store
 	// what became of a device.
 	storeWait = 5 * time.Second
+	// pushWait is how long the push services still have to answer for the
+	// devices that a worker is at when it is told to stop. A device whose
+	// answer it doesn't wait for gets the message from the next worker again.
+	pushWait = 2 * time.Second
+	// pullWait is how long NATS may hold a worker's request for the next send,
+	// and so how long a worker without one takes to stop.
+	pullWait = 250 * time.Millisecond
+	// backWait is how long NATS keeps a send that a worker hands back. The
+	// others that are told to stop with it have no request open any more by
+	// then. They would only hand it back again, and each time uses up one of
+	// its maxDeliver.
+	backWait = 2 * pullWait
 )
 
-// Run consumes sends until ctx ends.
+// Run consumes sends until ctx ends. It takes no other send then, and hands
+// back the one that it isn't through with, so that another worker goes on with
+// it soon.
 func (w *Worker) Run(ctx context.Context) error {
 	c, err := w.Env.JS.CreateOrUpdateConsumer(ctx, w.Env.MessagesStream(), jetstream.ConsumerConfig{
 		Durable:       Consumer,
@@ -180,23 +196,24 @@ func (w *Worker) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// One at a time: a send that waits here behind a slow one would be given
-	// to another worker as well, or lie there after this one has stopped.
-	it, err := c.Messages(jetstream.PullMaxMessages(1))
-	if err != nil {
-		return err
-	}
-	go func() {
-		<-ctx.Done()
-		it.Stop()
-	}()
-	for {
-		m, err := it.Next()
+	// The program may end right after this, and NATS has to know by then which
+	// send is handed back.
+	defer func() { _ = w.Env.JS.Conn().FlushTimeout(storeWait) }()
+	for ctx.Err() == nil {
+		// One at a time: a send that waits here behind a slow one would be given
+		// to another worker as well. And NATS always gets to answer, also once
+		// ctx has ended: if it gives this worker a send that nobody sees or hands
+		// back, that one lies there for ackWait.
+		m, err := c.Next(jetstream.FetchMaxWait(pullWait))
+		if errors.Is(err, nats.ErrTimeout) {
+			continue
+		}
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, jetstream.ErrMsgIteratorClosed) {
-				return ctx.Err()
-			}
 			return err
+		}
+		if ctx.Err() != nil {
+			_ = m.NakWithDelay(backWait)
+			break
 		}
 		var ev event.Event
 		var msg Message
@@ -209,8 +226,8 @@ func (w *Worker) Run(ctx context.Context) error {
 		err = w.Deliver(ctx, ev.ID, msg)
 		done()
 		if err != nil && ctx.Err() != nil {
-			_ = m.Nak() // for another worker, at once
-			return ctx.Err()
+			_ = m.NakWithDelay(backWait)
+			break
 		}
 		if err != nil {
 			slog.Error("messaging: send", "message", ev.ID, "err", err)
@@ -219,6 +236,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 		_ = m.Ack()
 	}
+	return ctx.Err()
 }
 
 // keep tells NATS that a worker is at m until done is called, so that a
@@ -244,7 +262,8 @@ func keep(m jetstream.Msg) (done func()) {
 // yet, publishing one per device, and then publishes that the message is
 // finished. A finished message is left alone. It returns an error when it
 // isn't through with the message, so the send is retried: the devices can't be
-// resolved, something can't be stored, or ctx ended.
+// resolved, something can't be stored, or ctx ended. Once ctx has ended it
+// begins with no other device, and gives those that it is at pushWait more.
 func (w *Worker) Deliver(ctx context.Context, messageID string, m Message) error {
 	last, seq, err := w.Env.progress(ctx, messageID)
 	if err != nil {
@@ -278,20 +297,23 @@ func (w *Worker) Deliver(ctx context.Context, messageID string, m Message) error
 	if conc <= 0 {
 		conc = 16
 	}
+	push, cancel := drain.Context(ctx, pushWait)
+	defer cancel()
 	sem := make(chan struct{}, conc)
 	var (
 		wg     sync.WaitGroup
 		mu     sync.Mutex
 		failed error
+		left   bool // for the next worker, since ctx has ended
 	)
 	for _, id := range ids {
 		sem <- struct{}{}
-		if ctx.Err() != nil {
+		if left = ctx.Err() != nil; left {
 			break
 		}
 		wg.Go(func() {
 			defer func() { <-sem }()
-			ok, err := w.deliverOne(ctx, messageID, id, m)
+			ok, err := w.deliverOne(ctx, push, messageID, id, m)
 			mu.Lock()
 			defer mu.Unlock()
 			if ok {
@@ -303,12 +325,16 @@ func (w *Worker) Deliver(ctx context.Context, messageID string, m Message) error
 		})
 	}
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	if failed != nil {
 		return failed
 	}
+	if left {
+		return ctx.Err()
+	}
+	// All devices are through, so nobody has to go on with the message, also if
+	// ctx has ended since.
+	ctx, stored := context.WithTimeout(context.WithoutCancel(ctx), storeWait)
+	defer stored()
 	devices := len(through)
 	ev, err := w.Env.newEvent(w.Env.ProgressSubject(messageID), event.MessageProgressed, w.origin(), Progress{MessageID: messageID, Finished: true, Devices: &devices})
 	if err != nil {
@@ -325,7 +351,9 @@ func (w *Worker) origin() event.Origin {
 // deliverOne delivers to one device and stores its receipt. It reports
 // whether the device has one now: a device that is no longer registered gets
 // none, and that is no error. An error means that the device needs another try.
-func (w *Worker) deliverOne(ctx context.Context, messageID, tokenID string, m Message) (bool, error) {
+// The push service has until the end of push to answer, and is asked for the
+// first time or once more only while ctx goes on.
+func (w *Worker) deliverOne(ctx, push context.Context, messageID, tokenID string, m Message) (bool, error) {
 	o := w.origin()
 	rc := Receipt{MessageID: messageID, TokenID: tokenID}
 	reg, err := w.Env.Token(ctx, tokenID)
@@ -335,7 +363,7 @@ func (w *Worker) deliverOne(ctx context.Context, messageID, tokenID string, m Me
 		return false, nil
 	case err == nil:
 		rc.Provider, rc.UID = reg.Provider, reg.UID
-		err = w.attempt(ctx, &rc, Delivery{MessageID: messageID, Token: *reg, Message: m})
+		err = w.attempt(ctx, push, &rc, Delivery{MessageID: messageID, Token: *reg, Message: m})
 		var perm Permanent
 		if err != nil && ctx.Err() != nil && !errors.Is(err, ErrUnregistered) && !errors.As(err, &perm) {
 			return false, ctx.Err() // told to stop, not through with the device
@@ -363,7 +391,7 @@ func (w *Worker) deliverOne(ctx context.Context, messageID, tokenID string, m Me
 	return true, nil
 }
 
-func (w *Worker) attempt(ctx context.Context, rc *Receipt, d Delivery) error {
+func (w *Worker) attempt(ctx, push context.Context, rc *Receipt, d Delivery) error {
 	p := w.Providers[d.Token.Provider]
 	if p == nil {
 		return fmt.Errorf("no %s provider is configured", d.Token.Provider)
@@ -379,10 +407,13 @@ func (w *Worker) attempt(ctx context.Context, rc *Receipt, d Delivery) error {
 	var err error
 	for rc.Attempts < attempts {
 		rc.Attempts++
-		err = p.Send(ctx, d)
+		err = p.Send(push, d)
 		var perm Permanent
 		if err == nil || errors.Is(err, ErrUnregistered) || errors.As(err, &perm) {
 			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if rc.Attempts < attempts {
 			select {
