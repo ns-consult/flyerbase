@@ -67,6 +67,7 @@ func run() error {
 	fsGRPC := flag.String("firestore", "", "also serve the Firestore-compatible endpoint (gRPC) at this address, e.g. 127.0.0.1:8080, in emulator mode (docs/firestore-api.md)")
 	fsHTTP := flag.String("firestore-http", "", "with -firestore, also serve its REST and WebChannel side at this address, for the web SDK")
 	checkOpenAPI := flag.Bool("check-openapi", false, "check every Data API exchange against docs/schemas/openapi/data-api.openapi.json and list mismatches at GET "+mismatchesPath+" (SDK tests)")
+	natsAddr := flag.String("nats", "", "address of the log's NATS server, for commands that read the log, e.g. 127.0.0.1:4222; the host is 127.0.0.1, localhost or [::1] (default: a free port of 127.0.0.1)")
 	flag.Parse()
 	if *rulesDir == "" {
 		return errors.New("set -rules to a ruleset directory (for a start, examples/quickstart/rules)")
@@ -85,6 +86,12 @@ func run() error {
 		}
 		types[k] = v
 	}
+	// First of all, so that nothing is left behind if somebody has the address.
+	logAt, err := listenNATS(*natsAddr)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = logAt.Close() }()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -97,7 +104,7 @@ func run() error {
 		defer func() { _ = os.RemoveAll(d) }()
 		dir = d
 	}
-	ns, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: dir, NoSigs: true, NoLog: true})
+	ns, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: logAt.port(), DontListen: true, JetStream: true, StoreDir: dir, NoSigs: true, NoLog: true})
 	if err != nil {
 		return err
 	}
@@ -106,7 +113,8 @@ func run() error {
 		return errors.New("nats server not ready")
 	}
 	defer ns.Shutdown()
-	nc, err := nats.Connect(ns.ClientURL())
+	go logAt.serve(ns)
+	nc, err := nats.Connect("", nats.InProcessServer(ns))
 	if err != nil {
 		return err
 	}
@@ -232,9 +240,12 @@ func run() error {
 	} else if *fsHTTP != "" {
 		return errors.New("-firestore-http needs -firestore")
 	}
-	// The first line on stdout is the URL, for test harnesses.
-	fmt.Printf("http://%s\n", ln.Addr())
-	slog.Info("flyerbase emulator", "url", "http://"+ln.Addr().String(), "stream", scope.Stream(), "shards", *shards, "log", dir)
+	// The first line on stdout is the URL, for test harnesses. The others are for
+	// commands that read the log themselves. The project has a line of its own: a #
+	// that is pasted into zsh begins no comment.
+	fmt.Printf("http://%s\nexport FLYERBASE_NATS_URL=%s\nflyerbase commands also take: -project %s -env %s\n",
+		ln.Addr(), logAt.url(), *project, *env)
+	slog.Info("flyerbase emulator", "url", "http://"+ln.Addr().String(), "nats", logAt.url(), "stream", scope.Stream(), "shards", *shards, "log", dir)
 	return drain.ServeListener(ctx, srv, ln, 5*time.Second)
 }
 
