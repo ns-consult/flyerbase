@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -108,16 +109,20 @@ func run() error {
 	if err := me.Ensure(ctx); err != nil {
 		return fmt.Errorf("messaging streams: %w", err)
 	}
-	for range max(*workers, 0) {
+	// The workers are told to stop as soon as the program is, and it waits for
+	// them as it does for the requests, so that they can hand back what they
+	// aren't through with.
+	deliver := func() {
 		w := &messaging.Worker{Env: me, Providers: providers}
-		go func() {
-			for ctx.Err() == nil {
-				if err := w.Run(ctx); err != nil && ctx.Err() == nil {
-					slog.Error("messaging worker stopped; restarting", "err", err)
-					time.Sleep(2 * time.Second)
+		for told.Err() == nil {
+			if err := w.Run(told); err != nil && told.Err() == nil {
+				slog.Error("messaging worker stopped; restarting", "err", err)
+				select {
+				case <-time.After(2 * time.Second):
+				case <-told.Done():
 				}
 			}
-		}()
+		}
 	}
 
 	api := &messaging.API{Env: me, Rules: &rules.Client{BaseURL: *rulesURL}, Source: source, TrustPayloadHeader: *trustHeader}
@@ -147,7 +152,7 @@ func run() error {
 	}
 	slog.Info("listening", "addr", *addr, "providers", names, "workers", *workers)
 	defer cancel() // first of the defers, so that nothing holds up the others
-	return drain.Serve(told, srv, grace)
+	return drain.Serve(told, srv, grace, slices.Repeat([]func(){deliver}, max(*workers, 0))...)
 }
 
 // buildProviders configures each provider whose flags are set.
