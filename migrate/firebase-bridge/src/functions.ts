@@ -6,9 +6,9 @@ import { logger } from "firebase-functions";
 import { onDocumentWrittenWithAuthContext, type DocumentOptions } from "firebase-functions/v2/firestore";
 import { onObjectDeleted, onObjectFinalized, type StorageEvent, type StorageOptions } from "firebase-functions/v2/storage";
 import { changeFromEvent, type WrittenEventLike } from "./firestore.js";
-import { groupCollection, groupOf, type GroupOptions, type GroupSource } from "./groups.js";
+import { applyGroup, groupCollection, type GroupOptions, type GroupSource } from "./groups.js";
 import type { StorageMirror, StorageOutcome } from "./storage.js";
-import type { Mirror, Outcome } from "./mirror.js";
+import { GroupTooLargeError, type Mirror, type Outcome } from "./mirror.js";
 
 export interface MirrorDocumentsOptions {
   /** The mirror to apply changes with; build it once per instance. */
@@ -45,13 +45,19 @@ export function mirrorDocuments(pattern: string, opts: MirrorDocumentsOptions) {
       logger.info("mirrored", { path: change.path, outcome, version, origin: change.origin });
       return outcome;
     }
-    const { group, changes } = await groupOf(source, change, { include: opts.include });
-    const results = await get().applyAll(changes);
-    logger.info("mirrored", {
-      path: change.path, outcome: results[0].outcome, version: results[0].version, origin: change.origin,
-      ...(group ? { group: group.id, members: changes.length, size: group.paths.length } : {}),
-    });
-    return results[0].outcome;
+    try {
+      const { group, results } = await applyGroup(source, get(), change, { include: opts.include });
+      logger.info("mirrored", {
+        path: change.path, outcome: results[0].outcome, version: results[0].version, origin: change.origin,
+        ...(group ? { group: group.id, members: results.length, size: group.paths.length } : {}),
+      });
+      return results[0].outcome;
+    } catch (e) {
+      if (!(e instanceof GroupTooLargeError)) throw e;
+      // Delivering it again can't help, and the group is on record for replayGroup.
+      logger.error("group not mirrored", { path: change.path, group: e.group, members: e.paths.length, limit: e.limit, required: e.required, error: e.message });
+      return "blocked";
+    }
   });
 }
 

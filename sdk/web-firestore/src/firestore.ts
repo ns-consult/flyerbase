@@ -44,7 +44,7 @@ import {
   type QuerySnapshot as FsQuerySnap,
   type Transaction as FsTx,
 } from "firebase/firestore";
-import { FlyerbaseError, newId, parseFieldPath } from "@flyerbase/web";
+import { FlyerbaseError, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, FilterShape } from "@flyerbase/web";
 import type {
   Batch,
@@ -78,9 +78,15 @@ export interface FirestoreAdapterOptions {
    * Firebase bridge mirrors them as one Flyerbase transaction. Turn it on
    * for slices whose reads move before their writes (stage 5). The
    * project's Security Rules must let clients create those documents.
+   *
+   * A commit that changes more than maxGroupMembers documents is refused
+   * with status 400 before anything is written: Firestore would take it, and
+   * the bridge could not mirror it whole. With include, only the documents
+   * it returns true for count: those of the slices that are mirrored, as in
+   * the bridge's own include.
    * Default false.
    */
-  recordGroups?: boolean;
+  recordGroups?: boolean | { include?: (path: string) => boolean };
 }
 
 /** Where manifests go; the bridge's groupCollection. */
@@ -88,15 +94,26 @@ export const groupCollection = "_mirror_txn";
 const groupTTLms = 7 * 24 * 3600 * 1000;
 
 /**
+ * The most mirrored documents one commit may change with recordGroups: 250.
+ * The bridge reads and writes each one with an entry in its ledger, in one
+ * Flyerbase transaction.
+ */
+export const maxGroupMembers = Math.floor(Math.min(transactionLimits.reads, transactionLimits.writes) / 2);
+
+/**
  * The manifest of a commit, in the format the bridge's groupManifest
  * writes: every path changed, the ones deleted, a server timestamp near
  * the commit time and an expiry for a TTL policy. Undefined for fewer than
  * two documents.
  */
-function manifest(ops: { path: string; deleted: boolean }[]): DocumentData | undefined {
+function manifest(ops: { path: string; deleted: boolean }[], include?: (path: string) => boolean): DocumentData | undefined {
   const last = new Map<string, boolean>();
   for (const o of ops) last.set(o.path, o.deleted);
   if (last.size < 2) return undefined;
+  const members = [...last.keys()].filter((p) => include?.(p) ?? true).length;
+  if (members > maxGroupMembers) {
+    throw new FlyerbaseError(400, `this commit changes ${members} mirrored documents, and at most ${maxGroupMembers} can be mirrored as one: commit fewer at once`);
+  }
   return {
     paths: [...last.keys()],
     deletes: [...last].filter(([, d]) => d).map(([p]) => p),
@@ -227,13 +244,13 @@ class Adapter implements DataStore {
     readonly firestore: Firestore,
     readonly from: (path: string, data: DocumentData) => Data,
     readonly to: (path: string, data: Data) => DocumentData,
-    readonly recordGroups: boolean,
+    readonly recordGroups: boolean | { include?: (path: string) => boolean },
   ) {}
 
   /** Adds the commit's manifest to w, when groups are recorded and it changes two or more documents. */
   record(w: Writer, ops: { path: string; deleted: boolean }[]): void {
     if (!this.recordGroups) return;
-    const m = manifest(ops);
+    const m = manifest(ops, this.recordGroups === true ? undefined : this.recordGroups.include);
     if (m) w.set(fsDoc(fsCollection(this.firestore, groupCollection)), m);
   }
 
@@ -541,10 +558,10 @@ class FsBatch implements Batch {
     const acks = this.ops.map((o) => ({ path: o.ref.path, version: o.kind === "delete" ? 0 : 1 }));
     const written = this.ops.map((o) => ({ path: o.ref.path, deleted: o.kind === "delete" }));
     if (!this.ops.some((o) => o.kind === "create")) {
-      const b = writeBatch(this.a.firestore);
-      for (const o of this.ops) apply(this.a, b, o);
-      this.a.record(b, written);
       return wrap(async () => {
+        const b = writeBatch(this.a.firestore);
+        for (const o of this.ops) apply(this.a, b, o);
+        this.a.record(b, written);
         await b.commit();
         return acks;
       });

@@ -31,6 +31,13 @@ entity MirrorConflict in [Collection] = {
   deleted?: Bool,
   heldTime?: String,
   heldHash?: String,
+  // A group that could not be mirrored, _mirror_conflicts/group-{id}.
+  group?: String,
+  reason?: String,
+  paths?: Set<String>,
+  deletes?: Set<String>,
+  members?: Long,
+  limit?: Long,
 };
 
 // The backfill's cursor, _mirror_backfill/{name}.

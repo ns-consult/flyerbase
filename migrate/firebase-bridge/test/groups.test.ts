@@ -6,17 +6,24 @@ import { initializeApp, deleteApp, type App } from "firebase-admin/app";
 import { FieldValue, Timestamp, getFirestore, type Firestore } from "firebase-admin/firestore";
 import { Flyerbase } from "@flyerbase/web";
 import {
+  GroupTooLargeError,
   Mirror,
+  applyGroup,
+  conflictCollection,
   firestoreGroupSource,
   groupCollection,
   groupManifest,
   groupOf,
+  groupRecordPath,
   ledgerPath,
+  maxGroupMembers,
   normTime,
+  replayGroup,
   timestampString,
   type Change,
   type Group,
   type GroupMember,
+  type GroupRecord,
   type GroupSource,
   type LedgerEntry,
 } from "../src/index.js";
@@ -52,6 +59,21 @@ describe("groups", () => {
     assert.equal(m.at, "now");
     assert.equal(m.expireAt, "in a week");
     assert.equal(groupManifest([{ path: "a/1" }, { path: "a/1" }], 0, 0), undefined, "one document needs no group");
+  });
+
+  test("groupManifest refuses a commit that can't be mirrored whole", () => {
+    const writes = (n: number, coll = "orders") => Array.from({ length: n }, (_, i) => ({ path: `${coll}/${i}` }));
+    assert.equal(maxGroupMembers, 250);
+    assert.equal(groupManifest(writes(250), 0, 0)!.paths.length, 250);
+    assert.throws(
+      () => groupManifest(writes(251), 0, 0),
+      (e) => e instanceof GroupTooLargeError && e.paths.length === 251 && e.limit === 250 && e.required.reads === 502 && e.required.writes === 502,
+    );
+    // Paths written twice count once, and so do only those that are mirrored.
+    assert.equal(groupManifest([...writes(250), ...writes(250).map((w) => ({ ...w, deleted: true }))], 0, 0)!.deletes.length, 250);
+    const include = (p: string) => p.startsWith("orders/");
+    assert.equal(groupManifest([...writes(250), ...writes(200, "audit")], 0, 0, { include })!.paths.length, 450, "the manifest still names them all");
+    assert.throws(() => groupManifest([...writes(251), ...writes(1, "audit")], 0, 0, { include }), GroupTooLargeError);
   });
 
   test("groupOf: no manifest, the change alone", async () => {
@@ -128,6 +150,76 @@ describe("groups against the emulator", { skip: pg ? false : "set FLYERBASE_TEST
     const echo = await mirror.applyAll([change("items/g6", { name: "x" }, 5, "sa:reverse-bridge")]);
     assert.deepEqual(echo, [{ outcome: "echo", version: 0 }]);
     await assert.rejects(mirror.applyAll([change("items/g7", {}, 1), change("items/g7", {}, 2)]), /twice/);
+  });
+
+  /** Firestore after one transaction at second s wrote items/{name}0 to items/{name}{n-1}, those in deletes deleted. */
+  const committed = (name: string, n: number, s: number, deletes: number[] = []) => {
+    const paths = Array.from({ length: n }, (_, i) => `items/${name}${i}`);
+    const gone = new Set(deletes.map((i) => paths[i]));
+    const members: GroupMember[] = paths.map((path, i) => (gone.has(path) ? { path, exists: false } : { path, exists: true, data: { n: i }, updateTime: at(s) }));
+    const group: Group = { id: `m-${name}`, paths, deletes: [...gone] };
+    const trigger = (i: number) => change(paths[i], gone.has(paths[i]) ? null : { n: i }, s);
+    return { paths, members, trigger, source: fakeSource(group, members, at(s)) };
+  };
+  const countItems = async (name: string) => {
+    let n = 0;
+    for (let i = 0; i < 260; i += 20) {
+      const page = await Promise.all(Array.from({ length: 20 }, (_, k) => db.doc(`items/${name}${i + k}`).get()));
+      n += page.filter((d) => d.exists).length;
+    }
+    return n;
+  };
+
+  test("250 members are mirrored whole, whatever becomes of each", async () => {
+    // New documents, tombstones of documents Flyerbase has and doesn't have,
+    // a member that is there already and one that loses.
+    const g = committed("full", 250, 30, [0, 1, 2]);
+    await mirror.apply(change(g.paths[0], { name: "to delete" }, 20));
+    await mirror.apply(g.trigger(3));
+    await mirror.apply(change(g.paths[4], { name: "newer" }, 40));
+    await mirror.apply(change(g.paths[1], { name: "newer than its delete" }, 40));
+    const { group, results } = await applyGroup(g.source, mirror, g.trigger(10));
+    assert.equal(group?.id, "m-full");
+    const by = (o: string) => results.filter((r) => r.outcome === o).length;
+    assert.deepEqual([by("applied"), by("duplicate"), by("conflict")], [247, 1, 2]);
+    await db.doc(g.paths[249]).get({ minVersion: Math.max(...results.map((r) => r.version)) });
+    assert.equal(await countItems("full"), 248);
+  });
+
+  test("251 members are refused, recorded and can be replayed", async () => {
+    const g = committed("big", 251, 31, [7]);
+    await mirror.apply(g.trigger(3)); // mirrored before, which leaves no more room
+    await db.doc(g.paths[3]).get({ minVersion: 1 });
+    for (const i of [10, 3, 7]) {
+      await assert.rejects(applyGroup(g.source, mirror, g.trigger(i)), (e) => e instanceof GroupTooLargeError && e.group === "m-big" && e.paths.length === 251);
+    }
+    await assert.rejects(mirror.applyAll(g.paths.map((_, i) => g.trigger(i))), GroupTooLargeError);
+    assert.equal(await countItems("big"), 1, "nothing of the group was written");
+    const rec = (await db.doc(groupRecordPath("m-big")).get()).data() as unknown as GroupRecord;
+    assert.deepEqual([rec.reason, rec.members, rec.limit, rec.paths.length, rec.deletes], ["too_large", 251, 250, 251, [g.paths[7]]]);
+
+    // Replayed as it is, it still doesn't fit, and it stays on record.
+    await assert.rejects(replayGroup(g.source, mirror, "m-big"), GroupTooLargeError);
+    assert.equal((await db.doc(groupRecordPath("m-big")).get()).exists, true);
+    // A member that was written again since is left to its own trigger.
+    g.members[20].updateTime = at(45);
+    const results = await replayGroup(g.source, mirror, "m-big", { split: true });
+    assert.equal(results.length, 250);
+    assert.ok(results.every((r) => r.outcome === "applied" || r.outcome === "duplicate"));
+    await db.doc(g.paths[250]).get({ minVersion: Math.max(...results.map((r) => r.version)) });
+    assert.equal(await countItems("big"), 249);
+    assert.equal((await db.collection(conflictCollection).get({ source: "server" })).docs.some((d) => d.id === "group-m-big"), false, "the record is gone");
+    await assert.rejects(replayGroup(g.source, mirror, "m-big"), /no record/);
+  });
+
+  test("a large group of which only a slice is mirrored", async () => {
+    const g = committed("slice", 260, 32);
+    const include = (p: string) => Number(p.slice("items/slice".length)) < 250;
+    await assert.rejects(applyGroup(g.source, mirror, g.trigger(0)), GroupTooLargeError);
+    const { results } = await applyGroup(g.source, mirror, g.trigger(0), { include });
+    assert.equal(results.length, 250);
+    // The record of the first try is settled the same way.
+    assert.equal((await replayGroup(g.source, mirror, "m-slice", { include })).length, 250);
   });
 
   test("concurrent triggers of one group converge with nothing applied twice", async () => {

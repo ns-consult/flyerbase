@@ -128,6 +128,25 @@ Flyerbase transaction instead
    the same manifest and come out as duplicates, so delivery order does not
    matter.
 
+**At most 250 documents** (`maxGroupMembers`) fit in one group. Each member
+takes two reads and two writes, the document's and its ledger entry's, and a
+Flyerbase transaction holds 500 of each
+([limits](../../docs/data-api.md#batches-and-transactions)). Repeated writes to
+a path count once, and only documents that are mirrored count.
+
+- `groupManifest` throws a `GroupTooLargeError` for a larger group, so call it
+  before the commit. Pass `{ include }` as its last argument if the triggers
+  have one. The seam's adapter refuses the commit too.
+- A larger group that is already committed is never split or half written.
+  Its triggers log an error, do not retry, and leave a record at
+  `_mirror_conflicts/group-{manifest id}` with its paths, their number and the
+  limit.
+- `replayGroup(source, mirror, id)` applies a recorded group from Firestore's
+  current state and removes the record. Narrow the group with `include`, or
+  pass `split: true` to give up on one transaction for it. Then readers on
+  Flyerbase can see part of the group for a moment, so do it before the
+  slice's reads flip.
+
 Set it up in Firestore:
 
 - a TTL policy on `_mirror_txn` for the field `expireAt`;

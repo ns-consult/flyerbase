@@ -1149,6 +1149,9 @@ export interface CommitResult {
   writes: WriteResult[];
 }
 
+/** What one batch or transaction may hold; the Data API refuses more (400). */
+export const transactionLimits = { reads: 500, writes: 500 } as const;
+
 export class WriteBatch {
   protected writes: BatchWriteJSON[] = [];
   constructor(protected readonly db: Flyerbase) {}
