@@ -52,6 +52,7 @@ var (
 //
 //	fb.{p}.{e}.auth.user.{uid}               userCreated, userLinked, userDeleted
 //	fb.{p}.{e}.auth.link.{issuer}.{sub}      identityLinked, written once
+//	fb.{p}.{e}.auth.agents.{uid}             agentsUpdated, only the newest is kept (signins.go)
 //
 // Link subjects are written with an expected last sequence of 0, so one
 // upstream identity can never map to two users, without a lock or a table.

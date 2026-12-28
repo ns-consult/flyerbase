@@ -1637,9 +1637,8 @@ this, close the page.
 - **Waiting.** `-wait` says for how long, an hour if you leave it out. Exit status 3
   means that nobody has pressed Allow yet. The same command then goes on with the
   same link, also after its machine began again. A link works for a day, and once.
-- **To take it back,** have the agent run `flyerbase desk logout`. If you can't,
-  whoever runs the Auth API can [remove the client](auth-api.md#client-agents), and
-  its agents are out within 15 minutes.
+- **To take it back,** [remove it](#your-devices), from anywhere, or have the agent run
+  `flyerbase desk logout`.
 
 Nobody on the way can use what passes through. The command makes a key pair and puts
 the public key into the link, after the `#`, which a browser sends to no server. On
@@ -1682,7 +1681,8 @@ there is to say:
 | `status` | Says which agent is signed in, for whom, to which desk, and until when. |
 | `headers`, `token` | Print the agent's header as JSON, or its token alone, renewed when it lapses within a minute. |
 | `mcp-json` | Prints the desk's MCP server entry for Claude Code. |
-| `logout` | Forgets the agent's tokens on this machine. |
+| `logout` | Signs the agent out, and forgets its tokens on this machine. |
+| `devices` | Lists where your agents are signed in, and removes one, as yourself ([your devices](#your-devices)). |
 | `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. `brief -dir DIR` and `next -dir DIR` also write the task's spec file and its locked tests, byte for byte, into a new directory, for `flyerbase problems add-tests` and `flyerbase problems check` with `-spec DIR/task.yaml`. `heartbeat`, `handin` and `release` take `-tokens N`, the tokens the attempt has spent so far. `next -wait` and `heartbeat -keep` [keep an agent at work](#keeping-an-agent-at-work). |
 | `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
 | `reject` | Turns down a hand-in that passed its check, as yourself ([turning a hand-in down](#turning-a-hand-in-down)). |
@@ -1708,6 +1708,35 @@ A client that can only send fixed headers can take the token from
 `flyerbase desk token` in a variable, as in
 `"headers": {"Authorization": "Bearer ${FLYERBASE_DESK_TOKEN}"}`, but nothing
 renews it there, and it lapses within 15 minutes.
+
+#### Your devices
+
+See where your own agents are signed in, on which machine, when each was last used and
+what it does now, and take one out that you no longer use:
+
+```sh
+flyerbase desk devices                          # where they are
+flyerbase desk devices -remove 01KF8Q2M4XKZ8V5T9R3WBCD6FG
+flyerbase desk devices -remove-client codex-2   # all that go by that name
+```
+
+`-remove` shows the one that you named and asks first, unless you pass `-yes`. The command
+takes your own token, as `confirm` does: no agent can list your devices or remove one.
+
+- **A removed agent is out within seconds.** It gets no work and no new token, and nothing
+  that it says reaches the desk. Other devices of yours go on.
+- **What it had goes to others at once**, and that is no attempt at the task. What it had
+  handed in stays, and is checked like anybody's. What it hadn't handed in is still on its
+  machine.
+- **To bring it back, sign it in again.** Nothing else was lost.
+- **Two machines that sign in under one `-client` name** are one agent to the desk, so the
+  list can't say which of them works on what. If you remove one of the two, the work stays
+  with the other. A name for each, such as `claude-code` and `claude-code-2`, keeps them
+  apart.
+- **A machine's name** is its host name, or what `login -device NAME` calls it. Only you
+  see it.
+- **One without an id** signed in before the desk kept such a list, and hasn't been back
+  since. `-remove-client` takes it out.
 
 #### Any kind of work
 

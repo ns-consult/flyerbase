@@ -162,7 +162,7 @@ func handler(closing context.Context, c config, d *desk.Desk) http.Handler {
 	if c.issuer != "" {
 		auth.Verifier = &authn.Verifier{Issuer: c.issuer, Audience: c.audience, JWKSURL: c.jwksURL}
 	}
-	srv := &desk.Server{Desk: d, DataURL: c.dataURL, RealtimeURL: c.realtime, Auth: auth, Version: version.Version}
+	srv := &desk.Server{Desk: d, DataURL: c.dataURL, RealtimeURL: c.realtime, Auth: auth, AuthURL: c.authURL, Version: version.Version}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", srv.Handler())
 	mux.Handle("GET "+desk.ListenPath, srv.Listen(closing))

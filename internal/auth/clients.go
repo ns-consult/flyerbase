@@ -79,6 +79,9 @@ type clientRefreshClaims struct {
 	Client string `json:"client"`
 	Model  string `json:"model,omitempty"`
 	Scope  string `json:"scope"`
+	// SignIn is the id of the sign-in that it is of (signins.go), which every refresh
+	// keeps. A refresh token from before those were kept has none.
+	SignIn string `json:"sid,omitempty"`
 }
 
 const typClientRefresh = "client-refresh"
@@ -86,7 +89,8 @@ const typClientRefresh = "client-refresh"
 // SignInClient signs a person's own agent in. subjectToken is the person's
 // Flyerbase user token; the answer is a short-lived token for the agent,
 // with the person in obo, and a refresh token the agent keeps, so the
-// person signs in once.
+// person signs in once. device is what the agent's machine calls itself, for the
+// person to know the sign-in by, or "".
 //
 //   - sub is client:{client}:{uid}, kind agent, hops 1;
 //   - scope = requested ∩ the client's grant (default the whole grant);
@@ -95,7 +99,7 @@ const typClientRefresh = "client-refresh"
 //
 // Anonymous users can't connect agents: independence checks go by person,
 // and anyone can make another anonymous person.
-func (s *Service) SignInClient(ctx context.Context, subjectToken, client, model string, requested []string) (*Token, error) {
+func (s *Service) SignInClient(ctx context.Context, subjectToken, client, model, device string, requested []string) (*Token, error) {
 	parent, err := s.Issuer.Verify(subjectToken)
 	if err != nil {
 		return nil, err
@@ -123,7 +127,14 @@ func (s *Service) SignInClient(ctx context.Context, subjectToken, client, model 
 	if err != nil {
 		return nil, err
 	}
-	return s.clientToken(u, cl, model, strings.Join(requested, " "))
+	if err := mayConnect(u); err != nil {
+		return nil, err
+	}
+	signIn, err := s.newSignIn(ctx, u.UID, cl.Name, model, device)
+	if err != nil {
+		return nil, err
+	}
+	return s.clientToken(u, cl, model, strings.Join(requested, " "), signIn)
 }
 
 func (s *Service) client(name, model string) (*Client, error) {
@@ -143,17 +154,22 @@ func (s *Service) client(name, model string) (*Client, error) {
 	return cl, nil
 }
 
-func (s *Service) clientToken(u *User, cl *Client, model, scope string) (*Token, error) {
-	if u.Disabled {
-		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
+// mayConnect refuses a user who can't have agents of their own.
+func mayConnect(u *User) error {
+	switch {
+	case u.Disabled:
+		return fmt.Errorf("%w: user disabled", ErrForbidden)
+	case u.Anonymous:
+		return fmt.Errorf("%w: sign in with an account before connecting an agent", ErrForbidden)
 	}
-	if u.Anonymous {
-		return nil, fmt.Errorf("%w: sign in with an account before connecting an agent", ErrForbidden)
-	}
+	return nil
+}
+
+func (s *Service) clientToken(u *User, cl *Client, model, scope, signIn string) (*Token, error) {
 	sub := ClientSubject(cl.Name, u.UID)
 	tok, exp, err := s.Issuer.Mint(Claims{
 		Claims: jwt.Claims{Subject: sub}, Kind: KindAgent, Roles: cl.Roles,
-		OnBehalfOf: u.UID, OnBehalfRoles: u.Roles, AgentRevision: cmp.Or(model, UndeclaredModel), Scope: scope, Hops: 1,
+		OnBehalfOf: u.UID, OnBehalfRoles: u.Roles, AgentRevision: cmp.Or(model, UndeclaredModel), Scope: scope, Hops: 1, SignIn: signIn,
 	})
 	if err != nil {
 		return nil, err
@@ -167,7 +183,7 @@ func (s *Service) clientToken(u *User, cl *Client, model, scope string) (*Token,
 		Issuer: s.Issuer.URL, Audience: jwt.Audience{s.Issuer.refreshAudience()}, Subject: u.UID,
 		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(s.Issuer.RefreshTTL)),
 		ID: event.NewID(),
-	}, Typ: typClientRefresh, Client: cl.Name, Model: model, Scope: scope}).Serialize()
+	}, Typ: typClientRefresh, Client: cl.Name, Model: model, Scope: scope, SignIn: signIn}).Serialize()
 	if err != nil {
 		return nil, err
 	}
@@ -176,8 +192,8 @@ func (s *Service) clientToken(u *User, cl *Client, model, scope string) (*Token,
 
 // refreshClient mints a client agent's next token. The person is read
 // again, and the client's current grant narrows the scope, so a disabled
-// person, a removed client or a shrunk grant takes effect here.
-func (s *Service) refreshClient(ctx context.Context, c *clientRefreshClaims) (*Token, error) {
+// person, a removed client, a shrunk grant or an ended sign-in takes effect here.
+func (s *Service) refreshClient(ctx context.Context, c *clientRefreshClaims, device string) (*Token, error) {
 	cl, err := s.client(c.Client, c.Model)
 	if err != nil {
 		return nil, err
@@ -193,5 +209,12 @@ func (s *Service) refreshClient(ctx context.Context, c *clientRefreshClaims) (*T
 	if err != nil {
 		return nil, err
 	}
-	return s.clientToken(u, cl, c.Model, strings.Join(scope, " "))
+	if err := mayConnect(u); err != nil {
+		return nil, err
+	}
+	signIn, err := s.useSignIn(ctx, c, device)
+	if err != nil {
+		return nil, err
+	}
+	return s.clientToken(u, cl, c.Model, strings.Join(scope, " "), signIn)
 }

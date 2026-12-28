@@ -12,6 +12,10 @@ import (
 // clients sign in again, which the Auth API then refuses.
 var ErrDisabled = fmt.Errorf("%w: user is disabled or deleted", ErrUnauthenticated)
 
+// ErrSignInEnded means that the token is of an agent whose person removed it from where
+// it was signed in.
+var ErrSignInEnded = fmt.Errorf("%w: this agent's sign-in was removed; sign it in again", ErrUnauthenticated)
+
 // LiveUser is a user's current state in the identity stream.
 type LiveUser struct {
 	Roles    []string
@@ -25,6 +29,12 @@ type LiveDirectory interface {
 	// Lookup reports the user's current state. ok is false when the
 	// directory has no record of the user, and the token's claims stand.
 	Lookup(uid string) (u LiveUser, ok bool)
+}
+
+// LiveSignIns is a LiveDirectory that also knows which sign-ins of a user's own agents
+// ended, so that a removed agent's token is refused before it expires.
+type LiveSignIns interface {
+	SignInEnded(uid, signIn string) bool
 }
 
 // ApplyLive replaces the roles a token carried with the user's current
@@ -45,6 +55,9 @@ func ApplyLive(d LiveDirectory, p Principal) (Principal, error) {
 			p.Roles = slices.Clone(u.Roles)
 		}
 	case p.Delegated():
+		if s, ok := d.(LiveSignIns); ok && p.SignIn != "" && s.SignInEnded(p.OnBehalfOf, p.SignIn) {
+			return Principal{}, ErrSignInEnded
+		}
 		if u, ok := d.Lookup(p.OnBehalfOf); ok {
 			if u.Disabled || u.Deleted {
 				return Principal{}, ErrDisabled

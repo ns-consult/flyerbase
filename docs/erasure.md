@@ -238,7 +238,9 @@ For a user request the worker also erases the identity the Auth API keeps
 in its `AUTH` stream. It appends `auth.v1.userDeleted`, which holds only
 the uid and `deletedAt`. Once every durable reader has passed it, the
 worker secure-deletes the user's earlier identity events (email, name,
-providers, claims) and the link from each of their upstream accounts. The
+providers, claims), the link from each of their upstream accounts, and the
+record of [where their agents are signed in](auth-api.md#where-your-agents-are-signed-in),
+which has their machines' names. The
 user can no longer sign in or refresh a token, and live sessions drop it
 within seconds. The same Google account can sign up again, as a new
 user. `completed.identity` counts the events removed.

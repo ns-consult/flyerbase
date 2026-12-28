@@ -103,6 +103,8 @@ type Principal struct {
 	OnBehalfRoles []string
 	Scopes        []string
 	Hops          int
+	// SignIn is, for a person's own agent, the id of its sign-in (auth.AgentSignIn).
+	SignIn string
 	// Shared is set for a caller from another project environment that a
 	// share admitted. Its ID is {project}/{env}/{kind}/{sub}, so it never
 	// equals one of this project's ids, and it has no roles, token claims
@@ -218,6 +220,7 @@ type Claims struct {
 	OboRoles    []string `json:"obo_roles,omitempty"`
 	Scope       string   `json:"scope,omitempty"` // space separated
 	Hops        int      `json:"hops,omitempty"`
+	SignIn      string   `json:"sid,omitempty"`
 	Kind        string   `json:"kind,omitempty"` // "user" (default), "agent" or "workload"
 	FunctionRev string   `json:"function_revision,omitempty"`
 	// Custom claims of a Flyerbase token; Token and FirebaseUID are set
@@ -438,6 +441,7 @@ func principalFromClaims(raw []byte) (Principal, error) {
 	case c.Kind == "agent":
 		p.AuthType, p.OnBehalfOf, p.AgentRev = event.AuthAgent, c.ActOnBehalf, c.AgentRev
 		p.OnBehalfRoles, p.Scopes, p.Hops = c.OboRoles, strings.Fields(c.Scope), c.Hops
+		p.SignIn = c.SignIn
 	case c.Kind == "workload":
 		p.AuthType, p.FunctionRev = event.AuthWorkload, c.FunctionRev
 	case c.Anonymous:
