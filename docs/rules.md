@@ -535,3 +535,19 @@ with `hack/rules-diff.sh origin/main`.
 `BenchmarkEvaluate` measures a cross-document rule (Task to Project) with three
 entities loaded from memory. On a 4 vCPU VM it takes 17 µs. Real latency will be
 dominated by the projection loader.
+
+### Watch live policy decisions
+
+`flyerbase rules watch` streams live `decision.v1.made` events over NATS from
+`fb.{project}.{env}.decisions` without replaying history or creating a JetStream
+consumer:
+
+```sh
+flyerbase rules watch -env prod
+flyerbase rules watch -env prod -no -who User::bob -action update -on Post::news -limit 10 -for 2m
+```
+
+Each line prints the UTC time, `yes` or `no`, subject, action, resource, all
+deciding policy names (or `no policy allows it` for an implicit refusal), and
+any policy errors. Pass `-json` for one JSON object per line including `time`,
+`rulesetRevision`, and `context`.

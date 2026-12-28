@@ -20,6 +20,7 @@ const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] f
        flyerbase rules record -cases FILE -out FILE [-emulator HOST:PORT] firestore.rules
        flyerbase rules replay -cases FILE -firestore FILE [-strict] [-json] DIR
        flyerbase rules compare -entities FILE [-json] [-fail-on-yes] OLD NEW
+       flyerbase rules watch [-env ENV] [-project P] [-nats URL] [-no] [-who WHO] [-action A] [-on WHAT] [-limit N] [-for DUR] [-json]
 
 import translates Firestore Security Rules into a ruleset: schema.cedarschema,
 policies.cedar and paths.json, the manifest the Data API shapes requests
@@ -78,7 +79,11 @@ document in FILE, and prints what somebody may do now or may not do any more:
   2 of 120 answers differ
 It also names the actions and questions that only one of them knows. With -json it
 prints one JSON object. With -fail-on-yes it exits with 1 if anybody may do
-something new.`
+something new.
+
+watch follows live policy decisions over NATS from now on, printing one line per
+matching decision with time, yes or no, subject, action, resource, deciding
+policies and any errors.`
 
 var errCoverage = errors.New("coverage below -min-coverage")
 
@@ -97,6 +102,9 @@ func rulesCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	if len(args) > 0 && args[0] == "compare" {
 		return rulesCompare(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "watch" {
+		return rulesWatch(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || (args[0] != "import" && args[0] != "check") {
 		_, _ = fmt.Fprintln(stderr, rulesUsage)
