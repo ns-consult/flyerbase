@@ -61,6 +61,9 @@ type Trigger struct {
 	Filter string
 	// Types are CloudEvents types to deliver; empty delivers all.
 	Types []string
+	// Fields, if set, delivers a document's event only if one of these fields
+	// is different after it, by their paths, such as address.city.
+	Fields []string
 	// URL is the function's address.
 	URL string
 	// MaxDeliver is the attempts before dead-lettering. Default 5.
@@ -213,7 +216,7 @@ func (t Trigger) validate() error {
 	case !strings.HasPrefix(t.URL, "http://") && !strings.HasPrefix(t.URL, "https://"):
 		return fmt.Errorf("trigger %s: url %q", t.Name, t.URL)
 	}
-	return nil
+	return t.validateFields()
 }
 
 // Dispatcher runs a set of triggers for one project env.
@@ -343,7 +346,7 @@ func (d *Dispatcher) Stop() {
 }
 
 func equal(a, b Trigger) bool {
-	return a.Base == b.Base && a.Stream == b.Stream && a.Filter == b.Filter && slices.Equal(a.Types, b.Types) && a.URL == b.URL &&
+	return a.Base == b.Base && a.Stream == b.Stream && a.Filter == b.Filter && slices.Equal(a.Types, b.Types) && slices.Equal(a.Fields, b.Fields) && a.URL == b.URL &&
 		a.MaxDeliver == b.MaxDeliver && slices.Equal(a.Backoff, b.Backoff) && a.Timeout == b.Timeout &&
 		a.RetryAfterMax == b.RetryAfterMax && a.Concurrency == b.Concurrency &&
 		a.MaxAckPending == b.MaxAckPending && a.Ordered == b.Ordered && a.StartAt.Equal(b.StartAt) &&
@@ -384,13 +387,14 @@ func (d *Dispatcher) start(t Trigger) (*runner, error) {
 			return nil, err
 		}
 	}
-	return d.consume(ctx, cancel, t, d.budget(t), cons, (*worker).handle)
+	return d.consume(ctx, cancel, t, d.budget(t), cons, t.passes(), (*worker).handle)
 }
 
 // consume gives handle every message of a trigger's consumer, within the
-// trigger's concurrency and rate, until ctx ends.
+// trigger's concurrency and rate, until ctx ends. A message that passes says no
+// to, if it isn't nil, counts as done and takes nothing of either.
 func (d *Dispatcher) consume(ctx context.Context, cancel context.CancelFunc, t Trigger, b *budget, cons jetstream.Consumer,
-	handle func(*worker, context.Context, jetstream.Msg)) (*runner, error) {
+	passes func(jetstream.Msg) bool, handle func(*worker, context.Context, jetstream.Msg)) (*runner, error) {
 	client := d.Client
 	if client == nil {
 		client = &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
@@ -401,6 +405,10 @@ func (d *Dispatcher) consume(ctx context.Context, cancel context.CancelFunc, t T
 	}
 	w := &worker{t: t, d: d, client: client, log: log.With("trigger", t.Name), budget: b}
 	cctx, err := cons.Consume(func(m jetstream.Msg) {
+		if passes != nil && !passes(m) {
+			_ = m.Ack()
+			return
+		}
 		if b.limiter != nil {
 			_ = b.limiter.Wait(ctx) // holds the pull loop; returns at once when stopping
 		}
