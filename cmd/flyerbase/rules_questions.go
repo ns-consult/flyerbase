@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
 // rulesQuestion is a line of a file with questions.
@@ -19,7 +21,8 @@ type rulesQuestion struct {
 	text              string // as it is there, without the spaces around it
 	yes               bool   // the answer that is expected
 	who, action, what string
-	wrong             string // why it isn't a question, if it isn't one
+	change            askedChange // what stands behind with
+	wrong             string      // why it isn't a question, if it isn't one
 }
 
 // rulesTest asks a ruleset all questions of a file, and prints those that
@@ -148,16 +151,23 @@ func (a *rulesAsker) compare(q rulesQuestion) (said string, by []string) {
 	if q.yes {
 		expected = "yes"
 	}
-	d, err := a.ask(q.who, q.action, q.what, askedChange{})
+	var d rules.Decision
+	err := q.change.fits(a.dir, q.action)
+	if err == nil {
+		d, err = a.ask(q.who, q.action, q.what, q.change)
+	}
 	switch {
 	case err != nil:
 		// It has one line, whatever the error looks like.
-		return fmt.Sprintf("expected %s, got no answer: %s", expected, strings.Join(strings.Split(err.Error(), "\n"), " ")), nil
+		return fmt.Sprintf("expected %s, got no answer: %s", expected, oneLine(err)), nil
 	case d.Allow != q.yes:
 		return fmt.Sprintf("expected %s, got %s", expected, inWords(d)), nil
 	}
 	return "", d.Reasons
 }
+
+// oneLine is what err says, without line breaks.
+func oneLine(err error) string { return strings.ReplaceAll(err.Error(), "\n", " ") }
 
 // rulesQuestions reads the lines of a file, all but the empty ones and those
 // with only a comment.
@@ -166,8 +176,8 @@ func rulesQuestions(file string) (questions []rulesQuestion) {
 	for text := range strings.SplitSeq(strings.TrimPrefix(file, "\ufeff"), "\n") {
 		n++
 		text = strings.Trim(strings.TrimSuffix(text, "\r"), " \t")
-		words, err := rulesWords(text)
 		q := rulesQuestion{line: n, text: text}
+		words, change, err := rulesWordsWith(text)
 		switch {
 		case err != nil:
 			q.wrong = err.Error()
@@ -178,46 +188,118 @@ func rulesQuestions(file string) (questions []rulesQuestion) {
 		case len(words) != 4:
 			q.wrong = fmt.Sprintf("not a question: it has %d words, not yes or no, WHO, ACTION and WHAT. One with a space in it goes in double quotes", len(words))
 		default:
-			q.yes, q.who, q.action, q.what = words[0] == "yes", words[1], words[2], words[3]
+			q.yes, q.who, q.action, q.what, q.change = words[0] == "yes", words[1], words[2], words[3], change
 		}
 		questions = append(questions, q)
 	}
 	return questions
 }
 
+// rulesWordsWith splits a line into its words, and reads the change that it ends
+// with if the word after a question's four is with.
+func rulesWordsWith(line string) (words []string, change askedChange, err error) {
+	rest := line
+	for len(words) < 5 {
+		word, after, ok, err := rulesWord(rest)
+		if err != nil {
+			return nil, change, err
+		}
+		if !ok {
+			return words, change, nil
+		}
+		words, rest = append(words, word), after
+	}
+	if words[4] == "with" && (words[0] == "yes" || words[0] == "no") {
+		change, err = rulesChange(words[2], rest)
+		return words[:4], change, err
+	}
+	words, err = rulesWords(line)
+	return words, change, err
+}
+
+// rulesChange reads what stands behind with in a question about action.
+func rulesChange(action, text string) (change askedChange, err error) {
+	if action != "update" && action != "create" {
+		return change, fmt.Errorf("not a question: with says what an update or a create does, and the action is %q", action)
+	}
+	text = strings.TrimLeft(text, " \t")
+	if text == "" || text[0] == '#' {
+		return change, errors.New("not a question: nothing stands after with, which wants the fields of an update or the document of a create")
+	}
+	if action == "update" {
+		var list string
+		if list, text, _, err = rulesWord(text); err != nil {
+			return change, err
+		}
+		if err := change.addFields(list); err != nil {
+			return change, fmt.Errorf("not a question: want a list of fields after with: %s", oneLine(err))
+		}
+	} else {
+		// The document ends where its JSON does, whatever its texts have in them.
+		dec := json.NewDecoder(strings.NewReader(text))
+		var document json.RawMessage
+		if err := dec.Decode(&document); err != nil {
+			return change, fmt.Errorf("not a question: want a JSON object after with: %s", oneLine(err))
+		}
+		if err := change.setDocument(string(document)); err != nil {
+			return change, fmt.Errorf("not a question: %s", oneLine(err))
+		}
+		text = text[dec.InputOffset():]
+		if text != "" && text[0] != ' ' && text[0] != '\t' {
+			return change, errors.New("not a question: there is no space after the document")
+		}
+	}
+	if text = strings.TrimLeft(text, " \t"); text != "" && text[0] != '#' {
+		return change, errors.New("not a question: only a comment can follow the change. A list of fields with a space in it goes in double quotes")
+	}
+	return change, nil
+}
+
 // rulesWords splits a line at its spaces and tabs. A word in double quotes is a
 // JSON string, and one that begins with # a comment, up to the end.
 func rulesWords(line string) (words []string, err error) {
 	for {
-		line = strings.TrimLeft(line, " \t")
-		if line == "" || line[0] == '#' {
+		word, rest, ok, err := rulesWord(line)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
 			return words, nil
 		}
-		if line[0] != '"' {
-			end := strings.IndexAny(line, " \t")
-			if end < 0 {
-				end = len(line)
-			}
-			words, line = append(words, line[:end]), line[end:]
-			continue
+		words, line = append(words, word), rest
+	}
+}
+
+// rulesWord gives the first word of a line and what stands behind it. It isn't ok if
+// the line has none.
+func rulesWord(line string) (word, rest string, ok bool, err error) {
+	line = strings.TrimLeft(line, " \t")
+	if line == "" || line[0] == '#' {
+		return "", "", false, nil
+	}
+	if line[0] != '"' {
+		end := strings.IndexAny(line, " \t")
+		if end < 0 {
+			end = len(line)
 		}
-		end := 1
-		for end < len(line) && line[end] != '"' {
-			if line[end] == '\\' {
-				end++
-			}
+		return line[:end], line[end:], true, nil
+	}
+	end := 1
+	for end < len(line) && line[end] != '"' {
+		if line[end] == '\\' {
 			end++
 		}
-		if end >= len(line) {
-			return nil, errors.New("not a question: a double quote has no other at the end of its word")
-		}
-		var word string
-		if err := json.Unmarshal([]byte(line[:end+1]), &word); err != nil {
-			return nil, fmt.Errorf("not a question: %s is no JSON string: %w", line[:end+1], err)
-		}
-		words, line = append(words, word), line[end+1:]
-		if line != "" && line[0] != ' ' && line[0] != '\t' {
-			return nil, errors.New("not a question: there is no space after a word in double quotes")
-		}
+		end++
 	}
+	if end >= len(line) {
+		return "", "", false, errors.New("not a question: a double quote has no other at the end of its word")
+	}
+	if err := json.Unmarshal([]byte(line[:end+1]), &word); err != nil {
+		return "", "", false, fmt.Errorf("not a question: %s is no JSON string: %w", line[:end+1], err)
+	}
+	rest = line[end+1:]
+	if rest != "" && rest[0] != ' ' && rest[0] != '\t' {
+		return "", "", false, errors.New("not a question: there is no space after a word in double quotes")
+	}
+	return word, rest, true, nil
 }
