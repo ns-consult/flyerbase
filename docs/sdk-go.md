@@ -29,13 +29,18 @@ expires.
 | Call | Request | Notes |
 |---|---|---|
 | `Get(ctx, MinVersion(v)?)` | `GET /v1/documents/{path}` | A missing document is not an error: `Exists` is false. `MinVersion` waits until the projection has your write. |
-| `Create(ctx, data)` | `POST` | `ErrConflict` if it exists. |
-| `Set(ctx, data, IfVersion(v)?)` | `PUT` | Writes the whole document. |
-| `Update(ctx, fields, IfVersion(v)?)` | `PATCH ?updateMask=` | Dotted field paths change nested fields. The document must exist. |
-| `Delete(ctx, IfVersion(v)?)` | `DELETE` | |
+| `Create(ctx, data, opts...)` | `POST` | `ErrConflict` if it exists. |
+| `Set(ctx, data, opts...)` | `PUT` | Writes the whole document. |
+| `Update(ctx, fields, opts...)` | `PATCH ?updateMask=` | Dotted field paths change nested fields. The document must exist. |
+| `Delete(ctx, opts...)` | `DELETE` | |
 
 `IfVersion(v)` makes the write fail with `ErrConflict` unless the document
-is at version `v` (0: it must not exist). `Snapshot.DataTo(&v)` decodes the
+is at version `v` (0: it must not exist). Every document write, batch commit
+and transaction commit sends an `Idempotency-Key` (a random key by default, or
+a caller-supplied key via `IdempotencyKey(key)` on document writes) and retries
+up to twice within 90 seconds if the connection breaks or the server returns
+504 with `{"outcome":"unknown"}`; if the outcome stays unknown, the error
+matches `ErrUnknownOutcome`. `Snapshot.DataTo(&v)` decodes the
 fields into a struct.
 
 ## Queries
