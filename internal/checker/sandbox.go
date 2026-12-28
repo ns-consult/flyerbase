@@ -32,16 +32,16 @@ const CheckPath = "/v1/check"
 const (
 	// PhaseGates runs every gate up to the tests as they are.
 	PhaseGates = "gates"
-	// PhaseRerun runs the tests a second time, in a fresh pod, for a hand-in
-	// that passed the gates before: nothing that its code did in the first
-	// one, or left running there, has a say in this run.
+	// PhaseRerun runs the tests a second time, in a fresh pod: nothing that the
+	// hand-in's code did in the first one, or left running there, has a say in
+	// this run. It counts only for a hand-in that passed the gates.
 	PhaseRerun = "rerun"
 	// PhaseHoldout runs only the hidden tests, in a fresh pod, for a
 	// hand-in that passed the other gates. No other phase's pod gets them.
 	PhaseHoldout = "holdout"
-	// PhaseCoverage runs the tests once more, in a fresh pod, for a hand-in
-	// that passed every gate, to say how much of its new code they run. It
-	// decides nothing.
+	// PhaseCoverage runs the tests once more, in a fresh pod, to say how much of
+	// a hand-in's new code they run. It decides nothing, and nobody asks about one
+	// that didn't pass every gate.
 	PhaseCoverage = "coverage"
 	// PhaseBuild compiles what a spec's tests need on its base, for the pods
 	// of a spec check to start off with, and of the checks after it. It runs none of
@@ -89,8 +89,8 @@ type request struct {
 	// It is set on every such request, so that an executor from before there
 	// was one refuses it.
 	RerunApart bool `json:"rerunApart,omitempty"`
-	// Skipped are the tests that skipped in the gates phase, for the rerun
-	// phase to run without the hand-in first.
+	// Skipped are the tests that skipped in the gates phase, or do as a rule, for
+	// the rerun phase to run without the hand-in first.
 	Skipped []problems.PackageTests `json:"skipped,omitempty"`
 	// SkipAnyway are tests that skipped on the base in the spec phase, so that the
 	// fake phase doesn't have to run those again. The rerun phase takes them too.
@@ -141,12 +141,12 @@ type Pods interface {
 // discarded. Each pod gets the base commit as a pack of its tree with no
 // history, the hand-in as a patch, and the spec with its locked tests, and
 // nothing else of the repository or the checker. The gates run in one pod.
-// Only a hand-in that passed them gets a second, fresh pod for the second
-// run of its tests, and only one that passed that too gets a third for the
-// hidden tests. So its code never runs where it could have prepared
-// anything, nor where the hidden tests are until they are what it is tested
-// with. One more pod finds out how much of the new code of one that passed the
-// tests run, beside the second run if there may be two pods at work.
+// The second run of a hand-in's tests has another, fresh one, and only a
+// hand-in that passed that too gets a third for the hidden tests. So its
+// code never runs where it could have prepared anything, nor where the
+// hidden tests are until they are what it is tested with. One more pod finds
+// out how much of the new code of one that passed the tests run. If there may be
+// several pods at work, that one and the second run begin beside the gates.
 //
 // A spec check needs a pod for each fake, all on the same base. So one compiles
 // that first, and the others start off with what came of it. So do the pods of the
@@ -167,16 +167,26 @@ type Sandbox struct {
 
 	kept  kept
 	packs packs
+	usual usual
 	// places are those of the pods at work, and builds that of the one that compiles a
 	// base: what comes of that may be all that the next check needs.
 	places, builds line
-	// turns counts the spec checks (turnOf).
-	turns atomic.Int64
+	// handins and specs count those that began, for their turns.
+	handins, specs atomic.Int64
 }
 
-// first is the turn of what goes before the runs of any spec check: those of a hand-in,
-// and the build that a check begins with, since others may wait for it as well.
-const first = 0
+// The turns of what waits for a pod (line). The build that a check begins with goes first,
+// since others may wait for it as well. Behind it come the hand-ins, and behind all of
+// those the spec checks.
+const (
+	first      = 0
+	specChecks = 1 << 40
+)
+
+// nextHandin is the turn of a hand-in that begins now, for all of its runs. Those of one that
+// began before go first: a verdict needs all of them, so two hand-ins that took turns would
+// both be through as late as the last one.
+func (s *Sandbox) nextHandin() int64 { return first + s.handins.Add(1) }
 
 // turnOf is a spec check's turn for its run on the base, behind all that began before it: of
 // two at the same time the first is hardly slower than alone, and the other one gets the
@@ -184,9 +194,9 @@ const first = 0
 // longest. The check of tests that an agent brought against a change goes with the hand-ins.
 func (s *Sandbox) turnOf(j SpecJob) int64 {
 	if j.Against != nil {
-		return first
+		return s.nextHandin()
 	}
-	return first + 2*s.turns.Add(1)
+	return specChecks + 2*s.specs.Add(1)
 }
 
 // together is how many of a spec check's runs begin at the same time: if there may be
@@ -214,11 +224,13 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("spec: %w", err)
 	}
-	b := specBase{commit: r.Base, pack: pack, files: files, spec: specFile, turn: first}
+	b := specBase{commit: r.Base, pack: pack, files: files, spec: specFile, turn: s.nextHandin()}
 	var done func()
 	b.built, done = s.kept.take()
 	defer done()
 	req := request{Protected: j.Protected, PullRequest: true}
+	beside := s.besideGates(ctx, j.Spec, &b, r.Patch, req)
+	defer beside.stop() // before done takes back what their pods start off with
 	v, err := s.gates(ctx, j.Spec, b, r.Patch, req)
 	if err != nil {
 		return Result{}, err
@@ -232,21 +244,13 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 		v.SecondLook(first)
 	}
 	v.Head = r.Head
-	covered := func() (*problems.CoverageReport, error) { return s.coverage(ctx, j.Spec, b, r.Patch) }
-	if v.Passed && s.AtOnce > 1 {
-		// Beside the second run: a hand-in that this one stops had it for nothing.
-		beside, cancel := context.WithCancel(ctx)
-		var doing sync.WaitGroup
-		var report *problems.CoverageReport
-		var err error
-		doing.Go(func() { report, err = s.coverage(beside, j.Spec, b, r.Patch) })
-		defer func() { cancel(); doing.Wait() }() // before done takes back what its pod starts off with
-		covered = func() (*problems.CoverageReport, error) { doing.Wait(); return report, err }
-	}
 	if v.Passed {
-		if err := s.rerun(ctx, j.Spec, b, r.Patch, req, v); err != nil {
+		if err := s.rerun(ctx, j.Spec, b, r.Patch, req, v, beside); err != nil {
 			return Result{}, err
 		}
+	}
+	if v.Passed {
+		s.usual.are(j.Spec, v.Skipped)
 	}
 	out := Result{Verdict: v}
 	if j.Holdout != nil && v.Passed {
@@ -256,6 +260,10 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 		out.Hidden = v.HoldoutReport()
 	}
 	if v.Passed {
+		covered := func() (*problems.CoverageReport, error) { return s.coverage(ctx, j.Spec, b, r.Patch) }
+		if beside.covered != nil {
+			covered = beside.covered.wait
+		}
 		report, err := covered()
 		if err == nil {
 			err = v.AddCoverage(report, r.Patch)
@@ -326,12 +334,15 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 }
 
 // rerun runs the tests of a hand-in that passed the gates a second time, in a
-// fresh pod, and adds what came of that to its verdict. If only tests besides the
-// must-pass ones fail there, they get another run, as in the gates.
-func (s *Sandbox) rerun(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request, v *problems.Verdict) error {
-	report, err := s.rerunOnce(ctx, spec, b, patch, req, v)
-	if err != nil {
-		return err
+// fresh pod, and adds what came of that to its verdict. That may have begun beside the
+// gates. If only tests besides the must-pass ones fail there, they get another run, as
+// in the gates.
+func (s *Sandbox) rerun(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request, v *problems.Verdict, beside besideGates) (err error) {
+	report, counts := beside.report(ctx, v.Skipped)
+	if !counts {
+		if report, err = s.rerunOnce(ctx, spec, b, patch, req, v); err != nil {
+			return err
+		}
 	}
 	if !report.OthersFailed(spec) {
 		err = v.AddRerun(report)
@@ -351,14 +362,7 @@ func (s *Sandbox) rerun(ctx context.Context, spec problems.Loaded, b specBase, p
 
 // rerunOnce is one such run, and what came of it.
 func (s *Sandbox) rerunOnce(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request, v *problems.Verdict) (*problems.RerunReport, error) {
-	req.Phase, req.Base, req.Spec, req.PullRequest, req.Skipped = PhaseRerun, b.commit, b.spec, false, v.Skipped
-	timeout := spec.Timeout
-	if len(v.Skipped) > 0 {
-		timeout *= 2 // those run on the base before
-	}
-	res, err := again(ctx, func() (response, error) {
-		return s.call(ctx, timeout, req, b, patch)
-	})
+	res, err := s.secondRun(ctx, spec, b, patch, req, v.Skipped)
 	if err != nil {
 		why, err := s.blame(ctx, spec, b, err)
 		if err != nil {
@@ -368,6 +372,17 @@ func (s *Sandbox) rerunOnce(ctx context.Context, spec problems.Loaded, b specBas
 		res.Rerun = &problems.RerunReport{Task: v.Task, Problem: v.Problem, Spec: v.Spec.SHA256, Patch: v.Patch.SHA256, Base: v.Base, Detail: why}
 	}
 	return res.Rerun, nil
+}
+
+// secondRun has a pod run the tests of a hand-in a second time. skipped are the tests that
+// may skip.
+func (s *Sandbox) secondRun(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request, skipped []problems.PackageTests) (response, error) {
+	req.Phase, req.Base, req.Spec, req.PullRequest, req.Skipped = PhaseRerun, b.commit, b.spec, false, skipped
+	timeout := spec.Timeout
+	if len(skipped) > 0 {
+		timeout *= 2 // those run on the base before
+	}
+	return again(ctx, func() (response, error) { return s.call(ctx, timeout, req, b, patch) })
 }
 
 // fake runs every gate on a fake, in one pod, or with mustsOnly those before the tests
@@ -505,6 +520,7 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 			return err
 		}
 		card = res.Card
+		s.usual.are(j.Spec, res.Skips)
 		return nil
 	}
 	after := b
@@ -552,7 +568,7 @@ func (s *Sandbox) TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict,
 // and the spec with its locked tests, with the name of the spec's file
 // among them. It may also start off with what a pod before compiled, and with
 // which tests skip on the base. turn is which of the pods that wait for a place
-// goes first (line).
+// goes first (line), and placed is called once one has its place.
 type specBase struct {
 	commit string
 	pack   []byte
@@ -561,6 +577,7 @@ type specBase struct {
 	built  *compiled
 	skips  *skips
 	turn   int64
+	placed func()
 }
 
 // skips are the tests that skip on the base, once the pod that ran them there has said so
@@ -812,6 +829,9 @@ func (s *Sandbox) send(ctx context.Context, timeout time.Duration, req request, 
 		return err
 	}
 	defer done()
+	if b.placed != nil {
+		b.placed()
+	}
 	if req.Phase == PhaseFake {
 		req.SkipAnyway = b.skips.known()
 	}

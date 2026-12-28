@@ -135,7 +135,7 @@ func worker(c config, r checker.Runner) *checker.Worker {
 		Beside:    c.checks.Where == "sandbox" && c.checks.AtOnce > 1,
 		// A card's runs on the base go one after the other in one pod, and take about as
 		// long as all of its fakes' together. So two pods are what it keeps at work. A
-		// hand-in has one at work and then two.
+		// hand-in has a use for three, and the next one gets those that it doesn't need.
 		CardsAtOnce:   c.checks.AtOnce / 2,
 		HandinsAtOnce: c.checks.AtOnce / 2,
 	}

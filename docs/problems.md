@@ -880,12 +880,14 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   The verdict says that it ended them, or the report of the hidden tests if those ran. A
   fake that does so is on the lock card as untested. If a pod gives no answer for as long
   as it may live, that is the last.
-- **The second run gets a pod of its own.** A hand-in that passed the gates
-  up to keep-passing gets a second, fresh pod for the
-  [rerun gate](#the-gates). Its code ran in the first one, and could have
-  left a process there that changes the tests of the second run, or a
-  changed build cache. The checker tells the second pod which tests skipped
-  in the first, and it runs them without the hand-in before anything else.
+- **The second run gets a pod of its own.** The [rerun gate](#the-gates) of a
+  hand-in that passed the gates up to keep-passing has a second, fresh pod. Its
+  code ran in the first one, and could have left a process there that changes the
+  tests of the second run, or a changed build cache. The checker tells the second
+  pod which tests skipped in the first, and it runs them without the hand-in before
+  anything else. With several pods at a time the second run needn't wait for the
+  first: it begins beside it, with the tests that skipped when those of the same
+  packages ran last. If it isn't the same ones this time, it is done again.
 - **A test that isn't the task's gets a second look.** Such a test can fail by luck, as
   on a machine that stalls, and a good change would go back to its agent for it. So if
   tests besides the must-pass ones are all that a hand-in fails, in the gates or in the
@@ -898,12 +900,11 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   gets a third pod, which runs the hidden tests alone. No other pod ever gets
   the holdout. So the hand-in's code never runs where the hidden tests are,
   except as the code those tests test.
-- **The run with coverage comes last, and decides nothing.** A hand-in that
-  passed everything gets one more pod, which finds out
-  [how much of its new code the tests run](#what-a-reviewer-reads-first). Its
-  code runs there too and could have that say anything, so the checker takes
-  no more than numbers from it, and looks the lines up in the hand-in itself.
-  The verdict stands if that pod fails.
+- **The run with coverage decides nothing.** One more pod finds out
+  [how much of its new code the tests run](#what-a-reviewer-reads-first), for a
+  hand-in that passed everything. Its code runs there too and could have that say
+  anything, so the checker takes no more than numbers from it, and looks the lines
+  up in the hand-in itself. The verdict stands if that pod fails.
 - **The checker trusts a pod's answer only so far.** Whatever runs in the
   pod is the hand-in's, so the checker refuses a verdict for another task,
   spec, base or patch, or one that says the second run or the hidden tests
@@ -936,20 +937,22 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   spec check go through the gates next to each other and to the run on the base,
   and the card comes that much sooner. A hand-in doesn't wait for a card then, nor
   a card for a hand-in, and what beta took or left out is on the board while both
-  go on. The last pod of a hand-in, which finds out how much of its code the tests
-  run, works beside the second run. It takes the same time on the nodes in all, so
-  on a pool that grows and shrinks it costs little more. What one pod can't do of a
-  spec check is left to the others, such as when there is no room for it or its node
-  goes away, and the check only fails if the last one can't either. The default is
-  one.
+  go on. The second run of a hand-in and the one with coverage begin beside its
+  gates, so the verdict is there after about half the time. It all takes the same
+  time on the nodes together, so on a pool that grows and shrinks it costs little
+  more. Only a hand-in that the gates stop has had the other two pods for nothing by
+  then. What one pod can't do of a spec check is left to the others, such as when
+  there is no room for it or its node goes away, and the check only fails if the last
+  one can't either. The default is one.
 - **From four pods on, several cards are made and several hand-ins checked at the
   same time**, one of each for every two pods. A spec's tests run on the base in one
   pod, one run after the other, and once its fakes are through a card has nothing for
   the other pods to do. The spec that the checker took up first goes first, and the
-  next one gets the pods that this one has no use for. A hand-in needs one pod, and
-  then two, and those go before the pods of any card. So changes that come in
-  together, as at the end of a round, don't all wait for one another. Two hand-ins for
-  one task do: what comes of the first may be all that the task needs.
+  next one gets the pods that this one has no use for. A hand-in has a use for three.
+  They go before the pods of any card, and before those of a hand-in that came later. So
+  changes that come in together, as at the end of a round, don't all wait for one
+  another. Two hand-ins for one task do: what comes of the first may be all that the
+  task needs.
 - **The test binary still reports its own results.** The
   [rerun gate](#the-gates) catches a hand-in that writes them, unless its
   code finds out in the second run that the tests were changed, and how. That
