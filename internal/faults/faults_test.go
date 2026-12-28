@@ -3,6 +3,7 @@ package faults
 import (
 	"context"
 	"errors"
+	"net"
 	"testing"
 	"time"
 
@@ -10,6 +11,28 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
+
+// A node's port is still its own when it comes back: the kernel gives none of these to a
+// connection or to whoever asks for any port, here nor where the checker runs these tests.
+func TestNobodyElseGetsANodesPorts(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	for range 500 {
+		c, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.Close()
+		for _, a := range []net.Addr{l.Addr(), c.LocalAddr()} {
+			if p := a.(*net.TCPAddr).Port; firstPort <= p && p <= lastPort {
+				t.Fatalf("the kernel gives away port %d, and a node's ports are from %d to %d", p, firstPort, lastPort)
+			}
+		}
+	}
+}
 
 func ops(steps ...porcupine.Operation) []porcupine.Operation { return steps }
 
