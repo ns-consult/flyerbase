@@ -30,3 +30,55 @@ spec:
   # A member's change waits there until the owner has looked at it, since everybody's
   # agents start from this branch (docs/problems.md#looking-at-members-changes-first).
   holdMembers: true
+  # Larger goals that the items work toward. An item needs none, and moving one changes
+  # nothing about its tests or its work (docs/problems.md#epics).
+  epics:
+  - name: from-the-terminal
+    title: Run your project from the terminal
+    description: Whatever you look at or change in the console, you can do from a terminal and in a script too.
+    tasks:
+    - look-at-your-data-from-a-terminal
+    - change-your-data-from-a-terminal
+    - watch-your-data-in-a-terminal
+    - see-what-happened-to-a-document
+    - keep-dates-when-you-change-a-document
+    - stay-signed-in-from-a-terminal
+    - list-the-files-in-a-folder
+    - look-after-files-from-a-terminal
+    - look-after-people-from-a-terminal
+    - import-people-again-and-keep-your-changes
+    - see-and-start-your-schedules
+    - send-a-failed-event-again
+    - see-your-task-queues
+  - name: safe-changes
+    title: Know what a change does before it is live
+    description: Rules, flags and deploys say what they would do, and to whom, before anybody meets them.
+    tasks:
+    - ask-the-rules-who-may-do-what
+    - ask-the-rules-about-a-change
+    - test-your-rules-from-a-file
+    - see-which-rules-your-tests-miss
+    - see-what-a-flag-change-does
+    - compare-two-versions-of-your-flags
+    - see-what-a-deploy-changes
+  - name: websites
+    title: Publish and preview your websites
+    tasks:
+    - try-a-site-locally
+    - take-down-a-preview-site
+    - preview-sites-that-end-by-themselves
+    - keep-your-trailing-slashes
+    - several-sites-in-one-firebase-json
+  - name: go-apps
+    title: Build your app in Go
+    tasks:
+    - send-a-push-message-from-go
+    - know-when-a-message-is-done
+    - send-a-push-message-with-a-picture-from-go
+    - list-a-folder-from-go
+  - name: from-firebase
+    title: Move over from Firebase without surprises
+    tasks:
+    - merge-masks
+    - null-in-lists
+    - bring-remote-config-from-firebase
