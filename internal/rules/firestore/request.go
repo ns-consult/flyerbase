@@ -1,10 +1,12 @@
 package firestore
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -278,6 +280,115 @@ func part(p LookupPart, params map[string]any, op Op) (string, bool) {
 	return s, ok
 }
 
+// encode writes a value so that two encodings are equal exactly when
+// Firestore's == holds for the values: numbers by their value, whatever
+// their Go type, and null as "null".
+func encode(v any) (string, bool) {
+	switch x := v.(type) {
+	case nil:
+		return "null", true
+	case string:
+		return "s:" + x, true
+	case bool:
+		return "b:" + strconv.FormatBool(x), true
+	case time.Time:
+		return "t:" + x.UTC().Format(time.RFC3339Nano), true
+	case []any:
+		parts := make([]string, len(x))
+		for i, e := range x {
+			s, ok := encode(e)
+			if !ok {
+				return "", false
+			}
+			parts[i] = strconv.Quote(s)
+		}
+		return "l:[" + strings.Join(parts, ",") + "]", true
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, len(keys))
+		for i, k := range keys {
+			s, ok := encode(x[k])
+			if !ok {
+				return "", false
+			}
+			parts[i] = strconv.Quote(k) + ":" + strconv.Quote(s)
+		}
+		return "m:{" + strings.Join(parts, ",") + "}", true
+	}
+	switch n := v.(type) {
+	case int:
+		return "n:" + strconv.FormatInt(int64(n), 10), true
+	case int64:
+		return "n:" + strconv.FormatInt(n, 10), true
+	case int32:
+		return "n:" + strconv.FormatInt(int64(n), 10), true
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return "n:" + strconv.FormatInt(i, 10), true
+		}
+	}
+	if f, ok := number(v); ok {
+		// A whole float is written as the integer it equals, so 7 == 7.0
+		// as in Firestore, and integers past 2^53 stay exact.
+		if f == math.Trunc(f) && math.Abs(f) < 1<<63 {
+			return "n:" + strconv.FormatInt(int64(f), 10), true
+		}
+		if math.IsNaN(f) {
+			return "", false // NaN equals nothing
+		}
+		return "n:" + strconv.FormatFloat(f, 'g', -1, 64), true
+	}
+	return "", false
+}
+
+func number(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	}
+	return 0, false
+}
+
+// present finds a top-level field or claim, false when it is missing.
+func present(p LookupPart, op Op) (any, bool) {
+	var m map[string]any
+	var name string
+	switch {
+	case p.Claim != "":
+		m, name = op.Token, p.Claim
+	case p.Field != "" && p.Doc == "resource":
+		m, name = op.Old, p.Field
+	case p.Field != "" && p.Doc == "request":
+		m, name = op.Next, p.Field
+	default:
+		return nil, false
+	}
+	v, ok := m[name]
+	for _, k := range p.Sub {
+		sub, isMap := v.(map[string]any)
+		if !ok || !isMap {
+			return nil, false
+		}
+		v, ok = sub[k]
+	}
+	return v, ok
+}
+
 // values works out the texts the rules of ti read. A value whose part is
 // missing or not a text, or a range that Firestore refuses, is left out.
 func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string]any {
@@ -306,6 +417,15 @@ func (vi *ValueInfo) compute(params map[string]any, op Op) (string, bool) {
 			return "", false
 		}
 		return cut(s, vi.Start, vi.End)
+	case "json":
+		if len(vi.Parts) != 1 {
+			return "", false
+		}
+		v, ok := present(vi.Parts[0], op)
+		if !ok {
+			return "", false
+		}
+		return encode(v)
 	case "join":
 		var b strings.Builder
 		for _, p := range vi.Parts {
