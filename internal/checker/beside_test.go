@@ -155,6 +155,59 @@ func TestBesideStopsAll(t *testing.T) {
 	}
 }
 
+// Told to stop, it takes no other hand-in once no card is being made: the next checker waits until
+// this one is through, and only that one makes the cards that wait by then.
+func TestBesideTakesNoMore(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.tracked()
+	bodies := map[string]string{"t1": specBody("t1", sha(holdoutBody("t1")))}
+	for i, task := range []string{"t3", "t4", "t5"} {
+		bodies[task] = specBody(task, "")
+		w.write(olivia, create("tasks/"+task, map[string]any{"problem": "p1", "title": "Double, once more", "contentHash": sha(task),
+			"status": "open", "createdAt": w.stamp(6 + i)}))
+		w.spec(task, "s"+task, bodies[task])
+		w.lock(task, "s"+task, bodies[task])
+	}
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	pullRequest(t, w.remote, 1, rightDouble)
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	taken := make(chan struct{})
+	s.during = func(ctx context.Context, _ SpecJob) {
+		stop()
+		for i, task := range []string{"t1", "t3", "t4", "t5"} {
+			w.handin(alice, fmt.Sprintf("h%d", i+1), task, bodies[task], pr(1), 10+i)
+		}
+		select {
+		case <-taken:
+		case <-ctx.Done():
+			t.Error("it took no hand-in while the card was being made")
+		}
+	}
+	s.check = func(j SpecJob) (*problems.Card, error) { return madeUp(j), nil }
+	first := sync.OnceFunc(func() {
+		close(taken)
+		soon(t, "it is through with the card", func() bool {
+			_, all := w.checks()
+			return len(w.cardsOn("s2")) == 1 && !strings.Contains(all, " card ")
+		})
+	})
+	w.runner.before = func(Job) error {
+		first()
+		time.Sleep(50 * time.Millisecond) // for the rest of the card's end, which nothing shows
+		return nil
+	}
+	w.worker.Beside, w.worker.Grace = true, time.Minute
+	w.worker.Run(ctx, 10*time.Millisecond)
+	if !w.has("verdicts/h1") || w.has("verdicts/h4") {
+		t.Errorf("the hand-in that it was on has a verdict: %v, want that. The last of those that waited then has one: %v, want none",
+			w.has("verdicts/h1"), w.has("verdicts/h4"))
+	}
+	if got := w.on(); got != "" {
+		t.Errorf("once it has ended, the live feed has it on %q", got)
+	}
+}
+
 // Two cards at a time are made for two specs, and the next one that waits has its turn once either
 // is through. No spec gets two. Told to stop, it goes on with both.
 func TestBesideCards(t *testing.T) {

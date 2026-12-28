@@ -975,11 +975,12 @@ Role that covers only claims in its namespace, and writes verdicts with its
 own token, which needs the `checker` role in the Auth API's config.
 
 A rollout doesn't cut a check short. Told to stop, the checker finishes the
-hand-in or the spec check it is on, for up to `checker.graceSeconds`, an hour
-unless set, and takes no other. The kubelet renews no token of a pod that is
-stopping, so the chart asks for a service account token that lasts through
-the grace: 6 times as long, since the one it has may have only a fifth of its
-life left.
+hand-ins and the spec checks it is on, for up to `checker.graceSeconds`, an hour
+unless set. It begins no other spec check, and other hand-ins only until the last
+spec check is done. The rest is for the new version. The kubelet renews no token
+of a pod that is stopping, so the chart asks for a service account token that
+lasts through the grace: 6 times as long, since the one it has may have only a
+fifth of its life left.
 
 The new version's pod starts before the old one is told to stop, and has to
 be ready first. So a version that can't start changes nothing, and the old one
