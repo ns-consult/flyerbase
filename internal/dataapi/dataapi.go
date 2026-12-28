@@ -650,22 +650,14 @@ func (a *API) decideDoc(ctx context.Context, p Principal, action, docPath string
 	if a.Firestore != nil {
 		return a.decideFirestore(ctx, p, action, docPath, old, next, rctx)
 	}
-	coll := strings.SplitN(docPath, "/", 2)[0]
-	typ, ok := a.typeOf(coll)
-	if !ok {
-		return rules.Decision{}, fmt.Errorf("%w: no rules cover collection %q", ErrDenied, coll)
+	r, err := a.ruleRequest(action, docPath, doc, rctx)
+	if err != nil {
+		return rules.Decision{}, err
 	}
-	if doc == nil {
-		doc = map[string]any{}
-	}
-	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{
-		Action:   action,
-		Resource: rules.Ref{Type: typ, ID: path.Base(docPath), Properties: doc, Parents: []rules.Ref{{Type: "Collection", ID: coll}}},
-		Context:  rctx,
-	})
+	d, err := caller.Decide(ctx, a.Rules, p, r)
 	if err != nil {
 		if rules.IsBadInput(err) {
-			return d, fmt.Errorf("%w: document does not match the %s schema: %w", ErrBadInput, typ, err)
+			return d, fmt.Errorf("%w: document does not match the %s schema: %w", ErrBadInput, r.Resource.Type, err)
 		}
 		return d, err
 	}
@@ -673,6 +665,68 @@ func (a *API) decideDoc(ctx context.Context, p Principal, action, docPath string
 		return d, ErrDenied
 	}
 	return d, nil
+}
+
+// ruleRequest is the question to the rules about one document, without its
+// subject.
+func (a *API) ruleRequest(action, docPath string, doc, rctx map[string]any) (rules.Request, error) {
+	coll := strings.SplitN(docPath, "/", 2)[0]
+	typ, ok := a.typeOf(coll)
+	if !ok {
+		return rules.Request{}, fmt.Errorf("%w: no rules cover collection %q", ErrDenied, coll)
+	}
+	if doc == nil {
+		doc = map[string]any{}
+	}
+	return rules.Request{
+		Action:   action,
+		Resource: rules.Ref{Type: typ, ID: path.Base(docPath), Properties: doc, Parents: []rules.Ref{{Type: "Collection", ID: coll}}},
+		Context:  rctx,
+	}, nil
+}
+
+// mayList says for each of docs whether p may list it, as authorize does
+// for one, but asks the rules about all of them at once. Its error is one
+// that ends the query, never ErrDenied.
+func (a *API) mayList(ctx context.Context, p Principal, docs []projection.Doc, rctx map[string]any) ([]bool, error) {
+	may := make([]bool, len(docs))
+	if a.Firestore != nil {
+		for i, d := range docs {
+			err := a.authorize(ctx, p, "list", d.Path, d.Data, rctx)
+			if err != nil && !errors.Is(err, ErrDenied) {
+				return nil, err
+			}
+			may[i] = err == nil
+		}
+		return may, nil
+	}
+	var asked []int
+	var rs []rules.Request
+	for i, d := range docs {
+		err := a.sharedGate(p, "list", d.Path)
+		var r rules.Request
+		if err == nil {
+			r, err = a.ruleRequest("list", d.Path, d.Data, rctx)
+		}
+		if errors.Is(err, ErrDenied) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		asked, rs = append(asked, i), append(rs, r)
+	}
+	ds, err := caller.DecideAll(ctx, a.Rules, p, rs)
+	if rules.IsBadInput(err) {
+		return nil, fmt.Errorf("%w: a document does not match its schema: %w", ErrBadInput, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for n, i := range asked {
+		may[i] = ds[n].Allow
+	}
+	return may, nil
 }
 
 func changedFields(old, next map[string]any) []string {
@@ -840,15 +894,15 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	out := QueryResult{Documents: make([]Doc, 0, len(res.Docs)), ReadAt: res.ReadAt, NextCursor: res.Next, OmittedRules: rf.omitted}
 	// Rules see the page size as context.limit, like request.query.limit.
 	rctx := map[string]any{"limit": q.Limit}
-	for _, d := range res.Docs {
-		if filtered && a.TrustQueryFilters {
-			out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime, Types: d.Types})
-			continue
+	trusted := filtered && a.TrustQueryFilters
+	var may []bool
+	if !trusted {
+		if may, err = a.mayList(ctx, p, res.Docs, rctx); err != nil {
+			return QueryResult{}, err
 		}
-		if err := a.authorize(ctx, p, "list", d.Path, d.Data, rctx); err != nil {
-			if !errors.Is(err, ErrDenied) {
-				return QueryResult{}, err
-			}
+	}
+	for i, d := range res.Docs {
+		if !trusted && !may[i] {
 			if !filtered {
 				return QueryResult{}, fmt.Errorf("%w: the query can return %s, which the rules do not let you list; add filters that match the rules", ErrDenied, d.Path)
 			}

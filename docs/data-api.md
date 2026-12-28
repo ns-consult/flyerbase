@@ -223,7 +223,8 @@ ones, without asking for either. Firestore rejects such a query instead.
   datetime comparison) is left out and named in `omittedRules`; documents only it
   would allow are missing. If no permit translates, the query is 403 with the
   reasons. A `forbid` that cannot be turned into a filter makes the query 403.
-- Each result is still evaluated against the `list` rule as defense in depth.
+- Each result is still evaluated against the `list` rule as defense in depth,
+  all results of a page in one call to the rules service (a few for large ones).
   A result that fails is dropped and logged as a translation bug. Set
   `TrustQueryFilters` to skip this check.
 - A rules service without the plan endpoint gets Firestore's behaviour: a query

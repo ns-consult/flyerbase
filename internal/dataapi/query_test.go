@@ -364,3 +364,52 @@ func TestDefaultCollectionType(t *testing.T) {
 		t.Fatalf("group under named and default types: %d %v, want %s", st, out, want)
 	}
 }
+
+// widePlan lets every document through its filter, as a translation wider
+// than the rule would, and counts the calls that decide.
+type widePlan struct {
+	*rules.Client
+	calls *int
+}
+
+func (w widePlan) Plan(context.Context, rules.PlanRequest) (rules.Plan, error) {
+	return rules.Plan{Outcome: rules.PlanAllowAll}, nil
+}
+
+func (w widePlan) EvaluateAll(ctx context.Context, rs []rules.Request) ([]rules.Decision, error) {
+	*w.calls++
+	return w.Client.EvaluateAll(ctx, rs)
+}
+
+func (w widePlan) Evaluate(ctx context.Context, r rules.Request) (rules.Decision, error) {
+	*w.calls++
+	return w.Client.Evaluate(ctx, r)
+}
+
+// A page is checked in one call, keeps its order, and loses only the
+// documents that the rules deny.
+func TestQueryChecksPageAtOnce(t *testing.T) {
+	f := setup(t)
+	var last float64
+	for _, c := range []struct {
+		who, id   string
+		published bool
+	}{{"bob", "p1", true}, {"bob", "p2", false}, {"alice", "p3", false}, {"bob", "p4", false}, {"bob", "p5", true}} {
+		st, out := f.do(t, call{who: c.who, method: "POST", path: "posts/" + c.id, body: post(c.who, "private", c.published)})
+		if st != 201 {
+			t.Fatalf("%d %v", st, out)
+		}
+		last = out["version"].(float64)
+	}
+	rs := httptest.NewServer(rules.Handler(f.api.Rules.(*rules.Engine)))
+	defer rs.Close()
+	calls := 0
+	f.api.Rules = widePlan{&rules.Client{BaseURL: rs.URL}, &calls}
+	st, out := f.query(t, "alice", map[string]any{"collection": "posts", "limit": 10, "minVersion": last})
+	if st != 200 || docPaths(out) != "posts/p1,posts/p3,posts/p5" {
+		t.Errorf("%d %v", st, out)
+	}
+	if calls != 1 {
+		t.Errorf("%d calls to the rules for one page", calls)
+	}
+}

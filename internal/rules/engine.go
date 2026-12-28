@@ -255,7 +255,7 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 	var frontier []types.EntityUID
 	add := func(uid types.EntityUID, attrs map[string]any, parents []types.EntityUID) error {
 		if e.Parents != nil {
-			more, err := e.Parents.Parents(ctx, uid)
+			more, err := e.moreParents(ctx, uid)
 			if err != nil {
 				return err
 			}
@@ -302,7 +302,7 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 			if e.Loader == nil {
 				continue
 			}
-			l, err := e.Loader.Load(ctx, uid)
+			l, err := e.load(ctx, uid)
 			if err != nil {
 				return nil, fmt.Errorf("load %s: %w", uid, err)
 			}

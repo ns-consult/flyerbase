@@ -22,18 +22,84 @@ type Client struct {
 // Evaluate implements the enforcement point side of the decision API.
 func (c *Client) Evaluate(ctx context.Context, r Request) (Decision, error) {
 	var out authzenResponse
-	err := c.post(ctx, "/access/v1/evaluation", authzenRequest{
-		Subject: r.Subject, Action: struct{ Name string }{r.Action},
-		Resource: r.Resource, Context: r.Context, Entities: r.Entities,
-	}, &out)
-	if err != nil {
+	if err := c.post(ctx, "/access/v1/evaluation", toWire(r), &out); err != nil {
 		return Decision{}, err
 	}
+	return out.toDecision(), nil
+}
+
+// A batch stays well below the service's body limit and short enough for
+// the client's timeout.
+const (
+	maxBatch      = 50
+	maxBatchBytes = maxBody / 2
+)
+
+// EvaluateAll is Evaluate for several requests, answered in order, with as
+// few calls as their size allows.
+func (c *Client) EvaluateAll(ctx context.Context, rs []Request) ([]Decision, error) {
+	out := make([]Decision, 0, len(rs))
+	var part []json.RawMessage
+	size := 0
+	send := func() error {
+		if len(part) == 0 {
+			return nil
+		}
+		var res struct {
+			Evaluations []authzenResponse `json:"evaluations"`
+		}
+		if err := c.post(ctx, "/access/v1/evaluations", map[string]any{"evaluations": part}, &res); err != nil {
+			return err
+		}
+		if len(res.Evaluations) != len(part) {
+			return fmt.Errorf("rules service: %d answers to %d requests", len(res.Evaluations), len(part))
+		}
+		for _, r := range res.Evaluations {
+			out = append(out, r.toDecision())
+		}
+		part, size = nil, 0
+		return nil
+	}
+	for _, r := range rs {
+		body, err := json.Marshal(toWire(r))
+		if err != nil {
+			return nil, err
+		}
+		if len(part) == maxBatch || size+len(body) > maxBatchBytes {
+			if err := send(); err != nil {
+				return nil, err
+			}
+		}
+		// One that is too large for a batch goes alone, as it always did.
+		if len(body) > maxBatchBytes {
+			d, err := c.Evaluate(ctx, r)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, d)
+			continue
+		}
+		part, size = append(part, body), size+len(body)
+	}
+	if err := send(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func toWire(r Request) authzenRequest {
+	return authzenRequest{
+		Subject: r.Subject, Action: struct{ Name string }{r.Action},
+		Resource: r.Resource, Context: r.Context, Entities: r.Entities,
+	}
+}
+
+func (r authzenResponse) toDecision() Decision {
 	return Decision{
-		Allow: out.Decision, ID: out.Context.ID, Revision: out.Context.Revision,
-		Reasons: out.Context.Reasons, Errors: out.Context.Errors,
-		Took: time.Duration(out.Context.TookUS) * time.Microsecond,
-	}, nil
+		Allow: r.Decision, ID: r.Context.ID, Revision: r.Context.Revision,
+		Reasons: r.Context.Reasons, Errors: r.Context.Errors,
+		Took: time.Duration(r.Context.TookUS) * time.Microsecond,
+	}
 }
 
 // Plan calls the plan endpoint; see Engine.Plan.
