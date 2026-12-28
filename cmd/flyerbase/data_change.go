@@ -87,36 +87,72 @@ func (ch dataChange) read() (fields []byte, types valueTypes, err error) {
 		}
 		what = "what is in " + from
 	}
+	doc := dataDocument{fields: b, types: typed}
+	if ch.document == nil {
+		_, err = dataObject(b)
+	} else if doc, err = readDataDocument(b); err == nil {
+		maps.Copy(doc.types, typed) // whoever names a type means it
+	}
+	switch {
+	case errors.Is(err, errNoObject):
+		return nil, nil, fmt.Errorf("%s %s", what, want)
+	case errors.Is(err, errNoDocument):
+		return nil, nil, fmt.Errorf("%s %s: %w. Fields alone go with -file", what, want, err)
+	case err != nil:
+		return nil, nil, fmt.Errorf("%s %s: %w", what, want, err)
+	}
+	return doc.fields, doc.types, nil
+}
+
+var (
+	errNoObject   = errors.New("it isn't a JSON object")
+	errNoDocument = errors.New("it has no path, or no object with data")
+)
+
+// dataObject reads a JSON object. Its numbers aren't those that are written there: one of 17
+// digits comes out as another.
+func dataObject(b []byte) (map[string]any, error) {
 	if !utf8.Valid(b) {
-		return nil, nil, fmt.Errorf("%s %s: it isn't UTF-8", what, want)
+		return nil, errors.New("it isn't UTF-8")
 	}
 	var v any
 	if err := json.Unmarshal(b, &v); err != nil {
-		return nil, nil, fmt.Errorf("%s %s: %w", what, want, err)
+		return nil, err
 	}
-	doc, ok := v.(map[string]any)
+	o, ok := v.(map[string]any)
 	if !ok {
-		return nil, nil, fmt.Errorf("%s %s", what, want)
+		return nil, errNoObject
 	}
-	if ch.document == nil {
-		return b, typed, nil
+	return o, nil
+}
+
+// dataDocument is what there is to write of a document that get -json or list -json printed.
+type dataDocument struct {
+	path   string
+	fields json.RawMessage // as they are written there
+	types  valueTypes
+}
+
+func readDataDocument(b []byte) (dataDocument, error) {
+	doc, err := dataObject(b)
+	if err != nil {
+		return dataDocument{}, err
 	}
-	if types, err = dataDoc(doc).types(); err != nil {
-		return nil, nil, fmt.Errorf("%s %s: %w", what, want, err)
+	types, err := dataDoc(doc).types()
+	if err != nil {
+		return dataDocument{}, err
 	}
-	maps.Copy(types, typed) // whoever names a type means it
-	// The fields as they are written there: a number of 17 digits would come out of doc as another.
 	var as map[string]json.RawMessage
 	if err := json.Unmarshal(b, &as); err != nil {
-		return nil, nil, err
+		return dataDocument{}, err
 	}
-	return as["data"], types, nil
+	return dataDocument{path: doc["path"].(string), fields: as["data"], types: types}, nil
 }
 
 // types are those of a document's values, if it is one that get -json printed.
 func (d dataDoc) types() (valueTypes, error) {
 	if !d.valid() {
-		return nil, errors.New("it has no path, or no object with data. Fields alone go with -file")
+		return nil, errNoDocument
 	}
 	types := valueTypes{}
 	t, has := d["types"]
