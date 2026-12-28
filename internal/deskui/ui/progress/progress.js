@@ -43,6 +43,18 @@ function standingCard(s) {
     numRow("Stuck until a person helps", s.needYou || 0), el("p", { text: doneText(s) }));
 }
 
+// epicsCard says how far each of the problem's epics is, where its owner has any.
+function epicsCard(s) {
+  if (!(s.epics || []).length) return null;
+  const row = (label, list) => {
+    const n = list.filter((t) => finished(s, t)).length, fill = el("div", {});
+    fill.style.width = (list.length ? (100 * n) / list.length : 0) + "%";
+    return el("div", { class: "took epic" }, numRow(label, `${n} of ${list.length}`), fill);
+  };
+  const names = new Set(s.epics.map((e) => e.name)), rest = items(s).filter((t) => !names.has(t.epic));
+  return pcard("Epics", s.epics.map((e) => row(e.title, items(s).filter((t) => t.epic === e.name))), rest.length ? row("In no epic", rest) : null, small("Finished items of all there are in each."));
+}
+
 function releaseCard(s) {
   const list = items(s).filter((t) => stageOf(s, t) === "beta"), since = Math.min(...list.map((t) => time(t.doneAt)).filter(Boolean));
   if (!list.length) return null;
@@ -126,7 +138,7 @@ function headline(s) {
 function progressView(s) {
   return [el("h1", { text: headline(s) }),
     !readAll() ? el("p", { class: "muted", role: "status", text: "Reading what happened to each item…" }) : historyMissed ? el("p", { class: "muted", text: "Some items' history couldn't be read, so a few numbers leave them out." }) : null,
-    el("div", { class: "pcards" }, ...[standingCard(s), releaseCard(s), burnCard(s), readAll() ? [stepsCard(s), paceCard(s), qualityCard(s)] : null, costCard(s)].flat())];
+    el("div", { class: "pcards" }, ...[standingCard(s), epicsCard(s), releaseCard(s), burnCard(s), readAll() ? [stepsCard(s), paceCard(s), qualityCard(s)] : null, costCard(s)].flat())];
 }
 
 function render() { redraw(draw); }

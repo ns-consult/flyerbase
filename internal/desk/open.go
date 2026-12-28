@@ -18,7 +18,7 @@ import (
 
 // openFields are the fields of a problem that its file sets and its owner
 // may change, in the order Opened lists them.
-var openFields = []string{"title", "description", "visibility", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer", "budgetCounts", "lockAfterAttacks", "closeGaps", "branch", "holdMembers"}
+var openFields = []string{"title", "description", "visibility", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer", "budgetCounts", "lockAfterAttacks", "closeGaps", "branch", "holdMembers", "epics"}
 
 // Opened is a problem brought up to date with its file.
 type Opened struct {
@@ -131,6 +131,17 @@ func problemFields(s problems.ProblemSpec) map[string]any {
 	}
 	if s.CloseGaps {
 		m["closeGaps"] = true
+	}
+	if len(s.Epics) > 0 {
+		epics := make([]any, len(s.Epics))
+		for i, e := range s.Epics {
+			epic := map[string]any{"name": e.Name, "title": e.Title, "tasks": append([]string{}, e.Tasks...)}
+			if e.Description != "" {
+				epic["description"] = e.Description
+			}
+			epics[i] = epic
+		}
+		m["epics"] = epics
 	}
 	for f, n := range map[string]*int64{"maxLeases": s.MaxLeases, "maxAttempts": s.MaxAttempts, "budget": s.Budget,
 		"lockAfterAttacks": s.LockAfterAttacks} {

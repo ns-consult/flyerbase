@@ -119,7 +119,11 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	}
 	_, _ = fmt.Fprintln(d.stdout, summaryLines(st.Summary, st.At))
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tAREA\tHOLDER\tATTEMPTS\tTOKENS\tTITLE")
+	epicHead := ""
+	if len(st.Epics) > 0 {
+		epicHead = "EPIC\t"
+	}
+	_, _ = fmt.Fprintln(tw, "STATE\tTASK\t"+epicHead+"AREA\tHOLDER\tATTEMPTS\tTOKENS\tTITLE")
 	var doing, failed, rejected, tests, parts []string
 	for _, ts := range st.Tasks {
 		task, holder := printable(ts.Task, false), "-"
@@ -137,7 +141,11 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		if ts.Tokens > 0 {
 			tokens = count(ts.Tokens)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", printable(ts.State, false), task, cmpOr(printable(ts.Area, false), "-"),
+		epic := ""
+		if len(st.Epics) > 0 {
+			epic = cmpOr(printable(ts.Epic, false), "-") + "\t"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s%s\t%s\t%d\t%s\t%s\n", printable(ts.State, false), task, epic, cmpOr(printable(ts.Area, false), "-"),
 			holder, len(ts.Attempts), tokens, printable(ts.Title, false))
 		failed = append(failed, failedLines(ts)...)
 		rejected = append(rejected, turnedDownLines(ts)...)
@@ -156,7 +164,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		return err
 	}
 	doing = append(doing, checkerLines(desk.ChecksOf(st.Checking, st.Checks), st.At)...)
-	_, err := fmt.Fprint(d.stdout, section("Too big for one change, so made in parts", partLines(st.Tasks))+section("Doing now", doing)+there+
+	_, err := fmt.Fprint(d.stdout, section("Epics", epicLines(st))+section("Too big for one change, so made in parts", partLines(st.Tasks))+section("Doing now", doing)+there+
 		section("Your hand-ins that failed their check", failed)+
 		section("Passed their check, and don't count any more", rejected)+
 		section("Waits for an agent to write its tests", tests)+
@@ -165,6 +173,39 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		section("Not to be made in these parts, by the agent that judged them", refusedLines(st.Tasks))+
 		section("Needs a person", needs))
 	return err
+}
+
+// epicLines say how far each of a problem's epics is, and which of its tasks aren't on
+// the desk: ones that nobody has published yet, or whose name is wrong. An item that is
+// made in parts counts by those, and what is off the board doesn't count.
+func epicLines(st desk.Status) []string {
+	on := map[string]bool{}
+	all, done := map[string]int{}, map[string]int{}
+	for _, ts := range st.Tasks {
+		on[ts.Task] = true
+		if ts.State == desk.StateClosed || len(ts.Parts) > 0 {
+			continue
+		}
+		all[ts.Epic]++
+		if ts.State == desk.StateMerged || ts.State == desk.StateVerified {
+			done[ts.Epic]++
+		}
+	}
+	var out []string
+	for _, e := range st.Epics {
+		line := fmt.Sprintf("  %s  %s: %d of %d done or verified", printable(e.Name, false), printable(e.Title, false), done[e.Name], all[e.Name])
+		var missing []string
+		for _, t := range e.Tasks {
+			if !on[t] {
+				missing = append(missing, printable(t, false))
+			}
+		}
+		if len(missing) > 0 {
+			line += ". Not on the desk: " + strings.Join(missing, ", ")
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // proposedLines are the parts that whoever was to write the tests of an item would make

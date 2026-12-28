@@ -397,6 +397,8 @@ type problem struct {
 	// for the owner's yes before it goes there.
 	branch      string
 	holdMembers bool
+	// epics group its tasks, in the order that its file has them.
+	epics []problems.Epic
 }
 
 // NoProblem is the desk's answer for a problem that nobody has opened on
@@ -457,6 +459,7 @@ func problemOf(id string, m map[string]any) problem {
 	if p.branch != "" {
 		p.holdMembers, _ = m["holdMembers"].(bool)
 	}
+	p.epics = epicsOf(m)
 	return p
 }
 

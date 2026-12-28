@@ -98,6 +98,39 @@
       "type": "boolean",
       "description": "Has members' changes that passed wait for the owner's yes before they go on the branch, where agents start from them. Unset, they go there by themselves, as the owner's do."
     },
+    "epics": {
+      "type": "array",
+      "description": "Groups the problem's tasks under larger goals, in the order that pages show them. A task belongs to one epic at most, and may be named before it is on the desk. Unset, nothing groups them but their areas.",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "title",
+          "tasks"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 63
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "tasks": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          }
+        }
+      }
+    },
     "visibility": {
       "type": "string",
       "enum": [

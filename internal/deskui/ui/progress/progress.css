@@ -15,6 +15,7 @@
 .took { display: flex; flex-direction: column; gap: 3px; }
 .took .num { align-items: baseline; }
 .took div:last-child { height: 10px; min-width: 3px; border-radius: 0 4px 4px 0; background: #2f6fed; }
+.took.epic div:last-child { background: #12b76a; }
 .took.most div:last-child { background: #b54708; }
 .burn { width: 100%; height: auto; display: block; font-size: 12px; fill: #5b6475; }
 .burn .end { font-size: 13px; font-weight: 700; fill: #1d2330; }

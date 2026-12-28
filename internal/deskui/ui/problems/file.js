@@ -59,6 +59,7 @@ function changeText(text, field, changed) {
     case "visibility": return v === "public" ? "The problem becomes public: anyone can read it, signed in or not." : "Only the problem's members can read it.";
     case "title": return v ? `The title becomes "${v}".` : "The title changes.";
     case "houseAgents": return v ? `The house agents become ${v.replace(/^\[|\]$/g, "") || "none"}.` : "The house agents change.";
+    case "epics": return gone ? "The items are no longer grouped under epics." : "The epics that the items are grouped under change. The items themselves stay as they are.";
     case "description": return "The description changes.";
     default: return `${field} changes.`;
   }

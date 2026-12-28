@@ -319,12 +319,7 @@ function pickTask(id) {
 }
 
 function mapBox(s) {
-  const by = new Map();
-  for (const t of s.tasks) {
-    const a = areaOf(s, t);
-    if (!by.has(a)) by.set(a, []);
-    by.get(a).push(t);
-  }
+  const groups = view === "epics" && hasEpics(s) ? epicGroups(s) : areaGroups(s);
   const fresh = new Set();
   for (const t of s.tasks) {
     const st = stateOf(t);
@@ -332,8 +327,7 @@ function mapBox(s) {
     seen.set(t.task, st);
   }
   const on = s.tasks.find((t) => t.task === picked);
-  return el("section", { class: "areas", "aria-label": "Tasks by area" }, [...by.entries()].map(([area, ts]) => el("div", { class: "area" },
-    el("h3", { text: `${area} · ${ts.filter((t) => isDone(t) && !inParts(t)).length} of ${ts.filter((t) => t.state !== "closed" && !inParts(t)).length}` }),
+  return el("section", { class: "areas", "aria-label": view === "epics" && hasEpics(s) ? "Tasks by epic" : "Tasks by area" }, groups.map(({ head, tasks: ts }) => el("div", { class: "area" }, head,
     el("div", { class: "tiles" }, ts.map((t) => {
       const st = stateOf(t);
       return el("button", { type: "button", class: `tile s-${st}${fresh.has(t.task) ? " pop" : ""}${picked === t.task ? " on" : on && isKin(on, t) ? " kin" : ""}`,
@@ -625,7 +619,7 @@ function panel(s) {
   const tries = own.length - Math.min(own.filter(stopped).length, s.maxAttempts || Infinity);
   return el("aside", { class: "card panel" },
     el("div", { class: "cardhead" }, el("h2", { text: t.title || t.task }), el("button", { class: "btn", type: "button", text: "Close", onclick: () => { picked = ""; render(); } })),
-    el("div", { class: "chips" }, el("span", { class: "chip", text: waitsForPart(t) || forJudge(t).length ? drawnName[stateOf(t)] : forPerson(t).some((a) => a.reason === "too-big") ? reasonText["too-big"] : t.writing || t.state === "waiting-for-lock" && t.wants && !hasTests(t) ? drawnName[t.writing ? "writing" : "to-write"] : waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
+    el("div", { class: "chips" }, el("span", { class: "chip", text: waitsForPart(t) || forJudge(t).length ? drawnName[stateOf(t)] : forPerson(t).some((a) => a.reason === "too-big") ? reasonText["too-big"] : t.writing || t.state === "waiting-for-lock" && t.wants && !hasTests(t) ? drawnName[t.writing ? "writing" : "to-write"] : waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null, t.epic ? el("span", { class: "chip", text: epicTitle(s, t.epic) }) : null,
       tries ? el("span", { class: "chip", text: `${tries} of ${s.maxAttempts || "?"} tries` }) : null,
       t.tokens ? el("span", { class: "chip", title: untoldText(t.untold), text: spentText(t) + " tokens" }) : t.untold ? el("span", { class: "chip", title: untoldText(t.untold), text: "tokens not counted" }) : null,
       t.approved && !t.released ? el("span", { class: "chip ok", text: "approved for release" }) : null,

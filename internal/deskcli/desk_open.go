@@ -136,8 +136,12 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 		{"maxAttempts", "attempts", limit(s.MaxAttempts, fmt.Sprint(desk.DefaultMaxAttempts), "") + " on each locked spec"},
 		{"budget", "budget", budget},
 		{"lockAfterAttacks", "locks", locks},
+		{"epics", "epics", epicsLine(s.Epics)},
 	} {
 		with := map[string][]string{"budget": {"budgetPer", "budgetCounts"}, "lockAfterAttacks": {"closeGaps"}, "branch": {"holdMembers"}}[f.field] // said in one line
+		if f.field == "epics" && o.New && len(s.Epics) == 0 {
+			continue // few problems need them
+		}
 		if o.New || slices.ContainsFunc(append(with, f.field), func(field string) bool { return slices.Contains(o.Changed, field) }) {
 			_, _ = fmt.Fprintf(tw, "  %s\t%s\n", f.say, printable(f.value, false))
 		}
@@ -151,4 +155,13 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 	}
 	_, err := fmt.Fprintln(d.stderr, last)
 	return err
+}
+
+// epicsLine names a problem's epics, each with how many tasks it has.
+func epicsLine(epics []problems.Epic) string {
+	var out []string
+	for _, e := range epics {
+		out = append(out, fmt.Sprintf("%s (%d %s)", e.Title, len(e.Tasks), plural(len(e.Tasks), "task", "tasks")))
+	}
+	return cmpOr(strings.Join(out, ", "), "none")
 }

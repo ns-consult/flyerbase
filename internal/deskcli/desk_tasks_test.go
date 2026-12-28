@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 // statusTool gives a stand-in desk server desk_status.
@@ -357,5 +358,35 @@ func TestPrintStatus(t *testing.T) {
 		"Waits for an agent to write its tests:\n  t1  no-spec: It has none.\n      Draft them.\n\nNeeds a person:\n  t1  lock-waiting: Lock it.\n"; !strings.HasSuffix(out, want) ||
 		!strings.Contains(out, "\nopen   t2    -     olivia (own)  0 ") {
 		t.Fatalf("got\n%s\nwant it to end %q", out, want)
+	}
+}
+
+// A problem's epics show with how far each is, and each task with its own.
+func TestPrintStatusEpics(t *testing.T) {
+	st := desk.Status{Problem: "p", Title: "P", Counts: map[string]int{},
+		Epics: []problems.Epic{{Name: "e1", Title: "From the terminal", Tasks: []string{"t1", "t2", "typo"}}, {Name: "e2", Title: "Later on"}},
+		Tasks: []desk.TaskStatus{
+			{Task: "t1", State: desk.StateMerged, Epic: "e1"}, {Task: "t2", State: desk.StateInParts, Epic: "e1", Parts: []string{"t3"}},
+			{Task: "t3", State: desk.StateOpen, Epic: "e1", PartOf: "t2"}, {Task: "t4", State: desk.StateClosed, Epic: "e1"}, {Task: "t5", State: desk.StateOpen},
+		}}
+	printed := func() string {
+		var out strings.Builder
+		if err := (&deskCLI{stdout: &out}).printStatus(st); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	out := printed()
+	if want := "\nEpics:\n  e1  From the terminal: 1 of 2 done or verified. Not on the desk: typo\n  e2  Later on: 0 of 0 done or verified\n"; !strings.Contains(out, want) {
+		t.Fatalf("got\n%s\nwant %q in it", out, want)
+	}
+	for _, want := range []string{"TASK  EPIC  AREA", "t1    e1    -", "t5    -     -"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("got\n%s\nwant %q in it", out, want)
+		}
+	}
+	st.Epics = nil
+	if out := printed(); strings.Contains(strings.ToLower(out), "epic") {
+		t.Fatalf("a problem without epics speaks of them:\n%s", out)
 	}
 }
