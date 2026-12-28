@@ -3047,7 +3047,8 @@ flyerbase desk attack -problem roadmap -spec s-t5 \
   -fake stub:returns-zero=stub.diff -wrong returns-zero='The worker never waits, whatever the archive answers.' \
   -fake hard-coded:fixed=fixed.diff -wrong fixed='It waits one second each time, however often the archive is down.' \
   -flag './internal/erasure TestWorkerBacksOff | It checks one delay. | Check three retries and their growing delays.' \
-  -risk high -why 'A wrong backoff hammers the archive.'
+  -risk high -why 'A wrong backoff hammers the archive.' \
+  -note 'returns-zero passed. An agent might write that in good faith.'
 ```
 
 The task's own tests are enough to try a fake on. The checker runs everything on each of
