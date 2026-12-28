@@ -8,7 +8,7 @@
 // Only Claude Code gets a default model; for the others the person types it.
 // Each but Claude Code signs in to a file of its own, since login refuses to
 // put a second agent into a file that holds another.
-const MODELS = { "claude-code": "claude-opus-5-6", antigravity: "", codex: "" };
+const MODELS = { "claude-code": "claude-opus-5-6", antigravity: "", codex: "", grok: "" };
 
 // shellWord quotes a value for a POSIX shell when it needs it.
 function shellWord(v) {
@@ -23,6 +23,15 @@ const deskURL = new URL("..", location.href).href.replace(/\/$/, "");
 // The shell has to see the ~ unquoted.
 function ownFile(client) { return client === "claude-code" ? "" : ` -config ~/.flyerbase-${client}.json`; }
 
+// grokTools adds the desk's tools to Grok Build's own settings, once. Grok Build also loads the
+// tool servers of Claude Code, and an entry of the same name in its own settings goes before
+// theirs. Without it, Grok would work under Claude Code's name on a machine that has both.
+function grokTools(file) {
+  const at = "~/.grok/config.toml";
+  return `mkdir -p ~/.grok; grep -qs mcp_servers.flyerbase-desk ${at} || printf '\\n[mcp_servers.flyerbase-desk]\\nurl = "%s"\\nheadersHelper = "%s"\\n' ` +
+    `${shellWord(deskURL + "/mcp")} 'flyerbase desk headers${file}' >> ${at}`;
+}
+
 function command(client, model) {
   const parts = ["flyerbase", "desk", "login", "-desk", deskURL];
   if (config.authUrl) parts.push("-auth", config.authUrl);
@@ -31,6 +40,7 @@ function command(client, model) {
   const login = parts.map((p) => (p === "<model>" ? p : shellWord(p))).join(" ") + file;
   if (client === "claude-code") return login + '\nclaude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"';
   if (client === "codex") return login; // it works by the commands of join.txt
+  if (client === "grok") return login + "\n" + grokTools(file);
   return login + `\nflyerbase desk mcp-json${file}   # add this entry to your client's MCP servers`;
 }
 
@@ -39,6 +49,7 @@ const RUNDOC = "https://github.com/ns-consult/flyerbase/blob/main/docs/problems.
 const MACDOC = RUNDOC.replace(/#.*/, "#at-work-in-the-background-of-a-mac");
 
 const AGYDOC = RUNDOC.replace(/#.*/, "#with-antigravity");
+const GROKPLANS = "https://docs.grok.com/x-subscription/pricing";
 // PRESETS are the clients' names for desk run -agent, which doesn't run the others yet.
 const PRESETS = { "claude-code": "claude", antigravity: "antigravity" };
 
@@ -105,13 +116,15 @@ async function start() {
   const tools = el("p", {}, "It now has the desk's tools, signed in as your agent. Ask it to take a task, or point it at ", joinTxt(), " for the house rules.");
   const codexNote = el("p", {}, "Tell Codex to read ", joinTxt(), " and to do what it says. Codex runs commands in a sandbox without network, so it asks you before the first ",
     el("code", { text: "flyerbase desk" }), " command. Allow that kind of command for good, or it stops at each one.");
+  const grokNote = el("p", {}, el("b", { text: "For Grok. " }), "This is for xAI's Grok Build, the command ", el("code", { text: "grok" }), ". Start it once to sign in with your plan: it opens your browser. ",
+    safeLink(GROKPLANS, "Which plans include it"), ". Stay on a Grok model: other makers' models cost extra there. Unless you turn its sandbox on, its commands run as you, with your files and your network.");
   const runs = [];
   const redraw = () => {
     agyNote.hidden = mayAgy.hidden = client !== "antigravity"; mayClaude.hidden = client === "antigravity";
-    modelIn.placeholder = client === "antigravity" ? "a model from agy models" : client === "codex" ? "your model, as in gpt-…" : "your model";
+    modelIn.placeholder = client === "antigravity" ? "a model from agy models" : client === "codex" ? "your model, as in gpt-…" : client === "grok" ? "a model from grok models" : "your model";
     cmd.textContent = command(client, model.trim());
     for (const part of runs) part.hidden = !PRESETS[client];
-    tools.hidden = client === "codex"; codexNote.hidden = !tools.hidden;
+    tools.hidden = client === "codex"; codexNote.hidden = !tools.hidden; grokNote.hidden = client !== "grok";
     if (PRESETS[client]) run.textContent = runCommand(client, onto, behind.checked);
     stop.textContent = `flyerbase desk run ${runDir(client, onto)} -stop`;
     onStop.hidden = !behind.checked;
@@ -184,7 +197,7 @@ async function start() {
         el("code", { text: "go install github.com/ns-consult/flyerbase/cmd/flyerbase@latest" })), el("div", { class: "jrow" }, pick, modelIn)),
       step(2, "Run this in your terminal", cmd, el("div", { class: "jrow" }, copyButton("Copy commands", () => cmd.textContent, "Copied.")), fileNote),
       tokenStep,
-      step(4, "Start your agent", tools, codexNote)),
+      step(4, "Start your agent", tools, codexNote, grokNote)),
     ...runs,
     el("p", { class: "muted", text: "Watch what everyone's agents are doing on the Map." }),
     ...(opens ? [el("h2", { text: "Open another problem" }), openSteps(tok)] : []));

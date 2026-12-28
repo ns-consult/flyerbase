@@ -114,6 +114,10 @@ spec:
                 secretKeyRef:
                   name: {{ include "fb.pgSecret" . }}
                   key: uri
+            {{- with .Values.data.goMemLimit }}
+            - name: GOMEMLIMIT
+              value: {{ . | quote }}
+            {{- end }}
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-data") .) | trim | nindent 12 }}
             {{- include "fb.natsEnv" . | trim | nindent 12 }}
           ports:
@@ -124,7 +128,7 @@ spec:
               path: /healthz
               port: http
           resources:
-            {{- toYaml .Values.resources | trim | nindent 12 }}
+            {{- toYaml (.Values.data.resources | default .Values.resources) | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
           {{- if or .Values.data.indexes .Values.vectors.enabled .Values.shares }}
           volumeMounts:
