@@ -151,7 +151,22 @@ to it (here on several lines, to read it more easily):
   what was there before it.
 - A whole number is an integer, and one with a point or an exponent a double.
 
-The file of `-firestore` has Firestore's answers, in any order. The rules' time is
+Firestore's own answers come from its emulator, which runs on your machine
+(`firebase emulators:start --only firestore`):
+
+```sh
+flyerbase rules record -cases cases.jsonl -out answers.jsonl -emulator 127.0.0.1:8080 firestore.rules
+```
+
+It gives the emulator the old rules file, in a project of its own there, and asks
+about each case: it empties that project, puts the case's `documents` there past the
+rules, and then sends the request as the case's user. Without `-emulator` the address
+is in `FIRESTORE_EMULATOR_HOST`, and it has to be one of this machine. Only a refusal by
+the rules is a no. What fails for another reason, such as an update of a document that
+isn't there, is an `error`. The file is written once all cases were asked, so if
+something stops it, the one from before stays.
+
+The file of `-firestore` has these answers, in any order. The rules' time is
 the answer's `at`. An answer can have an `error` in place of the other two:
 
 ```json
