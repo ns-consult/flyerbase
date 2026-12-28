@@ -28,6 +28,12 @@ rules:
 
 data:
   replicas: 1
+  # The roadmap board's agents and pages read many large documents at once: at
+  # 256Mi it was killed for its memory again and again (2026-12-28).
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 1Gi }
+  goMemLimit: 900MiB
   types:
     events: Event
     approvals: Approval
