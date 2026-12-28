@@ -35,7 +35,7 @@ func (d *Dispatcher) applyResends(ctx context.Context, triggers map[string]Trigg
 		t.Name, t.Base = t.base(), ""
 		// Of a shard's settings only the source differs, and that is not used.
 		t.Stream, t.Filter = d.DeadLetterStream, d.DeadLetterPrefix+"."+t.Name+"."+tokenResend+".*"
-		t.Types, t.StartAt, t.Schedule, t.Queue = nil, time.Time{}, nil, ""
+		t.Types, t.Fields, t.StartAt, t.Schedule, t.Queue = nil, nil, time.Time{}, nil, ""
 		want[t.Name] = t
 	}
 	for name, r := range d.resends {
@@ -117,7 +117,7 @@ func (d *Dispatcher) startResends(t, live Trigger) (*runner, error) {
 		_ = sub.Unsubscribe()
 		cancel()
 	}
-	return d.consume(ctx, stop, t, d.budget(live), cons, (*worker).handleResend)
+	return d.consume(ctx, stop, t, d.budget(live), cons, nil, (*worker).handleResend)
 }
 
 // handleResend sends the failure that a request names to the function, with

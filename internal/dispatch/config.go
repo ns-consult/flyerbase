@@ -11,10 +11,13 @@ import (
 // FileTrigger is a Trigger as written in a config file, with durations as
 // strings such as "30s".
 type FileTrigger struct {
-	Name          string   `json:"name"`
-	Stream        string   `json:"stream"`
-	Filter        string   `json:"filter"`
-	Types         []string `json:"types,omitempty"`
+	Name   string   `json:"name"`
+	Stream string   `json:"stream"`
+	Filter string   `json:"filter"`
+	Types  []string `json:"types,omitempty"`
+	// Fields delivers a document's event only if one of these is different
+	// after it.
+	Fields        []string `json:"fields,omitempty"`
 	URL           string   `json:"url"`
 	MaxDeliver    int      `json:"maxDeliver,omitempty"`
 	Backoff       []string `json:"backoff,omitempty"`
@@ -45,13 +48,16 @@ func ParseConfig(raw []byte) ([]Trigger, error) {
 	}
 	out := make([]Trigger, 0, len(cfg.Triggers))
 	for _, ft := range cfg.Triggers {
-		t := Trigger{Name: ft.Name, Stream: ft.Stream, Filter: ft.Filter, Types: ft.Types, URL: ft.URL,
+		t := Trigger{Name: ft.Name, Stream: ft.Stream, Filter: ft.Filter, Types: ft.Types, Fields: ft.Fields, URL: ft.URL,
 			MaxDeliver: ft.MaxDeliver, Concurrency: ft.Concurrency, MaxAckPending: ft.MaxAckPending, Ordered: ft.Ordered,
 			Schedule: ft.Schedule, Queue: ft.Queue, RateLimit: ft.RateLimit}
 		if ft.StartAt != nil {
 			t.StartAt = *ft.StartAt
 		}
-		var err error
+		err := t.validateFields()
+		if err != nil {
+			return nil, err
+		}
 		for _, b := range ft.Backoff {
 			d, perr := time.ParseDuration(b)
 			if perr != nil {
