@@ -75,6 +75,20 @@ func (c *flagChangeCloud) publish(set, doc string) config.Updated {
 	return u
 }
 
+// listens gets whatever is sent from here on, by any connection: it waits until the server
+// knows of it.
+func (c *flagChangeCloud) listens() *nats.Subscription {
+	c.t.Helper()
+	sent, err := c.nc.SubscribeSync("fb.>")
+	if err == nil {
+		err = c.nc.Flush()
+	}
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return sent
+}
+
 // streams says what is in NATS: the streams, how they are set up and what they hold.
 func (c *flagChangeCloud) streams() string {
 	c.t.Helper()
@@ -850,10 +864,7 @@ func TestFlagChangeBeforeTheFirstRevision(t *testing.T) {
 // A dry run sends nothing, and the publish after it does what it would have done anyway.
 func TestFlagChangePublishesNothing(t *testing.T) {
 	c := newFlagChangeCloud(t)
-	sent, err := c.nc.SubscribeSync("fb.>")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sent := c.listens()
 	next := func(wait time.Duration) string {
 		if err := c.nc.Flush(); err != nil {
 			t.Fatal(err)
@@ -989,10 +1000,7 @@ func TestFlagChangeNeedsWhatIsPublished(t *testing.T) {
 		}
 	}
 	// What is published can't be read.
-	sent, err := c.nc.SubscribeSync("fb.>")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sent := c.listens()
 	c.publish("web", good)
 	m, err := sent.NextMsg(5 * time.Second)
 	if err != nil {
