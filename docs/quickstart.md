@@ -24,6 +24,24 @@ After that it starts in a few seconds and serves `http://127.0.0.1:8090`.
 It keeps nothing when it stops unless you pass `-data <dir>`. Pass `-pg` to
 use a Postgres of your own.
 
+When it is ready it prints its URL and what the commands need that read the log
+themselves, such as `flyerbase data history`. The log has another port at each
+start, unless you give it one with `-nats`:
+
+```sh
+go run ./cmd/flyerbase-emulator -rules examples/quickstart/rules -types notes=Note -nats 127.0.0.1:4222
+```
+
+```text
+http://127.0.0.1:8090
+export FLYERBASE_NATS_URL=nats://127.0.0.1:4222
+flyerbase commands also take: -project demo -env emulator
+```
+
+Copy the second line into the shell where you run such a command, and give the
+command the flags of the third. The host of `-nats` can only be `127.0.0.1`,
+`localhost` or `[::1]`, since the log lets in everybody who reaches it.
+
 The rules in [`examples/quickstart/rules`](../examples/quickstart/rules) say
 that a note belongs to its `owner`: only the owner may read, change or delete
 it, and anyone may read a note with `shared: true`. `-types notes=Note`
