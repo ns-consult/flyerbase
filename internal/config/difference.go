@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -33,85 +35,213 @@ func (e Env) DryRun(ctx context.Context, set string, raw []byte) (string, error)
 		}
 		head = set + " compared with revision " + cur.Revision + ":\n"
 	}
-	diff := Difference(prev, fs)
-	if diff == "" {
-		diff = "no change\n"
+	d := Compare(prev, fs)
+	if d.None() {
+		return head + "no change\nNothing was published.\n", nil
 	}
-	return head + diff + "Nothing was published.\n", nil
+	return head + d.String() + "Nothing was published.\n", nil
 }
 
-// Difference describes what changes from a, or from nothing if it is nil, to
-// b: the flags that are new, gone and changed, the shared conditions that
-// changed with the flags of b that use them, and the set's own metadata and
-// schema. It goes by the canonical form, so it is empty exactly if both are
-// the same revision.
-func Difference(a, b *FlagSet) string {
+// RevisionDiff is what changes from one revision of a set to another.
+type RevisionDiff struct {
+	Set  string `json:"set"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	Difference
+}
+
+// String is the difference as lines to read, under one that says which
+// revisions they are about.
+func (d RevisionDiff) String() string {
+	lines := d.Difference.String()
+	if d.None() {
+		lines = "no change\n"
+	}
+	return fmt.Sprintf("%s revision %s compared with revision %s:\n%s", d.Set, d.To, d.From, lines)
+}
+
+// Diff compares two kept revisions of set: it says what changes from the first
+// to the second. With only one it says what a rollback to that would change, so
+// it goes from the newest one to it. It publishes nothing, and makes no stream
+// for an environment that has none.
+func (e Env) Diff(ctx context.Context, set string, revisions ...string) (*RevisionDiff, error) {
+	hist, err := e.History(ctx, set)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, jetstream.ErrStreamNotFound) {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, set)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(revisions) == 1 {
+		revisions = []string{hist[len(hist)-1].Revision, revisions[0]}
+	}
+	from, to := revisions[0], revisions[1]
+	sets, missing := map[string]*FlagSet{}, []string{}
+	for _, id := range []string{from, to} {
+		i := slices.IndexFunc(hist, func(r Revision) bool { return r.Revision == id })
+		if i < 0 {
+			missing = append(missing, fmt.Sprintf("%q", id))
+			continue
+		}
+		if sets[id], err = Parse(hist[i].Flags); err != nil {
+			return nil, fmt.Errorf("revision %s of %s: %w", id, set, err)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("%s has no revision %s, or no longer: the last %d are kept, and flyerbase config history %[1]s lists them",
+			set, strings.Join(slices.Compact(missing), " and no "), History)
+	}
+	return &RevisionDiff{Set: set, From: from, To: to, Difference: Compare(sets[from], sets[to])}, nil
+}
+
+// Difference is what changes from one flag set to another: the flags that are
+// new, gone and changed, the shared conditions that changed, and the set's own
+// metadata and schema.
+type Difference struct {
+	NewFlags          []string           `json:"newFlags"`
+	GoneFlags         []string           `json:"goneFlags"`
+	ChangedFlags      []ChangedFlag      `json:"changedFlags"`
+	ChangedConditions []ChangedCondition `json:"changedConditions"`
+	OtherChanges      []Change           `json:"otherChanges"`
+}
+
+// ChangedFlag is what changed in a flag that both sets have.
+type ChangedFlag struct {
+	Name    string   `json:"name"`
+	Changes []Change `json:"changes"`
+}
+
+// Change is a field of a flag or of a whole set that changed, or one variant,
+// which has a name. A side that has nothing there has no value, which isn't the
+// same as a null.
+type Change struct {
+	Field string          `json:"field"`
+	Name  *string         `json:"name,omitempty"`
+	From  json.RawMessage `json:"from,omitempty"`
+	To    json.RawMessage `json:"to,omitempty"`
+}
+
+// ChangedCondition is a shared condition that changed, and the flags of the
+// second set that use it.
+type ChangedCondition struct {
+	Name   string          `json:"name"`
+	From   json.RawMessage `json:"from,omitempty"`
+	To     json.RawMessage `json:"to,omitempty"`
+	UsedBy []string        `json:"usedBy"`
+}
+
+// Compare says what changes from a, or from nothing if it is nil, to b. It
+// goes by the canonical form, so there is no difference exactly if both are the
+// same revision.
+func Compare(a, b *FlagSet) Difference {
 	was, is := stored(a), stored(b)
-	var d difference
+	d := Difference{NewFlags: []string{}, GoneFlags: []string{}, ChangedFlags: []ChangedFlag{}, ChangedConditions: []ChangedCondition{}}
 
 	flagsWas, flagsAre := object(was["flags"]), object(is["flags"])
-	var changed []string
 	for _, name := range bothKeys(flagsWas, flagsAre) {
-		if _, ok := flagsWas[name]; !ok {
-			d.line("new flag: " + name)
-		} else if _, ok := flagsAre[name]; ok && !sameJSON(flagsWas[name], flagsAre[name]) {
-			changed = append(changed, name)
+		x, inA := flagsWas[name]
+		y, inB := flagsAre[name]
+		switch {
+		case !inA:
+			d.NewFlags = append(d.NewFlags, name)
+		case !inB:
+			d.GoneFlags = append(d.GoneFlags, name)
+		case !sameJSON(x, y):
+			d.ChangedFlags = append(d.ChangedFlags, ChangedFlag{Name: name, Changes: inFlag(object(x), object(y))})
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(flagsWas)) {
-		if _, ok := flagsAre[name]; !ok {
-			d.line("gone flag: " + name)
-		}
-	}
-	for _, name := range changed {
-		d.line("changed flag: " + name)
-		x, y := object(flagsWas[name]), object(flagsAre[name])
-		d.value("  ", "state", x, y, "state")
-		variantsWere, variantsAre := object(x["variants"]), object(y["variants"])
-		for _, v := range bothKeys(variantsWere, variantsAre) {
-			d.value("  ", "variant "+oneLine(v), variantsWere, variantsAre, v)
-		}
-		for _, field := range []string{"defaultVariant", "targeting", "metadata"} {
-			d.value("  ", field, x, y, field)
-		}
-	}
-
 	conditionsWere, conditionsAre := object(was["$evaluators"]), object(is["$evaluators"])
-	for _, name := range bothKeys(conditionsWere, conditionsAre) {
-		if d.value("", "changed condition: "+oneLine(name), conditionsWere, conditionsAre, name) {
-			users := usersOf(name, flagsAre, conditionsAre)
-			if len(users) == 0 {
-				users = []string{"no flag"}
-			}
-			d.line("  used by: " + strings.Join(users, ", "))
-		}
+	for _, c := range changes(conditionsWere, conditionsAre, bothKeys(conditionsWere, conditionsAre)) {
+		d.ChangedConditions = append(d.ChangedConditions, ChangedCondition{
+			Name: c.Field, From: c.From, To: c.To, UsedBy: usersOf(c.Field, flagsAre, conditionsAre)})
 	}
-	for _, field := range []string{"metadata", "$schema"} {
-		d.value("", "changed "+field, was, is, field)
-	}
-	return d.String()
+	d.OtherChanges = changes(was, is, []string{"metadata", "$schema"})
+	return d
 }
 
-type difference struct{ strings.Builder }
+// inFlag lists what changed from a flag to its next version.
+func inFlag(a, b map[string]any) []Change {
+	out := changes(a, b, []string{"state"})
+	variantsWere, variantsAre := object(a["variants"]), object(b["variants"])
+	for _, c := range changes(variantsWere, variantsAre, bothKeys(variantsWere, variantsAre)) {
+		out = append(out, Change{Field: "variant", Name: &c.Field, From: c.From, To: c.To})
+	}
+	return append(out, changes(a, b, []string{"defaultVariant", "targeting", "metadata"})...)
+}
 
-func (d *difference) line(s string) { _, _ = d.WriteString(s + "\n") }
+// changes lists those of the keys whose value isn't the same in a and b.
+func changes(a, b map[string]any, keys []string) []Change {
+	out := []Change{}
+	for _, key := range keys {
+		x, inA := a[key]
+		y, inB := b[key]
+		if inA == inB && sameJSON(x, y) {
+			continue
+		}
+		c := Change{Field: key}
+		if inA {
+			c.From = json.RawMessage(oneLine(x))
+		}
+		if inB {
+			c.To = json.RawMessage(oneLine(y))
+		}
+		out = append(out, c)
+	}
+	return out
+}
 
-// value writes title and the values of key in a and b, if they differ, and
-// reports whether they do. One that isn't there has no line, and a null has.
-func (d *difference) value(indent, title string, a, b map[string]any, key string) bool {
-	x, inA := a[key]
-	y, inB := b[key]
-	if inA == inB && sameJSON(x, y) {
-		return false
+// None reports whether nothing changes.
+func (d Difference) None() bool {
+	return len(d.NewFlags)+len(d.GoneFlags)+len(d.ChangedFlags)+len(d.ChangedConditions)+len(d.OtherChanges) == 0
+}
+
+// String is the difference as lines to read, and empty if there is none.
+func (d Difference) String() string {
+	var t lines
+	for _, name := range d.NewFlags {
+		t.line("new flag: " + name)
 	}
-	d.line(indent + title)
-	if inA {
-		d.line(indent + "  - " + oneLine(x))
+	for _, name := range d.GoneFlags {
+		t.line("gone flag: " + name)
 	}
-	if inB {
-		d.line(indent + "  + " + oneLine(y))
+	for _, f := range d.ChangedFlags {
+		t.line("changed flag: " + f.Name)
+		for _, c := range f.Changes {
+			title := c.Field
+			if c.Name != nil {
+				title += " " + oneLine(*c.Name)
+			}
+			t.value("  ", title, c.From, c.To)
+		}
 	}
-	return true
+	for _, c := range d.ChangedConditions {
+		t.value("", "changed condition: "+oneLine(c.Name), c.From, c.To)
+		users := c.UsedBy
+		if len(users) == 0 {
+			users = []string{"no flag"}
+		}
+		t.line("  used by: " + strings.Join(users, ", "))
+	}
+	for _, c := range d.OtherChanges {
+		t.value("", "changed "+c.Field, c.From, c.To)
+	}
+	return t.String()
+}
+
+type lines struct{ strings.Builder }
+
+func (t *lines) line(s string) { _, _ = t.WriteString(s + "\n") }
+
+// value writes title and a value before and after. One that isn't there has no
+// line, and a null has.
+func (t *lines) value(indent, title string, from, to json.RawMessage) {
+	t.line(indent + title)
+	if from != nil {
+		t.line(indent + "  - " + oneLine(from))
+	}
+	if to != nil {
+		t.line(indent + "  + " + oneLine(to))
+	}
 }
 
 // usersOf lists the flags whose targeting refers to a shared condition,
@@ -126,7 +256,7 @@ func usersOf(condition string, flags, conditions map[string]any) []string {
 			}
 		}
 	}
-	var users []string
+	users := []string{}
 	for _, name := range slices.Sorted(maps.Keys(flags)) {
 		if refersTo(object(flags[name])["targeting"], reaches) {
 			users = append(users, name)
@@ -174,11 +304,20 @@ func bothKeys(a, b map[string]any) []string {
 	return slices.Compact(keys)
 }
 
-// oneLine is v as JSON for people: on one line, with <, > and & as they are.
+// oneLine is v as JSON for people: on one line, with <, > and & as they are, and
+// with what a terminal would act on and nobody would see spelled out.
 func oneLine(v any) string {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(v)
-	return strings.TrimSuffix(b.String(), "\n")
+	var line strings.Builder
+	for _, r := range strings.TrimSuffix(b.String(), "\n") {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			_, _ = fmt.Fprintf(&line, `\u%04x`, r)
+		} else {
+			_, _ = line.WriteRune(r)
+		}
+	}
+	return line.String()
 }
