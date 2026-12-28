@@ -239,6 +239,59 @@ it touches none, and a question that failed touches none either.
 policies count, so that a build stops when new rules come without questions. It takes a
 number from 0 to 100, isn't rounded, and works with or without `-coverage`.
 
+### See whom new rules affect
+
+Before new rules go live, `flyerbase rules compare` asks them and the old ones the same
+questions, and prints where the answers differ:
+
+```sh
+flyerbase rules compare -entities data.json old/ new/
+```
+
+```text
+now yes: User::bob get Post::news   # "public-read" allows it
+now no: User::carol delete "Post::summer party"   # no policy allows it
+only the old rules have the action "archive"
+only the new rules have the action "publish": 3 of 12 answers are yes
+only the new rules answer: User::bob get Post::draft: yes
+only the old rules answer: User::bob update Post::news: no
+2 of 120 answers differ
+without an answer in either: 4, the first is User::bob update Post::shared: name the fields that the update changes with -fields: the answer depends on them, by "edit-text"
+```
+
+It asks about each action of the new rules: may everybody in the file do it with each
+document there, if the schema of the old rules or that of the new ones has the action for
+the two types. An answer is what `rules ask` says without its flags `-fields` and
+`-document`.
+
+- `now yes` and `now no` are the questions that both answer, but not alike. After the `#`
+  comes what decides it in the new rules. The same answer from another policy doesn't
+  differ.
+- Of an action that only the new rules have, it says how many answers there are and how
+  many are yes. About one that only the old rules have it asks nothing.
+- `only the old rules answer` and `only the new rules answer` are questions for which
+  `rules ask` ends with an error with the other ones.
+- The last line counts the questions that neither can answer, and says why the new rules
+  can't answer the first.
+
+The names are written as in a file for `rules test`, so a question can go straight there.
+
+With `-json` it prints one JSON object with the same in it (here with line breaks):
+
+```json
+{"answers": 120,
+ "differ": [{"who": "User::bob", "action": "get", "what": "Post::news", "now": "yes", "by": ["public-read"]}],
+ "actions": [{"action": "archive", "only": "old"}, {"action": "publish", "only": "new", "answers": 12, "yes": 3}],
+ "onlyOne": [{"who": "User::bob", "action": "get", "what": "Post::draft", "only": "new", "answer": "yes"},
+             {"who": "User::bob", "action": "update", "what": "Post::news", "only": "old", "answer": "no"}],
+ "unanswered": {"questions": 4, "first": {"who": "User::bob", "action": "update", "what": "Post::shared", "why": "name the fields ..."}}}
+```
+
+The command exits with 0 whether answers differ or not. With `-fail-on-yes` it prints the
+same and exits with 1 if anybody may do something new, so that a build stops: if a no
+became a yes, or if the new rules say yes where the old ones have no answer, also about a
+new action. It needs no server and changes nothing.
+
 ## Entities
 
 Callers send references, not Cedar. The engine loads each entity through a
