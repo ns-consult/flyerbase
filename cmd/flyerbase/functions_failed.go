@@ -31,7 +31,7 @@ type failedJSON struct {
 	Event     json.RawMessage `json:"event,omitempty"`
 }
 
-// failuresCmd is flyerbase functions failed and resend.
+// failuresCmd is flyerbase functions failed, resend and forget.
 func failuresCmd(command string, args []string, usage func(), stdout io.Writer) error {
 	fs := flag.NewFlagSet("functions "+command, flag.ContinueOnError)
 	fs.Usage = usage
@@ -67,6 +67,8 @@ func failuresCmd(command string, args []string, usage func(), stdout io.Writer) 
 		return fmt.Errorf("-function %q: give the whole name of one function's trigger", *function)
 	case command == "resend" && len(ids) == 0 && !ofFunction:
 		return errors.New("say what to send again: the id of a failure, or -function for all of a function's")
+	case command == "forget" && len(ids) == 0 && !ofFunction:
+		return errors.New("say what to forget: the id of a failure, or -function for all of a function's")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -87,6 +89,10 @@ func failuresCmd(command string, args []string, usage func(), stdout io.Writer) 
 		return resendAll(ctx, f, *function, stdout)
 	case command == "resend":
 		return resendOne(ctx, f, ids[0], stdout)
+	case command == "forget" && ofFunction:
+		return forgetAll(ctx, f, *function, stdout)
+	case command == "forget":
+		return forgetOne(ctx, f, ids[0], stdout)
 	case len(ids) == 1:
 		return showFailure(ctx, f, ids[0], *asJSON, stdout)
 	}
@@ -233,6 +239,57 @@ func resendAll(ctx context.Context, f dispatch.Failures, function string, stdout
 	}
 	if sent == 0 {
 		return fmt.Errorf("none of the %d failed events of %s could be sent again", len(list), spelled(function, ""))
+	}
+	return nil
+}
+
+func forgetOne(ctx context.Context, f dispatch.Failures, id string, stdout io.Writer) error {
+	x, _, err := f.Get(ctx, id)
+	if err != nil {
+		return failureError(id, err)
+	}
+	return f.Forget(ctx, []dispatch.Failure{*x}, func(_ []dispatch.Failure, errs []error) error {
+		if errs[0] != nil {
+			return failureError(id, errs[0])
+		}
+		_, err := io.WriteString(stdout, forgottenLine(*x))
+		return err
+	})
+}
+
+func forgottenLine(x dispatch.Failure) string {
+	return fmt.Sprintf("%s  forgotten, it was of %s\n", x.ID, spelled(x.Trigger, ""))
+}
+
+func forgetAll(ctx context.Context, f dispatch.Failures, function string, stdout io.Writer) error {
+	list, err := f.List(ctx, function)
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		return fmt.Errorf("%s has no failed events", spelled(function, ""))
+	}
+	left := 0
+	err = f.Forget(ctx, list, func(xs []dispatch.Failure, errs []error) error {
+		var b strings.Builder
+		for i, x := range xs {
+			switch {
+			case errs[i] == nil:
+				b.WriteString(forgottenLine(x))
+			case errors.Is(errs[i], dispatch.ErrNoFailure): // its function has accepted it, or somebody else let go of it
+			default:
+				left++
+				fmt.Fprintf(&b, "%s  left: %v\n", x.ID, errs[i])
+			}
+		}
+		_, err := io.WriteString(stdout, b.String())
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if left > 0 {
+		return fmt.Errorf("%d of the %d failed events of %s are left", left, len(list), spelled(function, ""))
 	}
 	return nil
 }
