@@ -116,12 +116,16 @@ type lookup struct {
 }
 
 type translator struct {
-	opts   Options
-	infer  bool
-	types  map[string]*entityType
-	byKey  map[string]*entityType
-	token  *Type
-	params map[string]bool
+	opts Options
+	// listing is set while a rule that covers list is translated: the
+	// enforcement point plans a query before it has any document, so
+	// context.values can't stand for a document's fields there.
+	listing bool
+	infer   bool
+	types   map[string]*entityType
+	byKey   map[string]*entityType
+	token   *Type
+	params  map[string]bool
 	// Wildcards whose size() the rules read.
 	paramSizes map[string]bool
 	lookups    map[string]*lookup // by key
@@ -197,6 +201,13 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 		et.values = map[string]bool{}
 	}
 	policies := t.emitAll()
+	// Claims that only the enforcement point reads (context.values) stay
+	// out of the principal's token, so a claim of another type is no error.
+	for name := range t.token.Fields {
+		if !mentions(policies, attr("principal.token", name)) && !mentions(policies, has("principal.token", name)) {
+			delete(t.token.Fields, name)
+		}
+	}
 
 	res := &Result{Policies: policies, Schema: t.schema(), Manifest: t.manifest(), Report: t.report}
 	for _, is := range t.issues {
@@ -351,6 +362,7 @@ func (t *translator) emitAll() string {
 			continue
 		}
 		before := t.untranslated
+		t.listing = acts["list"]
 		emitted, covered := 0, 0
 		for _, et := range t.sortedTypes() {
 			cs, ok := covers(r.tmpl, et.Tmpl)
@@ -558,11 +570,28 @@ func (t *translator) atom(e Expr, en *env, neg bool) (out string) {
 	if !unify(v.t, tBool(), t.infer) {
 		fail("not a boolean: %s", v.t)
 	}
+	return whole(v, neg)
+}
+
+// whole is a boolean value with its guards, negated if neg. A value with
+// its own negated form (neg) carries its guards inside both forms.
+func whole(v *val, neg bool) string {
+	if neg && v.neg != "" {
+		return paren(v.neg)
+	}
 	body := v.cedar
 	if neg {
 		body = "!" + paren(body)
 	}
 	return paren(and(append(append([]string{}, v.guards...), body)...))
+}
+
+// boolPair is a boolean whose negation is not its plain opposite, as when
+// an error (false) is possible on both sides.
+func boolPair(pos, neg string) *val {
+	v := expr(paren(pos), tBool())
+	v.neg = paren(neg)
+	return v
 }
 
 type kind int
@@ -581,6 +610,7 @@ const (
 	kDiff
 	kNS
 	kSize
+	kChoice
 )
 
 // val is a translated value. A kExpr carries Cedar text, its type and the
@@ -608,6 +638,13 @@ type val struct {
 	// deep is a field or claim below the top level, for values.
 	deep *LookupPart
 	str  *string
+	// neg is the negated form of a boolean, guards included, when it is not
+	// the plain opposite.
+	neg string
+	// A kChoice is `c ? value : null` or `c ? null : value`: pick holds when
+	// the value is chosen, null when null is.
+	pick, null string
+	choice     *val
 	// computed marks a text from context.values, which only == and !=
 	// may compare.
 	computed bool
@@ -649,6 +686,8 @@ func (v *val) describe() string {
 		return v.ns
 	case kSize:
 		return "size()"
+	case kChoice:
+		return "a conditional value"
 	}
 	return v.cedar
 }
@@ -979,10 +1018,20 @@ func (t *translator) val(e Expr, en *env) *val {
 		fail("operator %s is not translated", x.Op)
 	case *Ternary:
 		tv := t.val(x.T, en)
-		if tv.k == kExpr && tv.t.Kind == "Bool" {
+		// `c ? flag : null` is a value that may be null, not a condition:
+		// compared with null, it must not read as a boolean.
+		if tv.k == kExpr && tv.t.Kind == "Bool" && !isNullLit(x.F, en) {
 			return expr(paren(t.cond(x, en, false)), tBool())
 		}
-		fail("conditional expression that is not a boolean")
+		fv := t.val(x.F, en)
+		c, nc := t.cond(x.C, en, false), t.cond(x.C, en, true)
+		switch {
+		case tv.k == kNull && fv.k == kExpr && !fv.computed:
+			return &val{k: kChoice, pick: nc, null: c, choice: fv}
+		case fv.k == kNull && tv.k == kExpr && !tv.computed:
+			return &val{k: kChoice, pick: c, null: nc, choice: tv}
+		}
+		fail("conditional expression that is not a boolean, nor a value or null")
 	case *PathLit:
 		return t.path(x, en)
 	case *Call:
@@ -990,6 +1039,19 @@ func (t *translator) val(e Expr, en *env) *val {
 	}
 	fail("expression is not translated")
 	return nil
+}
+
+// isNullLit tells whether e is the literal null, also through a let.
+func isNullLit(e Expr, en *env) bool {
+	switch x := e.(type) {
+	case *Lit:
+		return x.Value == nil
+	case *Ident:
+		if th, ok := en.lookup(x.Name); ok {
+			return isNullLit(th.e, th.env)
+		}
+	}
+	return false
 }
 
 var namespaces = map[string]bool{"duration": true, "timestamp": true, "math": true, "hashing": true, "latlng": true, "string": true, "int": true, "float": true, "bool": true, "path": true, "debug": true, "get": true, "exists": true, "getAfter": true, "existsAfter": true}
@@ -1152,6 +1214,9 @@ func (t *translator) compare(x, y *val, op string) *val {
 			fail("a joined text compared with the =** wildcard %s, which is a path", o.param)
 		}
 	}
+	if x.k == kChoice || y.k == kChoice {
+		return t.compareChoice(x, y, op)
+	}
 	if x.k == kNull {
 		x, y = y, x
 	}
@@ -1171,6 +1236,14 @@ func (t *translator) compare(x, y *val, op string) *val {
 			c = "!" + paren(c)
 		}
 		return expr(paren(c), tBool())
+	}
+	if y.k == kNull && x.k == kExpr && x.str == nil {
+		if isNull, nonNull, ok := t.nullable(x); ok {
+			if op == "==" {
+				return boolPair(isNull, nonNull)
+			}
+			return boolPair(nonNull, isNull)
+		}
 	}
 	if y.k == kNull {
 		var present string
@@ -1210,7 +1283,129 @@ func (t *translator) compare(x, y *val, op string) *val {
 	if (x.t.Kind == "Set" && (!x.keySet || !y.keySet)) || x.t.Kind == "Record" {
 		fail("comparing whole lists or maps")
 	}
-	return expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
+	v := expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
+	if (x.str != nil) != (y.str != nil) {
+		// A field or claim and a text: a null one is no text, so != holds
+		// for it, where a missing one fails.
+		c := x
+		if x.str != nil {
+			c = y
+		}
+		isNull, _, ok := t.nullable(c)
+		if !ok {
+			return v
+		}
+		eq := expr("("+x.cedar+" == "+y.cedar+")", tBool(), x.guards, y.guards)
+		ne := expr("("+x.cedar+" != "+y.cedar+")", tBool(), x.guards, y.guards)
+		eqForm, neForm := whole(eq, false), or(whole(ne, false), paren(isNull))
+		if op == "==" {
+			return boolPair(eqForm, neForm)
+		}
+		return boolPair(neForm, eqForm)
+	}
+	if !isClaim(x) && !isClaim(y) && t.listing {
+		return v
+	}
+	xj, ok1 := t.jsonOf(x)
+	yj, ok2 := t.jsonOf(y)
+	if !ok1 || !ok2 {
+		return v
+	}
+	// Two fields or claims, either of which may be null or of any type: the
+	// enforcement point encodes both, and Firestore's equality is theirs.
+	// A claim is not read from the principal, so a claim of another type
+	// is no error. Two fields of a query keep the plain comparison, which
+	// a null on either side fails.
+	g := and(append(append([]string{}, xj.guards...), yj.guards...)...)
+	eq, ne := and(g, xj.cedar+" == "+yj.cedar), and(g, xj.cedar+" != "+yj.cedar)
+	if op == "==" {
+		return boolPair(eq, ne)
+	}
+	return boolPair(ne, eq)
+}
+
+// jsonOf asks the enforcement point to encode a top-level document field
+// or a top-level claim (context.values), so that its type and null can be
+// told: false for anything else.
+func (t *translator) jsonOf(v *val) (*val, bool) {
+	p, ok := fieldPart(v)
+	if !ok {
+		return nil, false
+	}
+	return t.value(ValueInfo{Kind: "json", Parts: []LookupPart{p}}), true
+}
+
+// fieldPart is where the enforcement point finds a document field or a
+// claim, at any depth.
+func fieldPart(v *val) (LookupPart, bool) {
+	switch {
+	case v.computed || v.k != kExpr:
+		return LookupPart{}, false
+	case v.deep != nil:
+		p := *v.deep
+		p.Sub = append([]string{}, p.Sub...)
+		return p, true
+	case v.docField != nil:
+		return *v.docField, true
+	case v.claim != "":
+		return LookupPart{Claim: v.claim}, true
+	}
+	return LookupPart{}, false
+}
+
+// mentions tells whether text holds s as a whole name: principal.token.team
+// is not in principal.token.teamWord.
+func mentions(text, s string) bool {
+	for i := 0; ; {
+		j := strings.Index(text[i:], s)
+		if j < 0 {
+			return false
+		}
+		end := i + j + len(s)
+		if end == len(text) || !isNameChar(text[end]) {
+			return true
+		}
+		i = i + j + 1
+	}
+}
+
+func isNameChar(c byte) bool {
+	return c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
+func isClaim(v *val) bool {
+	p, ok := fieldPart(v)
+	return ok && p.Claim != ""
+}
+
+// nullable tells whether a top-level document field or a top-level claim
+// is null, and whether it is there and not null, from context.values that
+// the enforcement point works out. A missing one is neither, so a
+// comparison with it fails, as in Firestore.
+func (t *translator) nullable(v *val) (isNull, nonNull string, ok bool) {
+	p, ok := fieldPart(v)
+	if !ok {
+		return "", "", false
+	}
+	n := t.value(ValueInfo{Kind: "json", Parts: []LookupPart{p}})
+	g := and(n.guards...)
+	return and(g, n.cedar+` == "null"`), and(g, n.cedar+` != "null"`), true
+}
+
+// compareChoice compares with `c ? value : null`: only the side that c
+// picks counts, and an error on it, or in c, is a no for == and != alike.
+func (t *translator) compareChoice(x, y *val, op string) *val {
+	if x.k == kChoice {
+		x, y = y, x
+	}
+	if x.k == kChoice {
+		fail("comparing two conditional values")
+	}
+	rv := t.compare(x, y.choice, op)
+	rn := t.compare(x, &val{k: kNull}, op)
+	pos := or(paren(and(y.pick, whole(rv, false))), paren(and(y.null, whole(rn, false))))
+	neg := or(paren(and(y.pick, whole(rv, true))), paren(and(y.null, whole(rn, true))))
+	return boolPair(pos, neg)
 }
 
 func (t *translator) unifyPair(x, y *val) {
