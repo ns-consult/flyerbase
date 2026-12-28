@@ -318,6 +318,16 @@ func (w *stopWorld) consumer() *jetstream.ConsumerInfo {
 	return info
 }
 
+// given waits a second for NATS to give n messages to a server. How long a
+// worker's request at NATS lasts is up to the server: after a short one NATS
+// keeps the message for the next server.
+func (w *stopWorld) given(n int) {
+	w.t.Helper()
+	for end := time.Now().Add(time.Second); w.consumer().NumAckPending < n && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // stopServer is a flyerbase-messaging that runs.
 type stopServer struct {
 	w    *stopWorld
@@ -776,6 +786,7 @@ func TestStoppingServerTakesNoNewMessage(t *testing.T) {
 // waits for an answer or for another try: each worker hands back its own.
 func TestEachWorkerHandsBackItsMessage(t *testing.T) {
 	t.Parallel()
+	t.Run("answered right before", answerRightBeforeTheStopIsStored)
 	for range 3 {
 		t.Run("", func(t *testing.T) {
 			t.Parallel()
@@ -960,6 +971,7 @@ func TestStoppingPodTakesRequests(t *testing.T) {
 // Neither a push service nor a NATS that doesn't answer keeps it from ending.
 func TestStoppingServerEndsInTime(t *testing.T) {
 	t.Parallel()
+	t.Run("all at once", stoppingServerWaitsForAllAtOnce)
 	w := newStopWorld(t)
 	w.setAnswer(w.never)
 	first := w.serve("first", stopOpts{pod: true})
@@ -980,7 +992,7 @@ func TestStoppingServerEndsInTime(t *testing.T) {
 
 // It waits for all of them at once: a request that never ends, and workers that
 // NATS doesn't answer.
-func TestStoppingServerWaitsForAllAtOnce(t *testing.T) {
+func stoppingServerWaitsForAllAtOnce(t *testing.T) {
 	t.Parallel()
 	var took time.Duration
 	for range 3 { // the machine may be the one that is late
@@ -1061,7 +1073,7 @@ func TestMessageAtTheMomentOfTheStop(t *testing.T) {
 	first.knows()
 	time.Sleep(200 * time.Millisecond)
 	id := w.send(messaging.Message{Topic: topic})
-	w.wait("NATS gives the message to the server", func() bool { return w.consumer().NumAckPending == 2 })
+	w.given(2)
 	time.Sleep(100 * time.Millisecond)
 	release()
 	time.Sleep(300 * time.Millisecond)
@@ -1097,7 +1109,7 @@ func (s *stopStreams) Publish(ctx context.Context, subject string, data []byte, 
 
 // What the push service has answered is stored, also if the worker is told to
 // stop right after the answer. The device would get the message again if not.
-func TestAnswerRightBeforeTheStopIsStored(t *testing.T) {
+func answerRightBeforeTheStopIsStored(t *testing.T) {
 	t.Parallel()
 	for range 5 {
 		w := newStopWorld(t)
@@ -1120,7 +1132,7 @@ func TestAnswerRightBeforeTheStopIsStored(t *testing.T) {
 // So is one that comes when no worker of the server has anything to do.
 func TestMessageAtTheMomentOfAnIdleStop(t *testing.T) {
 	t.Parallel()
-	for i, workers := range []int{1, 1, 3, 3, 12, 12} {
+	for i, workers := range []int{1, 1, 3, 3, 12, 12, 4, 2} {
 		t.Run(fmt.Sprint(workers), func(t *testing.T) {
 			t.Parallel()
 			w := newStopWorld(t)
@@ -1130,14 +1142,20 @@ func TestMessageAtTheMomentOfAnIdleStop(t *testing.T) {
 				c, err := w.js.Consumer(t.Context(), w.env.MessagesStream(), messaging.Consumer)
 				return err == nil && c.CachedInfo().NumWaiting == workers
 			})
+			topic := w.topic(2)
 			release := line.hold(true)
 			first.tell()
-			time.Sleep(300 * time.Millisecond)
-			id := w.send(messaging.Message{Topic: w.topic(2)})
-			w.wait("NATS gives the message to the server", func() bool { return w.consumer().NumAckPending == 1 })
-			// NATS is slow for a while, which is no more than the server waits.
-			time.Sleep(100 * time.Millisecond)
-			if i%2 == 1 {
+			// A worker's request at NATS may be a short one: some get the message
+			// right away. A long one has it later too, while NATS is slow for a
+			// while, which is no more than the server waits.
+			later := i%3 != 0
+			if later {
+				time.Sleep(600 * time.Millisecond)
+			}
+			id := w.send(messaging.Message{Topic: topic})
+			w.given(1)
+			time.Sleep(20 * time.Millisecond)
+			if later && i%2 == 1 {
 				time.Sleep(time.Until(first.told.Add(2500 * time.Millisecond)))
 			}
 			release()
