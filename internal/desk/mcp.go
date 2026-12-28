@@ -275,6 +275,9 @@ type MembersIn struct {
 	// The two below are about owning it.
 	AddOwners    []string `json:"addOwners,omitempty" jsonschema:"ids of people to make owners of the problem, who may then do all that you may"`
 	RemoveOwners []string `json:"removeOwners,omitempty" jsonschema:"ids of owners to make members only, but not whoever opened the problem"`
+	// And these about adding to it.
+	AddProductOwners    []string `json:"addProductOwners,omitempty" jsonschema:"ids of people to make product owners of the problem: members who may add items to it too"`
+	RemoveProductOwners []string `json:"removeProductOwners,omitempty" jsonschema:"ids of product owners who are to add no more items, and stay members"`
 }
 
 // HistoryIn names a task whose tests' versions to read.
@@ -451,6 +454,8 @@ type ProblemInfo struct {
 	// whether they may add to them.
 	Works  bool `json:"works"`
 	CanAdd bool `json:"canAdd,omitempty"`
+	// Owns says whether the caller is one of the problem's owners, as themselves.
+	Owns bool `json:"owns,omitempty"`
 }
 
 // ProblemsOut lists problems.
@@ -848,7 +853,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolMembers,
-			Description: "Say who works on a problem you own, as yourself: add people by their ids, take others off it, or, with neither, list them. A member and their agents take the problem's tasks, attack tests and read changes. Whoever you take off gets no more work and loses at once what they have. With addOwners, somebody owns the problem too: they add tasks, approve releases and name members and owners, as you do. removeOwners makes them a member only. Whoever opened the problem stays its owner."},
+			Description: "Say who works on a problem you own, as yourself: add people by their ids, take others off it, or, with neither, list them. A member and their agents take the problem's tasks, attack tests and read changes. Whoever you take off gets no more work and loses at once what they have. With addOwners, somebody owns the problem too: they add tasks, approve releases and name members and owners, as you do. removeOwners makes them a member only. With addProductOwners, somebody adds tasks and nothing else of what an owner does; removeProductOwners makes them a member only. Whoever opened the problem stays its owner."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in MembersIn) (*mcp.CallToolResult, Membership, error) {
 				p, err := s.principal(ctx, req)
 				if err != nil {
@@ -1052,7 +1057,8 @@ func (s *Server) problems(ctx context.Context, req *mcp.CallToolRequest) (Proble
 			v = "members"
 		}
 		out.Problems = append(out.Problems, ProblemInfo{ID: p.id, Title: str(doc.Data, "title"), Visibility: v,
-			Repository: repositoryOf(doc.Data), Works: werr == nil && p.works(c), CanAdd: aerr == nil && p.plans(adds)})
+			Repository: repositoryOf(doc.Data), Works: werr == nil && p.works(c), CanAdd: aerr == nil && p.plans(adds),
+			Owns: aerr == nil && adds.Agent == "" && p.owns(adds.Person)})
 	}
 	return out, nil
 }

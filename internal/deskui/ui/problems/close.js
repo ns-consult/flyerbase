@@ -12,7 +12,7 @@ let closing = null;
 // branch stays there, so its task does too.
 function canClose(t) {
   const p = problems.find((x) => x.id === problem) || {};
-  return tools.has("desk_close") && !!p.canAdd && !(t.state === "merged" && !waitsToGoOut(t));
+  return tools.has("desk_close") && !!p.owns && !(t.state === "merged" && !waitsToGoOut(t));
 }
 
 async function closeTask(t, open) {

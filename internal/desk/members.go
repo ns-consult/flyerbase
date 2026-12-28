@@ -21,15 +21,20 @@ type Membership struct {
 	Problem string `json:"problem"`
 	// Owner is who opened the problem, for good. Owners are those of its members who own
 	// it as well and may do all that the owner may.
-	Owner   string   `json:"owner,omitempty"`
-	Owners  []string `json:"owners,omitempty"`
-	Members []string `json:"members"`
-	Added   []string `json:"added,omitempty"`
-	Removed []string `json:"removed,omitempty"`
+	Owner  string   `json:"owner,omitempty"`
+	Owners []string `json:"owners,omitempty"`
+	// ProductOwners are those of its members who add items to it as well.
+	ProductOwners []string `json:"productOwners,omitempty"`
+	Members       []string `json:"members"`
+	Added         []string `json:"added,omitempty"`
+	Removed       []string `json:"removed,omitempty"`
 	// AddedOwners own the problem now, and RemovedOwners don't any more: they are
 	// members like others.
 	AddedOwners   []string `json:"addedOwners,omitempty"`
 	RemovedOwners []string `json:"removedOwners,omitempty"`
+	// AddedProductOwners may add items now, and RemovedProductOwners can't any more.
+	AddedProductOwners   []string `json:"addedProductOwners,omitempty"`
+	RemovedProductOwners []string `json:"removedProductOwners,omitempty"`
 	// Stopped are the tasks that those who were removed had, and lost.
 	Stopped []string `json:"stopped,omitempty"`
 }
@@ -93,7 +98,7 @@ func (d *Desk) Members(ctx context.Context, as Client, person string, in Members
 
 // check refuses what can't be a person, and somebody of whom two things are asked at once.
 func (in MembersIn) check() error {
-	for _, id := range slices.Concat(in.Add, in.AddOwners) {
+	for _, id := range slices.Concat(in.Add, in.AddOwners, in.AddProductOwners) {
 		if !personID.MatchString(id) {
 			return fmt.Errorf("%q is no person's id: whoever wants to join signs in on the desk's join page, which shows them theirs", id)
 		}
@@ -102,7 +107,8 @@ func (in MembersIn) check() error {
 	for _, l := range []struct {
 		what string
 		ids  []string
-	}{{"added", in.Add}, {"removed", in.Remove}, {"made an owner", in.AddOwners}, {"made a member only", in.RemoveOwners}} {
+	}{{"added", in.Add}, {"removed", in.Remove}, {"made an owner", in.AddOwners}, {"made a member only", in.RemoveOwners},
+		{"made a product owner", in.AddProductOwners}, {"no product owner any more", in.RemoveProductOwners}} {
 		for _, id := range l.ids {
 			if was := asked[id]; was != "" && was != l.what {
 				return fmt.Errorf("%s can't be %s and %s at once", id, was, l.what)
@@ -115,10 +121,12 @@ func (in MembersIn) check() error {
 
 // with is who works on the problem and owns it once in is done, and the problem's fields
 // that change by it. An owner is a member and a locker as well, so that whatever lets
-// those in lets owners in.
+// those in lets owners in. A product owner is a member too, and nothing more than an owner
+// is, so no owner is one.
 func (p problem) with(in MembersIn) (Membership, map[string]any) {
 	out := Membership{Problem: p.id, Owner: p.owner}
 	owners, members, lockers := slices.Clone(p.owners), append([]string{}, p.members...), slices.Clone(p.lockers)
+	product := slices.Clone(p.productOwners)
 	has := slices.Contains[[]string]
 	drop := func(from []string, id string) []string {
 		return slices.DeleteFunc(from, func(who string) bool { return who == id })
@@ -130,7 +138,7 @@ func (p problem) with(in MembersIn) (Membership, map[string]any) {
 		if has(owners, id) {
 			owners, lockers = drop(owners, id), drop(lockers, id)
 		}
-		members, out.Removed = drop(members, id), append(out.Removed, id)
+		members, product, out.Removed = drop(members, id), drop(product, id), append(out.Removed, id)
 	}
 	for _, id := range in.RemoveOwners {
 		if has(owners, id) {
@@ -141,12 +149,26 @@ func (p problem) with(in MembersIn) (Membership, map[string]any) {
 		if p.owner == id || has(owners, id) {
 			continue
 		}
-		owners, out.AddedOwners = append(owners, id), append(out.AddedOwners, id)
+		owners, product, out.AddedOwners = append(owners, id), drop(product, id), append(out.AddedOwners, id)
 		if !has(members, id) {
 			members = append(members, id)
 		}
 		if !has(lockers, id) {
 			lockers = append(lockers, id)
+		}
+	}
+	for _, id := range in.RemoveProductOwners {
+		if has(product, id) {
+			product, out.RemovedProductOwners = drop(product, id), append(out.RemovedProductOwners, id)
+		}
+	}
+	for _, id := range in.AddProductOwners {
+		if id == p.owner || has(owners, id) || has(product, id) {
+			continue
+		}
+		product, out.AddedProductOwners = append(product, id), append(out.AddedProductOwners, id)
+		if !has(members, id) {
+			members = append(members, id)
 		}
 	}
 	for _, id := range in.Add {
@@ -158,8 +180,12 @@ func (p problem) with(in MembersIn) (Membership, map[string]any) {
 	if len(owners) > 0 {
 		out.Owners = owners
 	}
+	if len(product) > 0 {
+		out.ProductOwners = product
+	}
 	fields := map[string]any{}
-	for f, l := range map[string][2][]string{"owners": {p.owners, owners}, "members": {p.members, members}, "lockers": {p.lockers, lockers}} {
+	for f, l := range map[string][2][]string{"owners": {p.owners, owners}, "members": {p.members, members}, "lockers": {p.lockers, lockers},
+		"productOwners": {p.productOwners, product}} {
 		if !slices.Equal(l[0], l[1]) {
 			fields[f] = append([]string{}, l[1]...)
 		}

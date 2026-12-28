@@ -45,7 +45,7 @@ function navEntries(o) {
         items: [
           { text: "Live map", href: to("problems") },
           { text: "Progress", href: to("progress") },
-          p.canAdd && { text: "People", href: to("progress", "&view=people") },
+          p.owns && { text: "People", href: to("progress", "&view=people") },
           { text: "Tests to lock", href: to("locks"), note: locks || "", noteSays: "waiting" },
           { text: "Release", href: to("release") },
           { text: "Join", href: to("join") },

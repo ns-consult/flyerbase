@@ -44,7 +44,7 @@ func TestAdd(t *testing.T) {
 	}
 	task := w.get("tasks/double-a-number")
 	if !reflect.DeepEqual(task, map[string]any{"problem": "p1", "title": half.Title, "wants": half.Wants, "status": "open",
-		"contentHash": sum(half.Wants), "createdAt": stamp(w.clock)}) {
+		"contentHash": sum(half.Wants), "createdAt": stamp(w.clock), "by": "olivia"}) {
 		t.Errorf("task %v", task)
 	}
 	checkSchema(t, "tasks", task)
@@ -170,20 +170,21 @@ func TestWhoAdds(t *testing.T) {
 		claims caller.Claims
 		c      Caller
 		lead   any
+		by     any
 	}{
-		{asOlivia, Caller{Person: "olivia"}, nil},
-		{oliviasAgent, Caller{Person: "olivia", Agent: oliviasAgent.Sub, Model: oliviasAgent.AgentRev}, oliviasAgent.Sub},
-		{planning, houseCaller, "house"},
+		{asOlivia, Caller{Person: "olivia"}, nil, "olivia"},
+		{oliviasAgent, Caller{Person: "olivia", Agent: oliviasAgent.Sub, Model: oliviasAgent.AgentRev}, oliviasAgent.Sub, "olivia"},
+		{planning, houseCaller, "house", nil},
 	} {
 		name := fmt.Sprintf("n%d", i)
 		if a, err := w.add(c.claims, c.c, name, half); err != nil || !a.New {
 			t.Fatalf("%s adds an item: %+v, %v", c.c, a, err)
 		}
-		if task := w.get("tasks/" + name); task["lead"] != c.lead {
-			t.Errorf("%s's task names the lead %v, want %v", c.c, task["lead"], c.lead)
+		if task := w.get("tasks/" + name); task["lead"] != c.lead || task["by"] != c.by {
+			t.Errorf("%s's task names the lead %v and who added it %v, want %v and %v", c.c, task["lead"], task["by"], c.lead, c.by)
 		}
 	}
-	const only = " can't add to problem p1: its owner adds tasks, and so do its house agents and the owner's own agents that have the problems:plan scope"
+	const only = " can't add to problem p1: its owner adds tasks, and so do its product owners, its house agents, and those people's own agents that have the problems:plan scope"
 	for _, c := range []struct {
 		name   string
 		claims caller.Claims
