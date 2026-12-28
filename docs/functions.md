@@ -36,6 +36,7 @@ spec:
     document:                   # or storage: {bucket: uploads, prefix: users}, schedule: {cron: "@daily"}, task: {}, or config: {set: web}
       path: events/{id}
       events: [created, updated]    # empty means every write
+      fields: [status, address.city]    # only if one of these changes; empty means any
   delivery:
     timeout: 15s
     ordered: false
@@ -302,6 +303,33 @@ ConfigMap; it can also be written by hand:
 Changing a trigger keeps its consumer's position; removing it deletes the
 consumer. On a sharded database, `flyerbase-dispatcher -shards N` runs each
 document trigger as one consumer per shard (see [scaling](scaling.md)).
+
+### Only when a field changes
+
+A function on a document runs on every write to it. With `fields`, in
+`trigger.document` of a Function or in a trigger of this file, it only gets an
+update if one of these fields is different after it:
+
+```json
+{"triggers": [{"name": "mail-status", "stream": "FB_DEMO_DEV_DB_DEFAULT",
+  "filter": "fb.demo.dev.db.default.doc.orders.*", "fields": ["status", "address.city"],
+  "url": "http://mail-status.fb-demo-dev.svc.cluster.local"}]}
+```
+
+- A field is a path as in the [Data API](data-api.md), with backticks around a name
+  such as `` `first name` ``. A map counts as changed if anything in it is.
+- Values are compared as they are stored: the same text written again is no
+  change, `1` and `"1"` are different, and a field that comes or goes is a change.
+- A document that is created runs the function if it has one of the fields, and
+  one that is deleted if it had one. One that is erased always does, if `types`
+  has it, since that event doesn't say what was in the document.
+- An event that the function doesn't get counts as done. It isn't tried again,
+  isn't on the list of failed events and takes nothing of `rateLimit`.
+- An event has the [types](events.md) of the values after it, not of those before.
+  A value that only gets another type and reads the same, such as a string that
+  becomes a timestamp, counts as a change if nothing else in the document changes.
+- Only documents have fields: with a storage, schedule, queue or flag trigger,
+  `fields` is an error.
 
 ### Schedules
 
