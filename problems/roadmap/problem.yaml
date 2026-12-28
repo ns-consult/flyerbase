@@ -59,6 +59,8 @@ spec:
     - let-go-of-a-failed-event
     - save-a-whole-folder-of-files
     - list-people-from-a-terminal
+    - see-how-far-your-functions-are
+    - see-why-the-rules-say-no
   - name: safe-changes
     title: Know what a change does before it is live
     description: Rules, flags and deploys say what they would do, and to whom, before anybody meets them.
@@ -73,6 +75,7 @@ spec:
     - test-changes-in-your-rules-file
     - compare-two-releases-of-your-site
     - see-whom-new-rules-affect
+    - check-your-flags-before-you-publish-them
   - name: websites
     title: Publish and preview your websites
     tasks:
@@ -81,6 +84,8 @@ spec:
     - preview-sites-that-end-by-themselves
     - keep-your-trailing-slashes
     - several-sites-in-one-firebase-json
+    - send-your-site-compressed
+    - play-a-part-of-a-file
   - name: go-apps
     title: Build your app in Go
     tasks:
@@ -91,9 +96,24 @@ spec:
     - count-and-add-up-from-go
     - start-a-task-from-go
     - put-devices-in-topics-from-go
+    - stay-signed-in-from-go
+    - write-once-from-go
+    - ask-for-flags-from-go
+  - name: functions-and-messages
+    title: Reach people and react to changes
+    description: Push messages that lead somewhere, functions that run when they should, and agents that can count.
+    tasks:
+    - see-your-devices-and-their-topics
+    - open-a-page-from-a-push-message
+    - run-a-function-only-when-a-field-changes
+    - let-agents-count-documents
   - name: from-firebase
     title: Move over from Firebase without surprises
     tasks:
     - merge-masks
     - null-in-lists
     - bring-remote-config-from-firebase
+    - sign-somebody-out-everywhere
+    - look-somebody-up-over-the-auth-api
+    - copy-or-rename-a-file
+    - give-a-download-its-name
