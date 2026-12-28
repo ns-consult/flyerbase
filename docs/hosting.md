@@ -207,9 +207,10 @@ nothing then: the setting says where the slash is.
 | `redirects`, `rewrites`, `headers` | followed, as above |
 | `ignore` | followed: `deploy` and `serve` leave those files out and say how many |
 | `public`, `site`, `target`, `predeploy`, `postdeploy` | skipped: the command names the site and the directory, and runs no scripts |
+| a list of several sites | followed: the entry whose `site` or `target` is the name of the site is [the one that counts](#several-sites-in-one-firebasejson) |
 | `cleanUrls` | skipped: clean URLs are always on |
 | `trailingSlash` | followed: with `true` a page is at `/about/`, with `false` at `/about`, and [the other address leads there](#one-address-for-each-page) |
-| `i18n`, `appAssociation`, a rewrite to Cloud Run (`run`), a list of several sites, and any other key | refused so far: the deploy stops |
+| `i18n`, `appAssociation`, a rewrite to Cloud Run (`run`) and any other key | refused so far: the deploy stops |
 
 Without an `ignore` list, the defaults that Firebase documents hold: `firebase.json`,
 `**/.*` and `**/node_modules/**`. `"ignore": []` ignores nothing. Hidden files and
@@ -229,6 +230,30 @@ Firebase's command publishes the files in `drafts` if the pattern is only the na
 with `/`; here they stay back. `*`, `**`, `?`, `[a-z]`, `[!a]`, `{a,b}`, `@(a|b)` and a `\`
 before a character to take it as it is are supported. A deploy refuses what it can't follow,
 such as a pattern that starts with `!`.
+
+### Several sites in one firebase.json
+
+If `hosting` is a list, each entry in it is one site, named by its `site`, its `target`, or both:
+
+```json
+{
+  "hosting": [
+    {"site": "shop", "redirects": [{"source": "/sale", "destination": "/offers"}]},
+    {"target": "blog", "ignore": ["drafts/**"]}
+  ]
+}
+```
+
+```sh
+flyerbase hosting deploy shop ./shop -config firebase.json
+flyerbase hosting serve ./blog -config firebase.json -site blog
+```
+
+`deploy` takes the entry with the name of the site, and `serve` the one that `-site` names, with
+its redirects, rewrites, headers, `trailingSlash` and `ignore` list. The other entries play no part, so a mistake in
+one of them stops nobody. If no entry has the name, the command says which names there are. That
+is an error, and so is a name that two entries have. `serve` needs no `-site` if the list has only one site. A `firebase.json`
+with one section in place of a list is for any site, whatever its name.
 
 ## CLI
 

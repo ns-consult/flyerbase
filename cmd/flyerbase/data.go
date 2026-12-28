@@ -58,6 +58,10 @@ flags (history takes only -json of these):
                     http://localhost:8080)
   -token-file FILE  the file with your token (default: the token in
                     $FLYERBASE_TOKEN; without one you aren't signed in)
+  -refresh-token-file FILE   the file with your refresh token instead: the command
+                    gets its tokens with it, watch each next one in time, and
+                    writes a new refresh token to the file
+  -auth-url URL     the Auth API that gives them (default $FLYERBASE_AUTH_URL)
   -json             print what the API answers: each document with its path,
                     data, version, times and types, or what became of a change.
                     With watch, "type" is what happened to the document
@@ -65,6 +69,15 @@ flags (history takes only -json of these):
 flags of set and update:
   -file FILE        take the fields from this file, or from the standard input
                     with -file -
+  -type 'FIELD=TYPE'
+                    the type of a value that plain JSON has none for, such as
+                    'startsAt=timestamp': timestamp, bytes, reference, geopoint
+                    or double. Give it again for another field
+
+flags of set:
+  -document FILE    write the document in this file, as get -json prints one: its
+                    fields with their types, but not its version and times. Or
+                    from the standard input, with -document -
 
 flags of set, update and delete:
   -if-version N     change the document only if it is still at version N, or with
@@ -97,6 +110,8 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, dataUsage) }
 	addr := fs.String("url", envOr("FLYERBASE_DATA_URL", "http://localhost:8080"), "")
 	tokenFile := fs.String("token-file", "", "")
+	refreshFile := fs.String("refresh-token-file", "", "")
+	authAddr := fs.String("auth-url", os.Getenv("FLYERBASE_AUTH_URL"), "")
 	asJSON := fs.Bool("json", false, "")
 	var q dataQuery
 	fs.Func("where", "", func(s string) error {
@@ -121,6 +136,14 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 	})
 	ch := dataChange{}
 	fs.StringVar(&ch.file, "file", "", "")
+	fs.Func("document", "", func(s string) error {
+		ch.document = &s
+		return nil
+	})
+	fs.Func("type", "", func(s string) error {
+		ch.typed = append(ch.typed, s)
+		return nil
+	})
 	fs.Func("if-version", "", func(s string) error {
 		v, err := strconv.ParseUint(s, 10, 64)
 		if err != nil {
@@ -173,16 +196,25 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fromFile := tokenFile
-	if !given["token-file"] {
-		fromFile = nil
+	var token string
+	var signIn *dataSignIn
+	switch {
+	case given["refresh-token-file"] && given["token-file"]:
+		return errors.New("-refresh-token-file and -token-file don't go together: give one of them")
+	case given["refresh-token-file"]:
+		signIn, err = newDataSignIn(*refreshFile, *authAddr, given["auth-url"])
+	case given["auth-url"]:
+		return errors.New("-auth-url goes with -refresh-token-file only")
+	case given["token-file"]:
+		token, err = apiToken(tokenFile)
+	default:
+		token, err = apiToken(nil)
 	}
-	token, err := apiToken(fromFile)
 	if err != nil {
 		return err
 	}
 
-	c := dataClient{base: base, token: token, http: &http.Client{
+	c := dataClient{base: base, token: token, signIn: signIn, http: &http.Client{
 		Timeout: time.Minute,
 		// The token is for the address that it was given for, not for where
 		// that one points to.
@@ -206,6 +238,9 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 		if omitted, err = c.list(context.Background(), stdout, q, limit, *asJSON); err == nil && len(omitted) > 0 {
 			_, _ = fmt.Fprintln(stderr, "flyerbase data: documents may be missing. These rules allow you to read them, but can't be turned into a filter for a list:", strings.Join(omitted, ", "))
 		}
+	}
+	if signIn != nil {
+		return signIn.clean(err)
 	}
 	return withoutToken(err, token)
 }
@@ -260,8 +295,9 @@ var dataFlagsOf = []struct {
 	commands []string
 }{
 	{"where", []string{"list", "watch"}}, {"order-by", []string{"list", "watch"}}, {"limit", []string{"list", "watch"}},
+	{"document", []string{"set"}}, {"type", []string{"set", "update"}},
 	{"file", []string{"set", "update"}}, {"if-version", []string{"set", "update", "delete"}},
-	{"url", dataAPICommands}, {"token-file", dataAPICommands},
+	{"url", dataAPICommands}, {"token-file", dataAPICommands}, {"refresh-token-file", dataAPICommands}, {"auth-url", dataAPICommands},
 	{"nats", []string{"history"}}, {"project", []string{"history"}}, {"env", []string{"history"}}, {"database", []string{"history"}},
 	{"shards", []string{"history"}}, {"version", []string{"history"}},
 }
@@ -275,8 +311,14 @@ func dataArgs(pos []string, given map[string]bool) error {
 	switch command {
 	case "set", "update":
 		switch {
+		case given["document"] && command != "set": // it doesn't take that: see below
+		case given["document"] && (given["file"] || args > 1):
+			return errors.New("set takes what it writes either after the path, from -file or from -document")
+		case given["document"]:
 		case given["file"] && args > 1:
 			return fmt.Errorf("%s takes the fields either after the path or from -file", command)
+		case !given["file"] && args == 1 && command == "set":
+			return errors.New("set needs the fields too: '{\"title\": \"Hello\"}' after the path, or -file FILE. Or a whole document, with -document FILE")
 		case !given["file"] && args == 1:
 			return fmt.Errorf("%s needs the fields too: '{\"title\": \"Hello\"}' after the path, or -file FILE", command)
 		case args > 2:
@@ -362,9 +404,10 @@ func (q dataQuery) check() error {
 
 // dataClient asks a Data API.
 type dataClient struct {
-	base  *url.URL
-	token string
-	http  *http.Client
+	base   *url.URL
+	token  string
+	signIn *dataSignIn // where the token comes from, if it isn't there from the start
+	http   *http.Client
 }
 
 // dataRefused is an answer other than 200, with the API's own words if it has any.
@@ -393,6 +436,13 @@ type dataAsk struct {
 
 // ask sends one request and returns what a 200 has in it.
 func (c dataClient) ask(ctx context.Context, a dataAsk) ([]byte, error) {
+	if c.signIn != nil {
+		t, err := c.signIn.token(ctx)
+		if err != nil {
+			return nil, err
+		}
+		c.token = t.text
+	}
 	to := c.base.JoinPath(a.path...)
 	if a.strong {
 		q := to.Query()

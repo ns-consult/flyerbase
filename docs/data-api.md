@@ -309,6 +309,13 @@ API's answer.
   whether your rules do what you meant. The token goes to the API's address and nowhere
   else, also when that address points to another one, and is never printed. No flag takes
   the token itself, since other programs on the computer could see it there.
+- **Staying signed in.** A token is good for a quarter of an hour. With
+  `-refresh-token-file refresh.txt` a command gets its token itself, from the
+  [Auth API](auth-api.md) at `-auth-url`, else at `$FLYERBASE_AUTH_URL`, with the refresh
+  token in that file. If the Auth API gives a new refresh token, the file has it before
+  the command goes on: it is replaced as a whole, and only you can read it then. The refresh
+  token goes to the Auth API and nowhere else, and is never printed. This doesn't go together
+  with `-token-file`, and it counts more than `$FLYERBASE_TOKEN`.
 - **Where.** `-url`, else `$FLYERBASE_DATA_URL`, else `http://localhost:8080`.
 - **Filters.** `-where 'FIELD OP VALUE'` takes a field path and an operator as in
   [Queries](#queries), and a value in JSON, with spaces between the three:
@@ -321,6 +328,33 @@ API's answer.
 - **What to write.** `set` and `update` take one JSON object: after the path, from a file
   with `-file post.json`, or from the standard input with `-file -`. In a shell it goes in
   single quotes. Numbers reach the API as you typed them.
+- **Dates and other types.** JSON has no type for a point in time, for bytes or for a place, so
+  what `set` and `update` write is a text or an object to begin with. A document's
+  [types](adr/0016-firestore-value-types.md) are in what `get -json` prints, and `set` writes
+  that back with `-document`, to the same document or another one, so that every value keeps
+  its type:
+
+  ```sh
+  flyerbase data get posts/p1 -json > p1.json
+  flyerbase data set posts/p1 -document p1.json
+  flyerbase data get posts/p1 -json | flyerbase data set posts/p2 -document -
+  ```
+
+  You can change the file in between. Its version and times aren't written, so it goes over
+  whatever is there unless you give `-if-version`. `-document -` reads the standard input.
+- **The type of one value.** `set` and `update` take it from `-type`, as often as you need it:
+
+  ```sh
+  flyerbase data set posts/p1 '{"startsAt": "2026-12-31T20:00:00.000000Z"}' -type 'startsAt=timestamp'
+  flyerbase data update posts/p1 '{"venue": {"place": {"latitude": 40.7, "longitude": -74}}, "price": 12}' \
+    -type 'venue.place=geopoint' -type 'price=double'
+  ```
+
+  The types are `timestamp` (UTC, with six digits after the second), `bytes` (in base64),
+  `reference` (a document's path), `geopoint` and `double` (a number, also if it is whole). A
+  value inside another one is `venue.place`, or `dates.0` in a list. A type that doesn't exist,
+  one for a value that isn't there, and a value that doesn't fit its type are errors, and
+  nothing changes.
 - **Not over somebody else's change.** With `-if-version 1234`, `set`, `update` and `delete`
   change the document only if it is still at version 1234 (`get -json` prints it). Else
   nothing changes, and the error says which version it is at now, or that it "is gone".
@@ -328,10 +362,11 @@ API's answer.
 - **What goes wrong** is on the error output, and the exit status is 1. A missing document
   "does not exist", and one that the rules keep from you, you "may not read" or "may not
   change". All come with the API's status and its own words. A query that makes no sense
-  never reaches the API, and neither does content that isn't a JSON object. When a rule that
-  would let you read documents can't be turned into a filter (see `omittedRules` in
-  [Queries](#queries)), `list` names it. A change is sent once. If the connection breaks off
-  before the answer, the error says that the document may have changed all the same.
+  never reaches the API, and neither does content that isn't a JSON object or, for
+  `-document`, isn't a document. When a rule that would let you read documents can't be
+  turned into a filter (see `omittedRules` in [Queries](#queries)), `list` names it. A
+  change is sent once. If the connection breaks off before the answer, the error says that
+  the document may have changed all the same.
 
 ### Watching from a terminal
 
@@ -360,6 +395,15 @@ removed  posts/p1
 - **When your token runs out.** It reads the file of `-token-file` again each time that it
   connects, so keep a newer token there. If there is none, it says that your token has run
   out, and the exit status is 1.
+- **To go on for days**, give it `-refresh-token-file` and `-auth-url` instead:
+
+  ```sh
+  flyerbase data watch posts -auth-url https://auth.example.com -refresh-token-file refresh.txt
+  ```
+
+  It gets each next token before the last one runs out, and goes on from where it was. If the
+  Auth API can't be reached, it asks again for as long as its token is good. If the Auth API
+  says no, for example because you are blocked, that is the end, with its words.
 - **What goes wrong.** If it can't connect or is refused before it has shown the first
   documents, that is an error at once. Later, only a refusal is.
 
@@ -374,7 +418,7 @@ $ flyerbase data history flyers/jazz-night
 41  2026-12-25T18:04:11.52Z   created  user alice                price, title
 57  2026-12-26T18:30:09.107Z  changed  agent helper for alice    price
 63  2026-12-27T19:12:40.9Z    deleted  user alice                price, title
-$ flyerbase data history flyers/jazz-night -version 41 > jazz-night.json
+$ flyerbase data history flyers/jazz-night -version 41 -json > jazz-night.json
 ```
 
 It is for whoever runs the project: it asks neither this API nor the rules, but reads the
@@ -392,8 +436,8 @@ commit log itself over NATS, as [`flyerbase repair`](repair.md) does, and change
   was made or deleted, and none for one that was erased. Names with other characters than
   ASCII letters, digits and `_` are JSON strings, such as `"zip code"`.
 - **What it said then.** With `-version N`, a version from the list, it prints the whole document
-  as it was after that change, as `get` does. To bring it back, save that to a file and give the file to
-  `flyerbase data set flyers/jazz-night -file jazz-night.json`. A version at which the
+  as it was after that change, as `get` does. To bring it back, save that to a file, with `-json`, and give the
+  file to `flyerbase data set flyers/jazz-night -document jazz-night.json`. A version at which the
   document was deleted or erased has nothing to print, which is an error.
 - **When the list begins later.** The log keeps older changes only for a while if it is
   [compacted](archive.md#compaction), and an [erasure](erasure.md) takes all that was

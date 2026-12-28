@@ -15,9 +15,10 @@ import (
 	"github.com/ns-consult/flyerbase/internal/hosting"
 )
 
-// hostingServe serves dir at addr until somebody stops the program.
-func hostingServe(dir, configFile, addr string, stdout io.Writer) error {
-	site, err := hosting.NewLocal(dir, configFile)
+// hostingServe serves dir at addr until somebody stops the program. name is
+// the site's in a config with several.
+func hostingServe(dir, configFile, name, addr string, stdout io.Writer) error {
+	site, err := hosting.NewLocalSite(dir, configFile, name)
 	if err != nil {
 		return err
 	}
