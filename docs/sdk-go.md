@@ -379,6 +379,41 @@ or more than 30 days is refused before anything is sent. The rules decide with t
 action `enqueue` on the queue ([rules](rules.md#task-queues)). What they or the API
 refuse is an [`*Error`](#errors).
 
+## Flags
+
+```go
+flags, err := db.Flags(ctx, flyerbase.FlagContext{"plan": "pro"})
+if err != nil {
+    log.Printf("flags: %v", err) // flags has none then, and the program goes on
+}
+if flags.Bool("new-checkout", false) {
+    // ...
+}
+```
+
+`Flags` asks the [Config API](config.md#serving-flags) once for all flags of whoever the
+client's token is for. `db.Flag(ctx, "new-checkout", about)` asks for one flag and gives the
+same type of value, which knows of no other flag. The `FlagContext` is what your program
+adds for the targeting. The server takes who somebody is from the token, whatever the
+context says.
+
+- `Bool`, `String`, `Int` and `Float` read a flag, and `JSON` one that is an object or a
+  list. The second argument is what counts if the flag isn't there, is switched off, has an
+  error or is of another kind. Nothing is converted: the text `"12"` is no `Int`.
+- `Int` keeps all digits of a whole number, also above 2^53, and takes `12.0` as 12. A
+  number with a fraction, or one that doesn't fit an `int64`, is only a `Float`.
+- `Why` says how a flag came to its value, for a log: the server's variant and reason, the
+  flag's error, `FLAG_NOT_FOUND`, or why the request failed.
+- The value stays as it is, and any number of goroutines can read it. Ask again to see
+  what has changed.
+
+If the request fails, there is an error, and the value beside it gives your second argument
+each time, so a program can go on without the flag server. What the server refuses is an
+[`*Error`](#errors), and a flag that isn't there is `ErrNotFound` for `Flag`.
+
+`WithConfigURL` sets the Config API's address if the Data API's doesn't serve
+`/ofrep/` too.
+
 ## Errors
 
 A refused request is an `*flyerbase.Error` with the status and message. On
