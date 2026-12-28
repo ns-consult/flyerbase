@@ -13,6 +13,18 @@ import { compare, DOCUMENT_ID, formatFieldPath, inScope, matches, normalize, par
 export type { FilterShape } from "./match.js";
 import { eventPosition, readEvents } from "./sse.js";
 import { RemoteConfig, type RemoteConfigOptions } from "./config.js";
+import { BucketReference } from "./storage.js";
+export {
+  BucketReference,
+  ObjectReference,
+  type ListOptions,
+  type ListedFile,
+  type Listing,
+  type ObjectInfo,
+  type SignedURL,
+  type UploadData,
+  type UploadOptions,
+} from "./storage.js";
 import { decodeData, encodeData, encodeFilterValue, nextTypes, type RefLike, type TypeMap } from "./types.js";
 
 export { Bytes, GeoPoint, Timestamp, type TypeMap } from "./types.js";
@@ -684,6 +696,22 @@ export class Flyerbase {
         error: (status, message) => new FlyerbaseError(status, message),
       },
       opts,
+    );
+  }
+
+  /**
+   * A Storage bucket at {url}/v1/buckets/{name}/objects, using this client's
+   * token and fetch. Files are never cached or queued offline.
+   */
+  bucket(name: string): BucketReference {
+    return new BucketReference(
+      {
+        url: this.url,
+        fetcher: this.fetchFn,
+        headers: (extra) => this.headers(extra),
+        error: (status, message) => new FlyerbaseError(status, message),
+      },
+      name,
     );
   }
 
