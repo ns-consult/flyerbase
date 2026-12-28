@@ -1,11 +1,14 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +39,9 @@ type ImportReport struct {
 	Updated   []string         `json:"updated"`
 	Unchanged int              `json:"unchanged"`
 	Conflicts []ImportConflict `json:"conflicts"`
+	// Access is whose access changes, of the users who are here already, in
+	// the order of the import.
+	Access []AccessChange `json:"access"`
 	// PasswordHashesSkipped counts users whose password hash was left out:
 	// Flyerbase has no email and password sign-in.
 	PasswordHashesSkipped int `json:"passwordHashesSkipped"`
@@ -48,6 +54,31 @@ type ImportReport struct {
 type ImportConflict struct {
 	UID    string `json:"uid"`
 	Reason string `json:"reason"`
+}
+
+// AccessChange is what an import changes about a user's access. What stays
+// the same is nil or false.
+type AccessChange struct {
+	UID      string      `json:"uid"`
+	Disabled *bool       `json:"disabled,omitempty"`
+	Roles    *RoleChange `json:"roles,omitempty"`
+	// Claims says that claims other than the roles become different.
+	Claims bool `json:"claims,omitempty"`
+}
+
+// RoleChange is a user's roles before and after, each once and sorted.
+type RoleChange struct {
+	From []string `json:"from"`
+	To   []string `json:"to"`
+}
+
+// ImportOptions says how an Import treats the users who are here already.
+type ImportOptions struct {
+	// DryRun reports what the import would do, and writes nothing.
+	DryRun bool
+	// KeepAccess leaves whether they are disabled, their roles and their
+	// claims as they are.
+	KeepAccess bool
 }
 
 // FirebaseIssuer is the ID token issuer of a Firebase project.
@@ -146,23 +177,30 @@ func ParseFirebaseExport(r io.Reader, project string) ([]ImportUser, *ImportRepo
 	return out, rep, nil
 }
 
-// Import creates or updates users with given uids, for a migration. It is
+// Import is ImportWith without its options but the dry run.
+func (d *Directory) Import(ctx context.Context, users []ImportUser, dryRun bool, rep *ImportReport, by event.Origin) (*ImportReport, error) {
+	return d.ImportWith(ctx, users, ImportOptions{DryRun: dryRun}, rep, by)
+}
+
+// ImportWith creates or updates users with given uids, for a migration. It is
 // idempotent: a user that exists is merged (provider links are added, the
 // import's profile, roles, claims and disabled flag win) and nothing is
 // written when nothing changed. A user is skipped as a conflict, with
 // nothing written, when its uid is invalid or one of its links belongs to
 // another user. As with preserveSubject, the user is written before its
-// links are claimed. rep may carry counts from the parser; it is returned
-// filled in.
-func (d *Directory) Import(ctx context.Context, users []ImportUser, dryRun bool, rep *ImportReport, by event.Origin) (*ImportReport, error) {
+// links are claimed. With KeepAccess, the disabled flag, roles and claims of
+// a user that exists win instead, exactly as they are stored. rep may carry
+// counts from the parser; it is returned filled in.
+func (d *Directory) ImportWith(ctx context.Context, users []ImportUser, opts ImportOptions, rep *ImportReport, by event.Origin) (*ImportReport, error) {
 	if rep == nil {
 		rep = &ImportReport{}
 	}
 	if rep.ProvidersSkipped == nil {
 		rep.ProvidersSkipped = map[string]int{}
 	}
-	rep.DryRun = dryRun
+	rep.DryRun = opts.DryRun
 	rep.Created, rep.Updated, rep.Conflicts = []string{}, []string{}, []ImportConflict{}
+	rep.Access = []AccessChange{}
 	for _, iu := range users {
 		conflict := func(reason string) {
 			rep.Conflicts = append(rep.Conflicts, ImportConflict{UID: iu.UID, Reason: reason})
@@ -171,7 +209,7 @@ func (d *Directory) Import(ctx context.Context, users []ImportUser, dryRun bool,
 			conflict("uid must be 1 to 128 characters with no /")
 			continue
 		}
-		cur, seq, gerr := d.get(ctx, iu.UID)
+		cur, stored, seq, gerr := d.read(ctx, iu.UID)
 		if gerr != nil && !errors.Is(gerr, ErrNotFound) {
 			return rep, gerr
 		}
@@ -191,17 +229,28 @@ func (d *Directory) Import(ctx context.Context, users []ImportUser, dryRun bool,
 			continue
 		}
 		next := merged(cur, iu)
+		if cur != nil && opts.KeepAccess {
+			next.Disabled, next.Roles, next.Custom = cur.Disabled, cur.Roles, cur.Custom
+		}
 		var err error
 		switch {
 		case cur == nil:
 			rep.Created = append(rep.Created, iu.UID)
-			if !dryRun {
+			if !opts.DryRun {
 				err = d.put(ctx, event.UserCreated, next, 0, by)
 			}
 		case !sameUser(cur, next):
 			rep.Updated = append(rep.Updated, iu.UID)
-			if !dryRun {
-				err = d.put(ctx, event.UserUpdated, next, seq, by)
+			var record any = next
+			if opts.KeepAccess {
+				record, err = withAccessOf(stored, next)
+			} else if ch, cerr := accessChange(cur, stored, next); cerr != nil {
+				err = cerr
+			} else if ch != nil {
+				rep.Access = append(rep.Access, *ch)
+			}
+			if err == nil && !opts.DryRun {
+				err = d.putData(ctx, event.UserUpdated, iu.UID, record, seq, by)
 			}
 		default:
 			rep.Unchanged++
@@ -209,7 +258,7 @@ func (d *Directory) Import(ctx context.Context, users []ImportUser, dryRun bool,
 		if err != nil {
 			return rep, fmt.Errorf("import %s: %w", iu.UID, err)
 		}
-		if dryRun {
+		if opts.DryRun {
 			continue
 		}
 		for _, l := range iu.Providers {
@@ -244,6 +293,101 @@ func merged(cur *User, iu ImportUser) *User {
 	u.Email, u.EmailVerified, u.DisplayName = iu.Email, iu.EmailVerified, iu.DisplayName
 	u.Disabled, u.Roles, u.Custom = iu.Disabled, iu.Roles, iu.Custom
 	return u
+}
+
+// withAccessOf is u's record with the access that the stored one has. It is
+// taken as it is written there, since User would round large numbers in the
+// claims.
+func withAccessOf(stored json.RawMessage, u *User) (map[string]json.RawMessage, error) {
+	var old, record map[string]json.RawMessage
+	if err := json.Unmarshal(stored, &old); err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(u)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return nil, err
+	}
+	for _, field := range []string{"disabled", "roles", "claims"} {
+		delete(record, field)
+		if v, ok := old[field]; ok {
+			record[field] = v
+		}
+	}
+	return record, nil
+}
+
+// accessChange is what a user's access becomes with next, or nil if it stays
+// the same.
+func accessChange(cur *User, stored json.RawMessage, next *User) (*AccessChange, error) {
+	ch := AccessChange{UID: next.UID}
+	if cur.Disabled != next.Disabled {
+		ch.Disabled = &next.Disabled
+	}
+	from, to := append([]string{}, distinct(cur.Roles)...), append([]string{}, distinct(next.Roles)...)
+	if !slices.Equal(from, to) {
+		ch.Roles = &RoleChange{From: from, To: to}
+	}
+	var old struct {
+		Claims json.RawMessage `json:"claims"`
+	}
+	if err := json.Unmarshal(stored, &old); err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(next.Custom)
+	if err != nil {
+		return nil, err
+	}
+	was, err := exactClaims(old.Claims)
+	if err != nil {
+		return nil, err
+	}
+	is, err := exactClaims(raw)
+	if err != nil {
+		return nil, err
+	}
+	ch.Claims = !sameJSON(was, is)
+	if ch.Disabled == nil && ch.Roles == nil && !ch.Claims {
+		return nil, nil
+	}
+	return &ch, nil
+}
+
+// exactClaims reads claims with their numbers as they are written. None are
+// an empty object.
+func exactClaims(raw json.RawMessage) (map[string]any, error) {
+	claims := map[string]any{}
+	if len(raw) == 0 {
+		return claims, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	return claims, dec.Decode(&claims)
+}
+
+// sameJSON compares what exactClaims reads. Numbers are the same if their
+// values are, so 1.0 is 1.
+func sameJSON(a, b any) bool {
+	switch a := a.(type) {
+	case map[string]any:
+		b, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(a, b, sameJSON)
+	case []any:
+		b, ok := b.([]any)
+		return ok && slices.EqualFunc(a, b, sameJSON)
+	case json.Number:
+		b, ok := b.(json.Number)
+		if !ok || a == b {
+			return ok
+		}
+		const bits = 512 // more than any float64 or usual id needs
+		x, _, errA := big.ParseFloat(a.String(), 10, bits, big.ToNearestEven)
+		y, _, errB := big.ParseFloat(b.String(), 10, bits, big.ToNearestEven)
+		return errA == nil && errB == nil && x.Cmp(y) == 0
+	}
+	return a == b
 }
 
 func sameUser(a, b *User) bool {

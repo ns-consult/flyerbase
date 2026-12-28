@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -36,9 +37,12 @@ have the address, the command lists their ids and changes nobody.
 
 Flags: -nats URL -project P -env E
 
-For import: -firebase-project ID -dry-run -json. Re-running updates users
+For import: -firebase-project ID -dry-run -json -keep-access. Re-running updates users
 instead of duplicating them, and merges users who already signed in through a
 preserveSubject upstream. Password hashes are not imported.
+It says whose access it changes: who gets blocked or let back in, and whose
+roles or other claims become different. With -keep-access, people who are here
+already keep theirs as it is.
 
 The commands write auth.v1.userCreated / userUpdated events to
 FB_{P}_{E}_AUTH, which the Auth API must have created.`
@@ -52,6 +56,7 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	fbProject := fs.String("firebase-project", "", "Firebase project id: users are linked to https://securetoken.google.com/{id}")
 	dryRun := fs.Bool("dry-run", false, "report what would change, write nothing")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
+	keepAccess := fs.Bool("keep-access", false, "with import: leave blocks, roles and claims of people who are here already")
 	none := fs.Bool("none", false, "with roles: take all roles away")
 	var pos []string
 	for {
@@ -75,7 +80,7 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if people {
 		var wrong error
 		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "firebase-project" || f.Name == "dry-run" || f.Name == "json" {
+			if f.Name == "firebase-project" || f.Name == "dry-run" || f.Name == "json" || f.Name == "keep-access" {
 				wrong = fmt.Errorf("-%s goes with import only", f.Name)
 			}
 		})
@@ -119,7 +124,7 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if _, err := dir.JS.Stream(ctx, dir.Stream()); err != nil {
 		return fmt.Errorf("stream %s: %w (start the Auth API for this environment first)", dir.Stream(), err)
 	}
-	rep, err = dir.Import(ctx, users, *dryRun, rep, usersOrigin)
+	rep, err = dir.ImportWith(ctx, users, auth.ImportOptions{DryRun: *dryRun, KeepAccess: *keepAccess}, rep, usersOrigin)
 	if rep != nil {
 		if perr := printImport(stdout, rep, *asJSON); perr != nil && err == nil {
 			err = perr
@@ -148,6 +153,27 @@ func userDirectory(natsURL, project, env string) (dir *auth.Directory, done func
 	return &auth.Directory{JS: js, Project: project, Env: env, Source: "//auth/" + project + "/" + env}, nc.Close, nil
 }
 
+// accessLine says what an import changes about somebody's access.
+func accessLine(a auth.AccessChange) string {
+	var parts []string
+	if a.Disabled != nil {
+		parts = append(parts, map[bool]string{true: "blocked", false: "let back in"}[*a.Disabled])
+	}
+	if a.Roles != nil {
+		list := func(roles []string) string {
+			if len(roles) == 0 {
+				return "none"
+			}
+			return plainList(roles)
+		}
+		parts = append(parts, "roles "+list(a.Roles.From)+" -> "+list(a.Roles.To))
+	}
+	if a.Claims {
+		parts = append(parts, "other claims")
+	}
+	return strings.Join(parts, "; ")
+}
+
 func printImport(w io.Writer, rep *auth.ImportReport, asJSON bool) error {
 	if asJSON {
 		return json.NewEncoder(w).Encode(rep)
@@ -158,6 +184,9 @@ func printImport(w io.Writer, rep *auth.ImportReport, asJSON bool) error {
 	}
 	_, err := fmt.Fprintf(w, "%s: %d created, %d updated, %d unchanged, %d conflicts\n",
 		verb, len(rep.Created), len(rep.Updated), rep.Unchanged, len(rep.Conflicts))
+	for _, a := range rep.Access {
+		_, _ = fmt.Fprintf(w, "  access %s: %s\n", plain(a.UID), accessLine(a))
+	}
 	for _, c := range rep.Conflicts {
 		_, _ = fmt.Fprintf(w, "  conflict %s: %s\n", c.UID, c.Reason)
 	}
