@@ -614,6 +614,15 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait, bet
 		return false, err
 	}
 	if cw.Against != nil {
+		h, err := w.Data.Get(ctx, "handins/"+cw.Against.Handin)
+		if err != nil {
+			return false, err
+		}
+		if onBoard(h) { // which no fetch brings
+			if _, err := w.workOf(ctx, repo, h); err != nil {
+				return false, err
+			}
+		}
 		if j.Base, j.Against, err = repo.passed(ctx, *cw.Against); err != nil {
 			return false, err
 		}
@@ -742,11 +751,11 @@ func (w *Worker) merged(ctx context.Context, h desk.Passed, branch string) (bool
 	if w.unmerged[h.Handin.Path] == branch {
 		return false, nil // the branch has nothing new since the last look
 	}
-	n, err := w.Repo.PullRequest(str(h.Handin.Data, "patch"))
+	on, err := w.workOf(ctx, w.Repo, h.Handin)
 	if err != nil {
 		return false, err
 	}
-	ok, err := w.Repo.Merged(ctx, n, str(h.Verdict.Data, "head"), str(h.Verdict.Data, "base"), branch)
+	ok, err := w.Repo.Merged(ctx, on.pull, str(h.Verdict.Data, "head"), str(h.Verdict.Data, "base"), branch)
 	if err != nil {
 		return false, err
 	}
@@ -766,7 +775,7 @@ func (w *Worker) merged(ctx context.Context, h desk.Passed, branch string) (bool
 	if err != nil {
 		return false, fmt.Errorf("mark %s done: %w", h.Task.Path, err)
 	}
-	w.log().InfoContext(ctx, "merged", "task", h.Task.Path, "handin", h.Handin.Path, "pull", n)
+	w.log().InfoContext(ctx, "merged", "task", h.Task.Path, "handin", h.Handin.Path, "pull", on.pull)
 	return true, nil
 }
 
@@ -835,11 +844,11 @@ func (w *Worker) reverted(ctx context.Context, passed []desk.Passed, branch stri
 	var writes []dataapi.BatchWrite
 	var reverts []string
 	for _, h := range passed {
-		n, err := w.Repo.PullRequest(str(h.Handin.Data, "patch"))
+		on, err := w.workOf(ctx, w.Repo, h.Handin)
 		if err != nil {
 			return false, err
 		}
-		l, err := w.Repo.Landed(ctx, n, str(h.Verdict.Data, "head"), str(h.Verdict.Data, "base"), branch)
+		l, err := w.Repo.Landed(ctx, on.pull, str(h.Verdict.Data, "head"), str(h.Verdict.Data, "base"), branch)
 		if err != nil {
 			return false, err
 		}
@@ -854,7 +863,7 @@ func (w *Worker) reverted(ctx context.Context, passed []desk.Passed, branch stri
 		}
 		news = true
 		id := path.Base(h.Handin.Path)
-		reverts = append(reverts, fmt.Sprintf("%s: #%d in %s", id, n, l.Revert.Commit))
+		reverts = append(reverts, fmt.Sprintf("%s: %s in %s", id, on, l.Revert.Commit))
 		writes = append(writes, dataapi.BatchWrite{Op: "create", Path: "rejections/" + id, Data: map[string]any{
 			"problem": str(h.Handin.Data, "problem"), "task": path.Base(task.Path), "handin": id, "specHash": str(h.Handin.Data, "specHash"),
 			"commit": l.Revert.Commit, "reason": firstOf(l.Revert.Why, noWhy),
@@ -1072,9 +1081,11 @@ func (c *handinCheck) run(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	n, err := repo.PullRequest(str(c.h.Data, "patch"))
-	if err != nil {
+	on, err := c.w.workOf(ctx, repo, c.h)
+	if errors.Is(err, errWork) {
 		return Result{}, &refusal{check: CheckHandin, detail: err.Error()}
+	} else if err != nil {
+		return Result{}, err
 	}
 	if err := c.loadSpec(ctx); err != nil {
 		return Result{}, err
@@ -1082,7 +1093,7 @@ func (c *handinCheck) run(ctx context.Context) (Result, error) {
 	if err := c.loadHoldout(ctx); err != nil {
 		return Result{}, err
 	}
-	if c.base, c.head, err = repo.Fetch(ctx, n); err != nil {
+	if c.base, c.head, err = repo.fetchWork(ctx, on); err != nil {
 		if errors.Is(err, ErrNoPullRequest) {
 			return Result{}, &refusal{check: CheckHandin, detail: err.Error()}
 		}

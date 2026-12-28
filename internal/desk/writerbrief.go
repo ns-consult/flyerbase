@@ -249,7 +249,7 @@ func (b WriterBrief) Render() string {
 		if i == 0 {
 			w.WriteString("Changes that passed the locked tests, and don't count any more:\n")
 		}
-		fmt.Fprintf(&w, "- %s: %s\n", r.Patch, indent(r.Reason))
+		fmt.Fprintf(&w, "- %s: %s\n", changeText(r.Patch), indent(r.Reason))
 	}
 	if slices.ContainsFunc(b.Rejected, func(r TurnedDown) bool { return r.By != "" }) {
 		w.WriteString("A person turned one of them down, so the next version has to ask for what they say. Run it with that change,\n" +

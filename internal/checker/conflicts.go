@@ -77,11 +77,11 @@ func (w *Worker) Conflicting(ctx context.Context) (int, error) {
 // returns the head if the next look has to decide, and whether it put the
 // work back.
 func (w *Worker) conflicting(ctx context.Context, h desk.Passed, before string) (string, bool, error) {
-	n, err := w.Repo.PullRequest(str(h.Handin.Data, "patch"))
+	on, err := w.workOf(ctx, w.Repo, h.Handin)
 	if err != nil {
 		return "", false, err
 	}
-	branch, head, into, err := w.Repo.fetch(ctx, n)
+	branch, head, into, err := w.Repo.fetch(ctx, on)
 	if err != nil || into != "" {
 		return "", false, err // Merged marks the task of one that has merged
 	}
@@ -105,7 +105,7 @@ func (w *Worker) conflicting(ctx context.Context, h desk.Passed, before string) 
 	if err != nil {
 		return "", false, fmt.Errorf("put %s back: %w", h.Task.Path, err)
 	}
-	w.log().InfoContext(ctx, "no longer merges", "task", h.Task.Path, "handin", h.Handin.Path, "pull", n, "conflictsWith", branch, "files", files)
+	w.log().InfoContext(ctx, "no longer merges", "task", h.Task.Path, "handin", h.Handin.Path, "pull", on.pull, "conflictsWith", branch, "files", files)
 	return "", true, nil
 }
 

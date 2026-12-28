@@ -19,7 +19,7 @@ import (
 type entry struct {
 	task, handin string
 	title, about string
-	pull         int
+	pull         int    // 0 for a change that came to the desk without one
 	by           person // who opened the pull request
 	at           time.Time
 	beta.Work
@@ -33,7 +33,7 @@ func (e entry) change() beta.Change {
 }
 
 // String names the entry in a sentence.
-func (e entry) String() string { return fmt.Sprintf("the change for %s (#%d)", e.task, e.pull) }
+func (e entry) String() string { return "the change for " + e.task + e.number() }
 
 // titled is the entry's title on one line, and its task where it has none.
 func (e entry) titled() string { return firstOf(cut(e.title, problems.MaxTitle), e.task) }
@@ -48,7 +48,15 @@ func (e entry) message() string {
 	if about != "" {
 		about += "\n\n"
 	}
-	return fmt.Sprintf("%s (#%d)\n\n%s%s", e.titled(), e.pull, about, beta.ChangeLine(e.handin))
+	return fmt.Sprintf("%s%s\n\n%s%s", e.titled(), e.number(), about, beta.ChangeLine(e.handin))
+}
+
+// number is the entry's pull request as it goes after a name, if it has one.
+func (e entry) number() string {
+	if e.pull == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (#%d)", e.pull)
 }
 
 // person is who git says wrote a commit, or made it.

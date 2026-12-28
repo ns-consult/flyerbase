@@ -141,6 +141,13 @@ func (w *Worker) look(ctx context.Context, problem, branch string, passed []desk
 	if b.main, err = w.Repo.Head(ctx); err != nil {
 		return b, err
 	}
+	for _, h := range passed {
+		if onBoard(h.Handin) { // which no fetch brings
+			if _, err := w.workOf(ctx, w.Repo, h.Handin); err != nil {
+				return b, err
+			}
+		}
+	}
 	repo, head, err := w.Repo.On(ctx, branch)
 	if err != nil || head == "" {
 		return b, err
@@ -417,7 +424,7 @@ func (w *Worker) release(ctx context.Context, h desk.Passed, commit string, at t
 // didn't get there.
 func (w *Worker) landed(ctx context.Context, b branches, h desk.Passed) (*Landing, error) {
 	return w.cached(h.Handin.Path, b.main, func() (*Landing, error) {
-		n, err := w.Repo.PullRequest(str(h.Handin.Data, "patch"))
+		on, err := w.workOf(ctx, w.Repo, h.Handin)
 		if err != nil {
 			return nil, err
 		}
@@ -427,7 +434,7 @@ func (w *Worker) landed(ctx context.Context, b branches, h desk.Passed) (*Landin
 		if err != nil {
 			return nil, err
 		}
-		if l, err := w.Repo.Landed(ctx, n, work.Head, from, b.main); err != nil || l != nil {
+		if l, err := w.Repo.Landed(ctx, on.pull, work.Head, from, b.main); err != nil || l != nil {
 			return l, err
 		}
 		return w.Repo.Released(ctx, id, b.works, b.main)

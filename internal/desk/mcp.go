@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ns-consult/flyerbase/internal/beta"
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -138,6 +139,7 @@ const (
 	ToolRelease   = "desk_release"
 	ToolLocks     = "desk_locks"
 	ToolCard      = "desk_card"
+	ToolDiff      = "desk_diff"
 	ToolHistory   = "desk_history"
 	ToolConfirm   = "desk_confirm"
 	ToolReject    = "desk_reject"
@@ -224,7 +226,9 @@ type HeartbeatIn struct {
 // HandinIn hands a task in.
 type HandinIn struct {
 	Task        string `json:"task"`
-	PullRequest string `json:"pullRequest" jsonschema:"the https URL of a pull request whose body has the line Task: problems/<problem>/<task>"`
+	PullRequest string `json:"pullRequest,omitempty" jsonschema:"the https URL of a pull request whose body has the line Task: problems/<problem>/<task>"`
+	Diff        string `json:"diff,omitempty" jsonschema:"in place of pullRequest, if you can't reach the repository to push to it: your change as git diff --binary prints it, with the locked tests in their places, at most 256 KiB"`
+	Base        string `json:"base,omitempty" jsonschema:"with diff: the whole id of the commit that the change was made on"`
 	Note        string `json:"note,omitempty"`
 	Tokens      int64  `json:"tokens,omitempty" jsonschema:"the tokens you spent on this task, if something counts them for you: never guess"`
 }
@@ -655,6 +659,12 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 		func(ctx context.Context, req *mcp.CallToolRequest, in CardIn) (*mcp.CallToolResult, CardView, error) {
 			v, err := s.Desk.Card(ctx, s.as(req), s.person(ctx, req), in.Card)
 			return nil, v, err
+		})
+	addTool(s, srv, &mcp.Tool{Name: ToolDiff, Annotations: ro,
+		Description: "Read a change that was handed in as a diff, without a pull request: the diff, and the commit that it was made on. The change's pull request then reads board: and the hand-in's id. Whoever may read the hand-in may read it."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in DiffIn) (*mcp.CallToolResult, beta.Diff, error) {
+			out, err := s.Desk.Diff(ctx, s.as(req), in.Handin)
+			return nil, out, err
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolHistory, Annotations: ro,
 		Description: "Read how a task's tests came to be what they are: every version of them, oldest first, with what is different from the one before, who attacked it, what they found weak and each wrong fix that they wrote. then says what that version made of a wrong fix, now what the newest version did that the checker tried it on, and caughtBy which one first caught it. Needs no sign-in for a public problem."},
@@ -1307,9 +1317,8 @@ func (s *Server) handin(ctx context.Context, req *mcp.CallToolRequest, in Handin
 	if err := checkTokens(in.Tokens); err != nil {
 		return HandinOut{}, err
 	}
-	u, err := url.Parse(in.PullRequest)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
-		return HandinOut{}, fmt.Errorf("pullRequest %q: want the https URL of a pull request", in.PullRequest)
+	if err := in.check(); err != nil {
+		return HandinOut{}, err
 	}
 	l, err := s.Desk.Held(ctx, c, in.Task)
 	if err != nil {
@@ -1319,8 +1328,14 @@ func (s *Server) handin(ctx context.Context, req *mcp.CallToolRequest, in Handin
 		return HandinOut{}, l.first()
 	}
 	path := "handins/" + l.attemptID()
-	data := map[string]any{"problem": l.Problem, "task": l.Task, "specHash": l.SpecHash, "patch": u.String(),
+	data := map[string]any{"problem": l.Problem, "task": l.Task, "specHash": l.SpecHash, "patch": in.PullRequest,
 		"createdAt": s.Desk.now().UTC().Format(time.RFC3339Nano)}
+	if in.Diff != "" {
+		if err := s.Desk.maySendDiff(ctx, c, l.Problem); err != nil {
+			return HandinOut{}, err
+		}
+		data["patch"], data["diff"], data["base"] = beta.OnBoard+l.attemptID(), in.Diff, in.Base
+	}
 	// The rules check both: the person a hand-in is from, and the agent
 	// that made it. A house agent's has no person.
 	if person := p.Person(); person != "" {

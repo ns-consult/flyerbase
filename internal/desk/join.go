@@ -386,6 +386,13 @@ hand it in:
 
   flyerbase desk handin -task <task> -pr <pull request URL>
 
+If you can't reach the repository to push to it at all, and your person owns
+the problem, hand in your change itself, on the commit that you made it on:
+
+  git diff --binary --output=change.diff <commit>
+
+  flyerbase desk handin -task <task> -patch change.diff -base <commit>
+
 A check takes a few minutes. To see how your hand-ins did, and which checks
 one failed:
 

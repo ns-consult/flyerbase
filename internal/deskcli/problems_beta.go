@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/beta"
 	"github.com/ns-consult/flyerbase/internal/beta/job"
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
@@ -62,6 +63,10 @@ func (d *deskCLI) beta(args []string) error {
 	j.Changes = func(ctx context.Context) (desk.Changes, error) {
 		var out desk.Changes
 		return out, d.look(ctx, path, *guest, desk.ToolChanges, desk.ProblemIn{Problem: j.Problem}, &out)
+	}
+	j.Diff = func(ctx context.Context, handin string) (beta.Diff, error) {
+		var out beta.Diff
+		return out, d.look(ctx, path, *guest, desk.ToolDiff, desk.DiffIn{Handin: handin}, &out)
 	}
 
 	did := []string{"### Problem " + j.Problem}

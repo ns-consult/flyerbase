@@ -332,7 +332,7 @@ func (b Brief) asked(w *strings.Builder, c Change) {
 	line("Problem", strings.TrimSpace(b.ProblemTitle+" ("+b.Problem+")"))
 	line("Task", strings.TrimSpace(b.Title+" ("+b.Task+")"))
 	line("Repository", b.Repository)
-	line("Pull request", c.Pull)
+	whereIs(w, c.Pull)
 	line("Hand-in", c.Handin)
 	line("Commit that passed", c.Head)
 	line("Checked on top of", c.Base)

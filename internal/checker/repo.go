@@ -58,23 +58,65 @@ func (r *Repo) PullRequest(patch string) (int, error) { return beta.PullRequest(
 // fetches here, checking every object it receives, and runs no hook, so
 // nothing from the pull request runs.
 func (r *Repo) Fetch(ctx context.Context, n int) (base, head string, err error) {
-	branch, head, into, err := r.fetch(ctx, n)
+	return r.fetchWork(ctx, work{pull: n})
+}
+
+// work is what a hand-in brought: a pull request, by its number, or else the commit that
+// the checker made of its diff.
+type work struct {
+	pull int
+	made string
+}
+
+// String names the work in a line of the log.
+func (w work) String() string {
+	if w.made != "" {
+		return fmt.Sprintf("a diff, %.12s", w.made)
+	}
+	return "#" + strconv.Itoa(w.pull)
+}
+
+func (r *Repo) fetchWork(ctx context.Context, w work) (base, head string, err error) {
+	branch, head, into, err := r.fetch(ctx, w)
 	return cmp.Or(into, branch), head, err
+}
+
+// made is the commit of a change that came as a diff. The mirror gets it anew if it
+// doesn't have it any more, since no branch of the repository does.
+func (r *Repo) made(ctx context.Context, d beta.Diff) (string, error) {
+	if err := d.Check(); err != nil {
+		return "", fmt.Errorf("%w: %w", beta.ErrDiff, err)
+	}
+	if err := r.init(ctx); err != nil {
+		return "", err
+	}
+	switch there, err := r.bring(ctx, d.Base); {
+	case err != nil:
+		return "", err
+	case !there:
+		return "", fmt.Errorf("%w: %s has no commit %s", beta.ErrDiff, strings.TrimSuffix(r.URL, "/"), d.Base)
+	}
+	return d.Commit(ctx, r.with)
 }
 
 // fetch is Fetch, telling the branch's head from the commit that the pull
 // request merged into, which is empty while it hasn't.
-func (r *Repo) fetch(ctx context.Context, n int) (branch, head, into string, err error) {
+func (r *Repo) fetch(ctx context.Context, w work) (branch, head, into string, err error) {
 	if err := r.init(ctx); err != nil {
 		return "", "", "", err
 	}
-	if head, err = r.pull(ctx, n, r.refspec()); err != nil {
+	if head = w.made; head != "" {
+		_, err = r.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote(), r.refspec())
+	} else {
+		head, err = r.pull(ctx, w.pull, r.refspec())
+	}
+	if err != nil {
 		return "", "", "", err
 	}
 	if branch, err = r.commit(ctx, r.ref()); err != nil {
 		return "", "", "", err
 	}
-	if into, err = r.mergedInto(ctx, n, head, head, branch); err != nil {
+	if into, err = r.mergedInto(ctx, w.pull, head, head, branch); err != nil {
 		return "", "", "", err
 	}
 	return branch, head, into, nil
