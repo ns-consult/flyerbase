@@ -16,3 +16,4 @@ export * from "./inventory.js";
 export * from "./reverse-groups.js";
 export * from "./origins.js";
 export * from "./origin-records.js";
+export * from "./feed.js";

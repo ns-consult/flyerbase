@@ -277,6 +277,18 @@ function can move before its data does.
   and [task queues](functions.md#task-queues) have direct counterparts. Move a
   schedule by disabling it on one side and enabling it on the other.
 
+**Is the state mirror enough?** The mirror brings each document to its latest state,
+and can skip a state in between when triggers run out of order.
+
+| The function | Use |
+|---|---|
+| Works from the document's current state: a search index, a cache, an aggregate that is computed anew | The mirrored document's own events |
+| Acts on a change: mail on approval, a payment, an audit line, a counter that adds up | The [feed of every write](../migrate/firebase-bridge/README.md#every-transition), with its `key` for idempotency |
+| Needs changes from before the feed began | Neither: export that history from where it was kept |
+
+Move a function of the second kind at a boundary in time, as described there. Then
+check that nothing is missing and nothing was done twice.
+
 Mirrored events carry the bridge as their author, not the end user. A function
 that needs the original uid, commit time or event id asks
 [`sourceOfEvent`](../migrate/firebase-bridge/README.md#where-a-change-came-from).
@@ -373,8 +385,10 @@ Both bridges run at once, so they must not feed each other:
 within the bridge lag. Both bridges compare the same two commit times, so both
 reach the same answer and the later write wins on both sides, as it does
 between two Firestore clients today. Unlike Firestore, the losing write is not
-gone: the bridge records it on the log as a conflict event with its author, so
-it can be found and replayed. The two systems' clocks can differ by
+gone without a trace: the bridge records the conflict on the log with its author, time
+and hash. A write made in Firestore can be read back in full if the forward bridge
+keeps [the feed](../migrate/firebase-bridge/README.md#every-transition). One made on
+Flyerbase is in the log. The two systems' clocks can differ by
 milliseconds, so "later" is only that precise. For documents where that is not
 good enough (balances, counters, inventory), raise the minimum build first so
 that only one side can write them.
