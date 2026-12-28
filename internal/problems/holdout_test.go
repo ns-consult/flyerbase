@@ -184,7 +184,8 @@ func TestCheckHoldout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"TestAddLarge", "hidden_test.go", "Add(1000, 2000)", "3000"} {
+	// The number alone would also be in a time or a hash now and then.
+	for _, secret := range []string{"TestAddLarge", "hidden_test.go", "Add(1000, 2000)", "!= 3000"} {
 		if strings.Contains(string(b), secret) {
 			t.Errorf("the verdict shows %q: %s", secret, b)
 		}
