@@ -309,6 +309,13 @@ API's answer.
   whether your rules do what you meant. The token goes to the API's address and nowhere
   else, also when that address points to another one, and is never printed. No flag takes
   the token itself, since other programs on the computer could see it there.
+- **Staying signed in.** A token is good for a quarter of an hour. With
+  `-refresh-token-file refresh.txt` a command gets its token itself, from the
+  [Auth API](auth-api.md) at `-auth-url`, else at `$FLYERBASE_AUTH_URL`, with the refresh
+  token in that file. If the Auth API gives a new refresh token, the file has it before
+  the command goes on: it is replaced as a whole, and only you can read it then. The refresh
+  token goes to the Auth API and nowhere else, and is never printed. This doesn't go together
+  with `-token-file`, and it counts more than `$FLYERBASE_TOKEN`.
 - **Where.** `-url`, else `$FLYERBASE_DATA_URL`, else `http://localhost:8080`.
 - **Filters.** `-where 'FIELD OP VALUE'` takes a field path and an operator as in
   [Queries](#queries), and a value in JSON, with spaces between the three:
@@ -360,6 +367,15 @@ removed  posts/p1
 - **When your token runs out.** It reads the file of `-token-file` again each time that it
   connects, so keep a newer token there. If there is none, it says that your token has run
   out, and the exit status is 1.
+- **To go on for days**, give it `-refresh-token-file` and `-auth-url` instead:
+
+  ```sh
+  flyerbase data watch posts -auth-url https://auth.example.com -refresh-token-file refresh.txt
+  ```
+
+  It gets each next token before the last one runs out, and goes on from where it was. If the
+  Auth API can't be reached, it asks again for as long as its token is good. If the Auth API
+  says no, for example because you are blocked, that is the end, with its words.
 - **What goes wrong.** If it can't connect or is refused before it has shown the first
   documents, that is an error at once. Later, only a refusal is.
 
