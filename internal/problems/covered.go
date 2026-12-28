@@ -164,7 +164,10 @@ func (c Checker) coverage(ctx context.Context, in Input, base string, patch []by
 	var lacks error
 	for _, ip := range pkgs {
 		if p := o.run.pkgs[ip]; p == nil || p.result != "pass" && p.result != "skip" {
-			lacks = fmt.Errorf("the tests of %s didn't pass with coverage: %s", relPackage(o.mod, ip), cutLine(o.packageNote(ip, nil), maxBuildError))
+			lacks = fmt.Errorf("the tests of %s didn't pass with coverage", relPackage(o.mod, ip))
+			if c.node {
+				lacks = fmt.Errorf("%w: %s", lacks, cutLine(o.packageNote(ip, nil), maxBuildError))
+			}
 		}
 	}
 	if lacks != nil && !c.node {
