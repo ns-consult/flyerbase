@@ -110,6 +110,9 @@ type lookup struct {
 	Name  string
 	Type  *entityType
 	Parts []LookupPart
+	// After is a getAfter() or existsAfter() target: the document as it
+	// will be once the request's writes are done.
+	After bool
 }
 
 type translator struct {
@@ -1003,6 +1006,11 @@ func (t *translator) member(x *val, name string) *val {
 		}
 		fail("resource.%s is not translated", name)
 	case kGet:
+		if name == "data" && x.look.After {
+			c := "context.after." + x.look.Name
+			return &val{k: kExpr, cedar: c + ".data", t: x.look.Type.Fields, docRoot: "lookup",
+				guards: []string{"context has after", "context.after has " + x.look.Name, c + " has data"}}
+		}
 		if name == "data" {
 			c := "context.lookups." + x.look.Name
 			return &val{k: kExpr, cedar: c, t: x.look.Type.Fields, docRoot: "lookup",
@@ -1431,11 +1439,14 @@ func (t *translator) path(p *PathLit, en *env) *val {
 	return &val{k: kPath, parts: out}
 }
 
-func (t *translator) lookupFor(parts []LookupPart) *lookup {
+func (t *translator) lookupFor(parts []LookupPart, after bool) *lookup {
 	if len(parts) == 0 || len(parts)%2 != 0 {
 		fail("get() and exists() need a document path")
 	}
 	var key strings.Builder
+	if after {
+		key.WriteString("after:")
+	}
 	for _, p := range parts {
 		fmt.Fprintf(&key, "%s|%s|%s|%s|%s/", p.Lit, p.Param, p.Auth, p.Field, p.Doc)
 	}
@@ -1474,7 +1485,10 @@ func (t *translator) lookupFor(parts []LookupPart) *lookup {
 		}
 		best = t.typeFor(tmpl)
 	}
-	l := &lookup{Name: fmt.Sprintf("r%d", len(t.looked)), Type: best, Parts: parts}
+	l := &lookup{Name: fmt.Sprintf("r%d", len(t.looked)), Type: best, Parts: parts, After: after}
+	if after {
+		l.Name = fmt.Sprintf("a%d", len(t.looked))
+	}
 	t.lookups[key.String()] = l
 	t.looked = append(t.looked, l)
 	t.cur.lookups[l.Name] = true
@@ -1484,6 +1498,9 @@ func (t *translator) lookupFor(parts []LookupPart) *lookup {
 // exists is true when the looked-up entity loaded: every document is a
 // member of its collection, and a missing one is a member of nothing.
 func (t *translator) exists(l *lookup) string {
+	if l.After {
+		return and("context has after", "context.after has "+l.Name, "context.after."+l.Name+".exists")
+	}
 	c := "context.lookups." + l.Name
 	coll := l.Type.Tmpl[0].Lit
 	return and("context has lookups", "context.lookups has "+l.Name, c+" in Collection::"+cedarString(coll))
@@ -1504,7 +1521,7 @@ func (t *translator) call(c *Call, en *env) *val {
 				return t.val(f.Return, inner)
 			}
 			switch id.Name {
-			case "get", "exists":
+			case "get", "exists", "getAfter", "existsAfter":
 				if len(c.Args) != 1 {
 					fail("%s takes one path", id.Name)
 				}
@@ -1512,13 +1529,11 @@ func (t *translator) call(c *Call, en *env) *val {
 				if p.k != kPath {
 					fail("%s of a computed path", id.Name)
 				}
-				l := t.lookupFor(p.parts)
-				if id.Name == "exists" {
+				l := t.lookupFor(p.parts, strings.HasSuffix(id.Name, "After"))
+				if strings.HasPrefix(id.Name, "exists") {
 					return expr(paren(t.exists(l)), tBool())
 				}
 				return &val{k: kGet, look: l}
-			case "getAfter", "existsAfter":
-				fail("%s needs the state after a batch, which the rules engine does not see", id.Name)
 			case "debug":
 				if len(c.Args) == 1 {
 					return t.val(c.Args[0], en)
