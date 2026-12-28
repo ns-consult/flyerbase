@@ -389,8 +389,11 @@ describe("groups on the way back", { skip: pg ? false : "set FLYERBASE_TEST_PG" 
       const refs = ["a", "b"].map((id) => fs.doc(w.p(id)));
       const seen = new Set<string>();
       let reading = true;
+      // The emulator's plain getAll, unlike Firestore's, can return a commit's first
+      // document from before it and the second from after it. A transaction's reads are checked.
+      const read = async () => void seen.add(JSON.stringify((await fs.runTransaction((tx) => tx.getAll(...refs))).map((s) => s.data()?.n ?? null)));
       const reader = (async () => {
-        while (reading) seen.add(JSON.stringify((await fs.getAll(...refs)).map((s) => s.data()?.n ?? null)));
+        while (reading) await read();
       })();
       const events: DocumentEvent[] = [];
       for (let n = 1; n <= 8; n++) events.push(...(await w.commit(n, { a: { n }, b: n % 3 === 0 ? null : { n } })));
@@ -398,7 +401,7 @@ describe("groups on the way back", { skip: pg ? false : "set FLYERBASE_TEST_PG" 
       await Promise.all([...events, ...events].reverse().map((e) => w.bridge(fs as unknown as FsLike).handle(e)));
       reading = false;
       await reader;
-      seen.add(JSON.stringify((await fs.getAll(...refs)).map((s) => s.data()?.n ?? null)));
+      await read();
       assert.ok(seen.has("[8,8]"), [...seen].join(" "));
       for (const s of seen) {
         const [a, b] = JSON.parse(s) as (number | null)[];
