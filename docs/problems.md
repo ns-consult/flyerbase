@@ -3007,10 +3007,10 @@ up to 3 times.
 before the work is done. Such a version needs another one, however many attacks
 there were.
 
-**The rules lock Go tests and what those read, and nothing else.** A spec's locked
+**The rules lock test files and what those read, and nothing else.** A spec's locked
 files get into the repository with the change, whatever they are, and no person
 has read them. So the desk refuses to publish a version with a file that is
-neither a `_test.go` file nor in a `testdata` directory. If one is on the desk
+neither a test file (`*_test.go`, or `*.test.ts` and its like) nor in a `testdata` directory. If one is on the desk
 from before the owner turned the rules on, it needs another version, and a
 locker who has read it all can still lock it.
 

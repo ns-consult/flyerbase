@@ -1617,8 +1617,8 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, p problem, now time.Time) []
 	case r.say == RulesLock:
 		return nil
 	case len(r.extra) > 0:
-		return []Attention{{Reason: NeedsSpec, since: c.at, Detail: fmt.Sprintf("The problem's rules lock Go tests and what is in a testdata directory, and nothing else. Its newest spec, %s, also brings %s.", id, clip(strings.Join(r.extra, ", "))),
-			Fix: "Publish a version with what the tests need in a _test.go file or under testdata/, or have a locker who has read it all lock this one."}}
+		return []Attention{{Reason: NeedsSpec, since: c.at, Detail: fmt.Sprintf("The problem's rules lock test files and what is in a testdata directory, and nothing else. Its newest spec, %s, also brings %s.", id, clip(strings.Join(r.extra, ", "))),
+			Fix: "Publish a version with what the tests need in a test file or under testdata/, or have a locker who has read it all lock this one."}}
 	case r.say == RulesAttack:
 		if now.Sub(c.at) < AttackWithin || b.attackComes(spec, p) {
 			return nil

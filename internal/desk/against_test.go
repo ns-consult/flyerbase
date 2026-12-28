@@ -910,7 +910,7 @@ func TestTestsRefused(t *testing.T) {
 		"more than tests": {with(func(f *Found) {
 			f.Spec = bringing(f.Spec, "calc/run.sh")
 			f.Files["tests/more"] = lockedTest
-		}), "the rules wouldn't lock it: problem auto's rules lock Go tests and what is in a testdata directory, and nothing else, and this version also brings calc/run.sh; put what its tests need in a _test.go file or under testdata/"},
+		}), "the rules wouldn't lock it: problem auto's rules lock test files (*_test.go, or *.test.ts and its like) and what is in a testdata directory, and nothing else, and this version also brings calc/run.sh; put what its tests need in a test file or under testdata/"},
 		"another version": {with(func(f *Found) { f.Spec = strings.Replace(f.Spec, "Double(n) is 2n.", "Double(n) is n + n.", 1) }),
 			"the spec has to be the one that the change passed (one), with tests added: it changes more than it adds: clause twice has to stay in spec.brief.doneWhen, with the tests that it names"},
 		"nothing added": {with(func(f *Found) { f.Spec, f.Files = specBody("auto", "a1")+"# one\n# more\n", testFiles() }),

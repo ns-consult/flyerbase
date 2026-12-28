@@ -310,6 +310,39 @@ triggers, `finalized` and `deleted`; export both (see
   paths, as well as `_mirror`. Objects that were there before the bridge are
   registered with [`flyerbase storage import`](../../docs/storage.md#importing-a-prefix).
 
+**Custom metadata.** Flyerbase's Storage API keeps an object's bytes, size and
+content type. Name the entries of custom metadata that the app needs, and the mirror
+keeps them in a record beside the object:
+
+```ts
+new StorageMirror({ db, storage, source, bucket: "uploads", metadata: { keys: ["workflow"] } });
+```
+
+- The record is at `objectRecordPath(bucket, name)` in `_mirror_objects`, and goes with
+  the object. It has `metadata`, `size`, `md5Hash`, `contentType`, and `source`: the
+  Firebase bucket, name, `generation` and `metageneration` it was read from. The
+  bytes are those of that generation.
+- Export the trigger `metadataUpdated` too. An edit of the metadata alone writes the
+  record and uploads nothing, so it raises no `object.v1.finalized` event. A
+  function that acts on tags listens to `_mirror_objects/{id}`.
+- Only listed names are copied. The names of the others are in `omitted`, without
+  their values. Names that look like credentials need `credentials: true`, and
+  Firebase's download tokens are never copied.
+- A new content type alone is in the record too. The object keeps the one it was
+  uploaded with, and the check below reports `content_type_differs`.
+- Not mirrored: cache control, content disposition, encoding and language, custom
+  time, holds, retention, ACLs and encryption keys. An object stored as gzip arrives
+  unpacked.
+
+**Compare the buckets** with `storageParity({ db, storage, source, bucket, metadata })`. It
+lists both sides and reports `missing_in_flyerbase`, `missing_in_firebase`,
+`bytes_differ`, `content_type_differs`, `metadata_differs` and `unproven`, and counts the
+objects with metadata (`omitted`) or properties (`unsupported`) that Flyerbase doesn't
+have. By default it compares sizes and the hash that the mirror recorded, so an object
+that was copied in bulk is `unproven`. With `bytes: true` it downloads each object from
+Flyerbase and compares its hash. `storageParityMetrics` renders the report for
+Prometheus.
+
 ### Download URLs
 
 Documents often hold Firebase download URLs

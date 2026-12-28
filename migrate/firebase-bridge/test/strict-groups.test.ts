@@ -236,6 +236,29 @@ describe("strict groups", { skip: pg ? false : "set FLYERBASE_TEST_PG" }, () => 
     assert.equal((await outstandingGroups(src, db)).count, 0);
   });
 
+  test("a list that lags behind has no settled group", async () => {
+    const src = new Source("lag");
+    const [first] = src.commit(10, { [`${h}lag`]: { n: 1 }, [`${d}lag`]: { n: 1 } });
+    const record = { group: "lag-settled", reason: "too_large", time: normTime(at(5)) };
+    await deliver(src, first);
+    // A client whose plain reads and queries are from before the delivery, with a record that is gone since.
+    const stale = new Flyerbase({ url: emu.url, token: token({ sub: "firebase-bridge", kind: "workload", roles: ["firebase-bridge"] }) });
+    const doc = stale.doc.bind(stale);
+    const collection = stale.collection.bind(stale);
+    stale.doc = (path) => {
+      const ref = doc(path);
+      const get = ref.get.bind(ref);
+      return Object.assign(ref, { get: async (o?: Parameters<typeof get>[0]) => (o?.minVersion ? get(o) : { exists: false, version: 0, data: (): undefined => undefined }) });
+    };
+    stale.collection = (path) => {
+      const c = collection(path);
+      const docs = [{ path: groupRecordPath("lag-settled"), data: () => record }];
+      const q = { where: () => q, limit: () => q, get: async () => ({ docs, size: 1 }) };
+      return Object.assign(c, q) as unknown as typeof c;
+    };
+    assert.deepEqual((await outstandingGroups(src, stale)).groups, []);
+  });
+
   test("a reader between any two deliveries, in any order", async () => {
     let seed = Number(process.env.SEED ?? 1);
     const rand = (n: number) => {

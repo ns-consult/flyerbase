@@ -526,6 +526,7 @@ func (s *Server) instructions(people bool) string {
 
 func (s *Server) mcpServer(people bool) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "flyerbase-desk", Version: s.Version}, &mcp.ServerOptions{Instructions: s.instructions(people)})
+	srv.AddReceivingMiddleware(notWhileAway)
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolProblems, Annotations: ro,
 		Description: "List the shared problems you can see, and whether you may take their tasks. Needs no sign-in for public problems."},
@@ -666,7 +667,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, out, err
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolPublish,
-		Description: "Put a task on a problem, or a new version of its spec: the spec file and the locked tests it names. The version waits for a lock assistant's attack, the checker's card and a lock, by a person or by the problem's rules, before anyone can take the task. Publishing the newest version again changes nothing. If you have the task from desk_write_next, this ends your lease on it. Where the problem's rules lock its specs, every file it names has to be a Go test or in a testdata directory. The problem's owner adds tasks, and so do its house agents that may plan; nobody locks a spec that they or their own agent wrote."},
+		Description: "Put a task on a problem, or a new version of its spec: the spec file and the locked tests it names. The version waits for a lock assistant's attack, the checker's card and a lock, by a person or by the problem's rules, before anyone can take the task. Publishing the newest version again changes nothing. If you have the task from desk_write_next, this ends your lease on it. Where the problem's rules lock its specs, every file it names has to be a test file (*_test.go, or *.test.ts and its like) or in a testdata directory. The problem's owner adds tasks, and so do its house agents that may plan; nobody locks a spec that they or their own agent wrote."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in PublishIn) (*mcp.CallToolResult, Published, error) {
 			c, err := s.drafter(ctx, req)
 			if err != nil {

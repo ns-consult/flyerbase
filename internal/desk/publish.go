@@ -161,7 +161,7 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 // its specs.
 func (p problem) locksOnly(l problems.Loaded) error {
 	if extra := l.NotTests(); p.lockAfter > 0 && len(extra) > 0 {
-		return fmt.Errorf("%w: problem %s's rules lock Go tests and what is in a testdata directory, and nothing else, and this version also brings %s; put what its tests need in a _test.go file or under testdata/", ErrRulesDont, p.id, clip(strings.Join(extra, ", ")))
+		return fmt.Errorf("%w: problem %s's rules lock test files (*_test.go, or *.test.ts and its like) and what is in a testdata directory, and nothing else, and this version also brings %s; put what its tests need in a test file or under testdata/", ErrRulesDont, p.id, clip(strings.Join(extra, ", ")))
 	}
 	return nil
 }

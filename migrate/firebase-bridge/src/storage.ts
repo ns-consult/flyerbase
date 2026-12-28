@@ -10,16 +10,26 @@
 // the generation mirrored, so a redelivery is a duplicate.
 // Structural types only, so this file needs no Firebase SDK.
 
-import { FlyerbaseError, Transaction, type Data, type Flyerbase } from "@flyerbase/web";
-import { ledgerPath, normTime, type LedgerEntry } from "./mirror.js";
+import { createHash } from "node:crypto";
+import { FlyerbaseError, type Data, type Flyerbase } from "@flyerbase/web";
+import { canonicalJSON, ledgerPath, normTime, readCurrent, type LedgerEntry } from "./mirror.js";
 
 /** An object's metadata, as Cloud Storage reports it. */
 export interface GcsMetadata {
+  bucket?: string;
   name?: string;
   generation?: string | number;
   /** Last update, RFC 3339. */
   updated?: string;
   contentType?: string;
+  /** Counts the metadata edits of this generation. */
+  metageneration?: string | number;
+  size?: string | number;
+  /** Base64; missing for composite objects. */
+  md5Hash?: string;
+  contentEncoding?: string;
+  /** The app's own metadata, and Firebase's download tokens. */
+  metadata?: Record<string, unknown>;
 }
 
 /** One object in a bucket, as firebase-admin's Storage bucket.file(name) gives it. */
@@ -30,29 +40,70 @@ export interface GcsFile {
 
 /** A bucket, as firebase-admin's getStorage().bucket(name) gives it. */
 export interface GcsBucket {
-  file(name: string): GcsFile;
+  /** With a generation, only that one: reading it fails once it has been replaced. */
+  file(name: string, opts?: { generation?: string | number }): GcsFile;
+}
+
+/** Base64 of the MD5, as both stores report it. */
+export function md5(body: Buffer): string {
+  return createHash("md5").update(body).digest("base64");
+}
+
+/** An object in a listing of the Storage API. */
+export interface StoredObject {
+  name: string;
+  size: number;
+  contentType: string;
 }
 
 /** Calls the Storage API as the bridge workload. */
 export class StorageClient {
   constructor(private readonly opts: { url: string; token: () => Promise<string> | string; fetch?: typeof fetch }) {}
 
-  private async call(method: string, bucket: string, name: string, body?: Buffer, contentType?: string): Promise<Response> {
+  private async call(method: string, bucket: string, name: string | undefined, body?: Buffer, contentType?: string, query = ""): Promise<Response> {
     const f = this.opts.fetch ?? fetch;
-    const path = name.split("/").map(encodeURIComponent).join("/");
+    const path = name === undefined ? "" : `/${name.split("/").map(encodeURIComponent).join("/")}`;
     const headers: Record<string, string> = { authorization: `Bearer ${await this.opts.token()}` };
     if (body) headers["content-type"] = contentType || "application/octet-stream";
-    return f(`${this.opts.url.replace(/\/$/, "")}/v1/buckets/${encodeURIComponent(bucket)}/objects/${path}`, {
+    return f(`${this.opts.url.replace(/\/$/, "")}/v1/buckets/${encodeURIComponent(bucket)}/objects${path}${query}`, {
       method,
       headers,
       body: body ? new Uint8Array(body) : undefined,
     });
   }
 
-  /** Uploads bytes. */
+  /** Uploads bytes. It fails if the store reports a hash of other bytes. */
   async put(bucket: string, name: string, body: Buffer, contentType?: string): Promise<void> {
     const res = await this.call("PUT", bucket, name, body, contentType);
     if (!res.ok) throw new FlyerbaseError(res.status, `storage put ${name}: ${await res.text()}`);
+    const { md5Hash } = (await res.json()) as { md5Hash?: string };
+    if (md5Hash && md5Hash !== md5(body)) throw new Error(`storage put ${name}: the store has other bytes`);
+  }
+
+  /** Downloads the bytes; undefined if there is no object. */
+  async get(bucket: string, name: string): Promise<Buffer | undefined> {
+    const res = await this.call("GET", bucket, name, undefined, undefined, "?alt=url");
+    if (res.status === 404) return undefined;
+    if (!res.ok) throw new FlyerbaseError(res.status, `storage get ${name}: ${await res.text()}`);
+    const { url } = (await res.json()) as { url: string };
+    const bytes = await (this.opts.fetch ?? fetch)(url); // signed: it needs no token
+    if (bytes.status === 404) return undefined;
+    if (!bytes.ok) throw new Error(`storage get ${name}: the store answered ${bytes.status}`);
+    return Buffer.from(await bytes.arrayBuffer());
+  }
+
+  /** Lists every object below a folder, "" for the whole bucket. */
+  async *list(bucket: string, folder = ""): AsyncGenerator<StoredObject> {
+    for (let pageToken: string | undefined; ; ) {
+      const q = new URLSearchParams({ folder, pageSize: "1000", ...(pageToken ? { pageToken } : {}) });
+      const res = await this.call("GET", bucket, undefined, undefined, undefined, `?${q}`);
+      if (!res.ok) throw new FlyerbaseError(res.status, `storage list ${bucket}/${folder}: ${await res.text()}`);
+      const page = (await res.json()) as { files: StoredObject[]; folders: string[]; nextPageToken?: string };
+      yield* page.files;
+      for (const f of page.folders) yield* this.list(bucket, f);
+      if (!page.nextPageToken) return;
+      pageToken = page.nextPageToken;
+    }
   }
 
   /** Deletes; true if there was an object. */
@@ -64,8 +115,79 @@ export class StorageClient {
   }
 }
 
-/** What sync did. */
-export type StorageOutcome = "uploaded" | "deleted" | "duplicate";
+/** What sync did. "metadata": only the object's record was written, no bytes. */
+export type StorageOutcome = "uploaded" | "metadata" | "deleted" | "duplicate";
+
+/** Which of an object's custom metadata to mirror. */
+export interface ObjectMetadataOptions {
+  /** The names of the entries, such as "workflow". Nothing else is copied. */
+  keys: string[];
+  /**
+   * Allow names in keys that look like credentials (token, secret, password
+   * and the like). Firebase's download tokens are never copied.
+   */
+  credentials?: boolean;
+}
+
+/** Whoever has this one can read the object. */
+const downloadTokens = "firebaseStorageDownloadTokens";
+const credentialLike = /token|secret|passw|credential|signature|api[-_]?key|private[-_]?key|authorization/i;
+
+/** Throws for names that would copy a credential. */
+export function checkMetadataKeys(opts: ObjectMetadataOptions | undefined): void {
+  for (const k of opts?.keys ?? []) {
+    if (k === downloadTokens) throw new Error(`${downloadTokens} lets anyone read the object, and is not copied`);
+    if (credentialLike.test(k) && !opts!.credentials) throw new Error(`metadata ${JSON.stringify(k)} looks like a credential: set credentials to copy it all the same`);
+  }
+}
+
+/** The selected entries of an object's custom metadata, and the names of the others. */
+export function selectMetadata(meta: GcsMetadata, opts: ObjectMetadataOptions | undefined): { metadata: Record<string, string>; omitted: string[] } {
+  const keys = new Set(opts?.keys);
+  const metadata: Record<string, string> = {};
+  const omitted: string[] = [];
+  for (const k of Object.keys(meta.metadata ?? {}).sort()) {
+    const v = meta.metadata![k];
+    if (v === null || v === undefined) continue;
+    if (keys.has(k)) metadata[k] = String(v);
+    else omitted.push(k);
+  }
+  return { metadata, omitted };
+}
+
+export const objectCollection = "_mirror_objects";
+
+/**
+ * What a mirrored object was in Cloud Storage, at objectRecordPath. Kept when
+ * StorageMirrorOptions.metadata is set, and gone with the object.
+ */
+export interface ObjectRecord {
+  bucket: string;
+  name: string;
+  /** Where it came from: the bytes' generation and the metadata's revision were read together. */
+  source: { bucket: string; name: string; generation: string; metageneration: string; updated: string };
+  size: number;
+  /** Of the bytes that were uploaded. */
+  md5Hash: string;
+  /** The type in Cloud Storage now; the object in Flyerbase has that of the upload. */
+  contentType: string;
+  /** The selected custom metadata. */
+  metadata: Record<string, string>;
+  /** The names of custom metadata that was not selected, never the values. */
+  omitted: string[];
+}
+
+/** An object's record, for the Flyerbase bucket and name. */
+export function objectRecordPath(bucket: string, name: string): string {
+  return `${objectCollection}/${objectLedgerPath(bucket, name).split("/")[1]}`;
+}
+
+/** An object's ledger entry: hash is the generation. */
+interface ObjectLedger extends LedgerEntry {
+  /** With metadata: the revision mirrored, and a hash of what was selected of it. */
+  metageneration?: string;
+  selected?: string;
+}
 
 export interface StorageMirrorOptions {
   /** The bridge's Flyerbase client, for the ledger. */
@@ -77,6 +199,12 @@ export interface StorageMirrorOptions {
   bucket: string;
   /** Maps a Firebase object name to a Flyerbase one; default the same name. */
   rename?: (name: string) => string;
+  /**
+   * Mirror custom metadata, into a record beside the object (ObjectRecord),
+   * and keep it up when only the metadata changes. Needs the trigger
+   * metadataUpdated, and the bridge's policy to cover _mirror_objects.
+   */
+  metadata?: ObjectMetadataOptions;
 }
 
 /** The ledger entry of an object: hash holds the generation mirrored. */
@@ -91,27 +219,16 @@ const notFound = (e: unknown) => {
 
 /** StorageMirror makes a Flyerbase bucket match a Firebase bucket, object by object. */
 export class StorageMirror {
-  constructor(private readonly opts: StorageMirrorOptions) {}
+  constructor(private readonly opts: StorageMirrorOptions) {
+    checkMetadataKeys(opts.metadata);
+  }
 
   /**
    * sync mirrors the current state of one object. origin is recorded in the
    * ledger, e.g. the trigger's event type.
    */
   async sync(name: string, origin: string): Promise<StorageOutcome> {
-    return this.syncOnce(name, origin, false);
-  }
-
-  private async syncOnce(name: string, origin: string, force: boolean): Promise<StorageOutcome> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await this.syncTry(name, origin, force);
-      } catch (e) {
-        // A duplicate rested on a ledger read that a newer write has
-        // passed: decide again on the newer state.
-        if (!(e instanceof FlyerbaseError) || !e.conflict || attempt >= 10) throw e;
-        await new Promise((r) => setTimeout(r, Math.min(25 * 2 ** attempt, 1000) * Math.random()));
-      }
-    }
+    return this.syncTry(name, origin, false);
   }
 
   private async syncTry(name: string, origin: string, force: boolean): Promise<StorageOutcome> {
@@ -125,38 +242,57 @@ export class StorageMirror {
     } catch (e) {
       if (!notFound(e)) throw e;
     }
-    // The ledger read may lag the log, so a duplicate is checked against
-    // it: a newer upload or delete would otherwise hide that the mirrored
-    // state is out of date.
-    const tx = new Transaction(db);
-    const held = (await tx.get(lref)).data() as LedgerEntry | undefined;
+    // As the log has them: a read that lags would hide a newer upload or
+    // delete, or upload an unchanged file again.
+    const held = (await readCurrent(db, lref.path)).data() as ObjectLedger | undefined;
     if (meta) {
       const gen = `gcs:${meta.generation ?? meta.updated}`;
-      if (!force && held && !held.deleted && held.hash === gen) {
-        await tx.check();
+      const revision = String(meta.metageneration ?? "");
+      const { metadata, omitted } = selectMetadata(meta, this.opts.metadata);
+      const contentType = meta.contentType || "application/octet-stream";
+      const selected = createHash("sha256").update(canonicalJSON({ metadata, omitted, contentType })).digest("hex");
+      const sameBytes = held !== undefined && !held.deleted && held.hash === gen;
+      if (!force && sameBytes && (!this.opts.metadata || (held.metageneration === revision && held.selected === selected))) {
         return "duplicate";
+      }
+      const entry: ObjectLedger = { path: `objects/${bucket}/${target}`, time: normTime(meta.updated ?? new Date()), origin, hash: gen, deleted: false };
+      const record: ObjectRecord = {
+        bucket, name: target, size: 0, md5Hash: "", contentType, metadata, omitted,
+        source: { bucket: meta.bucket ?? "", name, generation: String(meta.generation ?? ""), metageneration: revision, updated: entry.time },
+      };
+      if (this.opts.metadata) Object.assign(entry, { metageneration: revision, selected });
+      const known = sameBytes && this.opts.metadata ? ((await readCurrent(db, objectRecordPath(bucket, target))).data() as ObjectRecord | undefined) : undefined;
+      if (!force && known && known.source.generation === record.source.generation) {
+        // An edit of the metadata alone is no new upload.
+        const kept = await this.record(lref, entry, { ...record, size: known.size, md5Hash: known.md5Hash });
+        return kept ? "metadata" : "duplicate";
       }
       let body: Buffer;
       try {
-        [body] = await file.download();
+        // The very bytes that the metadata is of.
+        [body] = await (meta.generation === undefined ? file : source.file(name, { generation: meta.generation })).download();
       } catch (e) {
-        // Deleted since the metadata was read: its delete event follows.
+        // Replaced or deleted since the metadata was read: that has an event of its own.
         if (notFound(e)) return "duplicate";
         throw e;
       }
-      await storage.put(bucket, target, body, meta.contentType);
-      const kept = await this.record(lref, { path: `objects/${bucket}/${target}`, time: normTime(meta.updated ?? new Date()), origin, hash: gen, deleted: false });
+      // Objects stored as gzip are downloaded unpacked, so their hash is of other bytes.
+      if (meta.md5Hash && !meta.contentEncoding && md5(body) !== meta.md5Hash) throw new Error(`download of ${name}: the bytes don't match the object's hash`);
+      const first = this.opts.metadata && sameBytes && !force;
+      // Mirrored before metadata was: the bytes are there, and only the record is new.
+      if (!first) await storage.put(bucket, target, body, meta.contentType);
+      const kept = await this.record(lref, entry, { ...record, size: body.length, md5Hash: md5(body) });
+      if (first) return kept ? "metadata" : "duplicate";
       // A newer state was mirrored while this upload ran, and this upload
       // may have landed after it: mirror the current state once more.
       if (!kept && !force) return this.syncTry(name, origin, true);
       return "uploaded";
     }
     if (!force && held?.deleted) {
-      await tx.check();
       return "duplicate";
     }
     const had = await storage.delete(bucket, target);
-    const kept = await this.record(lref, { path: `objects/${bucket}/${target}`, time: normTime(new Date()), origin, hash: "", deleted: true });
+    const kept = await this.record(lref, { path: `objects/${bucket}/${target}`, time: normTime(new Date()), origin, hash: "", deleted: true }, undefined);
     if (!kept && !force) return this.syncTry(name, origin, true);
     return had ? "deleted" : "duplicate";
   }
@@ -166,15 +302,29 @@ export class StorageMirror {
    * then. A read may lag the entry that the last sync wrote. runTransaction
    * reads at least the version that a try lost to, and waits between tries.
    */
-  private record(lref: ReturnType<Flyerbase["doc"]>, entry: LedgerEntry): Promise<boolean> {
-    return this.opts.db.runTransaction(
+  private record(lref: ReturnType<Flyerbase["doc"]>, entry: ObjectLedger, record: ObjectRecord | undefined): Promise<boolean> {
+    const { db, metadata } = this.opts;
+    return db.runTransaction(
       async (tx) => {
-        const cur = (await tx.get(lref)).data() as LedgerEntry | undefined;
-        if (cur && cur.time > entry.time) return false;
+        const cur = (await tx.get(lref)).data() as ObjectLedger | undefined;
+        const rref = db.doc(`${objectCollection}/${lref.path.split("/")[1]}`);
+        const had = metadata !== undefined && (await tx.get(rref)).exists;
+        if (cur && isNewer(cur, entry)) return false;
         tx.set(lref, entry as unknown as Data);
+        if (metadata && record) tx.set(rref, record as unknown as Data);
+        else if (had) tx.delete(rref);
         return true;
       },
       { maxAttempts: 10 },
     );
   }
+}
+
+/** Whether a ledger entry is of a later state than b. Two edits can share a millisecond. */
+function isNewer(a: ObjectLedger, b: ObjectLedger): boolean {
+  if (a.time !== b.time) return a.time > b.time;
+  if (a.deleted || b.deleted) return false;
+  const n = (s: string | undefined) => BigInt(/^(?:gcs:)?(\d+)$/.exec(s ?? "")?.[1] ?? 0);
+  if (a.hash !== b.hash) return n(a.hash) > n(b.hash);
+  return n(a.metageneration) > n(b.metageneration);
 }
