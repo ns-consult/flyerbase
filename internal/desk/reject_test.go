@@ -65,7 +65,7 @@ func TestRejectSendsTheTaskBack(t *testing.T) {
 			t.Fatalf("%s sees the attempt %+v, turned down %+v", who, a, a.Rejected)
 		}
 	}
-	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{State: StateOpen, From: StateVerified, By: &Mover{Holder: "olivia", Seat: SeatPerson}, At: no.At}) {
+	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{Title: "Task t1", State: StateOpen, From: StateVerified, By: &Mover{Holder: "olivia", Seat: SeatPerson}, At: no.At}) {
 		t.Fatalf("the live feed has t1 as %+v by %+v", f.Tasks["t1"], f.Tasks["t1"].By)
 	}
 
@@ -140,7 +140,7 @@ func TestRevertSendsTheTaskBack(t *testing.T) {
 			t.Fatalf("a revert says who turned it down: %s, %v", b, err)
 		}
 	}
-	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{State: StateOpen, From: StateMerged, By: &Mover{Holder: MovedByChecker}, At: *doc.CreateTime}) {
+	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{Title: "Task t1", State: StateOpen, From: StateMerged, By: &Mover{Holder: MovedByChecker}, At: *doc.CreateTime}) {
 		t.Fatalf("the live feed has t1 as %+v by %+v", f.Tasks["t1"], f.Tasks["t1"].By)
 	}
 	if got := w.queue(asOlivia, "olivia").YourLocks; got == nil || *got != (Record{Specs: 2, Escaped: 1}) {
@@ -202,7 +202,7 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 	if b, err := json.Marshal(t1.Attempts[2].Rejected); err != nil || strings.Contains(string(b), `"by"`) || strings.Contains(string(b), `"commit"`) {
 		t.Fatalf("a conflict names more than the commit it conflicts with: %s, %v", b, err)
 	}
-	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{State: StateOpen, From: StateVerified, By: &Mover{Holder: MovedByChecker}, At: no.At}) {
+	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{Title: "Task t1", State: StateOpen, From: StateVerified, By: &Mover{Holder: MovedByChecker}, At: no.At}) {
 		t.Fatalf("the live feed has t1 as %+v by %+v", f.Tasks["t1"], f.Tasks["t1"].By)
 	}
 	if got := w.queue(asOlivia, "olivia").YourLocks; got == nil || *got != (Record{Specs: 2}) {

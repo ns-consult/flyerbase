@@ -49,6 +49,8 @@ type Feed struct {
 
 // FeedTask is where a task stands in the live feed, and its last move.
 type FeedTask struct {
+	// Title is its name, for a screen that reads nothing but the feed.
+	Title string `json:"title,omitempty"`
 	// State is where it stands on the map, as in the status feed.
 	State string `json:"state"`
 	// From is the state it moved from, once the feed has seen it move.
@@ -238,7 +240,7 @@ func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Rele
 
 // next is t once its task stands where ts says.
 func (t FeedTask) next(ts TaskStatus) FeedTask {
-	n := FeedTask{State: ts.State, From: t.From, By: ts.by, At: ts.at, Approved: ts.Approved != nil, Held: ts.Held != "", Released: ts.Released != nil, Readings: len(ts.read())}
+	n := FeedTask{Title: ts.Title, State: ts.State, From: t.From, By: ts.by, At: ts.at, Approved: ts.Approved != nil, Held: ts.Held != "", Released: ts.Released != nil, Readings: len(ts.read())}
 	for _, r := range ts.read() {
 		if r.Test != nil && r.Test.Result != "" {
 			n.Tried++

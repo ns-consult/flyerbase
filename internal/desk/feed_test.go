@@ -92,7 +92,8 @@ func TestTrack(t *testing.T) {
 		"t2": {State: StateNoLock, By: byDrafter, At: w.logged("specs/s-t2")}, // who drafted its spec, and when
 		"t3": {State: StateOpen, By: byOlivia, At: w.logged("locks/l-s-t3")},
 	} {
-		if got := want.Tasks[id]; !reflect.DeepEqual(got, first) {
+		first.Title = str(w.written("tasks/"+id).Data, "title")
+		if got := want.Tasks[id]; first.Title == "" || !reflect.DeepEqual(got, first) {
 			t.Fatalf("%s starts as %+v by %+v, want %+v by %+v", id, got, got.By, first, first.By)
 		}
 	}
@@ -106,6 +107,7 @@ func TestTrack(t *testing.T) {
 			t.Fatalf("%s: the live feed wasn't written", step)
 		}
 		got.Agents = nil // TestLiveAgents has them
+		now.Title = str(w.written("tasks/"+id).Data, "title")
 		want.Tasks[id], version = now, v
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: the live feed is\n%s\nwant\n%s", step, mustJSON(t, got), mustJSON(t, want))
@@ -120,8 +122,9 @@ func TestTrack(t *testing.T) {
 	stays("nothing")
 	w.write(olivia, update("tasks/t3", map[string]any{"status": "closed"}))
 	moved("olivia closes t3", "t3", FeedTask{State: StateClosed, From: StateOpen, At: *w.written("tasks/t3").UpdateTime})
+	closed := want.Tasks["t3"]
 	w.write(olivia, update("tasks/t3", map[string]any{"title": "Triple it"}))
-	stays("a new title for t3")
+	moved("a new title for t3", "t3", closed) // which doesn't say that it was closed later
 
 	l := w.next(cc)
 	moved("alice's agent takes t1", "t1", FeedTask{State: StateLeased, From: StateOpen, By: byAlices, At: l.ClaimedAt})
@@ -174,8 +177,9 @@ func TestTrack(t *testing.T) {
 		Attention: []string{NeedsMerge}})
 	w.write(olivia, update("tasks/t1", map[string]any{"status": "done"}))
 	moved("it merges", "t1", FeedTask{State: StateMerged, From: StateVerified, At: *w.written("tasks/t1").UpdateTime})
+	merged := want.Tasks["t1"]
 	w.write(olivia, update("tasks/t1", map[string]any{"title": "Double it"}))
-	stays("a new title for t1")
+	moved("a new title for t1", "t1", merged)
 
 	// Needing a person is worth a write of its own.
 	card := w.attacked("t2", "s-t2", specBody("p1", "t2"), bobsAssistant)

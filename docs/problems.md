@@ -4541,24 +4541,28 @@ its agents do, when somebody last wrote on its board, and what the checker is on
   "problem": "roadmap",
   "tasks": {
     "t1": {
+      "title": "Search posts by their text",
       "state": "leased",
       "from": "open",
       "by": { "holder": "alice", "agent": "claude-code", "seat": "own" },
       "at": "2026-12-23T19:20:03Z"
     },
     "t2": {
+      "title": "Sort a list by two fields",
       "state": "verified",
       "from": "checking",
       "by": { "holder": "checker" },
       "at": "2026-12-23T19:18:41Z"
     },
     "t3": {
+      "title": "Say why a write was refused",
       "state": "waiting-for-lock",
       "by": { "holder": "olivia", "agent": "claude-code", "seat": "own" },
       "at": "2026-12-23T09:00:00Z",
       "attention": ["lock-waiting"]
     },
     "t4": {
+      "title": "Restore a deleted document",
       "state": "waiting-for-lock",
       "by": { "holder": "agent:roadmap-planner", "agent": "roadmap-planner", "seat": "house" },
       "at": "2026-12-23T19:18:55Z"
@@ -4607,6 +4611,7 @@ its agents do, when somebody last wrote on its board, and what the checker is on
 }
 ```
 
+- **`title`** is the task's name, for a page that reads nothing but the live feed.
 - **`state`** is where the task stands, as in the status feed, and **`from`**
   where it stood before. A task that hasn't moved since the feed began has no
   `from`.
