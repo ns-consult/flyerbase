@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -136,7 +137,8 @@ func (c *counted) Evaluate(ctx context.Context, r rules.Request) (rules.Decision
 }
 
 // A document that moves each time before the write commits: the write gives up
-// after a while. No precondition failed, so the conflict names no document.
+// after a while. It asked for no version, so it didn't conflict: it wasn't
+// committed, and is safe to retry.
 func TestAWriteThatNeverCatchesUp(t *testing.T) {
 	for name, write := range map[string]func(f fixture) error{
 		"write": func(f fixture) error {
@@ -161,10 +163,52 @@ func TestAWriteThatNeverCatchesUp(t *testing.T) {
 			f.api.Rules = d
 			err := write(f)
 			d.f = nil
-			if !errors.Is(err, ErrConflict) || errors.As(err, new(*VersionConflict)) || tries != rebuilds+1 {
-				t.Errorf("%v after %d tries, want a conflict without a name after %d", err, tries, rebuilds+1)
+			if !errors.Is(err, ErrNotCommitted) || errors.Is(err, ErrConflict) || tries != rebuilds+1 {
+				t.Errorf("%v after %d tries, want one that wasn't committed after %d", err, tries, rebuilds+1)
 			}
 			titleIs(t, f, "posts/a", fmt.Sprintf("theirs %d", tries))
+		})
+	}
+}
+
+// Just after a change of leader the log can refuse a version that its own
+// read still gives, for longer than many quick tries take. Here another write
+// lands before each try for that long: to the write it is the same.
+func TestAWriteOutlastsRefusals(t *testing.T) {
+	const refuses = 500 * time.Millisecond
+	for name, write := range map[string]func(f fixture) error{
+		"write": func(f fixture) error {
+			_, err := f.api.Set(t.Context(), alice, "posts/a", post("alice", "public", true), commitlog.Any, "")
+			return err
+		},
+		"write with a key": func(f fixture) error {
+			_, err := f.api.Set(WithIdempotencyKey(t.Context(), "k"), alice, "posts/a", post("alice", "public", true), commitlog.Any, "")
+			return err
+		},
+		"batch": func(f fixture) error {
+			_, err := f.api.Commit(t.Context(), alice, CommitRequest{Writes: []BatchWrite{retitle("posts/a", "mine"), retitle("posts/b", "mine")}})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, _ := unchangedFixture(t)
+			d, tries, until := &during{Authorizer: f.api.Rules}, 0, time.Now().Add(refuses)
+			var move func()
+			move = func() {
+				tries++
+				if time.Now().Before(until) {
+					f.title(t, "posts/a", fmt.Sprintf("theirs %d", tries))
+					d.f = move
+				}
+			}
+			d.f = move
+			f.api.Rules = d
+			if err := write(f); err != nil {
+				t.Fatalf("%v after %d tries", err, tries)
+			}
+			if tries < 3 || time.Now().Before(until) {
+				t.Errorf("%d tries: the test held nothing back", tries)
+			}
 		})
 	}
 }

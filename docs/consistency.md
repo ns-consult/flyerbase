@@ -115,6 +115,14 @@ Data API tests print what each worker was doing and its last errors.
   reported as a conflict. They now count as failed attempts, and a write
   that never gets through fails with "not committed, safe to retry" (503).
   `TestBusyIsNotAConflict` holds a document busy by stopping the followers.
+- **Conflicts for writes that named no version.** Such a write is built again
+  when its document has moved, up to 20 times, but it did so without a pause.
+  All 20 tries could be over in some 100 milliseconds, less than a log can take
+  to catch up after a change of leader, and the client got a 409 that it had not
+  asked for. The tries now wait, longer each time, for up to about 2 seconds. A
+  write or batch that still doesn't get through fails with "not committed, safe
+  to retry" (503). `TestAWriteOutlastsRefusals` and
+  `TestAWriteThatNeverCatchesUp` hold them to it.
 - **Batches refused for reasons that pass.** When the answer to a batch's
   first message, or to its commit, took more than 2 seconds, the log sent the
   batch again while the stream still had it open. The stream then drops it as
