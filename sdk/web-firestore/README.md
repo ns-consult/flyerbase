@@ -71,6 +71,79 @@ Flyerbase and writes, batches and transactions to Firestore, and the
 `route(slice)` says where a slice goes now. Flags are read on each `store()`
 call, so a flag change applies to the next one.
 
+A reference or a listener taken before the change stays where it was. For pages
+that stay open through a switch, use `liveSeam`.
+
+## Long-lived pages
+
+`liveSeam` takes the same options and gives stores whose references and listeners
+follow the flags:
+
+```ts
+import { liveSeam } from "@flyerbase/web-firestore";
+
+const data = liveSeam({ flyerbase, firestore, flag, onLateWrite: (w) => report(w) });
+
+onConfigUpdate(remoteConfig, { next: async () => { await activate(remoteConfig); data.refresh(); }, error: () => {} });
+document.addEventListener("visibilitychange", () => data.refresh());
+```
+
+- **References** ask for the route each time they are used, so one that is kept in a
+  variable goes to the side that owns the slice now. A batch goes to the side that owns it at
+  `commit()`.
+- **Listeners** move when `refresh()`, or any use of the slice, finds that its reads
+  have moved. The old subscription is released once, and what it still sends is dropped.
+  The first query snapshot from the new side has the `changes` since the last one from the
+  old side, so nothing is `added` twice. Firestore may send a snapshot from its cache first,
+  with `fromCache`. A listener that got an error starts again at the next switch.
+- **A transaction** stays on the side where it began, retries included. If the slice moves
+  before it commits, it fails with a `RouteChangedError` and writes nothing. So do
+  batches and transactions that span slices with different owners.
+- **Outstanding writes.** `outstanding(slice?)` lists the writes that have no answer
+  yet, each with its `owner`: the side it was sent to, which applies it or refuses it. That
+  includes offline writes and what an earlier page left in the Flyerbase client's
+  queue. `settled(owner)` resolves when that side has answered them all, those in
+  Firestore's own queue included. While a document has a write on its way to
+  one side, a write to the other is refused with a `RouteChangedError`: the older one could
+  arrive later and win.
+- **A write that comes too late** is either refused by the fence below, and then fails
+  with a `RouteChangedError` (nothing was written, so make it again), or applied by the old
+  side, and then `onLateWrite` is called.
+
+### What the app must enforce
+
+The seam runs in the client, so it can't stop a tab that hasn't heard of the switch, an old build, or a
+device that comes back after a week. Only the server can. Before a slice's writes move, **fence**
+the side that loses them:
+
+- *To Flyerbase:* deny client writes in Firestore's Security Rules. The Admin SDK, and so
+  the reverse bridge, isn't bound by them.
+
+  ```text
+  match /posts/{id} { allow write: if false; }
+  ```
+
+- *Back to Firestore:* deny them in the Cedar rules, except for the bridge.
+
+  ```text
+  @id("posts-are-written-in-firestore")
+  forbid (principal, action in [Action::"create", Action::"update", Action::"delete"], resource is Post)
+  unless { principal is Workload && principal.roles.contains("firebase-bridge") };
+  ```
+
+Do it in this order: put up the fence, wait until the bridge has caught up, take down the other side's
+fence, change the flags. Between the fence and the flags, writes fail with status 403. Without a fence, a late write
+lands on the old side, and the bridge decides by commit time: it can win over a newer one.
+
+The app must also:
+
+- call `refresh()` when its flags change. The seam doesn't poll.
+- handle a refused write: keep what the user typed until the write has an answer. With
+  Firestore's persistent cache, a write of a page that was closed is sent by the next one, and if the
+  fence refuses it, only Firestore's log says so.
+- on start, wait for `settled()` of the side that a slice has left before it writes there again
+  what an earlier page may still have in its queue.
+
 ## Development
 
 Tests run the same scenarios against Flyerbase and against Firestore through

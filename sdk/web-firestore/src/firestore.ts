@@ -32,6 +32,7 @@ import {
   startAfter as fsStartAfter,
   startAt as fsStartAt,
   updateDoc,
+  waitForPendingWrites,
   where as fsWhere,
   writeBatch,
   type DocumentData,
@@ -267,6 +268,9 @@ class Adapter implements DataStore {
   }
   collectionGroup(id: string): QueryRef {
     return new FsQueryRef(this, id, [], true);
+  }
+  waitForPendingWrites(): Promise<void> {
+    return wrap(() => waitForPendingWrites(this.firestore));
   }
   batch(): Batch {
     return new FsBatch(this);

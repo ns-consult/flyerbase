@@ -375,6 +375,13 @@ at a time, smallest and least connected first.
    the Data API. Everyone else, and every old build, still writes to Firestore.
 3. Grow the cohort to 100 percent of new builds.
 
+Pages stay open for days, and devices come back after weeks. Use the seam's
+[`liveSeam`](../sdk/web-firestore/README.md#long-lived-pages), so that references and
+listeners follow the flags, and once the last cohort has moved, **fence** the
+slice in Firestore's Security Rules: only the server can keep a client out that has not
+heard of the switch. For a rollback, fence it in the Cedar rules before you allow writes in
+Firestore again.
+
 Both bridges run at once, so they must not feed each other:
 
 | Change arrives at | Made by | Bridge does |
