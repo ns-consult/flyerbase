@@ -405,6 +405,22 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
   roles, claims and disabled flag win. Nothing is written for an unchanged
   user. Created users get `auth.v1.userCreated`, changed ones
   `auth.v1.userUpdated`.
+- With `-keep-access`, the access of people who are here already stays as it
+  is: whether they are blocked, their roles and their other claims. The rest is
+  brought up to date as without it, and people who are new come in as the
+  export has them. Use it once you have blocked somebody or set roles here.
+- It says whose access it changes, right after the counts, with and without
+  `-dry-run`. So look with `-dry-run` first:
+
+  ```text
+  would import: 1 created, 3 updated, 4 unchanged, 0 conflicts
+    access u1: blocked
+    access u2: let back in; roles admin, editor -> none
+    access u3: roles none -> editor; other claims
+  ```
+
+  With `-json` that is the list `access`, with `uid` and what becomes different:
+  `disabled`, `roles` with `from` and `to`, and `claims`, which is `true`.
 - A user is skipped as a conflict, with nothing written, when one of their
   links belongs to another user or the uid is not valid. The command exits
   non-zero when any user was skipped.
