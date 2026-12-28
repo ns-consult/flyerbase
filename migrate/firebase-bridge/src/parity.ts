@@ -84,6 +84,14 @@ export interface ParityOptions {
    * scan, so writes in flight are not reported. Default 60.
    */
   lagSeconds?: number;
+  /**
+   * Count Firestore documents written after this time as skipped, too: the
+   * moment writes were paused, for a check that must not compare a moving
+   * target.
+   */
+  boundary?: string;
+  /** Read Flyerbase at least as new as this version of the log. Default: as the projection has it. */
+  minVersion?: number;
   /** Documents per page on each side. Default 300 (at most 1000 for Flyerbase). */
   pageSize?: number;
   /** Requests in flight while listing subcollections. Default 8. */
@@ -144,6 +152,9 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
   const lagMs = (opts.lagSeconds ?? 60) * 1000;
+  const boundary = opts.boundary === undefined ? Infinity : Date.parse(opts.boundary);
+  if (Number.isNaN(boundary)) throw new Error(`boundary ${JSON.stringify(opts.boundary)} is not a time`);
+  const cutoffNow = () => Math.min(now() - lagMs, boundary);
   const pageSize = opts.pageSize ?? 300;
   const sub = opts.subcollections ?? true;
   const maxPaths = opts.maxPaths ?? 1000;
@@ -178,10 +189,10 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
     if (seen.has(coll)) continue;
     seen.add(coll);
     const c = (counts[coll] = zero());
-    const fb = await flyerbaseHashes(opts.db, coll, Math.min(pageSize, 1000));
+    const fb = await flyerbaseHashes(opts.db, coll, Math.min(pageSize, 1000), opts.minVersion);
     c.flyerbase = fb.size;
     const held = [...fb.keys()];
-    const cutoff = now() - lagMs;
+    const cutoff = cutoffNow();
     let after: string | undefined;
     for (;;) {
       const docs = await opts.source.page(coll, after, pageSize);
@@ -229,11 +240,11 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
     const coll = cand.path.slice(0, cand.path.lastIndexOf("/"));
     const c = counts[coll];
     const src = await opts.source.get(cand.path);
-    if (src && millis(src.updateTime) > now() - lagMs) {
+    if (src && millis(src.updateTime) > cutoffNow()) {
       c.skipped++;
       continue;
     }
-    const snap = await opts.db.doc(cand.path).get();
+    const snap = await opts.db.doc(cand.path).get({ minVersion: opts.minVersion, source: "server" });
     if (!src && !snap.exists) continue; // deleted on both sides since the scan
     const k = diff(src, snap.exists ? hashData(snap.data()) : undefined);
     if (!k) {
@@ -266,11 +277,11 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
 }
 
 /** The ids and content hashes of every document in a Flyerbase collection. */
-async function flyerbaseHashes(db: Flyerbase, coll: string, limit: number): Promise<Map<string, string>> {
+async function flyerbaseHashes(db: Flyerbase, coll: string, limit: number, minVersion?: number): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   let q = db.collection(coll).limit(limit);
   for (;;) {
-    const snap = await q.get();
+    const snap = await q.get({ minVersion });
     for (const d of snap.docs) out.set(d.id, hashData(d.data()));
     if (!snap.nextCursor || snap.size < limit) return out;
     q = db.collection(coll).limit(limit).startAfter(snap.nextCursor);

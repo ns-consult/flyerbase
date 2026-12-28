@@ -146,6 +146,10 @@ async function currentMembers(source: GroupSource, paths: string[], deletes: Set
   return out;
 }
 
+/** Why a group could not be mirrored. too_large: it needs more than one Flyerbase transaction may hold. */
+export type GroupReason = "too_large";
+export const groupReasons: GroupReason[] = ["too_large"];
+
 /**
  * A group that could not be mirrored, stored at groupRecordPath(id) until
  * replayGroup has applied it. It holds what a replay needs, so it outlives
@@ -154,8 +158,7 @@ async function currentMembers(source: GroupSource, paths: string[], deletes: Set
 export interface GroupRecord {
   /** The manifest's id. */
   group: string;
-  /** too_large: the group needs more than one Flyerbase transaction may hold. */
-  reason: "too_large";
+  reason: GroupReason;
   time: string;
   origin: string;
   paths: string[];
