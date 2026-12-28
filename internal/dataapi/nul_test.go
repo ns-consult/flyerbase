@@ -57,3 +57,24 @@ func TestNULRefused(t *testing.T) {
 		}
 	}
 }
+
+// A URL can hold any bytes, and Postgres can't store a path that isn't UTF-8 either: a
+// write to one is refused before it is logged, and a read is a bad request, not a failure.
+func TestPathNotUTF8Refused(t *testing.T) {
+	f := setup(t)
+	if st, out := f.do(t, call{method: "PUT", path: "posts/caf%C3%A9", who: "alice", body: post("alice", "public", true)}); st != http.StatusOK && st != http.StatusCreated {
+		t.Fatalf("a path with an é: %d %v", st, out)
+	}
+	for _, path := range []string{"posts/caf%E9", "posts/a%FFb", "posts/a%C3", "caf%E9/a"} {
+		for _, method := range []string{"POST", "PUT", "PATCH", "DELETE", "GET"} {
+			c := call{method: method, path: path, who: "alice"}
+			if method != "DELETE" && method != "GET" {
+				c.body = post("alice", "public", true)
+			}
+			st, out := f.do(t, c)
+			if msg, _ := json.Marshal(out); st != http.StatusBadRequest || !strings.Contains(string(msg), "UTF-8") {
+				t.Errorf("%s %s: %d %v", method, path, st, out)
+			}
+		}
+	}
+}
