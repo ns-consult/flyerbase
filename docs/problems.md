@@ -4256,6 +4256,9 @@ anyone. The pages link to it where the desk has that tool.
 - **Before and After** show what the change's demo printed without it and with
   it, side by side, with the lines that differ set apart. A change without a demo
   says that its locked tests failed before it and pass with it.
+- **Open its pull request** leads to the change. One that was handed in as a diff has no
+  pull request, so **Read the change** unfolds it on the page instead, file by file, with
+  the commit that it goes on (`desk_diff`). The map does the same at each try.
 - **Watch what is new** leads to [the demos](#the-demo-page), and so does a link on each
   card that has one.
 - **What it touches** where a mistake does the most harm (`touches`), such as access
