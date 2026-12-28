@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cedar-policy/cedar-go/types"
 
@@ -56,6 +57,7 @@ type rulesAsker struct {
 	dir    string
 	file   string
 	loader rules.MapLoader
+	now    time.Time // the time of the questions, if it isn't when each is asked
 }
 
 func newRulesAsker(dir, file string) (*rulesAsker, error) {
@@ -118,6 +120,9 @@ func (a *rulesAsker) ask(whoArg, action, whatArg string, change askedChange) (ru
 	}
 	e := rules.New(a.rs)
 	e.Loader = a.loader
+	if !a.now.IsZero() {
+		e.Now = func() time.Time { return a.now }
+	}
 	return e.Evaluate(context.Background(), req)
 }
 
