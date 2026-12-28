@@ -33,6 +33,18 @@ comparison false, not the whole rule. Negations are pushed down to the
 comparisons, so `!(resource.data.x == 1)` is still false when `x` is
 missing. An `allow` whose condition is entirely false is dropped.
 
+**Import again if you imported rules before 28 December 2026.** Until then
+the import wrote an `||` inside an `&&` without brackets, so
+`a && (b || c)` became `a && b || c`, which Cedar reads as
+`(a && b) || c`. The same went for `(a || b) && c`, for `x && !(a && b)` and
+for `x && (c ? a : b)`. Such a ruleset can let in somebody whom the
+Firestore rule keeps out: with
+`request.auth != null && (resource.data.open == true || resource.data.b == 'b')`
+a guest could read a document whose `b` is `'b'`. The report said
+"translated". Run `flyerbase rules import` again with a `flyerbase` built
+from this fix or later, compare the new `policies.cedar` with the one you
+have, and deploy the new ruleset.
+
 ## How Firestore maps to Cedar
 
 | Firestore | Cedar |

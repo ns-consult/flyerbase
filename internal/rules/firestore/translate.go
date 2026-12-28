@@ -400,7 +400,9 @@ func or(x, y string) string {
 	case y == "false":
 		return x
 	}
-	return "(" + x + ") || (" + y + ")"
+	// The brackets around the whole keep an && that joins it from binding
+	// tighter: a && (b || c) must not read as (a && b) || c.
+	return "((" + x + ") || (" + y + "))"
 }
 
 type thunk struct {
