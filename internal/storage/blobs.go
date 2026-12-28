@@ -70,6 +70,12 @@ type Deleter interface {
 	Delete(ctx context.Context, key string) error
 }
 
+// Copier is a store that can copy an object to another key inside the store.
+type Copier interface {
+	// Copy duplicates srcKey to dstKey with contentType and generation metadata.
+	Copy(ctx context.Context, srcKey, dstKey, contentType, generation string) error
+}
+
 // generationKey is the user metadata key of the generation.
 const generationKey = "fb-generation"
 
@@ -247,6 +253,24 @@ func (s *S3) Mark(ctx context.Context, key, contentType, generation string) erro
 		MetadataDirective: s3types.MetadataDirectiveReplace,
 		ContentType:       aws.String(contentType), Metadata: md,
 	})
+	return err
+}
+
+// Copy implements Copier by copying srcKey to dstKey inside the physical bucket.
+func (s *S3) Copy(ctx context.Context, srcKey, dstKey, contentType, generation string) error {
+	segs := strings.Split(srcKey, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	src := s.bucket + "/" + strings.Join(segs, "/")
+	_, err := s.client.CopyObject(ctx, &s3.CopyObjectInput{
+		Bucket: &s.bucket, Key: &dstKey, CopySource: &src,
+		MetadataDirective: s3types.MetadataDirectiveReplace,
+		ContentType:       aws.String(contentType), Metadata: meta(generation),
+	})
+	if err != nil && notFound(err) {
+		return ErrNotFound
+	}
 	return err
 }
 
