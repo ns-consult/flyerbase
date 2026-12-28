@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Message is a push message. Exactly one of User, Topic and Device picks
@@ -24,6 +25,10 @@ type Message struct {
 	// Image is the full https address of a picture that the device shows with
 	// the title and the text, as far as it can. It needs one of the two.
 	Image string
+	// Link is the full https address of the page that opens when somebody taps
+	// the message, in at most 2,048 bytes. It needs a Title or a Body, and Data
+	// can't have a "link" of its own beside it.
+	Link string
 	// Data goes to the app with the message.
 	Data map[string]string
 	// Priority is "high" or "normal". Empty leaves it to the API.
@@ -40,6 +45,9 @@ type Message struct {
 
 // maxCollapseKey is what Apple's push service takes.
 const maxCollapseKey = 64
+
+// maxLink is how many bytes of a link the API takes.
+const maxLink = 2048
 
 // Receipt says whether one device got a message.
 type Receipt struct {
@@ -67,6 +75,7 @@ type wireNotification struct {
 	Title string `json:"title,omitempty"`
 	Body  string `json:"body,omitempty"`
 	Image string `json:"image,omitempty"`
+	Link  string `json:"link,omitempty"`
 }
 
 type wireMessage struct {
@@ -101,6 +110,9 @@ func (m Message) wire() (*wireMessage, error) {
 			return nil, err
 		}
 	}
+	if err := m.checkLink(); err != nil {
+		return nil, err
+	}
 	if len(m.CollapseKey) > maxCollapseKey {
 		return nil, fmt.Errorf("flyerbase: a message's CollapseKey has at most %d bytes, and this one has %d", maxCollapseKey, len(m.CollapseKey))
 	}
@@ -110,7 +122,7 @@ func (m Message) wire() (*wireMessage, error) {
 		w.TTLSeconds++
 	}
 	if m.Title != "" || m.Body != "" {
-		w.Notification = &wireNotification{Title: m.Title, Body: m.Body, Image: m.Image}
+		w.Notification = &wireNotification{Title: m.Title, Body: m.Body, Image: m.Image, Link: m.Link}
 	}
 	return w, nil
 }
@@ -118,12 +130,36 @@ func (m Message) wire() (*wireMessage, error) {
 // checkImage refuses a picture's address that isn't a full https one. A push
 // service may take any address, and the device then shows no picture.
 func checkImage(address string) error {
-	u, err := url.Parse(address)
-	odd := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.ContainsFunc(address, odd) {
+	if !fullHTTPS(address) {
 		return fmt.Errorf("flyerbase: a message's Image has to be a full https address, and %q isn't one", address)
 	}
 	return nil
+}
+
+// checkLink refuses what the API would refuse about the message's Link.
+func (m Message) checkLink() error {
+	if m.Link == "" {
+		return nil
+	}
+	if m.Title == "" && m.Body == "" {
+		return errors.New("flyerbase: a message with a Link needs a Title or a Body")
+	}
+	if _, ok := m.Data["link"]; ok {
+		return errors.New(`flyerbase: a message has a Link or a "link" in its Data, and not both`)
+	}
+	if len(m.Link) > maxLink {
+		return fmt.Errorf("flyerbase: a message's Link has at most %d bytes, and this one has %d", maxLink, len(m.Link))
+	}
+	if !utf8.ValidString(m.Link) || !fullHTTPS(m.Link) {
+		return fmt.Errorf("flyerbase: a message's Link has to be a full https address, and %q isn't one", m.Link)
+	}
+	return nil
+}
+
+func fullHTTPS(address string) bool {
+	u, err := url.Parse(address)
+	odd := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && !strings.ContainsFunc(address, odd)
 }
 
 // once is the client for a call that is one request: it follows no
@@ -140,7 +176,8 @@ func (c *Client) once() *Client {
 // (docs/messaging.md) and returns its id, with which MessageStatus tells who
 // got it so far, and WaitForMessage once it is finished. The API has accepted the message then, and delivers it after
 // that. A message without exactly one target, with a negative TTL, with an
-// Image that isn't a full https address or has no Title or Body beside it, or
+// Image or a Link that isn't a full https address or has no Title or Body beside
+// it, with a Link of more than 2,048 bytes or beside a "link" in its Data, or
 // with a CollapseKey of more than 64 bytes is refused before anything is sent.
 func (c *Client) SendMessage(ctx context.Context, m Message) (string, error) {
 	w, err := m.wire()
