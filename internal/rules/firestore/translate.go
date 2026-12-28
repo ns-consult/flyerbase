@@ -250,12 +250,20 @@ func (t *translator) collectMatch(m *Match, path Template, sc *scope) {
 	}
 }
 
+// reservedType are names that the schema already uses, or that Cedar keeps
+// for its own types: a collection named so gets a number.
+var reservedType = map[string]bool{
+	"User": true, "Guest": true, "Agent": true, "Workload": true, "Collection": true, "Action": true,
+	"FirestoreContext": true, "Bool": true, "Boolean": true, "Long": true, "String": true, "Set": true,
+	"Record": true, "Entity": true, "Extension": true, "Datetime": true, "Decimal": true, "Duration": true, "Ipaddr": true,
+}
+
 func (t *translator) typeFor(tmpl Template) *entityType {
 	if et, ok := t.byKey[tmpl.key()]; ok {
 		return et
 	}
 	name := typeName(tmpl)
-	for i := 2; t.types[name] != nil; i++ {
+	for i := 2; t.types[name] != nil || reservedType[name]; i++ {
 		name = fmt.Sprintf("%s%d", typeName(tmpl), i)
 	}
 	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}, sizes: map[string]bool{}}

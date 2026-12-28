@@ -163,7 +163,9 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) map[strin
 			}
 			segs = append(segs, s)
 		}
-		if len(segs) == len(l.Path) {
+		// The document being created doesn't exist yet. Its resource is in
+		// the request, so a lookup of it would find it: leave it out.
+		if len(segs) == len(l.Path) && (op.Old != nil || strings.Join(segs, "/") != strings.Trim(op.Path, "/")) {
 			out[name] = strings.Join(segs[1:], "/")
 		}
 	}

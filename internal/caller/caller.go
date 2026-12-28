@@ -138,7 +138,11 @@ func SamePerson(a, b Principal) bool {
 // User is the principal the agent acts for, as a rules engine entity. It is
 // only meaningful when Delegated is true.
 func (p Principal) User() rules.Ref {
-	return userRef(p.OnBehalfOf, p.OnBehalfRoles, true)
+	r := userRef(p.OnBehalfOf, p.OnBehalfRoles, true)
+	// request.auth.uid of translated Firestore rules is the user's. The
+	// agent's claims are not the user's, so the user gets no token.
+	r.Properties["uid"] = p.OnBehalfOf
+	return r
 }
 
 func userRef(id string, roles []string, verified bool) rules.Ref {
