@@ -1720,6 +1720,9 @@ flyerbase desk devices -remove 01KF8Q2M4XKZ8V5T9R3WBCD6FG
 flyerbase desk devices -remove-client codex-2   # all that go by that name
 ```
 
+The desk's page `/devices/` does the same in a browser, also on a phone: "Your devices", beside
+"Sign out" on each of the desk's pages.
+
 `-remove` shows the one that you named and asks first, unless you pass `-yes`. The command
 takes your own token, as `confirm` does: no agent can list your devices or remove one.
 

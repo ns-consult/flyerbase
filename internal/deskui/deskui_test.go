@@ -27,7 +27,8 @@ func TestPage(t *testing.T) {
 		"/progress/": `src="progress.js"`, "/progress/progress.js": "epicsCard", "/progress/numbers.js": "function median", "/progress/people.js": "function peopleOf", "/progress/progress.css": ".stagebar",
 		"/release/": `src="release.js"`, "/release/release.js": "desk_changes", "/release/approve.js": "desk_approve", "/release/admit.js": "desk_admit",
 		"/join/": `src="join.js"`, "/join/join.js": "flyerbase desk open",
-		"/allow/": `src="allow.js"`, "/allow/allow.js": "AES-GCM", "/allow/allow.css": ".allowcode"} {
+		"/allow/": `src="allow.js"`, "/allow/allow.js": "AES-GCM", "/allow/allow.css": ".allowcode",
+		"/devices/": `src="devices.js"`, "/devices/devices.js": "desk_devices"} {
 		res, body := get(t, h, path)
 		if res.StatusCode != http.StatusOK || !strings.Contains(body, want) {
 			t.Fatalf("%s: %d, %q not in it", path, res.StatusCode, want)

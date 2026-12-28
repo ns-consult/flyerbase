@@ -89,6 +89,7 @@ function renderWho() {
   const box = document.getElementById("who");
   if (sessionStorage.getItem(TOKEN)) {
     box.replaceChildren(el("span", { text: page.signedIn ? page.signedIn() : "Signed in." }),
+      el("a", { href: "../devices/", text: "Your devices" }),
       el("button", { class: "btn", type: "button", text: "Sign out", onclick: signOut }));
     return;
   }
