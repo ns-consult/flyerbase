@@ -332,7 +332,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 
 /* How people would break an item, and what came of it. */
 .angles { display: flex; flex-direction: column; gap: 10px; min-width: 0; max-width: 100%; }
-.angles h3, .angles p { margin: 0; }
+.angles { margin-top: 6px; } .angles h3, .angles p { margin: 0; }
 .angles .fks { margin: 0; }
 .angles label { display: flex; flex-direction: column; gap: 4px; }
 .angles input { font: inherit; color: var(--ink); width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid #d0d5dd; border-radius: 8px; }
