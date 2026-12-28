@@ -73,7 +73,7 @@ func (r *AgentSignIns) find(id string) *AgentSignIn {
 // by now.
 func (r *AgentSignIns) tidy(now time.Time, ttl time.Duration) {
 	r.Agents = slices.DeleteFunc(r.Agents, func(a AgentSignIn) bool {
-		return !now.Before(latest(a.LastUsedAt.Add(usedEvery), a.EndedAt).Add(ttl))
+		return !now.Before(laterOf(a.LastUsedAt.Add(usedEvery), a.EndedAt).Add(ttl))
 	})
 	for client, at := range r.RefusedBefore {
 		if !now.Before(at.Add(ttl)) {
@@ -92,7 +92,7 @@ func (r *AgentSignIns) tidy(now time.Time, ttl time.Duration) {
 	}
 }
 
-func latest(a, b time.Time) time.Time {
+func laterOf(a, b time.Time) time.Time {
 	if a.After(b) {
 		return a
 	}
@@ -345,7 +345,7 @@ func (s *Service) myAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, a := range rec.Agents {
 		if !a.EndedAt.IsZero() {
-			ended[a.Client] = latest(ended[a.Client], a.EndedAt)
+			ended[a.Client] = laterOf(ended[a.Client], a.EndedAt)
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
