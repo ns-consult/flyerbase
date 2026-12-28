@@ -10,7 +10,7 @@
 import assert from "node:assert";
 import { AsyncResource } from "node:async_hooks";
 import { readFileSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { after, afterEach, before, beforeEach } from "node:test";
 
 // The key is there for one process, the test file's own. The one that starts it also loads
@@ -122,13 +122,31 @@ if (key) {
   });
   afterEach((t) => {
     say(t.passed && !t.error ? "pass" : "fail", t.fullName);
-    if (fail) throw new Error(fails);
+    if (fail) throw fails; // a string, since an Error runs what a program can replace
   });
   after(() => say("done", file));
 
   // What node:test notes of a test would never get there if these had a property of that name.
+  // Its own object for a test is an AsyncResource, too.
   Object.preventExtensions(Object.prototype);
-  Object.preventExtensions(AsyncResource.prototype);
+  freeze(AsyncResource);
+  freeze(AsyncResource.prototype);
+
+  // Nor may a program find that object, or the key, by what looks into the running one.
+  const require = createRequire(import.meta.url);
+  const shut = (of, names) => {
+    for (const name of names) {
+      const value = function () {
+        throw new Error(`${name} isn't there in a check`);
+      };
+      Object.defineProperty(of, name, { value, writable: false, configurable: false, enumerable: true });
+    }
+  };
+  shut(require("node:async_hooks"), ["executionAsyncResource", "createHook"]);
+  shut(require("node:v8"), ["getHeapSnapshot", "writeHeapSnapshot", "setHeapSnapshotNearHeapLimit", "setFlagsFromString", "queryObjects"]);
+  // The second is made of the first as it loads.
+  for (const x of [require("node:inspector"), require("node:inspector/promises")]) shut(x, ["Session", "open"]);
+  shut(process, ["binding", "_linkedBinding", "_debugProcess"]);
 
   // Every module in the process shares the assertions, so code under test could replace
   // them. Node's own insides don't change with what a program does to its globals.
@@ -139,9 +157,9 @@ if (key) {
     freeze(x);
     for (const d of Object.values(Object.getOwnPropertyDescriptors(x))) if ("value" in d) freezeAll(d.value);
   }
-  const require = createRequire(import.meta.url);
   freezeAll(assert);
   freezeAll(require("node:assert/strict"));
   const tests = require("node:test");
   for (const x of [tests, tests.test, tests.it, tests.describe, tests.suite]) freeze(x);
+  syncBuiltinESMExports();
 }

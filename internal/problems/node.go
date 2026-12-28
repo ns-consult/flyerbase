@@ -332,6 +332,15 @@ const nodeFails = "the checker has every test fail in this run"
 // space aside for it, more than a program may have in a check's pod. fetch needs it.
 const noTrap = "--disable-wasm-trap-handler"
 
+// These two keep code under test away from node:test's own objects: noSignal has no signal
+// open a debugger, and ownStorage has AsyncLocalStorage keep what it stores by itself, where
+// it would hand each asynchronous resource, such as a test, to a method that anybody can
+// replace.
+const (
+	noSignal   = "--disable-sigusr1"
+	ownStorage = "--experimental-async-context-frame"
+)
+
 // runNode is runTests for Node.
 func (c Checker) runNode(ctx context.Context, work, tmp string, genv goEnvVars, r testsToRun) (outcome, error) {
 	env, err := c.testEnv(genv, tmp)
@@ -343,6 +352,7 @@ func (c Checker) runNode(ctx context.Context, work, tmp string, genv goEnvVars, 
 		return outcome{}, err
 	}
 	files := c.nodeTestFiles(ctx, work, r.pkgs)
+	env = append(env, "NODE_OPTIONS="+strings.Join([]string{noTrap, noSignal, ownStorage}, " ")) // for the programs that a test starts
 	limit := r.timeout + buildAllowance
 	rctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -518,7 +528,7 @@ func (c Checker) nodeScript(ctx context.Context, script, dir string, env []strin
 // test runs a package's test files that r asks for, one after the other, each in a process of
 // its own.
 func (n nodeRun) test(ctx context.Context, p nodePackage, files []testFile, outs map[string]string, r testsToRun, run *pkgRun, o *outcome) error {
-	args := []string{"--import", "file://" + filepath.Join(n.scripts, "preload.mjs"), "--enable-source-maps", noTrap,
+	args := []string{"--import", "file://" + filepath.Join(n.scripts, "preload.mjs"), "--enable-source-maps", noTrap, noSignal, ownStorage,
 		"--test", "--test-timeout=" + strconv.FormatInt(r.timeout.Milliseconds(), 10),
 		"--test-reporter=" + filepath.Join(n.scripts, "reporter.mjs"), "--test-reporter-destination=stdout"}
 	if len(r.only) > 0 {
@@ -528,9 +538,6 @@ func (n nodeRun) test(ctx context.Context, p nodePackage, files []testFile, outs
 		}
 		// A slash ends the pattern, as in JavaScript's own.
 		args = append(args, "--test-name-pattern=/^("+strings.ReplaceAll(strings.Join(names, "|"), "/", `\/`)+")$/")
-	}
-	if len(r.cover) > 0 {
-		args = append(args, "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination="+r.profile+strconv.Itoa(len(o.run.pkgs)))
 	}
 	run.result = "pass"
 	read := nodeReader{run: run, marks: r.marks, results: map[string]string{}}
@@ -799,6 +806,9 @@ func (r *nodeReader) result(t *nodeResult, in []string) string {
 		}
 		return "pass"
 	case e.Type != "fail" || how == "" && strings.Contains(e.Error, nodeFails):
+		return resultForged
+	case how == "pass" && !strings.Contains(e.Error, nodeFails) && (len(in) == 0 || e.Failure != "subtestsFailed"):
+		// It failed by something else than what the checker had it fail with.
 		return resultForged
 	}
 	return firstOf(how, "fail")

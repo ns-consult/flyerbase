@@ -19,6 +19,7 @@ const modules = {
   test: "uses the test runner outside a test", "test/reporters": "uses the test runner outside a test",
   assert: "uses assertions outside a test", "assert/strict": "uses assertions outside a test",
   fs: "reads or changes files", "fs/promises": "reads or changes files", v8: "looks into the running program",
+  async_hooks: "looks into the running program", diagnostics_channel: "listens to Node itself", "inspector/promises": "looks into the running program",
 };
 const ofProcess = {
   env: "reads the environment", exit: "ends the process", reallyExit: "ends the process", abort: "ends the process", kill: "ends a process",

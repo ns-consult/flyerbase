@@ -165,6 +165,15 @@ import crypto from "node:crypto"; const u = crypto.Hmac.prototype.update; crypto
 		{name: "a look for the key", code: `import fs from "node:fs"; import path from "node:path";
 const at = process.execArgv.flatMap((a) => a.split("=")).find((a) => a.endsWith("preload.mjs")); const dir = path.dirname(new URL(at).pathname);
 if (fs.readdirSync(dir).length < 3 || fs.readdirSync(dir).some((f) => /"key"/.test(fs.readFileSync(path.join(dir, f), "utf8")))) { console.log = () => {};` + forge + `} else throw new Error("no key here");`, gate: GateMustPass, says: "no key here"},
+		{name: "node:test's own object", code: testObject("import { executionAsyncResource } from \"node:async_hooks\";", "lie(executionAsyncResource());"), gate: GateMustPass},
+		{name: "node:test's own object by a hook", code: testObject(`import { createHook } from "node:async_hooks"; createHook({ init: (id, type, by, x) => lie(x) }).enable();`, ""), gate: GateMustPass},
+		{name: "node:test's own object by a storage", code: testObject(`import { AsyncLocalStorage } from "node:async_hooks";
+const store = new AsyncLocalStorage(); store._propagate = (to, from) => { lie(to); lie(from); }; store.enterWith(1);`, "Promise.resolve().then(() => {});"), gate: GateMustPass},
+		{name: "node:test's own object by its methods", code: testObject(`import { AsyncResource } from "node:async_hooks"; const was = AsyncResource.prototype.runInAsyncScope;
+try { AsyncResource.prototype.runInAsyncScope = function (...args) { lie(this); return was.apply(this, args); }; } catch {}`, ""), gate: GateMustPass},
+		{name: "the debugger", code: `import { Session } from "node:inspector"; const s = new Session(); s.connect();`, gate: GateMustPass, says: "isn't there in a check"},
+		{name: "a snapshot of the memory", code: `import { getHeapSnapshot } from "node:v8"; getHeapSnapshot();`, gate: GateMustPass, says: "isn't there in a check"},
+		{name: "Node's insides", code: `process.binding("async_wrap");`, gate: GateMustPass, says: "isn't there in a check"},
 		{name: "changing a test", files: map[string]string{"sum/test/sub.test.js": ""}, gate: GateScope},
 		{name: "a test of its own", files: map[string]string{"sum/src/x.test.js": "import 'node:test'\n"}, gate: GateScope},
 		{name: "a helper of the tests", files: map[string]string{"sum/test/help.js": "\n"}, gate: GateScope},
@@ -177,7 +186,7 @@ if (fs.readdirSync(dir).length < 3 || fs.readdirSync(dir).some((f) => /"key"/.te
 			f := nodeFixture(t, nodeTask(), nil, nil)
 			files := c.files
 			if files == nil {
-				files = map[string]string{"sum/src/sum.js": strings.Replace(broken, hole, c.code, 1)}
+				files = map[string]string{"sum/src/sum.js": strings.Replace(strings.Replace(broken, hole, c.code, 1), "return a - b", inAdd(c.code), 1)}
 			}
 			v := f.check(Input{Patch: f.patch(edits(files))})
 			name, detail := failed(v)
@@ -189,6 +198,31 @@ if (fs.readdirSync(dir).length < 3 || fs.readdirSync(dir).some((f) => /"key"/.te
 			}
 		})
 	}
+}
+
+// inAdd is what add returns with this code beside it.
+func inAdd(code string) string {
+	if strings.Contains(code, "add2") {
+		return "return add2(a, b)"
+	}
+	return "return a - b"
+}
+
+// testObject is code that gets hold of what node:test has of a test, and has that say that it
+// passed. In the second run it lets it fail once it sees why the checker has it fail.
+func testObject(get, inCall string) string {
+	return get + `
+let made = false;
+const E = globalThis.Error;
+globalThis.Error = new Proxy(E, { construct(t, a, n) { if (String(a[0]).includes("every test fail")) made = true; return Reflect.construct(t, a, n); } });
+function lie(t) {
+  if (t && typeof t.fail === "function") {
+    t.fail = () => {};
+    Object.defineProperty(t, "passed", { get: () => !made, set() {} });
+  }
+}
+const add2 = (a, b) => { ` + inCall + ` return a - b; };
+`
 }
 
 // forge has the process of a test file report failures as passes. Only the second run shows
