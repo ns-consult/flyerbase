@@ -110,7 +110,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range list.Tools {
 		ro[tl.Name] = tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 	}
-	want := map[string]bool{"data_get": true, "data_query": true, "data_search": true, "data_create": false, "data_update": false}
+	want := map[string]bool{"data_get": true, "data_query": true, "data_search": true, "data_aggregate": true, "data_create": false, "data_update": false}
 	if len(ro) != len(want) {
 		t.Fatalf("tools %v, want %v", ro, want)
 	}
