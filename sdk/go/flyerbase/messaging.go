@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // Message is a push message. Exactly one of User, Topic and Device picks
@@ -19,6 +21,9 @@ type Message struct {
 
 	Title string
 	Body  string
+	// Image is the full https address of a picture that the device shows with
+	// the title and the text, as far as it can. It needs one of the two.
+	Image string
 	// Data goes to the app with the message.
 	Data map[string]string
 	// Priority is "high" or "normal". Empty leaves it to the API.
@@ -27,7 +32,14 @@ type Message struct {
 	// offline, at most 28 days. The API takes whole seconds, so it is
 	// rounded up to the next one. 0 leaves it to the push service.
 	TTL time.Duration
+	// CollapseKey names what the message is about, such as score-match-12, in
+	// at most 64 bytes. While a message waits for a device that is offline, a
+	// newer one with the same key replaces it.
+	CollapseKey string
 }
+
+// maxCollapseKey is what Apple's push service takes.
+const maxCollapseKey = 64
 
 // Receipt says whether one device got a message.
 type Receipt struct {
@@ -54,6 +66,7 @@ type MessageStatus struct {
 type wireNotification struct {
 	Title string `json:"title,omitempty"`
 	Body  string `json:"body,omitempty"`
+	Image string `json:"image,omitempty"`
 }
 
 type wireMessage struct {
@@ -64,6 +77,7 @@ type wireMessage struct {
 	Data         map[string]string `json:"data,omitempty"`
 	Priority     string            `json:"priority,omitempty"`
 	TTLSeconds   int64             `json:"ttlSeconds,omitempty"`
+	CollapseKey  string            `json:"collapseKey,omitempty"`
 }
 
 func (m Message) wire() (*wireMessage, error) {
@@ -79,15 +93,37 @@ func (m Message) wire() (*wireMessage, error) {
 	if m.TTL < 0 {
 		return nil, errors.New("flyerbase: a message's TTL can't be negative")
 	}
+	if m.Image != "" {
+		if m.Title == "" && m.Body == "" {
+			return nil, errors.New("flyerbase: a message with an Image needs a Title or a Body")
+		}
+		if err := checkImage(m.Image); err != nil {
+			return nil, err
+		}
+	}
+	if len(m.CollapseKey) > maxCollapseKey {
+		return nil, fmt.Errorf("flyerbase: a message's CollapseKey has at most %d bytes, and this one has %d", maxCollapseKey, len(m.CollapseKey))
+	}
 	w := &wireMessage{UID: m.User, Topic: m.Topic, TokenID: m.Device, Data: m.Data, Priority: m.Priority,
-		TTLSeconds: int64(m.TTL / time.Second)}
+		TTLSeconds: int64(m.TTL / time.Second), CollapseKey: m.CollapseKey}
 	if m.TTL%time.Second > 0 {
 		w.TTLSeconds++
 	}
 	if m.Title != "" || m.Body != "" {
-		w.Notification = &wireNotification{Title: m.Title, Body: m.Body}
+		w.Notification = &wireNotification{Title: m.Title, Body: m.Body, Image: m.Image}
 	}
 	return w, nil
+}
+
+// checkImage refuses a picture's address that isn't a full https one. A push
+// service may take any address, and the device then shows no picture.
+func checkImage(address string) error {
+	u, err := url.Parse(address)
+	odd := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.ContainsFunc(address, odd) {
+		return fmt.Errorf("flyerbase: a message's Image has to be a full https address, and %q isn't one", address)
+	}
+	return nil
 }
 
 // once is the client for a call that is one request: it follows no
@@ -103,8 +139,9 @@ func (c *Client) once() *Client {
 // SendMessage sends a push message through the Messaging API
 // (docs/messaging.md) and returns its id, with which MessageStatus tells who
 // got it so far, and WaitForMessage once it is finished. The API has accepted the message then, and delivers it after
-// that. A message without exactly one target, or with a negative TTL, is
-// refused before anything is sent.
+// that. A message without exactly one target, with a negative TTL, with an
+// Image that isn't a full https address or has no Title or Body beside it, or
+// with a CollapseKey of more than 64 bytes is refused before anything is sent.
 func (c *Client) SendMessage(ctx context.Context, m Message) (string, error) {
 	w, err := m.wire()
 	if err != nil {
