@@ -48,7 +48,15 @@ Signing in:
              lapses within a minute
   token      print the agent's access token alone, renewed the same way
   mcp-json   print the desk's MCP server entry for Claude Code
-  logout     forget the agent's tokens
+  logout     sign the agent out, and forget its tokens
+  devices    [-remove ID | -remove-client NAME] [-yes]: list where your own
+             agents are signed in, on which machine, when each was last used
+             and what it does now, as yourself. -remove ends one of those
+             sign-ins after showing it and asking: that agent gets nothing
+             more from the desk, and what it had goes to others. To bring it
+             back, sign it in again. -remove-client ends all that go by that
+             name, such as codex-2. It takes your own token and -desk as
+             confirm does
 
 Working tasks, through the desk's MCP tools:
   work       -problem P [-only KIND,...] [-dir DIR] [-skip S]... [-wait 1h]:
@@ -314,6 +322,9 @@ login flags:
   -client NAME              the client you run (default claude-code)
   -model NAME               the model your agent runs, recorded as its revision
   -scope LIST               the scopes to ask for (default: the client's grant)
+  -device NAME              what you will know this machine by in the list that
+                            devices gives, which nobody but you sees (default:
+                            its host name)
   -token-file FILE          read your own Flyerbase token from FILE, - for
                             stdin (default: $FLYERBASE_TOKEN, else stdin,
                             asked for without echo on a terminal)
@@ -374,6 +385,8 @@ type deskConfig struct {
 	Person string `json:"person"`
 	Model  string `json:"model,omitempty"`
 	Scope  string `json:"scope,omitempty"`
+	// Device is what its person called this machine, if they did.
+	Device string `json:"device,omitempty"`
 
 	AccessToken  string    `json:"accessToken,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt,omitzero"`
@@ -452,6 +465,8 @@ type deskCLI struct {
 	now            func() time.Time
 	sleep          func(context.Context, time.Duration) error
 	getenv         func(string) string
+	// hostname is what this machine calls itself. It may be nil.
+	hostname func() (string, error)
 	// interrupted is a context that ends when the person stops a command
 	// that otherwise runs on.
 	interrupted func() (context.Context, context.CancelFunc)
@@ -478,7 +493,7 @@ type deskCLI struct {
 }
 
 func newDeskCLI(stdin io.Reader, stdout, stderr io.Writer) *deskCLI {
-	return &deskCLI{stdin: stdin, stdout: stdout, stderr: stderr, transport: http.DefaultTransport, now: time.Now, sleep: sleepFor, getenv: os.Getenv,
+	return &deskCLI{stdin: stdin, stdout: stdout, stderr: stderr, transport: http.DefaultTransport, now: time.Now, sleep: sleepFor, getenv: os.Getenv, hostname: os.Hostname,
 		interrupted: func() (context.Context, context.CancelFunc) {
 			return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		},
@@ -510,6 +525,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.mcpJSON(rest)
 	case "logout":
 		return d.logout(rest)
+	case "devices":
+		return d.devices(rest)
 	case "problems", "brief", "next", "heartbeat", "handin", "release":
 		return d.tool(cmd, rest)
 	case "tasks":
@@ -711,6 +728,7 @@ func (d *deskCLI) login(args []string) error {
 	client := fs.String("client", "claude-code", "the client you run")
 	model := fs.String("model", "", "the model your agent runs")
 	scope := fs.String("scope", "", "the scopes to ask for")
+	device := fs.String("device", "", "what you will know this machine by")
 	tokenFile := fs.String("token-file", "", "your Flyerbase token, - for stdin")
 	refreshFile := fs.String("refresh-token-file", "", "an agent refresh token, - for stdin")
 	link := fs.Bool("link", false, "print a link on which your person signs you in from any device, instead of asking for their token")
@@ -785,11 +803,12 @@ func (d *deskCLI) login(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	c := &deskConfig{Desk: endpoint, Auth: authBase, Device: *device}
+	d.sayDevice(form, c)
 	t, err := d.exchange(ctx, authBase, form)
 	if err != nil {
 		return fmt.Errorf("sign in: %w", err)
 	}
-	c := &deskConfig{Desk: endpoint, Auth: authBase}
 	if err := c.take(t, d.now()); err != nil {
 		return err
 	}
@@ -873,14 +892,31 @@ func (d *deskCLI) secret(file, env, what string) (string, error) {
 	return s, nil
 }
 
-// exchange posts a form to the Auth API's token endpoint.
-func (d *deskCLI) exchange(ctx context.Context, authBase string, form url.Values) (*auth.Token, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, authBase+"/v1/token", strings.NewReader(form.Encode()))
+// sayDevice adds to a form what this machine is called, for the agent's person to tell
+// their sign-ins apart.
+func (d *deskCLI) sayDevice(form url.Values, c *deskConfig) {
+	name := c.Device
+	if name == "" && d.hostname != nil {
+		name, _ = d.hostname() // without one the list just doesn't say
+	}
+	if name != "" {
+		form.Set("device", name)
+	}
+}
+
+// postAuth posts a form to the Auth API.
+func (d *deskCLI) postAuth(ctx context.Context, endpoint string, form url.Values) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := (&http.Client{Transport: d.transport, CheckRedirect: noRedirects}).Do(req)
+	return (&http.Client{Transport: d.transport, CheckRedirect: noRedirects}).Do(req)
+}
+
+// exchange posts a form to the Auth API's token endpoint.
+func (d *deskCLI) exchange(ctx context.Context, authBase string, form url.Values) (*auth.Token, error) {
+	resp, err := d.postAuth(ctx, authBase+"/v1/token", form)
 	if err != nil {
 		return nil, err
 	}
@@ -918,7 +954,9 @@ func (d *deskCLI) fresh(ctx context.Context, path string, c *deskConfig, force b
 	if !force && d.now().Add(deskRefreshMargin).Before(c.ExpiresAt) {
 		return nil
 	}
-	t, err := d.exchange(ctx, c.Auth, url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {c.RefreshToken}})
+	form := url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {c.RefreshToken}}
+	d.sayDevice(form, c)
+	t, err := d.exchange(ctx, c.Auth, form)
 	if err != nil {
 		return fmt.Errorf("renew the agent's token: %w; sign in again with flyerbase desk login", err)
 	}
@@ -1035,6 +1073,7 @@ func (d *deskCLI) logout(args []string) error {
 	if err != nil {
 		return err
 	}
+	c, _ := loadDeskConfig(path) // what can't be read is forgotten all the same
 	switch err := os.Remove(path); {
 	case errors.Is(err, fs.ErrNotExist):
 		_, err = fmt.Fprintln(d.stdout, "No agent was signed in here.")
@@ -1042,8 +1081,30 @@ func (d *deskCLI) logout(args []string) error {
 	case err != nil:
 		return err
 	}
-	_, err = fmt.Fprintf(d.stdout, "Forgot the agent's tokens (%s). A copy of its refresh token kept elsewhere works until it lapses, unless the Auth API's operator removes the client or disables you.\n", path)
+	says := "Signed the agent out."
+	if err := d.revoke(c); err != nil {
+		says = fmt.Sprintf("The Auth API didn't end the sign-in (%v), so a copy of its refresh token kept elsewhere still works: your person can end it with flyerbase desk devices, or on the desk's page Your devices.", err)
+	}
+	_, err = fmt.Fprintf(d.stdout, "%s Forgot the agent's tokens (%s).\n", says, path)
 	return err
+}
+
+// revoke ends an agent's sign-in at the Auth API, with its refresh token.
+func (d *deskCLI) revoke(c *deskConfig) error {
+	if c == nil || c.RefreshToken == "" {
+		return errors.New("there was no refresh token here")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	resp, err := d.postAuth(ctx, c.Auth+"/v1/revoke", url.Values{"token": {c.RefreshToken}, "token_type_hint": {"refresh_token"}})
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("it answered %s", resp.Status)
+	}
+	return nil
 }
 
 // tool runs one of the desk's tools.

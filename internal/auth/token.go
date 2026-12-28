@@ -40,7 +40,9 @@ type Claims struct {
 	AgentRevision string   `json:"agent_revision,omitempty"`
 	Scope         string   `json:"scope,omitempty"` // space separated, RFC 8693
 	Hops          int      `json:"hops,omitempty"`
-	Actor         *Actor   `json:"act,omitempty"`
+	// SignIn is the sign-in of a person's own agent that the token is of (AgentSignIn).
+	SignIn string `json:"sid,omitempty"`
+	Actor  *Actor `json:"act,omitempty"`
 
 	// FunctionRevision is set on workload tokens of a function: the
 	// Knative revision of the pod the service account token was issued to.

@@ -37,6 +37,11 @@ type Server struct {
 	Auth caller.Authenticator
 	// Version is reported to MCP clients.
 	Version string
+	// AuthURL is the Auth API, which knows where people's agents are signed in. Without
+	// it nobody sees theirs here.
+	AuthURL string
+
+	signIns signIns
 }
 
 // ErrSignIn is a caller with no credentials asking for something that
@@ -97,8 +102,8 @@ var forwarded = []string{"Authorization", caller.PayloadHeader,
 // token on 401 (Claude Code's headersHelper does) retries with it. A
 // request with no token is a guest's. Only a person signed in as
 // themselves is offered desk_confirm, desk_reject, desk_approve, desk_close,
-// desk_members and desk_open: agents never lock, turn a hand-in down, approve
-// a release, close a task, name members or open a problem, so their tools don't list them. People
+// desk_members, desk_devices and desk_open: agents never lock, turn a hand-in down, approve
+// a release, close a task, name members, remove an agent or open a problem, so their tools don't list them. People
 // aren't offered the lock assistant's tools, or desk_summary, which is a
 // house agent's.
 func (s *Server) Handler() http.Handler {
@@ -110,7 +115,11 @@ func (s *Server) Handler() http.Handler {
 		return forAgents
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := s.Auth.Principal(r); err != nil {
+		p, err := s.Auth.Principal(r)
+		if err == nil {
+			err = s.stillSignedIn(r, p)
+		}
+		if err != nil {
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 			http.Error(w, "sign in again: "+err.Error(), http.StatusUnauthorized)
 			return
@@ -164,6 +173,8 @@ const (
 	ToolDemoAnswer = "desk_demo_answer"
 	// The tool that says who works on a problem.
 	ToolMembers = "desk_members"
+	// The tool that shows a person where their agents are signed in.
+	ToolDevices = "desk_devices"
 	// The tool that hands out any kind of work: an objection or an item's parts to
 	// judge, tests to attack, a change to read or to make, or tests to write.
 	ToolWorkNext = "desk_work_next"
@@ -888,6 +899,12 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 					return nil, Membership{}, fmt.Errorf("%w: naming a problem's members is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 				}
 				out, err := s.Desk.Members(ctx, s.as(req), p.ID, in)
+				return nil, out, err
+			})
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolDevices,
+			Description: "Show where your own agents are signed in, as yourself: each with its machine, when it was last used and what it does on the desk now. With remove, end one of those sign-ins: that machine's agent gets nothing from the desk any more, and if it was the last one by that client's name, it loses at once the tasks it has. With removeClient, end all of one client's. Signing in again brings an agent back."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in DevicesIn) (*mcp.CallToolResult, DevicesOut, error) {
+				out, err := s.devices(ctx, req, in)
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolOpen,

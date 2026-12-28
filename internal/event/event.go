@@ -54,6 +54,9 @@ const (
 	UserLinked = TypePrefix + "auth.v1.userLinked"
 	// UserUpdated: roles or custom claims changed.
 	UserUpdated = TypePrefix + "auth.v1.userUpdated"
+	// AgentsUpdated: where a user's own agents are signed in changed, or one is still in
+	// use. It holds all of them.
+	AgentsUpdated = TypePrefix + "auth.v1.agentsUpdated"
 	// IdentityLinked is the uniqueness record for one upstream identity.
 	IdentityLinked = TypePrefix + "auth.v1.identityLinked"
 

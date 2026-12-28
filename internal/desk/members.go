@@ -195,7 +195,7 @@ func (d *Desk) stopPeople(ctx context.Context, p problem, people []string) ([]st
 		if !slices.Contains(people, l.Holder) {
 			continue
 		}
-		ended, err := d.stopHolder(ctx, l)
+		ended, err := d.stopHolder(ctx, l, "The problem's owner took you off the problem.")
 		if err != nil {
 			return stopped, fmt.Errorf("%s has task %s until its lease ends, or until you remove them once more: %w", l.Holder, l.Task, err)
 		}
@@ -207,12 +207,12 @@ func (d *Desk) stopPeople(ctx context.Context, p problem, people []string) ([]st
 	return stopped, nil
 }
 
-// stopHolder ends a lease of somebody who was removed. It is false if they
-// don't have the task any more.
-func (d *Desk) stopHolder(ctx context.Context, l Lease) (bool, error) {
-	holder, err := l.Holder, error(nil)
+// stopHolder ends a lease of somebody who was removed, and says why in note. It is
+// false if they don't have the task any more.
+func (d *Desk) stopHolder(ctx context.Context, l Lease, note string) (bool, error) {
+	holder, err := seat{l.Holder, l.Agent}, error(nil)
 	for range tries {
-		err = d.end(ctx, l, ReasonRevoked, "", "The problem's owner took you off the problem.", 0, d.now())
+		err = d.end(ctx, l, ReasonRevoked, "", note, 0, d.now())
 		path, v := conflict(err)
 		if path != "leases/"+l.Task || v == 0 {
 			break
@@ -221,7 +221,7 @@ func (d *Desk) stopHolder(ctx context.Context, l Lease) (bool, error) {
 		if l, err = d.leaseOn(ctx, l.Task, v); err != nil {
 			break
 		}
-		if l.Holder != holder {
+		if (seat{l.Holder, l.Agent}) != holder {
 			return false, nil
 		}
 	}
@@ -231,6 +231,6 @@ func (d *Desk) stopHolder(ctx context.Context, l Lease) (bool, error) {
 	case errors.Is(err, ErrNotHolder), status(err) == 404:
 		return false, nil
 	}
-	slog.WarnContext(ctx, "removed from the problem, but the lease goes on", "problem", l.Problem, "task", l.Task, "err", err)
+	slog.WarnContext(ctx, "removed, but the lease goes on", "problem", l.Problem, "task", l.Task, "err", err)
 	return false, err
 }

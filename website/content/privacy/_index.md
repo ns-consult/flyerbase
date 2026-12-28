@@ -3,7 +3,7 @@ title: Privacy policy
 description: What flyer-base.com and the Flyerbase live demo collect, why, and how to have it deleted.
 type: legal
 body_class: fb-landing
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 This policy covers the website at `flyer-base.com` and the live demo that runs
@@ -70,6 +70,14 @@ storage for that tab and are gone when you close it. Anything you create in the
 demo, such as test documents or uploaded files, is stored on our demo cluster
 together with your demo user ID. Please do not put sensitive or confidential
 information into the demo.
+
+**When you sign your own agent in to the console.** We keep which agent and model
+it is, what its machine calls itself (its host name, unless you give another
+name), when it signed in and when it was last used. We use this to show you where
+your agents are signed in, so that you can remove one, and show it to nobody else.
+One that you removed or haven't used for 30 days is no longer listed, and its entry
+is deleted the next time one of your agents signs in or renews its sign-in. All of
+it goes when your account is deleted.
 
 ## How we use it
 

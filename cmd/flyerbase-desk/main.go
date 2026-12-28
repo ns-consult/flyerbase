@@ -162,7 +162,7 @@ func handler(closing context.Context, c config, d *desk.Desk) http.Handler {
 	if c.issuer != "" {
 		auth.Verifier = &authn.Verifier{Issuer: c.issuer, Audience: c.audience, JWKSURL: c.jwksURL}
 	}
-	srv := &desk.Server{Desk: d, DataURL: c.dataURL, RealtimeURL: c.realtime, Auth: auth, Version: version.Version}
+	srv := &desk.Server{Desk: d, DataURL: c.dataURL, RealtimeURL: c.realtime, Auth: auth, AuthURL: c.authURL, Version: version.Version}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", srv.Handler())
 	mux.Handle("GET "+desk.ListenPath, srv.Listen(closing))
@@ -171,7 +171,7 @@ func handler(closing context.Context, c config, d *desk.Desk) http.Handler {
 	for _, p := range deskui.Paths {
 		mux.Handle("GET "+p, pages)
 	}
-	for _, page := range []string{"locks", "problems", "join", "allow"} {
+	for _, page := range []string{"locks", "problems", "join", "allow", "devices"} {
 		mux.Handle("GET /"+page, slash(page))
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })

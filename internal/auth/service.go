@@ -203,12 +203,17 @@ func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink) (*T
 //
 // A client agent's refresh token gets the client agent's next token.
 func (s *Service) Refresh(ctx context.Context, refresh string) (*Token, error) {
+	return s.refreshOn(ctx, refresh, "")
+}
+
+// refreshOn is Refresh for a client that says what its machine calls itself.
+func (s *Service) refreshOn(ctx context.Context, refresh, device string) (*Token, error) {
 	var rc clientRefreshClaims
 	if err := s.Issuer.verify(refresh, s.Issuer.refreshAudience(), &rc, &rc.Claims); err != nil {
 		return nil, err
 	}
 	if rc.Typ == typClientRefresh && rc.Subject != "" {
-		return s.refreshClient(ctx, &rc)
+		return s.refreshClient(ctx, &rc, device)
 	}
 	uid, authTime, err := s.Issuer.verifyRefresh(refresh)
 	if err != nil {
@@ -317,7 +322,7 @@ func (s *Service) Delegate(ctx context.Context, subjectToken, actorToken string,
 		c = Claims{OnBehalfOf: parent.Subject, OnBehalfRoles: parent.Roles, Hops: 1}
 	case parent.Kind == KindAgent && parent.OnBehalfOf != "":
 		c = Claims{
-			OnBehalfOf: parent.OnBehalfOf, OnBehalfRoles: parent.OnBehalfRoles, Hops: parent.Hops + 1,
+			OnBehalfOf: parent.OnBehalfOf, OnBehalfRoles: parent.OnBehalfRoles, Hops: parent.Hops + 1, SignIn: parent.SignIn,
 			Actor: &Actor{Sub: parent.Subject, Act: parent.Actor},
 		}
 	default:

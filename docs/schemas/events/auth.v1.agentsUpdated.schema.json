@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/auth.v1.agentsUpdated.schema.json",
+  "title": "dev.flyerbase.auth.v1.agentsUpdated data",
+  "description": "Where a user's own agents are signed in, after one signed in, was used or was removed. It holds all of them, and only the newest event of a user is kept.",
+  "type": "object",
+  "required": ["uid", "agents"],
+  "additionalProperties": false,
+  "properties": {
+    "uid": { "type": "string", "minLength": 1 },
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "client", "lastUsedAt"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "description": "The sign-in's id, which its tokens carry as sid." },
+          "client": { "type": "string", "minLength": 1 },
+          "model": { "type": "string", "description": "The model that the user declared." },
+          "device": { "type": "string", "description": "What the machine calls itself. It can hold a person's name." },
+          "signedInAt": { "type": "string", "format": "date-time", "description": "Left out for a sign-in from before these were kept." },
+          "lastUsedAt": { "type": "string", "format": "date-time", "description": "When it last got a token, to within an hour." },
+          "endedAt": { "type": "string", "format": "date-time", "description": "When it was removed. Its tokens are refused since." }
+        }
+      }
+    },
+    "refusedBefore": {
+      "type": "object",
+      "description": "By client, until when refresh tokens without a sign-in's id were given out that are refused now.",
+      "additionalProperties": { "type": "string", "format": "date-time" }
+    }
+  }
+}
