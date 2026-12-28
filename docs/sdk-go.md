@@ -3,7 +3,7 @@
 `github.com/ns-consult/flyerbase/sdk/go/flyerbase` is the Go client for the
 [Data API](data-api.md), for servers, functions, agent tools and scripts. It
 uses only the standard library, and nothing from the rest of the repository.
-It covers documents, queries, batches, transactions, listeners, search, storage and push messages.
+It covers documents, queries, batches, transactions, listeners, search, storage, push messages and task queues.
 
 ```go
 import "github.com/ns-consult/flyerbase/sdk/go/flyerbase"
@@ -324,6 +324,42 @@ All these calls go to `/v1/messaging/` at the client's URL, which the edge gatew
 routes to the Messaging API. The rules decide with the actions `send` and
 `readReceipts`. What the API refuses, such as a title, text and data of more
 than 4 KiB together, is an [`*Error`](#errors).
+
+## Task queues
+
+```go
+task, err := db.Enqueue(ctx, "thumbnails", flyerbase.Task{
+    ID:    "photo-42",
+    Data:  map[string]any{"photo": "photos/42.jpg"},
+    Delay: time.Hour,
+})
+if err != nil {
+    return err
+}
+fmt.Println(task.ID, task.At, task.Duplicate)
+```
+
+`Enqueue` puts a task into a [task queue](functions.md#task-queues), and the
+queue's function gets it once it is due.
+
+- `Data` is what the function gets, written as `encoding/json` does. It is the only
+  field that a task needs. A `json.RawMessage` or a `json.Number` keeps all its digits.
+- `At` is a time at which the task is due, and `Delay` is how long it waits. A task
+  has one of them or neither, and waits at most 30 days. Without them, or with an
+  `At` that has passed, it is due at once. The answer's `At` says when a task that
+  waits is due.
+- `ID` names the task. The queue doesn't take a second task with the same `ID` for 10
+  minutes. The answer's `Duplicate` is true then, and the task isn't added. Without
+  an `ID` the API makes one up, which is in the answer.
+
+`Enqueue` sends the task once and never again by itself. If the answer gets lost, the
+task may be in the queue or not. A task with an `ID` can safely be enqueued again
+within those 10 minutes; one without may then run twice.
+
+A task without `Data`, with both `At` and `Delay`, or one that waits less than nothing
+or more than 30 days is refused before anything is sent. The rules decide with the
+action `enqueue` on the queue ([rules](rules.md#task-queues)). What they or the API
+refuse is an [`*Error`](#errors).
 
 ## Errors
 
