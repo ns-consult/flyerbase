@@ -47,6 +47,10 @@
         },
         "image": {
           "type": "string"
+        },
+        "link": {
+          "type": "string",
+          "description": "The full https address of the page that a tap opens."
         }
       }
     },
