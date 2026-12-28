@@ -17,6 +17,7 @@ const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] f
        flyerbase rules check DIR
        flyerbase rules ask -entities FILE [-fields PATHS | -document JSON] DIR WHO ACTION WHAT
        flyerbase rules test -entities FILE [-coverage] [-min-coverage N] DIR QUESTIONS
+       flyerbase rules compare -entities FILE [-json] [-fail-on-yes] OLD NEW
 
 import translates Firestore Security Rules into a ruleset: schema.cedarschema,
 policies.cedar and paths.json, the manifest the Data API shapes requests
@@ -50,7 +51,16 @@ After update and create a question can end with the change, as ask takes it in
   no  User::bob create Post::mine with {"owner": "alice"}
 With -coverage it also names the policies that decided none of the answers that
 came out as expected. With -min-coverage N it exits with 1 as well if less than N
-percent of the policies decided one.`
+percent of the policies decided one.
+
+compare asks the rulesets in the directories OLD and NEW about everybody and every
+document in FILE, and prints what somebody may do now or may not do any more:
+  now yes: User::bob get Post::news   # "public-read" allows it
+  now no: User::carol delete "Post::summer party"   # no policy allows it
+  2 of 120 answers differ
+It also names the actions and questions that only one of them knows. With -json it
+prints one JSON object. With -fail-on-yes it exits with 1 if anybody may do
+something new.`
 
 var errCoverage = errors.New("coverage below -min-coverage")
 
@@ -60,6 +70,9 @@ func rulesCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	if len(args) > 0 && args[0] == "test" {
 		return rulesTest(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "compare" {
+		return rulesCompare(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || (args[0] != "import" && args[0] != "check") {
 		_, _ = fmt.Fprintln(stderr, rulesUsage)
