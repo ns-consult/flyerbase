@@ -101,7 +101,7 @@ func (d *deskCLI) keepWorking(args []string) error {
 	r := &runner{d: d}
 	set.Int64Var(&r.budget.most, "tokens", 0, "the most tokens that the agents may take, for all work in -dir, such as 2000000 (default: as many as the problem allows)")
 	set.DurationVar(&r.budget.every, "every", 0, "let the agents take -tokens anew each time this has passed, such as 24h")
-	set.Func("only", "take only these kinds of work, of judge, attack, split, read, change and tests, such as -only attack,read", func(s string) error {
+	set.Func("only", "take only these kinds of work, of judge, attack, split, read, change, tests and idea, such as -only attack,read", func(s string) error {
 		r.only = strings.Split(s, ",")
 		return nil
 	})
@@ -141,7 +141,7 @@ func (d *deskCLI) keepWorking(args []string) error {
 	}
 	for _, kind := range r.only {
 		if _, ok := unitWords[kind]; !ok {
-			return fmt.Errorf("-only %s: want some of judge, attack, split, read, change and tests, with commas between them", strings.Join(r.only, ","))
+			return fmt.Errorf("-only %s: want some of judge, attack, split, read, change, tests and idea, with commas between them", strings.Join(r.only, ","))
 		}
 	}
 	var err error
@@ -342,6 +342,7 @@ var unitWords = map[string]struct{ has, through string }{
 	desk.WorkSplit:  {"the parts of task %s, to judge them", "said whether to make the task in these parts"},
 	desk.WorkRead:   {"the change for task %s, to read it", "said what you found"},
 	desk.WorkChange: {"task %s, to make its change", "handed your pull request in"},
+	desk.WorkIdea:   {"somebody's idea, to write a draft of it%s", "handed your draft in"},
 	desk.WorkTests:  {"task %s, to write its tests", "published the tests, or named the parts that you would make the task in"},
 }
 
@@ -590,7 +591,7 @@ func (r *runner) did(u unit, a *started) (did, back string, err error) {
 	// something else.
 	last, err := r.lastDid(u.task)
 	switch last.Did {
-	case desk.DidHandIn, desk.DidGiveBack, desk.DidPublish, desk.DidAttack, desk.DidRead, desk.DidJudge, desk.DidSplit:
+	case desk.DidHandIn, desk.DidGiveBack, desk.DidPublish, desk.DidAttack, desk.DidRead, desk.DidJudge, desk.DidSplit, desk.DidDraft:
 		return didWords(last), "", nil
 	case desk.DidLapse:
 		return "", "Its lease on " + printable(u.task, false) + " had ended.", nil

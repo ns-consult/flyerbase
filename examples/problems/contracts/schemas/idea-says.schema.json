@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "idea",
+    "holder",
+    "createdAt"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "idea": {
+      "type": "string"
+    },
+    "holder": {
+      "type": "string",
+      "description": "Who wrote it: a person, or \"agent:\" and its id for a house agent, as on a lease."
+    },
+    "agent": {
+      "type": "string",
+      "description": "The agent that wrote it, for a person or as itself."
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "draft": {
+      "type": "object",
+      "description": "The item that an agent would make of the idea.",
+      "required": [
+        "title",
+        "wants",
+        "size"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "wants": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "size": {
+          "enum": [
+            "small",
+            "medium",
+            "large"
+          ],
+          "description": "small: one change of an hour or two. medium: one change that takes longer. large: too big for one change."
+        },
+        "overlaps": {
+          "type": "array",
+          "description": "The problem's tasks that ask for some of it.",
+          "maxItems": 10,
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "readAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the agent got the idea to write the draft: it read what was said until then."
+    },
+    "tokens": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "What the draft took the agent, by its own count."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

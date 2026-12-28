@@ -28,6 +28,7 @@ const (
 	DoingRead      = "reading"           // it has a task's change that passed, to read it
 	DoingJudge     = "judging"           // it has another agent's objection to one, to judge it
 	DoingSplit     = "judging-split"     // it has the parts that another agent would make an item in, to judge them
+	DoingIdea      = "drafting-idea"     // it has somebody's idea, to write the item that it would make of it
 	DoingWaitTask  = "waiting-for-task"  // it keeps asking for a task
 	DoingWaitItem  = "waiting-for-item"  // it keeps asking for a task that needs tests
 	DoingWaitTests = "waiting-for-tests" // it keeps asking for tests to attack
@@ -50,6 +51,8 @@ const (
 	DidJudge       = "judged"
 	DidTakeSplit   = "took-split" // the parts that an agent would make an item in, to judge them
 	DidSplit       = "judged-split"
+	DidTakeIdea    = "took-idea" // to write a draft of it
+	DidDraft       = "drafted-idea"
 	DidFindNoTask  = "found-no-task"
 	DidFindNoItem  = "found-no-item"
 	DidFindNoTests = "found-no-tests"
@@ -302,6 +305,8 @@ func quiet(did string) time.Duration {
 	switch did {
 	case DidTakeTests, DidTakeChange, DidTakeProof, DidTakeSplit:
 		return QuietAttack
+	case DidTakeIdea:
+		return ideaTurn
 	}
 	return QuietWait
 }
@@ -323,6 +328,8 @@ func (p presence) doing(now time.Time) string {
 		return DoingJudge
 	case p.Did == DidTakeSplit:
 		return DoingSplit
+	case p.Did == DidTakeIdea:
+		return DoingIdea
 	case p.Did == DidFindNoTask && waits:
 		return DoingWaitTask
 	case p.Did == DidFindNoItem && waits:
@@ -361,7 +368,7 @@ func having(ps []presence, now time.Time, doing string) map[string][]presence {
 // task, or for one that needs tests, takes nothing else.
 func (p presence) mayAttackNext(now time.Time) bool {
 	switch p.doing(now) {
-	case DoingAttack, DoingRead, DoingJudge, DoingSplit, DoingWaitTests, DoingWaitWork:
+	case DoingAttack, DoingRead, DoingJudge, DoingSplit, DoingIdea, DoingWaitTests, DoingWaitWork:
 		return true
 	}
 	return false

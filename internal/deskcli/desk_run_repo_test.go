@@ -18,7 +18,7 @@ import (
 // A machine from which no agent could bring a change to the repository takes none to make,
 // unless its person says so. It takes all other work.
 func TestDeskRunCannotPush(t *testing.T) {
-	others := []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkTests}
+	others := []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkTests, desk.WorkIdea}
 	const once = ". Once one can, start this again. "
 	const git = once + "If git gets there some other way, such as over ssh, say how with -repo. If agents push to a fork, name the kinds of work that they take with -only."
 	const gh = once + "If agents do that some other way than with gh, name the kinds of work that they take with -only."

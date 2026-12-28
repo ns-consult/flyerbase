@@ -81,6 +81,20 @@ func (d *Desk) usedOf(ctx context.Context, person string, now time.Time) (used, 
 			}
 		}
 	}
+	drafts, err := lately("ideaSays", "holder")
+	if err != nil && status(err) != http.StatusForbidden { // rules from before there were ideas
+		return used{}, err
+	}
+	for _, doc := range drafts {
+		agent, tokens := str(doc.Data, "agent"), tokensOf(doc.Data, "tokens")
+		if agent == "" {
+			continue // the person's own words
+		}
+		u.costs[agent] = append(u.costs[agent], cost{tokens, timeOf(doc.Data, "createdAt"), person})
+		if tokens == 0 {
+			u.untold[agent]++
+		}
+	}
 	return u, nil
 }
 

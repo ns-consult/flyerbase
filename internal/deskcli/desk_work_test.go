@@ -42,6 +42,9 @@ func (w *deskWorld) workTool(srv *mcp.Server) {
 		case desk.WorkSplit:
 			s := splitOut(in.Problem)
 			out.Split = &s
+		case desk.WorkIdea:
+			i := ideaOut(in.Problem)
+			out.Idea = &i
 		case desk.WorkRead:
 			r := readOut(in.Problem, in.Files)
 			out.Read = &r
@@ -60,7 +63,7 @@ func (w *deskWorld) workTool(srv *mcp.Server) {
 }
 
 // anyWork are the kinds of work that this flyerbase can say how to go about.
-var anyWork = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkChange, desk.WorkTests}
+var anyWork = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkChange, desk.WorkTests, desk.WorkIdea}
 
 // gives has desk_work_next give work of one kind.
 func (w *deskWorld) gives(kind string) {
@@ -133,15 +136,16 @@ func TestDeskWork(t *testing.T) {
 	}
 }
 
-// A desk that is a little older than the command has nobody judge the parts of an item, and
-// one before that nobody judge an objection either. They give the rest all the same.
+// A desk that is a little older than the command has nobody draft ideas, one before that
+// nobody judge the parts of an item, and an even older one nobody judge an objection either. They give the rest all the same.
 func TestDeskWorkAtADeskWithoutJudges(t *testing.T) {
 	for lacks, c := range map[string]struct {
 		has   []string
 		calls int
 	}{
-		desk.WorkSplit: {[]string{desk.WorkJudge, desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}, 2},
-		desk.WorkJudge: {[]string{desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}, 3},
+		desk.WorkIdea:  {[]string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkChange, desk.WorkTests}, 2},
+		desk.WorkSplit: {[]string{desk.WorkJudge, desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}, 3},
+		desk.WorkJudge: {[]string{desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}, 4},
 	} {
 		t.Run(lacks, func(t *testing.T) {
 			w := newDeskWorld(t)
