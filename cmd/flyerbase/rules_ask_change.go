@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	cedarast "github.com/cedar-policy/cedar-go/ast"
 	"github.com/cedar-policy/cedar-go/types"
 	"github.com/cedar-policy/cedar-go/x/exp/ast"
+	"github.com/cedar-policy/cedar-go/x/exp/schema/resolved"
 
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -111,9 +113,11 @@ func needFields(rs *rules.RuleSet, loader rules.Loader, req rules.Request) error
 	if err != nil {
 		return err
 	}
+	asked := []rules.Request{req}
 	if doc != nil {
-		(&askedChange{fields: []string{}}).addTo(&req, *doc)
-		req.Context = nil
+		with := req
+		(&askedChange{fields: []string{}}).addTo(&with, *doc)
+		asked = []rules.Request{with, req}
 	}
 	// The engine itself says whose scope that is: it gets those policies
 	// without their conditions, each as a permit.
@@ -131,16 +135,19 @@ func needFields(rs *rules.RuleSet, loader rules.Loader, req rules.Request) error
 	}
 	only := *rs
 	only.Policies = scopes
+	only.Schema = withoutFields(rs.Schema)
 	e := rules.New(&only)
 	e.Loader = loader
-	d, err := e.Evaluate(context.Background(), req)
-	if err != nil {
-		// A schema can say that every update has the fields.
-		req.Context = map[string]any{updateMask: []any{}}
-		var again error
-		if d, again = e.Evaluate(context.Background(), req); again != nil {
-			return err
+	// The answer reads less than the first of these: if something broken is in its way
+	// only there, then not in the answer's.
+	var d rules.Decision
+	for _, r := range asked {
+		if d, err = scopesOf(e, r); err == nil {
+			break
 		}
+	}
+	if err != nil {
+		return err
 	}
 	if len(d.Reasons) == 0 {
 		return nil
@@ -150,6 +157,33 @@ func needFields(rs *rules.RuleSet, loader rules.Loader, req rules.Request) error
 		names = append(names, strconv.Quote(r))
 	}
 	return fmt.Errorf("name the fields that the update changes with -fields: the answer depends on them, by %s", strings.Join(names, " and "))
+}
+
+// scopesOf has e decide about an update of which nobody said what it changes.
+func scopesOf(e *rules.Engine, req rules.Request) (rules.Decision, error) {
+	req.Context = nil
+	d, err := e.Evaluate(context.Background(), req)
+	if err == nil {
+		return d, nil
+	}
+	// A schema can say that every update has the fields.
+	req.Context = map[string]any{updateMask: []any{}}
+	if d, again := e.Evaluate(context.Background(), req); again == nil {
+		return d, nil
+	}
+	return d, err
+}
+
+// withoutFields is s with nothing in any document. A scope needs only which groups
+// something is in, so with this the engine follows those and no other link.
+func withoutFields(s *resolved.Schema) *resolved.Schema {
+	out := *s
+	out.Entities = maps.Clone(s.Entities)
+	for name, typ := range out.Entities {
+		typ.Shape = nil
+		out.Entities[name] = typ
+	}
+	return &out
 }
 
 // looksAtFields reports whether a condition of p has context.updateMask or
