@@ -527,7 +527,7 @@ realtime:
 rules:
   files:
     admissions.cedar: |
-      // Admissions: the yes of a problem's owner to a member's change on the branch that the
+      // Admissions: the yes of a problem's owner, or of one of its owners, to a member's change on the branch that the
       // problem's work collects on (issue #337). A problem with holdMembers has such a
       // change wait for it, since agents start from that branch and run what is there. A yes
       // is for one hand-in, so the next one needs another, and it is for good: an owner who
@@ -563,7 +563,8 @@ rules:
         resource is Admission
       )
       when {
-        resource.by == principal && resource.problem.owner == principal &&
+        resource.by == principal &&
+        (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal))) &&
         resource.problem has branch &&
         resource.handin.problem == resource.problem &&
         resource.handin.task == resource.task &&
@@ -667,7 +668,7 @@ rules:
       )
       when {
         resource has person && resource.spec has writer && resource.spec.writer == resource.person &&
-        !(resource.problem.owner == resource.person && resource has family &&
+        !((resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person))) && resource has family &&
           (if resource has writerFamily then resource.family != resource.writerFamily else !(resource has writerModel)))
       };
 
@@ -1026,7 +1027,10 @@ rules:
         action in [Action::"get", Action::"list"],
         resource is Holder
       )
-      when { resource.holder == principal || resource.problem.owner == principal };
+      when {
+        resource.holder == principal || resource.problem.owner == principal ||
+        (resource.problem has owners && resource.problem.owners.contains(principal))
+      };
 
       @id("holder-desk-write")
       permit (
@@ -1308,7 +1312,10 @@ rules:
         resource is Lock
       )
       when { resource.spec has writer && resource.spec.writer == principal }
-      unless { resource.spec has against && resource.problem.owner == principal };
+      unless {
+        principal is User && resource.spec has against &&
+        (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal)))
+      };
 
       // The desk's own lock counts how many versions of the task's tests have been
       // attacked, this one included unless nobody attacks it any more.
@@ -1579,7 +1586,7 @@ rules:
       )
       when {
         resource has person && resource.spec has writer && resource.spec.writer == resource.person &&
-        resource.problem.owner != resource.person
+        !(resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person)))
       };
 
       // A model has the same blind spots as others of its family, so a second opinion
@@ -1713,10 +1720,15 @@ rules:
       )
       when {
         principal.emailVerified && principal.roles.contains("problem-owner") &&
-        resource.owner == principal
+        resource.owner == principal && !(resource has owners)
       };
 
-      // The owner edits who takes part, the lease and attempt limits, the token
+      // A problem may have more owners than whoever opened it (issue #337): owners are people
+      // that one of its owners made one too, who may do all that the owner may. Each is also
+      // a member and a locker, so what those read, they read. Nobody opens a problem with
+      // some, and nobody replaces or removes the one who opened it.
+      //
+      // An owner edits who takes part, the lease and attempt limits, the token
       // budget and how often it renews, whether its rules lock tests without a person,
       // the branch that its hand-ins collect on, whether members' changes wait for a yes
       // before they get there, the epics that group its tasks, and who may read the
@@ -1727,7 +1739,7 @@ rules:
         action == Action::"update",
         resource is Problem
       )
-      when { resource.owner == principal };
+      when { resource.owner == principal || (resource has owners && resource.owners.contains(principal)) };
 
       @id("problem-fields")
       forbid (
@@ -1737,7 +1749,7 @@ rules:
       )
       unless {
         context has updateMask &&
-        ["title", "description", "members", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer", "budgetCounts",
+        ["title", "description", "members", "owners", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer", "budgetCounts",
          "lockAfterAttacks", "closeGaps", "branch", "holdMembers", "epics", "visibility"]
           .containsAll(context.updateMask)
       };
@@ -1862,7 +1874,7 @@ rules:
       )
       when {
         resource has person && resource.handin has author && resource.handin.author == resource.person &&
-        resource.problem.owner != resource.person
+        !(resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person)))
       };
 
       // A model has the same blind spots as others of its family, so the reader's is
@@ -2101,7 +2113,8 @@ rules:
       )
       when {
         resource has by && resource.by == principal && !(resource has commit) &&
-        resource.problem.owner == principal && resource.problem has branch &&
+        (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal))) &&
+        resource.problem has branch &&
         resource.handin.problem == resource.problem &&
         resource.handin.task == resource.task &&
         resource.handin has verified && resource.handin.verified &&
@@ -2240,7 +2253,8 @@ rules:
       )
       when {
         resource.problem has holdMembers && resource.problem.holdMembers &&
-        resource has writer && resource.writer != resource.problem.owner && !(resource has against)
+        resource has writer && !(resource has against) &&
+        !(resource.problem.owner == resource.writer || (resource.problem has owners && resource.problem.owners.contains(resource.writer)))
       };
 
       // An agent drafts a spec, names itself on it, and names the model it ran
@@ -2321,7 +2335,7 @@ rules:
         resource has against &&
         ((resource has agent && resource.against has agent && resource.against.agent == resource.agent) ||
          (resource has writer && resource.against has author && resource.against.author == resource.writer &&
-          resource.problem.owner != resource.writer))
+          !(resource.problem.owner == resource.writer || (resource.problem has owners && resource.problem.owners.contains(resource.writer)))))
       };
 
       @id("agent-read-spec")
@@ -2412,7 +2426,8 @@ rules:
       unless {
         resource has agent ||
         (resource has person &&
-         (resource.problem.owner == resource.person || resource.problem.lockers.contains(resource.person)))
+         ((resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person))) ||
+          resource.problem.lockers.contains(resource.person)))
       };
 
       // Agents say it only where they do without people to lock tests, too.
@@ -2441,7 +2456,10 @@ rules:
         action == Action::"create",
         resource is Split
       )
-      when { resource has person && resource.release.holder == resource.person && resource.problem.owner != resource.person };
+      when {
+        resource has person && resource.release.holder == resource.person &&
+        !(resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person)))
+      };
 
       // A model has the same blind spots as others of its family, so an agent that says it runs
       // one of another, for certain.
@@ -2555,7 +2573,10 @@ rules:
         action == Action::"create",
         resource is Task
       )
-      when { resource.problem.owner == principal && resource.status == "open" };
+      when {
+        (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal))) &&
+        resource.status == "open"
+      };
 
       // A lead agent plans tasks: for the owner, or as a house agent. It names
       // itself as the task's lead, so it can't be the lock assistant that
@@ -2613,7 +2634,9 @@ rules:
         action == Action::"update",
         resource is Task
       )
-      when { resource.problem.owner == principal };
+      when {
+        (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal)))
+      };
 
       @id("task-update-service")
       permit (

@@ -18,7 +18,10 @@ permit (
   action == Action::"create",
   resource is Task
 )
-when { resource.problem.owner == principal && resource.status == "open" };
+when {
+  (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal))) &&
+  resource.status == "open"
+};
 
 // A lead agent plans tasks: for the owner, or as a house agent. It names
 // itself as the task's lead, so it can't be the lock assistant that
@@ -76,7 +79,9 @@ permit (
   action == Action::"update",
   resource is Task
 )
-when { resource.problem.owner == principal };
+when {
+  (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal)))
+};
 
 @id("task-update-service")
 permit (

@@ -36,10 +36,15 @@ permit (
 )
 when {
   principal.emailVerified && principal.roles.contains("problem-owner") &&
-  resource.owner == principal
+  resource.owner == principal && !(resource has owners)
 };
 
-// The owner edits who takes part, the lease and attempt limits, the token
+// A problem may have more owners than whoever opened it (issue #337): owners are people
+// that one of its owners made one too, who may do all that the owner may. Each is also
+// a member and a locker, so what those read, they read. Nobody opens a problem with
+// some, and nobody replaces or removes the one who opened it.
+//
+// An owner edits who takes part, the lease and attempt limits, the token
 // budget and how often it renews, whether its rules lock tests without a person,
 // the branch that its hand-ins collect on, whether members' changes wait for a yes
 // before they get there, the epics that group its tasks, and who may read the
@@ -50,7 +55,7 @@ permit (
   action == Action::"update",
   resource is Problem
 )
-when { resource.owner == principal };
+when { resource.owner == principal || (resource has owners && resource.owners.contains(principal)) };
 
 @id("problem-fields")
 forbid (
@@ -60,7 +65,7 @@ forbid (
 )
 unless {
   context has updateMask &&
-  ["title", "description", "members", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer", "budgetCounts",
+  ["title", "description", "members", "owners", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer", "budgetCounts",
    "lockAfterAttacks", "closeGaps", "branch", "holdMembers", "epics", "visibility"]
     .containsAll(context.updateMask)
 };

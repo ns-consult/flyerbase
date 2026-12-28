@@ -57,7 +57,8 @@ forbid (
 unless {
   resource has agent ||
   (resource has person &&
-   (resource.problem.owner == resource.person || resource.problem.lockers.contains(resource.person)))
+   ((resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person))) ||
+    resource.problem.lockers.contains(resource.person)))
 };
 
 // Agents say it only where they do without people to lock tests, too.
@@ -86,7 +87,10 @@ forbid (
   action == Action::"create",
   resource is Split
 )
-when { resource has person && resource.release.holder == resource.person && resource.problem.owner != resource.person };
+when {
+  resource has person && resource.release.holder == resource.person &&
+  !(resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person)))
+};
 
 // A model has the same blind spots as others of its family, so an agent that says it runs
 // one of another, for certain.
