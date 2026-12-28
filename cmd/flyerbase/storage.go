@@ -44,6 +44,10 @@ flags of list, get, put and delete:
                     http://localhost:8080)
   -token-file FILE  the file with your token (default: the token in
                     $FLYERBASE_TOKEN; without one you aren't signed in)
+  -refresh-token-file FILE   the file with your refresh token instead: the command
+                    gets its token with it, list each next one too, and writes a
+                    new refresh token to the file
+  -auth-url URL     the Auth API that gives them (default $FLYERBASE_AUTH_URL)
   -overwrite        get: save the file also in place of one that is there
   -recursive        get: save everything in a folder, or with / in the bucket.
                     What is here already with the same content is skipped, so
@@ -95,6 +99,8 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 	files := storageAsked{}
 	fs.StringVar(&files.url, "url", envOr("FLYERBASE_STORAGE_URL", "http://localhost:8080"), "Storage API")
 	tokenFile := fs.String("token-file", "", "file with your token")
+	refreshFile := fs.String("refresh-token-file", "", "file with your refresh token")
+	authURL := fs.String("auth-url", os.Getenv("FLYERBASE_AUTH_URL"), "Auth API")
 	typ := fs.String("type", "", "type of the uploaded file")
 	fs.BoolVar(&files.overwrite, "overwrite", false, "save in place of a file that is there")
 	fs.BoolVar(&files.recursive, "recursive", false, "save all files of a folder")
@@ -122,6 +128,10 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 		if slices.Contains(given, "token-file") {
 			files.tokenFile = tokenFile
 		}
+		if slices.Contains(given, "refresh-token-file") {
+			files.refreshFile = refreshFile
+		}
+		files.authURL, files.authGiven = *authURL, slices.Contains(given, "auth-url")
 		if slices.Contains(given, "type") {
 			files.typ = typ
 		}
