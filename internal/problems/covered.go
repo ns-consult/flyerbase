@@ -86,7 +86,7 @@ func (v *Verdict) AddCoverage(r *CoverageReport, patch []byte) error {
 	}
 	added := map[string]map[int]string{}
 	for _, f := range addedLines(patch) {
-		if !isCode(f.path) {
+		if !isCode(f.path) && !isNodeCode(f.path) {
 			continue
 		}
 		if added[f.path] == nil {
@@ -135,6 +135,10 @@ func (c Checker) coverage(ctx context.Context, in Input, base string, patch []by
 	}
 	var covered []string
 	for _, f := range files {
+		if c.node {
+			covered = append(covered, f.path)
+			continue
+		}
 		if pkg := "./" + path.Dir(f.path); !slices.Contains(covered, pkg) {
 			covered = append(covered, pkg)
 		}
@@ -161,6 +165,18 @@ func (c Checker) coverage(ctx context.Context, in Input, base string, patch []by
 		if p := o.run.pkgs[ip]; p == nil || p.result != "pass" && p.result != "skip" {
 			return nil, fmt.Errorf("the tests of %s didn't pass with coverage", relPackage(o.mod, ip))
 		}
+	}
+	if c.node {
+		tested, err := c.nodePackages(ctx, work, pkgs)
+		if err != nil {
+			return nil, err
+		}
+		ran, err := nodeCoverage(profile, work, tested)
+		if err != nil {
+			return nil, err
+		}
+		report.look(files, ran)
+		return report, nil
 	}
 	f, err := os.Open(profile) //nolint:gosec // the checker's own file
 	if err != nil {
@@ -193,6 +209,9 @@ type statement struct {
 
 // newStatements reads the files that a hand-in adds statements to.
 func (c Checker) newStatements(ctx context.Context, work string, changes []Change, patch []byte) ([]codeFile, error) {
+	if c.node {
+		return c.nodeStatements(ctx, work, changes, patch)
+	}
 	handed := handedLines(patch)
 	var out []codeFile
 	for _, ch := range changes {

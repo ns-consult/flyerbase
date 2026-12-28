@@ -124,6 +124,10 @@ func (r replaced) findings(stays map[string]map[string]string) []Finding {
 	}
 
 	// A test may have moved to another file of the task's.
+	runs := isTest
+	if nodeTestFile.MatchString(r.Path) {
+		runs = func(name string) bool { return name != nodeRest }
+	}
 	is := func(name string) (string, bool) {
 		if d, ok := now[name]; ok {
 			return d, true
@@ -139,7 +143,7 @@ func (r replaced) findings(stays map[string]map[string]string) []Finding {
 		d, there := is(name)
 		switch {
 		case d == was[name]:
-		case there || !isTest(name):
+		case there || !runs(name):
 			changed = append(changed, name)
 		case slices.Contains(drops, name):
 			gone = append(gone, name)
@@ -198,7 +202,8 @@ func (l Loaded) declared(locked [][]byte) map[string]map[string]string {
 
 // testsOf are the tests among a file's declarations, in the order of their names.
 func testsOf(declared map[string]string) []string {
-	return slices.DeleteFunc(slices.Sorted(maps.Keys(declared)), func(name string) bool { return !isTest(name) })
+	_, node := declared[nodeRest]
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(declared)), func(name string) bool { return name == nodeRest || !node && !isTest(name) })
 }
 
 // isTest says that go test takes a function of this name for something to run, or for what
@@ -212,10 +217,16 @@ func isTest(name string) bool {
 const buildConstraint = "//go:build"
 
 // declarations are what a Go file that isn't test data declares at its top level: the name
-// of each and its tokens, so that two are the same unless they do something else. For any
-// other file, and one that doesn't parse, they are nil.
+// of each and its tokens, so that two are the same unless they do something else. For a Node
+// test file they are its tests. For any other file, and one that doesn't parse, they are nil.
 func declarations(name string, src []byte) map[string]string {
-	if path.Ext(name) != ".go" || strings.Contains("/"+name, "/testdata/") {
+	if strings.Contains("/"+name, "/testdata/") {
+		return nil
+	}
+	if nodeTestFile.MatchString(name) {
+		return nodeDeclarations(src)
+	}
+	if path.Ext(name) != ".go" {
 		return nil
 	}
 	set := token.NewFileSet()

@@ -32,7 +32,7 @@ const buildAllowance = 10 * time.Minute
 // two. But such tests mostly wait for something, so four of them take about half as long.
 const atOnce = 4
 
-// Checker checks hand-ins with the host's git and go.
+// Checker checks hand-ins with the host's git, and with its go or node.
 type Checker struct {
 	// Git and Go are the binaries to run: "git" and "go" from PATH by
 	// default.
@@ -47,6 +47,14 @@ type Checker struct {
 	Env []string
 	// Now is the clock: time.Now by default.
 	Now func() time.Time
+	// Node is the node to run: "node" from PATH by default. NodeModules, if set, has the
+	// packages that npm installed by some lock files: SHA256/node_modules, by the hash of each.
+	// Those of a lock file that isn't there are taken from the repository's own checkout.
+	Node, NodeModules string
+
+	// node says that the tests run in Node (forSpec), and repo is the repository's checkout.
+	node bool
+	repo string
 }
 
 // Input is one hand-in to check against one task.
@@ -171,11 +179,11 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	}
 	v.Base, v.Head, v.Patch.SHA256 = r.Base, r.Head, patchSHA(r.Patch)
 	patch := r.Patch
-	c, genv, err := c.goFor(ctx, repo, v.Base, tmp)
+	c, genv, err := c.forSpec(in.Spec).goFor(ctx, repo, v.Base, tmp)
 	if err != nil {
 		return nil, err
 	}
-	v.Runner.Go = genv.GOVERSION
+	v.Runner.Go, v.Runner.Node = genv.GOVERSION, genv.node
 
 	work, done, err := c.checkout(ctx, repo, v.Base, tmp)
 	if err != nil {
@@ -540,7 +548,7 @@ func (l Loaded) lockedTests() map[string]bool {
 	out := map[string]bool{}
 	for _, f := range l.Spec.Tests.Files {
 		for _, name := range testsIn(filepath.Join(l.Dir, filepath.FromSlash(f.Source))) {
-			out[packageOf(f.Path)+" "+name] = true
+			out[l.PackageOf(f.Path)+" "+name] = true
 		}
 	}
 	return out
@@ -631,11 +639,14 @@ func (r testsToRun) madeToFail() testsToRun {
 // that each package's test files declare, so one that never reports is
 // caught.
 func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars, r testsToRun) (outcome, error) {
+	if c.node {
+		return c.runNode(ctx, work, tmp, genv, r)
+	}
 	env, err := c.testEnv(genv, tmp)
 	if err != nil {
 		return outcome{}, err
 	}
-	mod, err := moduleAt(work)
+	mod, err := c.moduleAt(work)
 	if err != nil {
 		return outcome{}, err
 	}
@@ -720,6 +731,23 @@ type outcome struct {
 	// import path, and changed the files of the checkout that the run
 	// changed. Only a hand-in's run has them.
 	onBase, changed []string
+	// node says that Node's test runner ran them.
+	node bool
+}
+
+// runner and program are what ran the tests, and what each package's run in.
+func (o outcome) runner() string {
+	if o.node {
+		return "node --test"
+	}
+	return "go test"
+}
+
+func (o outcome) program() string {
+	if o.node {
+		return "the test file's process"
+	}
+	return "the test binary"
 }
 
 // isFor says whether a test of the package ip was a part of the run.
@@ -813,7 +841,7 @@ func (o outcome) mustPass(pkg, name string) TestResult {
 }
 
 func (o outcome) killed() string {
-	return fmt.Sprintf("go test didn't finish within %s and was stopped", o.killedAfter)
+	return fmt.Sprintf("%s didn't finish within %s and was stopped", o.runner(), o.killedAfter)
 }
 
 // judgeOthers adds the keep-passing gate. Every test that the run was for, and
@@ -858,7 +886,7 @@ func (o outcome) judgeOthers(spec Loaded, v *Verdict) {
 		}
 	}
 	if len(o.run.pkgs) == 0 {
-		notes = append(notes, "go test ran no package: "+strings.TrimSpace(o.stderr))
+		notes = append(notes, o.runner()+" ran no package: "+strings.TrimSpace(o.stderr))
 	}
 	if len(o.changed) > 0 {
 		notes = append(notes, fmt.Sprintf("the run changed %s, and a hand-in's code may change no file of the repository while its tests run",
@@ -931,7 +959,7 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 		}
 	}
 	if len(missing) > 0 {
-		note := rel + ": " + strings.Join(missing, ", ") + " reported no result, so the test binary exited before they were done"
+		note := rel + ": " + strings.Join(missing, ", ") + " reported no result, so " + o.program() + " exited before they were done"
 		if why := p.crash(); why != "" {
 			note += ": " + why
 		}
@@ -985,7 +1013,7 @@ func (o outcome) result(p *pkgRun, name string) (string, *testRun) {
 	if o.marks == nil || t == nil || t.result == "" {
 		return r, t
 	}
-	if top, _, sub := strings.Cut(name, "/"); sub {
+	if top, _, sub := strings.Cut(name, "/"); sub && !t.itself {
 		// A subtest isn't made to fail itself. What it reported holds as
 		// long as the test it is in made it to its last step.
 		if whole, _ := o.result(p, top); whole != "pass" && whole != "fail" && whole != "skip" {
@@ -1051,9 +1079,9 @@ func (o outcome) describe(r TestResult) string {
 		return fmt.Sprintf("didn't finish within the %s timeout", o.timeout)
 	}
 	if r.crash != "" {
-		return "reported no result, since the test binary crashed: " + r.crash
+		return "reported no result, since " + o.program() + " crashed: " + r.crash
 	}
-	return "reported no result: it doesn't exist, or the test binary exited before it was done"
+	return "reported no result: it doesn't exist, or " + o.program() + " exited before it was done"
 }
 
 // outOfScope lists why each change the task doesn't allow is refused, but for
@@ -1069,7 +1097,7 @@ func (l Loaded) outOfScope(changes []Change, extra []string) []string {
 		case slices.Contains(l.lockedPaths(), ch.Path):
 		case l.Protected(ch.Path) || matchAny(extra, ch.Path):
 			why := ch.Path + " is protected"
-			if ch.Status == "A" && matchAny(testPaths, ch.Path) {
+			if ch.Status == "A" && matchAny(l.testPaths(), ch.Path) {
 				why += ": a new test or testdata file can only come with the task's locked tests"
 			}
 			bad = append(bad, why)
@@ -1159,8 +1187,11 @@ func testPackages(l Loaded) []string {
 	return out
 }
 
-// moduleAt is the path of the module at the root of work.
-func moduleAt(work string) (string, error) {
+// moduleAt is the path of the module at the root of work. Node's packages have none in common.
+func (c Checker) moduleAt(work string) (string, error) {
+	if c.node {
+		return "", nil
+	}
 	gomod, err := os.ReadFile(filepath.Join(work, "go.mod"))
 	if err != nil {
 		return "", fmt.Errorf("the base has no go.mod at its root: %w", err)
@@ -1208,6 +1239,8 @@ type goEnvVars struct {
 	GOPATH, GOMODCACHE, GOCACHE, GOVERSION, GOROOT, CGO_ENABLED string //nolint:revive // go env's own names
 	// missing is why the go that go.mod asks for can't be had here.
 	missing string
+	// node is the version of Node, for a spec whose tests run there.
+	node string
 }
 
 // goEnv asks the host's go where its caches are, so the scrubbed test

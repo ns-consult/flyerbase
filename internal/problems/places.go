@@ -88,6 +88,13 @@ func (c Checker) readFirst(ctx context.Context, work string, changes []Change, p
 		}
 		out = append(out, placesIn(ch.Path, src, numbers, inTests)...)
 	}
+	if c.node {
+		more, err := c.nodePlaces(ctx, work, changes, handed, locked)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, more...)
+	}
 	return inOrder(out), nil
 }
 

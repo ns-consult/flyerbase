@@ -74,7 +74,7 @@ spec:
 | `spec.tests.mustPass` | Tests that must report passed, by package. A subtest is `TestName/subtest`. |
 | `spec.tests.keepPassing` | Package patterns, such as `./internal/erasure/...`, whose tests must keep passing. The must-pass packages are always tested in full. |
 | `spec.tests.holdout` | The sha256 of the task's [holdout](#holdouts): hidden tests that live outside the repository. |
-| `spec.tests.runner`, `spec.tests.image` | The runner (`go`, the only one so far) and the image a sandboxed check runs in. A local check records the image and uses your toolchain. |
+| `spec.tests.runner`, `spec.tests.image` | The runner, `go` (the default) or [`node`](#tests-in-typescript), and the image a sandboxed check runs in. A local check records the image and uses your toolchain. |
 | `spec.timeout` | How long each test binary may run (`go test -timeout`), 10m by default and at most 1h. |
 
 Every test file (`**/*_test.go`), every `testdata` directory and `.github` are
@@ -177,6 +177,46 @@ func TestDemoNullInLists(t *testing.T) {
 
 **For a screen**, a demo has no pictures yet. Print what is on it in words, such as the
 text of its rows, or leave the demo out.
+
+### Tests in TypeScript
+
+A task on TypeScript or JavaScript has its tests run by Node's own test runner,
+`node:test`:
+
+```yaml
+spec:
+  allowedPaths: ["sdk/web/src/**"]
+  tests:
+    runner: node
+    files:
+    - path: sdk/web/test/backoff.test.ts
+      source: testdata/backoff.test.ts
+    mustPass:
+    - package: ./sdk/web
+      tests: ["backoff/waits longer each time", "backoff/gives up after an hour"]
+    keepPassing: [./sdk/web]
+```
+
+- A **package** is a directory with a `package.json`, and its tests are the files in it
+  called `NAME.test.ts`, or `.js`, `.mts` and their like.
+- A test in a `describe` or a `suite` is called `suite/test`. A slash in a name of its own is
+  written `∕` (U+2215), as the verdict shows it. Give a must-pass test a name that is spelled
+  out, and that no other test of the package has.
+- A package with a `tsconfig.json` is built first, by its own version of TypeScript and as
+  `tsc -p` does, so a type error fails its tests. So are the packages of the same repository
+  that it depends on by a `file:` path. None of the scripts in a `package.json` run.
+- Packages come from an install that is there already and that has the same
+  `package-lock.json`: run `npm ci` in the package before a local check. Node 22 or newer
+  has to be installed.
+- No hand-in may change `*.test.*` files, anything in a directory called `test`, `tests` or
+  `__tests__`, a `package.json`, `package-lock.json`, `tsconfig*.json` or `.npmrc`, or
+  `node_modules`. So a task can't add a package yet: a person does that first.
+- Each test file runs in a process of its own, with one test after another. Assertions
+  (`node:assert`) and the functions of `node:test` can't be replaced there. A process that
+  ends before its tests are done fails, though Node by itself would say that they passed.
+- [Problem's rules](#locks-without-a-person) lock `*.test.*` files and what is in a
+  `testdata` directory. A spec that brings a helper of another name needs a person's lock.
+- There is no `weak-spots` for TypeScript yet.
 
 ## Checking a hand-in
 

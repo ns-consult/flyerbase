@@ -138,7 +138,7 @@ func (t Touch) Text() string {
 func (v *Verdict) Touches() []Touch {
 	in := map[string][]string{}
 	for _, ch := range v.Patch.Changed {
-		if path.Ext(ch.Path) == ".md" || slices.ContainsFunc(testPaths, func(p string) bool { return Match(p, ch.Path) }) {
+		if path.Ext(ch.Path) == ".md" || slices.ContainsFunc(slices.Concat(testPaths, nodeTestPaths), func(p string) bool { return Match(p, ch.Path) }) {
 			continue
 		}
 		if i := slices.IndexFunc(riskAreas, func(a riskArea) bool { return a.has(ch.Path) }); i >= 0 {

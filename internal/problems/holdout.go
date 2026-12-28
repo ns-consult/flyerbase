@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -154,6 +155,7 @@ func (h *LoadedHoldout) validate() error {
 	if len(h.Spec.Tests) == 0 {
 		return errors.New("spec.tests is empty, so no hidden test would have to pass")
 	}
+	node := slices.ContainsFunc(h.Spec.Files, func(f LockedFile) bool { return nodeTestFile.MatchString(f.Path) })
 	for i, m := range h.Spec.Tests {
 		if err := checkPackage(m.Package, false); err != nil {
 			return fmt.Errorf("spec.tests[%d].package: %w", i, err)
@@ -162,7 +164,7 @@ func (h *LoadedHoldout) validate() error {
 			return fmt.Errorf("spec.tests[%d] names no tests", i)
 		}
 		for _, n := range m.Tests {
-			if !testRE.MatchString(n) {
+			if !node && !testRE.MatchString(n) || node && !isNodeName(n) {
 				return fmt.Errorf("spec.tests[%d]: %q is not a test name", i, n)
 			}
 		}
@@ -202,7 +204,7 @@ func (l Loaded) holds(h LoadedHoldout) error {
 			return holdoutError("%w %s: holdout file %s is a locked test's path too", ErrSpec, h.File, f.Path)
 		}
 		if !l.Protected(f.Path) {
-			return holdoutError("%w %s: holdout file %s is a path a hand-in may change: make it a _test.go file or test data", ErrSpec, h.File, f.Path)
+			return holdoutError("%w %s: holdout file %s is a path a hand-in may change: make it a test file or test data", ErrSpec, h.File, f.Path)
 		}
 	}
 	return nil
@@ -386,11 +388,11 @@ func (c Checker) hiddenRun(ctx context.Context, in Input, repo, base string, pat
 		}
 	}
 	if len(o.run.pkgs) == 0 { // every hidden test is missing, so r.Passed is false already
-		why = append(why, "go test ran no package: "+strings.TrimSpace(o.stderr))
+		why = append(why, o.runner()+" ran no package: "+strings.TrimSpace(o.stderr))
 	}
 	if o.killedAfter > 0 {
 		r.Passed = false
-		why = append(why, fmt.Sprintf("go test didn't finish within %s and was stopped", o.killedAfter))
+		why = append(why, fmt.Sprintf("%s didn't finish within %s and was stopped", o.runner(), o.killedAfter))
 	}
 	if changed := before.changed(work); len(changed) > 0 {
 		r.Passed = false
