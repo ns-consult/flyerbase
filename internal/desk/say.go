@@ -330,7 +330,7 @@ func (d *Desk) CloseQuestion(ctx context.Context, c Caller, problemID, id string
 			return Said{}, err
 		}
 		n := noteOf(q)
-		if !n.by(c) && (c.Agent != "" || c.Person != p.owner && c.Person != n.Holder) {
+		if !n.by(c) && (c.Agent != "" || !p.owns(c.Person) && c.Person != n.Holder) {
 			return Said{}, fmt.Errorf("%w: a question is closed by whoever asked it, by the person whom that agent works for or by the owner of problem %s", ErrNotAllowed, p.id)
 		}
 		if !n.open() {
@@ -380,7 +380,7 @@ func (p problem) answers(c Caller, q Note) error {
 // tells says that c, who works on the problem, may tell an agent something that
 // works for holder.
 func (p problem) tells(c Caller, holder string) bool {
-	return c.Person == "" || c.Person == p.owner || c.Person == holder
+	return c.Person == "" || p.owns(c.Person) || c.Person == holder
 }
 
 // mayWriteTo says why c may not write to one of a problem's agents, by its id,

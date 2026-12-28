@@ -156,11 +156,11 @@ func (d *Desk) message(ctx context.Context, p problem, n Note, holder string) (M
 func (p problem) author(n Note, holder string) string {
 	name := clientOf(n.Agent)
 	switch {
-	case n.Agent == "" && n.Holder == holder && n.Holder == p.owner:
+	case n.Agent == "" && n.Holder == holder && p.owns(holder):
 		return "your person, who owns the problem"
 	case n.Agent == "" && n.Holder == holder:
 		return "your person"
-	case n.Agent == "" && n.Holder == p.owner:
+	case n.Agent == "" && p.owns(n.Holder):
 		return "the problem's owner"
 	case n.Agent == "":
 		return "somebody who works on the problem"
@@ -168,7 +168,7 @@ func (p problem) author(n Note, holder string) string {
 		return "the problem's house agent " + name
 	case n.Holder == holder:
 		return "your person's agent " + name
-	case n.Holder == p.owner:
+	case p.owns(n.Holder):
 		return "the owner's agent " + name
 	}
 	return "somebody else's agent on the problem, " + name

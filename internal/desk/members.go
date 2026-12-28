@@ -5,22 +5,31 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 )
 
-// A problem's members (docs/problems.md#who-works-on-a-problem). Only its owner
-// says who they are.
+// A problem's members and owners (docs/problems.md#who-works-on-a-problem). Only one of
+// its owners says who they are.
 
 // Membership is who takes a problem's tasks besides its owner and its house
 // agents, and what a call changed about that.
 type Membership struct {
-	Problem string   `json:"problem"`
+	Problem string `json:"problem"`
+	// Owner is who opened the problem, for good. Owners are those of its members who own
+	// it as well and may do all that the owner may.
+	Owner   string   `json:"owner,omitempty"`
+	Owners  []string `json:"owners,omitempty"`
 	Members []string `json:"members"`
 	Added   []string `json:"added,omitempty"`
 	Removed []string `json:"removed,omitempty"`
+	// AddedOwners own the problem now, and RemovedOwners don't any more: they are
+	// members like others.
+	AddedOwners   []string `json:"addedOwners,omitempty"`
+	RemovedOwners []string `json:"removedOwners,omitempty"`
 	// Stopped are the tasks that those who were removed had, and lost.
 	Stopped []string `json:"stopped,omitempty"`
 }
@@ -29,49 +38,35 @@ type Membership struct {
 // address nor an agent's name (client:claude-code:alice).
 var personID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-// Members adds people to a problem and takes others off it, as person, whose
-// credentials as carries. With neither, it says who they are. Whoever is taken
-// off gets no more work, and loses what they have at once. What they handed in
+// Members changes who works on a problem and who owns it, as person, whose credentials
+// as carries: one of its owners. With nothing to change, it says who they are. Whoever
+// is taken off gets no more work, and loses what they have at once. What they handed in
 // stays, and is checked like anybody's.
-func (d *Desk) Members(ctx context.Context, as Client, person, problemID string, add, remove []string) (Membership, error) {
+func (d *Desk) Members(ctx context.Context, as Client, person string, in MembersIn) (Membership, error) {
 	if person == "" {
 		return Membership{}, fmt.Errorf("%w: naming a problem's members is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 	}
-	for _, id := range add {
-		if !personID.MatchString(id) {
-			return Membership{}, fmt.Errorf("%q is no person's id: whoever wants to join signs in on the desk's join page, which shows them theirs", id)
-		}
-		if slices.Contains(remove, id) {
-			return Membership{}, fmt.Errorf("%s can't be added and removed at once", id)
-		}
+	if err := in.check(); err != nil {
+		return Membership{}, err
 	}
-	path := "problems/" + problemID
+	path := "problems/" + in.Problem
 	var at uint64
 	for range tries {
-		doc, err := d.problemDoc(ctx, problemID, at)
+		doc, err := d.problemDoc(ctx, in.Problem, at)
 		if err != nil {
 			return Membership{}, err
 		}
-		p := problemOf(problemID, doc.Data)
-		if person != p.owner {
+		p := problemOf(in.Problem, doc.Data)
+		if !p.owns(person) {
 			return Membership{}, fmt.Errorf("%w: only the owner of problem %s names its members", ErrNotAllowed, p.id)
 		}
-		out := Membership{Problem: p.id, Members: []string{}}
-		for _, id := range p.members {
-			if slices.Contains(remove, id) {
-				out.Removed = append(out.Removed, id)
-			} else {
-				out.Members = append(out.Members, id)
-			}
+		if slices.Contains(in.RemoveOwners, p.owner) {
+			return Membership{}, fmt.Errorf("%w: %s opened problem %s and stays its owner", ErrNotAllowed, p.owner, p.id)
 		}
-		for _, id := range add {
-			if id != p.owner && !slices.Contains(out.Members, id) {
-				out.Members, out.Added = append(out.Members, id), append(out.Added, id)
-			}
-		}
-		if len(out.Added)+len(out.Removed) > 0 {
-			res, err := as.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: path, Data: map[string]any{"members": out.Members},
-				UpdateMask: []string{"members"}, IfVersion: ptr(doc.Version)})
+		out, fields := p.with(in)
+		if len(fields) > 0 {
+			res, err := as.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: path, Data: fields,
+				UpdateMask: slices.Sorted(maps.Keys(fields)), IfVersion: ptr(doc.Version)})
 			if of, v := conflict(err); of == path && v != 0 {
 				at = v // something changed it meanwhile
 				continue
@@ -85,15 +80,91 @@ func (d *Desk) Members(ctx context.Context, as Client, person, problemID string,
 		}
 		// Those who aren't members any more, also if an earlier call removed them and
 		// couldn't end what they had.
-		if len(remove) > 0 {
-			out.Stopped, err = d.stopPeople(ctx, p, slices.DeleteFunc(slices.Clone(remove), func(id string) bool { return id == p.owner }))
+		if len(in.Remove) > 0 {
+			out.Stopped, err = d.stopPeople(ctx, p, slices.DeleteFunc(slices.Clone(in.Remove), func(id string) bool { return id == p.owner }))
 		}
-		if len(out.Added)+len(out.Removed)+len(out.Stopped) > 0 {
+		if len(fields)+len(out.Stopped) > 0 {
 			d.moved(p.id)
 		}
 		return out, err
 	}
-	return Membership{}, fmt.Errorf("problem %s kept changing; try again", problemID)
+	return Membership{}, fmt.Errorf("problem %s kept changing; try again", in.Problem)
+}
+
+// check refuses what can't be a person, and somebody of whom two things are asked at once.
+func (in MembersIn) check() error {
+	for _, id := range slices.Concat(in.Add, in.AddOwners) {
+		if !personID.MatchString(id) {
+			return fmt.Errorf("%q is no person's id: whoever wants to join signs in on the desk's join page, which shows them theirs", id)
+		}
+	}
+	asked := map[string]string{}
+	for _, l := range []struct {
+		what string
+		ids  []string
+	}{{"added", in.Add}, {"removed", in.Remove}, {"made an owner", in.AddOwners}, {"made a member only", in.RemoveOwners}} {
+		for _, id := range l.ids {
+			if was := asked[id]; was != "" && was != l.what {
+				return fmt.Errorf("%s can't be %s and %s at once", id, was, l.what)
+			}
+			asked[id] = l.what
+		}
+	}
+	return nil
+}
+
+// with is who works on the problem and owns it once in is done, and the problem's fields
+// that change by it. An owner is a member and a locker as well, so that whatever lets
+// those in lets owners in.
+func (p problem) with(in MembersIn) (Membership, map[string]any) {
+	out := Membership{Problem: p.id, Owner: p.owner}
+	owners, members, lockers := slices.Clone(p.owners), append([]string{}, p.members...), slices.Clone(p.lockers)
+	has := slices.Contains[[]string]
+	drop := func(from []string, id string) []string {
+		return slices.DeleteFunc(from, func(who string) bool { return who == id })
+	}
+	for _, id := range in.Remove {
+		if id == p.owner || !has(members, id) && !has(owners, id) {
+			continue
+		}
+		if has(owners, id) {
+			owners, lockers = drop(owners, id), drop(lockers, id)
+		}
+		members, out.Removed = drop(members, id), append(out.Removed, id)
+	}
+	for _, id := range in.RemoveOwners {
+		if has(owners, id) {
+			owners, lockers, out.RemovedOwners = drop(owners, id), drop(lockers, id), append(out.RemovedOwners, id)
+		}
+	}
+	for _, id := range in.AddOwners {
+		if p.owner == id || has(owners, id) {
+			continue
+		}
+		owners, out.AddedOwners = append(owners, id), append(out.AddedOwners, id)
+		if !has(members, id) {
+			members = append(members, id)
+		}
+		if !has(lockers, id) {
+			lockers = append(lockers, id)
+		}
+	}
+	for _, id := range in.Add {
+		if id != p.owner && !has(members, id) {
+			members, out.Added = append(members, id), append(out.Added, id)
+		}
+	}
+	out.Members = members
+	if len(owners) > 0 {
+		out.Owners = owners
+	}
+	fields := map[string]any{}
+	for f, l := range map[string][2][]string{"owners": {p.owners, owners}, "members": {p.members, members}, "lockers": {p.lockers, lockers}} {
+		if !slices.Equal(l[0], l[1]) {
+			fields[f] = append([]string{}, l[1]...)
+		}
+	}
+	return out, fields
 }
 
 // problemDoc reads a problem's document, at version at or a newer one unless that is 0.

@@ -19,7 +19,7 @@ import (
 
 // membersAs names p1's members as a person.
 func (w *world) membersAs(person string, add, remove []string) (Membership, error) {
-	return w.desk.Members(context.Background(), as(w.url, caller.Claims{Sub: person}), person, "p1", add, remove)
+	return w.desk.Members(context.Background(), as(w.url, caller.Claims{Sub: person}), person, MembersIn{Problem: "p1", Add: add, Remove: remove})
 }
 
 // The owner adds somebody, whose agent gets a task then, and takes them off again,
@@ -30,7 +30,7 @@ func TestMembers(t *testing.T) {
 	carol := Caller{Person: "carol", Agent: "client:claude-code:carol", Model: "claude-opus-5-6"}
 	is := func(got Membership, err error, want Membership) {
 		t.Helper()
-		if want.Problem = "p1"; err != nil || !reflect.DeepEqual(got, want) {
+		if want.Problem, want.Owner = "p1", "olivia"; err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("%+v, %v; want %+v", got, err, want)
 		}
 	}
@@ -72,6 +72,90 @@ func TestMembers(t *testing.T) {
 	is(got, err, Membership{Members: []string{}, Removed: []string{"alice", "bob"}, Stopped: []string{"t3"}})
 }
 
+// ownersAs changes p1's owners as a person.
+func (w *world) ownersAs(person string, add, remove []string) (Membership, error) {
+	return w.desk.Members(context.Background(), as(w.url, caller.Claims{Sub: person}), person, MembersIn{Problem: "p1", AddOwners: add, RemoveOwners: remove})
+}
+
+// An owner makes somebody one too, who may then do what she may, but not put her out. As a
+// member only again, they may not, and taken off they have nothing left.
+func TestOwners(t *testing.T) {
+	w := newWorld(t)
+	is := func(got Membership, err error, want Membership) {
+		t.Helper()
+		if want.Problem, want.Owner = "p1", "olivia"; err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%+v, %v; want %+v", got, err, want)
+		}
+	}
+	has := func(owners, members, lockers string) {
+		t.Helper()
+		m := w.written("problems/p1").Data
+		checkSchema(t, "problems", m)
+		if m["owner"] != "olivia" {
+			t.Fatalf("the first owner is %v", m["owner"])
+		}
+		for f, want := range map[string]string{"owners": owners, "members": members, "lockers": lockers} {
+			if got := strings.Join(strs(m, f), " "); got != want {
+				t.Fatalf("%s are %q, want %q", f, got, want)
+			}
+		}
+	}
+	lockers := strings.Join(strs(w.written("problems/p1").Data, "lockers"), " ")
+
+	got, err := w.ownersAs("olivia", []string{"carol", "bob", "olivia"}, nil)
+	is(got, err, Membership{Owners: []string{"carol", "bob"}, Members: []string{"alice", "bob", "carol"}, AddedOwners: []string{"carol", "bob"}})
+	has("carol bob", "alice bob carol", lockers+" carol bob")
+
+	// Carol names people now, with the rules' consent, and an agent of hers plans.
+	got, err = w.membersAs("carol", []string{"dave"}, nil)
+	is(got, err, Membership{Owners: []string{"carol", "bob"}, Members: []string{"alice", "bob", "carol", "dave"}, Added: []string{"dave"}})
+	p, err := w.desk.problem(context.Background(), "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for person, owns := range map[string]bool{"olivia": true, "carol": true, "bob": true, "alice": false, "dave": false, "": false} {
+		c := Caller{Person: person, Agent: "cc"}
+		if p.owns(person) != owns || p.decides(person) != owns && person != "alice" || person != "" && (p.plans(c) != owns || !p.works(c)) {
+			t.Errorf("%q owns p1: %v, decides: %v, plans: %v, works: %v", person, p.owns(person), p.decides(person), p.plans(c), p.works(c))
+		}
+	}
+	if got, err := w.ownersAs("carol", nil, []string{"olivia"}); !errors.Is(err, ErrNotAllowed) || !strings.Contains(err.Error(), "olivia opened problem p1 and stays its owner") {
+		t.Fatalf("carol puts olivia out: %+v, %v", got, err)
+	}
+	for _, person := range []string{"", "alice", "dave", "mallory"} {
+		if got, err := w.ownersAs(person, []string{person}, nil); !errors.Is(err, ErrNotAllowed) {
+			t.Errorf("%q makes themselves an owner: %+v, %v", person, got, err)
+		}
+	}
+	// The desk's own check aside, the rules let nobody else do it.
+	if _, err := w.desk.Members(context.Background(), as(w.url, caller.Claims{Sub: "dave"}), "olivia", MembersIn{Problem: "p1", AddOwners: []string{"dave"}}); status(err) != 403 {
+		t.Errorf("with dave's token: %v", err)
+	}
+
+	if l := w.next(Caller{Person: "bob"}); l.Task != "t1" {
+		t.Fatalf("bob got %s", l.Task)
+	}
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
+	got, err = w.ownersAs("carol", nil, []string{"bob", "alice"})
+	is(got, err, Membership{Owners: []string{"carol"}, Members: []string{"alice", "bob", "carol", "dave"}, RemovedOwners: []string{"bob"}})
+	has("carol", "alice bob carol dave", lockers+" carol")
+	if _, err := w.desk.Heartbeat(context.Background(), Caller{Person: "bob"}, "t1", "", 0); err != nil {
+		t.Fatalf("bob, a member still: %v", err)
+	}
+	got, err = w.membersAs("olivia", nil, []string{"carol"})
+	is(got, err, Membership{Members: []string{"alice", "bob", "dave"}, Removed: []string{"carol"}})
+	has("", "alice bob dave", lockers)
+	if _, err := w.membersAs("carol", []string{"mallory"}, nil); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("carol, who is off: %v", err)
+	}
+	if _, err := w.desk.Members(context.Background(), as(w.url, asOlivia), "olivia", MembersIn{Problem: "p1", Remove: []string{"bob"}, AddOwners: []string{"bob"}}); err == nil || !strings.Contains(err.Error(), "at once") {
+		t.Errorf("off and an owner: %v", err)
+	}
+	if _, err := w.ownersAs("olivia", []string{"carol@example.com"}, nil); err == nil || !strings.Contains(err.Error(), "is no person's id") {
+		t.Errorf("an owner by email: %v", err)
+	}
+}
+
 // Taking the owner off as a member costs them nothing: they never were one.
 func TestMembersKeepTheOwner(t *testing.T) {
 	w := newWorld(t)
@@ -101,7 +185,7 @@ func TestWhoNamesMembers(t *testing.T) {
 	}
 	// The desk's own check aside, the rules let nobody else do it.
 	for _, who := range []string{"bob", "lena"} {
-		if _, err := w.desk.Members(context.Background(), as(w.url, caller.Claims{Sub: who}), "olivia", "p1", []string{"mallory"}, nil); status(err) != 403 {
+		if _, err := w.desk.Members(context.Background(), as(w.url, caller.Claims{Sub: who}), "olivia", MembersIn{Problem: "p1", Add: []string{"mallory"}}); status(err) != 403 {
 			t.Errorf("with %s's token: %v", who, err)
 		}
 	}
@@ -113,7 +197,7 @@ func TestWhoNamesMembers(t *testing.T) {
 	if _, err := w.membersAs("olivia", []string{"carol"}, []string{"carol"}); err == nil || !strings.Contains(err.Error(), "at once") {
 		t.Errorf("both at once: %v", err)
 	}
-	if _, err := w.desk.Members(context.Background(), as(w.url, asOlivia), "olivia", "nope", nil, nil); err == nil || err.Error() != NoProblem("nope").Error() {
+	if _, err := w.desk.Members(context.Background(), as(w.url, asOlivia), "olivia", MembersIn{Problem: "nope"}); err == nil || err.Error() != NoProblem("nope").Error() {
 		t.Errorf("a problem that isn't there: %v", err)
 	}
 	if doc := w.written("problems/p1"); !slices.Equal(strs(doc.Data, "members"), []string{"alice", "bob"}) {

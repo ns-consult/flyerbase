@@ -221,7 +221,7 @@ func (p problem) notItsReader(a Assistant, by Maker) string {
 		return "nothing says who made it"
 	case by.Agent == a.Agent:
 		return "you made it"
-	case a.Person != "" && a.Person == by.Holder && a.Person != p.owner:
+	case a.Person != "" && a.Person == by.Holder && !p.owns(a.Person):
 		return "you act for whoever made it"
 	case family == "":
 		return fmt.Sprintf("the desk doesn't know which family your model (%s) is of", cmp.Or(a.Model, "none named"))

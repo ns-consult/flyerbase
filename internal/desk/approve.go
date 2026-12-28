@@ -157,7 +157,7 @@ func (d *Desk) Approve(ctx context.Context, as Client, person, problemID string,
 	switch {
 	case err != nil:
 		return Approvals{}, err
-	case person != p.owner:
+	case !p.owns(person):
 		return Approvals{}, fmt.Errorf("%w: only the owner of problem %s approves its releases", ErrNotAllowed, p.id)
 	case p.branch == "":
 		return Approvals{}, fmt.Errorf("problem %s names no branch for its finished work, so each change goes to the main branch when a person merges its pull request", p.id)

@@ -418,7 +418,8 @@ type board struct {
 	locks   []dataapi.Doc            // the locks themselves
 	bad     []error                  // cards that don't hold together
 	joinURL string                   // the desk's join.txt
-	owner   string                   // the problem's owner
+	owner   string                   // who opened the problem
+	owners  []string                 // its other owners
 	// lockAfter is the most attacks on a task's tests before the problem's
 	// rules lock them, or 0 where only people do, and closeGaps says that the
 	// version after that one closes what it found.
@@ -469,7 +470,7 @@ type board struct {
 // can't filter a query.
 func (d *Desk) board(ctx context.Context, p problem) (*board, error) {
 	b := &board{newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{},
-		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, joinURL: d.JoinURL, owner: p.owner, lockAfter: p.lockAfter, closeGaps: p.closeGaps}
+		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, joinURL: d.JoinURL, owner: p.owner, owners: p.owners, lockAfter: p.lockAfter, closeGaps: p.closeGaps}
 	tasks, err := d.byProblem(ctx, "tasks", p.id)
 	if err != nil {
 		return nil, err
@@ -886,7 +887,7 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 	}
 	v := CardView{QueueCard: c.entry(spec, str(b.tasks[c.task].Data, "title"), person), Wants: str(b.tasks[c.task].Data, "wants"), Body: c.body}
 	v.State, v.Earlier = b.stateOf(c), b.earlierFakes(c)
-	if v.State == CardAgainst && person == p.owner {
+	if v.State == CardAgainst && p.owns(person) {
 		v.Yours = false // whose agent only added to tests that were locked before
 	}
 	if v.Against != "" {

@@ -216,7 +216,7 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 	if r.Earlier, err = b.toCatch(b.before(listed), readingAs(ctx, as)); err != nil {
 		return Review{}, err
 	}
-	p := problem{id: r.Problem, owner: b.owner}
+	p := problem{id: r.Problem, owner: b.owner, owners: b.owners}
 	if r.Said, err = d.saidOf(ctx, p, task); err != nil {
 		return Review{}, err
 	}
@@ -356,7 +356,7 @@ func (p problem) notIndependent(a Assistant, spec, task map[string]any) string {
 	switch {
 	case str(spec, "agent") == a.Agent:
 		return "you drafted it"
-	case forWriter && a.Person != p.owner:
+	case forWriter && !p.owns(a.Person):
 		return "you act for its writer"
 	case str(task, "lead") == a.Agent:
 		return "you planned its task as the lead"

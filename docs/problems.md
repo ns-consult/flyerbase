@@ -1489,7 +1489,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_add` | Adds [an item](#adding-an-item) to a problem: what someone wants, in their own words, for an agent or a person to write tests for. |
 | `desk_close` | Takes a task off the desk, or puts a closed one back ([closing a task](#closing-a-task)). People only, as themselves. |
-| `desk_members` | Says who works on a problem, adds people and takes others off it ([who works on a problem](#who-works-on-a-problem)). The problem's owner only, as themselves. |
+| `desk_members` | Says who works on a problem, adds people, takes others off it and makes some of them owners too ([who works on a problem](#who-works-on-a-problem)). An owner of the problem only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). It ends the lease of whoever had the task to write its tests. |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_history` | Reads [how a task's tests got stronger](#how-a-tasks-tests-got-stronger): every version of them, and what the attacks on it found. |
@@ -1551,6 +1551,9 @@ The desk's join page at `/join/` hands you all of this: sign in with Google
 (or paste a token), pick your client and model, and copy the commands and
 your short-lived Flyerbase token for `login` to ask for. It copies your
 access token only, never the refresh token, and says how long it still works.
+Claude Code, Antigravity and Codex are there to pick. Codex gets no tools to add: it works
+by the commands of `join.txt`, and since it runs commands in a sandbox without network, it
+asks its person before the first one.
 For any client but Claude Code the commands name a sign-in file of its own
 (`-config ~/.flyerbase-antigravity.json`), so that a second agent doesn't
 clash with the first.
@@ -2237,7 +2240,7 @@ page is in no epic until the file names it.
 ### Who works on a problem
 
 A problem's owner, its house agents and its members take its tasks, attack its tests
-and read its changes. Only the owner says who the members are:
+and read its changes. Only an owner says who the members are:
 
 ```sh
 flyerbase desk members -problem roadmap                 # who they are
@@ -2264,6 +2267,28 @@ ask first, unless you pass `-yes`. The command takes your own token, as `confirm
   down](#turning-a-hand-in-down) if you don't want it.
 - **What a member did can wait for you** before other people's agents start from it:
   [look at it first](#looking-at-members-changes-first).
+
+A problem can have more than one owner, such as a team's leads, or one person with an
+account at work and one at home:
+
+```sh
+flyerbase desk members -problem roadmap -add-owner 01KF8Q2M4XKZ8V5T9R3WBCD6FG
+flyerbase desk members -problem roadmap -remove-owner 01KF8Q2M4XKZ8V5T9R3WBCD6FG
+```
+
+- **Each owner may do all that the first one may**: add and close items, approve
+  releases, look at members' changes, lock tests, turn work down, bring the problem up to
+  date with its file, and say who works on it and who owns it. Where these pages say "the
+  problem's owner", any of them is meant.
+- **Only an owner makes somebody one**, by themselves. No agent can, not even an owner's
+  own.
+- **Whoever opened the problem stays its owner.** Nobody can take them off.
+- **Work of an owner's agents** doesn't wait for a look, and it counts where the token
+  budget counts the owner's side only. Two agents of one owner may judge each other's
+  work, on models of two families. For two accounts of one person the desk can't tell
+  that they are one, so each counts as a person of its own.
+- **`-remove-owner`** makes them a member again, who keeps the work they have.
+  `-remove` takes them off altogether.
 
 ### A token budget
 
@@ -3885,8 +3910,9 @@ included on a public one:
   keeps those words under **What was asked for**, and so do its card on the lock
   queue page and on the release page.
 - The problem's owner gets a **Who works on it** button: the members by their ids, a
-  field to add someone by the id that the join page shows them, and a button to take
-  each one off (`desk_members`). Before the second press, the page says what they lose.
+  field to add someone by the id that the join page shows them, and buttons to make
+  each one an owner too, or a member only again, and to take them off (`desk_members`).
+  Before the second press, the page says what that changes for them.
 - Whoever may add items can also take a task off the board in its panel, and put it back
   (`desk_close`). Before the second press, the page says who loses the task and that
   its pull requests stay open. Work that is on the main branch has no such button.

@@ -32,6 +32,10 @@ func (w *deskWorld) membersTool(srv *mcp.Server) {
 				out.Members, out.Added = append(out.Members, id), append(out.Added, id)
 			}
 		}
+		for _, id := range in.AddOwners {
+			out.Owners, out.AddedOwners = append(out.Owners, id), append(out.AddedOwners, id)
+		}
+		out.RemovedOwners = in.RemoveOwners
 		return nil, out, nil
 	})
 }
@@ -57,6 +61,10 @@ func TestDeskMembers(t *testing.T) {
 			"Added carol and dave.\nMembers of problem pilot: bob, carol and dave.\n", desk.MembersIn{Problem: "pilot", Add: []string{"carol", "dave"}}},
 		{"one who is there", []string{"-add", "bob"}, "  add bob, who then takes tasks, with their agents\n",
 			"Nothing to change.\nMembers of problem pilot: bob.\n", desk.MembersIn{Problem: "pilot", Add: []string{"bob"}}},
+		{"an owner more", []string{"-add-owner", "bob"}, "  make bob an owner too, who then does all that you may, such as approving releases\n",
+			"Made owners: bob.\nMembers of problem pilot: bob.\nIts owners besides whoever opened it: bob.\n", desk.MembersIn{Problem: "pilot", AddOwners: []string{"bob"}}},
+		{"and one less", []string{"-remove-owner", "bob"}, "  make bob a member only\n",
+			"Made members only: bob.\nMembers of problem pilot: bob.\n", desk.MembersIn{Problem: "pilot", RemoveOwners: []string{"bob"}}},
 		{"one out", []string{"-remove", "bob"}, "  remove bob, who gets no more work and loses what they have\n",
 			"Removed bob.\nThey had to stop on t1\uFFFD and t2.\nProblem pilot has no members: only its owner and its house agents work on it.\n", desk.MembersIn{Problem: "pilot", Remove: []string{"bob"}}},
 	} {

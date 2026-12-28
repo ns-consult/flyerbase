@@ -51,7 +51,7 @@ func (d *Desk) Close(ctx context.Context, as Client, person, problemID, task str
 	if err != nil {
 		return Closed{}, err
 	}
-	if person != p.owner {
+	if !p.owns(person) {
 		return Closed{}, fmt.Errorf("%w: only the owner of problem %s closes its tasks and opens them again", ErrNotAllowed, p.id)
 	}
 	out := Closed{Problem: p.id, Task: task, Status: "closed"}

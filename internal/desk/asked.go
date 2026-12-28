@@ -85,7 +85,7 @@ func (p problem) heard(n Note) bool {
 	if n.Answers == "" {
 		return n.Agent == "" && !n.Question && n.To == ""
 	}
-	return n.Agent == "" || n.Seat == SeatHouse || n.Holder == p.owner
+	return n.Agent == "" || n.Seat == SeatHouse || p.owns(n.Holder)
 }
 
 // saidOf is what was said on a problem's board about one of its tasks, for

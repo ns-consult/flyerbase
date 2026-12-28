@@ -71,8 +71,8 @@ func (d *Desk) open(ctx context.Context, as Client, person string, p problems.Pr
 		want["owner"], want["lockers"], want["members"] = person, []string{person}, []string{}
 		want["createdAt"] = stamp(d.now())
 	} else {
-		if str(have.Data, "owner") != person {
-			return Opened{}, fmt.Errorf("%w: the name %s is taken by a problem that someone else owns, and only its owner changes it", ErrNotAllowed, p.Metadata.Name)
+		if !problemOf(p.Metadata.Name, have.Data).owns(person) {
+			return Opened{}, fmt.Errorf("%w: the name %s is taken by a problem that someone else owns, and only its owners change it", ErrNotAllowed, p.Metadata.Name)
 		}
 		if was := str(have.Data, "repository"); was != p.Spec.Repository {
 			return Opened{}, fmt.Errorf("problem %s is on %s, and its file says %s: a problem's repository never changes, because its hand-ins are pull requests there; open a problem of another name for another one",
