@@ -36,6 +36,9 @@ spec:
   allowedPaths:
   - DIRECTORY/*.go
   tests:
+    # Only for tests in TypeScript or JavaScript, by node:test: their files are called
+    # NAME.test.ts, and a test in a suite is suite/test.
+    # runner: node
     # Where the checker puts each file in the repository, where it is beside this one, and
     # the sha256 of its bytes in hex, which flyerbase problems pin puts here.
     files:
