@@ -78,15 +78,16 @@ func TestParse(t *testing.T) {
 	if w := worker(c, handinsOnly{}); w.Specs != nil {
 		t.Fatalf("a runner that runs no spec checks writes cards: %+v", w.Specs)
 	}
-	// Two checks at the same time only where each has a pod of its own, and a card for every two pods.
+	// Two checks at the same time only where each has a pod of its own, and a card and a hand-in for every two pods.
 	for _, tc := range []struct {
-		where         string
-		atOnce, cards int
-		want          bool
+		where        string
+		atOnce, each int
+		want         bool
 	}{{"sandbox", 5, 2, true}, {"sandbox", 4, 2, true}, {"sandbox", 2, 1, true}, {"sandbox", 1, 0, false}, {"local", 4, 2, false}} {
 		c.checks.Where, c.checks.AtOnce = tc.where, tc.atOnce
-		if w := worker(c, checker.Local{}); w.Beside != tc.want || w.CardsAtOnce != tc.cards {
-			t.Errorf("-runner %s -sandbox-at-once %d checks beside each other: %t, with %d cards, want %t, with %d", tc.where, tc.atOnce, w.Beside, w.CardsAtOnce, tc.want, tc.cards)
+		if w := worker(c, checker.Local{}); w.Beside != tc.want || w.CardsAtOnce != tc.each || w.HandinsAtOnce != tc.each {
+			t.Errorf("-runner %s -sandbox-at-once %d checks beside each other: %t, with %d cards and %d hand-ins, want %t, with %d of each",
+				tc.where, tc.atOnce, w.Beside, w.CardsAtOnce, w.HandinsAtOnce, tc.want, tc.each)
 		}
 	}
 }

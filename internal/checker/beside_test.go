@@ -209,8 +209,83 @@ func TestBesideCards(t *testing.T) {
 	}
 }
 
-// Tests that an agent brought against a change go with the hand-ins. So they are tried once, and
-// don't wait for the card of another item.
+// Two hand-ins at a time are checked for two tasks, and the next one that waits has its turn once
+// either is through. One for a task that it is on already waits for what comes of that. Told to
+// stop, it goes on with both.
+func TestBesideHandins(t *testing.T) {
+	w, _ := cardsWorld(t)
+	w.tracked()
+	bodies := map[string]string{"t1": specBody("t1", sha(holdoutBody("t1")))}
+	for i, task := range []string{"t3", "t4"} {
+		bodies[task] = specBody(task, "")
+		w.write(olivia, create("tasks/"+task, map[string]any{"problem": "p1", "title": "Double, once more", "contentHash": sha(task),
+			"status": "open", "createdAt": w.stamp(6 + i)}))
+		w.spec(task, "s"+task, bodies[task])
+		w.lock(task, "s"+task, bodies[task])
+	}
+	handins := map[string]string{} // by the commit handed in
+	for i, task := range []string{"t1", "t1", "t3", "t4"} {
+		id := fmt.Sprintf("h%d", i+1)
+		handins[pullRequest(t, w.remote, i+1, rightDouble)] = id
+		w.handin(alice, id, task, bodies[task], pr(i+1), 10+i)
+	}
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	var mu sync.Mutex
+	var began []string
+	has := func(id string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Contains(began, id)
+	}
+	now, most := 0, 0
+	w.runner.before = func(j Job) error {
+		id := handins[j.Head]
+		mu.Lock()
+		began = append(began, id)
+		now++
+		most = max(most, now)
+		mu.Unlock()
+		switch id {
+		case "h1": // h2 came before h4, but is for the same task as this one
+			soon(t, "h3 is through, and h4 is being checked beside h1", func() bool { return has("h4") })
+			if has("h2") {
+				t.Error("two hand-ins for one task are being checked at the same time")
+			}
+			soon(t, "the live feed has both", func() bool {
+				_, all := w.checks()
+				return strings.Contains(all, "t1 hand-in ") && strings.Contains(all, "t4 hand-in ")
+			})
+		case "h3":
+			soon(t, "h1 is being checked beside h3", func() bool { return has("h1") })
+		case "h4":
+			soon(t, "h1 is through, and h2 is being checked beside h4", func() bool { return has("h2") })
+			stop()
+		}
+		return nil
+	}
+	w.runner.after = func(Result) {
+		mu.Lock()
+		defer mu.Unlock()
+		now--
+	}
+	w.worker.Beside, w.worker.HandinsAtOnce, w.worker.Grace = true, 2, time.Minute
+	w.worker.Run(ctx, 10*time.Millisecond)
+	if n := w.runner.count(); n != 4 || most != 2 {
+		t.Errorf("it checked %d hand-ins (%q), up to %d at the same time, want 4, and 2", n, began, most)
+	}
+	for _, id := range handins {
+		if !w.has("verdicts/" + id) {
+			t.Errorf("%s has no verdict", id)
+		}
+	}
+	if got := w.on(); got != "" {
+		t.Errorf("once it is through with all, the live feed has it on %q", got)
+	}
+}
+
+// Tests that an agent brought against a change are tried once, and don't wait for the card of
+// another item. Nor do they wait for a hand-in, or a hand-in for them.
 func TestBesideObjections(t *testing.T) {
 	w, s := readWorld(t)
 	w.work(3, "calc/double.go", fakeDouble)
@@ -218,9 +293,16 @@ func TestBesideObjections(t *testing.T) {
 	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
 	defer stop()
 	specs := []string{w.objects("ht3", "t3", largeTest), "", "s2"}
+	pullRequest(t, w.remote, 1, rightDouble)
+	w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 70)
+	w.runner.before = func(Job) error {
+		soon(t, "a card for the tests, while the hand-in is being checked", func() bool { return s.count() > 0 })
+		return nil
+	}
 	s.check = func(j SpecJob) (*problems.Card, error) {
 		switch j.Spec.Metadata.Name {
 		case "t3":
+			soon(t, "a verdict for the hand-in, while the card is being made", func() bool { return w.has("verdicts/h1") })
 			time.Sleep(300 * time.Millisecond) // whoever makes the cards has nothing else to do
 			w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
 		case "t2":

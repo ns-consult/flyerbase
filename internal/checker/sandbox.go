@@ -165,7 +165,8 @@ type Sandbox struct {
 	// 1 by default.
 	AtOnce int
 
-	kept kept
+	kept  kept
+	packs packs
 	// places are those of the pods at work, and builds that of the one that compiles a
 	// base: what comes of that may be all that the next check needs.
 	places, builds line
@@ -205,7 +206,7 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	pack, err := packCommit(ctx, firstOf(s.Git, "git"), j.Repo, r.Base)
+	pack, err := s.packs.of(ctx, firstOf(s.Git, "git"), j.Repo, r.Base)
 	if err != nil {
 		return Result{}, err
 	}
@@ -561,7 +562,7 @@ func (s *Sandbox) specBase(ctx context.Context, j SpecJob) (specBase, error) {
 		return specBase{}, err
 	}
 	b := specBase{commit: r.Base, turn: s.turnOf(j)}
-	if b.pack, err = packCommit(ctx, firstOf(s.Git, "git"), j.Repo, r.Base); err != nil {
+	if b.pack, err = s.packs.of(ctx, firstOf(s.Git, "git"), j.Repo, r.Base); err != nil {
 		return specBase{}, err
 	}
 	if b.files, b.spec, err = filesOf(dirSpec, j.Spec.File, j.Spec.Dir, lockedSources(j.Spec.Spec.Tests.Files)); err != nil {
@@ -887,6 +888,29 @@ func (r response) err(status string) error {
 		return fmt.Errorf("the check executor: %s", status)
 	}
 	return fmt.Errorf("the check executor: %s: %s", status, r.Error)
+}
+
+// packs has the pack of the base that a check began on last. A repository can have one of tens
+// of MB, and checks at the same time are mostly on the same base, so they share it.
+type packs struct {
+	mu     sync.Mutex
+	commit string
+	pack   []byte
+}
+
+// of is packCommit, but for a commit whose pack is there already. Nobody may change what it
+// returns.
+func (p *packs) of(ctx context.Context, git, repo, commit string) ([]byte, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.commit != commit {
+		pack, err := packCommit(ctx, git, repo, commit)
+		if err != nil {
+			return nil, err
+		}
+		p.commit, p.pack = commit, slices.Clip(pack)
+	}
+	return p.pack, nil
 }
 
 // packCommit packs commit with its tree and everything in it, and nothing
