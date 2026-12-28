@@ -22,6 +22,8 @@ import (
 
 const tasksUsage = `usage: flyerbase tasks [flags] list [queue]
        flyerbase tasks [flags] show <queue> <id>
+       flyerbase tasks [flags] delete <queue> <id>
+       flyerbase tasks [flags] delete <queue> -all
 
   list               print each queue that has tasks: how many wait and since when,
                      how many are in progress and how many are planned, when the
@@ -30,6 +32,10 @@ const tasksUsage = `usage: flyerbase tasks [flags] list [queue]
                      and when it is due if it is planned. What is in them isn't shown
   show <queue> <id>  print one task with what is in it. Put -- before an id that
                      begins with -
+  delete <queue> <id>  take a task out of the queue, wherever it is on its way. An
+                     attempt that runs isn't stopped, but the function doesn't get
+                     the task again
+  delete <queue> -all  take all tasks out that are in the queue now
 
 Looking changes nothing: no task is delivered, delayed or taken away by it.
 Flags: -nats URL -project P -env E -json
@@ -60,9 +66,10 @@ type tasksAsked struct {
 	queue, id string
 	limit     int
 	asJSON    bool
+	all       bool // delete all that are in the queue
 }
 
-// tasksCmd shows an environment's task queues.
+// tasksCmd shows an environment's task queues, and takes tasks out of them.
 func tasksCmd(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("tasks", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -72,6 +79,7 @@ func tasksCmd(args []string, stdout, stderr io.Writer) error {
 	env := fs.String("env", "dev", "environment")
 	asJSON := fs.Bool("json", false, "print JSON")
 	limit := fs.Int("limit", 100, "how many tasks list prints at most")
+	all := fs.Bool("all", false, "delete all tasks of the queue")
 	var pos []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
@@ -92,26 +100,43 @@ func tasksCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	limited := false
 	fs.Visit(func(f *flag.Flag) { limited = limited || f.Name == "limit" })
-	list, show := len(pos) > 0 && pos[0] == "list", len(pos) > 0 && pos[0] == "show"
-	if !list && !show || list && len(pos) > 2 || show && len(pos) != 3 {
+	command := ""
+	if len(pos) > 0 {
+		command = pos[0]
+	}
+	fits := false
+	switch command {
+	case "list":
+		fits = len(pos) <= 2
+	case "show":
+		fits = len(pos) == 3
+	case "delete":
+		if len(pos) == 3 && *all {
+			return errors.New("delete takes an id or -all, not both")
+		}
+		fits = len(pos) == 3 || len(pos) == 2 && *all
+	}
+	if !fits {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
 	}
-	a := tasksAsked{command: pos[0], limit: *limit, asJSON: *asJSON}
+	a := tasksAsked{command: command, limit: *limit, asJSON: *asJSON, all: *all}
 	if len(pos) > 1 {
 		a.queue = pos[1]
 		if err := tasks.ValidQueue(a.queue); err != nil {
 			return err
 		}
 	}
-	if show {
+	if len(pos) > 2 {
 		if a.id = pos[2]; a.id == "" {
 			return errors.New("the id is empty")
 		}
 	}
 	switch {
-	case limited && (show || a.queue == ""):
+	case limited && (command != "list" || a.queue == ""):
 		return errors.New("-limit is for list with a queue")
+	case *all && command != "delete":
+		return errors.New("-all is for delete")
 	case *limit < 1:
 		return fmt.Errorf("-limit %d: want 1 or more", *limit)
 	}
@@ -124,7 +149,7 @@ func tasksCmd(args []string, stdout, stderr io.Writer) error {
 	return a.look(*natsURL, stdout, stderr)
 }
 
-// look connects, and prints what was asked for.
+// look connects, does what was asked for and prints it.
 func (a tasksAsked) look(natsURL string, stdout, stderr io.Writer) error {
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer stop()
@@ -132,7 +157,8 @@ func (a tasksAsked) look(natsURL string, stdout, stderr io.Writer) error {
 	defer cancel(nil)
 	nc, err := natsconn.Connect(natsURL, nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
 		// Nobody answers a request that the server refuses: this is all that is heard of it.
-		if errors.Is(err, nats.ErrPermissionViolation) {
+		// delete can do without the advisories.
+		if errors.Is(err, nats.ErrPermissionViolation) && !strings.Contains(err.Error(), tasks.Advisories) {
 			cancel(err)
 		}
 	}))
@@ -161,6 +187,8 @@ func (a tasksAsked) look(natsURL string, stdout, stderr io.Writer) error {
 		switch {
 		case a.command == "show":
 			err = a.show(ctx, l, &out)
+		case a.command == "delete":
+			err = a.delete(ctx, l, &out, &notes)
 		case a.queue != "":
 			err = a.tasks(ctx, l, &out, &notes)
 		default:
@@ -173,6 +201,9 @@ func (a tasksAsked) look(natsURL string, stdout, stderr io.Writer) error {
 	if err != nil {
 		if refused := context.Cause(ctx); refused != nil {
 			err = refused
+		}
+		if part := (*partlyError)(nil); errors.As(err, &part) {
+			return fmt.Errorf("%w. %d of the tasks are deleted all the same", natsError(part.err), part.deleted)
 		}
 		return natsError(err)
 	}
@@ -189,6 +220,16 @@ func (a tasksAsked) look(natsURL string, stdout, stderr io.Writer) error {
 type notThereError struct{ what string }
 
 func (e *notThereError) Error() string { return e.what + " isn't there" }
+
+// partlyError says that something failed when some tasks were gone already.
+type partlyError struct {
+	err     error
+	deleted int
+}
+
+func (e *partlyError) Error() string { return e.err.Error() }
+
+func (e *partlyError) Unwrap() error { return e.err }
 
 // taskTime is how a time is printed, with "" for none.
 func taskTime(t time.Time) string {
@@ -314,6 +355,56 @@ func (a tasksAsked) show(ctx context.Context, l *tasks.Look, w io.Writer) error 
 		if err := dataPrint(w, ev.Data, "  "); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (a tasksAsked) delete(ctx context.Context, l *tasks.Look, w, notes io.Writer) error {
+	var q tasks.Queue
+	var gone []tasks.Stored
+	var err error
+	if a.all {
+		q, gone, err = l.DeleteAll(ctx, a.queue)
+	} else {
+		q, gone, err = l.Delete(ctx, a.queue, a.id)
+	}
+	switch {
+	case err != nil && len(gone) > 0:
+		if refused := context.Cause(ctx); refused != nil {
+			err = refused
+		}
+		return &partlyError{err, len(gone)}
+	case err != nil:
+		return err
+	case len(gone) == 0 && q.Total() == 0 && q.Function == "":
+		return &notThereError{"the queue " + a.queue}
+	case len(gone) == 0 && !a.all:
+		return &notThereError{"the task " + onOneLine(a.id) + " in the queue " + a.queue}
+	}
+	if a.asJSON {
+		type deletedJSON struct {
+			ID    string      `json:"id"`
+			State tasks.State `json:"state"`
+		}
+		out := make([]deletedJSON, len(gone))
+		for i, t := range gone {
+			out[i] = deletedJSON{t.ID, t.State}
+		}
+		return dataPrint(w, struct {
+			Queue   string        `json:"queue"`
+			Deleted []deletedJSON `json:"deleted"`
+		}{a.queue, out}, "")
+	}
+	for _, t := range gone {
+		if !a.all {
+			_, _ = fmt.Fprintf(w, "%s\tdeleted\n", onOneLine(t.ID))
+		}
+		if t.State == tasks.InProgress {
+			_, _ = fmt.Fprintf(notes, "flyerbase tasks: %s was given to %s before, which may still be working on it\n", onOneLine(t.ID), onOneLine(q.Function))
+		}
+	}
+	if a.all {
+		_, _ = fmt.Fprintf(w, "%s\t%d deleted\n", a.queue, len(gone))
 	}
 	return nil
 }
