@@ -36,13 +36,16 @@ permit (
 )
 when {
   principal.emailVerified && principal.roles.contains("problem-owner") &&
-  resource.owner == principal && !(resource has owners)
+  resource.owner == principal && !(resource has owners) && !(resource has productOwners)
 };
 
 // A problem may have more owners than whoever opened it (issue #337): owners are people
 // that one of its owners made one too, who may do all that the owner may. Each is also
 // a member and a locker, so what those read, they read. Nobody opens a problem with
 // some, and nobody replaces or removes the one who opened it.
+//
+// A product owner is a member who adds items to the problem as well (issue #1092,
+// tasks.cedar), and may do nothing else that members can't.
 //
 // An owner edits who takes part, the lease and attempt limits, the token
 // budget and how often it renews, whether its rules lock tests without a person,
@@ -65,7 +68,7 @@ forbid (
 )
 unless {
   context has updateMask &&
-  ["title", "description", "members", "owners", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer", "budgetCounts",
+  ["title", "description", "members", "owners", "productOwners", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer", "budgetCounts",
    "lockAfterAttacks", "closeGaps", "branch", "holdMembers", "epics", "visibility"]
     .containsAll(context.updateMask)
 };

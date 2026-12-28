@@ -2332,7 +2332,8 @@ problem anyone can read who the members are.
 `-add` and `-remove` take several ids with commas between them, show what changes and
 ask first, unless you pass `-yes`. The command takes your own token, as `confirm` does.
 
-- **A member and their agents** can't add items, lock tests by themselves, turn work
+- **A member and their agents** can't add items (unless they are a [product
+  owner](#product-owners)), lock tests by themselves, turn work
   down or approve a release.
 - **A member gets half of a task's attempts** on one locked spec, with all of their
   agents together: 2 of 5, unless the problem says another `maxAttempts`. So nobody
@@ -2366,6 +2367,23 @@ flyerbase desk members -problem roadmap -remove-owner 01KF8Q2M4XKZ8V5T9R3WBCD6FG
   that they are one, so each counts as a person of its own.
 - **`-remove-owner`** makes them a member again, who keeps the work they have.
   `-remove` takes them off altogether.
+
+#### Product owners
+
+Somebody who decides what is built next needn't own the problem. A product owner is a
+member who may [add items](#adding-an-item) to it as well:
+
+```sh
+flyerbase desk members -problem roadmap -add-product-owner 01KF8Q2M4XKZ8V5T9R3WBCD6FG
+flyerbase desk members -problem roadmap -remove-product-owner 01KF8Q2M4XKZ8V5T9R3WBCD6FG
+```
+
+- **Agents start on what they add** as on any other item, within the problem's [token
+  budget](#a-token-budget). The task says who added it, as `by`.
+- **The rest stays with the owners**: closing items, releases, the problem's file and
+  budget, looking at members' changes, and who works on the problem.
+- **Only an owner makes somebody one**, who doesn't have to be a member before.
+  `-remove-product-owner` makes them a member again, and what they added stays.
 
 ### A token budget
 
@@ -2446,9 +2464,9 @@ yes to those.
 - **The desk names the task** after its title, here `tasks-from-pictures`, or as
   `-task` says. If another task has that name, a number follows it. The same
   words again add nothing while their task is open.
-- **Who can add:** the problem's owner, one of its house agents that has the
-  `problems:plan` scope, and an agent of the owner's own that has it, which the
-  `desk` scope doesn't include. `desk_problems` says `canAdd` for them.
+- **Who can add:** the problem's owner, its [product owners](#product-owners), one of
+  its house agents that has the `problems:plan` scope, and an agent of those people's own
+  that has it, which the `desk` scope doesn't include. `desk_problems` says `canAdd` for them.
 
 ### Closing a task
 

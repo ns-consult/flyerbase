@@ -36,6 +36,7 @@ func (w *deskWorld) membersTool(srv *mcp.Server) {
 			out.Owners, out.AddedOwners = append(out.Owners, id), append(out.AddedOwners, id)
 		}
 		out.RemovedOwners = in.RemoveOwners
+		out.ProductOwners, out.AddedProductOwners, out.RemovedProductOwners = in.AddProductOwners, in.AddProductOwners, in.RemoveProductOwners
 		return nil, out, nil
 	})
 }
@@ -65,6 +66,10 @@ func TestDeskMembers(t *testing.T) {
 			"Made owners: bob.\nMembers of problem pilot: bob.\nIts owners besides whoever opened it: bob.\n", desk.MembersIn{Problem: "pilot", AddOwners: []string{"bob"}}},
 		{"and one less", []string{"-remove-owner", "bob"}, "  make bob a member only\n",
 			"Made members only: bob.\nMembers of problem pilot: bob.\n", desk.MembersIn{Problem: "pilot", RemoveOwners: []string{"bob"}}},
+		{"a product owner", []string{"-add-product-owner", "bob"}, "  make bob a product owner, who then takes tasks and adds items\n",
+			"Made product owners: bob.\nMembers of problem pilot: bob.\nIts product owners: bob.\n", desk.MembersIn{Problem: "pilot", AddProductOwners: []string{"bob"}}},
+		{"and none", []string{"-remove-product-owner", "bob"}, "  bob adds no more items, and stays a member\n",
+			"No product owners any more: bob.\nMembers of problem pilot: bob.\n", desk.MembersIn{Problem: "pilot", RemoveProductOwners: []string{"bob"}}},
 		{"one out", []string{"-remove", "bob"}, "  remove bob, who gets no more work and loses what they have\n",
 			"Removed bob.\nThey had to stop on t1\uFFFD and t2.\nProblem pilot has no members: only its owner and its house agents work on it.\n", desk.MembersIn{Problem: "pilot", Remove: []string{"bob"}}},
 	} {

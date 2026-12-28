@@ -379,8 +379,10 @@ type problem struct {
 	id string
 	// owner is who opened it, and owners are the people whom one of its owners made one
 	// too. Ask owns, which knows them all.
-	owner                  string
-	owners                 []string
+	owner  string
+	owners []string
+	// productOwners are the members who may add items besides its owners.
+	productOwners          []string
 	members, lockers       []string
 	houseAgents            []string
 	maxLeases, maxAttempts int
@@ -441,7 +443,7 @@ func (p problem) triesFor(c Caller) int {
 }
 
 func problemOf(id string, m map[string]any) problem {
-	p := problem{id: id, owner: str(m, "owner"), owners: strs(m, "owners"), members: strs(m, "members"), lockers: strs(m, "lockers"),
+	p := problem{id: id, owner: str(m, "owner"), owners: strs(m, "owners"), productOwners: strs(m, "productOwners"), members: strs(m, "members"), lockers: strs(m, "lockers"),
 		houseAgents: strs(m, "houseAgents"), maxLeases: DefaultMaxLeases, maxAttempts: DefaultMaxAttempts, branch: branchOf(m)}
 	if n, ok := m["maxLeases"].(float64); ok && n >= 1 {
 		p.maxLeases = int(n)
@@ -482,11 +484,11 @@ func (p problem) works(c Caller) bool {
 }
 
 // plans says whether c, who has the scope for it if they are an agent, may add
-// to the problem's tasks, as the rules have it: its owner, by themselves or
-// with an agent, and its house agents.
+// to the problem's tasks, as the rules have it: its owners and its product owners, by
+// themselves or with an agent, and its house agents.
 func (p problem) plans(c Caller) bool {
 	if c.Person != "" {
-		return p.owns(c.Person)
+		return p.owns(c.Person) || slices.Contains(p.productOwners, c.Person)
 	}
 	return c.Agent != "" && slices.Contains(p.houseAgents, c.Agent)
 }

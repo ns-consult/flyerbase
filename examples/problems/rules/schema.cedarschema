@@ -35,6 +35,7 @@ entity Collection;
 entity Problem in [Collection] = {
   owner: User,                 // who opened it, for good
   owners?: Set<User>,          // people who may do what the owner may, each a member and a locker too
+  productOwners?: Set<User>,   // members who add items to it too
   title: String,
   members: Set<User>,          // people who may contribute
   lockers: Set<User>,          // people who may lock specs
@@ -58,6 +59,7 @@ entity Task in [Collection] = {
   status: String,              // "open" | "done" | "closed"
   released?: String,           // the main branch's commit that a release took its work there with
   lead?: Agent,                // the lead agent that planned it, if one did
+  by?: User,                   // the person who added it, or whose agent did
   partOf?: Task,               // the item that it is a part of, if that was too big for one change
   after?: Set<Task>,           // the other parts of it that have to be there first
 };

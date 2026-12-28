@@ -92,7 +92,7 @@ function canSay() {
 // problem's owner may, and the person whom the agent works for.
 function mayTell(holder) {
   const p = problems.find((x) => x.id === problem);
-  return canSay() && (!!p.canAdd || (!!holder && holder === viewer()));
+  return canSay() && (!!p.owns || (!!holder && holder === viewer()));
 }
 
 // closeAsk closes a question without an answer.

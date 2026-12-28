@@ -83,6 +83,9 @@ func (d *Desk) add(ctx context.Context, as Client, c Caller, p problem, name str
 		if c.Agent != "" {
 			data["lead"] = c.Agent
 		}
+		if c.Person != "" {
+			data["by"] = c.Person
+		}
 		res, err := as.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: data})
 		if of, v := conflict(err); of == path {
 			at = v // added a moment ago, before the projection showed it
@@ -126,5 +129,5 @@ func (d *Desk) added(ctx context.Context, t dataapi.Doc, p problem, name string,
 
 // mayNotAdd refuses to add what c has no right to add.
 func mayNotAdd(c Caller, what string) error {
-	return fmt.Errorf("%w: %s can't add %s: its owner adds tasks, and so do its house agents and the owner's own agents that have the problems:plan scope", ErrNotAllowed, c, what)
+	return fmt.Errorf("%w: %s can't add %s: its owner adds tasks, and so do its product owners, its house agents, and those people's own agents that have the problems:plan scope", ErrNotAllowed, c, what)
 }

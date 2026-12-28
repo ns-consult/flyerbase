@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 )
 
 // membersAs names p1's members as a person.
@@ -153,6 +154,64 @@ func TestOwners(t *testing.T) {
 	}
 	if _, err := w.ownersAs("olivia", []string{"carol@example.com"}, nil); err == nil || !strings.Contains(err.Error(), "is no person's id") {
 		t.Errorf("an owner by email: %v", err)
+	}
+}
+
+// A product owner is a member who adds items, and does nothing else that members can't.
+func TestProductOwners(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	change := func(in MembersIn) Membership {
+		t.Helper()
+		in.Problem = "p1"
+		got, err := w.desk.Members(ctx, as(w.url, asOlivia), "olivia", in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkSchema(t, "problems", w.written("problems/p1").Data)
+		return got
+	}
+	carol, asCarol := Caller{Person: "carol"}, caller.Claims{Sub: "carol"}
+	if _, err := w.add(asCarol, carol, "c0", half); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("carol adds before she may: %v", err)
+	}
+	got := change(MembersIn{AddProductOwners: []string{"carol", "olivia", "bob"}})
+	if want := (Membership{Problem: "p1", Owner: "olivia", ProductOwners: []string{"carol", "bob"}, Members: []string{"alice", "bob", "carol"},
+		AddedProductOwners: []string{"carol", "bob"}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v, want %+v", got, want)
+	}
+	if a, err := w.add(asCarol, carol, "c1", half); err != nil || !a.New {
+		t.Fatalf("carol adds: %+v, %v", a, err)
+	}
+	if by := w.get("tasks/c1")["by"]; by != "carol" {
+		t.Errorf("added by %v", by)
+	}
+	// Whatever the desk thinks, the rules let her do no more.
+	for name, b := range map[string]dataapi.BatchWrite{
+		"closes it":                   {Op: "update", Path: "tasks/c1", Data: map[string]any{"status": "closed"}, UpdateMask: []string{"status"}},
+		"makes herself an owner":      {Op: "update", Path: "problems/p1", Data: map[string]any{"owners": []any{"carol"}}, UpdateMask: []string{"owners"}},
+		"names another product owner": {Op: "update", Path: "problems/p1", Data: map[string]any{"productOwners": []any{"carol", "dave"}}, UpdateMask: []string{"productOwners"}},
+	} {
+		if _, err := as(w.url, asCarol).Commit(ctx, b); status(err) != 403 {
+			t.Errorf("carol %s: %v", name, err)
+		}
+	}
+	if _, err := w.desk.Members(ctx, as(w.url, asCarol), "carol", MembersIn{Problem: "p1", Add: []string{"dave"}}); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("carol names members: %v", err)
+	}
+
+	// Bob owns the problem now, which is more. Carol is a member only, and then off.
+	got = change(MembersIn{AddOwners: []string{"bob"}, RemoveProductOwners: []string{"carol"}})
+	if want := (Membership{Problem: "p1", Owner: "olivia", Owners: []string{"bob"}, Members: []string{"alice", "bob", "carol"},
+		AddedOwners: []string{"bob"}, RemovedProductOwners: []string{"carol"}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v, want %+v", got, want)
+	}
+	if _, err := w.add(asCarol, carol, "c2", half); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("carol adds as a member: %v", err)
+	}
+	change(MembersIn{AddProductOwners: []string{"carol"}})
+	if got = change(MembersIn{Remove: []string{"carol"}}); got.ProductOwners != nil || !slices.Equal(got.Removed, []string{"carol"}) {
+		t.Errorf("carol is off: %+v", got)
 	}
 }
 

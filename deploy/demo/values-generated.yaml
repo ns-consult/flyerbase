@@ -2152,13 +2152,16 @@ rules:
       )
       when {
         principal.emailVerified && principal.roles.contains("problem-owner") &&
-        resource.owner == principal && !(resource has owners)
+        resource.owner == principal && !(resource has owners) && !(resource has productOwners)
       };
 
       // A problem may have more owners than whoever opened it (issue #337): owners are people
       // that one of its owners made one too, who may do all that the owner may. Each is also
       // a member and a locker, so what those read, they read. Nobody opens a problem with
       // some, and nobody replaces or removes the one who opened it.
+      //
+      // A product owner is a member who adds items to the problem as well (issue #1092,
+      // tasks.cedar), and may do nothing else that members can't.
       //
       // An owner edits who takes part, the lease and attempt limits, the token
       // budget and how often it renews, whether its rules lock tests without a person,
@@ -2181,7 +2184,7 @@ rules:
       )
       unless {
         context has updateMask &&
-        ["title", "description", "members", "owners", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer", "budgetCounts",
+        ["title", "description", "members", "owners", "productOwners", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "budgetPer", "budgetCounts",
          "lockAfterAttacks", "closeGaps", "branch", "holdMembers", "epics", "visibility"]
           .containsAll(context.updateMask)
       };
@@ -2836,6 +2839,7 @@ rules:
         members: Set<User>,
         owner: User,
         owners?: Set<User>,
+        productOwners?: Set<User>,
         title: String,
         visibility?: String
       };
@@ -2924,6 +2928,7 @@ rules:
 
       entity Task in Collection {
         after?: Set<Task>,
+        by?: User,
         contentHash: String,
         lead?: Agent,
         partOf?: Task,
@@ -3393,7 +3398,33 @@ rules:
         resource.status == "open"
       };
 
-      // A lead agent plans tasks: for the owner, or as a house agent. It names
+      // A product owner adds items too, in their own name (issue #1092). Renaming and closing
+      // them stays with the owners.
+      @id("task-create-product-owner")
+      permit (
+        principal is User,
+        action == Action::"create",
+        resource is Task
+      )
+      when {
+        resource.problem has productOwners && resource.problem.productOwners.contains(principal) &&
+        resource has by && resource.by == principal && resource.status == "open"
+      };
+
+      // Nobody says that somebody else added an item. An agent names its person, for whom the
+      // rule is checked as well.
+      @id("task-by")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Task
+      )
+      when {
+        resource has by &&
+        !((principal is User && resource.by == principal) || (principal is Agent && principal has onBehalfOf))
+      };
+
+      // A lead agent plans tasks: for an owner or a product owner, or as a house agent. It names
       // itself as the task's lead, so it can't be the lock assistant that
       // attacks the task's specs.
       @id("agent-plan-task")
