@@ -230,7 +230,10 @@ write always wins.
 between Firestore and the live projection, and reports the paths that differ
 ([parity](../migrate/firebase-bridge/README.md#parity)). It skips documents
 changed inside the bridge's lag window and reads every difference again after
-it, so writes in flight are not reported. Do not go further until it has reported zero for several days of real traffic.
+it, so writes in flight are not reported. It looks through both databases, so it also
+finds documents that only one of them has, below deleted parents too. A report that is
+not `complete` could not list everything and proves nothing about the rest. Do not go
+further until it has reported zero, and complete, for several days of real traffic.
 
 **Rules.** Translate Security Rules to Cedar by hand, collection by
 collection ([rules](rules.md), with a worked Storage example in

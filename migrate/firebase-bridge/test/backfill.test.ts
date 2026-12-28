@@ -25,11 +25,12 @@ describe("firestoreSource", () => {
     const fs = {
       listCollections: async () => [{ path: "zeta" }, { path: "posts" }],
       doc: (p: string) => ({ listCollections: async () => [{ path: `${p}/comments` }] }),
-      collection: () => ({ orderBy: (f: never) => (assert.equal(f, "__name__"), q()) }),
+      collection: () => ({ orderBy: (f: never) => (assert.equal(f, "__name__"), q()), listDocuments: async () => [{ id: "a" }, { id: "gone" }] }),
     } as unknown as FirestoreLike;
     const src = firestoreSource(fs, "__name__");
     assert.deepEqual(await src.collections(), ["posts", "zeta"]);
     assert.deepEqual(await src.collections("posts/a"), ["posts/a/comments"]);
+    assert.deepEqual(await src.ids("posts"), ["a", "gone"]);
     assert.deepEqual((await src.page("posts", undefined, 2)).map((d) => d.path), ["posts/a", "posts/b"]);
     assert.deepEqual((await src.page("posts", "b", 2)).map((d) => d.path), ["posts/c"]);
     assert.deepEqual(calls, ["limit 2", "after b", "limit 2"]);

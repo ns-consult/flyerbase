@@ -61,6 +61,7 @@ type ParityCounts = {
   content_differs: Long,
 };
 type ParityDifference = { path: String, kind: String };
+type ParityUnlisted = { side: String, path: String, error: String };
 entity MirrorParity in [Collection] = {
   name?: String,
   startedAt?: String,
@@ -70,6 +71,8 @@ entity MirrorParity in [Collection] = {
   collections?: Set<ParityCounts>,
   differences?: Set<ParityDifference>,
   truncated?: Bool,
+  complete?: Bool,
+  unlisted?: Set<ParityUnlisted>,
 };
 
 type RequestContext = {

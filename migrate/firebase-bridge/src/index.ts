@@ -11,3 +11,4 @@ export * from "./reverse-server.js";
 export * from "./storage.js";
 export * from "./urls.js";
 export * from "./groups.js";
+export * from "./inventory.js";

@@ -6,7 +6,8 @@
 import type { Data, Flyerbase } from "@flyerbase/web";
 import { timestampString, toFlyerbase, type TimestampLike } from "./firestore.js";
 import { hashData } from "./mirror.js";
-import type { Source, SourceDoc } from "./backfill.js";
+import { childCollections, isBridgeCollection, pool, type Source, type SourceDoc } from "./backfill.js";
+import { flyerbaseInventory } from "./inventory.js";
 
 /** How a path differs. */
 export type DiffKind = "missing_in_flyerbase" | "missing_in_firestore" | "content_differs";
@@ -43,7 +44,24 @@ export interface ParityReport {
   differences: Difference[];
   /** True when there were more differences than maxPaths. */
   truncated: boolean;
+  /**
+   * False when a part of either side could not be listed, so that there may
+   * be collections and documents this report says nothing about.
+   */
+  complete: boolean;
+  /** What could not be listed, up to maxUnlisted. */
+  unlisted: Unlisted[];
 }
+
+/** A part of one side's inventory that could not be listed. */
+export interface Unlisted {
+  side: "firestore" | "flyerbase";
+  /** The collection whose documents or subcollections are not known; "" for the root collections. */
+  path: string;
+  error: string;
+}
+
+const maxUnlisted = 100;
 
 /** A source that can also read one document, for the confirm pass. */
 export interface ParitySource extends Source {
@@ -56,7 +74,7 @@ export interface ParityOptions {
   db: Flyerbase;
   /** Names the run; the report is stored at _mirror_parity/{name}. */
   name: string;
-  /** Collections to compare; default every root collection in Firestore. */
+  /** Collections to compare; default every root collection of either side. */
   collections?: string[];
   /** Also compare each document's subcollections. Default true. */
   subcollections?: boolean;
@@ -68,6 +86,8 @@ export interface ParityOptions {
   lagSeconds?: number;
   /** Documents per page on each side. Default 300 (at most 1000 for Flyerbase). */
   pageSize?: number;
+  /** Requests in flight while listing subcollections. Default 8. */
+  concurrency?: number;
   /** Paths kept in the report. Default 1000. */
   maxPaths?: number;
   /** Store the report at _mirror_parity/{name}. Default true. */
@@ -116,8 +136,9 @@ function diff(src: SourceDoc | undefined, fbHash: string | undefined): DiffKind 
  * again on both sides after the lag window, and only those still differing
  * are reported.
  *
- * A subcollection that exists only in Flyerbase is not found, since the
- * Data API does not list collections.
+ * Collections are listed on both sides, below missing documents too, so one
+ * that only one side has is compared as well. If a listing fails, the report
+ * says what is not covered; a failure to read documents fails the run.
  */
 export async function parity(opts: ParityOptions): Promise<ParityReport> {
   const now = opts.now ?? Date.now;
@@ -130,7 +151,27 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
 
   const counts: Record<string, CollectionCounts> = {};
   const candidates: Difference[] = [];
-  const stack = [...(opts.collections ?? (await opts.source.collections()))].reverse();
+  const concurrency = Math.max(1, opts.concurrency ?? 8);
+  const target = flyerbaseInventory(opts.db);
+  const unlisted: Unlisted[] = [];
+  let complete = true;
+  const list = async (side: Unlisted["side"], path: string, fn: () => Promise<string[]>): Promise<string[]> => {
+    try {
+      return await fn();
+    } catch (e) {
+      complete = false;
+      if (unlisted.length < maxUnlisted) unlisted.push({ side, path, error: String(e) });
+      return [];
+    }
+  };
+  /** The union of both sides, in Firestore's order first. */
+  const both = async (path: string, firestore: () => Promise<string[]>, flyerbase: () => Promise<string[]>) => {
+    const [a, b] = await Promise.all([list("firestore", path, firestore), list("flyerbase", path, flyerbase)]);
+    return [...new Set([...a, ...b])];
+  };
+  const roots = async () =>
+    (await both("", () => opts.source.collections(), () => target.collections())).filter((c) => !isBridgeCollection(c));
+  const stack = [...(opts.collections ?? (await roots()))].reverse();
   const seen = new Set<string>();
   while (stack.length > 0) {
     const coll = stack.pop()!;
@@ -139,7 +180,7 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
     const c = (counts[coll] = zero());
     const fb = await flyerbaseHashes(opts.db, coll, Math.min(pageSize, 1000));
     c.flyerbase = fb.size;
-    const children: string[] = [];
+    const held = [...fb.keys()];
     const cutoff = now() - lagMs;
     let after: string | undefined;
     for (;;) {
@@ -157,12 +198,25 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
         if (k) candidates.push({ path: d.path, kind: k });
         else c.matched++;
       }
-      if (sub) for (const d of docs) children.push(...(await opts.source.collections(d.path)));
       if (docs.length < pageSize) break;
       after = docs[docs.length - 1].path.slice(coll.length + 1);
     }
     for (const id of fb.keys()) candidates.push({ path: `${coll}/${id}`, kind: "missing_in_firestore" });
-    for (const ch of children.reverse()) stack.push(ch);
+    if (sub) {
+      const children = await both(
+        coll,
+        () => childCollections(opts.source, coll, concurrency),
+        async () => {
+          const ids = [...held, ...(await target.missing(coll))];
+          const found: string[][] = [];
+          await pool([...ids.keys()], concurrency, async (i) => {
+            found[i] = await target.collections(`${coll}/${ids[i]}`);
+          });
+          return found.flat();
+        },
+      );
+      for (const ch of children.reverse()) stack.push(ch);
+    }
   }
 
   // The confirm pass: a write the bridge had not applied yet, or a delete,
@@ -200,6 +254,8 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
     collections: counts,
     differences,
     truncated: total > differences.length,
+    complete,
+    unlisted,
   };
   if (opts.store ?? true) {
     // Collection names may hold "/", which a document field name may not.
@@ -250,6 +306,9 @@ export function parityMetrics(r: ParityReport): string {
     "# HELP firebase_parity_total Differences in all collections.",
     "# TYPE firebase_parity_total gauge",
     `firebase_parity_total ${r.total}`,
+    "# HELP firebase_parity_complete 1 when both sides could be listed in full, 0 when a part is not covered.",
+    "# TYPE firebase_parity_complete gauge",
+    `firebase_parity_complete ${r.complete ? 1 : 0}`,
     "# HELP firebase_parity_last_run_timestamp_seconds When the run finished.",
     "# TYPE firebase_parity_last_run_timestamp_seconds gauge",
     `firebase_parity_last_run_timestamp_seconds ${Math.floor(Date.parse(r.finishedAt) / 1000)}`,
