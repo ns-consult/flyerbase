@@ -230,7 +230,7 @@ func (c dataClient) change(ctx context.Context, w io.Writer, ch dataChange, whol
 			err = fmt.Errorf("the answer from %s isn't one to a change. Is that the Data API's address?", c.base.Redacted())
 		}
 	}
-	if op := (*net.OpError)(nil); errors.As(err, &op) && op.Op == "dial" {
+	if op := (*net.OpError)(nil); errors.As(err, &op) && op.Op == "dial" || errors.As(err, &dataNotAsked{}) {
 		return err // nothing was sent
 	}
 	if err != nil {
