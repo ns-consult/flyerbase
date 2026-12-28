@@ -81,7 +81,8 @@ type clientRefreshClaims struct {
 	Scope  string `json:"scope"`
 	// SignIn is the id of the sign-in that it is of (signins.go), which every refresh
 	// keeps. A refresh token from before those were kept has none.
-	SignIn string `json:"sid,omitempty"`
+	SignIn     string `json:"sid,omitempty"`
+	AuthTimeNS int64  `json:"auth_time_ns,omitempty"`
 }
 
 const typClientRefresh = "client-refresh"
@@ -130,11 +131,15 @@ func (s *Service) SignInClient(ctx context.Context, subjectToken, client, model,
 	if err := mayConnect(u); err != nil {
 		return nil, err
 	}
+	authTime := claimAuthTime(parent)
+	if revoked(u, authTime) {
+		return nil, ErrInvalidToken
+	}
 	signIn, err := s.newSignIn(ctx, u.UID, cl.Name, model, device)
 	if err != nil {
 		return nil, err
 	}
-	return s.clientToken(u, cl, model, strings.Join(requested, " "), signIn)
+	return s.clientToken(u, cl, model, strings.Join(requested, " "), signIn, authTime)
 }
 
 func (s *Service) client(name, model string) (*Client, error) {
@@ -165,7 +170,7 @@ func mayConnect(u *User) error {
 	return nil
 }
 
-func (s *Service) clientToken(u *User, cl *Client, model, scope, signIn string) (*Token, error) {
+func (s *Service) clientToken(u *User, cl *Client, model, scope, signIn string, authTime time.Time) (*Token, error) {
 	sub := ClientSubject(cl.Name, u.UID)
 	tok, exp, err := s.Issuer.Mint(Claims{
 		Claims: jwt.Claims{Subject: sub}, Kind: KindAgent, Roles: cl.Roles,
@@ -179,11 +184,15 @@ func (s *Service) clientToken(u *User, cl *Client, model, scope, signIn string) 
 	if err != nil {
 		return nil, err
 	}
-	rt, err := jwt.Signed(signer).Claims(clientRefreshClaims{Claims: jwt.Claims{
+	rc := clientRefreshClaims{Claims: jwt.Claims{
 		Issuer: s.Issuer.URL, Audience: jwt.Audience{s.Issuer.refreshAudience()}, Subject: u.UID,
 		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(s.Issuer.RefreshTTL)),
 		ID: event.NewID(),
-	}, Typ: typClientRefresh, Client: cl.Name, Model: model, Scope: scope, SignIn: signIn}).Serialize()
+	}, Typ: typClientRefresh, Client: cl.Name, Model: model, Scope: scope, SignIn: signIn}
+	if !authTime.IsZero() {
+		rc.AuthTimeNS = authTime.UnixNano()
+	}
+	rt, err := jwt.Signed(signer).Claims(rc).Serialize()
 	if err != nil {
 		return nil, err
 	}
@@ -212,9 +221,19 @@ func (s *Service) refreshClient(ctx context.Context, c *clientRefreshClaims, dev
 	if err := mayConnect(u); err != nil {
 		return nil, err
 	}
+	var authTime time.Time
+	switch {
+	case c.AuthTimeNS > 0:
+		authTime = time.Unix(0, c.AuthTimeNS).UTC()
+	case c.IssuedAt != nil:
+		authTime = c.IssuedAt.Time().UTC()
+	}
+	if revoked(u, authTime) {
+		return nil, ErrInvalidToken
+	}
 	signIn, err := s.useSignIn(ctx, c, device)
 	if err != nil {
 		return nil, err
 	}
-	return s.clientToken(u, cl, c.Model, strings.Join(scope, " "), signIn)
+	return s.clientToken(u, cl, c.Model, strings.Join(scope, " "), signIn, authTime)
 }
