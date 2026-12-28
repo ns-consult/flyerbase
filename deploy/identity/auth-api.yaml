@@ -15,7 +15,7 @@ spec:
         autoscaling.knative.dev/max-scale: "3"
         # The Auth API reads auth-config.json only when it starts. Change this
         # with that file, so that a new revision starts and reads it.
-        flyerbase.dev/config-revision: "2026-12-28.codex"
+        flyerbase.dev/config-revision: "2026-12-28.grok"
     spec:
       serviceAccountName: auth-api
       containers:
