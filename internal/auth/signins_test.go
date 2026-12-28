@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/caller"
@@ -271,4 +272,33 @@ func TestEraseUserForgetsTheirAgents(t *testing.T) {
 	if n := streamTypes(t, e)[event.AgentsUpdated]; n != 0 {
 		t.Fatalf("%d left", n)
 	}
+}
+
+// readOnly is a log that takes no writes.
+type readOnly struct{ jetstream.JetStream }
+
+func (readOnly) Publish(context.Context, string, []byte, ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	return nil, errors.New("no write")
+}
+
+// An agent goes on when only the note of its last use can't be written, but one that was
+// removed doesn't, and one that isn't in the record yet waits until it can be.
+func TestRefreshWithoutItsNote(t *testing.T) {
+	e := setup(t)
+	now := time.Now()
+	e.svc.Issuer.Now = func() time.Time { return now }
+	user := e.signIn(200, e.idp.token(t, "u1", "flyerbase-app", nil))
+	works := e.connect(user.AccessToken, "claude-code", "a")
+	now = now.Add(59*time.Minute + 59*time.Second)
+	works = e.refresh(200, works.RefreshToken, "") // no note is due yet
+	now = now.Add(2 * time.Second)
+	user = e.signIn(200, e.idp.token(t, "u1", "flyerbase-app", nil))
+	removed := e.connect(user.AccessToken, "pinned2", "b")
+	e.myAgents(http.MethodDelete, "?client=pinned2", user.AccessToken, 200, nil)
+	js := e.svc.Dir.JS
+	e.svc.Dir.JS = readOnly{js}
+	defer func() { e.svc.Dir.JS = js }()
+	e.refresh(200, works.RefreshToken, "")
+	e.refresh(401, removed.RefreshToken, "")
+	e.refresh(500, e.oldToken(user.UID, "claude-code", "t1", now), "")
 }

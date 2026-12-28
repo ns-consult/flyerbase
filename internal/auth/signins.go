@@ -218,7 +218,7 @@ func (s *Service) useSignIn(ctx context.Context, c *clientRefreshClaims, device 
 	if unlisted {
 		id = "before-" + c.ID
 	}
-	refused := false
+	refused, known := false, false
 	err := s.Dir.changeSignIns(ctx, c.Subject, c.origin(s), func(r *AgentSignIns) (bool, error) {
 		a := r.find(id)
 		refused = a == nil && !unlisted || a != nil && !a.EndedAt.IsZero() ||
@@ -227,6 +227,7 @@ func (s *Service) useSignIn(ctx context.Context, c *clientRefreshClaims, device 
 			return false, nil
 		}
 		changed := false
+		known = a != nil
 		if a == nil {
 			r.Agents = append(r.Agents, AgentSignIn{ID: id, Client: c.Client, Model: c.Model})
 			a = &r.Agents[len(r.Agents)-1]
@@ -242,6 +243,11 @@ func (s *Service) useSignIn(ctx context.Context, c *clientRefreshClaims, device 
 		}
 		return changed, nil
 	})
+	if err != nil && known && !refused {
+		// Only the note of its last use wasn't written, and an agent at work goes on without.
+		slog.WarnContext(ctx, "auth: when an agent was last used isn't noted", "err", err)
+		return id, nil
+	}
 	if err != nil {
 		return "", err
 	}
