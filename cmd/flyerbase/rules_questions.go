@@ -6,7 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -20,12 +23,16 @@ type rulesQuestion struct {
 }
 
 // rulesTest asks a ruleset all questions of a file, and prints those that
-// don't come out as expected.
+// don't come out as expected and, if asked to, the policies that no other
+// question touches.
 func rulesTest(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("rules test", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, rulesUsage) }
 	entities := fs.String("entities", "", "JSON array of entities ({type,id,properties,parents})")
+	names := fs.Bool("coverage", false, "name the policies that decided none of the answers")
+	var least percentage
+	fs.Var(&least, "min-coverage", "fail if less than this percent of the policies decided an answer")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -46,14 +53,17 @@ func rulesTest(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	failed := 0
+	failed, touched := 0, map[string]bool{}
 	for _, q := range questions {
 		said := q.wrong
 		if said == "" {
-			said = asker.compare(q)
-		}
-		if said == "" {
-			continue
+			var by []string
+			if said, by = asker.compare(q); said == "" {
+				for _, policy := range by {
+					touched[policy] = true
+				}
+				continue
+			}
 		}
 		failed++
 		if _, err := fmt.Fprintf(stdout, "%s:%d: %s\n  %s\n", name, q.line, q.text, said); err != nil {
@@ -63,14 +73,77 @@ func rulesTest(args []string, stdout, stderr io.Writer) error {
 	if _, err := fmt.Fprintf(stdout, "%d of %d as expected\n", len(questions)-failed, len(questions)); err != nil {
 		return err
 	}
+	all, missed := 0, []string(nil)
+	for policy := range asker.rs.Policies.All() {
+		if all++; !touched[string(policy)] {
+			missed = append(missed, string(policy))
+		}
+	}
+	covered := all - len(missed)
+	if *names {
+		slices.Sort(missed)
+		if err := printCoverage(stdout, covered, all, missed); err != nil {
+			return err
+		}
+	}
+	var problems []string
 	if failed > 0 {
-		return fmt.Errorf("%d of %d in %s not as expected", failed, len(questions), name)
+		problems = append(problems, fmt.Sprintf("%d of %d in %s not as expected", failed, len(questions), name))
+	}
+	if !least.reached(covered, all) {
+		problems = append(problems, fmt.Sprintf("%d of %d policies decided an answer, less than -min-coverage %s", covered, all, &least))
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, ", and "))
 	}
 	return nil
 }
 
-// compare asks q, and says what came out if that isn't what is expected.
-func (a *rulesAsker) compare(q rulesQuestion) string {
+// printCoverage prints how many policies decided an answer, and those that
+// didn't.
+func printCoverage(stdout io.Writer, covered, all int, missed []string) error {
+	text := fmt.Sprintf("%d of %d policies decided an answer", covered, all)
+	if len(missed) > 0 {
+		text += ", not these:"
+	}
+	for _, policy := range missed {
+		text += "\n  " + strconv.Quote(policy)
+	}
+	_, err := fmt.Fprintln(stdout, text)
+	return err
+}
+
+// percentage is a flag with a number from 0 to 100.
+type percentage struct {
+	text  string
+	value *big.Rat
+}
+
+func (p *percentage) String() string { return p.text }
+
+func (p *percentage) Set(text string) error {
+	f, err := strconv.ParseFloat(text, 64)
+	if err != nil || !(f >= 0 && f <= 100) { // NaN is neither
+		return errors.New("want a number from 0 to 100")
+	}
+	// The number as it is written: 57.3 is no float64, and the nearest one is
+	// a little more or less.
+	exact, _ := new(big.Rat).SetString(strconv.FormatFloat(f, 'f', -1, 64))
+	p.text, p.value = text, exact
+	return nil
+}
+
+// reached reports whether n of all is at least this percentage.
+func (p *percentage) reached(n, all int) bool {
+	if p.value == nil || all == 0 {
+		return true
+	}
+	return big.NewRat(int64(n)*100, int64(all)).Cmp(p.value) >= 0
+}
+
+// compare asks q, and says what came out if that isn't what is expected. If it
+// is, it gives the policies that the answer comes from.
+func (a *rulesAsker) compare(q rulesQuestion) (said string, by []string) {
 	expected := "no"
 	if q.yes {
 		expected = "yes"
@@ -79,11 +152,11 @@ func (a *rulesAsker) compare(q rulesQuestion) string {
 	switch {
 	case err != nil:
 		// It has one line, whatever the error looks like.
-		return fmt.Sprintf("expected %s, got no answer: %s", expected, strings.Join(strings.Split(err.Error(), "\n"), " "))
+		return fmt.Sprintf("expected %s, got no answer: %s", expected, strings.Join(strings.Split(err.Error(), "\n"), " ")), nil
 	case d.Allow != q.yes:
-		return fmt.Sprintf("expected %s, got %s", expected, inWords(d))
+		return fmt.Sprintf("expected %s, got %s", expected, inWords(d)), nil
 	}
-	return ""
+	return "", d.Reasons
 }
 
 // rulesQuestions reads the lines of a file, all but the empty ones and those

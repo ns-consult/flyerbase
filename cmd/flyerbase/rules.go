@@ -16,7 +16,7 @@ import (
 const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] firestore.rules
        flyerbase rules check DIR
        flyerbase rules ask -entities FILE [-fields PATHS | -document JSON] DIR WHO ACTION WHAT
-       flyerbase rules test -entities FILE DIR QUESTIONS
+       flyerbase rules test -entities FILE [-coverage] [-min-coverage N] DIR QUESTIONS
 
 import translates Firestore Security Rules into a ruleset: schema.cedarschema,
 policies.cedar and paths.json, the manifest the Data API shapes requests
@@ -43,7 +43,10 @@ test asks all questions of the file QUESTIONS, prints those that don't come
 out as expected and a count, and exits with 1 if there are any. A question is
 a line with the expected answer, WHO, ACTION and WHAT:
   yes User::bob   get Post::shared
-  no  User::carol get "Post::summer party"   # not a reader`
+  no  User::carol get "Post::summer party"   # not a reader
+With -coverage it also names the policies that decided none of the answers that
+came out as expected. With -min-coverage N it exits with 1 as well if less than N
+percent of the policies decided one.`
 
 var errCoverage = errors.New("coverage below -min-coverage")
 

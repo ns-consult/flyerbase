@@ -206,6 +206,30 @@ so that it can stop a build. A file without a question is an error too.
 A question has no place for the fields of an `update` or the document of a `create`.
 Where the answer depends on them, ask with `rules ask` and its flags.
 
+#### See which rules your questions miss
+
+A mistake in a policy that no question touches goes unnoticed. With `-coverage` the
+command also names those policies, after the count:
+
+```sh
+flyerbase rules test -entities data.json -coverage rules/ posts.questions
+```
+
+```text
+4 of 4 as expected
+3 of 5 policies decided an answer, not these:
+  "keep-big"
+  "policies:policy4"
+```
+
+A policy counts if it is one of those that `rules ask` names for a question that came
+out as expected, whether the answer was a yes or a no. So a no because no policy allows
+it touches none, and a question that failed touches none either.
+
+`-min-coverage 80` makes the command exit with 1 as well if less than 80 percent of the
+policies count, so that a build stops when new rules come without questions. It takes a
+number from 0 to 100, isn't rounded, and works with or without `-coverage`.
+
 ## Entities
 
 Callers send references, not Cedar. The engine loads each entity through a
