@@ -68,6 +68,11 @@ export interface LedgerEntry {
    * one. "" on a tombstone of a delete made on Flyerbase.
    */
   sourceDeleted?: string;
+  /**
+   * Firestore's ledger only: the version of the Flyerbase document that
+   * Firestore has. The reverse bridge finds the commits after it.
+   */
+  version?: number;
 }
 
 /** The latest delete in Firestore that a Flyerbase ledger entry knows of. */

@@ -374,6 +374,12 @@ milliseconds, so "later" is only that precise. For documents where that is not
 good enough (balances, counters, inventory), raise the minimum build first so
 that only one side can write them.
 
+**Transactions.** Old builds read Firestore while new ones commit batches and
+transactions to Flyerbase. Turn on
+[atomic groups](../migrate/firebase-bridge/README.md#atomic-groups-on-the-way-back)
+in the reverse bridge, so that they see all of a commit or none of it. It needs a
+data service that lists a document's commits (`GET /v1/transactions?after=`).
+
 **Deletes.** A document that is gone from Firestore no longer says when it was
 deleted. The forward bridge brings that time to Flyerbase, and until it does,
 the reverse bridge holds back changes to that document, so that a late update

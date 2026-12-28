@@ -426,6 +426,40 @@ binary-mode CloudEvents. It answers 204 when an event is handled, 400 for an
 event that is not a document event, 503 for a blocked change, and 500 when the
 dispatcher should deliver again.
 
+### Atomic groups on the way back
+
+By default each event writes one document, so a reader of Firestore can see part
+of a Flyerbase batch or transaction. With `atomicGroups: true`
+(`REVERSE_ATOMIC_GROUPS=true`) each event also writes every document that belongs
+with its own:
+
+- The bridge asks Flyerbase's log for the commits of the document that Firestore
+  doesn't have yet (`GET /v1/transactions`), then for those of the other
+  documents in them, and so on. It writes all of those documents, as Flyerbase
+  has them now, in one Firestore transaction with their ledger entries. The
+  entry keeps the document's `version`, where the next search starts.
+- It waits for no other event. A second trigger pattern, a duplicate, a restart
+  and any order of delivery give the same result, and the group's other events
+  come out as duplicates.
+- `include` (`REVERSE_COLLECTIONS` for the entry point) limits the documents to
+  those the slice mirrors back. The bridge's own collections never count. Give
+  every included document a Function, since its event also brings Flyerbase's
+  ledger up to date.
+- Each document is still decided under the rule. One that has a later write in
+  Firestore keeps it. One that waits for the time of a delete holds the whole
+  group back, as a [blocked change](#blocked-changes).
+- At most 500 documents (`maxReverseGroupMembers`) are written at once. Groups that
+  hang together and hold more are recorded as `too_large`, and one whose other
+  documents the log no longer names as `unproven`. Nothing of it is written,
+  `handle` returns `"blocked"`, and the event isn't delivered again.
+
+Such a record is at `_mirror_conflicts/group-reverse-{id}`. `outstandingGroups` lists
+it, and the [cutover check](#cutover-check) counts it as unsettled, so look there
+before you roll a slice back to Firestore. `bridge.replay(id)` applies it from the
+current state. `bridge.replay(id, { split: true })` uses as many transactions as
+it takes and accepts what the log has lost, so do it while no old build reads
+the slice.
+
 ### Blocked changes
 
 A blocked change has a record in `_mirror_conflicts` with `heldTime`
