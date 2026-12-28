@@ -20,8 +20,11 @@ if snap.Exists {
 ## Tokens
 
 `New` takes a `TokenSource`, a function called before every request.
-`StaticToken` sends one token; for a workload, return a fresh token from
-the Auth API's token exchange ([auth](auth-api.md)) and cache it until it
+`StaticToken` sends one token; `RefreshToken(authURL, refresh, OnRefreshToken(save))`
+exchanges a refresh token at the Auth API's `/v1/token` endpoint on first use,
+caches the access token, refreshes it proactively before expiry, and notifies
+`save` whenever the refresh token rotates. For a workload, return a fresh token
+from the Auth API's token exchange ([auth](auth-api.md)) and cache it until it
 expires.
 
 ## Documents
