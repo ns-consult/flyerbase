@@ -298,6 +298,28 @@ receipts, err := db.MessageReceipts(ctx, id) // so far
 status, err := db.MessageStatus(ctx, id)     // and whether more may come
 ```
 
+A message to a `Topic` goes to the devices in it. Your program says which those are:
+
+```go
+device, err := db.RegisterDevice(ctx, "fcm", token) // the token that the app got
+if err != nil {
+    log.Fatal(err)
+}
+err = db.Subscribe(ctx, "match-12", device)
+err = db.Unsubscribe(ctx, "match-12", device)
+err = db.UnregisterDevice(ctx, device) // no message reaches it any more
+```
+
+- `RegisterDevice` makes a device known and returns its id. The provider is `"fcm"`,
+  `"apns"` or `"webpush"`, and the token is what that push service gave to the app; for a browser it is
+  the JSON of its push subscription. Doing it again gives the same id.
+- `Subscribe` and `Unsubscribe` put a device in a topic and take it out. Doing it twice is
+  no error. A topic has 1 to 128 letters, digits, `_` and `-`.
+- `UnregisterDevice` forgets a device. If it isn't known, the error is `ErrNotFound`.
+
+Whoever has a device's token can send to the device, so no error has it in it. Don't log
+it either.
+
 All these calls go to `/v1/messaging/` at the client's URL, which the edge gateway
 routes to the Messaging API. The rules decide with the actions `send` and
 `readReceipts`. What the API refuses, such as a title, text and data of more
