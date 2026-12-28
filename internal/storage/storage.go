@@ -40,10 +40,11 @@ var tracer = otel.Tracer("github.com/ns-consult/flyerbase/internal/storage")
 
 // Errors the HTTP layer maps to status codes.
 var (
-	ErrNotFound = errors.New("not found")
-	ErrDenied   = errors.New("permission denied")
-	ErrBadInput = errors.New("bad request")
-	ErrTooLarge = errors.New("object too large")
+	ErrNotFound         = errors.New("not found")
+	ErrDenied           = errors.New("permission denied")
+	ErrBadInput         = errors.New("bad request")
+	ErrTooLarge         = errors.New("object too large")
+	ErrMoveDeleteFailed = errors.New("copied object, but deleting the original failed: both files remain")
 )
 
 // Authorizer is the rules engine, in process or over HTTP.
@@ -362,6 +363,144 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 		return Object{}, fmt.Errorf("store: %w", err)
 	}
 	obj.Generation, obj.Registered = ev.ID, true
+	return obj, nil
+}
+
+// Copy copies srcName to dstName inside bucket, and when move is true removes
+// srcName after the copy is stored and finalized. Rules for readObject on
+// srcName, writeObject on dstName with the source's actual size and content
+// type, and (for moves) deleteObject on srcName are checked before copying.
+func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dstName string, move bool) (_ Object, err error) {
+	ctx, span := tracer.Start(ctx, "storage.copy")
+	span.SetAttributes(attribute.String("flyerbase.bucket", bucket), attribute.String("flyerbase.source", srcName),
+		attribute.String("flyerbase.object", dstName), attribute.Bool("flyerbase.move", move))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
+
+	srcSubj, err := a.check(bucket, srcName)
+	if err != nil {
+		return Object{}, err
+	}
+	dstSubj, err := a.check(bucket, dstName)
+	if err != nil {
+		return Object{}, err
+	}
+	if srcName == dstName {
+		return Object{}, fmt.Errorf("%w: source and destination must differ", ErrBadInput)
+	}
+	copier, ok := a.Blobs.(Copier)
+	if !ok {
+		return Object{}, fmt.Errorf("%w: this store cannot copy objects", ErrBadInput)
+	}
+	var del Deleter
+	if move {
+		del, ok = a.Blobs.(Deleter)
+		if !ok {
+			return Object{}, fmt.Errorf("%w: this store cannot delete objects", ErrBadInput)
+		}
+	}
+
+	var info Info
+	if reg, ok := a.Blobs.(Registry); ok {
+		info, err = reg.Stat(ctx, key(bucket, srcName))
+	} else {
+		info.Size, info.ContentType, err = a.Blobs.Head(ctx, key(bucket, srcName))
+	}
+	if errors.Is(err, ErrNotFound) {
+		guess := mime.TypeByExtension(path.Ext(srcName))
+		if guess == "" {
+			guess = "application/octet-stream"
+		}
+		if _, derr := a.authorize(ctx, p, "readObject", srcName, 0, guess); derr != nil {
+			return Object{}, derr
+		}
+		if _, derr := a.authorize(ctx, p, "writeObject", dstName, 0, guess); derr != nil {
+			return Object{}, derr
+		}
+		if move {
+			if _, derr := a.authorize(ctx, p, "deleteObject", srcName, 0, guess); derr != nil {
+				return Object{}, derr
+			}
+		}
+		return Object{}, ErrNotFound
+	}
+	if err != nil {
+		return Object{}, fmt.Errorf("store: %w", err)
+	}
+
+	ctype := info.ContentType
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	if _, err := a.authorize(ctx, p, "readObject", srcName, info.Size, ctype); err != nil {
+		return Object{}, err
+	}
+	writeDec, err := a.authorize(ctx, p, "writeObject", dstName, info.Size, ctype)
+	if err != nil {
+		return Object{}, err
+	}
+	var delDec rules.Decision
+	if move {
+		delDec, err = a.authorize(ctx, p, "deleteObject", srcName, info.Size, ctype)
+		if err != nil {
+			return Object{}, err
+		}
+	}
+
+	finEv, err := a.newObjectEvent(ctx, p, event.ObjectFinalized, bucket, dstName, writeDec.Revision)
+	if err != nil {
+		return Object{}, err
+	}
+	if err := copier.Copy(ctx, key(bucket, srcName), key(bucket, dstName), ctype, finEv.ID); err != nil {
+		return Object{}, fmt.Errorf("store: %w", err)
+	}
+
+	obj := Object{
+		Bucket:      bucket,
+		Name:        dstName,
+		Size:        info.Size,
+		ContentType: ctype,
+		MD5Hash:     info.MD5Hash,
+		Revision:    writeDec.Revision,
+		Generation:  finEv.ID,
+	}
+	seq, err := a.publish(ctx, dstSubj, finEv, event.ObjectData{
+		Bucket:      bucket,
+		Name:        dstName,
+		Size:        info.Size,
+		ContentType: ctype,
+		MD5Hash:     info.MD5Hash,
+		Generation:  finEv.ID,
+	})
+	if err != nil {
+		return Object{}, err
+	}
+	obj.EventID, obj.Sequence = finEv.ID, seq
+
+	if move {
+		if err := del.Delete(ctx, key(bucket, srcName)); err != nil {
+			return Object{}, fmt.Errorf("%w: %w", ErrMoveDeleteFailed, err)
+		}
+		delEv, err := a.newObjectEvent(ctx, p, event.ObjectDeleted, bucket, srcName, delDec.Revision)
+		if err != nil {
+			return Object{}, err
+		}
+		if _, err := a.publish(ctx, srcSubj, delEv, event.ObjectData{
+			Bucket:      bucket,
+			Name:        srcName,
+			Size:        info.Size,
+			ContentType: ctype,
+			MD5Hash:     info.MD5Hash,
+			Generation:  info.Generation,
+		}); err != nil {
+			return Object{}, err
+		}
+	}
 	return obj, nil
 }
 
