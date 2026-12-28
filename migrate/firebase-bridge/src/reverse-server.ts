@@ -20,6 +20,8 @@ export function eventFromHTTP(headers: IncomingHttpHeaders, body: string): Docum
   const subject = header(headers, "ce-subject");
   const time = header(headers, "ce-time");
   if (!type || !subject || !time) throw new Error("ce-type, ce-subject and ce-time are required");
+  const size = header(headers, "ce-transactionsize");
+  if (size !== undefined && !/^\d+$/.test(size)) throw new Error(`ce-transactionsize ${JSON.stringify(size)} is not a number`);
   return {
     type,
     subject,
@@ -29,6 +31,8 @@ export function eventFromHTTP(headers: IncomingHttpHeaders, body: string): Docum
     sequence: header(headers, "ce-sequence") ?? header(headers, "flyerbase-stream-sequence"),
     authtype: header(headers, "ce-authtype"),
     authid: header(headers, "ce-authid"),
+    transactionid: header(headers, "ce-transactionid"),
+    transactionsize: size === undefined ? undefined : Number(size),
     data: body ? JSON.parse(body) : undefined,
   };
 }

@@ -129,7 +129,8 @@ type Demo struct {
 
 // Tests names the locked test files and the results a hand-in needs.
 type Tests struct {
-	// Runner is how tests run and report. Only "go" so far.
+	// Runner is what runs the tests and says how they went: go, the default, or node for
+	// Node's own test runner.
 	Runner string `json:"runner,omitempty"`
 	// Image pins the image a sandboxed check runs in. A local check records
 	// it and uses the host's toolchain.
@@ -229,6 +230,12 @@ func (l *Loaded) validate() error {
 		return fmt.Errorf("metadata.name %q must be lowercase letters, digits and dashes", n)
 	}
 	s := l.Spec
+	if r := s.Tests.Runner; r != "" && r != RunnerGo && r != RunnerNode {
+		return fmt.Errorf("spec.tests.runner %q: want go or node", r)
+	}
+	if l.IsNode() && len(s.AllowDependencies) > 0 {
+		return errors.New("spec.allowDependencies: a check has the packages that the base names, and no others, so a task whose tests run in Node can't change them")
+	}
 	if err := checkTitle(s.Title); err != nil {
 		return err
 	}
@@ -248,7 +255,7 @@ func (l *Loaded) validate() error {
 		}
 		ids[c.ID] = true
 		for _, n := range c.Tests {
-			if !testRE.MatchString(n) {
+			if !l.isTestName(n) {
 				return fmt.Errorf("spec.brief.doneWhen[%d]: %q is not a test name", i, n)
 			}
 		}
@@ -274,9 +281,6 @@ func (l *Loaded) validate() error {
 	if s.Tests.Holdout != "" && !hexRE.MatchString(s.Tests.Holdout) {
 		return errors.New("spec.tests.holdout must be 64 lowercase hex digits: the sha256 of the holdout's file")
 	}
-	if s.Tests.Runner != "" && s.Tests.Runner != "go" {
-		return fmt.Errorf("spec.tests.runner %q: only go is supported", s.Tests.Runner)
-	}
 	seen := map[string]bool{}
 	for i, f := range s.Tests.Files {
 		if err := checkRepoPath(f.Path); err != nil {
@@ -292,7 +296,7 @@ func (l *Loaded) validate() error {
 		if !hexRE.MatchString(f.SHA256) {
 			return fmt.Errorf("spec.tests.files[%d].sha256 must be 64 lowercase hex digits", i)
 		}
-		if err := f.checkPlace(); err != nil {
+		if err := f.checkPlace(l.IsNode()); err != nil {
 			return fmt.Errorf("spec.tests.files[%d].%w", i, err)
 		}
 	}
@@ -307,7 +311,7 @@ func (l *Loaded) validate() error {
 			return fmt.Errorf("spec.tests.mustPass[%d] names no tests", i)
 		}
 		for _, n := range m.Tests {
-			if !testRE.MatchString(n) {
+			if !l.isTestName(n) {
 				return fmt.Errorf("spec.tests.mustPass[%d]: %q is not a test name", i, n)
 			}
 		}
@@ -339,8 +343,32 @@ func (l *Loaded) validate() error {
 	return nil
 }
 
+// testPaths are where the spec's tests are, and what they read.
+func (l Loaded) testPaths() []string {
+	if l.IsNode() {
+		return nodeTestPaths
+	}
+	return testPaths
+}
+
+// nodeProtected are the paths that only a spec for Node protects: tests and what helps them,
+// and whatever has a say in how they are built and what they load.
+func (l Loaded) nodeProtected() []string {
+	if !l.IsNode() {
+		return nil
+	}
+	return slices.Concat(nodeTestPaths, nodeHelpers, nodeSteers)
+}
+
+func (l Loaded) isTestName(name string) bool {
+	if l.IsNode() {
+		return isNodeName(name)
+	}
+	return testRE.MatchString(name)
+}
+
 // checkPlace checks what the spec says of the file whose place f takes.
-func (f LockedFile) checkPlace() error {
+func (f LockedFile) checkPlace(node bool) error {
 	switch {
 	case f.Replaces != "" && !hexRE.MatchString(f.Replaces):
 		return errors.New("replaces must be 64 lowercase hex digits: the sha256 of the file that the repository has there")
@@ -356,7 +384,7 @@ func (f LockedFile) checkPlace() error {
 		return errors.New("drops.why is empty: say in a sentence why they go away")
 	}
 	for i, n := range f.Drops.Tests {
-		if !isTest(n) || slices.Contains(f.Drops.Tests[:i], n) {
+		if !node && !isTest(n) || node && !isNodeName(n) || slices.Contains(f.Drops.Tests[:i], n) {
 			return fmt.Errorf("drops.tests[%d]: %q isn't the name of another whole test", i, n)
 		}
 	}
@@ -380,7 +408,7 @@ func (l Loaded) Protected(p string) bool {
 			return true
 		}
 	}
-	for _, pats := range [][]string{DefaultProtected, l.Spec.ProtectedPaths} {
+	for _, pats := range [][]string{DefaultProtected, l.nodeProtected(), l.Spec.ProtectedPaths} {
 		for _, pat := range pats {
 			if Match(pat, p) {
 				return true
@@ -390,14 +418,14 @@ func (l Loaded) Protected(p string) bool {
 	return false
 }
 
-// NotTests lists the locked files that are neither Go tests nor in a testdata
+// NotTests lists the locked files that are neither tests nor in a testdata
 // directory. Every hand-in that passes brings the locked files along, so such
 // a one gets into the repository's own programs, its scripts or its CI, and
 // somebody has to have read it.
 func (l Loaded) NotTests() []string {
 	var out []string
 	for _, f := range l.Spec.Tests.Files {
-		if !slices.ContainsFunc(testPaths, func(pat string) bool { return Match(pat, f.Path) }) {
+		if !slices.ContainsFunc(l.testPaths(), func(pat string) bool { return Match(pat, f.Path) }) {
 			out = append(out, f.Path)
 		}
 	}

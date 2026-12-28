@@ -33,6 +33,9 @@ const moduleMissing = "module lookup disabled by GOPROXY=off"
 // right one can't be had, the installed one has to do, and baseLoads says so
 // if it doesn't.
 func (c Checker) goFor(ctx context.Context, repo, base, tmp string) (Checker, goEnvVars, error) {
+	if c.node {
+		return c.nodeFor(ctx, repo)
+	}
 	dir := filepath.Join(tmp, "go")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return c, goEnvVars{}, err
@@ -79,6 +82,9 @@ func (c Checker) GoOf(ctx context.Context, repo, base string) (string, error) {
 // doesn't have is fine: the hand-in may add it. It returns those of pkgs
 // that have test files on the base.
 func (c Checker) baseLoads(ctx context.Context, work, tmp string, genv goEnvVars, pkgs []string) (testedPackages, error) {
+	if c.node {
+		return c.nodeLoads(ctx, work, pkgs)
+	}
 	if _, err := os.Stat(filepath.Join(work, "go.mod")); err != nil {
 		return nil, fmt.Errorf("the base has no go.mod at its root: %w", err)
 	}

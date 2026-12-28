@@ -230,7 +230,10 @@ write always wins.
 between Firestore and the live projection, and reports the paths that differ
 ([parity](../migrate/firebase-bridge/README.md#parity)). It skips documents
 changed inside the bridge's lag window and reads every difference again after
-it, so writes in flight are not reported. Do not go further until it has reported zero for several days of real traffic.
+it, so writes in flight are not reported. It looks through both databases, so it also
+finds documents that only one of them has, below deleted parents too. A report that is
+not `complete` could not list everything and proves nothing about the rest. Do not go
+further until it has reported zero, and complete, for several days of real traffic.
 
 **Rules.** Translate Security Rules to Cedar by hand, collection by
 collection ([rules](rules.md), with a worked Storage example in
@@ -250,7 +253,10 @@ No client reads from Flyerbase yet, so the client rules cannot be tested with
 live traffic. Record real requests on the Firebase side (the seam can log path,
 operation and uid), and run them through
 [`flyerbase-rules diff`](rules.md#replay-diff) to see each decision the Cedar
-rules would make differently.
+rules would make differently. Rules that you import can be compared with
+Firestore itself:
+[`flyerbase rules replay`](rules-firestore.md#compare-with-what-firestore-says)
+names each request where the two don't agree.
 
 ### 4. Move triggers and functions
 
@@ -278,6 +284,12 @@ Mirrored events carry the bridge as their author, not the end user. A function
 that needs the original uid reads it from the ledger entry.
 
 ### 5. Flip reads
+
+Before each slice, pause its writes for a moment and run the
+[cutover check](../migrate/firebase-bridge/README.md#cutover-check). The periodic parity
+job skips documents that have just changed, so its zero doesn't say that all were
+compared. The check does, and only `verified` is a reason to go on. Run it again before
+the slice's writes flip.
 
 Turn on `fb.{slice}.read` for staff, then 1, 10, 50 and 100 percent. The seam
 reads and listens through Flyerbase. Writes still go to Firestore and arrive
@@ -313,11 +325,15 @@ them together:
   the group and the others come out as duplicates
   ([transaction groups](../migrate/firebase-bridge/README.md#transaction-groups)).
   Server code that writes Firestore with the Admin SDK adds the same
-  manifest with `groupManifest`.
+  manifest with `groupManifest`. One group holds up to 250 mirrored documents;
+  a larger commit is refused before it is written.
 
 A member written again before the group is mirrored is left to its own
-trigger, since the transaction's value of it is already replaced. A write
-that bypasses the seam, such as one from an old build, has no manifest and
+trigger, since the transaction's value of it is already replaced. Until that
+trigger runs, a reader can see the rest of the group without it. With
+`strictGroups: true` the bridge publishes the whole group in Firestore's
+current state instead, together with every group it hangs together with, and
+records what it can't publish whole. A write that bypasses the seam, such as one from an old build, has no manifest and
 is mirrored on its own.
 
 Keep `S = 1` [commit log shards](adr/0013-commit-log-sharding.md) while the
@@ -361,6 +377,12 @@ milliseconds, so "later" is only that precise. For documents where that is not
 good enough (balances, counters, inventory), raise the minimum build first so
 that only one side can write them.
 
+**Transactions.** Old builds read Firestore while new ones commit batches and
+transactions to Flyerbase. Turn on
+[atomic groups](../migrate/firebase-bridge/README.md#atomic-groups-on-the-way-back)
+in the reverse bridge, so that they see all of a commit or none of it. It needs a
+data service that lists a document's commits (`GET /v1/transactions?after=`).
+
 **Deletes.** A document that is gone from Firestore no longer says when it was
 deleted. The forward bridge brings that time to Flyerbase, and until it does,
 the reverse bridge holds back changes to that document, so that a late update
@@ -401,7 +423,8 @@ so moving the identity provider does not sign anyone out.
 
 Import again as often as you like. Once you have blocked people or set roles in
 Flyerbase, add `-keep-access`, which leaves
-[their access](auth-api.md#importing-users) as it is.
+[their access](auth-api.md#importing-users) as it is. People you deleted in
+Flyerbase stay deleted, also if the export still has them.
 
 `flyerbase users import` does not import password hashes, so the password
 choice above is still open. Run it with `-dry-run` first; re-running it later

@@ -23,9 +23,6 @@ import (
 
 const usersUsage = `usage: flyerbase users [flags] <command>
 
-  list                    print the people who are here, one per line, in the
-                          order of their ids: the id, the email address, the
-                          roles, and "blocked" for those who are
   show <who>              print who somebody is, their roles and if they are blocked
   disable <who>           block somebody: they can't sign in, and their tokens
                           stop working within seconds
@@ -40,27 +37,17 @@ have the address, the command lists their ids and changes nobody.
 
 Flags: -nats URL -project P -env E
 
-For list: -role ROLE shows only people with this role, -blocked only those who
-are blocked. -limit N shows at most N (100 without it) and says if there are more,
-and -after ID goes on behind this id. -count prints only how many there are, and
--json prints an object per person.
-
 For import: -firebase-project ID -dry-run -json -keep-access. Re-running updates users
 instead of duplicating them, and merges users who already signed in through a
 preserveSubject upstream. Password hashes are not imported.
+Whoever was deleted here is left out, whatever the export says: an import never
+brings anybody back. It names them and goes on with the rest.
 It says whose access it changes: who gets blocked or let back in, and whose
 roles or other claims become different. With -keep-access, people who are here
 already keep theirs as it is.
 
 The commands write auth.v1.userCreated / userUpdated events to
 FB_{P}_{E}_AUTH, which the Auth API must have created.`
-
-// usersFlagsOf says which commands a flag is for. The others are for all of
-// them.
-var usersFlagsOf = map[string][]string{
-	"firebase-project": {"import"}, "dry-run": {"import"}, "keep-access": {"import"}, "json": {"import", "list"},
-	"role": {"list"}, "blocked": {"list"}, "limit": {"list"}, "after": {"list"}, "count": {"list"},
-}
 
 func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("users", flag.ContinueOnError)
@@ -73,12 +60,6 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	keepAccess := fs.Bool("keep-access", false, "with import: leave blocks, roles and claims of people who are here already")
 	none := fs.Bool("none", false, "with roles: take all roles away")
-	var list peopleList
-	fs.StringVar(&list.role, "role", "", "with list: show only people with this role")
-	fs.BoolVar(&list.blocked, "blocked", false, "with list: show only people who are blocked")
-	fs.IntVar(&list.limit, "limit", peopleShown, "with list: show at most this many people")
-	fs.StringVar(&list.after, "after", "", "with list: show only people whose id comes behind this one")
-	fs.BoolVar(&list.count, "count", false, "with list: print only how many people there are")
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -91,34 +72,23 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		args = fs.Args()[1:]
 	}
 	people := len(pos) > 0 && slices.Contains([]string{"show", "disable", "enable", "roles"}, pos[0])
-	listing := len(pos) == 1 && pos[0] == "list"
-	if !listing && (len(pos) < 2 || !people && pos[0] != "import" || len(pos) > 2 && pos[0] != "roles") {
+	if len(pos) < 2 || !people && pos[0] != "import" || len(pos) > 2 && pos[0] != "roles" {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
 	}
 	if *none && pos[0] != "roles" {
 		return errors.New("-none goes with roles only")
 	}
-	var given []string
-	fs.Visit(func(f *flag.Flag) { given = append(given, f.Name) })
-	for _, name := range given {
-		if of, ok := usersFlagsOf[name]; ok && !slices.Contains(of, pos[0]) {
-			return fmt.Errorf("-%s goes with %s only", name, strings.Join(of, " and "))
-		}
-	}
-	if listing {
-		list.asJSON = *asJSON
-		if err := list.check(given); err != nil {
-			return err
-		}
-		dir, done, err := userDirectory(*natsURL, *project, *env)
-		if err != nil {
-			return err
-		}
-		defer done()
-		return list.run(dir, stdout)
-	}
 	if people {
+		var wrong error
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "firebase-project" || f.Name == "dry-run" || f.Name == "json" || f.Name == "keep-access" {
+				wrong = fmt.Errorf("-%s goes with import only", f.Name)
+			}
+		})
+		if wrong != nil {
+			return wrong
+		}
 		if err := checkPeopleArgs(pos, *none); err != nil {
 			return err
 		}
@@ -221,6 +191,12 @@ func printImport(w io.Writer, rep *auth.ImportReport, asJSON bool) error {
 	}
 	for _, c := range rep.Conflicts {
 		_, _ = fmt.Fprintf(w, "  conflict %s: %s\n", c.UID, c.Reason)
+	}
+	if len(rep.Deleted) > 0 {
+		_, _ = fmt.Fprintf(w, "deleted people not imported: %d (an import never brings anybody back)\n", len(rep.Deleted))
+	}
+	for _, uid := range rep.Deleted {
+		_, _ = fmt.Fprintf(w, "  deleted %s\n", plain(uid))
 	}
 	if rep.PasswordHashesSkipped > 0 {
 		_, _ = fmt.Fprintf(w, "password hashes not imported: %d (these users keep signing in through Firebase)\n", rep.PasswordHashesSkipped)

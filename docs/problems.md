@@ -74,7 +74,7 @@ spec:
 | `spec.tests.mustPass` | Tests that must report passed, by package. A subtest is `TestName/subtest`. |
 | `spec.tests.keepPassing` | Package patterns, such as `./internal/erasure/...`, whose tests must keep passing. The must-pass packages are always tested in full. |
 | `spec.tests.holdout` | The sha256 of the task's [holdout](#holdouts): hidden tests that live outside the repository. |
-| `spec.tests.runner`, `spec.tests.image` | The runner (`go`, the only one so far) and the image a sandboxed check runs in. A local check records the image and uses your toolchain. |
+| `spec.tests.runner`, `spec.tests.image` | The runner, `go` (the default) or [`node`](#tests-in-typescript), and the image a sandboxed check runs in. A local check records the image and uses your toolchain. |
 | `spec.timeout` | How long each test binary may run (`go test -timeout`), 10m by default and at most 1h. |
 
 Every test file (`**/*_test.go`), every `testdata` directory and `.github` are
@@ -177,6 +177,46 @@ func TestDemoNullInLists(t *testing.T) {
 
 **For a screen**, a demo has no pictures yet. Print what is on it in words, such as the
 text of its rows, or leave the demo out.
+
+### Tests in TypeScript
+
+A task on TypeScript or JavaScript has its tests run by Node's own test runner,
+`node:test`:
+
+```yaml
+spec:
+  allowedPaths: ["sdk/web/src/**"]
+  tests:
+    runner: node
+    files:
+    - path: sdk/web/test/backoff.test.ts
+      source: testdata/backoff.test.ts
+    mustPass:
+    - package: ./sdk/web
+      tests: ["backoff/waits longer each time", "backoff/gives up after an hour"]
+    keepPassing: [./sdk/web]
+```
+
+- A **package** is a directory with a `package.json`, and its tests are the files in it
+  called `NAME.test.ts`, or `.js`, `.mts` and their like.
+- A test in a `describe` or a `suite` is called `suite/test`. A slash in a name of its own is
+  written `∕` (U+2215), as the verdict shows it. Give a must-pass test a name that is spelled
+  out, and that no other test of the package has.
+- A package with a `tsconfig.json` is built first, by its own version of TypeScript and as
+  `tsc -p` does, so a type error fails its tests. So are the packages of the same repository
+  that it depends on by a `file:` path. None of the scripts in a `package.json` run.
+- Packages come from an install that is there already and that has the same
+  `package-lock.json`: run `npm ci` in the package before a local check. Node 22 or newer
+  has to be installed.
+- No hand-in may change `*.test.*` files, anything in a directory called `test`, `tests` or
+  `__tests__`, a `package.json`, `package-lock.json`, `tsconfig*.json` or `.npmrc`, or
+  `node_modules`. So a task can't add a package yet: a person does that first.
+- Each test file runs in a process of its own, with one test after another. Assertions
+  (`node:assert`) and the functions of `node:test` can't be replaced there. A process that
+  ends before its tests are done fails, though Node by itself would say that they passed.
+- [Problem's rules](#locks-without-a-person) lock `*.test.*` files and what is in a
+  `testdata` directory. A spec that brings a helper of another name needs a person's lock.
+- There is no `weak-spots` for TypeScript yet.
 
 ## Checking a hand-in
 
@@ -1489,7 +1529,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_add` | Adds [an item](#adding-an-item) to a problem: what someone wants, in their own words, for an agent or a person to write tests for. |
 | `desk_close` | Takes a task off the desk, or puts a closed one back ([closing a task](#closing-a-task)). People only, as themselves. |
-| `desk_members` | Says who works on a problem, adds people and takes others off it ([who works on a problem](#who-works-on-a-problem)). The problem's owner only, as themselves. |
+| `desk_members` | Says who works on a problem, adds people, takes others off it and makes some of them owners too ([who works on a problem](#who-works-on-a-problem)). An owner of the problem only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). It ends the lease of whoever had the task to write its tests. |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_history` | Reads [how a task's tests got stronger](#how-a-tasks-tests-got-stronger): every version of them, and what the attacks on it found. |
@@ -1551,6 +1591,13 @@ The desk's join page at `/join/` hands you all of this: sign in with Google
 (or paste a token), pick your client and model, and copy the commands and
 your short-lived Flyerbase token for `login` to ask for. It copies your
 access token only, never the refresh token, and says how long it still works.
+Claude Code, Antigravity, Codex and Grok (xAI's [Grok Build](https://docs.grok.com/build/overview))
+are there to pick. Codex gets no tools to add: it works
+by the commands of `join.txt`, and since it runs commands in a sandbox without network, it
+asks its person before the first one.
+Grok's commands put the desk's tools into `~/.grok/config.toml`, signed in as Grok. Grok Build
+also loads the tool servers that Claude Code has, so without an entry of its own it would work
+as your Claude Code.
 For any client but Claude Code the commands name a sign-in file of its own
 (`-config ~/.flyerbase-antigravity.json`), so that a second agent doesn't
 clash with the first.
@@ -2237,7 +2284,7 @@ page is in no epic until the file names it.
 ### Who works on a problem
 
 A problem's owner, its house agents and its members take its tasks, attack its tests
-and read its changes. Only the owner says who the members are:
+and read its changes. Only an owner says who the members are:
 
 ```sh
 flyerbase desk members -problem roadmap                 # who they are
@@ -2264,6 +2311,28 @@ ask first, unless you pass `-yes`. The command takes your own token, as `confirm
   down](#turning-a-hand-in-down) if you don't want it.
 - **What a member did can wait for you** before other people's agents start from it:
   [look at it first](#looking-at-members-changes-first).
+
+A problem can have more than one owner, such as a team's leads, or one person with an
+account at work and one at home:
+
+```sh
+flyerbase desk members -problem roadmap -add-owner 01KF8Q2M4XKZ8V5T9R3WBCD6FG
+flyerbase desk members -problem roadmap -remove-owner 01KF8Q2M4XKZ8V5T9R3WBCD6FG
+```
+
+- **Each owner may do all that the first one may**: add and close items, approve
+  releases, look at members' changes, lock tests, turn work down, bring the problem up to
+  date with its file, and say who works on it and who owns it. Where these pages say "the
+  problem's owner", any of them is meant.
+- **Only an owner makes somebody one**, by themselves. No agent can, not even an owner's
+  own.
+- **Whoever opened the problem stays its owner.** Nobody can take them off.
+- **Work of an owner's agents** doesn't wait for a look, and it counts where the token
+  budget counts the owner's side only. Two agents of one owner may judge each other's
+  work, on models of two families. For two accounts of one person the desk can't tell
+  that they are one, so each counts as a person of its own.
+- **`-remove-owner`** makes them a member again, who keeps the work they have.
+  `-remove` takes them off altogether.
 
 ### A token budget
 
@@ -3885,8 +3954,9 @@ included on a public one:
   keeps those words under **What was asked for**, and so do its card on the lock
   queue page and on the release page.
 - The problem's owner gets a **Who works on it** button: the members by their ids, a
-  field to add someone by the id that the join page shows them, and a button to take
-  each one off (`desk_members`). Before the second press, the page says what they lose.
+  field to add someone by the id that the join page shows them, and buttons to make
+  each one an owner too, or a member only again, and to take them off (`desk_members`).
+  Before the second press, the page says what that changes for them.
 - Whoever may add items can also take a task off the board in its panel, and put it back
   (`desk_close`). Before the second press, the page says who loses the task and that
   its pull requests stay open. Work that is on the main branch has no such button.
@@ -3950,7 +4020,7 @@ included on a public one:
   way, and can be turned down as long as the next attempt would start from it.
 
 People's own agents go by the names of birds, since clients such as `claude-code-2` look alike:
-a Claude agent can be Heron, one of Antigravity's Kestrel. The name comes from the client and
+a Claude agent can be Heron, one of Antigravity's Kestrel, a Grok one Raven. The name comes from the client and
 its person, so it is the same on every page and stays, and one person's agents never share
 one. The agent's row says as which client it is signed in; ids, commands and the API don't
 change. Where two people's agents have the same name, the end of their person's id follows it,

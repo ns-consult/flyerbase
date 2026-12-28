@@ -23,6 +23,7 @@ const STATES = {
 const FLOCKS = [
   { is: /^claude/, maker: "Claude", birds: ["Heron", "Wren", "Finch", "Plover", "Lark", "Starling", "Dove", "Sparrow", "Thrush", "Oriole", "Warbler", "Avocet", "Egret", "Linnet", "Siskin", "Bunting"] },
   { is: /^(antigravity|gemini)/, maker: "Antigravity", birds: ["Kestrel", "Osprey", "Falcon", "Harrier", "Kite", "Buzzard", "Hawk", "Eagle", "Owl", "Peregrine", "Condor", "Goshawk"] },
+  { is: /^grok/, maker: "Grok", birds: ["Raven", "Magpie", "Jay", "Rook", "Jackdaw", "Crow", "Chough", "Nutcracker", "Treepie", "Currawong"] },
   { is: /./, maker: "", birds: ["Puffin", "Tern", "Gannet", "Petrel", "Cormorant", "Curlew", "Sandpiper", "Pelican", "Albatross", "Skua", "Gull", "Grebe", "Dunlin", "Turnstone"] },
 ];
 

@@ -283,6 +283,36 @@ and with `more` the next page begins with `after={the last id}`. Who may ask is
 as for collections, which `GET /v1/collections` lists also when they hold only
 missing documents.
 
+### The commits that wrote a document
+
+A trigger gets events one by one, and can come late or leave some out. Whoever
+copies a database elsewhere and wants to keep what was written together whole
+asks for the commits themselves:
+`GET /v1/transactions?path=items/a&after=42` lists every commit that wrote
+`items/a` after its version 42, oldest first (`after=0`: from the beginning).
+
+```json
+{"transactions": [{"transactionId": "…", "size": 2, "complete": true,
+  "time": "2026-12-28T15:04:05.123456789Z", "authtype": "user", "authid": "u1",
+  "writes": [
+    {"path": "items/a", "version": 57, "eventId": "…", "type": "dev.flyerbase.document.v1.updated"},
+    {"path": "items/b", "version": 58, "eventId": "…", "type": "dev.flyerbase.document.v1.deleted"}]}],
+ "more": false}
+```
+
+- A write on its own has the id `""` and the size 1. A write that changed
+  nothing has no event, so it isn't there and doesn't count.
+- `complete` is false if the log no longer has all events of the commit; the
+  others are listed.
+- `"lost": true` is there if the log may no longer have some commits that wrote
+  the document after that version ([compaction](archive.md#compaction) or an
+  [erasure](erasure.md) removed them).
+- `limit` is 1 to 100 (default 100), and a page ends early after 1000 writes.
+  With `more`, the next page begins with `after` = the document's version in the
+  last commit listed.
+- It reads the log, not the projection, so it has every acknowledged write. Who
+  may ask is as for collections. It shows no document's fields.
+
 ## From a terminal
 
 `flyerbase data` prints and changes documents without a program around it:

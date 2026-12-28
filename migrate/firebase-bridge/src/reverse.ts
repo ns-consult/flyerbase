@@ -10,7 +10,9 @@
 import { createHash } from "node:crypto";
 import { Bytes, FlyerbaseError, GeoPoint, Timestamp, Transaction, decodeData, type Data, type Flyerbase } from "@flyerbase/web";
 import { RefPath, timestampString, toFlyerbase, type TimestampLike } from "./firestore.js";
+import { groupRecordPath, recordGroup, unnamedGroup, type GroupRecord } from "./groups.js";
 import {
+  GroupError,
   Mirror,
   conflictCollection,
   decide,
@@ -18,6 +20,7 @@ import {
   held,
   ledgerPath,
   normTime,
+  readCurrent,
   sourceDeletedOf,
   type Change,
   type ConflictRecord,
@@ -25,6 +28,8 @@ import {
   type LedgerEntry,
   type Outcome,
 } from "./mirror.js";
+import { pool } from "./pool.js";
+import { flyerbaseCommits, maxReverseGroupMembers, pendingGroup, type CommitSource, type VersionedChange } from "./reverse-groups.js";
 
 /** The workload the forward bridge writes Flyerbase as: its changes are echoes here. */
 export const bridgeWorkload = "workload:firebase-bridge";
@@ -71,6 +76,11 @@ export interface FirestoreMirrorOptions {
   ignoreOrigins?: string[];
   /** Where losing changes are recorded, as in the forward bridge; usually the bridge's Flyerbase client. */
   conflicts?: Flyerbase;
+}
+
+/** A change, with the version of the Flyerbase document it is, if known. */
+export interface MirroredChange extends Change {
+  version?: number;
 }
 
 /** What the Firestore side held, with the outcome. */
@@ -165,6 +175,21 @@ export class FirestoreMirror {
     this.conflicts = opts.conflicts;
   }
 
+  /** Whether a change came from Firestore in the first place. */
+  isEcho(origin: string): boolean {
+    return this.ignore.has(origin);
+  }
+
+  get echoes(): Set<string> {
+    return new Set(this.ignore);
+  }
+
+  /** The version of the Flyerbase document that Firestore has, if its ledger knows. */
+  async mirroredVersion(path: string): Promise<number | undefined> {
+    const led = await this.fs.runTransaction((tx) => tx.get(this.fs.doc(ledgerPath(path))));
+    return led.exists ? (led.data() as unknown as LedgerEntry).version : undefined;
+  }
+
   /**
    * apply writes the change and its ledger entry in one Firestore
    * transaction if it is newer than what Firestore holds. Firestore reruns
@@ -175,51 +200,75 @@ export class FirestoreMirror {
    * is missing. A change that can't be ordered against such a delete is
    * "blocked", and Firestore is left as it is.
    */
-  async apply(change: Change, source?: () => Promise<LedgerEntry | undefined>): Promise<FsResult> {
-    if (this.ignore.has(change.origin)) return { outcome: "echo", held: { hash: "" } };
-    const time = normTime(change.time);
-    const hash = hashData(change.data);
-    const ref = this.fs.doc(change.path);
-    const lref = this.fs.doc(ledgerPath(change.path));
-    const res = await this.fs.runTransaction(async (tx): Promise<FsResult> => {
-      const doc = await tx.get(ref);
-      const led = await tx.get(lref);
-      const src = doc.exists ? undefined : await source?.();
-      let h = fsHeld(doc, led.exists ? (led.data() as unknown as LedgerEntry) : undefined, src, led.updateTime);
-      const heldData = doc.exists ? (toFlyerbase(doc.data() ?? {}) as Data) : undefined;
-      // A change from before Flyerbase's own delete is late, whenever
-      // Firestore's delete was.
-      if (h.time === unknownTime && src?.deleted && time < src.time) h = { time: src.time, hash: "" };
-      if (h.time === unknownTime) {
-        // Keep the evidence that Firestore had the document: the caller may
-        // replace the Flyerbase entry it came from.
-        if (!led.exists && src) {
-          const { sourceDeleted: _, ...entry } = src;
-          tx.set(lref, entry);
+  async apply(change: MirroredChange, source?: (path: string) => Promise<LedgerEntry | undefined>): Promise<FsResult> {
+    return (await this.applyAll([change], source))[0];
+  }
+
+  /**
+   * applyAll decides each change as apply does and commits all of them, with
+   * their ledger entries, in one Firestore transaction, so a reader there sees
+   * all or none. If one is blocked, none is written and all are "blocked": those
+   * that wait for a delete have the held time unknownTime.
+   */
+  async applyAll(changes: MirroredChange[], source?: (path: string) => Promise<LedgerEntry | undefined>): Promise<FsResult[]> {
+    const live = changes
+      .map((change, i) => ({ change, i, time: normTime(change.time), hash: hashData(change.data), ref: this.fs.doc(change.path), lref: this.fs.doc(ledgerPath(change.path)) }))
+      .filter(({ change }) => !this.ignore.has(change.origin));
+    const out = changes.map((): FsResult => ({ outcome: "echo", held: { hash: "" } }));
+    if (live.length === 0) return out;
+    await this.fs.runTransaction(async (tx) => {
+      const evidence: (() => void)[] = [];
+      const writes: (() => void)[] = [];
+      let blocked = false;
+      await Promise.all(live.map(async ({ change, i, time, hash, ref, lref }) => {
+        const [doc, led] = await Promise.all([tx.get(ref), tx.get(lref)]);
+        const src = doc.exists ? undefined : await source?.(change.path);
+        const ledger = led.exists ? (led.data() as unknown as LedgerEntry) : undefined;
+        let h = fsHeld(doc, ledger, src, led.updateTime);
+        const heldData = doc.exists ? (toFlyerbase(doc.data() ?? {}) as Data) : undefined;
+        if (change.version !== undefined && ledger?.version !== undefined && ledger.version > change.version) {
+          out[i] = { outcome: "duplicate", held: h, heldData }; // a later one got here first
+          return;
         }
-        // A delete finds what it wants. It leaves the ledger alone, so that a
-        // later change still waits for the time of Firestore's own delete.
-        return { outcome: change.data === null ? "duplicate" : "blocked", held: h, heldData };
-      }
-      const d = decide(h, time, hash);
-      if (d !== "apply") return { outcome: d, held: h, heldData };
-      if (change.data === null) {
-        if (doc.exists) tx.delete(ref);
-      } else {
-        tx.set(ref, this.conv(change.path, change.data));
-      }
-      const entry: LedgerEntry = { path: change.path, time, origin: change.origin, hash, deleted: change.data === null };
-      tx.set(lref, entry as unknown as Record<string, unknown>);
-      return { outcome: "applied", held: h, heldData };
+        // A change from before Flyerbase's own delete is late, whenever
+        // Firestore's delete was.
+        if (h.time === unknownTime && src?.deleted && time < src.time) h = { time: src.time, hash: "" };
+        if (h.time === unknownTime) {
+          // Keep the evidence that Firestore had the document: the caller may
+          // replace the Flyerbase entry it came from.
+          if (!led.exists && src) {
+            const { sourceDeleted: _, ...entry } = src;
+            evidence.push(() => tx.set(lref, entry));
+          }
+          // A delete finds what it wants. It leaves the ledger alone, so that a
+          // later change still waits for the time of Firestore's own delete.
+          if (change.data !== null) blocked = true;
+          out[i] = { outcome: change.data === null ? "duplicate" : "blocked", held: h, heldData };
+          return;
+        }
+        const d = decide(h, time, hash);
+        out[i] = { outcome: d === "apply" ? "applied" : d, held: h, heldData };
+        if (d !== "apply") return;
+        writes.push(() => {
+          if (change.data !== null) tx.set(ref, this.conv(change.path, change.data));
+          else if (doc.exists) tx.delete(ref);
+          const entry: LedgerEntry = { path: change.path, time, origin: change.origin, hash, deleted: change.data === null };
+          if (change.version !== undefined) entry.version = change.version;
+          tx.set(lref, entry as unknown as Record<string, unknown>);
+        });
+      }));
+      for (const w of blocked ? evidence : [...evidence, ...writes]) w();
+      if (blocked) for (const { i } of live) out[i] = { ...out[i], outcome: "blocked" };
     });
-    if (res.outcome === "conflict" && this.conflicts) {
+    for (const { change, i, time, hash } of live) {
+      if (out[i].outcome !== "conflict" || !this.conflicts) continue;
       const c: ConflictRecord = {
         path: change.path, time, origin: change.origin, hash,
-        deleted: change.data === null, heldTime: res.held.time ?? "", heldHash: res.held.hash,
+        deleted: change.data === null, heldTime: out[i].held.time ?? "", heldHash: out[i].held.hash,
       };
       await this.conflicts.collection(conflictCollection).doc().create(c as unknown as Data);
     }
-    return res;
+    return out;
   }
 
   /**
@@ -257,6 +306,9 @@ export interface DocumentEvent {
   sequence?: string | number;
   authtype?: string;
   authid?: string;
+  /** The batch or transaction it was written in, and how many events that has. */
+  transactionid?: string;
+  transactionsize?: number;
   /** types names the values of new that are not plain JSON (ADR-0016). */
   data?: { old?: Data; new?: Data; types?: Record<string, string> };
 }
@@ -278,6 +330,12 @@ export interface ReverseBridgeOptions {
   /** The bridge's Flyerbase client, signed in as the firebase-bridge workload. */
   db: Flyerbase;
   firestore: FirestoreMirror;
+  /**
+   * Keep every Flyerbase transaction whole for readers of Firestore. Each
+   * event then takes along every document that belongs with its own; see
+   * pendingGroup. Needs a Flyerbase that lists a document's commits.
+   */
+  atomicGroups?: boolean | { commits?: CommitSource; include?: (path: string) => boolean };
 }
 
 /**
@@ -296,8 +354,10 @@ export class ReverseBridge {
   readonly db: Flyerbase;
   readonly firestore: FirestoreMirror;
   private readonly mirror: Mirror;
+  private readonly groups?: { commits: CommitSource; include?: (path: string) => boolean };
 
   constructor(opts: ReverseBridgeOptions) {
+    if (opts.atomicGroups) this.groups = { commits: flyerbaseCommits(opts.db), ...(opts.atomicGroups === true ? {} : opts.atomicGroups) };
     this.db = opts.db;
     this.firestore = opts.firestore;
     this.mirror = new Mirror({ db: opts.db });
@@ -306,11 +366,30 @@ export class ReverseBridge {
   /**
    * handle returns once both sides agree on the change. It throws a
    * BlockedError for a change that must wait, and records it at blockedPath
-   * in _mirror_conflicts until a later delivery settles it.
+   * in _mirror_conflicts until a later delivery settles it. With
+   * atomicGroups it returns "blocked" for a group that no delivery can
+   * settle: it is on record for replay.
    */
   async handle(e: DocumentEvent): Promise<Outcome> {
-    const change = changeFromDocumentEvent(e);
-    const res = await this.firestore.apply(change, () => this.ledger(change.path));
+    const version = e.sequence === undefined ? undefined : Number(e.sequence);
+    const change: MirroredChange = { ...changeFromDocumentEvent(e), version };
+    let res: FsResult;
+    let waiting: Change[] = [change];
+    if (this.groups && !this.firestore.isEcho(change.origin)) {
+      try {
+        ({ res, waiting } = await this.applyGroup(change, e.transactionid));
+      } catch (err) {
+        if (!(err instanceof GroupError)) throw err;
+        await recordGroup(this.db, {
+          group: err.group!, reason: err.reason, strict: true, reverse: true, time: normTime(change.time), origin: change.origin,
+          paths: err.paths, deletes: [], members: err.paths.length, limit: maxReverseGroupMembers,
+        });
+        // Not adopted: Flyerbase's ledger would say that Firestore had it.
+        return "blocked";
+      }
+    } else {
+      res = await this.firestore.apply(change, (path) => this.ledger(path));
+    }
     if (res.outcome === "echo") {
       if (change.data === null) {
         // The forward bridge mirrored a delete made in Firestore.
@@ -320,17 +399,14 @@ export class ReverseBridge {
       return "echo";
     }
     const time = normTime(change.time);
-    const version = e.sequence === undefined ? undefined : Number(e.sequence);
+    if (res.outcome === "blocked" && !waiting.some((c) => c.path === change.path)) {
+      // Another document of the group holds it back, and Firestore never had
+      // this one, which the ledger would say once it is adopted.
+      return this.holdBack(waiting);
+    }
     const deleted = await this.adopt(change, version);
-    const blocked = this.db.doc(blockedPath(change.path, time));
     if (res.outcome === "blocked") {
-      const c: ConflictRecord = { path: change.path, time, origin: change.origin, hash: hashData(change.data), deleted: false, heldTime: unknownTime, heldHash: "" };
-      try {
-        await blocked.create(c as unknown as Data);
-      } catch (err) {
-        if (!(err instanceof FlyerbaseError) || !err.conflict) throw err; // recorded by an earlier delivery
-      }
-      throw new BlockedError(change.path, time);
+      return this.holdBack(waiting);
     }
     // What Firestore holds is later: Flyerbase takes it over, or only its
     // commit time if the data is the same.
@@ -345,25 +421,88 @@ export class ReverseBridge {
       await this.mirror.apply({ path: change.path, data: null, time: deleted, origin: repairOrigin });
       await this.firestore.settleDelete(change.path, deleted);
     }
-    if ((await blocked.get({ source: "server" })).exists) await blocked.delete();
+    const blocked = this.db.doc(blockedPath(change.path, time));
+    try {
+      if ((await readCurrent(this.db, blocked.path)).exists) await blocked.delete();
+    } catch (err) {
+      if (!(err instanceof FlyerbaseError) || err.status !== 404) throw err; // removed meanwhile
+    }
     return res.outcome;
   }
 
-  /** The document's current entry in Flyerbase's ledger, checked against the log. */
-  private async ledger(path: string): Promise<LedgerEntry | undefined> {
-    let minVersion: number | undefined;
-    for (let attempt = 1; ; attempt++) {
-      const tx = new Transaction(this.db);
-      const l = await tx.get(this.db.doc(ledgerPath(path)), { minVersion });
-      try {
-        await tx.check();
-        return l.data() as LedgerEntry | undefined;
-      } catch (err) {
-        if (!(err instanceof FlyerbaseError) || !err.conflict || attempt >= 10) throw err;
-        minVersion = err.conflictAt?.version;
-        await new Promise((r) => setTimeout(r, Math.min(25 * 2 ** attempt, 1000) * Math.random()));
-      }
+  /**
+   * applyGroup writes the event's document to Firestore together with every
+   * document that belongs with it. waiting are the ones that hold it back.
+   */
+  private async applyGroup(change: MirroredChange, transactionid: string | undefined): Promise<{ res: FsResult; waiting: Change[] }> {
+    const { path, version } = change;
+    if (version === undefined) throw new Error(`${path}: atomic groups need the event's sequence`);
+    const have = await this.firestore.mirroredVersion(path);
+    const done: FsResult = { outcome: "duplicate", held: { hash: "" } };
+    if (have !== undefined && have > version) return { res: done, waiting: [] };
+    const id = `reverse-${transactionid || unnamedGroup(path, normTime(change.time))}`;
+    const changes = have === version ? [] : await this.pending([path], id);
+    const i = changes.findIndex((c) => c.path === path);
+    // Firestore has it, or a later value of its own.
+    if (i < 0) return { res: await this.firestore.apply(change, (p) => this.ledger(p)), waiting: [change] };
+    const results = await this.firestore.applyAll(changes, (p) => this.ledger(p));
+    const waiting = changes.filter((c, k) => results[k].outcome === "blocked" && results[k].held.time === unknownTime && c.data !== null);
+    // A later write of this document has an event of its own.
+    return { res: changes[i].version > version && waiting.length === 0 ? done : results[i], waiting };
+  }
+
+  private pending(paths: string[], id: string, unproven = false): Promise<VersionedChange[]> {
+    return pendingGroup(paths, {
+      db: this.db, id, unproven, commits: this.groups!.commits, include: this.groups!.include,
+      mirrored: (p) => this.firestore.mirroredVersion(p), echoes: this.firestore.echoes,
+    });
+  }
+
+  /**
+   * replay applies a group that is on record because it was too large or could
+   * not be proven whole, and removes the record. It takes the documents'
+   * current state. With split it uses as many transactions as it takes and
+   * accepts that the log lost some of the group, so readers of Firestore can
+   * see part of it.
+   */
+  async replay(id: string, opts: { split?: boolean } = {}): Promise<FsResult[]> {
+    if (!this.groups) throw new Error("replay needs atomicGroups");
+    const ref = this.db.doc(groupRecordPath(id));
+    const r = (await readCurrent(this.db, ref.path)).data() as GroupRecord | undefined;
+    if (!r) throw new Error(`no record of group ${id}`);
+    if (!r.reverse) throw new Error(`group ${id} is on its way to Flyerbase: use replayGroup`);
+    const changes = await this.pending(r.paths, id, opts.split);
+    const out: FsResult[] = [];
+    for (let i = 0; i < changes.length; i += maxReverseGroupMembers) {
+      const part = changes.slice(i, i + maxReverseGroupMembers);
+      const res = await this.firestore.applyAll(part, (p) => this.ledger(p));
+      const k = res.findIndex((x) => x.outcome === "blocked" && x.held.time === unknownTime);
+      if (k >= 0) throw new BlockedError(part[k].path, normTime(part[k].time));
+      out.push(...res);
+      await pool(part, 8, async (c) => void (await this.adopt(c, c.version)));
     }
+    await ref.delete();
+    return out;
+  }
+
+  private async holdBack(waiting: Change[]): Promise<never> {
+    for (const c of waiting) await this.recordBlocked(c);
+    throw new BlockedError(waiting[0].path, normTime(waiting[0].time));
+  }
+
+  private async recordBlocked(change: Change): Promise<void> {
+    const time = normTime(change.time);
+    const c: ConflictRecord = { path: change.path, time, origin: change.origin, hash: hashData(change.data), deleted: false, heldTime: unknownTime, heldHash: "" };
+    try {
+      await this.db.doc(blockedPath(change.path, time)).create(c as unknown as Data);
+    } catch (err) {
+      if (!(err instanceof FlyerbaseError) || !err.conflict) throw err; // recorded by an earlier delivery
+    }
+  }
+
+  /** The document's current entry in Flyerbase's ledger. */
+  private async ledger(path: string): Promise<LedgerEntry | undefined> {
+    return (await readCurrent(this.db, ledgerPath(path))).data() as LedgerEntry | undefined;
   }
 
   /**

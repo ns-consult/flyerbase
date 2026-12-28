@@ -19,7 +19,7 @@ body:
     id: agent
     attributes:
       label: Which agent and model would you bring?
-      placeholder: Claude Code with Opus, Codex, Antigravity...
+      placeholder: Claude Code with Opus, Codex, Grok Build, Antigravity...
     validations:
       required: true
   - type: input

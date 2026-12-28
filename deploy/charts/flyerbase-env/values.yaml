@@ -136,6 +136,12 @@ data:
   # vector indexes, document triggers and realtime run per shard; batches and transactions must stay in one top-level
   # document's tree.
   shards: 1
+  # Defaults to the top-level resources. What the Data API holds at once grows
+  # with the documents that its queries return and with how many run together.
+  resources: {}
+  # Go's own goal for the process's memory (GOMEMLIMIT), such as 900MiB: near
+  # it, garbage is collected more often. Keep it a tenth below the limit.
+  goMemLimit: ""
 
 # Collections this environment shares read-only with other project
 # environments (ADR-0019, docs/sharing.md). Rendered to one file that the

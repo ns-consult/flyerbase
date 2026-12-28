@@ -5,8 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	cedar "github.com/cedar-policy/cedar-go/types"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 )
@@ -70,4 +76,132 @@ func (a *API) firestorePlan(p Principal, top, coll string, limit int) (rules.Pla
 		Subject: p.Ref(), Action: "list", ResourceType: typ, Context: fctx,
 		Parents: []rules.Ref{{Type: "Collection", ID: top}},
 	}, nil
+}
+
+// FirestoreCase is a request as an app made it to Firestore, with all that
+// there was before it, so that imported rules can be asked about it without a
+// database.
+type FirestoreCase struct {
+	UID       string // of who asks; a guest has none
+	Claims    map[string]any
+	Documents map[string]map[string]any // by path
+	Get       string                    // the document that is read, if there are no writes
+	Writes    []FirestoreWrite          // each to another document
+}
+
+// FirestoreWrite is one write of a FirestoreCase.
+type FirestoreWrite struct {
+	Op   string // create, set, update or delete
+	Path string
+	// Data has the fields by their whole names. An update keeps the fields
+	// that aren't here, and a set doesn't.
+	Data map[string]any
+}
+
+// Check tells why the Data API can't be asked this, whatever the rules say.
+func (c FirestoreCase) Check() error {
+	paths := slices.Sorted(maps.Keys(c.Documents))
+	if len(c.Writes) == 0 {
+		paths = append(paths, c.Get)
+	}
+	for _, w := range c.Writes {
+		paths = append(paths, w.Path)
+	}
+	for _, p := range paths {
+		switch {
+		case len(p) > maxDocPath:
+			return fmt.Errorf("a document's path has at most %d bytes, and one here has %d", maxDocPath, len(p))
+		// A slash at an end is a part that is empty.
+		case checkDocPath(p) != nil, strings.Trim(p, "/") != p:
+			return fmt.Errorf("%q isn't a document's path", p)
+		}
+	}
+	for _, w := range c.Writes {
+		switch _, there := c.Documents[w.Path]; {
+		case w.Op == "create" && there:
+			return fmt.Errorf("it creates %q, which is there", w.Path)
+		case w.Op == "update" && !there:
+			return fmt.Errorf("it updates %q, which isn't there", w.Path)
+		}
+	}
+	return nil
+}
+
+// AskFirestoreRules tells whether the Data API with this imported ruleset
+// would allow a case that passes Check, at the time now. Each write is decided
+// on what was there before all of them, and one no is a no.
+func AskFirestoreRules(ctx context.Context, rs *rules.RuleSet, m *firestore.Manifest, c FirestoreCase, now time.Time) bool {
+	eng := rules.New(rs)
+	eng.Loader = newCaseLoader(m, c.Documents)
+	eng.Now = func() time.Time { return now }
+	a := &API{Rules: eng, Firestore: m}
+	p := Principal{AuthType: event.AuthUnauthenticated}
+	if c.UID != "" {
+		p = Principal{AuthType: event.AuthUser, ID: c.UID, UID: c.UID, Token: c.Claims}
+	}
+	// Whatever keeps the rules from deciding, such as a claim of a type that
+	// they don't take, keeps the Data API from doing it too.
+	allowed := func(action, path string, old, next, rctx map[string]any) bool {
+		_, err := a.decideFirestore(ctx, p, action, path, old, next, rctx)
+		return err == nil
+	}
+	if len(c.Writes) == 0 {
+		return allowed("get", c.Get, c.Documents[c.Get], nil, nil)
+	}
+	for _, w := range c.Writes {
+		old, there := c.Documents[w.Path]
+		action, next, rctx := w.Op, w.Data, map[string]any(nil)
+		if action == "set" {
+			if action = "create"; there {
+				action = "update"
+			}
+		}
+		if action == "update" {
+			mask := changedFields(old, next)
+			if w.Op == "update" {
+				mask = slices.Sorted(maps.Keys(w.Data))
+				next = maps.Clone(old)
+				maps.Copy(next, w.Data)
+			}
+			fields := make([]any, len(mask))
+			for i, f := range mask {
+				fields[i] = f
+			}
+			rctx = map[string]any{"updateMask": fields}
+		}
+		if !allowed(action, w.Path, old, next, rctx) {
+			return false
+		}
+	}
+	return true
+}
+
+// caseLoader finds what get() and exists() look up among a case's documents,
+// as projection.RulesLoader does in the database.
+type caseLoader struct {
+	collections map[string]string // by entity type
+	documents   map[string]map[string]any
+}
+
+func newCaseLoader(m *firestore.Manifest, documents map[string]map[string]any) caseLoader {
+	l := caseLoader{collections: map[string]string{}, documents: documents}
+	for _, t := range m.Types {
+		if t.Collection != "" {
+			l.collections[t.Name] = t.Collection
+		}
+	}
+	return l
+}
+
+// Load implements rules.Loader.
+func (l caseLoader) Load(_ context.Context, uid cedar.EntityUID) (*rules.Loaded, error) {
+	coll, ok := l.collections[string(uid.Type)]
+	if !ok {
+		return nil, nil
+	}
+	doc, ok := l.documents[coll+"/"+string(uid.ID)]
+	if !ok {
+		return nil, nil
+	}
+	return &rules.Loaded{Attrs: doc, Parents: []cedar.EntityUID{cedar.NewEntityUID("Collection", cedar.String(coll))}}, nil
 }

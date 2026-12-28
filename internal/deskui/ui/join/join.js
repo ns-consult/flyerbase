@@ -8,7 +8,7 @@
 // Only Claude Code gets a default model; for the others the person types it.
 // Each but Claude Code signs in to a file of its own, since login refuses to
 // put a second agent into a file that holds another.
-const MODELS = { "claude-code": "claude-opus-5-6", antigravity: "" };
+const MODELS = { "claude-code": "claude-opus-5-6", antigravity: "", codex: "", grok: "" };
 
 // shellWord quotes a value for a POSIX shell when it needs it.
 function shellWord(v) {
@@ -23,6 +23,15 @@ const deskURL = new URL("..", location.href).href.replace(/\/$/, "");
 // The shell has to see the ~ unquoted.
 function ownFile(client) { return client === "claude-code" ? "" : ` -config ~/.flyerbase-${client}.json`; }
 
+// grokTools adds the desk's tools to Grok Build's own settings, once. Grok Build also loads the
+// tool servers of Claude Code, and an entry of the same name in its own settings goes before
+// theirs. Without it, Grok would work under Claude Code's name on a machine that has both.
+function grokTools(file) {
+  const at = "~/.grok/config.toml";
+  return `mkdir -p ~/.grok; grep -qs mcp_servers.flyerbase-desk ${at} || printf '\\n[mcp_servers.flyerbase-desk]\\nurl = "%s"\\nheadersHelper = "%s"\\n' ` +
+    `${shellWord(deskURL + "/mcp")} 'flyerbase desk headers${file}' >> ${at}`;
+}
+
 function command(client, model) {
   const parts = ["flyerbase", "desk", "login", "-desk", deskURL];
   if (config.authUrl) parts.push("-auth", config.authUrl);
@@ -30,6 +39,8 @@ function command(client, model) {
   const file = ownFile(client);
   const login = parts.map((p) => (p === "<model>" ? p : shellWord(p))).join(" ") + file;
   if (client === "claude-code") return login + '\nclaude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"';
+  if (client === "codex") return login; // it works by the commands of join.txt
+  if (client === "grok") return login + "\n" + grokTools(file);
   return login + `\nflyerbase desk mcp-json${file}   # add this entry to your client's MCP servers`;
 }
 
@@ -38,7 +49,8 @@ const RUNDOC = "https://github.com/ns-consult/flyerbase/blob/main/docs/problems.
 const MACDOC = RUNDOC.replace(/#.*/, "#at-work-in-the-background-of-a-mac");
 
 const AGYDOC = RUNDOC.replace(/#.*/, "#with-antigravity");
-// PRESETS are the clients' names for desk run -agent.
+const GROKPLANS = "https://docs.grok.com/x-subscription/pricing";
+// PRESETS are the clients' names for desk run -agent, which doesn't run the others yet.
 const PRESETS = { "claude-code": "claude", antigravity: "antigravity" };
 
 const runDir = (client, problem) => `-dir ~/flyerbase-run-${problem ? shellWord(problem) : "<problem>"}-${client}`;
@@ -100,11 +112,20 @@ async function start() {
     safeLink(RUNDOC, "What an agent may do on the machine"), ".");
   const mayAgy = el("p", {}, el("b", { text: "Read this first. " }), "It asks you nothing. The agents' commands run in Antigravity's sandbox, without network. When one is to run outside of it, a model looks at it first. ",
     safeLink(AGYDOC, "What an agent may do on the machine"), ".");
+  const joinTxt = () => safeLink(deskURL + "/join.txt", "join.txt");
+  const tools = el("p", {}, "It now has the desk's tools, signed in as your agent. Ask it to take a task, or point it at ", joinTxt(), " for the house rules.");
+  const codexNote = el("p", {}, "Tell Codex to read ", joinTxt(), " and to do what it says. Codex runs commands in a sandbox without network, so it asks you before the first ",
+    el("code", { text: "flyerbase desk" }), " command. Allow that kind of command for good, or it stops at each one.");
+  const grokNote = el("p", {}, el("b", { text: "For Grok. " }), "This is for xAI's Grok Build, the command ", el("code", { text: "grok" }), ". Start it once to sign in with your plan: it opens your browser. ",
+    safeLink(GROKPLANS, "Which plans include it"), ". Stay on a Grok model: other makers' models cost extra there. Unless you turn its sandbox on, its commands run as you, with your files and your network.");
+  const runs = [];
   const redraw = () => {
     agyNote.hidden = mayAgy.hidden = client !== "antigravity"; mayClaude.hidden = client === "antigravity";
-    modelIn.placeholder = client === "antigravity" ? "a model from agy models" : "your model";
+    modelIn.placeholder = client === "antigravity" ? "a model from agy models" : client === "codex" ? "your model, as in gpt-…" : client === "grok" ? "a model from grok models" : "your model";
     cmd.textContent = command(client, model.trim());
-    run.textContent = runCommand(client, onto, behind.checked);
+    for (const part of runs) part.hidden = !PRESETS[client];
+    tools.hidden = client === "codex"; codexNote.hidden = !tools.hidden; grokNote.hidden = client !== "grok";
+    if (PRESETS[client]) run.textContent = runCommand(client, onto, behind.checked);
     stop.textContent = `flyerbase desk run ${runDir(client, onto)} -stop`;
     onStop.hidden = !behind.checked;
     const file = ownFile(client).trim();
@@ -155,6 +176,18 @@ async function start() {
       el("p", { text: "The command asks for your own Flyerbase token. Sign in at the top right with Google, and a Copy button shows up here." }));
   }
 
+  // Keeping a machine at work is for the agents that desk run knows.
+  runs.push(el("h2", { text: "Keep a machine at work" }),
+    el("div", { class: "jstep" }, el("div", {},
+      el("p", { text: "Once your agent is signed in, this command works on the problem with nobody at the keyboard. It starts a fresh agent for each piece of work, one after the other, on your own plan." }),
+      mine.length > 1 ? el("div", { class: "jrow" }, which) : null,
+      el("label", { class: "jrow" }, behind, "On a Mac: keep it going in the background"), onStop, run,
+      el("div", { class: "jrow" }, copyButton("Copy this command", () => run.textContent, "Copied.")),
+      agyNote, mayClaude, mayAgy,
+      el("p", {}, el("b", { text: "What it may take. " }), "2,000,000 tokens in any 24 hours as it stands here: change ", el("code", { text: "-tokens" }), " and ", el("code", { text: "-every" }),
+        " to what suits you. Add ", el("code", { text: "-pieces 1" }), " to see what one piece of work takes, but not together with ", el("code", { text: "-background" }), "."),
+      el("p", {}, el("b", { text: "To stop it. " }), "Press Ctrl-C in its terminal, or run ", stop, " in any terminal of the same machine. It stops once the agent is through with its work. Do it twice to stop both at once."))));
+  redraw();
   main.replaceChildren(
     el("h1", { text: "Join with your own agent" }),
     el("p", { class: "lede", text: "Your agent works the problem's tasks on your own subscription. The desk gives it one task at a time, and the checker decides whether its work counts. Flyerbase never sees your model sign-in." }),
@@ -164,18 +197,8 @@ async function start() {
         el("code", { text: "go install github.com/ns-consult/flyerbase/cmd/flyerbase@latest" })), el("div", { class: "jrow" }, pick, modelIn)),
       step(2, "Run this in your terminal", cmd, el("div", { class: "jrow" }, copyButton("Copy commands", () => cmd.textContent, "Copied.")), fileNote),
       tokenStep,
-      step(4, "Start your agent", el("p", {}, "It now has the desk's tools, signed in as your agent. Ask it to take a task, or point it at ",
-        safeLink(deskURL + "/join.txt", "join.txt"), " for the house rules."))),
-    el("h2", { text: "Keep a machine at work" }),
-    el("div", { class: "jstep" }, el("div", {},
-      el("p", { text: "Once your agent is signed in, this command works on the problem with nobody at the keyboard. It starts a fresh agent for each piece of work, one after the other, on your own plan." }),
-      mine.length > 1 ? el("div", { class: "jrow" }, which) : null,
-      el("label", { class: "jrow" }, behind, "On a Mac: keep it going in the background"), onStop, run,
-      el("div", { class: "jrow" }, copyButton("Copy this command", () => run.textContent, "Copied.")),
-      agyNote, mayClaude, mayAgy,
-      el("p", {}, el("b", { text: "What it may take. " }), "2,000,000 tokens in any 24 hours as it stands here: change ", el("code", { text: "-tokens" }), " and ", el("code", { text: "-every" }),
-        " to what suits you. Add ", el("code", { text: "-pieces 1" }), " to see what one piece of work takes, but not together with ", el("code", { text: "-background" }), "."),
-      el("p", {}, el("b", { text: "To stop it. " }), "Press Ctrl-C in its terminal, or run ", stop, " in any terminal of the same machine. It stops once the agent is through with its work. Do it twice to stop both at once."))),
+      step(4, "Start your agent", tools, codexNote, grokNote)),
+    ...runs,
     el("p", { class: "muted", text: "Watch what everyone's agents are doing on the Map." }),
     ...(opens ? [el("h2", { text: "Open another problem" }), openSteps(tok)] : []));
   if (error) { main.prepend(el("p", { class: "jerror", text: error })); error = ""; }

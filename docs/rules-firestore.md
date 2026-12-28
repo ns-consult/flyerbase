@@ -91,6 +91,82 @@ To enforce an imported ruleset, mount the same directory into both services:
   `allow list: if request.auth.uid == uid` lists a user's own notes.
   Collection group queries are denied for now.
 
+## Compare with what Firestore says
+
+`flyerbase rules replay` asks an imported ruleset what Firestore was asked, and
+names each case where the two don't agree. It needs no server and no network:
+
+```sh
+flyerbase rules replay -strict -cases cases.jsonl -firestore answers.jsonl rules/
+```
+
+```text
+other-edits        now yes
+guest-lists        now no   known: guests have to sign in from May on
+owner-reads-draft  no answer
+12 cases: 9 agree, 1 now yes, 0 now no, 1 no answer, 0 can't ask, 1 known
+```
+
+The file of `-cases` has a request on each line, with all documents that matter
+to it (here on several lines, to read it more easily):
+
+```json
+{"id": "owner-edits",
+ "auth": {"uid": "alice", "claims": {"team": "red"}},
+ "documents": {"posts/p1": {"owner": "alice"}},
+ "writes": [{"update": "posts/p1", "data": {"title": "Hi"}}],
+ "known": "why it is fine that the two don't agree"}
+```
+
+- Without `auth` it is a guest who asks. `claims`, `documents` and `known` can be
+  left out too.
+- There is either `get`, with a document's path, or `writes`. A write is a
+  `create`, a `set`, an `update` or a `delete`, and all but the last have `data`.
+  Its names are whole names: `a.b` is one field. All writes of a case are one
+  batch, so one that is refused refuses them all, and `get()` and `exists()` find
+  what was there before it.
+- A whole number is an integer, and one with a point or an exponent a double.
+
+Firestore's own answers come from its emulator, which runs on your machine
+(`firebase emulators:start --only firestore`):
+
+```sh
+flyerbase rules record -cases cases.jsonl -out answers.jsonl -emulator 127.0.0.1:8080 firestore.rules
+```
+
+It gives the emulator the old rules file, in a project of its own there, and asks
+about each case: it empties that project, puts the case's `documents` there past the
+rules, and then sends the request as the case's user. Without `-emulator` the address
+is in `FIRESTORE_EMULATOR_HOST`, and it has to be one of this machine. Only a refusal by
+the rules is a no. What fails for another reason, such as an update of a document that
+isn't there, is an `error`. The file is written once all cases were asked, so if
+something stops it, the one from before stays.
+
+The file of `-firestore` has these answers, in any order. The rules' time is
+the answer's `at`. An answer can have an `error` in place of the other two:
+
+```json
+{"id": "owner-edits", "allowed": true, "at": "2026-12-28T15:00:00Z"}
+```
+
+Empty lines and lines that begin with `#` are skipped in both files.
+
+| It says | when |
+| --- | --- |
+| `now yes` | Firestore said no, and these rules say yes |
+| `now no` | Firestore said yes, and these rules say no |
+| `no answer` | the other file has no answer to the case, or an error |
+| `can't ask` | a path isn't one of a document, or the case creates a document that is there or updates one that isn't |
+
+The rules are asked by the Data API's own code. So what the Data API refuses
+before the rules decide, such as a claim of another type than they want, is a no
+here too.
+
+With `-strict` the command fails, after the same report, unless each case agrees,
+or differs and has `known`. With `-json` it prints an object with `cases`, `agree`
+and `rest`, the cases that don't agree. What it prints never has a claim, a
+document's value or the words of an `error`, so it can be shown in CI.
+
 ## Coverage on public rules files
 
 [`testdata/corpus`](../internal/rules/firestore/testdata/corpus) holds 14

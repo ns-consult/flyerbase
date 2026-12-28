@@ -128,6 +128,61 @@ Flyerbase transaction instead
    the same manifest and come out as duplicates, so delivery order does not
    matter.
 
+**At most 250 documents** (`maxGroupMembers`) fit in one group. Each member
+takes two reads and two writes, the document's and its ledger entry's, and a
+Flyerbase transaction holds 500 of each
+([limits](../../docs/data-api.md#batches-and-transactions)). Repeated writes to
+a path count once, and only documents that are mirrored count.
+
+- `groupManifest` throws a `GroupTooLargeError` for a larger group, so call it
+  before the commit. Pass `{ include }` as its last argument if the triggers
+  have one. The seam's adapter refuses the commit too.
+- A larger group that is already committed is never split or half written.
+  Its triggers log an error, do not retry, and leave a record at
+  `_mirror_conflicts/group-{manifest id}` with its paths, their number and the
+  limit.
+- `replayGroup(source, mirror, id)` applies a recorded group from Firestore's
+  current state and removes the record. Narrow the group with `include`, or
+  pass `split: true` to give up on one transaction for it. Then readers on
+  Flyerbase can see part of the group for a moment, so do it before the
+  slice's reads flip.
+
+**A member written again** before its group is mirrored is left out by the
+default mode. A header and a detail are created at t10 and only the detail
+changes at t20: until the t20 trigger runs, a reader on Flyerbase can see the
+header alone, which Firestore never held. If readers of the slice can't take
+that, turn on strict mode: `mirrorDocuments(pattern, { mirror, groups, strictGroups: true })`.
+
+- A trigger then takes every group that names its document and isn't mirrored
+  yet, the groups that name their members, and so on. It publishes all of
+  those documents as Firestore has them now, in one Flyerbase transaction.
+  Flyerbase goes from one state Firestore held to a later one. It skips the
+  ones in between.
+- It costs a manifest query and a ledger read for each document of the group.
+- Groups that hang together and hold more than 250 documents are recorded as
+  `too_large`. A change older than six days is recorded as `unproven`, since
+  the manifest of another member may have expired. Nothing of either is
+  written.
+- Every writer of the slice must record its groups. A member that `include`
+  leaves out doesn't count.
+
+**Look for groups that are missing.** `outstandingGroups(source, db)` lists the
+groups that are committed in Firestore and not whole on Flyerbase, and those on
+record. With `PARITY_GROUPS=true` the parity Job pushes them as
+`firebase_groups_outstanding` and `firebase_groups_oldest_timestamp_seconds`.
+Alert when the oldest is older than the bridge usually takes. With
+`CUTOVER_GROUPS=true` each one counts against the
+[cutover check](#cutover-check).
+
+To recover one:
+
+1. No `reason`: its trigger hasn't run or keeps failing. Read the trigger's
+   log. `replayGroup` is for recorded groups only.
+2. `too_large`: `replayGroup` with a narrower `include`, or with
+   `split: true` while nobody reads the slice on Flyerbase.
+3. `unproven`: run parity over the slice, then `replayGroup` with
+   `split: true`.
+
 Set it up in Firestore:
 
 - a TTL policy on `_mirror_txn` for the field `expireAt`;
@@ -211,8 +266,13 @@ bridge already mirrored is a duplicate, and a newer bridge write wins.
 
 - It walks the root collections, or `collections`, in document id order,
   `pageSize` at a time. With `subcollections` (the default) it walks each
-  document's subcollections too, depth first. Documents that exist only as
-  parents of subcollections are not found, as with `listCollections`.
+  document's subcollections too, depth first. That includes those of missing
+  documents, which Firestore keeps when a parent is deleted or was never
+  written. Nothing is written for the missing parent itself.
+- Missing parents are found with `listDocuments`, which reads the ids of the
+  whole collection. Expect Firestore to bill about one more read a document.
+- The bridge's own collections (`_mirror` and `_mirror_*`) are left out when it
+  walks every root.
 - After each page the cursor `{done, collection, lastId, counts}` is saved at
   `_mirror_backfill/{name}`, so a restarted Job resumes after the last page it
   finished. A repeated page only produces duplicates.
@@ -234,7 +294,10 @@ Progress is logged as one JSON line per page.
 it until it reports zero for several days before reads flip, and once more
 before the forward bridge is turned off.
 
-- It walks the same collections as the backfill. For each one it reads the
+- It walks the collections that either side has, below missing documents too,
+  so it finds a root or a subcollection that exists only in Flyerbase. Without
+  `collections` it starts from every root on both sides, except the bridge's
+  own. For each one it reads the
   Flyerbase collection into a map of id to content hash, then pages Firestore
   against it. Each Firestore document is hashed after the same conversion
   the bridge applies (`toFlyerbase`), so equal data hashes equal.
@@ -249,13 +312,58 @@ before the forward bridge is turned off.
 - `parityMetrics(report)` renders `firebase_parity_*` gauges in the
   Prometheus text format. Alert on `firebase_parity_total > 0`.
 - Memory grows with the largest collection, at about 100 bytes a document.
-  A subcollection that exists only in Flyerbase is not found, because the
-  Data API does not list collections.
+- Listing takes one request a document on each side, `concurrency` (default 8)
+  at once. Flyerbase's side uses
+  [`/v1/collections`](../../docs/data-api.md#collections) and `/v1/missing`,
+  which workloads may call.
+- When a part of either side can't be listed, `complete` is false and
+  `unlisted` says which part and why, for example with a data service that has
+  no `/v1/missing` yet. A report with `total` 0 proves something only if it is
+  complete. `firebase_parity_complete` is 0 then; alert on it as well.
 
 As a CronJob: [deploy/parity-cronjob.yaml](deploy/parity-cronjob.yaml) runs
 [src/parity-main.ts](src/parity-main.ts) from the backfill's image with its
 service account. It prints the report as one JSON line. With
 `PARITY_PUSHGATEWAY` set, it pushes the gauges to a Prometheus Pushgateway.
+
+### Cutover check
+
+The parity job is made for monitoring: a document that changed a moment ago is
+skipped, and a run that skipped everything still reports zero. Before a slice
+switches, run `cutoverCheck({source, db, name, scope, boundary})`, which counts
+whatever it could not prove against the switch.
+
+| Status | Exit code | Meaning |
+|---|---|---|
+| `verified` | 0 | Every document in scope was compared and is equal |
+| `different` | 2 | At least one differs |
+| `incomplete` | 3 | None was found to differ, but something was not compared |
+
+- `scope` lists the collections that switch, each with all below it. An empty
+  collection counts as covered once both sides have listed it as empty.
+- `boundary` is when you paused the slice's writes. A document written later, or
+  inside the lag window, is `skipped` and makes the check incomplete. The check
+  can't notice a write to a document that it has compared already, so keep
+  writes paused until the switch.
+- A listing or a page that fails, and a change or a group that is still
+  [on record as unsettled](#blocked-changes), make it incomplete too. Those
+  records count for every slice.
+- Flyerbase is read at least as new as the start of the check, so a projection
+  that lags can't hide a difference.
+- The report is stored at `_mirror_parity/cutover-{name}`, and says `incomplete`
+  while a check runs, so an interrupted one leaves no old verdict. It has
+  `scope`, `visited`, `compared`, `skipped`, `unresolved`, `unlisted`, `reasons`
+  and `lastCompleteAt`.
+- `mayCutOver(report, {scope, maxAgeSeconds})` gives the reasons not to switch,
+  none meaning yes. It refuses a report that isn't verified, is older than 15
+  minutes or doesn't cover the scope. In a pipeline, run the entry point with
+  `CUTOVER_GATE=true`.
+- `cutoverMetrics(report)` renders `firebase_cutover_*` gauges without labels,
+  `firebase_cutover_ready` among them.
+
+[deploy/cutover-job.yaml](deploy/cutover-job.yaml) runs
+[src/cutover-main.ts](src/cutover-main.ts) as a Job, which completes only when the
+slice is verified. The periodic job's exit codes have not changed.
 
 ## Reverse bridge
 
@@ -317,6 +425,40 @@ with one Function per document pattern of the slice. `reverseServer` takes
 binary-mode CloudEvents. It answers 204 when an event is handled, 400 for an
 event that is not a document event, 503 for a blocked change, and 500 when the
 dispatcher should deliver again.
+
+### Atomic groups on the way back
+
+By default each event writes one document, so a reader of Firestore can see part
+of a Flyerbase batch or transaction. With `atomicGroups: true`
+(`REVERSE_ATOMIC_GROUPS=true`) each event also writes every document that belongs
+with its own:
+
+- The bridge asks Flyerbase's log for the commits of the document that Firestore
+  doesn't have yet (`GET /v1/transactions`), then for those of the other
+  documents in them, and so on. It writes all of those documents, as Flyerbase
+  has them now, in one Firestore transaction with their ledger entries. The
+  entry keeps the document's `version`, where the next search starts.
+- It waits for no other event. A second trigger pattern, a duplicate, a restart
+  and any order of delivery give the same result, and the group's other events
+  come out as duplicates.
+- `include` (`REVERSE_COLLECTIONS` for the entry point) limits the documents to
+  those the slice mirrors back. The bridge's own collections never count. Give
+  every included document a Function, since its event also brings Flyerbase's
+  ledger up to date.
+- Each document is still decided under the rule. One that has a later write in
+  Firestore keeps it. One that waits for the time of a delete holds the whole
+  group back, as a [blocked change](#blocked-changes).
+- At most 500 documents (`maxReverseGroupMembers`) are written at once. Groups that
+  hang together and hold more are recorded as `too_large`, and one whose other
+  documents the log no longer names as `unproven`. Nothing of it is written,
+  `handle` returns `"blocked"`, and the event isn't delivered again.
+
+Such a record is at `_mirror_conflicts/group-reverse-{id}`. `outstandingGroups` lists
+it, and the [cutover check](#cutover-check) counts it as unsettled, so look there
+before you roll a slice back to Firestore. `bridge.replay(id)` applies it from the
+current state. `bridge.replay(id, { split: true })` uses as many transactions as
+it takes and accepts what the log has lost, so do it while no old build reads
+the slice.
 
 ### Blocked changes
 

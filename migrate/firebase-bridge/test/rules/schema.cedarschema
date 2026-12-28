@@ -31,6 +31,15 @@ entity MirrorConflict in [Collection] = {
   deleted?: Bool,
   heldTime?: String,
   heldHash?: String,
+  // A group that could not be mirrored, _mirror_conflicts/group-{id}.
+  group?: String,
+  reason?: String,
+  strict?: Bool,
+  reverse?: Bool,
+  paths?: Set<String>,
+  deletes?: Set<String>,
+  members?: Long,
+  limit?: Long,
 };
 
 // The backfill's cursor, _mirror_backfill/{name}.
@@ -54,6 +63,7 @@ type ParityCounts = {
   content_differs: Long,
 };
 type ParityDifference = { path: String, kind: String };
+type ParityUnlisted = { side: String, path: String, error: String };
 entity MirrorParity in [Collection] = {
   name?: String,
   startedAt?: String,
@@ -63,6 +73,19 @@ entity MirrorParity in [Collection] = {
   collections?: Set<ParityCounts>,
   differences?: Set<ParityDifference>,
   truncated?: Bool,
+  complete?: Bool,
+  unlisted?: Set<ParityUnlisted>,
+  // Only the cutover check's report, _mirror_parity/cutover-{name}, has these.
+  status?: String,
+  reasons?: Set<String>,
+  scope?: Set<String>,
+  boundary?: String,
+  visited?: Long,
+  compared?: Long,
+  skipped?: Long,
+  unresolved?: Long,
+  oldestGroup?: String,
+  lastCompleteAt?: String,
 };
 
 type RequestContext = {

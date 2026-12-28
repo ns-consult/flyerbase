@@ -607,7 +607,7 @@ func (p problem) agrees(c Caller, holder string) error {
 			judge = ", or an agent that got these parts to judge"
 		}
 		return fmt.Errorf("%w: the owner of problem %s says yes to that, or one of its lockers, as themselves%s. What should be different, whoever may answer an agent can say in words: whoever writes the item's tests next reads it", ErrNotAllowed, p.id, judge)
-	case c.Person == holder && c.Person != p.owner:
+	case c.Person == holder && !p.owns(c.Person):
 		return fmt.Errorf("%w: you named these parts, or your agent did, so the owner of problem %s or another of its lockers says yes to them", ErrNotAllowed, p.id)
 	}
 	return nil

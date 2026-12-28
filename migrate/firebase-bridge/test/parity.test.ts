@@ -23,12 +23,16 @@ describe("parityMetrics", () => {
       },
       differences: [],
       truncated: true,
+      complete: false,
+      unlisted: [{ side: "flyerbase", path: "a", error: "Error: no" }],
     };
     const m = parityMetrics(r);
     assert.match(m, /^firebase_parity_differences\{collection="a\\"b",kind="missing_in_flyerbase"\} 1$/m);
     assert.match(m, /^firebase_parity_differences\{collection="a\\"b",kind="content_differs"\} 1$/m);
     assert.match(m, /^firebase_parity_documents\{collection="a\\"b",side="flyerbase"\} 2$/m);
     assert.match(m, /^firebase_parity_total 2$/m);
+    assert.match(m, /^firebase_parity_complete 0$/m);
+    assert.match(parityMetrics({ ...r, complete: true }), /^firebase_parity_complete 1$/m);
     assert.match(m, /^firebase_parity_last_run_timestamp_seconds 1797760805$/m);
     assert.ok(m.endsWith("\n"));
   });
@@ -68,6 +72,7 @@ describe("parity against the emulator", { skip: pg ? false : "set FLYERBASE_TEST
     const src = await mirrored(root, 7);
     const r = await parity({ source: src, db, name: "zero", collections: [root], lagSeconds: 20, pageSize: 3, now, sleep: noSleep });
     assert.equal(r.total, 0);
+    assert.equal(r.complete, true, JSON.stringify(r.unlisted));
     assert.deepEqual(r.differences, []);
     assert.deepEqual(Object.keys(r.collections), [root, `${root}/d1/notes`]);
     assert.equal(r.collections[root].matched, 7);

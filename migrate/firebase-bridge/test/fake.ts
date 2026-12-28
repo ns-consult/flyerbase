@@ -22,6 +22,11 @@ export class FakeSource implements ParitySource {
     }
     return [...out].sort();
   }
+  /** Existing documents, and those that only have something below them. */
+  async ids(collection: string) {
+    const below = [...this.docs.keys()].filter((p) => p.startsWith(collection + "/"));
+    return [...new Set(below.map((p) => p.slice(collection.length + 1).split("/")[0]))].sort();
+  }
   async page(collection: string, afterId: string | undefined, limit: number) {
     if (this.reads++ >= this.failAfterPages) throw new Error("source went away");
     const depth = collection.split("/").length + 1;

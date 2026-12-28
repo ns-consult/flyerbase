@@ -72,6 +72,9 @@ func (c outputComment) holds(said string) bool {
 // hand-in can't change them. When go list fails the test run fails too, so it
 // returns what it has.
 func (c Checker) testFiles(ctx context.Context, work string, env, pkgs []string) map[string][]testFile {
+	if c.node {
+		return c.nodeTestFiles(ctx, work, pkgs)
+	}
 	tmpl := "{{.ImportPath}}\t{{.Dir}}\t{{join .TestGoFiles \",\"}}\t{{join .XTestGoFiles \",\"}}"
 	cmd := exec.CommandContext(ctx, firstOf(c.Go, "go"), append([]string{"list", "-e", "-f", tmpl}, pkgs...)...)
 	cmd.Dir, cmd.Env = work, env
@@ -129,8 +132,15 @@ func examples(files map[string][]testFile) map[string]map[string]outputComment {
 	return out
 }
 
-// testsIn lists what go test runs from one file.
+// testsIn lists what go test, or Node's test runner, runs from one file.
 func testsIn(name string) []string {
+	if nodeTestFile.MatchString(name) {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			return nil
+		}
+		return nodeTops(src)
+	}
 	f, err := readTestFile(name)
 	if err != nil {
 		return nil

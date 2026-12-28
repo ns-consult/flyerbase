@@ -169,7 +169,7 @@ func (p problem) locksOnly(l problems.Loaded) error {
 // drafts says why the problem has no use for tests from c, whatever is in them,
 // if it has none.
 func (p problem) drafts(c Caller) error {
-	if p.holdMembers && c.Person != "" && c.Person != p.owner {
+	if p.holdMembers && c.Person != "" && !p.owns(c.Person) {
 		return fmt.Errorf("%w: on problem %s, members make changes, attack tests and read what others did, but write no tests: other people's agents run those before its owner has looked at anything", ErrNotAllowed, p.id)
 	}
 	if p.lockAfter == 0 && len(p.lockers) > 0 && !slices.ContainsFunc(p.lockers, func(who string) bool { return who != c.Person }) {

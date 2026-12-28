@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
@@ -125,13 +127,15 @@ func (d *Directory) find(ctx context.Context, who string) (*User, json.RawMessag
 	return nil, nil, 0, fmt.Errorf("%w: who has the address %s keeps changing", errConcurrent, who)
 }
 
+// read is a user with the record as it is stored and its sequence. For somebody
+// who was deleted the error is errDeleted, which is an ErrNotFound too.
 func (d *Directory) read(ctx context.Context, uid string) (*User, json.RawMessage, uint64, error) {
 	ev, seq, err := d.last(ctx, subject.AuthUser(d.Project, d.Env, uid))
 	if err != nil {
 		return nil, nil, 0, err
 	}
 	if ev.Type == event.UserDeleted {
-		return nil, nil, 0, ErrNotFound
+		return nil, nil, 0, errDeleted
 	}
 	var u User
 	if err := json.Unmarshal(ev.Data, &u); err != nil {
@@ -143,14 +147,63 @@ func (d *Directory) read(ctx context.Context, uid string) (*User, json.RawMessag
 // byEmail lists the ids of the users who have an address now, sorted. There
 // is no index of addresses, so it reads every user's latest event.
 func (d *Directory) byEmail(ctx context.Context, email string) ([]string, error) {
-	people, err := d.People(ctx, func(p Person) bool { return strings.EqualFold(p.Email, email) })
+	st, err := d.JS.Stream(ctx, d.Stream())
 	if err != nil {
 		return nil, err
 	}
-	uids := make([]string, len(people))
-	for i, p := range people {
-		uids[i] = p.UID
+	filter := subject.AuthUsers(d.Project, d.Env)
+	if _, err := st.GetLastMsgForSubject(ctx, filter); errors.Is(err, jetstream.ErrMsgNotFound) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
 	}
+	cons, err := st.OrderedConsumer(ctx, jetstream.OrderedConsumerConfig{
+		FilterSubjects: []string{filter},
+		DeliverPolicy:  jetstream.DeliverLastPerSubjectPolicy,
+	})
+	if err != nil {
+		return nil, err
+	}
+	msgs, err := cons.Messages()
+	if err != nil {
+		return nil, err
+	}
+	defer msgs.Stop()
+	has := map[string]bool{}
+	for {
+		m, err := msgs.Next(jetstream.NextContext(ctx))
+		if err != nil {
+			return nil, fmt.Errorf("read the users: %w", err)
+		}
+		md, err := m.Metadata()
+		if err != nil {
+			return nil, err
+		}
+		var ev event.Event
+		if err := json.Unmarshal(m.Data(), &ev); err != nil {
+			return nil, fmt.Errorf("event %d: %w", md.Sequence.Stream, err)
+		}
+		var u struct {
+			UID   string `json:"uid"`
+			Email string `json:"email"`
+		}
+		if err := json.Unmarshal(ev.Data, &u); err != nil {
+			return nil, fmt.Errorf("event %d: %w", md.Sequence.Stream, err)
+		}
+		// A user who is written to meanwhile comes twice: the later one counts.
+		delete(has, u.UID)
+		if ev.Type != event.UserDeleted && strings.EqualFold(u.Email, email) {
+			has[u.UID] = true
+		}
+		if md.NumPending == 0 {
+			break
+		}
+	}
+	uids := make([]string, 0, len(has))
+	for uid := range has {
+		uids = append(uids, uid)
+	}
+	slices.Sort(uids)
 	return uids, nil
 }
 

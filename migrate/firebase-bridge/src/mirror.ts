@@ -4,7 +4,7 @@
 // ledger entry per document, written in the same transaction as the document.
 
 import { createHash } from "node:crypto";
-import { Bytes, DocumentReference, FlyerbaseError, GeoPoint, Timestamp, Transaction, type Data, type DocumentSnapshot, type Flyerbase } from "@flyerbase/web";
+import { Bytes, DocumentReference, FlyerbaseError, GeoPoint, Timestamp, Transaction, transactionLimits, type Data, type DocumentSnapshot, type Flyerbase } from "@flyerbase/web";
 import { RefPath } from "./firestore.js";
 
 /** One change read from the source side, such as a Firestore trigger. */
@@ -30,9 +30,11 @@ export type Outcome =
   /** Made by the other bridge direction: dropped, never mirrored back. */
   | "echo"
   /**
-   * Reverse bridge only: the document was deleted in Firestore at a time not
-   * known yet, so nothing says whether the change is older. Not written;
-   * deliver it again once the forward bridge has mirrored the delete.
+   * Not written, and on record in conflictCollection. From the reverse
+   * bridge: the document was deleted in Firestore at a time not known yet,
+   * so nothing says whether the change is older; deliver it again once the
+   * forward bridge has mirrored the delete. From a trigger of the forward
+   * bridge: the change's group is too large; see replayGroup.
    */
   | "blocked";
 
@@ -66,6 +68,11 @@ export interface LedgerEntry {
    * one. "" on a tombstone of a delete made on Flyerbase.
    */
   sourceDeleted?: string;
+  /**
+   * Firestore's ledger only: the version of the Flyerbase document that
+   * Firestore has. The reverse bridge finds the commits after it.
+   */
+  version?: number;
 }
 
 /** The latest delete in Firestore that a Flyerbase ledger entry knows of. */
@@ -154,6 +161,23 @@ export function normTime(t: string | Date): string {
   return `${whole.toISOString().slice(0, 19)}.${frac}Z`;
 }
 
+/** Reads a document as the log has it: a plain read may lag behind. */
+export async function readCurrent(db: Flyerbase, path: string): Promise<DocumentSnapshot> {
+  let minVersion: number | undefined;
+  for (let attempt = 1; ; attempt++) {
+    const tx = new Transaction(db);
+    const snap = await tx.get(db.doc(path), { minVersion });
+    try {
+      await tx.check();
+      return snap;
+    } catch (err) {
+      if (!(err instanceof FlyerbaseError) || !err.conflict || attempt >= 10) throw err;
+      minVersion = err.conflictAt?.version;
+      await new Promise((r) => setTimeout(r, Math.min(25 * 2 ** attempt, 1000) * Math.random()));
+    }
+  }
+}
+
 /** What the target holds for a path, as the rule sees it. */
 export interface Held {
   /** Commit time of the held value; "native" when a write bypassed the ledger. */
@@ -180,6 +204,59 @@ export function held(doc: DocumentSnapshot, ledger: LedgerEntry | undefined, led
 export function decide(h: Held, time: string, hash: string): "apply" | "duplicate" | "conflict" {
   if (h.time === undefined || (h.time !== "native" && time > h.time)) return "apply";
   return hash === h.hash ? "duplicate" : "conflict";
+}
+
+/** What the bridge spends on each document it mirrors: the document and its ledger entry, both read and written. */
+const perMember = { reads: 2, writes: 2 } as const;
+
+/**
+ * The most documents that are sure to be mirrored in one Flyerbase
+ * transaction: 250. A delete of a document Flyerbase doesn't have, or a
+ * document that is there already, writes less, but every member is read with
+ * its ledger entry, so no larger group ever fits.
+ */
+export const maxGroupMembers = Math.min(Math.floor(transactionLimits.reads / perMember.reads), Math.floor(transactionLimits.writes / perMember.writes));
+
+/** Why a group can't be mirrored; see GroupRecord. */
+export type GroupReason = "too_large" | "unproven";
+
+/** A group that can't be mirrored as one, however often its triggers are delivered. */
+export class GroupError extends Error {
+  constructor(
+    readonly reason: GroupReason,
+    /** The documents to mirror. */
+    readonly paths: string[],
+    readonly group: string | undefined,
+    message: string,
+  ) {
+    super(message);
+    this.name = "GroupError";
+  }
+}
+
+/** A group with more members than one Flyerbase transaction can mirror. */
+export class GroupTooLargeError extends GroupError {
+  readonly limit = maxGroupMembers;
+  /** What mirroring the group would take, and what a transaction may hold. */
+  readonly required: { reads: number; writes: number };
+  readonly available = transactionLimits;
+  constructor(paths: string[], group?: string) {
+    super(
+      "too_large",
+      paths,
+      group,
+      `${group ? `group ${group}` : "a transaction"} changes ${paths.length} mirrored documents, and at most ${maxGroupMembers} fit in one Flyerbase transaction ` +
+        `(each takes ${perMember.reads} reads and ${perMember.writes} writes of ${transactionLimits.reads} and ${transactionLimits.writes}): ` +
+        `commit fewer documents at once, or leave out those that are not mirrored with include`,
+    );
+    this.name = "GroupTooLargeError";
+    this.required = { reads: paths.length * perMember.reads, writes: paths.length * perMember.writes };
+  }
+}
+
+/** Throws a GroupTooLargeError if the documents at paths can't be mirrored in one transaction. */
+export function checkGroupSize(paths: string[], group?: string): void {
+  if (paths.length > maxGroupMembers) throw new GroupTooLargeError(paths, group);
 }
 
 export interface MirrorOptions {
@@ -226,7 +303,8 @@ export class Mirror {
    * all of them in one Flyerbase transaction: the changes one Firestore
    * transaction made, so a reader sees all of them or none. Each change
    * still wins or loses on its own. Results are in the order of changes.
-   * Paths must differ.
+   * Paths must differ. More than maxGroupMembers changes throw a
+   * GroupTooLargeError, and nothing is written.
    */
   async applyAll(changes: Change[]): Promise<Result[]> {
     const paths = new Set(changes.map((c) => c.path));
@@ -242,6 +320,7 @@ export class Mirror {
       .map((change, i) => ({ change, i, time: normTime(change.time), hash: hashData(change.data) }))
       .filter(({ i }) => results[i] === undefined);
     if (live.length === 0) return results as Result[];
+    checkGroupSize(live.map((l) => l.change.path));
     for (let attempt = 1; ; attempt++) {
       const tx = new Transaction(this.db);
       let writes = false;

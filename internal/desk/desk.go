@@ -376,7 +376,11 @@ func claimedAt(id string) time.Time {
 }
 
 type problem struct {
-	id, owner              string
+	id string
+	// owner is who opened it, and owners are the people whom one of its owners made one
+	// too. Ask owns, which knows them all.
+	owner                  string
+	owners                 []string
 	members, lockers       []string
 	houseAgents            []string
 	maxLeases, maxAttempts int
@@ -430,14 +434,14 @@ const DefaultMaxAttempts = 5
 // that a task has. The problem's owner, who may be the only one there, and its
 // house agents get them all.
 func (p problem) triesFor(c Caller) int {
-	if c.Person == "" || c.Person == p.owner {
+	if c.Person == "" || p.owns(c.Person) {
 		return p.maxAttempts
 	}
 	return max(1, p.maxAttempts/2)
 }
 
 func problemOf(id string, m map[string]any) problem {
-	p := problem{id: id, owner: str(m, "owner"), members: strs(m, "members"), lockers: strs(m, "lockers"),
+	p := problem{id: id, owner: str(m, "owner"), owners: strs(m, "owners"), members: strs(m, "members"), lockers: strs(m, "lockers"),
 		houseAgents: strs(m, "houseAgents"), maxLeases: DefaultMaxLeases, maxAttempts: DefaultMaxAttempts, branch: branchOf(m)}
 	if n, ok := m["maxLeases"].(float64); ok && n >= 1 {
 		p.maxLeases = int(n)
@@ -463,10 +467,16 @@ func problemOf(id string, m map[string]any) problem {
 	return p
 }
 
+// owns says whether person is one of the problem's owners: whoever opened it, or somebody
+// whom one of its owners made one too. It is false for "", nobody.
+func (p problem) owns(person string) bool {
+	return person != "" && (person == p.owner || slices.Contains(p.owners, person))
+}
+
 // works says whether c may take the problem's tasks.
 func (p problem) works(c Caller) bool {
 	if c.Person != "" {
-		return c.Person == p.owner || slices.Contains(p.members, c.Person)
+		return p.owns(c.Person) || slices.Contains(p.members, c.Person)
 	}
 	return c.Agent != "" && slices.Contains(p.houseAgents, c.Agent)
 }
@@ -476,7 +486,7 @@ func (p problem) works(c Caller) bool {
 // with an agent, and its house agents.
 func (p problem) plans(c Caller) bool {
 	if c.Person != "" {
-		return c.Person == p.owner
+		return p.owns(c.Person)
 	}
 	return c.Agent != "" && slices.Contains(p.houseAgents, c.Agent)
 }
@@ -512,14 +522,14 @@ func (d *Desk) authorsOf(ctx context.Context, spec string) ([]author, error) {
 // owner may have one agent write the tests and another make the change.
 func (p problem) theirs(c Caller, by []author) bool {
 	return slices.ContainsFunc(by, func(a author) bool {
-		return c.Agent != "" && c.Agent == a.agent || c.Person != "" && c.Person == a.person && c.Person != p.owner
+		return c.Agent != "" && c.Agent == a.agent || c.Person != "" && c.Person == a.person && !p.owns(c.Person)
 	})
 }
 
 // decides says whether person decides which specs get locked: the owner,
 // who names the lockers, or a locker. It is false for "", nobody.
 func (p problem) decides(person string) bool {
-	return person != "" && (person == p.owner || slices.Contains(p.lockers, person))
+	return p.owns(person) || person != "" && slices.Contains(p.lockers, person)
 }
 
 func (d *Desk) member(ctx context.Context, c Caller, problemID string) (problem, error) {
