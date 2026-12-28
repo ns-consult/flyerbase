@@ -3,6 +3,7 @@ package desk
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -298,6 +299,57 @@ func TestAttack(t *testing.T) {
 	}{{"the desk, for the drafter", deskClaims, data("drafter")}, {"an agent, for itself", bobsClaude, data(bobsClaude.Sub)}} {
 		if _, err := as(w.url, c.as).Commit(context.Background(), dataapi.BatchWrite{Op: "create", Path: "attacks/raw", Data: c.data}); status(err) != 403 {
 			t.Errorf("%s: %v, want 403", c.name, err)
+		}
+	}
+}
+
+// What an attack may hold is all in the text that comes with the tests, just as
+// Validate holds it to that. So no agent has to look for it anywhere else.
+func TestReviewThenHasTheLimits(t *testing.T) {
+	line := func(n int) string { return strings.Repeat("x", n) }
+	full := func() problems.Attack {
+		a := problems.Attack{Risk: &problems.AttackRisk{Level: "low", Why: line(300)}, Note: line(500)}
+		for i := range 6 {
+			a.Fakes = append(a.Fakes, problems.AttackFake{Name: fmt.Sprint(i) + line(39), Kind: "other", Wrong: line(300), Patch: "+" + line(30<<10)})
+		}
+		for range 20 {
+			a.Flags = append(a.Flags, problems.Flag{Subject: "TestSquare", Why: line(300), Fix: line(200)})
+		}
+		return a
+	}
+	if err := full().Validate(); err != nil {
+		t.Fatalf("an attack with as much as the text allows: %v", err)
+	}
+	for says, more := range map[string]func(a *problems.Attack){
+		"Write 1 to 6 fakes": func(a *problems.Attack) {
+			a.Fakes = append(a.Fakes, problems.AttackFake{Name: "seventh", Kind: "stub", Patch: "+x"})
+		},
+		"in one line of at most 300 characters what goes wrong": func(a *problems.Attack) { a.Fakes[0].Wrong += "x" },
+		"at most 20 in all":                                         func(a *problems.Attack) { a.Flags = append(a.Flags, a.Flags[0]) },
+		"with why, in at most 300 characters":                       func(a *problems.Attack) { a.Flags[0].Why += "x" },
+		"and a one-line fix, in at most 200":                        func(a *problems.Attack) { a.Flags[0].Fix += "x" },
+		"Rate the risk, low or high,":                               func(a *problems.Attack) { a.Risk.Level = "medium" },
+		"with why in one line of at most 300 characters: high if":   func(a *problems.Attack) { a.Risk.Why += "x" },
+		"a note of at most 500 characters":                          func(a *problems.Attack) { a.Note += "x" },
+		"a name of at most 40 lowercase letters, digits, dots, das": func(a *problems.Attack) { a.Fakes[0].Name += "x" },
+		"a patch of at most 64 KiB":                                 func(a *problems.Attack) { a.Fakes[0].Patch = "+" + line(64<<10) },
+		"an attack has at most 256 KiB": func(a *problems.Attack) {
+			a.Fakes[0].Patch, a.Fakes[1].Patch, a.Fakes[2].Patch = line(63<<10), line(63<<10), line(63<<10)
+		},
+	} {
+		a := full()
+		more(&a)
+		if err := a.Validate(); err == nil || !strings.Contains(ReviewThen, says) {
+			t.Errorf("the text has %q: %v, and an attack with more than that: %v", says, strings.Contains(ReviewThen, says), err)
+		}
+	}
+	last := len(problems.FakeKinds) - 1
+	for _, says := range []string{
+		"a kind (" + strings.Join(problems.FakeKinds[:last], ", ") + " or " + problems.FakeKinds[last] + ")",
+		fmt.Sprintf("at least %d of your fakes have to be new ones", MinFakes),
+	} {
+		if !strings.Contains(ReviewThen, says) {
+			t.Errorf("the text lacks %q", says)
 		}
 	}
 }
