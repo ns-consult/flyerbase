@@ -119,6 +119,11 @@ desk:
   enabled: true
   pageAuth: https://auth.flyer-base.com
   publicURL: https://console.flyer-base.com/desk
+  # At 256Mi it was killed for its memory (2026-12-28), as the Data API was.
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 1Gi }
+  goMemLimit: 900MiB
 
 # The checker for the roadmap problem's hand-ins (docs/problems.md, "Where
 # the check runs"). Each check gets a fresh gVisor pod on the sandbox node

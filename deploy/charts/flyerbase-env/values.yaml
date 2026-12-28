@@ -536,6 +536,9 @@ desk:
   # The desk's own public URL, such as https://console.example.com/desk:
   # with pageAuth, the desk serves join.txt, which names it. Needs pageAuth.
   publicURL: ""
+  # Go's own goal for the process's memory, as data.goMemLimit is.
+  goMemLimit: ""
+  # Each look at a board holds all of its tests and attacks in memory.
   resources:
     requests:
       cpu: 20m
