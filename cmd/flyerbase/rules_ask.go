@@ -53,6 +53,7 @@ func rulesAsk(args []string, stdout, stderr io.Writer) error {
 // rulesAsker puts questions to a ruleset, with a file for the database.
 type rulesAsker struct {
 	rs     *rules.RuleSet
+	dir    string
 	file   string
 	loader rules.MapLoader
 }
@@ -66,7 +67,7 @@ func newRulesAsker(dir, file string) (*rulesAsker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &rulesAsker{rs: rs, file: file, loader: loader}, nil
+	return &rulesAsker{rs: rs, dir: dir, file: file, loader: loader}, nil
 }
 
 // ask puts one question. who and what are TYPE::ID, and change is what an update
