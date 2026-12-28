@@ -1,0 +1,25 @@
+/* What is new on a problem's branch: one demo after the other, and an answer to each. */
+main.demo { max-width: 780px; }
+.demo .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.demo h2 { font-size: 20px; }
+.demo .card { gap: 14px; }
+.says { font-size: 16px; }
+.player { display: flex; flex-direction: column; gap: 10px; }
+.sidetabs { display: flex; gap: 4px; background: #f2f4f7; border-radius: 9px; padding: 4px; }
+.sidetabs button { flex: 1; font: inherit; font-weight: 600; min-height: 36px; border: 0; border-radius: 7px; background: none; color: #475467; cursor: pointer; }
+.sidetabs button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgb(16 24 40 / 16%); }
+pre.screen { height: 320px; white-space: pre-wrap; overflow-wrap: anywhere; animation: none; }
+.screen .typed { color: #fff; font-weight: 700; }
+.screen .told { color: #98a2b3; }
+.answers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.answers .btn { justify-content: center; min-height: 48px; font-size: 15px; }
+.btn[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.notquite { display: flex; flex-direction: column; gap: 12px; }
+.notquite label { display: flex; flex-direction: column; gap: 6px; }
+.notquite textarea { font-size: 16px; } /* a phone zooms in on anything smaller */
+.ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.way { font: inherit; text-align: left; padding: 12px 14px; border-radius: 10px; border: 1px solid #d0d5dd; background: #fff; color: var(--ink); cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.way[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: #f5f8ff; }
+.way span { font-size: 13px; color: var(--muted); }
+.told-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 600px) { main.demo { padding-top: 18px; gap: 14px; } .demo .card { padding: 14px; } pre.screen { height: 280px; font-size: 12px; } }
