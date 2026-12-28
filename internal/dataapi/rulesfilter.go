@@ -127,6 +127,31 @@ func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll st
 			Parents: []rules.Ref{{Type: "Collection", ID: top}},
 		}
 	}
+	out, err := planned(ctx, pl, req, coll)
+	if err != nil || !p.Delegated() {
+		return out, err
+	}
+	// An agent acting for a user gets no more than that user: the agent's
+	// own plan is often "everything" (a ruleset may permit any delegated
+	// agent and leave the rest to the user), and an aggregation counts
+	// what the plan lets through without looking at each document again.
+	req.Subject = p.User()
+	user, err := planned(ctx, pl, req, coll)
+	if err != nil {
+		return rulesFilter{}, err
+	}
+	out.omitted = append(out.omitted, user.omitted...)
+	switch {
+	case out.pred == nil:
+		out.pred = user.pred
+	case user.pred != nil:
+		out.pred = query.And(out.pred, user.pred)
+	}
+	return out, nil
+}
+
+// planned turns the rules' plan for req into a filter.
+func planned(ctx context.Context, pl Planner, req rules.PlanRequest, coll string) (rulesFilter, error) {
 	plan, err := pl.Plan(ctx, req)
 	if err != nil {
 		return rulesFilter{}, err

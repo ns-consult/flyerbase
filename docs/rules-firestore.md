@@ -45,6 +45,18 @@ a guest could read a document whose `b` is `'b'`. The report said
 from this fix or later, compare the new `policies.cedar` with the one you
 have, and deploy the new ruleset.
 
+**Update the data service if it ran imported rules before 28 December 2026
+(evening).** Until then a create found its own document: `exists()` and
+`get()` of the path being created saw the new document, which Firestore
+treats as missing. So `allow create: if exists(/databases/$(database)/documents/a/$(id))`
+let anybody create the document, and `!exists()` of it refused every create.
+Also until then, an agent acting for a user could count or add up (an
+aggregation query) documents that the user may not list, because only the
+agent's own access was planned, and imported rules let any such agent in
+and leave the rest to the user. Now the user's plan is applied as well.
+The data service works these lookups out, so the ruleset need not be
+imported again: run a `flyerbase-data` built from this fix or later.
+
 ## How Firestore maps to Cedar
 
 | Firestore | Cedar |
