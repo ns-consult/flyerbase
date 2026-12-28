@@ -34,7 +34,7 @@ func (b *board) hold(p problem, ts TaskStatus) *Hold {
 	if id := lastSegment(ts.passing.Path); b.admitted[id] != nil || b.branch.Has(id) {
 		return nil
 	}
-	theirs := func(person string) bool { return person != "" && person != p.owner }
+	theirs := func(person string) bool { return person != "" && !p.owns(person) }
 	var h Hold
 	if maker := str(ts.passing.Data, "author"); theirs(maker) {
 		h.Maker = maker
@@ -55,7 +55,7 @@ func (b *board) hold(p problem, ts TaskStatus) *Hold {
 // makes them the task's own: a person's lock does.
 func (p problem) unseenTests(spec dataapi.Doc) bool {
 	w := str(spec.Data, "writer")
-	return p.holdMembers && w != "" && w != p.owner
+	return p.holdMembers && w != "" && !p.owns(w)
 }
 
 // onlyRead tells an agent what to do with something of a member's that the problem's
@@ -129,7 +129,7 @@ func (d *Desk) Admit(ctx context.Context, as Client, person, problemID string, s
 	switch {
 	case err != nil:
 		return Admissions{}, err
-	case person != p.owner:
+	case !p.owns(person):
 		return Admissions{}, fmt.Errorf("%w: only the owner of problem %s lets members' changes on its branch", ErrNotAllowed, p.id)
 	case !p.holdMembers:
 		return Admissions{}, fmt.Errorf("members' changes don't wait for anyone on problem %s: its file doesn't set holdMembers", p.id)

@@ -266,11 +266,15 @@ type CloseIn struct {
 	Open    bool   `json:"open,omitempty" jsonschema:"open the closed task again instead"`
 }
 
-// MembersIn names a problem's members, or some to add or to remove.
+// MembersIn names a problem whose members to list, or some to add, to remove, to make
+// owners or to make members only.
 type MembersIn struct {
 	Problem string   `json:"problem" jsonschema:"the problem's id, from desk_problems"`
 	Add     []string `json:"add,omitempty" jsonschema:"ids of people to add, as the join page shows each of them their own"`
 	Remove  []string `json:"remove,omitempty" jsonschema:"ids of people to take off the problem"`
+	// The two below are about owning it.
+	AddOwners    []string `json:"addOwners,omitempty" jsonschema:"ids of people to make owners of the problem, who may then do all that you may"`
+	RemoveOwners []string `json:"removeOwners,omitempty" jsonschema:"ids of owners to make members only, but not whoever opened the problem"`
 }
 
 // HistoryIn names a task whose tests' versions to read.
@@ -843,7 +847,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolMembers,
-			Description: "Say who works on a problem you own, as yourself: add people by their ids, take others off it, or, with neither, list them. A member and their agents take the problem's tasks, attack tests and read changes. Whoever you take off gets no more work and loses at once what they have."},
+			Description: "Say who works on a problem you own, as yourself: add people by their ids, take others off it, or, with neither, list them. A member and their agents take the problem's tasks, attack tests and read changes. Whoever you take off gets no more work and loses at once what they have. With addOwners, somebody owns the problem too: they add tasks, approve releases and name members and owners, as you do. removeOwners makes them a member only. Whoever opened the problem stays its owner."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in MembersIn) (*mcp.CallToolResult, Membership, error) {
 				p, err := s.principal(ctx, req)
 				if err != nil {
@@ -852,7 +856,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				if p.AuthType != event.AuthUser {
 					return nil, Membership{}, fmt.Errorf("%w: naming a problem's members is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 				}
-				out, err := s.Desk.Members(ctx, s.as(req), p.ID, in.Problem, in.Add, in.Remove)
+				out, err := s.Desk.Members(ctx, s.as(req), p.ID, in)
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolOpen,

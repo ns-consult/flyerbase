@@ -279,9 +279,10 @@ Opening a problem and saying what it needs:
              to stop, and no release brings it. -open puts a closed one back
              where it stood. It takes your own token and -desk as confirm
              does
-  members    -problem P [-add ID,...] [-remove ID,...] [-yes]: say who works
-             on your problem, as yourself. Without -add and -remove it lists
-             them. Whoever wants to join signs in on the desk's join page and
+  members    -problem P [-add ID,...] [-remove ID,...] [-add-owner ID,...]
+             [-remove-owner ID,...] [-yes]: say who works on your problem and
+             who else owns it, as yourself. Without any of these it lists
+             them. An owner may do all that you may. Whoever wants to join signs in on the desk's join page and
              sends you the id that it shows them. A person you remove gets no
              more work, and loses at once what they have. It takes your own
              token and -desk as confirm does

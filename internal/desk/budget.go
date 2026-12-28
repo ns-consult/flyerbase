@@ -118,7 +118,7 @@ func (p problem) counting(costs []cost, now time.Time) []cost {
 	span := spanOf(p.budgetPer)
 	var out []cost
 	for _, c := range costs {
-		if p.ownerCounts && c.holder != p.owner && !strings.HasPrefix(c.holder, "agent:") {
+		if p.ownerCounts && !p.owns(c.holder) && !strings.HasPrefix(c.holder, "agent:") {
 			continue
 		}
 		if span == 0 || c.ended.IsZero() || now.Sub(c.ended) < span {

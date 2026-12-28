@@ -11,13 +11,15 @@ import (
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
 
-// members says who works on a problem, or adds and removes people, as the
-// problem's owner whose token it takes. It shows what changes and asks first.
+// members says who works on a problem, adds and removes people or makes them owners, as
+// one of the problem's owners whose token it takes. It shows what changes and asks first.
 func (d *deskCLI) members(args []string) error {
 	set, cfgFlag := d.flags("members")
 	problem := set.String("problem", "", "the problem")
 	add := set.String("add", "", "ids of people to add, with commas between them")
 	remove := set.String("remove", "", "ids of people to remove, with commas between them")
+	addOwners := set.String("add-owner", "", "ids of people to make owners of the problem too, with commas between them")
+	removeOwners := set.String("remove-owner", "", "ids of owners to make members only, with commas between them")
 	yes := set.Bool("yes", false, "go ahead without asking")
 	tokenFile := set.String("token-file", "", "your own Flyerbase token, - for stdin")
 	deskURL := set.String("desk", "", "the desk (default: the one your agent signed in to)")
@@ -28,7 +30,8 @@ func (d *deskCLI) members(args []string) error {
 	if *problem == "" {
 		return errors.New("-problem is required")
 	}
-	in := desk.MembersIn{Problem: *problem, Add: idsIn(*add), Remove: idsIn(*remove)}
+	in := desk.MembersIn{Problem: *problem, Add: idsIn(*add), Remove: idsIn(*remove), AddOwners: idsIn(*addOwners), RemoveOwners: idsIn(*removeOwners)}
+	changes := len(in.Add)+len(in.Remove)+len(in.AddOwners)+len(in.RemoveOwners) > 0
 	path, _, err := d.configPath(*cfgFlag)
 	if err != nil {
 		return err
@@ -45,13 +48,19 @@ func (d *deskCLI) members(args []string) error {
 	defer cancel()
 
 	name := printable(*problem, false)
-	if len(in.Add)+len(in.Remove) > 0 && !*yes {
+	if changes && !*yes {
 		_, _ = fmt.Fprintf(d.stderr, "Change who works on problem %s, as %s:\n", name, printable(person, false))
 		for _, id := range in.Add {
 			_, _ = fmt.Fprintf(d.stderr, "  add %s, who then takes tasks, with their agents\n", printable(id, false))
 		}
 		for _, id := range in.Remove {
 			_, _ = fmt.Fprintf(d.stderr, "  remove %s, who gets no more work and loses what they have\n", printable(id, false))
+		}
+		for _, id := range in.AddOwners {
+			_, _ = fmt.Fprintf(d.stderr, "  make %s an owner too, who then does all that you may, such as approving releases\n", printable(id, false))
+		}
+		for _, id := range in.RemoveOwners {
+			_, _ = fmt.Fprintf(d.stderr, "  make %s a member only\n", printable(id, false))
 		}
 		ok, err := d.ask("Do it? [y/N] ")
 		if err != nil {
@@ -78,14 +87,17 @@ func (d *deskCLI) members(args []string) error {
 	}
 	line("Added %s.", out.Added)
 	line("Removed %s.", out.Removed)
+	line("Made owners: %s.", out.AddedOwners)
+	line("Made members only: %s.", out.RemovedOwners)
 	line("They had to stop on %s.", out.Stopped)
-	if say.Len() == 0 && len(in.Add)+len(in.Remove) > 0 {
+	if say.Len() == 0 && changes {
 		say.WriteString("Nothing to change.\n")
 	}
 	if len(out.Members) == 0 {
 		_, _ = fmt.Fprintf(&say, "Problem %s has no members: only its owner and its house agents work on it.\n", name)
 	}
 	line("Members of problem "+strings.ReplaceAll(name, "%", "%%")+": %s.", out.Members)
+	line("Its owners besides whoever opened it: %s.", out.Owners)
 	_, err = fmt.Fprint(d.stdout, say.String())
 	return err
 }

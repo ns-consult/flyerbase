@@ -316,7 +316,7 @@ func (d *Desk) Changes(ctx context.Context, as Client, c Caller, problemID strin
 	if b.branch != nil {
 		out.Commit, out.ReadAt, out.Releases = b.branch.Commit, b.branch.At, b.branch.Releases
 	}
-	owns := c.Agent == "" && c.Person != "" && c.Person == p.owner
+	owns := c.Agent == "" && p.owns(c.Person)
 	out.CanApprove, out.CanAdmit = out.Releases && owns, p.holdMembers && owns
 	for _, ts := range p.unreleased(tasks) {
 		if ts.Hold != nil {

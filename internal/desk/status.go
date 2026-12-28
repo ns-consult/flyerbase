@@ -1672,7 +1672,7 @@ func (b *board) attackComes(spec dataapi.Doc, p problem) bool {
 func (b *board) whoAttacks(spec dataapi.Doc) (fix, tell string) {
 	who, model := "Have one of your agents attack the tests", ""
 	writer, family := str(spec.Data, "writer"), problems.ModelFamily(str(spec.Data, "model"))
-	if writer != "" && (writer != b.owner || family == "" && str(spec.Data, "model") != "") {
+	if writer != "" && (!(problem{owner: b.owner, owners: b.owners}).owns(writer) || family == "" && str(spec.Data, "model") != "") {
 		who = "Have someone other than the writer send an agent to attack the tests"
 	}
 	if family != "" {

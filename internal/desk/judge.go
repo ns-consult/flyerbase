@@ -129,7 +129,7 @@ func (p problem) notTheirJudge(a Assistant, by Maker, did string) string {
 	switch {
 	case by.Agent == a.Agent:
 		return "you " + did + " them"
-	case a.Person != "" && a.Person == by.Holder && a.Person != p.owner:
+	case a.Person != "" && a.Person == by.Holder && !p.owns(a.Person):
 		return "you act for whoever " + did + " them"
 	case family == "":
 		return fmt.Sprintf("the desk doesn't know which family your model (%s) is of", cmp.Or(a.Model, "none named"))
