@@ -33,7 +33,8 @@ entity Collection;
 
 // problems/{id}: one shared problem, such as a roadmap epic.
 entity Problem in [Collection] = {
-  owner: User,
+  owner: User,                 // who opened it, for good
+  owners?: Set<User>,          // people who may do what the owner may, each a member and a locker too
   title: String,
   members: Set<User>,          // people who may contribute
   lockers: Set<User>,          // people who may lock specs

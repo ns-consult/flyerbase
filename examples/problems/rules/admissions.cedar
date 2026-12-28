@@ -1,4 +1,4 @@
-// Admissions: the yes of a problem's owner to a member's change on the branch that the
+// Admissions: the yes of a problem's owner, or of one of its owners, to a member's change on the branch that the
 // problem's work collects on (issue #337). A problem with holdMembers has such a
 // change wait for it, since agents start from that branch and run what is there. A yes
 // is for one hand-in, so the next one needs another, and it is for good: an owner who
@@ -34,7 +34,8 @@ permit (
   resource is Admission
 )
 when {
-  resource.by == principal && resource.problem.owner == principal &&
+  resource.by == principal &&
+  (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal))) &&
   resource.problem has branch &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&

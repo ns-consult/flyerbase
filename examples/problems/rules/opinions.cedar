@@ -70,7 +70,7 @@ forbid (
 )
 when {
   resource has person && resource.spec has writer && resource.spec.writer == resource.person &&
-  resource.problem.owner != resource.person
+  !(resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person)))
 };
 
 // A model has the same blind spots as others of its family, so a second opinion

@@ -10,7 +10,16 @@
   ],
   "properties": {
     "owner": {
-      "type": "string"
+      "type": "string",
+      "description": "Who opened the problem. It never changes."
+    },
+    "owners": {
+      "type": "array",
+      "description": "More owners, whom one of its owners added. They may do all that the owner may, and are in members and lockers too.",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
     },
     "title": {
       "type": "string"
