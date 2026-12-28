@@ -233,7 +233,7 @@ func background(ctx context.Context, c config, d *desk.Desk) {
 
 // newDesk is the desk that c describes.
 func newDesk(c config) *desk.Desk {
-	d := &desk.Desk{Data: desk.Client{URL: c.dataURL, Auth: deskAuth(c)}, Lease: c.lease, MaxHold: c.maxHold}
+	d := &desk.Desk{Data: desk.Client{URL: c.dataURL, Auth: deskAuth(c), Kept: &desk.Kept{}}, Lease: c.lease, MaxHold: c.maxHold}
 	if c.join != "" {
 		d.JoinURL = strings.TrimRight(c.publicURL, "/") + "/join.txt"
 	}

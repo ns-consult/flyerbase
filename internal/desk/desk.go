@@ -548,7 +548,17 @@ func (d *Desk) member(ctx context.Context, c Caller, problemID string) (problem,
 }
 
 func (d *Desk) byProblem(ctx context.Context, collection, problemID string) ([]dataapi.Doc, error) {
-	return d.Data.Query(ctx, ofProblem(collection, problemID))
+	return d.Data.OfProblem(ctx, collection, problemID)
+}
+
+// OfProblem lists a problem's documents in a collection, by path. What the client keeps
+// of those that never change it doesn't read again, and others may have the same ones: so
+// change none of them.
+func (c Client) OfProblem(ctx context.Context, collection, problemID string) ([]dataapi.Doc, error) {
+	if c.Kept != nil && slices.Contains(neverChange, collection) {
+		return c.Kept.ofProblem(ctx, c, collection, problemID)
+	}
+	return c.Query(ctx, ofProblem(collection, problemID))
 }
 
 func ofProblem(collection, problemID string) query.Query {
