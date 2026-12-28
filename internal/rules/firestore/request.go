@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -24,6 +25,9 @@ type Op struct {
 	Old, Next map[string]any
 	// UID is request.auth.uid, for get() paths that use it.
 	UID string
+	// Token is request.auth.token, the caller's claims, for the values the
+	// rules need worked out (ranges and joins of claims).
+	Token map[string]any
 }
 
 // Resolve picks the entity type for a document path: the most specific
@@ -105,6 +109,9 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	if looks := m.lookups(ti, params, op); len(looks) > 0 {
 		ctx["lookups"] = looks
 	}
+	if vals := m.values(ti, params, op); len(vals) > 0 {
+		ctx["values"] = vals
+	}
 	return res, ctx, nil
 }
 
@@ -127,6 +134,9 @@ func (m *Manifest) List(collection string, uid string) (string, map[string]any, 
 	if looks := m.lookups(ti, params, Op{UID: uid}); len(looks) > 0 {
 		ctx["lookups"] = looks
 	}
+	if vals := m.values(ti, params, Op{UID: uid}); len(vals) > 0 {
+		ctx["values"] = vals
+	}
 	return ti.Name, ctx, nil
 }
 
@@ -144,19 +154,7 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) map[strin
 		}
 		segs := make([]string, 0, len(l.Path))
 		for _, p := range l.Path {
-			var s string
-			switch {
-			case p.Lit != "":
-				s = p.Lit
-			case p.Param != "":
-				s, _ = params[p.Param].(string)
-			case p.Auth == "uid":
-				s = op.UID
-			case p.Field != "" && p.Doc == "resource":
-				s, _ = op.Old[p.Field].(string)
-			case p.Field != "" && p.Doc == "request":
-				s, _ = op.Next[p.Field].(string)
-			}
+			s, _ := part(p, params, op)
 			if s == "" || strings.Contains(s, "/") {
 				segs = nil
 				break
@@ -168,6 +166,115 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) map[strin
 		}
 	}
 	return out
+}
+
+// part finds the text of a lookup or value part, false when it is missing
+// or not a text.
+func part(p LookupPart, params map[string]any, op Op) (string, bool) {
+	var v any
+	switch {
+	case p.Lit != "":
+		return p.Lit, true
+	case p.Param != "":
+		v = params[p.Param]
+	case p.Auth == "uid":
+		if op.UID == "" {
+			return "", false
+		}
+		return op.UID, true
+	case p.Claim != "":
+		v = op.Token[p.Claim]
+	case p.Field != "" && p.Doc == "resource":
+		v = op.Old[p.Field]
+	case p.Field != "" && p.Doc == "request":
+		v = op.Next[p.Field]
+	default:
+		return "", true // the empty literal
+	}
+	s, ok := v.(string)
+	return s, ok
+}
+
+// values works out the texts the rules of ti read. A value whose part is
+// missing or not a text, or a range that Firestore refuses, is left out.
+func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string]any {
+	out := map[string]any{}
+	for _, name := range ti.Values {
+		for _, vi := range m.Values {
+			if vi.Name != name {
+				continue
+			}
+			if s, ok := vi.compute(params, op); ok {
+				out[name] = s
+			}
+		}
+	}
+	return out
+}
+
+func (vi *ValueInfo) compute(params map[string]any, op Op) (string, bool) {
+	switch vi.Kind {
+	case "cut":
+		if len(vi.Parts) != 1 {
+			return "", false
+		}
+		s, ok := part(vi.Parts[0], params, op)
+		if !ok {
+			return "", false
+		}
+		return cut(s, vi.Start, vi.End)
+	case "join":
+		var b strings.Builder
+		for _, p := range vi.Parts {
+			s, ok := part(p, params, op)
+			if !ok {
+				return "", false
+			}
+			b.WriteString(s)
+		}
+		return b.String(), true
+	}
+	return "", false
+}
+
+// cut is s[start:end] as Firestore takes it: counted in UTF-16 units, and
+// an error (false) when start is negative or not before the end of s, when
+// end is past the end of s, or when end is before start.
+func cut(s string, start, end *int) (string, bool) {
+	u := utf16.Encode([]rune(s))
+	lo, hi := 0, len(u)
+	if start != nil {
+		lo = *start
+	}
+	if end != nil {
+		hi = *end
+	}
+	if lo < 0 || lo >= len(u) || hi > len(u) || hi < lo {
+		return "", false
+	}
+	return fromUTF16(u[lo:hi]), true
+}
+
+// fromUTF16 decodes u, keeping a surrogate that a range cut in half as its
+// own (WTF-8) bytes, so that it equals no text but its own.
+func fromUTF16(u []uint16) string {
+	var b strings.Builder
+	for i := 0; i < len(u); i++ {
+		c := rune(u[i])
+		if utf16.IsSurrogate(c) && i+1 < len(u) {
+			if r := utf16.DecodeRune(c, rune(u[i+1])); r != utf8.RuneError {
+				b.WriteRune(r)
+				i++
+				continue
+			}
+		}
+		if utf16.IsSurrogate(c) {
+			b.Write([]byte{byte(0xE0 | c>>12), byte(0x80 | (c>>6)&0x3F), byte(0x80 | c&0x3F)})
+			continue
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
 }
 
 func paramSizes(params map[string]any) map[string]any {

@@ -25,7 +25,7 @@ func fsUID(p Principal) string {
 // decideFirestore asks the rules about a document under a ruleset imported
 // from Firestore Security Rules.
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
-	res, fctx, err := a.Firestore.Request(firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p)})
+	res, fctx, err := a.Firestore.Request(firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: p.Token})
 	if errors.Is(err, firestore.ErrNoMatch) {
 		return rules.Decision{}, fmt.Errorf("%w: no match statement covers %s", ErrDenied, docPath)
 	}

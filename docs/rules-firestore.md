@@ -57,6 +57,7 @@ missing. An `allow` whose condition is entirely false is dropped.
 | `s.matches('.*@example[.]com')`, `s.matches('https?://.*')` | `s like "*@example.com"`, `s like "https://*" \|\| s like "http://*"` |
 | `request.resource.data.keys() == resource.data.keys()` | equality of the two `__keys__` sets |
 | `request.query.limit` | `context.limit` |
+| `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a top-level field, `request.auth.uid` or a top-level claim, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, or the start is not before its end), so the rule says no |
 | functions and `let` | inlined at each call |
 
 Names with two leading and trailing underscores are reserved in Firestore,
