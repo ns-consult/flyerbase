@@ -417,6 +417,30 @@ per queue. The rules decide each enqueue as action `enqueue` on
 `TaskQueue::"{queue}"` ([rules](rules.md#task-queues)), so a ruleset that
 doesn't declare them keeps every queue closed.
 
+To see what is in the queues, ask from a terminal. This goes over NATS, as `flyerbase
+functions failed` does, and the rules play no part:
+
+```sh
+flyerbase tasks list
+flyerbase tasks list thumbnails
+flyerbase tasks show thumbnails photo-42
+```
+
+The first one prints a line for each queue that has tasks, with who takes them. The second one prints the
+tasks of one queue, the oldest first: the id, when it was added, and when it is due if it is planned. Those are the 100
+oldest, unless `-limit` says otherwise. The third one prints one task with what is in it.
+
+```text
+QUEUE       WAITING  OLDEST                IN PROGRESS  PLANNED  NEXT DUE              FUNCTION
+receipts    12       2026-12-19T09:14:07Z  0            0        -                     no function
+thumbnails  3        2026-12-19T10:00:21Z  2            1        2026-12-19T10:01:00Z  fn-thumbnails
+```
+
+A task is in progress from when its function is first given it until it leaves the stream, also between two
+attempts and after the last one. A planned one waits for its time, and then goes into the queue as a
+new one. A list never has what is in a task, since that can be personal data. `-json` prints all of
+it for a program. Looking changes nothing: no task is delivered, delayed or taken away.
+
 ## Metrics
 
 `flyerbase.dispatch.deliveries` and `flyerbase.dispatch.latency` by trigger
