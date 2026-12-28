@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -79,7 +80,15 @@ func (c Client) GetAt(ctx context.Context, path string, minVersion uint64) (data
 // can't hold the desk.
 const maxPages = 20
 
-// Query runs a structured query and reads every page, up to maxPages.
+// longPages are the collections whose documents can be over 100 KB each: tests, wrong fixes and
+// what a check said. The Data API holds a page of them in memory several times over, so Query
+// reads these in smaller ones, and more of them.
+var longPages = []string{"specs", "attacks", "cards", "verdicts", "handins"}
+
+// longPage is how many of those are read at a time.
+const longPage = 20
+
+// Query runs a structured query and reads every page, up to maxPages of the Data API's size.
 func (c Client) Query(ctx context.Context, q query.Query) ([]dataapi.Doc, error) {
 	return c.query(ctx, q, dataapi.ConsistencyEventual)
 }
@@ -91,8 +100,12 @@ func (c Client) QueryLatest(ctx context.Context, q query.Query) ([]dataapi.Doc, 
 }
 
 func (c Client) query(ctx context.Context, q query.Query, consistency string) ([]dataapi.Doc, error) {
+	pages := maxPages
+	if q.Limit == 0 && slices.Contains(longPages, q.Collection) {
+		q.Limit, pages = longPage, maxPages*query.DefaultLimit/longPage
+	}
 	var docs []dataapi.Doc
-	for range maxPages {
+	for range pages {
 		var res dataapi.QueryResult
 		if err := c.do(ctx, http.MethodPost, "/v1/query", dataapi.QueryRequest{Query: q, Consistency: consistency}, &res); err != nil {
 			return nil, err
@@ -103,7 +116,7 @@ func (c Client) query(ctx context.Context, q query.Query, consistency string) ([
 		}
 		q.StartAfter = res.NextCursor
 	}
-	return nil, fmt.Errorf("query %s: more than %d pages", q.Collection, maxPages)
+	return nil, fmt.Errorf("query %s: more than %d pages", q.Collection, pages)
 }
 
 // Page runs a structured query and reads its first page alone: at most
