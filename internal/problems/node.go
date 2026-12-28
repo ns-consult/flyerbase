@@ -529,7 +529,7 @@ func (c Checker) nodeScript(ctx context.Context, script, dir string, env []strin
 // its own.
 func (n nodeRun) test(ctx context.Context, p nodePackage, files []testFile, outs map[string]string, r testsToRun, run *pkgRun, o *outcome) error {
 	args := []string{"--import", "file://" + filepath.Join(n.scripts, "preload.mjs"), "--enable-source-maps", noTrap, noSignal, ownStorage,
-		"--test", "--test-timeout=" + strconv.FormatInt(r.timeout.Milliseconds(), 10),
+		"--test", "--test-force-exit", "--test-timeout=" + strconv.FormatInt(r.timeout.Milliseconds(), 10),
 		"--test-reporter=" + filepath.Join(n.scripts, "reporter.mjs"), "--test-reporter-destination=stdout"}
 	if len(r.only) > 0 {
 		var names []string
@@ -597,8 +597,7 @@ func (n nodeRun) testFile(ctx context.Context, p nodePackage, name string, args 
 	inGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = pw.Close()
-		<-done
-		return fmt.Errorf("node --test: %w", err)
+		return errors.Join(fmt.Errorf("node --test: %w", err), <-done)
 	}
 	_ = cmd.Wait() // a failing test is a verdict, not an error
 	killGroup(cmd)

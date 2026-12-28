@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -278,6 +279,35 @@ func TestNodeCheckSkips(t *testing.T) {
 	v := f.check(Input{Patch: f.patch(edits(map[string]string{"sum/src/sum.js": fixedSum, "sum/src/ready.js": "export const ready = () => false;\n"}))})
 	if name, detail := failed(v); v.Passed || !strings.Contains(detail, "works when ready") {
 		t.Fatalf("%q failed: %s", name, detail)
+	}
+}
+
+// A test that fails before it closes its server leaves that open, and its file ends all the same.
+func TestNodeCheckLeftOpen(t *testing.T) {
+	t.Parallel()
+	const open = `import assert from "node:assert";
+import { createServer } from "node:http";
+import { after, test } from "node:test";
+import { add } from "../src/sum.js";
+after(async () => { await new Promise((done) => setTimeout(done, 50)); });
+test("adds beside a server", async () => {
+  const server = createServer().listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  assert.equal(add(1, 1), 2);
+  server.close();
+});
+`
+	task := nodeTask()
+	task.Spec.Tests.Files[0].SHA256 = sum(open)
+	task.Spec.Tests.MustPass[0].Tests = []string{"adds beside a server"}
+	f := nodeFixture(t, task, nil, map[string]string{"tests/add.test.js": open})
+	start := time.Now()
+	v := f.check(Input{Patch: f.patch(edits(map[string]string{"sum/README.md": "hello\n"}))})
+	if name, detail := failed(v); name != GateMustPass || v.Tests[0].Result != "fail" || time.Since(start) > time.Minute {
+		t.Errorf("after %s %q failed: %s", time.Since(start), name, detail)
+	}
+	if v := f.check(Input{Patch: f.patch(edits(map[string]string{"sum/src/sum.js": fixedSum}))}); !v.Passed {
+		t.Errorf("a right change: %+v", v.Gates)
 	}
 }
 

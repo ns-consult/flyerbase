@@ -161,21 +161,28 @@ func (c Checker) coverage(ctx context.Context, in Input, base string, patch []by
 	}
 	// A package whose tests didn't finish leaves no coverage, so its code would
 	// look as if no test ran it.
+	var lacks error
 	for _, ip := range pkgs {
 		if p := o.run.pkgs[ip]; p == nil || p.result != "pass" && p.result != "skip" {
-			return nil, fmt.Errorf("the tests of %s didn't pass with coverage", relPackage(o.mod, ip))
+			lacks = fmt.Errorf("the tests of %s didn't pass with coverage: %s", relPackage(o.mod, ip), cutLine(o.packageNote(ip, nil), maxBuildError))
 		}
+	}
+	if lacks != nil && !c.node {
+		return nil, lacks
 	}
 	if c.node {
 		tested, err := c.nodePackages(ctx, work, pkgs)
 		if err != nil {
 			return nil, err
 		}
-		ran, err := nodeCoverage(profile, work, tested)
+		ran, err := nodeCoverage(profile, work, tested, lacks == nil)
 		if err != nil {
 			return nil, err
 		}
 		report.look(files, ran)
+		if lacks != nil && report.Run < report.Statements {
+			return nil, lacks // the file that failed may run the rest
+		}
 		return report, nil
 	}
 	f, err := os.Open(profile) //nolint:gosec // the checker's own file

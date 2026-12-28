@@ -91,6 +91,6 @@ const install = "go install github.com/ns-consult/flyerbase/cmd/flyerbase@latest
 func notKnown(err error) bool {
 	said := err.Error()
 	return !errors.Is(err, errDeskRefused) &&
-		(strings.Contains(said, "json: unknown field ") || strings.HasSuffix(said, ": only go is supported") ||
+		(strings.Contains(said, "json: unknown field ") || strings.HasSuffix(said, ": want go or node") ||
 			strings.HasPrefix(said, "unknown command ") || strings.HasPrefix(said, "flag provided but not defined: "))
 }

@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -207,8 +209,10 @@ func (ran ranLines) readLcov(r io.Reader, dir string) error {
 	return sc.Err()
 }
 
-// nodeCoverage is what a run's reports, one for each test file, say ran.
-func nodeCoverage(profile, work string, pkgs []nodePackage) (func(file string, line, col int) bool, error) {
+// nodeCoverage is what a run's reports, one for each test file, say ran. Without all, some
+// may be missing: with coverage, Node takes more memory than a check gives a program whose
+// packages are large.
+func nodeCoverage(profile, work string, pkgs []nodePackage, all bool) (func(file string, line, col int) bool, error) {
 	ran := ranLines{}
 	resolved, err := filepath.EvalSymlinks(work)
 	if err != nil {
@@ -222,6 +226,9 @@ func nodeCoverage(profile, work string, pkgs []nodePackage) (func(file string, l
 		at++
 		for i := range p.files {
 			f, err := os.Open(nodeProfile(profile, at, i))
+			if !all && errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				return nil, fmt.Errorf("the tests left no coverage: %w", err)
 			}

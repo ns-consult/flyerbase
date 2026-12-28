@@ -103,7 +103,7 @@ func TestMayBeTooOld(t *testing.T) {
 	}
 	task := string(b)
 	later := file("later.yaml", strings.Replace(task, "\nspec:\n", "\nspec:\n  later: true\n", 1))
-	runner := file("runner.yaml", strings.Replace(task, "\n  tests:\n", "\n  tests:\n    runner: node\n", 1))
+	runner := file("runner.yaml", strings.Replace(task, "\n  tests:\n", "\n  tests:\n    runner: later\n", 1))
 	attack := file("attack.json", `{"fakes": [], "later": true}`)
 	dir := filepath.Join(t.TempDir(), "problems", "app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -119,7 +119,7 @@ func TestMayBeTooOld(t *testing.T) {
 	}{
 		"a task's field":         {Problems, []string{"check", "-spec", later, "-repo", repo, "-head", "HEAD"}, `: json: unknown field "later"`},
 		"a task's, to put tests": {Problems, []string{"add-tests", "-spec", later, "-repo", repo}, `: json: unknown field "later"`},
-		"what runs the tests":    {Problems, []string{"spec-check", "-spec", runner, "-repo", repo}, `"node": only go is supported`},
+		"what runs the tests":    {Problems, []string{"spec-check", "-spec", runner, "-repo", repo}, `spec.tests.runner "later": want go or node`},
 		"a problem's field":      {Desk, []string{"open", "-problem", "app", "-repo", filepath.Dir(filepath.Dir(dir))}, `: json: unknown field "later"`},
 		"an attack's field":      {Desk, []string{"attack", "-problem", "app", "-spec", "s", "-file", attack}, `attack.json: json: unknown field "later"`},
 		"a command":              {Problems, []string{"judge"}, `flyerbase problems: unknown command "judge": want check, add-tests, pin, spec-check, weak-spots, task or beta`},
