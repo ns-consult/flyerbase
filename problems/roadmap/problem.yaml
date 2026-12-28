@@ -99,6 +99,10 @@ spec:
     - stay-signed-in-from-go
     - write-once-from-go
     - ask-for-flags-from-go
+  - name: web-apps
+    title: Build your app for the browser
+    tasks:
+    - look-after-files-from-the-browser
   - name: functions-and-messages
     title: Reach people and react to changes
     description: Push messages that lead somewhere, functions that run when they should, and agents that can count.
