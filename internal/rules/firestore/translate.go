@@ -600,6 +600,12 @@ type val struct {
 	// computed marks a text from context.values, which only == and !=
 	// may compare.
 	computed bool
+	// joined marks a computed text joined with +, which only a part of
+	// the path may be compared with.
+	joined    bool
+	joinParts []LookupPart
+	// recursive marks a =** wildcard, which is a path and no text.
+	recursive bool
 
 	look   *lookup
 	parts  []LookupPart
@@ -690,6 +696,62 @@ func intLit(e Expr) (*int, bool) {
 		}
 	}
 	return nil, false
+}
+
+// maxJoin is how many parts a joined text may have.
+const maxJoin = 8
+
+// join translates a + b + ... that joins texts, nil when it adds numbers.
+// The enforcement point joins them (context.values); a part that is
+// missing or not a text leaves the value out, so the rule says no.
+func (t *translator) join(b *Binary, en *env, force bool) *val {
+	var flat []Expr
+	var walk func(Expr)
+	walk = func(e Expr) {
+		if x, ok := e.(*Binary); ok && x.Op == "+" {
+			walk(x.X)
+			walk(x.Y)
+			return
+		}
+		flat = append(flat, e)
+	}
+	walk(b)
+	vals := make([]*val, len(flat))
+	text := false
+	for i, e := range flat {
+		vals[i] = t.val(e, en)
+		if v := vals[i]; v.k == kExpr && (v.str != nil || v.t.Kind == "String") {
+			text = true
+		}
+	}
+	if !text && !force {
+		return nil
+	}
+	parts := make([]LookupPart, 0, len(vals))
+	for _, v := range vals {
+		if v.joined {
+			// A joined text from a function or a let: its own parts.
+			parts = append(parts, v.joinParts...)
+			continue
+		}
+		if v.recursive {
+			fail("joining the =** wildcard %s, which is a path", v.param)
+		}
+		src := v.source()
+		if src == nil || (src.Field != "" && src.Doc != "request") {
+			fail("joining %s: only texts, request.auth.uid, claims, parts of the path and top-level fields of the new document are joined", v.describe())
+		}
+		if !unify(v.t, tString(), t.infer) {
+			fail("joining %s: only texts are joined", v.t)
+		}
+		parts = append(parts, *src)
+	}
+	if len(parts) > maxJoin {
+		fail("joining %d parts: up to eight parts are translated", len(parts))
+	}
+	v := t.value(ValueInfo{Kind: "join", Parts: parts})
+	v.joined, v.joinParts = true, parts
+	return v
 }
 
 // value asks the enforcement point to work out a text for the rules.
@@ -830,6 +892,22 @@ func (t *translator) val(e Expr, en *env) *val {
 		case "&&", "||":
 			return expr(paren(t.cond(x, en, false)), tBool())
 		case "==", "!=":
+			// A part of the path compared with a + b joins texts, also when
+			// the parts' types aren't known yet.
+			if b, ok := x.X.(*Binary); ok && b.Op == "+" {
+				if yv := t.val(x.Y, en); yv.param != "" {
+					if v := t.join(b, en, true); v != nil {
+						return t.compare(v, yv, x.Op)
+					}
+				}
+			}
+			if b, ok := x.Y.(*Binary); ok && b.Op == "+" {
+				if xv := t.val(x.X, en); xv.param != "" {
+					if v := t.join(b, en, true); v != nil {
+						return t.compare(xv, v, x.Op)
+					}
+				}
+			}
 			return t.compare(t.val(x.X, en), t.val(x.Y, en), x.Op)
 		case "<", "<=", ">", ">=":
 			return t.order(t.val(x.X, en), t.val(x.Y, en), x.Op)
@@ -842,6 +920,11 @@ func (t *translator) val(e Expr, en *env) *val {
 			}
 			return t.is(t.val(x.X, en), id.Name)
 		case "+", "-", "*":
+			if x.Op == "+" {
+				if v := t.join(x, en, false); v != nil {
+					return v
+				}
+			}
 			return t.arith(t.val(x.X, en), t.val(x.Y, en), x.Op)
 		}
 		fail("operator %s is not translated", x.Op)
@@ -870,6 +953,7 @@ func (t *translator) ident(x *Ident, en *env) *val {
 		t.params[x.Name] = true
 		v := expr(attr("context.params", x.Name), tString(), []string{"context has params", has("context.params", x.Name)})
 		v.param = x.Name
+		v.recursive = en.sc.isRecursive(x.Name)
 		return v
 	}
 	switch x.Name {
@@ -1006,6 +1090,12 @@ func (t *translator) compare(x, y *val, op string) *val {
 		}
 		if o.k != kExpr {
 			fail("a range or a joined text compared with %s", o.describe())
+		}
+		if (x.joined || y.joined) && o.param == "" {
+			fail("a joined text compared with %s: only a part of the path is", o.describe())
+		}
+		if (x.joined || y.joined) && o.recursive {
+			fail("a joined text compared with the =** wildcard %s, which is a path", o.param)
 		}
 	}
 	if x.k == kNull {
