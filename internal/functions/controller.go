@@ -386,7 +386,7 @@ func FileTrigger(f *v1alpha1.Function) dispatch.FileTrigger {
 	d := f.Spec.Delivery
 	ft := dispatch.FileTrigger{
 		Name: TriggerName(f.Name), Stream: f.Status.Trigger.Stream, Filter: f.Status.Trigger.Filter,
-		Types: f.Status.Trigger.Types, URL: f.Status.URL, MaxDeliver: d.MaxDeliver,
+		Types: f.Status.Trigger.Types, Fields: f.Status.Trigger.Fields, URL: f.Status.URL, MaxDeliver: d.MaxDeliver,
 		Concurrency: d.Concurrency, MaxAckPending: d.MaxInFlight, Ordered: d.Ordered,
 	}
 	for _, b := range d.Backoff {
