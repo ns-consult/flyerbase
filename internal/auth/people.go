@@ -127,13 +127,15 @@ func (d *Directory) find(ctx context.Context, who string) (*User, json.RawMessag
 	return nil, nil, 0, fmt.Errorf("%w: who has the address %s keeps changing", errConcurrent, who)
 }
 
+// read is a user with the record as it is stored and its sequence. For somebody
+// who was deleted the error is errDeleted, which is an ErrNotFound too.
 func (d *Directory) read(ctx context.Context, uid string) (*User, json.RawMessage, uint64, error) {
 	ev, seq, err := d.last(ctx, subject.AuthUser(d.Project, d.Env, uid))
 	if err != nil {
 		return nil, nil, 0, err
 	}
 	if ev.Type == event.UserDeleted {
-		return nil, nil, 0, ErrNotFound
+		return nil, nil, 0, errDeleted
 	}
 	var u User
 	if err := json.Unmarshal(ev.Data, &u); err != nil {

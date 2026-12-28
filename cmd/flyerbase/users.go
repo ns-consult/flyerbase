@@ -40,6 +40,8 @@ Flags: -nats URL -project P -env E
 For import: -firebase-project ID -dry-run -json -keep-access. Re-running updates users
 instead of duplicating them, and merges users who already signed in through a
 preserveSubject upstream. Password hashes are not imported.
+Whoever was deleted here is left out, whatever the export says: an import never
+brings anybody back. It names them and goes on with the rest.
 It says whose access it changes: who gets blocked or let back in, and whose
 roles or other claims become different. With -keep-access, people who are here
 already keep theirs as it is.
@@ -189,6 +191,12 @@ func printImport(w io.Writer, rep *auth.ImportReport, asJSON bool) error {
 	}
 	for _, c := range rep.Conflicts {
 		_, _ = fmt.Fprintf(w, "  conflict %s: %s\n", c.UID, c.Reason)
+	}
+	if len(rep.Deleted) > 0 {
+		_, _ = fmt.Fprintf(w, "deleted people not imported: %d (an import never brings anybody back)\n", len(rep.Deleted))
+	}
+	for _, uid := range rep.Deleted {
+		_, _ = fmt.Fprintf(w, "  deleted %s\n", plain(uid))
 	}
 	if rep.PasswordHashesSkipped > 0 {
 		_, _ = fmt.Fprintf(w, "password hashes not imported: %d (these users keep signing in through Firebase)\n", rep.PasswordHashesSkipped)
