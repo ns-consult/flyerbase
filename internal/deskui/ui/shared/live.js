@@ -94,13 +94,25 @@ function checkerLine(c, title) {
 // is still there when the mouse button or the finger comes up.
 let held = false, owed = null, lifted = 0;
 
+// calm runs draw without a flicker. New elements start their animations anew, so what
+// stood there before would fade in again at every redraw, and what beats would start over.
+function calm(draw) {
+  const kind = (e) => e.localName + "." + e.getAttribute("class"), before = new Set([...document.querySelectorAll("[class]")].map(kind));
+  draw();
+  for (const a of document.getAnimations()) {
+    if (!a.animationName || !a.effect) continue;
+    if (a.effect.getTiming().iterations === Infinity) a.startTime = 0; // all in one beat, whenever drawn
+    else if (a.animationName === "enter" && before.has(kind(a.effect.target))) a.finish();
+  }
+}
+
 // redraw draws the page again now, or as soon as what is pressed is let go.
 function redraw(draw) {
   if (held) { owed = draw; return; }
   owed = null;
   const at = document.activeElement, name = focusName(at), visible = at && at.matches(":focus-visible");
   const from = name && at.selectionStart, to = name && at.selectionEnd;
-  draw();
+  calm(draw);
   if (!name || at.isConnected) return;
   // The keyboard goes on where it was, if that is still there and there is only one.
   const same = [...document.querySelectorAll(at.localName)].filter((e) => focusName(e) === name);

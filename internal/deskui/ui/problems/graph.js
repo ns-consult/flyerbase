@@ -158,6 +158,7 @@ function drawLinks(box) {
   }
   const old = box.querySelector(":scope > .glinks");
   if (old) old.replaceWith(svg); else box.prepend(svg);
+  svg.setCurrentTime(performance.now() / 1000); // the dots go on where they were
 }
 
 // viewPick switches between the graph and the tiles by area, or by epic where the problem

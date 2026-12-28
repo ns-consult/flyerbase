@@ -38,11 +38,23 @@ function focusName(e) {
   return JSON.stringify([e.getAttribute("aria-label") || e.textContent, head ? head.textContent : ""]);
 }
 
+// calm runs draw without a flicker. New elements start their animations anew, so what
+// stood there before would fade in again at every redraw, and what beats would start over.
+function calm(draw) {
+  const kind = (e) => e.localName + "." + e.getAttribute("class"), before = new Set([...document.querySelectorAll("[class]")].map(kind));
+  draw();
+  for (const a of document.getAnimations()) {
+    if (!a.animationName || !a.effect) continue;
+    if (a.effect.getTiming().iterations === Infinity) a.startTime = 0; // all in one beat, whenever drawn
+    else if (a.animationName === "enter" && before.has(kind(a.effect.target))) a.finish();
+  }
+}
+
 // keepFocus runs draw, and puts the keyboard back where it was if that is still there
 // and there is only one.
 function keepFocus(draw) {
   const at = document.activeElement, name = focusName(at), visible = at && at.matches(":focus-visible");
-  draw();
+  calm(draw);
   if (!name || at.isConnected) return;
   const same = [...document.querySelectorAll(at.localName)].filter((e) => focusName(e) === name);
   if (same.length === 1 && !same[0].disabled) same[0].focus({ preventScroll: true, focusVisible: visible });
