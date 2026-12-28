@@ -65,7 +65,7 @@ func (l dataLoad) open() (io.ReadCloser, error) {
 	}
 	f, err := os.Open(l.file)
 	if err != nil {
-		return nil, fmt.Errorf("no documents: %w", err)
+		return nil, dataOneLine(fmt.Errorf("no documents: %w", err))
 	}
 	return f, nil
 }
