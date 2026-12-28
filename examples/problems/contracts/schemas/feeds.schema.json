@@ -18,6 +18,10 @@
           "state"
         ],
         "properties": {
+          "title": {
+            "type": "string",
+            "description": "Its name, as its problem's people read it."
+          },
           "state": {
             "type": "string",
             "enum": [
