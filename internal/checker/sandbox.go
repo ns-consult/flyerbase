@@ -227,9 +227,11 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 		return Result{}, fmt.Errorf("spec: %w", err)
 	}
 	b := specBase{commit: r.Base, pack: pack, files: files, spec: specFile, turn: s.nextHandin()}
-	var done func()
-	b.built, done = s.kept.take()
-	defer done()
+	if !j.Spec.IsNode() {
+		var done func()
+		b.built, done = s.kept.take()
+		defer done()
+	}
 	req := request{Protected: j.Protected, PullRequest: true}
 	beside := s.besideGates(ctx, j.Spec, &b, r.Patch, req)
 	defer beside.stop() // before done takes back what their pods start off with
@@ -728,6 +730,9 @@ const (
 // a check before or beside this one, and saves the pods for that many fakes more than it
 // takes. Without it the check goes on, and only takes longer.
 func (s *Sandbox) build(ctx context.Context, spec problems.Loaded, b specBase, fakes int) (built *compiled, done func()) {
+	if spec.IsNode() {
+		return nil, func() {} // go compiles nothing for it
+	}
 	was, done := s.kept.take()
 	if fakes < 2 || was.has(b.commit, spec.TestPackages()) {
 		return was, done

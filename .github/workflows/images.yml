@@ -11,7 +11,7 @@ name: images
 on:
   push:
     branches: [main]
-    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "go.mod", "go.sum", "deploy/checker/**", "hack/image-changed.sh", ".github/workflows/images.yml", ".github/actions/sign-and-scan/**"]
+    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "go.mod", "go.sum", "deploy/checker/**", "sdk/web/package*.json", "migrate/firebase-bridge/package*.json", "hack/image-changed.sh", ".github/workflows/images.yml", ".github/actions/sign-and-scan/**"]
   workflow_dispatch:
 
 permissions:
@@ -220,7 +220,8 @@ jobs:
         run: |
           state=changed
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            state=$(hack/image-changed.sh "$IMAGE" "$VALUES" "flyerbase-checker flyerbase-check-exec flyerbase-lock-assistant" deploy/checker)
+            state=$(hack/image-changed.sh "$IMAGE" "$VALUES" "flyerbase-checker flyerbase-check-exec flyerbase-lock-assistant" deploy/checker \
+              sdk/web/package.json sdk/web/package-lock.json migrate/firebase-bridge/package.json migrate/firebase-bridge/package-lock.json)
           fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
           echo "$NAME: $state" >> "$GITHUB_STEP_SUMMARY"

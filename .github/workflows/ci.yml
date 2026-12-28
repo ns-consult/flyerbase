@@ -594,6 +594,7 @@ jobs:
         id: image
         run: |
           if [ "$(hack/changed-since-main.sh deploy/checker hack/checker-image-smoke.sh internal/checker internal/problems \
+            sdk/web/package.json sdk/web/package-lock.json migrate/firebase-bridge/package.json migrate/firebase-bridge/package-lock.json \
             cmd/flyerbase-check-exec cmd/flyerbase-checker cmd/flyerbase-lock-assistant \
             go.mod go.sum deploy/dev/versions.env .github/workflows/ci.yml)" = same ]; then
             echo "Neither did." >> "$GITHUB_STEP_SUMMARY"

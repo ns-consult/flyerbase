@@ -180,6 +180,89 @@ spec:
 	}
 }
 
+// A hand-in to the bridge from Firebase passes in the image, and a wrong one doesn't: the
+// image has Node, and the packages of the bridge and of the web SDK, which it is built with.
+// fetch needs WebAssembly there, which sets much memory aside.
+func TestCheckerImageNode(t *testing.T) {
+	url := imageURL(t)
+	top, repo := git(t, ".", "rev-parse", "--show-toplevel"), t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "fetch", "-q", "--depth=1", "file://"+top, "HEAD")
+	git(t, repo, "reset", "-q", "--hard", "FETCH_HEAD")
+	const (
+		locked = `import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, test } from "node:test";
+import { memoryCache } from "@flyerbase/web";
+import { slug } from "../src/slug.js";
+
+describe("slug", () => {
+  test("joins words", () => assert.equal(slug("Big Sale"), "big-sale"));
+  test("comes back from a server", async () => {
+    assert.ok(memoryCache());
+    const server = createServer((_, res) => res.end(slug("A b"))).listen(0, "127.0.0.1");
+    await new Promise((done) => server.once("listening", done));
+    const res = await fetch("http://127.0.0.1:" + (server.address() as AddressInfo).port);
+    assert.equal(await res.text(), "a-b");
+    server.close();
+    server.closeAllConnections();
+  });
+});
+`
+		right = "export function slug(s: string): string {\n  return s.toLowerCase().split(\" \").join(\"-\");\n}\n"
+	)
+	for name, code := range map[string]string{"right": right, "wrong": strings.Replace(right, `"-"`, `"_"`, 1)} {
+		git(t, repo, "checkout", "-q", "-b", name, "main")
+		writeFile(t, repo, "migrate/firebase-bridge/src/slug.ts", code)
+		writeFile(t, repo, "migrate/firebase-bridge/test/slug.test.ts", locked)
+		git(t, repo, "add", "-A")
+		git(t, repo, "commit", "-q", "-m", "Make slugs")
+	}
+	file, err := writeFiles(t.TempDir(), desk.SpecFile, fmt.Sprintf(`apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: slug
+spec:
+  problem: p1
+  brief:
+    objective: A title becomes part of an address.
+    doneWhen:
+    - id: words
+      text: Dashes join its words.
+  allowedPaths: ["migrate/firebase-bridge/src/**"]
+  tests:
+    runner: node
+    files:
+    - path: migrate/firebase-bridge/test/slug.test.ts
+      source: tests/slug.test.ts
+      sha256: %s
+    mustPass:
+    - package: ./migrate/firebase-bridge
+      tests: [slug/joins words, slug/comes back from a server]
+    keepPassing: [./migrate/firebase-bridge, ./sdk/web]
+  timeout: 5m
+`, sha(locked)), map[string]any{"tests/slug.test.ts": locked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := problems.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"right", "wrong"} {
+		start := time.Now()
+		res, err := (&Sandbox{Pods: imagePods{url}}).Run(context.Background(), Job{Spec: spec, Repo: repo, Base: "main", Head: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s, in %s: %v, node %s", name, time.Since(start).Round(time.Second), outcome(res), res.Verdict.Runner.Node)
+		if res.Verdict.Passed != (name == "right") || res.Verdict.Runner.Node == "" {
+			t.Errorf("%s: %+v\n%+v", name, res.Verdict.Gates, res.Verdict.Tests)
+		}
+	}
+}
+
 // imageURL is the running image's executor, from the smoke check.
 func imageURL(t *testing.T) string {
 	t.Helper()
