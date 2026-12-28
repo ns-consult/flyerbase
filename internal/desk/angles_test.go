@@ -60,6 +60,9 @@ func TestAngles(t *testing.T) {
 	w.draft("a1", "one")
 	second := w.breaks(olivia, "a1", "", "The number is empty.")
 	third := w.breaks(bob, "a1", "", "Someone's clock is wrong.")
+	if st := w.feed(&asOlivia, olivia, "auto", nil); len(st.Matters) != 0 {
+		t.Fatalf("nothing was tried yet: %s", mustJSON(t, st.Matters))
+	}
 	r, err := w.reviewOf(codex)
 	if err != nil || len(r.Angles) != 3 || len(r.Said) != 0 {
 		t.Fatalf("the review: %+v, %v", r, err)
@@ -142,6 +145,9 @@ func TestAngles(t *testing.T) {
 		}
 	}
 	w.founds(gemini, id, Found{Says: "It loses the sign.", Objects: true, Angles: []AngleTried{{Angle: fourth.ID, Breaks: true, Says: "Double(-3) is 6."}}})
+	if st := w.feed(&asOlivia, olivia, "auto", nil); !reflect.DeepEqual(st.Matters, []Matter{{Task: "a1", Why: MattersDisagree, Agent: gemini.Agent, Says: "It loses the sign."}}) {
+		t.Fatalf("an agent objects: %s", mustJSON(t, st.Matters))
+	}
 	if a := w.angle("a1", fourth.ID); a.State != AnglePast || a.By != WorkRead || a.Says != "Double(-3) is 6." || a.Agent != gemini.Agent {
 		t.Fatalf("the change goes wrong that way: %+v", a)
 	}

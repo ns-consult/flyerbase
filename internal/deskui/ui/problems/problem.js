@@ -640,7 +640,7 @@ function panel(s) {
     t.lockedAfterAttacks && !t.gap ? el("p", { class: "muted", text: `The problem's rules locked its tests after ${rounds(t.lockedAfterAttacks)}: nothing gets past them.` }) : null,
     t.agreed ? el("p", { class: "muted", text: `Two agents have agreed ${t.agreed === 1 ? "once" : t.agreed + " times"} to send its finished work back.` + (t.agreed >= 2 ? " The next objection waits for a person." : "") }) : null,
     writersBox(t),
-    inParts(t) && !(t.attempts || []).length ? null : el("h3", { text: "Tries" }),
+    inParts(t) && !(t.attempts || []).length ? null : el("h3", { class: "tries", text: "Tries" }),
     inParts(t) && !(t.attempts || []).length ? null : (t.attempts || []).length ? numbered(t.attempts).map(([a, n]) => attemptRow(a, n, t)) : el("p", { class: "muted", text: "No tries yet." }),
     closeBox(t),
     t.spec ? el("p", { class: "muted mono", text: "Spec " + t.spec }) : null);
@@ -682,6 +682,7 @@ function draw() {
     s ? workBox(s) || idleBox(s) || writeBox(s) : null,
     s && s.tasks.length ? viewPick() : null,
     s ? el("div", { class: "split2" + (view === "graph" && !picked ? " solo" : "") }, view === "graph" && s.tasks.length ? graphBox(s) : mapBox(s), panel(s)) : null,
+    s ? mattersBox(s) : null,
     s ? needsBox(s) : null,
     s && following && live !== null ? movesBox(s) : s ? checkerCard(s) : null,
     s ? agentsBox(s) : null,

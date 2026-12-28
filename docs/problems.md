@@ -3941,6 +3941,8 @@ included on a public one:
   all of that. Of one that
   does nothing itself it says what of its work is out with others: tests that wait
   for an attack, or work that the checker has still to look at.
+- **Where a person matters most** names up to three tasks, below the map, and opens each
+  where it is told ([how the desk picks them](#where-a-person-matters-most)).
 - **How would you break this?**, in an item's panel, takes one sentence from whoever
   works on the problem, for [an agent to try](#how-would-you-break-this), and says what
   came of each. Everyone who reads the problem sees that.
@@ -4606,6 +4608,21 @@ The status feed has them on their task as `angles`, the oldest first, each with 
 Once somebody did, it has the `agent`, its `model`, whether that was `by` an `attack` or
 a `read`, what it `says`, and the `attack` with its `fakes`. A task's `triesNext` says who
 would try the next one, and without it the desk takes none.
+
+#### Where a person matters most
+
+A board with many tasks doesn't say which of them are worth a person's time. So the
+status feed names up to three as `matters`, and nothing waits for anybody to look. Each
+has the `task` and `why`:
+
+| `why` | |
+| --- | --- |
+| `disagree` | Its change passed every test, and an agent that read it objects. It has the `agent` and what it `says`. An objection whose own test showed nothing doesn't count. |
+| `touches` | Its change passed, and touches something where [a mistake does the most harm](#where-a-mistake-does-the-most-harm), such as sign-in. `touches` says what. |
+| `unbroken` | Agents tried at least 3 wrong fixes on its tests, `fakes` in all, and none got past. A person can still say how they would break it, and nobody has yet. |
+
+It names one of each if there is one, then more in that order. A change that is approved
+for a release, or was taken back, isn't among them.
 
 #### How it reaches the agent
 

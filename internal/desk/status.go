@@ -197,6 +197,8 @@ type Status struct {
 	// Live is where to listen to the problem's live feed (feed.go), relative
 	// to the desk's address, on a desk that streams it.
 	Live string `json:"live,omitempty"`
+	// Matters are the few tasks that a person's eyes are worth the most on.
+	Matters []Matter `json:"matters,omitempty"`
 	// Tasks are the problem's tasks, oldest first.
 	Tasks []TaskStatus `json:"tasks"`
 	// At is when the desk read it.
@@ -518,6 +520,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		budget = budgetAttention(st.Tokens, p.budget, st.Forecast)
 	}
 	st.Attention = slices.Concat(budget, b.branchAttention(p, tasks, now), b.asked(p.id, ""))
+	st.Matters = b.matters(p, tasks)
 	if st.Summary, err = d.summary(ctx, p); err != nil {
 		return Status{}, err
 	}
