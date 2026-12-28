@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/otel/attribute"
@@ -113,20 +115,54 @@ func (a *API) commitOnce(ctx context.Context, p Principal, req CommitRequest, un
 		if !errors.As(err, new(movedMeanwhile)) {
 			return res, err
 		}
-		if unconditional && ctx.Err() != nil {
-			// Out of time to rebuild: a timeout, not a conflict. The
-			// conflicted batch wrote nothing.
-			return res, fmt.Errorf("%w: the batch's documents kept changing under concurrent writes: %w", ErrNotCommitted, ctx.Err())
+		if rebuildWait(ctx, attempt) {
+			continue
 		}
-		if ctx.Err() != nil || attempt >= rebuilds {
-			return res, err
+		if unconditional {
+			// Out of time or tries: the client set no precondition, so this
+			// isn't a conflict. The refused batch wrote nothing.
+			return res, notCommitted(ctx, "the batch's documents kept changing under concurrent writes")
 		}
+		return res, err
 	}
 }
 
 // rebuilds bounds how often a write is built again after a concurrent write
 // moved its document.
 const rebuilds = 20
+
+// rebuildWait waits before a write is built again after its attempt'th try,
+// and reports whether it should be: not after too many, or when ctx is done.
+//
+// The first time it doesn't wait: another write came first, and that one is
+// done. A document that has moved again by then is either much written, or
+// the log has just changed its leader and refuses a version that its own read
+// still gives, until it has caught up. Both need time, up to about 2 seconds
+// in all. The waits vary so that writers of one document don't go on meeting.
+func rebuildWait(ctx context.Context, attempt int) bool {
+	if ctx.Err() != nil || attempt >= rebuilds {
+		return false
+	}
+	if attempt == 0 {
+		return true
+	}
+	d := min(time.Millisecond<<attempt, 200*time.Millisecond)
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d/2 + rand.N(d/2)):
+		return true
+	}
+}
+
+// notCommitted is the error of a write that was built again until its time or
+// its tries were up.
+func notCommitted(ctx context.Context, what string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrNotCommitted, what, err)
+	}
+	return fmt.Errorf("%w: %s", ErrNotCommitted, what)
+}
 
 // movedMeanwhile is an ErrConflict from the log: a document moved after the
 // batch had read it, and before it committed. The log doesn't say which.

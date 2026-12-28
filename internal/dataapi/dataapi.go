@@ -146,8 +146,8 @@ var (
 	// Nothing was written; writes work again once storage is freed.
 	ErrFull = commitlog.ErrFull
 	// ErrNotCommitted is a write that certainly did not commit, such as one
-	// without a precondition that ran out of time while concurrent writes
-	// kept moving its document. Retrying it is safe.
+	// without a precondition that ran out of time or tries while concurrent
+	// writes kept moving its document. Retrying it is safe.
 	ErrNotCommitted = errors.New("not committed")
 )
 
@@ -329,15 +329,17 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		// the caller asked for the version that is gone, prepare says so,
 		// and names the one that the document is at now.
 		if errors.Is(err, ErrConflict) {
-			if ctx.Err() != nil && op.expect == commitlog.Any {
-				// Out of time to rebuild: the caller set no precondition,
-				// so this is a timeout, not a conflict. The conflicted
-				// append wrote nothing.
-				return WriteResult{}, fmt.Errorf("%w: %s kept changing under concurrent writes: %w", ErrNotCommitted, docPath, ctx.Err())
-			}
-			if ctx.Err() == nil && attempt < rebuilds {
+			if rebuildWait(ctx, attempt) {
 				op.latest = true
 				continue
+			}
+			if op.expect == commitlog.Any {
+				// Out of time or tries: the caller set no precondition, so
+				// this isn't a conflict. The refused append wrote nothing.
+				err = notCommitted(ctx, docPath+" kept changing under concurrent writes")
+				if ctx.Err() != nil {
+					return WriteResult{}, err
+				}
 			}
 		}
 		if err != nil {
