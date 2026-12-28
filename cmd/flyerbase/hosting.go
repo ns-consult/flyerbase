@@ -29,6 +29,7 @@ const hostingUsage = `usage: flyerbase hosting [flags] <command>
   deploy <site> <dir>                upload dir as a release and point -channel at it
   release <site> <channel> <release> point a channel at a stored release
   rollback <site> <channel> [release] point a channel back (default: its previous release)
+  diff <site> <channel> [release]    say what that rollback would change, and change nothing
   remove <site> <channel>            take a preview channel down, never live
   channels <site>                    list channels and the release each serves
   history <site> <channel>           list a channel's kept moves and removals, oldest first
@@ -48,8 +49,8 @@ nothing, and refuses what a deploy refuses.
 Deploying or releasing to a removed channel brings it back. Each move is a
 dev.flyerbase.hosting.v1.released event on FB_{P}_{E}_HOSTING, and each
 removal a dev.flyerbase.hosting.v1.removed. Files go to the env bucket;
-S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set for deploy, release and
-rollback.
+S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set for deploy, release,
+rollback and diff.
 Flags: -nats URL -project P -env E -replicas N -channel C -config FILE -no-release
        -dry-run -expires 7d|12h|30m|90s -addr HOST:PORT -site NAME -s3-endpoint URL -s3-bucket B -s3-region R -json`
 
@@ -94,7 +95,7 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			ok = n == 3
 		case "release":
 			ok = n == 4
-		case "rollback":
+		case "rollback", "diff":
 			ok = n == 3 || n == 4
 		case "channels", "serve":
 			ok = n == 2
@@ -105,6 +106,9 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	if !ok {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
+	}
+	if pos[0] == "diff" && len(pos) == 4 && pos[3] == "" {
+		return errors.New("the release is empty")
 	}
 	if *dryRun && pos[0] != "deploy" {
 		return fmt.Errorf("-dry-run is for deploy, and %s takes none", pos[0])
@@ -148,7 +152,7 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	if blobs == nil {
 		key, secret := os.Getenv("S3_ACCESS_KEY_ID"), os.Getenv("S3_SECRET_ACCESS_KEY")
 		switch pos[0] {
-		case "deploy", "release", "rollback":
+		case "deploy", "release", "rollback", "diff":
 			if key == "" || secret == "" {
 				return errors.New("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set")
 			}
@@ -160,8 +164,9 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			AccessKey: key, SecretKey: secret})
 	}
 	he := hosting.Env{JS: js, Blobs: blobs, Project: *project, Env: *env, Replicas: *replicas}
-	// remove has nothing to remove where there is no stream, and a dry run makes none.
-	if pos[0] != "remove" && !*dryRun {
+	// remove has nothing to remove where there is no stream, and what only
+	// compares makes none.
+	if pos[0] != "remove" && pos[0] != "diff" && !*dryRun {
 		if err := he.Create(ctx); err != nil {
 			return fmt.Errorf("hosting stream: %w", err)
 		}
@@ -275,6 +280,19 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 			return err
 		}
 		return printMove(p, pos[2], to, time.Time{})
+	case "diff":
+		to := ""
+		if len(pos) == 4 {
+			to = pos[3]
+		}
+		changes, err := he.CompareStored(ctx, site, pos[2], to)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(stdout).Encode(changes)
+		}
+		return printChanges(stdout, changes)
 	case "remove":
 		r, err := he.Remove(ctx, site, pos[2], origin)
 		if err != nil {
@@ -337,12 +355,16 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	}
 }
 
-// printChanges says what a deploy would change, for people.
+// printChanges says what a deploy or a move to a stored release would change,
+// for people.
 func printChanges(w io.Writer, c *hosting.Changes) error {
 	var b strings.Builder
-	if c.Release == "" {
+	switch {
+	case c.To != "":
+		_, _ = fmt.Fprintf(&b, "%s/%s release %s compared with release %s:\n", c.Site, c.Channel, c.To, c.Release)
+	case c.Release == "":
 		_, _ = fmt.Fprintf(&b, "%s/%s serves nothing now:\n", c.Site, c.Channel)
-	} else {
+	default:
 		_, _ = fmt.Fprintf(&b, "%s/%s compared with release %s:\n", c.Site, c.Channel, c.Release)
 	}
 	for _, files := range []struct {
@@ -359,7 +381,10 @@ func printChanges(w io.Writer, c *hosting.Changes) error {
 	if c.None() {
 		_, _ = b.WriteString("nothing would change\n")
 	}
-	_, _ = fmt.Fprintf(&b, "unchanged files: %d\nNothing was deployed.\n", c.Unchanged)
+	_, _ = fmt.Fprintf(&b, "unchanged files: %d\n", c.Unchanged)
+	if c.To == "" {
+		_, _ = b.WriteString("Nothing was deployed.\n")
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }
