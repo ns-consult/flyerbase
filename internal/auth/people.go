@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nats-io/nats.go/jetstream"
-
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
@@ -145,63 +143,14 @@ func (d *Directory) read(ctx context.Context, uid string) (*User, json.RawMessag
 // byEmail lists the ids of the users who have an address now, sorted. There
 // is no index of addresses, so it reads every user's latest event.
 func (d *Directory) byEmail(ctx context.Context, email string) ([]string, error) {
-	st, err := d.JS.Stream(ctx, d.Stream())
+	people, err := d.People(ctx, func(p Person) bool { return strings.EqualFold(p.Email, email) })
 	if err != nil {
 		return nil, err
 	}
-	filter := subject.AuthUsers(d.Project, d.Env)
-	if _, err := st.GetLastMsgForSubject(ctx, filter); errors.Is(err, jetstream.ErrMsgNotFound) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
+	uids := make([]string, len(people))
+	for i, p := range people {
+		uids[i] = p.UID
 	}
-	cons, err := st.OrderedConsumer(ctx, jetstream.OrderedConsumerConfig{
-		FilterSubjects: []string{filter},
-		DeliverPolicy:  jetstream.DeliverLastPerSubjectPolicy,
-	})
-	if err != nil {
-		return nil, err
-	}
-	msgs, err := cons.Messages()
-	if err != nil {
-		return nil, err
-	}
-	defer msgs.Stop()
-	has := map[string]bool{}
-	for {
-		m, err := msgs.Next(jetstream.NextContext(ctx))
-		if err != nil {
-			return nil, fmt.Errorf("read the users: %w", err)
-		}
-		md, err := m.Metadata()
-		if err != nil {
-			return nil, err
-		}
-		var ev event.Event
-		if err := json.Unmarshal(m.Data(), &ev); err != nil {
-			return nil, fmt.Errorf("event %d: %w", md.Sequence.Stream, err)
-		}
-		var u struct {
-			UID   string `json:"uid"`
-			Email string `json:"email"`
-		}
-		if err := json.Unmarshal(ev.Data, &u); err != nil {
-			return nil, fmt.Errorf("event %d: %w", md.Sequence.Stream, err)
-		}
-		// A user who is written to meanwhile comes twice: the later one counts.
-		delete(has, u.UID)
-		if ev.Type != event.UserDeleted && strings.EqualFold(u.Email, email) {
-			has[u.UID] = true
-		}
-		if md.NumPending == 0 {
-			break
-		}
-	}
-	uids := make([]string, 0, len(has))
-	for uid := range has {
-		uids = append(uids, uid)
-	}
-	slices.Sort(uids)
 	return uids, nil
 }
 
