@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/ns-consult/flyerbase/internal/caller"
@@ -711,6 +712,10 @@ func checkDocPath(p string) error {
 	}
 	if nulchar.In(p) {
 		return fmt.Errorf("%w: %q holds a NUL character, which Flyerbase can't store", ErrBadInput, p)
+	}
+	// In a URL a path can hold any bytes, such as %FF.
+	if !utf8.ValidString(p) {
+		return fmt.Errorf("%w: %q isn't UTF-8, and Flyerbase can't store anything else", ErrBadInput, p)
 	}
 	return nil
 }

@@ -72,8 +72,9 @@ Change the document in the same pull request as the handler.
 ## What a document can't hold
 
 A NUL character (`\u0000`) in a string, a field name or a path is a 400: the
-projection is Postgres `jsonb`, which can't store one. In an event logged
-before the API refused it, the projection has U+FFFD in its place.
+projection is Postgres `jsonb`, which can't store one. So is a path that isn't
+UTF-8, such as `posts/%FF`. In an event logged before the API refused it, the
+projection has U+FFFD in its place.
 
 ## Queries
 
