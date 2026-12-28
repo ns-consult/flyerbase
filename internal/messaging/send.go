@@ -6,9 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -22,6 +26,10 @@ type Notification struct {
 	Title string `json:"title,omitempty"`
 	Body  string `json:"body,omitempty"`
 	Image string `json:"image,omitempty"`
+	// Link is the full https address of the page that a tap opens. It needs a
+	// title or a body beside it, and no "link" in the message's data, where
+	// phones get it.
+	Link string `json:"link,omitempty"`
 }
 
 // Message is a send: exactly one of TokenID, Topic and UID picks the
@@ -45,6 +53,9 @@ type Message struct {
 // MaxPayload bounds a message's notification and data, as FCM does.
 const MaxPayload = 4096
 
+// MaxLink bounds a notification's link, in bytes.
+const MaxLink = 2048
+
 // Check validates a message.
 func (m *Message) Check() error {
 	n := 0
@@ -64,6 +75,9 @@ func (m *Message) Check() error {
 	if m.Notification == nil && len(m.Data) == 0 {
 		return fmt.Errorf("%w: a message needs a notification or data", ErrInvalid)
 	}
+	if err := m.checkLink(); err != nil {
+		return err
+	}
 	if m.Priority != "" && m.Priority != "high" && m.Priority != "normal" {
 		return fmt.Errorf("%w: priority must be high or normal", ErrInvalid)
 	}
@@ -76,6 +90,30 @@ func (m *Message) Check() error {
 	}{m.Notification, m.Data})
 	if len(raw) > MaxPayload {
 		return fmt.Errorf("%w: notification and data are larger than %d bytes", ErrInvalid, MaxPayload)
+	}
+	return nil
+}
+
+// checkLink refuses a link that no device could open, or that would take the
+// place of the message's own data.
+func (m *Message) checkLink() error {
+	n := m.Notification
+	if n == nil || n.Link == "" {
+		return nil
+	}
+	if n.Title == "" && n.Body == "" {
+		return fmt.Errorf("%w: a link needs a title or a body", ErrInvalid)
+	}
+	if _, ok := m.Data["link"]; ok {
+		return fmt.Errorf("%w: set the notification's link or a link in data, not both", ErrInvalid)
+	}
+	if len(n.Link) > MaxLink {
+		return fmt.Errorf("%w: link is longer than %d bytes", ErrInvalid, MaxLink)
+	}
+	u, err := url.Parse(n.Link)
+	odd := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || !utf8.ValidString(n.Link) || strings.ContainsFunc(n.Link, odd) {
+		return fmt.Errorf("%w: link must be a full https address", ErrInvalid)
 	}
 	return nil
 }
