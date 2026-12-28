@@ -117,6 +117,7 @@ func (r Replay) Run(ctx context.Context) (*ReplayReport, error) {
 
 	rep := &ReplayReport{Trigger: t.Name, Results: map[string]int{}}
 	w := &worker{t: t, client: client, log: slog.New(slog.DiscardHandler)}
+	fields := t.fieldPaths()
 	// each compares one recorded event; false stops the read.
 	each := func(seq uint64, raw []byte) bool {
 		var ev event.Event
@@ -124,6 +125,9 @@ func (r Replay) Run(ctx context.Context) (*ReplayReport, error) {
 			return true
 		}
 		if len(t.Types) > 0 && !slices.Contains(t.Types, ev.Type) {
+			return true
+		}
+		if len(fields) > 0 && !fieldsChanged(&ev, fields) {
 			return true
 		}
 		if rep.FirstSeq == 0 || seq < rep.FirstSeq {

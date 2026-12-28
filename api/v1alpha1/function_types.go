@@ -205,6 +205,11 @@ type DocumentTrigger struct {
 	// "events" in YAML, where a bare on: would parse as true.
 	// +optional
 	On []DocumentOp `json:"events,omitempty"`
+	// Fields delivers a write only if one of these fields is different after
+	// it, by their paths, such as status or address.city. A document that is
+	// created or deleted has to have one of them. Empty means every write.
+	// +optional
+	Fields []string `json:"fields,omitempty"`
 }
 
 // DocumentOp is a kind of document write.
@@ -289,6 +294,10 @@ type CompiledTrigger struct {
 	Filter string `json:"filter"`
 	// +optional
 	Types []string `json:"types,omitempty"`
+	// Fields are the document's fields that have to be different after an
+	// event for the function to get it.
+	// +optional
+	Fields []string `json:"fields,omitempty"`
 	// Schedule is set for a scheduled trigger; the dispatcher keeps the
 	// schedule that fires it.
 	// +optional

@@ -11,6 +11,7 @@ import (
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/config"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
@@ -89,6 +90,12 @@ func Compile(project, env, name string, t *v1alpha1.FunctionTrigger) (*v1alpha1.
 				return nil, fmt.Errorf("unknown document operation %q", op)
 			}
 			ct.Types = append(ct.Types, typ)
+		}
+		for _, f := range t.Document.Fields {
+			if _, err := query.FieldPath(f); err != nil {
+				return nil, fmt.Errorf("fields: %w", err)
+			}
+			ct.Fields = append(ct.Fields, f)
 		}
 		return ct, nil
 	default: // storage
