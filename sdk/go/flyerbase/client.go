@@ -139,27 +139,31 @@ func (c *Client) send(req *http.Request, out any) error {
 		return err
 	}
 	if resp.StatusCode >= 300 {
-		e := &Error{Status: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
-		var body struct {
-			Error   string `json:"error"`
-			Path    string `json:"path"`
-			Version *int64 `json:"version"`
-			// The flag server's errors (OFREP) have these.
-			Details string `json:"errorDetails"`
-			Code    string `json:"errorCode"`
-		}
-		if json.Unmarshal(raw, &body) == nil {
-			e.Message = cmp.Or(body.Error, body.Details, body.Code, e.Message)
-			if body.Path != "" && body.Version != nil {
-				e.Path, e.Version = body.Path, *body.Version
-			}
-		}
-		return e
+		return parseAPIError(resp.StatusCode, raw)
 	}
 	if out == nil || len(raw) == 0 {
 		return nil
 	}
 	return json.Unmarshal(raw, out)
+}
+
+func parseAPIError(status int, raw []byte) *Error {
+	e := &Error{Status: status, Message: http.StatusText(status)}
+	var body struct {
+		Error   string `json:"error"`
+		Path    string `json:"path"`
+		Version *int64 `json:"version"`
+		// The flag server's errors (OFREP) have these.
+		Details string `json:"errorDetails"`
+		Code    string `json:"errorCode"`
+	}
+	if json.Unmarshal(raw, &body) == nil {
+		e.Message = cmp.Or(body.Error, body.Details, body.Code, e.Message)
+		if body.Path != "" && body.Version != nil {
+			e.Path, e.Version = body.Path, *body.Version
+		}
+	}
+	return e
 }
 
 // DocumentRef names one document by its path, such as posts/p1.
@@ -260,9 +264,9 @@ func header(opts []WriteOption) http.Header {
 }
 
 // Create creates the document; it fails with ErrConflict if it exists.
-func (d DocumentRef) Create(ctx context.Context, data Data) (*WriteResult, error) {
+func (d DocumentRef) Create(ctx context.Context, data Data, opts ...WriteOption) (*WriteResult, error) {
 	var r WriteResult
-	if err := d.c.do(ctx, http.MethodPost, d.url(), data, nil, &r); err != nil {
+	if err := d.c.doWrite(ctx, http.MethodPost, d.url(), data, header(opts), &r); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -271,7 +275,7 @@ func (d DocumentRef) Create(ctx context.Context, data Data) (*WriteResult, error
 // Set writes the whole document, creating it if needed.
 func (d DocumentRef) Set(ctx context.Context, data Data, opts ...WriteOption) (*WriteResult, error) {
 	var r WriteResult
-	if err := d.c.do(ctx, http.MethodPut, d.url(), data, header(opts), &r); err != nil {
+	if err := d.c.doWrite(ctx, http.MethodPut, d.url(), data, header(opts), &r); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -282,7 +286,7 @@ func (d DocumentRef) Set(ctx context.Context, data Data, opts ...WriteOption) (*
 func (d DocumentRef) Update(ctx context.Context, fields Data, opts ...WriteOption) (*WriteResult, error) {
 	var r WriteResult
 	p := d.url() + "?updateMask=" + url.QueryEscape(strings.Join(maskOf(fields), ","))
-	if err := d.c.do(ctx, http.MethodPatch, p, fields, header(opts), &r); err != nil {
+	if err := d.c.doWrite(ctx, http.MethodPatch, p, fields, header(opts), &r); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -291,7 +295,7 @@ func (d DocumentRef) Update(ctx context.Context, fields Data, opts ...WriteOptio
 // Delete deletes the document.
 func (d DocumentRef) Delete(ctx context.Context, opts ...WriteOption) (*WriteResult, error) {
 	var r WriteResult
-	if err := d.c.do(ctx, http.MethodDelete, d.url(), nil, header(opts), &r); err != nil {
+	if err := d.c.doWrite(ctx, http.MethodDelete, d.url(), nil, header(opts), &r); err != nil {
 		return nil, err
 	}
 	return &r, nil
