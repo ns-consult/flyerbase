@@ -442,7 +442,8 @@ so moving the identity provider does not sign anyone out.
 
 Import again as often as you like. Once you have blocked people or set roles in
 Flyerbase, add `-keep-access`, which leaves
-[their access](auth-api.md#importing-users) as it is.
+[their access](auth-api.md#importing-users) as it is. People you deleted in
+Flyerbase stay deleted, also if the export still has them.
 
 `flyerbase users import` does not import password hashes, so the password
 choice above is still open. Run it with `-dry-run` first; re-running it later
