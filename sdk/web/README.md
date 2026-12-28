@@ -190,6 +190,30 @@ const stop = rc.onUpdate(({ changed }) => rerender(changed)); // polls every 60 
   while the page is hidden, and calls back only when a value, variant or error
   changed. `setContext(ctx)` fetches again for the new context.
 
+## Storage
+
+Upload, link, list, and delete files in a Storage bucket directly from the
+browser using the caller's token:
+
+```ts
+const bucket = db.bucket("uploads");
+const fileRef = bucket.object("users/alice/photo.jpg");
+
+const info = await fileRef.upload(file); // File, Blob, Uint8Array, or ArrayBuffer
+const { url, expiresAt } = await fileRef.url(); // temporary signed download URL
+
+const page = await bucket.list("users/alice", { pageSize: 50 });
+const all = await bucket.listAll("users/alice"); // follows every page
+
+await fileRef.delete();
+```
+
+- `upload(data, { contentType })` sends the raw bytes with `Content-Type` from
+  `opts.contentType`, falling back to `File`/`Blob.type` or
+  `application/octet-stream`.
+- Files are never cached or queued offline, and failed storage calls are never
+  retried automatically.
+
 ## Development
 
 ```sh
