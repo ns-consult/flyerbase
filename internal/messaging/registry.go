@@ -197,6 +197,10 @@ func decodeLast[T any](ctx context.Context, e Env, subj string) (*T, error) {
 	if err != nil {
 		return nil, err
 	}
+	return lastOf[T](ctx, st, subj)
+}
+
+func lastOf[T any](ctx context.Context, st jetstream.Stream, subj string) (*T, error) {
 	m, err := st.GetLastMsgForSubject(ctx, subj)
 	if errors.Is(err, jetstream.ErrMsgNotFound) {
 		return nil, ErrNotFound
