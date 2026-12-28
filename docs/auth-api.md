@@ -421,9 +421,26 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
 
   With `-json` that is the list `access`, with `uid` and what becomes different:
   `disabled`, `roles` with `from` and `to`, and `claims`, which is `true`.
+- Whoever was deleted here is left out, with nothing written about them, however
+  far their erasure is: an import never brings anybody back. It names them and
+  goes on with the rest, and they are neither conflicts nor an error:
+
+  ```text
+  imported: 1 created, 3 updated, 4 unchanged, 0 conflicts
+  deleted people not imported: 2 (an import never brings anybody back)
+    deleted u5
+    deleted u8
+  ```
+
+  With `-json` that is the list `deleted`, with their uids. It is `[]` if there
+  are none.
 - A user is skipped as a conflict, with nothing written, when one of their
   links belongs to another user or the uid is not valid. The command exits
-  non-zero when any user was skipped.
+  non-zero when any user was skipped. If another user gets the link only while
+  the import is writing, it names the conflict all the same, but the user's
+  record is there by then.
+- If somebody signs in, is changed or is deleted while the import is at work on
+  them, it reads them again and decides anew.
 - **Password hashes are not imported.** Flyerbase has no email and password
   sign-in, so the report only counts them. Those users keep signing in through
   Firebase until the identity cutover moves passwords (see the
