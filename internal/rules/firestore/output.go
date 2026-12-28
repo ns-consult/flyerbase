@@ -107,10 +107,25 @@ entity Collection;
 		}
 		fmt.Fprintf(&b, "  \"paramSizes\"?: %s,\n", recordType(pf, nil, "  "))
 	}
-	if len(t.looked) > 0 {
+	var before, after []*lookup
+	for _, l := range t.looked {
+		if l.After {
+			after = append(after, l)
+		} else {
+			before = append(before, l)
+		}
+	}
+	if len(before) > 0 {
 		b.WriteString("  \"lookups\"?: {\n")
-		for _, l := range t.looked {
+		for _, l := range before {
 			fmt.Fprintf(&b, "    %q?: %s,\n", l.Name, l.Type.Name)
+		}
+		b.WriteString("  },\n")
+	}
+	if len(after) > 0 {
+		b.WriteString("  \"after\"?: {\n")
+		for _, l := range after {
+			fmt.Fprintf(&b, "    %q?: { \"exists\": Bool, \"data\"?: %s__Data },\n", l.Name, l.Type.Name)
 		}
 		b.WriteString("  },\n")
 	}
@@ -171,11 +186,26 @@ type ValueInfo struct {
 	End   *int         `json:"end,omitempty"`
 }
 
-// LookupInfo is a get() or exists() target: context.lookups.<Name>.
+// LookupInfo is a get() or exists() target: context.lookups.<Name>. With
+// After it is a getAfter() or existsAfter() target, context.after.<Name>:
+// {exists, data} of the document once the request's writes are done.
 type LookupInfo struct {
-	Name string       `json:"name"`
-	Type string       `json:"type"`
-	Path []LookupPart `json:"path"`
+	Name  string       `json:"name"`
+	Type  string       `json:"type"`
+	Path  []LookupPart `json:"path"`
+	After bool         `json:"after,omitempty"`
+}
+
+// UsesAfter tells whether the rules read documents as they will be after
+// the request's writes, so that the enforcement point must work out the
+// whole batch before it asks about its first write.
+func (m *Manifest) UsesAfter() bool {
+	for _, l := range m.Lookups {
+		if l.After {
+			return true
+		}
+	}
+	return false
 }
 
 // LookupPart is one segment of a lookup path, or one part of a value: a
@@ -219,7 +249,7 @@ func (t *translator) manifest() *Manifest {
 	}
 	sort.Strings(m.Matches)
 	for _, l := range t.looked {
-		m.Lookups = append(m.Lookups, LookupInfo{Name: l.Name, Type: l.Type.Name, Path: l.Parts})
+		m.Lookups = append(m.Lookups, LookupInfo{Name: l.Name, Type: l.Type.Name, Path: l.Parts, After: l.After})
 	}
 	for _, v := range t.valued {
 		m.Values = append(m.Values, *v)

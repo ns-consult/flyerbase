@@ -80,6 +80,7 @@ imported again: run a `flyerbase-data` built from this fix or later.
 | `request.time`, `duration.value(1, 'd')`, `timestamp.date(2030, 1, 1)` | `context.now`, `duration("1d")`, `datetime("2030-01-01")` |
 | `s.matches('.*@example[.]com')`, `s.matches('https?://.*')` | `s like "*@example.com"`, `s like "https://*" \|\| s like "http://*"` |
 | `request.resource.data.keys() == resource.data.keys()` | equality of the two `__keys__` sets |
+| `getAfter(...).data.order`, `existsAfter(...)` | `context.after.a0.data.order`, `context.after.a0.exists`: the Data API works out every write of the request (a single write, a batch or a transaction, masks and transforms done) before it asks about the first, and reads a document that the request doesn't write as `get` would |
 | `request.query.limit` | `context.limit` |
 | `request.resource.data.team == (request.auth != null ? request.auth.token.team : null)`, also in a function, and `c ? null : value` | only the side that `c` picks counts. A field compared with a claim, or either with `null`, at any depth, is compared by the enforcement point's encoding of both (`context.values`), so a missing field or claim is a no for `==` and `!=`, a null one equals `null` and differs from any text, and a claim of any type is no error |
 | `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a document field or claim at any depth, or `request.auth.uid`, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, a given start is not before its end, the end is 0 or before the start), so the rule says no |
@@ -204,8 +205,8 @@ so a translator change shows its effect in review.
 
 Files without a license that allows copying are measured but not included.
 The [next-firebase-course rules](https://github.com/fireship-io/next-firebase-course/blob/5a6baa6c9ca86dc8020abaad78123256f21dafbb/firestore.rules)
-translate 8 of 11 allow statements (73%). Its gaps are `getAfter()` and
-`existsAfter()`, which check that a batch writes two documents together.
+translate all 11 allow statements (100%), with `getAfter()` and `existsAfter()`
+checking that a batch writes two documents together.
 
 ## Not translated
 
@@ -213,7 +214,7 @@ These become false and are listed in the report:
 
 - `size()` of values other than document fields, documents and wildcards
   (those read `__sizes__` and `context.paramSizes`, which the enforcement
-  point fills in); string functions (`lower`, `split`, concatenation); regular expressions
+  point fills in); string functions (`lower`, `split`; concatenation only to compare with a part of the path); regular expressions
   beyond literal text, `.*` and a few optional characters (`https?`).
 - Other uses of a range such as `x[1:3]`: a range of a list, a map, a
   range, a `get()` document or a `=**` wildcard; a bound that is computed, a
@@ -223,7 +224,6 @@ These become false and are listed in the report:
   translated, at any depth of a field or claim (see the table above).
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
-- `getAfter()` and `existsAfter()`, which need the state after a batch.
 - `addedKeys()`, `removedKeys()` and `unchangedKeys()`. `changedKeys()` is
   read as `affectedKeys()` and reported as approximate.
 - `request.path`, `resource.__name__`, `request.query.orderBy`, map and list
