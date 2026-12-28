@@ -69,6 +69,15 @@ flags (history takes only -json of these):
 flags of set and update:
   -file FILE        take the fields from this file, or from the standard input
                     with -file -
+  -type 'FIELD=TYPE'
+                    the type of a value that plain JSON has none for, such as
+                    'startsAt=timestamp': timestamp, bytes, reference, geopoint
+                    or double. Give it again for another field
+
+flags of set:
+  -document FILE    write the document in this file, as get -json prints one: its
+                    fields with their types, but not its version and times. Or
+                    from the standard input, with -document -
 
 flags of set, update and delete:
   -if-version N     change the document only if it is still at version N, or with
@@ -127,6 +136,14 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 	})
 	ch := dataChange{}
 	fs.StringVar(&ch.file, "file", "", "")
+	fs.Func("document", "", func(s string) error {
+		ch.document = &s
+		return nil
+	})
+	fs.Func("type", "", func(s string) error {
+		ch.typed = append(ch.typed, s)
+		return nil
+	})
 	fs.Func("if-version", "", func(s string) error {
 		v, err := strconv.ParseUint(s, 10, 64)
 		if err != nil {
@@ -278,6 +295,7 @@ var dataFlagsOf = []struct {
 	commands []string
 }{
 	{"where", []string{"list", "watch"}}, {"order-by", []string{"list", "watch"}}, {"limit", []string{"list", "watch"}},
+	{"document", []string{"set"}}, {"type", []string{"set", "update"}},
 	{"file", []string{"set", "update"}}, {"if-version", []string{"set", "update", "delete"}},
 	{"url", dataAPICommands}, {"token-file", dataAPICommands}, {"refresh-token-file", dataAPICommands}, {"auth-url", dataAPICommands},
 	{"nats", []string{"history"}}, {"project", []string{"history"}}, {"env", []string{"history"}}, {"database", []string{"history"}},
@@ -293,8 +311,14 @@ func dataArgs(pos []string, given map[string]bool) error {
 	switch command {
 	case "set", "update":
 		switch {
+		case given["document"] && command != "set": // it doesn't take that: see below
+		case given["document"] && (given["file"] || args > 1):
+			return errors.New("set takes what it writes either after the path, from -file or from -document")
+		case given["document"]:
 		case given["file"] && args > 1:
 			return fmt.Errorf("%s takes the fields either after the path or from -file", command)
+		case !given["file"] && args == 1 && command == "set":
+			return errors.New("set needs the fields too: '{\"title\": \"Hello\"}' after the path, or -file FILE. Or a whole document, with -document FILE")
 		case !given["file"] && args == 1:
 			return fmt.Errorf("%s needs the fields too: '{\"title\": \"Hello\"}' after the path, or -file FILE", command)
 		case args > 2:
