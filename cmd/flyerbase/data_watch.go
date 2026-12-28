@@ -41,7 +41,9 @@ type dataWatch struct {
 	dataClient        // its token is the one in use
 	tokenFile  string // read again for each connection, if there is one
 	tokens     []string
-	what       string // the target, as the errors name it
+	session    *dataSession // where the tokens come from instead
+	asked      bool         // for this token, since the one before was refused, and it wasn't taken yet
+	what       string       // the target, as the errors name it
 	params     url.Values
 	most       bool // it follows as many documents as a listener can, since nobody gave a limit
 	whole      bool
@@ -93,22 +95,64 @@ func (c dataClient) watch(stdout, stderr io.Writer, target string, q dataQuery, 
 	defer stop()
 	// Pressed once more, Ctrl-C ends the process, whatever it is doing.
 	defer context.AfterFunc(ctx, stop)()
-	return w.redact(w.run(ctx))
+	if c.signIn == nil {
+		return w.redact(w.run(ctx))
+	}
+	first, err := c.signIn.token(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err != nil {
+		return c.signIn.clean(err)
+	}
+	w.session = newDataSession(c.signIn, first)
+	renewing, end := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	go func() {
+		w.session.run(renewing)
+		close(ended)
+	}()
+	err = w.run(ctx)
+	end()
+	<-ended // it may have a refresh token to write
+	return c.signIn.clean(err)
 }
 
 // run listens again and again, until that makes no sense any more.
 func (w *dataWatch) run(ctx context.Context) error {
 	for wait := watchFirstWait; ; wait = min(2*wait, watchLongWait) {
 		w.printed = false
-		w.token = cmp.Or(w.fileToken(), w.token)
+		if w.session != nil {
+			token, err := w.session.good(ctx)
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			w.token = token
+		} else {
+			w.token = cmp.Or(w.fileToken(), w.token)
+		}
 		began := time.Now()
-		err := w.listen(ctx)
+		renewed, err := w.listenWhile(ctx)
 		refused, noOutput := (*dataRefused)(nil), (*watchOutputError)(nil)
 		switch {
 		case ctx.Err() != nil:
 			return nil
 		case errors.As(err, &noOutput):
 			return noOutput.err
+		case errors.As(err, &refused) && refused.status == http.StatusUnauthorized && w.session != nil:
+			if w.asked {
+				return err
+			}
+			var none error
+			if w.asked, none = w.session.another(ctx, w.token); none != nil && ctx.Err() == nil {
+				return none
+			}
+		case renewed && refused == nil:
+			wait = watchFirstWait / 2 // the next one is to begin with watchFirstWait
+			continue
 		case w.known == nil:
 			return err
 		case errors.As(err, &refused) && refused.status == http.StatusUnauthorized && w.token != "":
@@ -131,6 +175,27 @@ func (w *dataWatch) run(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+// listenWhile listens as long as its token is the newest one. renewed says that it
+// isn't any more.
+func (w *dataWatch) listenWhile(ctx context.Context) (renewed bool, err error) {
+	if w.session == nil {
+		return false, w.listen(ctx)
+	}
+	listening, stop := context.WithCancel(ctx)
+	defer stop()
+	changed := make(chan bool, 1)
+	go func(token string) {
+		w.session.while(listening, token, func() {
+			changed <- true
+			stop()
+		})
+		close(changed)
+	}(w.token)
+	err = w.listen(listening)
+	stop()
+	return <-changed, err
 }
 
 // fileToken is what the token file has now, or nothing if that isn't a token: the
@@ -156,14 +221,7 @@ func (w *dataWatch) redact(err error) error {
 	if err == nil {
 		return nil
 	}
-	s := err.Error()
-	// The longest first, since one can begin with another.
-	slices.SortFunc(w.tokens, func(a, b string) int { return len(b) - len(a) })
-	for _, token := range w.tokens {
-		if token != "" {
-			s = strings.ReplaceAll(s, token, "[your token]")
-		}
-	}
+	s := withoutTokens(err.Error(), w.tokens)
 	if s == err.Error() {
 		return err
 	}
@@ -236,6 +294,12 @@ func (r *watchedReader) Read(p []byte) (int, error) {
 
 // event prints what an event says. An error ends the connection.
 func (w *dataWatch) event(e serverEvent) error {
+	if w.signIn != nil {
+		e.kind = w.signIn.hide(e.kind) // before an error has only the beginning of a token
+	}
+	if e.kind != "error" {
+		w.asked = false // the token was taken
+	}
 	unclear := fmt.Errorf("the Data API at %s sent an event %.40q that makes no sense", w.base.Redacted(), e.kind)
 	switch e.kind {
 	case "snapshot":
