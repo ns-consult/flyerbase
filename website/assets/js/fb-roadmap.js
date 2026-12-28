@@ -37,11 +37,41 @@ function agentParts(id) {
   return { name: flock.birds[(start + at) % size] + (round ? ` ${round + 1}` : ""), maker: flock.maker || base, client: m[1], of: m[2] };
 }
 
+// What each agent does, as the board says it.
+const DOING = {
+  "writing-tests": "writes the tests of", attacking: "tries to cheat the tests of", working: "writes the change for", reading: "reviews the change for",
+  judging: "judges an objection to", "judging-split": "looks at the parts of",
+};
+const STATE_NEWS = { merged: "went out in a release", beta: "got onto beta", verified: "passed every check", checking: "was handed in", open: "is ready for an agent", "waiting-for-lock": "got its tests" };
+const LINES = 4; // so that the page's top fits a phone
+
+const agentName = (id) => { const bird = agentParts(id); return bird ? bird.name : (id || "an agent").replace(/^agent:/, ""); };
+
+// ago is roughly how long ago something was.
+function ago(at) {
+  const m = Math.max(0, Math.round((Date.now() - new Date(at)) / 60000));
+  return m < 1 ? "just now" : m < 60 ? `${m} minute${m > 1 ? "s" : ""} ago` : m < 2880 ? `${Math.round(m / 60)} hour${m >= 90 ? "s" : ""} ago` : `${Math.round(m / 1440)} days ago`;
+}
+
+// atWork is who does what right now: [{who, does, task, more}].
+function atWork(feed) {
+  const list = [];
+  for (const a of Object.values(feed.agents || {})) if (a.task && DOING[a.doing]) list.push({ who: agentName(a.agent), does: DOING[a.doing], task: a.task });
+  // Whoever holds a task counts even if the feed doesn't tell of the agent.
+  for (const [task, t] of Object.entries(feed.tasks || {})) {
+    if (t.state === "leased" && t.by && !list.some((x) => x.task === task && x.does === DOING.working)) list.push({ who: agentName(t.by.agent), does: DOING.working, task });
+  }
+  return list;
+}
+
+// The checker is on more than one task at once; an older feed names only one.
+const checksOf = (feed) => feed.checks && feed.checks.length ? feed.checks : feed.checking ? [feed.checking] : [];
+
 function start(root) {
+  const work = document.querySelector("[data-work]"), counts = document.querySelector("[data-counts]");
   const rows = root.querySelector(".fr-rows");
   const say = root.querySelector("[data-say]");
   const live = root.querySelector("[data-live]");
-  const checker = root.querySelector("[data-checker]");
   const built = root.querySelector("[data-built]");
   const count = root.querySelector("[data-tasks]");
 
@@ -75,28 +105,58 @@ function start(root) {
     return li;
   };
 
+  // line says one thing that goes on, with a link to its task on the board.
+  const line = (before, task, after) => {
+    const li = document.createElement("li"), a = document.createElement("a");
+    a.href = `${root.dataset.board}&task=${encodeURIComponent(task)}`;
+    a.textContent = tile(task).querySelector("b").textContent;
+    li.append(before ? `${before} ` : "", a, after);
+    return li;
+  };
+
+  // strip tells at the top of the page who is at work, or what moved last.
+  const strip = (feed, agents, checks, beta) => {
+    const names = new Set(agents.map((x) => x.who)).size, list = work.querySelector("[data-work-list]");
+    const lines = agents.map((x) => line(`${x.who} ${x.does}`, x.task, "."));
+    for (const c of checks) lines.push(line(c.for === "card" ? "The checker tries the tests of" : "The checker checks", c.task, c.for === "card" && c.steps > 0 ? `, run ${c.step} of ${c.steps}.` : "."));
+    let head = names ? `${names} agent${names > 1 ? "s are" : " is"} at work right now` : "The checker is at work right now";
+    if (!lines.length) {
+      head = "No agent is at work this minute";
+      const last = Object.entries(feed.tasks || {}).filter(([, t]) => t.at && t.state !== "closed").sort(([, a], [, b]) => new Date(b.at) - new Date(a.at))[0];
+      if (last) lines.push(line("Last:", last[0], ` ${STATE_NEWS[beta(last[1]) ? "beta" : last[1].state] || "moved"}, ${ago(last[1].at)}.`));
+    }
+    if (lines.length > LINES) {
+      const more = document.createElement("li");
+      more.textContent = `and ${lines.length - LINES + 1} more`;
+      lines.splice(LINES - 1, Infinity, more);
+    }
+    work.querySelector("[data-work-say]").textContent = head;
+    list.replaceChildren(...lines);
+    list.hidden = !lines.length;
+  };
+
   const show = (feed) => {
-    const tasks = feed.tasks || {}, on = feed.checking;
+    const tasks = feed.tasks || {}, checks = checksOf(feed), agents = atWork(feed);
+    // Where finished work collects on a branch, it is built once a release
+    // brings it to main.
+    const onBeta = (t) => t.state === "merged" && !!feed.branch && !t.released;
     let done = 0, left = 0;
     for (const [id, t] of Object.entries(tasks)) {
       const li = tile(id);
-      const checking = on && on.task === id;
-      // Where finished work collects on a branch, it is built once a release
-      // brings it to main.
-      const beta = t.state === "merged" && !!feed.branch && !t.released;
+      if (t.title) li.querySelector("b").textContent = t.title;
+      const checking = checks.find((c) => c.task === id), by = agents.find((x) => x.task === id), beta = onBeta(t);
       if (t.state === "merged" && !beta) done++;
       else if (t.state !== "closed") left++;
       const state = beta ? "beta" : t.state;
       let text = STATES[state] || state;
-      if (t.state === "leased" && t.by && t.by.agent) {
-        const bird = agentParts(t.by.agent);
-        text = `${bird ? bird.name : t.by.agent.replace(/^agent:/, "")} is on it`;
-      } else if (checking && on.for === "card") {
+      if (by) {
+        text = by.does === DOING.attacking ? `${by.who} attacks its tests` : by.does === DOING["writing-tests"] ? `${by.who} writes its tests` : `${by.who} is on it`;
+      } else if (checking && checking.for === "card") {
         text = "Its tests are being tried";
       }
       const moved = li.dataset.state && li.dataset.state !== state;
       li.dataset.state = state;
-      li.classList.toggle("is-busy", !!checking || t.state === "leased" || t.state === "checking");
+      li.classList.toggle("is-busy", !!checking || !!by || t.state === "leased" || t.state === "checking");
       li.querySelector("small").textContent = text;
       if (moved && !reduce) {
         li.classList.remove("is-moved");
@@ -106,21 +166,20 @@ function start(root) {
     }
     built.textContent = Number(built.dataset.built) + done;
     count.textContent = left;
-    checker.hidden = !on;
-    if (on) {
-      const title = tile(on.task).querySelector("b").textContent;
-      const step = on.for === "card" && on.steps > 0 ? `, run ${on.step} of ${on.steps}` : "";
-      checker.textContent = on.for === "card"
-        ? `Right now the checker is trying the tests of “${title}”${step}.`
-        : `Right now the checker is checking the work on “${title}”.`;
+    if (work) strip(feed, agents, checks, onBeta);
+    if (counts) {
+      counts.hidden = false;
+      counts.textContent = `So far ${done + left} items: ${done} released and ${left} on their way.`;
     }
   };
 
-  // The feed is open only while the map is on screen: how many can be open at
+  // The feed is open only while the map or the strip is on screen: how many can be open at
   // once is limited. A tile keeps its last known state without it.
-  let source = null, timer = 0, fails = 0, seen = false, visible = false;
+  let source = null, timer = 0, fails = 0, seen = false;
+  const inView = new Set();
   const status = (on) => {
     root.classList.toggle("is-live", on);
+    if (work) work.classList.toggle("is-live", on);
     live.textContent = on ? "Live" : seen ? "Reconnecting" : "Tasks on the live board";
   };
   const close = () => {
@@ -157,14 +216,16 @@ function start(root) {
     }
   }
   const follow = () => {
-    const want = visible && !document.hidden;
+    const want = inView.size > 0 && !document.hidden;
     if (want && !source) open();
     else if (!want) close();
   };
-  new IntersectionObserver((entries) => {
-    visible = entries[entries.length - 1].isIntersecting;
+  const watch = new IntersectionObserver((entries) => {
+    for (const e of entries) inView[e.isIntersecting ? "add" : "delete"](e.target);
     follow();
-  }).observe(root);
+  });
+  watch.observe(root);
+  if (work) watch.observe(work);
   document.addEventListener("visibilitychange", follow);
 }
 

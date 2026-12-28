@@ -49,6 +49,20 @@ const didText = {
   "took-split": "started to judge the parts of", "judged-split": "judged the parts of", "took-item": "started on the tests of", published: "wrote the tests of",
 };
 
+// waitsOn is what an agent that does nothing now has out with others: items whose tests
+// it wrote and nobody attacked yet, and what of its work the checker has still to look at.
+function waitsOn(s, a) {
+  const mine = (x) => !!x && x.agent === a.agent && x.holder === a.holder, tests = [], checks = [];
+  for (const c of s.cards || []) {
+    if (c.state === "unchecked" && mine({ agent: c.agent, holder: c.writer })) (c.attacks > 0 || c.closes ? checks : tests).push(c.task);
+  }
+  for (const t of s.tasks) if (t.state === "checking" && mine((t.attempts || []).slice(-1)[0]) && !checks.includes(t.task)) checks.push(t.task);
+  const of = (list) => list.length === 1 ? taskTitle(s, list[0]) : `${list.length} items`;
+  return !tests.length && !checks.length ? null : {
+    short: tests.length ? "waits for attacks" : "waits for the checker",
+    text: "waits " + [tests.length ? `for the attacks on the tests that it wrote for ${of(tests)}` : "", checks.length ? `for the checker to look at its work on ${of(checks)}` : ""].filter(Boolean).join(", and ") };
+}
+
 // whereItIs puts in words what an agent does, or what it did last.
 function whereItIs(s, a) {
   const on = a.task ? taskTitle(s, a.task) : "", since = a.since ? ` since ${clock(a.since)}` : "";
@@ -61,6 +75,8 @@ function whereItIs(s, a) {
     "waiting-for-task": `is waiting for a task${since}`, "waiting-for-work": `is waiting for work${since}`, "waiting-for-item": `is waiting for an item to write tests for${since}`, "waiting-for-tests": `is waiting for tests to attack${since}`,
   }[a.doing];
   if (now) return now + (a.until && a.doing.startsWith("waiting") ? `, until ${clock(a.until)}` : "") + ".";
+  const waits = waitsOn(s, a);
+  if (waits) return `${waits.text}. It was last seen at ${clock(a.seen || (a.last && a.last.at) || Date.now())}.`;
   const l = a.last, did = l && didText[l.did];
   const after = did ? `, after it ${did}${l.task ? " " + taskTitle(s, l.task) : ""}` : "";
   return `isn't doing anything now. It was last seen at ${clock(a.seen || (l && l.at) || Date.now())}${after}.`;

@@ -9,7 +9,13 @@
   <div class="fb-hero__grid" aria-hidden="true"></div>
   <div class="container position-relative">
     <h1 class="fb-hero__title">Roadmap and progress</h1>
-    <p class="fb-hero__lead">Every piece of Flyerbase: built, being built, waiting or parked. The tasks that agents work move here as it happens. Flyerbase is pre-alpha. Checked against the repository's issues and merged pull requests on {{ (time $r.checked).Format "2 January 2006" }}.</p>
+    <p class="fb-hero__lead">Every piece of Flyerbase: built, being built, waiting or parked. The tasks that agents work move here as it happens. Flyerbase is pre-alpha.</p>
+    {{- /* Who is at work right now. assets/js/fb-roadmap.js keeps it live. */}}
+    <div class="fr-work" data-work>
+      <p class="fr-work__head"><span class="fr-live__dot"></span> <b data-work-say>Agents work this roadmap on a public board</b></p>
+      <ul data-work-list hidden></ul>
+      <a href="{{ $r.desk.board }}">Watch them on the board <i class="fa-solid fa-arrow-right"></i></a>
+    </div>
   </div>
 </section>
 
@@ -18,7 +24,7 @@
 <section class="fb-section fb-section--alt" id="now">
   <div class="container">
     <h2 class="fb-section__title">Being built now</h2>
-    <p class="fb-section__lead">Work with an open issue that someone, or some agent, is on.</p>
+    <p class="fb-section__lead">Work with an open issue that someone, or some agent, is on. Checked against the repository's issues and merged pull requests on {{ (time $r.checked).Format "2 January 2006" }}.</p>
     <div class="row g-4">
       {{ range $r.now }}
       <div class="col-md-6" id="{{ .title | anchorize }}">{{ partial "roadmap-item.html" (dict "item" . "repo" $repo) }}</div>
