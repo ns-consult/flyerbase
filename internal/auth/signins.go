@@ -200,7 +200,7 @@ func (s *Service) newSignIn(ctx context.Context, uid, client, model, device stri
 }
 
 // errSignInEnded is the refusal of an agent whose person removed it.
-var errSignInEnded = fmt.Errorf("%w: this agent's sign-in was removed; sign it in again", ErrInvalidToken)
+var errSignInEnded = fmt.Errorf("%w: this agent's sign-in was removed", ErrInvalidToken)
 
 // origin is the client agent that the refresh token was given to.
 func (c *clientRefreshClaims) origin(s *Service) event.Origin {
