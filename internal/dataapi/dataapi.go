@@ -277,6 +277,9 @@ type writeOp struct {
 	types       map[string]string
 	expect      uint64
 	traceparent string
+	// dry stops before the rules: prepared.next is then the document as
+	// the write leaves it, for rules that look at the finished batch.
+	dry bool
 }
 
 // opMerge writes the fields in mask, as an update does, creating the
@@ -401,6 +404,9 @@ type prepared struct {
 	version  uint64 // the document's current log sequence, the append's precondition
 	revision string
 	results  []any // the transforms' results
+	// next is the document as the write leaves it (nil: deleted), for a
+	// dry run.
+	next map[string]any
 }
 
 // prepare reads the document's current state from the log, checks the
@@ -589,6 +595,9 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		if err := a.awaitApproval(ctx, c.ApprovalID); err != nil {
 			return prepared{}, err
 		}
+	}
+	if op.dry {
+		return prepared{path: docPath, next: fsNext}, nil
 	}
 	var dec rules.Decision
 	if action != "erase" { // Erase checked the caller; the rules have no say

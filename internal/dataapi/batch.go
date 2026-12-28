@@ -238,6 +238,28 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	}
 
 	txID, at := event.NewID(), writeTime()
+	if a.Firestore != nil && a.Firestore.UsesAfter() {
+		// getAfter() and existsAfter() see the whole batch, whatever its
+		// order: work out every write before the rules see the first.
+		after := make(map[string]map[string]any, len(req.Writes))
+		for i, w := range req.Writes {
+			// prepare may change the write's data in place (a set over a
+			// stored document does its transforms there), so the dry run
+			// gets a copy, or the real one would do them twice.
+			w.Data = deepCopyMap(w.Data)
+			op, err := batchOp(w, expect[i])
+			if err != nil {
+				return CommitResult{}, err
+			}
+			op.latest, op.at, op.dry = latest, at, true
+			pw, err := a.prepare(ctx, p, w.Path, op)
+			if err != nil {
+				return CommitResult{}, fmt.Errorf("write %d (%s): %w", i, w.Path, err)
+			}
+			after[w.Path] = pw.next
+		}
+		ctx = withAfter(ctx, after)
+	}
 	pws := make([]prepared, len(req.Writes))
 	seqs := make([]uint64, len(req.Writes)) // API versions
 	var writes []commitlog.Write            // the writes that change something
@@ -518,4 +540,29 @@ func (a *API) storedCommit(ctx context.Context, p Principal, req CommitRequest, 
 func mustSeq(a *API, path string, v uint64) uint64 {
 	seq, _ := a.logSeq(path, v)
 	return seq
+}
+
+func deepCopyMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = deepCopyValue(v)
+	}
+	return out
+}
+
+func deepCopyValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		return deepCopyMap(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = deepCopyValue(e)
+		}
+		return out
+	}
+	return v
 }
