@@ -30,6 +30,7 @@ const usage = `usage: flyerbase <command>
   schema      check event schema changes against a base (flyerbase schema diff -h)
   functions   list what functions failed on and send it again, check a function (flyerbase functions -h)
   schedules   list scheduled functions, and start one now (flyerbase schedules -h)
+  tasks       list the task queues, and what waits in one (flyerbase tasks -h)
   contract    compile data product contracts into chart values (flyerbase contract -h)
   rules       import Firestore Security Rules as a Cedar ruleset, check rulesets, ask who may do what, one question or a file of them (flyerbase rules -h)
   ruleset     push a ruleset to an OCI registry and pull it back by digest (flyerbase ruleset -h)
@@ -117,6 +118,11 @@ func main() {
 	case "schedules":
 		if err := schedulesCmd(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase schedules:", err)
+			os.Exit(1)
+		}
+	case "tasks":
+		if err := tasksCmd(os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase tasks:", err)
 			os.Exit(1)
 		}
 	case "contract":
