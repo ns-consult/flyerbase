@@ -80,8 +80,8 @@ export class StorageClient {
     if (md5Hash && md5Hash !== md5(body)) throw new Error(`storage put ${name}: the store has other bytes`);
   }
 
-  /** Downloads the bytes; undefined if there is no object. */
-  async get(bucket: string, name: string): Promise<Buffer | undefined> {
+  /** Downloads an object; undefined if there is none. */
+  async get(bucket: string, name: string): Promise<{ body: Buffer; contentType: string } | undefined> {
     const res = await this.call("GET", bucket, name, undefined, undefined, "?alt=url");
     if (res.status === 404) return undefined;
     if (!res.ok) throw new FlyerbaseError(res.status, `storage get ${name}: ${await res.text()}`);
@@ -89,7 +89,7 @@ export class StorageClient {
     const bytes = await (this.opts.fetch ?? fetch)(url); // signed: it needs no token
     if (bytes.status === 404) return undefined;
     if (!bytes.ok) throw new Error(`storage get ${name}: the store answered ${bytes.status}`);
-    return Buffer.from(await bytes.arrayBuffer());
+    return { body: Buffer.from(await bytes.arrayBuffer()), contentType: bytes.headers.get("content-type") ?? "application/octet-stream" };
   }
 
   /** Lists every object below a folder, "" for the whole bucket. */
@@ -115,8 +115,22 @@ export class StorageClient {
   }
 }
 
-/** What sync did. "metadata": only the object's record was written, no bytes. */
-export type StorageOutcome = "uploaded" | "metadata" | "deleted" | "duplicate";
+/**
+ * What sync did. metadata: only the object's record was written, no bytes.
+ * echo: the bytes came from Flyerbase (StorageReturn), or Flyerbase owns the name.
+ */
+export type StorageOutcome = "uploaded" | "metadata" | "deleted" | "duplicate" | "echo";
+
+/**
+ * Custom metadata on an object that was copied back from Flyerbase: the MD5
+ * of what was copied. An upload by a Firebase client removes it.
+ */
+export const returnMark = "flyerbaseReturnMd5";
+
+/** Whether an object's bytes were copied back from Flyerbase. */
+export function isReturned(meta: GcsMetadata): boolean {
+  return meta.md5Hash !== undefined && meta.metadata?.[returnMark] === meta.md5Hash;
+}
 
 /** Which of an object's custom metadata to mirror. */
 export interface ObjectMetadataOptions {
@@ -149,6 +163,7 @@ export function selectMetadata(meta: GcsMetadata, opts: ObjectMetadataOptions | 
   for (const k of Object.keys(meta.metadata ?? {}).sort()) {
     const v = meta.metadata![k];
     if (v === null || v === undefined) continue;
+    if (k === returnMark) continue;
     if (keys.has(k)) metadata[k] = String(v);
     else omitted.push(k);
   }
@@ -205,6 +220,12 @@ export interface StorageMirrorOptions {
    * metadataUpdated, and the bridge's policy to cover _mirror_objects.
    */
   metadata?: ObjectMetadataOptions;
+  /**
+   * Which Firebase names Firebase still owns; default all. Return false for a
+   * prefix whose uploads have moved to Flyerbase, so that a late event can't
+   * put an old object over a new one.
+   */
+  owns?: (name: string) => boolean;
 }
 
 /** The ledger entry of an object: hash holds the generation mirrored. */
@@ -233,6 +254,7 @@ export class StorageMirror {
 
   private async syncTry(name: string, origin: string, force: boolean): Promise<StorageOutcome> {
     const { db, storage, source, bucket } = this.opts;
+    if (this.opts.owns && !this.opts.owns(name)) return "echo";
     const target = this.opts.rename ? this.opts.rename(name) : name;
     const lref = db.doc(objectLedgerPath(bucket, target));
     const file = source.file(name);
@@ -261,6 +283,7 @@ export class StorageMirror {
         source: { bucket: meta.bucket ?? "", name, generation: String(meta.generation ?? ""), metageneration: revision, updated: entry.time },
       };
       if (this.opts.metadata) Object.assign(entry, { metageneration: revision, selected });
+      const returned = isReturned(meta);
       const known = sameBytes && this.opts.metadata ? ((await readCurrent(db, objectRecordPath(bucket, target))).data() as ObjectRecord | undefined) : undefined;
       if (!force && known && known.source.generation === record.source.generation) {
         // An edit of the metadata alone is no new upload.
@@ -278,10 +301,12 @@ export class StorageMirror {
       }
       // Objects stored as gzip are downloaded unpacked, so their hash is of other bytes.
       if (meta.md5Hash && !meta.contentEncoding && md5(body) !== meta.md5Hash) throw new Error(`download of ${name}: the bytes don't match the object's hash`);
-      const first = this.opts.metadata && sameBytes && !force;
-      // Mirrored before metadata was: the bytes are there, and only the record is new.
+      const first = returned || (this.opts.metadata && sameBytes && !force);
+      // Mirrored before metadata was, or copied back from there: Flyerbase has
+      // the bytes, and only the record is new.
       if (!first) await storage.put(bucket, target, body, meta.contentType);
       const kept = await this.record(lref, entry, { ...record, size: body.length, md5Hash: md5(body) });
+      if (returned) return "echo";
       if (first) return kept ? "metadata" : "duplicate";
       // A newer state was mirrored while this upload ran, and this upload
       // may have landed after it: mirror the current state once more.

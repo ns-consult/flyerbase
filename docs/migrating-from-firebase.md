@@ -11,7 +11,7 @@ responsibility at a time, and Firebase is removed only when nothing leans on it.
 **Status.** Flyerbase is pre-alpha. This guide is the migration architecture.
 Everything it asks of Flyerbase itself runs today unless marked otherwise. Of
 the pieces that connect the two systems, the forward and reverse bridges
-(documents and Storage), the backfill, the parity check and the URL rewrite
+for documents, the Storage mirror and its return copy, the backfill, the parity check and the URL rewrite
 are built in [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md),
 and the app seam in [`@flyerbase/web-firestore`](../sdk/web-firestore/README.md).
 What is left is listed in [What still has to be built](#what-still-has-to-be-built).
@@ -411,7 +411,8 @@ Also in this stage:
 - **Storage.** Copy existing objects into the Flyerbase bucket (Storage
   Transfer Service, or `rclone` for other clouds), and
   [register them](storage.md#importing-a-prefix) with `flyerbase storage
-  import` so each has its `object.v1.finalized` event. Then flip uploads with the seam. Download URLs with Firebase tokens that are stored in documents keep
+  import` so each has its `object.v1.finalized` event. Then flip uploads with the seam,
+  one prefix at a time ([below](#storage-and-the-way-back)). Download URLs with Firebase tokens that are stored in documents keep
   working only while the old bucket exists, so rewrite them with the bridge's
   [`rewriteCollection`](../migrate/firebase-bridge/README.md#download-urls)
   once the reverse bridge is off, before the bucket goes.
@@ -421,6 +422,38 @@ Also in this stage:
   point the seam's flag reader at an OpenFeature provider. Leave the migration
   flags themselves on Remote Config until the last slice has moved: a system
   should not carry the switch that turns it off.
+
+#### Storage and the way back
+
+Objects are not merged, so a prefix has one owner at a time: clients upload to
+Firebase or to Flyerbase, never to both. The bridge has no continuous mirror from Flyerbase to
+Firebase for objects. It has a [return copy](../migrate/firebase-bridge/README.md#the-way-back)
+that you run when you go back.
+
+**To move a prefix:**
+
+1. Deny writes to it in Firebase's Storage rules. That stops old builds too, so
+   raise the minimum build first if they upload.
+2. Wait until the Storage mirror has caught up, and take the **baseline**
+   (`STORAGE_STEP=baseline`). It compares every byte. If the buckets differ, repair
+   them and take it again.
+3. Tell the mirror that it no longer `owns` the prefix, and flip uploads and reads.
+   Keep `gs://` references in the documents that old builds read.
+
+**To go back:**
+
+1. Pause uploads and deletes of the prefix on Flyerbase, with a rule.
+2. Run the **return** (`STORAGE_STEP=return`). Run it again after a failure. If it isn't
+   ready, it says why, and readers stay on Flyerbase.
+3. When it is ready, flip reads and uploads to Firebase, allow writes there again, and
+   give the prefix back to the mirror. Copied objects don't come round again.
+
+| Stage | Can you go back? |
+|---|---|
+| Firebase takes the uploads, Flyerbase mirrors them | Yes, at once: Firebase has everything. |
+| Flyerbase takes the uploads | Yes, after a return copy that reports ready. Uploads wait while it runs. |
+| Documents were rewritten to Flyerbase's URLs | Only after they are written back: old readers can't open those. The report counts them. |
+| The Firebase bucket is deleted | No. |
 
 ### 7. Cut over identity
 

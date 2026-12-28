@@ -343,6 +343,50 @@ that was copied in bulk is `unproven`. With `bytes: true` it downloads each obje
 Flyerbase and compares its hash. `storageParityMetrics` renders the report for
 Prometheus.
 
+### The way back
+
+After a prefix's uploads have moved to Flyerbase, old readers of the Firebase
+bucket miss every later change. `storageReturn` copies those back and says
+whether the readers can return to it. When to run each step, and what can no longer be undone,
+is in [Storage and the way back](../../docs/migrating-from-firebase.md#storage-and-the-way-back).
+
+```ts
+import { objectReferences, startStorageSwitch, storageReturn } from "@flyerbase/firebase-bridge";
+
+const slice = { name: "attachments", db, storage, firebase: getStorage().bucket("acme.appspot.com"), bucket: "uploads", prefix: "attachments/", metadata: { keys: ["workflow"] } };
+const { baseline } = await startStorageSwitch(slice); // uploads are paused; move them if baseline.equal
+// ... later, with uploads to Flyerbase paused:
+const report = await storageReturn({ ...slice, firebaseBucket: "acme.appspot.com", references: objectReferences(source, ["posts"]) });
+```
+
+- It compares the two buckets and needs no events, so a run that crashed is run
+  again, and an object that is already right is left alone.
+- **New and overwritten objects** are copied with their content type and the
+  metadata in their record. The object's download tokens stay, so URLs in
+  documents still open it. A new object has no token: until the way back is
+  closed, write `gs://{bucket}/{name}` into documents.
+- **Deleted objects** are deleted in Firebase only if the baseline was equal:
+  then Flyerbase had them once. Otherwise they are `unproven` and stay.
+- **Stale copies can't win.** Every write to Firebase names the generation it
+  replaces (`ifGenerationMatch`). One that was overtaken looks again.
+- **A later upload in Firebase** isn't overwritten. An object that changed there
+  after the baseline is a `conflict`, and someone must decide.
+- **No loops.** A copied object carries its MD5 in the custom metadata
+  `flyerbaseReturnMd5`. `StorageMirror` records such an object (`echo`) and doesn't
+  upload it. A client's upload replaces the entry, and is mirrored again.
+- While Flyerbase owns the prefix, give `StorageMirror` the option
+  `owns: (name) => !name.startsWith("attachments/")`, so a late event of an old
+  upload can't replace a newer object.
+
+`ready` is true only if both buckets were listed and compared in full, byte by byte, after the
+copy, nothing failed or is in doubt, and every reference in the documents names an
+object that Firebase has, with a token that it still has. `reasons` says what is
+missing and `problems` names up to 100 objects. The report is stored at
+`storageReturnPath(name)`, as not ready while a run is under way.
+
+[deploy/storage-return-job.yaml](deploy/storage-return-job.yaml) runs both steps with
+[src/storage-return-main.ts](src/storage-return-main.ts).
+
 ### Download URLs
 
 Documents often hold Firebase download URLs
