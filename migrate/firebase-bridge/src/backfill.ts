@@ -138,6 +138,7 @@ export async function backfill(opts: BackfillOptions): Promise<Cursor> {
             data: toFlyerbase(d.data) as Data,
             time: typeof d.updateTime === "string" ? d.updateTime : timestampString(d.updateTime),
             origin: backfillOrigin,
+            kind: "backfill",
           });
           cur.counts[outcome]++;
         });

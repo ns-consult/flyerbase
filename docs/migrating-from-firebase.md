@@ -278,7 +278,12 @@ function can move before its data does.
   schedule by disabling it on one side and enabling it on the other.
 
 Mirrored events carry the bridge as their author, not the end user. A function
-that needs the original uid reads it from the ledger entry.
+that needs the original uid, commit time or event id asks
+[`sourceOfEvent`](../migrate/firebase-bridge/README.md#where-a-change-came-from).
+It answers for that very change, not for the latest one, and says so when nobody
+knows. The `key` it returns is the same on Firebase and on Flyerbase: use it as the
+idempotency key of side effects while both sides exist. Don't read the ledger
+for this: it has the document's latest writer.
 
 ### 5. Flip reads
 
@@ -322,7 +327,7 @@ them together:
   the group and the others come out as duplicates
   ([transaction groups](../migrate/firebase-bridge/README.md#transaction-groups)).
   Server code that writes Firestore with the Admin SDK adds the same
-  manifest with `groupManifest`. One group holds up to 250 mirrored documents;
+  manifest with `groupManifest`. One group holds up to 249 mirrored documents;
   a larger commit is refused before it is written.
 
 A member written again before the group is mirrored is left to its own

@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { Bytes, DocumentReference, FlyerbaseError, GeoPoint, Timestamp, Transaction, transactionLimits, type Data, type DocumentSnapshot, type Flyerbase } from "@flyerbase/web";
 import { RefPath } from "./firestore.js";
+import { eventCollection, originCollection, sourceKey, type OriginRecord, type SourceEvent } from "./origin-records.js";
 
 /** One change read from the source side, such as a Firestore trigger. */
 export interface Change {
@@ -17,7 +18,18 @@ export interface Change {
   time: string | Date;
   /** Who made the change on the source side, e.g. "user:abc" or "sa:reverse-bridge@...". */
   origin: string;
+  /** How the change got here; default "live". */
+  kind?: ChangeKind;
+  /** The id of the trigger's event that brought this very change. */
+  eventId?: string;
+  /** The transaction group it was committed in, if known. */
+  commit?: string;
+  /** The time is not that of a write: the document was found gone. */
+  inferred?: boolean;
 }
+
+/** See SourceContext.kind. */
+export type ChangeKind = "live" | "backfill" | "repair" | "replay";
 
 /** What apply did with a change. */
 export type Outcome =
@@ -208,14 +220,16 @@ export function decide(h: Held, time: string, hash: string): "apply" | "duplicat
 
 /** What the bridge spends on each document it mirrors: the document and its ledger entry, both read and written. */
 const perMember = { reads: 2, writes: 2 } as const;
+/** What it spends besides: the records of where the changes came from; see MirrorOptions.origins. */
+const perGroup = { reads: 1, writes: 2 } as const;
 
 /**
  * The most documents that are sure to be mirrored in one Flyerbase
- * transaction: 250. A delete of a document Flyerbase doesn't have, or a
+ * transaction: 249. A delete of a document Flyerbase doesn't have, or a
  * document that is there already, writes less, but every member is read with
  * its ledger entry, so no larger group ever fits.
  */
-export const maxGroupMembers = Math.min(Math.floor(transactionLimits.reads / perMember.reads), Math.floor(transactionLimits.writes / perMember.writes));
+export const maxGroupMembers = Math.min(Math.floor((transactionLimits.reads - perGroup.reads) / perMember.reads), Math.floor((transactionLimits.writes - perGroup.writes) / perMember.writes));
 
 /** Why a group can't be mirrored; see GroupRecord. */
 export type GroupReason = "too_large" | "unproven";
@@ -246,11 +260,11 @@ export class GroupTooLargeError extends GroupError {
       paths,
       group,
       `${group ? `group ${group}` : "a transaction"} changes ${paths.length} mirrored documents, and at most ${maxGroupMembers} fit in one Flyerbase transaction ` +
-        `(each takes ${perMember.reads} reads and ${perMember.writes} writes of ${transactionLimits.reads} and ${transactionLimits.writes}): ` +
+        `(${perMember.reads} reads and ${perMember.writes} writes for each, of ${transactionLimits.reads} and ${transactionLimits.writes}): ` +
         `commit fewer documents at once, or leave out those that are not mirrored with include`,
     );
     this.name = "GroupTooLargeError";
-    this.required = { reads: paths.length * perMember.reads, writes: paths.length * perMember.writes };
+    this.required = { reads: paths.length * perMember.reads + perGroup.reads, writes: paths.length * perMember.writes + perGroup.writes };
   }
 }
 
@@ -267,8 +281,22 @@ export interface MirrorOptions {
    * mirrored is not sent back.
    */
   ignoreOrigins?: string[];
+  /**
+   * Keep a record of where each mirrored write came from, for sourceOfEvent.
+   * source names the Firestore database, such as
+   * "projects/acme/databases/(default)". The bridge's policy must cover
+   * _mirror_origins and _mirror_events.
+   */
+  origins?: { source: string };
   /** Called for each outcome, for logs and metrics. */
   onOutcome?: (change: Change, outcome: Outcome) => void;
+}
+
+function sourceEvent(source: string, c: Change): SourceEvent {
+  return {
+    source, path: c.path, time: normTime(c.time), eventId: c.eventId!, origin: c.origin, hash: hashData(c.data), deleted: c.data === null,
+    at: normTime(new Date()), ...(c.commit === undefined ? {} : { commit: c.commit }),
+  };
 }
 
 /** Mirror applies changes to one target under the rule. */
@@ -277,11 +305,13 @@ export class Mirror {
   readonly db: Flyerbase;
   private readonly ignore: Set<string>;
   private readonly onOutcome?: (change: Change, outcome: Outcome) => void;
+  private readonly origins?: { source: string };
 
   constructor(opts: MirrorOptions) {
     this.db = opts.db;
     this.ignore = new Set(opts.ignoreOrigins ?? []);
     this.onOutcome = opts.onOutcome;
+    this.origins = opts.origins;
   }
 
   /**
@@ -314,6 +344,21 @@ export class Mirror {
     return out;
   }
 
+  /**
+   * recordEvent keeps what a trigger told of a change that is not applied
+   * itself. applyAll does it for those it is given.
+   */
+  async recordEvent(change: Change): Promise<void> {
+    if (!this.origins || change.eventId === undefined) return;
+    const { source } = this.origins;
+    const ref = this.db.doc(`${eventCollection}/${sourceKey(source, change.path, normTime(change.time))}`);
+    try {
+      await ref.create(sourceEvent(source, change) as unknown as Data);
+    } catch (e) {
+      if (!(e instanceof FlyerbaseError) || !e.conflict) throw e; // delivered before
+    }
+  }
+
   private async run(changes: Change[]): Promise<Result[]> {
     const results: (Result | undefined)[] = changes.map((c) => (this.ignore.has(c.origin) ? { outcome: "echo", version: 0 } : undefined));
     const live = changes
@@ -332,6 +377,12 @@ export class Mirror {
       // reads everything before its first write.
       let moved = false;
       const pairs: { doc: DocumentSnapshot; lsnap: DocumentSnapshot }[] = [];
+      const events: { ref: DocumentReference; record: SourceEvent }[] = [];
+      const decisions = (k: number) => {
+        const { doc, lsnap } = pairs[k];
+        const h = held(doc, lsnap.data() as LedgerEntry | undefined, lsnap.version);
+        return { h, d: decide(h, live[k].time, live[k].hash) };
+      };
       for (const { change } of live) {
         const lref = this.db.doc(ledgerPath(change.path));
         const lsnap = await tx.get(lref);
@@ -343,12 +394,37 @@ export class Mirror {
         }
         pairs.push({ doc, lsnap });
       }
+      if (!moved && this.origins) {
+        const { source } = this.origins;
+        // Whatever becomes of the change, its trigger has told who made it.
+        for (const { change, time, hash } of live) {
+          if (change.eventId === undefined) continue;
+          const ref = this.db.doc(`${eventCollection}/${sourceKey(source, change.path, time)}`);
+          if (!(await tx.get(ref)).exists) events.push({ ref, record: sourceEvent(source, change) });
+        }
+      }
       if (!moved) {
+        // First, so that whoever sees the writes sees it too.
+        const applied = live.filter((_, k) => decisions(k).d === "apply");
+        if (this.origins && applied.length > 0) {
+          const { source } = this.origins;
+          const record: OriginRecord = {
+            seq: Math.max(...pairs.flatMap((p) => [p.doc.version, p.lsnap.version])), at: normTime(new Date()), paths: applied.map((l) => l.change.path),
+            members: applied.map(({ change: { path, origin, kind, commit, inferred }, time, hash }) => ({
+              path, source, key: sourceKey(source, path, time), time, kind: kind ?? "live", hash, origin,
+              ...(commit === undefined ? {} : { commit }), ...(inferred ? { inferred } : {}),
+            })),
+          };
+          tx.create(this.db.collection(originCollection).doc(), record as unknown as Data);
+        }
+        for (const { ref, record } of events) {
+          tx.create(ref, record as unknown as Data);
+          writes = true;
+        }
         live.forEach(({ change, i, time, hash }, k) => {
           const { doc, lsnap } = pairs[k];
           const ledger = lsnap.data() as LedgerEntry | undefined;
-          const h = held(doc, ledger, lsnap.version);
-          const d = decide(h, time, hash);
+          const { h, d } = decisions(k);
           decided.push({ i, d, read: Math.max(doc.version, lsnap.version) });
           // A losing decision must rest on the latest state too, not only a
           // consistent one: the pair may predate a write that changes the

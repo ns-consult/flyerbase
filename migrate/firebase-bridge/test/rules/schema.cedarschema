@@ -42,6 +42,30 @@ entity MirrorConflict in [Collection] = {
   limit?: Long,
 };
 
+// Where mirrored writes came from, _mirror_origins/{auto}, and the Firestore
+// writes themselves, _mirror_events/{key}.
+type OriginMember = {
+  path: String, source: String, key: String, time: String, kind: String, hash: String, origin: String,
+  commit?: String, inferred?: Bool,
+};
+entity MirrorOrigin in [Collection] = {
+  seq?: Long,
+  at?: String,
+  paths?: Set<String>,
+  members?: Set<OriginMember>,
+};
+entity MirrorEvent in [Collection] = {
+  source?: String,
+  path?: String,
+  time?: String,
+  eventId?: String,
+  origin?: String,
+  hash?: String,
+  deleted?: Bool,
+  commit?: String,
+  at?: String,
+};
+
 // The backfill's cursor, _mirror_backfill/{name}.
 type BackfillCounts = { applied: Long, duplicate: Long, conflict: Long, echo: Long };
 entity MirrorBackfill in [Collection] = {
@@ -96,11 +120,11 @@ type RequestContext = {
 
 action get, list appliesTo {
   principal: [User, Workload, Guest],
-  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill, MirrorParity],
+  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill, MirrorParity, MirrorOrigin, MirrorEvent],
   context: RequestContext,
 };
 action create, update, delete appliesTo {
   principal: [User, Workload],
-  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill, MirrorParity],
+  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill, MirrorParity, MirrorOrigin, MirrorEvent],
   context: RequestContext,
 };

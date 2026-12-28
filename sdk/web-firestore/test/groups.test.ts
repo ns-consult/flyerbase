@@ -74,19 +74,19 @@ describe("recordGroups", { skip: firestoreHost ? false : "set FIRESTORE_EMULATOR
 
   test("a commit that can't be mirrored whole is refused before it writes", async () => {
     const at = (s: DataStore, n: number, coll = "big") => Array.from({ length: n }, (_, i) => s.doc(`${run}-${coll}/d${i}`));
-    const tooLarge = (e: unknown) => e instanceof FlyerbaseError && e.status === 400 && /251 mirrored documents.*250/.test(e.message);
+    const tooLarge = (e: unknown) => e instanceof FlyerbaseError && e.status === 400 && /250 mirrored documents.*249/.test(e.message);
     const batch = (s: DataStore, refs: DocRef[]) => refs.reduce((b, r) => b.set(r, { n: 1 }), s.batch());
-    await assert.rejects(batch(db, at(db, 251)).commit(), tooLarge);
+    await assert.rejects(batch(db, at(db, 250)).commit(), tooLarge);
     await assert.rejects(
       db.runTransaction(async (tx) => {
-        for (const r of at(db, 251)) tx.set(r, { n: 1 });
+        for (const r of at(db, 250)) tx.set(r, { n: 1 });
       }),
       tooLarge,
     );
     assert.equal((await db.collection(`${run}-big`).get()).size, 0);
 
-    await batch(db, at(db, 250)).commit();
-    assert.equal((await manifests(`${run}-big/d0`))[0].paths.length, 250);
+    await batch(db, at(db, 249)).commit();
+    assert.equal((await manifests(`${run}-big/d0`))[0].paths.length, 249);
     // Only what is mirrored counts.
     const slice = firestoreAdapter(fs, { recordGroups: { include: (p) => p.startsWith(`${run}-slice/`) } });
     await batch(slice, [...at(slice, 100, "slice"), ...at(slice, 200, "audit")]).commit();
