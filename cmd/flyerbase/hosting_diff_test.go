@@ -154,7 +154,7 @@ func siteDiffWant(a, b siteDiffState) changes {
 
 func siteDiffMadeUp() siteDiffState {
 	s := siteDiffState{files: map[string]string{"index.html": fmt.Sprint(rand.IntN(2))}}
-	for _, n := range []string{"a.html", "a/index.html", "B.css", "b.css", "b.css.map", "a-b.html", "a b", "é.html", "z/z/z.js", "0.json", "x%20y.html", "new.html", "rules"} {
+	for _, n := range []string{"a.html", "a/index.html", "C.css", "b.css", "b.css.map", "a-b.html", "a b", "é.html", "z/z/z.js", "0.json", "x%20y.html", "new.html", "rules"} {
 		if i := rand.IntN(4); i > 0 {
 			s.files[n] = []string{"", "one", "two", "one "}[i]
 		}
