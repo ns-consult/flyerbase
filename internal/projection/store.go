@@ -455,6 +455,35 @@ func (s *Store) CollectionIDs(ctx context.Context, parent string) ([]string, err
 	return out, rows.Err()
 }
 
+// Missing lists, in byte order, the ids directly in a collection that have
+// no live document but a live one somewhere below them, as Firestore's
+// console shows them in italics. It returns at most limit ids that come
+// behind after, and whether there are more.
+func (s *Store) Missing(ctx context.Context, collection, after string, limit int) (ids []string, more bool, err error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id FROM (
+			SELECT DISTINCT split_part(substr(path, length($1) + 1), '/', 1) COLLATE "C" AS id
+			FROM documents
+			WHERE starts_with(path, $1) AND NOT deleted AND strpos(substr(path, length($1) + 1), '/') > 0) below
+		WHERE id > $2 COLLATE "C"
+			AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.path = $1 || below.id AND NOT d.deleted)
+		ORDER BY id LIMIT $3`, collection+"/", after, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, false, err
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) > limit {
+		return ids[:limit], true, rows.Err()
+	}
+	return ids, false, rows.Err()
+}
+
 // WaitFor blocks until the live generation has applied seq, which gives a
 // caller that just wrote at seq read-your-writes.
 func (s *Store) WaitFor(ctx context.Context, seq uint64, timeout time.Duration) error {
