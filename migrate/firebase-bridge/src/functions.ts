@@ -4,7 +4,7 @@
 
 import { logger } from "firebase-functions";
 import { onDocumentWrittenWithAuthContext, type DocumentOptions } from "firebase-functions/v2/firestore";
-import { onObjectDeleted, onObjectFinalized, type StorageEvent, type StorageOptions } from "firebase-functions/v2/storage";
+import { onObjectDeleted, onObjectFinalized, onObjectMetadataUpdated, type StorageEvent, type StorageOptions } from "firebase-functions/v2/storage";
 import { changeFromEvent, type WrittenEventLike } from "./firestore.js";
 import { applyGroup, groupCollection, type GroupOptions, type GroupSource } from "./groups.js";
 import type { StorageMirror, StorageOutcome } from "./storage.js";
@@ -73,9 +73,10 @@ export interface MirrorObjectsOptions {
 }
 
 /**
- * mirrorObjects returns two triggers, for uploads and for deletes, that
- * mirror a Firebase bucket into Flyerbase. Export both. Each reconciles the
- * object's current state, so the two may arrive in any order.
+ * mirrorObjects returns the triggers for uploads and for deletes that mirror a
+ * Firebase bucket into Flyerbase, and one for edits of the metadata alone.
+ * Export the first two, and the third if the mirror has the option metadata.
+ * Each reconciles the object's current state, so they may arrive in any order.
  */
 export function mirrorObjects(opts: MirrorObjectsOptions) {
   let mirror: StorageMirror | undefined;
@@ -87,5 +88,5 @@ export function mirrorObjects(opts: MirrorObjectsOptions) {
     logger.info("mirrored object", { name, outcome, generation: event.data.generation });
     return outcome;
   };
-  return { finalized: onObjectFinalized(options, handler), deleted: onObjectDeleted(options, handler) };
+  return { finalized: onObjectFinalized(options, handler), deleted: onObjectDeleted(options, handler), metadataUpdated: onObjectMetadataUpdated(options, handler) };
 }

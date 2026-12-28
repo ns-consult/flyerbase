@@ -478,10 +478,11 @@ export async function outstandingGroups(source: GroupSource, db: Flyerbase, opts
   let q = db.collection(conflictCollection).where("reason", "in", groupReasons).limit(300);
   for (;;) {
     const page = await q.get();
-    for (const d of page.docs) {
-      const r = d.data() as unknown as GroupRecord;
-      out.set(r.group, { id: r.group, time: r.time, reason: r.reason });
-    }
+    // The list may lag behind the log, and still have a record that was settled.
+    await pool(page.docs, 8, async (d) => {
+      const r = (await readCurrent(db, d.path)).data() as unknown as GroupRecord | undefined;
+      if (r) out.set(r.group, { id: r.group, time: r.time, reason: r.reason });
+    });
     if (!page.nextCursor || page.size < 300) break;
     q = db.collection(conflictCollection).where("reason", "in", groupReasons).limit(300).startAfter(page.nextCursor);
   }
@@ -491,7 +492,10 @@ export async function outstandingGroups(source: GroupSource, db: Flyerbase, opts
 
 /** Whether Flyerbase has a document's state of time, or a later one. */
 async function hasMirrored(db: Flyerbase, path: string, time: string): Promise<boolean> {
-  const l = await db.doc(ledgerPath(path)).get({ source: "server" });
+  let l = await db.doc(ledgerPath(path)).get({ source: "server" });
+  if ((mirroredTime(l.data() as LedgerEntry | undefined) ?? "") >= time) return true;
+  // That read may lag behind the log.
+  l = await readCurrent(db, ledgerPath(path));
   const entry = l.data() as LedgerEntry | undefined;
   if ((mirroredTime(entry) ?? "") >= time) return true;
   const doc = await db.doc(path).get({ minVersion: l.version, source: "server" });
