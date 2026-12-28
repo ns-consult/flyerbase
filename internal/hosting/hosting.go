@@ -166,6 +166,9 @@ func contentType(p string) string {
 	if t := mime.TypeByExtension(path.Ext(p)); t != "" {
 		return t
 	}
+	if path.Ext(p) == ".webmanifest" {
+		return "application/manifest+json" // Go only knows it from the system's list, if there is one
+	}
 	return "application/octet-stream"
 }
 
