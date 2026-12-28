@@ -589,7 +589,7 @@
     },
     "/v1/transactions": {
       "get": {
-        "summary": "List the commits that wrote a document after a version, each with all of its writes (admins, workloads and operators only)",
+        "summary": "List the commits that wrote a document after a version, or answer with the one that wrote a version, each with all of its writes (admins, workloads and operators only)",
         "parameters": [
           {
             "name": "path",
@@ -601,10 +601,20 @@
             }
           },
           {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "description": "Answer with the commit that wrote this version of the document. Give either this or after.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
             "name": "after",
             "in": "query",
-            "required": true,
-            "description": "List only commits behind this version of the document: the last one the caller knows, or the document's version in the last commit of the page before. 0 lists from the beginning.",
+            "required": false,
+            "description": "Needed without version. List only commits behind this version of the document: the last one the caller knows, or the document's version in the last commit of the page before. 0 lists from the beginning.",
             "schema": {
               "type": "integer",
               "minimum": 0
@@ -625,11 +635,18 @@
         ],
         "responses": {
           "200": {
-            "description": "The commits, oldest first, from the log.",
+            "description": "With after the commits, oldest first, and with version the one commit, from the log.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Transactions"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Transactions"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Transaction"
+                    }
+                  ]
                 }
               }
             }
@@ -642,6 +659,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "500": {
             "$ref": "#/components/responses/Internal"
