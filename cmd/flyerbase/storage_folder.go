@@ -96,7 +96,7 @@ func (c *storageClient) getAll(ctx context.Context, w io.Writer, folder, dir str
 				switch {
 				case err != nil:
 					unsaved++
-					line = onOneLine(f.name) + "\tnot saved: " + onOneLine(withoutToken(err, c.token).Error())
+					line = onOneLine(f.name) + "\tnot saved: " + onOneLine(c.withoutTokens(err).Error())
 				case same:
 					there++
 					line = onOneLine(here) + "\tthere already"

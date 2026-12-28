@@ -93,6 +93,22 @@ default. Your token is in the file that `-token-file` names, or in
 `FLYERBASE_TOKEN`, as for [`flyerbase data`](data-api.md#from-a-terminal). It
 goes to that address and never to the store.
 
+A token is good for a quarter of an hour. To stay signed in, give the file with your
+refresh token instead, and the address of the [Auth API](auth-api.md) in `-auth-url` or
+in `FLYERBASE_AUTH_URL`:
+
+```sh
+flyerbase storage list uploads -auth-url https://auth.example.com -refresh-token-file refresh.txt
+```
+
+Each command gets its token itself then, and `list` gets the next one if it takes
+longer than its token is good. If the Auth API gives a new refresh token, the file has it
+before the command goes on: it is replaced as a whole, and only you can read it then. The
+refresh token goes to the Auth API and nowhere else, and errors have neither token in
+them. If there is no next token, `list` ends with an error after what it has shown.
+`-refresh-token-file` doesn't go together with `-token-file`, and it counts more than
+`FLYERBASE_TOKEN`.
+
 - `flyerbase storage list BUCKET [FOLDER]` prints the folders, with a slash at
   their end, and the files with their size in bytes and their type, all by their
   full names, with a tab between them. Characters that a terminal would act on are printed as escapes,
