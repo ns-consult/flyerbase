@@ -32,6 +32,7 @@ type User struct {
 	Disabled      bool           `json:"disabled,omitempty"`
 	CreatedAt     time.Time      `json:"createdAt"`
 	UpgradedAt    *time.Time     `json:"upgradedAt,omitempty"`
+	ValidSince    *time.Time     `json:"validSince,omitempty"`
 }
 
 // ProviderLink ties a user to one upstream identity.
@@ -243,6 +244,45 @@ func (d *Directory) SetDisabled(ctx context.Context, uid string, disabled bool, 
 	}
 	u.Disabled = disabled
 	return u, d.put(ctx, event.UserUpdated, u, seq, by)
+}
+
+// signOutAttempts is how often SignOut retries when another write updates the
+// user's record concurrently.
+const signOutAttempts = 20
+
+// SignOut records a new validSince timestamp on uid's record using one
+// auth.v1.userUpdated event, keeping every other field byte for byte as stored.
+// Only exact user IDs match (never email addresses); unknown or deleted users
+// return ErrNotFound.
+func (d *Directory) SignOut(ctx context.Context, uid string, now func() time.Time, by event.Origin) (time.Time, error) {
+	if uid == "" {
+		return time.Time{}, ErrNotFound
+	}
+	var err error
+	for range signOutAttempts {
+		u, data, seq, rerr := d.read(ctx, uid)
+		if rerr != nil {
+			return time.Time{}, rerr
+		}
+		since := now().UTC()
+		if u.ValidSince != nil && !since.After(*u.ValidSince) {
+			since = u.ValidSince.Add(time.Nanosecond)
+		}
+		record := map[string]json.RawMessage{}
+		if err := json.Unmarshal(data, &record); err != nil {
+			return time.Time{}, err
+		}
+		if record["validSince"], err = json.Marshal(since); err != nil {
+			return time.Time{}, err
+		}
+		if err = d.putData(ctx, event.UserUpdated, u.UID, record, seq, by); err == nil {
+			return since, nil
+		}
+		if !errors.Is(err, errConcurrent) {
+			return time.Time{}, err
+		}
+	}
+	return time.Time{}, err
 }
 
 func (d *Directory) claim(ctx context.Context, l ProviderLink, uid string, by event.Origin) error {
