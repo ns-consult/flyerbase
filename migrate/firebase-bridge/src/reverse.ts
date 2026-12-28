@@ -330,6 +330,8 @@ export interface ReverseBridgeOptions {
   /** The bridge's Flyerbase client, signed in as the firebase-bridge workload. */
   db: Flyerbase;
   firestore: FirestoreMirror;
+  /** Keep records of the values copied back to Flyerbase; see MirrorOptions.origins. */
+  origins?: { source: string };
   /**
    * Keep every Flyerbase transaction whole for readers of Firestore. Each
    * event then takes along every document that belongs with its own; see
@@ -360,7 +362,7 @@ export class ReverseBridge {
     if (opts.atomicGroups) this.groups = { commits: flyerbaseCommits(opts.db), ...(opts.atomicGroups === true ? {} : opts.atomicGroups) };
     this.db = opts.db;
     this.firestore = opts.firestore;
-    this.mirror = new Mirror({ db: opts.db });
+    this.mirror = new Mirror({ db: opts.db, origins: opts.origins });
   }
 
   /**
@@ -413,12 +415,12 @@ export class ReverseBridge {
     let latest = time;
     if (res.outcome !== "applied" && res.held.time !== undefined && res.held.time !== unknownTime && res.held.time > time) {
       latest = res.held.time;
-      await this.mirror.apply({ path: change.path, data: res.heldData ?? null, time: res.held.time, origin: repairOrigin });
+      await this.mirror.apply({ path: change.path, data: res.heldData ?? null, time: res.held.time, origin: repairOrigin, kind: "repair" });
     }
     if (deleted !== undefined && deleted > latest) {
       // The forward bridge delivered a later delete between the decision
       // above and the adoption, so the change lost on neither side.
-      await this.mirror.apply({ path: change.path, data: null, time: deleted, origin: repairOrigin });
+      await this.mirror.apply({ path: change.path, data: null, time: deleted, origin: repairOrigin, kind: "repair" });
       await this.firestore.settleDelete(change.path, deleted);
     }
     const blocked = this.db.doc(blockedPath(change.path, time));

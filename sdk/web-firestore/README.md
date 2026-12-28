@@ -53,7 +53,7 @@ it over Firestore.
   [Firebase bridge](../../migrate/firebase-bridge/README.md#transaction-groups)
   mirrors those documents as one Flyerbase transaction. Turn it on before a
   slice's reads flip ahead of its writes, and let clients create those
-  documents in Security Rules. At most 250 mirrored documents
+  documents in Security Rules. At most 249 mirrored documents
   (`maxGroupMembers`) fit in one group, because the bridge reads and writes
   each with a ledger entry and a Flyerbase transaction holds 500 of either. A
   larger commit is refused with status 400 before anything is written. With

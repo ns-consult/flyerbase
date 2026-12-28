@@ -94,11 +94,11 @@ export const groupCollection = "_mirror_txn";
 const groupTTLms = 7 * 24 * 3600 * 1000;
 
 /**
- * The most mirrored documents one commit may change with recordGroups: 250.
- * The bridge reads and writes each one with an entry in its ledger, in one
- * Flyerbase transaction.
+ * The most mirrored documents one commit may change with recordGroups: 249.
+ * The bridge reads and writes each one with an entry in its ledger, and a
+ * record of where the changes came from, in one Flyerbase transaction.
  */
-export const maxGroupMembers = Math.floor(Math.min(transactionLimits.reads, transactionLimits.writes) / 2);
+export const maxGroupMembers = Math.floor((Math.min(transactionLimits.reads, transactionLimits.writes) - 2) / 2);
 
 /**
  * The manifest of a commit, in the format the bridge's groupManifest

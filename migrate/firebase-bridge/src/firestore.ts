@@ -79,6 +79,8 @@ export interface SnapshotLike {
 
 /** The parts of an onDocumentWrittenWithAuthContext event the bridge reads. */
 export interface WrittenEventLike {
+  /** The event's id: the same each time it is delivered. */
+  id?: string;
   /** Document path relative to the database, e.g. posts/p1. */
   document: string;
   /** The event time: the commit time of the write. */
@@ -106,5 +108,6 @@ export function changeFromEvent(e: WrittenEventLike): Change {
     data: exists ? (toFlyerbase(after!.data() ?? {}) as Data) : null,
     time: exists && after!.updateTime ? timestampString(after!.updateTime) : e.time,
     origin: originOf(e),
+    ...(e.id === undefined ? {} : { eventId: e.id }),
   };
 }

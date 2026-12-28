@@ -4,6 +4,8 @@
 //   FLYERBASE_AUTH_URL   Auth API base URL, for the workload token
 //   FLYERBASE_AUDIENCE   audience of the Google ID token (default flyerbase-auth)
 //   FIRESTORE_PROJECT    Firebase project to read (default: the ambient one)
+//   MIRROR_SOURCE        the Firestore database's name for the records of where a
+//                        change came from (default: keep none)
 //   BACKFILL_NAME        names the run and its cursor (default default)
 //   BACKFILL_COLLECTIONS comma separated; default every root collection
 //   BACKFILL_SUBCOLLECTIONS  "false" to skip subcollections
@@ -36,7 +38,7 @@ async function main() {
   const started = Date.now();
   const cur = await backfill({
     source: firestoreSource(getFirestore(app) as unknown as FirestoreLike, FieldPath.documentId()),
-    mirror: new Mirror({ db }),
+    mirror: new Mirror({ db, origins: process.env.MIRROR_SOURCE ? { source: process.env.MIRROR_SOURCE } : undefined }),
     name: env("BACKFILL_NAME", "default"),
     collections: collections?.length ? collections : undefined,
     subcollections: process.env.BACKFILL_SUBCOLLECTIONS !== "false",

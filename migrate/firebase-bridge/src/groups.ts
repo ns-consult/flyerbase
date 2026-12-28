@@ -165,7 +165,10 @@ export async function strictGroupOf(source: GroupSource, db: Flyerbase, change: 
   const i = changes.findIndex((c) => c.path === change.path);
   const mine = changes.splice(i, 1)[0];
   const known = (c: Change) => (normTime(c.time) === time ? { ...c, origin: change.origin } : c);
-  return { group: own, changes: [known(mine), ...changes.map(known)] };
+  // The event brought the image that is still there. It brings only its own
+  // record when the document has changed since; see applyGroup.
+  const first = normTime(mine.time) === time ? { ...known(mine), eventId: change.eventId } : mine;
+  return { group: own, changes: [first, ...changes.map(known)] };
 }
 
 /** Manifests are kept for groupTTLDays; a day is left for the triggers and the clocks. */
@@ -230,10 +233,15 @@ async function closure(source: GroupSource, db: Flyerbase, paths: string[], know
       const has = since.get(c.path);
       if (has === undefined || normTime(c.time) > has || seen.some((s) => s.path === c.path)) changes.push(c);
     };
+    const commitOf = (path: string, time: string) => {
+      const id = [...groups.values()].find((g) => g.time === time && g.paths.includes(path))?.id;
+      return id === undefined ? {} : { commit: id };
+    };
     for (const m of members) {
       const origin = "unknown:";
       if (m.exists && m.updateTime) {
-        add({ path: m.path, data: toFlyerbase(m.data ?? {}) as Data, time: timeOf(m.updateTime), origin });
+        const time = timeOf(m.updateTime);
+        add({ path: m.path, data: toFlyerbase(m.data ?? {}) as Data, time, origin, ...commitOf(m.path, time) });
         continue;
       }
       // Gone: the time of the last delete known of, or just after the last write.
@@ -244,7 +252,7 @@ async function closure(source: GroupSource, db: Flyerbase, paths: string[], know
       for (const g of groups.values()) if (g.paths.includes(m.path)) know(g.time, g.deletes.includes(m.path));
       for (const c of seen) if (c.path === m.path) know(normTime(c.time), c.data === null);
       const l = last as { time: string; deleted: boolean } | undefined;
-      if (l) add({ path: m.path, data: null, time: l.deleted ? l.time : justAfter(l.time), origin });
+      if (l) add({ path: m.path, data: null, time: l.deleted ? l.time : justAfter(l.time), origin, ...(l.deleted ? commitOf(m.path, l.time) : { inferred: true }) });
     }
     return { groups: [...groups.values()], changes };
   }
@@ -277,7 +285,8 @@ export async function groupOf(source: GroupSource, change: Change, opts: GroupOp
   const others = g.paths.filter((p) => p !== change.path && (opts.include?.(p) ?? true));
   // Before the members are read: a group this large never fits.
   checkGroupSize([change.path, ...others], g.id);
-  return { group: g, changes: [change, ...(await currentMembers(source, others, deletes, change.time, change.origin))] };
+  const members = await currentMembers(source, others, deletes, change.time, change.origin);
+  return { group: g, changes: [change, ...members].map((c) => ({ ...c, commit: g.id })) };
 }
 
 /** The members in paths that still hold the value of the transaction committed at time. */
@@ -354,9 +363,12 @@ export async function applyGroup(source: GroupSource, mirror: Mirror, change: Ch
   };
   try {
     const { group, changes } = opts.strict ? await strictGroupOf(keep, mirror.db, change, opts) : await groupOf(keep, change, opts);
+    // Written again since: a later state is published, and this one is told all the same.
+    if (changes[0].eventId === undefined) await mirror.recordEvent({ ...change, commit: group?.id });
     return { group, results: await mirror.applyAll(changes) };
   } catch (e) {
     if (e instanceof GroupError && e.group) {
+      await mirror.recordEvent({ ...change, commit: found.group?.id });
       await recordGroup(mirror.db, {
         group: e.group, reason: e.reason, strict: opts.strict ?? false, time, origin: change.origin,
         paths: opts.strict ? e.paths : (found.group?.paths ?? e.paths), deletes: found.group?.deletes ?? (change.data === null ? [change.path] : []), members: e.paths.length, limit: maxGroupMembers,
@@ -396,11 +408,11 @@ export async function replayGroup(source: GroupSource, mirror: Mirror, id: strin
     ({ changes } = await closure(source, mirror.db, paths, [], seen, opts, (path) => readCurrent(mirror.db, path)));
   } else {
     if (!opts.split) checkGroupSize(paths, id);
-    changes = await currentMembers(source, paths, new Set(r.deletes), r.time, r.origin);
+    changes = (await currentMembers(source, paths, new Set(r.deletes), r.time, r.origin)).map((c) => ({ ...c, commit: r.group }));
   }
   if (!opts.split) checkGroupSize(changes.map((c) => c.path), id);
   const results: Result[] = [];
-  for (let i = 0; i < changes.length; i += maxGroupMembers) results.push(...(await mirror.applyAll(changes.slice(i, i + maxGroupMembers))));
+  for (let i = 0; i < changes.length; i += maxGroupMembers) results.push(...(await mirror.applyAll(changes.slice(i, i + maxGroupMembers).map((c) => ({ ...c, kind: "replay" as const })))));
   await ref.delete();
   return results;
 }

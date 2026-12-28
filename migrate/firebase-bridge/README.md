@@ -83,6 +83,46 @@ export const mirrorPosts = mirrorDocuments("posts/{id}", { mirror });
 Storage triggers (`onObjectFinalized`, `onObjectDeleted`) are in
 [Cloud Storage](#cloud-storage).
 
+## Where a change came from
+
+A mirrored write is made by the bridge, so its event names the workload
+`firebase-bridge`. The ledger has the latest writer only: a handler that runs late
+would find the next one there. Turn on records of each change:
+
+```ts
+const mirror = new Mirror({ db, origins: { source: "projects/acme/databases/(default)" } });
+```
+
+A function on Flyerbase then asks for the write behind its event, and one on
+Firebase makes the same answer from its own:
+
+```ts
+const c = await sourceOfEvent(db, event);       // a document.v1.* event on Flyerbase
+const c = sourceOfTrigger(event, source);       // a Firestore trigger's event
+```
+
+| Field | What it says |
+|---|---|
+| `key` | Names the original write. Both functions get the same one, so use it as the idempotency key of a side effect. |
+| `actor` | Who made the write: `{ known: true, type, id }`, or `{ known: false, reason }`. |
+| `executor` | Who wrote it here: the bridge, for a mirrored change. |
+| `time`, `commit`, `eventId` | The original commit time, the transaction's manifest, and the trigger's event. Undefined if not known. |
+| `kind` | `live`, `backfill`, `repair` (a value copied to make both sides agree), `replay` (a recorded group), or `unknown`. |
+
+- Each mirrored transaction commits one record in `_mirror_origins`, and each
+  trigger leaves one in `_mirror_events/{key}`. Neither is ever changed, so a
+  delay, a later write, a delete or a second delivery gives the same answer.
+- The first trigger of a [transaction group](#transaction-groups) brings the others
+  along. Every member has its own `key` and the same `commit`, whichever came
+  first. Their `eventId`s follow with their own triggers.
+- In strict mode a member can be published before the trigger that says who wrote
+  it. Until then the actor isn't known, and `reason` says so.
+- The backfill copies what is there, and Firestore doesn't say who wrote it.
+- Set `origins` in the triggers, the backfill, the reverse bridge and a replay
+  alike (`MIRROR_SOURCE` for the entry points). A write by a mirror without it is
+  `unknown`. The function's own workload needs a policy to
+  read both collections, which hold user ids.
+
 ## Transaction groups
 
 Each Firestore document has its own trigger, so the documents of one
@@ -128,9 +168,10 @@ Flyerbase transaction instead
    the same manifest and come out as duplicates, so delivery order does not
    matter.
 
-**At most 250 documents** (`maxGroupMembers`) fit in one group. Each member
-takes two reads and two writes, the document's and its ledger entry's, and a
-Flyerbase transaction holds 500 of each
+**At most 249 documents** (`maxGroupMembers`) fit in one group. Each member
+takes two reads and two writes, the document's and its ledger entry's, the
+records of [where the changes came from](#where-a-change-came-from) take a few more,
+and a Flyerbase transaction holds 500 of each
 ([limits](../../docs/data-api.md#batches-and-transactions)). Repeated writes to
 a path count once, and only documents that are mirrored count.
 
@@ -159,7 +200,7 @@ that, turn on strict mode: `mirrorDocuments(pattern, { mirror, groups, strictGro
   Flyerbase goes from one state Firestore held to a later one. It skips the
   ones in between.
 - It costs a manifest query and a ledger read for each document of the group.
-- Groups that hang together and hold more than 250 documents are recorded as
+- Groups that hang together and hold more than 249 documents are recorded as
   `too_large`. A change older than six days is recorded as `unproven`, since
   the manifest of another member may have expired. Nothing of either is
   written.
