@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -61,6 +62,12 @@ type DemoAnswered struct {
 // id: what was said last of one counts.
 func (d *Desk) demoAnswers(ctx context.Context, problemID string) (map[string]*DemoAnswer, error) {
 	docs, err := d.byProblem(ctx, "demoAnswers", problemID)
+	if status(err) == http.StatusForbidden {
+		// A desk that is rolled out before the rules that know this collection still
+		// answers for all the rest.
+		slog.WarnContext(ctx, "answers to demos not read, as if there were none", "problem", problemID, "err", err)
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -1,8 +1,12 @@
 package desk
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -160,4 +164,42 @@ func TestDemoAnswerRefusals(t *testing.T) {
 	if n, r := len(w.docs("demoAnswers", "p1")), len(w.docs("rejections", "p1")); n+r != 0 {
 		t.Fatalf("%d answers and %d rejections after refusals", n, r)
 	}
+}
+
+// A new desk can be up before the rules that know its answers. It still says what there is
+// to do, and only an answer itself is refused.
+func TestDemoAnswersBeforeTheirRules(t *testing.T) {
+	w := newWorld(t)
+	w.collects()
+	id := w.onBranch(w.next(alice), seventh)
+	w.desk.Data.HTTP = &http.Client{Transport: noAnswersYet{}}
+	is := w.changes(asOlivia, "olivia")
+	if len(is.Changes) != 1 || is.Changes[0].Handin != id || is.Changes[0].Answer != nil {
+		t.Fatalf("the changes: %s", mustJSON(t, is))
+	}
+	if l, err := w.desk.Next(context.Background(), bob, "p1"); err != nil && !errors.Is(err, ErrNoTask) {
+		t.Fatalf("bob gets %+v, %v", l, err)
+	}
+	late := as(w.url, asOlivia)
+	late.HTTP = &http.Client{Transport: noAnswersYet{}}
+	if _, err := w.desk.AnswerDemo(context.Background(), late, "olivia", "p1", DemoSaid{Handin: id, Fits: true}); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("answered: %v", err)
+	}
+}
+
+// noAnswersYet is a Data API whose rules don't cover demoAnswers.
+type noAnswersYet struct{}
+
+func (noAnswersYet) RoundTrip(r *http.Request) (*http.Response, error) {
+	var body []byte
+	if r.Body != nil {
+		body, _ = io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	if strings.Contains(r.URL.String()+string(body), "demoAnswers") {
+		rec := httptest.NewRecorder()
+		http.Error(rec, `permission denied: no rules cover collection "demoAnswers"`, http.StatusForbidden)
+		return rec.Result(), nil
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }
