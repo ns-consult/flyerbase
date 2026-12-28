@@ -893,6 +893,11 @@ func TestSandboxFakesFromBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &pods{t: t}
+	p.holds = func(_ context.Context, phase string) {
+		if phase == PhaseFake && len(p.claimed()) < 4 { // the first fake runs beside the base's tests, and the second one after these
+			soon(t, "the second fake's pod is at work", func() bool { return len(p.claimed()) >= 4 })
+		}
+	}
 	card, err := (&Sandbox{Pods: p, Git: noted, AtOnce: 2}).SpecCheck(t.Context(), j)
 	if err != nil {
 		t.Fatal(err)
