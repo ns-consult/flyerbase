@@ -392,6 +392,8 @@ flyerbase users roles ana@example.com approver editor -project acme -env prod
 flyerbase users roles ana@example.com -none -project acme -env prod
 ```
 
+`show` prints the person:
+
 ```text
 id       u1
 name     Ana Costa
@@ -417,6 +419,35 @@ since    2026-03-01T09:30:00Z
   change on top of theirs.
 - Like the import, the commands talk to the environment's `FB_{P}_{E}_AUTH` stream
   over NATS (`-nats`). To find an address they read every user's latest event.
+
+To see who your people are, list them:
+
+```sh
+flyerbase users list -project acme -env prod
+flyerbase users list -role admin -project acme -env prod
+flyerbase users list -role admin -blocked -project acme -env prod
+flyerbase users list -count -project acme -env prod
+```
+
+```text
+u1  Ana@example.com  approver, editor  -
+u2  bo@example.com   admin             blocked
+u3  -                -                 -
+```
+
+- A line has somebody's id, email address and roles, and `blocked` if they are. What
+  they don't have is `-`. The lines are in the order of the ids, byte by byte.
+- `-role` shows only the people who have exactly this role, and `-blocked` only those
+  who are blocked. With both, somebody has to be both.
+- It shows 100 people, or as many as `-limit` says. If there are more, the error output
+  says so, with the last id that was shown: `-after` with this id shows those who come
+  behind it.
+- `-count` prints only how many people there are. With `-role` and `-blocked` it counts
+  just those.
+- `-json` prints an object per person, one per line, with `id`, `email`, `roles` and
+  `blocked`.
+- Whoever was deleted isn't there. The command reads everybody's latest event and
+  changes nobody. If one can't be read, it fails rather than leave somebody out.
 
 ### Importing users
 
