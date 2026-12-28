@@ -345,7 +345,11 @@ export class ReverseBridge {
       await this.mirror.apply({ path: change.path, data: null, time: deleted, origin: repairOrigin });
       await this.firestore.settleDelete(change.path, deleted);
     }
-    if ((await blocked.get({ source: "server" })).exists) await blocked.delete();
+    try {
+      if ((await blocked.get({ source: "server" })).exists) await blocked.delete();
+    } catch (err) {
+      if (!(err instanceof FlyerbaseError) || err.status !== 404) throw err; // removed meanwhile
+    }
     return res.outcome;
   }
 

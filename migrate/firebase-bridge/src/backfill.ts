@@ -19,6 +19,12 @@ export interface SourceDoc {
 export interface Source {
   /** Collection paths under parent (a document path), or the root collections without one. */
   collections(parent?: string): Promise<string[]>;
+  /**
+   * The ids of every document of collection, with those of missing documents
+   * that still have subcollections: Firestore keeps a document's
+   * subcollections when the document is deleted, or was never written.
+   */
+  ids(collection: string): Promise<string[]>;
   /** Up to limit documents of collection, in document id order, after afterId. */
   page(collection: string, afterId: string | undefined, limit: number): Promise<SourceDoc[]>;
 }
@@ -71,6 +77,27 @@ class Limiter {
 }
 
 /**
+ * The collections the bridge keeps for itself, on either side: the ledger,
+ * manifests, conflicts and job state. They are not data to copy or compare.
+ */
+export function isBridgeCollection(path: string): boolean {
+  return /^_mirror(_[^/]*)?$/.test(path);
+}
+
+/**
+ * The subcollections of every document of coll, those of missing documents
+ * included, in the order of the ids.
+ */
+export async function childCollections(src: Source, coll: string, concurrency: number): Promise<string[]> {
+  const ids = await src.ids(coll);
+  const found: string[][] = [];
+  await pool([...ids.keys()], concurrency, async (i) => {
+    found[i] = await src.collections(`${coll}/${ids[i]}`);
+  });
+  return found.flat();
+}
+
+/**
  * backfill copies every document of the chosen collections, depth first,
  * resuming from its cursor. Each page is applied, then the cursor is saved,
  * so a crash repeats at most one page, which the rule turns into duplicates.
@@ -89,72 +116,51 @@ export async function backfill(opts: BackfillOptions): Promise<Cursor> {
   let pages = 0;
   const save = () => cref.set(cur as unknown as Data);
 
-  const roots = opts.collections ?? (await opts.source.collections());
+  const roots = opts.collections ?? (await opts.source.collections()).filter((c) => !isBridgeCollection(c));
   // A stack of collections still to walk; subcollections go on top so the
   // walk is depth first and the cursor stays one collection plus a list.
+  // They are listed once a collection's own documents are done, and again
+  // after a restart, so nothing about them needs saving.
   const stack = [...roots].reverse();
+  const finished = new Set(cur.done);
   while (stack.length > 0) {
     const coll = stack.pop()!;
-    if (cur.done.includes(coll)) {
-      if (sub) for (const c of (await childCollectionsOf(opts.source, coll)).reverse()) stack.push(c);
-      continue;
-    }
-    let after = cur.collection === coll ? cur.lastId : undefined;
-    const children: string[] = [];
-    if (sub && after !== undefined) children.push(...(await childCollectionsOf(opts.source, coll, after)));
-    for (;;) {
-      const docs = await opts.source.page(coll, after, pageSize);
-      if (docs.length === 0) break;
-      await pool(docs, concurrency, async (d) => {
-        await limiter.wait();
-        const { outcome } = await opts.mirror.apply({
-          path: d.path,
-          data: toFlyerbase(d.data) as Data,
-          time: typeof d.updateTime === "string" ? d.updateTime : timestampString(d.updateTime),
-          origin: backfillOrigin,
+    if (!finished.has(coll)) {
+      let after = cur.collection === coll ? cur.lastId : undefined;
+      for (;;) {
+        const docs = await opts.source.page(coll, after, pageSize);
+        if (docs.length === 0) break;
+        await pool(docs, concurrency, async (d) => {
+          await limiter.wait();
+          const { outcome } = await opts.mirror.apply({
+            path: d.path,
+            data: toFlyerbase(d.data) as Data,
+            time: typeof d.updateTime === "string" ? d.updateTime : timestampString(d.updateTime),
+            origin: backfillOrigin,
+          });
+          cur.counts[outcome]++;
         });
-        cur.counts[outcome]++;
-      });
-      if (sub) for (const d of docs) for (const c of await opts.source.collections(d.path)) children.push(c);
-      after = docs[docs.length - 1].path.slice(coll.length + 1);
-      cur.collection = coll;
-      cur.lastId = after;
+        after = docs[docs.length - 1].path.slice(coll.length + 1);
+        cur.collection = coll;
+        cur.lastId = after;
+        await save();
+        pages++;
+        opts.onProgress?.({ ...cur, page: pages });
+        if (docs.length < pageSize) break;
+      }
+      cur.done.push(coll);
+      finished.add(coll);
+      cur.collection = undefined;
+      cur.lastId = undefined;
       await save();
-      pages++;
-      opts.onProgress?.({ ...cur, page: pages });
-      if (docs.length < pageSize) break;
     }
-    cur.done.push(coll);
-    cur.collection = undefined;
-    cur.lastId = undefined;
-    await save();
-    for (const c of children.reverse()) stack.push(c);
+    if (sub) for (const c of (await childCollections(opts.source, coll, concurrency)).reverse()) stack.push(c);
   }
   return cur;
 }
 
-/**
- * The subcollections of documents in coll, for a resumed or finished
- * collection whose pages are not read again. With upTo, only documents up
- * to that id.
- */
-async function childCollectionsOf(src: Source, coll: string, upTo?: string): Promise<string[]> {
-  const out: string[] = [];
-  let after: string | undefined;
-  for (;;) {
-    const docs = await src.page(coll, after, 300);
-    for (const d of docs) {
-      const id = d.path.slice(coll.length + 1);
-      if (upTo !== undefined && id > upTo) return out;
-      out.push(...(await src.collections(d.path)));
-    }
-    if (docs.length < 300) return out;
-    after = docs[docs.length - 1].path.slice(coll.length + 1);
-  }
-}
-
 /** Runs fn over items with at most n in flight; the first error stops it. */
-async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>): Promise<void> {
+export async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>): Promise<void> {
   let i = 0;
   const worker = async () => {
     while (i < items.length) await fn(items[i++]);
@@ -176,7 +182,7 @@ export interface FirestoreLike {
     listCollections(): Promise<{ path: string }[]>;
     get(): Promise<{ exists: boolean; data(): Record<string, unknown> | undefined; updateTime?: TimestampLike }>;
   };
-  collection(path: string): { orderBy(field: never): QueryLike };
+  collection(path: string): { orderBy(field: never): QueryLike; listDocuments(): Promise<{ id: string }[]> };
 }
 
 /**
@@ -194,6 +200,9 @@ export function firestoreSource(fs: FirestoreLike, documentId: unknown): Source 
     async collections(parent) {
       const cs = parent ? await fs.doc(parent).listCollections() : await fs.listCollections();
       return cs.map((c) => c.path).sort();
+    },
+    async ids(collection) {
+      return (await fs.collection(collection).listDocuments()).map((d) => d.id);
     },
     async page(collection, afterId, limit) {
       let q = fs.collection(collection).orderBy(documentId as never);

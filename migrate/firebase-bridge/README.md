@@ -230,8 +230,13 @@ bridge already mirrored is a duplicate, and a newer bridge write wins.
 
 - It walks the root collections, or `collections`, in document id order,
   `pageSize` at a time. With `subcollections` (the default) it walks each
-  document's subcollections too, depth first. Documents that exist only as
-  parents of subcollections are not found, as with `listCollections`.
+  document's subcollections too, depth first. That includes those of missing
+  documents, which Firestore keeps when a parent is deleted or was never
+  written. Nothing is written for the missing parent itself.
+- Missing parents are found with `listDocuments`, which reads the ids of the
+  whole collection. Expect Firestore to bill about one more read a document.
+- The bridge's own collections (`_mirror` and `_mirror_*`) are left out when it
+  walks every root.
 - After each page the cursor `{done, collection, lastId, counts}` is saved at
   `_mirror_backfill/{name}`, so a restarted Job resumes after the last page it
   finished. A repeated page only produces duplicates.
@@ -253,7 +258,10 @@ Progress is logged as one JSON line per page.
 it until it reports zero for several days before reads flip, and once more
 before the forward bridge is turned off.
 
-- It walks the same collections as the backfill. For each one it reads the
+- It walks the collections that either side has, below missing documents too,
+  so it finds a root or a subcollection that exists only in Flyerbase. Without
+  `collections` it starts from every root on both sides, except the bridge's
+  own. For each one it reads the
   Flyerbase collection into a map of id to content hash, then pages Firestore
   against it. Each Firestore document is hashed after the same conversion
   the bridge applies (`toFlyerbase`), so equal data hashes equal.
@@ -268,8 +276,14 @@ before the forward bridge is turned off.
 - `parityMetrics(report)` renders `firebase_parity_*` gauges in the
   Prometheus text format. Alert on `firebase_parity_total > 0`.
 - Memory grows with the largest collection, at about 100 bytes a document.
-  A subcollection that exists only in Flyerbase is not found, because the
-  Data API does not list collections.
+- Listing takes one request a document on each side, `concurrency` (default 8)
+  at once. Flyerbase's side uses
+  [`/v1/collections`](../../docs/data-api.md#collections) and `/v1/missing`,
+  which workloads may call.
+- When a part of either side can't be listed, `complete` is false and
+  `unlisted` says which part and why, for example with a data service that has
+  no `/v1/missing` yet. A report with `total` 0 proves something only if it is
+  complete. `firebase_parity_complete` is 0 then; alert on it as well.
 
 As a CronJob: [deploy/parity-cronjob.yaml](deploy/parity-cronjob.yaml) runs
 [src/parity-main.ts](src/parity-main.ts) from the backfill's image with its
