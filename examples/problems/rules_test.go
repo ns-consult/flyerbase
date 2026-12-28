@@ -328,7 +328,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
 		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence", "Note": "notes", "Reading": "readings",
-		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Admission": "admissions", "Split": "splits",
+		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Admission": "admissions", "DemoAnswer": "demoAnswers", "Split": "splits",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -1803,6 +1803,47 @@ func admission(by string, props map[string]any) rules.Ref {
 	p := map[string]any{"problem": "beta", "task": "bt2", "handin": "bh2", "by": by}
 	maps.Copy(p, props)
 	return doc("Admission", "bh2", p)
+}
+
+func demoAnswer(by string, props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "beta", "task": "bt2", "handin": "bh2", "by": by, "fits": true}
+	maps.Copy(p, props)
+	return doc("DemoAnswer", "bh2-1", p)
+}
+
+func TestDemoAnswers(t *testing.T) {
+	yes, not := demoAnswer("olivia", nil), demoAnswer("olivia", map[string]any{"fits": false, "follows": "next"})
+	pub := demoAnswer("olivia", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1"})
+	run(t, []check{
+		{"the owner says that a change is what they meant", olivia, create(yes), true},
+		{"or not quite", olivia, create(not), true},
+		{"and what follows from that", olivia, create(demoAnswer("olivia", map[string]any{"fits": false})), false},
+		{"nothing follows from a yes", olivia, create(demoAnswer("olivia", map[string]any{"follows": "fix"})), false},
+		{"in their own name", olivia, create(demoAnswer("bob", nil)), false},
+		{"a locker cannot", larry, create(demoAnswer("larry", nil)), false},
+		{"nor a member", bob, create(demoAnswer("bob", nil)), false},
+		{"nor a visitor", guest, create(yes), false},
+		{"nor the owner's agent", agentFor("cc", "olivia", append(allScopes, "desk", "problems:review")...), create(yes), false},
+		{"nor a house agent", houseAgent("house", 1), create(yes), false},
+		{"nor the desk", desk, create(yes), false},
+		{"nor the checker", checker, create(yes), false},
+		{"what hasn't passed has no demo yet", olivia, create(demoAnswer("olivia", map[string]any{"handin": "bh2x"})), false},
+		{"it names the hand-in's task", olivia, create(demoAnswer("olivia", map[string]any{"task": "bt1"})), false},
+		{"and its problem", olivia, create(demoAnswer("olivia", map[string]any{"problem": "ab"})), false},
+		{"what a release has taken is past that", olivia, create(demoAnswer("olivia", map[string]any{"task": "bt3", "handin": "bh3"})), false},
+		{"and a closed task's goes nowhere", olivia, create(demoAnswer("olivia", map[string]any{"task": "bt4", "handin": "bh4"})), false},
+		{"a problem without a branch shows none", olivia, create(pub), false},
+		{"nobody edits one", olivia, update(yes, "fits"), false},
+		{"nobody deletes one", olivia, del(yes), false},
+
+		{"a member reads it", bob, get(yes), true},
+		{"an outsider cannot", eve, get(yes), false},
+		{"a member's agent reads it", agentFor("cc", "bob", "desk"), get(yes), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(yes), false},
+		{"the desk reads it", desk, get(yes), true},
+		{"a visitor reads a public problem's", guest, get(pub), true},
+		{"and no other", guest, get(yes), false},
+	})
 }
 
 func TestAdmissions(t *testing.T) {

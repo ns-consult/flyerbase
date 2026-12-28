@@ -462,6 +462,9 @@ type board struct {
 	// hand-ins. Only the status feed fills them in.
 	approved  map[string]*Approved
 	takenBack map[string]*TakenBack
+	// answers are what was said about the demos of changes, by their hand-ins' ids, and
+	// notMeant those that sent one back, by the hash of the tests that it had passed.
+	answers, notMeant map[string]*DemoAnswer
 }
 
 // board lists a problem's tasks, specs, cards, locks and attacks with the

@@ -160,6 +160,8 @@ const (
 	ToolClose = "desk_close"
 	// The tool that lets a member's change on a problem's branch.
 	ToolAdmit = "desk_admit"
+	// ToolDemoAnswer is a person's word on the demo of a change.
+	ToolDemoAnswer = "desk_demo_answer"
 	// The tool that says who works on a problem.
 	ToolMembers = "desk_members"
 	// The tool that hands out any kind of work: an objection or an item's parts to
@@ -257,6 +259,15 @@ type ApproveIn struct {
 type AdmitIn struct {
 	Problem string `json:"problem"`
 	Changes []Seen `json:"changes" jsonschema:"the changes, from waiting in desk_changes, each with the view of it that you saw; all of them go, or none"`
+}
+
+// DemoAnswerIn says whether a change on a problem's branch is what was meant.
+type DemoAnswerIn struct {
+	Problem string `json:"problem"`
+	Handin  string `json:"handin" jsonschema:"the change's hand-in, from desk_changes, where it is onBranch"`
+	Fits    bool   `json:"fits" jsonschema:"true for yes, that is what was meant, and false for not quite"`
+	Says    string `json:"says,omitempty" jsonschema:"with not quite: what is missing or different, in plain sentences, at most 1000 characters. Everyone who reads the problem can read it"`
+	Follows string `json:"follows,omitempty" jsonschema:"with not quite: fix (turn the change down, so that no release has it, and have its tests written again and then the change) or next (leave the change as it is, and add an item for what is missing)"`
 }
 
 // CloseIn closes a task, or opens a closed one again.
@@ -837,6 +848,19 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 					return nil, Admissions{}, fmt.Errorf("%w: letting a member's change on the branch is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 				}
 				out, err := s.Desk.Admit(ctx, s.as(req), p.ID, in.Problem, in.Changes)
+				return nil, out, err
+			})
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolDemoAnswer,
+			Description: "Say of a change on the branch of a problem you own, as yourself, whether it is what you meant, once you saw its demo in desk_changes. A yes releases nothing by itself: desk_approve does. With not quite, say what is missing and what follows: fix sends the change back before a release has it, which can't be taken back, and next adds an item for it."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in DemoAnswerIn) (*mcp.CallToolResult, DemoAnswered, error) {
+				p, err := s.principal(ctx, req)
+				if err != nil {
+					return nil, DemoAnswered{}, err
+				}
+				if p.AuthType != event.AuthUser {
+					return nil, DemoAnswered{}, fmt.Errorf("%w: only a person can say whether a change is what they meant; sign in as yourself, not as an agent", ErrNotAllowed)
+				}
+				out, err := s.Desk.AnswerDemo(ctx, s.as(req), p.ID, in.Problem, DemoSaid{Handin: in.Handin, Fits: in.Fits, Says: in.Says, Follows: in.Follows})
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolClose,
