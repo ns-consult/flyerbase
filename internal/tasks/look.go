@@ -52,8 +52,8 @@ type Stored struct {
 	Event []byte    // as it was stored
 }
 
-// Look reads the queues of an environment and changes nothing: it asks for
-// single messages and never makes a consumer, since in a work-queue stream
+// Look reads the queues of an environment, and changes nothing but by Delete and
+// DeleteAll: it asks for single messages and never makes a consumer, since in a work-queue stream
 // whoever consumes takes a task away.
 type Look struct {
 	env    Env
@@ -111,7 +111,7 @@ func (l *Look) Queues(ctx context.Context) ([]Queue, error) {
 		return nil, err
 	}
 	var mu sync.Mutex
-	err = l.all(ctx, l.env.prefix()+".delay.>", last, func(m *jetstream.RawStreamMsg) {
+	err = l.all(ctx, l.env.prefix()+".delay.>", 1, last, func(m *jetstream.RawStreamMsg) {
 		name, _, _ := strings.Cut(strings.TrimPrefix(m.Subject, l.env.prefix()+".delay."), ".")
 		due := dueAt(m)
 		mu.Lock()
@@ -206,12 +206,12 @@ func (l *Look) Find(ctx context.Context, queue, id string) (Queue, []Stored, err
 		}
 	}
 	if q.Planned > 0 {
-		if err := l.all(ctx, l.env.planned(queue)+"."+subject.Escape(id), last, keep); err != nil {
+		if err := l.all(ctx, l.env.planned(queue)+"."+subject.Escape(id), 1, last, keep); err != nil {
 			return q, nil, err
 		}
 	}
 	if q.Waiting+q.InProgress > 0 {
-		if err := l.all(ctx, l.env.QueueSubject(queue), last, keep); err != nil {
+		if err := l.all(ctx, l.env.QueueSubject(queue), 1, last, keep); err != nil {
 			return q, nil, err
 		}
 	}
@@ -343,10 +343,10 @@ func (l *Look) next(ctx context.Context, subj string, seq, last uint64) (*jetstr
 	return m, err
 }
 
-// all reads every message with a subject up to last, some at the same time
-// and so in no order.
-func (l *Look) all(ctx context.Context, subj string, last uint64, f func(*jetstream.RawStreamMsg)) error {
-	head, err := l.next(ctx, subj, 1, last)
+// all reads every message with a subject from first to last, some at the same
+// time and so in no order.
+func (l *Look) all(ctx context.Context, subj string, first, last uint64, f func(*jetstream.RawStreamMsg)) error {
+	head, err := l.next(ctx, subj, first, last)
 	if head == nil || err != nil {
 		return err
 	}
