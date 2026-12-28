@@ -60,6 +60,7 @@ missing. An `allow` whose condition is entirely false is dropped.
 | `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a top-level field, `request.auth.uid` or a top-level claim, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, or the start is not before its end), so the rule says no |
 | `request.resource.data.team == (request.auth != null ? request.auth.token.team : null)`, also in a function, and `c ? null : value` | only the side that `c` picks counts. A top-level field compared with a top-level claim, or with `null`, is compared by the enforcement point's encoding of both (`context.values`), so a missing field or claim is a no for `==` and `!=`, a null one equals `null`, and a claim of any type is no error |
 | `id == request.auth.uid + '-' + request.resource.data.code` (a part of the path compared by `==` or `!=` with up to eight texts, `request.auth.uid`, claims, parts of the path and top-level fields of the new document joined by `+`) | `context.params.id == context.values.v0`: the enforcement point joins the texts for each request. A part that is missing or not a text leaves the value out, so the rule says no |
+| `getAfter(...).data.order`, `existsAfter(...)` | `context.after.a0.data.order`, `context.after.a0.exists`: the Data API works out every write of the request (a single write, a batch or a transaction, masks and transforms done) before it asks about the first, and reads a document that the request doesn't write as `get` would |
 | functions and `let` | inlined at each call |
 
 Names with two leading and trailing underscores are reserved in Firestore,
@@ -105,8 +106,8 @@ so a translator change shows its effect in review.
 
 Files without a license that allows copying are measured but not included.
 The [next-firebase-course rules](https://github.com/fireship-io/next-firebase-course/blob/5a6baa6c9ca86dc8020abaad78123256f21dafbb/firestore.rules)
-translate 8 of 11 allow statements (73%). Its gaps are `getAfter()` and
-`existsAfter()`, which check that a batch writes two documents together.
+translate all 11 allow statements (100%), with `getAfter()` and `existsAfter()`
+checking that a batch writes two documents together.
 
 ## Not translated
 
@@ -114,11 +115,10 @@ These become false and are listed in the report:
 
 - `size()` of values other than document fields, documents and wildcards
   (those read `__sizes__` and `context.paramSizes`, which the enforcement
-  point fills in); string functions (`lower`, `split`, concatenation); regular expressions
+  point fills in); string functions (`lower`, `split`; concatenation only to compare with a part of the path); regular expressions
   beyond literal text, `.*` and a few optional characters (`https?`).
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
-- `getAfter()` and `existsAfter()`, which need the state after a batch.
 - `addedKeys()`, `removedKeys()` and `unchangedKeys()`. `changedKeys()` is
   read as `affectedKeys()` and reported as approximate.
 - `request.path`, `resource.__name__`, `request.query.orderBy`, map and list

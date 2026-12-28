@@ -30,6 +30,15 @@ type Op struct {
 	// Token is request.auth.token, the caller's claims, for the values the
 	// rules need worked out (ranges and joins of claims).
 	Token map[string]any
+	// After is the finished state of every document the request writes,
+	// by path (nil: deleted), for getAfter() and existsAfter(). A write's
+	// own document counts as Next when After leaves it out.
+	After map[string]map[string]any
+	// Read reads a stored document (nil: none) for getAfter() and
+	// existsAfter() of a document the request doesn't write. Without it
+	// only Old, for the request's own document, is known; other such
+	// rules say no.
+	Read func(path string) (map[string]any, error)
 }
 
 // Resolve picks the entity type for a document path: the most specific
@@ -108,8 +117,12 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 		Parents: []rules.Ref{{Type: "Collection", ID: segs[0]}}}
 	params := m.Params(op.Path)
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
-	if looks := m.lookups(ti, params, op); len(looks) > 0 {
+	looks, after := m.lookups(ti, params, op)
+	if len(looks) > 0 {
 		ctx["lookups"] = looks
+	}
+	if len(after) > 0 {
+		ctx["after"] = after
 	}
 	if vals := m.values(ti, params, op); len(vals) > 0 {
 		ctx["values"] = vals
@@ -133,7 +146,7 @@ func (m *Manifest) List(collection string, uid string) (string, map[string]any, 
 		}
 	}
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
-	if looks := m.lookups(ti, params, Op{UID: uid}); len(looks) > 0 {
+	if looks, _ := m.lookups(ti, params, Op{UID: uid}); len(looks) > 0 {
 		ctx["lookups"] = looks
 	}
 	if vals := m.values(ti, params, Op{UID: uid}); len(vals) > 0 {
@@ -142,8 +155,8 @@ func (m *Manifest) List(collection string, uid string) (string, map[string]any, 
 	return ti.Name, ctx, nil
 }
 
-func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) map[string]any {
-	out := map[string]any{}
+func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) (map[string]any, map[string]any) {
+	out, after := map[string]any{}, map[string]any{}
 	for _, name := range ti.Lookups {
 		var l *LookupInfo
 		for i := range m.Lookups {
@@ -163,11 +176,48 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) map[strin
 			}
 			segs = append(segs, s)
 		}
-		if len(segs) == len(l.Path) {
+		switch {
+		case len(segs) != len(l.Path):
+		case l.After:
+			if st, ok := m.afterState(strings.Join(segs, "/"), l.Type, op); ok {
+				after[name] = st
+			}
+		default:
 			out[name] = strings.Join(segs[1:], "/")
 		}
 	}
-	return out
+	return out, after
+}
+
+// afterState is {exists, data} of the document at path once the
+// request's writes are done; false when it can't be known.
+func (m *Manifest) afterState(path, typ string, op Op) (map[string]any, bool) {
+	doc, ok := op.After[path]
+	if !ok && path == strings.Trim(op.Path, "/") {
+		doc, ok = op.Next, op.Next != nil
+		if !ok && op.Read == nil {
+			doc, ok = op.Old, true
+		}
+	}
+	if !ok {
+		if op.Read == nil {
+			return nil, false
+		}
+		d, err := op.Read(path)
+		if err != nil {
+			return nil, false
+		}
+		doc = d
+	}
+	if doc == nil {
+		return map[string]any{"exists": false}, true
+	}
+	for i := range m.Types {
+		if m.Types[i].Name == typ {
+			return map[string]any{"exists": true, "data": shapeDoc(doc, &m.Types[i])}, true
+		}
+	}
+	return nil, false
 }
 
 // part finds the text of a lookup or value part, false when it is missing

@@ -202,6 +202,24 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	}
 
 	txID, at := event.NewID(), writeTime()
+	if a.Firestore != nil && a.Firestore.UsesAfter() {
+		// getAfter() and existsAfter() see the whole batch, whatever its
+		// order: work out every write before the rules see the first.
+		after := make(map[string]map[string]any, len(req.Writes))
+		for i, w := range req.Writes {
+			op, err := batchOp(w, expect[i])
+			if err != nil {
+				return CommitResult{}, err
+			}
+			op.latest, op.at, op.dry = latest, at, true
+			pw, err := a.prepare(ctx, p, w.Path, op)
+			if err != nil {
+				return CommitResult{}, fmt.Errorf("write %d (%s): %w", i, w.Path, err)
+			}
+			after[w.Path] = pw.next
+		}
+		ctx = withAfter(ctx, after)
+	}
 	pws := make([]prepared, len(req.Writes))
 	seqs := make([]uint64, len(req.Writes)) // API versions
 	var writes []commitlog.Write            // the writes that change something
