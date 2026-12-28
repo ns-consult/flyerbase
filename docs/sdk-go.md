@@ -210,6 +210,36 @@ error and sends nothing. `Data`, `Priority` (`"high"` or `"normal"`) and `TTL`,
 how long the message is worth delivering, are optional. The API takes whole
 seconds, so a `TTL` is rounded up to the next one; the longest is 28 days.
 
+A message can also have a picture, and replace an older one:
+
+```go
+id, err := db.SendMessage(ctx, flyerbase.Message{
+    Topic:       "match-12",
+    Title:       "2:1",
+    Body:        "Goal in the 78th minute",
+    Image:       "https://cdn.example.com/goals/78.png",
+    CollapseKey: "score-match-12",
+})
+```
+
+- `Image` is the full `https` address of a picture that the devices can load. The
+  message needs a `Title` or a `Body` beside it.
+- `CollapseKey` names what the message is about, in at most 64 bytes. If a newer
+  message with the same key comes while an older one still waits for a device that
+  is offline, the device gets only the newer one.
+
+`SendMessage` refuses any other address, a picture alone and a longer key, and
+sends nothing then. What the devices do with the two:
+
+| Device | `Image` | `CollapseKey` |
+|---|---|---|
+| Android | shows the picture in the notification | the newer message replaces one that still waits; one that is shown already stays |
+| Apple's devices | show the picture only if the app has a notification service extension that loads it from the `image` in the payload | the newer message replaces one that still waits, and one that is shown already |
+| Browsers | your service worker gets it as `notification.image` and passes it to `showNotification`; not every browser shows it | the newer message replaces one that still waits; one that is shown already stays, unless your service worker gives both the same `tag` |
+
+[How each push service gets them](messaging.md#web-push) is in the Messaging API's
+page.
+
 `SendMessage` returns once the [Messaging API](messaging.md) has accepted the
 message, and the devices get it after that. `WaitForMessage` returns once the
 API is through with every device, and `MessageStatus` returns at once with how
