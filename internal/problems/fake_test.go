@@ -89,6 +89,10 @@ func noteGo(t *testing.T) (name string, said func() []string) {
 		for line := range strings.Lines(string(b)) {
 			line = strings.TrimSpace(line)
 			if _, only, ok := strings.Cut(line, " -run "); ok {
+				if which, rest, fails := strings.Cut(only, " -overlay "); fails {
+					_, pkgs, _ := strings.Cut(rest, " ")
+					only = which + " " + pkgs + " made to fail"
+				}
 				out = append(out, only)
 			} else if strings.HasPrefix(line, "test ") {
 				what := "all tests"

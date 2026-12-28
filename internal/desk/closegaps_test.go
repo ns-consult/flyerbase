@@ -48,6 +48,7 @@ func TestRulingClosesGaps(t *testing.T) {
 		{"it brings a program", 2, []version{one, two, {model: claude, earlier: "d a e", brings: "calc/helper.go"}}, RulesRewrite, 2, true},
 		{"nor does anybody attack the one after a blocked one", 2, []version{one, two, {model: claude, earlier: "d a e", finding: problems.FindFlaky}, {model: claude, earlier: "d a e"}}, RulesLock, 2, true},
 		{"one attack is the last", 1, []version{one}, RulesRewrite, 1, false},
+		{"its card leaves out the other tests", 1, []version{with(one, func(v *version) { v.without = true })}, RulesRewrite, 1, false},
 		{"the version after one attack", 1, []version{one, {model: claude, earlier: "a b c"}}, RulesLock, 1, true},
 		{"an attack that doesn't count", 1, []version{{model: claude, attacks: []attack{{codex, "a! b"}}}, {model: claude}}, "", 0, false},
 		{"one that came all the same", 1, []version{one, two}, RulesRewrite, 2, false},

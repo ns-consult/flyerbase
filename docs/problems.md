@@ -953,6 +953,12 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   changes that come in together, as at the end of a round, don't all wait for one
   another. Two hand-ins for one task do: what comes of the first may be all that the
   task needs.
+- **What it knows about the repository's own tests it doesn't find out again.** A package
+  may have hundreds of them that take minutes, and a dozen specs in a row may be about the
+  same package. Whether a test can be made to fail as its last step is up to how it is
+  written. So once all tests of the same packages came out the same that way, in a spec
+  check or for a hand-in that passed, a spec check has only the spec's own run so. The others
+  run on the base as they are, and if one of them fails then, all run once more all the same.
 - **The test binary still reports its own results.** The
   [rerun gate](#the-gates) catches a hand-in that writes them, unless its
   code finds out in the second run that the tests were changed, and how. That
@@ -1182,7 +1188,8 @@ hand-in:
   and then by themselves;
 - all tests run once more with each made to fail, as the [rerun gate](#the-gates)
   does, and have to come out the same: no hand-in could pass a test that comes out
-  another way then;
+  another way then. [The platform's checker](#the-platforms-checker) leaves out what it
+  knows already;
 - every other test in the tested packages has to pass, so a hand-in can
   keep it passing. A package with must-pass tests may fail to build or stop
   early on the base, since its locked tests can need the change the task
@@ -1210,10 +1217,12 @@ writer](#locks-without-a-person) as soon as one fake gets past them, the platfor
 checker goes a shorter way. It has one fake at a time meet all tests, and the others
 only the must-pass tests meanwhile. Once one got past everything, the version goes back
 whatever the others do, so none of them has to meet all tests any more. The card says of
-each that got past the must-pass tests that no other test ran on it. In a package whose
-tests take minutes that is most of what such a card takes. A version that the rules may
-lock all the same, since it closes what the last attack found, still has each fake meet
-all tests.
+each that got past the must-pass tests that no other test ran on it. On the base only the
+spec's own tests run then, and if no fake gets past everything, all of them after all. A
+card without the others says so, and nobody can lock by it, not by accepting its fakes
+either. In a package whose tests take minutes that is most of what such a card takes. A
+version that the rules may lock all the same, since it closes what the last attack found,
+still has each fake meet all tests, and all of them run on the base.
 
 A fake that only tests outside `mustPass` catch, or that has some of them skip,
 is pointed out too, since the task's own tests missed it. So is one that shows

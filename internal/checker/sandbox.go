@@ -97,8 +97,10 @@ type request struct {
 	SkipAnyway []problems.PackageTests `json:"skipAnyway,omitempty"`
 	// MustsOnly has the fake phase stop after the must-pass tests.
 	MustsOnly bool `json:"mustsOnly,omitempty"`
-	// Runs is how many times the spec phase runs the tests on the base.
-	Runs int `json:"runs,omitempty"`
+	// Runs is how many times the spec phase runs the tests on the base, and Others what
+	// the ones besides the spec's own do in those runs.
+	Runs   int                 `json:"runs,omitempty"`
+	Others problems.OtherTests `json:"others,omitempty"`
 }
 
 // response is what a check executor answers.
@@ -250,7 +252,7 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 		}
 	}
 	if v.Passed {
-		s.usual.are(j.Spec, v.Skipped)
+		s.usual.are(j.Spec, v.Skipped, true)
 	}
 	out := Result{Verdict: v}
 	if j.Holdout != nil && v.Passed {
@@ -422,6 +424,13 @@ type oneIsEnough struct {
 	got atomic.Bool
 }
 
+func (j SpecJob) one() *oneIsEnough {
+	if !j.OneIsEnough {
+		return nil
+	}
+	return &oneIsEnough{}
+}
+
 // try has run check a fake with the must-pass tests only, and with all tests if those don't
 // catch it and none got past all of them so far. One at a time does that. The first one
 // begins with it, since most often there is one, and that takes longest.
@@ -510,37 +519,63 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 	b.built, through = s.build(ctx, j.Spec, b, len(fakes))
 	defer through()
 	b.skips = &skips{}
+	// One that goes back to its writer whatever else its card says has no use for the
+	// packages' other tests, which take the longest.
+	others := s.usual.others(j.Spec)
+	in.Others = others
+	one := j.one()
+	if one != nil && len(fakes) > 0 {
+		in.Others = problems.OthersNever
+	}
 	var card *problems.Card
 	base := func(ctx context.Context) error {
 		// The tests run once more, made to fail, and again so if only one that isn't the
 		// spec's went wrong then. All of that can come twice: packages that don't build with
 		// the locked tests run without them too.
-		res, err := s.call(ctx, 2*time.Duration(runs+2)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b, nil)
+		res, err := s.call(ctx, 2*time.Duration(runs+2)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs, Others: in.Others}, b, nil)
 		if err != nil {
 			return err
 		}
-		card = res.Card
-		s.usual.are(j.Spec, res.Skips)
+		if card = res.Card; in.Others != problems.OthersNever {
+			s.usual.are(j.Spec, res.Skips, in.Others == problems.OthersTwice && steady(card))
+		}
 		return nil
 	}
 	after := b
 	after.turn++
-	tries, verdicts := s.tries(j, after, fakes)
+	tries, verdicts := s.tries(j, after, fakes, one)
+	between := func() {
+		if j.Between != nil && j.Between() {
+			tell()
+		}
+	}
 	all := append([]func(context.Context) error{base}, tries...)
-	if j.Between != nil {
-		for i, run := range all {
-			all[i] = func(ctx context.Context) error {
-				if j.Between() {
-					tell()
-				}
-				return run(ctx)
-			}
+	for i, run := range all {
+		all[i] = func(ctx context.Context) error {
+			between()
+			return run(ctx)
 		}
 	}
 	if err := each(ctx, s.together(len(all)), all, func(n int) { done.Store(int32(n)); tell() }); err != nil {
 		return nil, err
 	}
+	if in.Others == problems.OthersNever && !one.got.Load() {
+		// It doesn't go back after all, and may be locked by what its card says.
+		in.Others = others
+		between()
+		if err := base(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return problems.Checker{Git: s.Git}.FinishCard(ctx, in, card, verdicts)
+}
+
+// steady says that nothing on a spec's card is wrong with how its tests came out on the base
+// each time, and with each made to fail.
+func steady(card *problems.Card) bool {
+	return !slices.ContainsFunc(card.Findings, func(f problems.Finding) bool {
+		return f.Kind == problems.FindRerunDiffers || f.Kind == problems.FindFlaky || f.Kind == problems.FindBaseFails
+	})
 }
 
 // TryFakes implements FakeRunner: each fake goes through the gates in a
@@ -557,7 +592,7 @@ func (s *Sandbox) TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict,
 	var through func()
 	b.built, through = s.build(ctx, j.Spec, b, len(fakes))
 	defer through()
-	tries, verdicts := s.tries(j, b, fakes)
+	tries, verdicts := s.tries(j, b, fakes, j.one())
 	if err := each(ctx, s.together(len(tries)), tries, func(int) {}); err != nil {
 		return nil, err
 	}
@@ -618,14 +653,10 @@ func (s *Sandbox) specBase(ctx context.Context, j SpecJob) (specBase, error) {
 }
 
 // tries has each fake go through the gates in pods of its own, and the verdicts are there
-// once all of them are done.
-func (s *Sandbox) tries(j SpecJob, b specBase, fakes []problems.Fake) (tries []func(context.Context) error, verdicts []*problems.Verdict) {
+// once all of them are done. one is what j.one made.
+func (s *Sandbox) tries(j SpecJob, b specBase, fakes []problems.Fake, one *oneIsEnough) (tries []func(context.Context) error, verdicts []*problems.Verdict) {
 	verdicts = make([]*problems.Verdict, len(fakes))
 	bases := fakeBases{git: s.Git, repo: j.Repo, base: b}
-	var one *oneIsEnough
-	if j.OneIsEnough {
-		one = &oneIsEnough{}
-	}
 	for i, fk := range fakes {
 		tries = append(tries, func(ctx context.Context) error {
 			on, err := bases.of(ctx, fk.Patch)

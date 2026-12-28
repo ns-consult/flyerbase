@@ -389,6 +389,7 @@ type version struct {
 	attacks []attack
 	earlier string // the fakes of an earlier version's attacks that its card has
 	finding string // one that blocks the lock and isn't a fake
+	without bool   // the packages' other tests, on its card
 	brings  string // a locked file besides its test
 	locked  bool
 	wrong   bool // an agent that had it called it so
@@ -451,6 +452,9 @@ func boardOf(t *testing.T, versions []version) (*board, dataapi.Doc) {
 		if v.finding != "" {
 			body.Lockable = false
 			body.Findings = append(body.Findings, problems.Finding{Kind: v.finding, Blocks: true})
+		}
+		if v.without {
+			body.Lockable, body.Others = false, problems.OthersNever
 		}
 		path, data, err := CardDoc(body, id, at)
 		if err != nil {

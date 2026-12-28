@@ -277,8 +277,12 @@ func CardDoc(c problems.Card, spec string, now time.Time) (string, map[string]an
 }
 
 // patches are the hashes of the fakes a locker of a card may accept. Two
-// lock assistants can write the same one.
+// lock assistants can write the same one. There are none on a card that leaves out what
+// the packages' other tests do: nobody may lock by what it says.
 func patches(c problems.Card) []string {
+	if c.Others == problems.OthersNever {
+		return nil
+	}
 	var out []string
 	for _, f := range c.Acceptable() {
 		out = append(out, f.Patch)
