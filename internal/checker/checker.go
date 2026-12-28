@@ -125,6 +125,9 @@ type Worker struct {
 	// CardsAtOnce is how many specs Run has checked at the same time, with Beside: 1 by
 	// default. Specs has to be able to do as many.
 	CardsAtOnce int
+	// HandinsAtOnce is how many hand-ins Run checks at the same time, with Beside: 1 by
+	// default. Runner has to be able to do as many.
+	HandinsAtOnce int
 	// Watch is how often Cards looks at the spec it is checking again, to
 	// stop once nobody waits for its card: half a minute by default.
 	Watch time.Duration
@@ -137,10 +140,9 @@ type Worker struct {
 	mu    sync.Mutex
 	later map[string]retry
 
-	// choice is held by whoever looks for the next spec that waits for its card, and carding
-	// has those that a card is being made for, by path.
-	choice  sync.Mutex
-	carding map[string]bool
+	// carding are the specs that a card is being made for, by path, and handing the tasks
+	// that a hand-in is being checked for.
+	carding, handing taken
 
 	// tells is held by whoever writes to a live feed what the checker is on, and on has
 	// that: what it told of last comes last.
@@ -164,6 +166,36 @@ type retry struct {
 	failures int
 }
 
+// taken is what somebody is on, such as the specs that cards are being made for. So no two
+// of those who look for the next one at the same time find the same.
+type taken struct {
+	mu    sync.Mutex // held by whoever looks
+	names map[string]bool
+}
+
+// next has find look for the next one, given the names of those that somebody is on. The one
+// that it finds is the caller's until that calls through, which is nil if there is none: then
+// find's name for it is empty.
+func (t *taken) next(find func(taken map[string]bool) (name string, err error)) (through func(), err error) {
+	// Whoever is through with one has seen what came of it, so nobody finds that here both
+	// still to be done and free to be taken.
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	name, err := find(t.names)
+	if err != nil || name == "" {
+		return nil, err
+	}
+	if t.names == nil {
+		t.names = map[string]bool{}
+	}
+	t.names[name] = true
+	return func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		delete(t.names, name)
+	}, nil
+}
+
 // Once checks every hand-in that has no verdict yet, oldest first, and
 // returns how many verdicts it recorded. A hand-in whose check couldn't
 // run is logged and tried again later; the error is the first problem
@@ -178,22 +210,23 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 
 // handins is Once at a moment when the checker may be on something, and also says how
 // many it tried. It calls first before each of them. After ctx's end it takes no other,
-// and has up to grace for the one it is on.
+// and has up to grace for the one it is on. Of several beside each other, each checks
+// other hand-ins (nextHandin).
 func (w *Worker) handins(ctx context.Context, grace time.Duration, first func()) (tried, recorded int, err error) {
 	work, cancel := drain.Context(ctx, grace)
 	defer cancel()
 	for _, p := range w.Problems {
-		todo, err := w.pending(ctx, p)
-		if err != nil {
-			return tried, recorded, fmt.Errorf("problem %s: %w", p, err)
-		}
-		for _, h := range todo {
-			if ctx.Err() != nil {
-				return tried, recorded, ctx.Err()
+		// None is checked twice in a pass, even if its verdict doesn't show.
+		was := map[string]bool{}
+		for {
+			h, through, err := w.nextHandin(ctx, p, was)
+			if err != nil {
+				return tried, recorded, fmt.Errorf("problem %s: %w", p, err)
 			}
-			if !w.due(h.Path) {
-				continue
+			if through == nil {
+				break
 			}
+			was[h.Path] = true
 			first()
 			tried++
 			w.log().InfoContext(ctx, "checking a hand-in", "handin", h.Path, "task", str(h.Data, "task"))
@@ -210,9 +243,30 @@ func (w *Worker) handins(ctx context.Context, grace time.Duration, first func())
 			default:
 				w.done(h.Path)
 			}
+			through()
 		}
 	}
 	return tried, recorded, nil
+}
+
+// nextHandin finds the oldest hand-in of a problem that has no verdict yet, but for those
+// that were tried, and those for a task that somebody checks one for right now: what comes
+// of that may be all that the task needs. It is the caller's until that calls through, which
+// is nil if there is none.
+func (w *Worker) nextHandin(ctx context.Context, problem string, tried map[string]bool) (h dataapi.Doc, through func(), err error) {
+	through, err = w.handing.next(func(taken map[string]bool) (string, error) {
+		todo, err := w.pending(ctx, problem)
+		if err != nil {
+			return "", err
+		}
+		i := slices.IndexFunc(todo, func(h dataapi.Doc) bool { return !tried[h.Path] && !taken[str(h.Data, "task")] && w.due(h.Path) })
+		if i < 0 {
+			return "", nil
+		}
+		h = todo[i]
+		return str(h.Data, "task"), nil
+	})
+	return h, through, err
 }
 
 // Run checks hand-ins, marks the tasks whose work has merged and writes the
@@ -230,7 +284,7 @@ func (w *Worker) handins(ctx context.Context, grace time.Duration, first func())
 //
 // With Beside none of these waits for another: cards are made, hand-ins and objections
 // are checked, and the branches are looked at, all beside one another. So are as many
-// cards as CardsAtOnce says.
+// cards as CardsAtOnce says, and as many hand-ins as HandinsAtOnce does.
 //
 // If it is on a card when ctx ends, it goes on with all of these until that is
 // done: the checker that comes after it waits for that long.
@@ -250,25 +304,19 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 			}
 		}
 	}
-	handins := func(ctx context.Context, grace time.Duration) bool {
-		look := func() { marks(ctx) }
-		if w.Beside {
-			look = func() {} // beside does that
-		}
-		tried, recorded, err := w.handins(ctx, grace, look)
+	handins := func(ctx context.Context, grace time.Duration, first func()) bool {
+		tried, recorded, err := w.handins(ctx, grace, first)
 		if err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", recorded)
 		}
-		look()
 		return tried > 0
 	}
-	between := func(ctx context.Context, grace time.Duration) bool {
-		was := handins(ctx, grace)
-		tried, written, err := w.objections(ctx, grace, handins)
+	objections := func(ctx context.Context, grace time.Duration, between func(context.Context, time.Duration) bool) bool {
+		tried, written, err := w.objections(ctx, grace, between)
 		if err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "trying tests on the changes that they are against", "err", err, "written", written)
 		}
-		return was || tried > 0
+		return tried > 0
 	}
 	idle := func(ctx context.Context) {
 		for _, p := range w.Problems {
@@ -281,10 +329,24 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 		}
 	}
 	if w.Beside {
-		w.beside(ctx, every, func() { cards(nothingBetween) },
+		others := []func(context.Context, time.Duration){
 			func(ctx context.Context, _ time.Duration) { idle(ctx); marks(ctx) },
-			func(ctx context.Context, grace time.Duration) { between(ctx, grace) })
+			func(ctx context.Context, grace time.Duration) { objections(ctx, grace, nothingBetween) },
+		}
+		for range max(1, w.HandinsAtOnce) {
+			others = append(others, func(ctx context.Context, grace time.Duration) { handins(ctx, grace, func() {}) })
+		}
+		w.beside(ctx, every, func() { cards(nothingBetween) }, others...)
 		return
+	}
+	marked := func(ctx context.Context, grace time.Duration) bool {
+		was := handins(ctx, grace, func() { marks(ctx) })
+		marks(ctx)
+		return was
+	}
+	between := func(ctx context.Context, grace time.Duration) bool {
+		was := marked(ctx, grace)
+		return objections(ctx, grace, marked) || was
 	}
 	for {
 		idle(ctx)
@@ -398,31 +460,22 @@ func (w *Worker) cards(ctx context.Context, between func(ctx context.Context, gr
 // that were tried and those that somebody makes one for right now. It is the caller's until
 // that calls through, which is nil if there is none.
 func (w *Worker) nextCard(ctx context.Context, problem string, tried map[string]bool) (cw desk.CardWait, through func(), err error) {
-	// Whoever is through with one has seen its card, so nobody finds that spec here both
-	// waiting for it still and free to be taken.
-	w.choice.Lock()
-	defer w.choice.Unlock()
-	waits, err := (&desk.Desk{Data: w.Data}).WaitingForCards(ctx, problem)
-	if err != nil {
-		return desk.CardWait{}, nil, err
-	}
-	i := slices.IndexFunc(waits, func(cw desk.CardWait) bool {
-		// Those of tests against a change go with the hand-ins (objections).
-		return !tried[cw.Spec.Path] && !w.carding[cw.Spec.Path] && w.due(cw.Spec.Path) && (cw.Against == nil || !w.Beside)
+	through, err = w.carding.next(func(taken map[string]bool) (string, error) {
+		waits, err := (&desk.Desk{Data: w.Data}).WaitingForCards(ctx, problem)
+		if err != nil {
+			return "", err
+		}
+		i := slices.IndexFunc(waits, func(cw desk.CardWait) bool {
+			// Those of tests against a change go beside them (objections).
+			return !tried[cw.Spec.Path] && !taken[cw.Spec.Path] && w.due(cw.Spec.Path) && (cw.Against == nil || !w.Beside)
+		})
+		if i < 0 {
+			return "", nil
+		}
+		cw = waits[i]
+		return cw.Spec.Path, nil
 	})
-	if i < 0 {
-		return desk.CardWait{}, nil, nil
-	}
-	spec := waits[i].Spec.Path
-	if w.carding == nil {
-		w.carding = map[string]bool{}
-	}
-	w.carding[spec] = true
-	return waits[i], func() {
-		w.choice.Lock()
-		defer w.choice.Unlock()
-		delete(w.carding, spec)
-	}, nil
+	return cw, through, err
 }
 
 // objections writes the cards that don't wait for the others, and says how many it

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/problems"
@@ -364,6 +365,53 @@ func TestExecErrors(t *testing.T) {
 	}
 	if status, res := post(t, &Exec{Dir: dir}, body); status != http.StatusOK || res.Verdict == nil || !res.Verdict.Passed {
 		t.Errorf("with no TMPDIR: %d %+v", status, res)
+	}
+}
+
+// Checks on the same base share its pack, also those that begin at the same time. One that
+// can't be made takes nothing away.
+func TestPacksShared(t *testing.T) {
+	ctx, remote := t.Context(), newRemote(t, map[int]string{1: rightDouble})
+	base, other := git(t, remote, "rev-parse", "main"), git(t, remote, "rev-parse", "refs/pull/1/head")
+	var p packs
+	got := make([][]byte, 4)
+	var all sync.WaitGroup
+	for i := range got {
+		all.Go(func() {
+			var err error
+			if got[i], err = p.of(ctx, "git", remote, base); err != nil || len(got[i]) == 0 {
+				t.Errorf("a pack of %d bytes, %v", len(got[i]), err)
+			}
+		})
+	}
+	all.Wait()
+	if t.Failed() {
+		return
+	}
+	if _, err := p.of(ctx, "git", remote, strings.Repeat("d", 40)); err == nil {
+		t.Error("a commit that isn't there packed")
+	}
+	last, err := p.of(ctx, "git", remote, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pack := range got {
+		if &pack[0] != &last[0] {
+			t.Error("the same base was packed twice")
+		}
+	}
+	for i, commit := range []string{other, base} {
+		pack, err := p.of(ctx, "git", remote, commit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "base.pack"), pack, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := unpackBase(ctx, "git", filepath.Join(dir, "repo"), filepath.Join(dir, "base.pack"), commit); err != nil {
+			t.Errorf("pack %d isn't of its commit: %v", i, err)
+		}
 	}
 }
 

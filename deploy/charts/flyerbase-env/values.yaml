@@ -437,7 +437,8 @@ checker:
   warmPool: 0
   # How many pods may be at work at the same time, for all checks together. With
   # more than one, a lock card comes sooner, and hand-ins and cards don't wait for
-  # one another. From four on, one card for every two of them is made at a time.
+  # one another. From four on, one card is made and one hand-in checked at a time
+  # for every two of them.
   # They need nodes with room for as many, such as a pool that grows.
   atOnce: 1
   # How long to wait for a pod: a new node may have to start first, and then
