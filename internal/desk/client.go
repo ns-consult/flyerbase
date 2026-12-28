@@ -190,12 +190,12 @@ func (c Client) do(ctx context.Context, method, path string, in, out any) error 
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return err
+		return noAnswer(ctx, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
-		return err
+		return noAnswer(ctx, err)
 	}
 	if resp.StatusCode >= 300 {
 		var e struct {
@@ -213,6 +213,14 @@ func (c Client) do(ctx context.Context, method, path string, in, out any) error 
 		return nil
 	}
 	return json.Unmarshal(b, out)
+}
+
+// noAnswer is the error of a call that the Data API didn't answer, unless the caller gave up.
+func noAnswer(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errAway, err)
 }
 
 func escapePath(p string) string {

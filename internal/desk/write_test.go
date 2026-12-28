@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/problems"
 )
@@ -1045,7 +1047,10 @@ func TestMCPWriteWithoutABrief(t *testing.T) {
 	srv := httptest.NewServer((&Server{Desk: w.desk, DataURL: down.URL, Auth: caller.Authenticator{TrustPayloadHeader: true}, Version: "test"}).Handler())
 	t.Cleanup(srv.Close)
 	claims := oliviasClaude.claims()
-	refused(t, connect(t, srv.URL, &claims), ToolWriteNext, WriteIn{Problem: "auto"}, "it is back on the desk, so ask again")
+	_, err := connect(t, srv.URL, &claims).CallTool(context.Background(), &mcp.CallToolParams{Name: ToolWriteNext, Arguments: WriteIn{Problem: "auto"}})
+	if err == nil || !strings.Contains(err.Error(), "it is back on the desk, so ask again") {
+		t.Fatalf("%v, want an error that says that the task is back", err)
+	}
 	docs := w.waitFor(w.desk.Data, "releases", "task", "a1", 1)
 	if r := releaseOf(docs[0]); r.For != ForTests || r.Why != WhyOther || !strings.HasPrefix(r.Note, "the desk couldn't give out the brief: ") {
 		t.Fatalf("release %+v", r)

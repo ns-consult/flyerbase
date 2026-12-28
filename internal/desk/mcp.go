@@ -515,6 +515,7 @@ func (s *Server) instructions(people bool) string {
 
 func (s *Server) mcpServer(people bool) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "flyerbase-desk", Version: s.Version}, &mcp.ServerOptions{Instructions: s.instructions(people)})
+	srv.AddReceivingMiddleware(notWhileAway)
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolProblems, Annotations: ro,
 		Description: "List the shared problems you can see, and whether you may take their tasks. Needs no sign-in for public problems."},
