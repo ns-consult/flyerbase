@@ -91,7 +91,7 @@ function waitingPart() {
 // goToAsked takes the reader to the change that the address names, once.
 function goToAsked() {
   const id = decodeURIComponent(location.hash.slice(1));
-  if (!id.startsWith("look-") || id === wentTo) return;
+  if (!/^(look|change)-/.test(id) || id === wentTo) return;
   const card = document.getElementById(id);
   if (card) { wentTo = id; card.scrollIntoView({ block: "start" }); }
 }
