@@ -17,6 +17,10 @@ data:
       purpose:
       - shared-problems
       sensitivity: internal
+    demoAnswers:
+      purpose:
+      - shared-problems
+      sensitivity: internal
     feeds:
       purpose:
       - shared-problems
@@ -162,6 +166,20 @@ data:
           "fields": [
             {
               "fieldPath": "spec",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "demoAnswers",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
               "order": "ASCENDING"
             },
             {
@@ -503,6 +521,7 @@ data:
     attacks: Attack
     branches: Branch
     cards: Card
+    demoAnswers: DemoAnswer
     feeds: Feed
     handins: Handin
     holders: Holder
@@ -1168,6 +1187,78 @@ rules:
       when {
         resource.problem has visibility && resource.problem.visibility == "public"
       };
+    demo-answers.cedar: |
+      // Answers to demos: what a problem's owner says about the demo of a change on the branch
+      // that the problem's work collects on (issue #1094), that it is what they meant or what is
+      // missing. It approves no release. The newest record of a hand-in counts, and nobody
+      // changes what was said. Where the change is to be fixed first, a rejection is written in
+      // the same commit (rejections.cedar).
+
+      @id("demo-answer-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is DemoAnswer
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
+      };
+
+      @id("agent-read-demo-answer")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is DemoAnswer
+      )
+      when {
+        principal.scopes.containsAny(["problems:read", "desk"]) &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      // Only the owner, in their own name, for a hand-in that passed.
+      @id("demo-answer-create")
+      permit (
+        principal is User,
+        action == Action::"create",
+        resource is DemoAnswer
+      )
+      when {
+        resource.by == principal &&
+        (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal))) &&
+        resource.problem has branch &&
+        resource.handin.problem == resource.problem &&
+        resource.handin.task == resource.task &&
+        resource.handin has verified && resource.handin.verified &&
+        (if resource.fits then !(resource has follows) else resource has follows) &&
+        resource.task.status != "closed" && !(resource.task has released)
+      };
+
+      // Only a person knows what they meant, so no agent says it, not even one acting for the
+      // owner.
+      @id("demo-answer-people-only")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is DemoAnswer
+      )
+      unless { principal is User };
+
+      @id("demo-answer-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is DemoAnswer
+      );
+
+      // Anyone sees what was said on a public problem, as they see what passed.
+      @id("public-read-demo-answer")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is DemoAnswer
+      )
+      when { resource.problem has visibility && resource.problem.visibility == "public" };
     feeds.cedar: |
       // Feeds: where each of a problem's tasks stands, what each of its agents does
       // and when somebody last wrote on its board, in one document per problem that
@@ -2276,7 +2367,7 @@ rules:
         (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
       };
 
-      // The problem's owner and its lockers turn a hand-in down, in their own
+      // The problem's owners and its lockers turn a hand-in down, in their own
       // name. It passed the checker, and its task isn't done yet: work that has
       // merged is taken back by reverting it. Where the problem's work collects on a
       // branch of its own, they can until a release took it from there.
@@ -2289,7 +2380,8 @@ rules:
       when {
         resource has by && resource.by == principal && !(resource has commit) &&
         !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) &&
-        (resource.problem.owner == principal || resource.problem.lockers.contains(principal)) &&
+        (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal)) ||
+         resource.problem.lockers.contains(principal)) &&
         resource.handin.problem == resource.problem &&
         resource.handin.task == resource.task &&
         resource.handin.specHash == resource.specHash &&
@@ -2623,6 +2715,15 @@ rules:
 
       entity Collection;
 
+      entity DemoAnswer in Collection {
+        by: User,
+        fits: Bool,
+        follows?: String,
+        handin: Handin,
+        problem: Problem,
+        task: Task
+      };
+
       entity Device {
         owner?: User
       };
@@ -2857,25 +2958,25 @@ rules:
 
       action create appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action delete appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action get appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action list appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
@@ -2917,7 +3018,7 @@ rules:
 
       action update appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 

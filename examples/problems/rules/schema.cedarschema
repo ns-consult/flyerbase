@@ -281,6 +281,16 @@ entity ReleaseApproval in [Collection] = {
   commit?: String,             // the main branch's commit that took the release back
 };
 
+// demoAnswers/{handin}-{nanos}: what a problem's owner says about the demo of a change.
+entity DemoAnswer in [Collection] = {
+  problem: Problem,
+  task: Task,
+  handin: Handin,
+  fits: Bool,
+  follows?: String,            // fix or next, if it doesn't fit
+  by: User,
+};
+
 // admissions/{handin}: the yes of a problem's owner to a member's change on the branch
 // that the problem's work collects on.
 entity Admission in [Collection] = {
@@ -362,6 +372,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, Admission, Reading, Opinion, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
   context: RequestContext,
 };

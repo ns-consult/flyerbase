@@ -251,6 +251,10 @@ func (b WriterBrief) Render() string {
 		}
 		fmt.Fprintf(&w, "- %s: %s\n", r.Patch, indent(r.Reason))
 	}
+	if slices.ContainsFunc(b.Rejected, func(r TurnedDown) bool { return r.By != "" }) {
+		w.WriteString("A person turned one of them down, so the next version has to ask for what they say. Run it with that change,\n" +
+			"and say in what you publish which tests fail with it: the same fault passes again otherwise.\n")
+	}
 	if b.Spec == "" {
 		fmt.Fprintf(&w, "\nSpec file to fill in (%s):\n%s", SpecFile, b.Body)
 		return fenced("tests-brief", w.String())

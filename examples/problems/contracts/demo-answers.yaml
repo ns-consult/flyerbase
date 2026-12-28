@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: demo-answers }
+spec:
+  owner: problems
+  schema: { ref: schemas/demo-answers.schema.json, compatibility: backward }
+  storage:
+    collection: demoAnswers
+    entityType: DemoAnswer
+    indexes:
+      - [problem, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/demo-answers.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

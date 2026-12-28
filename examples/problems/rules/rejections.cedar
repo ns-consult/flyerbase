@@ -29,7 +29,7 @@ when {
   (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
 };
 
-// The problem's owner and its lockers turn a hand-in down, in their own
+// The problem's owners and its lockers turn a hand-in down, in their own
 // name. It passed the checker, and its task isn't done yet: work that has
 // merged is taken back by reverting it. Where the problem's work collects on a
 // branch of its own, they can until a release took it from there.
@@ -42,7 +42,8 @@ permit (
 when {
   resource has by && resource.by == principal && !(resource has commit) &&
   !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) &&
-  (resource.problem.owner == principal || resource.problem.lockers.contains(principal)) &&
+  (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal)) ||
+   resource.problem.lockers.contains(principal)) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&

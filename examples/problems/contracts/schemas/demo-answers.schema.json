@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "handin",
+    "fits",
+    "by",
+    "createdAt"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "handin": {
+      "type": "string",
+      "description": "The change whose demo it is about: a hand-in that passed its check and is on the problem's branch."
+    },
+    "fits": {
+      "type": "boolean",
+      "description": "Whether the change is what the person meant. The newest record of a hand-in counts."
+    },
+    "says": {
+      "type": "string",
+      "description": "What is missing or different, if it isn't quite what they meant.",
+      "maxLength": 1000
+    },
+    "follows": {
+      "type": "string",
+      "description": "What follows from that: the change is turned down and its tests are written again (fix), or it stays and what is missing is an item of its own (next).",
+      "enum": [
+        "fix",
+        "next"
+      ]
+    },
+    "item": {
+      "type": "string",
+      "description": "The task that was added for what is missing."
+    },
+    "by": {
+      "type": "string",
+      "description": "The person who said it."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

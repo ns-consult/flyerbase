@@ -149,8 +149,8 @@ function demoLine(c) {
 
 // demosBox is the way to all the demos, for whoever would rather watch than read.
 function demosBox() {
-  const list = got.changes.filter((c) => isNew(c) && c.demo), n = list.length;
-  return n ? el("section", { class: "card request" }, el("a", { class: "btn pri", href: demoHref(), text: n === 1 ? "Watch what is new" : `Watch what is new, ${n} short demos` }),
+  const n = got.changes.filter(isNew).length, shows = got.changes.some((c) => isNew(c) && c.demo);
+  return shows ? el("section", { class: "card request" }, el("a", { class: "btn pri", href: demoHref(), text: n === 1 ? "Watch what is new" : `Watch what is new, ${n} changes` }),
     el("span", { class: "muted", text: "Each shows what it was like before and what it is like now." + (got.canAnswer ? " Say of each whether that is what you meant." : "") })) : null;
 }
 

@@ -792,7 +792,7 @@ func TestWriterBriefOnABranch(t *testing.T) {
 	}
 	for _, want := range []string{
 		"\nBranch: beta. Write the tests against its newest commit: it has what passed on this problem so far, ahead of the main branch\n",
-		"): spec_seems_wrong: TestDouble can't fail\nChanges that passed the locked tests, and don't count any more:\n- " + seven + ": it only suits the tests\n\nSpec file of version s-t1 (task.yaml):\n",
+		"): spec_seems_wrong: TestDouble can't fail\nChanges that passed the locked tests, and don't count any more:\n- " + seven + ": it only suits the tests\nA person turned one of them down, so the next version has to ask for what they say. Run it with that change,\nand say in what you publish which tests fail with it: the same fault passes again otherwise.\n\nSpec file of version s-t1 (task.yaml):\n",
 	} {
 		if !strings.Contains(out.Brief, want) {
 			t.Fatalf("the brief lacks\n%s\nin\n%s", want, out.Brief)
