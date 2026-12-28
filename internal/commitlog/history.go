@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -38,6 +39,92 @@ func (l *Log) Next(ctx context.Context, path string, seq uint64) (ev *event.Even
 	}
 	e.Sequence = FormatSeq(m.Sequence)
 	return &e, m.Sequence, true, nil
+}
+
+// Stored is one stored event of a document, and what the log says about the
+// one before it.
+type Stored struct {
+	Event *event.Event
+	Seq   uint64
+	// After is the sequence of the document's event before this one, or 0 if
+	// it had none. AfterKnown is false if the write didn't say.
+	After      uint64
+	AfterKnown bool
+}
+
+// NextStored is Next, and also returns which event of the document came
+// before. The log still says so when compaction has removed that one, as
+// each write states the version that it changes.
+func (l *Log) NextStored(ctx context.Context, path string, seq uint64) (st Stored, found bool, err error) {
+	subj, err := l.names().Document(path)
+	if err != nil {
+		return Stored{}, false, err
+	}
+	return l.stored(ctx, map[string]any{"seq": max(seq, 1), "next_by_subj": subj})
+}
+
+// stored reads one message. found is false if there is none.
+func (l *Log) stored(ctx context.Context, q map[string]any) (st Stored, found bool, err error) {
+	m, err := l.msgFromLeader(ctx, q)
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return Stored{}, false, nil
+	}
+	if err != nil {
+		return Stored{}, false, err
+	}
+	var e event.Event
+	if err := json.Unmarshal(m.Data, &e); err != nil {
+		return Stored{}, false, fmt.Errorf("the message at sequence %d of %s is no event: %w", m.Sequence, l.names().Stream(), err)
+	}
+	st = Stored{Event: &e, Seq: m.Sequence}
+	if h := m.Header.Get(jetstream.ExpectedLastSubjSeqHeader); h != "" {
+		st.After, err = strconv.ParseUint(h, 10, 64)
+		st.AfterKnown = err == nil
+	}
+	return st, true, nil
+}
+
+// Together returns the events that were committed with st, itself included,
+// in the order of the log. A batch has consecutive sequences, so it looks at
+// those around st, no further than the batch can reach. Fewer events than the
+// transaction's size mean that the log no longer has the others.
+func (l *Log) Together(ctx context.Context, st Stored) ([]Stored, error) {
+	id, size := st.Event.TransactionID, st.Event.TransactionSize
+	if id == "" || size < 2 {
+		return []Stored{st}, nil
+	}
+	size = min(size, MaxBatch)
+	all := []Stored{st}
+	// look adds the event at seq if it is of this commit. more is false once
+	// something else is there: the commit ends before it.
+	look := func(seq uint64) (more bool, err error) {
+		o, found, err := l.stored(ctx, map[string]any{"seq": seq})
+		if err != nil || !found {
+			return err == nil, err
+		}
+		if o.Event.TransactionID != id {
+			return false, nil
+		}
+		all = append(all, o)
+		return true, nil
+	}
+	for d := uint64(1); len(all) < size && d < uint64(size) && d < st.Seq; d++ {
+		if more, err := look(st.Seq - d); err != nil {
+			return nil, err
+		} else if !more {
+			break
+		}
+	}
+	slices.Reverse(all)
+	first := all[0].Seq
+	for seq := st.Seq + 1; len(all) < size && seq < first+uint64(size); seq++ {
+		if more, err := look(seq); err != nil {
+			return nil, err
+		} else if !more {
+			break
+		}
+	}
+	return all, nil
 }
 
 // Check returns ErrNoLog unless the database has a log for the document at
