@@ -17,8 +17,8 @@ import (
 const (
 	// RegisterAction: register a device, on Device::"{id}".
 	RegisterAction = "registerDevice"
-	// ManageAction: unregister, subscribe or unsubscribe a device the caller
-	// does not own, on Device::"{id}" with optional property owner (a User).
+	// ManageAction: read, unregister, subscribe or unsubscribe a device the
+	// caller does not own, on Device::"{id}" with optional property owner (a User).
 	ManageAction = "manageDevice"
 	// SubscribeAction: join a topic, on Topic::"{topic}".
 	SubscribeAction = "subscribe"
@@ -32,6 +32,8 @@ const (
 // API is the Messaging HTTP API:
 //
 //	POST   /v1/messaging/devices                          {"provider", "token"} -> Registration (without the token)
+//	GET    /v1/messaging/devices[?uid=]                   -> {"devices": [Device]}
+//	GET    /v1/messaging/devices/{id}                     -> Device
 //	DELETE /v1/messaging/devices/{id}
 //	PUT    /v1/messaging/topics/{topic}/devices/{id}
 //	DELETE /v1/messaging/topics/{topic}/devices/{id}
@@ -39,7 +41,7 @@ const (
 //	GET    /v1/messaging/messages/{id}/receipts           -> {"receipts", "finished", "devices"}
 //
 // A device registered by a signed-in user belongs to that user. Its owner
-// may unregister it and move it between topics; anyone else needs
+// may read and unregister it and move it between topics; anyone else needs
 // manageDevice. A device registered without a user (a guest) is managed by
 // whoever holds its id, which only the registering client was told.
 type API struct {
@@ -60,6 +62,8 @@ type API struct {
 // Register adds the endpoints to mux.
 func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/messaging/devices", a.register)
+	mux.HandleFunc("GET /v1/messaging/devices", a.devices)
+	mux.HandleFunc("GET /v1/messaging/devices/{id}", a.oneDevice)
 	mux.HandleFunc("DELETE /v1/messaging/devices/{id}", a.unregister)
 	mux.HandleFunc("PUT /v1/messaging/topics/{topic}/devices/{id}", a.subscribe)
 	mux.HandleFunc("DELETE /v1/messaging/topics/{topic}/devices/{id}", a.unsubscribe)
@@ -184,13 +188,17 @@ func (a *API) device(ctx context.Context, p caller.Principal, id string) (*Regis
 	if err != nil {
 		return nil, err
 	}
-	if reg.UID == "" || reg.UID == userID(p) {
-		return reg, nil
-	}
-	if err := a.allow(ctx, p, ManageAction, deviceRef(reg)); err != nil {
+	if err := a.mayManage(ctx, p, reg); err != nil {
 		return nil, err
 	}
 	return reg, nil
+}
+
+func (a *API) mayManage(ctx context.Context, p caller.Principal, reg *Registration) error {
+	if reg.UID == "" || reg.UID == userID(p) {
+		return nil
+	}
+	return a.allow(ctx, p, ManageAction, deviceRef(reg))
 }
 
 func (a *API) unregister(w http.ResponseWriter, r *http.Request) {
