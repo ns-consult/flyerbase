@@ -506,6 +506,30 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 
 // SignedURL authorizes a read and returns a URL to GET the object.
 func (a *API) SignedURL(ctx context.Context, p caller.Principal, bucket, name string) (string, time.Time, error) {
+	return a.signedURL(ctx, p, bucket, name, "")
+}
+
+// SignedDownloadURL authorizes a read and returns a signed GET URL with a
+// Content-Disposition attachment header. If downloadName is empty, the last
+// path segment of name is used.
+func (a *API) SignedDownloadURL(ctx context.Context, p caller.Principal, bucket, name, downloadName string) (string, time.Time, error) {
+	if _, err := a.check(bucket, name); err != nil {
+		return "", time.Time{}, err
+	}
+	if downloadName == "" {
+		if i := strings.LastIndexByte(name, '/'); i >= 0 {
+			downloadName = name[i+1:]
+		} else {
+			downloadName = name
+		}
+	}
+	if err := validateDownloadName(downloadName); err != nil {
+		return "", time.Time{}, err
+	}
+	return a.signedURL(ctx, p, bucket, name, formatContentDisposition(downloadName))
+}
+
+func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, disposition string) (string, time.Time, error) {
 	if _, err := a.check(bucket, name); err != nil {
 		return "", time.Time{}, err
 	}
@@ -527,8 +551,76 @@ func (a *API) SignedURL(ctx context.Context, p caller.Principal, bucket, name st
 	if ttl == 0 {
 		ttl = 15 * time.Minute
 	}
-	u, err := a.Blobs.SignGet(ctx, key(bucket, name), ttl)
+	var u string
+	if disposition != "" {
+		ds, ok := a.Blobs.(DispositionSigner)
+		if !ok {
+			return "", time.Time{}, fmt.Errorf("%w: this store cannot set a download name", ErrBadInput)
+		}
+		u, err = ds.SignGetWithDisposition(ctx, key(bucket, name), ttl, disposition)
+	} else {
+		u, err = a.Blobs.SignGet(ctx, key(bucket, name), ttl)
+	}
 	return u, time.Now().Add(ttl), err
+}
+
+func validateDownloadName(name string) error {
+	if name == "" || len(name) > 255 || !utf8.ValidString(name) || name == "." || name == ".." {
+		return fmt.Errorf("%w: download name %q", ErrBadInput, name)
+	}
+	for i := range len(name) {
+		b := name[i]
+		if b < 0x20 || b == 0x7f || b == '/' || b == '\\' {
+			return fmt.Errorf("%w: download name %q", ErrBadInput, name)
+		}
+	}
+	return nil
+}
+
+// formatContentDisposition returns an ASCII-only RFC 6266 / RFC 5987
+// Content-Disposition attachment header for a validated download name.
+func formatContentDisposition(name string) string {
+	asciiOnly := true
+	for i := range len(name) {
+		if name[i] >= 0x80 {
+			asciiOnly = false
+			break
+		}
+	}
+	if asciiOnly {
+		var b strings.Builder
+		b.WriteString(`attachment; filename="`)
+		for i := range len(name) {
+			if name[i] == '"' || name[i] == '\\' {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(name[i])
+		}
+		b.WriteByte('"')
+		return b.String()
+	}
+	var b strings.Builder
+	b.WriteString("attachment; filename*=UTF-8''")
+	for i := range len(name) {
+		c := name[i]
+		if isRFC5987AttrChar(c) {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+func isRFC5987AttrChar(c byte) bool {
+	if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+		return true
+	}
+	switch c {
+	case '!', '#', '$', '&', '+', '-', '.', '^', '_', '`', '|', '~':
+		return true
+	}
+	return false
 }
 
 func (a *API) authorize(ctx context.Context, p caller.Principal, action, name string, size int64, ctype string) (rules.Decision, error) {
