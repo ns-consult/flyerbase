@@ -24,6 +24,7 @@ const navIcons = {
   overview: "M3 3h6v6H3zM11 3h6v4h-6zM11 9h6v8h-6zM3 11h6v6H3z",
   problem: "M4 5h4v4H4zM12 11h4v4h-4zM8 7h3a3 3 0 0 1 3 3v1",
   swarms: "M10 3v4M10 7l-5 6M10 7l5 6M3.5 13h3v3h-3zM13.5 13h3v3h-3zM8.5 3h3v3h-3z",
+  devices: "M3 4h14v9H3zM7 16h6M10 13v3",
   services: "M3 4h14v5H3zM3 11h14v5H3zM6 6.5h.01M6 13.5h.01",
   analytics: "M3 17h14M5.5 14V9M10 14V4M14.5 14V7",
 };
@@ -51,6 +52,7 @@ function navEntries(o) {
           { text: "Join", href: to("join") },
         ].filter(Boolean).map((i) => ({ ...i, id: `problem:${p.id || ""}:${i.text}` })) };
     }),
+    o.desk && o.viewer && o.viewer.email && { id: "devices", icon: "devices", text: "Your devices", href: "desk/devices/" },
     { id: "swarms", icon: "swarms", text: "Swarms", note: o.swarms.length || "", noteSays: "swarms", empty: "None configured",
       items: o.swarms.map((s) => ({ id: "swarm:" + s.name, text: s.name, href: "#/swarms/" + encodeURIComponent(s.name),
         note: `${s.ready}/${s.members.length}`, noteSays: "agents ready" })) },

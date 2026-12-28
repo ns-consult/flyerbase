@@ -60,6 +60,8 @@ type deskWorld struct {
 	meanwhile func()
 	// live, when set, answers the desk's live feed.
 	live http.HandlerFunc
+	// has are the devices of whoever asks for theirs.
+	has []desk.Device
 	// next, review, write and beat, when set, say what the desk answers to the
 	// nth call of desk_next, desk_review_next, desk_write_next and
 	// desk_heartbeat.
@@ -215,6 +217,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.admitTool(people)
 	w.closeTool(people)
 	w.membersTool(people)
+	w.devicesTool(people)
 	w.openTool(people)
 	w.reviewTools(srv) // as the desk does, for agents only
 	w.readTools(srv)
@@ -439,7 +442,7 @@ func (w *deskWorld) runIn(stdin string, args ...string) (string, string, error) 
 func (w *deskWorld) cli(stdin string, run func(*deskCLI) error) (string, string, error) {
 	var out, errOut bytes.Buffer
 	err := run(&deskCLI{stdin: strings.NewReader(stdin), stdout: &out, stderr: &errOut, transport: http.DefaultTransport, now: w.clock,
-		sleep: w.sleep, getenv: func(k string) string { return w.env[k] },
+		sleep: w.sleep, getenv: func(k string) string { return w.env[k] }, hostname: func() (string, error) { return "box", nil },
 		interrupted: func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
 		signals:     func() (<-chan os.Signal, func()) { return nil, func() {} }, self: program})
 	return out.String(), errOut.String(), err

@@ -206,7 +206,7 @@ func TestPagesRedirectRelatively(t *testing.T) {
 	h := handler(t.Context(), c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}})
 	public, _ := url.Parse("https://console.example.com/desk/")
 	for in, want := range map[string]string{
-		"/locks": "/desk/locks/", "/problems?problem=roadmap": "/desk/problems/?problem=roadmap", "/join": "/desk/join/", "/allow": "/desk/allow/",
+		"/locks": "/desk/locks/", "/problems?problem=roadmap": "/desk/problems/?problem=roadmap", "/join": "/desk/join/", "/allow": "/desk/allow/", "/devices": "/desk/devices/",
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, in, nil))

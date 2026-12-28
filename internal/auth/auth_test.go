@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -123,6 +124,7 @@ func setup(t *testing.T) *env {
 		},
 		Clients: []auth.Client{
 			{Name: "claude-code", Roles: []string{"contributor"}},
+			{Name: "pinned2"},
 			{Name: "pinned", Scopes: []string{"desk", "desk:lock"}, Models: []string{"claude-opus-5-5"}},
 		},
 		MaxHops: 2,
@@ -328,6 +330,9 @@ func streamTypes(t *testing.T, e *env) map[string]int {
 	out := map[string]int{}
 	for seq := info.State.FirstSeq; seq <= info.State.LastSeq; seq++ {
 		m, err := st.GetMsg(ctx, seq)
+		if errors.Is(err, jetstream.ErrMsgNotFound) { // only the newest of some subjects is kept
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

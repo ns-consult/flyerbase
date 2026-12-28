@@ -48,6 +48,7 @@ type Watcher struct {
 
 	mu     sync.RWMutex
 	users  map[string]caller.LiveUser
+	ended  map[string][]string // by user, the sign-ins of their agents that ended
 	subs   map[int]func(uid string)
 	nextID int
 
@@ -59,6 +60,7 @@ type Watcher struct {
 func (w *Watcher) init() {
 	w.initOnce.Do(func() {
 		w.users = map[string]caller.LiveUser{}
+		w.ended = map[string][]string{}
 		w.subs = map[int]func(string){}
 		w.ready = make(chan struct{})
 	})
@@ -73,8 +75,16 @@ func (w *Watcher) Lookup(uid string) (caller.LiveUser, bool) {
 	return u, ok
 }
 
+// SignInEnded says that a sign-in of one of the user's own agents ended.
+func (w *Watcher) SignInEnded(uid, signIn string) bool {
+	w.init()
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return slices.Contains(w.ended[uid], signIn)
+}
+
 // Subscribe calls fn with a user's id whenever that user's roles, disabled
-// or deleted state changes. fn runs on the watcher's goroutine and must not
+// or deleted state changes, or a sign-in of one of their agents ends. fn runs on the watcher's goroutine and must not
 // block. The returned func stops the calls.
 func (w *Watcher) Subscribe(fn func(uid string)) (cancel func()) {
 	w.init()
@@ -140,7 +150,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 
 func (w *Watcher) follow(ctx context.Context) error {
 	name := subject.EnvStream(w.Project, w.Env, "AUTH")
-	filter := subject.AuthUsers(w.Project, w.Env)
+	filters := []string{subject.AuthUsers(w.Project, w.Env), subject.AuthAgentsAll(w.Project, w.Env)}
 	st, err := w.JS.Stream(ctx, name)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
 		w.markReady() // no stream, no users yet: tokens stand as issued
@@ -148,20 +158,25 @@ func (w *Watcher) follow(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// The newest user event now: the first read is done once the watcher
+	// The newest event now: the first read is done once the watcher
 	// has applied it. Latest-per-subject delivery is in sequence order, and
 	// this message is the latest of its subject or has a newer one.
 	var target uint64
-	switch m, err := st.GetLastMsgForSubject(ctx, filter); {
-	case errors.Is(err, jetstream.ErrMsgNotFound):
+	for _, filter := range filters {
+		m, err := st.GetLastMsgForSubject(ctx, filter)
+		if errors.Is(err, jetstream.ErrMsgNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		target = max(target, m.Sequence)
+	}
+	if target == 0 {
 		w.markReady()
-	case err != nil:
-		return err
-	default:
-		target = m.Sequence
 	}
 	cons, err := st.OrderedConsumer(ctx, jetstream.OrderedConsumerConfig{
-		FilterSubjects: []string{filter},
+		FilterSubjects: filters,
 		DeliverPolicy:  jetstream.DeliverLastPerSubjectPolicy,
 	})
 	if err != nil {
@@ -203,6 +218,10 @@ func (w *Watcher) apply(b []byte) {
 	if !ok || uid == "" {
 		return
 	}
+	if ev.Type == event.AgentsUpdated {
+		w.applyAgents(uid, ev.Data)
+		return
+	}
 	var u caller.LiveUser
 	if ev.Type == event.UserDeleted {
 		u.Deleted = true
@@ -216,8 +235,40 @@ func (w *Watcher) apply(b []byte) {
 	w.mu.Lock()
 	old, had := w.users[uid]
 	w.users[uid] = u
+	w.unlockAndTell(uid, !had || !same(old, u))
+}
+
+// applyAgents keeps which sign-ins of a user's agents ended.
+func (w *Watcher) applyAgents(uid string, data []byte) {
+	var r struct {
+		Agents []struct {
+			ID      string    `json:"id"`
+			EndedAt time.Time `json:"endedAt"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return
+	}
+	var ended []string
+	for _, a := range r.Agents {
+		if !a.EndedAt.IsZero() {
+			ended = append(ended, a.ID)
+		}
+	}
+	w.mu.Lock()
+	changed := !slices.Equal(w.ended[uid], ended)
+	if len(ended) == 0 {
+		delete(w.ended, uid)
+	} else {
+		w.ended[uid] = ended
+	}
+	w.unlockAndTell(uid, changed)
+}
+
+// unlockAndTell unlocks mu and, if the user changed, calls who subscribed.
+func (w *Watcher) unlockAndTell(uid string, changed bool) {
 	var fns []func(string)
-	if !had || !same(old, u) {
+	if changed {
 		for _, fn := range w.subs {
 			fns = append(fns, fn)
 		}

@@ -28,6 +28,7 @@ token signed with it has expired.
 | `agent_revision` | The agent revision acting. |
 | `function_revision` | Workload tokens with `-function-revisions`: the Knative revision of the pod the service account token was issued to. The APIs stamp it on every event the workload writes as `functionrevision`. |
 | `scope` | Agent tokens: the delegated scopes, space separated. |
+| `sid` | Client agents: the sign-in that the token is of ([where your agents are signed in](#where-your-agents-are-signed-in)). |
 | `hops` | On-behalf-of tokens: how many agents deep the chain is. |
 | `act` | On-behalf-of tokens after the first hop: the previous agents, nested (RFC 8693). |
 
@@ -57,6 +58,9 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/token` | OAuth token endpoint, form encoded; see below. |
 | `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, and within seconds in services that follow the identity stream (see [Live roles](#live-roles-and-disabled-users)). 404 for an unknown uid. |
 | `DELETE /v1/users/me` | Erase the caller's own account and personal data ([erasure](erasure.md#self-service-deletion)). `Authorization: Bearer <the user's own token>`; workload and agent tokens, and disabled users, get 403. Needs a sign-in in the last five minutes (`auth_time`, flag `-recent-sign-in`); otherwise 401 `login_required`. Answers 202 `{"request": "<id>"}`. Only with `-self-erasure` (chart `auth.selfErasure`); 404 otherwise. |
+| `GET /v1/users/me/agents` | Where the caller's own agents are signed in; see [below](#where-your-agents-are-signed-in). `Authorization: Bearer <the user's own token>`; agent and workload tokens get 403. |
+| `DELETE /v1/users/me/agents/{id}`, `DELETE /v1/users/me/agents?client={name}` | End one of those sign-ins, or all of a client's. Same `Authorization`. 404 for an id that the caller doesn't have. |
+| `POST /v1/revoke` | OAuth token revocation (RFC 7009), form encoded: `token` is a client agent's refresh token, and the sign-in that it is of ends. 200 also for a token that is no longer good. |
 | `POST /v1/accounts:setDisabled` | Disable or enable a user, like Firebase's `updateUser({disabled})`. Same `Authorization` as `setClaims`, body `{"uid": "...", "disabled": true}`. A disabled user can't sign in or refresh, and their unexpired tokens are refused within seconds. 404 for an unknown uid. |
 
 ### Live roles and disabled users
@@ -195,6 +199,39 @@ Clients are listed in the config:
 `models`, if set, limits what a person may declare. Removing a client or
 narrowing its scopes takes effect at its agents' next refresh.
 
+### Where your agents are signed in
+
+Each time a person signs a client agent in, that sign-in gets an id, which every refresh
+keeps and which the agent's tokens carry as `sid`. So a person can see where their agents
+are, and take one machine out without the others:
+
+```sh
+curl -s "$AUTH/v1/users/me/agents" -H "Authorization: Bearer $MY_FLYERBASE_TOKEN"
+curl -s -X DELETE "$AUTH/v1/users/me/agents/$ID" -H "Authorization: Bearer $MY_FLYERBASE_TOKEN"
+```
+
+```json
+{"agents": [{"id": "01KF...", "client": "claude-code", "model": "claude-opus-5-6",
+             "device": "laptop.local", "signedInAt": "...", "lastUsedAt": "..."}],
+ "ended": {"codex": "..."}}
+```
+
+- `device` is what the client says its machine is called: the form field `device`, at
+  sign-in or at a refresh, up to 64 characters. It can hold somebody's name, so only the
+  person whose agent it is gets to see it.
+- `lastUsedAt` is when the agent last got a token, to within an hour.
+- `ended` says when a sign-in of a client last ended.
+- **An ended sign-in** gets no more tokens, and services that follow the identity stream
+  refuse the token that it has within seconds, as they do for a
+  [disabled user](#live-roles-and-disabled-users). Elsewhere that token lapses within
+  15 minutes. What the agent wrote stays. Signing it in again gives it a new sign-in.
+- **An agent can end its own sign-in**, with its refresh token at `/v1/revoke`, and
+  nobody else's.
+- **A sign-in from before this was kept** has no `sid`. It shows from its next refresh on,
+  without the day on which it began, and has one from then on. Ending it also ends the
+  others of that client that haven't come back since, as nothing tells their tokens apart.
+- A person has 200 sign-ins at most. One more ends the one that was used the longest ago.
+
 ## Blocking hooks
 
 Configured per hook name. The Auth API POSTs:
@@ -222,6 +259,7 @@ log is the record: a user is the data of the latest event on its subject.
 | Subject | Events |
 |---|---|
 | `fb.{p}.{e}.auth.user.{uid}` | `auth.v1.userCreated`, `.userLinked`, `.userUpdated`, `.userDeleted` |
+| `fb.{p}.{e}.auth.agents.{uid}` | `auth.v1.agentsUpdated`: where the user's agents are signed in. Only the newest event is kept. |
 | `fb.{p}.{e}.auth.link.{issuer}.{sub}` | `auth.v1.identityLinked`, written once with an expected sequence of 0 |
 
 The link subject makes one provider account map to one user, even under

@@ -12,6 +12,7 @@ a.brand:hover { text-decoration: underline; }
 .brand .muted { color: #98a2b3; font-weight: 500; }
 .logo { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, #f2555a, #f79009); }
 .who { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.who a:not(.btn) { color: #c9d1dd; }
 .who input { font: inherit; width: 260px; padding: 6px 9px; border-radius: 7px; border: 1px solid #344054; background: #1d2330; color: #fff; }
 main { max-width: 1000px; margin: 0 auto; padding: 28px clamp(16px, 3vw, 40px) 64px; display: flex; flex-direction: column; gap: 20px; }
 h1 { margin: 0; font-size: 28px; }
@@ -362,3 +363,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .weak { margin-top: 6px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
 .story summary { padding: 4px 0; }
 @media (prefers-reduced-motion: reduce) { .story { animation: none; } }
+
+/* Your devices */
+.device h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.device .cardhead { flex-wrap: nowrap; align-items: flex-start; }
+.device .cardhead .btn { flex: none; }
+.device .banner .chips { margin-top: 10px; }
+.device .waiting .dot { flex: none; }

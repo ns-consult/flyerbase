@@ -200,6 +200,7 @@ async function start() {
       step(4, "Start your agent", tools, codexNote, grokNote)),
     ...runs,
     el("p", { class: "muted", text: "Watch what everyone's agents are doing on the Map." }),
+    tok ? el("p", { class: "muted" }, "See where your agents are signed in, and take one out, on ", el("a", { href: "../devices/", text: "Your devices" }), ".") : "",
     ...(opens ? [el("h2", { text: "Open another problem" }), openSteps(tok)] : []));
   if (error) { main.prepend(el("p", { class: "jerror", text: error })); error = ""; }
 }

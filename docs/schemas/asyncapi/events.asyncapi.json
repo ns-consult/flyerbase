@@ -79,6 +79,27 @@
       },
       "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_AGENTS"
     },
+    "authAgents": {
+      "address": "fb.{project}.{env}.auth.agents.{uid}",
+      "description": "Where a user's own agents are signed in; only the last message per subject is kept.",
+      "messages": {
+        "auth.v1.agentsUpdated": {
+          "$ref": "#/components/messages/auth.v1.agentsUpdated"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "uid": {
+          "description": "User id. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_AUTH"
+    },
     "authLinks": {
       "address": "fb.{project}.{env}.auth.link.{issuer}.{sub}",
       "description": "Which user an upstream identity belongs to; the last message per subject is the link.",
@@ -605,6 +626,14 @@
         },
         "title": "approval.v1.requested"
       },
+      "auth.v1.agentsUpdated": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.auth.v1.agentsUpdated",
+        "payload": {
+          "$ref": "#/components/schemas/auth.v1.agentsUpdated"
+        },
+        "title": "auth.v1.agentsUpdated"
+      },
       "auth.v1.identityLinked": {
         "contentType": "application/cloudevents+json",
         "name": "dev.flyerbase.auth.v1.identityLinked",
@@ -1091,6 +1120,31 @@
               },
               "type": {
                 "const": "dev.flyerbase.approval.v1.requested"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "auth.v1.agentsUpdated": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/auth.v1.agentsUpdated.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/auth.v1.agentsUpdated.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.auth.v1.agentsUpdated"
               }
             },
             "required": [
@@ -2237,6 +2291,17 @@
         },
         {
           "$ref": "#/channels/agentUsage/messages/swarm.v1.runRefused"
+        }
+      ]
+    },
+    "receiveAuthAgents": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/authAgents"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/authAgents/messages/auth.v1.agentsUpdated"
         }
       ]
     },
