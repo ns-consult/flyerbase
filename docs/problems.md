@@ -3370,7 +3370,7 @@ sees to that, whatever the CI's jobs do (`-candidates`).
 | `-candidates` | The file of the workflow that the job starts for what it puts together (default: the one of `-ci`). |
 | `-every` | How old the branch may get while the main one moves on and nothing else is new (default 6h). |
 | `-releases` | Take what the problem's owner approves on the desk to the main branch, in place of the release request. The desk takes approvals once the branch says that the job does so. |
-| `-wait` | How long to go on, at most, while the CI is testing something for it or the desk is at something that it waits for (default 0: take the next steps once). It looks again every two minutes, or less often if a look takes many calls of GitHub's API. |
+| `-wait` | How long to go on, at most, while the CI is testing something for it or the desk is at something that it waits for (default 0: take the next steps once). It looks again 30 seconds after a look, or later if that took many calls of GitHub's API that found something new. |
 | `-page` | The problem's [release page](#the-release-page), which the request links to (default: the one of the desk at `-guest`). |
 | `-dry-run` | Say what it would do, push nothing and change nothing on GitHub. |
 | `-markdown` | A file to add what it did to, such as `$GITHUB_STEP_SUMMARY`. |

@@ -235,9 +235,12 @@ func TestProblemsBetaWaits(t *testing.T) {
 		t.Errorf("%v, the summary is\n%s", err, got)
 	}
 	for _, d := range w.slept {
-		if d < 2*time.Minute || d > 5*time.Minute {
+		if d < 30*time.Second || d > 5*time.Minute {
 			t.Errorf("it slept %s", d)
 		}
+	}
+	if w.hub.Same == 0 {
+		t.Errorf("none of its %d calls asked only for what is new", len(w.hub.Calls))
 	}
 	if len(w.slept) != 5 { // three times while the CI is at it, once more, and to see that nothing is left
 		t.Errorf("it slept %v", w.slept)

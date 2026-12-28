@@ -151,6 +151,82 @@ func TestGitHub(t *testing.T) {
 	}
 }
 
+// What GitHub said before is good for as long as it says that nothing has changed, and such a
+// call doesn't count.
+func TestGitHubSaysOnlyWhatIsNew(t *testing.T) {
+	t.Parallel()
+	title, broken := "Apples", false
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tag := `W/"` + title + `"`
+		asked = append(asked, strings.TrimSpace(r.Method+" "+strings.TrimPrefix(r.URL.Path, "/repos/acme/app")+" "+r.Header.Get("If-None-Match")))
+		switch {
+		case broken:
+			w.WriteHeader(http.StatusBadGateway)
+		case strings.HasSuffix(r.URL.Path, "/untagged"):
+			_, _ = fmt.Fprint(w, `{"title": "always new"}`)
+		case r.Method == http.MethodGet && r.Header.Get("If-None-Match") == tag:
+			w.WriteHeader(http.StatusNotModified)
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			w.Header().Set("ETag", tag)
+			_, _ = fmt.Fprint(w, "a log")
+		default:
+			w.Header().Set("ETag", tag)
+			_, _ = fmt.Fprintf(w, `{"title": %q}`, title)
+		}
+	}))
+	defer srv.Close()
+	seen := &Answers{}
+	// run is a run of the job that makes these calls, and says what came of them and how many count.
+	run := func(seen *Answers, calls ...string) string {
+		seen.turn()
+		g := github{api: srv.URL, token: "secret", name: "acme/app", http: srv.Client(), calls: new(int), seen: seen}
+		var says []string
+		for _, c := range calls {
+			method, path, _ := strings.Cut(c, " ")
+			var p pull
+			var log string
+			out := any(&p)
+			if strings.HasSuffix(path, "/logs") {
+				out = &log
+			}
+			if err := g.call(t.Context(), method, g.repo(path), nil, out); err != nil {
+				p.Title = "no"
+			}
+			says = append(says, p.Title+log)
+		}
+		return fmt.Sprintf("%s; %d count; asked %s", strings.Join(says, ", "), *g.calls, strings.Join(asked, ", "))
+	}
+	for _, step := range []struct {
+		before func()
+		calls  []string
+		want   string
+	}{
+		{nil, []string{"GET /a", "GET /b"}, "Apples, Apples; 2 count; asked GET /a, GET /b"},
+		{nil, []string{"GET /a", "GET /a", "GET /b"}, `Apples, Apples, Apples; 0 count; asked GET /a W/"Apples", GET /a W/"Apples", GET /b W/"Apples"`},
+		{func() { title = "Pears" }, []string{"GET /a", "GET /a"}, `Pears, Pears; 1 count; asked GET /a W/"Apples", GET /a W/"Pears"`},
+		// Nobody has asked for /b in the run before this one.
+		{nil, []string{"GET /a", "GET /b"}, `Pears, Pears; 1 count; asked GET /a W/"Pears", GET /b`},
+		{func() { broken = true }, []string{"GET /a"}, `no; 1 count; asked GET /a W/"Pears"`},
+		{func() { broken = false }, []string{"GET /a"}, `Pears; 1 count; asked GET /a`},
+		{nil, []string{"PATCH /a", "GET /a"}, `Pears, Pears; 1 count; asked PATCH /a, GET /a W/"Pears"`},
+		// Another server has the logs, and not every answer has a tag.
+		{nil, []string{"GET /logs", "GET /logs", "GET /untagged", "GET /untagged"}, `a log, a log, always new, always new; 4 count; asked GET /logs, GET /logs, GET /untagged, GET /untagged`},
+	} {
+		if step.before != nil {
+			step.before()
+		}
+		asked = nil
+		if got := run(seen, step.calls...); got != step.want {
+			t.Errorf("%q: %s\nwant %s", step.calls, got, step.want)
+		}
+	}
+	asked = nil
+	if got, want := run(nil, "GET /a", "GET /a"), "Pears, Pears; 2 count; asked GET /a, GET /a"; got != want {
+		t.Errorf("a job that keeps nothing: %s\nwant %s", got, want)
+	}
+}
+
 // GitHub doesn't say who opened a pull request once they have left. Git wants a name.
 func TestPullBy(t *testing.T) {
 	t.Parallel()

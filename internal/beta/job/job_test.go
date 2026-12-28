@@ -390,6 +390,31 @@ func TestJobAsksForItself(t *testing.T) {
 	w.hub.Refuse = refuse
 }
 
+// While the CI is at something, a look finds nothing new, takes none of the calls that GitHub
+// counts, and so the next one is soon.
+func TestJobLooksOften(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for i, name := range []string{"apples", "pears", "plums"} {
+		w.passes(name, fruit(string(rune('a'+i))+".txt", name))
+	}
+	w.runs()
+	w.saw("The CI starts testing beta with apples, pears and plums on it.")
+	if w.again <= time.Minute {
+		t.Errorf("after a look that found all of that out, the next one is due in %s", w.again)
+	}
+	for range 3 {
+		calls, same := len(w.hub.Calls), w.hub.Same
+		w.runs()
+		w.saw("The CI is testing beta with apples, pears and plums on it: ")
+		if calls, same = len(w.hub.Calls)-calls, w.hub.Same-same; calls == 0 || same != calls || w.again != 30*time.Second {
+			t.Errorf("GitHub had nothing new for %d of %d calls, and the next look is due in %s", same, calls, w.again)
+		}
+	}
+	w.settle()
+	w.has("apples pears plums", "")
+}
+
 // A failure of the CI's own takes nothing off, and one that keeps ending without an
 // answer needs a person.
 func TestJobAsksTwice(t *testing.T) {
