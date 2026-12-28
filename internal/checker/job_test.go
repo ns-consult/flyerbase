@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/beta"
 	"github.com/ns-consult/flyerbase/internal/beta/job"
 	"github.com/ns-consult/flyerbase/internal/beta/job/githubtest"
 	"github.com/ns-consult/flyerbase/internal/desk"
@@ -44,6 +45,9 @@ func newJobWorld(t *testing.T, fails func(files string) []string) *jobWorld {
 		Changes: func(ctx context.Context) (desk.Changes, error) {
 			w.latest("tasks") // the desk may be a moment behind what the checker wrote
 			return (&desk.Desk{Data: w.reader, Now: w.now}).Changes(ctx, as(w.url, alice), desk.Caller{Person: "alice"}, "p1")
+		},
+		Diff: func(ctx context.Context, handin string) (beta.Diff, error) {
+			return (&desk.Desk{Data: w.reader, Now: w.now}).Diff(ctx, as(w.url, alice), handin)
 		}}
 	t.Cleanup(func() {
 		if t.Failed() {

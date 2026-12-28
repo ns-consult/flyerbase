@@ -185,7 +185,7 @@ func (b builder) write(items []item, st standing, page string, room int) string 
 		if it.off {
 			box = " "
 		}
-		p("- [%s] **%s** (#%d) <!-- change:%s -->", box, md(it.titled()), it.pull, it.handin)
+		p("- [%s] **%s**%s <!-- change:%s -->", box, md(it.titled()), it.number(), it.handin)
 		in := func(format string, args ...any) { p("  "+format, args...) }
 		// What comes after this needs room too.
 		fits := func(text string) bool { return m.Len()+len(text)+600*(n-i) < room }

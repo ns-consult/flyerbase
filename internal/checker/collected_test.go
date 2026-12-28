@@ -48,7 +48,7 @@ func (w *world) did(id string) passedWork {
 	w.t.Helper()
 	h, v := w.get("handins/"+id), w.get("verdicts/"+id)
 	n, err := strconv.Atoi(path.Base(str(h, "patch")))
-	if err != nil {
+	if err != nil && !strings.HasPrefix(str(h, "patch"), beta.OnBoard) {
 		w.t.Fatal(err)
 	}
 	return passedWork{id, n, beta.Work{Base: str(v, "base"), Head: str(v, "head")}}

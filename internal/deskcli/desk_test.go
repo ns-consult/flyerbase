@@ -636,6 +636,28 @@ func TestDeskTools(t *testing.T) {
 		w.lastCall().in != (desk.HandinIn{Task: "t1", PullRequest: pr, Tokens: 9000}) {
 		t.Fatalf("handin %q, %+v", out, w.lastCall())
 	}
+	change := filepath.Join(t.TempDir(), "change.diff")
+	if err := os.WriteFile(change, []byte("diff --git a/x b/x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w.must("handin", "-task", "t1", "-patch", change, "-base", "abc"); w.lastCall().in != (desk.HandinIn{Task: "t1", Diff: "diff --git a/x b/x\n", Base: "abc"}) {
+		t.Fatalf("handin of a diff: %+v", w.lastCall())
+	}
+	n := len(w.calls)
+	for want, args := range map[string][]string{
+		"not both":          {"-pr", pr, "-patch", change, "-base", "abc"},
+		"-patch needs":      {"-patch", change},
+		"-pr is required":   {"-base", "abc"},
+		"no such file":      {"-patch", change + "x", "-base", "abc"},
+		"-task is required": {"-task", "", "-patch", change, "-base", "abc"},
+	} {
+		if _, _, err := w.run(append([]string{"handin", "-task", "t1"}, args...)...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("handin %v: %v, want %q", args, err, want)
+		}
+	}
+	if len(w.calls) != n {
+		t.Fatal("a hand-in with wrong flags called the desk")
+	}
 	if out := w.must("release", "-task", "t1", "-why", "too_big", "-note", "split it", "-tokens", "77"); out != "Gave task t1 back.\n" ||
 		!reflect.DeepEqual(w.lastCall().in, desk.ReleaseIn{Task: "t1", Why: "too_big", Note: "split it", Tokens: 77}) {
 		t.Fatalf("release %q, %+v", out, w.lastCall())
@@ -649,7 +671,7 @@ func TestDeskTools(t *testing.T) {
 	if _, _, err := w.run("next", "-problem", "drained"); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), "no task is ready on problem drained") {
 		t.Fatalf("next on a drained problem: %v", err)
 	}
-	n := len(w.calls)
+	n = len(w.calls)
 	for _, args := range [][]string{{"next"}, {"brief", "-problem", "p"}, {"handin", "-task", "t1"}, {"release", "-task", "t1"}} {
 		if _, _, err := w.run(args...); err == nil || !strings.Contains(err.Error(), "is required") {
 			t.Errorf("%v: %v", args, err)

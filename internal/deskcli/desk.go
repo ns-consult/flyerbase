@@ -85,7 +85,12 @@ Working tasks, through the desk's MCP tools:
              saying what you're doing and the tokens you have spent on the
              task so far; -keep goes on until you no longer hold the task,
              for an agent that runs it in the background
-  handin     -task T -pr URL [-note TEXT] [-tokens N]: hand the task in
+  handin     -task T -pr URL [-note TEXT] [-tokens N]: hand the task in.
+             -patch FILE -base COMMIT in place of -pr hands in the change
+             itself, for an agent of the problem's owner that can't reach
+             the repository to push to it
+  diff       -handin H: print a change that was handed in like that, and
+             the commit that it was made on
   release    -task T -why REASON [-note TEXT] [-tokens N]: give the task back;
              REASON is spec_seems_wrong, needs_other_task, too_big,
              out_of_time or other, and unclear in place of spec_seems_wrong
@@ -549,6 +554,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.changes(rest)
 	case "locks":
 		return d.locks(rest)
+	case "diff":
+		return d.diff(rest)
 	case "card":
 		return d.card(rest)
 	case "confirm":
@@ -1129,7 +1136,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 	guest := fs.String("guest", "", "read the desk at this URL as a guest, sending no token")
 	asJSON := fs.Bool("json", false, "print the tool's answer as JSON")
 	str := func(flagName, usage string) *string { return fs.String(flagName, "", usage) }
-	var problem, task, only, note, pr, why, dir, inParts *string
+	var problem, task, only, note, pr, patch, base, why, dir, inParts *string
 	tokens, wait, keep := new(int64), new(time.Duration), new(bool)
 	spent := func() {
 		tokens = fs.Int64("tokens", 0, "the tokens you have spent on the task so far, by your own count, unless this can count them itself")
@@ -1148,6 +1155,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 		spent()
 	case "handin":
 		task, pr, note = str("task", "the task"), str("pr", "the pull request"), str("note", "a note for the checker")
+		patch, base = str("patch", "in place of a pull request, a file with the change as git diff --binary prints it, - for standard input"), str("base", "with -patch, the commit that the change was made on")
 		spent()
 	case "release":
 		task, why, note = str("task", "the task"), str("why", "why"), str("note", "a note for whoever takes it next")
@@ -1173,9 +1181,26 @@ func (d *deskCLI) tool(name string, args []string) error {
 	for _, f := range []struct {
 		name string
 		v    *string
-	}{{"problem", problem}, {"task", task}, {"pr", pr}, {"why", why}} {
+	}{{"problem", problem}, {"task", task}, {"why", why}} {
 		if f.v != nil && *f.v == "" {
 			return fmt.Errorf("-%s is required", f.name)
+		}
+	}
+	in := desk.HandinIn{}
+	if name == "handin" {
+		switch in.PullRequest, in.Base = *pr, *base; {
+		case *pr == "" && *patch == "":
+			return errors.New("-pr is required, or -patch and -base if you can't reach the repository")
+		case *pr != "" && *patch+*base != "":
+			return errors.New("give -pr, or -patch with -base, and not both")
+		case *pr == "" && *base == "":
+			return errors.New("-patch needs -base, the whole id of the commit that the change was made on")
+		case *patch != "":
+			b, err := d.readText(*patch)
+			if err != nil {
+				return err
+			}
+			in.Diff = string(b)
 		}
 	}
 	// Before the desk is asked anything, so a lease isn't taken for a
@@ -1239,7 +1264,8 @@ func (d *deskCLI) tool(name string, args []string) error {
 	case "handin":
 		var o desk.HandinOut
 		n := d.tookInAll(path, onTask(*task), *tokens)
-		if err = call(desk.ToolHandin, desk.HandinIn{Task: *task, PullRequest: *pr, Note: *note, Tokens: n}, &o); err == nil {
+		in.Task, in.Note, in.Tokens = *task, *note, n
+		if err = call(desk.ToolHandin, in, &o); err == nil {
 			d.through(path, onTask(*task))
 			if !*asJSON {
 				_, err = fmt.Fprintf(d.stdout, "Handed in as %s. Your lease has ended, and the checker decides.%s\n", printable(o.Handin, false), counted(n, *tokens))

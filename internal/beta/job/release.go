@@ -203,6 +203,9 @@ func (k *keeper) usedUp(ctx context.Context, e entry) (string, error) {
 // got into that could release anything: the change has to be in a pull request by
 // someone who could push it there anyway.
 func (k *keeper) unvouched(ctx context.Context, e entry) (string, error) {
+	if e.pull == 0 {
+		return fmt.Sprintf("It came to the desk without a pull request, so nobody who may push to the repository stands behind it on GitHub. So a person has to bring it to %s.", k.main), nil
+	}
 	writes, asked := k.writers[e.from]
 	if !asked && e.from != "" {
 		var err error
@@ -310,7 +313,7 @@ func (k *keeper) brings(l line, passed run) string {
 	var m strings.Builder
 	fmt.Fprintf(&m, "Release %s from %s\n\nThe owner of problem %s approved on its desk:\n\n", what, k.branch, k.Problem)
 	for _, e := range l.on {
-		fmt.Fprintf(&m, "- %s (#%d)\n", e.task, e.pull)
+		fmt.Fprintf(&m, "- %s%s\n", e.task, e.number())
 	}
 	fmt.Fprintf(&m, "\nThe CI passed on exactly that, on top of %s:\n%s", short(l.into), passed.URL)
 	return m.String()

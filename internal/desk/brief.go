@@ -360,7 +360,7 @@ func (b Brief) text() string {
 		head := k.head
 		for _, r := range b.rejected {
 			if k.is(r) {
-				fmt.Fprintf(&w, "%s- %s: %s\n", head, r.Patch, indent(r.Reason))
+				fmt.Fprintf(&w, "%s- %s: %s\n", head, changeText(r.Patch), indent(r.Reason))
 				head = ""
 			}
 		}
@@ -374,7 +374,7 @@ func (b Brief) text() string {
 		}
 		fmt.Fprintf(&w, "Finished, but %s: %s passed every check, and then %s. %s\n"+
 			"Start from it instead of from nothing: bring it up to date with the branch, %s, and hand it in\n"+
-			"again. If you can't push to its branch, open a pull request of your own with its commits.\n", but, r.Patch, then, indent(r.Reason), do)
+			"again. If you can't push to its branch, open a pull request of your own with its commits.\n", but, changeText(r.Patch), then, indent(r.Reason), do)
 	}
 	fmt.Fprintf(&w, "\nSpec file (%s):\n%s", SpecFile, b.Body)
 	if !strings.HasSuffix(b.Body, "\n") {
@@ -419,7 +419,7 @@ func (b Brief) gap() string {
 // text says how the hand-in failed, for whoever made it.
 func (r refusal) text() string {
 	var w strings.Builder
-	fmt.Fprintf(&w, "  You handed in %s, and it didn't pass the check:\n", r.pull)
+	fmt.Fprintf(&w, "  You handed in %s, and it didn't pass the check:\n", changeText(r.pull))
 	for _, f := range r.failed {
 		fmt.Fprintf(&w, "  - %s\n", indent(f.String()))
 	}

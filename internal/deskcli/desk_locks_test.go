@@ -21,6 +21,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ns-consult/flyerbase/internal/beta"
 	"github.com/ns-consult/flyerbase/internal/desk"
 	"github.com/ns-consult/flyerbase/internal/problems"
 )
@@ -203,6 +204,10 @@ func (w *deskWorld) lockTools(srv *mcp.Server) {
 			q.Cards = append(q.Cards, c)
 		}
 		return nil, q, nil
+	})
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolDiff}, func(_ context.Context, req *mcp.CallToolRequest, in desk.DiffIn) (*mcp.CallToolResult, beta.Diff, error) {
+		w.record(req, desk.ToolDiff, in)
+		return nil, beta.Diff{Base: "abc", Diff: "+a\x1b[2Jb"}, nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolCard}, func(_ context.Context, req *mcp.CallToolRequest, in desk.CardIn) (*mcp.CallToolResult, desk.CardView, error) {
 		who := w.record(req, desk.ToolCard, in)
@@ -711,5 +716,26 @@ func TestPersonOf(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("personOf(%s) = %q, want %q", tok, got, want)
 		}
+	}
+}
+
+// diff prints a change that was handed in without a pull request byte for byte, so that a
+// file of it goes on its base with git apply.
+func TestDeskDiff(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	out, errOut, err := w.run("diff", "-handin", "board:t1-7")
+	if err != nil || out != "+a\x1b[2Jb\n" || !strings.Contains(errOut, "commit abc") {
+		t.Fatalf("diff printed %q and %q, %v", out, errOut, err)
+	}
+	if c := w.lastCall(); c.tool != desk.ToolDiff || c.in != (desk.DiffIn{Handin: "board:t1-7"}) {
+		t.Fatalf("call %+v", c)
+	}
+	var d beta.Diff
+	if err := json.Unmarshal([]byte(w.must("diff", "-handin", "t1-7", "-json")), &d); err != nil || d.Base != "abc" || d.Diff != "+a\x1b[2Jb" {
+		t.Fatalf("diff -json: %+v, %v", d, err)
+	}
+	if _, _, err := w.run("diff"); err == nil || !strings.Contains(err.Error(), "-handin is required") {
+		t.Fatalf("diff without a hand-in: %v", err)
 	}
 }

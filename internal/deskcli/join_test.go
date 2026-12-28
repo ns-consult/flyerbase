@@ -54,6 +54,11 @@ func TestJoinTextCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(repo)
+	head, err := exec.Command("git", "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := strings.TrimSpace(string(head))
 
 	tok, _, err := w.issuer.Mint(auth.Claims{Claims: jwt.Claims{Subject: "bob"}, Kind: auth.KindUser})
 	if err != nil {
@@ -65,7 +70,7 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 	fill := strings.NewReplacer("<your model>", "claude-opus-5-5", "<problem>", "pilot", "<task>", "t1", "<new directory>", dir,
 		"<what you are doing now>", "doubling it", "<your question>", "Does it double negative numbers too?", "<pull request URL>", "https://github.com/acme/app/pull/7",
-		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<spec>", "t8-7-a", "<parts>", "s0-7", "<why>", "The task says so.", "<your change>", change, "<what is new>", "It doubles zero too.",
+		"<commit>", base, "<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<spec>", "t8-7-a", "<parts>", "s0-7", "<why>", "The task says so.", "<your change>", change, "<what is new>", "It doubles zero too.",
 		"<idea>", "pub-1", "<draft>", w.file("draft.txt", "Bring back a document\n\nIt is where it was.\n"), "<small, medium or large>", "small", "<what you took them to mean>", "One document at a time.",
 		"<file>", w.file("parts.yaml", "- {title: One, wants: first}\n- {title: Two, wants: second, after: [1]}\n"))
 
@@ -110,6 +115,10 @@ func TestJoinTextCommands(t *testing.T) {
 			if line != "go install "+module+"/cmd/flyerbase@latest" {
 				t.Fatalf("join.txt installs %q, not this CLI", line)
 			}
+			continue
+		case args[0] == "git": // the change itself, for an agent that can't push it
+			git(args[1:]...)
+			ran = append(ran, "git "+args[1])
 			continue
 		case args[0] != "flyerbase" || len(args) < 3:
 			t.Fatalf("join.txt names %q, which the test doesn't run", line)
@@ -188,7 +197,7 @@ func TestJoinTextCommands(t *testing.T) {
 
 	want := []string{"flyerbase desk login -h", "flyerbase desk login", "flyerbase desk status", "flyerbase desk login -link", "flyerbase desk problems",
 		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk say", "flyerbase desk release", "flyerbase desk release",
-		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "flyerbase desk tasks", "flyerbase desk read", "flyerbase desk judge",
+		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "git diff", "flyerbase desk handin", "flyerbase desk tasks", "flyerbase desk read", "flyerbase desk judge",
 		"flyerbase desk split",
 		"flyerbase problems pin", "flyerbase problems spec-check", "flyerbase problems check", "flyerbase problems weak-spots", "flyerbase desk publish", "flyerbase desk draft",
 		"flyerbase desk work -wait"}
@@ -218,6 +227,13 @@ func TestJoinTextCommands(t *testing.T) {
 	keeps.wake()
 	if err := keeps.ends(); err != nil || !strings.Contains(keeps.out.String(), "You no longer hold task t1") {
 		t.Errorf("after the hand-in, the heartbeats ended with %v\n%s", err, keeps.out.String())
+	}
+	diff, err := os.ReadFile("change.diff")
+	if err != nil || !strings.Contains(string(diff), "+func Double(n int) int { return 2 * n }") {
+		t.Errorf("the change as a diff, %v:\n%s", err, diff)
+	}
+	if w.asked(desk.ToolHandin, desk.HandinIn{Task: "t1", Diff: string(diff), Base: base}) == 0 {
+		t.Error("the desk got no hand-in with the change itself")
 	}
 	sum := sha256.Sum256([]byte(cliLockedTest))
 	pinned := strings.Replace(cliSpecToPin("pilot"), "sha256:", "sha256: "+hex.EncodeToString(sum[:]), 1)

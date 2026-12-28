@@ -27,7 +27,7 @@ func away(err error) bool {
 // middle: they only read, or they give an agent what it holds already. Of the others a part
 // may be written, and what their error says of that is the answer.
 var repeatable = map[string]bool{
-	ToolProblems: true, ToolBrief: true, ToolStatus: true, ToolLocks: true, ToolCard: true, ToolHistory: true, ToolChanges: true,
+	ToolProblems: true, ToolBrief: true, ToolStatus: true, ToolLocks: true, ToolCard: true, ToolDiff: true, ToolHistory: true, ToolChanges: true,
 	ToolNext: true, ToolWorkNext: true, ToolReviewNext: true, ToolReadNext: true, ToolJudgeNext: true, ToolWriteNext: true,
 	ToolHeartbeat: true,
 }

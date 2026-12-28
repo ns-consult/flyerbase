@@ -45,6 +45,8 @@ type Job struct {
 	// on the main branch yet.
 	Problem string
 	Changes func(ctx context.Context) (desk.Changes, error)
+	// Diff reads a change that came to the desk without a pull request.
+	Diff func(ctx context.Context, handin string) (beta.Diff, error)
 
 	// Repository is the repository on GitHub, owner/name. Dir is a clone of it with
 	// its whole history, and Remote what git calls GitHub there.
@@ -282,7 +284,10 @@ func (k *keeper) look(ctx context.Context) ([]error, error) {
 	var commits []string
 	for _, c := range k.ch.Changes {
 		if (beta.Work{Base: c.Base, Head: c.Head}).Check() == nil {
-			commits = append(commits, c.Base, c.Head)
+			commits = append(commits, c.Base)
+			if !strings.HasPrefix(c.Pull, beta.OnBoard) { // whose commit only the checker has
+				commits = append(commits, c.Head)
+			}
 		}
 	}
 	var below []string
@@ -379,6 +384,9 @@ func (r repo) bring(ctx context.Context, commits ...string) map[string]error {
 // entry is a change that the desk lists as the branch takes it. gone are the commits
 // that the repository doesn't have.
 func (k *keeper) entry(ctx context.Context, c desk.Change, gone map[string]error) (entry, error) {
+	if strings.HasPrefix(c.Pull, beta.OnBoard) {
+		return k.onBoard(ctx, c, gone)
+	}
 	n, err := beta.PullRequest("https://github.com/"+k.Repository, c.Pull)
 	if err != nil {
 		return entry{}, fmt.Errorf("its hand-in %w", err)
@@ -392,6 +400,35 @@ func (k *keeper) entry(ctx context.Context, c desk.Change, gone map[string]error
 		return entry{}, err
 	}
 	e.by, e.from, e.now = p.by(), p.User.Login, p.Head.SHA
+	return e, nil
+}
+
+// onBoard is entry for a change that came to the desk as a diff. The commit that this
+// makes of it has to be the one that the checker made and passed, or else the desk gives
+// another diff now than it did then.
+func (k *keeper) onBoard(ctx context.Context, c desk.Change, gone map[string]error) (entry, error) {
+	e := entry{task: c.Task, handin: c.Handin, title: c.Title, about: c.Objective, by: bot, at: c.PassedAt, Work: beta.Work{Base: c.Base, Head: c.Head}}
+	if err := errors.Join(e.change().Check(), e.Check(), gone[e.Base]); err != nil {
+		return entry{}, err
+	}
+	d, err := k.Diff(ctx, c.Handin)
+	if err != nil {
+		return entry{}, fmt.Errorf("its diff: %w", err)
+	}
+	if err := d.Check(); err != nil {
+		return entry{}, err
+	}
+	if err := k.bring(ctx, d.Base)[d.Base]; err != nil {
+		return entry{}, err
+	}
+	head, err := d.Commit(ctx, k.run)
+	if err != nil {
+		return entry{}, err
+	}
+	if head != e.Head {
+		return entry{}, fmt.Errorf("the desk's diff makes commit %s, and %s passed the check", short(head), short(e.Head))
+	}
+	e.now = e.Head
 	return e, nil
 }
 
