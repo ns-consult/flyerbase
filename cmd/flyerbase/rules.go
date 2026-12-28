@@ -17,6 +17,7 @@ const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] f
        flyerbase rules check DIR
        flyerbase rules ask -entities FILE [-fields PATHS | -document JSON] DIR WHO ACTION WHAT
        flyerbase rules test -entities FILE [-coverage] [-min-coverage N] DIR QUESTIONS
+       flyerbase rules record -cases FILE -out FILE [-emulator HOST:PORT] firestore.rules
        flyerbase rules replay -cases FILE -firestore FILE [-strict] [-json] DIR
 
 import translates Firestore Security Rules into a ruleset: schema.cedarschema,
@@ -62,7 +63,12 @@ only Firestore did. The file of -cases has a request on each line, and that of
   {"id": "bob-edits", "allowed": false, "at": "2026-12-28T15:00:00Z"}
 With -strict it exits with 1 unless each case agrees, or differs and has a text
 "known" that says why. No claim and no document's value is printed
-(docs/rules-firestore.md).`
+(docs/rules-firestore.md).
+
+record writes such a file of answers. It asks Firestore's emulator on this machine,
+at -emulator or else FIRESTORE_EMULATOR_HOST, about each case of -cases under the
+rules in firestore.rules, in a project of its own there. What is neither a yes nor
+a no of the rules, such as an update of a document that isn't there, is an "error".`
 
 var errCoverage = errors.New("coverage below -min-coverage")
 
@@ -72,6 +78,9 @@ func rulesCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	if len(args) > 0 && args[0] == "test" {
 		return rulesTest(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "record" {
+		return rulesRecord(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "replay" {
 		return rulesReplay(args[1:], stdout, stderr)
