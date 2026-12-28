@@ -732,7 +732,7 @@ func (k kept) why(maxAttempts int) tally {
 	of.count(k.held, "is being worked on", "are being worked on")
 	of.count(k.checking, "is being checked", "are being checked")
 	of.count(k.verified, "passed and waits for its merge", "passed and wait for their merge")
-	of.count(k.wrongSpec, "needs a new spec, since an attempt found its spec wrong", "need a new spec, since an attempt found their spec wrong")
+	of.count(k.wrongSpec, "needs a new spec, since an attempt or its demo found its spec wrong", "need a new spec, since an attempt or their demo found their spec wrong")
 	attempts := fmt.Sprintf("%d attempts", maxAttempts)
 	if maxAttempts == 1 {
 		attempts = "1 attempt"
@@ -801,6 +801,13 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 	if err != nil {
 		return nil, k, err
 	}
+	var answers map[string]*DemoAnswer
+	if p.branch != "" {
+		if answers, err = d.demoAnswers(ctx, p.id); err != nil {
+			return nil, k, err
+		}
+	}
+	wrong := notMeant(answers, handins)
 	locked, merged, of := newestLocks(locks), lastMerged(slices.Values(tasks)), treeOf(tasks)
 	var cands []candidate
 	for _, t := range tasks {
@@ -866,7 +873,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 		r := verdicts[startsFrom(hash, handins[id], verdicts)].rejected
 		cd.finished = r != nil && r.At.After(last)
 		switch {
-		case keeps == WhySpecSeemsWrong:
+		case keeps == WhySpecSeemsWrong, wrong[hash] != nil:
 			k.wrongSpec++
 		case cd.attempts >= p.maxAttempts:
 			k.attempts++

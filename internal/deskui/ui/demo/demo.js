@@ -9,7 +9,7 @@ let list = [], at = "", player = null, playing = ""; // hand-ins in the order th
 let live = false, stopFeed = null, following = "", heardFeed = "", lastRead = 0;
 const kept = new Map(); // hand-in → its change as it was read last: one that is sent back is gone from the desk's list
 const said = new Map(); // hand-in → the answer given here
-const drafts = new Map(); // hand-in → {open, text, then, busy, error}
+const drafts = new Map(); // hand-in → {open, text, follows, busy, error}
 
 const branchName = () => got.branch || "the branch for finished work";
 const answerOf = (h) => said.get(h) || (kept.get(h) || {}).answer;
@@ -18,7 +18,7 @@ const titleOf = (c) => c.title || c.task;
 const pageHref = (page, q, hash) => `../${page}/?` + new URLSearchParams({ problem, ...q }) + (hash || "");
 
 function draftOf(h) {
-  if (!drafts.has(h)) drafts.set(h, { open: false, text: "", then: "", busy: false, error: "" });
+  if (!drafts.has(h)) drafts.set(h, { open: false, text: "", follows: "", busy: false, error: "" });
   return drafts.get(h);
 }
 
@@ -46,7 +46,7 @@ const after = (h) => list[list.indexOf(h) + 1] || "end";
 async function send(c, d, fits) {
   d.busy = true; d.error = ""; render();
   try {
-    const r = await call("desk_demo_answer", { problem, handin: c.handin, fits, ...(fits ? {} : { says: d.text.trim(), then: d.then }) });
+    const r = await call("desk_demo_answer", { problem, handin: c.handin, fits, ...(fits ? {} : { says: d.text.trim(), follows: d.follows }) });
     said.set(c.handin, r.answer);
     drafts.delete(c.handin);
     await load();
@@ -59,42 +59,45 @@ async function send(c, d, fits) {
 // answerLine says what was answered, and what follows from it.
 function answerLine(a) {
   if (a.fits) return `${begin(personName(a.by))} said yes, that's it, ${ago(a.at)}.`;
-  const then = a.then === "fix" ? "It goes back to the agents before a release has it." : a.item ? "It can go out as it is, and what is missing is an item of its own." : "The problem's owner says what follows from it.";
+  const then = a.follows === "fix" ? "It goes back to the agents before a release has it." : a.item ? "It can go out as it is, and what is missing is an item of its own." : "The problem's owner says what follows from it.";
   return `${begin(personName(a.by))} said not quite, ${ago(a.at)}. ${then}`;
 }
 
 // notQuite asks what is missing, and what is to happen with the change.
 function notQuite(c, d) {
   const send1 = el("button", { class: "btn pri", type: "button", "data-keep": "send", text: d.busy ? "Sending…" : "Send", onclick: () => send(c, d, false) });
-  const ready = () => { send1.disabled = d.busy || !d.text.trim() || !d.then; };
-  const way = (then, name, what) => el("button", { class: "way", type: "button", "data-keep": "way-" + then, "aria-pressed": d.then === then ? "true" : "false", disabled: d.busy, onclick: () => { d.then = then; render(); } }, el("b", { text: name }), el("span", { text: what }));
+  const ready = () => { send1.disabled = d.busy || !d.text.trim() || !d.follows; };
+  const way = (follows, name, what) => el("button", { class: "way", type: "button", "data-keep": "way-" + follows, "aria-pressed": d.follows === follows ? "true" : "false", disabled: d.busy, onclick: () => { d.follows = follows; render(); } }, el("b", { text: name }), el("span", { text: what }));
   ready();
-  return el("div", { class: "notquite" },
+  return [el("div", { class: "notquite" },
     el("label", {}, el("b", { text: "What is missing, or not as you meant it?" }),
       el("textarea", { rows: 3, maxlength: 1000, "data-keep": "words", disabled: d.busy, placeholder: "It should also…", text: d.text, oninput: (e) => { d.text = e.target.value; ready(); } })),
     el("div", { class: "ways", role: "group", "aria-label": "What happens with it" },
       way("fix", "Fix it first", `It comes off ${branchName()} and stays out of the next release. Agents write its tests again with your words, and then make the change again. This can't be taken back.`),
       way("next", "Let it go out, and improve it next", "It stays as it is. What you wrote becomes a new item, and agents take that like any other.")),
     d.error ? el("div", { class: "banner err", role: "alert", text: d.error }) : null,
-    el("div", { class: "chips" }, send1, el("button", { class: "btn", type: "button", disabled: d.busy, text: "Cancel", onclick: () => { d.open = false; d.error = ""; render(); } })));
+    el("p", { class: "muted", text: "Everyone who can read this problem reads what you write here." })),
+    el("div", { class: "chips answerbar" }, send1, el("button", { class: "btn", type: "button", disabled: d.busy, text: "Cancel", onclick: () => { d.open = false; d.error = ""; render(); } }))];
 }
 
+// answerBox is what was answered, and what there is to answer with: a bar that stays at the
+// bottom of the window, which only a child of main does.
 function answerBox(c) {
   const a = answerOf(c.handin), d = draftOf(c.handin);
   const box = (...kids) => el("div", { class: "notquite" }, a ? el("div", { class: "banner " + (a.fits ? "ok" : "info") }, answerLine(a), a.says ? el("div", { class: "said", text: a.says }) : null) : null, ...kids);
-  if (a && a.then === "fix" || !kept.has(c.handin)) return box();
+  if (a && a.follows === "fix" || !kept.has(c.handin)) return box();
   if (!tools.has("desk_demo_answer")) return box();
   if (!mayAnswer()) return box(a ? null : el("p", { class: "muted", text: "The problem's owner answers here, once signed in." }));
-  if (d.open) return box(notQuite(c, d));
-  return box(el("div", { class: "answers" },
+  if (d.open) return [a ? box() : null, ...notQuite(c, d)];
+  return [box(d.error ? el("div", { class: "banner err", role: "alert", text: d.error }) : null,
+  el("p", { class: "muted", text: "A yes releases nothing by itself. You approve what goes out afterwards." })),
+  el("div", { class: "answers answerbar" },
     el("button", { class: "btn pri", type: "button", "data-keep": "yes", disabled: d.busy || !!(a && a.fits), text: "Yes, that's it", onclick: () => send(c, d, true) }),
     el("button", { class: "btn", type: "button", "data-keep": "notquite", disabled: d.busy, text: "Not quite…", onclick: () => {
       d.open = true; render();
       const words = document.querySelector(".notquite textarea");
       if (words) words.focus();
-    } })),
-  d.error ? el("div", { class: "banner err", role: "alert", text: d.error }) : null,
-  el("p", { class: "muted", text: "A yes releases nothing by itself. You approve what goes out afterwards." }));
+    } }))];
 }
 
 // playerOf is the player of a change's demo, the same one for as long as it is shown.
@@ -131,11 +134,11 @@ function demoCard(c) {
 function theEnd() {
   const with_ = (f) => list.filter((h) => f(answerOf(h))), yes = with_((a) => a && a.fits), not = with_((a) => a && !a.fits), open = with_((a) => !a);
   const row = (h) => el("li", {}, el("button", { class: "btn", type: "button", text: titleOf(kept.get(h)), onclick: () => go(h) }), answerOf(h) && answerOf(h).says ? el("div", { class: "muted", text: answerOf(h).says }) : null);
-  const part = (name, hs) => hs.length ? el("section", { class: "card" }, el("h2", { text: `${name} (${hs.length})` }), el("ul", { class: "told-list" }, hs.map(row))) : null;
+  const part = (name, hs) => hs.length ? el("section", { class: "card" }, el("h2", { text: name === "All" ? `All ${hs.length}` : `${name} (${hs.length})` }), el("ul", { class: "told-list" }, hs.map(row))) : null;
   const link = el("a", { class: "btn pri", href: pageHref("release", {}), text: "Go on to the release" });
   return [
     el("div", { class: "top" }, el("span", { class: "muted", text: "That was all of it" }), el("button", { class: "btn", type: "button", text: "‹ Back", onclick: () => go(list[list.length - 1]) })),
-    part("Yes, that's it", yes), part("Not quite", not), part(tools.has("desk_demo_answer") ? "No answer yet" : "What you saw", open),
+    part("Yes, that's it", yes), part("Not quite", not), part(mayAnswer() || yes.length || not.length ? "No answer yet" : "All", open),
     yes.length ? el("div", { class: "banner info", text: "Your yes hasn't released anything. The release page is where you approve what goes out." }) : null,
     el("div", {}, link),
   ];

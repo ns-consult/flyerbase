@@ -1534,6 +1534,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_history` | Reads [how a task's tests got stronger](#how-a-tasks-tests-got-stronger): every version of them, and what the attacks on it found. |
 | `desk_reject` | Turns down a hand-in that passed its check ([turning a hand-in down](#turning-a-hand-in-down)). People only, as themselves. |
+| `desk_demo_answer` | Says whether a change on the problem's branch is what was meant, after its demo ([answering a demo](#answering-a-demo)). The problem's owner only, as themselves. |
 | `desk_approve` | Approves a release with some of what passed, or takes that back ([approving a release](#approving-a-release)). The problem's owner only, as themselves. |
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
 | `desk_read_next`, `desk_read` | Give an agent a change that passed to read, and record what it found ([another agent reads each change](#another-agent-reads-each-change)). Agents only. |
@@ -4140,6 +4141,27 @@ motion, nothing plays by itself. A change without a demo shows what it makes tru
 The page plays what the locked demo test printed in checks that ran anyway, so nothing runs
 for it. `?task=` opens it at one change, which is where the map's panel and the release page
 link to.
+
+#### Answering a demo
+
+Tests hold a change to what was written down. Whether that is what somebody meant shows once
+they see it, and on the branch, changing course is still cheap. So the page asks the problem's
+owner, signed in, after each demo:
+
+- **Yes, that's it.** It is on record, and nothing else happens. A yes approves no release.
+- **Not quite.** Say in words what is missing, and pick what follows:
+  - **Fix it first** (`fix`) turns the change down, as [`desk problems reject`](#turning-a-hand-in-down)
+    does, with your words as the reason. It comes off the branch, and no release has it. Its
+    tests let through what you didn't mean, so nobody makes it again before a new version of
+    them is locked. Whoever writes that gets your words, and is asked to run the new tests
+    against the change that you turned down. This can't be taken back.
+  - **Let it go out, and improve it next** (`next`) leaves the change as it is, and adds an
+    item with your words, which goes the way of any other.
+
+You can answer again until a release has the change, and the newest answer counts. A change
+that is made again is asked about anew. The page calls `desk_demo_answer`, which no agent can,
+not even yours. Answers are kept in `demoAnswers`, and `desk_changes` shows the newest as
+`answer`. Whoever can read the problem can read them, so on a public one everybody can.
 
 ### The lock queue page
 

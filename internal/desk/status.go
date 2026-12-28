@@ -556,6 +556,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		if b.approved, b.takenBack, err = d.approvals(ctx, p.id); err != nil {
 			return nil, nil, err
 		}
+		if b.answers, err = d.demoAnswers(ctx, p.id); err != nil {
+			return nil, nil, err
+		}
 	}
 	if p.holdMembers {
 		if b.admitted, err = d.admissions(ctx, p.id); err != nil {
@@ -566,6 +569,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	if err != nil {
 		return nil, nil, err
 	}
+	b.notMeant = notMeant(b.answers, handins)
 	held, leases := map[string]Lease{}, map[string][]Lease{}
 	for _, doc := range docs[0] {
 		l := d.leaseOf(doc)
@@ -1328,6 +1332,9 @@ func (b *board) attention(ts TaskStatus, tries []Release, p problem, now time.Ti
 			out = append(out, Attention{Reason: NeedsSpecFix, Detail: detail, since: r.logged,
 				Fix: "Read its note, then draft and lock a fixed spec. The desk doesn't hand the task out until then."})
 		}
+	}
+	if a := b.notMeant[ts.SpecHash]; a != nil {
+		out = append(out, a.needsNewTests())
 	}
 	if len(out) == 0 && n < p.maxAttempts {
 		out = b.givenBack(ts, tries)

@@ -13,7 +13,7 @@ function stepsOf(printed) {
   const isTyped = (l) => /^(\$|>) \S/.test(l);
   return printed.split("\n").map((text, i, all) => {
     const typed = isTyped(text), answer = i > 0 && isTyped(all[i - 1]);
-    return { text, typed, wait: i === 0 ? 300 : typed || /^# /.test(text) ? READ : answer ? 350 : LINE };
+    return { text, typed, wait: i === 0 ? 0 : typed || /^# /.test(text) ? READ : answer ? 350 : LINE };
   });
 }
 
@@ -23,6 +23,9 @@ function newPlayer(demo) {
   const sides = [["Before", demo.before], ["Now", demo.after]].filter(([, s]) => s).map(([name, s]) => ({ name, shown: s, steps: s.printed ? stepsOf(s.printed) : [] }));
   const p = { side: 0, step: 0, typed: 0, on: false, timer: 0 };
   const screen = el("pre", { class: "code screen", tabindex: "0" }), tabs = el("div", { class: "sidetabs", role: "group", "aria-label": "Before and now" });
+  // As high as the longer side, so that nothing below it moves while it plays. A phone's line has some 45 characters.
+  const rows = Math.max(...sides.map((s) => s.steps.reduce((n, x) => n + Math.max(1, Math.ceil(x.text.length / (innerWidth < 600 ? 45 : 95))), whyEmpty(s.shown) ? 2 : 0)));
+  screen.style.setProperty("--rows", Math.max(4, rows));
   const toggle = el("button", { class: "btn", type: "button", onclick: () => { if (atEnd()) start(0); else if (p.on) pause(); else play(); } });
   const skip = el("button", { class: "btn", type: "button", text: "Show it all", onclick: showAll });
   const node = el("div", { class: "player" }, tabs, screen, el("div", { class: "chips" }, toggle, skip));

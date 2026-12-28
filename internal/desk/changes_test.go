@@ -110,6 +110,7 @@ func TestWorkCollectsOnABranch(t *testing.T) {
 			want.Changes[i].View = c.view()
 		}
 		for person, c := range map[string]caller.Claims{"olivia": asOlivia, "bob": asBob} {
+			want.CanAnswer = person == "olivia"
 			if got := w.changes(c, person); !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s, %s reads\n%s\nwant\n%s", when, person, mustJSON(t, got), mustJSON(t, want))
 			}

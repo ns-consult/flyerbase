@@ -216,7 +216,7 @@ func TestNothingReady(t *testing.T) {
 		w.advance(time.Second)
 	}
 	w.nothing(bob, "of its open tasks, 1 has no locked tests yet, 1 is being worked on, 1 is being checked, "+
-		"1 passed and waits for its merge, 1 needs a new spec, since an attempt found its spec wrong, "+
+		"1 passed and waits for its merge, 1 needs a new spec, since an attempt or its demo found its spec wrong, "+
 		"1 had its 1 attempt and needs a new spec")
 
 	for _, id := range []string{"t1", "t2", "t3", "t4", "t5", "t6"} {
@@ -247,7 +247,7 @@ func TestKeptWhy(t *testing.T) {
 			"5 passed and wait for their merge": {noLock: 3, held: 2, checking: 4, verified: 5},
 		"of its open tasks, 1 is for somebody else to try now, after your tries, 1 you gave back as too big": {yourTries: 1, tooBig: 1},
 		"of its open tasks, 6 are for somebody else to try now, after your tries":                            {yourTries: 6},
-		"of its open tasks, 2 need a new spec, since an attempt found their spec wrong, 3 had their 5 attempts and need a new spec, " +
+		"of its open tasks, 2 need a new spec, since an attempt or their demo found their spec wrong, 3 had their 5 attempts and need a new spec, " +
 			"4 you gave back as too big, 5 you gave back until another task merges": {wrongSpec: 2, attempts: 3, tooBig: 4, needsOther: 5},
 	} {
 		if got := k.why(5).String(); got != want {

@@ -184,6 +184,9 @@ type Changes struct {
 	// owner, signed in as themselves.
 	Releases   bool `json:"releases,omitempty"`
 	CanApprove bool `json:"canApprove,omitempty"`
+	// CanAnswer says that whoever asks can say whether a change on the branch is what
+	// they meant: the problem's owner, signed in as themselves.
+	CanAnswer bool `json:"canAnswer,omitempty"`
 	// Request is where a person opens the pull request that releases those on the
 	// branch, or finds it if it is open.
 	Request string `json:"request,omitempty"`
@@ -269,6 +272,8 @@ type Change struct {
 	// TakenBack is how the main branch took a release back that had brought it along
 	// with others. It takes a new approval to get there again.
 	TakenBack *TakenBack `json:"takenBack,omitempty"`
+	// Answer is what the problem's owner said about its demo, last. It approves nothing.
+	Answer *DemoAnswer `json:"answer,omitempty"`
 }
 
 // Dropped are tests that go away with a change, the file that they are in, and why, in the
@@ -317,7 +322,7 @@ func (d *Desk) Changes(ctx context.Context, as Client, c Caller, problemID strin
 		out.Commit, out.ReadAt, out.Releases = b.branch.Commit, b.branch.At, b.branch.Releases
 	}
 	owns := c.Agent == "" && p.owns(c.Person)
-	out.CanApprove, out.CanAdmit = out.Releases && owns, p.holdMembers && owns
+	out.CanApprove, out.CanAdmit, out.CanAnswer = out.Releases && owns, p.holdMembers && owns, p.branch != "" && owns
 	for _, ts := range p.unreleased(tasks) {
 		if ts.Hold != nil {
 			out.Waiting = append(out.Waiting, b.change(ts))
@@ -368,7 +373,7 @@ func passedCommits(verdict string) (base, head string) {
 func (b *board) change(ts TaskStatus) Change {
 	id, pull := lastSegment(ts.passing.Path), str(ts.passing.Data, "patch")
 	c := Change{Task: ts.Task, Title: ts.Title, Wants: ts.Wants, Whole: b.whole(ts.Task), Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap, Readings: b.readings[id],
-		Approved: b.approved[id], TakenBack: b.takenBack[id], Hold: ts.Hold, Admitted: ts.Admitted}
+		Approved: b.approved[id], TakenBack: b.takenBack[id], Answer: b.answers[id], Hold: ts.Hold, Admitted: ts.Admitted}
 	var body problems.Verdict
 	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
 		c.Base, c.Head, c.Touches = body.Base, body.Head, body.Touches()

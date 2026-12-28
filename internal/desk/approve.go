@@ -99,13 +99,17 @@ func (d *Desk) approvals(ctx context.Context, problemID string) (map[string]*App
 // view names what a person can know of a change before they approve it: the
 // hand-in, which stays at the commit that passed, the changes that it doesn't merge
 // without, what its tests let through, what agents say that read it, whether the main
-// branch had it and took it back, and the risky areas that it touches, which a newer
+// branch had it and took it back, what somebody misses who saw its demo, and the risky areas that it touches, which a newer
 // desk can see more of. A yes is for that, and not for what comes to light after they
 // looked.
 func (c Change) view() string {
 	needs := slices.Clone(c.Needs)
 	slices.Sort(needs)
-	b, _ := json.Marshal([]any{c.Handin, needs, c.Gap, c.Readings, c.TakenBack, c.Touches}) // these always marshal
+	about := []any{c.Handin, needs, c.Gap, c.Readings, c.TakenBack, c.Touches}
+	if c.Answer != nil && !c.Answer.Fits {
+		about = append(about, c.Answer)
+	}
+	b, _ := json.Marshal(about) // these always marshal
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }
