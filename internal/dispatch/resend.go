@@ -134,6 +134,10 @@ func (w *worker) handleResend(ctx context.Context, m jetstream.Msg) {
 		w.log.Error(what, "err", err, "request", md.Sequence.Stream)
 		_ = m.NakWithDelay(time.Second)
 	}
+	if m.Headers().Get(headerForget) != "" {
+		_ = m.Ack() // nobody wants this one sent
+		return
+	}
 	f := Failures{JS: w.d.JS, Stream: w.d.DeadLetterStream, Prefix: w.d.DeadLetterPrefix}
 	seq, err := strconv.ParseUint(m.Subject()[strings.LastIndexByte(m.Subject(), '.')+1:], 10, 64)
 	if err != nil {

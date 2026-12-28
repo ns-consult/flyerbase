@@ -101,7 +101,7 @@ copies it missed still go:
 | Stream | Kept for | Notes |
 |---|---|---|
 | `AGENTS` (sessions, model usage) | 30 days | Sessions on a user's behalf are also erased. Swarm budgets count in a key-value store, so they don't depend on it. |
-| `DLQ` | 14 days | Counted from the first failure. [Sending an event again](functions.md#dead-letters) makes no copy of it. |
+| `DLQ` | 14 days | Counted from the first failure. [Sending an event again](functions.md#dead-letters) makes no copy of it, and `flyerbase functions forget` overwrites it at once. |
 | `MESSAGES` (sends, receipts) | 7 days | |
 
 The commit log, `AUTH`, `STORAGE` and the messaging registry are scrubbed
