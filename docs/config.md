@@ -46,6 +46,7 @@ Each publish of a set is a revision:
 ## CLI
 
 ```sh
+flyerbase config check flags.json            # or - for stdin; checks locally without NATS
 flyerbase config publish web flags.json      # or - for stdin
 flyerbase config publish web flags.json -dry-run   # shows what that would change
 flyerbase config get web
@@ -54,8 +55,29 @@ flyerbase config rollback web 3f9c2a1b7d04   # republishes it as a new revision
 flyerbase config import template.json        # prints a Remote Config template as a flag set
 ```
 
-All commands but `import`, which needs no NATS, take `-nats`, `-project`, `-env` and
-`-json`.
+All commands but `import` and `check`, which need no NATS, take `-nats`, `-project`,
+`-env` and `-json` (`check` also takes `-json`).
+
+### Checking a file of flags before publishing
+
+`flyerbase config check flags.json` (or `-` for stdin) inspects a flag set locally
+without talking to any server. It reports every mistake `publish` would refuse
+(unknown fields, wrong types, invalid flag names, bad `state`, missing variants, or a
+`defaultVariant` that isn't a variant), and also checks each flag's `targeting`:
+
+- **Targeting outcomes.** Every literal outcome of `targeting` — directly, in `if`
+  branches, in `fractional` shares, or through shared `$evaluators` rules — must be one
+  of the flag's variants (`true` and `false` match those variant names; `null` means the
+  flag's default and is always allowed).
+- **Shared rules (`$ref`).** A `$ref` to a shared rule missing from `$evaluators`, or a
+  shared rule that leads back to itself, is a mistake anywhere in `targeting`.
+- **Computed outcomes.** When a targeting outcome is computed by an operation (such as
+  `var` or `cat`) rather than a literal, the command prints a line saying it `can't tell`
+  instead of raising a false alarm.
+
+Without mistakes it prints how many flags are fine and exits 0; with any mistake it
+exits with an error. With `-json` it prints one JSON object with `flags`, `mistakes` and
+`cantTell` (each entry carrying `flag` and `text`).
 
 ### What a change does, before you publish it
 
