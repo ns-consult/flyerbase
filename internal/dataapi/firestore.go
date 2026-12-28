@@ -41,7 +41,24 @@ func fsToken(p Principal) map[string]any {
 // decideFirestore asks the rules about a document under a ruleset imported
 // from Firestore Security Rules.
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
-	res, fctx, err := a.Firestore.Request(firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p)})
+	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p)}
+	if a.Firestore.UsesAfter() {
+		op.After = maps.Clone(afterFrom(ctx))
+		if op.After == nil {
+			op.After = map[string]map[string]any{}
+		}
+		switch action {
+		case "create", "update", "delete", "erase":
+			op.After[docPath] = next // nil on a delete
+		}
+		op.Read = func(path string) (map[string]any, error) {
+			if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
+				return docs[path], nil
+			}
+			return a.storedDoc(ctx, path)
+		}
+	}
+	res, fctx, err := a.Firestore.Request(op)
 	if errors.Is(err, firestore.ErrNoMatch) {
 		return rules.Decision{}, fmt.Errorf("%w: no match statement covers %s", ErrDenied, docPath)
 	}
@@ -129,7 +146,8 @@ func (c FirestoreCase) Check() error {
 
 // AskFirestoreRules tells whether the Data API with this imported ruleset
 // would allow a case that passes Check, at the time now. Each write is decided
-// on what was there before all of them, and one no is a no.
+// on what was there before all of them and, for getAfter() and existsAfter(),
+// on what all of them leave behind. One no is a no.
 func AskFirestoreRules(ctx context.Context, rs *rules.RuleSet, m *firestore.Manifest, c FirestoreCase, now time.Time) bool {
 	eng := rules.New(rs)
 	eng.Loader = newCaseLoader(m, c.Documents)
@@ -139,6 +157,8 @@ func AskFirestoreRules(ctx context.Context, rs *rules.RuleSet, m *firestore.Mani
 	if c.UID != "" {
 		p = Principal{AuthType: event.AuthUser, ID: c.UID, UID: c.UID, Token: c.Claims}
 	}
+	// There is no log to read getAfter()'s documents from: they are the case's.
+	ctx = context.WithValue(ctx, storedKey{}, c.Documents)
 	// Whatever keeps the rules from deciding, such as a claim of a type that
 	// they don't take, keeps the Data API from doing it too.
 	allowed := func(action, path string, old, next, rctx map[string]any) bool {
@@ -148,7 +168,12 @@ func AskFirestoreRules(ctx context.Context, rs *rules.RuleSet, m *firestore.Mani
 	if len(c.Writes) == 0 {
 		return allowed("get", c.Get, c.Documents[c.Get], nil, nil)
 	}
-	for _, w := range c.Writes {
+	type asked struct {
+		action, path    string
+		old, next, rctx map[string]any
+	}
+	asks, after := make([]asked, len(c.Writes)), make(map[string]map[string]any, len(c.Writes))
+	for i, w := range c.Writes {
 		old, there := c.Documents[w.Path]
 		action, next, rctx := w.Op, w.Data, map[string]any(nil)
 		if action == "set" {
@@ -169,7 +194,14 @@ func AskFirestoreRules(ctx context.Context, rs *rules.RuleSet, m *firestore.Mani
 			}
 			rctx = map[string]any{"updateMask": fields}
 		}
-		if !allowed(action, w.Path, old, next, rctx) {
+		if action == "delete" {
+			next = nil
+		}
+		asks[i], after[w.Path] = asked{action, w.Path, old, next, rctx}, next
+	}
+	ctx = withAfter(ctx, after)
+	for _, w := range asks {
+		if !allowed(w.action, w.path, w.old, w.next, w.rctx) {
 			return false
 		}
 	}
@@ -204,4 +236,41 @@ func (l caseLoader) Load(_ context.Context, uid cedar.EntityUID) (*rules.Loaded,
 		return nil, nil
 	}
 	return &rules.Loaded{Attrs: doc, Parents: []cedar.EntityUID{cedar.NewEntityUID("Collection", cedar.String(coll))}}, nil
+}
+
+// storedKey is for the documents that getAfter() reads in place of the log's.
+type storedKey struct{}
+
+type afterKey struct{}
+
+// withAfter carries the finished state of a batch's documents, by path
+// (nil: deleted), to the rules of each of its writes.
+func withAfter(ctx context.Context, after map[string]map[string]any) context.Context {
+	return context.WithValue(ctx, afterKey{}, after)
+}
+
+func afterFrom(ctx context.Context) map[string]map[string]any {
+	m, _ := ctx.Value(afterKey{}).(map[string]map[string]any)
+	return m
+}
+
+// storedDoc reads a document as the log has it now, nil when there is none,
+// for getAfter() of a document that the request doesn't write.
+func (a *API) storedDoc(ctx context.Context, path string) (map[string]any, error) {
+	if err := checkDocPath(path); err != nil {
+		return nil, nil //nolint:nilerr // a path that can't be a document names none
+	}
+	l, err := a.log(path)
+	if err != nil {
+		return nil, err
+	}
+	cur, _, exists, err := l.Current(ctx, path)
+	if err != nil || !exists {
+		return nil, err
+	}
+	dd, err := cur.Document()
+	if err != nil {
+		return nil, err
+	}
+	return dd.New, nil
 }
