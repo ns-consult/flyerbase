@@ -54,11 +54,19 @@ type fcmAndroid struct {
 	CollapseKey string `json:"collapse_key,omitempty"`
 }
 
+// fcmWebpush is what FCM passes on to browsers only: the page that a tap opens.
+type fcmWebpush struct {
+	Options struct {
+		Link string `json:"link"`
+	} `json:"fcm_options"`
+}
+
 type fcmMessage struct {
 	Token        string            `json:"token"`
 	Notification *Notification     `json:"notification,omitempty"`
 	Data         map[string]string `json:"data,omitempty"`
 	Android      *fcmAndroid       `json:"android,omitempty"`
+	Webpush      *fcmWebpush       `json:"webpush,omitempty"`
 }
 
 type fcmError struct {
@@ -81,6 +89,16 @@ func (p *FCMProvider) Send(ctx context.Context, d Delivery) error {
 	}
 	data["messageId"] = d.MessageID
 	m := fcmMessage{Token: d.Token.Token, Notification: d.Message.Notification, Data: data}
+	if n := d.Message.Notification; n != nil && n.Link != "" {
+		// FCM refuses a field it doesn't know in the notification. The message is
+		// shared with the other devices, so this one gets a copy.
+		plain := *n
+		plain.Link = ""
+		m.Notification = &plain
+		data["link"] = n.Link // for apps
+		m.Webpush = &fcmWebpush{}
+		m.Webpush.Options.Link = n.Link
+	}
 	a := fcmAndroid{CollapseKey: d.Message.CollapseKey}
 	if d.Message.Priority == "high" {
 		a.Priority = "HIGH"

@@ -114,6 +114,9 @@ func (p *APNsProvider) Send(ctx context.Context, d Delivery) error {
 			aps.MutableContent = 1
 			payload["image"] = n.Image
 		}
+		if n.Link != "" {
+			payload["link"] = n.Link
+		}
 		if d.Message.Priority == "normal" {
 			priority = "5"
 		}

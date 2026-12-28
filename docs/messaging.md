@@ -44,6 +44,8 @@ exactly one target, a token id, a topic or a user's uid:
 
 Notification and data together are limited to 4 KiB, as in FCM.
 
+A notification can also [open a page on a tap](#open-a-page-on-a-tap).
+
 Workers share one durable consumer of sends. For each send a worker
 resolves the target's devices and delivers to each through the provider
 adapter for its token, up to 16 at a time. It then publishes a receipt per
@@ -87,6 +89,84 @@ up, and stays unfinished: each worker that begins with it is one try. A finished
 message goes to nobody else, whoever joins its topic later.
 
 The messages stream keeps sends, receipts and progress for 7 days.
+
+## Open a page on a tap
+
+A notification can have a `link`:
+
+```json
+{"uid": "alice",
+ "notification": {"title": "Jazz night", "body": "Friday 8 pm", "link": "https://example.com/events/abc"}}
+```
+
+It is a full `https` address of at most 2,048 bytes, without white space or
+control characters. It counts for the limit of 4 KiB, needs a title or a body
+beside it, and can't be used with a `link` in the message's `data`. Anything
+else is refused with 400. Each device has the link in one place:
+
+| Device | Where the link is | Who opens it |
+| --- | --- | --- |
+| Browser, through FCM | `webpush.fcm_options.link` | the browser |
+| Browser, with Web Push | `notification.link` in the push event's JSON | your service worker |
+| Android, through FCM | `link` in the message's data | your app |
+| iOS, through APNs | `link` beside `aps` in the payload | your app |
+
+A service worker for Web Push keeps the link with the notification and opens it
+on a tap:
+
+```js
+self.addEventListener("push", (event) => {
+  const { notification = {} } = event.data.json();
+  event.waitUntil(self.registration.showNotification(notification.title ?? "", {
+    body: notification.body,
+    image: notification.image,
+    data: { link: notification.link },
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const { link } = event.notification.data ?? {};
+  if (link) event.waitUntil(self.clients.openWindow(link));
+});
+```
+
+In an iOS app, the notification center's delegate opens it:
+
+```swift
+func userNotificationCenter(_ center: UNUserNotificationCenter,
+                            didReceive response: UNNotificationResponse) async {
+    let userInfo = response.notification.request.content.userInfo
+    if let link = userInfo["link"] as? String, let url = URL(string: link) {
+        await UIApplication.shared.open(url)
+    }
+}
+```
+
+On Android a tap starts your app's launcher activity, with the message's data as
+extras of its intent. The activity also gets a message without a link:
+
+```kotlin
+override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    openLink(intent)
+}
+
+override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    openLink(intent)
+}
+
+private fun openLink(from: Intent) {
+    val link = from.getStringExtra("link") ?: return
+    from.removeExtra("link") // so that turning the phone doesn't open it again
+    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+}
+```
+
+While the Android app is open it shows no notification by itself: your
+`FirebaseMessagingService` gets the message, with the link in
+`message.data["link"]`.
 
 ## Web Push
 
