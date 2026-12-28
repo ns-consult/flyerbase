@@ -79,7 +79,7 @@ fi
 	w.job = Job{Problem: "roadmap", Changes: func(context.Context) (desk.Changes, error) { return w.desk, nil },
 		Repository: "acme/app", Dir: clone, Remote: "origin", Main: "main", CI: "ci.yml", Candidates: "candidate.yml", API: srv.URL, Token: "secret",
 		Page: "https://desk.example/release/?problem=roadmap", Every: 6 * time.Hour, Now: func() time.Time { return w.now },
-		Say: func(line string) { w.said = append(w.said, line) }}
+		Say: func(line string) { w.said = append(w.said, line) }, Seen: &Answers{}}
 	return w
 }
 
@@ -238,12 +238,12 @@ func (w *world) run() error {
 	w.t.Helper()
 	w.said = nil
 	w.now = w.now.Add(time.Minute)
-	was, calls := w.heads(), len(w.hub.Calls)
+	was, calls := w.heads(), len(w.hub.Calls)-w.hub.Same
 	var err error
 	w.again, err = w.job.Run(context.Background())
-	calls = len(w.hub.Calls) - calls
-	if w.again != 0 && w.again != max(2*time.Minute, time.Duration(calls)*12*time.Second) {
-		w.t.Fatalf("it called GitHub %d times, and wants to run again in %s", calls, w.again)
+	calls = len(w.hub.Calls) - w.hub.Same - calls
+	if w.again != 0 && w.again != max(30*time.Second, time.Duration(calls)*12*time.Second) {
+		w.t.Fatalf("it called GitHub %d times for something new, and wants to run again in %s", calls, w.again)
 	}
 	if waits := slices.ContainsFunc(w.said, comesBack.MatchString); w.job.Dry && w.again != 0 || !w.job.Dry && waits && w.again == 0 {
 		w.t.Fatalf("a run that is dry: %v wants to run again in %s, and said:\n%s", w.job.Dry, w.again, strings.Join(w.said, "\n"))

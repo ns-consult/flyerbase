@@ -5,6 +5,7 @@ package githubtest
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -36,8 +37,10 @@ type Hub struct {
 	// on them over the API.
 	Pulls    map[int]*Pull
 	Comments map[int][]string
-	// Calls are the methods and paths of the API's calls.
+	// Calls are the methods and paths of the API's calls, and Same is how many of them it
+	// answered with nothing new.
 	Calls []string
+	Same  int
 
 	// Flakes is how many of the CI's next runs fail for nothing, and Cut how many
 	// are stopped. Blind has those of a push pass whatever fails.
@@ -176,12 +179,20 @@ var permission = regexp.MustCompile(`^/collaborators/([^/]+)/permission$`)
 // ServeHTTP answers a call of GitHub's API.
 func (h *Hub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	answer := func(status int, v any) {
-		rw.WriteHeader(status)
+		var body []byte
 		if s, ok := v.(string); ok {
-			_, _ = rw.Write([]byte(s))
+			body = []byte(s)
 		} else if v != nil {
-			_ = json.NewEncoder(rw).Encode(v)
+			body, _ = json.Marshal(v)
 		}
+		if tag := fmt.Sprintf(`W/"%x"`, sha256.Sum256(body)); status == http.StatusOK && r.Method == http.MethodGet {
+			if rw.Header().Set("ETag", tag); r.Header.Get("If-None-Match") == tag {
+				h.Same++
+				status, body = http.StatusNotModified, nil
+			}
+		}
+		rw.WriteHeader(status)
+		_, _ = rw.Write(body)
 	}
 	no := func(status int, says string) { answer(status, map[string]string{"message": says}) }
 	if r.Header.Get("Authorization") != "Bearer "+h.Token {

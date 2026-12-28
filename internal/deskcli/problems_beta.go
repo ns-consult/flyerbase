@@ -25,7 +25,7 @@ func (d *deskCLI) beta(args []string) error {
 	guest := fs.String("guest", "", "read the desk at this URL as a guest")
 	markdown := fs.String("markdown", "", "file to add what it did to")
 	wait := fs.Duration("wait", 0, "how long to go on, at most")
-	j := job.Job{API: cmpOr(d.getenv("GITHUB_API_URL"), "https://api.github.com"), Token: d.getenv("GITHUB_TOKEN"), Now: d.now, Settle: 30 * time.Second}
+	j := job.Job{API: cmpOr(d.getenv("GITHUB_API_URL"), "https://api.github.com"), Token: d.getenv("GITHUB_TOKEN"), Now: d.now, Settle: 30 * time.Second, Seen: &job.Answers{}}
 	fs.StringVar(&j.Problem, "problem", "", "the problem")
 	fs.StringVar(&j.Repository, "repository", d.getenv("GITHUB_REPOSITORY"), "the repository on GitHub, as owner/name")
 	fs.StringVar(&j.Dir, "repo", ".", "a clone of the repository")

@@ -24,7 +24,41 @@ type github struct {
 	candidates string // and of the one that the job starts
 	dry        bool   // changes nothing
 	http       *http.Client
-	calls      *int // how many it has taken
+	calls      *int     // how many it has taken that count
+	seen       *Answers // what it said before
+}
+
+// Answers are what GitHub said to a job, by what it was asked, for the job's next run to ask
+// again only for what has changed since. GitHub doesn't count a call that it answers with
+// "not modified". What two runs didn't ask for is gone.
+type Answers struct{ now, before map[string]answer }
+
+type answer struct {
+	tag  string // GitHub's name for this very answer
+	body []byte
+}
+
+// turn begins another run.
+func (a *Answers) turn() {
+	if a != nil {
+		a.now, a.before = map[string]answer{}, a.now
+	}
+}
+
+func (a *Answers) to(path string) answer {
+	if a == nil {
+		return answer{}
+	}
+	if x, ok := a.now[path]; ok {
+		return x
+	}
+	return a.before[path]
+}
+
+func (a *Answers) keep(path string, x answer) {
+	if a != nil && x.tag != "" {
+		a.now[path] = x
+	}
 }
 
 // apiError is an answer from GitHub that isn't what was asked for.
@@ -67,6 +101,14 @@ func (g github) call(ctx context.Context, method, path string, in, out any) erro
 	if g.token != "" {
 		req.Header.Set("Authorization", "Bearer "+g.token)
 	}
+	_, text := out.(*string) // a log, which another server has
+	var was answer
+	if method == http.MethodGet && !text {
+		was = g.seen.to(path)
+	}
+	if was.tag != "" {
+		req.Header.Set("If-None-Match", was.tag)
+	}
 	if g.calls != nil {
 		*g.calls++
 	}
@@ -79,7 +121,18 @@ func (g github) call(ctx context.Context, method, path string, in, out any) erro
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode/100 != 2 {
+	switch {
+	case resp.StatusCode == http.StatusNotModified && was.tag != "":
+		if g.calls != nil {
+			*g.calls--
+		}
+		b = was.body
+		g.seen.keep(path, was)
+	case resp.StatusCode/100 == 2:
+		if method == http.MethodGet && !text {
+			g.seen.keep(path, answer{resp.Header.Get("ETag"), b})
+		}
+	default:
 		var says struct {
 			Message string `json:"message"`
 		}

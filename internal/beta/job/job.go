@@ -67,6 +67,8 @@ type Job struct {
 	Now func() time.Time
 	// Settle is how long to wait for GitHub to list a run that was just started.
 	Settle time.Duration
+	// Seen is what GitHub said to the runs of this job before, if there are more of them.
+	Seen *Answers
 	// Releases has the job take what the problem's owner approves on the desk to the
 	// main branch, in place of a request that a person merges. Remote has to let it push
 	// there.
@@ -82,9 +84,10 @@ func releaseOf(branch string) string { return branch + problems.ReleaseSuffix }
 
 // How long the job waits at least before it runs again, and for each call that the last
 // run took: the token of a repository's workflows has 1,000 calls an hour, for all of
-// them together.
+// them together. Those that found nothing new don't count (Answers), so while the CI is at
+// something the job looks often: what is finished waits for the next look.
 const (
-	soon    = 2 * time.Minute
+	soon    = 30 * time.Second
 	perCall = 12 * time.Second
 )
 
@@ -121,8 +124,9 @@ func (j Job) Run(ctx context.Context) (again time.Duration, err error) {
 		return 0, err
 	}
 	k := keeper{Job: j, ch: ch, builder: builder{main: j.Main, branch: ch.Branch, releases: j.Releases, held: map[string]string{}, repo: repo{run: j.exec, remote: j.Remote}},
-		gh:    github{api: j.API, token: j.Token, name: j.Repository, ci: j.CI, candidates: firstOf(j.Candidates, j.CI), dry: j.Dry, http: &http.Client{Timeout: time.Minute}, calls: new(int)},
+		gh:    github{api: j.API, token: j.Token, name: j.Repository, ci: j.CI, candidates: firstOf(j.Candidates, j.CI), dry: j.Dry, http: &http.Client{Timeout: time.Minute}, calls: new(int), seen: j.Seen},
 		heads: map[string]string{}, listed: map[string]entry{}, about: map[string]desk.Change{}, writers: map[string]bool{}}
+	j.Seen.turn()
 	errs, err := k.look(ctx)
 	if err != nil {
 		return 0, err
