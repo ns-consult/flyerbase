@@ -10,8 +10,9 @@
 // The member whose trigger arrives first applies everything; the others
 // come out as duplicates.
 
+import { FlyerbaseError, type Data, type Flyerbase } from "@flyerbase/web";
 import { timestampString, toFlyerbase, type TimestampLike } from "./firestore.js";
-import { normTime, type Change } from "./mirror.js";
+import { GroupTooLargeError, checkGroupSize, conflictCollection, maxGroupMembers, normTime, type Change, type Mirror, type Result } from "./mirror.js";
 
 /** The Firestore collection of manifests. Give it a TTL policy on expireAt. */
 export const groupCollection = "_mirror_txn";
@@ -126,18 +127,114 @@ export async function groupOf(source: GroupSource, change: Change, opts: GroupOp
   if (!g) return { changes: [change] };
   const deletes = new Set(g.deletes);
   const others = g.paths.filter((p) => p !== change.path && (opts.include?.(p) ?? true));
-  const out: Change[] = [change];
-  for (const m of await source.getAll(others)) {
-    if (deletes.has(m.path)) {
-      if (!m.exists) out.push({ path: m.path, data: null, time: change.time, origin: change.origin });
-    } else if (m.exists && m.updateTime && timeOf(m.updateTime) === time) {
-      out.push({ path: m.path, data: toFlyerbase(m.data ?? {}) as Change["data"] & object, time: change.time, origin: change.origin });
-    }
-  }
-  return { group: g, changes: out };
+  // Before the members are read: a group this large never fits.
+  checkGroupSize([change.path, ...others], g.id);
+  return { group: g, changes: [change, ...(await currentMembers(source, others, deletes, change.time, change.origin))] };
 }
 
-/** A write in a transaction, for recordGroup. */
+/** The members in paths that still hold the value of the transaction committed at time. */
+async function currentMembers(source: GroupSource, paths: string[], deletes: Set<string>, time: Change["time"], origin: string): Promise<Change[]> {
+  const out: Change[] = [];
+  const at = normTime(time);
+  for (const m of await source.getAll(paths)) {
+    if (deletes.has(m.path)) {
+      if (!m.exists) out.push({ path: m.path, data: null, time, origin });
+    } else if (m.exists && m.updateTime && timeOf(m.updateTime) === at) {
+      out.push({ path: m.path, data: toFlyerbase(m.data ?? {}) as Data, time, origin });
+    }
+  }
+  return out;
+}
+
+/**
+ * A group that could not be mirrored, stored at groupRecordPath(id) until
+ * replayGroup has applied it. It holds what a replay needs, so it outlives
+ * the manifest.
+ */
+export interface GroupRecord {
+  /** The manifest's id. */
+  group: string;
+  /** too_large: the group needs more than one Flyerbase transaction may hold. */
+  reason: "too_large";
+  time: string;
+  origin: string;
+  paths: string[];
+  deletes: string[];
+  /** The members to mirror, after include, and how many fit in one transaction. */
+  members: number;
+  limit: number;
+}
+
+/** Where a group that could not be mirrored is recorded: one record for each group. */
+export function groupRecordPath(id: string): string {
+  return `${conflictCollection}/group-${id}`;
+}
+
+/** recordGroup stores the record; a second trigger of the same group finds it there. */
+export async function recordGroup(db: Flyerbase, r: GroupRecord): Promise<void> {
+  try {
+    await db.doc(groupRecordPath(r.group)).create(r as unknown as Data);
+  } catch (e) {
+    if (!(e instanceof FlyerbaseError) || !e.conflict) throw e;
+  }
+}
+
+/**
+ * applyGroup mirrors change with the rest of its transaction. A group that is
+ * too large for one Flyerbase transaction is recorded with recordGroup, and
+ * nothing of it is written; the GroupTooLargeError that is thrown is
+ * permanent, so do not deliver the change again.
+ */
+export async function applyGroup(source: GroupSource, mirror: Mirror, change: Change, opts: GroupOptions = {}): Promise<{ group?: Group; results: Result[] }> {
+  const time = normTime(change.time);
+  const found: { group?: Group } = {};
+  const keep: GroupSource = {
+    getAll: (paths) => source.getAll(paths),
+    manifest: async (path, t) => (found.group = await source.manifest(path, t)),
+  };
+  try {
+    const { group, changes } = await groupOf(keep, change, opts);
+    return { group, results: await mirror.applyAll(changes) };
+  } catch (e) {
+    const g = found.group;
+    if (e instanceof GroupTooLargeError && g) {
+      await recordGroup(mirror.db, {
+        group: g.id, reason: "too_large", time, origin: change.origin, paths: g.paths, deletes: g.deletes, members: e.paths.length, limit: e.limit,
+      });
+    }
+    throw e;
+  }
+}
+
+export interface ReplayOptions extends GroupOptions {
+  /**
+   * Give up on one transaction: apply the members in as many as it takes.
+   * Readers on Flyerbase can then see some of the members without the
+   * others, so do it while none read this slice there.
+   */
+  split?: boolean;
+}
+
+/**
+ * replayGroup applies a recorded group from Firestore's current state and
+ * removes the record. A member that was written again since has its own
+ * trigger and is left out. A group that is still too large throws, and the
+ * record stays: narrow it with include, or allow split.
+ */
+export async function replayGroup(source: GroupSource, mirror: Mirror, id: string, opts: ReplayOptions = {}): Promise<Result[]> {
+  const ref = mirror.db.doc(groupRecordPath(id));
+  const r = (await ref.get({ source: "server" })).data() as GroupRecord | undefined;
+  if (!r) throw new Error(`no record of group ${id}`);
+  const paths = r.paths.filter((p) => opts.include?.(p) ?? true);
+  if (!opts.split) checkGroupSize(paths, id);
+  const changes = await currentMembers(source, paths, new Set(r.deletes), r.time, r.origin);
+  const results: Result[] = [];
+  for (let i = 0; i < changes.length; i += maxGroupMembers) results.push(...(await mirror.applyAll(changes.slice(i, i + maxGroupMembers))));
+  await ref.delete();
+  return results;
+}
+
+/** A write in a transaction, for groupManifest. */
 export interface GroupWrite {
   path: string;
   deleted?: boolean;
@@ -149,12 +246,18 @@ export interface GroupWrite {
  * FieldValue.serverTimestamp() and expireAt a Timestamp groupTTLDays from
  * now, from whichever Firestore SDK the writer uses. Returns undefined for
  * fewer than two documents: one document needs no group.
+ *
+ * It throws a GroupTooLargeError for more than maxGroupMembers documents, so
+ * call it before the commit: Firestore would take the transaction, and the
+ * bridge could never mirror it whole. Pass the triggers' include, if they
+ * have one, to count only the documents that are mirrored.
  */
-export function groupManifest(writes: GroupWrite[], serverTimestamp: unknown, expireAt: unknown): GroupManifest | undefined {
+export function groupManifest(writes: GroupWrite[], serverTimestamp: unknown, expireAt: unknown, opts: GroupOptions = {}): GroupManifest | undefined {
   // The last write to a path decides whether the commit leaves it deleted.
   const last = new Map<string, boolean>();
   for (const w of writes) last.set(w.path, w.deleted === true);
   if (last.size < 2) return undefined;
+  checkGroupSize([...last.keys()].filter((p) => opts.include?.(p) ?? true));
   return {
     paths: [...last.keys()],
     deletes: [...last].filter(([, d]) => d).map(([p]) => p),

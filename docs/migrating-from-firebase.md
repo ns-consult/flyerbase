@@ -313,7 +313,8 @@ them together:
   the group and the others come out as duplicates
   ([transaction groups](../migrate/firebase-bridge/README.md#transaction-groups)).
   Server code that writes Firestore with the Admin SDK adds the same
-  manifest with `groupManifest`.
+  manifest with `groupManifest`. One group holds up to 250 mirrored documents;
+  a larger commit is refused before it is written.
 
 A member written again before the group is mirrored is left to its own
 trigger, since the transaction's value of it is already replaced. A write
