@@ -140,6 +140,8 @@ type testRun struct {
 	// came behind the first. Its output leaves those lines out.
 	mark  string
 	after start
+	// itself says that a subtest was made to fail too, as Node's are.
+	itself bool
 }
 
 type pkgRun struct {

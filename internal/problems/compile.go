@@ -17,6 +17,9 @@ import (
 //
 // Locked tests that don't build yet are no error: they may use what the base lacks.
 func (c Checker) Compile(ctx context.Context, in SpecInput) error {
+	if in.Spec.IsNode() {
+		return errors.New("the tests of a Node package need nothing compiled before")
+	}
 	locked, _, err := in.Spec.lockedFiles()
 	if err != nil {
 		return err
@@ -31,7 +34,7 @@ func (c Checker) Compile(ctx context.Context, in SpecInput) error {
 	if err != nil {
 		return fmt.Errorf("base %s: %w", rev, err)
 	}
-	c, genv, err := c.goFor(ctx, repo, base, tmp)
+	c, genv, err := c.forSpec(in.Spec).goFor(ctx, repo, base, tmp)
 	if err != nil {
 		return err
 	}

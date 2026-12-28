@@ -401,11 +401,11 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, []PackageTe
 	if card.Base, err = c.commit(ctx, repo, base); err != nil {
 		return nil, nil, fmt.Errorf("base %s: %w", base, err)
 	}
-	c, genv, err := c.goFor(ctx, repo, card.Base, tmp)
+	c, genv, err := c.forSpec(in.Spec).goFor(ctx, repo, card.Base, tmp)
 	if err != nil {
 		return nil, nil, err
 	}
-	card.Runner.Go = genv.GOVERSION
+	card.Runner.Go, card.Runner.Node = genv.GOVERSION, genv.node
 
 	work, done, err := c.checkout(ctx, repo, card.Base, tmp)
 	if err != nil {
@@ -600,14 +600,14 @@ func (c Checker) ownTests(ctx context.Context, in SpecInput, work, tmp string, g
 		}
 		// The locked file changes these, or leaves them out.
 		for _, test := range testsIn(name) {
-			b.locked[packageOf(p)+" "+test] = true
+			b.locked[spec.PackageOf(p)+" "+test] = true
 		}
 	}
 	env, err := c.testEnv(genv, tmp)
 	if err != nil {
 		return nil, nil, err
 	}
-	mod, err := moduleAt(work)
+	mod, err := c.moduleAt(work)
 	if err != nil {
 		return nil, nil, err
 	}

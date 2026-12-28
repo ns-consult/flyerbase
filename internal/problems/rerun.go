@@ -70,7 +70,7 @@ func (c Checker) apart(ctx context.Context, in Input, run func(c Checker, r Reso
 	if err != nil {
 		return err
 	}
-	c, genv, err := c.goFor(ctx, firstOf(in.Repo, "."), r.Base, tmp)
+	c, genv, err := c.forSpec(in.Spec).goFor(ctx, firstOf(in.Repo, "."), r.Base, tmp)
 	if err != nil {
 		return err
 	}
@@ -222,7 +222,7 @@ func (c Checker) newlySkipped(ctx context.Context, in Input, skipped []PackageTe
 	if err != nil {
 		return nil, err
 	}
-	mod, err := moduleAt(work)
+	mod, err := c.moduleAt(work)
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +346,7 @@ func (c Checker) checkoutAgain(ctx context.Context, spec Loaded, repo, base stri
 // same that built the first time.
 func (o outcome) differs(tests map[string][]string, skipped []PackageTests, newly []TestResult) (wrong []TestResult, detail string, err error) {
 	if len(o.run.pkgs) == 0 {
-		return nil, "", fmt.Errorf("go test ran no package the second time: %s", strings.TrimSpace(o.stderr))
+		return nil, "", fmt.Errorf("%s ran no package the second time: %s", o.runner(), strings.TrimSpace(o.stderr))
 	}
 	before := map[string]bool{} // skipped the first time
 	for _, s := range skipped {
@@ -393,7 +393,7 @@ func (o outcome) differs(tests map[string][]string, skipped []PackageTests, newl
 		}
 	}
 	if o.killedAfter > 0 {
-		why = append(why, fmt.Sprintf("go test didn't finish within %s when run again, and was stopped", o.killedAfter))
+		why = append(why, fmt.Sprintf("%s didn't finish within %s when run again, and was stopped", o.runner(), o.killedAfter))
 	}
 	return wrong, strings.Join(why, "; "), nil
 }

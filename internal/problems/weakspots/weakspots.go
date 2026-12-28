@@ -92,6 +92,9 @@ func (r *Report) Accepted() bool {
 // Find looks for the weak spots of a task's tests. An error means that it
 // couldn't look. Tests that refuse a right fix are a finding, in the report.
 func (f Finder) Find(ctx context.Context, in Input) (*Report, error) {
+	if in.Spec.IsNode() {
+		return nil, errors.New("weak-spots looks at Go code only, and the tests of this spec run in Node")
+	}
 	if len(in.Fixes) == 0 {
 		return nil, errors.New("there is no right fix to look at the tests with")
 	}

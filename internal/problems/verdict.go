@@ -137,6 +137,8 @@ type Runner struct {
 	Kind string `json:"kind"`
 	// Go is the toolchain version that ran the tests.
 	Go string `json:"go,omitempty"`
+	// Node is the version of Node, where that ran them.
+	Node string `json:"node,omitempty"`
 	// Image is the spec's pinned image; a local run doesn't use it.
 	Image string `json:"image,omitempty"`
 }
