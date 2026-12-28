@@ -26,6 +26,8 @@ const configUsage = `usage: flyerbase config [flags] <command>
                              with -dry-run, only print what it would change
   get <set>                  print the current flag set
   history <set>              list kept revisions, oldest first
+  diff <set> <revision>      print what a rollback to this revision would change;
+                             with a second revision, what changes from the first to it
   rollback <set> <revision>  republish an earlier revision as a new one
   import <file|->            print a Firebase Remote Config template as a flag set,
                              to look at and publish; it needs no NATS
@@ -53,8 +55,8 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	want := map[string]int{"publish": 3, "get": 2, "history": 2, "rollback": 3, "import": 2}
-	if len(pos) == 0 || want[pos[0]] != len(pos) {
+	want := map[string]int{"publish": 3, "get": 2, "history": 2, "diff": 3, "rollback": 3, "import": 2}
+	if len(pos) == 0 || want[pos[0]] != len(pos) && (pos[0] != "diff" || len(pos) != 4) {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
 	}
@@ -91,6 +93,9 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		_, err = io.WriteString(stdout, diff)
 		return err
+	}
+	if pos[0] == "diff" {
+		return diffConfig(ctx, stdout, ce, pos[1], pos[2:], *asJSON)
 	}
 	if err := ce.Create(ctx); err != nil {
 		return fmt.Errorf("config stream: %w", err)
@@ -172,6 +177,20 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		return tw.Flush()
 	}
+}
+
+// diffConfig prints what changes from one of these revisions to the other, or
+// from the one published now to the only one of them.
+func diffConfig(ctx context.Context, w io.Writer, e config.Env, set string, revisions []string, asJSON bool) error {
+	d, err := e.Diff(ctx, set, revisions...)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return dataPrint(w, d, "")
+	}
+	_, err = fmt.Fprint(w, d)
+	return err
 }
 
 // importConfigFile prints a Remote Config template as a flag set, and on
