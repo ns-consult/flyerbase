@@ -56,6 +56,39 @@ returns a changed copy. `All` reads later pages at least at the first page's
 server could not turn into a filter (documents only they allow are left
 out).
 
+To count the documents of a query, or to add up a field of theirs or take its
+average, without reading them:
+
+```go
+r, err := db.Collection("cities").
+    Where(flyerbase.Where("state", "==", "CA")).
+    Aggregate(ctx, flyerbase.Count("cities"), flyerbase.Sum("people", "pop"), flyerbase.Average("mean", "pop"))
+if err != nil {
+    return err
+}
+fmt.Println(r.Values["cities"], r.Values["people"], r.Values["mean"]) // 2 4770000 2.385e+06
+```
+
+`Aggregate` sends one request with up to five aggregations, each with a name of
+its own ([Data API](data-api.md#aggregations)). `Values` has each result by that
+name:
+
+| Made with | Type of the result |
+|---|---|
+| `Count(name)` | `int64` |
+| `Sum(name, field)` | `int64`, `*big.Int` if a whole number is too large for that, or `float64`; 0 if no document has a number there |
+| `Average(name, field)` | `float64`, or `nil` if no document has a number there |
+
+- A sum and an average can also be NaN or infinite.
+- Without a `Limit` every document of the query counts, and here a limit may be
+  over 1000.
+- Beside a sum or an average, a count counts only the documents that have the
+  field, as the API does. To count them all, ask for the count by itself.
+- `ReadAt` is the log sequence that the numbers are consistent with: with
+  `MinVersion(r.ReadAt)` a later query sees at least the same writes.
+  `OmittedRules` lists, as in a `Page`, permit rules that the server could not
+  turn into a filter: documents only they allow don't count.
+
 ## Batches
 
 ```go
