@@ -9,6 +9,7 @@ package flyerbase
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,7 @@ type Client struct {
 	url      string
 	realtime string
 	storage  string
+	config   string
 	token    TokenSource
 	http     *http.Client
 }
@@ -142,11 +144,12 @@ func (c *Client) send(req *http.Request, out any) error {
 			Error   string `json:"error"`
 			Path    string `json:"path"`
 			Version *int64 `json:"version"`
+			// The flag server's errors (OFREP) have these.
+			Details string `json:"errorDetails"`
+			Code    string `json:"errorCode"`
 		}
 		if json.Unmarshal(raw, &body) == nil {
-			if body.Error != "" {
-				e.Message = body.Error
-			}
+			e.Message = cmp.Or(body.Error, body.Details, body.Code, e.Message)
 			if body.Path != "" && body.Version != nil {
 				e.Path, e.Version = body.Path, *body.Version
 			}
