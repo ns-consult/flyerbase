@@ -133,18 +133,38 @@ func (g besideGates) report(ctx context.Context, skipped []problems.PackageTests
 // that it can run them without the hand-in before anything else. One that goes on beside the
 // first run is told what is usual, and counts only if it was the same this time
 // (besideGates.report). So this never has a say in a verdict, only in how soon one is there.
+//
+// It is also which packages' tests came out the same with each made to fail, all of them in one
+// check. That is so because of how a test is written, whatever it tests. So a spec check after
+// that has only the spec's own run that way (problems.OthersOnce): what is new among the others
+// came with a hand-in, whose spec check did that, or with a commit that is no hand-in. If one of
+// those has a test that can't be made to fail, a hand-in finds that out, and no spec check before.
 type usual struct {
-	mu    sync.Mutex
-	skips map[string][]problems.PackageTests // by the packages, for as many as there are specs with others
+	mu sync.Mutex
+	// Both are by the problem and its packages, for as many as there are specs with others.
+	skips map[string][]problems.PackageTests
+	same  map[string]bool
 }
 
-func (u *usual) are(spec problems.Loaded, skips []problems.PackageTests) {
+func (u *usual) are(spec problems.Loaded, skips []problems.PackageTests, same bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.skips == nil {
-		u.skips = map[string][]problems.PackageTests{}
+		u.skips, u.same = map[string][]problems.PackageTests{}, map[string]bool{}
 	}
-	u.skips[packagesOf(spec)] = skips
+	of := packagesOf(spec)
+	u.skips[of] = skips
+	u.same[of] = u.same[of] || same
+}
+
+// others is what the tests besides the spec's own have to do in its next check.
+func (u *usual) others(spec problems.Loaded) problems.OtherTests {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.same[packagesOf(spec)] {
+		return problems.OthersOnce
+	}
+	return problems.OthersTwice
 }
 
 func (u *usual) of(spec problems.Loaded) (skips []problems.PackageTests, known bool) {
@@ -154,9 +174,11 @@ func (u *usual) of(spec problems.Loaded) (skips []problems.PackageTests, known b
 	return skips, known
 }
 
-// packagesOf names the packages whose tests a spec's checks run, in whatever order it has them.
+// packagesOf names the packages whose tests a spec's checks run, in whatever order it has
+// them. The problem comes first: another one may have packages of the same names, in a
+// repository of its own.
 func packagesOf(spec problems.Loaded) string {
-	return strings.Join(slices.Sorted(slices.Values(spec.TestPackages())), " ")
+	return strings.Join(append([]string{spec.Spec.Problem}, slices.Sorted(slices.Values(spec.TestPackages()))...), " ")
 }
 
 // sameTests reports whether a and b name the same tests, in whatever order.

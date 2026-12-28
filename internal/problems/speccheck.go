@@ -88,6 +88,9 @@ type SpecInput struct {
 	// Runs is how many times the must-pass tests run on the base: DefaultRuns by
 	// default.
 	Runs int
+	// Others is what the tests besides the spec's own do on the base: OthersTwice by
+	// default.
+	Others OtherTests
 	// Runner is recorded on the card: local (the default), ci or sandbox.
 	Runner string
 	// Attacks are lock assistants' attacks on the spec, as the desk
@@ -101,6 +104,23 @@ type SpecInput struct {
 	// against.
 	Step func(step, steps int)
 }
+
+// OtherTests is how often the tests besides the spec's own run on the base in a spec check. A
+// package may have hundreds of them that take minutes, where the spec's take seconds. So a
+// checker with many cards to make leaves out what it knows from another check, and what would
+// change nothing.
+type OtherTests string
+
+const (
+	// OthersTwice has them run as they are, and once more with each made to fail.
+	OthersTwice OtherTests = ""
+	// OthersOnce has them run only as they are, unless something goes wrong then. It is for
+	// packages whose tests came out the same with each made to fail, in another check.
+	OthersOnce OtherTests = "once"
+	// OthersNever leaves them out, for a spec that goes back to its writer whatever they do.
+	// Its card says nothing about them, so it isn't lockable.
+	OthersNever OtherTests = "never"
+)
 
 // Fake is a hand-in, as a git diff, that a strong spec's tests catch.
 type Fake struct {
@@ -130,7 +150,7 @@ type Card struct {
 	Problem   string `json:"problem,omitempty"`
 	Area      string `json:"area,omitempty"`
 	Objective string `json:"objective,omitempty"`
-	// Lockable is true when no finding blocks the lock.
+	// Lockable is true when no finding blocks the lock, and the other tests ran too.
 	Lockable bool `json:"lockable"`
 	Risk     Risk `json:"risk"`
 	// Base is the commit the spec was checked against.
@@ -144,6 +164,8 @@ type Card struct {
 	// run, with the locked tests in and no hand-in.
 	Tests []BaseTest `json:"tests"`
 	Runs  int        `json:"runs"`
+	// Others is what the tests besides the spec's own did there (SpecInput.Others).
+	Others OtherTests `json:"others,omitempty"`
 	// Demo is what the spec's demo printed on the base, the first time that it ran
 	// there, if the spec has one.
 	Demo *Shown `json:"demo,omitempty"`
@@ -351,10 +373,15 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, []PackageTe
 	if err != nil {
 		return nil, nil, err
 	}
+	switch in.Others {
+	case OthersTwice, OthersOnce, OthersNever:
+	default:
+		return nil, nil, fmt.Errorf("the other tests run %q: want %q, %q or nothing", in.Others, OthersOnce, OthersNever)
+	}
 	s := in.Spec.Spec
 	card := &Card{
 		Task: in.Spec.Metadata.Name, Problem: s.Problem, Area: s.Area, Objective: s.Brief.Objective,
-		AllowedPaths: s.AllowedPaths, Runs: runs, Started: now().UTC(),
+		AllowedPaths: s.AllowedPaths, Runs: runs, Others: in.Others, Started: now().UTC(),
 		Runner: Runner{Kind: firstOf(in.Runner, "local"), Image: s.Tests.Image},
 	}
 	defer func() { card.Finished = now().UTC() }()
@@ -398,7 +425,12 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, []PackageTe
 		return nil, nil, err
 	}
 	b := baseRuns{spec: in.Spec, locked: in.Spec.lockedTests()}
-	o, err := c.goTest(ctx, in.Spec, work, tmp, genv, nil)
+	first := testsToRun{pkgs: testPackages(in.Spec), timeout: in.Spec.Timeout}
+	last := first
+	if in.Others == OthersNever {
+		first, last = b.onlySpecs(first), b.onlySpecs(last)
+	}
+	o, err := c.runTests(ctx, work, tmp, genv, first)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -412,7 +444,11 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, []PackageTe
 		}
 		b.runs = append(b.runs, o)
 	}
-	marked, err := c.goTest(ctx, in.Spec, work, tmp, genv, newMarks())
+	if in.Others == OthersOnce && b.steady() {
+		last = b.onlySpecs(last)
+	}
+	madeToFail := func() (outcome, error) { return c.runTests(ctx, work, tmp, genv, last.madeToFail()) }
+	marked, err := madeToFail()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -423,7 +459,7 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, []PackageTe
 			Detail: fmt.Sprintf("The demo, %s %s, prints nothing on the base. So whoever approves the change can't see what it was like before.", s.Demo.Package, s.Demo.Test),
 			Fix:    "Have it print what there is before the first check that fails there."})
 	}
-	others, err := b.besides(marked, func() (outcome, error) { return c.goTest(ctx, in.Spec, work, tmp, genv, newMarks()) })
+	others, err := b.besides(marked, madeToFail)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -432,8 +468,8 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, []PackageTe
 		findings = append(findings, changesFiles(changed))
 	}
 	skips := b.skips(marked)
-	if pkgs := b.unbuilt(); len(pkgs) > 0 {
-		own, theirs, err := c.ownTests(ctx, in.Spec, work, tmp, genv, pkgs)
+	if pkgs := b.unbuilt(); len(pkgs) > 0 && in.Others != OthersNever {
+		own, theirs, err := c.ownTests(ctx, in, work, tmp, genv, pkgs)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -545,7 +581,8 @@ func changesFiles(changed []string) Finding {
 // the packages don't build with them, and nothing else in them ran. It takes the
 // locked tests out of work, and runs pkgs the way the base has them. It
 // gives back the tests that skipped in every run too.
-func (c Checker) ownTests(ctx context.Context, spec Loaded, work, tmp string, genv goEnvVars, pkgs []string) ([]Finding, []PackageTests, error) {
+func (c Checker) ownTests(ctx context.Context, in SpecInput, work, tmp string, genv goEnvVars, pkgs []string) ([]Finding, []PackageTests, error) {
+	spec := in.Spec
 	b := baseRuns{spec: spec, locked: spec.lockedTests(), alone: true}
 	for _, p := range spec.lockedPaths() {
 		was, err := c.fileAt(ctx, work, "HEAD", p)
@@ -591,22 +628,22 @@ func (c Checker) ownTests(ctx context.Context, spec Loaded, work, tmp string, ge
 	if slices.ContainsFunc(b.packages(), func(ip string) bool { return stuck(pkgState(o.run.pkgs[ip])) }) {
 		return b.others(), nil, nil // that takes the whole timeout, and once is enough
 	}
-	run.marks = newMarks()
-	marked, err := c.runTests(ctx, work, tmp, genv, run)
-	if err != nil {
-		return nil, nil, err
-	}
-	findings, err := b.besides(marked, func() (outcome, error) {
-		run.marks = newMarks()
-		return c.runTests(ctx, work, tmp, genv, run)
-	})
-	if err != nil {
-		return nil, nil, err
+	var findings []Finding
+	var marked []outcome
+	if in.Others != OthersOnce || !b.steady() {
+		madeToFail := func() (outcome, error) { return c.runTests(ctx, work, tmp, genv, run.madeToFail()) }
+		if o, err = madeToFail(); err != nil {
+			return nil, nil, err
+		}
+		if findings, err = b.besides(o, madeToFail); err != nil {
+			return nil, nil, err
+		}
+		marked = append(marked, o)
 	}
 	if changed := before.changed(work); len(changed) > 0 {
 		findings = append(findings, changesFiles(changed))
 	}
-	return findings, b.skips(marked), nil
+	return findings, b.skips(marked...), nil
 }
 
 // laterFindings are the kinds of finding only FinishCard makes.
@@ -659,6 +696,8 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 		return nil, fmt.Errorf("the runs on the base are on %s, not %s", short(base.Base), short(commit))
 	case base.Runs != runs || base.Runner.Kind != runner:
 		return nil, fmt.Errorf("the runs on the base are %d runs from runner %q, not %d from %q", base.Runs, base.Runner.Kind, runs, runner)
+	case base.Others != in.Others:
+		return nil, fmt.Errorf("in the runs on the base the other tests ran %q, not %q", base.Others, in.Others)
 	case len(base.Fakes) > 0 || len(base.Assistants) > 0 ||
 		slices.ContainsFunc(base.Findings, func(f Finding) bool { return slices.Contains(laterFindings, f.Kind) }):
 		return nil, errors.New("the runs on the base came back with fakes or lock assistants on their card")
@@ -739,7 +778,7 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 	findings = append(findings, card.assistantFindings()...)
 	sort.SliceStable(findings, func(i, j int) bool { return findings[i].Blocks && !findings[j].Blocks })
 	card.Findings = findings
-	card.Lockable = !slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocks })
+	card.Lockable = card.Others != OthersNever && !slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocks })
 	card.Finished = now().UTC()
 	return &card, nil
 }
@@ -756,6 +795,41 @@ type baseRuns struct {
 }
 
 func (b baseRuns) mod() string { return b.runs[0].mod }
+
+// onlySpecs is what of a run of all tests is for the spec's own: the must-pass tests, and
+// what else the locked files declare. It is the whole run if some of these are in a package
+// without must-pass tests, which is rare.
+func (b baseRuns) onlySpecs(all testsToRun) testsToRun {
+	musts := b.spec.Spec.Tests.MustPass
+	r := testsToRun{timeout: all.timeout, only: topTests(musts)}
+	for _, m := range musts {
+		if !slices.Contains(r.pkgs, m.Package) {
+			r.pkgs = append(r.pkgs, m.Package)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(b.locked)) {
+		pkg, test, _ := strings.Cut(name, " ")
+		if !slices.ContainsFunc(r.pkgs, func(p string) bool { return relPackage("", importPath("", p)) == pkg }) {
+			return all
+		}
+		if !slices.Contains(r.only, test) {
+			r.only = append(r.only, test)
+		}
+	}
+	return r
+}
+
+// steady reports whether the first run, of all tests, went right but for the spec's own: each
+// package came to an end, or doesn't build with the locked tests, and each other test passed or
+// skipped.
+func (b baseRuns) steady() bool {
+	for _, ip := range b.packages() {
+		if state := pkgState(b.runs[0].run.pkgs[ip]); state != "ran" && state != "build-failed" {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(b.others(), func(f Finding) bool { return f.Kind == FindBaseFails })
+}
 
 // results lists a test's result in each run that it was a part of.
 func (b baseRuns) results(ip, name string) []string {
@@ -939,10 +1013,14 @@ func (b baseRuns) others() []Finding {
 // every test fail as its last step, as in o. A hand-in's tests run like that
 // once they passed (Checker.rerun), so no hand-in could pass such a test.
 // It leaves out what gives no result on the base, or not always the same, but for
-// a package that comes to an end only now and then.
+// a package that comes to an end only now and then. Of what o wasn't for it says
+// nothing.
 func (b baseRuns) differ(o outcome) []Finding {
 	var out []Finding
 	for _, ip := range b.packages() {
+		if !o.covers(ip) {
+			continue
+		}
 		p, rel := o.run.pkgs[ip], relPackage(b.mod(), ip)
 		was, state := pkgState(b.runs[0].run.pkgs[ip]), pkgState(p)
 		if was != "ran" {
@@ -960,6 +1038,9 @@ func (b baseRuns) differ(o outcome) []Finding {
 			continue
 		}
 		for _, name := range o.declared[ip] {
+			if !o.isFor(ip, name) {
+				continue
+			}
 			rs := b.results(ip, name)
 			if !same(rs) || (rs[0] != "pass" && rs[0] != "fail" && rs[0] != "skip") || (b.alone && b.locked[rel+" "+name]) {
 				continue
@@ -973,7 +1054,8 @@ func (b baseRuns) differ(o outcome) []Finding {
 	return out
 }
 
-// besides is what others and differ find. marked is the run that made every test fail.
+// besides is what others and differ find. marked is the run that made every test fail, or only
+// the spec's own.
 //
 // What isn't the spec's, such as a test of the repository, can go wrong by luck, as on a
 // machine that stalls. The spec's writer has nothing to mend then, so it only warns: what
@@ -1065,14 +1147,20 @@ func rerunDiffers(subject, what string) Finding {
 		Fix:    "Take out what makes it differ: luck, or a second process of the test binary that gets all of go test's own flags."}
 }
 
-// skips lists the tests that skipped in every run, by package, and in o too, the one that made
-// every test fail. Most tests ran only once besides that.
-func (b baseRuns) skips(o outcome) []PackageTests {
+// skips lists the tests that skipped in every run, by package, and in marked too, the one that
+// made every test fail, if there was one. Most tests ran only once besides that.
+func (b baseRuns) skips(marked ...outcome) []PackageTests {
 	var out []PackageTests
 	for _, ip := range b.packages() {
 		names := slices.DeleteFunc(b.runs[0].having(b.runs[0].run.pkgs[ip], "skip"), func(name string) bool {
-			r, _ := o.result(o.run.pkgs[ip], name)
-			return !same(append(b.results(ip, name), r))
+			rs := b.results(ip, name)
+			for _, o := range marked {
+				if o.isFor(ip, name) {
+					r, _ := o.result(o.run.pkgs[ip], name)
+					rs = append(rs, r)
+				}
+			}
+			return !same(rs)
 		})
 		if len(names) > 0 {
 			out = append(out, PackageTests{Package: relPackage(b.mod(), ip), Tests: names})

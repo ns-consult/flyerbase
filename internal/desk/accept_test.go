@@ -234,6 +234,29 @@ func TestConfirmAcceptsOnlyFakes(t *testing.T) {
 	}
 }
 
+// A card that leaves out what the packages' other tests do is no use for a lock: they may
+// be what blocks it.
+func TestConfirmNeedsTheOtherTests(t *testing.T) {
+	w := attackWorld(t)
+	rec := w.fakes(bobsAssistant, "s-t2", "stub")
+	c := covering(testCard("p1", "t2", specBody("p1", "t2"), false, problems.RiskLow), rec)
+	c.Fakes = []problems.FakeCheck{{Name: "stub", Attack: rec.ID, Patch: sum(patchOf("stub"))}}
+	c.Others = problems.OthersNever
+	w.card(c, "s-t2", w.now())
+	t2 := entry(w.queue(asOlivia, "olivia"), "t2")
+	if t2.State != CardBlocked || t2.Acceptable != nil {
+		t.Fatalf("t2 %+v", t2)
+	}
+	_, err := w.desk.Confirm(context.Background(), as(w.url, asOlivia), "olivia", "p1", []Confirmation{{Card: t2.Card, CardHash: t2.Hash,
+		Opened: t2.TestFiles, Accepted: []string{sum(patchOf("stub"))}, Why: "it is far-fetched"}}, "")
+	if err == nil || !strings.Contains(err.Error(), "blocks the lock: fake-passes") {
+		t.Fatalf("a card without the other tests: %v", err)
+	}
+	if got := w.waiting(); got != "" {
+		t.Fatalf("waiting for a card %q", got)
+	}
+}
+
 // A card from before cards said what a locker may accept can't be locked on,
 // so the checker writes one that does.
 func TestOlderCardIsWrittenAnew(t *testing.T) {

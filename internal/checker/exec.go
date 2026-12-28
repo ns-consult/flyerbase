@@ -150,7 +150,7 @@ func (e *Exec) check(ctx context.Context, dir, in string, job request) (response
 		return response{}, c.Compile(ctx, problems.SpecInput{Spec: spec, Repo: repo, Base: job.Base})
 	}
 	if job.Phase == PhaseSpec {
-		card, skips, err := c.SpecBase(ctx, problems.SpecInput{Spec: spec, Repo: repo, Base: job.Base, Runs: job.Runs, Runner: "sandbox"})
+		card, skips, err := c.SpecBase(ctx, problems.SpecInput{Spec: spec, Repo: repo, Base: job.Base, Runs: job.Runs, Others: job.Others, Runner: "sandbox"})
 		return response{Card: card, Skips: skips}, err
 	}
 	patch, err := os.ReadFile(filepath.Join(in, entryPatch))
@@ -272,8 +272,8 @@ func (job request) valid(seen map[string]bool) error {
 		return fmt.Errorf("%w: the %s phase runs without the holdout", errJob, job.Phase)
 	case job.Phase == PhaseHoldout && (!strings.HasPrefix(job.Holdout, dirHoldout+"/") || !seen[job.Holdout]):
 		return fmt.Errorf("%w: holdout %q is not one of the holdout's files", errJob, job.Holdout)
-	case job.Phase != PhaseSpec && job.Runs != 0:
-		return fmt.Errorf("%w: only the spec phase takes runs", errJob)
+	case job.Phase != PhaseSpec && (job.Runs != 0 || job.Others != ""):
+		return fmt.Errorf("%w: only the spec phase takes runs, and what the other tests do in them", errJob)
 	case job.Phase != PhaseGates && job.RerunApart:
 		return fmt.Errorf("%w: only the gates phase leaves the second run out", errJob)
 	case job.Phase != PhaseGates && job.PullRequest:

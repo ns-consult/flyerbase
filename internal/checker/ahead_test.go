@@ -116,7 +116,7 @@ func TestSandboxBesideTheGates(t *testing.T) {
 			}
 			f := &few{Pods: p, ready: 100}
 			s := &Sandbox{Pods: f, AtOnce: c.atOnce}
-			s.usual.are(j.Spec, c.usual)
+			s.usual.are(j.Spec, c.usual, false)
 			res, err := s.Run(t.Context(), j)
 			if err != nil || res.Verdict.Passed != c.passed || !sameResult(t, res, alone) {
 				t.Errorf("verdict %+v, %v, want %+v", res.Verdict, err, alone.Verdict)
@@ -214,8 +214,8 @@ func TestUsual(t *testing.T) {
 	if skips, known := u.of(spec("./a")); known || skips != nil {
 		t.Errorf("it knows %v, %v", skips, known)
 	}
-	u.are(spec("./a", "./b"), database)
-	u.are(spec("./a"), nil)
+	u.are(spec("./a", "./b"), database, true)
+	u.are(spec("./a"), nil, false)
 	for _, c := range []struct {
 		packages []string
 		skips    int
@@ -224,6 +224,15 @@ func TestUsual(t *testing.T) {
 		if skips, known := u.of(spec(c.packages...)); len(skips) != c.skips || known != c.known {
 			t.Errorf("for %q it knows %v, %v", c.packages, skips, known)
 		}
+	}
+	elsewhere := spec("./a", "./b") // another problem, whose repository may be another one
+	elsewhere.Spec.Problem = "p2"
+	if _, known := u.of(elsewhere); known || u.others(elsewhere) != problems.OthersTwice {
+		t.Error("it knows another problem's tests")
+	}
+	u.are(spec("./a", "./b"), nil, false)
+	if u.others(spec("./b", "./a")) != problems.OthersOnce || u.others(spec("./a")) != problems.OthersTwice {
+		t.Errorf("the others are to run %q and %q", u.others(spec("./b", "./a")), u.others(spec("./a")))
 	}
 	a := []problems.PackageTests{{Package: "./a", Tests: []string{"TestX", "TestY/one"}}, {Package: "./b", Tests: []string{"TestX"}}}
 	for name, c := range map[string]struct {
@@ -314,7 +323,7 @@ func TestSandboxBesideGoesWrong(t *testing.T) {
 			p := &pods{t: t, said: said}
 			var b begun
 			s := &Sandbox{Pods: c.pods(p, &b), AtOnce: 3}
-			s.usual.are(j.Spec, nil)
+			s.usual.are(j.Spec, nil, false)
 			want := *alone.Verdict
 			if !c.covered {
 				want.Coverage = nil
@@ -348,7 +357,7 @@ func TestSandboxCallsOffOneInLine(t *testing.T) {
 	alone, said := checkAlone(t, j)
 	p := &pods{t: t, said: said}
 	s := &Sandbox{Pods: p, AtOnce: 2}
-	s.usual.are(j.Spec, nil)
+	s.usual.are(j.Spec, nil, false)
 	// Others have one of the places all the time, and get the one of the gates after them.
 	place := func() func() {
 		done, err := s.places.wait(t.Context(), s.AtOnce, first)
@@ -394,7 +403,7 @@ func TestSandboxHandinsTakeTurns(t *testing.T) {
 	alone, said := checkAlone(t, j)
 	p := &pods{t: t, said: said}
 	s := &Sandbox{Pods: p, AtOnce: 2}
-	s.usual.are(j.Spec, nil)
+	s.usual.are(j.Spec, nil, false)
 	// Others have both places, and only one of them makes room.
 	var others []func()
 	for range 2 {

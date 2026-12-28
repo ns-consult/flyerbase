@@ -25,6 +25,9 @@ func (c *Card) Summary() string {
 	}
 	line("%s: %s, %s risk", title, state, c.Risk.Level)
 	line("  base %.12s, spec %.12s, %d runs on the base with the locked tests in", c.Base, c.Spec.SHA256, c.Runs)
+	if c.Others == OthersNever {
+		line("  the packages' other tests are left out, since the spec goes back to its writer whatever they do")
+	}
 	if c.Objective != "" {
 		line("  %s", c.Objective)
 	}

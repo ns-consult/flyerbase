@@ -621,6 +621,12 @@ type testsToRun struct {
 	profile string
 }
 
+// madeToFail is r with every test made to fail as its last step.
+func (r testsToRun) madeToFail() testsToRun {
+	r.marks = newMarks()
+	return r
+}
+
 // runTests runs go test once in work. The outcome also lists the tests
 // that each package's test files declare, so one that never reports is
 // caught.
@@ -718,12 +724,14 @@ type outcome struct {
 
 // isFor says whether a test of the package ip was a part of the run.
 func (o outcome) isFor(ip, name string) bool {
-	if len(o.only) == 0 {
-		return true
-	}
 	top, _, _ := strings.Cut(name, "/")
+	return o.covers(ip) && (len(o.only) == 0 || slices.Contains(o.only, top))
+}
+
+// covers says whether the package ip was a part of the run.
+func (o outcome) covers(ip string) bool {
 	_, there := o.declared[ip]
-	return there && slices.Contains(o.only, top)
+	return there || len(o.only) == 0
 }
 
 // maxNoted is how many files a note names.

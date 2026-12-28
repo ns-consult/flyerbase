@@ -139,6 +139,8 @@ func TestExecRefusesBadRequests(t *testing.T) {
 			"only the rerun phase takes skipped tests"},
 		"a fake with runs": {job(request{Phase: PhaseFake, Base: base, Spec: "spec/task.yaml", Runs: 3}), "only the spec phase takes runs"},
 		"gates with runs":  {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Runs: 3}), "only the spec phase takes runs"},
+		"a fake with the other tests": {job(request{Phase: PhaseFake, Base: base, Spec: "spec/task.yaml", Others: problems.OthersNever}),
+			"only the spec phase takes runs, and what the other tests do in them"},
 		"a hidden run without a hand-in": {[]entry{{name: entryJob, body: holdoutJob}, ok[1], ok[3], {name: "holdout/holdout.yaml"}},
 			"the holdout phase needs hand-in.patch"},
 		"a spec check with a hand-in": {append([]entry{{name: entryJob, body: specJob}}, ok[1:]...), "the spec phase checks no hand-in"},
