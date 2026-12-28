@@ -125,6 +125,30 @@ describe("storage mirror", { skip: pg ? false : "set FLYERBASE_TEST_PG" }, () =>
     assert.deepEqual(api.calls, ["PUT uploads/race.png", "PUT uploads/race.png"], "uploaded once more after losing the ledger");
   });
 
+  test("a ledger entry that reads don't show yet is no failure", async () => {
+    // The projection lags for as long as nobody asks for a version: reads show
+    // the ledger as it was before the first sync.
+    let lags = false;
+    const late = new Flyerbase({
+      url: emu.url,
+      token: token({ sub: "firebase-bridge", kind: "workload", roles: ["firebase-bridge"] }),
+      fetch: async (input, init) => {
+        const read = (init?.method ?? "GET") === "GET" && !String(input).includes("minVersion=");
+        if (lags && read) return new Response('{"error":"not found"}', { status: 404 });
+        return fetch(input, init);
+      },
+    });
+    const src = new FakeBucket();
+    const m = new StorageMirror({ db: late, storage: new StorageClient({ url: api.url, token: () => "bridge-token" }), source: src, bucket: "uploads" });
+    src.write("late.png", "v1");
+    assert.equal(await m.sync("late.png", "finalized"), "uploaded");
+    lags = true;
+    src.objs.delete("late.png");
+    assert.equal(await m.sync("late.png", "deleted"), "deleted");
+    assert.equal(api.objs.has("uploads/late.png"), false);
+    await settled("late.png", src);
+  });
+
   test("rename maps names, and the triggers call sync", async () => {
     const src = new FakeBucket();
     const m = mirrorFor(src, (n) => `imported/${n}`);

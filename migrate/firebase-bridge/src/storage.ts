@@ -161,19 +161,20 @@ export class StorageMirror {
     return had ? "deleted" : "duplicate";
   }
 
-  /** record writes the ledger entry unless a newer one landed meanwhile; false then. */
-  private async record(lref: ReturnType<Flyerbase["doc"]>, entry: LedgerEntry): Promise<boolean> {
-    for (let attempt = 1; ; attempt++) {
-      const tx = new Transaction(this.opts.db);
-      const cur = (await tx.get(lref)).data() as LedgerEntry | undefined;
-      if (cur && cur.time > entry.time) return false;
-      tx.set(lref, entry as unknown as Data);
-      try {
-        await tx.commit();
+  /**
+   * record writes the ledger entry unless a newer one landed meanwhile; false
+   * then. A read may lag the entry that the last sync wrote. runTransaction
+   * reads at least the version that a try lost to, and waits between tries.
+   */
+  private record(lref: ReturnType<Flyerbase["doc"]>, entry: LedgerEntry): Promise<boolean> {
+    return this.opts.db.runTransaction(
+      async (tx) => {
+        const cur = (await tx.get(lref)).data() as LedgerEntry | undefined;
+        if (cur && cur.time > entry.time) return false;
+        tx.set(lref, entry as unknown as Data);
         return true;
-      } catch (e) {
-        if (!(e instanceof FlyerbaseError) || !e.conflict || attempt >= 10) throw e;
-      }
-    }
+      },
+      { maxAttempts: 10 },
+    );
   }
 }
