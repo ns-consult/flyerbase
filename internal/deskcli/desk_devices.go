@@ -63,6 +63,9 @@ func (d *deskCLI) devices(args []string) error {
 			if found == 0 {
 				_, _ = fmt.Fprintf(&say, "  %s, which isn't on the list\n", printable(*client, false))
 			}
+			if *client != "" {
+				_, _ = fmt.Fprintf(&say, "This signs out every %s of yours, on all machines.\n", printable(*client, false))
+			}
 			_, _ = fmt.Fprintf(d.stderr, "Remove:\n%sIt gets nothing more from the desk, and what it has goes to others. To bring it back, sign it in again.\n", say.String())
 			ok, err := d.ask("Do it? [y/N] ")
 			if err != nil {

@@ -1739,7 +1739,7 @@ takes your own token, as `confirm` does: no agent can list your devices or remov
 - **A machine's name** is its host name, or what `login -device NAME` calls it. Only you
   see it.
 - **One without an id** signed in before the desk kept such a list, and hasn't been back
-  since. `-remove-client` takes it out.
+  since. `-remove-client` takes it out, with every other sign-in of that client's name.
 
 #### Any kind of work
 

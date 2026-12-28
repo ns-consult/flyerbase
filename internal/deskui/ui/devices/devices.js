@@ -4,15 +4,13 @@
 "use strict";
 
 const EVERY = 15000;
-// An agent at work comes for a new token every quarter of an hour, and the Auth API notes
-// that once an hour.
-const LATELY = 2 * 3600000;
+const LATELY = 24 * 3600000;
 
 // have is what the desk last said, or null. sure is the device whose removal is asked about.
 let have = null, sure = "", busy = false, done = "", failed = "", timer = 0;
 
 const keyOf = (d) => d.id || "all:" + d.client;
-const inUse = (d) => (d.doing || []).length > 0 || Date.now() - new Date(d.lastUsedAt) < LATELY;
+const usedLately = (d) => (d.doing || []).length > 0 || Date.now() - new Date(d.lastUsedAt) < LATELY;
 // A Mac ends its name in .local, which says nothing.
 const machine = (d) => String(d.machine || "").replace(/\.local$/, "");
 const day = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -23,7 +21,8 @@ const DOES = { working: "Making the change for ", "writing-tests": "Writing the 
 
 function doingLine(d, a) {
   return el("div", { class: "waiting" }, el("span", { class: "dot s-leased", "aria-hidden": "true" }),
-    el("span", {}, d.shares ? `One of your ${d.client}: ` : "", DOES[a.doing] || "At work on ", el("a", { href: "../problems/?problem=" + encodeURIComponent(a.problem), text: a.title || a.task || a.problem })));
+    el("span", {}, DOES[a.doing] || "At work on ", el("a", { href: "../problems/?problem=" + encodeURIComponent(a.problem), text: a.title || a.task || a.problem }),
+      d.shares ? ` (this or your other ${d.client})` : ""));
 }
 
 // loses says what happens to what the agent holds, before it is removed.
@@ -55,12 +54,15 @@ function deviceCard(d) {
     el("div", { class: "cardhead" },
       el("div", {}, el("h3", { text: begin(name) + (d.machine ? " on " + machine(d) : "") }), el("span", { class: "muted", text: [d.client, d.model].filter(Boolean).join(" · ") })),
       sure === key ? null : el("button", { class: "btn", type: "button", "data-keep": "remove:" + key, "aria-label": `Remove ${name}${d.machine ? " on " + machine(d) : ""}`, disabled: busy, text: "Remove",
-        onclick: () => { sure = key; done = failed = ""; redraw(render); } })),
+        onclick: () => { sure = key; done = failed = ""; redraw(render);
+          const leave = [...document.querySelectorAll("[data-keep]")].find((b) => b.dataset.keep === "leave:" + key);
+          if (leave) leave.focus();
+        } })),
     (d.doing || []).map((a) => doingLine(d, a)),
     el("div", { class: "muted", text: facts }),
     d.id ? null : el("div", { class: "muted", text: "It signed in before this list was kept, so its machine isn't known." }),
     sure === key ? el("div", { class: "banner warn", role: "group", "aria-label": "Remove it?" },
-      el("p", {}, el("b", { text: `Remove ${name}? ` }), loses(d), " To bring this device back, sign it in again."),
+      el("p", {}, el("b", { text: `Remove ${name}? ` }), d.id ? "" : `This signs out every ${d.client} of yours, on all machines, because the board doesn't know which one this is. `, loses(d), d.id ? " To bring this device back, sign it in again." : " To bring one back, sign it in again."),
       el("div", { class: "chips" },
         el("button", { class: "btn bad", type: "button", "data-keep": "sure:" + key, disabled: busy, text: busy ? "Removing…" : "Yes, remove it", onclick: () => removeDevice(d) }),
         el("button", { class: "btn", type: "button", "data-keep": "leave:" + key, disabled: busy, text: "Leave it", onclick: () => { sure = ""; redraw(render); } }))) : null);
@@ -87,7 +89,7 @@ function render() {
     return;
   }
   const list = have || [];
-  main.replaceChildren(...head, ...group("In use now", list.filter(inUse)), ...group("Not used lately", list.filter((d) => !inUse(d))),
+  main.replaceChildren(...head, ...group("Used lately", list.filter(usedLately)), ...group("Not used lately", list.filter((d) => !usedLately(d))),
     have && !list.length ? el("p", { text: "None of your agents is signed in." }) : "",
     el("p", { class: "muted" }, "To add one, go to the ", el("a", { href: "../join/", text: "join page" }), "."));
 }

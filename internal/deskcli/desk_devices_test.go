@@ -78,6 +78,8 @@ func TestDeskDevices(t *testing.T) {
 	check("no", "n\n", "Changed nothing.\n", "Remove:\n"+first+asks, []deskCall{asked}, "-remove", "s1")
 	check("yes", "y\n", "Removed 1 sign-in.\nFree for others now: t1.\n"+list+others, "Remove:\n"+first+asks,
 		[]deskCall{asked, {desk.ToolDevices, "olivia", desk.DevicesIn{Remove: "s1"}}}, "-remove", "s1")
+	check("one without an id, and no", "n\n", "Changed nothing.\n",
+		"Remove:\n  codex\n    last used 2026-11-02\n    -remove-client codex\nThis signs out every codex of yours, on all machines.\n"+asks, []deskCall{asked}, "-remove-client", "codex")
 	check("one without an id", "", "Whatever was signed in as codex no longer is.\n"+list+strings.Split(others, "  codex\n")[0], "",
 		[]deskCall{asked, {desk.ToolDevices, "olivia", desk.DevicesIn{RemoveClient: "codex"}}}, "-remove-client", "codex", "-yes")
 	if _, _, err := w.run("devices", "-remove", "s1", "-yes"); err == nil || !strings.Contains(err.Error(), "you have no sign-in s1") {
