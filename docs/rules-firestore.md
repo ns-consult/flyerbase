@@ -58,6 +58,7 @@ missing. An `allow` whose condition is entirely false is dropped.
 | `request.resource.data.keys() == resource.data.keys()` | equality of the two `__keys__` sets |
 | `request.query.limit` | `context.limit` |
 | `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a document field or claim at any depth, or `request.auth.uid`, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, a given start is not before its end, the end is 0 or before the start), so the rule says no |
+| `id == request.auth.uid + '-' + request.resource.data.code` (a part of the path compared by `==` or `!=` with up to eight texts, `request.auth.uid`, claims, parts of the path and fields of the new document, at any depth, joined by `+`) | `context.params.id == context.values.v0`: the enforcement point joins the texts for each request. A part that is missing or not a text leaves the value out, so the rule says no |
 | functions and `let` | inlined at each call |
 
 Names with two leading and trailing underscores are reserved in Firestore,
@@ -120,6 +121,11 @@ These become false and are listed in the report:
   range; a range compared with a number or `null`, alone as a condition, or
   in the path of `exists()`. A range compared by `==` or `!=` with a text is
   translated, at any depth of a field or claim (see the table above).
+- Other ways of joining texts with `+`: more than eight parts, a part that
+  is no text, a field or claim, path part or `request.auth.uid` (a number,
+  a call such as `lower()`, the whole document, a `=**` wildcard), and a
+  joined text compared with anything but a part of the path. At most eight
+  parts are joined.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
 - `getAfter()` and `existsAfter()`, which need the state after a batch.
