@@ -17,11 +17,12 @@ import (
 
 // Local serves a directory as a Server does after a deploy of it. It needs
 // no NATS and no object storage, and reads the files again for each request,
-// so a change shows on the next one.
+// so a change shows on the next one. Only compressed forms are kept, by hash.
 type Local struct {
 	dir    string
 	config func() ([]byte, error) // nil without a config
-	site   string                 // the one that this is if the config has a list, or "" for its only one
+	zipped *zipper
+	site   string // the one that this is if the config has a list, or "" for its only one
 	// Ignored is how many files the config's ignore list left out at the start.
 	Ignored int
 }
@@ -33,7 +34,7 @@ func NewLocal(dir, configFile string) (*Local, error) { return NewLocalSite(dir,
 // NewLocalSite is NewLocal for the site of this name where the config has a
 // list of them, as ForSite takes it, or "" for the only one in the list.
 func NewLocalSite(dir, configFile, site string) (*Local, error) {
-	l := &Local{dir: dir, site: site}
+	l := &Local{dir: dir, site: site, zipped: &zipper{files: newLRU(64 << 20)}}
 	if configFile != "" {
 		l.config = func() ([]byte, error) {
 			return os.ReadFile(configFile) //nolint:gosec // whoever starts this says which file it is
@@ -94,7 +95,7 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a deploy would refuse this site now: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	m.answer(w, r, backend{cache: "no-cache", function: namesFunction, body: func(f File) ([]byte, error) {
+	m.answer(w, r, backend{cache: "no-cache", function: namesFunction, zipped: l.zipped, body: func(f File) ([]byte, error) {
 		return bodies[f.Hash], nil
 	}})
 }

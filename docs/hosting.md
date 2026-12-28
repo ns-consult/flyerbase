@@ -122,6 +122,24 @@ Manifests and file bodies are cached in memory (file bodies up to 256 MiB,
 least recently used first out), which is safe because both are immutable.
 Only GET and HEAD are served.
 
+### Compression
+
+A browser that takes `gzip` gets text compressed: HTML, CSS, JavaScript, JSON,
+XML, SVG, WebAssembly, plain text and web app manifests, from 1,024 bytes on.
+The page for 404 and a rewrite's file are too. Pictures, videos, fonts and other
+files go out as they are, and so does a file that wouldn't get smaller. There is
+nothing to set up.
+
+- The compressed form has an `ETag` of its own, the file's with `-gzip` at its
+  end, and `If-None-Match` with it gets 304.
+- Every answer that depends on what the browser takes says `Vary:
+  Accept-Encoding`, after what the site's config has in `Vary`.
+- `Content-Length` is that of what is sent, also for `HEAD`.
+- Each file is compressed once, when it is first asked for, and kept in memory
+  within the same 256 MiB.
+- A path for which the config sets `Content-Encoding` is left alone: its files
+  are compressed already. Answers of functions pass through unchanged.
+
 ## Redirects, rewrites and headers
 
 A site config has the shape of the `hosting` section of Firebase's
@@ -336,7 +354,7 @@ Serving ./dist at http://localhost:5000 (Ctrl-C stops it)
 
 `serve` answers as the hosting server will after a deploy of the same
 directory with the same config: the same clean URLs, redirects, rewrites,
-headers, ETags and 404 page, for the same files, without those that the
+headers, ETags, compression and 404 page, for the same files, without those that the
 config's `ignore` list names. It needs no NATS, no bucket
 and no keys. These things differ:
 
