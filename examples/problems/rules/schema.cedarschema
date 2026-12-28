@@ -60,6 +60,8 @@ entity Task in [Collection] = {
   released?: String,           // the main branch's commit that a release took its work there with
   lead?: Agent,                // the lead agent that planned it, if one did
   by?: User,                   // the person who added it, or whose agent did
+  askedBy?: User,              // whose idea it was, if it came of one
+  idea?: Idea,
   partOf?: Task,               // the item that it is a part of, if that was too big for one change
   after?: Set<Task>,           // the other parts of it that have to be there first
 };
@@ -293,6 +295,22 @@ entity DemoAnswer in [Collection] = {
   by: User,
 };
 
+// ideas/{problem}-{nanos}: what somebody would like the problem to do (issue #1092), in
+// their own words, before it is an item. Only the desk writes one, for whoever has it or
+// decides about it.
+entity Idea in [Collection] = {
+  problem: Problem,
+  by: User,
+  shown?: Bool,                // everyone who reads the problem sees it
+};
+
+// ideaSays/{idea}-{nanos}: what a person says about an idea, or the item that an agent
+// would make of it. Only the desk writes one, for whoever says it, and nobody changes it.
+entity IdeaSay in [Collection] = {
+  problem: Problem,
+  idea: Idea,
+};
+
 // admissions/{handin}: the yes of a problem's owner to a member's change on the branch
 // that the problem's work collects on.
 entity Admission in [Collection] = {
@@ -374,6 +392,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Idea, IdeaSay, Admission, Reading, Opinion, Holdout, HoldoutRun],
   context: RequestContext,
 };

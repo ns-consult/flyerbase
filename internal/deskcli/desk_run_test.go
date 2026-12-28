@@ -567,7 +567,7 @@ func TestDeskRunBrief(t *testing.T) {
 	t.Setenv("PATH", filepath.Dir(other)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	w.work = func(n int) (string, error) { return anyWork[(n-1)%len(anyWork)], nil }
 	w.last = func() desk.LastVisit { return desk.LastVisit{Did: desk.DidRead, Task: "t1"} }
-	m := w.runs("-pieces", "6", "--", w.script(`cat > ../told
+	m := w.runs("-pieces", "7", "--", w.script(`cat > ../told
 { echo "$PWD"; git rev-parse HEAD; git status --porcelain --branch; git config remote.origin.url; command -v flyerbase; echo "$1"; } > ../where
 env > ../env`), "{brief}")
 	const (
@@ -580,6 +580,7 @@ env > ../env`), "{brief}")
 		desk.WorkJudge:  {"t1", "task.yaml", push + "- You are through once you have said whether the objection is right." + skip},
 		desk.WorkAttack: {"t2", "task.yaml", push + "- You are through once you have recorded your attack." + skip},
 		desk.WorkSplit:  {"s0", "", push + "- You are through once you have said whether to make the task in these parts." + skip},
+		desk.WorkIdea:   {"", "", push + "- You are through once you have handed your draft in." + skip},
 		desk.WorkRead:   {"t1", "task.yaml", push + "- You are through once you have said what you found." + skip},
 		desk.WorkChange: {"t1", "task.yaml", held + "- You are through once you have handed your pull request in." + give},
 		desk.WorkTests:  {"t2", "task.yaml", held + push + "- You are through once you have published the tests, or named the parts that you would make the task in." + give},
@@ -587,10 +588,10 @@ env > ../env`), "{brief}")
 		if err := m.ends(); err != nil {
 			t.Fatal(err)
 		}
-		if entries, err := os.ReadDir(filepath.Join(m.dir, "work")); err != nil || len(entries) != 7 {
+		if entries, err := os.ReadDir(filepath.Join(m.dir, "work")); err != nil || len(entries) != 8 {
 			t.Fatalf("there are %d directories, want one for each piece of work and one for a trial: %v", len(entries), err)
 		}
-		dir := filepath.Join(m.dir, "work", w.clock().UTC().Format("20060102-150405")+"-"+kind+"-"+says.task)
+		dir := filepath.Join(m.dir, "work", w.clock().UTC().Format("20060102-150405")+"-"+strings.TrimSuffix(kind+"-"+says.task, "-"))
 		got := tree(t, dir)
 		where := strings.Join([]string{filepath.Join(dir, "repo"), w.git("-C", app, "rev-parse", "main"), "## HEAD (no branch)",
 			"https://github.com/acme/app", filepath.Join(m.dir, "bin", "flyerbase"), filepath.Join(dir, "brief.md"), ""}, "\n")

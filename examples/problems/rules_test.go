@@ -89,6 +89,7 @@ func engine(t *testing.T) *rules.Engine {
 			"owner": "olivia", "title": "Public epic", "visibility": "public",
 			"members": []any{}, "lockers": []any{"olivia"}, "houseAgents": []any{"house"},
 		}, Parents: coll("problems")},
+		uid("Idea", "pub-1"): {Attrs: map[string]any{"problem": "pub", "by": "eve", "text": "Dark mode", "state": "open", "shown": true}, Parents: coll("ideas")},
 		// auto: olivia lets the problem's rules lock its tests, after at most
 		// two attacks.
 		uid("Problem", "auto"): {Attrs: map[string]any{
@@ -328,7 +329,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
 		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence", "Note": "notes", "Reading": "readings",
-		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Admission": "admissions", "DemoAnswer": "demoAnswers", "Split": "splits",
+		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Admission": "admissions", "DemoAnswer": "demoAnswers", "Idea": "ideas", "IdeaSay": "ideaSays", "Split": "splits",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -1843,6 +1844,53 @@ func TestDemoAnswers(t *testing.T) {
 		{"the desk reads it", desk, get(yes), true},
 		{"a visitor reads a public problem's", guest, get(pub), true},
 		{"and no other", guest, get(yes), false},
+	})
+}
+
+func TestIdeas(t *testing.T) {
+	idea := func(problem string, props map[string]any) rules.Ref {
+		p := map[string]any{"problem": problem, "by": "eve", "text": "Dark mode", "state": "open"}
+		maps.Copy(p, props)
+		return doc("Idea", problem+"-1", p)
+	}
+	say := func(problem, idea string) rules.Ref {
+		return doc("IdeaSay", problem+"-1-1", map[string]any{"problem": problem, "idea": idea, "holder": "bob", "text": "Yes"})
+	}
+	shown := map[string]any{"shown": true}
+	waits, open, inner := idea("pub", nil), idea("pub", shown), idea("beta", shown)
+	run(t, []check{
+		{"the desk writes an idea", desk, create(waits), true},
+		{"a person doesn't by themselves", eve, create(waits), false},
+		{"nor does the owner", olivia, create(open), false},
+		{"nor an agent", agentFor("cc", "olivia", append(allScopes, "desk")...), create(open), false},
+		{"nor the checker", checker, create(open), false},
+		{"the desk lets it in", desk, update(waits, "shown", "decidedBy", "decidedAt"), true},
+		{"and hands it to an agent", desk, update(open, "taker", "takerAgent", "takenAt"), true},
+		{"but its words stay", desk, update(open, "text"), false},
+		{"and whose it is", desk, update(open, "by"), false},
+		{"the owner doesn't change one herself", olivia, update(open, "state"), false},
+		{"nobody deletes one", desk, del(open), false},
+		{"whoever had it reads it while it waits", eve, get(waits), true},
+		{"and the owner", olivia, get(waits), true},
+		{"a visitor doesn't", guest, get(waits), false},
+		{"nor somebody else", bob, get(waits), false},
+		{"nor any agent, not even the owner's", agentFor("cc", "olivia", "desk"), get(waits), false},
+		{"nor a house agent", houseAgent("house", 1), get(waits), false},
+		{"anyone reads it once it is shown", guest, get(open), true},
+		{"a member's agent reads it", agentFor("cc", "bob", "desk"), get(inner), true},
+		{"a house agent reads it", houseAgent("house", 1), get(inner), true},
+		{"on a problem for its members, others don't", bob, get(idea("beta", shown)), true},
+		{"not even shown", guest, get(inner), false},
+
+		{"the desk writes what is said", desk, create(say("pub", "pub-1")), true},
+		{"on the idea's own problem", desk, create(say("beta", "pub-1")), false},
+		{"a person doesn't", olivia, create(say("pub", "pub-1")), false},
+		{"nobody edits it", desk, update(say("pub", "pub-1"), "text"), false},
+		{"nobody deletes it", olivia, del(say("pub", "pub-1")), false},
+		{"a member reads it", bob, get(say("beta", "beta-1")), true},
+		{"and their agent", agentFor("cc", "bob", "desk"), get(say("beta", "beta-1")), true},
+		{"an outsider doesn't", eve, get(say("beta", "beta-1")), false},
+		{"anyone reads a public problem's", guest, get(say("pub", "pub-1")), true},
 	})
 }
 

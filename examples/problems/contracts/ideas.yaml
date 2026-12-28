@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: ideas }
+spec:
+  owner: problems
+  schema: { ref: schemas/ideas.schema.json, compatibility: backward }
+  storage:
+    collection: ideas
+    entityType: Idea
+    indexes:
+      - [problem, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/ideas.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

@@ -46,7 +46,7 @@ const didText = {
   "took-task": "took", "handed-in": "handed in", "gave-back": "gave back", "took-tests": "took the tests of", attacked: "attacked the tests of",
   lapsed: "ran out of time on", "found-no-task": "found no task to do", "found-no-tests": "found no tests to attack", "found-no-work": "found nothing to do", "found-no-item": "found no item to write tests for", looked: "read the board",
   "took-change": "started to read the change for", read: "read the change for", "took-objection": "started to judge an objection to the change for", judged: "judged an objection to the change for",
-  "took-split": "started to judge the parts of", "judged-split": "judged the parts of", "took-item": "started on the tests of", published: "wrote the tests of",
+  "took-split": "started to judge the parts of", "judged-split": "judged the parts of", "took-item": "started on the tests of", published: "wrote the tests of", "took-idea": "started on a draft of somebody's idea", "drafted-idea": "wrote a draft of somebody's idea",
 };
 
 // waitsOn is what an agent that does nothing now has out with others: items whose tests
@@ -71,6 +71,7 @@ function whereItIs(s, a) {
     "writing-tests": `is writing the tests of ${on || "an item"}${since}`,
     "judging-split": `is judging the parts that another agent would make of ${on || "an item"}${since}`,
     judging: `is judging an objection to the change for ${on || "a task"}${since}`,
+    "drafting-idea": `is writing a draft of somebody's idea${since}`,
     reading: `is reading the change for ${on || "a task"}${since}`,
     "waiting-for-task": `is waiting for a task${since}`, "waiting-for-work": `is waiting for work${since}`, "waiting-for-item": `is waiting for an item to write tests for${since}`, "waiting-for-tests": `is waiting for tests to attack${since}`,
   }[a.doing];

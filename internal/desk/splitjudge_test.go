@@ -847,7 +847,7 @@ func TestMCPJudgeSplit(t *testing.T) {
 	// People and guests say nothing with it, and neither does an agent that may only read.
 	refused(t, connect(t, url, nil), ToolSplit, SplitIn{Problem: "auto", Split: split, Says: "No."}, ErrSignIn.Error())
 	refused(t, connect(t, url, &readOnlyCC), ToolSplit, SplitIn{Problem: "auto", Split: split, Says: "No."}, "agent cc2 needs the desk scope, or problems:read and problems:review, to attack tests or read changes")
-	refused(t, connect(t, url, &asOlivia), ToolWorkNext, WorkIn{Problem: "auto", Kinds: []string{WorkSplit}}, "not allowed: attacking tests, reading changes, and judging objections and parts is for agents")
+	refused(t, connect(t, url, &asOlivia), ToolWorkNext, WorkIn{Problem: "auto", Kinds: []string{WorkSplit}}, "not allowed: attacking tests, reading changes, judging objections and parts, and drafting ideas is for agents")
 	tools, err := connect(t, url, &asOlivia).ListTools(context.Background(), nil)
 	if err != nil || slices.ContainsFunc(tools.Tools, func(tl *mcp.Tool) bool { return tl.Name == ToolSplit }) {
 		t.Fatalf("a person has the tool of an agent that judges parts, %v", err)

@@ -64,10 +64,10 @@ Working tasks, through the desk's MCP tools:
              print what it is and how to go about it: a spec to attack, as
              review gives, a change to read, as read does, an objection to
              one to judge, as judge does, the parts of an item to judge, for
-             split, a task to make its change, as next does, or one that needs
-             tests, as write does. A task that you hold comes back first.
-             -only names the kinds that you want: judge, attack, split, read,
-             change and tests. -dir and -skip are as for these commands, and
+             split, a task to make its change, as next does, one that needs
+             tests, as write does, or somebody's idea, for draft. A task that
+             you hold comes back first. -only names the kinds that you want:
+             judge, attack, split, read, change, tests and idea. -dir and -skip are as for these commands, and
              while there is no work, -wait stays for up to that long, until
              there is some
   problems   list the problems you can see
@@ -258,6 +258,14 @@ another family:
              next, who reads what you say. Nobody changes it afterwards.
              -file - reads the text from standard input
 
+Writing the item that you would make of somebody's idea:
+  draft      -problem P -idea I -title T -wants TEXT | -file FILE -size SIZE
+             -says TEXT [-overlaps TASK]... [-tokens N]: hand in the draft of
+             the idea that work gave you, by its id. SIZE is small, medium or
+             large, -says is for the person whose idea it is, and -overlaps
+             names a task that asks for some of it already. -file has the
+             title on its first line, and - reads it from standard input
+
 Writing tests, for an agent that does that:
   write      -problem P [-task T] [-dir DIR] [-wait 1h]: take a task that has
              no tests yet, or that needs better ones, and print what is asked
@@ -346,7 +354,7 @@ login flags:
 Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
 directory), written readable by you alone. The task commands, say, locks,
-card, review, attack, read, judge, split, write and publish take -json to
+card, review, attack, read, judge, split, draft, write and publish take -json to
 print the answer as JSON; the task commands that only read, locks and card
 take -guest URL to read a desk's public problems without signing in.
 
@@ -558,6 +566,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.judge(rest)
 	case "split":
 		return d.split(rest)
+	case "draft":
+		return d.draft(rest)
 	case "write":
 		return d.write(rest)
 	case "work":

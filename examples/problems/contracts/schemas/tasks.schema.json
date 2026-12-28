@@ -53,6 +53,14 @@
       "type": "string",
       "description": "The person who added it, or whose agent did. A house agent's tasks and parts of an item have none."
     },
+    "askedBy": {
+      "type": "string",
+      "description": "The person whose idea it was, if it came of one."
+    },
+    "idea": {
+      "type": "string",
+      "description": "The idea that it came of."
+    },
     "partOf": {
       "type": "string",
       "description": "The item that it is a part of, if that was too big for one change."

@@ -86,6 +86,9 @@ func (d *Desk) add(ctx context.Context, as Client, c Caller, p problem, name str
 		if c.Person != "" {
 			data["by"] = c.Person
 		}
+		if it.Idea != "" {
+			data["askedBy"], data["idea"] = it.AskedBy, it.Idea
+		}
 		res, err := as.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: data})
 		if of, v := conflict(err); of == path {
 			at = v // added a moment ago, before the projection showed it

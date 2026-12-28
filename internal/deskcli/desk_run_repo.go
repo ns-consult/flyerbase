@@ -293,7 +293,7 @@ func (r *runner) pushes() error {
 	if len(r.only) > 0 {
 		return nil
 	}
-	allButChanges := []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkTests}
+	allButChanges := []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkTests, desk.WorkIdea}
 	if why := r.agent.knows.noChanges(); why != "" {
 		r.says("This takes no changes to make: %s makes none so far, since %s.", r.agent.name, why)
 		r.only = allButChanges

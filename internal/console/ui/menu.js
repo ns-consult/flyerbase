@@ -45,6 +45,7 @@ function navEntries(o) {
         note: p.status ? `${doneOf(p.status)}/${realItems(p.status).length}` : "", noteSays: "items done",
         items: [
           { text: "Live map", href: to("problems") },
+          { text: "Ideas", href: to("ideas") },
           { text: "Progress", href: to("progress") },
           p.owns && { text: "People", href: to("progress", "&view=people") },
           { text: "Tests to lock", href: to("locks"), note: locks || "", noteSays: "waiting" },

@@ -1,0 +1,30 @@
+/* The ideas page: a list of ideas, and one of them with its draft and what was said. */
+.ideabox label { font-weight: 700; font-size: 16px; }
+.ideabox { gap: 10px; }
+.idearow { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
+.idearow > .grow1 { flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.idearow a.name { color: var(--ink); font-weight: 700; font-size: 16px; text-decoration: none; overflow-wrap: anywhere; }
+.idearow a.name:hover { text-decoration: underline; }
+.words { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chip.is-open { background: #eff4ff; color: #2459c9; }
+.chip.is-waits { background: #fffaeb; color: #93370d; }
+.chip.is-added { background: #14181f; color: #fff; }
+.chip.is-done { background: #ecfdf3; color: #0b6b4c; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.ideacols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+.ideacols > * { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+@media (max-width: 900px) { .ideacols { grid-template-columns: minmax(0, 1fr); } }
+.ideacols .card { gap: 10px; }
+.wants { font-size: 16px; }
+.sayings { display: flex; flex-direction: column; gap: 10px; }
+.saying { max-width: 88%; padding: 10px 14px; border-radius: 10px; background: #f2f4f7; align-self: flex-start; }
+.saying.mine { align-self: flex-end; background: #dbe7ff; }
+.saying b { display: block; font-size: 13px; }
+.card input { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid #d0d5dd; border-radius: 8px; }
+.card.now { border-color: var(--accent); }
+.asks { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid #f2f4f7; }
+.asks > span { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) { main .btn { min-height: 44px; } }
+.ideacols > :empty { display: none; }
+.idearow .chip { align-self: center; }
