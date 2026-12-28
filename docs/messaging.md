@@ -71,12 +71,20 @@ as `messaging.v1.progressed` events, of which the last one counts:
 A Function can listen to them to act when a message is done.
 
 If a worker stops in the middle, another one goes on with the devices that have
-no receipt yet. A worker that is told to stop doesn't wait for the push
-services: a device that it wasn't through with gets the message from the next
-worker. The same happens when a receipt or the last event can't be stored, so
-a device whose receipt was lost can get a message twice. After five tries a
-message is given up, and stays unfinished. A finished message goes to nobody
-else, whoever joins its topic later.
+no receipt yet. A server that is told to stop, for example in an update, tells
+its workers at once. They take no other message and begin with no other device.
+The push services get two seconds more to answer for the devices that the
+workers are at. Then a worker hands back the message that it isn't through
+with, and half a second later another one goes on with it. If there is no other
+server, the next one goes on with it as soon as it runs. A server that is
+killed can't hand anything back: its message waits for five minutes, until NATS
+gives it to another worker.
+
+The same happens when a receipt or the last event can't be stored, so a device
+whose receipt was lost can get a message twice. So can one whose push service
+hadn't answered yet when its worker stopped. After five tries a message is given
+up, and stays unfinished: each worker that begins with it is one try. A finished
+message goes to nobody else, whoever joins its topic later.
 
 The messages stream keeps sends, receipts and progress for 7 days.
 
