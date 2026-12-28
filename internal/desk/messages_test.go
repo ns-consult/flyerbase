@@ -396,6 +396,7 @@ func TestToolsBringMessages(t *testing.T) {
 		{ToolStatus, ProblemIn{Problem: "p1"}, ""},
 		{ToolChanges, ProblemIn{Problem: "p1"}, ""},
 		{ToolLocks, ProblemIn{Problem: "p1"}, ""},
+		{ToolIdeas, ProblemIn{Problem: "p1"}, ""},
 		{ToolBrief, TaskIn{Problem: "p1", Task: "t1"}, ""},
 		{ToolBrief, TaskIn{Problem: "p1", Task: "t2"}, "no locked spec"},
 		{ToolReviewNext, ReviewIn{Problem: "p1"}, ""},

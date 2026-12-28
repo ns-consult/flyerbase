@@ -223,6 +223,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.readTools(srv)
 	w.judgeTools(srv)
 	w.splitTool(srv)
+	w.draftTool(srv)
 	w.writeTool(srv)
 	w.workTool(srv)
 	w.summaryTool(srv)

@@ -41,6 +41,14 @@ data:
       purpose:
       - shared-problems
       sensitivity: confidential
+    ideaSays:
+      purpose:
+      - shared-problems
+      sensitivity: internal
+    ideas:
+      purpose:
+      - shared-problems
+      sensitivity: internal
     leases:
       purpose:
       - shared-problems
@@ -268,6 +276,62 @@ data:
           "fields": [
             {
               "fieldPath": "task",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "ideaSays",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "ideaSays",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "idea",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "ideaSays",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "holder",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "ideas",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
               "order": "ASCENDING"
             },
             {
@@ -601,6 +665,8 @@ data:
     holders: Holder
     holdoutRuns: HoldoutRun
     holdouts: Holdout
+    ideaSays: IdeaSay
+    ideas: Idea
     leases: Lease
     limits: AgentLimit
     locks: Lock
@@ -1703,6 +1769,134 @@ rules:
         action in [Action::"update", Action::"delete"],
         resource is Holdout
       );
+    idea-says.cedar: |
+      // What was said about ideas (issue #1092): people's words, and the items that agents would
+      // make of them. Nobody says anything about an idea before it is shown, so whoever reads the
+      // problem reads all of it.
+
+      @id("idea-say-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is IdeaSay
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
+      };
+
+      @id("agent-read-idea-say")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is IdeaSay
+      )
+      when {
+        principal.scopes.containsAny(["problems:read", "desk"]) &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      @id("idea-say-desk-create")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is IdeaSay
+      )
+      when { principal.roles.contains("desk") && resource.idea.problem == resource.problem };
+
+      @id("idea-say-desk-only")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is IdeaSay
+      )
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      @id("idea-say-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is IdeaSay
+      );
+
+      @id("public-read-idea-say")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is IdeaSay
+      )
+      when { resource.problem has visibility && resource.problem.visibility == "public" };
+    ideas.cedar: |
+      // Ideas: what people would like a problem to do (issue #1092), before anybody made an item
+      // of it. Whoever can read a problem and is signed in may have one. The desk writes each
+      // for them, so it is the desk that says how many, and who puts one on the roadmap; the
+      // item that comes of it is that person's to add (tasks.cedar).
+
+      @id("idea-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Idea
+      )
+      when {
+        resource.by == principal ||
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
+      };
+
+      // Agents read only what people see: a newcomer's words reach none before somebody on the
+      // problem has let them in.
+      @id("agent-read-idea")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Idea
+      )
+      when {
+        resource has shown && resource.shown &&
+        principal.scopes.containsAny(["problems:read", "desk"]) &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      @id("idea-desk-write")
+      permit (
+        principal is Workload,
+        action in [Action::"create", Action::"update"],
+        resource is Idea
+      )
+      when { principal.roles.contains("desk") };
+
+      @id("idea-desk-only")
+      forbid (
+        principal,
+        action in [Action::"create", Action::"update", Action::"delete"],
+        resource is Idea
+      )
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      // Whose idea it is and what they wrote stays as it is.
+      @id("idea-fields")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is Idea
+      )
+      unless {
+        context has updateMask &&
+        ["state", "shown", "backers", "why", "task", "decidedBy", "decidedAt", "taker", "takerAgent", "takenAt"].containsAll(context.updateMask)
+      };
+
+      // Anyone sees a public problem's ideas, once they are shown.
+      @id("public-read-idea")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Idea
+      )
+      when {
+        resource has shown && resource.shown &&
+        resource.problem has visibility && resource.problem.visibility == "public"
+      };
     leases.cedar: |
       // Leases: who works a task now. Only the desk writes them, one per task
       // (the document id is the task's), together with the holder count.
@@ -2897,6 +3091,17 @@ rules:
         task: Task
       };
 
+      entity Idea in Collection {
+        by: User,
+        problem: Problem,
+        shown?: Bool
+      };
+
+      entity IdeaSay in Collection {
+        idea: Idea,
+        problem: Problem
+      };
+
       entity Lease in Collection {
         agent?: Agent,
         holder: User,
@@ -3047,8 +3252,10 @@ rules:
 
       entity Task in Collection {
         after?: Set<Task>,
+        askedBy?: User,
         by?: User,
         contentHash: String,
+        idea?: Idea,
         lead?: Agent,
         partOf?: Task,
         problem: Problem,
@@ -3082,25 +3289,25 @@ rules:
 
       action create appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Idea, IdeaSay, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action delete appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Idea, IdeaSay, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action get appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Idea, IdeaSay, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action list appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Idea, IdeaSay, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
@@ -3142,7 +3349,7 @@ rules:
 
       action update appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Idea, IdeaSay, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 

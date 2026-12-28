@@ -133,6 +133,8 @@ func TestDeskCountsEachKind(t *testing.T) {
 			desk.JudgeIn{Problem: "pilot", Spec: "t1-7-0123456789abcdef", Agrees: true, Says: "It asks for that.", Tokens: 250}},
 		{desk.WorkSplit, "pilot", []string{"work", "-only", "split"}, []string{"split", "-problem", "pilot", "-split", "s0-7", "-agrees", "-text", "It is all of it."},
 			desk.SplitIn{Problem: "pilot", Split: "s0-7", Agrees: true, Says: "It is all of it.", Tokens: 250}},
+		{desk.WorkIdea, "pilot", []string{"work", "-only", "idea"}, []string{"draft", "-problem", "pilot", "-idea", "pilot-9", "-title", "Mail", "-wants", "It mails.", "-size", "small", "-says", "Daily?"},
+			desk.IdeaDraftIn{Problem: "pilot", Idea: "pilot-9", IdeaDraft: desk.IdeaDraft{Title: "Mail", Wants: "It mails.", Size: "small"}, Says: "Daily?", Tokens: 250}},
 	}
 	for _, k := range kinds {
 		for _, asks := range [][]string{k.asks, {"work"}} {

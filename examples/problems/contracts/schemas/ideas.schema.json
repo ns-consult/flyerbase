@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "by",
+    "text",
+    "state",
+    "createdAt"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "by": {
+      "type": "string",
+      "description": "The person who had it."
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "The idea in their own words. It never changes."
+    },
+    "state": {
+      "enum": [
+        "open",
+        "declined",
+        "added"
+      ]
+    },
+    "shown": {
+      "type": "boolean",
+      "description": "Everyone who reads the problem sees it. An idea of somebody whom nobody has let in yet waits for a yes, and until then only they and the people on the problem see it."
+    },
+    "backers": {
+      "type": "array",
+      "description": "The people who back it.",
+      "maxItems": 1000,
+      "items": {
+        "type": "string"
+      }
+    },
+    "why": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Why it isn't for now, if it was declined."
+    },
+    "task": {
+      "type": "string",
+      "description": "The item that it became."
+    },
+    "decidedBy": {
+      "type": "string",
+      "description": "The person who let it in, declined it, opened it again or put it on the roadmap last."
+    },
+    "decidedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "taker": {
+      "type": "string",
+      "description": "Who has it to write a draft, as on a lease."
+    },
+    "takerAgent": {
+      "type": "string"
+    },
+    "takenAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

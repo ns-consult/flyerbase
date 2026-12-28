@@ -56,6 +56,7 @@ func onAttack(spec string) string    { return "attack " + spec }
 func onChange(handin string) string  { return "read " + handin }
 func onObjection(spec string) string { return "judge " + spec }
 func onSplit(split string) string    { return "split " + split }
+func onIdea(idea string) string      { return "idea " + idea }
 
 func atWorkPath(config string) string {
 	return strings.TrimSuffix(config, filepath.Ext(config)) + ".work.json"

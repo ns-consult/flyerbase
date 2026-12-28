@@ -86,7 +86,8 @@ async function signOut() {
 }
 
 function renderWho() {
-  const box = document.getElementById("who");
+  const box = document.getElementById("who"), idea = document.getElementById("toideas"), at = new URLSearchParams(location.search).get("problem");
+  if (idea) idea.href = "../ideas/" + (at ? "?problem=" + encodeURIComponent(at) : "");
   if (sessionStorage.getItem(TOKEN)) {
     box.replaceChildren(el("span", { text: page.signedIn ? page.signedIn() : "Signed in." }),
       el("a", { href: "../devices/", text: "Your devices" }),
@@ -143,6 +144,8 @@ async function problemList() {
   tools = new Set((list.tools || []).map((t) => t.name));
   const rel = document.getElementById("torelease");
   if (rel) rel.hidden = !tools.has("desk_changes");
+  const idea = document.getElementById("toideas");
+  if (idea) idea.hidden = !tools.has("desk_ideas");
   const ps = (await call("desk_problems", {})).problems || [];
   const want = new URLSearchParams(location.search).get("problem");
   return { problems: ps, problem: (ps.find((p) => p.id === want) || ps[0] || {}).id || want || "" };

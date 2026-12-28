@@ -34,6 +34,8 @@ type Item struct {
 	Title string
 	// Wants says what should be true once it is done.
 	Wants string
+	// AskedBy is the person whose idea it was, and Idea that idea, if it came of one.
+	AskedBy, Idea string
 }
 
 // heading is what makes a line a heading in Markdown.

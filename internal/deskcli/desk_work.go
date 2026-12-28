@@ -13,7 +13,7 @@ import (
 
 // work takes whatever brings a problem on most of what the agent may do: an
 // objection to judge, tests to attack, the parts of an item to judge, a change to read,
-// a task whose change to make, or a task that needs tests. It prints what the command
+// a task whose change to make, a task that needs tests, or an idea to draft. It prints what the command
 // for only that would, which is judge, review, read, next or write, and with -dir writes
 // what comes along. With -wait it stays until there is some. With -only it takes no more
 // than these kinds.
@@ -24,11 +24,11 @@ func (d *deskCLI) work(args []string) error {
 	dir := set.String("dir", "", "write the spec file, its tests and the wrong fixes that come along to this new directory")
 	wait := set.Duration("wait", 0, "wait up to this long for some when there is none")
 	in := desk.WorkIn{}
-	set.Func("only", "take only these kinds of work, of judge, attack, split, read, change and tests, such as -only attack,read", func(s string) error {
+	set.Func("only", "take only these kinds of work, of judge, attack, split, read, change, tests and idea, such as -only attack,read", func(s string) error {
 		in.Kinds = strings.Split(s, ",")
 		return nil
 	})
-	set.Func("skip", "a spec whose tests not to give you to attack or judge, the parts of an item not to give you to judge, or a hand-in not to give you to read, such as one you couldn't (repeatable)", func(s string) error {
+	set.Func("skip", "a spec whose tests not to give you to attack or judge, the parts of an item not to give you to judge, a hand-in not to give you to read, or an idea not to give you to draft, such as one you couldn't (repeatable)", func(s string) error {
 		in.Skip = append(in.Skip, s)
 		return nil
 	})
@@ -99,6 +99,9 @@ func unitOf(o desk.WorkOut) (unit, error) {
 	case o.Read != nil:
 		u.task, u.id = o.Read.Change.Task, o.Read.Change.Handin
 		u.key = onChange(u.id)
+	case o.Idea != nil:
+		u.id = o.Idea.Idea.Idea
+		u.key = onIdea(u.id)
 	case o.Change != nil:
 		u.lease, u.branch = o.Change.Lease, o.Change.Branch
 		u.task, u.key = u.lease.Task, onTask(u.lease.Task)
@@ -123,6 +126,8 @@ func (d *deskCLI) tookWork(o desk.WorkOut, dir, config string, says bool) error 
 		return d.tookParts(*o.Split, config)
 	case o.Read != nil:
 		return d.tookRead(*o.Read, dir, config, says)
+	case o.Idea != nil && says:
+		return d.tookIdea(*o.Idea, config)
 	case o.Change != nil:
 		return d.tookTask(*o.Change, dir, config, says)
 	case o.Tests != nil:
@@ -136,7 +141,7 @@ func (d *deskCLI) tookWork(o desk.WorkOut, dir, config string, says bool) error 
 func (d *deskCLI) nextWork(path string, in desk.WorkIn, skips func() []string, wait time.Duration, others ...error) (desk.WorkOut, error) {
 	whatever := len(in.Kinds) == 0
 	if whatever {
-		in.Kinds = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkChange, desk.WorkTests}
+		in.Kinds = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkChange, desk.WorkTests, desk.WorkIdea}
 	}
 	ask := func() (desk.WorkOut, error) {
 		return await[desk.WorkOut](d, path, "", wait, awaited{what: "some work", tool: desk.ToolWorkNext, problem: in.Problem,
@@ -151,16 +156,17 @@ func (d *deskCLI) nextWork(path string, in desk.WorkIn, skips func() []string, w
 			noneYet: append([]error{desk.ErrNoWork}, others...)})
 	}
 	o, err := ask()
-	// An older desk has nobody judge the parts of an item, one before that nobody judge
-	// an objection either, and the first ones nobody read a change.
-	for whatever && len(in.Kinds) > 0 {
+	// An older desk has nobody draft ideas, one before that nobody judge the parts of an
+	// item, then nobody judge an objection either, and the first ones nobody read a change.
+	// An agent that makes no changes names its kinds, and ideas may be among them.
+	for (whatever || len(in.Kinds) > 1) && len(in.Kinds) > 0 {
 		unknown := slices.IndexFunc(in.Kinds, func(kind string) bool {
 			return strings.Contains(refusal(err), "no work of kind "+strconv.Quote(kind))
 		})
 		switch {
-		case unknown >= 0:
+		case unknown >= 0 && (whatever || in.Kinds[unknown] == desk.WorkIdea):
 			in.Kinds = slices.Delete(in.Kinds, unknown, unknown+1)
-		case strings.Contains(refusal(err), `additional properties ["kinds"]`):
+		case whatever && strings.Contains(refusal(err), `additional properties ["kinds"]`):
 			in.Kinds = nil
 		default:
 			return o, err

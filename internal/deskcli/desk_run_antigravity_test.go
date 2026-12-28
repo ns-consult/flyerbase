@@ -165,7 +165,7 @@ func TestDeskRunAgentAntigravity(t *testing.T) {
 	if files["changed"] != "" || files["files"] != "./AGENTS.md\n./docs/.agents/hooks.json\n" {
 		t.Errorf("its clone has\n%sand by git's word it changed\n%s", files["files"], files["changed"])
 	}
-	if w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "pilot", Files: true, Kinds: []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkTests}, Until: w.clock().Add(24 * time.Hour)}) != 1 ||
+	if w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "pilot", Files: true, Kinds: []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkTests, desk.WorkIdea}, Until: w.clock().Add(24 * time.Hour)}) != 1 ||
 		w.asked(desk.ToolRead, desk.ReadIn{Problem: "pilot", Handin: "t1-7", Says: "Fine", Tokens: 2000}) != 1 {
 		t.Errorf("the desk got %+v", w.calls)
 	}
