@@ -75,10 +75,15 @@ var (
 	portsUsed = map[int]bool{}
 )
 
-// freePort finds a free port below the usual ephemeral range (Linux starts
-// it at 32768). A node keeps its ports while it is down, and a port the
-// kernel can hand out as the local end of some other connection could be
-// taken in the meantime, so the node could not listen on it again.
+// firstPort and lastPort are where the nodes' ports come from: below what the
+// kernel hands out for port 0 and for the local ends of connections, which is
+// from 32768 on in Linux and from 16000 on in gVisor, where the checker of
+// shared problems runs tests.
+const firstPort, lastPort = 10000, 15999
+
+// freePort finds a free port for a node. A node keeps its ports while it is
+// down, and one that the kernel gave to some other connection meanwhile
+// couldn't be listened on again: not while that lives, nor for a minute after.
 //
 // Ports are never handed out twice in one process: a free port stays free
 // until its node listens on it, so two picks could otherwise return the
@@ -88,7 +93,7 @@ func freePort(t testing.TB) int {
 	portsMu.Lock()
 	defer portsMu.Unlock()
 	for range 200 {
-		port := 20000 + rand.IntN(12000)
+		port := firstPort + rand.IntN(lastPort-firstPort+1)
 		if portsUsed[port] {
 			continue
 		}
