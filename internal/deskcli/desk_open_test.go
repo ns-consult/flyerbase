@@ -42,6 +42,8 @@ func (w *deskWorld) openTool(srv *mcp.Server) {
 			out.Changed = []string{"closeGaps"}
 		case "holds":
 			out.Changed = []string{"holdMembers"}
+		case "grouped":
+			out.Changed = []string{"epics"}
 		case "same":
 		default:
 			out.New = true
@@ -194,6 +196,10 @@ func TestDeskOpenAgain(t *testing.T) {
 	if err != nil || out != "Changed problem holds: holdMembers.\n" || !strings.Contains(shown, "/mcp:\n  branch  beta: what passes collects there by itself, and goes to the main branch only when a person releases it. "+
 		"What members did waits for your yes before it goes there\nThe rest stays") {
 		t.Fatalf("members' changes that wait now: %q, %v, and it showed\n%s", out, err, shown)
+	}
+	out, shown, err = w.run("open", "-problem", "grouped", "-repo", problemRepo(t, "grouped", problemYAML("grouped", "  epics:\n  - {name: e1, title: From the terminal, tasks: [a]}\n  - {name: e2, title: Later on}\n")), "-token-file", token, "-desk", w.desk.URL, "-yes")
+	if err != nil || out != "Changed problem grouped: epics.\n" || !strings.Contains(shown, "/mcp:\n  epics  From the terminal (1 task), Later on (0 tasks)\nThe rest stays") {
+		t.Fatalf("tasks under epics: %q, %v, and it showed\n%s", out, err, shown)
 	}
 	if _, _, err := w.run(args("taken", "-yes")...); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), "someone else owns") {
 		t.Fatalf("someone else's: %v", err)

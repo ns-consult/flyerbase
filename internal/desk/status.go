@@ -145,6 +145,10 @@ type Status struct {
 	// HoldMembers says that members' changes wait for the owner's yes before they go
 	// on that branch.
 	HoldMembers bool `json:"holdMembers,omitempty"`
+	// Epics are the larger goals that the problem's owner groups its tasks under, if
+	// they do, in the owner's order, with the tasks that its file names. One of
+	// those may not be on the desk yet.
+	Epics []problems.Epic `json:"epics,omitempty"`
 	// Counts are how many tasks are in each state, every state listed, and
 	// NeedYou how many tasks need a person. One that waits for an agent to
 	// write its tests doesn't.
@@ -213,6 +217,9 @@ type TaskStatus struct {
 	// Area is the label its spec groups it under: its locked spec's, or
 	// its newest spec's while none is locked.
 	Area string `json:"area,omitempty"`
+	// Epic is the name of the epic that it belongs to, if it has one. A part of an
+	// item goes with that, unless the problem's file puts it in another epic.
+	Epic string `json:"epic,omitempty"`
 	// Spec and SpecHash are the spec its newest lock names, and Gap what its
 	// tests were known to let through when it was locked, if anything.
 	Spec     string `json:"spec,omitempty"`
@@ -476,7 +483,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps, Branch: p.branch, HoldMembers: p.holdMembers, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
+		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps, Branch: p.branch, HoldMembers: p.holdMembers, Epics: p.epics, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: b.notes, Tasks: tasks, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
@@ -696,6 +703,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		return cmp.Or(x.created.Compare(y.created), strings.Compare(x.Task, y.Task))
 	})
 	gather(out)
+	inEpics(out, p.epics)
 	return out, agents(p.id, there, out, now), nil
 }
 

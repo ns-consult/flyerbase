@@ -29,6 +29,7 @@ func validProblem() Problem {
 			HouseAgents: []string{"planner", "lock-assistant", "client:claude-code:bob"},
 			MaxLeases:   &leases, MaxAttempts: &attempts, Budget: &budget, BudgetPer: "month", BudgetCounts: "owner",
 			LockAfterAttacks: &attacks, CloseGaps: true,
+			Epics: []Epic{{Name: "sums", Title: strings.Repeat("é", MaxTitle), Description: strings.Repeat("é", MaxEpicWords), Tasks: []string{"add", "take-away"}}, {Name: "later", Title: "Later"}},
 		},
 	}
 }
@@ -109,6 +110,18 @@ func TestParseProblem(t *testing.T) {
 		{"members' changes kept off no branch", "spec.holdMembers keeps members' changes off spec.branch until the owner has looked at them, and there is none", func(p *Problem) { p.Spec.Branch, p.Spec.HoldMembers = "", true }},
 		{"a house agent with a space", "is not an agent's name", func(p *Problem) { p.Spec.HouseAgents = []string{"the planner"} }},
 		{"a house agent with a long name", "is not an agent's name", func(p *Problem) { p.Spec.HouseAgents = []string{strings.Repeat("a", 129)} }},
+		{"an epic without a name", `spec.epics[1].name "" must be lowercase letters`, func(p *Problem) { p.Spec.Epics[1].Name = "" }},
+		{"an epic with a long name", "spec.epics[1].name", func(p *Problem) { p.Spec.Epics[1].Name = strings.Repeat("e", 64) }},
+		{"two epics of one name", "spec.epics has two epics called sums", func(p *Problem) { p.Spec.Epics[1].Name = "sums" }},
+		{"an epic without a title", "spec.epics, later: title is required", func(p *Problem) { p.Spec.Epics[1].Title = "" }},
+		{"an epic with a long title", "spec.epics, later: title is 121 characters: keep it to 120", func(p *Problem) { p.Spec.Epics[1].Title = strings.Repeat("e", MaxTitle+1) }},
+		{"an epic with two lines as its title", "must be one line", func(p *Problem) { p.Spec.Epics[1].Title = "Later\non" }},
+		{"an epic with a long description", "spec.epics, later: description is 1001 characters", func(p *Problem) { p.Spec.Epics[1].Description = strings.Repeat("e", MaxEpicWords+1) }},
+		{"an epic with a task that has no name", "spec.epics, later: tasks: \"Add it\" is not a task's name", func(p *Problem) { p.Spec.Epics[1].Tasks = []string{"Add it"} }},
+		{"a task twice in an epic", "spec.epics, sums: tasks names add twice", func(p *Problem) { p.Spec.Epics[0].Tasks = []string{"add", "add"} }},
+		{"a task in two epics", "spec.epics has task add in both sums and later: a task belongs to one epic at most", func(p *Problem) { p.Spec.Epics[1].Tasks = []string{"add"} }},
+		{"an epic with too many tasks", "spec.epics, later: it has 201 tasks: keep it to 200", func(p *Problem) { p.Spec.Epics[1].Tasks = make([]string, MaxEpicTasks+1) }},
+		{"too many epics", "spec.epics has 51 epics: keep it to 50", func(p *Problem) { p.Spec.Epics = make([]Epic, MaxEpics+1) }},
 		{"a house agent twice", "spec.houseAgents names planner twice", func(p *Problem) { p.Spec.HouseAgents = []string{"planner", "lead", "planner"} }},
 	} {
 		p := validProblem()

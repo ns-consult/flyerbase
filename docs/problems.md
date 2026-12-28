@@ -2152,6 +2152,7 @@ spec:
 | `spec.closeGaps` | With `true`, what gets past the tests in the last of those attacks is [closed first](#closing-what-the-last-attack-finds), by a version that nobody attacks. Without it, the tests are locked as they are. |
 | `spec.branch` | The branch of the repository that [what passed collects on](#a-branch-for-what-passed) until a person releases it. Without it, a person merges each pull request into the main branch. |
 | `spec.holdMembers` | With `true`, members' changes [wait for the owner's yes](#looking-at-members-changes-first) before they go on that branch. Without it, they go there by themselves. |
+| `spec.epics` | Larger goals that [group its tasks](#epics). Without it, tasks are grouped by their area alone. |
 
 A person opens it, as themselves:
 
@@ -2167,6 +2168,39 @@ the `problem-owner` role, which whoever runs the desk grants
 After a change to the file, the owner runs it again. It shows the fields that
 differ and changes those, and a limit the file no longer has is lifted. The
 problem's members and lockers, which only its owner names, stay as they are.
+
+### Epics
+
+A problem's tasks can be grouped under epics, for whoever plans that way. It is
+optional: leave `spec.epics` out and nothing else changes.
+
+```yaml
+spec:
+  title: Acme's roadmap
+  epics:
+  - name: work-from-the-terminal
+    title: Do everything from the terminal
+    description: Whatever the console can do, a script can do too.
+    tasks: [look-at-your-data, change-your-data]
+  - name: safer-releases
+    title: See what a release changes before it goes out
+    tasks: [see-what-a-deploy-changes]
+```
+
+- **An epic has** a `name` (lowercase letters, digits and dashes), a `title`, the
+  `tasks` in it by their names, and a `description` if you like. A problem has at most
+  50, and an epic at most 200 tasks.
+- **A task belongs to one epic at most**, and needs none. The parts that an item is
+  [made in](#an-item-in-parts) go with it, unless the file puts one in another epic.
+- **Epics only group.** The file has them and the tasks don't, so tasks that are on the
+  desk already can be put in one or moved, whatever their state. What a task asks for,
+  its tests, their locks and who may take it stay as they are.
+- **A task can be named before it is on the desk.** The map and `flyerbase desk tasks`
+  say that it isn't there yet, which also shows a name that is misspelled.
+
+As with the rest of the file, the owner runs `flyerbase desk open` after a change, or
+presses **Apply the changes** on the problem page. An item that somebody adds on the
+page is in no epic until the file names it.
 
 ### Who works on a problem
 
@@ -3845,7 +3879,8 @@ included on a public one:
   check, the branch for finished work, released), with a marker where it is and, in
   words, what happens to it now. A line runs from each agent to the item that it is on,
   and from a hand-in to the checker. A marker moves as its item does, and a dashed arc
-  shows one that was sent back. **By area** shows the same items as tiles.
+  shows one that was sent back. **By area** shows the same items as tiles,
+  and so does **By epic** where the problem has [epics](#epics), with how far each one is.
 - The map comes right after the bar, before everything else, so that it is on the first
   screen of a phone.
 - While an agent writes a task's tests, the tile names it, and the panel shows
@@ -3910,6 +3945,7 @@ tests can tell:
 - Where the items are, from waiting for tests to released, and when the
   rest should finish, from the feed's `forecast`. An item in parts counts by its
   parts.
+- How far each of the problem's [epics](#epics) is, where it has any.
 - Finished items that wait for a release, with a link to the release page.
 - What was finished and what was released over time. The gap between the two
   lines is work that nobody can use yet.
@@ -4064,6 +4100,8 @@ task has:
   the problem's `holdMembers`.
 - **`area`**, the label its spec groups it under, for the map: the locked
   spec's, or the newest spec's while none is locked.
+- **`epic`**, the name of the [epic](#epics) that it belongs to, if it has one. The feed
+  itself has the problem's `epics`, in their order.
 - **`wants`**, what it [was asked for](#adding-an-item), in the words of whoever
   added it, if they did so before its tests.
 - **`split`**, on an item that is made [in parts](#an-item-in-parts), or that waits for

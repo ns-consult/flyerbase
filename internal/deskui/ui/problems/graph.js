@@ -6,7 +6,7 @@
 // like from parts.js, and stateOf, nowText, pickTask and render from problem.js.
 "use strict";
 
-let view = "graph"; // or "tiles"
+let view = "graph"; // or "tiles", or "epics" where there are any
 let allRows = false; // whether every item shows, on a long board
 const ROWS = 14, IDLE = 4, STEP_MS = 1200;
 // Where each item was drawn last, and when it moved there from where.
@@ -160,8 +160,10 @@ function drawLinks(box) {
   if (old) old.replaceWith(svg); else box.prepend(svg);
 }
 
-// viewPick switches between the graph and the tiles by area.
+// viewPick switches between the graph and the tiles by area, or by epic where the problem
+// has any.
 function viewPick() {
-  const b = (v, text) => el("button", { type: "button", class: "vbtn", "aria-pressed": view === v ? "true" : "false", text, onclick: () => { view = v; render(); } });
-  return el("div", { class: "views", role: "group", "aria-label": "How to show the items" }, b("graph", "Graph"), b("tiles", "By area"));
+  const now = view === "epics" && !hasEpics(status) ? "tiles" : view;
+  const b = (v, text) => el("button", { type: "button", class: "vbtn", "aria-pressed": now === v ? "true" : "false", text, onclick: () => { view = v; render(); } });
+  return el("div", { class: "views", role: "group", "aria-label": "How to show the items" }, b("graph", "Graph"), hasEpics(status) ? b("epics", "By epic") : null, b("tiles", "By area"));
 }

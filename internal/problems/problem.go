@@ -41,6 +41,9 @@ const (
 	MaxBudget        = 1_000_000_000_000
 	MaxLockAfter     = 10
 	MaxBranch        = 100
+	MaxEpics         = 50
+	MaxEpicTasks     = 200
+	MaxEpicWords     = 1000
 )
 
 // ErrProblem marks a problem file that the desk can't take.
@@ -99,6 +102,23 @@ type ProblemSpec struct {
 	// it goes on Branch, where everybody's agents start from it. Unset, it goes
 	// there by itself, as the owner's own and the house agents' do.
 	HoldMembers bool `json:"holdMembers,omitempty"`
+	// Epics group the problem's tasks under larger goals, in the order that the
+	// pages show them. Unset, nothing groups them but their areas.
+	Epics []Epic `json:"epics,omitempty"`
+}
+
+// Epic is a larger goal that several of a problem's tasks work toward. It only groups
+// them: what a task asks for, its tests and who may take it don't depend on it.
+type Epic struct {
+	// Name is the epic's own among the problem's epics.
+	Name string `json:"name"`
+	// Title is the goal in a few words.
+	Title string `json:"title"`
+	// Description says what is true once all of it is done.
+	Description string `json:"description,omitempty"`
+	// Tasks are the names of its tasks. One may be named before it is on the desk,
+	// and belongs to one epic at most. The parts that a task is made in go with it.
+	Tasks []string `json:"tasks,omitempty"`
 }
 
 var (
@@ -213,6 +233,49 @@ func (p Problem) validate() error {
 		}
 		if slices.Contains(s.HouseAgents[:i], a) {
 			return fmt.Errorf("spec.houseAgents names %s twice", a)
+		}
+	}
+	return checkEpics(s.Epics)
+}
+
+// checkEpics checks a problem's epics.
+func checkEpics(epics []Epic) error {
+	if len(epics) > MaxEpics {
+		return fmt.Errorf("spec.epics has %d epics: keep it to %d", len(epics), MaxEpics)
+	}
+	names, of := map[string]bool{}, map[string]string{}
+	for i, e := range epics {
+		if len(e.Name) > 63 || !nameRE.MatchString(e.Name) {
+			return fmt.Errorf("spec.epics[%d].name %q must be lowercase letters, digits and dashes", i, e.Name)
+		}
+		if names[e.Name] {
+			return fmt.Errorf("spec.epics has two epics called %s", e.Name)
+		}
+		names[e.Name] = true
+		at := "spec.epics, " + e.Name + ": "
+		if e.Title == "" {
+			return errors.New(at + "title is required: the goal in a few words")
+		}
+		if err := checkField(at+"title", e.Title, MaxTitle); err != nil {
+			return err
+		}
+		if n := utf8.RuneCountInString(e.Description); n > MaxEpicWords {
+			return fmt.Errorf("%sdescription is %d characters: keep it to %d", at, n, MaxEpicWords)
+		}
+		if len(e.Tasks) > MaxEpicTasks {
+			return fmt.Errorf("%sit has %d tasks: keep it to %d", at, len(e.Tasks), MaxEpicTasks)
+		}
+		for _, t := range e.Tasks {
+			if err := CheckTaskName(t); err != nil {
+				return fmt.Errorf("%stasks: %w", at, err)
+			}
+			switch other, taken := of[t]; {
+			case taken && other == e.Name:
+				return fmt.Errorf("%stasks names %s twice", at, t)
+			case taken:
+				return fmt.Errorf("spec.epics has task %s in both %s and %s: a task belongs to one epic at most", t, other, e.Name)
+			}
+			of[t] = e.Name
 		}
 	}
 	return nil
