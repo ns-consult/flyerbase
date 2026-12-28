@@ -263,8 +263,9 @@ func TestWorkNextRefusals(t *testing.T) {
 	w.desk.Data = w.through(&tap{refuse: func(_ *http.Request, body []byte) bool {
 		return strings.Contains(string(body), `"collection":"attacks"`)
 	}}).Data
-	if text, refused := call(t, cs, ToolWorkNext, WorkIn{Problem: "auto"}, nil); !refused || strings.Contains(text, ErrNoWork.Error()) {
-		t.Fatalf("while the desk can't read the attacks: refused %v with %q", refused, text)
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: ToolWorkNext, Arguments: WorkIn{Problem: "auto"}})
+	if err == nil || strings.Contains(err.Error(), ErrNoWork.Error()) {
+		t.Fatalf("while the desk can't read the attacks: %+v, %v, want an error that isn't the tool's", res, err)
 	}
 }
 
