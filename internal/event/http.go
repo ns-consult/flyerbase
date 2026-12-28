@@ -24,6 +24,9 @@ func FromHTTP(r *http.Request) (*Event, error) {
 		if err := json.Unmarshal(body, &e); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
+		if e.TransactionSize < 0 {
+			return nil, fmt.Errorf("%w: transactionsize %d", ErrInvalid, e.TransactionSize)
+		}
 		return &e, e.Validate()
 	}
 	h := func(k string) string { return r.Header.Get("Ce-" + k) }
@@ -37,6 +40,7 @@ func FromHTTP(r *http.Request) (*Event, error) {
 		CorrelationID:    h("correlationid"), CausationID: h("causationid"),
 		Sensitivity: Sensitivity(h("sensitivity")), OnBehalfOf: h("onbehalfof"),
 		AgentRevision: h("agentrevision"), ApprovalID: h("approvalid"), Purpose: h("purpose"), Taint: h("taint"),
+		TransactionID: h("transactionid"),
 	}
 	if e.TraceParent == "" {
 		e.TraceParent = h("traceparent")
@@ -44,6 +48,11 @@ func FromHTTP(r *http.Request) (*Event, error) {
 	if s := h("hops"); s != "" {
 		if e.Hops, err = strconv.Atoi(s); err != nil {
 			return nil, fmt.Errorf("%w: hops %q", ErrInvalid, s)
+		}
+	}
+	if s := h("transactionsize"); s != "" {
+		if e.TransactionSize, err = strconv.Atoi(s); err != nil || e.TransactionSize < 1 || s[0] == '+' {
+			return nil, fmt.Errorf("%w: transactionsize %q", ErrInvalid, s)
 		}
 	}
 	if s := h("time"); s != "" {
@@ -81,6 +90,10 @@ func ToHTTP(e *Event, r *http.Request) {
 	set("causationid", e.CausationID)
 	r.Header.Set("Ce-Hops", strconv.Itoa(e.Hops))
 	set("sensitivity", string(e.Sensitivity))
+	set("transactionid", e.TransactionID)
+	if e.TransactionID != "" && e.TransactionSize != 0 {
+		set("transactionsize", strconv.Itoa(e.TransactionSize))
+	}
 	set("onbehalfof", e.OnBehalfOf)
 	set("agentrevision", e.AgentRevision)
 	set("approvalid", e.ApprovalID)

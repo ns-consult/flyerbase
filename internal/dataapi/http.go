@@ -59,6 +59,7 @@ func (a *API) AuthenticateExpires(r *http.Request) (Principal, time.Time, error)
 //	POST   /v1/search                          semantic search (vector index)
 //	POST   /v1/batch                           atomic batch of writes
 //	POST   /v1/transactions/commit             writes plus the reads they depend on
+//	GET    /v1/transactions?path=P&version=N   what was written together with a version
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/documents/", a.serve)
@@ -83,7 +84,7 @@ func (a *API) Handler() http.Handler {
 			mux.ServeHTTP(w, r)
 		})
 	}
-	inner := h
+	inner := a.oneTransaction(h)
 	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if k := r.Header.Get(HeaderIdempotencyKey); k != "" {
 			r = r.WithContext(WithIdempotencyKey(r.Context(), k))
