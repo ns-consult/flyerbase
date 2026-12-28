@@ -1393,7 +1393,7 @@ func verdictFields(doc map[string]any, v *problems.Verdict) error {
 		}
 	}
 	runner := map[string]any{"kind": v.Runner.Kind}
-	for k, s := range map[string]string{"image": v.Runner.Image, "go": v.Runner.Go} {
+	for k, s := range map[string]string{"image": v.Runner.Image, "go": v.Runner.Go, "node": v.Runner.Node} {
 		if s != "" {
 			runner[k] = s
 		}

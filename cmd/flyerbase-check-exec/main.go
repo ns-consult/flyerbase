@@ -10,6 +10,9 @@
 // $FLYERBASE_CHECK_MEMORY is how much memory the pod has, in bytes. Each program in it
 // may use up to three quarters of that, so a test whose program takes ever more
 // memory fails, where the pod would have gone and its check with it.
+//
+// $FLYERBASE_NODE_MODULES is the directory with the npm packages that the image has, for
+// specs whose tests run in Node (problems.Checker.NodeModules).
 package main
 
 import (
@@ -27,6 +30,7 @@ import (
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/checker"
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 func main() {
@@ -39,6 +43,9 @@ func main() {
 // memoryEnv is the environment variable with the memory that the pod has, in bytes. It isn't a
 // flag, since an executor from before there was one would refuse that.
 const memoryEnv = "FLYERBASE_CHECK_MEMORY"
+
+// nodeEnv is the one with the directory of the npm packages.
+const nodeEnv = "FLYERBASE_NODE_MODULES"
 
 type config struct {
 	addr, dir, warmCache, goCache string
@@ -106,7 +113,8 @@ func run(args []string) error {
 			slog.Warn("what each program may use has no limit", "err", err)
 		}
 	}
-	e := &checker.Exec{Dir: c.dir, MaxJob: c.maxJob, WarmCache: c.warmCache, GoCache: c.goCache}
+	e := &checker.Exec{Dir: c.dir, MaxJob: c.maxJob, WarmCache: c.warmCache, GoCache: c.goCache,
+		Checker: problems.Checker{NodeModules: os.Getenv(nodeEnv)}}
 	// No read or write timeout beyond the header: a check lasts as long as
 	// its spec's timeout and the build allow.
 	srv := &http.Server{Addr: c.addr, Handler: e.Handler(), ReadHeaderTimeout: 5 * time.Second}
