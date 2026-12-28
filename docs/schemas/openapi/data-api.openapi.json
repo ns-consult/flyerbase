@@ -523,6 +523,70 @@
         }
       }
     },
+    "/v1/missing": {
+      "get": {
+        "summary": "List the ids in a collection that have no document but documents below them (admins, workloads and operators only)",
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "query",
+            "required": true,
+            "description": "A collection path.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "List only ids behind this one: the last id of the page before.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most ids to answer with.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 1000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ids, in byte order, and whether there are more. The read is strong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingDocuments"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/v1/search": {
       "post": {
         "summary": "Semantic search: the documents of one collection closest in meaning to a text",
@@ -1622,6 +1686,25 @@
             }
           }
         }
+      },
+      "MissingDocuments": {
+        "type": "object",
+        "required": [
+          "documentIds",
+          "more"
+        ],
+        "properties": {
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       }
     }
   }
