@@ -128,6 +128,14 @@ function ago(t) {
   return Math.round(s / 86400) + "d ago";
 }
 
+// tok writes a token count the short way: 940, 12k, 3.4M.
+function tok(n) {
+  if (!n) return "0";
+  if (n < 1000) return String(n);
+  if (n < 1e6) return (n < 1e4 ? (n / 1e3).toFixed(1) : Math.round(n / 1e3)) + "k";
+  return (n < 1e7 ? (n / 1e6).toFixed(1) : Math.round(n / 1e6)) + "M";
+}
+
 // problemList reads the problems this caller can see, and picks the one in
 // ?problem=, else the first.
 async function problemList() {

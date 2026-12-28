@@ -417,6 +417,21 @@ func (w *world) renews(problem string, ask func() error) {
 	if n == 0 || st.BudgetSpent != n || st.BudgetFreeAt.IsZero() {
 		w.t.Fatalf("%d of %d are spent, with more from %s on", st.BudgetSpent, n, st.BudgetFreeAt)
 	}
+	// It is the same count that a person's limit for an agent goes by, whatever it was
+	// spent on: the problem's is all that these people's agents took.
+	var agents int64
+	for _, person := range []string{"alice", "bob", "olivia"} {
+		u, err := w.desk.usedOf(ctx, person, w.now())
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		for _, costs := range u.costs {
+			agents += inAll(costs)
+		}
+	}
+	if agents != n {
+		w.t.Errorf("people's agents took %d by their own limits' count, of %d on the problem", agents, n)
+	}
 	// What the desk goes by when it gives out a change to make, or tests to write.
 	affords := func() error {
 		p, err := w.desk.problem(ctx, problem)

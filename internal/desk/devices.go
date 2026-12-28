@@ -29,6 +29,9 @@ import (
 type DevicesIn struct {
 	Remove       string `json:"remove,omitempty" jsonschema:"the id of the sign-in to end, from the list"`
 	RemoveClient string `json:"removeClient,omitempty" jsonschema:"instead, a client whose sign-ins to end, all of them, such as claude-code-2: for one that is on the list without an id"`
+	// LimitClient takes a limit instead of removing anything.
+	LimitClient string `json:"limitClient,omitempty" jsonschema:"a client from the list, such as claude-code, to set how many tokens its agent may take in 24 hours, on all problems together"`
+	Limit       int64  `json:"limit,omitempty" jsonschema:"with limitClient: that many tokens, by the agents' own counts. Without it, or with 0, the client has no limit any more"`
 }
 
 // Device is one machine, or one place on it, where a person's agent is signed in.
@@ -50,6 +53,22 @@ type Device struct {
 	Shares bool `json:"shares,omitempty"`
 	// Doing is what the agent does now, by problem.
 	Doing []DeviceDoing `json:"doing,omitempty"`
+	// Usage is what the agent took, together with others by the same client. A desk that
+	// can't keep limits leaves it out.
+	Usage *DeviceUsage `json:"usage,omitempty"`
+}
+
+// DeviceUsage is what an agent took in the last 24 hours on all problems, by its own
+// counts, and what its person lets it take. What it does elsewhere the desk doesn't know,
+// nor the limits of the plan that it runs on.
+type DeviceUsage struct {
+	Took int64 `json:"took"`
+	// Untold is how many pieces of its work ended in that time without a count.
+	Untold int `json:"untold,omitempty"`
+	// Limit is 0 for none.
+	Limit int64 `json:"limit,omitempty"`
+	// MoreAt is when an agent at its limit gets new work again, if that is known.
+	MoreAt time.Time `json:"moreAt,omitzero"`
 }
 
 // DeviceDoing is what an agent does on one problem.
@@ -84,6 +103,9 @@ func (s *Server) devices(ctx context.Context, req *mcp.CallToolRequest, in Devic
 	if in.Remove != "" && in.RemoveClient != "" {
 		return DevicesOut{}, errors.New("name one sign-in to remove, or a client, not both")
 	}
+	if in.LimitClient == "" && in.Limit != 0 || in.LimitClient != "" && in.Remove+in.RemoveClient != "" {
+		return DevicesOut{}, errors.New("a limit goes with limitClient, and without anything to remove")
+	}
 	var out DevicesOut
 	if in.Remove != "" || in.RemoveClient != "" {
 		path := "/" + url.PathEscape(in.Remove)
@@ -110,8 +132,18 @@ func (s *Server) devices(ctx context.Context, req *mcp.CallToolRequest, in Devic
 	if err := s.askAuth(ctx, req, http.MethodGet, "", &mine); err != nil {
 		return DevicesOut{}, err
 	}
-	out.Devices, err = s.Desk.devicesOf(ctx, p.ID, mine)
-	return out, err
+	if out.Devices, err = s.Desk.devicesOf(ctx, p.ID, mine); err != nil {
+		return DevicesOut{}, err
+	}
+	if in.LimitClient != "" {
+		if !slices.ContainsFunc(out.Devices, func(d Device) bool { return d.Client == in.LimitClient }) {
+			return DevicesOut{}, fmt.Errorf("no agent of yours is signed in as %s", in.LimitClient)
+		}
+		if err := s.Desk.setLimit(ctx, p.ID, in.LimitClient, in.Limit); err != nil {
+			return DevicesOut{}, err
+		}
+	}
+	return out, s.Desk.limitsOn(ctx, p.ID, out.Devices, s.Desk.now())
 }
 
 // askAuth asks the Auth API about the caller's own agents, with the caller's own token.

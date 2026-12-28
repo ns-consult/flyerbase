@@ -9,6 +9,7 @@ spec:
     entityType: Release
     indexes:
       - [task, createdAt desc]
+      - [holder, createdAt desc]
   serving: { api: true }
   governance: { rules: ../rules/releases.cedar }
   metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

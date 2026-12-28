@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "holder",
+    "agent",
+    "tokens",
+    "setAt"
+  ],
+  "properties": {
+    "holder": {
+      "type": "string"
+    },
+    "agent": {
+      "type": "string"
+    },
+    "tokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000000
+    },
+    "setAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

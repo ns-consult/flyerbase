@@ -45,6 +45,10 @@ data:
       purpose:
       - shared-problems
       sensitivity: internal
+    limits:
+      purpose:
+      - shared-problems
+      sensitivity: internal
     locks:
       purpose:
       - shared-problems
@@ -124,6 +128,20 @@ data:
           "fields": [
             {
               "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "attacks",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "person",
               "order": "ASCENDING"
             },
             {
@@ -375,11 +393,39 @@ data:
           ]
         },
         {
+          "collectionGroup": "opinions",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "person",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
           "collectionGroup": "readings",
           "queryScope": "COLLECTION",
           "fields": [
             {
               "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "readings",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "person",
               "order": "ASCENDING"
             },
             {
@@ -431,6 +477,20 @@ data:
           ]
         },
         {
+          "collectionGroup": "releases",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "holder",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
           "collectionGroup": "specs",
           "queryScope": "COLLECTION",
           "fields": [
@@ -450,6 +510,20 @@ data:
           "fields": [
             {
               "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "splits",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "person",
               "order": "ASCENDING"
             },
             {
@@ -528,6 +602,7 @@ data:
     holdoutRuns: HoldoutRun
     holdouts: Holdout
     leases: Lease
+    limits: AgentLimit
     locks: Lock
     notes: Note
     opinions: Opinion
@@ -1690,6 +1765,44 @@ rules:
       when {
         resource.problem has visibility && resource.problem.visibility == "public"
       };
+    limits.cedar: |
+      // Limits: how many tokens a person lets one of their agents take in 24
+      // hours, over all problems (docs/problems.md, "Your devices"). The desk
+      // writes one when that person says so, as themselves, and holds the agent to
+      // it. Nobody else reads or writes them: how much somebody's agents may spend
+      // is their own business. That the desk reads them is service-read.
+
+      @id("limit-desk-write")
+      permit (
+        principal is Workload,
+        action in [Action::"create", Action::"update"],
+        resource is AgentLimit
+      )
+      when { principal.roles.contains("desk") };
+
+      @id("limit-desk-only")
+      forbid (
+        principal,
+        action,
+        resource is AgentLimit
+      )
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      // It stays the same agent's, and one that is taken off is 0.
+      @id("limit-fields")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is AgentLimit
+      )
+      unless { context has updateMask && ["tokens", "setAt"].containsAll(context.updateMask) };
+
+      @id("limit-no-delete")
+      forbid (
+        principal,
+        action == Action::"delete",
+        resource is AgentLimit
+      );
     locks.cedar: |
       // Locks: the yes to one exact spec version, after which its task goes to the
       // agents. A person gives it, or the problem's own rules do.
@@ -2674,6 +2787,12 @@ rules:
         scopes: Set<String>
       };
 
+      entity AgentLimit in Collection {
+        agent: Agent,
+        holder: User,
+        tokens: Long
+      };
+
       entity Approval in Collection {
         approver: User,
         decision: String,
@@ -2963,25 +3082,25 @@ rules:
 
       action create appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action delete appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action get appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action list appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 
@@ -3023,7 +3142,7 @@ rules:
 
       action update appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Admission, Reading, Opinion, Holdout, HoldoutRun],
         context: RequestContext
       };
 

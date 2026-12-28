@@ -9,6 +9,7 @@ spec:
     entityType: Attack
     indexes:
       - [problem, createdAt desc]
+      - [person, createdAt desc]
       - [spec, createdAt desc]
   serving: { api: true, realtime: true }
   governance: { rules: ../rules/attacks.cedar }
