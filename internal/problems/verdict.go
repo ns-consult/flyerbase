@@ -2,6 +2,7 @@ package problems
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -53,6 +54,10 @@ type Verdict struct {
 	Coverage *Coverage `json:"coverage,omitempty"`
 	// FailedPackages failed for some reason other than a must-pass test.
 	FailedPackages []string `json:"failedPackages,omitempty"`
+	// Others are tests besides the must-pass ones that failed, with what they printed: one of
+	// each package at least, and maxOthers in all if that takes no more. In a verdict that
+	// passed, they failed once and passed when they ran again (SecondLook).
+	Others []TestResult `json:"others,omitempty"`
 	// Unfinished is true when the check never got to its end, because of what the
 	// hand-in does to the machine that it runs on. The gate that failed says what,
 	// and no test has a say.
@@ -155,6 +160,46 @@ func Unfinished(spec Loaded, r Resolved, runner, why string) (*Verdict, error) {
 	}
 	v.add(Gate{Name: GateMustPass, Detail: why})
 	return v, nil
+}
+
+// maxOthers is how many failed tests besides the must-pass ones a verdict has, with what
+// each printed. The gate's detail names all of them.
+const maxOthers = 5
+
+// OthersFailed reports whether tests besides the must-pass ones are all that a hand-in
+// failed. Such a test isn't about the task, and may have failed by luck, as on a machine that
+// stalls. So whoever runs the check has all of them run once more, and gives both verdicts to
+// SecondLook.
+func (v *Verdict) OthersFailed() bool {
+	g := v.failedGate()
+	return g != nil && g.Name == GateKeepPassing && len(v.Others) > 0 && !slices.ContainsFunc(v.FailedPackages, func(pkg string) bool {
+		return !slices.ContainsFunc(v.Others, func(t TestResult) bool { return t.Package == pkg })
+	})
+}
+
+// SecondLook is the verdict on a hand-in from a second run of the gates, after only tests
+// besides the must-pass ones had failed in first. If it passed now, it says which did.
+func (v *Verdict) SecondLook(first *Verdict) {
+	if v.Passed {
+		v.byLuck(GateKeepPassing, first.Others)
+	}
+}
+
+// byLuck adds tests that failed once and passed when they ran again, and has the gate that
+// they failed say so.
+func (v *Verdict) byLuck(gate string, tests []TestResult) {
+	var names []string
+	for _, t := range tests {
+		if top, _, sub := strings.Cut(t.Test, "/"); !sub || !slices.Contains(names, t.Package+" "+top) {
+			names = append(names, t.Package+" "+t.Test)
+		}
+	}
+	for i := range v.Gates {
+		if v.Gates[i].Name == gate {
+			v.Gates[i].Detail = "failed in a first run, and passed in the next: " + listSome(names, maxNoted)
+		}
+	}
+	v.Others = append(v.Others, tests...)
 }
 
 // has reports whether the verdict has a gate, passed or not.

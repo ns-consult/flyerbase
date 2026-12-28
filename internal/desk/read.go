@@ -52,9 +52,11 @@ type ToRead struct {
 	change Change
 	// fakes are the wrong fixes that its tests were known to let through when
 	// they were locked, and unattacked says that nobody attacked the version of
-	// them that it passed, which only followed the last attack.
+	// them that it passed, which only followed the last attack. lucky names the tests
+	// that failed with it once, and passed when they ran again.
 	fakes      []FakePatch
 	unattacked bool
+	lucky      []string
 }
 
 // What the checker made of the tests that an agent brought with its objection to
@@ -305,6 +307,7 @@ func (d *Desk) ReadNext(ctx context.Context, as Client, a Assistant, problemID s
 	for _, ts := range tasks {
 		if ts.Task == c.Task {
 			out.unattacked = b.follows(b.specs[ts.Spec])
+			out.lucky = ts.verdict.lucky()
 		}
 	}
 	return out, nil
@@ -374,6 +377,9 @@ func (r ToRead) Render() string {
 			w.WriteString("Where to start, by what the checker saw:\n")
 		}
 		fmt.Fprintf(&w, "- %s: %s\n", p.Where(), indent(p.Why))
+	}
+	if len(r.lucky) > 0 {
+		line("Failed with it once", indent(strings.Join(r.lucky, ", "))+". They aren't this task's tests, and passed when all tests ran once more. So ask whether the change can make them fail now and then")
 	}
 	for _, d := range c.Drops {
 		line("Tests of the repository that go away", fmt.Sprintf("%s in %s. %s", strings.Join(d.Tests, ", "), d.Path, d.Why))

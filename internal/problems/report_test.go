@@ -79,6 +79,12 @@ func TestMarkdown(t *testing.T) {
 		strings.Contains(md, "TestSub") {
 		t.Errorf("a summary of a second run:\n%s", md)
 	}
+
+	// So has a test that isn't the task's.
+	v.Rerun, v.Others = nil, []TestResult{{Package: "./report", Test: "TestOld", Result: "fail", Output: "no report"}}
+	if md := Markdown(v); !strings.Contains(md, "<details><summary>./report TestOld output</summary>\n\n<pre>no report</pre>") {
+		t.Errorf("a summary of another test that failed:\n%s", md)
+	}
 }
 
 // Tests that skipped say nothing about the hand-in, so both summaries name

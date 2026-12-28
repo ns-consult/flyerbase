@@ -1419,7 +1419,7 @@ func compactJSON(v any, limit int) (string, error) {
 	switch x := v.(type) {
 	case *problems.Verdict:
 		c := *x
-		v, verdict, lists = &c, &c, []*[]problems.TestResult{&c.Tests, &c.Rerun}
+		v, verdict, lists = &c, &c, []*[]problems.TestResult{&c.Tests, &c.Others, &c.Rerun}
 	case *problems.HoldoutReport:
 		c := *x
 		v, lists = &c, []*[]problems.TestResult{&c.Tests}

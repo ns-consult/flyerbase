@@ -98,6 +98,34 @@ func (v *Verdict) AddRerun(r *RerunReport) error {
 	return nil
 }
 
+// OthersFailed reports whether tests besides spec's must-pass ones are all that a hand-in
+// failed when its tests ran again. That may be luck, as in a verdict (Verdict.OthersFailed),
+// so whoever runs the check runs them once more, and has AddRerunAgain look at both reports.
+func (r *RerunReport) OthersFailed(spec Loaded) bool {
+	musts := map[string]bool{}
+	for _, m := range spec.Spec.Tests.MustPass {
+		for _, name := range m.Tests {
+			musts[relPackage("", importPath("", m.Package))+" "+name] = true
+		}
+	}
+	return r != nil && !r.Passed && len(r.Tests) > 0 && !slices.ContainsFunc(r.Tests, func(t TestResult) bool {
+		return t.Result != "fail" || musts[t.Package+" "+t.Test]
+	})
+}
+
+// AddRerunAgain adds the report of one more run of a hand-in's tests as AddRerun does, after
+// only tests besides the must-pass ones had failed in first. If they passed now, the verdict
+// says which did.
+func (v *Verdict) AddRerunAgain(first, r *RerunReport) error {
+	if err := v.AddRerun(r); err != nil {
+		return err
+	}
+	if v.Passed {
+		v.byLuck(GateRerun, first.Tests)
+	}
+	return nil
+}
+
 func (v *Verdict) setRerun(r *RerunReport) {
 	v.Rerun = r.Tests
 	v.add(Gate{Name: GateRerun, Passed: r.Passed, Detail: r.Detail})

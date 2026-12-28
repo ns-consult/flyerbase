@@ -940,16 +940,18 @@ func TestCompactJSON(t *testing.T) {
 	if len(v.Tests) != 201 || v.Tests[200].Output != strings.Repeat("x", 10000) {
 		t.Fatal("compactJSON changed the verdict it was given")
 	}
-	// What failed the second time is cut as the rest is.
-	again := &problems.Verdict{Task: "t1", Tests: v.Tests, Rerun: []problems.TestResult{{Package: "./calc", Test: "TestAgain", Result: "fail", Output: strings.Repeat("y", 10000)}}}
-	for limit, want := range map[int]string{40000: strings.Repeat("y", 10000), 6000: "TestAgain", 500: ""} {
-		b, err := compactJSON(again, limit)
-		if err != nil || len(b) > limit || !strings.Contains(b, want) || strings.Contains(b, "TestAgain") != (want != "") {
-			t.Fatalf("%d of %d bytes: %v", len(b), limit, err)
+	// What failed the second time is cut as the rest is, and so are other tests that failed.
+	failed := []problems.TestResult{{Package: "./calc", Test: "TestAgain", Result: "fail", Output: strings.Repeat("y", 10000)}}
+	for _, again := range []*problems.Verdict{{Task: "t1", Tests: v.Tests, Rerun: failed}, {Task: "t1", Tests: v.Tests, Others: failed}} {
+		for limit, want := range map[int]string{40000: strings.Repeat("y", 10000), 6000: "TestAgain", 500: ""} {
+			b, err := compactJSON(again, limit)
+			if err != nil || len(b) > limit || !strings.Contains(b, want) || strings.Contains(b, "TestAgain") != (want != "") {
+				t.Fatalf("%d of %d bytes: %v", len(b), limit, err)
+			}
 		}
-	}
-	if len(again.Rerun[0].Output) != 10000 {
-		t.Fatal("compactJSON changed the verdict it was given")
+		if len(again.Rerun)+len(again.Others) != 1 || len(failed[0].Output) != 10000 {
+			t.Fatal("compactJSON changed the verdict it was given")
+		}
 	}
 	// The tests that skipped go with the last of the others, and the places
 	// to read first stay as long as they can.

@@ -131,7 +131,7 @@ func (w *world) verdict(l Lease, id, outcome string, readFirst ...problems.Place
 	writes := []dataapi.BatchWrite{create("verdicts/"+id, v)}
 	if outcome == "pass" {
 		writes = append(writes, update("handins/"+id, map[string]any{"verified": true}))
-		body, err := json.Marshal(problems.Verdict{Task: l.Task, Passed: true, Base: passedBase, Head: passedHead, ReadFirst: readFirst})
+		body, err := json.Marshal(problems.Verdict{Task: l.Task, Passed: true, Base: passedBase, Head: passedHead, ReadFirst: readFirst, Others: w.others})
 		if err != nil {
 			w.t.Fatal(err)
 		}

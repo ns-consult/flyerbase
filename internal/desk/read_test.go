@@ -122,6 +122,7 @@ func TestSecondReading(t *testing.T) {
 	}
 	w.wrote(Caller{Person: "olivia"}, Saying{Task: "a1", Text: "Negative numbers count too."})
 	first := problems.Place{Kind: problems.PlaceFixedValue, Path: "calc/double.go", Line: 3, Why: "compares with 3", Code: "if n == 3 {"}
+	w.others = []problems.TestResult{{Package: "./report", Test: "TestOld", Result: "fail"}, {Package: "./report", Test: "TestOlder", Result: "fail"}}
 	id := w.finished(oliviasClaude.claims(), oliviasClaude.caller(), "a1", seventh, first)
 
 	w.noChange(claude, "of those that passed and wait for a release, 1 isn't for you: you made it")
@@ -136,7 +137,9 @@ func TestSecondReading(t *testing.T) {
 		"\nCommit that passed: " + passedHead + "\nChecked on top of: " + passedBase + "\nIts tests: version " + short(sum(specBody("auto", "a1")+"# two\n")) +
 		", locked by the problem's rules after 2 attacks\n" + saidText(said) + "Objective: Double returns twice its argument.\nDone when:\n- twice: Double(n) is 2n.\nIt could change only: calc/**\nIt passed: ./calc: TestDouble\nWhere to start, by what the checker saw:\n",
 		"Negative numbers count too.",
-		"\nWhere to start, by what the checker saw:\n- calc/double.go:3: compares with 3\nKnown gap: its tests let wrong fixes through: stub, y. Those that can be shown come after the tests\nWhy its tests were locked all the same: ",
+		"\nWhere to start, by what the checker saw:\n- calc/double.go:3: compares with 3\n" +
+			"Failed with it once: ./report TestOld, ./report TestOlder. They aren't this task's tests, and passed when all tests ran once more. So ask whether the change can make them fail now and then\n" +
+			"Known gap: its tests let wrong fixes through: stub, y. Those that can be shown come after the tests\nWhy its tests were locked all the same: ",
 		"\nSpec file (task.yaml):\n" + specBody("auto", "a1") + "# two\n\nLocked test tests/double_test.go, which is in the change as calc/double_test.go:\n" + lockedTest,
 		"\nWrong fix stub (special-case), which passes the locked tests:\n" + patchOf("stub"),
 		"\nWrong fix y (special-case), which passes the locked tests:\n" + patchOf("y") + "</change-brief nonce=",
@@ -147,6 +150,14 @@ func TestSecondReading(t *testing.T) {
 	}
 	if !strings.HasPrefix(text, "<change-brief nonce=") || strings.Contains(text, "Wrong fix x") {
 		t.Fatalf("the brief is\n%s", text)
+	}
+	if r.lucky = nil; strings.Contains(r.Render(), "Failed with it once") {
+		t.Fatalf("with no such test the brief is\n%s", r.Render())
+	}
+	for _, body := range []string{`{"others":[{"package":"./report","test":"TestOld","result":"fail"}]}`, `{"passed":true}`, "", "no"} {
+		if got := (verdict{body: body}).lucky(); got != nil {
+			t.Fatalf("the verdict %s has %q", body, got)
+		}
 	}
 
 	// While one reads it, nobody else gets it, for half an hour.
