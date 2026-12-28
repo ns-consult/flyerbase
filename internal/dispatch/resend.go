@@ -94,7 +94,7 @@ func (d *Dispatcher) startResends(t, live Trigger) (*runner, error) {
 		Durable:       t.Name,
 		FilterSubject: t.Filter,
 		AckPolicy:     jetstream.AckExplicitPolicy,
-		AckWait:       t.Timeout + 10*time.Second,
+		AckWait:       t.Timeout + ackGrace,
 		// handleResend counts the attempts. If the server did, a dispatcher
 		// that dies during the last one would leave the request unanswered.
 		MaxDeliver:    -1,

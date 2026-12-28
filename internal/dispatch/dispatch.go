@@ -358,7 +358,7 @@ func (d *Dispatcher) start(t Trigger) (*runner, error) {
 		AckPolicy:     jetstream.AckExplicitPolicy,
 		// AckWait only matters if a dispatcher dies mid-delivery: the HTTP
 		// timeout is shorter, so a slow function is nak'd first.
-		AckWait:       t.Timeout + 10*time.Second,
+		AckWait:       t.Timeout + ackGrace,
 		MaxDeliver:    t.MaxDeliver,
 		MaxAckPending: t.MaxAckPending,
 		DeliverPolicy: jetstream.DeliverNewPolicy,
