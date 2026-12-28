@@ -445,8 +445,8 @@ func TestSandboxAtOnceForAll(t *testing.T) {
 	}
 }
 
-// How much of its new code the tests run is found out beside the second run. A hand-in that the
-// second run stops doesn't wait for that, and leaves no pod behind.
+// How much of its new code the tests run is found out beside the gates and the second run. A
+// hand-in that the second run stops doesn't wait for that, and leaves no pod behind.
 func TestSandboxCoversBeside(t *testing.T) {
 	for name, c := range map[string]struct {
 		pull   string

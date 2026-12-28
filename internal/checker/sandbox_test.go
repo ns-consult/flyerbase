@@ -46,6 +46,7 @@ type pods struct {
 	gone   func(*pod)                              // called once one is released
 	holds  func(ctx context.Context, phase string) // called before one begins with its check, whose caller's ctx is
 	built  []byte                                  // what one that compiles a base answers, instead of doing it
+	said   map[string]response                     // what one answers in a phase, instead of checking anything
 }
 
 func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(), error) {
@@ -74,6 +75,10 @@ func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(),
 		}
 		if pd.phase == PhaseBuild && p.built != nil {
 			_, _ = w.Write(p.built)
+			return
+		}
+		if res, ok := p.said[pd.phase]; ok {
+			writeJSON(w, http.StatusOK, res)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))

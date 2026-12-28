@@ -22,6 +22,13 @@ func (l *line) turns() (out []int64) {
 	return out
 }
 
+// now is how many go on at this moment.
+func (l *line) now() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.at
+}
+
 // Whoever is through makes room for the one with the lowest turn, and of two with the same turn
 // for the one that has waited longer.
 func TestLine(t *testing.T) {
@@ -133,7 +140,7 @@ func TestLineGivesUp(t *testing.T) {
 }
 
 // Of spec checks at the same time, the pods of the one that began later get the places that the
-// earlier one leaves. Before all of them go a hand-in's, and one that compiles a base.
+// earlier one leaves. Before all of them go a hand-in's, and before these one that compiles a base.
 func TestSandboxTakesTurns(t *testing.T) {
 	early, handin := specJob(t), sandboxJob(t, rightDouble, false)
 	early.Base = git(t, early.Repo, "rev-parse", "main")
@@ -166,8 +173,15 @@ func TestSandboxTakesTurns(t *testing.T) {
 	}
 	ends := sync.OnceFunc(func() { close(all); doing.Wait() })
 	defer ends()
+	// inLine are the turns of a base's build and of the hand-in's runs, if they are below ten, and
+	// otherwise ten more than those of the spec checks' runs.
 	stands := func(when string, pods int, inLine ...int64) {
 		t.Helper()
+		for i, turn := range inLine {
+			if turn > 10 {
+				inLine[i] += specChecks - 10
+			}
+		}
 		soon(t, fmt.Sprintf("%s there were %d pods, and in line those with the turns %v", when, pods, inLine), func() bool {
 			return len(p.claimed()) == pods && slices.Equal(s.places.turns(), inLine)
 		})
@@ -186,25 +200,25 @@ func TestSandboxTakesTurns(t *testing.T) {
 	check(early, 2)
 	stands("while its base is compiled", 1)
 	is(PhaseBuild)
-	stands("with two of its runs at work", 3, 3)
+	stands("with two of its runs at work", 3, 13)
 	check(late, 1)
-	stands("with the late one", 3, 3, 4, 5)
+	stands("with the late one", 3, 13, 14, 15)
 	check(last, 2)
-	stands("with the last one, which has a base to compile", 3, 0, 3, 4, 5)
+	stands("with the last one, which has a base to compile", 3, 0, 13, 14, 15)
 	doing.Go(func() {
 		if res, err := s.Run(t.Context(), handin); err != nil || !res.Verdict.Passed {
 			t.Errorf("the hand-in has %+v, %v", res.Verdict, err)
 		}
 	})
-	stands("with the hand-in", 3, 0, 0, 3, 4, 5)
+	stands("with the hand-in", 3, 0, 1, 13, 14, 15)
 	is(PhaseFake)
-	stands("with one of the early one's fakes through", 4, 0, 3, 4, 5)
+	stands("with one of the early one's fakes through", 4, 1, 13, 14, 15)
 	is(PhaseBuild)
-	stands("with the last one's base compiled", 5, 3, 4, 5, 6, 7, 7)
+	stands("with the last one's base compiled, and the gates at work", 5, 1, 13, 14, 15, 16, 17, 17)
 	is(PhaseSpec)
-	stands("with the early one's run on the base through", 6, 4, 5, 6, 7, 7)
+	stands("with the early one's run on the base through, and the run with coverage at work", 6, 13, 14, 15, 16, 17, 17)
 	is(PhaseGates)
-	stands("with the hand-in through the gates", 7, 0, 0, 5, 6, 7, 7)
+	stands("with the hand-in through the gates", 7, 1, 14, 15, 16, 17, 17)
 	ends()
 	var got []string
 	for _, pd := range p.claimed()[:7] {
@@ -215,7 +229,7 @@ func TestSandboxTakesTurns(t *testing.T) {
 		got = append(got, who)
 	}
 	slices.Sort(got[1:3]) // these two began at the same time
-	if want := []string{PhaseBuild, PhaseFake, PhaseSpec, "late " + PhaseBuild, PhaseGates, PhaseFake, "late " + PhaseSpec}; !slices.Equal(got, want) {
+	if want := []string{PhaseBuild, PhaseFake, PhaseSpec, "late " + PhaseBuild, PhaseGates, PhaseCoverage, PhaseFake}; !slices.Equal(got, want) {
 		t.Errorf("the pods were for %q, want %q", got, want)
 	}
 }
