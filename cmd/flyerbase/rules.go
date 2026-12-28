@@ -17,6 +17,7 @@ const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] f
        flyerbase rules check DIR
        flyerbase rules ask -entities FILE [-fields PATHS | -document JSON] DIR WHO ACTION WHAT
        flyerbase rules test -entities FILE [-coverage] [-min-coverage N] DIR QUESTIONS
+       flyerbase rules replay -cases FILE -firestore FILE [-strict] [-json] DIR
 
 import translates Firestore Security Rules into a ruleset: schema.cedarschema,
 policies.cedar and paths.json, the manifest the Data API shapes requests
@@ -50,7 +51,18 @@ After update and create a question can end with the change, as ask takes it in
   no  User::bob create Post::mine with {"owner": "alice"}
 With -coverage it also names the policies that decided none of the answers that
 came out as expected. With -min-coverage N it exits with 1 as well if less than N
-percent of the policies decided one.`
+percent of the policies decided one.
+
+replay asks imported rules what Firestore was asked, and names each case where
+the two don't agree: "now yes" where only these rules say yes, "now no" where
+only Firestore did. The file of -cases has a request on each line, and that of
+-firestore what Firestore said:
+  {"id": "bob-edits", "auth": {"uid": "bob"}, "documents": {"posts/p1": {"owner": "alice"}},
+   "writes": [{"update": "posts/p1", "data": {"title": "Hi"}}]}    (on one line)
+  {"id": "bob-edits", "allowed": false, "at": "2026-12-28T15:00:00Z"}
+With -strict it exits with 1 unless each case agrees, or differs and has a text
+"known" that says why. No claim and no document's value is printed
+(docs/rules-firestore.md).`
 
 var errCoverage = errors.New("coverage below -min-coverage")
 
@@ -60,6 +72,9 @@ func rulesCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	if len(args) > 0 && args[0] == "test" {
 		return rulesTest(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "replay" {
+		return rulesReplay(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || (args[0] != "import" && args[0] != "check") {
 		_, _ = fmt.Fprintln(stderr, rulesUsage)
