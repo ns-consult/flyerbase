@@ -157,7 +157,7 @@ dispatcher:
 agents:
   # demo-images.yml pins both images to the flyer-triage digest on main.
   - name: flyer-extractor
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:a626f621abdfb38b6d33aa1ec5ceee04a58148490fe7aa66d4965ee76a52d0d4
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:b1108311cb810d1b180ef92d39502bd8c94fde992ee886382e3b671c538a0b0b
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/extractor/agent.yaml
     scaling: { minScale: 1 }
@@ -165,7 +165,7 @@ agents:
       storage: { bucket: uploads, prefix: flyers/ }
     delivery: { timeout: 2m }
   - name: flyer-checker
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:a626f621abdfb38b6d33aa1ec5ceee04a58148490fe7aa66d4965ee76a52d0d4
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:b1108311cb810d1b180ef92d39502bd8c94fde992ee886382e3b671c538a0b0b
     program: /flyer-checker
     manifest: /flyer-triage/agents/checker/agent.yaml
     scaling: { minScale: 1 }
@@ -179,7 +179,7 @@ agents:
   # when the owner starts a SwarmRun; members skip board writes that are no
   # work for them without a model call.
   - name: guide-lead
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:a626f621abdfb38b6d33aa1ec5ceee04a58148490fe7aa66d4965ee76a52d0d4
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:b1108311cb810d1b180ef92d39502bd8c94fde992ee886382e3b671c538a0b0b
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/guide/lead/agent.yaml
     args: [-swarm=/flyer-triage/agents/guide/swarm.yaml]
@@ -187,7 +187,7 @@ agents:
       document: { path: "boards/{id}", events: [created, updated] }
     delivery: { timeout: 2m }
   - name: guide-writer
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:a626f621abdfb38b6d33aa1ec5ceee04a58148490fe7aa66d4965ee76a52d0d4
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:b1108311cb810d1b180ef92d39502bd8c94fde992ee886382e3b671c538a0b0b
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/guide/writer/agent.yaml
     args: [-swarm=/flyer-triage/agents/guide/swarm.yaml]
@@ -195,7 +195,7 @@ agents:
       document: { path: "boards/{id}", events: [created, updated] }
     delivery: { timeout: 2m }
   - name: guide-reviewer
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:a626f621abdfb38b6d33aa1ec5ceee04a58148490fe7aa66d4965ee76a52d0d4
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:b1108311cb810d1b180ef92d39502bd8c94fde992ee886382e3b671c538a0b0b
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/guide/reviewer/agent.yaml
     args: [-swarm=/flyer-triage/agents/guide/swarm.yaml]
