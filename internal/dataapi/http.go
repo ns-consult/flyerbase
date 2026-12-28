@@ -66,6 +66,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/aggregate", a.serveAggregate)
 	mux.HandleFunc("GET /v1/collections", a.serveCollections)
 	mux.HandleFunc("GET /v1/missing", a.serveMissing)
+	mux.HandleFunc("GET /v1/transactions", a.serveTransactions)
 	mux.HandleFunc("POST /v1/search", a.serveSearch)
 	mux.HandleFunc("POST /v1/batch", a.serveCommit(false))
 	mux.HandleFunc("POST /v1/transactions/commit", a.serveCommit(true))

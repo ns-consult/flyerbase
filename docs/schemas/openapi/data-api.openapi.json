@@ -587,6 +587,71 @@
         }
       }
     },
+    "/v1/transactions": {
+      "get": {
+        "summary": "List the commits that wrote a document after a version, each with all of its writes (admins, workloads and operators only)",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "A document path.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": true,
+            "description": "List only commits behind this version of the document: the last one the caller knows, or the document's version in the last commit of the page before. 0 lists from the beginning.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most commits to answer with. A page can have fewer if they have very many writes.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The commits, oldest first, from the log.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transactions"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/v1/search": {
       "post": {
         "summary": "Semantic search: the documents of one collection closest in meaning to a text",
@@ -1702,6 +1767,96 @@
           },
           "more": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Transactions": {
+        "type": "object",
+        "required": [
+          "transactions",
+          "more"
+        ],
+        "properties": {
+          "transactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Transaction"
+            }
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "lost": {
+            "type": "boolean",
+            "description": "The log may no longer have some commits that wrote the document after that version. Left out if it has all."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Transaction": {
+        "type": "object",
+        "required": [
+          "transactionId",
+          "size",
+          "complete",
+          "time",
+          "authtype",
+          "authid",
+          "writes"
+        ],
+        "properties": {
+          "transactionId": {
+            "type": "string",
+            "description": "Empty for a write on its own."
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many events the commit has."
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "False if the log no longer has all of them."
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "authtype": {
+            "type": "string"
+          },
+          "authid": {
+            "type": "string"
+          },
+          "writes": {
+            "type": "array",
+            "description": "In the order of the log.",
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "version",
+                "eventId",
+                "type"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "eventId": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false
