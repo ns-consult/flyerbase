@@ -253,7 +253,10 @@ No client reads from Flyerbase yet, so the client rules cannot be tested with
 live traffic. Record real requests on the Firebase side (the seam can log path,
 operation and uid), and run them through
 [`flyerbase-rules diff`](rules.md#replay-diff) to see each decision the Cedar
-rules would make differently.
+rules would make differently. Rules that you import can be compared with
+Firestore itself:
+[`flyerbase rules replay`](rules-firestore.md#compare-with-what-firestore-says)
+names each request where the two don't agree.
 
 ### 4. Move triggers and functions
 
