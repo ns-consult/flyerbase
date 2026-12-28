@@ -32,7 +32,8 @@ type Claims struct {
 	// AuthTime is when the user last signed in (OpenID Connect auth_time).
 	// Refreshes keep it, so it says how fresh the sign-in is, not the
 	// token. Set on user tokens only.
-	AuthTime *jwt.NumericDate `json:"auth_time,omitempty"`
+	AuthTime   *jwt.NumericDate `json:"auth_time,omitempty"`
+	AuthTimeNS int64            `json:"auth_time_ns,omitempty"`
 
 	// Delegation. Set only on agent tokens issued by token exchange.
 	OnBehalfOf    string   `json:"obo,omitempty"`
@@ -89,8 +90,9 @@ type refreshClaims struct {
 	jwt.Claims
 	Typ string `json:"typ"`
 	// AuthTime is the sign-in the refresh token came from, passed on to
-	// each ID token it mints.
-	AuthTime *jwt.NumericDate `json:"auth_time,omitempty"`
+	// each ID token it mints. AuthTimeNS carries sub-second precision.
+	AuthTime   *jwt.NumericDate `json:"auth_time,omitempty"`
+	AuthTimeNS int64            `json:"auth_time_ns,omitempty"`
 }
 
 // Issuer signs tokens for one project environment.
@@ -144,11 +146,16 @@ func (is *Issuer) mintRefresh(uid string, authTime time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return jwt.Signed(s).Claims(refreshClaims{Claims: jwt.Claims{
+	rc := refreshClaims{Claims: jwt.Claims{
 		Issuer: is.URL, Audience: jwt.Audience{is.refreshAudience()}, Subject: uid,
 		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(is.RefreshTTL)),
 		ID: event.NewID(),
-	}, Typ: "refresh", AuthTime: jwt.NewNumericDate(authTime.Truncate(time.Second))}).Serialize()
+	}, Typ: "refresh"}
+	if !authTime.IsZero() {
+		rc.AuthTime = jwt.NewNumericDate(authTime.Truncate(time.Second))
+		rc.AuthTimeNS = authTime.UnixNano()
+	}
+	return jwt.Signed(s).Claims(rc).Serialize()
 }
 
 // ErrInvalidToken is returned for any token that does not verify.
@@ -181,8 +188,11 @@ func (is *Issuer) verifyRefresh(raw string) (string, time.Time, error) {
 		return "", time.Time{}, ErrInvalidToken
 	}
 	var at time.Time
-	if c.AuthTime != nil {
-		at = c.AuthTime.Time()
+	switch {
+	case c.AuthTimeNS > 0:
+		at = time.Unix(0, c.AuthTimeNS).UTC()
+	case c.AuthTime != nil:
+		at = c.AuthTime.Time().UTC()
 	}
 	return c.Subject, at, nil
 }

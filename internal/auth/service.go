@@ -229,17 +229,37 @@ func (s *Service) refreshOn(ctx context.Context, refresh, device string) (*Token
 	if u.Disabled {
 		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
 	}
+	if revoked(u, authTime) {
+		return nil, ErrInvalidToken
+	}
 	return s.userToken(u, authTime)
+}
+
+func revoked(u *User, authTime time.Time) bool {
+	return u.ValidSince != nil && (authTime.IsZero() || authTime.Before(*u.ValidSince))
+}
+
+func claimAuthTime(c *Claims) time.Time {
+	switch {
+	case c.AuthTimeNS > 0:
+		return time.Unix(0, c.AuthTimeNS).UTC()
+	case c.AuthTime != nil:
+		return c.AuthTime.Time().UTC()
+	default:
+		return time.Time{}
+	}
 }
 
 // userToken mints u's ID and refresh tokens for a sign-in at authTime.
 func (s *Service) userToken(u *User, authTime time.Time) (*Token, error) {
 	var at *jwt.NumericDate
+	var atNS int64
 	if !authTime.IsZero() {
 		at = jwt.NewNumericDate(authTime.Truncate(time.Second))
+		atNS = authTime.UnixNano()
 	}
 	tok, exp, err := s.Issuer.Mint(Claims{
-		Claims: jwt.Claims{Subject: u.UID}, Kind: KindUser, AuthTime: at,
+		Claims: jwt.Claims{Subject: u.UID}, Kind: KindUser, AuthTime: at, AuthTimeNS: atNS,
 		Anonymous: u.Anonymous, Roles: u.Roles, Custom: u.Custom,
 	})
 	if err != nil {
@@ -385,6 +405,33 @@ func (s *Service) SetUserDisabled(ctx context.Context, caller *Claims, uid strin
 		return nil, fmt.Errorf("%w: disabling users needs a workload with the %s role", ErrForbidden, AdminRole)
 	}
 	return s.Dir.SetDisabled(ctx, uid, disabled, s.origin(caller.AuthType(), caller.Subject))
+}
+
+// SignOut invalidates all refresh tokens for a user issued from sign-ins before
+// now, across all devices and connected client agents. A user may sign out
+// themselves (uid empty or equal to their own Subject); an admin workload may
+// sign out any user by uid.
+func (s *Service) SignOut(ctx context.Context, caller *Claims, uid string) (string, time.Time, error) {
+	var target string
+	switch {
+	case isAdmin(caller):
+		if uid == "" {
+			return "", time.Time{}, fmt.Errorf("%w: uid is required", ErrBadRequest)
+		}
+		target = uid
+	case caller.Kind == KindUser && caller.Subject != "" && caller.OnBehalfOf == "" && caller.Actor == nil:
+		if uid != "" && uid != caller.Subject {
+			return "", time.Time{}, fmt.Errorf("%w: signing out another user needs a workload with the %s role", ErrForbidden, AdminRole)
+		}
+		target = caller.Subject
+	default:
+		return "", time.Time{}, fmt.Errorf("%w: signing out requires the user's own token or an admin workload", ErrForbidden)
+	}
+	since, err := s.Dir.SignOut(ctx, target, s.Issuer.now, s.origin(caller.AuthType(), caller.Subject))
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return target, since, nil
 }
 
 func isAdmin(c *Claims) bool {
