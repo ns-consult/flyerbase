@@ -142,7 +142,7 @@ func TestWorkCollectsOnABranch(t *testing.T) {
 	says("with t1 on it")
 	f, _ := w.track()
 	mergedAt := *w.written("tasks/t1").UpdateTime
-	if f.Branch != commitOf("b1") || !reflect.DeepEqual(f.Tasks["t1"], FeedTask{State: StateMerged, From: StateVerified, At: mergedAt}) {
+	if f.Branch != commitOf("b1") || !reflect.DeepEqual(f.Tasks["t1"], FeedTask{Title: "Task t1", State: StateMerged, From: StateVerified, At: mergedAt}) {
 		t.Fatalf("the live feed with t1 on it: %s", mustJSON(t, f))
 	}
 
@@ -174,7 +174,7 @@ func TestWorkCollectsOnABranch(t *testing.T) {
 		Last: &LastRelease{Commit: main1, At: at1, Tasks: []string{"t1"}}, At: w.now()}
 	says("with t1 released")
 	f, _ = w.track()
-	if got := f.Tasks["t1"]; !reflect.DeepEqual(got, FeedTask{State: StateMerged, From: StateVerified, At: mergedAt, Released: true}) || f.Tasks["t3"].Released {
+	if got := f.Tasks["t1"]; !reflect.DeepEqual(got, FeedTask{Title: "Task t1", State: StateMerged, From: StateVerified, At: mergedAt, Released: true}) || f.Tasks["t3"].Released {
 		t.Fatalf("the live feed once t1 is released: %s", mustJSON(t, f))
 	}
 	checkSchema(t, "tasks", w.written("tasks/t1").Data)
@@ -404,7 +404,7 @@ func TestRejectOnTheBranch(t *testing.T) {
 	if got := w.changes(asOlivia, "olivia"); len(got.Changes) != 0 || got.Commit != commitOf("b1") {
 		t.Fatalf("a release would bring %s", mustJSON(t, got))
 	}
-	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{State: StateOpen, From: StateMerged, By: &Mover{Holder: "olivia", Seat: SeatPerson}, At: w.logged("rejections/" + id)}) {
+	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{Title: "Task t1", State: StateOpen, From: StateMerged, By: &Mover{Holder: "olivia", Seat: SeatPerson}, At: w.logged("rejections/" + id)}) {
 		t.Fatalf("the live feed has t1 as %s", mustJSON(t, f.Tasks["t1"]))
 	}
 
@@ -482,7 +482,7 @@ func TestBrokeSendsTheTaskBack(t *testing.T) {
 	if s := mustJSON(t, no); strings.Contains(s, `"by"`) || strings.Contains(s, `"commit"`) || strings.Contains(s, `"conflictsWith"`) {
 		t.Fatalf("it names more than what broke: %s", s)
 	}
-	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{State: StateOpen, From: StateVerified, By: &Mover{Holder: MovedByChecker}, At: no.At}) {
+	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{Title: "Task t1", State: StateOpen, From: StateVerified, By: &Mover{Holder: MovedByChecker}, At: no.At}) {
 		t.Fatalf("the live feed has t1 as %s", mustJSON(t, f.Tasks["t1"]))
 	}
 	if got := w.queue(asOlivia, "olivia").YourLocks; got == nil || *got != (Record{Specs: 2}) {

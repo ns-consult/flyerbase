@@ -906,7 +906,7 @@ func TestMCPWriteTests(t *testing.T) {
 		t.Helper()
 		f, _ := w.track()
 		got := f.Tasks[task]
-		got.At, got.By = time.Time{}, nil
+		got.Title, got.At, got.By = "", time.Time{}, nil
 		if !reflect.DeepEqual(got, want) || f.Agents[id].Doing != doing {
 			t.Fatalf("the live feed has %s, and the agent %s; want %s, %q", mustJSON(t, got), mustJSON(t, f.Agents[id]), mustJSON(t, want), doing)
 		}
