@@ -462,6 +462,7 @@ const eachKind = `case $(basename $(dirname "$PWD")) in
 *-read-t1) flyerbase desk read -problem pilot -handin t1-7 -text Fine ;;
 *-change-t1) flyerbase desk handin -task t1 -pr https://github.com/acme/app/pull/7 ;;
 *-tests-t2) printf -- '- title: One\n  wants: It is one.\n- title: Two\n  wants: It is two.\n' > ../parts.yaml; flyerbase desk release -task t2 -parts ../parts.yaml ;;
+*-idea) flyerbase desk draft -problem pilot -idea pub-1 -title Undo -wants 'It comes back.' -size small -says Right ;;
 esac`
 
 // run waits for work, starts an agent for each piece, one after the other, and goes on
@@ -476,10 +477,10 @@ func TestDeskRun(t *testing.T) {
 		}
 		return anyWork[n-1], nil
 	}
-	did := []string{desk.DidJudge, desk.DidAttack, desk.DidSplit, desk.DidRead, desk.DidHandIn, desk.DidGiveBack}
+	did := []string{desk.DidJudge, desk.DidAttack, desk.DidSplit, desk.DidRead, desk.DidHandIn, desk.DidGiveBack, desk.DidDraft}
 	w.last = func() desk.LastVisit {
 		n := w.count(desk.ToolWorkNext) - 1
-		return desk.LastVisit{Did: did[n], Task: []string{"t1", "t2", "s0", "t1", "t1", "t2"}[n]}
+		return desk.LastVisit{Did: did[n], Task: []string{"t1", "t2", "s0", "t1", "t1", "t2", ""}[n]}
 	}
 	m := w.runs("--", w.script(eachKind))
 	if l := <-m.lines; l != w.clock().Local().Format("2006-01-02 15:04 ")+"Cloning https://github.com/acme/app." {
@@ -501,6 +502,8 @@ func TestDeskRun(t *testing.T) {
 		"The agent handed t1 in (under a minute).",
 		"Took task t2, to write its tests. Its agent works in "+at+"-tests-t2.",
 		"The agent gave t2 back (under a minute).",
+		"Took somebody's idea, to write a draft of it. Its agent works in "+at+"-idea.",
+		"The agent wrote a draft of an idea (under a minute).",
 		"Waits for work. The desk says: "+desk.ErrNoWork.Error()+" on problem pilot.")
 	m.passes(blindly) // while there is no work
 	m.passes(blindly)
@@ -514,7 +517,7 @@ func TestDeskRun(t *testing.T) {
 	if n := w.asked(desk.ToolWorkNext, in); n < len(anyWork)+2 || n != w.count(desk.ToolWorkNext) {
 		t.Errorf("asked for work %d times like this: %+v", n, w.calls)
 	}
-	for tool, times := range map[string]int{desk.ToolJudge: 1, desk.ToolAttack: 1, desk.ToolSplit: 1, desk.ToolRead: 1, desk.ToolHandin: 1, desk.ToolRelease: 1} {
+	for tool, times := range map[string]int{desk.ToolJudge: 1, desk.ToolAttack: 1, desk.ToolSplit: 1, desk.ToolRead: 1, desk.ToolHandin: 1, desk.ToolRelease: 1, desk.ToolIdeaDraft: 1} {
 		if n := w.count(tool); n != times {
 			t.Errorf("%s was called %d times, want %d", tool, n, times)
 		}
@@ -1234,7 +1237,7 @@ func TestDeskRunRefuses(t *testing.T) {
 		`unexpected argument "y": what to start goes after --`:                                                         {"y"},
 		"say which agent to start: -agent claude, -agent antigravity, or your agent's own command after --":            on("pilot"),
 		"-agent codex: want claude or antigravity, or leave it out and give your agent's own command after --":         on("pilot", "-agent", "codex", "--", agent),
-		"-only read,write: want some of judge, attack, split, read, change and tests, with commas between them":        on("pilot", "-only", "read,write", "--", agent),
+		"-only read,write: want some of judge, attack, split, read, change, tests and idea, with commas between them":  on("pilot", "-only", "read,write", "--", agent),
 		"the agent's command can't be run: exec: \"" + agent + "x\": stat " + agent + "x: no such file or directory":   on("pilot", "--", agent+"x"),
 		"there is no problem nope on this desk that you can see":                                                       on("nope", "--", agent),
 		"you may not take work on problem pub: its owner adds the people who do":                                       on("pub", "--", agent),
