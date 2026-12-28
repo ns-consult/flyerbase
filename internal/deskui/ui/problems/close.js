@@ -34,7 +34,7 @@ function closeBox(t) {
       el("div", {}, el("button", { class: "btn", type: "button", disabled: !!(c && c.busy), text: c && c.busy ? "Putting it back…" : "Put it back on the board", onclick: () => closeTask(t, true) })));
   }
   if (!c) return el("div", {}, el("button", { class: "btn", type: "button", text: "Take it off the board…", onclick: () => { closing = { task: t.task, busy: false, error: "" }; render(); } }));
-  const pulls = (t.attempts || []).some((a) => a.patch) || (t.attention || []).some((a) => a.pull);
+  const pulls = [...(t.attempts || []).map((a) => a.patch), ...(t.attention || []).map((a) => a.pull)].some((u) => u && !changeId(u));
   return el("div", { class: "refuse" },
     el("p", {}, el("b", { text: "Take it off the board? " }), [
       t.writing && !t.holder ? `${begin(who(t.writing))} is writing its tests now and loses it at once.` : t.holder ? `${begin(who(t.holder))} works on it now and loses it at once.` : inParts(t) ? "Its parts that aren't done go off the board with it." : "Nobody will work on it any more.",

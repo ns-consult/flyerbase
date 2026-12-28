@@ -32,7 +32,7 @@ async function sayAdmit(c) {
   try {
     if (d.no) await call("desk_reject", { problem, handin: d.handin, reason: d.reason.trim() });
     else await call("desk_admit", { problem, changes: [{ handin: d.handin, view: d.view }] });
-    decided = d.no ? { text: `"${c.title || c.task}" is turned down. Whoever takes the task next reads why. Its pull request is still open, so close it yourself`, pull: c.pull }
+    decided = d.no ? { text: `"${c.title || c.task}" is turned down. Whoever takes the task next reads why.`, pull: c.pull }
       : { text: `"${c.title || c.task}" goes on ${branchName()} by itself now. It still needs your approval to get to the main branch.` };
     deciding = null;
     await load();
@@ -52,7 +52,7 @@ function holdLine(c) {
 // admitBox is what the owner does about a change that waits for them.
 function admitBox(c) {
   const d = deciding && deciding.handin === c.handin ? deciding : null, busy = !!(deciding && deciding.busy);
-  const files = safeLink(filesOf(c.pull), "Read its files");
+  const files = changeLink(filesOf(c.pull), "Read its files", "look");
   if (files.tagName === "A") files.className = "btn";
   const ask = (no) => { deciding = { handin: c.handin, view: c.view, no, reason: "", busy: false, error: "" }; decided = null; render(); };
   const cancel = el("button", { class: "btn", type: "button", disabled: busy, text: "Cancel", onclick: () => { deciding = null; render(); } });
@@ -81,7 +81,7 @@ function admitBox(c) {
 // release would bring.
 function waitingPart() {
   const list = got.waiting || [], n = list.length;
-  const said = decided && el("div", { class: "banner " + (decided.news ? "info" : "ok"), role: "status", id: "decided" }, decided.news || decided.text, decided.pull ? [": ", safeLink(decided.pull, decided.pull), "."] : null);
+  const said = decided && el("div", { class: "banner " + (decided.news ? "info" : "ok"), role: "status", id: "decided" }, decided.news || decided.text, stillOpen(decided.pull));
   if (!n) return said ? [said] : [];
   return [el("section", { class: "waitinghead" }, el("h2", { text: got.canAdmit ? `Look at ${n === 1 ? "this one" : `these ${n}`} before ${n === 1 ? "it goes" : "they go"} on ${branchName()}` : `${n === 1 ? "One change waits" : n + " changes wait"} for the owner's look` }),
     el("p", { class: "muted", text: `Members' changes passed every check. Nobody's agent gets them from ${branchName()} before the owner says yes.` })),
