@@ -26,6 +26,7 @@ import (
 // API. All others are import's.
 var storageFlagsOf = map[string][]string{
 	"url": {"list", "get", "put", "delete"}, "token-file": {"list", "get", "put", "delete"},
+	"refresh-token-file": {"list", "get", "put", "delete"}, "auth-url": {"list", "get", "put", "delete"},
 	"overwrite": {"get"}, "type": {"put"},
 }
 
@@ -69,6 +70,7 @@ var errStorageUsage = errors.New("missing or wrong arguments")
 type storageAsked struct {
 	pos       []string // the command and its arguments
 	url       string
+	signIn    *dataSignIn
 	tokenFile *string // nil without the flag
 	typ       *string // nil without the flag
 	overwrite bool
@@ -83,13 +85,20 @@ func storageFiles(a storageAsked, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	token, err := apiToken(a.tokenFile)
-	if err != nil {
-		return err
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	c := newStorageClient(base, token, a.pos[1])
+	c := newStorageClient(base, a.signIn, a.pos[1])
+	if c.signIn != nil {
+		c.token, err = c.signIn.next(ctx)
+		if err != nil {
+			return c.signIn.clean(err)
+		}
+	} else {
+		c.token.text, err = apiToken(a.tokenFile)
+		if err != nil {
+			return err
+		}
+	}
 	switch a.pos[0] {
 	case "list":
 		folder := ""
@@ -117,7 +126,12 @@ func storageFiles(a storageAsked, stdout io.Writer) error {
 	}
 	// The API's words, or a proxy's, can have the token in them, and
 	// characters that a terminal acts on.
-	return errors.New(spelled(withoutToken(err, token).Error(), "\n"))
+	if c.signIn != nil {
+		err = c.signIn.clean(err)
+	} else {
+		err = withoutToken(err, c.token.text)
+	}
+	return errors.New(spelled(err.Error(), "\n"))
 }
 
 // storageWait is how long the API or the store may be silent.
@@ -126,17 +140,18 @@ const storageWait = time.Minute
 // storageClient asks a Storage API for the files of one bucket.
 type storageClient struct {
 	base   *url.URL
-	token  string
+	token  dataToken
+	signIn *dataSignIn
 	bucket string
 	http   *http.Client
 }
 
-func newStorageClient(base *url.URL, token, bucket string) *storageClient {
+func newStorageClient(base *url.URL, signIn *dataSignIn, bucket string) *storageClient {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.ResponseHeaderTimeout = storageWait
 	t.ExpectContinueTimeout = 5 * time.Second
 	t.DisableCompression = true // a file is saved as it is stored
-	return &storageClient{base: base, token: token, bucket: bucket, http: &http.Client{
+	return &storageClient{base: base, signIn: signIn, bucket: bucket, http: &http.Client{
 		Transport: t,
 		// The token is for the address that it was given for, not for where
 		// that one points to.
@@ -159,8 +174,8 @@ func (c *storageClient) request(ctx context.Context, method, name string, q url.
 	}
 	to.RawQuery = all.Encode()
 	req, err := http.NewRequestWithContext(ctx, method, to.String(), nil)
-	if err == nil && c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+	if err == nil && c.token.text != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token.text)
 	}
 	return req, err
 }
@@ -258,6 +273,29 @@ func (f storageFile) line() string {
 	return onOneLine(f.Name) + "\t" + strconv.FormatInt(*f.Size, 10) + "\t" + onOneLine(f.ContentType) + "\n"
 }
 
+// readPage retries only a rejected page. Keep its cursor unchanged and write
+// nothing until the Storage API has returned the whole page.
+func (c *storageClient) readPage(ctx context.Context, q url.Values, what string, page any) error {
+	for retry := false; ; retry = true {
+		if c.signIn != nil && (retry || c.token.over()) {
+			token, err := c.signIn.next(ctx)
+			if err != nil {
+				return err
+			}
+			c.token = token
+		}
+		req, err := c.request(ctx, http.MethodGet, "", q)
+		if err != nil {
+			return err
+		}
+		err = c.answer(req, http.StatusOK, "read", what, page)
+		var refused *dataRefused
+		if c.signIn == nil || retry || !errors.As(err, &refused) || refused.status != http.StatusUnauthorized {
+			return err
+		}
+	}
+}
+
 func (c *storageClient) list(ctx context.Context, w io.Writer, folder string) error {
 	what := folder
 	if folder == "" {
@@ -265,16 +303,12 @@ func (c *storageClient) list(ctx context.Context, w io.Writer, folder string) er
 	}
 	q := url.Values{"folder": {folder}, "pageSize": {"1000"}}
 	for {
-		req, err := c.request(ctx, http.MethodGet, "", q)
-		if err != nil {
-			return err
-		}
 		var page struct {
 			Files         []storageFile `json:"files"`
 			Folders       []string      `json:"folders"`
 			NextPageToken string        `json:"nextPageToken"`
 		}
-		if err := c.answer(req, http.StatusOK, "read", what, &page); err != nil {
+		if err := c.readPage(ctx, q, what, &page); err != nil {
 			return err
 		}
 		if page.Files == nil || page.Folders == nil || slices.Contains(page.Folders, "") ||

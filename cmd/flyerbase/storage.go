@@ -42,6 +42,9 @@ flags of list, get, put and delete:
                     http://localhost:8080)
   -token-file FILE  the file with your token (default: the token in
                     $FLYERBASE_TOKEN; without one you aren't signed in)
+  -refresh-token-file FILE  use a refresh token instead, updating FILE when
+                    it changes and renewing the access token during a listing
+  -auth-url URL     the Auth API (default $FLYERBASE_AUTH_URL)
   -overwrite        get: save the file also in place of one that is there
   -type TYPE        put: the file's type, such as image/png (default: what the
                     ending of <name> stands for, or else that of <file>)
@@ -90,6 +93,8 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 	files := storageAsked{}
 	fs.StringVar(&files.url, "url", envOr("FLYERBASE_STORAGE_URL", "http://localhost:8080"), "Storage API")
 	tokenFile := fs.String("token-file", "", "file with your token")
+	refreshFile := fs.String("refresh-token-file", "", "file with your refresh token")
+	authURL := fs.String("auth-url", os.Getenv("FLYERBASE_AUTH_URL"), "Auth API")
 	typ := fs.String("type", "", "type of the uploaded file")
 	fs.BoolVar(&files.overwrite, "overwrite", false, "save in place of a file that is there")
 	var pos []string
@@ -113,7 +118,18 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 	}
 	if pos[0] != "import" {
 		files.pos = pos
-		if slices.Contains(given, "token-file") {
+		switch {
+		case slices.Contains(given, "refresh-token-file") && slices.Contains(given, "token-file"):
+			return errors.New("-refresh-token-file and -token-file don't go together: give one of them")
+		case slices.Contains(given, "refresh-token-file"):
+			var err error
+			files.signIn, err = newDataSignIn(*refreshFile, *authURL, slices.Contains(given, "auth-url"))
+			if err != nil {
+				return err
+			}
+		case slices.Contains(given, "auth-url"):
+			return errors.New("-auth-url goes with -refresh-token-file only")
+		case slices.Contains(given, "token-file"):
 			files.tokenFile = tokenFile
 		}
 		if slices.Contains(given, "type") {
