@@ -228,6 +228,8 @@ $ flyerbase functions failed -project demo -env dev
 $ flyerbase functions failed 4712-9c1e          # this one, with its event
 $ flyerbase functions resend 4712-9c1e          # once more, to fn-mail only
 $ flyerbase functions resend -function fn-mail  # all that fn-mail failed on
+$ flyerbase functions forget 4712-9c1e          # off the list, and its event is deleted
+$ flyerbase functions forget -function fn-mail  # the same for all that fn-mail failed on
 ```
 
 - Each line starts with the failure's id. `-function` takes the whole name of
@@ -255,10 +257,19 @@ $ flyerbase functions resend -function fn-mail  # all that fn-mail failed on
   What was sent again before that isn't lost: the next dispatcher delivers it.
   If that one no longer has the trigger, or the trigger is removed before the
   function has answered, the failure is no longer marked `sent again`.
+- `forget` takes a failure off the list for good and overwrites its event in the
+  stream, whatever the reason was. Nobody can send it again. The document, schedule or
+  task that the event came from stays as it is. It needs no dispatcher.
+- What is `sent again` is left alone until the function has answered: `forget <id>` is an
+  error then, and `forget -function` names each one that is left, lets go of the others
+  and exits with 1. If one person forgets a failure while another sends it again, one
+  of the two gets an error.
+- If `forget` was stopped in the middle, a failure that is still on the list can't be sent
+  again any more. Run `forget` once more.
 - Fourteen days are counted from the first failure, also for an event that
   failed again: its content is stored once, and `resend` only adds messages
   that name it, on `fb.{project}.{env}.dlq.{trigger}.resend.{sequence}` and
-  `.failed.{sequence}` in the same stream.
+  `.failed.{sequence}` in the same stream. `forget` leaves one on the first of these.
 
 ## Triggers
 
