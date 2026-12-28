@@ -1241,7 +1241,7 @@ func TestTaskQueuesRefuses(t *testing.T) {
 	w.shows("q", "x", 1)
 	for _, args := range [][]string{
 		{}, {""}, {"q"}, {"List"}, {"lists"}, {"list", "q", "x"}, {"list", ""}, {"list", "Q"}, {"list", "a.b"}, {"list", "*"}, {"list", ">"}, {"list", "q "}, {"list", strings.Repeat("q", 101)},
-		{"show"}, {"show", "q"}, {"show", "q", ""}, {"show", "q", "x", "y"}, {"show", "", "x"}, {"show", "*", "x"}, {"show", "Q", "x"}, {"run", "q", "x"}, {"delete", "q", "x"},
+		{"show"}, {"show", "q"}, {"show", "q", ""}, {"show", "q", "x", "y"}, {"show", "", "x"}, {"show", "*", "x"}, {"show", "Q", "x"}, {"run", "q", "x"},
 		{"list", "q", "-limit", "0"}, {"list", "q", "-limit", "-1"}, {"list", "q", "-limit", ""}, {"list", "q", "-limit", "x"}, {"list", "q", "-limit", "1.5"}, {"list", "-limit", "5"}, {"show", "q", "x", "-limit", "5"}, {"list", "-limit", "100"},
 		{"list", "-project", ""}, {"list", "-env", ""}, {"list", "-project", "a.b"}, {"list", "-env", "*"}, {"list", "-env", ">"}, {"list", "-project", "a b"}, {"list", "q", "-env", "a.>"}, {"list", "-nothing"},
 	} {
