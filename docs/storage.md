@@ -93,6 +93,21 @@ default. Your token is in the file that `-token-file` names, or in
 `FLYERBASE_TOKEN`, as for [`flyerbase data`](data-api.md#from-a-terminal). It
 goes to that address and never to the store.
 
+For a long listing, use a refresh token instead of `-token-file` or
+`$FLYERBASE_TOKEN`:
+
+```sh
+flyerbase storage list uploads -refresh-token-file refresh.txt -auth-url https://auth.example.com
+```
+
+With `-refresh-token-file`, `list`, `get`, `put` and `delete` ask the Auth API
+at `-auth-url` or `$FLYERBASE_AUTH_URL` for an access token before contacting
+the Storage API. Keep the file private and its directory writable. If the
+Auth API rotates the refresh token, the command replaces the file before
+using the new access token. A listing reads the file again when the token
+expires. If a page is refused with 401, it gets another token and retries
+just that page once.
+
 - `flyerbase storage list BUCKET [FOLDER]` prints the folders, with a slash at
   their end, and the files with their size in bytes and their type, all by their
   full names, with a tab between them. Characters that a terminal would act on are printed as escapes,
