@@ -204,17 +204,17 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 	for _, p := range w.Problems {
 		w.idle(ctx, p)
 	}
-	_, recorded, err := w.handins(ctx, w.Grace, func() {})
+	work, cancel := drain.Context(ctx, w.Grace)
+	defer cancel()
+	_, recorded, err := w.handins(ctx, work, func() {})
 	return recorded, err
 }
 
 // handins is Once at a moment when the checker may be on something, and also says how
 // many it tried. It calls first before each of them. After ctx's end it takes no other,
-// and has up to grace for the one it is on. Of several beside each other, each checks
+// and the one it is on has until work ends. Of several beside each other, each checks
 // other hand-ins (nextHandin).
-func (w *Worker) handins(ctx context.Context, grace time.Duration, first func()) (tried, recorded int, err error) {
-	work, cancel := drain.Context(ctx, grace)
-	defer cancel()
+func (w *Worker) handins(ctx, work context.Context, first func()) (tried, recorded int, err error) {
 	for _, p := range w.Problems {
 		// None is checked twice in a pass, even if its verdict doesn't show.
 		was := map[string]bool{}
@@ -287,7 +287,9 @@ func (w *Worker) nextHandin(ctx context.Context, problem string, tried map[strin
 // cards as CardsAtOnce says, and as many hand-ins as HandinsAtOnce does.
 //
 // If it is on a card when ctx ends, it goes on with all of these until that is
-// done: the checker that comes after it waits for that long.
+// done: the checker that comes after it waits for that long. From then on it takes
+// nothing more, and ends once it is through with what it is on: cards may be waiting,
+// and only the checker that comes after it makes those.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	var looked time.Time
 	marks := func(ctx context.Context) {
@@ -304,15 +306,15 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 			}
 		}
 	}
-	handins := func(ctx context.Context, grace time.Duration, first func()) bool {
-		tried, recorded, err := w.handins(ctx, grace, first)
+	handins := func(ctx, work context.Context, first func()) bool {
+		tried, recorded, err := w.handins(ctx, work, first)
 		if err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", recorded)
 		}
 		return tried > 0
 	}
-	objections := func(ctx context.Context, grace time.Duration, between func(context.Context, time.Duration) bool) bool {
-		tried, written, err := w.objections(ctx, grace, between)
+	objections := func(ctx, work context.Context, between func(context.Context, time.Duration) bool) bool {
+		tried, written, err := w.objections(ctx, work, between)
 		if err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "trying tests on the changes that they are against", "err", err, "written", written)
 		}
@@ -329,24 +331,28 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 		}
 	}
 	if w.Beside {
-		others := []func(context.Context, time.Duration){
-			func(ctx context.Context, _ time.Duration) { idle(ctx); marks(ctx) },
-			func(ctx context.Context, grace time.Duration) { objections(ctx, grace, nothingBetween) },
+		others := []func(takes, work context.Context){
+			func(takes, _ context.Context) { idle(takes); marks(takes) },
+			func(takes, work context.Context) { objections(takes, work, nothingBetween) },
 		}
 		for range max(1, w.HandinsAtOnce) {
-			others = append(others, func(ctx context.Context, grace time.Duration) { handins(ctx, grace, func() {}) })
+			others = append(others, func(takes, work context.Context) { handins(takes, work, func() {}) })
 		}
 		w.beside(ctx, every, func() { cards(nothingBetween) }, others...)
 		return
 	}
 	marked := func(ctx context.Context, grace time.Duration) bool {
-		was := handins(ctx, grace, func() { marks(ctx) })
+		work, cancel := drain.Context(ctx, grace)
+		defer cancel()
+		was := handins(ctx, work, func() { marks(ctx) })
 		marks(ctx)
 		return was
 	}
 	between := func(ctx context.Context, grace time.Duration) bool {
 		was := marked(ctx, grace)
-		return objections(ctx, grace, marked) || was
+		work, cancel := drain.Context(ctx, grace)
+		defer cancel()
+		return objections(ctx, work, marked) || was
 	}
 	for {
 		idle(ctx)
@@ -361,23 +367,20 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 }
 
 // beside does cards, as often at the same time as CardsAtOnce says, and each of the others
-// beside one another, every interval. After ctx's end the others go on for as long as a card
-// is being made, but no longer than Grace.
-func (w *Worker) beside(ctx context.Context, every time.Duration, cards func(), others ...func(ctx context.Context, grace time.Duration)) {
-	last, cancel := drain.Context(ctx, w.Grace)
+// beside one another, every interval. After ctx's end the others take more for as long as a
+// card is being made, and what they are on may go on for up to Grace.
+func (w *Worker) beside(ctx context.Context, every time.Duration, cards func(), others ...func(takes, work context.Context)) {
+	work, cancel := drain.Context(ctx, w.Grace)
 	defer cancel()
-	over := make(chan struct{}) // closed once ctx has ended and no card is being made
+	takes, noMore := context.WithCancel(work)
+	defer noMore()
 	var doing sync.WaitGroup
 	for _, do := range others {
 		doing.Go(func() {
 			for {
-				if ctx.Err() == nil {
-					do(ctx, w.Grace)
-				} else {
-					do(last, 0)
-				}
+				do(takes, work)
 				select {
-				case <-over:
+				case <-takes.Done():
 					return
 				case <-time.After(every):
 				}
@@ -398,7 +401,7 @@ func (w *Worker) beside(ctx context.Context, every time.Duration, cards func(), 
 		})
 	}
 	carding.Wait()
-	close(over)
+	noMore()
 	doing.Wait()
 }
 
@@ -482,14 +485,12 @@ func (w *Worker) nextCard(ctx context.Context, problem string, tried map[string]
 // tried: those of tests that an agent brought against a change. The change is on the
 // problem's branch already, and a release and the next change for its task wait for
 // what comes of them. Such a card takes a few runs, where another can take twenty. It
-// calls between as cards does. After ctx's end it takes no other, and has up to grace
-// for the one it is on.
-func (w *Worker) objections(ctx context.Context, grace time.Duration, between func(context.Context, time.Duration) bool) (tried, written int, err error) {
+// calls between as cards does. After ctx's end it takes no other, and the one it is on has
+// until work ends.
+func (w *Worker) objections(ctx, work context.Context, between func(context.Context, time.Duration) bool) (tried, written int, err error) {
 	if w.Specs == nil {
 		return 0, 0, nil
 	}
-	work, cancel := drain.Context(ctx, grace)
-	defer cancel()
 	for _, p := range w.Problems {
 		waits, err := (&desk.Desk{Data: w.Data}).WaitingForCards(ctx, p)
 		if err != nil {
