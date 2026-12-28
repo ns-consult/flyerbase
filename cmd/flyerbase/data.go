@@ -425,6 +425,11 @@ func (e *dataRefused) Error() string {
 	return s
 }
 
+// dataNotAsked is why the Data API wasn't asked at all.
+type dataNotAsked struct{ error }
+
+func (e dataNotAsked) Unwrap() error { return e.error }
+
 // dataAsk is a request to the Data API.
 type dataAsk struct {
 	method    string
@@ -439,7 +444,7 @@ func (c dataClient) ask(ctx context.Context, a dataAsk) ([]byte, error) {
 	if c.signIn != nil {
 		t, err := c.signIn.token(ctx)
 		if err != nil {
-			return nil, err
+			return nil, dataNotAsked{err}
 		}
 		c.token = t.text
 	}
