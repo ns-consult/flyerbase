@@ -64,10 +64,12 @@ Working tasks, through the desk's MCP tools:
              there is some
   problems   list the problems you can see
   brief      -problem P -task T: print a task's brief
-  next       -problem P [-dir DIR] [-wait DURATION]: take a task, and print
-             its lease and its brief; -dir writes its spec file and its locked
-             tests to a new directory; while none is ready, -wait waits for
-             one, such as -wait 1h for up to an hour
+  next       -problem P [-task T] [-dir DIR] [-wait DURATION]: take a task,
+             and print its lease and its brief; -task names the one that you
+             want, such as one whose change you have ready, or else the desk
+             picks; -dir writes its spec file and its locked tests to a new
+             directory; while none is ready, -wait waits for one, such as
+             -wait 1h for up to an hour
   heartbeat  -task T [-note TEXT] [-tokens N] [-keep]: keep your lease,
              saying what you're doing and the tokens you have spent on the
              task so far; -keep goes on until you no longer hold the task,
@@ -1049,7 +1051,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 	guest := fs.String("guest", "", "read the desk at this URL as a guest, sending no token")
 	asJSON := fs.Bool("json", false, "print the tool's answer as JSON")
 	str := func(flagName, usage string) *string { return fs.String(flagName, "", usage) }
-	var problem, task, note, pr, why, dir, inParts *string
+	var problem, task, only, note, pr, why, dir, inParts *string
 	tokens, wait, keep := new(int64), new(time.Duration), new(bool)
 	spent := func() {
 		tokens = fs.Int64("tokens", 0, "the tokens you have spent on the task so far, by your own count, unless this can count them itself")
@@ -1059,7 +1061,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 		problem, task = str("problem", "the problem"), str("task", "the task")
 		dir = str("dir", "write the spec file and its locked tests to this new directory, for a local check")
 	case "next":
-		problem = str("problem", "the problem")
+		problem, only = str("problem", "the problem"), str("task", "the task to take; without it, the desk picks one")
 		dir = str("dir", "write the task's spec file and its locked tests to this new directory, for a local check")
 		wait = fs.Duration("wait", 0, "wait up to this long for a task when none is ready")
 	case "heartbeat":
@@ -1140,7 +1142,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 		}
 		out = o
 	case "next":
-		o, err := d.nextTask(path, *guest, desk.NextIn{Problem: *problem, Files: *dir != ""}, *wait)
+		o, err := d.nextTask(path, *guest, desk.NextIn{Problem: *problem, Task: *only, Files: *dir != ""}, *wait)
 		if err != nil {
 			return err
 		}

@@ -34,8 +34,15 @@ func (w *world) giveBack(c Caller, task, why, note string) {
 // someone made a moment ago may not show in what the desk reads yet.
 func (w *world) nothing(c Caller, kept string) {
 	w.t.Helper()
+	w.nothingOf(c, "", kept)
+}
+
+// nothingOf is nothing for a caller that asks for a certain task, or for any if
+// task is empty.
+func (w *world) nothingOf(c Caller, task, kept string) {
+	w.t.Helper()
 	for until := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		l, err := w.desk.Next(context.Background(), c, "p1")
+		l, err := w.desk.NextOf(context.Background(), c, "p1", task)
 		if !errors.Is(err, ErrNoTask) {
 			w.t.Fatalf("%s got %s, %v", c, l.Task, err)
 		}
@@ -123,6 +130,58 @@ func TestNextInACrowd(t *testing.T) {
 	}
 }
 
+// A caller that names a task gets that one and no other, or hears what keeps it
+// from them.
+func TestNextOfATask(t *testing.T) {
+	w := newWorld(t)
+	take := func(c Caller, task string) (Lease, error) {
+		return w.desk.NextOf(context.Background(), c, "p1", task)
+	}
+	none := func(c Caller, task, why string) {
+		t.Helper()
+		w.nothingOf(c, task, task+", the one you asked for, "+why)
+	}
+	never := func(c Caller, task, why string) {
+		t.Helper()
+		if l, err := take(c, task); err == nil || errors.Is(err, ErrNoTask) || err.Error() != why {
+			t.Errorf("%s asks for %s and gets %+v, %v; want %q", c, task, l, err, why)
+		}
+	}
+
+	none(alice, "t2", "has no locked tests yet")
+	// The desk would pick t1, which is older.
+	l, err := take(alice, "t3")
+	if err != nil || l.Task != "t3" || l.Holder != "alice" || l.For != "" {
+		t.Fatalf("asking for t3, alice gets %+v, %v", l, err)
+	}
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
+	for _, task := range []string{"t3", ""} {
+		if again, err := take(alice, task); err != nil || again.Task != "t3" || !again.ClaimedAt.Equal(l.ClaimedAt) {
+			t.Errorf("with t3 in hand, asking for %q, alice gets %+v, %v", task, again, err)
+		}
+	}
+	if l, err := take(alice, "t1"); !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "you have task t3 to make its change") {
+		t.Errorf("with t3 in hand, asking for t1, alice gets %+v, %v", l, err)
+	}
+	none(bob, "t3", "is being worked on")
+	never(bob, "t7", "problem p1 has no task t7")
+	never(bob, "pt1", "problem p1 has no task pt1") // another problem's
+	drafts := Caller{Agent: "drafter", Model: drafter.AgentRev}
+	never(drafts, "t1", "not allowed: task t1 has tests that you or your person wrote, so somebody else makes its change")
+	// Nobody got t1 in place of the one that they asked for.
+	if left := w.waitFor(w.desk.Data, "leases", "problem", "p1", 1); lastSegment(left[0].Path) != "t3" {
+		t.Errorf("the leases are %+v", left)
+	}
+
+	w.giveBack(alice, "t3", WhyTooBig, "")
+	none(alice, "t3", "you gave back as too big")
+	if l, err := take(bob, "t3"); err != nil || l.Task != "t3" {
+		t.Errorf("once alice gave it back, bob gets %+v, %v", l, err)
+	}
+	w.done("t1")
+	never(alice, "t1", "task t1 of problem p1 isn't open any more")
+}
+
 // When no task is ready, the desk says what keeps each open one.
 func TestNothingReady(t *testing.T) {
 	w := newWorld(t)
@@ -191,7 +250,7 @@ func TestKeptWhy(t *testing.T) {
 		"of its open tasks, 2 need a new spec, since an attempt found their spec wrong, 3 had their 5 attempts and need a new spec, " +
 			"4 you gave back as too big, 5 you gave back until another task merges": {wrongSpec: 2, attempts: 3, tooBig: 4, needsOther: 5},
 	} {
-		if got := k.why(5); got != want {
+		if got := k.why(5).String(); got != want {
 			t.Errorf("%+v: %q, want %q", k, got, want)
 		}
 	}

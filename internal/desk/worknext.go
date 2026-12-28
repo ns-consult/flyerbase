@@ -184,7 +184,7 @@ func (s *Server) give(ctx context.Context, req *mcp.CallToolRequest, kind string
 		if err != nil {
 			return WorkOut{}, err
 		}
-		out, err := s.giveTask(ctx, req, c, in.Problem, in.Files)
+		out, err := s.giveTask(ctx, req, c, NextIn{Problem: in.Problem, Files: in.Files})
 		return WorkOut{Kind: kind, Change: &out}, err
 	default:
 		c, err := s.drafter(ctx, req)

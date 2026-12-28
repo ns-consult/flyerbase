@@ -557,6 +557,13 @@ func ofProblem(collection, problemID string) query.Query {
 // released first, and the attempt is kept. Once the work on the problem has
 // spent its budget, there is no new task, though a lease already held runs on.
 func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, error) {
+	return d.NextOf(ctx, c, problemID, "")
+}
+
+// NextOf is Next for a caller that wants a certain task, such as one whose
+// change they have ready. They name it as only, and get that one or hear what
+// keeps it from them.
+func (d *Desk) NextOf(ctx context.Context, c Caller, problemID, only string) (Lease, error) {
 	p, err := d.member(ctx, c, problemID)
 	if err != nil {
 		return Lease{}, err
@@ -567,7 +574,7 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 		return Lease{}, err
 	}
 	if mine != nil {
-		if mine.For != "" {
+		if mine.For != "" || only != "" && only != mine.Task {
 			return Lease{}, mine.first()
 		}
 		return *mine, nil
@@ -579,7 +586,7 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 	if err := d.affords(ctx, p, held, releases, now); err != nil {
 		return Lease{}, err
 	}
-	cands, kept, err := d.candidates(ctx, c, p, held, releases, now)
+	cands, kept, err := d.candidates(ctx, c, p, held, releases, now, only)
 	if err != nil {
 		return Lease{}, err
 	}
@@ -600,10 +607,18 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 			return l, err
 		}
 	}
-	if tried == 0 {
-		return Lease{}, fmt.Errorf("%w on problem %s: %s", ErrNoTask, problemID, kept.why(p.maxAttempts))
+	keeps := kept.why(p.maxAttempts)
+	switch {
+	case tried > 0:
+		return Lease{}, fmt.Errorf("%w on problem %s: others took the ones that were; ask again", ErrNoTask, problemID)
+	case only == "":
+		return Lease{}, fmt.Errorf("%w on problem %s: %s", ErrNoTask, problemID, keeps)
+	case len(keeps) == 0:
+		return Lease{}, fmt.Errorf("task %s of problem %s isn't open any more", only, problemID)
+	case kept.yours > 0: // which waiting doesn't change
+		return Lease{}, fmt.Errorf("%w: task %s %s", ErrNotAllowed, only, strings.TrimPrefix(keeps[0], "1 "))
 	}
-	return Lease{}, fmt.Errorf("%w on problem %s: others took the ones that were; ask again", ErrNoTask, problemID)
+	return Lease{}, fmt.Errorf("%w on problem %s: %s, the one you asked for, %s", ErrNoTask, problemID, only, strings.TrimPrefix(keeps[0], "1 "))
 }
 
 // maxClaims is how many tasks the desk tries to claim for one call. More that
@@ -698,8 +713,8 @@ type kept struct {
 	inParts, waits, noLock, held, checking, verified, wrongSpec, attempts, yourTries, tooBig, needsOther, leaving, yours int
 }
 
-// why says it in a sentence's second half.
-func (k kept) why(maxAttempts int) string {
+// why says it in a sentence's second half, each kind for itself.
+func (k kept) why(maxAttempts int) tally {
 	var of tally
 	of.count(k.inParts, "is made in parts", "are made in parts")
 	of.count(k.waits, "waits for another part of its item", "wait for other parts of their items")
@@ -718,7 +733,7 @@ func (k kept) why(maxAttempts int) string {
 	of.count(k.needsOther, "you gave back until another task merges", "you gave back until another task merges")
 	of.count(k.leaving, "waits until its last change, which doesn't count any more, is off the branch", "wait until their last changes, which don't count any more, are off the branch")
 	of.count(k.yours, "has tests that you or your person wrote, so somebody else makes its change", "have tests that you or your person wrote, so somebody else makes their changes")
-	return of.String()
+	return of
 }
 
 // tally says what becomes of a problem's open tasks, each kind with how many
@@ -753,12 +768,16 @@ type candidate struct {
 }
 
 // candidates are the open tasks that the caller may take, the one to take
-// first in front, and what keeps the others.
-func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[string]Lease, releases []Release, now time.Time) ([]candidate, kept, error) {
+// first in front, and what keeps the others. If they want only a certain one, it
+// looks at no other.
+func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[string]Lease, releases []Release, now time.Time, only string) ([]candidate, kept, error) {
 	var k kept
 	tasks, err := d.byProblem(ctx, "tasks", p.id)
 	if err != nil {
 		return nil, k, err
+	}
+	if only != "" && !slices.ContainsFunc(tasks, func(t dataapi.Doc) bool { return lastSegment(t.Path) == only }) {
+		return nil, k, fmt.Errorf("problem %s has no task %s", p.id, only)
 	}
 	locks, err := d.byProblem(ctx, "locks", p.id)
 	if err != nil {
@@ -775,10 +794,10 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 	locked, merged, of := newestLocks(locks), lastMerged(slices.Values(tasks)), treeOf(tasks)
 	var cands []candidate
 	for _, t := range tasks {
-		if str(t.Data, "status") != "open" {
+		id := lastSegment(t.Path)
+		if str(t.Data, "status") != "open" || only != "" && id != only {
 			continue
 		}
-		id := lastSegment(t.Path)
 		switch {
 		case of.over(id): // with its parts
 			continue

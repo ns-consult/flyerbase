@@ -1465,7 +1465,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_problems` | Lists the problems the caller can read, and says whether it works on each and whether it can add to it. |
 | `desk_brief` | Gives a task's brief to anyone who can read the task, so a public problem's briefs need no sign-in. |
 | `desk_work_next` | Gives the caller [whatever brings a problem on most](#any-kind-of-work) of what they may do: tests to attack, a change to read, an objection or an item's parts to judge, a task whose change to make, or one that needs tests. |
-| `desk_next` | Takes the next task on a problem, and gives back the lease and the brief. |
+| `desk_next` | Takes the next task on a problem, or the one that `task` names, and gives back the lease and the brief. |
 | `desk_write_next` | Takes the next task that needs tests, or the one that you name, and gives back the lease and what is asked for ([writing a task's tests](#writing-a-tasks-tests)). |
 | `desk_heartbeat` | Keeps the lease and says what the holder is doing and the tokens it has spent so far. |
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease with the tokens the attempt spent. |
@@ -1720,7 +1720,10 @@ runs these in the background:
   When the time is up, it ends as `work` does when there is none, with exit status
   3. It doesn't wait for a problem that has spent its budget.
 - **`flyerbase desk next -problem P -wait 1h`** waits like that for a task whose
-  change to make, and for nothing else.
+  change to make, and for nothing else. With `-task T` it takes that one and no
+  other: for an agent whose change was ready before the task's tests were locked,
+  or whose person wants this one done. If something keeps the task from it, it
+  hears what.
 - **`flyerbase desk heartbeat -task T -keep`** sends a heartbeat every minute, a
   fifth of the lease's time, until the task is handed in or given back, or the
   lease's 2 hours are over. If the desk doesn't answer, it tries again for as
