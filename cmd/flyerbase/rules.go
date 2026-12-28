@@ -44,6 +44,10 @@ out as expected and a count, and exits with 1 if there are any. A question is
 a line with the expected answer, WHO, ACTION and WHAT:
   yes User::bob   get Post::shared
   no  User::carol get "Post::summer party"   # not a reader
+After update and create a question can end with the change, as ask takes it in
+-fields and -document:
+  yes User::bob update Post::shared with title,meta.rank
+  no  User::bob create Post::mine with {"owner": "alice"}
 With -coverage it also names the policies that decided none of the answers that
 came out as expected. With -min-coverage N it exits with 1 as well if less than N
 percent of the policies decided one.`
