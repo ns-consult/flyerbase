@@ -4135,6 +4135,8 @@ anyone. The pages link to it where the desk has that tool.
 - **Before and After** show what the change's demo printed without it and with
   it, side by side, with the lines that differ set apart. A change without a demo
   says that its locked tests failed before it and pass with it.
+- **Watch what is new** leads to [the demos](#the-demo-page), and so does a link on each
+  card that has one.
 - **What it touches** where a mistake does the most harm (`touches`), such as access
   rules or the deployment, stands on its card with the files, and those changes are named
   at the top until they are approved. The button that picks many changes leaves them out,
@@ -4157,6 +4159,19 @@ anyone. The pages link to it where the desk has that tool.
 
 On the map, work on the branch shows as **Waits for a release** until one takes
 it to the main branch, and then as **Released**.
+
+### The demo page
+
+`/demo/` is for whoever wanted a change and would rather watch than read. It takes the
+changes on the problem's branch one after the other: what each does in a sentence, what to
+watch, and its [demo](#showing-what-a-change-does), played as in a terminal, first before
+the change and then with it. Commands are typed, and answers come line by line. Pause it,
+show it all at once, or open both sides next to each other. Where the system asks for less
+motion, nothing plays by itself. A change without a demo shows what it makes true.
+
+The page plays what the locked demo test printed in checks that ran anyway, so nothing runs
+for it. `?task=` opens it at one change, which is where the map's panel and the release page
+link to.
 
 ### The lock queue page
 

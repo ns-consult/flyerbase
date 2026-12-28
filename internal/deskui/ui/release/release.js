@@ -39,19 +39,6 @@ function checksOf(c) {
       })) : null);
 }
 
-// shownSide is one side of a change's demo: what its test printed, as plain
-// text, with the lines that the other side doesn't have set apart.
-function shownSide(name, s, other) {
-  const has = new Set(other && other.printed ? other.printed.split("\n") : []);
-  const why = s.result === "timeout" ? "It didn't come to an end in time." : s.printed ? "" :
-    s.result === "build-failed" ? "Not possible: the code that it uses isn't there." : "It printed nothing.";
-  return el("div", { class: "side" }, el("b", { text: name }),
-    s.printed ? el("pre", { class: "code", tabindex: "0", "aria-label": name },
-      s.printed.split("\n").map((l) => el("span", { class: has.size && l.trim() && !has.has(l) ? "line differs" : "line", text: l + "\n" })),
-      s.cut ? el("span", { class: "line", text: "…\n" }) : null) : null,
-    why ? el("p", { class: "muted", text: why }) : null);
-}
-
 // demoBox shows what a change does, before it and with it. A spec without a
 // demo has its locked tests to say so.
 function demoBox(c) {
@@ -150,9 +137,26 @@ function dropsBox(c) {
     files.map((d) => el("div", { class: "said" }, el("code", { text: d.tests.join(", ") }), " in ", el("code", { text: d.path }), d.why ? `: ${d.why}` : ""))) : null;
 }
 
+// demoLine leads to where a change's demo plays, and says what came of it there.
+const isNew = (c) => !c.hold && (!got.branch || c.onBranch);
+const demoHref = (task) => "../demo/?" + new URLSearchParams({ problem, ...(task ? { task } : {}) });
+function demoLine(c) {
+  const a = c.answer, link = isNew(c) && c.demo ? el("a", { href: demoHref(c.task), text: "Play its demo" }) : null;
+  if (!a) return link;
+  return el("div", { class: "banner " + (a.fits ? "ok" : "warn") }, el("b", { text: `${begin(personName(a.by))} saw its demo ${ago(a.at)} and said ${a.fits ? "yes, that's it" : "not quite"}. ` }),
+    a.says ? el("div", { class: "said", text: a.says }) : null, a.item ? el("a", { href: mapHref(a.item), text: "What is missing is an item of its own" }) : null, a.item ? " " : null, link);
+}
+
+// demosBox is the way to all the demos, for whoever would rather watch than read.
+function demosBox() {
+  const list = got.changes.filter((c) => isNew(c) && c.demo), n = list.length;
+  return n ? el("section", { class: "card request" }, el("a", { class: "btn pri", href: demoHref(), text: n === 1 ? "Watch what is new" : `Watch what is new, ${n} short demos` }),
+    el("span", { class: "muted", text: "Each shows what it was like before and what it is like now." + (got.canAnswer ? " Say of each whether that is what you meant." : "") })) : null;
+}
+
 function changeCard(c) {
   const needs = c.needs || [], open = unfolded.has(c.task), look = (c.readFirst || []).length + (c.gap ? 1 : 0);
-  return el("section", { class: "card change", id: c.hold ? "look-" + c.task : null },
+  return el("section", { class: "card change", id: (c.hold ? "look-" : "change-") + c.task },
     el("div", { class: "cardhead" }, pickBox(c), el("div", { class: "grow" }, el("h2", { text: c.title || c.task }),
       el("span", { class: "muted", text: [`by ${maker(c.by)}`, c.by.model, c.passedAt ? "passed " + ago(c.passedAt) : ""].filter(Boolean).join(" · ") })),
       el("div", { class: "chips" }, c.area ? el("span", { class: "chip", text: c.area }) : null,
@@ -166,6 +170,7 @@ function changeCard(c) {
     wholeBox(c),
     readingsBox(c),
     demoBox(c),
+    demoLine(c),
     touchesBox(c),
     dropsBox(c),
     (c.doneWhen || []).length ? el("div", {}, el("b", { text: "What it makes true" }), el("ul", {}, c.doneWhen.map((d) => el("li", { text: d })))) : null,
@@ -240,7 +245,7 @@ function draw() {
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Finished work shows here") : null,
     problem && !got && !error && !tools.has("desk_changes") ? el("div", { class: "banner info", text: "This desk doesn't list finished work yet." }) : null,
-    got ? [el("p", { class: "intro", text: standing() }), lastLine(), sentNote(), ...waitingPart(), objections(), lookFirst(), requestBox(), got.changes.map(changeCard), approveBar()] : null,
+    got ? [el("p", { class: "intro", text: standing() }), lastLine(), sentNote(), ...waitingPart(), demosBox(), objections(), lookFirst(), requestBox(), got.changes.map(changeCard), approveBar()] : null,
   ].flat(3).filter((x) => x != null && x !== false));
 }
 

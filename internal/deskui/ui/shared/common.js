@@ -327,3 +327,21 @@ function readingRow(r, nameOf, more) {
 function wantsNote(t) {
   return t.wants ? el("div", { class: "fact" }, el("b", { text: "What was asked for" }), el("div", { class: "words", text: t.wants })) : null;
 }
+
+// whyEmpty says why a side of a change's demo has nothing to see, or not all of it.
+function whyEmpty(s) {
+  return s.result === "timeout" ? "It didn't come to an end in time." : s.printed ? "" :
+    s.result === "build-failed" ? "Not possible: the code that it uses isn't there." : "It printed nothing.";
+}
+
+// shownSide is one side of a change's demo: what its test printed, as plain
+// text, with the lines that the other side doesn't have set apart.
+function shownSide(name, s, other) {
+  const has = new Set(other && other.printed ? other.printed.split("\n") : []);
+  const why = whyEmpty(s);
+  return el("div", { class: "side" }, el("b", { text: name }),
+    s.printed ? el("pre", { class: "code", tabindex: "0", "aria-label": name },
+      s.printed.split("\n").map((l) => el("span", { class: has.size && l.trim() && !has.has(l) ? "line differs" : "line", text: l + "\n" })),
+      s.cut ? el("span", { class: "line", text: "…\n" }) : null) : null,
+    why ? el("p", { class: "muted", text: why }) : null);
+}

@@ -4,7 +4,8 @@
 // a person reads waiting specs and their cards, opens the test files a
 // risky card asks for, and locks specs, as themselves (ADR-0017, AI
 // assisted locking). /release/ is what passed and isn't on the main branch
-// yet, with what a person needs to decide about it. /progress/ is how far a
+// yet, with what a person needs to decide about it, and /demo/ plays what each of
+// those does. /progress/ is how far a
 // problem is and where its time goes. /join/ signs a person's
 // own agent in at their terminal, and /allow/ one that runs where they have
 // none. /devices/ is where a person's own agents are signed in, and takes one
@@ -43,7 +44,7 @@ type Config struct {
 }
 
 // Paths are where the desk mounts Handler.
-var Paths = []string{"/problems/", "/locks/", "/progress/", "/release/", "/join/", "/allow/", "/devices/", "/shared/"}
+var Paths = []string{"/problems/", "/locks/", "/progress/", "/release/", "/demo/", "/join/", "/allow/", "/devices/", "/shared/"}
 
 // clientConfig is /shared/config.json.
 type clientConfig struct {
