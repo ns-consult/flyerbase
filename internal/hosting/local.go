@@ -21,14 +21,19 @@ import (
 type Local struct {
 	dir    string
 	config func() ([]byte, error) // nil without a config
+	site   string                 // the one that this is if the config has a list, or "" for its only one
 	// Ignored is how many files the config's ignore list left out at the start.
 	Ignored int
 }
 
 // NewLocal serves dir with the config in configFile, unless that is "". What
 // a deploy refuses is an error here.
-func NewLocal(dir, configFile string) (*Local, error) {
-	l := &Local{dir: dir}
+func NewLocal(dir, configFile string) (*Local, error) { return NewLocalSite(dir, configFile, "") }
+
+// NewLocalSite is NewLocal for the site of this name where the config has a
+// list of them, as ForSite takes it, or "" for the only one in the list.
+func NewLocalSite(dir, configFile, site string) (*Local, error) {
+	l := &Local{dir: dir, site: site}
 	if configFile != "" {
 		l.config = func() ([]byte, error) {
 			return os.ReadFile(configFile) //nolint:gosec // whoever starts this says which file it is
@@ -59,6 +64,14 @@ func (l *Local) read() (*Config, *Ignore, error) {
 		return nil, nil, nil
 	}
 	raw, err := l.config()
+	if err != nil {
+		return nil, nil, err
+	}
+	if l.site == "" {
+		raw, err = onlySite(raw)
+	} else {
+		raw, err = ForSite(raw, l.site)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
