@@ -666,6 +666,30 @@ order.
   since versions only grow, passing every check means all of them were current
   at the first one. The web SDK's `Transaction.check()` sends this.
 
+### What was written together
+
+Each change of a batch is an event of its own, with the transaction's id and how
+many events it has. Whoever got one of them asks for the others with the
+document's path and version:
+`GET /v1/transactions?path=items/a&version=42` answers with the commit that wrote
+version 42 of `items/a`, which also has a time and who wrote it:
+
+```json
+{"transactionId": "…", "size": 3, "complete": true, "writes": [
+  {"path": "items/a", "version": 42, "eventId": "…", "type": "dev.flyerbase.document.v1.updated"},
+  {"path": "items/b", "version": 43, "eventId": "…", "type": "dev.flyerbase.document.v1.created"},
+  {"path": "items/c", "version": 44, "eventId": "…", "type": "dev.flyerbase.document.v1.deleted"}]}
+```
+
+- The writes are in the order of the log. One that changed nothing has no event,
+  so it isn't there and doesn't count.
+- A write on its own has the id `""` and the size 1.
+- `complete` is false if the log no longer has some of the events. The others are
+  listed.
+- A version that the log doesn't have, or that another document has, is a 404.
+- Who may ask is as for [collections](#collections). It answers from the log and
+  shows no document's fields.
+
 ## Repeating a write safely
 
 A client that does not know whether a write committed (a timeout, a lost
