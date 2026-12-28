@@ -188,8 +188,8 @@ describe("groups against the emulator", { skip: pg ? false : "set FLYERBASE_TEST
 
   test("251 members are refused, recorded and can be replayed", async () => {
     const g = committed("big", 251, 31, [7]);
-    await mirror.apply(g.trigger(3)); // mirrored before, which leaves no more room
-    await db.doc(g.paths[3]).get({ minVersion: 1 });
+    const { version } = await mirror.apply(g.trigger(3)); // mirrored before, which leaves no more room
+    await db.doc(g.paths[3]).get({ minVersion: version });
     for (const i of [10, 3, 7]) {
       await assert.rejects(applyGroup(g.source, mirror, g.trigger(i)), (e) => e instanceof GroupTooLargeError && e.group === "m-big" && e.paths.length === 251);
     }
