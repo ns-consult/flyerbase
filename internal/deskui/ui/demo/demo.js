@@ -86,8 +86,8 @@ function answerBox(c) {
   const a = answerOf(c.handin), d = draftOf(c.handin);
   const box = (...kids) => el("div", { class: "notquite" }, a ? el("div", { class: "banner " + (a.fits ? "ok" : "info") }, answerLine(a), a.says ? el("div", { class: "said", text: a.says }) : null) : null, ...kids);
   if (a && a.follows === "fix" || !kept.has(c.handin)) return box();
-  if (!tools.has("desk_demo_answer")) return box();
-  if (!mayAnswer()) return box(a ? null : el("p", { class: "muted", text: "The problem's owner answers here, once signed in." }));
+  if (!mayAnswer()) // the desk offers a guest no tool for it, so say who can
+    return box(a ? null : el("p", { class: "muted", text: "Is it what you meant? The problem's owner answers here, once signed in." }));
   if (d.open) return [a ? box() : null, ...notQuite(c, d)];
   return [box(d.error ? el("div", { class: "banner err", role: "alert", text: d.error }) : null,
   el("p", { class: "muted", text: "A yes releases nothing by itself. You approve what goes out afterwards." })),
