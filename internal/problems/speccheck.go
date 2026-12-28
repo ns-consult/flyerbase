@@ -423,8 +423,11 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, []PackageTe
 			Detail: fmt.Sprintf("The demo, %s %s, prints nothing on the base. So whoever approves the change can't see what it was like before.", s.Demo.Package, s.Demo.Test),
 			Fix:    "Have it print what there is before the first check that fails there."})
 	}
-	findings = append(findings, b.others()...)
-	findings = append(findings, b.differ(marked)...)
+	others, err := b.besides(marked, func() (outcome, error) { return c.goTest(ctx, in.Spec, work, tmp, genv, newMarks()) })
+	if err != nil {
+		return nil, nil, err
+	}
+	findings = append(findings, others...)
 	if changed := before.changed(work); len(changed) > 0 {
 		findings = append(findings, changesFiles(changed))
 	}
@@ -593,7 +596,13 @@ func (c Checker) ownTests(ctx context.Context, spec Loaded, work, tmp string, ge
 	if err != nil {
 		return nil, nil, err
 	}
-	findings := append(b.others(), b.differ(marked)...)
+	findings, err := b.besides(marked, func() (outcome, error) {
+		run.marks = newMarks()
+		return c.runTests(ctx, work, tmp, genv, run)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
 	if changed := before.changed(work); len(changed) > 0 {
 		findings = append(findings, changesFiles(changed))
 	}
@@ -962,6 +971,92 @@ func (b baseRuns) differ(o outcome) []Finding {
 		}
 	}
 	return out
+}
+
+// besides is what others and differ find. marked is the run that made every test fail.
+//
+// What isn't the spec's, such as a test of the repository, can go wrong by luck, as on a
+// machine that stalls. The spec's writer has nothing to mend then, so it only warns: what
+// failed in the first run and came out right in marked, and what went wrong in marked and not
+// in another run like it, which is once's.
+func (b baseRuns) besides(marked outcome, once func() (outcome, error)) ([]Finding, error) {
+	var out, unsure []Finding
+	lucky := map[string]bool{}
+	for _, f := range b.others() {
+		if f.Kind == FindBaseFails && !b.own(f.Subject) && b.right(f.Subject, marked) {
+			lucky[f.Subject] = true
+			f = unsteady(f.Subject)
+		}
+		out = append(out, f)
+	}
+	for _, f := range b.differ(marked) {
+		switch {
+		case lucky[f.Subject]: // it was the first run that went wrong
+		case b.own(f.Subject):
+			out = append(out, f)
+		default:
+			unsure = append(unsure, f)
+		}
+	}
+	if len(unsure) == 0 {
+		return out, nil
+	}
+	o, err := once()
+	if err != nil {
+		return nil, err
+	}
+	again := b.differ(o)
+	for _, f := range unsure {
+		if !slices.ContainsFunc(again, func(x Finding) bool { return about(f.Subject, x.Subject) }) {
+			f = unsteady(f.Subject)
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+// own reports whether what a finding is about belongs to the spec: one of its tests, or a
+// package that has some.
+func (b baseRuns) own(subject string) bool {
+	if b.alone {
+		return false // the spec's tests aren't in
+	}
+	for name := range b.locked {
+		if about(subject, name) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(b.spec.Spec.Tests.MustPass, func(m PackageTests) bool {
+		rel := relPackage("", importPath("", m.Package))
+		return subject == rel || slices.ContainsFunc(m.Tests, func(name string) bool { return subject == rel+" "+name })
+	})
+}
+
+// about reports whether two findings are about the same test or package, or one about a
+// package and the other about a test in it.
+func about(a, b string) bool {
+	pa, ta, _ := strings.Cut(a, " ")
+	pb, tb, _ := strings.Cut(b, " ")
+	return pa == pb && (ta == tb || ta == "" || tb == "")
+}
+
+// right reports whether the test or package that a finding is about came out right in o.
+func (b baseRuns) right(subject string, o outcome) bool {
+	rel, name, test := strings.Cut(subject, " ")
+	p := o.run.pkgs[importPath(b.mod(), rel)]
+	if !test {
+		return pkgState(p) == "ran"
+	}
+	r, _ := o.result(p, name)
+	return r == "pass"
+}
+
+// unsteady is about something that isn't the spec's, and that went wrong in one run on the
+// base and not in another.
+func unsteady(subject string) Finding {
+	return Finding{Kind: FindFlaky, Subject: subject,
+		Detail: subject + " went wrong in one run on the base, and not in another. It isn't this task's, and a hand-in that fails nothing else has all tests run once more.",
+		Fix:    "Nothing in this spec. Whoever looks after the repository takes out what makes it vary."}
 }
 
 func rerunDiffers(subject, what string) Finding {

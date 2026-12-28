@@ -99,7 +99,7 @@ func refusalOf(handin, v dataapi.Doc) refusal {
 	// One that the checker refused before it ran a test has no body.
 	var body problems.Verdict
 	_ = json.Unmarshal([]byte(str(v.Data, "body")), &body)
-	for _, t := range body.Tests {
+	for _, t := range slices.Concat(body.Tests, body.Others, body.Rerun) {
 		if t.Result != "pass" && t.Output != "" && len(r.tests) < maxTests {
 			r.tests = append(r.tests, t)
 		}

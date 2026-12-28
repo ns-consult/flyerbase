@@ -1540,6 +1540,23 @@ func (v verdict) toReview(pull string) ([]Place, *problems.Coverage) {
 	return out, body.Coverage
 }
 
+// lucky names the tests that a hand-in that passed had failed first, and passed when all of
+// them ran once more. They aren't its task's.
+func (v verdict) lucky() []string {
+	var body struct {
+		Passed bool                  `json:"passed"`
+		Others []problems.TestResult `json:"others"`
+	}
+	if json.Unmarshal([]byte(v.body), &body) != nil || !body.Passed {
+		return nil
+	}
+	var out []string
+	for _, t := range body.Others {
+		out = append(out, t.Package+" "+t.Test)
+	}
+	return out
+}
+
 var gitHubPull = regexp.MustCompile(`^https://github\.com/[^/?#]+/[^/?#]+/pull/[0-9]+$`)
 
 // inDiff is where GitHub shows a place in pull's diff, or "" for a pull

@@ -89,6 +89,8 @@ type world struct {
 	// releases says that the job which keeps a problem's branch takes what its owner
 	// approves to the main one (onBeta, holds).
 	releases bool
+	// others are what a hand-in that passes had failed first (verdict).
+	others []problems.TestResult
 }
 
 func (w *world) now() time.Time {
@@ -569,6 +571,17 @@ func TestRefusalText(t *testing.T) {
 	}
 	if got := refusalOf(handin, dataapi.Doc{Data: map[string]any{"checks": checks, "body": string(body)}}).text(); got != want {
 		t.Fatalf("text %q\nwant %q", got, want)
+	}
+	// The tests that aren't the task's come after those that are, and what failed when all
+	// of them ran again comes last.
+	body, err = json.Marshal(problems.Verdict{Tests: ran[2:3], Others: []problems.TestResult{{Package: "./report", Test: "TestOld", Result: "fail", Output: "no\n"}},
+		Rerun: []problems.TestResult{{Package: "./calc", Test: "TestTwice", Result: "fail", Output: "ran before\n"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := refusalOf(handin, dataapi.Doc{Data: map[string]any{"body": string(body)}}).text(); !strings.HasSuffix(got,
+		"\n    last\n  - ./report TestOld printed:\n    no\n  - ./calc TestTwice printed:\n    ran before\n") {
+		t.Fatalf("text %q", got)
 	}
 	// One refused before any test ran has no body.
 	if got := refusalOf(handin, dataapi.Doc{Data: map[string]any{"checks": checks[3:]}}).text(); got !=

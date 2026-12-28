@@ -820,7 +820,7 @@ func (o outcome) judgeOthers(spec Loaded, v *Verdict) {
 			musts[ip][name] = true
 		}
 	}
-	v.Skipped, v.FailedPackages = nil, nil
+	v.Skipped, v.FailedPackages, v.Others = nil, nil, nil
 	var notes []string
 	ips := make([]string, 0, len(o.run.pkgs)+len(o.declared))
 	seen := map[string]bool{}
@@ -837,6 +837,13 @@ func (o outcome) judgeOthers(spec Loaded, v *Verdict) {
 		if note := o.packageNote(ip, musts[ip]); note != "" {
 			notes = append(notes, note)
 			v.FailedPackages = append(v.FailedPackages, relPackage(o.mod, ip))
+		}
+		for i, name := range o.others(ip, musts[ip]) {
+			if i > 0 && len(v.Others) >= maxOthers {
+				break
+			}
+			_, t := resultOf(o.run.pkgs[ip], name)
+			v.Others = append(v.Others, TestResult{Package: relPackage(o.mod, ip), Test: name, Result: "fail", Elapsed: t.elapsed, Output: t.output.String()})
 		}
 		if names := o.having(o.run.pkgs[ip], "skip"); len(names) > 0 {
 			v.Skipped = append(v.Skipped, PackageTests{Package: relPackage(o.mod, ip), Tests: names})
@@ -903,7 +910,7 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 		}
 		return fmt.Sprintf("%s hit the %s timeout while running %s", rel, o.timeout, firstOf(strings.Join(names, ", "), "its tests"))
 	}
-	if others := o.otherFailures(p, musts); len(others) > 0 {
+	if others := o.others(ip, musts); len(others) > 0 {
 		return rel + ": " + strings.Join(others, ", ") + " failed"
 	}
 	var missing []string
@@ -929,6 +936,15 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 		return rel + " never finished"
 	}
 	return ""
+}
+
+// others are the failed tests of a package that ran to its end, but for musts.
+func (o outcome) others(ip string, musts map[string]bool) []string {
+	p := o.run.pkgs[ip]
+	if p == nil || p.timedOut {
+		return nil
+	}
+	return o.otherFailures(p, musts)
 }
 
 // otherFailures lists, sorted, the failed tests in p that aren't in except, nor

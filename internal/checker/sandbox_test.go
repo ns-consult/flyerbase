@@ -201,7 +201,7 @@ func same(t *testing.T, a, b *problems.Verdict) bool {
 	for i, v := range []*problems.Verdict{a, b} {
 		w := *v
 		w.Started, w.Finished, w.Runner.Kind = time.Time{}, time.Time{}, ""
-		w.Tests, w.Rerun = untimed(v.Tests), untimed(v.Rerun)
+		w.Tests, w.Others, w.Rerun = untimed(v.Tests), untimed(v.Others), untimed(v.Rerun)
 		j, err := json.Marshal(w)
 		if err != nil {
 			t.Fatal(err)
@@ -818,8 +818,8 @@ func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 		if i < 2 {
 			lifetime, entries = 2*time.Minute+checkAllowance, entries[:2]
 		}
-		if i == 1 { // twice as they are and once made to fail, with the locked tests and without them
-			lifetime = 2*3*2*time.Minute + checkAllowance
+		if i == 1 { // twice as they are and up to twice made to fail, with the locked tests and without them
+			lifetime = 2*4*2*time.Minute + checkAllowance
 		}
 		if pd.phase != want[i] || pd.lifetime != lifetime || !pd.released || pd.job.PullRequest {
 			t.Errorf("pod %d: %+v", i, pd)

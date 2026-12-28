@@ -75,7 +75,7 @@ func Markdown(v *Verdict) string {
 		fmt.Fprintf(&b, "\nPackages that failed for another reason: %s.\n", strings.Join(quoted, ", "))
 	}
 	left := 0
-	for _, t := range slices.Concat(v.Tests, v.Rerun) {
+	for _, t := range slices.Concat(v.Tests, v.Others, v.Rerun) {
 		if t.Result == "pass" || t.Output == "" {
 			continue
 		}

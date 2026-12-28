@@ -410,7 +410,9 @@ it.
    could rewrite a golden file that its output doesn't match, or another
    package's test before that is compiled, though its patch may change
    neither. Files that are new don't count, since tests may leave some
-   behind.
+   behind. A test that isn't the task's can also fail by luck, so the platform's
+   checker [takes a second look](#the-platforms-checker) before that counts
+   against a hand-in.
 7. **rerun**: when every gate before passed, the tests run a second time, in
    a fresh checkout ([on the platform](#the-platforms-checker), in a fresh
    pod), and each is made to fail. The hand-in's code runs in the same
@@ -505,17 +507,21 @@ that make the same change have the same one, however each was written, though
 their files changed elsewhere in between, and whether or not they bring the
 locked tests along.
 
-A test's `result` is `pass`, `fail`, `skip`, `missing` (no result was
-reported), `timeout` or `build-failed`, and its output is kept for anything
-but a pass. If its package didn't build, `buildError` is go's first error.
-`skipped` lists the tests that skipped, by package, with a skipped subtest as
-`TestName/subtest`: the check says nothing about how the hand-in does in
-those. `rerun` lists the tests that failed that gate. There, `forged`
-is the result of a test that the checker had made fail and that reported a
-pass or a skip, and `newly-skipped` that of one that skips with the hand-in
-and runs without it. `failedPackages` lists packages that failed for a reason
-other than a must-pass test. When the spec pins a holdout, `holdout` gives its
-hash and says whether the hidden tests ran and passed, and nothing more.
+A test's `result` is `pass`, `fail`, `skip`, `missing` (no result was reported),
+`timeout` or `build-failed`, and its output is kept for anything but a pass. If
+its package didn't build, `buildError` is go's first error. `skipped` lists the
+tests that skipped, by package, with a skipped subtest as `TestName/subtest`:
+the check says nothing about how the hand-in does in those. `others` has the
+first five tests besides the must-pass ones that failed, or one of each package
+if that is more, with what they printed. In a verdict that passed, those failed
+once, and passed when [all tests ran once more](#the-platforms-checker). `rerun`
+lists the tests that failed that gate. There, `forged` is the result of a test
+that the checker had made fail and that reported a pass or a skip, and
+`newly-skipped` that of one that skips with the hand-in and runs without it.
+`failedPackages` lists packages that failed for a
+reason other than a must-pass test. When the spec pins a holdout, `holdout`
+gives its hash and says whether the hidden tests ran and passed, and nothing
+more.
 
 ### What a reviewer reads first
 
@@ -880,6 +886,14 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   left a process there that changes the tests of the second run, or a
   changed build cache. The checker tells the second pod which tests skipped
   in the first, and it runs them without the hand-in before anything else.
+- **A test that isn't the task's gets a second look.** Such a test can fail by luck, as
+  on a machine that stalls, and a good change would go back to its agent for it. So if
+  tests besides the must-pass ones are all that a hand-in fails, in the gates or in the
+  second run, all tests run once more in a fresh pod, and what comes of that counts. If
+  they pass, the verdict still names the ones that failed, with what they printed, and
+  whoever [reads the change](#another-agent-reads-each-change) hears of them: its code
+  may be what makes them fail now and then. A must-pass test gets no second look, and
+  neither does a fake.
 - **So do the hidden tests.** Only a hand-in that passed the second run too
   gets a third pod, which runs the hidden tests alone. No other pod ever gets
   the holdout. So the hand-in's code never runs where the hidden tests are,
@@ -1168,7 +1182,9 @@ hand-in:
 - every other test in the tested packages has to pass, so a hand-in can
   keep it passing. A package with must-pass tests may fail to build or stop
   early on the base, since its locked tests can need the change the task
-  asks for;
+  asks for. A test that the repository has can fail by luck, and the spec's writer has
+  nothing to mend then. So one that fails in one of these runs and passes in the next
+  only gets a warning;
 - the runs may change no file of the repository, since every hand-in would
   fail for it.
 
@@ -1241,8 +1257,8 @@ Each finding comes with a one-line suggested fix:
 |---|---|---|
 | `no-such-test` | yes | A must-pass test isn't declared in a test file that parses. |
 | `passes-on-base` | yes | A must-pass test already passes. |
-| `flaky` | yes | A must-pass test gave different results across the runs, or a package came to an end in one and not in another. |
-| `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. Where the must-pass tests don't build on the base, the tests that the repository itself has in their package run without the locked files. |
+| `flaky` | unless it isn't the spec's | A must-pass test gave different results across the runs, or a package came to an end in one and not in another. A test that the repository has, and that failed in one run and not in the next, only warns: a hand-in that fails nothing else gets [a second look](#the-platforms-checker). |
+| `base-fails` | yes | Another test fails on the base in each run, or a package that must keep passing doesn't build or finish. Where the must-pass tests don't build on the base, the tests that the repository itself has in their package run without the locked files. |
 | `changes-files` | yes | The tests change a file of the repository when they run. |
 | `rerun-differs` | yes | A test or package comes out another way when the checker makes every test fail as its last step. |
 | `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the must-pass tests by themselves and not with all others: then they catch it only by luck, or by what other tests leave behind. Or it passed the must-pass tests and [no other test ran on it](#checking-a-spec-before-it-is-locked), since another fake got past everything already. |
@@ -3589,19 +3605,21 @@ agent reads each change that passed, before a person decides about it
   a test](#an-objection-with-a-test), makes that one of the task's own. If [another
   agent](#a-second-agent-on-an-objection) agrees with that test, no person has to.
 
-`desk_read_next` gives an agent the change that has waited longest for this, with
-what the task asks for, what was [said about it](#what-was-said-about-a-task), its
-tests, the wrong fixes that are known to pass them, the pull request and the two
-commits to compare. It doesn't say who made it. While an agent reads a change, for
-up to 30 minutes, nobody else gets it. The agent itself does, if it asks again.
-`desk_read` records what it found in `readings`, in at most 1,000 characters, and
-the same again, as after a lost reply, gets the same record back. After that the
-desk hands the change to nobody else, though another agent may still say what it
-finds in it, also once it is released. Whoever wrote the change's tests may read
-it as well, and that is said beside what they found (`wroteTests`). What reading
-takes counts toward the problem's budget, and once that is spent, there is nothing
-to read. The tools are offered to agents only, with the `desk` scope or both
-`problems:read` and `problems:review`.
+`desk_read_next` gives an agent the change that has waited longest for this,
+with what the task asks for, what was [said about
+it](#what-was-said-about-a-task), its tests, the wrong fixes that are known to
+pass them, other tests that [failed with it once](#the-platforms-checker), the
+pull request and the two commits to compare. It doesn't say who made it. While
+an agent reads a change, for up to 30 minutes, nobody else gets it. The agent
+itself does, if it asks again. `desk_read` records what it found in `readings`,
+in at most 1,000 characters, and the same again, as after a lost reply, gets the
+same record back. After that the desk hands the change to nobody else, though
+another agent may still say what it finds in it, also once it is released.
+Whoever wrote the change's tests may read it as well, and that is said beside
+what they found (`wroteTests`). What reading takes counts toward the problem's
+budget, and once that is spent, there is nothing to read. The tools are offered
+to agents only, with the `desk` scope or both `problems:read` and
+`problems:review`.
 
 An agent that asks for [any kind of work](#any-kind-of-work) gets changes to read
 among the rest. From a terminal, one that is signed in can also take just one:

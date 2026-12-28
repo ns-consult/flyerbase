@@ -223,6 +223,14 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if v.OthersFailed() {
+		first := v
+		slog.InfoContext(ctx, "run all tests of a hand-in once more", "task", v.Task, "failed", v.Others[0].Package+" "+v.Others[0].Test, "of", len(v.Others))
+		if v, err = s.gates(ctx, j.Spec, b, r.Patch, req); err != nil {
+			return Result{}, err
+		}
+		v.SecondLook(first)
+	}
 	v.Head = r.Head
 	covered := func() (*problems.CoverageReport, error) { return s.coverage(ctx, j.Spec, b, r.Patch) }
 	if v.Passed && s.AtOnce > 1 {
@@ -318,8 +326,31 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 }
 
 // rerun runs the tests of a hand-in that passed the gates a second time, in a
-// fresh pod, and adds what came of that to its verdict.
+// fresh pod, and adds what came of that to its verdict. If only tests besides the
+// must-pass ones fail there, they get another run, as in the gates.
 func (s *Sandbox) rerun(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request, v *problems.Verdict) error {
+	report, err := s.rerunOnce(ctx, spec, b, patch, req, v)
+	if err != nil {
+		return err
+	}
+	if !report.OthersFailed(spec) {
+		err = v.AddRerun(report)
+	} else {
+		slog.InfoContext(ctx, "run all tests of a hand-in once more", "task", v.Task, "failed", report.Tests[0].Package+" "+report.Tests[0].Test, "of", len(report.Tests))
+		var again *problems.RerunReport
+		if again, err = s.rerunOnce(ctx, spec, b, patch, req, v); err != nil {
+			return err
+		}
+		err = v.AddRerunAgain(report, again)
+	}
+	if err != nil {
+		return fmt.Errorf("the second run's report: %w", err)
+	}
+	return nil
+}
+
+// rerunOnce is one such run, and what came of it.
+func (s *Sandbox) rerunOnce(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request, v *problems.Verdict) (*problems.RerunReport, error) {
 	req.Phase, req.Base, req.Spec, req.PullRequest, req.Skipped = PhaseRerun, b.commit, b.spec, false, v.Skipped
 	timeout := spec.Timeout
 	if len(v.Skipped) > 0 {
@@ -331,15 +362,12 @@ func (s *Sandbox) rerun(ctx context.Context, spec problems.Loaded, b specBase, p
 	if err != nil {
 		why, err := s.blame(ctx, spec, b, err)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		v.Unfinished = true
 		res.Rerun = &problems.RerunReport{Task: v.Task, Problem: v.Problem, Spec: v.Spec.SHA256, Patch: v.Patch.SHA256, Base: v.Base, Detail: why}
 	}
-	if err := v.AddRerun(res.Rerun); err != nil {
-		return fmt.Errorf("the second run's report: %w", err)
-	}
-	return nil
+	return res.Rerun, nil
 }
 
 // fake runs every gate on a fake, in one pod, or with mustsOnly those before the tests
@@ -469,9 +497,10 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 	b.skips = &skips{}
 	var card *problems.Card
 	base := func(ctx context.Context) error {
-		// The tests run once more, made to fail. All of that can come twice: packages that
-		// don't build with the locked tests run without them too.
-		res, err := s.call(ctx, 2*time.Duration(runs+1)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b, nil)
+		// The tests run once more, made to fail, and again so if only one that isn't the
+		// spec's went wrong then. All of that can come twice: packages that don't build with
+		// the locked tests run without them too.
+		res, err := s.call(ctx, 2*time.Duration(runs+2)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b, nil)
 		if err != nil {
 			return err
 		}
