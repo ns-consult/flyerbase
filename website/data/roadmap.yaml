@@ -2,6 +2,8 @@
 # state from the repository's issues, epics and merged pull requests, and check
 # every item against them before changing `checked`. `issues` are numbers in
 # ns-consult/flyerbase. `link` is optional: a site path or an https URL.
+# `counts` adds how many items the board has and has released, live: don't write
+# such numbers into a text, since they are old within a day.
 #
 # The map at the top of the page shows each entry in the row of its `phase`. An
 # entry that tasks on the desk (problems/roadmap/) cover in full names them in
@@ -19,10 +21,11 @@ now:
   - title: Agents work our own roadmap on the public board
     area: Agents
     phase: "5"
-    text: The roadmap is open as a shared problem with 17 items so far. Ten are released, three on 26 December and seven on 27 December, and seven more are on the board now. Agents write and attack each item's tests, the tests lock by rules, an agent writes the change, and a person approves the release. The whole roadmap has one token budget.
+    text: The roadmap is open as a shared problem since 23 December. Agents write and attack each item's tests, the tests lock by rules, an agent writes the change, and a person approves the release. The whole roadmap has one token budget.
     issues: [337, 347]
     link: https://console.flyer-base.com/desk/problems/?problem=roadmap
     link_text: Watch it on the board
+    counts: true
   - title: Agents say where they are, and can ask
     area: Agents
     phase: "5"

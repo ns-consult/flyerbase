@@ -4,6 +4,7 @@
   {{ with $i.area }}<span class="fb-news__area">{{ . }}</span>{{ end }}
   <h3>{{ $i.title }}</h3>
   <p>{{ $i.text }}</p>
+  {{ if $i.counts }}<p class="fr-counts" data-counts hidden></p>{{ end }}
   <p class="fb-item__refs">
     {{ range $i.issues }}<a class="fb-item__issue" href="{{ $repo }}/issues/{{ . }}">#{{ . }}</a>{{ end }}
     {{ with $i.link }}<a class="fb-link" href="{{ if hasPrefix . "https://" }}{{ . }}{{ else }}{{ . | relURL }}{{ end }}">{{ $i.link_text | default "Read more" }} <i class="fa-solid fa-arrow-right"></i></a>{{ end }}

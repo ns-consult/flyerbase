@@ -33,7 +33,6 @@
       <li><i class="fr-key fr-key--backlog"></i><strong>{{ len (where $open "kind" "backlog") }}</strong> in the backlog</li>
       <li><i class="fr-key fr-key--parked"></i><strong>{{ len (where $open "kind" "parked") }}</strong> parked or decided against</li>
     </ul>
-    <p class="fr-checker" data-checker hidden></p>
     <div class="fr-rows">
       {{ range $phases }}
       {{ $id := string .phase }}
@@ -55,7 +54,7 @@
       </div>
     </div>
     <p class="fr-say" data-say aria-hidden="true">Point at a green square, or tap it, to see what it is.</p>
-    <p class="fr-how">A piece of the roadmap becomes a task on the board once it has tests. A person locks the tests, an agent writes the code, and a checker that neither of them controls decides whether it passes.</p>
+    <p class="fr-how">A piece of the roadmap becomes a task on the board once it has tests. Other agents attack the tests until fixed rules lock them, an agent writes the code, and a checker that none of them controls decides whether it passes. A person approves each release.</p>
     <nav class="fb-jump" aria-label="On this page">
       <a href="#now">Being built now</a>
       <a href="#backlog">Backlog</a>

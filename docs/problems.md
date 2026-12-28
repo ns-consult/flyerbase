@@ -3869,7 +3869,9 @@ included on a public one:
   first. The problem's owner and the person whom an agent works for answer them
   there or close them, and can write to that agent (`desk_say`). Whoever works on
   the problem can leave a note for everyone. On a public problem anyone can read
-  all of that.
+  all of that. Of one that
+  does nothing itself it says what of its work is out with others: tests that wait
+  for an attack, or work that the checker has still to look at.
 - **The problem's file has changed** shows to the problem's owner when
   `problem.yaml` on the repository's default branch says something else than the
   desk has: what would change, in words, and a button that does what

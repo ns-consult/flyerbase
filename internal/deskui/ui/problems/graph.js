@@ -58,11 +58,11 @@ function helpersOf(s) {
   return { shown: [...busy, ...idle.slice(0, IDLE)], more: Math.max(0, idle.length - IDLE) };
 }
 
-function helperNode(h) {
-  const a = h.a, kind = h.on.length ? h.on[0].kind : "", since = a.seen || (a.last && a.last.at);
+function helperNode(s, h) {
+  const a = h.a, waits = h.on.length || a.doing ? null : waitsOn(s, a), kind = h.on.length ? h.on[0].kind : "", since = a.seen || (a.last && a.last.at);
   return el("div", { class: "gagent" + (kind ? " k-" + kind : a.doing ? " ready" : " idle"), "data-agent": h.id },
     el("b", { text: who(a) }), agentParts(a.agent) ? el("span", { class: "gkind", text: agentParts(a.agent).maker }) : null,
-    el("span", { text: kind ? kindText[kind] + (h.on.length > 1 ? `, ${h.on.length} items` : "") : a.doing ? "waits for work" : since ? "seen " + ago(since) : "not here now" }));
+    el("span", { text: kind ? kindText[kind] + (h.on.length > 1 ? `, ${h.on.length} items` : "") : a.doing ? "waits for work" : waits && since && Date.now() - new Date(since) < 3600000 ? waits.short : since ? "seen " + ago(since) : "not here now" }));
 }
 
 // itemRow is one item on its way: what it is, what happens to it now, and its line of
@@ -109,7 +109,7 @@ function graphBox(s) {
   const line = items.filter((t) => inLine(s, t)).length, waits = line === 1 ? "waits" : "wait";
   const checked = checkerOn(s).filter((c) => s.tasks.some((t) => t.task === c.task)), one = checked.length === 1 && checked[0];
   const box = el("section", { class: "card gbox", "aria-label": "The items on their way" },
-    el("div", { class: "gagents" }, shown.length ? shown.map(helperNode) : el("div", { class: "gagent idle" }, el("b", { text: "No agent yet" }), el("span", { text: "one shows here once it joins" })),
+    el("div", { class: "gagents" }, shown.length ? shown.map((h) => helperNode(s, h)) : el("div", { class: "gagent idle" }, el("b", { text: "No agent yet" }), el("span", { text: "one shows here once it joins" })),
       more ? el("span", { class: "muted", text: `and ${more} more` }) : null),
     el("div", { class: "gcheck" }, el("div", { class: "gagent" + (checked.length ? " k-check" : " ready"), "data-agent": "checker" }, el("b", { text: "Checker" }),
       el("span", { text: checked.length ? (one ? "runs the tests" + (one.steps ? `, ${one.step} of ${one.steps}` : "") : `checks ${checked.length} items at once`) + (line ? ` · ${line} ${waits}` : "") : line ? `${line} ${waits} for it` : "checks each hand-in" }))),
