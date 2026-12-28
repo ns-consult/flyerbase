@@ -17,7 +17,8 @@ import (
 // firestoreCase is one line of a file of cases: a request that Firestore and
 // imported rules can both be asked about (docs/rules-firestore.md).
 type firestoreCase struct {
-	id string
+	id   string
+	line int // in its file
 	dataapi.FirestoreCase
 	known *string // why it's fine that the two don't agree
 }
@@ -33,8 +34,9 @@ type firestoreAnswer struct {
 // that can be a claim or somebody's data.
 func readFirestoreCases(file string) ([]firestoreCase, error) {
 	var out []firestoreCase
-	err := eachObject(file, func(id string, line map[string]any) error {
+	err := eachObject(file, func(id string, n int, line map[string]any) error {
 		c, err := asFirestoreCase(id, line)
+		c.line = n
 		out = append(out, c)
 		return err
 	})
@@ -46,7 +48,7 @@ func readFirestoreCases(file string) ([]firestoreCase, error) {
 
 func readFirestoreAnswers(file string) (map[string]firestoreAnswer, error) {
 	out := map[string]firestoreAnswer{}
-	err := eachObject(file, func(id string, line map[string]any) error {
+	err := eachObject(file, func(id string, _ int, line map[string]any) error {
 		a, err := asFirestoreAnswer(line)
 		out[id] = a
 		return err
@@ -56,7 +58,7 @@ func readFirestoreAnswers(file string) (map[string]firestoreAnswer, error) {
 
 // eachObject reads a file with a JSON object on each line, each with an id of
 // its own. Empty lines and those that begin with # don't matter.
-func eachObject(file string, read func(id string, line map[string]any) error) error {
+func eachObject(file string, read func(id string, n int, line map[string]any) error) error {
 	raw, err := os.ReadFile(file)
 	if err != nil {
 		return err
@@ -64,8 +66,8 @@ func eachObject(file string, read func(id string, line map[string]any) error) er
 	first, n := map[string]int{}, 0
 	for line := range bytes.Lines(raw) {
 		n++
-		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
-		if len(line) == 0 || line[0] == '#' {
+		line = bytes.TrimRight(line, "\r\n")
+		if len(bytes.TrimSpace(line)) == 0 || line[0] == '#' {
 			continue
 		}
 		o, err := jsonObject(line)
@@ -80,7 +82,7 @@ func eachObject(file string, read func(id string, line map[string]any) error) er
 			return fmt.Errorf("%s:%d: line %d has this id already", file, n, first[id])
 		}
 		first[id] = n
-		if err := read(id, o); err != nil {
+		if err := read(id, n, o); err != nil {
 			return fmt.Errorf("%s:%d: %w", file, n, err)
 		}
 	}
@@ -193,7 +195,8 @@ func asFirestoreWrite(v any) (dataapi.FirestoreWrite, error) {
 			w.Op = op
 		}
 	}
-	if w.Path, ok = o[w.Op].(string); !ok || !onlyHas(o, w.Op, "data") {
+	// Without the first condition a write under an empty name would be one.
+	if w.Path, ok = o[w.Op].(string); w.Op == "" || !ok || !onlyHas(o, w.Op, "data") {
 		return w, errors.New("a write has one of create, set, update and delete with a document's path, and data")
 	}
 	data, there := o["data"]
