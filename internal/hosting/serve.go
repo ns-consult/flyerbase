@@ -333,12 +333,19 @@ func (m *loaded) answer(w http.ResponseWriter, r *http.Request, b backend) {
 }
 
 // send sends a file, compressed if that makes it smaller and the browser takes
-// it so. The other headers are set.
+// it so, or the part of it that the request asks for. The other headers are set.
 func (b backend) send(w http.ResponseWriter, r *http.Request, f File, status int) {
 	h := w.Header()
 	whole, small := strconv.Quote(f.Hash), strconv.Quote(gzipKey(f.Hash))
 	_, encoded := h["Content-Encoding"]
 	maybe := f.Size >= gzipFrom && compressible(f.ContentType) && !encoded
+	part, partly := span{}, false
+	if status == http.StatusOK {
+		if _, ok := h["Accept-Ranges"]; !ok {
+			h.Set("Accept-Ranges", "bytes")
+		}
+		part, partly = askedSpan(r, whole)
+	}
 	zip := maybe && takesGzip(r.Header)
 	if zip && status == http.StatusOK && hasETag(r.Header, small) {
 		varyByEncoding(h)
@@ -346,12 +353,26 @@ func (b backend) send(w http.ResponseWriter, r *http.Request, f File, status int
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	if !zip && status == http.StatusOK && hasETag(r.Header, whole) {
+	// A part is always one of the file as it was deployed.
+	zip = zip && !partly
+	same := !zip && status == http.StatusOK && hasETag(r.Header, whole)
+	if same || partly {
 		if made, ok := b.zipped.known(f); maybe && (!ok || made != nil) {
 			varyByEncoding(h)
 		}
 		h.Set("ETag", whole)
+	}
+	if same {
 		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if partly {
+		body, err := b.body(f)
+		if err != nil {
+			http.Error(w, "file unavailable", http.StatusBadGateway)
+			return
+		}
+		sendSpan(w, f, body, part)
 		return
 	}
 	var body []byte
