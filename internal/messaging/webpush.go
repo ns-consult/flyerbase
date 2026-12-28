@@ -122,7 +122,7 @@ func (p *WebPushProvider) Send(ctx context.Context, d Delivery) error {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sub.Endpoint, bytes.NewReader(body))
 	if err != nil {
-		return Permanent{err}
+		return Permanent{unsent("web push", err)}
 	}
 	ttl := d.Message.TTLSeconds
 	if ttl == 0 {
@@ -148,13 +148,23 @@ func (p *WebPushProvider) Send(ctx context.Context, d Delivery) error {
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return err
+		return unsent("web push", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	msg, _ := io.ReadAll(io.LimitReader(res.Body, 512))
 	return httpResult("web push", res.StatusCode, msg, func(code int) bool {
 		return code == http.StatusNotFound || code == http.StatusGone
 	})
+}
+
+// unsent says why a request to a provider got no answer, without its address:
+// that has the device's token in it, and the error ends up in a receipt.
+func unsent(name string, err error) error {
+	var u *url.Error
+	if errors.As(err, &u) {
+		err = u.Err
+	}
+	return fmt.Errorf("%s: %w", name, err)
 }
 
 // httpResult maps a provider's HTTP status: 2xx is delivered, gone(code)

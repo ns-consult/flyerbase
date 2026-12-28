@@ -150,7 +150,7 @@ func (p *APNsProvider) post(ctx context.Context, d Delivery, body []byte, pushTy
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/3/device/"+d.Token.Token, bytes.NewReader(body))
 	if err != nil {
-		return Permanent{err}
+		return Permanent{unsent("apns", err)}
 	}
 	req.Header.Set("authorization", "bearer "+jwt)
 	req.Header.Set("apns-topic", p.Topic)
@@ -169,7 +169,7 @@ func (p *APNsProvider) post(ctx context.Context, d Delivery, body []byte, pushTy
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return err
+		return unsent("apns", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4096))

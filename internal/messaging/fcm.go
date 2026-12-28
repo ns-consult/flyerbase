@@ -116,7 +116,7 @@ func (p *FCMProvider) Send(ctx context.Context, d Delivery) error {
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return err
+		return unsent("fcm", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
