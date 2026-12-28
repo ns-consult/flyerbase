@@ -154,6 +154,8 @@ until rules open it.
 | Call | Action and resource |
 | --- | --- |
 | `POST /v1/messaging/devices` `{"provider", "token"}` | `registerDevice` on `Device::"{id}"` |
+| `GET /v1/messaging/devices` | signed in: your own devices; with `?uid=`, `manageDevice` on each |
+| `GET /v1/messaging/devices/{id}` | owner, or `manageDevice` |
 | `DELETE /v1/messaging/devices/{id}` | owner, or `manageDevice` |
 | `PUT /v1/messaging/topics/{topic}/devices/{id}` | owner or `manageDevice`, and `subscribe` on `Topic::"{topic}"` |
 | `DELETE /v1/messaging/topics/{topic}/devices/{id}` | owner, or `manageDevice` |
@@ -166,6 +168,21 @@ A device registered by a signed-in user belongs to that user. In rules,
 device registered without a user is managed by whoever holds its id, which
 only the registering client was told. Registering someone else's device
 needs `manageDevice`. A send answers 202 with the message id.
+
+`GET /v1/messaging/devices` lists your own devices, each with the topics it is
+in now:
+
+```json
+{"devices": [
+  {"id": "3f1c0a9be27d4586a1f0c2d3e4b5a697", "provider": "fcm", "topics": ["news", "offers"]},
+  {"id": "b2d4f6081a3c5e7092b4d6f8a0c1e3f5", "provider": "apns", "topics": []}
+]}
+```
+
+`?uid=bob` lists Bob's devices instead: those for which the rules allow you
+`manageDevice`. The others are left out, so an empty list can also mean that
+you may see none. Services and agents have no devices of their own and always
+need `?uid=`. The push token is never in an answer.
 
 The receipts of a message come with how far it is:
 
