@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +21,11 @@ func TestQuickstart(t *testing.T) {
 	}
 	if os.Geteuid() == 0 {
 		t.Skip("Postgres refuses to run as root")
+	}
+	// Postgres comes from there. Without a network, as in the pods that check
+	// hand-ins, that says nothing about the emulator. CI always has one.
+	if err := askMavenCentral(t.Context()); err != nil && os.Getenv("CI") == "" {
+		t.Skipf("can't download Postgres: %v", err)
 	}
 	bin := filepath.Join(t.TempDir(), "flyerbase-emulator")
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
@@ -62,4 +69,20 @@ func TestQuickstart(t *testing.T) {
 			t.Errorf("quickstart output lacks %q:\n%s", want, got)
 		}
 	}
+}
+
+// askMavenCentral is an error if nobody answers there. Any answer is one, also
+// that it has been asked too often.
+func askMavenCentral(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://repo1.maven.org/maven2/", nil)
+	if err != nil {
+		return err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	return res.Body.Close()
 }
