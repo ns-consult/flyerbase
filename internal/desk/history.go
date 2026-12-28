@@ -249,7 +249,11 @@ func testsOf(spec dataapi.Doc) (*versionTests, error) {
 	code := map[string]string{} // package directory and function -> its source
 	for _, f := range loaded.Spec.Tests.Files {
 		out.files[f.Path] = f.SHA256
-		if content, ok := sources[f.Source].(string); ok && strings.HasSuffix(f.Path, "_test.go") {
+		content, ok := sources[f.Source].(string)
+		for name, src := range loaded.NodeTestSources(f.Path, content) {
+			code[path.Clean(loaded.PackageOf(f.Path))+" "+name] = src
+		}
+		if ok && strings.HasSuffix(f.Path, "_test.go") {
 			for name, src := range functions(content) {
 				code[path.Dir(f.Path)+" "+name] = src
 			}
@@ -258,6 +262,9 @@ func testsOf(spec dataapi.Doc) (*versionTests, error) {
 	for _, m := range loaded.Spec.Tests.MustPass {
 		for _, name := range m.Tests {
 			top, _, _ := strings.Cut(name, "/")
+			if loaded.IsNode() {
+				top = name
+			}
 			out.tests[m.Package+" "+name] = code[path.Clean(m.Package)+" "+top]
 		}
 	}

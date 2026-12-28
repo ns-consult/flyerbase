@@ -967,7 +967,7 @@ func TestPublishWhereRulesLock(t *testing.T) {
 		_, err := w.desk.Publish(context.Background(), as(w.url, writer), Caller{Agent: "writer", Model: writer.AgentRev}, PublishIn{Problem: problem, Spec: bringing(specBody(problem, task), brings), Files: files})
 		return err
 	}
-	if err := publish("auto", "a2", "hack/run.sh"); !errors.Is(err, ErrRulesDont) || err.Error() != "the rules wouldn't lock it: problem auto's rules lock Go tests and what is in a testdata directory, and nothing else, and this version also brings hack/run.sh; put what its tests need in a _test.go file or under testdata/" {
+	if err := publish("auto", "a2", "hack/run.sh"); !errors.Is(err, ErrRulesDont) || err.Error() != "the rules wouldn't lock it: problem auto's rules lock test files (*_test.go, or *.test.ts and its like) and what is in a testdata directory, and nothing else, and this version also brings hack/run.sh; put what its tests need in a test file or under testdata/" {
 		t.Errorf("a version with a script: %v", err)
 	}
 	if err := publish("auto", "a2", "calc/testdata/run.sh"); err != nil {
@@ -989,8 +989,8 @@ func TestRulesLockTestsOnly(t *testing.T) {
 	card := w.checked("a1", "one", nil)
 	ts, e := w.auto("a1")
 	want := Attention{Reason: NeedsSpec, Turn: TurnWriter,
-		Detail: "The problem's rules lock Go tests and what is in a testdata directory, and nothing else. Its newest spec, one, also brings calc/helper.go.",
-		Fix:    "Publish a version with what the tests need in a _test.go file or under testdata/, or have a locker who has read it all lock this one."}
+		Detail: "The problem's rules lock test files and what is in a testdata directory, and nothing else. Its newest spec, one, also brings calc/helper.go.",
+		Fix:    "Publish a version with what the tests need in a test file or under testdata/, or have a locker who has read it all lock this one."}
 	if w.byRules() != 0 || e.State != CardReady || e.Rules != RulesRewrite || ts.State != StateNoLock || len(ts.Attention) != 1 || !sameJSON(ts.Attention[0], want) {
 		t.Fatalf("%+v, %+v", ts, e)
 	}
