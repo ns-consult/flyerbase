@@ -203,8 +203,17 @@ misspelled name would else look like a rule that works. So does a line that isn'
 a question. All questions are asked, and if any failed, the command exits with 1,
 so that it can stop a build. A file without a question is an error too.
 
-A question has no place for the fields of an `update` or the document of a `create`.
-Where the answer depends on them, ask with `rules ask` and its flags.
+A question about an `update` or a `create` can end with `with` and the change:
+
+```text
+yes User::bob update Post::shared with title,meta.rank
+no  User::bob create Post::mine with {"owner": "alice"}   # not in somebody else's name
+```
+
+After `update` come the fields that change, as in `-fields`. The list is one word, so
+with a space or a double quote in it, it goes in double quotes. After `create` comes
+the new document, as in `-document`: one JSON object on the same line, as it is and
+not in double quotes. The answer is that of `rules ask` with that flag.
 
 #### See which rules your questions miss
 
