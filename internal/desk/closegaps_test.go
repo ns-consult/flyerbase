@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
@@ -62,6 +63,9 @@ func TestRulingClosesGaps(t *testing.T) {
 		if r.say != c.say || r.round != c.round || r.closes != c.closes || b.closes(spec) != c.closes {
 			t.Errorf("%s: %q after %d attacks, and nobody attacks it: %v; want %q after %d, and %v", c.name, r.say, r.round, r.closes, c.say, c.round, c.closes)
 		}
+		if newest := c.versions[len(c.versions)-1]; b.enoughBefore(spec) && c.say != RulesRewrite && strings.Contains(newest.earlier+fmt.Sprint(newest.attacks), "!") {
+			t.Errorf("%s: the checker is told that one is enough", c.name)
+		}
 		waits := len(c.versions[len(c.versions)-1].attacks) == 0 && !c.closes
 		if wants := waits && c.say != RulesRewrite; b.unattacked(spec) != waits || b.wantsAttack(spec) != wants {
 			t.Errorf("%s: it waits for an attack: %v, and wants one: %v; want %v and %v", c.name, b.unattacked(spec), b.wantsAttack(spec), waits, wants)
@@ -79,6 +83,64 @@ func TestRulingClosesGaps(t *testing.T) {
 	if b.closes(spec) || !b.unattacked(spec) {
 		t.Error("tests against a change close the gaps of the task's own")
 	}
+}
+
+// Before the checker makes a card, the desk knows whether one fake that gets past the tests
+// has the rules send them back, whatever becomes of the others.
+func TestOneIsEnough(t *testing.T) {
+	const claude = "writer-claude-2"
+	one := version{model: claude, attacks: []attack{{codex, "a! b c"}}}
+	two := version{model: claude, attacks: []attack{{codex, "d! e f"}}}
+	few := version{model: claude, attacks: []attack{{codex, "a! b"}}}
+	locked := func(v version, wrong bool) version { v.locked, v.wrong = true, wrong; return v }
+	for _, c := range []struct {
+		name     string
+		after    int // attacks
+		closing  bool
+		versions []version
+		want     bool
+	}{
+		{"people lock the tests", 0, false, []version{one}, false},
+		{"the only attack, and the gaps stay open", 1, false, []version{one}, false},
+		{"the only attack", 1, true, []version{one}, true},
+		{"the version that follows it", 1, true, []version{one, {model: claude, earlier: "a! b c"}}, false},
+		{"another attack on that one, since none of the fakes still fits", 1, true, []version{one, {model: claude, earlier: "a? b? c?", attacks: []attack{{codex, "d! e f"}}}}, true},
+		{"the first of two attacks", 2, false, []version{one}, true},
+		{"the second", 2, false, []version{one, two}, false},
+		{"the second, and the gaps are closed", 2, true, []version{one, two}, true},
+		{"the version that follows both", 2, true, []version{one, two, {model: claude, earlier: "a b! c d e f"}}, false},
+		{"the first attack didn't count", 2, false, []version{few, two}, true},
+		{"nor did the second", 2, false, []version{one, few}, false},
+		{"it mends one that was locked", 1, true, []version{locked(one, true), {model: claude, earlier: "a! b c"}}, false},
+		{"it mends one that was locked after two attacks", 2, false, []version{one, locked(two, true), {model: claude, attacks: []attack{{codex, "g! h i"}}}}, false},
+		{"it follows a locked one that nobody called wrong", 2, false, []version{one, locked(two, false), {model: claude, attacks: []attack{{codex, "g! h i"}}}}, true},
+	} {
+		b, spec := boardOf(t, c.versions)
+		b.lockAfter, b.closeGaps = c.after, c.closing
+		if got := b.enoughBefore(spec); got != c.want {
+			t.Errorf("%s: one is enough: %v, want %v", c.name, got, c.want)
+		}
+		if say := b.ruling(spec).say; c.want && say != RulesRewrite {
+			t.Errorf("%s: the rules say %q with a fake that gets past the tests", c.name, say)
+		}
+	}
+
+	// Tests against a change are tried on that too, and no rules send them back.
+	b, spec := boardOf(t, []version{one})
+	b.lockAfter, b.closeGaps = 1, true
+	spec.Data["against"] = "a1-1"
+	if b.enoughBefore(spec) {
+		t.Error("one is enough for tests against a change")
+	}
+}
+
+// enoughBefore is oneIsEnough while the spec has no card, which is when the checker asks.
+func (b *board) enoughBefore(spec dataapi.Doc) bool {
+	id := lastSegment(spec.Path)
+	c := b.cards[id]
+	delete(b.cards, id)
+	defer func() { b.cards[id] = c }()
+	return b.oneIsEnough(spec)
 }
 
 // closing is autoWorld with an owner who wants the gaps closed that the last of so many
@@ -158,6 +220,9 @@ func TestGapsAreClosed(t *testing.T) {
 	if _, e := w.asClosing("a1", 1); e.State != CardUnchecked || e.Attacks != 1 || e.Closes {
 		t.Fatalf("while the checker checks: %+v", e)
 	}
+	if waits := w.waits(); len(waits) != 1 || !waits[0].OneIsEnough {
+		t.Fatalf("the checker isn't told that one is enough: %+v", waits)
+	}
 	w.checked("a1", "one", map[string]string{"stub": "passes", "special": "passes"})
 	ts, e := w.asClosing("a1", 1)
 	if n := w.byRules(); n != 0 || e.Rules != RulesRewrite || e.Round != 1 || e.Closes || reasons(ts) != NeedsSpec ||
@@ -183,8 +248,8 @@ func TestGapsAreClosed(t *testing.T) {
 		!strings.HasPrefix(err.Error(), "nobody attacks spec two any more: it follows the last attack on task a1's tests") {
 		t.Fatalf("an attack on it: %v", err)
 	}
-	if got := w.cardWaits(); got != "two: stub special constant" {
-		t.Fatalf("the checker's queue: %s", got)
+	if got := w.cardWaits(); got != "two: stub special constant" || w.waits()[0].OneIsEnough {
+		t.Fatalf("the checker's queue: %s, and one is enough: %v", got, w.waits()[0].OneIsEnough)
 	}
 
 	// A card that leaves out what the first version caught is as good as none.

@@ -317,6 +317,45 @@ func TestCardRunsEarlierFakes(t *testing.T) {
 	w.cards(0)
 }
 
+// Where a problem's rules send a version of the tests back to its writer once one fake gets
+// past them, the runner hears that one is enough. Where a person locks them, and on the version
+// that the rules lock with whatever still gets past it, each fake has to meet all tests.
+func TestCardWriterSaysWhetherOneIsEnough(t *testing.T) {
+	w, s := cardsWorld(t)
+	fakes := func(comment string) map[string]string {
+		out := map[string]string{"inputs": fakeDouble, "plus-one": wrongDouble, "minus-one": strings.Replace(wrongDouble, "n + 1", "n - 1", 1)}
+		for name, body := range out {
+			out[name] = body + "\n// " + comment + "\n"
+		}
+		return out
+	}
+	card := func(spec string, want bool) {
+		t.Helper()
+		w.cards(1)
+		if got := s.jobs[len(s.jobs)-1].OneIsEnough; got != want || len(w.cardsOn(spec)) != 1 {
+			t.Errorf("one fake is enough on %s: %v, want %v", spec, got, want)
+		}
+	}
+	// The rules count an attack only where they know the family of the writer's model.
+	writer := house
+	writer.AgentRev = "claude-opus-5"
+	version := func(id string) {
+		t.Helper()
+		body := specBody("t2", "") + "# " + id + "\n"
+		w.write(writer, create("specs/"+id, map[string]any{"problem": "p1", "task": "t2", "hash": sha(body), "agent": "house", "model": writer.AgentRev,
+			"body": body, "files": map[string]any{"tests/double_test.go": lockedTest}, "createdAt": w.stamp(6)}))
+	}
+	w.attack(critic, "s2", fakes("The first attack."))
+	card("s2", false)
+
+	w.write(olivia, update("problems/p1", map[string]any{"lockAfterAttacks": 1, "closeGaps": true}))
+	version("s2b")
+	w.attack(critic, "s2b", fakes("The second."))
+	card("s2b", true)
+	version("s2c")
+	card("s2c", false)
+}
+
 // A card the runner made for another problem, task, spec or base, or that
 // leaves out an attack or names one at another hash, is never written:
 // the spec would wait for its card again. The checker refuses it itself,

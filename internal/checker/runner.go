@@ -48,6 +48,10 @@ type SpecJob struct {
 	// Against, if set, is the change that the spec was written against, named by
 	// its hand-in's id: the card says whether that fails the spec's tests.
 	Against *problems.Fake
+	// OneIsEnough says that the spec goes back to its writer once one fake gets past all of
+	// its tests, whatever becomes of the others. A Sandbox then runs only the must-pass tests
+	// on those, which takes a pod a fraction of the time.
+	OneIsEnough bool
 	// Runs is how many times the must-pass tests run on the base: problems.DefaultRuns
 	// by default.
 	Runs int

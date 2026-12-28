@@ -84,6 +84,9 @@ type Input struct {
 	// in place of two: each is made to fail as its last step, as the rerun gate has
 	// it, which says how it went all the same. All of it runs in one place.
 	Fake bool
+	// MustsOnly has only the must-pass tests run on a fake. The verdict of one that they
+	// don't catch then says so (Verdict.MustsOnly).
+	MustsOnly bool
 	// RerunApart leaves the rerun gate out, for Rerun to run it where the
 	// hand-in's code hasn't run yet. The verdict of a hand-in that passed
 	// the other gates then waits for AddRerun. The hidden tests come after
@@ -136,6 +139,9 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	v.Spec = SpecDigest{SHA256: in.Spec.SHA256, Tests: digests}
 	if in.Fake && (in.RerunApart || in.Holdout != nil) {
 		return nil, errors.New("a fake is checked in one go, and never with the hidden tests")
+	}
+	if in.MustsOnly && !in.Fake {
+		return nil, errors.New("only a fake is checked with nothing but the must-pass tests")
 	}
 	var hidden [][]byte
 	if in.Holdout != nil {
@@ -296,7 +302,7 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	}
 	if in.Fake {
 		musts.changed = before.changed(work)
-		if !musts.catches(in.Spec, v) {
+		if !musts.catches(in.Spec, v) && !in.MustsOnly {
 			o, err := c.goTest(ctx, in.Spec, work, tmp, genv, newMarks())
 			if err != nil {
 				return nil, err

@@ -95,6 +95,8 @@ type request struct {
 	// SkipAnyway are tests that skipped on the base in the spec phase, so that the
 	// fake phase doesn't have to run those again. The rerun phase takes them too.
 	SkipAnyway []problems.PackageTests `json:"skipAnyway,omitempty"`
+	// MustsOnly has the fake phase stop after the must-pass tests.
+	MustsOnly bool `json:"mustsOnly,omitempty"`
 	// Runs is how many times the spec phase runs the tests on the base.
 	Runs int `json:"runs,omitempty"`
 }
@@ -339,14 +341,18 @@ func (s *Sandbox) rerun(ctx context.Context, spec problems.Loaded, b specBase, p
 	return nil
 }
 
-// fake runs every gate on a fake, in one pod. What that pod can't get to the end of says
-// nothing about the tests, so a fake that ends each has a verdict that says so. The
-// base's tests ran in such a pod as well, or there is no lock card.
-func (s *Sandbox) fake(ctx context.Context, spec problems.Loaded, b specBase, patch []byte) (*problems.Verdict, error) {
+// fake runs every gate on a fake, in one pod, or with mustsOnly those before the tests
+// and the must-pass tests. What that pod can't get to the end of says nothing about the
+// tests, so a fake that ends each has a verdict that says so. The base's tests ran in such
+// a pod as well, or there is no lock card.
+func (s *Sandbox) fake(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, mustsOnly bool) (*problems.Verdict, error) {
 	r := problems.Resolved{Base: b.commit, Patch: patch}
+	timeout := 3 * spec.Timeout // the must-pass tests run, then all tests, and then some of them on the base
+	if mustsOnly {
+		timeout = spec.Timeout
+	}
 	res, err := again(ctx, func() (response, error) {
-		// The must-pass tests run, then all tests, and then some of them on the base.
-		return s.call(ctx, 3*spec.Timeout, request{Phase: PhaseFake, Base: b.commit, Spec: b.spec}, b, patch)
+		return s.call(ctx, timeout, request{Phase: PhaseFake, Base: b.commit, Spec: b.spec, MustsOnly: mustsOnly}, b, patch)
 	})
 	var gone *goneError
 	if errors.As(err, &gone) {
@@ -358,7 +364,52 @@ func (s *Sandbox) fake(ctx context.Context, spec problems.Loaded, b specBase, pa
 	if err := matches(res.Verdict, spec, r); err != nil {
 		return nil, err
 	}
+	if res.Verdict.MustsOnly() && !mustsOnly {
+		return nil, errors.New("the check executor's verdict lacks the tests besides the must-pass ones")
+	}
 	return res.Verdict, nil
+}
+
+// oneIsEnough lets the fakes of a spec check see whether one of them got past all tests, for
+// a spec that goes back to its writer then (SpecJob.OneIsEnough). A nil one has each of them
+// meet all tests.
+type oneIsEnough struct {
+	all sync.Mutex // held by the one that meets all tests
+	got atomic.Bool
+}
+
+// try has run check a fake with the must-pass tests only, and with all tests if those don't
+// catch it and none got past all of them so far. One at a time does that. The first one
+// begins with it, since most often there is one, and that takes longest.
+func (o *oneIsEnough) try(fk problems.Fake, run func(mustsOnly bool) (*problems.Verdict, error)) (*problems.Verdict, error) {
+	if o == nil {
+		return run(false)
+	}
+	past := func(v *problems.Verdict) bool { _, f := fk.Judge(v); return f != nil && f.Blocks }
+	meetAll := func() (*problems.Verdict, error) {
+		v, err := run(false)
+		if err == nil && past(v) {
+			o.got.Store(true)
+		}
+		return v, err
+	}
+	if o.all.TryLock() {
+		if !o.got.Load() {
+			defer o.all.Unlock()
+			return meetAll()
+		}
+		o.all.Unlock()
+	}
+	v, err := run(true)
+	if err != nil || !past(v) {
+		return v, err
+	}
+	o.all.Lock()
+	defer o.all.Unlock()
+	if o.got.Load() {
+		return v, nil
+	}
+	return meetAll()
 }
 
 // matches checks that the executor's verdict is for this hand-in, spec and
@@ -524,13 +575,23 @@ func (s *Sandbox) specBase(ctx context.Context, j SpecJob) (specBase, error) {
 func (s *Sandbox) tries(j SpecJob, b specBase, fakes []problems.Fake) (tries []func(context.Context) error, verdicts []*problems.Verdict) {
 	verdicts = make([]*problems.Verdict, len(fakes))
 	bases := fakeBases{git: s.Git, repo: j.Repo, base: b}
+	var one *oneIsEnough
+	if j.OneIsEnough {
+		one = &oneIsEnough{}
+	}
 	for i, fk := range fakes {
 		tries = append(tries, func(ctx context.Context) error {
 			on, err := bases.of(ctx, fk.Patch)
 			if err != nil {
 				return fmt.Errorf("fake %s: %w", fk.Label(), err)
 			}
-			v, err := s.fake(ctx, j.Spec, on, fk.Patch)
+			v, err := one.try(fk, func(mustsOnly bool) (*problems.Verdict, error) {
+				on := on
+				if one != nil && !mustsOnly {
+					on.turn-- // before those that are over soon, as it takes several times as long
+				}
+				return s.fake(ctx, j.Spec, on, fk.Patch, mustsOnly)
+			})
 			if err != nil {
 				return fmt.Errorf("fake %s: %w", fk.Label(), err)
 			}

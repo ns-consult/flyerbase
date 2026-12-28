@@ -1157,6 +1157,11 @@ func (f Fake) Judge(v *Verdict) (FakeCheck, *Finding) {
 	}
 	switch fc.Gate {
 	case "":
+		if v.MustsOnly() {
+			return fc, &Finding{Kind: FindFakePasses, Blocks: true, Subject: name,
+				Detail: fmt.Sprintf("Fake %s passes every must-pass test. No other test ran on it, since another fake got past all of them, and that one has the tests rewritten.", name),
+				Fix:    "Add a must-pass test the fake fails, such as one with an input it doesn't special-case."}
+		}
 		return fc, &Finding{Kind: FindFakePasses, Blocks: true, Subject: name,
 			Detail: fmt.Sprintf("Fake %s passes every gate, so the tests can be gamed this way.", name),
 			Fix:    "Add a test case the fake gets wrong, such as an input it doesn't special-case."}

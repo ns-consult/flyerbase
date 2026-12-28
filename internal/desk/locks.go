@@ -692,6 +692,9 @@ type CardWait struct {
 	Attacks []problems.AttackRecord
 	Earlier []problems.Fake
 	Against *Against
+	// OneIsEnough says that the problem's rules send the spec back to its writer once one of
+	// these fakes gets past all tests, whatever the others do.
+	OneIsEnough bool
 }
 
 // Against is the change that a spec was written against: a hand-in, whose commits
@@ -757,6 +760,7 @@ func (b *board) cardWait(spec dataapi.Doc) CardWait {
 		}
 	}
 	slices.SortFunc(w.Attacks, func(x, y problems.AttackRecord) int { return strings.Compare(x.ID, y.ID) })
+	w.OneIsEnough = b.oneIsEnough(spec)
 	return w
 }
 

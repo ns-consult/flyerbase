@@ -369,6 +369,9 @@ func TestRuling(t *testing.T) {
 		if got := b.lacks(r.card); c.lacks != "" && !strings.Contains(got, c.lacks) {
 			t.Errorf("%s: it says %q, want %q", c.name, got, c.lacks)
 		}
+		if newest := c.versions[len(c.versions)-1]; b.enoughBefore(spec) && c.say != RulesRewrite && strings.Contains(fmt.Sprint(newest.attacks), "!") {
+			t.Errorf("%s: the checker is told that one fake is enough", c.name)
+		}
 	}
 }
 
