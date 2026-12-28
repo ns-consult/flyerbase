@@ -95,6 +95,10 @@ export function originOf(e: Pick<WrittenEventLike, "authType" | "authId">): stri
   return `${e.authType ?? "unknown"}:${e.authId ?? ""}`;
 }
 
+function imageOf(s: SnapshotLike | undefined): { data: Data; time: string } | null {
+  return s?.exists && s.updateTime ? { data: toFlyerbase(s.data() ?? {}) as Data, time: timestampString(s.updateTime) } : null;
+}
+
 /**
  * changeFromEvent turns a Firestore write event into a Change. The commit
  * time is the new snapshot's updateTime (nanoseconds); for a delete, the
@@ -108,6 +112,6 @@ export function changeFromEvent(e: WrittenEventLike): Change {
     data: exists ? (toFlyerbase(after!.data() ?? {}) as Data) : null,
     time: exists && after!.updateTime ? timestampString(after!.updateTime) : e.time,
     origin: originOf(e),
-    ...(e.id === undefined ? {} : { eventId: e.id }),
+    ...(e.id === undefined ? {} : { eventId: e.id, before: imageOf(e.data?.before) }),
   };
 }

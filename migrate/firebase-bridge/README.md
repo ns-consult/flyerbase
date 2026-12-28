@@ -123,6 +123,48 @@ const c = sourceOfTrigger(event, source);       // a Firestore trigger's event
   `unknown`. The function's own workload needs a policy to
   read both collections, which hold user ids.
 
+### Every transition
+
+The mirror keeps the latest state. If a document is approved at t10 and closed at
+t20, and the t20 trigger runs first, the approved state never appears on
+Flyerbase. The conflict record has its hash and not its values. A function that
+acts on transitions needs the feed:
+
+```ts
+new Mirror({ db, origins: { source, feed: { since: "2027-01-10T00:00:00Z" } } });
+```
+
+Each trigger then leaves the write itself in `_mirror_events/{key}`, whether it won,
+lost or was skipped: `type`, `before`, `after`, their commit times, and who made
+it. The document stays at the winning state.
+
+- Give a Function the trigger `_mirror_events/{key}`, `created`, and read the
+  event with `transitionOf`. A delivery can repeat, so use `key` for idempotency.
+  Records come in the order that the triggers ran, not that of the writes.
+- `transitions(db, { since, until, path })` reads the feed again in the order of
+  the commit times.
+- A backfill, a repair, a replay and a second delivery add nothing. A write of
+  the reverse bridge has a record with `echo`, which `transitionOf` leaves out: the
+  change happened on Flyerbase and has an event there.
+- When `before` and `after` are over 256 KiB together, the record has only `after`.
+  `beforeOf(db, t)` then reads the previous write's record.
+- **Coverage** begins at `since`. Choose a time when the triggers already run.
+  History from before it was never captured, and nothing can replay it.
+- `checkFeed(db, { since, until, source })` finds writes that never arrived. Each
+  record names the commit time of the value it replaced, so a gap shows. With
+  `source` it also compares the last record with Firestore. A document with no
+  record at all is not visible to it: parity finds those.
+- Records stay until `pruneRecords(db, before)` deletes them, and it deletes those
+  behind `sourceOfEvent` too. The parity Job does it with `MIRROR_KEEP_DAYS`, and
+  checks the feed with `PARITY_FEED_SINCE` (`firebase_feed_missing`). Keep them
+  longer than the longest time a function can be down.
+
+To move such a function, set a boundary a little ahead and deploy both sides with
+it. Each acts only if `handledBy(time, boundary)` names it. Both decide by the
+write's commit time, so a delay or a retry can't make both act, or none. Afterwards,
+`checkHandoff(transitions(db, range), keys)` compares the keys that the sink
+recorded with the feed, and lists the missing and the duplicate ones.
+
 ## Transaction groups
 
 Each Firestore document has its own trigger, so the documents of one

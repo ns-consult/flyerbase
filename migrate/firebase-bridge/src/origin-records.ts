@@ -1,6 +1,7 @@
 // The records that the mirror keeps of where its writes came from.
 
 import { createHash } from "node:crypto";
+import type { Data } from "@flyerbase/web";
 import type { ChangeKind } from "./mirror.js";
 
 /** One record for each Flyerbase transaction of the bridge that mirrored something. */
@@ -48,6 +49,37 @@ export interface SourceEvent {
   commit?: string;
   /** When it was recorded, normalized by normTime. */
   at: string;
+  /**
+   * What the write did, if the mirror keeps a feed and the write is within it
+   * (see FeedOptions); the fields below are there only then.
+   */
+  type?: "created" | "updated" | "deleted";
+  /** The document after the write; none for a delete. */
+  after?: Data;
+  /** The document before it; none for a create, or if it was too large to keep. */
+  before?: Data;
+  /** The commit time of the write that before is from, and the key of its record. */
+  beforeTime?: string;
+  beforeKey?: string;
+  /** Made by the reverse bridge: the change happened on Flyerbase, where it has an event of its own. */
+  echo?: boolean;
+}
+
+/** A feed of every Firestore write, one record each; see MirrorOptions.origins. */
+export interface FeedOptions {
+  /**
+   * Where coverage begins: writes committed from here on (RFC 3339) are kept
+   * with their values. Set it to a time when the triggers were already
+   * running, and don't change it afterwards.
+   */
+  since: string | Date;
+}
+
+/** Where a mirror's changes come from, and what it keeps of them. */
+export interface OriginOptions {
+  /** Names the Firestore database, such as "projects/acme/databases/(default)". */
+  source: string;
+  feed?: FeedOptions;
 }
 
 /**

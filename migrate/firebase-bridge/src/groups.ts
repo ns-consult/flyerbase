@@ -167,7 +167,7 @@ export async function strictGroupOf(source: GroupSource, db: Flyerbase, change: 
   const known = (c: Change) => (normTime(c.time) === time ? { ...c, origin: change.origin } : c);
   // The event brought the image that is still there. It brings only its own
   // record when the document has changed since; see applyGroup.
-  const first = normTime(mine.time) === time ? { ...known(mine), eventId: change.eventId } : mine;
+  const first = normTime(mine.time) === time ? { ...known(mine), eventId: change.eventId, before: change.before } : mine;
   return { group: own, changes: [first, ...changes.map(known)] };
 }
 

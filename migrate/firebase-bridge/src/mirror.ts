@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { Bytes, DocumentReference, FlyerbaseError, GeoPoint, Timestamp, Transaction, transactionLimits, type Data, type DocumentSnapshot, type Flyerbase } from "@flyerbase/web";
 import { RefPath } from "./firestore.js";
-import { eventCollection, originCollection, sourceKey, type OriginRecord, type SourceEvent } from "./origin-records.js";
+import { eventCollection, originCollection, sourceKey, type OriginOptions, type OriginRecord, type SourceEvent } from "./origin-records.js";
 
 /** One change read from the source side, such as a Firestore trigger. */
 export interface Change {
@@ -22,6 +22,8 @@ export interface Change {
   kind?: ChangeKind;
   /** The id of the trigger's event that brought this very change. */
   eventId?: string;
+  /** With eventId: the document before the write, and that value's commit time; null if there was none. */
+  before?: { data: Data; time: string } | null;
   /** The transaction group it was committed in, if known. */
   commit?: string;
   /** The time is not that of a write: the document was found gone. */
@@ -283,21 +285,17 @@ export interface MirrorOptions {
   ignoreOrigins?: string[];
   /**
    * Keep a record of where each mirrored write came from, for sourceOfEvent.
-   * source names the Firestore database, such as
-   * "projects/acme/databases/(default)". The bridge's policy must cover
-   * _mirror_origins and _mirror_events.
+   * With feed it also keeps every Firestore write with its values; see
+   * transitions. The bridge's policy must cover _mirror_origins and
+   * _mirror_events.
    */
-  origins?: { source: string };
+  origins?: OriginOptions;
   /** Called for each outcome, for logs and metrics. */
   onOutcome?: (change: Change, outcome: Outcome) => void;
 }
 
-function sourceEvent(source: string, c: Change): SourceEvent {
-  return {
-    source, path: c.path, time: normTime(c.time), eventId: c.eventId!, origin: c.origin, hash: hashData(c.data), deleted: c.data === null,
-    at: normTime(new Date()), ...(c.commit === undefined ? {} : { commit: c.commit }),
-  };
-}
+/** A record keeps the value before a write only below this size, as JSON: the values share one message on the log. */
+const maxBeforeBytes = 256 * 1024;
 
 /** Mirror applies changes to one target under the rule. */
 export class Mirror {
@@ -305,7 +303,7 @@ export class Mirror {
   readonly db: Flyerbase;
   private readonly ignore: Set<string>;
   private readonly onOutcome?: (change: Change, outcome: Outcome) => void;
-  private readonly origins?: { source: string };
+  private readonly origins?: OriginOptions;
 
   constructor(opts: MirrorOptions) {
     this.db = opts.db;
@@ -344,6 +342,24 @@ export class Mirror {
     return out;
   }
 
+  private sourceEvent(source: string, c: Change): SourceEvent {
+    const time = normTime(c.time);
+    const out: SourceEvent = {
+      source, path: c.path, time, eventId: c.eventId!, origin: c.origin, hash: hashData(c.data), deleted: c.data === null,
+      at: normTime(new Date()), ...(c.commit === undefined ? {} : { commit: c.commit }), ...(this.ignore.has(c.origin) ? { echo: true } : {}),
+    };
+    const feed = this.origins?.feed;
+    if (!feed || time < normTime(feed.since)) return out;
+    out.type = c.data === null ? "deleted" : c.before ? "updated" : "created";
+    if (c.data !== null) out.after = withRefs(c.data, this.db) as Data;
+    if (c.before) {
+      out.beforeTime = normTime(c.before.time);
+      out.beforeKey = sourceKey(source, c.path, out.beforeTime);
+      if (canonicalJSON(c.before.data).length + canonicalJSON(c.data).length <= maxBeforeBytes) out.before = withRefs(c.before.data, this.db) as Data;
+    }
+    return out;
+  }
+
   /**
    * recordEvent keeps what a trigger told of a change that is not applied
    * itself. applyAll does it for those it is given.
@@ -353,7 +369,7 @@ export class Mirror {
     const { source } = this.origins;
     const ref = this.db.doc(`${eventCollection}/${sourceKey(source, change.path, normTime(change.time))}`);
     try {
-      await ref.create(sourceEvent(source, change) as unknown as Data);
+      await ref.create(this.sourceEvent(source, change) as unknown as Data);
     } catch (e) {
       if (!(e instanceof FlyerbaseError) || !e.conflict) throw e; // delivered before
     }
@@ -364,6 +380,8 @@ export class Mirror {
     const live = changes
       .map((change, i) => ({ change, i, time: normTime(change.time), hash: hashData(change.data) }))
       .filter(({ i }) => results[i] === undefined);
+    // The feed has the reverse bridge's writes too, or the ones around them would seem to be missing.
+    if (this.origins?.feed) for (const c of changes) if (this.ignore.has(c.origin)) await this.recordEvent(c);
     if (live.length === 0) return results as Result[];
     checkGroupSize(live.map((l) => l.change.path));
     for (let attempt = 1; ; attempt++) {
@@ -400,7 +418,7 @@ export class Mirror {
         for (const { change, time, hash } of live) {
           if (change.eventId === undefined) continue;
           const ref = this.db.doc(`${eventCollection}/${sourceKey(source, change.path, time)}`);
-          if (!(await tx.get(ref)).exists) events.push({ ref, record: sourceEvent(source, change) });
+          if (!(await tx.get(ref)).exists) events.push({ ref, record: this.sourceEvent(source, change) });
         }
       }
       if (!moved) {

@@ -28,6 +28,7 @@ import {
   type LedgerEntry,
   type Outcome,
 } from "./mirror.js";
+import type { OriginOptions } from "./origin-records.js";
 import { pool } from "./pool.js";
 import { flyerbaseCommits, maxReverseGroupMembers, pendingGroup, type CommitSource, type VersionedChange } from "./reverse-groups.js";
 
@@ -331,7 +332,7 @@ export interface ReverseBridgeOptions {
   db: Flyerbase;
   firestore: FirestoreMirror;
   /** Keep records of the values copied back to Flyerbase; see MirrorOptions.origins. */
-  origins?: { source: string };
+  origins?: OriginOptions;
   /**
    * Keep every Flyerbase transaction whole for readers of Firestore. Each
    * event then takes along every document that belongs with its own; see
