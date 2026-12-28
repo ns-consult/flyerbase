@@ -34,8 +34,10 @@ const hostingUsage = `usage: flyerbase hosting [flags] <command>
   history <site> <channel>           list a channel's kept moves and removals, oldest first
 
 serve and deploy read -config, a site config or a whole firebase.json, for
-redirects, rewrites and headers. serve listens on -addr (localhost:5000) and
-needs no NATS and no bucket; what changes in dir shows on the next reload.
+redirects, rewrites and headers. If that has a list of sites, deploy takes the
+one with <site> as its site or target, and serve the one that -site names.
+serve listens on -addr (localhost:5000) and needs no NATS and no bucket; what
+changes in dir shows on the next reload.
 For deploy, use -channel pr-12 for a preview, and -no-release to upload only.
 -expires 7d makes the preview end by itself that long after the deploy: a whole
 number of d, h, m or s, never for live. Each deploy sets the end anew, without
@@ -49,7 +51,7 @@ removal a dev.flyerbase.hosting.v1.removed. Files go to the env bucket;
 S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set for deploy, release and
 rollback.
 Flags: -nats URL -project P -env E -replicas N -channel C -config FILE -no-release
-       -dry-run -expires 7d|12h|30m|90s -addr HOST:PORT -s3-endpoint URL -s3-bucket B -s3-region R -json`
+       -dry-run -expires 7d|12h|30m|90s -addr HOST:PORT -site NAME -s3-endpoint URL -s3-bucket B -s3-region R -json`
 
 // hostingCmd runs the hosting CLI. blobs replaces the S3 store in tests.
 func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
@@ -67,6 +69,7 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 		return nil
 	})
 	addr := fs.String("addr", "localhost:5000", "where serve listens")
+	serveSite := fs.String("site", "", "which site serve takes from a config with several, by its site or target")
 	noRelease := fs.Bool("no-release", false, "deploy uploads only and moves no channel")
 	dryRun := fs.Bool("dry-run", false, "deploy only says what it would change, and changes nothing")
 	s3Endpoint := fs.String("s3-endpoint", envOr("FLYERBASE_S3_ENDPOINT", "http://localhost:8333"), "S3-compatible endpoint")
@@ -106,6 +109,9 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	if *dryRun && pos[0] != "deploy" {
 		return fmt.Errorf("-dry-run is for deploy, and %s takes none", pos[0])
 	}
+	if *serveSite != "" && pos[0] != "serve" {
+		return fmt.Errorf("-site is for serve, and %s takes none", pos[0])
+	}
 	var lasts int64 // seconds, 0 without an end
 	if expires != nil {
 		switch {
@@ -125,7 +131,7 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 		}
 	}
 	if pos[0] == "serve" {
-		return hostingServe(pos[1], *configFile, *addr, stdout)
+		return hostingServe(pos[1], *configFile, *serveSite, *addr, stdout)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -192,6 +198,9 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 		if *configFile != "" {
 			raw, err := os.ReadFile(*configFile)
 			if err != nil {
+				return err
+			}
+			if raw, err = hosting.ForSite(raw, site); err != nil {
 				return err
 			}
 			if config, err = hosting.ParseConfig(raw); err != nil {
