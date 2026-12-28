@@ -92,7 +92,7 @@ The API follows the OpenID AuthZEN Authorization API 1.0.
 | Endpoint | Purpose |
 |---|---|
 | `POST /access/v1/evaluation` | One decision |
-| `POST /access/v1/evaluations` | A batch of decisions, answered in order |
+| `POST /access/v1/evaluations` | A batch of decisions, answered in order. What several of them need is loaded once |
 | `POST /access/v1/plan` | Flyerbase extension: which resources of a type are allowed, for queries |
 | `GET /healthz` | Liveness, plus the live revision |
 

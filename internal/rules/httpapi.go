@@ -41,14 +41,18 @@ func Handler(e *Engine) http.Handler {
 		if !decode(w, r, &batch) {
 			return
 		}
-		out := make([]authzenResponse, 0, len(batch.Evaluations))
-		for _, req := range batch.Evaluations {
-			d, err := e.Evaluate(r.Context(), req.toRequest())
-			if err != nil {
-				fail(w, err)
-				return
-			}
-			out = append(out, toResponse(d))
+		reqs := make([]Request, len(batch.Evaluations))
+		for i, req := range batch.Evaluations {
+			reqs[i] = req.toRequest()
+		}
+		ds, err := e.EvaluateAll(r.Context(), reqs)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		out := make([]authzenResponse, len(ds))
+		for i, d := range ds {
+			out[i] = toResponse(d)
 		}
 		reply(w, map[string]any{"evaluations": out})
 	})

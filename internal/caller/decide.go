@@ -2,6 +2,7 @@ package caller
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -23,6 +24,83 @@ type Authorizer interface {
 // The agent's evaluation sees context.onBehalfOf and context.hops, so rules
 // can also limit agents by chain depth or by who they act for.
 func Decide(ctx context.Context, az Authorizer, p Principal, r rules.Request) (rules.Decision, error) {
+	r = asCaller(p, r)
+	d, err := az.Evaluate(ctx, r)
+	if err != nil || !d.Allow || !p.Delegated() {
+		return d, err
+	}
+	ud, err := az.Evaluate(ctx, asUser(p, r))
+	if err != nil {
+		return ud, err
+	}
+	return both(d, ud), nil
+}
+
+// BatchAuthorizer is an Authorizer that decides several requests at once,
+// in order. *rules.Engine and rules.Client are.
+type BatchAuthorizer interface {
+	Authorizer
+	EvaluateAll(ctx context.Context, rs []rules.Request) ([]rules.Decision, error)
+}
+
+// DecideAll is Decide for several requests of one principal, answered in
+// order. With a BatchAuthorizer it asks once rather than once per request.
+func DecideAll(ctx context.Context, az Authorizer, p Principal, rs []rules.Request) ([]rules.Decision, error) {
+	ba, ok := az.(BatchAuthorizer)
+	if !ok {
+		out := make([]rules.Decision, len(rs))
+		for i, r := range rs {
+			var err error
+			if out[i], err = Decide(ctx, az, p, r); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+	own := make([]rules.Request, len(rs))
+	for i, r := range rs {
+		own[i] = asCaller(p, r)
+	}
+	out, err := evaluateAll(ctx, ba, own)
+	if err != nil || !p.Delegated() {
+		return out, err
+	}
+	// Only what the agent may do itself is asked for its user.
+	var allowed []int
+	var users []rules.Request
+	for i, d := range out {
+		if d.Allow {
+			allowed = append(allowed, i)
+			users = append(users, asUser(p, own[i]))
+		}
+	}
+	uds, err := evaluateAll(ctx, ba, users)
+	if err != nil {
+		return nil, err
+	}
+	for n, i := range allowed {
+		out[i] = both(out[i], uds[n])
+	}
+	return out, nil
+}
+
+// evaluateAll never takes a short answer for a decision.
+func evaluateAll(ctx context.Context, ba BatchAuthorizer, rs []rules.Request) ([]rules.Decision, error) {
+	if len(rs) == 0 {
+		return nil, nil
+	}
+	ds, err := ba.EvaluateAll(ctx, rs)
+	if err != nil {
+		return nil, err
+	}
+	if len(ds) != len(rs) {
+		return nil, fmt.Errorf("rules engine: %d decisions for %d requests", len(ds), len(rs))
+	}
+	return ds, nil
+}
+
+// asCaller is r with p as its subject.
+func asCaller(p Principal, r rules.Request) rules.Request {
 	r.Subject = p.Ref()
 	if p.AuthType == "agent" {
 		c := maps.Clone(r.Context)
@@ -35,26 +113,25 @@ func Decide(ctx context.Context, az Authorizer, p Principal, r rules.Request) (r
 		}
 		r.Context = c
 	}
-	d, err := az.Evaluate(ctx, r)
-	if err != nil || !d.Allow || !p.Delegated() {
-		return d, err
-	}
+	return r
+}
 
-	u := r
-	u.Subject = p.User()
-	u.Context = maps.Clone(r.Context)
-	delete(u.Context, "hops")
-	delete(u.Context, "onBehalfOf")
-	ud, err := az.Evaluate(ctx, u)
-	if err != nil {
-		return ud, err
-	}
-	// One decision, explained by both halves. The agent half's id is the
-	// one recorded on the event.
+// asUser is asCaller's r with the user behind the agent p as its subject.
+func asUser(p Principal, r rules.Request) rules.Request {
+	r.Subject = p.User()
+	r.Context = maps.Clone(r.Context)
+	delete(r.Context, "hops")
+	delete(r.Context, "onBehalfOf")
+	return r
+}
+
+// both is one decision, explained by the agent's half d and the user's ud.
+// The agent half's id is the one recorded on the event.
+func both(d, ud rules.Decision) rules.Decision {
 	d.Allow = ud.Allow
 	d.Reasons = mergeSorted(d.Reasons, prefixed("user:", ud.Reasons))
 	d.Errors = append(d.Errors, prefixed("user:", ud.Errors)...)
-	return d, nil
+	return d
 }
 
 func prefixed(pfx string, ss []string) []string {
