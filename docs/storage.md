@@ -74,6 +74,12 @@ store was slow, but not which: the token is encrypted. The key comes from the st
 secret key, so when that changes, a listing under way gets a 400 and has to begin
 again.
 
+## Only if the name is free
+
+`If-None-Match: *` on an upload, a copy or a rename makes only a new file: 412 if one has
+the name (`flyerbase storage put -new`). On a store that doesn't know the header, two uploads
+at the same moment can still both go through.
+
 ## Copying and renaming
 
 A file can get another name without being downloaded and uploaded again. Both names are in the
