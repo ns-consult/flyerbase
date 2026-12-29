@@ -152,6 +152,8 @@ type translator struct {
 	depth        int
 	untranslated int
 	usesMatches  bool
+	// line is that of the allow statement that is translated.
+	line int
 }
 
 type bail struct{ msg string }
@@ -386,7 +388,7 @@ func (t *translator) emitAll() string {
 			continue
 		}
 		before := t.untranslated
-		t.listing = acts["list"]
+		t.listing, t.line = acts["list"], a.Line
 		emitted, covered := 0, 0
 		for _, et := range t.sortedTypes() {
 			cs, ok := covers(r.tmpl, et.Tmpl)
@@ -647,6 +649,7 @@ const (
 	kNS
 	kSize
 	kChoice
+	kSplit
 )
 
 // val is a translated value. A kExpr carries Cedar text, its type and the
@@ -712,6 +715,9 @@ type val struct {
 	// calc is how the enforcement point works a number out, if it isn't a
 	// document field, a claim or num.
 	calc []CalcStep
+	// split is what split() of a text gives, as the step that reads a whole
+	// number from one part.
+	split *CalcStep
 	// form is Cedar text for a number that a map's get() reads.
 	form *numberForm
 	// trimmed is a trim() result, whose size() and matches() the
@@ -746,6 +752,8 @@ func (v *val) describe() string {
 		return "size()"
 	case kChoice:
 		return "a conditional value"
+	case kSplit:
+		return "a part of split()"
 	}
 	return v.cedar
 }
@@ -958,9 +966,13 @@ func (t *translator) value(vi ValueInfo) *val {
 		typ = tLong()
 	case "calc":
 		typ = tNumber()
+	case "date":
+		typ = tDatetime()
+	case "duration":
+		typ = tDuration()
 	}
 	v := expr("context.values."+d.Name, typ, []string{"context has values", "context.values has " + d.Name})
-	v.computed, v.calc = d.Kind != "calc", d.Calc
+	v.computed, v.calc = d.Calc == nil, d.Calc
 	if d.Kind == "trim" {
 		v.trimmed = true
 	}
@@ -1059,6 +1071,9 @@ func (t *translator) val(e Expr, en *env) *val {
 		return t.member(t.val(x.X, en), x.Name)
 	case *Index:
 		i := t.val(x.Index, en)
+		if n, ok := i.num.(int64); ok {
+			return t.splitPart(t.val(x.X, en), n)
+		}
 		if i.str == nil {
 			fail("index with a computed key")
 		}
@@ -1370,7 +1385,7 @@ func (t *translator) compare(x, y *val, op string) *val {
 			return boolPair(nonNull, isNull)
 		}
 	}
-	if y.k == kNull && x.calc != nil && x.t.Kind == "Number" {
+	if y.k == kNull && x.calc != nil && x.t.Kind != "Long" {
 		// What is worked out is never null, and nothing if that fails.
 		if op == "==" {
 			return boolPair("false", and(x.guards...))
@@ -1728,6 +1743,9 @@ func (t *translator) arith(x, y *val, op string) *val {
 		fail("arithmetic on %s", x.describe())
 	}
 	plain("arithmetic", x, y)
+	if op == "+" && x.t.Kind == "duration" && y.t.Kind == "datetime" {
+		x, y = y, x
+	}
 	if x.t.Kind == "datetime" {
 		switch {
 		case y.t.Kind == "duration" && op == "+":
@@ -1738,6 +1756,9 @@ func (t *translator) arith(x, y *val, op string) *val {
 				d = "-" + d
 			}
 			return expr(x.cedar+`.offset(duration("`+d+`"))`, tDatetime(), x.guards, y.guards)
+		case y.t.Kind == "duration" && op == "-" && y.calc != nil:
+			y = t.computed("duration", "neg", y)
+			return expr(x.cedar+".offset("+y.cedar+")", tDatetime(), x.guards, y.guards)
 		case y.t.Kind == "datetime" && op == "-":
 			return expr(x.cedar+".durationSince("+y.cedar+")", tDuration(), x.guards, y.guards)
 		}
@@ -1886,6 +1907,10 @@ func (t *translator) call(c *Call, en *env) *val {
 					return expr(paren(t.exists(l)), tBool())
 				}
 				return &val{k: kGet, look: l}
+			case "int":
+				if len(c.Args) == 1 {
+					return t.toInt(t.val(c.Args[0], en))
+				}
 			case "debug":
 				if len(c.Args) == 1 {
 					return t.val(c.Args[0], en)
@@ -1900,7 +1925,7 @@ func (t *translator) call(c *Call, en *env) *val {
 	}
 	recv := t.val(m.X, en)
 	if recv.k == kNS {
-		return t.nsCall(recv.ns+"."+m.Name, c)
+		return t.nsCall(recv.ns+"."+m.Name, c, en)
 	}
 	args := make([]*val, len(c.Args))
 	for i, a := range c.Args {
@@ -1943,6 +1968,8 @@ func (t *translator) call(c *Call, en *env) *val {
 		v := t.value(ValueInfo{Kind: "trim", Parts: []LookupPart{*src}})
 		v.formSrc = src
 		return v
+	case "split":
+		return t.splitOf(recv, args)
 	case "size":
 		if recv.trimmed {
 			src := recv.formSource()
@@ -2099,7 +2126,7 @@ func (t *translator) countOf(v *val, record string) *val {
 	return out
 }
 
-func (t *translator) nsCall(name string, c *Call) *val {
+func (t *translator) nsCall(name string, c *Call, en *env) *val {
 	lits := make([]Expr, len(c.Args))
 	copy(lits, c.Args)
 	switch name {
@@ -2120,20 +2147,24 @@ func (t *translator) nsCall(name string, c *Call) *val {
 					}
 				}
 			}
+			return t.computedDuration(t.val(lits[0], en), t.val(lits[1], en))
 		}
 	case "timestamp.date":
 		if len(lits) == 3 {
 			var n [3]int64
+			var parts [3]*val
+			literal := true
 			for i, a := range lits {
-				l, ok := a.(*Lit)
-				if !ok {
-					fail("timestamp.date() with computed values")
-				}
-				v, ok := l.Value.(int64)
-				if !ok {
-					fail("timestamp.date() with non-integer values")
-				}
-				n[i] = v
+				parts[i] = t.val(a, en)
+				var ok bool
+				n[i], ok = parts[i].num.(int64)
+				literal = literal && ok
+			}
+			if !literal {
+				return t.computed("date", "date", parts[:]...)
+			}
+			if _, ok := dateOf(n[0], n[1], n[2]); !ok {
+				fail("timestamp.date(%d, %d, %d), a day that doesn't exist,", n[0], n[1], n[2])
 			}
 			return expr(fmt.Sprintf(`datetime("%04d-%02d-%02d")`, n[0], n[1], n[2]), tDatetime())
 		}
