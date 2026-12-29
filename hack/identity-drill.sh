@@ -139,8 +139,10 @@ read -r code NOW < <(sign_in "$PASSWORD")
 [ "$code" = 200 ] || fail "sign-in after the restore: HTTP $code"
 [ "$NOW" = "$SUB" ] || fail "the user has another id at the provider: $NOW, was $SUB"
 [ "$(signing_keys)" = "$KEYS" ] || fail "the realm signs with other keys than before"
-read -r code _ < <(sign_in "not-$PASSWORD")
-[ "$code" = 401 ] || fail "a wrong password: HTTP $code, want 401"
+# Keycloak says so with 400 or 401, depending on its version.
+WRONG=$(curl -sS -m 20 http://127.0.0.1:18095/realms/drill/protocol/openid-connect/token \
+  -d grant_type=password -d client_id=admin-cli -d scope=openid -d username=ann -d password=wrong) || true
+[ "$(jq -r .error <<<"$WRONG")" = invalid_grant ] || fail "a wrong password got: $WRONG"
 echo "back after ${SECONDS}s"
 kubectl delete namespace $NS --wait=false >/dev/null
 
