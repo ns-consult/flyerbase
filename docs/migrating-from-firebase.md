@@ -269,6 +269,12 @@ function can move before its data does.
   Firebase function did, disable the Firebase function and make the Flyerbase
   one live. One function has one live side at any time, so no side effect
   happens twice.
+- **Without a rewrite.** The bridge kit
+  [runs a function as it is](../migrate/firebase-bridge/README.md#run-a-firebase-function-as-it-is)
+  if it is made with `onDocumentCreated`, `onDocumentUpdated`,
+  `onDocumentDeleted`, `onDocumentWritten` or `onSchedule` of
+  `firebase-functions/v2`. It can't make a dry run: switch such a function from
+  one side to the other.
 - **Where its writes go.** While Firebase is the system of record for a
   collection, a moved function still writes to Firestore with the Admin SDK.
   It switches to the Data API when that collection flips in stage 6.
