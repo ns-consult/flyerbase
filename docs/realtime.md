@@ -86,6 +86,16 @@ origin may connect unless `-ws-origins` lists the allowed ones: credentials are
 never cookies, so another origin gains nothing it could not do with its own
 token.
 
+## Pages at another address
+
+For listeners over `GET /v1/listen`, a browser asks the gateway whether a page at another
+address may read the stream. Name your pages' addresses with
+`-cors-origins=https://app.example.com,http://localhost:5173`, on `flyerbase-data` too if it
+serves the listeners (`-realtime`). The rules for an address are those of the
+[Data API](data-api.md#pages-at-another-address).
+
+WebSockets don't follow this flag: they keep their own `-ws-origins`.
+
 ## How a change is decided
 
 The gateway follows the database's commit log from the snapshot's `readAt`, with
