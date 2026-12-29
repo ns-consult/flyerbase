@@ -88,8 +88,7 @@ func TestEvaluate(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			uid, _ := c.who.Properties["uid"].(string)
-			token, _ := c.who.Properties["token"].(map[string]any)
-			res, rctx, err := m.Request(Op{Path: c.path, Old: c.old, Next: c.next, UID: uid, Token: token})
+			res, rctx, err := m.Request(Op{Path: c.path, Old: c.old, Next: c.next, UID: uid})
 			if err != nil {
 				t.Fatal(err)
 			}

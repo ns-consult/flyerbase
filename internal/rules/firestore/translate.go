@@ -1880,6 +1880,17 @@ func (t *translator) call(c *Call, en *env) *val {
 		if _, err := compileWhole(pat); err != nil {
 			fail("regular expression %q is not a valid RE2 pattern", pat)
 		}
+		// Patterns Cedar's like already expressed keep that translation, so
+		// rules imported before this change keep the same answers.
+		if !recv.trimmed && !recv.computed && recv.k == kExpr && recv.lookField == nil {
+			if pats, ok := regexToLike(pat); ok && unify(recv.t, tString(), t.infer) {
+				alts := make([]string, len(pats))
+				for i, p := range pats {
+					alts[i] = recv.cedar + " like " + p
+				}
+				return expr(paren(strings.Join(alts, " || ")), tBool(), recv.guards)
+			}
+		}
 		src := recv.formSource()
 		if src == nil || recv.k != kExpr {
 			fail("matches() of %s: only a path part, a document field, a get() field, a claim or request.auth.uid is translated", recv.describe())
