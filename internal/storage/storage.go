@@ -441,7 +441,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorize(ctx, p, "readObject", srcName, 0, guess); derr != nil {
+		if _, derr := a.authorizeRead(ctx, p, false, srcName, 0, guess); derr != nil {
 			return Object{}, derr
 		}
 		if _, _, derr := a.authorizeNew(ctx, p, bucket, dstName, 0, guess); derr != nil {
@@ -462,7 +462,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	if _, err := a.authorize(ctx, p, "readObject", srcName, info.Size, ctype); err != nil {
+	if _, err := a.authorizeRead(ctx, p, false, srcName, info.Size, ctype); err != nil {
 		return Object{}, err
 	}
 	writeDec, taken, err := a.authorizeNew(ctx, p, bucket, dstName, info.Size, ctype)
@@ -580,7 +580,7 @@ func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, d
 	size, ctype, err := a.Blobs.Head(ctx, key(bucket, name))
 	if errors.Is(err, ErrNotFound) {
 		// Answer as a denial would for callers who may not read it.
-		if _, derr := a.authorize(ctx, p, "readObject", name, 0, "application/octet-stream"); derr != nil {
+		if _, derr := a.authorizeRead(ctx, p, false, name, 0, "application/octet-stream"); derr != nil {
 			return "", time.Time{}, derr
 		}
 		return "", time.Time{}, ErrNotFound
@@ -588,7 +588,7 @@ func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, d
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if _, err := a.authorize(ctx, p, "readObject", name, size, ctype); err != nil {
+	if _, err := a.authorizeRead(ctx, p, false, name, size, ctype); err != nil {
 		return "", time.Time{}, err
 	}
 	ttl := a.URLTTL
@@ -693,6 +693,11 @@ func (a *API) authorizeNew(ctx context.Context, p caller.Principal, bucket, name
 	taken = err == nil
 	dec, err = a.authorizeWrite(ctx, p, name, size, ctype, taken)
 	return dec, taken, err
+}
+
+// authorizeRead asks for readObject, and says whether the file is wanted for a listing.
+func (a *API) authorizeRead(ctx context.Context, p caller.Principal, listing bool, name string, size int64, ctype string) (rules.Decision, error) {
+	return a.decide(ctx, p, "readObject", name, size, ctype, map[string]any{"listing": listing})
 }
 
 func (a *API) decide(ctx context.Context, p caller.Principal, action, name string, size int64, ctype string, with map[string]any) (rules.Decision, error) {
