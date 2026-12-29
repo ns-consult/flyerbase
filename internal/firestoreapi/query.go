@@ -53,12 +53,17 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 	if id := from[0].GetCollectionId(); reservedID(id) {
 		return p, status.Errorf(codes.InvalidArgument, "Collection id %q is invalid because it is reserved.", id)
 	}
-	if from[0].GetAllDescendants() {
+	switch {
+	case from[0].GetAllDescendants() && from[0].GetCollectionId() == "":
+		// Everything below a path, whatever the collections there are called:
+		// the Admin SDKs' recursiveDelete.
+		p.q.AllDescendants, p.q.Parent = true, base
+	case from[0].GetAllDescendants():
 		if base != "" {
 			return p, status.Error(codes.Unimplemented, "collection group queries under a document are not supported")
 		}
 		p.q.CollectionGroup = from[0].GetCollectionId()
-	} else {
+	default:
 		p.q.Collection = strings.TrimPrefix(base+"/"+from[0].GetCollectionId(), "/")
 	}
 	db := dbName(parent)
@@ -285,6 +290,9 @@ func cursor(c *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery, db stri
 		// A path before or after every document in the collection, in
 		// the order of the path tie-break.
 		first, last := coll+"/", coll+"/\U0010FFFF"
+		if q.AllDescendants {
+			first, last = "\x01", "\U0010FFFF"
+		}
 		if nameDesc(orders) {
 			first, last = last, first
 		}
@@ -316,7 +324,7 @@ func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb
 		}
 		for _, d := range res.Documents {
 			doc := s.toDoc(db, d)
-			if p.end != nil && pastEnd(doc, p.end, p.orders) {
+			if p.end != nil && pastEnd(doc, p.end, p.orders, p.q) {
 				return readAt, nil
 			}
 			if t != nil {
@@ -354,14 +362,14 @@ func fieldPaths(sel *pb.StructuredQuery_Projection) []string {
 	return out
 }
 
-// pastEnd reports whether doc comes after an end cursor.
-func pastEnd(doc *pb.Document, end *pb.Cursor, orders []*pb.StructuredQuery_Order) bool {
+// pastEnd reports whether doc comes after an end cursor of q.
+func pastEnd(doc *pb.Document, end *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery) bool {
 	c := 0
 	for i, v := range end.GetValues() {
 		o := orders[i]
 		f := fieldPath(o.GetField().GetFieldPath())
 		if f == nameField {
-			c = strings.Compare(doc.GetName(), v.GetReferenceValue())
+			c = q.comparePaths(relPath(doc.GetName()), relPath(v.GetReferenceValue()))
 		} else {
 			dv, _ := lookup(doc.GetFields(), fieldSegs(f))
 			c = compareValues(dv, v)
