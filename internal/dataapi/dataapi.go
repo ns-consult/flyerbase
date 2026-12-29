@@ -894,13 +894,20 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 			return QueryResult{}, err
 		}
 	}
+	// Rules see the page size as context.limit, like request.query.limit.
+	// A query for every match (Cap without a limit) has none, as in
+	// Firestore.
+	limit, rctx := q.Limit, map[string]any{"limit": q.Limit}
+	if r.Cap > 0 && r.Limit == 0 {
+		limit, rctx = 0, nil
+	}
 	var rf rulesFilter
 	pl, filtered := a.Rules.(Planner)
 	if filtered {
 		if q.IsGroup() {
-			rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, q.Limit)
+			rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, limit)
 		} else {
-			rf, err = a.planFilter(ctx, pl, p, q.Collection, q.Limit)
+			rf, err = a.planFilter(ctx, pl, p, q.Collection, limit)
 		}
 		if err != nil {
 			return QueryResult{}, err
@@ -912,8 +919,6 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	}
 	out := QueryResult{Documents: make([]Doc, 0, len(res.Docs)), NextCursor: res.Next, OmittedRules: rf.omitted}
 	out.ReadAt, out.Positions = a.readAt(res.ReadAt, res.Shards)
-	// Rules see the page size as context.limit, like request.query.limit.
-	rctx := map[string]any{"limit": q.Limit}
 	trusted := filtered && a.TrustQueryFilters
 	var may []bool
 	if !trusted {

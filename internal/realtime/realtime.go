@@ -69,6 +69,9 @@ type Gateway struct {
 	// Buffer is how many recent document events the gateway keeps for its
 	// listeners to read. Default 10000.
 	Buffer int
+	// MaxDocuments is how many documents a listener with documents=all may
+	// hold. Default 10000.
+	MaxDocuments int
 
 	endMu sync.Mutex
 	over  chan struct{} // closed by End
@@ -160,10 +163,21 @@ type Snapshot struct {
 	Positions []uint64 `json:"positions,omitempty"`
 }
 
+// DocumentsHeader is "all" on the answer to a listen with documents=all.
+const DocumentsHeader = "X-Flyerbase-Documents"
+
+func (g *Gateway) maxDocuments() int {
+	if g.MaxDocuments == 0 {
+		return 10000
+	}
+	return g.MaxDocuments
+}
+
 // Handler serves the gateway's endpoints.
 //
 //	GET /v1/listen?query={json}   SSE: a structured query, as POST /v1/query takes
 //	GET /v1/listen?doc=posts/p1   SSE: one document
+//	  &documents=all              every match of the query, up to MaxDocuments
 //	  &sync=progress              also a sync each time the log moves past it
 //	GET /v1/connect               WebSocket: many listeners, in-band tokens
 //
@@ -212,7 +226,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	qs := r.URL.Query()
-	l, err := newListener(g, p, qs.Get("doc"), qs.Get("query"))
+	l, err := newListener(g, p, qs.Get("doc"), qs.Get("query"), qs.Get("documents"))
 	if err != nil {
 		dataapi.WriteError(w, err)
 		return
@@ -241,6 +255,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
+	if l.maxDocs > 0 {
+		// A gateway from before documents=all ignores it and serves a
+		// page: this tells the client which one it has.
+		w.Header().Set(DocumentsHeader, "all")
+	}
 	w.WriteHeader(http.StatusOK)
 	sse := &sseWriter{w: w, fl: fl}
 	if fresh {

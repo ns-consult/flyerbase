@@ -61,6 +61,11 @@ type Query struct {
 	// StartAt and StartAfter take a cursor from a previous result.
 	StartAt    string `json:"startAt,omitempty"`
 	StartAfter string `json:"startAfter,omitempty"`
+	// Cap, if set, is the largest limit of this query, in place of
+	// MaxLimit, and its limit when it has none. It is for a caller inside
+	// Flyerbase that needs more than a page in one consistent read (a
+	// realtime listener); a request can't set it.
+	Cap int `json:"-"`
 }
 
 // Filter compares a field with a value, or combines filters: a composite
@@ -260,6 +265,14 @@ func filterNUL(fs []Filter) bool {
 	})
 }
 
+// maxLimit is the largest limit q may have.
+func (q Query) maxLimit() int {
+	if q.Cap > 0 {
+		return q.Cap
+	}
+	return MaxLimit
+}
+
 // Normalize validates q and fills in defaults: the limit, and an ascending
 // order for every field with an inequality filter that is not already
 // ordered, as Firestore does. It returns a copy.
@@ -282,10 +295,12 @@ func (q Query) Normalize() (_ Query, err error) {
 		}
 	}
 	switch {
+	case q.Limit == 0 && q.Cap > 0:
+		q.Limit = q.Cap
 	case q.Limit == 0:
 		q.Limit = DefaultLimit
-	case q.Limit < 0 || q.Limit > MaxLimit:
-		return q, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalid, MaxLimit)
+	case q.Limit < 0 || q.Limit > q.maxLimit():
+		return q, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalid, q.maxLimit())
 	}
 	if q.StartAt != "" && q.StartAfter != "" {
 		return q, fmt.Errorf("%w: use startAt or startAfter, not both", ErrInvalid)

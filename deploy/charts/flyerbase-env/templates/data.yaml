@@ -96,6 +96,7 @@ spec:
             - -heartbeat={{ .Values.realtime.heartbeat }}
             - -max-duration={{ .Values.realtime.maxDuration }}
             - -buffer={{ .Values.realtime.buffer }}
+            - -max-documents={{ int .Values.realtime.maxDocuments }}
             - -ws-max-listeners={{ .Values.realtime.wsMaxListeners }}
             {{- with .Values.realtime.wsOrigins }}
             - -ws-origins={{ join "," . }}

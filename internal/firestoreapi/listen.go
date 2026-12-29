@@ -12,6 +12,8 @@ import (
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 type rtChange struct {
@@ -150,11 +152,7 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 			return l.reject(id, err)
 		}
 		qq := p.q
-		if p.limit > 0 {
-			qq.Limit = p.limit
-		} else {
-			qq.Limit = 1000
-		}
+		qq.Limit = p.limit // 0: every match
 		q = &qq
 	}
 	tctx, cancel := context.WithCancel(ctx)
@@ -208,6 +206,22 @@ func (l *listenStream) tokenFor(id int32, token string) error {
 // ends them can't keep the SDK and the servers busy.
 func (l *listenStream) follow(ctx context.Context, db string, id int32, doc string, q *fbQuery, end *endCut, token string) {
 	reset := token != "" // the SDK holds documents: a snapshot replaces them
+	all := q != nil && wholeQuery(*q)
+	if all {
+		// A token without the prefix is from when such a target held only
+		// its first 1000 documents: the SDK may lack the others, and
+		// resuming wouldn't send them.
+		var ok bool
+		if token, ok = strings.CutPrefix(token, allToken); !ok {
+			token = ""
+		}
+	}
+	sdkToken := func() string {
+		if all {
+			return allToken + token
+		}
+		return token
+	}
 	current := false
 	var pause time.Duration
 	for ctx.Err() == nil {
@@ -238,7 +252,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 				}
 				if err := l.send(&pb.ListenResponse{ResponseType: &pb.ListenResponse_TargetChange{TargetChange: &pb.TargetChange{
 					TargetChangeType: pb.TargetChange_CURRENT, TargetIds: []int32{id},
-					ResumeToken: []byte(ev.ID), ReadTime: versionTime(snap.ReadAt),
+					ResumeToken: []byte(sdkToken()), ReadTime: versionTime(snap.ReadAt),
 				}}}); err != nil {
 					return err
 				}
@@ -260,7 +274,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 					seq = c.Version
 				}
 				if current {
-					if err := l.tokenFor(id, token); err != nil {
+					if err := l.tokenFor(id, sdkToken()); err != nil {
 						return err
 					}
 				}
@@ -277,11 +291,11 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 					current = true
 					if err := l.send(&pb.ListenResponse{ResponseType: &pb.ListenResponse_TargetChange{TargetChange: &pb.TargetChange{
 						TargetChangeType: pb.TargetChange_CURRENT, TargetIds: []int32{id},
-						ResumeToken: []byte(token), ReadTime: versionTime(seq),
+						ResumeToken: []byte(sdkToken()), ReadTime: versionTime(seq),
 					}}}); err != nil {
 						return err
 					}
-				} else if err := l.tokenFor(id, token); err != nil {
+				} else if err := l.tokenFor(id, sdkToken()); err != nil {
 					return err
 				}
 				return l.consistent(id, seq)
@@ -315,6 +329,14 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 		return
 	}
 }
+
+// allToken starts the resume tokens of a query target that is served with
+// documents=all.
+const allToken = "all:"
+
+// wholeQuery reports whether a listen needs documents=all: for every match,
+// or for more than a page of them.
+func wholeQuery(q fbQuery) bool { return q.Limit == 0 || q.Limit > query.MaxLimit }
 
 // A listener that lasted settledRound opens again at once. After a shorter
 // one, follow waits minPause, and twice as long after each further one, up
