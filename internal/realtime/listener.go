@@ -85,7 +85,7 @@ func parseListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*
 		var q query.Query
 		dec := json.NewDecoder(strings.NewReader(rawQuery))
 		dec.DisallowUnknownFields()
-		if err = dec.Decode(&q); err != nil {
+		if err = event.Decode(dec, &q); err != nil {
 			return nil, fmt.Errorf("%w: query: %w", dataapi.ErrBadInput, err)
 		}
 		if l.q, err = q.Normalize(); err != nil {
