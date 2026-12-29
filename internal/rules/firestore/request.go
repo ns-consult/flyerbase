@@ -637,7 +637,7 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 	return out
 }
 
-func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[string]any) (string, bool) {
+func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
 	switch vi.Kind {
 	case "cut":
 		if len(vi.Parts) != 1 {
@@ -667,6 +667,29 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 			b.WriteString(s)
 		}
 		return b.String(), true
+	case "trim", "trimSize", "match":
+		if len(vi.Parts) != 1 {
+			return nil, false
+		}
+		s, ok := part(vi.Parts[0], params, op, looks)
+		if !ok {
+			return nil, false
+		}
+		if vi.Trim || vi.Kind == "trim" || vi.Kind == "trimSize" {
+			s = trimText(s)
+		}
+		switch vi.Kind {
+		case "trim":
+			return s, true
+		case "trimSize":
+			return int64(utf16Size(s)), true
+		case "match":
+			re, err := compileWhole(vi.Pat)
+			if err != nil {
+				return nil, false
+			}
+			return re.MatchString(s), true
+		}
 	}
 	return "", false
 }
