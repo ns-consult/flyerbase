@@ -6,6 +6,7 @@ Rules that check what is written look into maps too: `request.resource.data.addr
 
 - `size()` is a text's length, a list's or a map's number of entries, and counts a text as it does for a top-level field.
 - If the field is missing, or something on the way isn't a map, the rule says no, also with `!` before it. So does `size()` of a number, a boolean or `null`, and `keys()` of anything that isn't a map.
+- Whether a field is a text, a list or a map is only known when the request comes, also in a document that `get()` reads. `get(…).data.tags.size()` counts the entries if `tags` is a list there. Today such a request ends with a 400.
 - `keys().hasOnly(…)` is true for an empty map, and for one that has only some of the names.
 - A function that gets the map as its parameter, such as `function okAddress(a) { return a.keys().hasOnly(['street', 'city']); }`, works the same.
 
