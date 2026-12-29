@@ -3,8 +3,10 @@ package firestore
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -75,13 +77,10 @@ entity Collection;
 	types := t.sortedTypes()
 	for _, et := range types {
 		extra := []string{`"__keys__"?: Set<String>`}
-		if len(et.sizes) > 0 {
-			sz := map[string]*Type{}
-			for n := range et.sizes {
-				sz[n] = tLong()
-			}
-			extra = append(extra, `"__sizes__"?: `+recordType(sz, nil, "  "))
+		for name, ct := range countTypes(et.sizes, et.distinct).Fields {
+			extra = append(extra, cedarString(name)+"?: "+ct.cedarType("  "))
 		}
+		sort.Strings(extra)
 		fmt.Fprintf(&b, "\n// /%s\n", et.Tmpl)
 		fmt.Fprintf(&b, "type %s__Data = %s;\n", et.Name, recordType(et.Fields.Fields, extra, ""))
 		fmt.Fprintf(&b, "entity %s in [Collection] = %s;\n", et.Name, recordType(et.Fields.Fields,
@@ -106,6 +105,15 @@ entity Collection;
 			pf[p] = tLong()
 		}
 		fmt.Fprintf(&b, "  \"paramSizes\"?: %s,\n", recordType(pf, nil, "  "))
+	}
+	countsOf := tRecord()
+	for _, l := range t.looked {
+		if ct := countTypes(l.sizes, l.distinct); len(ct.Fields) > 0 {
+			countsOf.Fields[l.Name] = ct
+		}
+	}
+	if len(countsOf.Fields) > 0 {
+		fmt.Fprintf(&b, "  \"counts\"?: %s,\n", countsOf.cedarType("  "))
 	}
 	var before, after []*lookup
 	for _, l := range t.looked {
@@ -174,6 +182,8 @@ type TypeInfo struct {
 	// Sizes are the fields whose size() the rules read; __doc__ is the
 	// document's own key count.
 	Sizes []string `json:"sizes,omitempty"`
+	// Distinct are the fields whose toSet().size() the rules read.
+	Distinct []string `json:"distinct,omitempty"`
 	// Values are the texts the enforcement point works out for the rules
 	// of this type, by name.
 	Values []string `json:"values,omitempty"`
@@ -200,6 +210,18 @@ type LookupInfo struct {
 	Type  string       `json:"type"`
 	Path  []LookupPart `json:"path"`
 	After bool         `json:"after,omitempty"`
+	// Sizes and Distinct are the fields whose size() and toSet().size() the
+	// rules read: context.counts.<Name>.
+	Sizes    []string `json:"sizes,omitempty"`
+	Distinct []string `json:"distinct,omitempty"`
+}
+
+func (l *LookupInfo) counted() bool { return len(l.Sizes) > 0 || len(l.Distinct) > 0 }
+
+// ReadsCounts tells whether the rules read counts of a document that get()
+// finds, so that the enforcement point must read it too.
+func (m *Manifest) ReadsCounts() bool {
+	return slices.ContainsFunc(m.Lookups, func(l LookupInfo) bool { return l.counted() })
 }
 
 // UsesAfter tells whether the rules read documents as they will be after
@@ -229,6 +251,22 @@ type LookupPart struct {
 	Sub []string `json:"sub,omitempty"`
 }
 
+// countTypes is the type of the counts of these fields.
+func countTypes(sizes, distinct map[string]bool) *Type {
+	out := tRecord()
+	for name, fields := range map[string]map[string]bool{sizesAttr: sizes, distinctAttr: distinct} {
+		if len(fields) == 0 {
+			continue
+		}
+		rec := tRecord()
+		for f := range fields {
+			rec.Fields[f] = tLong()
+		}
+		out.Fields[name] = rec
+	}
+	return out
+}
+
 func (t *translator) manifest() *Manifest {
 	m := &Manifest{Version: 1, Source: t.opts.Source, Workloads: t.opts.Workloads}
 	for _, et := range t.sortedTypes() {
@@ -244,6 +282,7 @@ func (t *translator) manifest() *Manifest {
 			ti.Sizes = append(ti.Sizes, n)
 		}
 		sort.Strings(ti.Sizes)
+		ti.Distinct = slices.Sorted(maps.Keys(et.distinct))
 		for n := range et.values {
 			ti.Values = append(ti.Values, n)
 		}
@@ -255,7 +294,8 @@ func (t *translator) manifest() *Manifest {
 	}
 	sort.Strings(m.Matches)
 	for _, l := range t.looked {
-		m.Lookups = append(m.Lookups, LookupInfo{Name: l.Name, Type: l.Type.Name, Path: l.Parts, After: l.After})
+		m.Lookups = append(m.Lookups, LookupInfo{Name: l.Name, Type: l.Type.Name, Path: l.Parts, After: l.After,
+			Sizes: slices.Sorted(maps.Keys(l.sizes)), Distinct: slices.Sorted(maps.Keys(l.distinct))})
 	}
 	for _, v := range t.valued {
 		m.Values = append(m.Values, *v)
