@@ -64,7 +64,7 @@ func TestEnqueueAPI(t *testing.T) {
 	if status != http.StatusCreated || out["id"] != "welcome-alice" || out["duplicate"] != nil {
 		t.Fatalf("alice enqueue: %d %v", status, out)
 	}
-	if status, out := post(t, srv, alice, "emails", `{"id":"welcome-alice","data":{"to":"alice"}}`); status != http.StatusCreated || out["duplicate"] != true {
+	if status, out := post(t, srv, alice, "emails", `{"id":"welcome-alice","data":{"to":"alice"}}`); status != http.StatusCreated || out["duplicate"] != true || out["pending"] != true {
 		t.Fatalf("repeat: %d %v", status, out)
 	}
 	ev, ok := next(t, c, 2*time.Second)

@@ -118,10 +118,11 @@ type message struct {
 	Stored
 	seq  uint64
 	plan string // the subject that it is planned on, or was
+	mark string // the key of its id's mark, if it has one
 }
 
 func (d *deletion) message(m *jetstream.RawStreamMsg) message {
-	out := message{d.stored(Queue{Name: d.queue}, m), m.Sequence, m.Header.Get("Nats-Scheduler")}
+	out := message{d.stored(Queue{Name: d.queue}, m), m.Sequence, m.Header.Get("Nats-Scheduler"), m.Header.Get(markHeader)}
 	out.Event = nil
 	if out.State == Planned {
 		out.plan = m.Subject
@@ -152,7 +153,7 @@ func (d *deletion) delete(ctx context.Context, q *Queue, found []message) error 
 	var unsure []uint64
 	err = each(ctx, len(found), func(ctx context.Context, i int) error {
 		m := found[i]
-		if gone, err := d.remove(ctx, m.seq); err != nil || !gone {
+		if gone, err := d.remove(ctx, m); err != nil || !gone {
 			return err
 		}
 		d.mu.Lock()
@@ -227,7 +228,7 @@ func (d *deletion) cameDue(ctx context.Context, q *Queue) error {
 	// message of a task that is counted already.
 	for _, m := range found {
 		if d.from[m.plan] {
-			if _, err := d.remove(ctx, m.seq); err != nil {
+			if _, err := d.remove(ctx, m); err != nil {
 				return err
 			}
 		}
@@ -251,13 +252,16 @@ func (d *deletion) taker(ctx context.Context, q *Queue) (uint64, error) {
 }
 
 // remove deletes a message, and says whether it was still there.
-func (d *deletion) remove(ctx context.Context, seq uint64) (bool, error) {
-	err := d.stream.DeleteMsg(ctx, seq)
+func (d *deletion) remove(ctx context.Context, m message) (bool, error) {
+	err := d.stream.DeleteMsg(ctx, m.seq)
 	if err == nil {
+		// If this fails the id is free at once: a mark without a task holds
+		// nothing. That is no reason to say that the task wasn't deleted.
+		_ = d.env.finish(ctx, d.queue, m.ID, m.mark)
 		return true, nil
 	}
 	// NATS has the same error for all that can go wrong with it.
-	if _, look := d.stream.GetMsg(ctx, seq); errors.Is(look, jetstream.ErrMsgNotFound) {
+	if _, look := d.stream.GetMsg(ctx, m.seq); errors.Is(look, jetstream.ErrMsgNotFound) {
 		return false, nil
 	}
 	return false, err

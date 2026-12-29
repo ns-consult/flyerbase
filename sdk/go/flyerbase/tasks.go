@@ -15,8 +15,9 @@ import (
 // Task is work for the function behind a task queue. Only Data is required.
 type Task struct {
 	// ID makes it safe to enqueue the task again: the queue doesn't take a
-	// second task with the same ID for 10 minutes. The API makes one up for a
-	// task that has none.
+	// second task with the same ID while the first is waiting, planned or in
+	// progress, and for 10 minutes after it finished, failed for good or was
+	// deleted. The API makes one up for a task that has none.
 	ID string
 	// Data is what the function gets, as encoding/json writes it.
 	Data any
@@ -31,11 +32,15 @@ type Task struct {
 // Enqueued is the API's answer to a task.
 type Enqueued struct {
 	ID string `json:"id"`
-	// At is when the task is due, and the zero time if it doesn't wait.
+	// At is when the task is due, and the zero time if it doesn't wait. For a
+	// duplicate it is when the task that is Pending was planned for.
 	At time.Time `json:"at"`
 	// Duplicate is whether the queue had a task with this id already, so that
 	// this one wasn't added.
 	Duplicate bool `json:"duplicate"`
+	// Pending is, for a duplicate, whether that task is still waiting, planned
+	// or in progress. If not, it finished in the last 10 minutes.
+	Pending bool `json:"pending"`
 }
 
 // maxTaskDelay is how far ahead the API plans a task.
