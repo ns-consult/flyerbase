@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,14 +39,31 @@ func (a *API) Handler() http.Handler {
 	return otelhttp.NewHandler(mux, "storage")
 }
 
+// condition reads If-None-Match, which only may ask for a new file.
+func condition(r *http.Request) (context.Context, error) {
+	vs := r.Header.Values("If-None-Match")
+	if len(vs) == 0 {
+		return r.Context(), nil
+	}
+	if len(vs) != 1 || vs[0] != "*" {
+		return nil, fmt.Errorf("%w: If-None-Match must be *", ErrBadInput)
+	}
+	return onlyNew(r.Context()), nil
+}
+
 func (a *API) put(w http.ResponseWriter, r *http.Request) {
 	p, err := a.Auth.Principal(r)
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	ctx, err := condition(r)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	body := http.MaxBytesReader(w, r.Body, a.maxSize())
-	obj, err := a.Upload(r.Context(), p, r.PathValue("bucket"), r.PathValue("name"), body, r.ContentLength,
+	obj, err := a.Upload(ctx, p, r.PathValue("bucket"), r.PathValue("name"), body, r.ContentLength,
 		strings.TrimSpace(r.Header.Get("Content-Type")))
 	if err != nil {
 		fail(w, err)
@@ -128,7 +146,12 @@ func (a *API) copyObject(w http.ResponseWriter, r *http.Request, p caller.Princi
 			return
 		}
 	}
-	obj, err := a.Copy(r.Context(), p, r.PathValue("bucket"), srcs[0], r.PathValue("name"), move)
+	ctx, err := condition(r)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	obj, err := a.Copy(ctx, p, r.PathValue("bucket"), srcs[0], r.PathValue("name"), move)
 	if err != nil {
 		fail(w, err)
 		return
