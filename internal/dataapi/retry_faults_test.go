@@ -22,6 +22,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/faults"
 	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/ruledata"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
@@ -77,12 +78,12 @@ func retriedTransactionsUnderFailures(t *testing.T, rng *rand.Rand, dur time.Dur
 		t.Fatal(err)
 	}
 	eng := rules.New(rs)
-	eng.Loader = projection.RulesLoader{Store: st, Collections: map[string]string{"Post": "posts"}}
 	proxies := faults.Proxies(t, c)
 	_, js := faults.ConnectVia(t, proxies)
 	// Few retries inside the log, so more commits end with an unknown
 	// outcome for the runner to settle.
 	l := &commitlog.Log{JS: js, Scope: scope, Timeout: 300 * time.Millisecond, Retries: 2}
+	eng.Loader = ruledata.Loader{Log: l, Collections: map[string]string{"Post": "posts"}}
 	api := &API{Log: l, Store: st, Rules: eng, Types: types, Source: "//flyerbase/projects/acme/envs/dev/databases/default"}
 	alice := Principal{AuthType: event.AuthUser, ID: "alice"}
 

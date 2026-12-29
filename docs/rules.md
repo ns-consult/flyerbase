@@ -295,10 +295,20 @@ new action. It needs no server and changes nothing.
 ## Entities
 
 Callers send references, not Cedar. The engine loads each entity through a
-`Loader`, which in production reads the projection: `flyerbase-rules -pg URL
--entities Event=events,Approval=approvals` (the env chart sets both from
-`data.types`). Without `-pg` nothing loads, so rules about related documents,
-such as an approval's event, deny. It then
+`Loader`, which in production reads the commit log: `flyerbase-rules -nats URL
+-project shop -env prod -entities Event=events,Approval=approvals` (the env chart
+sets them, the pairs from `data.types`; a sharded database also needs `-shards`).
+Without `-entities` nothing loads, so rules about related documents, such as an
+approval's event, deny.
+
+A document that a rule looks up is as it was committed last. The engine asks the
+leader of the log's stream and not the projection, which follows the log and can be
+behind. So a role that you take away is gone for the next request, and a child can be
+created right after its parent. If the log doesn't answer within 1.5 seconds, nothing
+is decided: the rules service answers 503, and so do the Data API and the listeners
+that asked it. It never falls back to older data.
+
+The engine then
 shapes the raw document with the schema: a string becomes an entity reference
 where the schema says `User`, an RFC 3339 string becomes a `datetime`, and fields
 the schema doesn't declare are dropped. It follows references breadth first, up
@@ -533,8 +543,12 @@ with `hack/rules-diff.sh origin/main`.
 ## Performance
 
 `BenchmarkEvaluate` measures a cross-document rule (Task to Project) with three
-entities loaded from memory. On a 4 vCPU VM it takes 17 µs. Real latency will be
-dominated by the projection loader.
+entities loaded from memory. On a 4 vCPU VM it takes 17 µs. Real latency is
+dominated by the documents that rules look up. `BenchmarkLoad` in `internal/ruledata`
+measures one lookup with NATS and Postgres on the same machine: 0.14 ms from the commit
+log, and 0.05 ms from the projection, where rules read before. In a cluster, add one
+round trip to the stream's leader for each document looked up. A page of query results
+is decided at once, and a document that several of its rules need is read once.
 
 ### Watch live policy decisions
 

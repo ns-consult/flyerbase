@@ -155,11 +155,12 @@ var (
 // about how long a hibernated database takes to start.
 const RetryAfter = 15
 
-// Unavailable reports whether err means the projection database can't be
-// reached at all, as opposed to a failing query.
+// Unavailable reports whether err means the projection database, or a
+// document that the rules need, can't be reached at all, as opposed to a
+// failing query.
 func Unavailable(err error) bool {
 	var ce *pgconn.ConnectError
-	return errors.Is(err, ErrUnavailable) || errors.As(err, &ce) || errors.Is(err, syscall.ECONNREFUSED)
+	return errors.Is(err, ErrUnavailable) || errors.Is(err, rules.ErrUnavailable) || errors.As(err, &ce) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
 // Doc is a document as the API returns it.
@@ -588,10 +589,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 			rctx = map[string]any{}
 		}
 		rctx["approval"] = c.ApprovalID
-		// The rules read the approval from the projection, which can lag
-		// the log: a function reacting to approval.v1.granted writes within
-		// milliseconds of it. Wait for the approval to be projected so a
-		// real approval is never denied as missing.
+		// A rules service from before ruledata.Loader reads the approval
+		// from the projection, which can lag the log: a function reacting to
+		// approval.v1.granted writes within milliseconds of it. Wait for the
+		// approval to be projected so a real approval is never denied as
+		// missing while the services are being upgraded.
 		if err := a.awaitApproval(ctx, c.ApprovalID); err != nil {
 			return prepared{}, err
 		}

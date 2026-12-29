@@ -14,6 +14,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/ruledata"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -60,7 +61,7 @@ func setupShardedPaused(t *testing.T) (fixture, func()) {
 		t.Fatal(err)
 	}
 	eng := rules.New(rs)
-	eng.Loader = projection.RulesLoader{Store: st, Collections: map[string]string{"Post": "posts"}}
+	eng.Loader = ruledata.Loader{Shards: logs, Collections: map[string]string{"Post": "posts"}}
 	api := &dataapi.API{Log: &commitlog.Log{JS: js, Scope: scope}, Shards: logs, Store: st, Rules: eng,
 		Types: map[string]string{"posts": "Post"}, Source: "//flyerbase/test", TrustPayloadHeader: true, AllowUnindexed: true}
 	data := httptest.NewServer(api.Handler())

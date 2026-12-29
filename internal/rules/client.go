@@ -132,6 +132,9 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 		return fmt.Errorf("%w: %s", ErrBadInput, bytes.TrimSpace(msg))
 	}
+	if res.StatusCode == http.StatusServiceUnavailable {
+		return fmt.Errorf("rules service: %w", ErrUnavailable)
+	}
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("rules service: %s", res.Status)
 	}
