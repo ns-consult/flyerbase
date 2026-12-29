@@ -34,6 +34,20 @@ func (t Template) key() string {
 
 func (t Template) recursive() bool { return len(t) > 0 && t[len(t)-1].Recursive }
 
+// hasRecursive reports whether any segment of t is a recursive wildcard.
+func (t Template) hasRecursive() bool { return t.recursives() > 0 }
+
+// recursives counts the recursive wildcards.
+func (t Template) recursives() int {
+	n := 0
+	for _, s := range t {
+		if s.Recursive {
+			n++
+		}
+	}
+	return n
+}
+
 // literals counts literal segments, for picking the most specific template.
 func (t Template) literals() int {
 	n := 0
@@ -109,8 +123,8 @@ type constraint struct {
 // covers reports whether every document of type template b that also
 // matches a can be identified by constraints on b's wildcards. It returns
 // false when the two never overlap or when the overlap cannot be stated.
-// A recursive wildcard in a matches zero or more of b's segments; one in b
-// can only be covered by a trailing one in a.
+// A recursive wildcard in a matches zero or more of b's segments (including
+// a recursive wildcard in b).
 func covers(a, b Template) ([]constraint, bool) {
 	if len(a) == 0 {
 		return nil, len(b) == 0
@@ -121,9 +135,6 @@ func covers(a, b Template) ([]constraint, bool) {
 			return nil, true
 		}
 		for n := 0; n <= len(b); n++ {
-			if n > 0 && b[n-1].Recursive {
-				return nil, false
-			}
 			if cs, ok := covers(a[1:], b[n:]); ok {
 				return cs, true
 			}
@@ -151,6 +162,59 @@ func covers(a, b Template) ([]constraint, bool) {
 		cs = append([]constraint{*c}, cs...)
 	}
 	return cs, true
+}
+
+// overlaps reports whether there exists at least one non-empty even-length
+// document path that matches both templates a and b.
+func overlaps(a, b Template) bool {
+	type state struct {
+		i, j     int
+		parity   int
+		nonEmpty bool
+	}
+	seen := map[state]bool{}
+	var dfs func(state) bool
+	dfs = func(st state) bool {
+		if seen[st] {
+			return false
+		}
+		seen[st] = true
+		if st.i == len(a) && st.j == len(b) {
+			return st.parity == 0 && st.nonEmpty
+		}
+		if st.i < len(a) && a[st.i].Recursive {
+			if dfs(state{st.i + 1, st.j, st.parity, st.nonEmpty}) {
+				return true
+			}
+			if st.j < len(b) && b[st.j].Recursive {
+				if dfs(state{st.i, st.j + 1, st.parity, st.nonEmpty}) {
+					return true
+				}
+				return dfs(state{st.i, st.j, 1 - st.parity, true})
+			}
+			if st.j < len(b) {
+				return dfs(state{st.i, st.j + 1, 1 - st.parity, true})
+			}
+			return false
+		}
+		if st.j < len(b) && b[st.j].Recursive {
+			if dfs(state{st.i, st.j + 1, st.parity, st.nonEmpty}) {
+				return true
+			}
+			if st.i < len(a) {
+				return dfs(state{st.i + 1, st.j, 1 - st.parity, true})
+			}
+			return false
+		}
+		if st.i < len(a) && st.j < len(b) {
+			if a[st.i].Lit != "" && b[st.j].Lit != "" && a[st.i].Lit != b[st.j].Lit {
+				return false
+			}
+			return dfs(state{st.i + 1, st.j + 1, 1 - st.parity, true})
+		}
+		return false
+	}
+	return dfs(state{})
 }
 
 // typeName derives a Cedar entity type name from a template:

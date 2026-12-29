@@ -141,6 +141,7 @@ type translator struct {
 	cur          *entityType
 	depth        int
 	untranslated int
+	usesMatches  bool
 }
 
 type bail struct{ msg string }
@@ -168,18 +169,11 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 	if len(t.rules) == 0 {
 		return nil, fmt.Errorf("no allow statements for cloud.firestore found")
 	}
-	// Types: one per match template, plus catch-alls for recursive ones. A
-	// recursive wildcard before the end (collection group rules) types the
-	// documents it matches with zero segments.
+	// Types: one per match template, including leading and trailing recursive
+	// wildcards so a rule such as /{path=**}/items/{item} covers every depth.
 	for _, r := range t.rules {
-		var tm Template
-		for i, s := range r.tmpl {
-			if !s.Recursive || i == len(r.tmpl)-1 {
-				tm = append(tm, s)
-			}
-		}
-		if len(tm) > 0 {
-			t.typeFor(tm)
+		if len(r.tmpl) > 0 {
+			t.typeFor(r.tmpl)
 		}
 	}
 
@@ -189,7 +183,12 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 		static[k] = v
 	}
 	t.infer = true
-	t.emitAll()
+	for known := 0; known < len(t.types); {
+		// A document that get() finds can be of a new type, whose fields the
+		// rules before it haven't seen.
+		known = len(t.types)
+		t.emitAll()
+	}
 	for _, et := range t.types {
 		et.Fields.settle()
 	}
@@ -366,8 +365,16 @@ func (t *translator) emitAll() string {
 		emitted, covered := 0, 0
 		for _, et := range t.sortedTypes() {
 			cs, ok := covers(r.tmpl, et.Tmpl)
+			needMatch := false
+			if ok && len(cs) > 0 && r.tmpl.recursives() > 1 {
+				// The constraints are of one way to split the path; there can be more.
+				cs, ok = nil, false
+			}
 			if !ok {
-				continue
+				if !overlaps(r.tmpl, et.Tmpl) {
+					continue
+				}
+				needMatch = true
 			}
 			covered++
 			t.cur = et
@@ -376,6 +383,10 @@ func (t *translator) emitAll() string {
 				cond = t.cond(a.Cond, &env{sc: r.sc}, false)
 			}
 			var guards []string
+			if needMatch {
+				t.usesMatches = true
+				guards = append(guards, "context has matches", "context.matches.contains("+cedarString(r.tmpl.key())+")")
+			}
 			for _, c := range cs {
 				t.params[c.Var] = true
 				p := attr("context.params", c.Var)
@@ -1600,7 +1611,7 @@ func (t *translator) lookupFor(parts []LookupPart, after bool) *lookup {
 	// The most specific non-recursive template that fits.
 	var best *entityType
 	for _, et := range t.sortedTypes() {
-		if et.Tmpl.recursive() || len(et.Tmpl) != len(parts) {
+		if et.Tmpl.hasRecursive() || len(et.Tmpl) != len(parts) {
 			continue
 		}
 		ok := true
