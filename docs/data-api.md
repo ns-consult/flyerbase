@@ -434,8 +434,10 @@ It says how many documents it wrote and how many it left alone: `1197 written, 0
 - **Many at a time.** Up to 500 documents go to the API in [one
   request](#batches-and-transactions), while the file is read, so it can be larger than your computer's
   memory. If a document is in the file twice, the later line counts, or the first one with
-  `-only-new`. On a database with several shards, the API refuses a request whose documents
-  are on more than one of them, so `load` stops there.
+  `-only-new`. On a database with several shards, give `-shards N` with how many
+  [shards](scaling.md) it has: each request then has documents of one shard only, as many as
+  fit. Without it, `N` is 1, and the API refuses a request whose documents are on more than
+  one shard. `N` is a power of two from 1 to 1024.
 - **What is there already** is replaced. With `-only-new` it stays as it is and counts as
   skipped, also if somebody else makes it meanwhile. A document that was deleted isn't there.
 - **To look first.** `-dry-run` writes nothing and asks nobody, so it needs neither an
@@ -449,7 +451,10 @@ It says how many documents it wrote and how many it left alone: `1197 written, 0
   `load` begins there. If a line isn't a document, that is the line. If the rules don't
   allow one of the documents in a request, none of them is written, and the line is that of
   the first. If the connection breaks off before an answer, some documents from there on
-  `may be written`. Loading them again does no harm.
+  `may be written`. Loading them again does no harm. With several shards, some later lines
+  may already be written, and the error says so. If `-shards` isn't the database's number,
+  the API refuses a request whose documents are on several shards, and the error names
+  `-shards`.
 
 ### Watching from a terminal
 
