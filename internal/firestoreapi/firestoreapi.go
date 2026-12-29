@@ -27,6 +27,9 @@ type Config struct {
 	// Emulator accepts the Firebase emulators' credentials. Never set it
 	// on a server reachable from a network.
 	Emulator bool
+	// OwnerToken, with Emulator, is the token that "Bearer owner" is sent on
+	// as; empty means an unsigned one of a user with the admin role.
+	OwnerToken string
 	// Database is the id of the Firestore database served, which requests
 	// must name; empty means DefaultDatabase.
 	Database string
@@ -58,7 +61,7 @@ func New(cfg Config) *Server {
 	if rt == "" {
 		rt = cfg.Flyerbase
 	}
-	return &Server{s: newServer(&fbClient{base: cfg.Flyerbase, rt: rt, http: hc, emulator: cfg.Emulator}, cfg.Database, cfg.Txns), cfg: cfg}
+	return &Server{s: newServer(&fbClient{base: cfg.Flyerbase, rt: rt, http: hc, emulator: cfg.Emulator, ownerToken: cfg.OwnerToken}, cfg.Database, cfg.Txns), cfg: cfg}
 }
 
 // Register adds the Firestore service to a gRPC server.
