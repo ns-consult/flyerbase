@@ -40,12 +40,11 @@ forwards() {
     for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$p/healthz" && break; sleep 1; done
   done
 }
-# restore_forwards: what flyerbase log restore and projection rebuild need.
+# restore_forwards: what flyerbase log restore needs.
 restore_forwards() {
   kubectl -n nats port-forward svc/nats 14222:4222 >/dev/null 2>&1 & PIDS+=($!)
   kubectl -n storage port-forward svc/seaweedfs-s3 18333:8333 >/dev/null 2>&1 & PIDS+=($!)
-  kubectl -n $NS port-forward "svc/$PG-rw" 15432:5432 >/dev/null 2>&1 & PIDS+=($!)
-  for p in 14222 18333 15432; do
+  for p in 14222 18333; do
     for _ in $(seq 1 30); do (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null && break; sleep 1; done
   done
 }
@@ -223,8 +222,22 @@ done
 echo "restored after ${SECONDS}s: $DONE"
 while read -r d n; do kubectl -n $NS scale "deploy/$d" --replicas="$n" >/dev/null; done <<<"$REPLICAS"
 wait_ready
-PGURL=$(kubectl -n $NS get secret "$PG-app" -o json | jq -r '.data | "postgres://\(.username|@base64d):\(.password|@base64d|@uri)@127.0.0.1:15432/\(.dbname|@base64d)"')
-"$CLI" projection -nats nats://127.0.0.1:14222 -pg "$PGURL" -project demo -env dev -timeout 5m rebuild -force
+PGURL=$(kubectl -n $NS get secret "$PG-app" -o json | jq -r '.data | "postgres://\(.username|@base64d):\(.password|@base64d|@uri)@127.0.0.1:15432/\(.dbname|@base64d)?sslmode=disable"')
+# A port-forward doesn't outlive a connection that Postgres resets, so each
+# try gets its own.
+REBUILT=
+for try in 1 2 3 4 5; do
+  kubectl -n $NS port-forward "svc/$PG-rw" 15432:5432 >"$ROOT/.dev/pg-forward.log" 2>&1 & PGPID=$!
+  for _ in $(seq 1 30); do grep -q 'Forwarding from' "$ROOT/.dev/pg-forward.log" && break; sleep 1; done
+  "$CLI" projection -nats nats://127.0.0.1:14222 -pg "$PGURL" -project demo -env dev -timeout 2m rebuild -force && REBUILT=1
+  kill $PGPID 2>/dev/null || true
+  wait $PGPID 2>/dev/null || true
+  [ -z "$REBUILT" ] || break
+  echo "rebuild, try $try, failed; the port-forward said:"
+  cat "$ROOT/.dev/pg-forward.log"
+  sleep 5
+done
+[ -n "$REBUILT" ] || fail "the projection was not rebuilt"
 forwards
 check_acked
 echo "every write is back after ${SECONDS}s"
