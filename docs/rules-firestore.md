@@ -57,6 +57,14 @@ and leave the rest to the user. Now the user's plan is applied as well.
 The data service works these lookups out, so the ruleset need not be
 imported again: run a `flyerbase-data` built from this fix or later.
 
+**Import again if you use a leading recursive wildcard such as
+`match /{path=**}/items/{item}`.** Previously, importing such a rule
+created an entity type only for the top-level collection (`items/{item}`)
+and left deeper collections unmatched. Importing those rules again with a
+newer `flyerbase` covers that collection at every depth alongside any other
+matching rules, while rulesets imported before this change keep deciding as
+they did until they are imported again.
+
 ## How Firestore maps to Cedar
 
 | Firestore | Cedar |

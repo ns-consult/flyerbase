@@ -136,6 +136,9 @@ entity Collection;
 		}
 		b.WriteString("  },\n")
 	}
+	if t.usesMatches {
+		b.WriteString("  \"matches\"?: Set<String>,\n")
+	}
 	b.WriteString("  \"updateMask\"?: Set<String>,\n  \"limit\"?: Long,\n  \"search\"?: Bool,\n};\n\n")
 	names := make([]string, len(types))
 	for i, et := range types {
