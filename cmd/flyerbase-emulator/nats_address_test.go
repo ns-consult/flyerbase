@@ -57,10 +57,17 @@ func newNATSAddressEmulator(t *testing.T) *natsAddressEmulator {
 	t.Helper()
 	e := &natsAddressEmulator{t: t, home: t.TempDir(), temp: t.TempDir(), asked: new(atomic.Int32)}
 	e.proxy = "http://" + natsAddressServe(t, "127.0.0.1", func(c net.Conn) {
-		e.asked.Add(1)
+		e.isAsked(c)
 		_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 	})
 	return e
+}
+
+// isAsked counts whoever says something. Another test that looks whether a log is at this port says nothing.
+func (e *natsAddressEmulator) isAsked(c net.Conn) {
+	if n, _ := c.Read(make([]byte, 1)); n > 0 {
+		e.asked.Add(1)
+	}
 }
 
 // natsAddressServe is a server on this computer, for as long as the test runs.
@@ -265,7 +272,7 @@ func natsAddressFiles(t *testing.T, dir string) (files []string) {
 func (e *natsAddressEmulator) refused(addr string) {
 	e.t.Helper()
 	e.refusedWith(addr)
-	e.refusedWith(addr, "-pg", "postgres://u@"+natsAddressServe(e.t, "127.0.0.1", func(net.Conn) { e.asked.Add(1) })+"/x?sslmode=disable")
+	e.refusedWith(addr, "-pg", "postgres://u@"+natsAddressServe(e.t, "127.0.0.1", e.isAsked)+"/x?sslmode=disable")
 }
 
 func (e *natsAddressEmulator) refusedWith(addr string, more ...string) {
@@ -342,7 +349,14 @@ func (e *natsAddressEmulator) usesLog(api, addr, stream string) (before uint64) 
 	}
 	for _, ip := range others {
 		if c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, port), 5*time.Second); err == nil {
+			// Another test's server can have the same port at another address. A log speaks first.
+			_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+			hello := make([]byte, len("INFO "))
+			_, _ = io.ReadFull(c, hello)
 			_ = c.Close()
+			if string(hello) != "INFO " {
+				continue
+			}
 			e.t.Errorf("the log is to be at %s, and nowhere else: %s port %s answers too", addr, ip, port)
 		}
 	}
