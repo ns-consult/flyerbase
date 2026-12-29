@@ -4,13 +4,16 @@
 //
 // The first argument is the app's module, or the folder of its package, and the
 // second the name that it exports the function under. It listens on $PORT (Knative
-// sets it; default 8080) for the events that the dispatcher sends. See
-// README.md, "Run a Firebase function as it is".
+// sets it; default 8080) for the events that the dispatcher sends, or for the
+// calls of Firebase's client SDK if it is an onCall function. See README.md, "Run a
+// Firebase function as it is".
 
+import type { Server } from "node:http";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { decodesParams, functionServer, runnable, type Runnable } from "./run-function.js";
+import { callable, callServer, hideTokens, readCheckedTokens } from "./run-callable.js";
+import { decodesParams, functionServer, runnable } from "./run-function.js";
 
 function stop(message: string, err?: unknown): never {
   console.error(`run-function: ${message}`, ...(err === undefined ? [] : [err]));
@@ -27,6 +30,7 @@ process.env.GCLOUD_PROJECT ||= process.env.GOOGLE_CLOUD_PROJECT || process.env.F
 if (!process.env.GCLOUD_PROJECT) delete process.env.GCLOUD_PROJECT;
 process.env.FUNCTION_TARGET ||= name;
 
+const takeBack = readCheckedTokens();
 let app: Record<string, unknown>;
 let decodes: boolean;
 try {
@@ -42,18 +46,28 @@ const commonJS = app.default as Record<string, unknown> | null | undefined;
 const has = (o: unknown): o is object => (typeof o === "object" || typeof o === "function") && o !== null && Object.hasOwn(o, name);
 if (!has(app) && !has(commonJS)) stop(`the module ${modulePath} doesn't export ${name}`);
 
-let run: Runnable;
+const exported = has(app) ? app[name] : commonJS![name];
+const call = callable(exported);
+let server: Server;
+let what = "onCall";
 try {
-  run = runnable(name, has(app) ? app[name] : commonJS![name], decodes);
+  if (call) {
+    hideTokens();
+    server = callServer(name, call, process.env);
+  } else {
+    takeBack();
+    const run = runnable(name, exported, decodes);
+    what = run.what;
+    server = functionServer(name, run);
+  }
 } catch (err) {
   stop((err as Error).message);
 }
 
-const server = functionServer(name, run);
 server.on("error", (err) => stop("can't listen:", err));
 server.listen(Number(process.env.PORT || 8080), () => {
   const at = server.address();
-  console.log(`run-function: ${name} (${run.what}) listens on port ${typeof at === "object" && at ? at.port : at}`);
+  console.log(`run-function: ${name} (${what}) listens on port ${typeof at === "object" && at ? at.port : at}`);
 });
 // What the function has begun, it finishes.
 process.once("SIGTERM", () => server.close(() => process.exit(0)));
