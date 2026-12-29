@@ -170,6 +170,37 @@ func TestTailCrash(t *testing.T) {
 	}
 }
 
+// Where a map was that two goroutines used at once is what a chance crash leaves to go by.
+func TestTailCrashWhere(t *testing.T) {
+	const (
+		why   = "fatal error: concurrent map read and map write"
+		maps  = "internal/runtime/maps.fatal({0x1, 0x2})\n\t/usr/local/go/src/runtime/panic.go:1181 +0x18\n"
+		calls = "example.com/m/calc.add(...)\n\t/work/src/calc/add.go:7\nexample.com/m/calc.TestAdd(0xc0001)\n\t/work/src/calc/add_test.go:12 +0x5a\n"
+		third = "testing.tRunner(0xc0001)\n\t/usr/local/go/src/testing/testing.go:2036 +0xf4\n"
+	)
+	for name, c := range map[string]struct{ said, want string }{
+		"in a function of ours": {
+			why + "\n\ngoroutine 7 [running]:\n" + maps + calls + third + "\ngoroutine 8 [select]:\nm.g()\n\t/work/src/calc/other.go:3 +0x1\n",
+			why + " at /work/src/calc/add.go:7, called from /work/src/calc/add_test.go:12",
+		},
+		"three calls at most": {
+			why + "\n\ngoroutine 7 [running]:\n" + maps + calls + calls,
+			why + " at /work/src/calc/add.go:7, called from /work/src/calc/add_test.go:12, called from /work/src/calc/add.go:7",
+		},
+		"only Go's own":   {why + "\n\ngoroutine 7 [running]:\n" + maps + third, why},
+		"no trace":        {why + "\n", why},
+		"another problem": {"fatal error: out of memory\n\ngoroutine 7 [running]:\n" + maps + calls, "fatal error: out of memory"},
+	} {
+		var tl tail
+		for l := range strings.Lines(c.said) {
+			tl.add(l)
+		}
+		if got := tl.why(); got != c.want {
+			t.Errorf("%s: it crashed because of %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 func TestIsTestName(t *testing.T) {
 	for name, want := range map[string]bool{
 		"Test": true, "TestAdd": true, "Test_add": true, "Test1": true, "Testify": false, "Add": false,
