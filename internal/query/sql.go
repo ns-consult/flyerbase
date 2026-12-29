@@ -175,6 +175,12 @@ func Not(p Pred) Pred { return not{p} }
 // Has holds when the field is present (even if null).
 func Has(field string) Pred { return has{field} }
 
+// Number holds when the field is a number.
+func Number(field string) Pred { return number{field, false} }
+
+// Int holds when the field is a whole number that isn't saved as a double.
+func Int(field string) Pred { return number{field, true} }
+
 // Under holds for documents in top-level collection top or in any
 // collection beneath it.
 func Under(top string) Pred { return under(top) }
@@ -201,6 +207,11 @@ type junction struct {
 type not struct{ p Pred }
 
 type has struct{ field string }
+
+type number struct {
+	field string
+	whole bool
+}
 
 type constant bool
 
@@ -456,7 +467,7 @@ func (c cmp) sql(b *builder) (string, error) {
 		}
 		cond := fmt.Sprintf("%s = %d AND %s %s %s", f.rank, r, f.val, op, k.val)
 		if r == 2 && (c.op == OpLt || c.op == OpLe) {
-			cond += " AND " + f.val + " > 'null'::jsonb" // NaN, which no range holds
+			cond += " AND " + f.val + " <> 'null'::jsonb" // NaN, which no range holds
 		}
 		return "(" + cond + ")", nil
 	case OpIn, OpNotIn:
@@ -594,6 +605,24 @@ func (h has) sql(*builder) (string, error) {
 		return "", err
 	}
 	return "(" + x + " IS NOT NULL)", nil
+}
+
+func (n number) sql(*builder) (string, error) {
+	f, err := fieldKeys(n.field)
+	if err != nil {
+		return "", err
+	}
+	if !n.whole {
+		return "(" + f.rank + " = 2)", nil
+	}
+	x, err := fieldExpr(n.field)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`(coalesce(types ->> %[2]s, '') <> 'double' AND
+		CASE WHEN jsonb_typeof(%[1]s) = 'number' THEN %[1]s::numeric = trunc(%[1]s::numeric)
+			AND %[1]s::numeric >= -9223372036854775808 AND %[1]s::numeric < 9223372036854775808 ELSE false END)`,
+		x, textLiteral(typeKey(n.field))), nil
 }
 
 func (c constant) sql(*builder) (string, error) {

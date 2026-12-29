@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
 // Options tune a translation.
@@ -702,6 +704,16 @@ type val struct {
 	// keySet marks a keys() result: keys are unique and sorted, so set
 	// equality is list equality.
 	keySet bool
+	// lookField is a field of a get() document, for numbers the enforcement
+	// point works out.
+	lookField *LookupPart
+	// num is a number in the rules file, an int64 or a rules.Double.
+	num any
+	// calc is how the enforcement point works a number out, if it isn't a
+	// document field, a claim or num.
+	calc []CalcStep
+	// form is Cedar text for a number that a map's get() reads.
+	form *numberForm
 }
 
 func (v *val) describe() string {
@@ -894,8 +906,9 @@ func (t *translator) value(vi ValueInfo) *val {
 		}
 	}
 	for _, p := range vi.Parts {
-		fmt.Fprintf(&key, "%q|%s|%s|%s|%s|%s|%q/", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Sub)
+		fmt.Fprintf(&key, "%q|%s|%s|%s|%s|%s|%s|%t|%q/", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Lookup, p.After, p.Sub)
 	}
+	key.WriteString(calcKey(vi.Calc))
 	d, ok := t.values[key.String()]
 	if !ok {
 		vi.Name = fmt.Sprintf("v%d", len(t.valued))
@@ -904,8 +917,12 @@ func (t *translator) value(vi ValueInfo) *val {
 		t.valued = append(t.valued, d)
 	}
 	t.cur.values[d.Name] = true
-	v := expr("context.values."+d.Name, tString(), []string{"context has values", "context.values has " + d.Name})
-	v.computed = true
+	typ := tString()
+	if d.Kind == "calc" {
+		typ = tNumber()
+	}
+	v := expr("context.values."+d.Name, typ, []string{"context has values", "context.values has " + d.Name})
+	v.computed, v.calc = d.Kind != "calc", d.Calc
 	return v
 }
 
@@ -939,12 +956,9 @@ func (t *translator) val(e Expr, en *env) *val {
 			s := v
 			return &val{k: kExpr, cedar: cedarString(v), t: tString(), str: &s}
 		case int64:
-			return expr(strconv.FormatInt(v, 10), tLong())
+			return numLit(v)
 		case float64:
-			if v == float64(int64(v)) {
-				return expr(strconv.FormatInt(int64(v), 10), tLong())
-			}
-			fail("Cedar has no floating point numbers (%v)", v)
+			return numLit(rules.Double(v))
 		case bool:
 			return expr(strconv.FormatBool(v), tBool())
 		case nil:
@@ -966,6 +980,12 @@ func (t *translator) val(e Expr, en *env) *val {
 				elem = v.t
 			} else if !unify(v.t, elem, t.infer) {
 				fail("list mixes %s and %s", elem, v.t)
+			}
+			if v.t.numeric() {
+				elem = tNumber()
+				f := formOf(v)
+				parts, guards = append(parts, f.parts), appendGuards(guards, f.guards...)
+				continue
 			}
 			parts = append(parts, v.cedar)
 			guards = appendGuards(guards, v.guards...)
@@ -1013,6 +1033,15 @@ func (t *translator) val(e Expr, en *env) *val {
 				d = "-" + d
 			}
 			return &val{k: kExpr, cedar: `duration("` + d + `")`, t: tDuration(), durLit: d}
+		}
+		switch n := v.num.(type) {
+		case int64:
+			return numLit(-n)
+		case rules.Double:
+			return numLit(-n)
+		}
+		if v.t.Kind != "Long" {
+			return t.calculate("neg", v)
 		}
 		return expr("-"+paren(v.cedar), tLong(), v.guards)
 	case *Binary:
@@ -1232,7 +1261,13 @@ func (t *translator) member(x *val, name string) *val {
 			}
 			v.docField = &LookupPart{Field: name, Doc: doc}
 		}
-		if x.docRoot == "lookup" {
+		if x.lookField != nil {
+			d := *x.lookField
+			d.Sub = append(append([]string{}, x.lookField.Sub...), name)
+			v.lookField = &d
+			v.look = x.look
+		} else if x.docRoot == "lookup" && x.look != nil {
+			v.lookField = &LookupPart{Lookup: x.look.Name, Field: name, After: x.look.After}
 			v.look, v.inLook = x.look, name
 		}
 		return v
@@ -1288,6 +1323,13 @@ func (t *translator) compare(x, y *val, op string) *val {
 			return boolPair(nonNull, isNull)
 		}
 	}
+	if y.k == kNull && x.calc != nil && x.t.Kind == "Number" {
+		// What is worked out is never null, and nothing if that fails.
+		if op == "==" {
+			return boolPair("false", and(x.guards...))
+		}
+		return boolPair(and(x.guards...), "false")
+	}
 	if y.k == kNull {
 		var present string
 		var guards []string
@@ -1326,7 +1368,12 @@ func (t *translator) compare(x, y *val, op string) *val {
 	if (x.t.Kind == "Set" && (!x.keySet || !y.keySet)) || x.t.Kind == "Record" {
 		fail("comparing whole lists or maps")
 	}
-	v := expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
+	var v *val
+	if fractional(x, y) {
+		v = compareNumbers(x, y, op)
+	} else {
+		v = expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
+	}
 	if (x.str != nil) != (y.str != nil) {
 		// A field or claim and a text: a null one is no text, so != holds
 		// for it, where a missing one fails.
@@ -1466,7 +1513,7 @@ func (t *translator) unifyPair(x, y *val) {
 		}
 		return
 	}
-	if x.t.String() != y.t.String() {
+	if x.t.String() != y.t.String() && (!x.t.numeric() || !y.t.numeric()) {
 		fail("comparing %s with %s", x.t, y.t)
 	}
 }
@@ -1527,6 +1574,9 @@ func (t *translator) order(x, y *val, op string) *val {
 		unify(x.t, tLong(), true)
 	}
 	t.unifyPair(x, y)
+	if fractional(x, y) {
+		return compareNumbers(x, y, op)
+	}
 	switch x.t.Kind {
 	case "Long", "datetime", "duration":
 	case "":
@@ -1554,14 +1604,21 @@ func (t *translator) in(x, y *val) *val {
 	if !unify(y.t, tSet(nil), t.infer) {
 		fail("in needs a list, got %s", y.t)
 	}
+	if t.infer && x.t.Kind == "" && y.t.Elem.numeric() {
+		unify(x.t, y.t.Elem, true)
+	}
 	if !unify(y.t.Elem, x.t, t.infer) && !unify(x.t, y.t.Elem, t.infer) {
 		fail("%s in a list of %s", x.t, y.t.Elem)
+	}
+	if x.t.numeric() {
+		f := formOf(x)
+		return expr(y.cedar+".contains("+f.parts+")", tBool(), f.guards, y.guards)
 	}
 	return expr(y.cedar+".contains("+x.cedar+")", tBool(), x.guards, y.guards)
 }
 
 var typeNames = map[string]func() *Type{
-	"string": tString, "int": tLong, "number": tLong, "bool": tBool,
+	"string": tString, "int": tNumber, "float": tNumber, "number": tNumber, "bool": tBool,
 	"timestamp": tDatetime, "duration": tDuration,
 	"list": func() *Type { return tSet(nil) }, "map": tRecord,
 }
@@ -1576,6 +1633,9 @@ func (t *translator) is(x *val, name string) *val {
 	}
 	plain("is", x)
 	want := mk()
+	if want.Kind == "Number" {
+		return t.isNumeric(x, name)
+	}
 	if x.presence != "" {
 		// The enforcement point drops values that don't fit the schema, so
 		// a field of the declared type is present exactly when it is that type.
@@ -1617,7 +1677,12 @@ func (t *translator) arith(x, y *val, op string) *val {
 	if !unify(x.t, tLong(), t.infer) || !unify(y.t, tLong(), t.infer) {
 		fail("arithmetic on %s and %s", x.t, y.t)
 	}
-	return expr("("+x.cedar+" "+op+" "+y.cedar+")", tLong(), x.guards, y.guards)
+	if x.t.Kind != "Long" || y.t.Kind != "Long" {
+		return t.calculate(op, x, y)
+	}
+	v := expr("("+x.cedar+" "+op+" "+y.cedar+")", tLong(), x.guards, y.guards)
+	v.calc = steps(op, x, y)
+	return v
 }
 
 func (t *translator) path(p *PathLit, en *env) *val {
@@ -1805,7 +1870,9 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 		if recv.param != "" {
 			t.paramSizes[recv.param] = true
-			return expr(attr("context.paramSizes", recv.param), tLong(), []string{"context has paramSizes", has("context.paramSizes", recv.param)})
+			v := expr(attr("context.paramSizes", recv.param), tLong(), []string{"context has paramSizes", has("context.paramSizes", recv.param)})
+			v.calc = []CalcStep{{Op: "size", Part: &LookupPart{Param: recv.param}}}
+			return v
 		}
 		if recv.k == kExpr && recv.t.Kind == "Set" {
 			return &val{k: kSize, cedar: recv.cedar, guards: recv.guards}
@@ -1848,7 +1915,19 @@ func (t *translator) call(c *Call, en *env) *val {
 			if !unify(f.t, d.t, t.infer) {
 				fail("get() default is %s, field is %s", d.t, f.t)
 			}
-			return expr("(if "+has(recv.cedar, *args[0].str)+" then "+f.cedar+" else "+d.cedar+")", f.t, recv.guards, d.guards)
+			there := has(recv.cedar, *args[0].str)
+			v := expr("(if "+there+" then "+f.cedar+" else "+d.cedar+")", f.t, recv.guards, d.guards)
+			if f.t.numeric() {
+				v.form = either(there, f, d)
+				if f.docField != nil && f.deep == nil {
+					// A field that is null or no number is there, and not the default.
+					v.guards = appendGuards(appendGuards(v.guards, f.parentGuards...), "(!"+f.presence+" || "+there+")")
+				}
+				if of, or := stepsOf(f), stepsOf(d); len(of) == 1 && or != nil {
+					v.calc = []CalcStep{{Op: "value", Part: of[0].Part, Default: or}}
+				}
+			}
+			return v
 		}
 		fail("map.get() with a computed key")
 	case "matches":
@@ -1899,7 +1978,9 @@ func (t *translator) countOf(v *val, record string) *val {
 		sizes[name] = true
 	}
 	rec := base + "." + record
-	return expr(attr(rec, name), tLong(), guards, []string{base + " has " + record, has(rec, name)})
+	out := expr(attr(rec, name), tLong(), guards, []string{base + " has " + record, has(rec, name)})
+	out.calc = countSteps(v, record)
+	return out
 }
 
 func (t *translator) nsCall(name string, c *Call) *val {
