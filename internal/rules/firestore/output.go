@@ -192,9 +192,12 @@ type TypeInfo struct {
 // ValueInfo is a value that the rules need and Cedar cannot compute, so the
 // enforcement point works it out for each request: context.values.<Name>.
 // Kind "cut" is Parts[0][Start:End], counted in UTF-16 units as Firestore
-// counts; kind "join" is the parts joined; kind "calc" is the number that Calc
-// works out. A part that is missing or not a text leaves the value out, so
-// rules that read it fail closed.
+// counts; kind "join" is the parts joined; kind "trim" is Parts[0] without the
+// blanks at its ends; kind "trimSize" is the UTF-16 length of that trimmed
+// text; kind "match" is whether Parts[0] (trimmed first when Trim is set)
+// matches the whole of Pat; kind "calc" is the number that Calc works out. A
+// part that is missing or not a text leaves the value out, so rules that read
+// it fail closed.
 type ValueInfo struct {
 	Name  string       `json:"name"`
 	Kind  string       `json:"kind"`
@@ -202,13 +205,21 @@ type ValueInfo struct {
 	Start *int         `json:"start,omitempty"`
 	End   *int         `json:"end,omitempty"`
 	Calc  []CalcStep   `json:"calc,omitempty"`
+	Pat   string       `json:"pat,omitempty"`
+	Trim  bool         `json:"trim,omitempty"`
 }
 
 func (v *ValueInfo) cedarType() string {
-	if v.Kind == "calc" {
+	switch v.Kind {
+	case "calc":
 		return numberType
+	case "match":
+		return "Bool"
+	case "trimSize":
+		return "Long"
+	default:
+		return "String"
 	}
-	return "String"
 }
 
 // LookupInfo is a get() or exists() target: context.lookups.<Name>. With
