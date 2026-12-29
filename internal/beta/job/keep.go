@@ -164,6 +164,10 @@ func (k *keeper) pick(ctx context.Context, w want, runs []run) (*line, error) {
 	if k.newest, err = k.green(ctx, runs); err != nil {
 		return nil, err
 	}
+	if k.Newest && k.newest != "" {
+		l, _, err := k.lineOf(ctx, k.newest, w)
+		return &l, err
+	}
 	// What the CI is on stays as it is until it is through: a line on a newer commit
 	// would start all over, and the main branch may move faster than the CI runs.
 	if next := k.heads[nextOf(k.branch)]; next != "" {

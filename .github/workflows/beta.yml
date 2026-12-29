@@ -29,6 +29,10 @@ on:
         description: Only say what it would do
         type: boolean
         default: false
+      newest:
+        description: Build the branch on the newest commit of main that passed, whatever is being tested
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -78,9 +82,18 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PROBLEM: ${{ matrix.problem }}
           DRY: ${{ inputs.dry-run }}
+          NEWEST: ${{ inputs.newest }}
         run: |
-          how=(-wait 5h)
-          [ "$DRY" != true ] || how=(-dry-run)
-          "$RUNNER_TEMP/flyerbase" problems beta -problem "$PROBLEM" -guest "$DESK" \
-            -candidates candidate.yml -markdown "$GITHUB_STEP_SUMMARY" "${how[@]}" ||
-            echo "::warning title=It couldn't do everything::The summary of this run says what."
+          beta() {
+            "$RUNNER_TEMP/flyerbase" problems beta -problem "$PROBLEM" -guest "$DESK" \
+              -candidates candidate.yml -markdown "$GITHUB_STEP_SUMMARY" "$@" ||
+              echo "::warning title=It couldn't do everything::The summary of this run says what."
+          }
+          first=()
+          [ "$NEWEST" != true ] || first=(-newest)
+          if [ "$DRY" = true ]; then
+            beta -dry-run "${first[@]}"
+            exit
+          fi
+          [ "$NEWEST" != true ] || beta -newest
+          beta -wait 5h
