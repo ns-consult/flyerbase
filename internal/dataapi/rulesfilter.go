@@ -105,8 +105,8 @@ func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, grou
 func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll string, limit int) (rulesFilter, error) {
 	var req rules.PlanRequest
 	if a.Firestore != nil {
-		r, err := a.firestorePlan(p, top, coll, limit)
-		if err != nil {
+		r, free, err := a.firestorePlan(p, top, coll, limit)
+		if err != nil || free {
 			return rulesFilter{}, err
 		}
 		req = r
