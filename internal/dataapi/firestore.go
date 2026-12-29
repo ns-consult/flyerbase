@@ -106,8 +106,9 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 // firestorePlan is the plan request for a query on collection coll. If it is
 // free, no match statement covers the collection and p needs none, so there is
 // nothing to ask.
-func (a *API) firestorePlan(p Principal, top, coll string, limit int) (req rules.PlanRequest, free bool, err error) {
-	typ, fctx, err := a.Firestore.ListAs(coll, firestore.Op{UID: fsUID(p), Token: fsToken(p)})
+func (a *API) firestorePlan(ctx context.Context, p Principal, top, coll string, limit int) (req rules.PlanRequest, free bool, err error) {
+	op, readErr := a.listOp(ctx, p)
+	typ, fctx, err := a.Firestore.ListAs(coll, op)
 	if errors.Is(err, firestore.ErrNoMatch) && a.needsNoRule(p) {
 		if len(a.Firestore.CoveredDocuments(coll)) == 0 {
 			return rules.PlanRequest{}, true, nil
@@ -117,13 +118,54 @@ func (a *API) firestorePlan(p Principal, top, coll string, limit int) (req rules
 	if err != nil {
 		return rules.PlanRequest{}, false, fmt.Errorf("%w: no match statement covers %s", ErrDenied, coll)
 	}
+	if err := readErr(); err != nil {
+		return rules.PlanRequest{}, false, err
+	}
 	if limit > 0 { // an aggregation without a limit has none, as request.query.limit
 		fctx["limit"] = limit
 	}
 	return rules.PlanRequest{
 		Subject: a.withShapedToken(p).Ref(), Action: "list", ResourceType: typ, Context: fctx,
 		Parents: []rules.Ref{{Type: "Collection", ID: top}},
+		Unknown: a.unknownLookups(ctx, typ, fctx), Fitted: true,
 	}, false, nil
+}
+
+// listOp is p's list of documents that aren't known yet, for the rules. The
+// function it returns is the error of the first document that couldn't be read.
+func (a *API) listOp(ctx context.Context, p Principal) (firestore.Op, func() error) {
+	var failed error
+	types := map[string]map[string]string{}
+	return firestore.Op{
+		UID: fsUID(p), Token: fsToken(p),
+		Read: func(path string) (map[string]any, error) {
+			dd, err := a.storedDoc(ctx, path)
+			if err != nil && failed == nil {
+				failed = err
+			}
+			types[path] = dd.Types
+			return dd.New, err
+		},
+		ReadTypes: func(path string) map[string]string { return types[path] },
+	}, func() error { return failed }
+}
+
+type checkedKey struct{}
+
+// withEachChecked says that each document that a plan lets through is held
+// against the rules once more.
+func withEachChecked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, checkedKey{}, true)
+}
+
+// unknownLookups names what the rules look up at a path that depends on the
+// document. A plan can't tell what is there, so where nothing looks at the
+// documents again, such as for a count, no filter may come of it.
+func (a *API) unknownLookups(ctx context.Context, typ string, fctx map[string]any) []string {
+	if ctx.Value(checkedKey{}) != nil {
+		return nil
+	}
+	return a.Firestore.UnknownLookups(typ, fctx)
 }
 
 // planCoveredSiblings plans a query on a collection that a workload may use
@@ -137,9 +179,13 @@ func (a *API) planCoveredSiblings(ctx context.Context, pl Planner, p Principal, 
 	for _, path := range paths {
 		id := query.Cmp(query.DocumentID, query.OpEq, path)
 		covered = append(covered, id)
-		typ, fctx, err := a.Firestore.ListDoc(path, firestore.Op{UID: fsUID(p), Token: fsToken(p)})
+		op, readErr := a.listOp(ctx, p)
+		typ, fctx, err := a.Firestore.ListDoc(path, op)
 		if err != nil {
 			continue
+		}
+		if err := readErr(); err != nil {
+			return rulesFilter{}, err
 		}
 		if limit > 0 {
 			fctx["limit"] = limit
@@ -147,6 +193,7 @@ func (a *API) planCoveredSiblings(ctx context.Context, pl Planner, p Principal, 
 		rf, err := planned(ctx, pl, rules.PlanRequest{
 			Subject: a.withShapedToken(p).Ref(), Action: "list", ResourceType: typ, Context: fctx,
 			Parents: []rules.Ref{{Type: "Collection", ID: top}},
+			Unknown: a.unknownLookups(ctx, typ, fctx), Fitted: true,
 		}, coll)
 		if err != nil {
 			if errors.Is(err, ErrDenied) {
