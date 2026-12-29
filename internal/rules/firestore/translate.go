@@ -573,17 +573,43 @@ func (t *translator) atom(e Expr, en *env, neg bool) (out string) {
 	return whole(v, neg)
 }
 
+// resourceThere is true when the stored document is there. A list only
+// ever sees documents that are there, so a list does not ask __keys__:
+// query filters match stored documents, which have no such field.
+const resourceThere = `(action == Action::"list" || resource has __keys__)`
+
 // whole is a boolean value with its guards, negated if neg. A value with
 // its own negated form (neg) carries its guards inside both forms.
+// Looking into a missing resource is an error, so both sides are a no.
 func whole(v *val, neg bool) string {
+	var out string
 	if neg && v.neg != "" {
-		return paren(v.neg)
+		out = paren(v.neg)
+	} else {
+		body := v.cedar
+		if neg {
+			body = "!" + paren(body)
+		}
+		out = paren(and(append(append([]string{}, v.guards...), body)...))
 	}
-	body := v.cedar
-	if neg {
-		body = "!" + paren(body)
+	if v.needsDoc {
+		out = paren(and(resourceThere, out))
 	}
-	return paren(and(append(append([]string{}, v.guards...), body)...))
+	return out
+}
+
+// withNeeds marks v as looking into resource when any of xs does.
+func withNeeds(v *val, xs ...*val) *val {
+	if v == nil {
+		return v
+	}
+	for _, x := range xs {
+		if x != nil && x.needsDoc {
+			v.needsDoc = true
+			return v
+		}
+	}
+	return v
 }
 
 // boolPair is a boolean whose negation is not its plain opposite, as when
@@ -670,6 +696,10 @@ type val struct {
 	formSrc *LookupPart
 	// trimSize is trim().size(), a Long the enforcement point counts.
 	trimSize bool
+	// needsDoc is set when the value looks into resource: resource.data,
+	// resource.id, or a field of them. A missing document makes that an
+	// error, so the condition is a no even under !.
+	needsDoc bool
 }
 
 func (v *val) describe() string {
@@ -992,7 +1022,7 @@ func (t *translator) val(e Expr, en *env) *val {
 		if !ok1 || !ok2 {
 			fail("a range with a computed start or end")
 		}
-		return t.value(ValueInfo{Kind: "cut", Parts: []LookupPart{*src}, Start: lo, End: hi})
+		return withNeeds(t.value(ValueInfo{Kind: "cut", Parts: []LookupPart{*src}, Start: lo, End: hi}), base)
 	case *MapLit:
 		fail("map literals are not translated")
 	case *Member:
@@ -1131,7 +1161,8 @@ func (t *translator) docRoot(which string) *val {
 	switch which {
 	case "resource":
 		return &val{k: kExpr, cedar: "resource", t: t.cur.Fields, docRoot: which,
-			keys: "resource.__keys__", keysGuards: []string{"resource has __keys__"}}
+			keys: "resource.__keys__", keysGuards: []string{"resource has __keys__"},
+			needsDoc: true}
 	case "next":
 		return &val{k: kExpr, cedar: "resource.__next__", t: t.cur.Fields, docRoot: which,
 			guards: []string{"resource has __next__"}, keys: "resource.__next__.__keys__",
@@ -1183,6 +1214,7 @@ func (t *translator) member(x *val, name string) *val {
 			t.params["__id__"] = true
 			v := expr("context.params.__id__", tString(), []string{"context has params", "context.params has __id__"})
 			v.param = "__id__"
+			v.needsDoc = x.k == kResource
 			return v
 		}
 		fail("resource.%s is not translated", name)
@@ -1245,6 +1277,7 @@ func (t *translator) member(x *val, name string) *val {
 			v.lookField = &LookupPart{Lookup: x.look.Name, Field: name, After: x.look.After}
 			v.look = x.look
 		}
+		v.needsDoc = x.needsDoc
 		return v
 	}
 	fail("%s.%s is not translated", x.describe(), name)
@@ -1252,6 +1285,10 @@ func (t *translator) member(x *val, name string) *val {
 }
 
 func (t *translator) compare(x, y *val, op string) *val {
+	return withNeeds(t.compareValue(x, y, op), x, y)
+}
+
+func (t *translator) compareValue(x, y *val, op string) *val {
 	if x.computed || y.computed {
 		o := y
 		if y.computed {
@@ -1309,8 +1346,16 @@ func (t *translator) compare(x, y *val, op string) *val {
 			present = "false"
 		case x.k == kAuth:
 			present = "principal is User"
-		case x.k == kResource || x.docRoot == "resource":
-			present = `!(action == Action::"create")`
+		case x.k == kResource:
+			// On get of a missing document and on create, resource is null.
+			present = resourceThere
+		case x.docRoot == "resource":
+			// resource.data is a map when the document is there, never null.
+			// When it is missing, looking into resource is an error.
+			if op == "==" {
+				return boolPair("false", resourceThere)
+			}
+			return boolPair(resourceThere, "false")
 		case x.k == kReqResource || x.docRoot == "next":
 			present = "resource has __next__"
 		case x.k == kGet:
@@ -1519,6 +1564,10 @@ func (t *translator) sizeCmp(x, y *val, op string) *val {
 }
 
 func (t *translator) order(x, y *val, op string) *val {
+	return withNeeds(t.orderValue(x, y, op), x, y)
+}
+
+func (t *translator) orderValue(x, y *val, op string) *val {
 	if x.k == kSize || y.k == kSize {
 		return t.sizeCmp(x, y, op)
 	}
@@ -1543,6 +1592,10 @@ func (t *translator) order(x, y *val, op string) *val {
 }
 
 func (t *translator) in(x, y *val) *val {
+	return withNeeds(t.inValue(x, y), x, y)
+}
+
+func (t *translator) inValue(x, y *val) *val {
 	plain("in", x, y)
 	if y.k != kExpr {
 		fail("in %s", y.describe())
@@ -1573,6 +1626,10 @@ var typeNames = map[string]func() *Type{
 }
 
 func (t *translator) is(x *val, name string) *val {
+	return withNeeds(t.isValue(x, name), x)
+}
+
+func (t *translator) isValue(x *val, name string) *val {
 	mk, ok := typeNames[name]
 	if !ok {
 		fail("type %s is not translated", name)
@@ -1793,11 +1850,11 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 		switch m.Name {
 		case "hasAny":
-			return expr(recv.cedar+".containsAny("+a.cedar+")", tBool(), recv.guards, a.guards)
+			return withNeeds(expr(recv.cedar+".containsAny("+a.cedar+")", tBool(), recv.guards, a.guards), recv, a)
 		case "hasAll":
-			return expr(recv.cedar+".containsAll("+a.cedar+")", tBool(), recv.guards, a.guards)
+			return withNeeds(expr(recv.cedar+".containsAll("+a.cedar+")", tBool(), recv.guards, a.guards), recv, a)
 		}
-		return expr(a.cedar+".containsAll("+recv.cedar+")", tBool(), recv.guards, a.guards)
+		return withNeeds(expr(a.cedar+".containsAll("+recv.cedar+")", tBool(), recv.guards, a.guards), recv, a)
 	case "trim":
 		if len(args) != 0 {
 			fail("trim() takes no arguments")
@@ -1811,17 +1868,17 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 		v := t.value(ValueInfo{Kind: "trim", Parts: []LookupPart{*src}})
 		v.formSrc = src
-		return v
+		return withNeeds(v, recv)
 	case "size":
 		if recv.trimmed {
 			src := recv.formSource()
 			if src == nil {
 				fail("size() of trim() of %s", recv.describe())
 			}
-			return t.value(ValueInfo{Kind: "trimSize", Parts: []LookupPart{*src}})
+			return withNeeds(t.value(ValueInfo{Kind: "trimSize", Parts: []LookupPart{*src}}), recv)
 		}
 		if recv.docField != nil || recv.docRoot == "resource" || recv.docRoot == "next" {
-			return t.sizeOf(recv)
+			return withNeeds(t.sizeOf(recv), recv)
 		}
 		if recv.param != "" {
 			t.paramSizes[recv.param] = true
@@ -1839,7 +1896,7 @@ func (t *translator) call(c *Call, en *env) *val {
 		if recv.keys != "" {
 			v := expr(recv.keys, tSet(tString()), recv.guards, recv.keysGuards)
 			v.keySet = true
-			return v
+			return withNeeds(v, recv)
 		}
 		fail("keys() of a nested map")
 	case "diff":
@@ -1866,7 +1923,7 @@ func (t *translator) call(c *Call, en *env) *val {
 			if !unify(f.t, d.t, t.infer) {
 				fail("get() default is %s, field is %s", d.t, f.t)
 			}
-			return expr("(if "+has(recv.cedar, *args[0].str)+" then "+f.cedar+" else "+d.cedar+")", f.t, recv.guards, d.guards)
+			return withNeeds(expr("(if "+has(recv.cedar, *args[0].str)+" then "+f.cedar+" else "+d.cedar+")", f.t, recv.guards, d.guards), recv, d)
 		}
 		fail("map.get() with a computed key")
 	case "matches":
@@ -1888,7 +1945,7 @@ func (t *translator) call(c *Call, en *env) *val {
 				for i, p := range pats {
 					alts[i] = recv.cedar + " like " + p
 				}
-				return expr(paren(strings.Join(alts, " || ")), tBool(), recv.guards)
+				return withNeeds(expr(paren(strings.Join(alts, " || ")), tBool(), recv.guards), recv)
 			}
 		}
 		src := recv.formSource()
@@ -1900,7 +1957,7 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 		mv := t.value(ValueInfo{Kind: "match", Parts: []LookupPart{*src}, Pat: pat, Trim: recv.trimmed})
 		g := and(mv.guards...)
-		return boolPair(and(g, mv.cedar), and(g, "!"+mv.cedar))
+		return withNeeds(boolPair(and(g, mv.cedar), and(g, "!"+mv.cedar)), recv)
 	}
 	fail("method %s() is not translated", m.Name)
 	return nil
