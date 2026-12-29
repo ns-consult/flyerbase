@@ -10,6 +10,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 )
 
 // Planner partially evaluates the rules for a query. *rules.Engine and
@@ -105,9 +106,15 @@ func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, grou
 func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll string, limit int) (rulesFilter, error) {
 	var req rules.PlanRequest
 	if a.Firestore != nil {
-		r, err := a.firestorePlan(p, top, coll, limit)
+		r, free, err := a.firestorePlan(p, top, coll, limit)
 		if err != nil {
+			if errors.Is(err, firestore.ErrNoMatch) && a.needsNoRule(p) {
+				return a.planCoveredSiblings(ctx, pl, p, top, coll, limit)
+			}
 			return rulesFilter{}, err
+		}
+		if free {
+			return rulesFilter{}, nil
 		}
 		req = r
 	} else {
