@@ -152,6 +152,7 @@ type translator struct {
 	depth        int
 	untranslated int
 	usesMatches  bool
+	usesDiff     bool
 	// intoDoc tells whether the value that is translated looks into resource
 	// (resource.data or resource.id), however deep inside it.
 	intoDoc bool
@@ -2107,15 +2108,11 @@ func (t *translator) call(c *Call, en *env) *val {
 			return &val{k: kDiff}
 		}
 		fail("diff() other than request.resource.data.diff(resource.data)")
-	case "affectedKeys", "changedKeys":
-		if recv.k == kDiff {
-			if m.Name == "changedKeys" {
-				t.issue(c.L, SevApprox, "changedKeys() read as affectedKeys(): added and removed keys count as changed")
-			}
-			return expr("context.updateMask", tSet(tString()), []string{"context has updateMask"})
+	case "affectedKeys", "addedKeys", "removedKeys", "changedKeys", "unchangedKeys":
+		if recv.k == kDiff && len(args) == 0 {
+			t.usesDiff = true
+			return expr("context.diff."+m.Name, tSet(tString()), []string{"context has diff"})
 		}
-	case "addedKeys", "removedKeys", "unchangedKeys":
-		fail("%s() is not translated: the enforcement point only reports the affected keys", m.Name)
 	case "get":
 		if len(args) == 2 && args[0].str != nil && recv.k == kExpr {
 			f := t.member(recv, *args[0].str)

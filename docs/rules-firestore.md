@@ -80,7 +80,7 @@ they did until they are imported again.
 | `resource.id` | `context.params.__id__` |
 | `resource == null`, `resource != null` | `resource` is null on create and on get of a document that is not there (`resource has __keys__` is the stored document). A list only sees documents that are there. Looking into a null `resource` (`resource.data`, `resource.id`, fields, `in`, `keys()`, `size()`) is an error and a no, even under `!`; a true `\|\|` sibling still allows |
 | `data.keys().hasOnly([...])` | `[...].containsAll(resource.__next__.__keys__)` |
-| `diff(resource.data).affectedKeys()` | `context.updateMask` |
+| `diff(resource.data).affectedKeys()`, `addedKeys()`, `removedKeys()`, `changedKeys()`, `unchangedKeys()` | `context.diff.affectedKeys` (and `addedKeys`, `removedKeys`, `changedKeys`, `unchangedKeys`): top-level fields partitioned by comparing the stored and proposed documents' actual values after merges and transforms (map key order is ignored, list order matters, `1` equals `1.0`, integers past `2^53` stay exact, and a timestamp differs from a plain text). Native Cedar rules and previously imported rulesets still receive the write's named fields in `context.updateMask` |
 | `get(/databases/$(database)/documents/users/$(uid)).data.role` | `context.lookups.r0.role` |
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
 | `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
@@ -309,8 +309,6 @@ These become false and are listed in the report:
   parts are joined.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
-- `addedKeys()`, `removedKeys()` and `unchangedKeys()`. `changedKeys()` is
-  read as `affectedKeys()` and reported as approximate.
 - `request.path`, `resource.__name__`, `request.query.orderBy`, map and list
   equality, math, hashing and `latlng` functions.
 - `service firebase.storage` (Storage rules are a separate ruleset).
