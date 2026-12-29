@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,9 +18,9 @@ import (
 // values as stored in documents (entity references as their id).
 //
 // Op is one of the Data API's query operators ("==", "!=", "<", "<=", ">",
-// ">=", "array-contains", "array-contains-any"), "has", "number" (the field is a number), "int" (it
-// is a whole one that isn't saved as a double) or "type" (it is a "string", "bool", "list" or "map", as
-// Value says).
+// ">=", "in", "array-contains", "array-contains-any"), "has", "number" (the field is a number), "int" (it
+// is a whole one that isn't saved as a double) or "type" (it is a "string", "number", "bool", "list" or
+// "map", as Value says).
 type Filter struct {
 	And   []Filter `json:"and,omitempty"`
 	Or    []Filter `json:"or,omitempty"`
@@ -37,54 +38,70 @@ func untranslatable(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", errUntranslatable, fmt.Sprintf(format, a...))
 }
 
-// docShape is what filters know of the resource's fields.
-type docShape struct {
-	fields resolved.RecordType
-	fitted bool // PlanRequest.Fitted
-}
-
-// typeOf is what Value a Filter with the Op "type" has for a schema's type, "" if
-// none tells it. A time is saved as a text.
-func typeOf(t resolved.IsType) string {
-	switch t.(type) {
-	case resolved.StringType, resolved.ExtensionType:
-		return "string"
-	case resolved.BoolType:
-		return "bool"
-	case resolved.SetType:
-		return "list"
-	case resolved.RecordType:
-		return "map"
-	}
-	return ""
-}
-
 // filterOf translates a residual policy's conditions into a Filter, using
 // the schema shape of the resource type to tell document fields from
 // references to other entities.
-func filterOf(p *xast.Policy, shape docShape) (Filter, error) {
+//
+// A permit may lose a side of an || that can't be translated: the filter is
+// then narrower than the policy, and lost says why. A forbid may not.
+func filterOf(p *xast.Policy, shape docShape) (f Filter, lost, err error) {
 	if _, ok := p.Resource.(xast.ScopeTypeAll); !ok {
-		return Filter{}, untranslatable("the policy scopes the resource to specific entities")
+		return Filter{}, nil, untranslatable("the policy scopes the resource to specific entities")
 	}
-	var all []Filter
+	all := constFilter(true)
 	for _, c := range p.Conditions {
-		f, err := filterNode(c.Body, shape)
+		var f Filter
+		var l, err error
+		if c.Condition == xast.ConditionWhen && p.Effect == xast.EffectPermit {
+			f, l, err = narrowed(c.Body, shape)
+		} else {
+			f, err = filterNode(c.Body, shape)
+		}
 		if err != nil {
-			return Filter{}, err
+			return Filter{}, nil, err
 		}
 		if c.Condition == xast.ConditionUnless {
-			f = Filter{Not: &f}
+			f = notFilter(f)
 		}
-		all = append(all, f)
+		all, lost = andFilter(all, f), cmp.Or(lost, l)
 	}
-	switch len(all) {
-	case 0:
-		t := true
-		return Filter{Const: &t}, nil
-	case 1:
-		return all[0], nil
+	if c := all.Const; c != nil && lost != nil {
+		if !*c {
+			return Filter{}, nil, lost // nothing is left of it
+		}
+		lost = nil
 	}
-	return Filter{And: all}, nil
+	return all, lost, nil
+}
+
+// narrowed is filterNode, without the sides of an || that can't be translated.
+func narrowed(n xast.IsNode, shape docShape) (f Filter, lost, err error) {
+	f, err = filterNode(n, shape)
+	if err == nil {
+		return f, nil, nil
+	}
+	switch x := n.(type) {
+	case xast.NodeTypeAnd:
+		l, ll, errL := narrowed(x.Left, shape)
+		r, lr, errR := narrowed(x.Right, shape)
+		if err := cmp.Or(errL, errR); err != nil {
+			return Filter{}, nil, err
+		}
+		return andFilter(l, r), cmp.Or(ll, lr), nil
+	case xast.NodeTypeOr:
+		l, ll, errL := narrowed(x.Left, shape)
+		r, lr, errR := narrowed(x.Right, shape)
+		switch {
+		case errL != nil && errR != nil:
+			return Filter{}, nil, errL
+		case errL != nil:
+			return r, errL, nil
+		case errR != nil:
+			return l, errR, nil
+		}
+		return orFilter(l, r), cmp.Or(ll, lr), nil
+	}
+	return Filter{}, nil, err
 }
 
 func filterNode(n xast.IsNode, shape docShape) (Filter, error) {
@@ -103,11 +120,7 @@ func filterNode(n xast.IsNode, shape docShape) (Filter, error) {
 		if err != nil {
 			return Filter{}, err
 		}
-		if _, text := r.Value.(string); text && r.Op == "==" && l.Op == "type" && l.Field == r.Field {
-			// A field that equals a text is one.
-			l = Filter{Field: l.Field, Op: "has"}
-		}
-		return Filter{And: []Filter{l, r}}, nil
+		return andFilter(l, r), nil
 	case xast.NodeTypeOr:
 		if f, ok := numberOrder(x, shape); ok {
 			return f, nil
@@ -120,7 +133,7 @@ func filterNode(n xast.IsNode, shape docShape) (Filter, error) {
 		if err != nil {
 			return Filter{}, err
 		}
-		return Filter{Or: []Filter{l, r}}, nil
+		return orFilter(l, r), nil
 	case xast.NodeTypeNot:
 		if field, ok := numberField(x.Arg, shape, DoubleAttr); ok {
 			return Filter{Field: field, Op: "int"}, nil
@@ -129,8 +142,22 @@ func filterNode(n xast.IsNode, shape docShape) (Filter, error) {
 		if err != nil {
 			return Filter{}, err
 		}
-		return Filter{Not: &a}, nil
+		return notFilter(a), nil
 	case xast.NodeTypeHas:
+		if u, ok := shape.readsUnknown(xast.NodeTypeAccess(x)); ok {
+			if u.Field != "" {
+				return Filter{Field: u.Field, Op: "has"}, nil
+			}
+			return Filter{}, u.cannot()
+		}
+		if isResourceVar(x.Arg) {
+			switch x.Value {
+			case keysAttr:
+				return constFilter(true), nil
+			case nextAttr:
+				return constFilter(false), nil // nothing is proposed
+			}
+		}
 		if field, ok := numberField(x.Arg, shape); ok && x.Value == NumberAttr {
 			return Filter{Field: field, Op: "number"}, nil
 		}
@@ -141,17 +168,21 @@ func filterNode(n xast.IsNode, shape docShape) (Filter, error) {
 		if _, isEnt := t.(resolved.EntityType); isEnt {
 			return Filter{}, untranslatable("%s is another entity; has on it is a cross-document lookup", field)
 		}
+		if field == "" && reserved(string(x.Value)) {
+			return Filter{}, untranslatable("%s isn't a field of the document", x.Value)
+		}
 		if field != "" {
 			field += "."
 		}
+		field += FieldPath(string(x.Value))
 		if r, ok := t.(resolved.RecordType); ok && isNumber(r[x.Value].Type) {
-			return Filter{Field: field + string(x.Value), Op: "number"}, nil
+			return Filter{Field: field, Op: "number"}, nil
 		} else if ok && shape.fitted {
 			if name := typeOf(r[x.Value].Type); name != "" {
-				return Filter{Field: field + string(x.Value), Op: "type", Value: name}, nil
+				return Filter{Field: field, Op: "type", Value: name}, nil
 			}
 		}
-		return Filter{Field: field + string(x.Value), Op: "has"}, nil
+		return Filter{Field: field, Op: "has"}, nil
 	case xast.NodeTypeAccess:
 		field, t, err := fieldPath(x, shape)
 		if err != nil {
@@ -173,7 +204,21 @@ func filterNode(n xast.IsNode, shape docShape) (Filter, error) {
 		return compare(x.Left, x.Right, ">", shape)
 	case xast.NodeTypeGreaterThanOrEqual:
 		return compare(x.Left, x.Right, ">=", shape)
+	case xast.NodeTypeLike:
+		if u, ok := shape.readsUnknown(x.Arg); ok {
+			return likeUnknown(u, x.Value)
+		}
+	case xast.NodeTypeContainsAll:
+		if isKeys(x.Left) {
+			return hasFields(x.Right, andFilter, true)
+		}
 	case xast.NodeTypeContains:
+		if isKeys(x.Left) {
+			return hasFields(xast.NodeTypeSet{Elements: []xast.IsNode{x.Right}}, andFilter, true)
+		}
+		if !isResourcePath(x.Left) {
+			return oneOf(x.Right, x.Left, shape)
+		}
 		field, _, err := fieldPath(x.Left, shape)
 		if err != nil {
 			return Filter{}, err
@@ -184,6 +229,9 @@ func filterNode(n xast.IsNode, shape docShape) (Filter, error) {
 		}
 		return Filter{Field: field, Op: "array-contains", Value: v}, nil
 	case xast.NodeTypeContainsAny:
+		if isKeys(x.Left) {
+			return hasFields(x.Right, orFilter, false)
+		}
 		field, _, err := fieldPath(x.Left, shape)
 		if err != nil {
 			return Filter{}, err
@@ -205,6 +253,9 @@ var flipped = map[string]string{"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">
 func compare(l, r xast.IsNode, op string, shape docShape) (Filter, error) {
 	if !isResourcePath(l) {
 		l, r, op = r, l, flipped[op]
+	}
+	if u, ok := shape.readsUnknown(l); ok {
+		return compareUnknown(u, r, op)
 	}
 	if field, ok := numberField(l, shape, NumberAttr); ok && (op == "==" || op == "!=") {
 		v, err := literal(r)
@@ -325,6 +376,14 @@ func fieldPath(n xast.IsNode, shape docShape) (string, resolved.IsType, error) {
 	if !isResourceVar(n) {
 		return "", nil, untranslatable("the expression does not read the resource's own fields")
 	}
+	if len(segs) > 0 {
+		if name, ok := strings.CutPrefix(segs[0], unknownAttr); ok {
+			return "", nil, shape.unknown[name].cannot()
+		}
+		if reserved(segs[0]) {
+			return "", nil, untranslatable("%s isn't a field of the document", segs[0])
+		}
+	}
 	var t resolved.IsType = shape.fields
 	for i, s := range segs {
 		rec, ok := t.(resolved.RecordType)
@@ -343,7 +402,7 @@ func fieldPath(n xast.IsNode, shape docShape) (string, resolved.IsType, error) {
 		}
 		t = attr.Type
 	}
-	return strings.Join(segs, "."), t, nil
+	return FieldPath(segs...), t, nil
 }
 
 // literal converts a constant to the JSON value documents store.
@@ -397,4 +456,78 @@ func jsonValue(v types.Value) (any, error) {
 		return out, nil
 	}
 	return nil, untranslatable("unsupported constant %T", v)
+}
+
+// What an imported ruleset knows of a document besides its fields: their names,
+// and the document that is proposed.
+const (
+	keysAttr = "__keys__"
+	nextAttr = "__next__"
+)
+
+// reserved tells whether no field of a document can have this name.
+func reserved(name string) bool {
+	return len(name) > 4 && strings.HasPrefix(name, "__") && strings.HasSuffix(name, "__")
+}
+
+func isKeys(n xast.IsNode) bool {
+	a, ok := n.(xast.NodeTypeAccess)
+	return ok && a.Value == keysAttr && isResourceVar(a.Arg)
+}
+
+// hasFields asks for the fields that names has, put together by join. It is none
+// if there are no names.
+func hasFields(names xast.IsNode, join func(l, r Filter) Filter, none bool) (Filter, error) {
+	v, err := literal(names)
+	if err != nil {
+		return Filter{}, err
+	}
+	list, _ := v.([]any)
+	out := constFilter(none)
+	for _, n := range list {
+		name, ok := n.(string)
+		if !ok || name == "" {
+			return Filter{}, untranslatable("%v isn't the name of a field", n)
+		}
+		out = join(out, Filter{Field: FieldPath(name), Op: "has"})
+	}
+	return out, nil
+}
+
+// oneOf is the filter for a field that is one of a list's values.
+func oneOf(field, list xast.IsNode, shape docShape) (Filter, error) {
+	v, err := literal(list)
+	if err != nil {
+		return Filter{}, err
+	}
+	vs, ok := v.([]any)
+	if !ok {
+		return Filter{}, untranslatable("contains needs a set")
+	}
+	out := constFilter(false)
+	if u, ok := shape.readsUnknown(field); ok {
+		for _, v := range vs {
+			s, isText := v.(string)
+			if !isText {
+				return Filter{}, u.cannot()
+			}
+			f, err := compareUnknown(u, xast.NodeValue{Value: types.String(s)}, "==")
+			if err != nil {
+				return Filter{}, err
+			}
+			out = orFilter(out, f)
+		}
+		return out, nil
+	}
+	name, t, err := fieldPath(field, shape)
+	if err != nil {
+		return Filter{}, err
+	}
+	if _, ok := t.(resolved.ExtensionType); ok {
+		return Filter{}, untranslatable("%s is a %s; comparisons on it are not translated", name, t)
+	}
+	if len(vs) == 0 {
+		return out, nil
+	}
+	return Filter{Field: name, Op: "in", Value: vs}, nil
 }

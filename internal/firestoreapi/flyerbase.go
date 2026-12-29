@@ -102,6 +102,14 @@ type fbQuery struct {
 	StartAt         string    `json:"startAt,omitempty"`
 	StartAfter      string    `json:"startAfter,omitempty"`
 	Consistency     string    `json:"consistency,omitempty"`
+	Whole           *fbWhole  `json:"whole,omitempty"`
+}
+
+// fbWhole is what the client asked for, for the rules, when a query is read in
+// pages.
+type fbWhole struct {
+	Limit  int `json:"limit,omitempty"`
+	Offset int `json:"offset,omitempty"`
 }
 
 // comparePaths orders document paths as the Data API orders q's documents.
@@ -132,6 +140,9 @@ type fbQueryResult struct {
 	Documents  []fbDoc `json:"documents"`
 	ReadAt     uint64  `json:"readAt"`
 	NextCursor string  `json:"nextCursor"`
+	// OmittedRules are the list rules that couldn't be asked for the query:
+	// it lacks the documents that only they allow.
+	OmittedRules []string `json:"omittedRules"`
 }
 
 // fbCursor is Flyerbase's query cursor, built here from Firestore cursor values.
@@ -317,6 +328,11 @@ func (c *fbClient) query(ctx context.Context, q fbQuery) (fbQueryResult, error) 
 	q.Consistency = "strong"
 	var res fbQueryResult
 	err := c.read(ctx, func() error { return c.do(ctx, http.MethodPost, "/v1/query", q, &res) })
+	if q.Whole != nil && status.Code(err) == codes.InvalidArgument && strings.Contains(err.Error(), `unknown field "whole"`) {
+		// A Data API from before it, while both are being updated.
+		q.Whole = nil
+		err = c.read(ctx, func() error { return c.do(ctx, http.MethodPost, "/v1/query", q, &res) })
+	}
 	return res, err
 }
 

@@ -463,6 +463,10 @@ jobs:
           for _ in $(seq 60); do nc -z 127.0.0.1 8091 && nc -z 127.0.0.1 8092 && exit 0; sleep 1; done
           cat /tmp/emulator.log; exit 1
       - run: npm test
+      # Queries under an imported ruleset.
+      - run: |
+          PGPASSWORD=pg createdb -h localhost -U postgres list_rules
+          ./list-rules.sh 'postgres://postgres:pg@localhost:5432/list_rules?sslmode=disable'
       - name: Emulator log
         if: failure()
         run: cat /tmp/emulator.log
