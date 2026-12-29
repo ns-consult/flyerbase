@@ -91,7 +91,13 @@ Names with two leading and trailing underscores are reserved in Firestore,
 so `__keys__`, `__next__` and `__id__` never clash with a document field.
 
 Firebase's server SDKs bypass Security Rules, so by default the ruleset
-permits Flyerbase workloads everything (`-no-workloads` turns that off). An
+permits Flyerbase workloads everything (`-no-workloads` turns that off). That
+includes documents that no match statement covers, such as a collection that
+only your server uses: a workload of the project can read, write, query and
+count them, and everybody else is refused. After `-no-workloads` they are
+closed to workloads too. The import writes which of the two it is into
+`paths.json`. A ruleset that was imported before Flyerbase did so still refuses
+workloads there: import your rules again to let your server in. An
 agent acting for a user gets that user's access (`-no-delegated-agents`
 turns that off); the Data API evaluates the user as well, so this never
 widens anything.
