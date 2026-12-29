@@ -102,6 +102,51 @@ securityContext:
 {{- end -}}
 {{- end -}}
 
+{{/* The Secret whose ca.crt signs the database's certificate, or nothing
+where it isn't checked. CloudNativePG writes {cluster}-ca. */}}
+{{- define "fb.pgCASecret" -}}
+{{- if not .Values.postgres.create -}}
+{{ .Values.postgres.tls.caSecret }}
+{{- else if .Values.postgres.tls.verify -}}
+{{ .Release.Name }}-pg-ca
+{{- end -}}
+{{- end -}}
+
+{{/* The database for a container that gets -pg=$(PG_URI), with fb.pgMount
+and fb.pgVolume. */}}
+{{- define "fb.pgEnv" -}}
+- name: PG_URI
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "fb.pgSecret" . }}
+      key: uri
+{{- if include "fb.pgCASecret" . }}
+- name: FLYERBASE_PG_CA_FILE
+  value: /etc/flyerbase/pg-ca/ca.crt
+{{- end }}
+{{- end -}}
+
+{{/* Not a subPath mount, so a new CA reaches the running pods. */}}
+{{- define "fb.pgMount" -}}
+{{- if include "fb.pgCASecret" . }}
+- name: pg-ca
+  mountPath: /etc/flyerbase/pg-ca
+  readOnly: true
+{{- end }}
+{{- end -}}
+
+{{- define "fb.pgVolume" -}}
+{{- with include "fb.pgCASecret" . }}
+- name: pg-ca
+  secret:
+    secretName: {{ . }}
+    # Without the CA's key, which the operator keeps in the same Secret.
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- end }}
+{{- end -}}
+
 {{/* How long the service account token of a worker lives that gets this many
 graceSeconds to finish. The kubelet renews a token when a fifth of its life
 is left, and no more once the pod is told to stop, so that fifth has to

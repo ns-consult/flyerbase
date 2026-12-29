@@ -81,11 +81,7 @@ spec:
             - -sa-token=/var/run/secrets/flyerbase/token
             {{- include "fb.authArgs" . | trim | nindent 12 }}
           env:
-            - name: PG_URI
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "fb.pgSecret" . }}
-                  key: uri
+            {{- include "fb.pgEnv" . | nindent 12 }}
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-vectors") .) | trim | nindent 12 }}
             {{- include "fb.natsEnv" . | trim | nindent 12 }}
           ports:
@@ -99,6 +95,7 @@ spec:
             {{- toYaml .Values.resources | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
           volumeMounts:
+            {{- include "fb.pgMount" . | trim | nindent 12 }}
             - name: specs
               mountPath: /etc/flyerbase/vectors
               readOnly: true
@@ -106,6 +103,7 @@ spec:
               mountPath: /var/run/secrets/flyerbase
               readOnly: true
       volumes:
+        {{- include "fb.pgVolume" . | trim | nindent 8 }}
         - name: specs
           configMap:
             name: {{ .Release.Name }}-vectors
