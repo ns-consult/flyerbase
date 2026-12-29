@@ -40,7 +40,7 @@ func Match(q Query, d Document) bool {
 		}
 	}
 	for _, f := range q.Where {
-		if !matchFilter(f, d) {
+		if !matchFilter(q, f, d) {
 			return false
 		}
 	}
@@ -67,12 +67,12 @@ func Lookup(data map[string]any, field string) (any, bool) {
 	return cur, true
 }
 
-func matchFilter(f Filter, d Document) bool {
+func matchFilter(q Query, f Filter, d Document) bool {
 	switch {
 	case f.Or != nil:
-		return slices.ContainsFunc(f.Or, func(g Filter) bool { return matchFilter(g, d) })
+		return slices.ContainsFunc(f.Or, func(g Filter) bool { return matchFilter(q, g, d) })
 	case f.And != nil:
-		return !slices.ContainsFunc(f.And, func(g Filter) bool { return !matchFilter(g, d) })
+		return !slices.ContainsFunc(f.And, func(g Filter) bool { return !matchFilter(q, g, d) })
 	}
 	var v any = strings.Trim(d.Path, "/")
 	ok := true
@@ -89,7 +89,12 @@ func matchFilter(f Filter, d Document) bool {
 		if !ok || valueRank(v) != valueRank(f.Value) || isNaN(v) || isNaN(f.Value) {
 			return false
 		}
-		c := compareScalar(v, f.Value)
+		var c int
+		if f.Field == DocumentID {
+			c = q.ComparePaths(v.(string), f.Value.(string))
+		} else {
+			c = compareScalar(v, f.Value)
+		}
 		switch f.Op {
 		case OpLt:
 			return c < 0
@@ -256,7 +261,7 @@ func Compare(q Query, a, b Document) (c int, ok bool) {
 			return sign(c), true
 		}
 	}
-	c = strings.Compare(a.Path, b.Path)
+	c = q.ComparePaths(a.Path, b.Path)
 	if q.PathDesc() {
 		c = -c
 	}

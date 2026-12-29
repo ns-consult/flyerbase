@@ -71,7 +71,25 @@ $$;
 CREATE OR REPLACE FUNCTION fb_group(c text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT substring(c from '[^/]*$')
+$$;
+CREATE OR REPLACE FUNCTION fb_path(p text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN strpos(p, '/__id') = 0
+    THEN replace(replace(replace(p, E'\x02', E'\x02\x02'), E'\x01', E'\x02\x01'), '/', E'\x01')
+    ELSE (SELECT string_agg(CASE WHEN n BETWEEN -9223372036854775808 AND 9223372036854775807
+        THEN E'\x01' || lpad((n + 9223372036854775808)::text, 20, '0')
+        ELSE replace(replace(s, E'\x02', E'\x02\x02'), E'\x01', E'\x02\x01') END, E'\x01' ORDER BY i)
+      FROM (SELECT i, s, substring(s from '^__id(0|-?[1-9][0-9]{0,18})__$')::numeric AS n
+        FROM unnest(string_to_array(p, '/')) WITH ORDINALITY AS u(s, i)) t) END
 $$;`
+
+// pathKeySQL is what orders the paths of a query over more than one collection.
+// The paths themselves order one collection.
+const pathKeySQL = `fb_path(path) COLLATE "C"`
+
+// PathPrefixSQL is pathKeySQL cut as OrderPrefix cuts a string, for the
+// automatic indexes, which have to hold any path that there is.
+const PathPrefixSQL = `left(fb_path(path), 256) COLLATE "C"`
 
 // orderPrefixLen is how many characters of a string fb_key keeps.
 const orderPrefixLen = 256
@@ -187,6 +205,7 @@ type has struct{ field string }
 type constant bool
 
 type builder struct {
+	q    Query
 	args []any
 }
 
@@ -497,8 +516,16 @@ func (c cmp) pathSQL(b *builder) (string, error) {
 		if !ok {
 			return "", fmt.Errorf("%w: %s compares with a document path", ErrInvalid, DocumentID)
 		}
-		op := map[string]string{OpEq: "=", OpNe: "<>", OpLt: "<", OpLe: "<=", OpGt: ">", OpGe: ">="}[c.op]
-		return fmt.Sprintf(`(path COLLATE "C" %s %s::text COLLATE "C")`, op, b.arg(s)), nil
+		switch {
+		case c.op == OpEq, c.op == OpNe:
+			if strings.ContainsRune(s, 0) { // no stored path
+				return fmt.Sprintf("(%t)", c.op == OpNe), nil
+			}
+			return fmt.Sprintf(`(path COLLATE "C" %s %s::text COLLATE "C")`, map[string]string{OpEq: "=", OpNe: "<>"}[c.op], b.arg(s)), nil
+		case b.q.inCollection(s):
+			return fmt.Sprintf(`(path COLLATE "C" %s %s::text COLLATE "C")`, c.op, b.arg(s)), nil
+		}
+		return pathRange(b, c.op, s), nil
 	case OpIn, OpNotIn:
 		var ps []string
 		for _, v := range asList(c.value) {
@@ -506,15 +533,36 @@ func (c cmp) pathSQL(b *builder) (string, error) {
 			if !ok {
 				return "", fmt.Errorf("%w: %s compares with document paths", ErrInvalid, DocumentID)
 			}
-			ps = append(ps, s)
+			if !strings.ContainsRune(s, 0) { // else no stored path
+				ps = append(ps, s)
+			}
 		}
-		in := fmt.Sprintf("path = ANY(%s::text[])", b.arg(ps))
+		in := "false"
+		if len(ps) > 0 {
+			in = fmt.Sprintf("path = ANY(%s::text[])", b.arg(ps))
+		}
 		if c.op == OpNotIn {
 			return "(NOT " + in + ")", nil
 		}
 		return "(" + in + ")", nil
 	}
 	return "", fmt.Errorf("%w: %s cannot filter on %s", ErrInvalid, c.op, DocumentID)
+}
+
+// pathRange compares the document path with a bound, segment by segment. The
+// comparison of the cut keys is implied by the other and lets an index narrow
+// the scan.
+func pathRange(b *builder, op, bound string) string {
+	key, between := boundKey(bound)
+	return keyRange(b, op, key, between)
+}
+
+func keyRange(b *builder, op, key string, between bool) string {
+	if between { // nothing is the bound itself, and key comes after it
+		op = map[string]string{OpLt: OpLt, OpLe: OpLt, OpGt: OpGe, OpGe: OpGe}[op]
+	}
+	return fmt.Sprintf(`(%s %s= %s::text COLLATE "C" AND %s %s %s::text COLLATE "C")`,
+		PathPrefixSQL, op[:1], b.arg(OrderPrefix(key)), pathKeySQL, op, b.arg(key))
 }
 
 func (j junction) sql(b *builder) (string, error) {
@@ -592,10 +640,16 @@ type parts struct {
 
 // compileParts compiles a normalized query's conditions and order.
 func compileParts(q Query, extra Pred) (parts, error) {
-	b := &builder{}
+	b := &builder{q: q}
 	where := []string{"NOT deleted"}
-	if !q.IsGroup() {
+	switch {
+	case !q.IsGroup():
 		where = append(where, "collection = "+b.arg(q.Collection))
+	case q.Parent != "":
+		// All that comes after the parent and before whatever comes after the
+		// last of its descendants.
+		key := pathKey(q.Parent)
+		where = append(where, keyRange(b, OpGe, key+"\x01", false), keyRange(b, OpLt, key+"\x02", false))
 	}
 	// The group is inlined, not bound, so that Postgres can prove the
 	// predicate of the partial composite index (IndexDDL) at plan time.
@@ -603,7 +657,7 @@ func compileParts(q Query, extra Pred) (parts, error) {
 	// no literal; a collection group query then binds it.
 	if lit := groupLiteral(q.Group()); lit != "" {
 		where = append(where, GroupColumn+" = "+lit)
-	} else if q.IsGroup() {
+	} else if q.CollectionGroup != "" {
 		where = append(where, GroupColumn+" = "+b.arg(q.CollectionGroup))
 	}
 	preds := make([]Pred, 0, len(q.Where)+1)
@@ -638,7 +692,17 @@ func compileParts(q Query, extra Pred) (parts, error) {
 			key{f.key, o.Desc()},
 			key{f.val, o.Desc()})
 	}
-	ks = append(ks, key{`path COLLATE "C"`, q.PathDesc()})
+	// An order by the path alone is what the automatic indexes hold, and any
+	// other what a declared index does.
+	cut := q.IsGroup() && len(fields) == 0
+	switch {
+	case cut:
+		ks = append(ks, key{PathPrefixSQL, q.PathDesc()}, key{pathKeySQL, q.PathDesc()})
+	case q.IsGroup():
+		ks = append(ks, key{pathKeySQL, q.PathDesc()})
+	default:
+		ks = append(ks, key{`path COLLATE "C"`, q.PathDesc()})
+	}
 
 	if tok := q.StartAt + q.StartAfter; tok != "" {
 		c, err := DecodeCursor(tok)
@@ -657,21 +721,38 @@ func compileParts(q Query, extra Pred) (parts, error) {
 			k := orderKeys(b.arg(string(raw))+"::jsonb", typ)
 			vals = append(vals, k.rank, k.key, k.val)
 		}
-		vals = append(vals, b.arg(c.Path)+`::text COLLATE "C"`)
+		exprs := make([]string, len(ks))
+		for i, k := range ks {
+			exprs[i] = k.expr
+		}
+		between := false
+		if q.inCollection(c.Path) {
+			vals = append(vals, b.arg(c.Path)+`::text COLLATE "C"`)
+		} else {
+			var k string
+			k, between = boundKey(c.Path)
+			if cut {
+				vals = append(vals, b.arg(OrderPrefix(k))+`::text COLLATE "C"`)
+			}
+			exprs[len(ks)-1] = pathKeySQL // of one collection too: the cursor is none of its paths
+			vals = append(vals, b.arg(k)+`::text COLLATE "C"`)
+		}
 		var ors []string
 		for i := range ks {
 			var ands []string
 			for j := range i {
-				ands = append(ands, ks[j].expr+" = "+vals[j])
+				ands = append(ands, exprs[j]+" = "+vals[j])
 			}
 			op := ">"
 			if ks[i].desc {
 				op = "<"
 			}
-			if i == len(ks)-1 && q.StartAt != "" {
+			// A key between two paths is that of the later one's: paths up from
+			// it are after the cursor, and paths below it are before.
+			if i == len(ks)-1 && (q.StartAt != "" && !between || between && !ks[i].desc) {
 				op += "="
 			}
-			ands = append(ands, ks[i].expr+" "+op+" "+vals[i])
+			ands = append(ands, exprs[i]+" "+op+" "+vals[i])
 			ors = append(ors, "("+strings.Join(ands, " AND ")+")")
 		}
 		where = append(where, "("+strings.Join(ors, " OR ")+")")
