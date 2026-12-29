@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
 const (
@@ -30,6 +32,9 @@ const (
 	loadPause = time.Second
 	// loadTimeout is for a request that has 10 MiB in it.
 	loadTimeout = 5 * time.Minute
+	// loadWait is how much of a file with several shards may wait to be sent.
+	// When more is waiting, some of it goes out before its request is full.
+	loadWait = 32 << 20
 )
 
 // dataLoad is what flyerbase data load is asked for.
@@ -38,6 +43,15 @@ type dataLoad struct {
 	onlyNew bool   // leave a document alone that is there already
 	dryRun  bool
 	from    int // the line to begin at
+	shards  int // how many shards the database has
+}
+
+// dataLoadShards refuses a shard count that no database can have.
+func dataLoadShards(n int) error {
+	if n < 1 || n > subject.MaxShards || n&(n-1) != 0 {
+		return fmt.Errorf("-shards: want a power of two from 1 to %d", subject.MaxShards)
+	}
+	return nil
 }
 
 // loadDoc is a document of the file.
@@ -283,6 +297,9 @@ func (q *loadQueue) body(n int) []byte {
 
 // load writes the documents of a file, and says how many it wrote and skipped.
 func (c dataClient) load(stdout io.Writer, l dataLoad) error {
+	if l.shards > 1 {
+		return c.loadMany(stdout, l)
+	}
 	in, err := l.open()
 	if err != nil {
 		return err
@@ -310,7 +327,7 @@ func (c dataClient) load(stdout io.Writer, l dataLoad) error {
 	written, skipped := 0, 0
 	for most := loadDocs; ; {
 		if next = q.fill(ctx, next, lines); ctx.Err() != nil {
-			return loadFrom(q.from(), errLoadStopped)
+			return loadFrom(q.from(), errLoadStopped, false)
 		}
 		if len(q.docs) == 0 {
 			switch {
@@ -324,13 +341,13 @@ func (c dataClient) load(stdout io.Writer, l dataLoad) error {
 			default: // not even alone
 				err = fmt.Errorf("the document in line %d is too large: the API takes %d MiB in one request", next.line, loadBody>>20)
 			}
-			return loadFrom(next.line, err)
+			return loadFrom(next.line, err, false)
 		}
 		n := min(most, len(q.docs))
 		there, err := c.loadBatch(ctx, token, l.onlyNew, q, n)
 		switch {
 		case err != nil:
-			return loadFrom(q.from(), err)
+			return loadFrom(q.from(), err, false)
 		case there >= 0:
 			// The API took none of them because of this one. With fewer at a time,
 			// a file in which many are there already doesn't go over the network
@@ -355,14 +372,17 @@ type loadUnknown struct{ error }
 func (e loadUnknown) Unwrap() error { return e.error }
 
 // loadFrom is err with where to go on: every document before this line is
-// through.
-func loadFrom(line int, err error) error {
+// through. later is whether a document of a later line is already written.
+func loadFrom(line int, err error, later bool) error {
 	end := "."
 	if strings.HasSuffix(err.Error(), "?") || strings.HasSuffix(err.Error(), ".") {
 		end = ""
 	}
 	if errors.As(err, &loadUnknown{}) {
 		return dataOneLine(fmt.Errorf("%w%s Some documents from line %d on may be written: go on with -from-line %d", err, end, line, line))
+	}
+	if later {
+		return dataOneLine(fmt.Errorf("%w%s Some documents from line %d on may already be written: go on with -from-line %d", err, end, line, line))
 	}
 	return dataOneLine(fmt.Errorf("%w%s Nothing from line %d on is written: go on with -from-line %d", err, end, line, line))
 }
@@ -424,6 +444,9 @@ func (c dataClient) loadBatch(ctx context.Context, token func() (string, error),
 		if i := slices.IndexFunc(q.docs[:n], func(d loadDoc) bool { return d.path == refused.path }); onlyNew && refused.status == http.StatusConflict && i >= 0 {
 			return i, nil
 		}
+		if strings.Contains(refused.words, "spans shards") {
+			return -1, fmt.Errorf("%w: -shards must be the database's shard count", err)
+		}
 		return -1, err
 	}
 	if ctx.Err() != nil {
@@ -445,4 +468,231 @@ func loadAnswered(docs []loadDoc, writes []map[string]any) bool {
 		}
 	}
 	return !slices.ContainsFunc(docs, func(d loadDoc) bool { return !written[d.path] })
+}
+
+// loadMany writes the documents of a file into a database with several shards.
+// Each request has documents of one shard only, as many as fit.
+func (c dataClient) loadMany(stdout io.Writer, l dataLoad) error {
+	in, err := l.open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	patient := *c.http
+	patient.Timeout, c.http = loadTimeout, &patient
+	token, end := c.loadToken(ctx)
+	defer end()
+
+	lines, enough := make(chan loaded), make(chan struct{})
+	defer close(enough)
+	go l.read(in, func(d loaded) bool {
+		select {
+		case lines <- d:
+			return d.err == nil
+		case <-enough:
+			return false
+		}
+	})
+
+	s := newLoadShards(l)
+	var next *loaded
+	for {
+		s.held = next
+		if next, err = s.take(next); err != nil {
+			return s.fail(err)
+		}
+		s.held = next
+		if next != nil && next.err == nil && !next.last {
+			sh, serr := subject.ShardOf(next.path, l.shards)
+			if serr != nil {
+				return s.fail(fmt.Errorf("line %d isn't a document: %w", next.line, serr))
+			}
+			if len(s.queues[sh].docs) > 0 {
+				if err := c.sendShard(ctx, token, l.onlyNew, s, sh); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := c.flushShards(ctx, token, l.onlyNew, s); err != nil {
+				return err
+			}
+			return s.fail(fmt.Errorf("the document in line %d is too large: the API takes %d MiB in one request", next.line, loadBody>>20))
+		}
+		if sh := s.ready(); sh >= 0 {
+			if err := c.sendShard(ctx, token, l.onlyNew, s, sh); err != nil {
+				return err
+			}
+			continue
+		}
+		if next != nil && (next.err != nil || next.last) {
+			if ctx.Err() != nil {
+				return s.fail(errLoadStopped)
+			}
+			if err := c.flushShards(ctx, token, l.onlyNew, s); err != nil {
+				return err
+			}
+			if next.last && errors.Is(next.err, io.EOF) {
+				_, err := fmt.Fprintf(stdout, "%d written, %d skipped\n", s.written, s.skipped)
+				return err
+			}
+			if next.last {
+				return s.fail(fmt.Errorf("line %d can't be read: %w", next.line, next.err))
+			}
+			return s.fail(fmt.Errorf("line %d isn't a document: %w", next.line, next.err))
+		}
+
+		var pause <-chan time.Time
+		if s.waiting() {
+			pause = time.After(loadPause)
+		}
+		select {
+		case d := <-lines:
+			next = &d
+		case <-pause:
+			if err := c.flushShards(ctx, token, l.onlyNew, s); err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return s.fail(errLoadStopped)
+		}
+	}
+}
+
+// loadShards has the documents that wait, by shard.
+type loadShards struct {
+	queues   []*loadQueue
+	most     []int
+	written  int
+	skipped  int
+	later    int // the last line that is written
+	seen     int // the last line that was read
+	fromLine int
+	shards   int
+	held     *loaded // read, and not in a queue
+}
+
+func newLoadShards(l dataLoad) *loadShards {
+	s := &loadShards{queues: make([]*loadQueue, l.shards), most: make([]int, l.shards), seen: l.from - 1, fromLine: l.from, shards: l.shards}
+	for i := range s.queues {
+		s.queues[i] = &loadQueue{at: map[string]bool{}, line: l.from}
+		s.most[i] = loadDocs
+	}
+	return s
+}
+
+// take puts next into its shard if it fits. It returns next if it stays out.
+func (s *loadShards) take(next *loaded) (*loaded, error) {
+	if next == nil || next.err != nil || next.last {
+		return next, nil
+	}
+	s.seen = max(s.seen, next.line)
+	sh, err := subject.ShardOf(next.path, s.shards)
+	if err != nil {
+		return next, fmt.Errorf("line %d isn't a document: %w", next.line, err)
+	}
+	if s.queues[sh].takes(next.loadDoc) {
+		s.queues[sh].add(next.loadDoc)
+		return nil, nil
+	}
+	return next, nil
+}
+
+// ready is a shard that should be sent now: one whose request is full, or the
+// one with the most waiting when too much of the file is in memory. A document
+// that doesn't fit its shard is sent first if that shard has any.
+func (s *loadShards) ready() int {
+	held := 0
+	largest, size := -1, -1
+	for i, q := range s.queues {
+		held += q.size
+		if len(q.docs) == 0 {
+			continue
+		}
+		if len(q.docs) >= loadDocs || len(loadHead)+q.size+len(q.docs)+len(loadTail) >= loadBody {
+			return i
+		}
+		if q.size > size {
+			largest, size = i, q.size
+		}
+	}
+	if held > loadWait {
+		return largest
+	}
+	return -1
+}
+
+func (s *loadShards) waiting() bool {
+	for _, q := range s.queues {
+		if len(q.docs) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// from is the first line that isn't through.
+func (s *loadShards) from() int {
+	line := 0
+	consider := func(n int) {
+		if n > 0 && (line == 0 || n < line) {
+			line = n
+		}
+	}
+	for _, q := range s.queues {
+		if len(q.docs) > 0 {
+			consider(q.docs[0].line)
+		}
+	}
+	if s.held != nil && s.held.line > 0 && (!s.held.last || !errors.Is(s.held.err, io.EOF)) {
+		consider(s.held.line)
+	}
+	if line == 0 {
+		return max(s.seen+1, s.fromLine)
+	}
+	return line
+}
+
+func (s *loadShards) fail(err error) error {
+	n := s.from()
+	return loadFrom(n, err, s.later >= n)
+}
+
+// sendShard writes what fits of one shard, all or none of that request.
+func (c dataClient) sendShard(ctx context.Context, token func() (string, error), onlyNew bool, s *loadShards, sh int) error {
+	q := s.queues[sh]
+	n := min(s.most[sh], len(q.docs))
+	there, err := c.loadBatch(ctx, token, onlyNew, q, n)
+	switch {
+	case err != nil:
+		return s.fail(err)
+	case there >= 0:
+		q.drop(there, 1)
+		s.skipped++
+		s.most[sh] = max(1, s.most[sh]/2)
+	default:
+		for _, d := range q.docs[:n] {
+			s.later = max(s.later, d.line)
+		}
+		q.drop(0, n)
+		s.written += n
+		s.most[sh] = min(loadDocs, s.most[sh]*2)
+	}
+	return nil
+}
+
+// flushShards writes every document that still waits.
+func (c dataClient) flushShards(ctx context.Context, token func() (string, error), onlyNew bool, s *loadShards) error {
+	for sh := range s.queues {
+		for len(s.queues[sh].docs) > 0 {
+			if ctx.Err() != nil {
+				return s.fail(errLoadStopped)
+			}
+			if err := c.sendShard(ctx, token, onlyNew, s, sh); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
