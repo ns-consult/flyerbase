@@ -80,6 +80,42 @@ again.
 the name (`flyerbase storage put -new`). On a store that doesn't know the header, two uploads
 at the same moment can still both go through.
 
+## Rules for new files and for overwrites
+
+When the rules are asked for `writeObject`, `context.replaces` says whether a file has the name
+already: `false` for a new file, `true` for an overwrite. That is how the three methods of
+Firebase's rules are written:
+
+| Firebase | Cedar |
+| --- | --- |
+| `allow create` | `when { context has replaces && !context.replaces }` |
+| `allow update` | `when { context has replaces && context.replaces }` |
+| `allow write` | no condition: `create` and `update`, and `deleteObject` for `delete` |
+
+```cedar
+@id("new-files-only")
+permit (principal is User, action == Action::"writeObject", resource is StorageObject)
+when { context has replaces && !context.replaces };
+```
+
+The schema has to declare it, or the rules don't get it and decide as before:
+
+```cedar
+action "writeObject" appliesTo {
+  principal: [User],
+  resource: [StorageObject],
+  context: { "replaces"?: Bool },
+};
+```
+
+- For a copy or a rename it is about the new name.
+- If several uploads want one free name at the same moment, one of them makes the file. The
+  others are asked about once more, with `true`.
+- Registering a file that was copied into the store directly counts as new until the file
+  is registered.
+- If the store can't say whether there is a file, the write fails and the rules aren't asked.
+- Reading, listing and deleting don't have it.
+
 ## Copying and renaming
 
 A file can get another name without being downloaded and uploaded again. Both names are in the
