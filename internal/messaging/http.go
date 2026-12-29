@@ -116,6 +116,8 @@ func fail(w http.ResponseWriter, what string, err error) {
 		reply(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.Is(err, ErrNotFound):
 		reply(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	case errors.Is(err, rules.ErrUnavailable):
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the rules can't decide right now; try again"})
 	default:
 		slog.Error("messaging: "+what, "err", err)
 		reply(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})

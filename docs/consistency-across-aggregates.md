@@ -292,11 +292,12 @@ you try again after that.
   shard of the document that the version came from. `consistency=strong` on a query waits for all of
   them, and `check` works across them. A query's `readAt` is no `minVersion` there: use its
   `positions`.
-- **Rules that look at another document** load it from the projection, which can be behind when you
-  write. If you take away a role that is stored in a document, a write right after it may still be
-  allowed. If something must always hold between two documents, let one service make those
-  writes and check it in a transaction. With [imported Firestore rules](rules-firestore.md), `getAfter()` and
-  `existsAfter()` do see the documents that the same commit writes.
-- **A stream leader that is cut off** from the other servers can answer strong reads and checks with
-  old data for some seconds. It can't commit writes, so a transaction that writes is safe
+- **Rules that look at another document** see it as it was committed last, so a role that
+  you take away is gone for the next request ([Entities](rules.md#entities)). But the look
+  and the write are two steps: if the other document changes between them, the write still
+  goes through. If something must always hold between two documents, let one service make
+  those writes and check it in a transaction. With [imported Firestore rules](rules-firestore.md),
+  `getAfter()` and `existsAfter()` also see the documents that the same commit writes.
+- **A stream leader that is cut off** from the other servers can answer strong reads, checks and the
+  rules' lookups with old data for some seconds. It can't commit writes, so a transaction that writes is safe
   ([Limits](consistency.md#limits)).

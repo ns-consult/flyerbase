@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cedar-policy/cedar-go/types"
-
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -157,21 +155,6 @@ func TestRebuildIntoNewGenerationAndSwitch(t *testing.T) {
 	_ = e.store.Pool.QueryRow(ctx, `SELECT md5(string_agg(path||seq||data::text, ',' ORDER BY path)) FROM documents`).Scan(&b)
 	if a != b || a == "" {
 		t.Fatal("generation 2 differs from generation 1")
-	}
-}
-
-func TestRulesLoader(t *testing.T) {
-	e := setup(t)
-	ctx := context.Background()
-	v := write(t, e.log, event.DocumentCreated, "posts/p1", 0, map[string]any{"owner": "alice"})
-	_ = e.store.WaitFor(ctx, v, 5*time.Second)
-	l := RulesLoader{Store: e.store, Collections: map[string]string{"Post": "posts"}}
-	got, err := l.Load(ctx, types.NewEntityUID("Post", "p1"))
-	if err != nil || got == nil || got.Attrs["owner"] != "alice" || got.Parents[0].ID != "posts" {
-		t.Fatalf("%+v %v", got, err)
-	}
-	if got, _ := l.Load(ctx, types.NewEntityUID("User", "alice")); got != nil {
-		t.Fatal("unmapped types are not in the projection")
 	}
 }
 

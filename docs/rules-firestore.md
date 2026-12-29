@@ -107,9 +107,10 @@ Firestore. `Manifest.List` does the same for a query on a collection.
 
 To enforce an imported ruleset, mount the same directory into both services:
 
-- `flyerbase-rules -rules DIR -pg URL -entities ...`, with the `-entities`
-  value the import prints, so `get()` and `exists()` load documents from the
-  projection.
+- `flyerbase-rules -rules DIR -nats URL -project P -env E -entities ...`, with the
+  `-entities` value the import prints, so `get()` and `exists()` read documents. As in
+  Firestore, they see every write that was committed before the request
+  ([Entities](rules.md#entities)).
 - `flyerbase-data -firestore-ruleset DIR`, which reads `paths.json` and
   replaces `-types`. Every document path, subcollections included, gets the
   type of its match statement; a path no match covers is denied. Queries

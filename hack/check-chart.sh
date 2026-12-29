@@ -42,6 +42,11 @@ if render -f "$ROOT/hack/e2e/values.yaml" --set rules.files.a=b | grep -q -- '- 
   echo "default profile embeds realtime in flyerbase-data" >&2; exit 1
 fi
 if grep -qE '^  replicas: [^1]|^  instances: [^1]' <<<"$MIN"; then echo "minimal profile has more than one replica" >&2; exit 1; fi
+echo "-- rules lookups"
+LOOK=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 -s templates/rules.yaml)
+for want in '- -project=demo' '- -env=dev' '- -database=default' '- -shards=4'; do
+  grep -qF -- "$want" <<<"$LOOK" || { echo "rules can't find the commit log: no $want" >&2; exit 1; }
+done
 echo "-- rules bundle"
 REF=reg.example/rules/app@sha256:$(printf '0%.0s' $(seq 64))
 BUN=$(render -f "$ROOT/hack/e2e/values.yaml" --set rules.existingConfigMap= --set rules.files.a=b --set rules.bundle.ref=$REF --set 'rules.bundle.identity=^x$')
@@ -286,7 +291,7 @@ SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 --set realtime.e
   --set modelgw.enabled=true --set postgres.imageName=ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm \
   --set-json 'vectors.specs=[{"collection":"events","fields":["title"],"model":"embeddings","dimensions":768}]')
 check <<<"$SH"
-[ "$(grep -cF -- '- -shards=4' <<<"$SH")" = 6 ] || { echo "data.shards did not render -shards on flyerbase-data, the archiver, the vector indexer, the dispatcher, realtime and the console" >&2; exit 1; }
+[ "$(grep -cF -- '- -shards=4' <<<"$SH")" = 7 ] || { echo "data.shards did not render -shards on flyerbase-data, flyerbase-rules, the archiver, the vector indexer, the dispatcher, realtime and the console" >&2; exit 1; }
 grep -qF -- '- -iceberg' <<<"$SH" || { echo "the archiver lost -iceberg with shards" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF -- '-shards'; then echo "-shards rendered with one shard" >&2; exit 1; fi
 echo "-- missing rules must fail"

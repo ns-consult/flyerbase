@@ -83,6 +83,9 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	if err := a.authorize(r.Context(), p, queue); errors.Is(err, errDenied) {
 		reply(w, http.StatusForbidden, map[string]string{"error": "permission denied"})
 		return
+	} else if errors.Is(err, rules.ErrUnavailable) {
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the rules can't decide right now; try again"})
+		return
 	} else if err != nil {
 		slog.Error("enqueue rules", "queue", queue, "err", err)
 		reply(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
