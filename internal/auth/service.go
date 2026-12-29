@@ -158,6 +158,9 @@ func (s *Service) Link(ctx context.Context, caller *Claims, idpToken string) (*T
 	if caller.Kind != KindUser {
 		return nil, fmt.Errorf("%w: only users can link accounts", ErrForbidden)
 	}
+	if err := caller.errByServer(); err != nil {
+		return nil, err
+	}
 	up, c, err := s.Upstream.Verify(ctx, idpToken, KindUser)
 	if err != nil {
 		return nil, err
@@ -338,6 +341,9 @@ func (s *Service) Delegate(ctx context.Context, subjectToken, actorToken string,
 	if err != nil {
 		return nil, err
 	}
+	if err := parent.errByServer(); err != nil {
+		return nil, err
+	}
 	_, ac, err := s.Upstream.Verify(ctx, actorToken, KindWorkload)
 	if err != nil {
 		return nil, err
@@ -435,7 +441,7 @@ func (s *Service) SignOut(ctx context.Context, caller *Claims, uid string) (stri
 			return "", time.Time{}, fmt.Errorf("%w: uid is required", ErrBadRequest)
 		}
 		target = uid
-	case caller.Kind == KindUser && caller.Subject != "" && caller.OnBehalfOf == "" && caller.Actor == nil:
+	case caller.Kind == KindUser && caller.Subject != "" && caller.OnBehalfOf == "" && caller.Actor == nil && caller.MintedBy == "":
 		if uid != "" && uid != caller.Subject {
 			return "", time.Time{}, fmt.Errorf("%w: signing out another user needs a workload with the %s role", ErrForbidden, AdminRole)
 		}

@@ -32,6 +32,7 @@ const (
 //	GET  /.well-known/jwks.json
 //	POST /v1/accounts:signInAnonymously
 //	POST /v1/accounts:link          Authorization: Bearer <Flyerbase token>, {"idToken": "..."}
+//	POST /v1/accounts:mintToken     Authorization: Bearer <workload token>, a MintRequest: a user's token
 //	POST /v1/token                  OAuth token endpoint (form encoded), see docs/auth-api.md
 //	DELETE /v1/users/me             Authorization: Bearer <Flyerbase token>: ask to erase the caller
 //	GET /v1/users/me/agents         the same: where the caller's own agents are signed in
@@ -48,6 +49,7 @@ func (s *Service) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /v1/accounts:link", s.link)
 	mux.HandleFunc("POST /v1/token", s.token)
+	mux.HandleFunc("POST /v1/accounts:mintToken", s.mintToken)
 	mux.HandleFunc("POST /v1/accounts:setClaims", s.setClaims)
 	mux.HandleFunc("POST /v1/accounts:setDisabled", s.setDisabled)
 	mux.HandleFunc("POST /v1/accounts:signOut", s.signOut)
@@ -75,7 +77,7 @@ func (s *Service) discovery(w http.ResponseWriter, _ *http.Request) {
 		"subject_types_supported":               []string{"public"},
 		"response_types_supported":              []string{"id_token"},
 		"claims_supported": []string{"sub", "kind", "anonymous", "roles", "obo", "obo_roles",
-			"agent_revision", "scope", "auth_time", "hops", "act", "sid", "claims"},
+			"agent_revision", "scope", "auth_time", "hops", "act", "sid", "minted_by", "claims"},
 	})
 }
 
@@ -127,6 +129,10 @@ func (s *Service) deleteMe(w http.ResponseWriter, r *http.Request) {
 	}
 	if caller.Kind != KindUser || caller.Subject == "" || caller.OnBehalfOf != "" || caller.Actor != nil {
 		s.write(w, nil, ErrForbidden)
+		return
+	}
+	if err := caller.errByServer(); err != nil {
+		s.write(w, nil, err)
 		return
 	}
 	// Erasure can't be undone: ask for a fresh sign-in, as Firebase does,

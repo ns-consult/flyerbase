@@ -22,6 +22,7 @@ token signed with it has expired.
 | `kind` | `user`, `agent` or `workload`. |
 | `anonymous` | True for anonymous users. |
 | `roles` | Roles of the subject, set by blocking hooks for users and by config for agents and workloads. |
+| `minted_by` | User tokens that a server asked for: that [workload's name](#tokens-that-a-server-mints). |
 | `claims` | Custom claims from blocking hooks. Rules may read them. |
 | `obo` | On-behalf-of tokens: the user the agent acts for. Stays the original user along a chain. |
 | `obo_roles` | That user's roles, for the rules engine's second evaluation as the user. |
@@ -56,6 +57,7 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:signInAnonymously` | New anonymous user. Returns a token and a refresh token. |
 | `POST /v1/accounts:link` | Upgrade. `Authorization: Bearer <Flyerbase token>`, body `{"idToken": "<provider ID token>"}`. The uid stays the same. 409 if the provider account already belongs to another user. |
 | `POST /v1/token` | OAuth token endpoint, form encoded; see below. |
+| `POST /v1/accounts:mintToken` | A short-lived token of a user that a server names, like Firebase's `createCustomToken`; see [below](#tokens-that-a-server-mints). |
 | `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, and within seconds in services that follow the identity stream (see [Live roles](#live-roles-and-disabled-users)). 404 for an unknown uid. |
 | `DELETE /v1/users/me` | Erase the caller's own account and personal data ([erasure](erasure.md#self-service-deletion)). `Authorization: Bearer <the user's own token>`; workload and agent tokens, and disabled users, get 403. Needs a sign-in in the last five minutes (`auth_time`, flag `-recent-sign-in`); otherwise 401 `login_required`. Answers 202 `{"request": "<id>"}`. Only with `-self-erasure` (chart `auth.selfErasure`); 404 otherwise. |
 | `GET /v1/users/me/agents` | Where the caller's own agents are signed in; see [below](#where-your-agents-are-signed-in). `Authorization: Bearer <the user's own token>`; agent and workload tokens get 403. |
@@ -105,6 +107,47 @@ their token's claims. Memory is one small entry per user in the environment.
 Services that don't follow the stream, such as the tool gateway, the shared
 problems desk and your own, take a token until it expires, at most 15 minutes
 after it was issued, unless they ask whether it is still good.
+
+### Tokens that a server mints
+
+A server that you trust can get a token of any user, to call the APIs as that user or to
+hand to a job: `POST /v1/accounts:mintToken` with the token of a workload that has the
+role `token-minter` (or `admin`, which includes it). A workload without the role, a user
+and an agent get 403.
+
+```json
+{"uid": "u1", "claims": {"reason": "export", "runId": "r1"}, "expiresIn": 300}
+```
+
+The answer is that of any sign-in, without a refresh token.
+
+- **Lifetime.** `expiresIn` is in seconds. At most, and if you leave it out, it is 15
+  minutes, like every access token (`-ttl`). Ask for another token when it ends.
+- **Claims.** `claims` are in this token only, over the user's own custom claims of the
+  same name. They don't change what is stored, and the user's next token doesn't have
+  them. They may be 1,000 bytes of JSON. These names are refused, as on Firebase: `acr`,
+  `amr`, `at_hash`, `aud`, `auth_time`, `azp`, `cnf`, `c_hash`, `exp`, `firebase`, `iat`,
+  `iss`, `jti`, `nbf`, `nonce` and `sub`.
+- **What rules see.** The caller is the user, with their roles. The claims are in
+  `principal.token`, along with the mark `principal.token.firebase.sign_in_provider ==
+  "custom"`, so an imported Firestore rule that checks
+  `request.auth.token.firebase.sign_in_provider == 'custom'` works as it is. The token of
+  somebody who signed in to Flyerbase has no `sign_in_provider`, so a rule that wants it to
+  be anything *but* `custom` refuses them. The mark for your own servers is the claim
+  `minted_by`, the name of the workload, which [introspection](#checking-a-token-in-your-own-server)
+  gives too.
+- **What events say.** An event that the token causes has the user as its author
+  (`authtype` `user`, `authid` the uid), as if they had signed in. The Auth API logs each
+  minted token, with the workload's name.
+- **Users.** A uid without a user record gets 404. With `"create": true`, the record is
+  made, as Firebase does when somebody first signs in with a custom token; blocking hooks
+  don't run. A disabled user gets 403, and a deleted user's uid 404, also with `create`.
+  Disabling, deleting or signing out the user ends the tokens already out
+  [within seconds](#live-roles-and-disabled-users).
+- **What it can't do.** It isn't a sign-in: with it, nobody can link an account, sign out,
+  delete the account, connect an agent or hand the token to one to act for the user
+  (403). An agent that [events start](#event-delegation) still acts for the user whose
+  event it was, with its own grant and without the token's claims.
 
 ### Checking a token in your own server
 
