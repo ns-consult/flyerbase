@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -98,7 +99,8 @@ func (s *Service) SignIn(ctx context.Context, idpToken string) (*Token, error) {
 			return nil, err
 		}
 	case errors.Is(err, ErrNotFound):
-		u = &User{UID: event.NewID(), Providers: []ProviderLink{link}, Email: c.Email, CreatedAt: time.Now().UTC()}
+		u = &User{UID: event.NewID(), Providers: []ProviderLink{link}, CreatedAt: time.Now().UTC()}
+		u.learn(c)
 		res, herr := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
 		if herr != nil {
 			return nil, herr
@@ -124,7 +126,7 @@ func (s *Service) SignIn(ctx context.Context, idpToken string) (*Token, error) {
 			return nil, err
 		}
 	}
-	return s.signedIn(ctx, u, &link)
+	return s.signedIn(ctx, u, &link, c)
 }
 
 // createPreserved creates a user under the upstream's sub, for an upstream
@@ -137,7 +139,8 @@ func (s *Service) createPreserved(ctx context.Context, c *UpstreamClaims, link P
 	if c.Anonymous() {
 		at = event.AuthAnonymous
 	}
-	u := &User{UID: c.Subject, Anonymous: c.Anonymous(), Providers: []ProviderLink{link}, Email: c.Email, CreatedAt: time.Now().UTC()}
+	u := &User{UID: c.Subject, Anonymous: c.Anonymous(), Providers: []ProviderLink{link}, CreatedAt: time.Now().UTC()}
+	u.learn(c)
 	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
 	if err != nil {
 		return nil, err
@@ -182,15 +185,21 @@ func (s *Service) Link(ctx context.Context, caller *Claims, idpToken string) (*T
 	if err != nil {
 		return nil, err
 	}
-	return s.signedIn(ctx, u, &link)
+	return s.signedIn(ctx, u, &link, c)
 }
 
-func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink) (*Token, error) {
+func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink, c *UpstreamClaims) (*Token, error) {
 	if u.Disabled {
 		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
 	}
 	if err := s.Accounts.take(u.UID); err != nil {
 		return nil, err
+	}
+	if lu, err := s.Dir.Learn(ctx, u, c, s.origin(event.AuthUser, u.UID)); err == nil {
+		u = lu
+	} else {
+		// No reason to keep them out: the next sign-in tells it again.
+		slog.Warn("auth: keep what the identity provider says of a user", "uid", u.UID, "err", err)
 	}
 	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserSignedIn, Project: s.Project, Env: s.Env, User: u, Provider: link})
 	if err != nil {

@@ -277,7 +277,7 @@ Configured per hook name. The Auth API POSTs:
 
 ```json
 {"hook": "beforeUserCreated", "project": "acme", "env": "dev",
- "user": {"uid": "...", "anonymous": true, "email": "..."},
+ "user": {"uid": "...", "anonymous": true, "email": "...", "emailVerified": true, "displayName": "..."},
  "provider": {"issuer": "...", "sub": "..."}, "upgrading": true}
 ```
 
@@ -294,6 +294,13 @@ timeout (2 s by default) or a bad body blocks with 403.
 
 Users live in the project environment's identity stream, `FB_{P}_{E}_AUTH`. The
 log is the record: a user is the data of the latest event on its subject.
+
+`email`, `emailVerified` and `displayName` come from the identity provider's token
+(`email`, `email_verified`, `name`) at a sign-in or a link, or from an
+[import](#importing-users). An address and a name that are there stay.
+`emailVerified` becomes true once a provider confirms that same address, and a later
+token doesn't take it back. A user from before this was kept gets it at their next
+sign-in.
 
 | Subject | Events |
 |---|---|
