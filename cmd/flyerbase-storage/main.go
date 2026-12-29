@@ -19,6 +19,7 @@ import (
 	identity "github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/cors"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
@@ -58,10 +59,15 @@ func run() error {
 	createBucket := flag.Bool("create-bucket", false, "create the physical bucket if it is missing (local development)")
 	ownerFolders := flag.String("owner-folders", "users", "comma-separated top-level folders whose second segment is the owner's uid, e.g. users,flyers")
 	listTime := flag.Duration("list-time", 5*time.Second, "how long a listing looks for files that the caller may read before it ends its page early (0 is no limit)")
+	corsList := flag.String("cors-origins", "", cors.Usage)
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	corsOrigins, err := cors.Parse(*corsList)
+	if err != nil {
+		return err
 	}
 	if err := firebase.Check(*issuer); err != nil {
 		return err
@@ -128,7 +134,12 @@ func run() error {
 		return fmt.Errorf("stream: %w", err)
 	}
 
-	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(api.Handler()), ReadHeaderTimeout: 5 * time.Second}
+	pages := cors.Rule{
+		Origins: corsOrigins,
+		Methods: []string{"GET", "PUT", "POST", "DELETE"},
+		Headers: []string{"Authorization", "Content-Type", authn.AppCheckHeader},
+	}
+	srv := &http.Server{Addr: *addr, Handler: pages.Handler(telemetry.WithMetrics(api.Handler())), ReadHeaderTimeout: 5 * time.Second}
 	slog.Info("listening", "addr", *addr, "bucket", *s3Bucket)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, grace)
