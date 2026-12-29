@@ -46,6 +46,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 	"github.com/ns-consult/flyerbase/internal/subject"
+	"github.com/ns-consult/flyerbase/internal/tasks"
 )
 
 func main() {
@@ -232,7 +233,18 @@ func run() error {
 			return err
 		}
 	}
+	queues := tasks.Env{JS: js, Project: *project, Env: *env, Replicas: 1}
+	if err := queues.Ensure(ctx); err != nil {
+		return fmt.Errorf("tasks stream: %w", err)
+	}
+	enqueue := &tasks.API{
+		Env:      queues,
+		Rules:    eng,
+		Verifier: verifier,
+		Source:   fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env),
+	}
 	mux := http.NewServeMux()
+	enqueue.Register(mux)
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope}
 	defer gw.Close()
 	rt := gw.Handler()

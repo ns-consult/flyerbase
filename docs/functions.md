@@ -621,6 +621,72 @@ fails for good, the task still gets onto the list of failed events. What is adde
 begun stays in the queue. A new task with the id of one that was taken out is dropped until 10 minutes after
 it was taken out ([task ids](#task-ids)). `-json` prints the ids of the tasks that were taken out.
 
+#### Trying queues on your computer
+
+`flyerbase-emulator` serves `POST /v1/queues/{queue}/tasks` beside the Data API,
+decided by the ruleset it was started with. A ruleset needs `TaskQueue` and the
+`enqueue` action before anyone can put work into a queue:
+
+```sh
+mkdir -p rules
+cat > rules/schema.cedarschema <<'EOF'
+entity User = { roles: Set<String>, emailVerified: Bool };
+entity Guest;
+entity Agent = { roles: Set<String> };
+entity Workload = { roles: Set<String> };
+entity TaskQueue;
+type RequestContext = { now: datetime, updateMask?: Set<String>, limit?: Long };
+action enqueue appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [TaskQueue],
+  context: RequestContext,
+};
+EOF
+cat > rules/queues.cedar <<'EOF'
+permit (principal is User, action == Action::"enqueue", resource == TaskQueue::"thumbnails");
+EOF
+```
+
+Start the emulator with that ruleset (add `-data ./emu-data` to keep waiting
+tasks across a restart), and start a local HTTP listener that stands in for your
+function:
+
+```sh
+go run ./cmd/flyerbase-emulator -rules rules
+```
+
+```sh
+python3 -c '
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        print(self.rfile.read(int(self.headers.get("Content-Length", 0))).decode(), flush=True)
+        self.send_response(200); self.end_headers()
+HTTPServer(("127.0.0.1", 8095), H).serve_forever()
+'
+```
+
+Write a triggers file for that queue and listener, copy the
+`export FLYERBASE_NATS_URL=...` line the emulator printed, and start
+`flyerbase-dispatcher` with the emulator's project and environment:
+
+```sh
+cat > triggers.json <<'EOF'
+{"triggers": [{"name": "fn-thumbnails", "queue": "thumbnails", "url": "http://127.0.0.1:8095"}]}
+EOF
+go run ./cmd/flyerbase-dispatcher -nats "$FLYERBASE_NATS_URL" -project demo -env emulator -config triggers.json
+```
+
+Enqueue a task and watch it arrive at the local listener (or inspect it while it
+waits with `flyerbase tasks list -project demo -env emulator`):
+
+```sh
+TOKEN=$(printf '{"sub":"alice"}' | base64 | tr -d '=' | tr '/+' '_-')
+curl -X POST http://127.0.0.1:8090/v1/queues/thumbnails/tasks \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"id": "photo-42", "data": {"photo": "photos/42.jpg"}, "scheduleDelaySeconds": 5}'
+```
+
 ## Metrics
 
 `flyerbase.dispatch.deliveries` and `flyerbase.dispatch.latency` by trigger
