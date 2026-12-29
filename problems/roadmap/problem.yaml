@@ -61,6 +61,7 @@ spec:
     - list-people-from-a-terminal
     - see-how-far-your-functions-are
     - see-why-the-rules-say-no
+    - ask-the-rules-about-a-file
     - load-a-file-into-a-database-with-several-shards
   - name: safe-changes
     title: Know what a change does before it is live
@@ -106,6 +107,7 @@ spec:
     - look-after-files-from-the-browser
     - use-your-app-from-a-page-at-another-address
     - stay-signed-in-from-the-browser
+    - start-a-task-from-typescript
   - name: functions-and-messages
     title: Reach people and react to changes
     description: Push messages that lead somewhere, functions that run when they should, and agents that can count.
@@ -115,6 +117,7 @@ spec:
     - run-a-function-only-when-a-field-changes
     - let-agents-count-documents
     - try-your-task-queues-on-your-computer
+    - start-your-functions-triggers-on-your-computer
   - name: from-firebase
     title: Move over from Firebase without surprises
     tasks:
@@ -133,6 +136,9 @@ spec:
     - upload-only-if-the-name-is-free
     - let-rules-allow-an-upload-but-no-overwrite
     - call-a-firebase-function-from-your-app
+    - let-rules-allow-a-file-but-not-its-listing
+    - run-a-firebase-function-when-a-file-changes
+    - use-files-with-the-emulator
   - name: rules-as-in-firestore
     title: Prove that your Firestore rules still decide the same
     description: >-
@@ -156,6 +162,8 @@ spec:
     - let-people-in-whose-claim-has-another-form
     - count-only-the-fields-that-changed-in-imported-rules
     - compare-a-server-timestamp-with-the-rules-time
+    - import-rules-with-an-empty-list
+    - compare-whole-lists-and-maps-in-imported-rules
   - name: whole-transactions
     title: Keep transactions whole while you move from Firebase
     description: >-
