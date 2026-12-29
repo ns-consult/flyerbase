@@ -7,8 +7,9 @@ import (
 )
 
 // Type is a Cedar type inferred from how the rules use a value. Kind is
-// one of "" (not yet known), String, Long, Bool, Set, Record, datetime and
-// duration. Documents have no schema, so every record attribute is optional.
+// one of "" (not yet known), String, Number, Long, Bool, Set, Record, datetime
+// and duration. A Number can have a fraction (rules.NumberAttr), as any in a
+// document or claim can; a Long is a count or a whole number in the rules. Documents have no schema, so every record attribute is optional.
 type Type struct {
 	Kind   string           `json:"kind"`
 	Elem   *Type            `json:"elem,omitempty"`
@@ -17,6 +18,7 @@ type Type struct {
 
 func tString() *Type   { return &Type{Kind: "String"} }
 func tLong() *Type     { return &Type{Kind: "Long"} }
+func tNumber() *Type   { return &Type{Kind: "Number"} }
 func tBool() *Type     { return &Type{Kind: "Bool"} }
 func tDatetime() *Type { return &Type{Kind: "datetime"} }
 func tDuration() *Type { return &Type{Kind: "duration"} }
@@ -37,6 +39,8 @@ func (t *Type) String() string {
 	}
 	return t.Kind
 }
+
+func (t *Type) numeric() bool { return t.Kind == "Number" || t.Kind == "Long" }
 
 // field returns the slot for a record attribute, creating an unknown one.
 func (t *Type) field(name string) *Type {
@@ -62,6 +66,9 @@ func unify(slot, want *Type, infer bool) bool {
 			return false
 		}
 		slot.Kind = want.Kind
+		if want.Kind == "Long" {
+			slot.Kind = "Number" // what the slot holds can have a fraction
+		}
 		switch want.Kind {
 		case "Set":
 			slot.Elem = &Type{}
@@ -70,6 +77,9 @@ func unify(slot, want *Type, infer bool) bool {
 				slot.Fields = map[string]*Type{}
 			}
 		}
+	}
+	if slot.numeric() && want.numeric() {
+		return true
 	}
 	if slot.Kind != want.Kind {
 		return false
@@ -108,7 +118,12 @@ func (t *Type) settle() {
 func (t *Type) cedarType(indent string) string {
 	switch t.Kind {
 	case "Set":
+		if t.Elem.Kind == "Number" {
+			return "Set<" + partsType + ">"
+		}
 		return "Set<" + t.Elem.cedarType(indent) + ">"
+	case "Number":
+		return numberType
 	case "Record":
 		return recordType(t.Fields, nil, indent)
 	case "":

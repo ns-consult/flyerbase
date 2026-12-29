@@ -62,6 +62,8 @@ func Handler(e *Engine) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
+		req.Subject.restoreDoubles()
+		restoreDoubles(req.Context)
 		p, err := e.Plan(r.Context(), req)
 		if err != nil {
 			fail(w, err)
@@ -91,7 +93,7 @@ type authzenRequest struct {
 }
 
 func (a authzenRequest) toRequest() Request {
-	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities}
+	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities}.restoreDoubles()
 }
 
 type authzenResponse struct {
