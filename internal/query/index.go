@@ -264,7 +264,7 @@ func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
 	if ix.Fields[len(ix.Fields)-1].Desc() {
 		last = " DESC"
 	}
-	cols = append(cols, `(path COLLATE "C")`+last)
+	cols = append(cols, `(`+pathOrderSQL+` COLLATE "C")`+last)
 	conc := ""
 	if concurrently {
 		conc = "CONCURRENTLY "

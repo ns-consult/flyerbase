@@ -246,7 +246,7 @@ func (s *Store) migrateGroupColumn(ctx context.Context) error {
 
 // groupIndexCols serve collection group queries that need no composite
 // index, in path order.
-const groupIndexCols = `(` + query.GroupColumn + `, (path COLLATE "C")) WHERE NOT deleted`
+const groupIndexCols = `(` + query.GroupColumn + `, (fb_path_order(path) COLLATE "C")) WHERE NOT deleted`
 
 func addGroupColumn(table string) string {
 	return fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s`, table, query.GroupColumnDDL)

@@ -89,6 +89,14 @@ func matchFilter(f Filter, d Document) bool {
 			return false
 		}
 		c := compareScalar(v, f.Value)
+		if f.Field == DocumentID {
+			ps, pok := v.(string)
+			fs, fok := f.Value.(string)
+			if !pok || !fok {
+				return false
+			}
+			c = ComparePaths(ps, fs)
+		}
 		switch f.Op {
 		case OpLt:
 			return c < 0
@@ -237,7 +245,7 @@ func Compare(q Query, a, b Document) (c int, ok bool) {
 			return sign(c), true
 		}
 	}
-	c = strings.Compare(a.Path, b.Path)
+	c = ComparePaths(a.Path, b.Path)
 	if q.PathDesc() {
 		c = -c
 	}

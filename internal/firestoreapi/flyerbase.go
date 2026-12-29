@@ -98,6 +98,8 @@ type fbQuery struct {
 	StartAt         string    `json:"startAt,omitempty"`
 	StartAfter      string    `json:"startAfter,omitempty"`
 	Consistency     string    `json:"consistency,omitempty"`
+	AllDescendants  bool      `json:"allDescendants,omitempty"`
+	Parent          string    `json:"parent,omitempty"`
 }
 
 // fbAggregation is one Data API aggregation (count, sum or avg).
