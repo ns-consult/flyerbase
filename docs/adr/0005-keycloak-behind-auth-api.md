@@ -36,6 +36,11 @@ of it, and have the Auth API own everything Firebase-shaped:
 The Auth API talks to Keycloak only through OIDC: it verifies Keycloak ID tokens
 against the realm's JWKS. Any other OIDC provider can be listed instead.
 
+Changed on 2026-12-29 (#1210): two optional features use more of Keycloak, and
+work with no other provider. Erasure deletes users through its admin API, and
+[sign-in with a password](../auth-api.md#email-and-password) uses OAuth's password
+grant and the admin API. The passwords, and the lock after wrong ones, stay in Keycloak.
+
 ## Alternatives considered
 
 - **Ory Kratos and Hydra.** Headless and API-first, with a real blocking web hook
