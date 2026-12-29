@@ -169,8 +169,9 @@ func (b *runAFunctionOnlyWhenAFieldChangesBench) settle() {
 		for {
 			cons, err := b.js.Consumer(ctx, tr.Stream, tr.Name)
 			if err == nil {
+				newest, nerr := runAFunctionOnlyWhenAFieldChangesNewest(ctx, b.js, tr.Stream, cons)
 				info, ierr := cons.Info(ctx)
-				if ierr == nil && info.NumPending == 0 && info.NumAckPending == 0 {
+				if nerr == nil && ierr == nil && info.AckFloor.Stream >= newest && info.NumPending == 0 && info.NumAckPending == 0 {
 					break
 				}
 			}
@@ -180,6 +181,24 @@ func (b *runAFunctionOnlyWhenAFieldChangesBench) settle() {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
+}
+
+// runAFunctionOnlyWhenAFieldChangesNewest is the number of the newest event in a
+// stream that a consumer gets. Right after an event is written, the
+// consumer can still say for a moment that nothing waits for it.
+func runAFunctionOnlyWhenAFieldChangesNewest(ctx context.Context, js jetstream.JetStream, stream string, cons jetstream.Consumer) (uint64, error) {
+	s, err := js.Stream(ctx, stream)
+	if err != nil {
+		return 0, err
+	}
+	msg, err := s.GetLastMsgForSubject(ctx, cons.CachedInfo().Config.FilterSubject)
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return msg.Sequence, nil
 }
 
 // redelivered is how many events the running triggers tried more than once.
