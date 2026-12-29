@@ -62,33 +62,67 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `DELETE /v1/users/me/agents/{id}`, `DELETE /v1/users/me/agents?client={name}` | End one of those sign-ins, or all of a client's. Same `Authorization`. 404 for an id that the caller doesn't have. |
 | `POST /v1/revoke` | OAuth token revocation (RFC 7009), form encoded: `token` is a client agent's refresh token, and the sign-in that it is of ends. 200 also for a token that is no longer good. |
 | `POST /v1/accounts:setDisabled` | Disable or enable a user, like Firebase's `updateUser({disabled})`. Same `Authorization` as `setClaims`, body `{"uid": "...", "disabled": true}`. A disabled user can't sign in or refresh, and their unexpired tokens are refused within seconds. 404 for an unknown uid. |
-| `POST /v1/accounts:signOut` | Sign a user out on every device. `Authorization: Bearer <the user's own token>` (empty body, `{}` or their own `uid`), or an admin workload token with `{"uid": "..."}`. Refuses all refresh tokens from earlier sign-ins (including client agents); access tokens already out work until they expire, at most 15 minutes later. Answers `{"uid", "validSince"}`. 404 for an unknown uid. |
+| `POST /v1/accounts:signOut` | Sign a user out on every device. `Authorization: Bearer <the user's own token>` (empty body, `{}` or their own `uid`), or an admin workload token with `{"uid": "..."}`. Refuses all refresh tokens from earlier sign-ins (including client agents), and access tokens already out [within seconds](#live-roles-and-disabled-users). Services that don't follow users take those until they expire, at most 15 minutes later. Answers `{"uid", "validSince"}`. 404 for an unknown uid. |
+
+| `POST /v1/introspect` | Whether an access token is [still good](#checking-a-token-in-your-own-server) (RFC 7662), form encoded: `token`. `Authorization: Bearer <token of any workload>`; users and agents get 403. |
 
 ### Live roles and disabled users
 
-A token lives 15 minutes, so on its own a removed role or a disabled user
-would keep working until it expires. The Data API (with task enqueue), the
+A token lives 15 minutes, so on its own a removed role, a disabled user or
+one who was signed out everywhere would keep working until it expires. The Data API (with task enqueue), the
 realtime gateway, storage, messaging, config and the model gateway therefore
 follow the identity stream (`internal/liveauth`,
 flag `-live-roles`, on by default). Each user's latest event in
-`FB_{P}_{E}_AUTH` holds their current `roles` and `disabled` flag; the
+`FB_{P}_{E}_AUTH` holds their current `roles`, `disabled` flag and `validSince`; the
 service keeps those in memory and, on every request:
 
 - uses the stream's roles in place of the token's `roles`, and for an agent
   acting for a user, in place of `obo_roles`. Agents' and workloads' own roles
   come from config and stay as issued;
 - answers 401 for a disabled or deleted user, or an agent acting for one. The
-  token still authenticates; the user is refused.
+  token still authenticates; the user is refused;
+- answers 401 for a token of a sign-in from before `accounts:signOut`, and for
+  an agent's token that goes back to such a sign-in. `auth_time` in the token
+  says when that was; an agent's token has it of the user it acts for. A token
+  from a sign-in after it works at once. The time is compared to the
+  nanosecond (`auth_time_ns`); a Firebase ID token only has the second, so one
+  from a sign-in in the same second as the sign-out is refused too.
 
 The realtime gateway also re-authorizes a user's open listeners when their
 roles change, as on a token refresh, so documents they may no longer see are
-removed. A disabled user's SSE listeners end with an `error` event (status
+removed. The SSE listeners of a user who was disabled or signed out everywhere end with an `error` event (status
 401), and their WebSockets close with code 4003.
 
 The change shows up as soon as the event reaches the service, normally well
 under a second. Users the stream has no record of, and every user before a
 service has read the stream once at start (it waits up to 10 seconds), keep
 their token's claims. Memory is one small entry per user in the environment.
+
+Services that don't follow the stream, such as the tool gateway, the shared
+problems desk and your own, take a token until it expires, at most 15 minutes
+after it was issued, unless they ask whether it is still good.
+
+### Checking a token in your own server
+
+A server that verifies tokens itself with the JWKS sees that a token is genuine
+and hasn't expired. To know that its user wasn't disabled, deleted or signed
+out since, which Firebase's `verifyIdToken(token, true)` does, it asks:
+
+```sh
+curl https://auth.example.com/v1/introspect \
+  -H "Authorization: Bearer $WORKLOAD_TOKEN" -d token="$TOKEN"
+# {"active":true,"iss":"https://auth.example.com","sub":"u1","kind":"user","iat":1798000000,"exp":1798000900,"auth_time":1797990000}
+```
+
+`{"active":false}`, with nothing else, is a token that isn't good: it doesn't
+verify, has expired, or its user, or the one that an agent acts for, is
+disabled, gone or was signed out everywhere since that sign-in. The same goes
+for a client agent whose sign-in was removed. The answer is from the directory
+itself, so there is no delay. Any workload may ask; it needs no role. The Auth
+API only knows its own tokens, so a Firebase ID token is never active here.
+
+It is a request for each check. Ask where it matters, such as before a payment,
+and verify by the JWKS elsewhere.
 
 `POST /v1/token` takes:
 

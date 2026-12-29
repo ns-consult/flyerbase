@@ -132,6 +132,9 @@ func (s *Service) DelegateForEvent(ctx context.Context, subjectToken, actorToken
 		Kind:   KindAgent, Roles: agent.Roles, AgentRevision: agent.Revision,
 		OnBehalfOf: uid, OnBehalfRoles: roles, Hops: hops, Scope: strings.Join(agent.Scopes, " "),
 	}
+	// No sign-in is behind it: what counts is that the user hadn't been signed out
+	// everywhere since they lent their authority, which is now.
+	c.signedInAt(s.Issuer.now())
 	tok, exp, err := s.Issuer.Mint(c)
 	if err != nil {
 		return nil, err

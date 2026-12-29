@@ -34,6 +34,7 @@ const (
 //	DELETE /v1/users/me             Authorization: Bearer <Flyerbase token>: ask to erase the caller
 //	GET /v1/users/me/agents         the same: where the caller's own agents are signed in
 //	DELETE /v1/users/me/agents/{id} the same: end one of those, or with ?client= a client's
+//	POST /v1/introspect             Authorization: Bearer <workload token>: whether a token is still good
 //	POST /v1/revoke                 a client agent's refresh token: end the sign-in it is of
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -53,6 +54,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/users/me/agents", s.endMyAgents)
 	mux.HandleFunc("DELETE /v1/users/me/agents/{id}", s.endMyAgents)
 	mux.HandleFunc("POST /v1/revoke", s.revoke)
+	mux.HandleFunc("POST /v1/introspect", s.introspect)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "auth")
@@ -65,6 +67,7 @@ func (s *Service) discovery(w http.ResponseWriter, _ *http.Request) {
 		"jwks_uri":                              base + "/.well-known/jwks.json",
 		"token_endpoint":                        base + "/v1/token",
 		"revocation_endpoint":                   base + "/v1/revoke",
+		"introspection_endpoint":                base + "/v1/introspect",
 		"grant_types_supported":                 []string{GrantTokenExchange, GrantRefresh},
 		"id_token_signing_alg_values_supported": []string{string(Alg)},
 		"subject_types_supported":               []string{"public"},

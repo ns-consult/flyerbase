@@ -548,6 +548,25 @@ func TestLiveRolesReauthorizeListeners(t *testing.T) {
 	}
 }
 
+func TestSignedOutEverywhereEndsListeners(t *testing.T) {
+	f := setup(t)
+	q := url.Values{"query": {`{"collection":"posts","limit":10}`}}.Encode()
+	s, other := f.listen(t, "mod", q, ""), f.listen(t, "bob", q, "")
+	s.next(t)
+	other.next(t)
+	f.users.set("mod", caller.LiveUser{ValidSince: time.Now()})
+	if ev := s.next(t); ev.kind != "error" || ev.data["status"] != float64(401) {
+		t.Fatalf("want 401 error, got %+v", ev)
+	}
+	if ev, ok := <-s.events; ok {
+		t.Fatalf("stream still open: %+v", ev)
+	}
+	other.quiet(t)
+	if s := f.listen(t, "mod", q, ""); s.status != 401 {
+		t.Fatalf("listening with the token from before: %d", s.status)
+	}
+}
+
 // flushHook is a ResponseWriter that runs fn right after the first flush,
 // before the handler goes on.
 type flushHook struct {

@@ -31,7 +31,8 @@ type Claims struct {
 
 	// AuthTime is when the user last signed in (OpenID Connect auth_time).
 	// Refreshes keep it, so it says how fresh the sign-in is, not the
-	// token. Set on user tokens only.
+	// token. An agent's token has it of the user it acts for, so that services
+	// refuse it once that user is signed out everywhere.
 	AuthTime   *jwt.NumericDate `json:"auth_time,omitempty"`
 	AuthTimeNS int64            `json:"auth_time_ns,omitempty"`
 
@@ -156,6 +157,13 @@ func (is *Issuer) mintRefresh(uid string, authTime time.Time) (string, error) {
 		rc.AuthTimeNS = authTime.UnixNano()
 	}
 	return jwt.Signed(s).Claims(rc).Serialize()
+}
+
+// signedInAt sets when the user signed in.
+func (c *Claims) signedInAt(at time.Time) {
+	if !at.IsZero() {
+		c.AuthTime, c.AuthTimeNS = jwt.NewNumericDate(at.Truncate(time.Second)), at.UnixNano()
+	}
 }
 
 // ErrInvalidToken is returned for any token that does not verify.

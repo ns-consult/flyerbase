@@ -1,11 +1,11 @@
 // Package liveauth follows the identity stream so that a user's roles and
-// disabled flag take effect within seconds, not when their 15 minute token
-// expires (issue #278).
+// disabled flag, and signing them out everywhere, take effect within seconds,
+// not when their 15 minute token expires (issues #278, #1216).
 //
 // The Auth API writes each user's whole record on every change to
 // fb.{p}.{e}.auth.user.{uid} (internal/auth, Directory), so the latest
 // event per user is the user's current state. A Watcher reads those latest
-// events once with an ordered consumer, keeps uid to roles and disabled in
+// events once with an ordered consumer, keeps uid to roles, disabled and the last sign-out in
 // memory, and then follows new events. Services put it in
 // caller.Authenticator.Live: the token still authenticates, and the
 // watcher's entry replaces the roles it carried.
@@ -35,7 +35,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
-// Watcher keeps every user's current roles and disabled flag in memory.
+// Watcher keeps every user's current roles, disabled flag and last sign-out in memory.
 // It implements caller.LiveDirectory.
 type Watcher struct {
 	JS      jetstream.JetStream
@@ -84,7 +84,7 @@ func (w *Watcher) SignInEnded(uid, signIn string) bool {
 }
 
 // Subscribe calls fn with a user's id whenever that user's roles, disabled
-// or deleted state changes, or a sign-in of one of their agents ends. fn runs on the watcher's goroutine and must not
+// or deleted state changes, they are signed out everywhere, or a sign-in of one of their agents ends. fn runs on the watcher's goroutine and must not
 // block. The returned func stops the calls.
 func (w *Watcher) Subscribe(fn func(uid string)) (cancel func()) {
 	w.init()
@@ -204,9 +204,10 @@ func (w *Watcher) markReady() { w.readyOnce.Do(func() { close(w.ready) }) }
 
 // record is the part of a user event the watcher reads (auth.User).
 type record struct {
-	UID      string   `json:"uid"`
-	Roles    []string `json:"roles"`
-	Disabled bool     `json:"disabled"`
+	UID        string    `json:"uid"`
+	Roles      []string  `json:"roles"`
+	Disabled   bool      `json:"disabled"`
+	ValidSince time.Time `json:"validSince"`
 }
 
 func (w *Watcher) apply(b []byte) {
@@ -230,7 +231,7 @@ func (w *Watcher) apply(b []byte) {
 		if err := json.Unmarshal(ev.Data, &r); err != nil {
 			return
 		}
-		u.Roles, u.Disabled = r.Roles, r.Disabled
+		u.Roles, u.Disabled, u.ValidSince = r.Roles, r.Disabled, r.ValidSince
 	}
 	w.mu.Lock()
 	old, had := w.users[uid]
@@ -280,7 +281,7 @@ func (w *Watcher) unlockAndTell(uid string, changed bool) {
 }
 
 func same(a, b caller.LiveUser) bool {
-	return a.Disabled == b.Disabled && a.Deleted == b.Deleted && slices.Equal(a.Roles, b.Roles)
+	return a.Disabled == b.Disabled && a.Deleted == b.Deleted && a.ValidSince.Equal(b.ValidSince) && slices.Equal(a.Roles, b.Roles)
 }
 
 func (w *Watcher) logger() *slog.Logger {

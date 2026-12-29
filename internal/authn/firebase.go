@@ -124,7 +124,7 @@ func (f *FirebaseVerifier) Verify(ctx context.Context, token string) (json.RawMe
 		}
 	}
 	out := map[string]any{
-		"sub": uid, "iss": v.Issuer, "exp": c.Exp, "firebase_uid": c.Sub,
+		"sub": uid, "iss": v.Issuer, "exp": c.Exp, "auth_time": *c.AuthTime, "firebase_uid": c.Sub,
 		"anonymous": c.Firebase.SignInProvider == "anonymous",
 		// What Firestore Security Rules see as request.auth.token.
 		"token": all,

@@ -252,16 +252,9 @@ func claimAuthTime(c *Claims) time.Time {
 
 // userToken mints u's ID and refresh tokens for a sign-in at authTime.
 func (s *Service) userToken(u *User, authTime time.Time) (*Token, error) {
-	var at *jwt.NumericDate
-	var atNS int64
-	if !authTime.IsZero() {
-		at = jwt.NewNumericDate(authTime.Truncate(time.Second))
-		atNS = authTime.UnixNano()
-	}
-	tok, exp, err := s.Issuer.Mint(Claims{
-		Claims: jwt.Claims{Subject: u.UID}, Kind: KindUser, AuthTime: at, AuthTimeNS: atNS,
-		Anonymous: u.Anonymous, Roles: u.Roles, Custom: u.Custom,
-	})
+	c := Claims{Claims: jwt.Claims{Subject: u.UID}, Kind: KindUser, Anonymous: u.Anonymous, Roles: u.Roles, Custom: u.Custom}
+	c.signedInAt(authTime)
+	tok, exp, err := s.Issuer.Mint(c)
 	if err != nil {
 		return nil, err
 	}
@@ -368,6 +361,11 @@ func (s *Service) Delegate(ctx context.Context, subjectToken, actorToken string,
 	c.Subject, c.Kind, c.Roles, c.AgentRevision = agent.Name, KindAgent, agent.Roles, agent.Revision
 	c.Scope = strings.Join(requested, " ")
 	c.Expiry = parent.Expiry
+	at := claimAuthTime(parent)
+	if at.IsZero() && parent.Kind == KindAgent && parent.IssuedAt != nil {
+		at = parent.IssuedAt.Time() // from before agents' tokens said it
+	}
+	c.signedInAt(at)
 	tok, exp, err := s.Issuer.Mint(c)
 	if err != nil {
 		return nil, err
