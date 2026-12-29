@@ -120,13 +120,19 @@ func (t *translator) isNumeric(x *val, name string) *val {
 // rules, since Cedar has no fractions. The steps work on a stack: "number" puts
 // Num on it, "value" the number in Part (or what Default works out, if Part
 // isn't there), "size" and "distinct" the size() and toSet().size() of Part, and
-// "+", "-", "*" and "neg" replace the last two numbers, or the last one.
+// "+", "-", "*" and "neg" replace the last two numbers, or the last one. "int"
+// puts int() of the text in Part on it, or of the part At that split(Sep) of it
+// gives, and "whole" replaces a number with int() of it. "date" makes the time
+// of a year, a month and a day, and "duration" a duration of the Unit.
 type CalcStep struct {
 	Op      string      `json:"op"`
 	Num     string      `json:"num,omitempty"`
 	Double  bool        `json:"double,omitempty"`
 	Part    *LookupPart `json:"part,omitempty"`
 	Default []CalcStep  `json:"default,omitempty"`
+	Sep     *string     `json:"sep,omitempty"`
+	At      int64       `json:"at,omitempty"`
+	Unit    string      `json:"unit,omitempty"`
 }
 
 func calcKey(steps []CalcStep) string {
@@ -206,8 +212,8 @@ func countSteps(v *val, record string) []CalcStep {
 	return []CalcStep{{Op: op, Part: &p}}
 }
 
-// calculated is the outcome of steps, an int64 or a rules.Double, and false for
-// what is an error in Firestore.
+// calculated is the outcome of steps: an int64 or a rules.Double, a time.Time or
+// a duration (millis). It is false for what is an error in Firestore.
 func calculated(steps []CalcStep, params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
 	var stack []any
 	for _, s := range steps {
@@ -248,9 +254,35 @@ func calculated(steps []CalcStep, params map[string]any, op Op, looks map[string
 			stack = stack[:len(stack)-1]
 			if d, double := last.(rules.Double); double {
 				n = -d
+			} else if d, isTime := last.(millis); isTime {
+				n = -d
 			} else {
 				n, ok = arithmetic("-", int64(0), last)
 			}
+		case "int":
+			n, ok = intOfText(s, params, op, looks)
+		case "whole", "duration":
+			if len(stack) == 0 {
+				return nil, false
+			}
+			last := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if s.Op == "whole" {
+				n, ok = wholeOf(last)
+			} else {
+				n, ok = durationOf(last, s.Unit)
+			}
+		case "date":
+			if len(stack) < 3 {
+				return nil, false
+			}
+			last := stack[len(stack)-3:]
+			y, ok1 := last[0].(int64)
+			m, ok2 := last[1].(int64)
+			d, ok3 := last[2].(int64)
+			stack = stack[:len(stack)-3]
+			n, ok = dateOf(y, m, d)
+			ok = ok && ok1 && ok2 && ok3
 		default:
 			if len(stack) < 2 {
 				return nil, false

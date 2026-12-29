@@ -195,9 +195,9 @@ type TypeInfo struct {
 // counts; kind "join" is the parts joined; kind "trim" is Parts[0] without the
 // blanks at its ends; kind "trimSize" is the UTF-16 length of that trimmed
 // text; kind "match" is whether Parts[0] (trimmed first when Trim is set)
-// matches the whole of Pat; kind "calc" is the number that Calc works out. A
-// part that is missing or not a text leaves the value out, so rules that read
-// it fail closed.
+// matches the whole of Pat; kinds "calc", "date" and "duration" are the number,
+// time and duration that Calc works out. A part that is missing or not a text
+// leaves the value out, so rules that read it fail closed.
 type ValueInfo struct {
 	Name  string       `json:"name"`
 	Kind  string       `json:"kind"`
@@ -217,6 +217,10 @@ func (v *ValueInfo) cedarType() string {
 		return "Bool"
 	case "trimSize":
 		return "Long"
+	case "date":
+		return "datetime"
+	case "duration":
+		return "duration"
 	default:
 		return "String"
 	}
