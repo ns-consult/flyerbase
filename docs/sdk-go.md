@@ -31,7 +31,7 @@ expires.
 
 | Call | Request | Notes |
 |---|---|---|
-| `Get(ctx, MinVersion(v)?)` | `GET /v1/documents/{path}` | A missing document is not an error: `Exists` is false. `MinVersion` waits until the projection has your write. |
+| `Get(ctx, MinVersion(v)?, Strong()?)` | `GET /v1/documents/{path}` | A missing document is not an error: `Exists` is false. `MinVersion` waits until the projection has your write, `Strong` until it has everybody's. |
 | `Create(ctx, data, opts...)` | `POST` | `ErrConflict` if it exists. |
 | `Set(ctx, data, opts...)` | `PUT` | Writes the whole document. |
 | `Update(ctx, fields, opts...)` | `PATCH ?updateMask=` | Dotted field paths change nested fields. The document must exist. |
@@ -59,8 +59,10 @@ docs, err := q.All(ctx)       // every page
 
 `Or(...)` and `And(...)` combine filters; `db.CollectionGroup("comments")`
 queries every collection with that id. A `Query` is a value: each method
-returns a changed copy. `All` reads later pages at least at the first page's
-`ReadAt`, so the pages agree. `Page.OmittedRules` lists permit rules the
+returns a changed copy. `All` reads each page at least as of the page before
+it, so a later page is never older. `Strong()` makes a query, an `Aggregate` or
+a `Listen` of it see every write committed before it. On a database with
+several shards, a `Page` has `Positions`, for `MinPositions` of a later query. `Page.OmittedRules` lists permit rules the
 server could not turn into a filter (documents only they allow are left
 out).
 

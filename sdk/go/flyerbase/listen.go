@@ -96,9 +96,13 @@ func (d DocumentRef) Listen(ctx context.Context) *Listener {
 // documents, and each later one the changes of one write.
 func (q Query) Listen(ctx context.Context) *Listener {
 	r := q.req
-	r.MinVersion = 0
+	params := ""
+	if r.Consistency != "" {
+		params = "&consistency=" + r.Consistency
+	}
+	r.MinVersion, r.MinPositions, r.Consistency = 0, nil, ""
 	b, _ := json.Marshal(r)
-	return q.c.listen(ctx, "query="+url.QueryEscape(string(b)))
+	return q.c.listen(ctx, "query="+url.QueryEscape(string(b))+params)
 }
 
 func (c *Client) listen(ctx context.Context, params string) *Listener {
