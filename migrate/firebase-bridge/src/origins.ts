@@ -85,7 +85,8 @@ export async function sourceOfEvent(db: Flyerbase, e: DocumentEvent): Promise<So
   let ev = (await readCurrent(db, `${eventCollection}/${key}`)).data() as SourceEvent | undefined;
   if (m.inferred && !ev) {
     // Known to be gone before its trigger came. The first delete since is it.
-    const later = await db.collection(eventCollection).where("path", "==", path).where("deleted", "==", true).where("time", ">=", m.time).orderBy("time").limit(1).get();
+    // Strong, since a plain query may not have the trigger's record yet, and a handler asks only once.
+    const later = await db.collection(eventCollection).where("path", "==", path).where("deleted", "==", true).where("time", ">=", m.time).orderBy("time").limit(1).get({ consistency: "strong" });
     ev = later.docs[0]?.data() as SourceEvent | undefined;
     if (ev) key = later.docs[0].id;
   }
