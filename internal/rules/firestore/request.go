@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -193,6 +194,48 @@ func (m *Manifest) ListAs(collection string, op Op) (string, map[string]any, err
 	if m.usesMatches() {
 		ctx["matches"] = m.matchingKeys(strings.Split(probe, "/"))
 	}
+	op.Path, op.Old, op.Next = "", nil, nil
+	op.After, op.Read = nil, nil
+	if looks, _ := m.lookups(ti, params, op); len(looks) > 0 {
+		ctx["lookups"] = looks
+	}
+	if vals := m.values(ti, params, op); len(vals) > 0 {
+		ctx["values"] = vals
+	}
+	return ti.Name, ctx, nil
+}
+
+// CoveredDocuments is the paths of the documents in collection that a match
+// statement names one by one, such as posts/special for /posts/special and
+// for /{path=**}/special. Where no match covers any document of the
+// collection, these are all that are covered.
+func (m *Manifest) CoveredDocuments(collection string) []string {
+	coll := strings.Trim(collection, "/")
+	var out []string
+	for i := range m.Types {
+		tm := ParseTemplate(m.Types[i].Template)
+		if len(tm) == 0 || tm[len(tm)-1].Lit == "" {
+			continue
+		}
+		path := coll + "/" + tm[len(tm)-1].Lit
+		if _, ok := tm.bind(strings.Split(path, "/")); ok {
+			out = append(out, path)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// ListDoc is ListAs for one document that a match statement covers: the
+// entity type and context for a list of that document.
+func (m *Manifest) ListDoc(docPath string, op Op) (string, map[string]any, error) {
+	path := strings.Trim(docPath, "/")
+	ti, ok := m.Resolve(path)
+	if !ok {
+		return "", nil, fmt.Errorf("%w: %s", ErrNoMatch, path)
+	}
+	params := m.Params(path)
+	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
 	op.Path, op.Old, op.Next = "", nil, nil
 	op.After, op.Read = nil, nil
 	if looks, _ := m.lookups(ti, params, op); len(looks) > 0 {
