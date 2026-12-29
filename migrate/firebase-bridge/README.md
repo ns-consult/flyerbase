@@ -525,6 +525,80 @@ whatever it could not prove against the switch.
 [src/cutover-main.ts](src/cutover-main.ts) as a Job, which completes only when the
 slice is verified. The periodic job's exit codes have not changed.
 
+## Run a Firebase function as it is
+
+`run-function-main.js` runs one function of a Firebase app on the events that
+Flyerbase's dispatcher sends, without a change to its code:
+
+```sh
+npm run build
+node dist/src/run-function-main.js ./app/index.js sendNotification
+```
+
+The first argument is the app's module, or the folder of its package, and the
+second the name that it exports the function under. The program listens on
+`$PORT` (default 8080). ES modules and CommonJS both work. The app keeps its own
+`firebase-functions` and `firebase-admin`, from its own `node_modules`.
+
+| Made with | Runs on |
+|---|---|
+| `onDocumentCreated` | `document.v1.created` |
+| `onDocumentUpdated` | `document.v1.updated` |
+| `onDocumentDeleted` | `document.v1.deleted` and `document.v1.erased` |
+| `onDocumentWritten` | all four |
+| `onSchedule` | `schedule.v1.fired` |
+
+These are the ones of `firebase-functions/v2`. With any other export the program
+stops at the start and says why, as it does when it can't load the module.
+
+| Answer | When |
+|---|---|
+| 204 | The function is done, with the promise that it returned. |
+| 400 | The event is of another kind, for a document that the function's path doesn't fit, or can't be read. The answer says which. The function isn't called, and the event isn't sent again. |
+| 500 | The function threw or its promise failed. The error is in the log, and the dispatcher sends the event again. |
+
+To deploy one, put the app with its `node_modules` into an image on top of the
+kit's ([Dockerfile](Dockerfile)). One image is enough for all of the app's
+functions, since a [Function](../../docs/functions.md#the-function-resource) names
+its own in `args`:
+
+```dockerfile
+FROM firebase-backfill
+COPY functions /app
+```
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: send-notification
+spec:
+  image: ghcr.io/acme/functions@sha256:...
+  args: ["dist/src/run-function-main.js", "/app", "sendNotification"]
+  trigger:
+    document:
+      path: orders/{orderId}
+      events: [created]
+```
+
+What the function gets, and what it doesn't:
+
+- Its trigger and its options are Flyerbase's: the path, the schedule, retries and
+  memory come from the `Function`, not from the code.
+- Timestamps, references, bytes and points are of the classes of the app's
+  `firebase-admin`. An event names the types of the new document only
+  ([ADR-0016](../../docs/adr/0016-firestore-value-types.md)). The old one gets the
+  same where its values have the form for it. So in a deleted document, or in a
+  field that the write removed, they can be what Flyerbase stores: a timestamp is
+  a string then.
+- An erased document comes without its fields.
+- `createTime` and `updateTime` of the snapshots are the time of the event.
+- `GCLOUD_PROJECT` is `FLYERBASE_PROJECT` if it isn't set. What the function reads
+  and writes with the Admin SDK goes where that is configured to go: to Flyerbase
+  with its [Firestore endpoint](../../docs/firestore-api.md), else to Firebase.
+- It can't make a [dry run](../../docs/functions.md#dry-run), since the code would
+  do what it always does. Such a delivery gets a 400, and the function isn't called.
+
 ## Reverse bridge
 
 When a slice's writes flip to Flyerbase, the reverse bridge writes each of
