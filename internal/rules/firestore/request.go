@@ -271,6 +271,72 @@ func (m *Manifest) ListAs(collection string, op Op) (string, map[string]any, err
 	return ti.Name, ctx, nil
 }
 
+// CoveredDocuments is the document paths in collection that a match statement
+// covers when a generic document of that collection is not covered, such as
+// match /posts/special while listing posts. Empty means no document of the
+// collection is covered that way.
+func (m *Manifest) CoveredDocuments(collection string) []string {
+	coll := strings.Trim(collection, "/")
+	if coll == "" {
+		return nil
+	}
+	collSegs := strings.Split(coll, "/")
+	var out []string
+	seen := map[string]bool{}
+	for i := range m.Types {
+		tm := ParseTemplate(m.Types[i].Template)
+		if tm.recursive() || len(tm) != len(collSegs)+1 {
+			continue
+		}
+		ok := true
+		for j, seg := range collSegs {
+			if tm[j].Recursive || (tm[j].Lit != "" && tm[j].Lit != seg) {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		last := tm[len(tm)-1]
+		if last.Lit == "" || last.Recursive {
+			continue
+		}
+		path := coll + "/" + last.Lit
+		if seen[path] {
+			continue
+		}
+		if _, matched := m.Resolve(path); !matched {
+			continue
+		}
+		seen[path] = true
+		out = append(out, path)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ListDoc is ListAs for one document that a match statement covers: the
+// entity type and context for a list of that document.
+func (m *Manifest) ListDoc(docPath string, op Op) (string, map[string]any, error) {
+	path := strings.Trim(docPath, "/")
+	ti, ok := m.Resolve(path)
+	if !ok {
+		return "", nil, fmt.Errorf("%w: %s", ErrNoMatch, path)
+	}
+	params := m.Params(path)
+	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
+	op.Path, op.Old, op.Next = "", nil, nil
+	op.After, op.Read = nil, nil
+	if looks, _ := m.lookups(ti, params, op); len(looks) > 0 {
+		ctx["lookups"] = looks
+	}
+	if vals := m.values(ti, params, op); len(vals) > 0 {
+		ctx["values"] = vals
+	}
+	return ti.Name, ctx, nil
+}
+
 func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) (map[string]any, map[string]any) {
 	out, after := map[string]any{}, map[string]any{}
 	for _, name := range ti.Lookups {

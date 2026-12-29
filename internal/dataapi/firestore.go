@@ -13,6 +13,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 )
@@ -38,6 +39,13 @@ func fsToken(p Principal) map[string]any {
 	return p.Token
 }
 
+// needsNoRule reports whether p may use the documents that no match statement
+// covers, as Firebase's server SDKs do: a workload of this project, unless the
+// rules were imported with -no-workloads or before the manifest said so.
+func (a *API) needsNoRule(p Principal) bool {
+	return a.Firestore.Workloads && p.AuthType == event.AuthWorkload && p.Shared == nil
+}
+
 // decideFirestore asks the rules about a document under a ruleset imported
 // from Firestore Security Rules.
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
@@ -60,6 +68,9 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 	}
 	res, fctx, err := a.Firestore.Request(op)
 	if errors.Is(err, firestore.ErrNoMatch) {
+		if a.needsNoRule(p) {
+			return rules.Decision{Allow: true}, nil
+		}
 		return rules.Decision{}, fmt.Errorf("%w: no match statement covers %s", ErrDenied, docPath)
 	}
 	if err != nil {
@@ -80,11 +91,19 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 	return d, nil
 }
 
-// firestorePlan is the plan request for a query on collection coll.
-func (a *API) firestorePlan(p Principal, top, coll string, limit int) (rules.PlanRequest, error) {
+// firestorePlan is the plan request for a query on collection coll. If it is
+// free, no match statement covers the collection and p needs none, so there is
+// nothing to ask.
+func (a *API) firestorePlan(p Principal, top, coll string, limit int) (req rules.PlanRequest, free bool, err error) {
 	typ, fctx, err := a.Firestore.ListAs(coll, firestore.Op{UID: fsUID(p), Token: fsToken(p)})
+	if errors.Is(err, firestore.ErrNoMatch) && a.needsNoRule(p) {
+		if len(a.Firestore.CoveredDocuments(coll)) == 0 {
+			return rules.PlanRequest{}, true, nil
+		}
+		return rules.PlanRequest{}, false, err
+	}
 	if err != nil {
-		return rules.PlanRequest{}, fmt.Errorf("%w: no match statement covers %s", ErrDenied, coll)
+		return rules.PlanRequest{}, false, fmt.Errorf("%w: no match statement covers %s", ErrDenied, coll)
 	}
 	if limit > 0 { // an aggregation without a limit has none, as request.query.limit
 		fctx["limit"] = limit
@@ -92,7 +111,55 @@ func (a *API) firestorePlan(p Principal, top, coll string, limit int) (rules.Pla
 	return rules.PlanRequest{
 		Subject: p.Ref(), Action: "list", ResourceType: typ, Context: fctx,
 		Parents: []rules.Ref{{Type: "Collection", ID: top}},
-	}, nil
+	}, false, nil
+}
+
+// planCoveredSiblings plans a query on a collection that a workload may use
+// where no match covers a document, while some documents of the collection
+// are covered. Unmatched documents stay open; covered ones keep their rules.
+func (a *API) planCoveredSiblings(ctx context.Context, pl Planner, p Principal, top, coll string, limit int) (rulesFilter, error) {
+	paths := a.Firestore.CoveredDocuments(coll)
+	var out rulesFilter
+	var covered, allowed []query.Pred
+	open := 0
+	for _, path := range paths {
+		id := query.Cmp(query.DocumentID, query.OpEq, path)
+		covered = append(covered, id)
+		typ, fctx, err := a.Firestore.ListDoc(path, firestore.Op{UID: fsUID(p), Token: fsToken(p)})
+		if err != nil {
+			continue
+		}
+		if limit > 0 {
+			fctx["limit"] = limit
+		}
+		rf, err := planned(ctx, pl, rules.PlanRequest{
+			Subject: p.Ref(), Action: "list", ResourceType: typ, Context: fctx,
+			Parents: []rules.Ref{{Type: "Collection", ID: top}},
+		}, coll)
+		if err != nil {
+			if errors.Is(err, ErrDenied) {
+				continue
+			}
+			return rulesFilter{}, err
+		}
+		out.omitted = append(out.omitted, rf.omitted...)
+		if rf.pred == nil {
+			allowed = append(allowed, id)
+			open++
+			continue
+		}
+		allowed = append(allowed, query.And(id, rf.pred))
+	}
+	if open == len(paths) && len(out.omitted) == 0 {
+		return rulesFilter{}, nil
+	}
+	unmatched := query.Not(query.Or(covered...))
+	if len(allowed) == 0 {
+		out.pred = unmatched
+		return out, nil
+	}
+	out.pred = query.Or(append([]query.Pred{unmatched}, allowed...)...)
+	return out, nil
 }
 
 // FirestoreCase is a request as an app made it to Firestore, with all that
