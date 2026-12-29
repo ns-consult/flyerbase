@@ -24,8 +24,9 @@ const EnqueueAction = "enqueue"
 //	POST /v1/queues/{queue}/tasks
 //	{"data": ..., "id": "optional", "scheduleTime": "RFC 3339", "scheduleDelaySeconds": 30}
 //
-// It answers 201 with Enqueued; duplicate is true when a task with the same
-// id was enqueued within DedupeWindow, which is then not enqueued again.
+// It answers 201 with Enqueued; duplicate is true when the id is taken by a
+// task of the queue (see Task.ID), which is then not enqueued again, and pending
+// when that one hasn't finished.
 type API struct {
 	Env   Env
 	Rules caller.Authorizer

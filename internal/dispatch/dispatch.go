@@ -227,6 +227,10 @@ type Dispatcher struct {
 	DeadLetterPrefix string
 	Client           *http.Client
 	Log              *slog.Logger
+	// Tasks are the environment's queues. When a task finishes, its id stays
+	// taken there for a while; without them it is free as soon as the queue
+	// is asked again.
+	Tasks tasks.Env
 
 	mu      sync.Mutex
 	running map[string]*runner
@@ -496,6 +500,7 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 
 	switch res {
 	case delivered:
+		w.finished(ctx, m)
 		_ = m.Ack()
 	case permanent:
 		w.deadLetter(ctx, m, raw, md, ReasonRejected, status)
@@ -649,7 +654,22 @@ func (w *worker) deadLetter(ctx context.Context, m jetstream.Msg, raw []byte, md
 			return
 		}
 	}
+	w.finished(ctx, m)
 	_ = m.Term()
+}
+
+// finished says of a task that is about to leave its queue that it did. It
+// comes before the acknowledgment: if the dispatcher dies in between, the task
+// comes again while its id is still taken.
+func (w *worker) finished(ctx context.Context, m jetstream.Msg) {
+	if w.t.Queue == "" || w.d.Tasks.JS == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := w.d.Tasks.Finish(ctx, w.t.Queue, m.Headers(), m.Data()); err != nil {
+		w.log.Warn("keep the id of a finished task", "err", err)
+	}
 }
 
 // headerValue renders a JSON attribute as header text: strings unquoted,

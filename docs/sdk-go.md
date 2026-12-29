@@ -374,13 +374,15 @@ queue's function gets it once it is due.
   has one of them or neither, and waits at most 30 days. Without them, or with an
   `At` that has passed, it is due at once. The answer's `At` says when a task that
   waits is due.
-- `ID` names the task. The queue doesn't take a second task with the same `ID` for 10
-  minutes. The answer's `Duplicate` is true then, and the task isn't added. Without
-  an `ID` the API makes one up, which is in the answer.
+- `ID` names the task. The queue doesn't take a second task with the same `ID` while
+  the first is waiting, planned or in progress, and for 10 minutes after it finished.
+  The answer's `Duplicate` is true then, and the task isn't added. `Pending` says whether
+  the first one is still there, and `At` when it was planned for. Without an `ID` the API
+  makes one up, which is in the answer.
 
 `Enqueue` sends the task once and never again by itself. If the answer gets lost, the
 task may be in the queue or not. A task with an `ID` can safely be enqueued again
-within those 10 minutes; one without may then run twice.
+until 10 minutes after it finished; one without may then run twice.
 
 A task without `Data`, with both `At` and `Delay`, or one that waits less than nothing
 or more than 30 days is refused before anything is sent. The rules decide with the

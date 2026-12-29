@@ -190,7 +190,8 @@ func (l *Look) Tasks(ctx context.Context, queue string, limit int) (Queue, []Sto
 }
 
 // Find returns a queue and its tasks with this id, the oldest first. More
-// than one can have it, since it is remembered only for DedupeWindow.
+// than one can have it if they weren't added by Enqueue, or before it kept an id
+// for as long as its task is there.
 func (l *Look) Find(ctx context.Context, queue, id string) (Queue, []Stored, error) {
 	q, last, err := l.queue(ctx, queue)
 	if err != nil {

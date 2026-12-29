@@ -22,7 +22,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
-// DedupeWindow is how long an enqueued task ID is remembered.
+// DedupeWindow is how long a task's ID stays taken after the task finished.
 const DedupeWindow = 10 * time.Minute
 
 var queuePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$`)
@@ -40,6 +40,8 @@ type Env struct {
 	JS           jetstream.JetStream
 	Project, Env string
 	Replicas     int
+
+	dedupe time.Duration // for tests, in place of DedupeWindow
 }
 
 func (e Env) prefix() string { return fmt.Sprintf("%s.%s.%s.task", subject.Root, e.Project, e.Env) }
@@ -59,12 +61,15 @@ func (e Env) StreamConfig() jetstream.StreamConfig {
 		Storage:           jetstream.FileStorage,
 		Replicas:          max(e.Replicas, 1),
 		AllowMsgSchedules: true,
-		Duplicates:        DedupeWindow,
+		Duplicates:        e.window(),
 	}
 }
 
-// Ensure creates or updates the stream.
+// Ensure creates or updates the streams.
 func (e Env) Ensure(ctx context.Context) error {
+	if _, err := e.JS.CreateOrUpdateStream(ctx, e.IDStreamConfig()); err != nil {
+		return err
+	}
 	_, err := e.JS.CreateOrUpdateStream(ctx, e.StreamConfig())
 	return err
 }
@@ -73,8 +78,10 @@ func (e Env) Ensure(ctx context.Context) error {
 type Task struct {
 	// Data is the task's payload, the event's data.
 	Data any
-	// ID, if set, deduplicates: a second task with the same ID on the same
-	// queue within DedupeWindow is dropped. It is also the event id.
+	// ID, if set, is taken in its queue for as long as the task is waiting,
+	// planned or in progress, and for DedupeWindow after it finished, was
+	// dead-lettered or was deleted: a second task with it is dropped. It is
+	// also the event id.
 	ID string
 	// At or Delay postpones delivery. Times are rounded up to the second.
 	At    time.Time
@@ -83,9 +90,15 @@ type Task struct {
 
 // Enqueued is what Enqueue did.
 type Enqueued struct {
-	ID        string    `json:"id"`
-	Duplicate bool      `json:"duplicate,omitempty"`
-	At        time.Time `json:"at,omitzero"`
+	ID string `json:"id"`
+	// Duplicate is whether the ID was taken, so that nothing was added.
+	Duplicate bool `json:"duplicate,omitempty"`
+	// Pending is, for a duplicate, whether the task that has the ID is still
+	// waiting, planned or in progress. If not, it finished.
+	Pending bool `json:"pending,omitempty"`
+	// At is when the task was planned for, and for a duplicate when the
+	// pending one was.
+	At time.Time `json:"at,omitzero"`
 }
 
 var errNoQueue = errors.New("tasks: queue is required")
@@ -124,10 +137,11 @@ func (e Env) Enqueue(ctx context.Context, queue string, t Task, o event.Origin) 
 		m.Header.Set("Nats-Schedule-Target", e.QueueSubject(queue))
 		out.At = at
 	}
-	ack, err := e.JS.PublishMsg(ctx, m)
-	if err != nil {
+	if t.ID != "" {
+		return e.enqueueOnce(ctx, queue, ev.ID, m, out.At)
+	}
+	if _, err := e.JS.PublishMsg(ctx, m); err != nil {
 		return Enqueued{}, err
 	}
-	out.Duplicate = ack.Duplicate
 	return out, nil
 }

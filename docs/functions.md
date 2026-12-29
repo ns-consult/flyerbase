@@ -473,8 +473,8 @@ issue #140):
   consumer starts at its oldest waiting task, so tasks enqueued before the
   function was deployed are delivered.
 - `tasks.Env.Enqueue(queue, Task{Data, ID, At or Delay})` adds a
-  `dev.flyerbase.task.v1.dispatched` event. With an `ID`, a second task with
-  the same ID within 10 minutes is dropped, and the ID is the event id. A
+  `dev.flyerbase.task.v1.dispatched` event. An `ID`
+  is the event id, and [a second task with it is dropped](#task-ids). A
   delayed task waits as a one-shot message schedule (second precision) and
   is published to the queue when due.
 - `rateLimit` caps deliveries per second on each dispatcher replica, with a
@@ -510,10 +510,29 @@ curl -X POST https://$HOST/v1/queues/thumbnails/tasks \
 ```
 
 `data` is required; `id`, and `scheduleTime` (RFC 3339) or
-`scheduleDelaySeconds` (at most 30 days ahead), are optional. Ids deduplicate
-per queue. The rules decide each enqueue as action `enqueue` on
+`scheduleDelaySeconds` (at most 30 days ahead), are optional. The rules decide each enqueue as action `enqueue` on
 `TaskQueue::"{queue}"` ([rules](rules.md#task-queues)), so a ruleset that
 doesn't declare them keeps every queue closed.
+
+#### Task ids
+
+An id is taken in its queue for as long as its task is waiting, planned or in progress, also between
+two attempts, and for 10 minutes after the task finished, was dead-lettered or was deleted. An
+enqueue with an id that is taken adds nothing and changes nothing, whatever its data and time. It
+says so, and what became of the task that has the id:
+
+```text
+201 {"id":"photo-42","duplicate":true,"pending":true,"at":"2026-12-19T10:01:00Z"}   it is still there, and was planned for then
+201 {"id":"photo-42","duplicate":true,"pending":true}                               it is still there, and was due at once
+201 {"id":"photo-42","duplicate":true}                                              it finished less than 10 minutes ago
+```
+
+So an id made from the work, such as a document's id and version, keeps a trigger that is delivered
+twice from adding two tasks, however long the first one waits. A task that somebody sends again from
+the [failed events](#dead-letters) doesn't take its id again.
+
+The function can still get a task more than once, as any event: an id only keeps a second task out
+of the queue. The taken ids are in the stream `FB_{P}_{E}_TASKIDS`.
 
 To see what is in the queues, ask from a terminal. This goes over NATS, as `flyerbase
 functions failed` does, and the rules play no part:
@@ -550,7 +569,7 @@ The function doesn't get those tasks again, whether they waited, were planned or
 runs at that moment isn't stopped, so the command names the tasks that the function had been given. If that attempt
 fails for good, the task still gets onto the list of failed events. What is added once `-all` has
 begun stays in the queue. A new task with the id of one that was taken out is dropped until 10 minutes after
-the first was added, as any other with an id that was there. `-json` prints the ids of the tasks that were taken out.
+it was taken out ([task ids](#task-ids)). `-json` prints the ids of the tasks that were taken out.
 
 ## Metrics
 
