@@ -1,11 +1,10 @@
 package query
 
 import (
-	stdcmp "cmp"
-	"encoding/json"
-	"math"
 	"slices"
 	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/event"
 )
 
 // Document is a document as Match and Compare read it.
@@ -163,23 +162,6 @@ func valueRank(v any) int {
 	return r
 }
 
-func number(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, true
-	case float32:
-		return float64(n), true
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case json.Number:
-		f, err := n.Float64()
-		return f, err == nil
-	}
-	return math.NaN(), false
-}
-
 // compareScalar orders two values of the same rank (null, boolean, number
 // or string). NaN equals itself and comes before every other number; strings
 // compare by bytes, which is code point order.
@@ -199,9 +181,8 @@ func compareScalar(a, b any) int {
 	case nil:
 		return 0
 	}
-	fa, _ := number(a)
-	fb, _ := number(b)
-	return stdcmp.Compare(fa, fb)
+	c, _ := event.CompareNumbers(a, b)
+	return c
 }
 
 // jsonEqual is jsonb equality: numbers compare by value, objects by keys.

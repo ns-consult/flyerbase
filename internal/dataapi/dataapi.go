@@ -519,9 +519,9 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 			next = maps.Clone(next)
 		}
 		masked := op.kind == event.DocumentUpdated || op.kind == opMerge
-		results, doubles = applyTransforms(next, func(segs []string) string {
+		results, doubles = applyTypedTransforms(next, func(segs []string) string {
 			return typeBefore(segs, masked, oldTypes, op.types, op.mask)
-		}, op.transforms, now)
+		}, op.types, op.transforms, now)
 	}
 	var types map[string]string
 	if next != nil {
@@ -549,6 +549,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		if err := checkTypes(next, types); err != nil {
 			return prepared{}, err
 		}
+		next = roundDoubles(next, types)
 	} else if len(op.types) > 0 {
 		return prepared{}, fmt.Errorf("%w: a %s takes no types", ErrBadInput, action)
 	}

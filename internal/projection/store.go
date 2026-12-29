@@ -9,7 +9,6 @@ package projection
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -19,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
@@ -441,7 +441,7 @@ func fields(raw []byte) (map[string]any, error) {
 	if len(raw) == 0 {
 		return data, nil
 	}
-	if err := json.Unmarshal(raw, &data); err != nil {
+	if err := event.Unmarshal(raw, &data); err != nil {
 		return nil, err
 	}
 	if data == nil {
