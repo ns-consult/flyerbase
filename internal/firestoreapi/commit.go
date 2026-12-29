@@ -196,10 +196,6 @@ func directTransform(tr *pb.DocumentTransform_FieldTransform) (ft fbTransform, k
 	operand := func(v *pb.Value) (any, string, bool) {
 		switch x := v.GetValueType().(type) {
 		case *pb.Value_IntegerValue:
-			// The Data API's numbers are doubles: exact up to 2^53.
-			if x.IntegerValue > 1<<53 || x.IntegerValue < -(1<<53) {
-				return nil, "", false
-			}
 			return x.IntegerValue, "number", true
 		case *pb.Value_DoubleValue:
 			if math.IsNaN(x.DoubleValue) || math.IsInf(x.DoubleValue, 0) {

@@ -79,6 +79,12 @@ that holds one goes to `POST /v1/batch` as a batch of one. `data()` and
 Timestamps keep microseconds. The cache and listeners keep the type map, so
 offline reads and local writes return the same classes.
 
+### Large whole numbers
+
+Flyerbase keeps whole numbers of up to 64 bits exact, but JavaScript rounds them
+above 2^53 (`Number.MAX_SAFE_INTEGER` is 9007199254740991) when it reads JSON.
+Store a larger number that your app needs exactly as a string.
+
 ## Offline
 
 Give the client a cache and it keeps what it reads, so reads keep working
