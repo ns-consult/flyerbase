@@ -437,6 +437,24 @@ func TestCheckCrash(t *testing.T) {
 	}
 }
 
+// The tests can also crash when they run again. Then the gate says why, and the test that the
+// crash was in comes before those that only never got their turn.
+func TestCheckCrashTheSecondTime(t *testing.T) {
+	t.Parallel()
+	f := shortFixture(t, fixtureTask(), nil)
+	const why = "fatal error: sync: unlock of unlocked mutex"
+	calc := strings.NewReplacer("package calc\n", "package calc\n\nimport (\n\t\"os\"\n\t\"strings\"\n\t\"sync\"\n)\n",
+		"return a - b", "if wd, _ := os.Getwd(); strings.Contains(wd, \"/rerun/\") {\n\t\tnew(sync.Mutex).Unlock()\n\t}\n\treturn a - b").Replace(fixedCalc)
+	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": calc}))})
+	g := gate(t, v, GateRerun)
+	if v.Passed || !strings.HasPrefix(g.Detail, "reported no result when run again, though they did the first time: ") || !strings.HasSuffix(g.Detail, "; the test binary crashed: "+why) {
+		t.Fatalf("rerun %+v", g)
+	}
+	if len(v.Rerun) < 2 || v.Rerun[0].Test != "TestSub" || v.Rerun[0].Result != "missing" || !strings.Contains(v.Rerun[0].Output, why+"\n") {
+		t.Errorf("tests %+v", v.Rerun)
+	}
+}
+
 // A check that never gets to its end has a verdict that fails, and it is for the same spec,
 // base and patch as any other. As a fake it says nothing about the tests.
 func TestUnfinished(t *testing.T) {
