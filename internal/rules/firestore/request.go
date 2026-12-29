@@ -193,6 +193,9 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	if vals := m.values(ti, params, op); len(vals) > 0 {
 		ctx["values"] = vals
 	}
+	if m.Diff && op.Old != nil && op.Next != nil {
+		ctx["diff"] = diffKeys(op.Old, op.Next, op.OldTypes, op.NextTypes)
+	}
 	return res, ctx, nil
 }
 
@@ -496,6 +499,68 @@ func part(p LookupPart, params map[string]any, op Op, looks map[string]map[strin
 	}
 	s, ok := v.(string)
 	return s, ok
+}
+
+// diffKeys partitions the top-level fields of old and next into the five sets
+// of Firestore's request.resource.data.diff(resource.data): affectedKeys,
+// addedKeys, removedKeys, changedKeys, and unchangedKeys.
+func diffKeys(old, next map[string]any, oldTypes, nextTypes map[string]string) map[string]any {
+	oldT, nextT := typesByField(oldTypes), typesByField(nextTypes)
+	var affected, added, removed, changed, unchanged []string
+	for k, nv := range next {
+		ov, existed := old[k]
+		if !existed {
+			added = append(added, k)
+			affected = append(affected, k)
+			continue
+		}
+		if diffFieldEqual(ov, nv, oldT[k], nextT[k]) {
+			unchanged = append(unchanged, k)
+		} else {
+			changed = append(changed, k)
+			affected = append(affected, k)
+		}
+	}
+	for k := range old {
+		if _, exists := next[k]; !exists {
+			removed = append(removed, k)
+			affected = append(affected, k)
+		}
+	}
+	return map[string]any{
+		"affectedKeys":  stringSet(affected),
+		"addedKeys":     stringSet(added),
+		"removedKeys":   stringSet(removed),
+		"changedKeys":   stringSet(changed),
+		"unchangedKeys": stringSet(unchanged),
+	}
+}
+
+func diffFieldEqual(ov, nv any, ot, nt map[string]string) bool {
+	if len(ot) > 0 {
+		var ok bool
+		if ov, ok = withTypes(ov, "", ot); !ok {
+			return false
+		}
+	}
+	if len(nt) > 0 {
+		var ok bool
+		if nv, ok = withTypes(nv, "", nt); !ok {
+			return false
+		}
+	}
+	os, ok1 := encode(ov)
+	ns, ok2 := encode(nv)
+	return ok1 && ok2 && os == ns
+}
+
+func stringSet(keys []string) []any {
+	sort.Strings(keys)
+	out := make([]any, len(keys))
+	for i, k := range keys {
+		out[i] = k
+	}
+	return out
 }
 
 // encode writes a value so that two encodings are equal exactly when
