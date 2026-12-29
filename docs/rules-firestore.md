@@ -78,6 +78,7 @@ they did until they are imported again.
 | `resource.data.x` | `resource.x` |
 | `request.resource.data.x` | `resource.__next__.x` |
 | `resource.id` | `context.params.__id__` |
+| `resource == null`, `resource != null` | `resource` is null on create and on get of a document that is not there (`resource has __keys__` is the stored document). A list only sees documents that are there. Looking into a null `resource` (`resource.data`, `resource.id`, fields, `in`, `keys()`, `size()`) is an error and a no, even under `!`; a true `\|\|` sibling still allows |
 | `data.keys().hasOnly([...])` | `[...].containsAll(resource.__next__.__keys__)` |
 | `diff(resource.data).affectedKeys()` | `context.updateMask` |
 | `get(/databases/$(database)/documents/users/$(uid)).data.role` | `context.lookups.r0.role` |
@@ -117,7 +118,10 @@ widens anything.
 `firestore.Manifest.Request` builds the rules request for a document
 operation: the resource entity with the stored document's fields, the
 proposed document under `__next__`, `__keys__` for both, the bound
-wildcards and the lookup ids. It drops fields whose values don't fit the
+wildcards and the lookup ids. A missing document has no `__keys__`, so
+imported rules can tell `resource == null` as Firestore does. The Data
+API still answers 404 for a get of a missing document before it asks
+any rules. It drops fields whose values don't fit the
 schema, so a rule that reads one fails closed, as a type error does in
 Firestore. `Manifest.List` does the same for a query on a collection.
 
