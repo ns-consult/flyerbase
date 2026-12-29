@@ -1503,6 +1503,16 @@ func (t *translator) compareValue(x, y *val, op string) *val {
 	} else {
 		v = expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
 	}
+	for _, p := range [][2]*val{{x, y}, {y, x}} {
+		if c, o := p[0], p[1]; isClaim(c) && !isClaim(o) && (o.docField == nil && o.deep == nil) {
+			if fractional(x, y) {
+				return t.compareClaim(c, o, compareNumbers(x, y, "=="), compareNumbers(x, y, "!="), op)
+			}
+			eq := expr("("+x.cedar+" == "+y.cedar+")", tBool(), x.guards, y.guards)
+			ne := expr("("+x.cedar+" != "+y.cedar+")", tBool(), x.guards, y.guards)
+			return t.compareClaim(c, o, eq, ne, op)
+		}
+	}
 	if (x.str != nil) != (y.str != nil) {
 		// A field or claim and a text: a null one is no text, so != holds
 		// for it, where a missing one fails.
@@ -1749,6 +1759,9 @@ func (t *translator) in(x, y *val) *val {
 		return expr(y.keys+".contains("+x.cedar+")", tBool(), y.guards, y.keysGuards)
 	}
 	if y.t.Kind == "Record" && x.str != nil {
+		if m := t.member(y, *x.str); isClaim(m) {
+			return expr(paren(t.hasClaim(m)), tBool(), y.guards)
+		}
 		y.t.field(*x.str)
 		return expr(has(y.cedar, *x.str), tBool(), y.guards)
 	}
@@ -1764,11 +1777,15 @@ func (t *translator) in(x, y *val) *val {
 	if !unify(y.t.Elem, x.t, t.infer) && !unify(x.t, y.t.Elem, t.infer) {
 		fail("%s in a list of %s", x.t, y.t.Elem)
 	}
+	v := expr(y.cedar+".contains("+x.cedar+")", tBool(), x.guards, y.guards)
 	if x.t.numeric() {
 		f := formOf(x)
-		return expr(y.cedar+".contains("+f.parts+")", tBool(), f.guards, y.guards)
+		v = expr(y.cedar+".contains("+f.parts+")", tBool(), f.guards, y.guards)
 	}
-	return expr(y.cedar+".contains("+x.cedar+")", tBool(), x.guards, y.guards)
+	if isClaim(x) && !isClaim(y) {
+		return t.claimInList(x, y, v)
+	}
+	return v
 }
 
 var typeNames = map[string]func() *Type{
@@ -1787,6 +1804,10 @@ func (t *translator) is(x *val, name string) *val {
 	}
 	plain("is", x)
 	want := mk()
+	if isClaim(x) {
+		unify(x.t, want, t.infer)
+		return t.claimIsType(x, name, want)
+	}
 	if want.Kind == "Number" {
 		return t.isNumeric(x, name)
 	}
@@ -2107,6 +2128,10 @@ func (t *translator) call(c *Call, en *env) *val {
 			}
 			there := has(recv.cedar, *args[0].str)
 			v := expr("(if "+there+" then "+f.cedar+" else "+d.cedar+")", f.t, recv.guards, d.guards)
+			if isClaim(f) {
+				// A claim of another form is there, and not the default.
+				v.guards = appendGuards(v.guards, "("+there+" || !("+t.hasClaim(f)+"))")
+			}
 			if f.t.numeric() {
 				v.form = either(there, f, d)
 				if f.docField != nil && f.deep == nil {
