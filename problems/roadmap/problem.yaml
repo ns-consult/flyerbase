@@ -62,7 +62,6 @@ spec:
     - see-how-far-your-functions-are
     - see-why-the-rules-say-no
     - load-a-file-into-a-database-with-several-shards
-    - save-a-large-folder-without-signing-in-again
   - name: safe-changes
     title: Know what a change does before it is live
     description: Rules, flags and deploys say what they would do, and to whom, before anybody meets them.
@@ -88,7 +87,6 @@ spec:
     - several-sites-in-one-firebase-json
     - send-your-site-compressed
     - play-a-part-of-a-file
-    - keep-previews-out-of-search-engines
   - name: go-apps
     title: Build your app in Go
     tasks:
@@ -102,13 +100,11 @@ spec:
     - stay-signed-in-from-go
     - write-once-from-go
     - ask-for-flags-from-go
-    - use-a-service-accounts-token-from-go
   - name: web-apps
     title: Build your app for the browser
     tasks:
     - look-after-files-from-the-browser
     - use-your-app-from-a-page-at-another-address
-    - say-what-is-wrong-with-a-files-name
   - name: functions-and-messages
     title: Reach people and react to changes
     description: Push messages that lead somewhere, functions that run when they should, and agents that can count.
@@ -117,8 +113,6 @@ spec:
     - open-a-page-from-a-push-message
     - run-a-function-only-when-a-field-changes
     - let-agents-count-documents
-    - overwrite-an-event-once-its-function-has-it
-    - see-what-became-of-your-own-push-message
   - name: from-firebase
     title: Move over from Firebase without surprises
     tasks:
