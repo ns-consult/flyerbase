@@ -272,6 +272,38 @@ $ flyerbase functions forget -function fn-mail  # the same for all that fn-mail 
   that name it, on `fb.{project}.{env}.dlq.{trigger}.resend.{sequence}` and
   `.failed.{sequence}` in the same stream. `forget` leaves one on the first of these.
 
+## How far a function is
+
+`flyerbase functions status` prints a line for each function that listens to
+something, so that one that has nothing to do looks different from one that is
+behind or keeps failing:
+
+```console
+$ flyerbase functions status -project demo -env dev
+FUNCTION       WAITING  OLDEST                             WORKING  TRIED BEFORE  LAST FINISHED         FAILED  DISPATCHER
+fn-mail        1204     2027-01-03T08:00:07Z (12m3s ago)   20       4             2027-01-03T08:12:09Z  2       runs
+fn-thumbnails  0        -                                  0        0             2027-01-03T07:58:41Z  0       runs
+$ flyerbase functions status fn-mail            # with what it listens to and its limits
+$ flyerbase functions status -fail-over 100     # an error if more than 100 events wait for one
+```
+
+- It reads over NATS what the server knows of each function's consumer. No event
+  is taken away, delayed or started by it, and what is in one is never printed.
+- Functions on documents, files, schedules, task queues and flags are all in the
+  list. On a sharded database a function is one line, with its shards added up.
+- `WAITING` are events that the function hasn't been given yet, among them ones
+  that `events` or `fields` leave out: the dispatcher passes over those when it gets
+  there. A task that is planned for later doesn't wait yet (`flyerbase tasks list`).
+- `WORKING` also has the events that wait for their next attempt, and
+  `TRIED BEFORE` counts those of them that are in their second attempt or a later one.
+- `LAST FINISHED` is when an event was last taken or given up on, and `-` if that
+  never was, or not since the NATS server started.
+- `FAILED` is how many are on the [list of failed events](#dead-letters).
+- If no dispatcher runs that has the function's trigger, the last column says so.
+- `-json` prints an array, or with a name one object, with `name`, `listensTo`,
+  `dispatcher`, `waiting`, `oldestWaiting`, `working`, `retried`, `lastFinished`,
+  `failed`, `timeLimit`, `attempts` and `atOnce`. A time that there isn't is left out.
+
 ## Triggers
 
 Each trigger is a durable JetStream consumer on the commit log (or another
