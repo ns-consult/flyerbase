@@ -29,7 +29,7 @@ var storageFlagsOf = map[string][]string{
 
 	"url": {"list", "get", "put", "delete"}, "token-file": {"list", "get", "put", "delete"},
 	"refresh-token-file": {"list", "get", "put", "delete"}, "auth-url": {"list", "get", "put", "delete"},
-	"overwrite": {"get"}, "type": {"put"},
+	"overwrite": {"get"}, "type": {"put"}, "new": {"put"},
 }
 
 // storageArgs refuses a command with arguments or flags that it doesn't take.
@@ -84,6 +84,7 @@ type storageAsked struct {
 	typ       *string // nil without the flag
 	overwrite bool
 	recursive bool
+	onlyNew   bool
 }
 
 // storageFiles runs one.
@@ -150,7 +151,7 @@ func storageFiles(a storageAsked, stdout io.Writer) error {
 		if a.typ != nil {
 			typ = *a.typ
 		}
-		err = c.put(ctx, stdout, a.pos[2], a.pos[3], typ)
+		err = c.put(ctx, stdout, a.pos[2], a.pos[3], typ, a.onlyNew)
 	case "delete":
 		err = c.delete(ctx, stdout, a.pos[2])
 	}
@@ -312,6 +313,8 @@ func (c *storageClient) answer(req *http.Request, want int, may, what string, v 
 		return fmt.Errorf("you may not %s %s: %w", may, what, refused)
 	case http.StatusNotFound:
 		return fmt.Errorf("%s does not exist: %w", what, refused)
+	case http.StatusPreconditionFailed:
+		return fmt.Errorf("%s exists already: %w", what, refused)
 	case http.StatusRequestEntityTooLarge:
 		return fmt.Errorf("%s is too large: %w", what, refused)
 	}
@@ -450,7 +453,7 @@ func (c *storageClient) delete(ctx context.Context, w io.Writer, name string) er
 	return err
 }
 
-func (c *storageClient) put(ctx context.Context, w io.Writer, name, file, typ string) error {
+func (c *storageClient) put(ctx context.Context, w io.Writer, name, file, typ string, onlyNew bool) error {
 	// Before it is opened, which would wait at a named pipe.
 	info, err := os.Stat(file)
 	if err != nil {
@@ -469,6 +472,9 @@ func (c *storageClient) put(ctx context.Context, w io.Writer, name, file, typ st
 		return err
 	}
 	req.Header.Set("Content-Type", typ)
+	if onlyNew {
+		req.Header.Set("If-None-Match", "*")
+	}
 	req.Body, req.ContentLength = http.NoBody, info.Size()
 	if info.Size() > 0 { // else the API would hear of no size
 		req.Body = io.NopCloser(f)

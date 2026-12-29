@@ -144,6 +144,12 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 		return Object{}, err
 	}
 
+	if isOnlyNew(ctx) {
+		if err := a.free(ctx, key(bucket, name)); err != nil {
+			return Object{}, err
+		}
+	}
+
 	// The event is made first so its id, the object's generation, can be
 	// stored with the bytes; its data is filled in once the MD5 is known.
 	ev, err := a.newObjectEvent(ctx, p, event.ObjectFinalized, bucket, name, dec.Revision)
@@ -452,6 +458,12 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 		}
 	}
 
+	if isOnlyNew(ctx) {
+		if err := a.free(ctx, key(bucket, dstName)); err != nil {
+			return Object{}, err
+		}
+	}
+
 	finEv, err := a.newObjectEvent(ctx, p, event.ObjectFinalized, bucket, dstName, writeDec.Revision)
 	if err != nil {
 		return Object{}, err
@@ -714,6 +726,8 @@ func Status(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, ErrNotFound):
 		return http.StatusNotFound
+	case errors.Is(err, ErrTaken):
+		return http.StatusPreconditionFailed
 	case errors.Is(err, ErrTooLarge):
 		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, rules.ErrUnavailable):
