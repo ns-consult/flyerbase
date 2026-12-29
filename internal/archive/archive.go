@@ -158,7 +158,7 @@ type Archiver struct {
 	Store  Store
 	Prefix string
 	// A segment is cut at MaxRecords events (default 10000) or when its
-	// oldest event has waited MaxAge (default 5 min), whichever is first.
+	// oldest event was stored MaxAge ago (default 5 min), whichever is first.
 	MaxRecords int
 	MaxAge     time.Duration
 	Logger     *slog.Logger
@@ -321,7 +321,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 				log.Warn("archive: event is not a CloudEvent; archiving it raw", "seq", md.Sequence.Stream, "err", err)
 			}
 			if len(buf) == 0 {
-				timer = time.After(maxAge)
+				timer = time.After(waitFor(maxAge, time.Since(md.Timestamp)))
 			}
 			buf = append(buf, rec)
 			if len(buf) >= maxRecs {
@@ -331,6 +331,14 @@ func (a *Archiver) Run(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// waitFor is how long an event that was stored age ago may still wait for its
+// segment. An archiver that starts again finds events that waited for the
+// one before it: they get only a moment, for the rest of them to arrive. A
+// full wait each time would put the copy off for as long as pods come and go.
+func waitFor(maxAge, age time.Duration) time.Duration {
+	return min(maxAge, max(maxAge-age, time.Second))
 }
 
 func toRecord(subj string, data []byte, seq uint64) (Record, error) {

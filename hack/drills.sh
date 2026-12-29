@@ -194,7 +194,9 @@ RESTORE=("$CLI" log restore -json -nats nats://127.0.0.1:14222 -project demo -en
 restore_forwards
 COPIED=0
 for _ in $(seq 1 60); do
-  COPIED=$("${RESTORE[@]}" -dry-run | jq -r .lastArchived)
+  # Nothing is archived yet right after the archiver's first start.
+  COPIED=$("${RESTORE[@]}" -dry-run 2>/dev/null | jq -r .lastArchived || true)
+  COPIED=${COPIED:-0}
   [ "$COPIED" -ge "$V" ] && break
   sleep 2
 done
