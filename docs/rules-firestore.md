@@ -125,6 +125,29 @@ any rules. It drops fields whose values don't fit the
 schema, so a rule that reads one fails closed, as a type error does in
 Firestore. `Manifest.List` does the same for a query on a collection.
 
+A claim (`request.auth.token.x`) of another form than the rules expect, also one
+inside another claim, touches only the expressions that read it. The rest of the
+rules decide as usual:
+
+- In a list where the rules expect texts, `in`, `hasAny`, `hasAll`, `hasOnly` and
+  `size() > 0` see the other values too: `'a' in ['a', 7]` is yes, and
+  `['a', 7].hasOnly(['a'])` is no.
+- `x == 'a'` is no for a claim that isn't a text, and `x != 'a'` is yes. Both are no
+  if the claim is missing. Numbers and booleans are compared in the same way.
+- `x is string`, `x in ['a', 'b']`, `'x' in request.auth.token` and
+  `request.auth.token.get('x', false)` see what the claim is. A claim of another form is
+  there, so `get()` doesn't answer with the default.
+- Anything else that reads the claim says no, also under `!`: `in` with a claim that is no
+  list, `<` with a text, or a condition that is a number.
+
+Where Firestore would say yes and Flyerbase can't tell, the answer is no. That is so for
+`in` with a claim that is a map (`'a' in request.auth.token.roles`, where Firestore looks
+for a key), and for a list with values of several types where the rules expect numbers or
+booleans.
+
+If your rules were imported before Flyerbase did this, import them again. Until then a
+claim of another form still makes the Data API refuse the whole request.
+
 To enforce an imported ruleset, mount the same directory into both services:
 
 - `flyerbase-rules -rules DIR -nats URL -project P -env E -entities ...`, with the
@@ -238,8 +261,7 @@ Empty lines and lines that begin with `#` are skipped in both files.
 | `can't ask` | a path isn't one of a document, or the case creates a document that is there or updates one that isn't |
 
 The rules are asked by the Data API's own code. So what the Data API refuses
-before the rules decide, such as a claim of another type than they want, is a no
-here too.
+before the rules decide is a no here too.
 
 With `-strict` the command fails, after the same report, unless each case agrees,
 or differs and has `known`. With `-json` it prints an object with `cases`, `agree`
