@@ -125,9 +125,9 @@ export async function storageParity(opts: StorageParityOptions): Promise<Storage
     let want = packed ? undefined : meta.md5Hash;
     let have = same && rec.size === o.size ? rec.md5Hash : undefined;
     if (opts.bytes) {
-      const body = await storage.get(bucket, o.name);
-      if (!body) return "missing_in_flyerbase";
-      have = md5(body);
+      const got = await storage.get(bucket, o.name);
+      if (!got) return "missing_in_flyerbase";
+      have = md5(got.body);
       want ??= md5((await source.file(name, { generation: meta.generation }).download())[0]);
     } else if (have !== undefined && want === undefined) {
       want = have; // recorded from the bytes of this generation
