@@ -95,7 +95,8 @@ before.
 - **Recovery time:** reading the archive back and writing the log. With three
   replicas, 20,000 events took 0.3 s and the million sequences left free 7 s
   on one machine. Add the time to get NATS running, and to rebuild the
-  projection.
+  projection. On CI's small test cluster, with 2,000 events, all of it takes
+  a bit over a minute.
 
 **What clients see.** A version from a lost write names nothing any more: a
 write with it in `If-Match` is refused, and a read with it as `minVersion`

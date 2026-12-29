@@ -55,8 +55,9 @@ AUTH=http://127.0.0.1:18090
 DATA=http://127.0.0.1:18091
 
 # write ID: one write; prints its version, or nothing if it wasn't acknowledged.
+# With -f, as the body of a 409 names a version too.
 write() {
-  curl -sS -m 20 -X POST "$DATA/v1/documents/events/drill-$1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  curl -fsS -m 20 -X POST "$DATA/v1/documents/events/drill-$1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"$1\", \"venue\": \"Drill hall\", \"description\": \"Drill\"}" 2>/dev/null |
     jq -r '.version // empty' 2>/dev/null || true
 }
@@ -244,7 +245,9 @@ echo "every write is back after ${SECONDS}s"
 read -r code NEW < <(patch updated "After the loss" "$V")
 [ "$code" = 200 ] || fail "an update with If-Match on the restored version $V: HTTP $code"
 [ "$NEW" -ge "$(jq -r .next <<<"$DONE")" ] || fail "the first new version is $NEW: $DONE"
-[ -z "$(write updated)" ] || fail "a create over a restored document was let through"
+code=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' -X POST "$DATA/v1/documents/events/drill-updated" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"updated\"}")
+[ "$code" = 409 ] || fail "a create over a restored document: HTTP $code, want 409"
 ack after-restore || fail "writes fail after the restore"
 check_acked
 
