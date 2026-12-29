@@ -23,6 +23,10 @@ type Config struct {
 	// slash at its end, or at the one without. The other one leads there. Nil
 	// leaves every address as it is.
 	TrailingSlash *bool `json:"trailingSlash,omitempty"`
+	// FirebaseConfig is what a site loads from /__/firebase/init.json and
+	// /__/firebase/init.js, for everybody to read. It can be empty, and is nil
+	// if there is none.
+	FirebaseConfig map[string]string `json:"firebaseConfig,omitzero"`
 }
 
 // Pattern selects request paths: a glob in Source or an RE2 Regex.
@@ -80,10 +84,18 @@ func ParseConfig(raw []byte) (*Config, error) {
 	}
 	// Config would take null for a setting that isn't there.
 	var given struct {
-		TrailingSlash json.RawMessage `json:"trailingSlash"`
+		TrailingSlash  json.RawMessage `json:"trailingSlash"`
+		FirebaseConfig json.RawMessage `json:"firebaseConfig"`
 	}
 	if json.NewDecoder(bytes.NewReader(raw)).Decode(&given) == nil && !slices.Contains([]string{"", "true", "false"}, string(given.TrailingSlash)) {
 		return nil, fmt.Errorf("%w: site config: trailingSlash must be true or false", ErrInvalid)
+	}
+	var settings map[string]string
+	if len(given.FirebaseConfig) > 0 {
+		var err error
+		if settings, err = parseSettings(given.FirebaseConfig); err != nil {
+			return nil, err
+		}
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -91,6 +103,7 @@ func ParseConfig(raw []byte) (*Config, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("%w: site config: %w", ErrInvalid, err)
 	}
+	c.FirebaseConfig = settings
 	if _, err := c.compile(); err != nil {
 		return nil, err
 	}
@@ -107,7 +120,7 @@ func stripFirebaseOnly(raw json.RawMessage) json.RawMessage {
 	}
 	for k := range m {
 		switch k {
-		case "redirects", "rewrites", "headers", "trailingSlash":
+		case "redirects", "rewrites", "headers", "trailingSlash", "firebaseConfig":
 		case "public", "ignore", "site", "target", "predeploy", "postdeploy", "cleanUrls":
 			delete(m, k)
 		}
