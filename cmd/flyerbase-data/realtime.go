@@ -22,6 +22,7 @@ type realtimeOptions struct {
 	heartbeat, maxDuration time.Duration
 	origins                string
 	maxTargets, buffer     int
+	maxDocuments           int
 }
 
 // realtimeGateway is the gateway flyerbase-data serves with -realtime:
@@ -32,7 +33,7 @@ func realtimeGateway(api *dataapi.API, js jetstream.JetStream, scope subject.Sco
 	listen := *api
 	listen.AllowUnindexed = true
 	gw := &realtime.Gateway{API: &listen, JS: js, Scope: scope, Heartbeat: o.heartbeat, MaxDuration: o.maxDuration,
-		MaxTargets: o.maxTargets, Buffer: o.buffer}
+		MaxTargets: o.maxTargets, Buffer: o.buffer, MaxDocuments: o.maxDocuments}
 	if users != nil {
 		gw.Users = users
 	}

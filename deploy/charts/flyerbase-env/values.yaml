@@ -259,6 +259,10 @@ realtime:
   maxDuration: 1h
   # Recent document events kept in memory per pod for resuming listeners.
   buffer: 10000
+  # Documents one listener may hold when it asks for every match, as the
+  # Firestore endpoint does for a query without a limit. A query that matches
+  # more ends with an error. Each such listener keeps its documents in memory.
+  maxDocuments: 10000
   wsMaxListeners: 100
   # Page origins (host patterns) allowed to open a WebSocket; empty allows any.
   wsOrigins: []

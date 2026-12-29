@@ -99,6 +99,7 @@ func run() error {
 	rtHeartbeat := flag.Duration("heartbeat", 15*time.Second, "with -realtime: sync event interval on idle listeners")
 	rtMaxDuration := flag.Duration("max-duration", time.Hour, "with -realtime: close SSE listeners after this long so clients reconnect with a fresh token")
 	rtOrigins := flag.String("ws-origins", "", "with -realtime: comma-separated page origins (host patterns) allowed to open a WebSocket; empty allows any")
+	rtMaxDocuments := flag.Int("max-documents", 10000, "with -realtime: documents a listener with documents=all may hold in memory; past it the listener ends with an error")
 	rtMaxTargets := flag.Int("ws-max-listeners", 100, "with -realtime: listeners per WebSocket connection")
 	rtBuffer := flag.Int("buffer", 10000, "with -realtime: recent document events kept in memory for listeners")
 	flag.Parse()
@@ -406,7 +407,7 @@ func run() error {
 	var gw *realtime.Gateway
 	if *embedRealtime {
 		gw = realtimeGateway(api, js, scope, users, realtimeOptions{heartbeat: *rtHeartbeat, maxDuration: *rtMaxDuration,
-			origins: *rtOrigins, maxTargets: *rtMaxTargets, buffer: *rtBuffer})
+			origins: *rtOrigins, maxTargets: *rtMaxTargets, buffer: *rtBuffer, maxDocuments: *rtMaxDocuments})
 		defer gw.Close()
 	}
 	mux := dataMux(api, enqueue, gw)

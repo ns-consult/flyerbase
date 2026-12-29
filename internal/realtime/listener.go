@@ -27,6 +27,11 @@ type listener struct {
 	docPath string      // a document listener, or
 	q       query.Query // a query listener (normalized, so Limit > 0)
 	filter  string      // the log subjects it follows
+	// all is set for a query listener that asked for every match
+	// (documents=all) and has no limit. Its window is all of them, up to
+	// maxDocs, past which the listener ends with an error.
+	all     bool
+	maxDocs int
 	// sh is the shard a document listener reads on a sharded database
 	// (N > 1); zero otherwise. Positions are then that shard's API
 	// versions, seq * N + K (ADR-0013).
@@ -54,8 +59,8 @@ type item struct {
 	eventID, txID string
 }
 
-func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*listener, error) {
-	l, err := parseListener(g, p, docPath, rawQuery)
+func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery, documents string) (*listener, error) {
+	l, err := parseListener(g, p, docPath, rawQuery, documents)
 	if err != nil {
 		return nil, err
 	}
@@ -65,8 +70,14 @@ func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*li
 	return l, nil
 }
 
-func parseListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*listener, error) {
+// parseListener reads what to listen to. With documents "all" a query may
+// have a limit up to the gateway's MaxDocuments, and without one the
+// listener holds every match.
+func parseListener(g *Gateway, p dataapi.Principal, docPath, rawQuery, documents string) (*listener, error) {
 	l := &listener{g: g, p: p}
+	if documents != "" && (documents != "all" || rawQuery == "") {
+		return nil, fmt.Errorf("%w: documents may only be \"all\", for a query", dataapi.ErrBadInput)
+	}
 	var err error
 	switch {
 	case docPath != "" && rawQuery == "":
@@ -87,6 +98,13 @@ func parseListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*
 		dec.DisallowUnknownFields()
 		if err = dec.Decode(&q); err != nil {
 			return nil, fmt.Errorf("%w: query: %w", dataapi.ErrBadInput, err)
+		}
+		if documents == "all" {
+			l.maxDocs, l.all = g.maxDocuments(), q.Limit == 0
+			q.Cap = l.maxDocs
+			if l.all {
+				q.Cap++ // one more tells that there are too many
+			}
 		}
 		if l.q, err = q.Normalize(); err != nil {
 			return nil, err
@@ -124,13 +142,24 @@ func (l *listener) read(ctx context.Context, minVersion uint64) (Snapshot, error
 			return Snapshot{}, err
 		}
 	}
-	res, err := l.g.API.Query(ctx, l.p, dataapi.QueryRequest{Query: l.q, MinVersion: minVersion})
+	q := l.q
+	if l.all {
+		q.Limit = 0 // the rules see that there is none
+	}
+	res, err := l.g.API.Query(ctx, l.p, dataapi.QueryRequest{Query: q, MinVersion: minVersion})
+	if err == nil && l.all && res.NextCursor != "" {
+		err = l.tooMany()
+	}
 	s := Snapshot{Documents: res.Documents, ReadAt: res.ReadAt, NextCursor: res.NextCursor}
 	if positions != nil {
 		s.Positions = positions
 		s.ReadAt = position{vec: positions}.num()
 	}
 	return s, err
+}
+
+func (l *listener) tooMany() error {
+	return fmt.Errorf("%w: the query matches more than %d documents, the most a listener holds; add a limit or filters", dataapi.ErrBadInput, l.maxDocs)
 }
 
 // adopt makes a snapshot the listener's state.
@@ -159,7 +188,11 @@ func (l *listener) reflected(seq uint64) bool {
 // resync reads the view afresh at or after pos and returns how it differs
 // from what the client holds.
 func (l *listener) resync(ctx context.Context, pos uint64) ([]Change, error) {
-	old := l.snapshotOfWindow()
+	return l.resyncFrom(ctx, l.snapshotOfWindow(), pos)
+}
+
+// resyncFrom is resync for a client that holds old.
+func (l *listener) resyncFrom(ctx context.Context, old map[string]item, pos uint64) ([]Change, error) {
 	s, err := l.read(ctx, pos)
 	if err != nil {
 		return nil, err
@@ -270,6 +303,9 @@ func (l *listener) applyEvent(ctx context.Context, m logMsg) ([]Change, error) {
 	if !in && idx < 0 {
 		return nil, nil
 	}
+	if l.all {
+		return l.place(ctx, idx, in, dataapi.Doc{Path: path, Data: data, Types: types, Version: seq, UpdateTime: &ev.Time}, ev)
+	}
 	old := l.snapshotOfWindow()
 	if idx >= 0 {
 		l.window = slices.Delete(l.window, idx, idx+1)
@@ -292,7 +328,7 @@ func (l *listener) applyEvent(ctx context.Context, m logMsg) ([]Change, error) {
 		}
 		if !ok {
 			// An order value is an array or object: let the database order it.
-			return l.resync(ctx, seq)
+			return l.resyncFrom(ctx, old, seq)
 		}
 	}
 	changes := l.diff(old, seq)
@@ -302,6 +338,47 @@ func (l *listener) applyEvent(ctx context.Context, m logMsg) ([]Change, error) {
 		}
 	}
 	return changes, nil
+}
+
+// place is applyEvent for a listener that holds every match: only the
+// event's document changes, so nothing falls out or moves up, and the window
+// needs neither a copy nor a sort. idx is where the document was, or -1.
+func (l *listener) place(ctx context.Context, idx int, in bool, d dataapi.Doc, ev event.Event) ([]Change, error) {
+	kind := Added
+	if ev.Type == event.DocumentCreated {
+		d.CreateTime = d.UpdateTime
+	}
+	var was item
+	if idx >= 0 {
+		kind, was = Modified, l.window[idx]
+		if d.CreateTime == nil {
+			d.CreateTime = was.CreateTime
+		}
+		l.window = slices.Delete(l.window, idx, idx+1)
+	}
+	if !in {
+		return []Change{{Type: Removed, Path: d.Path, Version: d.Version, EventID: ev.ID, TransactionID: ev.TransactionID, NewIndex: -1}}, nil
+	}
+	known := true
+	at, _ := slices.BinarySearchFunc(l.window, d, func(it item, d dataapi.Doc) int {
+		c, ok := query.Compare(l.q, queryDoc(it.Doc), queryDoc(d))
+		known = known && ok
+		return c
+	})
+	if !known {
+		// An order value is an array or object: let the database order it.
+		old := l.snapshotOfWindow()
+		if idx >= 0 {
+			old[was.Path] = was
+		}
+		return l.resyncFrom(ctx, old, d.Version)
+	}
+	l.window = slices.Insert(l.window, at, item{Doc: d, eventID: ev.ID, txID: ev.TransactionID})
+	if len(l.window) > l.maxDocs {
+		return nil, l.tooMany()
+	}
+	return []Change{{Type: kind, Path: d.Path, Data: d.Data, Types: d.Types, Version: d.Version, CreateTime: d.CreateTime, UpdateTime: d.UpdateTime,
+		EventID: ev.ID, TransactionID: ev.TransactionID, NewIndex: at}}, nil
 }
 
 // inView decides whether a version of a document belongs in the view, and
@@ -316,7 +393,10 @@ func (l *listener) inView(ctx context.Context, path string, data map[string]any,
 		if !l.q.Scope(path) || !query.Match(l.q, query.Document{Path: path, Data: data, Types: types}) {
 			return false, false, nil
 		}
-		action, rctx = "list", map[string]any{"limit": l.q.Limit}
+		action = "list"
+		if !l.all {
+			rctx = map[string]any{"limit": l.q.Limit}
+		}
 	}
 	rev, ok, err := l.g.API.Allowed(ctx, l.p, action, path, data, rctx)
 	if err != nil {

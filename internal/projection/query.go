@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -22,6 +23,10 @@ type QueryResult struct {
 	// Next is a cursor for the following page, empty on the last page.
 	Next string
 }
+
+// maxCapBytes bounds the documents' data in one read of a query with a Cap,
+// which may be many times a page: the reader holds all of it in memory.
+var maxCapBytes = 64 << 20
 
 // Query runs a structured query against the live generation. extra, if not
 // nil, is ANDed into the filter (rules-as-filters uses it).
@@ -46,6 +51,7 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 		}
 		defer rows.Close()
 		var last query.Cursor
+		size := 0
 		for rows.Next() {
 			var d Doc
 			var raw []byte
@@ -57,6 +63,9 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 			}
 			if err := rows.Scan(dest...); err != nil {
 				return err
+			}
+			if size += len(raw); q.Cap > 0 && size > maxCapBytes {
+				return fmt.Errorf("%w: the documents it matches hold more than %d MiB; add a limit or filters", query.ErrInvalid, maxCapBytes>>20)
 			}
 			d.Seq = uint64(seq)
 			if d.Data, err = fields(raw); err != nil {
