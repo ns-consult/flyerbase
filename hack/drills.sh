@@ -8,6 +8,9 @@
 #      re-create it, and check the projection is rebuilt from the commit log.
 #   4. A failed upgrade: upgrade to an image that doesn't exist, then roll
 #      back with helm rollback.
+#   5. Every NATS volume lost: delete all NATS pods and volumes, write the
+#      commit log back from its archive, and check that every write is there
+#      at its version.
 #
 # On top of `make dev-up` and `make upgrade`, which leaves the demo-dev env
 # installed in fb-demo-dev with three NATS replicas and the archive on.
@@ -35,6 +38,15 @@ forwards() {
   kubectl -n $NS port-forward svc/flyerbase-data 18091:8080 >/dev/null 2>&1 & PIDS+=($!)
   for p in 18090 18091; do
     for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$p/healthz" && break; sleep 1; done
+  done
+}
+# restore_forwards: what flyerbase log restore and projection rebuild need.
+restore_forwards() {
+  kubectl -n nats port-forward svc/nats 14222:4222 >/dev/null 2>&1 & PIDS+=($!)
+  kubectl -n storage port-forward svc/seaweedfs-s3 18333:8333 >/dev/null 2>&1 & PIDS+=($!)
+  kubectl -n $NS port-forward "svc/$PG-rw" 15432:5432 >/dev/null 2>&1 & PIDS+=($!)
+  for p in 14222 18333 15432; do
+    for _ in $(seq 1 30); do (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null && break; sleep 1; done
   done
 }
 unforward() { [ ${#PIDS[@]} -eq 0 ] || kill "${PIDS[@]}" 2>/dev/null || true; PIDS=(); sleep 1; }
@@ -156,4 +168,69 @@ reforward
 ack after-rollback || fail "writes fail after the rollback"
 check_acked
 
-echo "PASS: drills kept all ${#ACKED[@]} acknowledged writes through a lost NATS node, a lost pod, a lost database and a failed upgrade"
+log "5. every NATS volume lost"
+CLI=$ROOT/.dev/bin/flyerbase
+(cd "$ROOT" && go build -trimpath -o "$CLI" ./cmd/flyerbase)
+# A short wait for the copy, and a compacted log.
+helm upgrade $RELEASE "$ROOT/deploy/charts/flyerbase-env" -n $NS --reuse-values --set archive.maxAge=5s \
+  --set archive.compaction.enabled=true --set archive.compaction.keep=10s --set archive.compaction.interval=5s --wait --timeout 5m >/dev/null
+wait_ready
+reforward
+# patch ID TITLE VERSION: an update with If-Match; prints the HTTP status, then the version.
+patch() {
+  curl -sS -m 20 -w '\n%{http_code}' -X PATCH "$DATA/v1/documents/events/drill-$1?updateMask=venue" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' -H "If-Match: $3" -d "{\"venue\": \"$2\"}" | jq -rs '"\(.[1]) \(.[0].version // "")"'
+}
+ack updated || fail "writes fail before the loss"
+V=${ACKED[-1]#*=}
+for i in $(seq 1 20); do
+  read -r code V < <(patch updated "Hall $i" "$V")
+  [ "$code" = 200 ] || fail "update $i before the loss: HTTP $code"
+done
+ACKED[-1]="updated=$V"
+export S3_ACCESS_KEY_ID=fbtest S3_SECRET_ACCESS_KEY=fbtestsecret
+RESTORE=("$CLI" log restore -json -nats nats://127.0.0.1:14222 -project demo -env dev -replicas 3 -keep 1h
+  -s3-endpoint http://127.0.0.1:18333 -s3-bucket e2e)
+restore_forwards
+COPIED=0
+for _ in $(seq 1 60); do
+  COPIED=$("${RESTORE[@]}" -dry-run | jq -r .lastArchived)
+  [ "$COPIED" -ge "$V" ] && break
+  sleep 2
+done
+[ "$COPIED" -ge "$V" ] || fail "the archive ends at $COPIED, want $V"
+sleep 15 # a compaction
+unforward
+
+SECONDS=0
+REPLICAS=$(kubectl -n $NS get deploy -o json | jq -r '.items[] | "\(.metadata.name) \(.spec.replicas)"')
+kubectl -n $NS scale deploy --all --replicas=0 >/dev/null
+kubectl -n $NS wait --for=delete pod -l app.kubernetes.io/name=flyerbase-data --timeout=3m >/dev/null 2>&1 || true
+kubectl -n nats scale statefulset nats --replicas=0 >/dev/null
+kubectl -n nats wait --for=delete pod/nats-0 pod/nats-1 pod/nats-2 --timeout=3m >/dev/null 2>&1 || true
+kubectl -n nats delete pvc --all --wait=true --timeout=3m >/dev/null
+kubectl -n nats scale statefulset nats --replicas=3 >/dev/null
+kubectl -n nats rollout status statefulset nats --timeout=5m >/dev/null
+echo "every NATS volume is gone and NATS is back, empty, after ${SECONDS}s"
+restore_forwards
+for try in $(seq 1 10); do
+  DONE=$("${RESTORE[@]}") && break
+  [ "$try" -lt 10 ] || fail "the restore failed"
+  sleep 5 # JetStream may still be electing its leader
+done
+echo "restored after ${SECONDS}s: $DONE"
+while read -r d n; do kubectl -n $NS scale "deploy/$d" --replicas="$n" >/dev/null; done <<<"$REPLICAS"
+wait_ready
+PGURL=$(kubectl -n $NS get secret "$PG-app" -o json | jq -r '.data | "postgres://\(.username|@base64d):\(.password|@base64d|@uri)@127.0.0.1:15432/\(.dbname|@base64d)"')
+"$CLI" projection -nats nats://127.0.0.1:14222 -pg "$PGURL" -project demo -env dev -timeout 5m rebuild -force
+forwards
+check_acked
+echo "every write is back after ${SECONDS}s"
+read -r code NEW < <(patch updated "After the loss" "$V")
+[ "$code" = 200 ] || fail "an update with If-Match on the restored version $V: HTTP $code"
+[ "$NEW" -ge "$(jq -r .next <<<"$DONE")" ] || fail "the first new version is $NEW: $DONE"
+[ -z "$(write updated)" ] || fail "a create over a restored document was let through"
+ack after-restore || fail "writes fail after the restore"
+check_acked
+
+echo "PASS: drills kept all ${#ACKED[@]} acknowledged writes through a lost NATS node, a lost pod, a lost database, a failed upgrade and the loss of every NATS volume"

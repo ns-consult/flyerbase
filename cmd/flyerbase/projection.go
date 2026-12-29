@@ -26,7 +26,8 @@ const projectionUsage = `usage: flyerbase projection [flags] <command>
 
   status                         list generations, which is live, and how far each has applied
   rebuild [-no-switch]           build a new generation from the log, compare it with the
-                                 live one, and switch reads to it if they match
+                                 live one, and switch reads to it if they match; with
+                                 -force without comparing, after a restored commit log
   compare <a> <b>                compare two generations at the same log sequence
   switch <gen> [-force]          make a generation live (compares first unless -force)
   drop <gen>                     stop and delete a generation that is not live
@@ -35,11 +36,13 @@ const projectionUsage = `usage: flyerbase projection [flags] <command>
 
 The flyerbase-data service materializes every active generation; these
 commands only change the generations table and wait. Flags:
-  -nats URL -pg URL -project P -env E -database D -timeout 10m -json`
+  -nats URL -pg URL -project P -env E -database D -timeout 10m -json
+  -shards N, the database's commit log shards, for rebuild and switch with -force`
 
 type projectionCLI struct {
 	store  *projection.Store
 	log    *commitlog.Log
+	shards int
 	js     jetstream.JetStream
 	scope  subject.Scope
 	wait   time.Duration
@@ -57,7 +60,8 @@ func projectionCmd(args []string) error {
 	timeout := fs.Duration("timeout", 10*time.Minute, "how long to wait for a generation to catch up")
 	asJSON := fs.Bool("json", false, "print JSON")
 	noSwitch := fs.Bool("no-switch", false, "rebuild: build and compare, but leave the live generation")
-	force := fs.Bool("force", false, "switch: skip the comparison")
+	force := fs.Bool("force", false, "switch, rebuild: skip the comparison")
+	shards := fs.Int("shards", 1, "commit log shards of the database")
 	fromSeq := fs.Uint64("from-seq", 0, "replay: first log sequence")
 	fromTime := fs.String("from-time", "", "replay: first event time, RFC 3339")
 	// Flags may come before or after the command and its arguments.
@@ -94,7 +98,7 @@ func projectionCmd(args []string) error {
 		return err
 	}
 	scope := subject.Scope{Project: *project, Env: *env, Database: *db}
-	c := &projectionCLI{store: &projection.Store{Pool: pool}, log: &commitlog.Log{JS: js, Scope: scope},
+	c := &projectionCLI{store: &projection.Store{Pool: pool}, log: &commitlog.Log{JS: js, Scope: scope}, shards: *shards,
 		js: js, scope: scope, wait: *timeout, asJSON: *asJSON}
 	if err := c.store.Migrate(ctx); err != nil {
 		return err
@@ -106,11 +110,14 @@ func projectionCmd(args []string) error {
 		}
 		return strconv.Atoi(rest[i])
 	}
+	if *shards > 1 && cmd != "drop" && (!*force || (cmd != "rebuild" && cmd != "switch")) {
+		return fmt.Errorf("%s doesn't work with -shards; rebuild -force, switch -force and drop do", cmd)
+	}
 	switch cmd {
 	case "status":
 		return c.status(ctx)
 	case "rebuild":
-		return c.rebuild(ctx, !*noSwitch)
+		return c.rebuild(ctx, !*noSwitch, *force)
 	case "compare":
 		a, err := gen(0)
 		if err != nil {
@@ -198,13 +205,29 @@ func (c *projectionCLI) status(ctx context.Context) error {
 
 // caughtUp waits until gen has applied everything the log held when called.
 func (c *projectionCLI) caughtUp(ctx context.Context, gen int) error {
-	head, err := c.log.Head(ctx)
+	deadline := time.Now().Add(c.wait)
+	if c.shards <= 1 {
+		return c.logCaughtUp(ctx, gen, c.log, deadline, func() (uint64, error) { return c.store.Applied(ctx, gen) })
+	}
+	logs, err := commitlog.NewSharded(c.js, c.scope, c.shards, 0, 0)
 	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(c.wait)
+	for k, l := range logs.Logs {
+		if err := c.logCaughtUp(ctx, gen, l, deadline, func() (uint64, error) { return c.store.ShardApplied(ctx, gen, k) }); err != nil {
+			return fmt.Errorf("shard %d: %w", k, err)
+		}
+	}
+	return nil
+}
+
+func (c *projectionCLI) logCaughtUp(ctx context.Context, gen int, l *commitlog.Log, deadline time.Time, appliedTo func() (uint64, error)) error {
+	head, err := l.Head(ctx)
+	if err != nil {
+		return err
+	}
 	for {
-		applied, err := c.store.Applied(ctx, gen)
+		applied, err := appliedTo()
 		if err != nil {
 			return err
 		}
@@ -223,7 +246,7 @@ func (c *projectionCLI) caughtUp(ctx context.Context, gen int) error {
 	}
 }
 
-func (c *projectionCLI) rebuild(ctx context.Context, doSwitch bool) error {
+func (c *projectionCLI) rebuild(ctx context.Context, doSwitch, force bool) error {
 	live, err := c.store.Live(ctx)
 	if err != nil {
 		return err
@@ -244,7 +267,7 @@ func (c *projectionCLI) rebuild(ctx context.Context, doSwitch bool) error {
 		c.printComparison(cmp)
 		return nil
 	}
-	return c.switchTo(ctx, g, false)
+	return c.switchTo(ctx, g, force)
 }
 
 func (c *projectionCLI) switchTo(ctx context.Context, g int, force bool) error {

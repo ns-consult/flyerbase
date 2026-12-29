@@ -52,6 +52,9 @@ spec:
             - -s3-bucket={{ . }}
             {{- end }}
             - -archive-prefix={{ .Values.archive.prefix }}
+            {{- with .Values.archive.maxAge }}
+            - -archive-max-age={{ . }}
+            {{- end }}
             {{- if .Values.archive.iceberg.enabled }}
             - -iceberg
             {{- end }}

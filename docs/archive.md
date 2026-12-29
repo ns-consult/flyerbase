@@ -19,9 +19,11 @@ single-pod `flyerbase-archiver` Deployment when `archive.enabled` is set.
 | `-s3-endpoint` | `http://seaweedfs-s3:8333` | Any S3-compatible store: SeaweedFS locally, Cloud Storage on GKE ([ADR-0007](adr/0007-object-store.md)). |
 | `-s3-bucket` | `fb-{project}-{env}-log` | The archive bucket. Keep it apart from user files. |
 | `-archive-prefix` | `log` | Key prefix inside the bucket. |
+| `-archive-max-age` | `5m` | The longest an event waits for its copy (chart `archive.maxAge`). |
 | `-iceberg` | off | Also register each segment in an Iceberg table (below). |
 
-A segment is cut every 10,000 events or 5 minutes, whichever comes first. The
+A segment is cut every 10,000 events or 5 minutes, whichever comes first. What
+hasn't been copied is what a loss of every NATS volume takes with it. The
 gauge `flyerbase.archive.archived_sequence` is the highest archived sequence;
 alert when it falls behind the stream's last sequence.
 
@@ -32,6 +34,13 @@ update return 404, turns a set into a create and lets a create through over a
 live document. If the stream drops events before they are archived, the archiver
 logs an error and continues from the stream's first event, and the archive has a
 gap.
+
+**Restoring.** `flyerbase log restore` writes the log back from the archive,
+each event at its old sequence ([runbook](operations.md#all-nats-volumes-lost)).
+For it the archiver also keeps `consumers.json` beside the segments: where
+each function trigger stood, saved at most every minute. An archiver whose
+stream ends before its archive does stops with an error, so a new, empty
+stream never mixes with the old one's events.
 
 ## Compaction
 

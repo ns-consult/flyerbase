@@ -74,6 +74,7 @@ func run() error {
 	s3Bucket := flag.String("s3-bucket", "", "archive bucket (default fb-{project}-{env}-log)")
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
+	archiveEvery := flag.Duration("archive-max-age", 5*time.Minute, "with -archive, the longest an event waits for its copy in the archive: what can be lost if every NATS volume is")
 	icebergOn := flag.Bool("iceberg", false, "with -archive, register each archived segment in an Iceberg table (SQL catalog in -pg; warehouse s3://{bucket}/iceberg) for DuckDB, Spark and Trino (internal/archive/lakehouse)")
 	erasureOn := flag.Bool("erasure", false, "run the erasure worker (ADR-0014, docs/erasure.md): erase the documents that `flyerbase erase` requests and secure-delete their earlier commit log events; run in exactly one replica, with -materialize")
 	erasureBucket := flag.String("erasure-storage-bucket", "", "with -erasure, the storage service's physical bucket (its -s3-bucket), reached at -s3-endpoint with the same S3 credentials as the archive: erase objects named by the personal map and in users' owner folders; empty leaves objects as a residual")
@@ -213,7 +214,7 @@ func run() error {
 				// One archiver per shard stream (one for an unsharded database).
 				var arcs []*archive.Archiver
 				for _, sh := range shardList(scope, *shards) {
-					arcs = append(arcs, &archive.Archiver{JS: js, Scope: scope, Shard: sh, Store: s3, Prefix: *archivePrefix})
+					arcs = append(arcs, &archive.Archiver{JS: js, Scope: scope, Shard: sh, Store: s3, Prefix: *archivePrefix, MaxAge: *archiveEvery})
 				}
 				if *icebergOn {
 					tbl, err := logTable(ctx, *pgURL, bucket, scope, s3Config{endpoint: *s3Endpoint, region: *s3Region,

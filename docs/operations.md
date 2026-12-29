@@ -7,10 +7,11 @@ The model behind all of them: the commit log (a JetStream stream per
 database) is the source of truth. Postgres holds projections of it, which
 can be rebuilt from the log and the archive ([projections](projections.md),
 [archive](archive.md)). So losing Postgres loses no acknowledged write, and
-losing the log is the one failure to guard against with replicas.
+losing the log is the one failure to guard against, with replicas and with
+the archive.
 
 `make drills` (after `make dev-up` and `make upgrade`) runs the lost node,
-lost pod, lost database and failed upgrade runbooks on a kind cluster, and
+lost pod, lost database, failed upgrade and lost NATS volumes runbooks on a kind cluster, and
 checks that every acknowledged write survives. CI runs it in the upgrade
 job.
 
@@ -76,6 +77,92 @@ log when Postgres returns.
 **A Flyerbase service pod.** Every service is stateless; the Deployment
 replaces the pod. The projection's position is in Postgres, so a new
 materializer resumes from where the last one stopped.
+
+## All NATS volumes lost
+
+Replicas don't help when two of three servers lose their volumes at once: a
+zone outage, deleted volumes, a mistake. The commit log then has to be
+written back from its [archive](archive.md), so this needs
+`archive.enabled`.
+
+**What comes back.** Every write that reached the archive, at the version it
+had. `If-Match`, transactions and `minVersion` work on those versions as
+before.
+
+- **Recovery point:** `archive.maxAge` (5 minutes by default), or 10,000
+  events if they come faster. Writes made after the last copy are lost. Set
+  it lower to lose less; each copy is one more file.
+- **Recovery time:** reading the archive back and writing the log. With three
+  replicas, 20,000 events took 0.3 s and the million sequences left free 7 s
+  on one machine. Add the time to get NATS running, and to rebuild the
+  projection.
+
+**What clients see.** A version from a lost write names nothing any more: a
+write with it in `If-Match` is refused, and a read with it as `minVersion`
+gets the document as it was restored. It never comes to stand for another
+write, because the restored log goes on a million sequences later
+(`-margin`). Listeners reconnect and get a fresh snapshot. A retry of a
+request with an idempotency key from before the loss counts as a new
+request.
+
+**What this doesn't bring back.** Everything else that lives in NATS: user
+accounts, storage metadata, tasks that waited in queues, flags and
+configuration, agent sessions, push registrations and the erasure ledger.
+[#1250](https://github.com/ns-consult/flyerbase/issues/1250) is about a
+backup of those.
+
+**Steps.**
+
+1. Stop every service of the environment, before NATS is back if you can: a
+   service that finds no log makes an empty one, and takes creates over
+   documents that exist.
+   `kubectl -n fb-{project}-{env} get deploy` shows the replicas to go back
+   to, then `kubectl -n fb-{project}-{env} scale deploy --all --replicas=0`.
+   Pause Argo CD's sync first.
+2. Get NATS running again with empty volumes. If broken volumes are left:
+   scale the StatefulSet to 0, delete its volume claims, and scale it back.
+   Other environments on the same NATS need the same steps.
+3. Write each database's log back, from where NATS and the bucket can be
+   reached (such as through `kubectl port-forward`). `-dry-run` first shows
+   what is there and what is lost.
+
+   ```sh
+   export S3_ACCESS_KEY_ID=... S3_SECRET_ACCESS_KEY=...
+   flyerbase log restore -project acme -env prod -shards 1 -replicas 3 \
+     -s3-endpoint https://storage.googleapis.com -s3-bucket fb-acme-prod-log
+   # FB_ACME_PROD_DB_DEFAULT: wrote 8120 of 48211 archived events, up to 48230; new events start at 1048260
+   #   lost: the log was last seen at 48259, so events 48231 to 48259, and any after, never reached the archive
+   #   triggers go on where they stood: on-post-created
+   ```
+
+   `-shards` is `data.shards`. Of events older than `-keep` (168h) it writes
+   each document's latest, as [compaction](archive.md#compaction) would
+   leave them. Cut short, run it again: it goes on where it stopped. If a
+   service has written to the new, empty log already, it refuses;
+   `-replace` deletes those writes.
+4. Start the services again, with the replicas from step 1.
+5. If Postgres survived, its projection still shows the lost writes. Build it
+   again and switch without comparing, then drop the old one:
+   `flyerbase projection -project acme -env prod -shards 1 rebuild -force`.
+   Without Postgres, follow [Postgres lost](#postgres-lost); the projection
+   is built from the restored log.
+6. Erasures: a completed one is gone from the archive too if the worker ran
+   with the archive, so its data doesn't come back. One that was asked for
+   but not completed has to be asked for again. If you have the erasure
+   ledger back, `flyerbase erase reapply` with the time of the last copy
+   does that ([erasure](erasure.md#after-restoring-a-backup)); otherwise ask
+   for each again with `flyerbase erase`.
+7. Check that the archiver runs: it refuses a log that ends before the
+   archive does, and says so in its log.
+
+**Function triggers** go on from where they stood when the archiver last
+saved it, at most a minute before the loss. Events since then can come a
+second time, with the same event id. An archive written before triggers were
+saved has no positions: then they start with new events, and one with a start
+time in its configuration gets every restored event from the beginning.
+Restored events carry the time of the restore in the stream (the events
+themselves keep theirs), so use `-from-archive` to replay from a time before
+it.
 
 ## Postgres lost
 
