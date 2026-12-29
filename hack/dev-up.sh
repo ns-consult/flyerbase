@@ -139,10 +139,23 @@ install_nats() {
     log "NATS: skipped, hack/shared-cluster.sh installs one with accounts"
     return
   fi
+  local tls=()
+  if [ "${NATS_TLS:-}" = 1 ]; then
+    # Runs beside install_cert_manager, whose webhook has to answer first.
+    log "NATS certificates (deploy/nats-tls)"
+    kubectl create namespace nats --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    for _ in $(seq 1 60); do
+      kubectl apply -f "$ROOT/deploy/nats-tls/certificates.yaml" >/dev/null 2>&1 && break
+      sleep 5
+    done
+    kubectl apply -f "$ROOT/deploy/nats-tls/certificates.yaml" >/dev/null
+    kubectl -n nats wait certificate/nats-tls --for=condition=Ready --timeout="$TIMEOUT"
+    tls=(-f "$ROOT/deploy/nats-tls/values.yaml")
+  fi
   log "NATS chart $NATS_CHART_VERSION (JetStream on)"
   helm upgrade --install nats nats --repo https://nats-io.github.io/k8s/helm/charts/ \
     --version "$NATS_CHART_VERSION" --namespace nats --create-namespace \
-    -f "$ROOT/deploy/dev/nats-values.yaml" --wait --timeout "$TIMEOUT"
+    -f "$ROOT/deploy/dev/nats-values.yaml" ${tls[@]+"${tls[@]}"} --wait --timeout "$TIMEOUT"
 }
 
 install_cnpg() {

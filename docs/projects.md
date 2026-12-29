@@ -26,7 +26,8 @@ project's own copy, such as `dev` or `prod`.
 on a test cluster, and the same test runs on pull requests that change them.
 
 What environments still share: the nodes (except functions), the gateway and
-Knative. Traffic to NATS inside the cluster is not encrypted. If a customer
+Knative. Traffic inside the cluster is encrypted only where you turn it on
+([Encryption in transit](encryption.md)). If a customer
 needs more than that, give them a cluster of their own
 ([ADR-0020](adr/0020-multi-cluster-placement.md)). The design is
 [ADR-0022](adr/0022-shared-cluster-isolation.md).

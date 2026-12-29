@@ -6,9 +6,15 @@
 // nkey: the server holds the public key and the seed stays in the
 // environment's namespace. Without a seed the connection is anonymous, which
 // only a NATS server without accounts accepts.
+//
+// With a CA configured the connection is encrypted and the server has to
+// present a certificate that the CA signed for the name dialed. There is no
+// way back to plaintext: a server that doesn't offer TLS is refused.
 package natsconn
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"os"
@@ -23,10 +29,16 @@ const (
 	SeedEnv = "FLYERBASE_NATS_NKEY"
 	// SeedFileEnv names a file that holds the seed, for the CLI.
 	SeedFileEnv = "FLYERBASE_NATS_NKEY_FILE"
+	// CAEnv holds the PEM certificates of the CAs that may sign the servers'
+	// certificates. The env chart sets it from a ConfigMap (nats.tls).
+	CAEnv = "FLYERBASE_NATS_CA"
+	// CAFileEnv names a file that holds them. It is read again for every
+	// connection, so a new CA needs no restart.
+	CAFileEnv = "FLYERBASE_NATS_CA_FILE"
 )
 
 // Connect connects to url with opts, signing in with the nkey in SeedEnv or
-// SeedFileEnv when one is set.
+// SeedFileEnv when one is set, and over TLS when CAEnv or CAFileEnv is.
 func Connect(url string, opts ...nats.Option) (*nats.Conn, error) {
 	auth, err := fromEnv(os.Getenv)
 	if err != nil {
@@ -35,7 +47,67 @@ func Connect(url string, opts ...nats.Option) (*nats.Conn, error) {
 	if auth != nil {
 		opts = append(opts, auth)
 	}
-	return nats.Connect(url, opts...)
+	secure, err := TLS("")
+	if err != nil {
+		return nil, err
+	}
+	return nats.Connect(url, append(opts, secure)...)
+}
+
+// TLS is the option that requires TLS and verifies the server with the CAs in
+// CAEnv or CAFileEnv. Without either it changes nothing. serverName is the
+// name the certificate must hold; empty means the host of the URL. A caller
+// that dials an address it looked up passes the name it looked up.
+func TLS(serverName string) (nats.Option, error) {
+	return tlsFromEnv(os.Getenv, serverName)
+}
+
+func tlsFromEnv(getenv func(string) string, serverName string) (nats.Option, error) {
+	inline, file := getenv(CAEnv), getenv(CAFileEnv)
+	var roots nats.RootCAsHandler
+	switch {
+	case inline != "" && file != "":
+		return nil, fmt.Errorf("set only one of %s and %s", CAEnv, CAFileEnv)
+	case inline != "":
+		pool, err := parseCAs([]byte(inline))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", CAEnv, err)
+		}
+		roots = func() (*x509.CertPool, error) { return pool, nil }
+	case file != "":
+		roots = func() (*x509.CertPool, error) {
+			b, err := os.ReadFile(file)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", CAFileEnv, err)
+			}
+			pool, err := parseCAs(b)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %s: %w", CAFileEnv, file, err)
+			}
+			return pool, nil
+		}
+		// A wrong path is a mistake to report at the start, also by a
+		// service that otherwise keeps trying to connect.
+		if _, err := roots(); err != nil {
+			return nil, err
+		}
+	default:
+		return func(*nats.Options) error { return nil }, nil
+	}
+	return func(o *nats.Options) error {
+		o.Secure = true
+		o.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName}
+		o.RootCAsCB = roots
+		return nil
+	}, nil
+}
+
+func parseCAs(pem []byte) (*x509.CertPool, error) {
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, errors.New("holds no PEM certificate")
+	}
+	return pool, nil
 }
 
 func fromEnv(getenv func(string) string) (nats.Option, error) {

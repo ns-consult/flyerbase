@@ -100,6 +100,7 @@ spec:
         -triggers=/etc/flyerbase/triggers.json, "-trigger=$(jq -r .trigger <<<"$p")",
         "-stable=$(jq -r .stableUrl <<<"$p")", "-candidate=$(jq -r .previewUrl <<<"$p")",
         -timeout=60s, -markdown, "-title=Preview replay: $of"]
+      env: [{name: FLYERBASE_NATS_CA, valueFrom: {configMapKeyRef: {name: nats-ca, key: ca.crt, optional: true}}}]
       securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
       volumeMounts: [{name: triggers, mountPath: /etc/flyerbase, readOnly: true}]
   volumes: [{name: triggers, configMap: {name: flyerbase-triggers}}]

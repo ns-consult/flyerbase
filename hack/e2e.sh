@@ -48,9 +48,17 @@ kubectl -n $NS create secret generic e2e-s3 \
 kubectl -n $NS create secret generic e2e-vapid --from-file=vapid-key="$OUT/vapid.pem" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl apply -f "$ROOT/hack/e2e/pushsink.yaml" >/dev/null
+# With NATS_TLS=1, as for make dev-up, the env gets the CA and connects over TLS.
+TLS_VALUES=()
+if [ "${NATS_TLS:-}" = 1 ]; then
+  kubectl -n nats get secret nats-tls -o jsonpath='{.data.ca\.crt}' | base64 -d >"$OUT/nats-ca.crt"
+  kubectl -n $NS create configmap nats-ca --from-file=ca.crt="$OUT/nats-ca.crt" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  TLS_VALUES=(--set nats.tls.caConfigMap=nats-ca)
+  export FLYERBASE_NATS_CA_FILE=$OUT/nats-ca.crt
+fi
 "$ROOT/hack/operator-ready.sh" $NS
 helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS \
-  -f "$ROOT/hack/e2e/values.yaml" --wait --timeout 10m
+  -f "$ROOT/hack/e2e/values.yaml" ${TLS_VALUES[@]+"${TLS_VALUES[@]}"} --wait --timeout 10m
 kubectl -n flyerbase-system rollout status deploy/flyerbase-functions --timeout=5m
 kubectl -n observability rollout status deploy/jaeger --timeout=5m
 kubectl -n observability rollout status deploy/prometheus --timeout=5m
@@ -167,7 +175,7 @@ cat >"$OUT/flags.json" <<JSON
 {"flags": {"e2e-banner": {"state": "ENABLED", "variants": {"on": true, "off": false}, "defaultVariant": "off",
   "targeting": {"if": [{"==": [{"var": "flyerbase.uid"}, "$UID_"]}, "on", "off"]}}}}
 JSON
-"$OUT/flyerbase-cli" config publish web "$OUT/flags.json" -nats nats://127.0.0.1:14222 -project demo -env dev
+"$OUT/flyerbase-cli" config publish web "$OUT/flags.json" -nats nats://localhost:14222 -project demo -env dev
 evalflag() {
   curl -fsS -X POST http://127.0.0.1:18084/ofrep/v1/evaluate/flags/e2e-banner -H 'Content-Type: application/json' "$@" 2>/dev/null || true
 }
@@ -192,7 +200,7 @@ echo '{"hosting": {"public": "site", "rewrites": [{"source": "/api/**", "functio
   {"source": "/app/**", "destination": "/index.html"}]}}' >"$OUT/firebase.json"
 hosting() {
   S3_ACCESS_KEY_ID=fbtest S3_SECRET_ACCESS_KEY=fbtestsecret "$OUT/flyerbase-cli" hosting "$@" \
-    -nats nats://127.0.0.1:14222 -project demo -env dev -s3-endpoint http://127.0.0.1:18333 -s3-bucket e2e
+    -nats nats://localhost:14222 -project demo -env dev -s3-endpoint http://127.0.0.1:18333 -s3-bucket e2e
 }
 site() { curl -sS -o /dev/null -w '%{http_code} %header{x-flyerbase-release}' -H "Host: $1" "http://127.0.0.1:18085$2" 2>/dev/null || true; }
 body() { curl -fsS -H "Host: $1" "http://127.0.0.1:18085$2" 2>/dev/null || true; }
@@ -293,6 +301,46 @@ echo "console sees $(jq '.services | length' <<<"$OV") services: $(jq -c '[.serv
 [ "$(jq -r '.services[] | select(.name=="flyerbase-data") | .state' <<<"$OV")" = ready ] || fail "console: flyerbase-data not ready"
 curl -fsS -o /dev/null http://127.0.0.1:18092/ || fail "console page"
 
+if [ "${NATS_TLS:-}" = 1 ]; then
+  log "NATS over TLS"
+  # NATS takes neither clients nor servers without TLS, and new certificates
+  # reach every server under load without losing an acknowledged write.
+  if PLAIN=$(FLYERBASE_NATS_CA_FILE='' "$OUT/flyerbase-cli" config publish web "$OUT/flags.json" \
+    -nats nats://localhost:14222 -project demo -env dev 2>&1); then fail "NATS took a client that doesn't know the CA"; fi
+  echo "without the CA: $PLAIN"
+  varz() { kubectl -n nats exec deploy/nats-box -- wget -qO- "http://nats-$1.nats-headless:8222/varz"; }
+  BEFORE=()
+  for i in 0 1 2; do
+    V=$(varz $i)
+    [ "$(jq '.tls_required and .cluster.tls_required and .cluster.tls_verify' <<<"$V")" = true ] ||
+      fail "nats-$i takes connections without TLS: $(jq -c '{tls_required, cluster}' <<<"$V")"
+    BEFORE+=("$(jq -r .tls_cert_not_after <<<"$V")")
+  done
+  kubectl -n nats delete secret nats-tls >/dev/null # cert-manager makes a new one
+  ACKED=() REFUSED=0
+  for n in $(seq 1 180); do
+    if curl -fsS -m 10 -o /dev/null -X POST "http://127.0.0.1:18081/v1/documents/events/$ID-tls-$n" \
+      -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+      -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"rotation $n\"}" 2>/dev/null
+    then ACKED+=("$n"); else REFUSED=$((REFUSED + 1)); fi
+    if [ $((n % 10)) = 0 ]; then
+      NEW=0
+      for i in 0 1 2; do
+        NOW=$(varz $i | jq -r .tls_cert_not_after || true)
+        if [ -n "$NOW" ] && [ "$NOW" != "${BEFORE[$i]}" ]; then NEW=$((NEW + 1)); fi
+      done
+      [ $NEW != 3 ] || break
+    fi
+    sleep 1
+  done
+  [ "$NEW" = 3 ] || fail "only $NEW of 3 NATS servers took the new certificate"
+  for n in "${ACKED[@]}"; do
+    GOT=$(curl -fsS "http://127.0.0.1:18081/v1/documents/events/$ID-tls-$n?consistency=strong" -H "Authorization: Bearer $TOKEN" | jq -r .data.title)
+    [ "$GOT" = "rotation $n" ] || fail "acknowledged write $n is gone: $GOT"
+  done
+  echo "3 servers took new certificates after $n s; ${#ACKED[@]} writes acknowledged and there, $REFUSED refused"
+fi
+
 log "sandbox"
 # Agent-written code (ADR-0012): a probe the broker admits runs a program
 # that must find itself under gVisor with no network and no token; a pod
@@ -327,7 +375,7 @@ log "hibernation"
 # a write still lands in the log while it sleeps, and the read that follows
 # wakes it and sees the write.
 helm upgrade demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS -f "$ROOT/hack/e2e/values.yaml" \
-  --set postgres.hibernate.enabled=true --set postgres.hibernate.idle=1m --wait --timeout 5m >/dev/null
+  ${TLS_VALUES[@]+"${TLS_VALUES[@]}"} --set postgres.hibernate.enabled=true --set postgres.hibernate.idle=1m --wait --timeout 5m >/dev/null
 kubectl -n $NS rollout status deploy/flyerbase-hibernate --timeout=3m
 forward $NS flyerbase-data 18091 8080
 sleep 3

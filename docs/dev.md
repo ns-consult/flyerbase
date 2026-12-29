@@ -100,6 +100,10 @@ kubectl -n nats exec -it deploy/nats-box -- nats server report jetstream
 From your machine: `kubectl -n nats port-forward svc/nats 4222` and connect to
 `nats://localhost:4222`.
 
+`NATS_TLS=1 make dev-up` makes a cluster whose NATS takes TLS connections only
+([Encryption in transit](encryption.md)), as CI does. Set it for `make e2e` and
+`make demo` too.
+
 ## Relation to flyerbase-infra
 
 [flyerbase-infra](https://github.com/ns-consult/flyerbase-infra) creates the same
