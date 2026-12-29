@@ -645,7 +645,7 @@ func (s *loadShards) from() int {
 			consider(q.docs[0].line)
 		}
 	}
-	if s.held != nil && s.held.line > 0 && !(s.held.last && errors.Is(s.held.err, io.EOF)) {
+	if s.held != nil && s.held.line > 0 && (!s.held.last || !errors.Is(s.held.err, io.EOF)) {
 		consider(s.held.line)
 	}
 	if line == 0 {
