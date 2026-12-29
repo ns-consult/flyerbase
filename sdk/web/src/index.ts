@@ -31,6 +31,8 @@ export { Bytes, GeoPoint, Timestamp, type TypeMap } from "./types.js";
 /** Turns data and its type map (from a document event, say) into the value classes; ref makes a reference from its path. */
 export { decodeData } from "./types.js";
 
+export { refreshToken, type RefreshSession, type RefreshTokenOptions } from "./refresh-token.js";
+
 export {
   indexedDBCache,
   memoryCache,
@@ -64,7 +66,7 @@ export interface FlyerbaseOptions {
    * /v1/listen to the gateway.
    */
   realtimeUrl?: string;
-  /** The caller's bearer token, or a function that returns a fresh one. */
+  /** The caller's bearer token, or a function that returns a fresh one, such as refreshToken() gives. */
   token?: TokenSource;
   /** fetch to use; defaults to the global one. */
   fetch?: typeof fetch;
