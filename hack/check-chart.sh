@@ -47,6 +47,31 @@ LOOK=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 -s templates/r
 for want in '- -project=demo' '- -env=dev' '- -database=default' '- -shards=4'; do
   grep -qF -- "$want" <<<"$LOOK" || { echo "rules can't find the commit log: no $want" >&2; exit 1; }
 done
+echo "-- an imported Firestore ruleset"
+IMP=(--set storage.bucket=b --set rules.imported=true)
+FILES=(--set rules.files.a=b --set-json 'rules.files.paths\.json="{}"')
+for embedded in false true; do
+  OUT=$(render "${IMP[@]}" "${FILES[@]}" --set realtime.embedded=$embedded)
+  check <<<"$OUT"
+  # Everything that shapes a rules request, and the engine itself.
+  want=$([ $embedded = true ] && echo 1 || echo 2)
+  for f in '- -firestore-ruleset=/etc/flyerbase/rules' 'checksum/ruleset: '; do
+    [ "$(grep -cF -- "$f" <<<"$OUT")" = "$want" ] || { echo "rules.imported: want $f in $want services" >&2; exit 1; }
+  done
+  [ "$(grep -cF -- 'mountPath: /etc/flyerbase/rules' <<<"$OUT")" = $((want + 1)) ] || { echo "rules.imported: the ruleset is not mounted everywhere" >&2; exit 1; }
+  grep -q -- '- -imported$' <<<"$OUT" || { echo "rules.imported: the engine misses -imported" >&2; exit 1; }
+done
+# A ruleset of 400 KB still fits.
+python3 -c 'print("// " + "x" * 400000)' > "$WORK/big.cedar"
+render "${IMP[@]}" "${FILES[@]}" --set-file "rules.files.big\.cedar=$WORK/big.cedar" | check
+BIG=reg.example/rules/app@sha256:$(printf '0%.0s' $(seq 64))
+OUT=$(render "${IMP[@]}" --set rules.bundle.ref="$BIG" --set 'rules.bundle.identity=^x$')
+check <<<"$OUT"
+[ "$(grep -cF -- "- -bundle=$BIG" <<<"$OUT")" = 2 ] || { echo "rules.imported: data and realtime must both fetch the bundle" >&2; exit 1; }
+[ "$(grep -cF -- '- -firestore-ruleset=/etc/flyerbase/rules/live' <<<"$OUT")" = 2 ] || { echo "rules.imported: data and realtime must read the bundle's files" >&2; exit 1; }
+if render "${IMP[@]}" --set rules.files.a=b >/dev/null 2>&1; then echo "rules.imported rendered without paths.json" >&2; exit 1; fi
+if render "${IMP[@]}" "${FILES[@]}" --set data.types.a=A >/dev/null 2>&1; then echo "rules.imported rendered with data.types" >&2; exit 1; fi
+if render --set storage.bucket=b "${FILES[@]}" | grep -q -- '-imported\|-firestore-ruleset'; then echo "an ordinary ruleset is treated as an imported one" >&2; exit 1; fi
 echo "-- rules bundle"
 REF=reg.example/rules/app@sha256:$(printf '0%.0s' $(seq 64))
 BUN=$(render -f "$ROOT/hack/e2e/values.yaml" --set rules.existingConfigMap= --set rules.files.a=b --set rules.bundle.ref=$REF --set 'rules.bundle.identity=^x$')

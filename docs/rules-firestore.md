@@ -96,6 +96,54 @@ agent acting for a user gets that user's access (`-no-delegated-agents`
 turns that off); the Data API evaluates the user as well, so this never
 widens anything.
 
+## Install it with the chart
+
+`flyerbase-env` enforces an imported ruleset with one value, `rules.imported`.
+Import, then give the chart all three files:
+
+```sh
+flyerbase rules import -out rules firestore.rules
+helm upgrade --install shop-prod deploy/charts/flyerbase-env -n fb-shop-prod -f values.yaml \
+  --set rules.imported=true \
+  --set-file rules.files.schema\\.cedarschema=rules/schema.cedarschema \
+  --set-file rules.files.policies\\.cedar=rules/policies.cedar \
+  --set-file rules.files.paths\\.json=rules/paths.json
+```
+
+Leave `data.types` empty: `paths.json` says which type each path has. Three
+services load the ruleset, and none of them starts without a `paths.json` that it
+can read:
+
+| Service | What it does with it |
+| --- | --- |
+| `flyerbase-rules` | Decides, and reads the documents that `get()` and `exists()` name. |
+| `flyerbase-data` | Shapes the requests for documents, queries and batches. |
+| `flyerbase-realtime` | The same for listeners. With `realtime.embedded`, `flyerbase-data` does this too. |
+
+The Firestore-compatible endpoint asks these two, so it needs nothing of its own.
+
+Kubernetes keeps at most 1 MiB in a ConfigMap, and Helm about as much in a whole
+release. Publish larger rulesets as a [signed bundle](rules.md#bundles), up to 8 MiB:
+
+```yaml
+rules:
+  imported: true
+  bundle:
+    ref: ghcr.io/acme/shop-rules@sha256:...
+    identity: ^https://github\.com/acme/shop/\.github/workflows/rules\.yml@refs/heads/main$
+```
+
+The engine pulls it itself. The other two get it from an init container that checks
+the same signature, so their pods need to reach the registry as well.
+
+New `rules.files` or a new bundle restart the Data API and the gateway. The engine takes
+new files from the ConfigMap by itself, up to about a minute later. In between, the
+services shape requests for the new rules while the old ones decide, so a
+request can be refused that both would allow. If you keep the ruleset in a
+ConfigMap of your own (`rules.existingConfigMap`), restart `flyerbase-data` and
+`flyerbase-realtime` after each change. Rule canaries (`rules.rolloutsBucket`)
+don't switch `paths.json` along with the policies yet.
+
 ## What the enforcement point does
 
 `firestore.Manifest.Request` builds the rules request for a document
@@ -107,11 +155,12 @@ Firestore. `Manifest.List` does the same for a query on a collection.
 
 To enforce an imported ruleset, mount the same directory into both services:
 
-- `flyerbase-rules -rules DIR -nats URL -project P -env E -entities ...`, with the
-  `-entities` value the import prints, so `get()` and `exists()` read documents. As in
+- `flyerbase-rules -rules DIR -imported -nats URL -project P -env E`, which takes from
+  `paths.json` which documents the rules look up, for `get()` and `exists()`. As in
   Firestore, they see every write that was committed before the request
   ([Entities](rules.md#entities)).
-- `flyerbase-data -firestore-ruleset DIR`, which reads `paths.json` and
+- `flyerbase-data -firestore-ruleset DIR` (and `flyerbase-realtime`, with the same
+  flag), which reads `paths.json` and
   replaces `-types`. Every document path, subcollections included, gets the
   type of its match statement; a path no match covers is denied. Queries
   plan with the bound wildcards, so `match /users/{uid}/notes/{n}` with

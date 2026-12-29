@@ -30,6 +30,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -56,6 +57,7 @@ func run() error {
 	env := flag.String("env", "dev", "environment")
 	db := flag.String("database", "default", "database")
 	typeMap := flag.String("types", "", "collection=EntityType pairs, as for flyerbase-data")
+	fsRuleset := flag.String("firestore-ruleset", "", "directory of a ruleset imported with `flyerbase rules import`, for its paths.json; replaces -types, as for flyerbase-data (docs/rules-firestore.md)")
 	issuer := flag.String("issuer", "", "token issuer; bearer tokens are verified against its JWKS")
 	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
@@ -91,6 +93,13 @@ func run() error {
 			return fmt.Errorf("bad -types entry %q", pair)
 		}
 		types[k] = v
+	}
+	var manifest *firestore.Manifest
+	if *fsRuleset != "" {
+		var err error
+		if manifest, err = firestore.LoadManifest(*fsRuleset); err != nil {
+			return fmt.Errorf("-firestore-ruleset: %w", err)
+		}
 	}
 	scope := subject.Scope{Project: *project, Env: *env, Database: *db}
 	told, stop := drain.Signals()
@@ -128,7 +137,7 @@ func run() error {
 	}
 	api := &dataapi.API{
 		Log: &commitlog.Log{JS: js, Scope: scope}, Shards: sharded, Store: &projection.Store{Pool: pool},
-		Rules: &rules.Client{BaseURL: *rulesURL}, Types: types, TrustPayloadHeader: *trustHeader,
+		Rules: &rules.Client{BaseURL: *rulesURL}, Types: types, Firestore: manifest, TrustPayloadHeader: *trustHeader,
 		// Listeners take whatever query they are given; indexes only matter
 		// for the snapshot, which is one page.
 		AllowUnindexed: true,
