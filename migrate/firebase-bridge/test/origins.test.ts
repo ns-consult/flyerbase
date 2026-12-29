@@ -9,8 +9,11 @@ import {
   backfill,
   bridgeWorkload,
   changeFromEvent,
+  eventCollection,
   groupRecordPath,
+  ledgerPath,
   normTime,
+  readCurrent,
   replayGroup,
   sourceOfEvent,
   sourceOfTrigger,
@@ -40,7 +43,6 @@ describe("where a mirrored change came from", { skip: pg ? false : "set FLYERBAS
   });
   after(async () => emu?.stop());
 
-  let heads = 0;
   /** A Firestore whose triggers the test delivers, and the events Flyerbase has for them. */
   class World implements GroupSource {
     docs = new Map<string, { data: Data; n: number }>();
@@ -88,14 +90,14 @@ describe("where a mirrored change came from", { skip: pg ? false : "set FLYERBAS
       const was = await read();
       await fn();
       const is = await read();
-      const { version: head } = await db.doc("_mirror/head").set({ path: `head ${heads++}` });
+      const ledger = await Promise.all(ids.map((id) => readCurrent(db, ledgerPath(this.p(id)))));
       return Object.fromEntries(ids.flatMap((id, i) => {
         const [a, b] = [was[i], is[i]];
         if (a.exists === b.exists && a.version === b.version) return [];
         const e: DocumentEvent = {
           type: `dev.flyerbase.document.v1.${b.exists ? "updated" : "deleted"}`, subject: `documents/${this.p(id)}`, time: new Date().toISOString(),
-          // A document that is gone has no version: any after the record will do.
-          sequence: b.exists ? b.version : head, authtype: "workload", authid: bridgeWorkload.split(":")[1], data: b.exists ? { new: b.data() as Data } : {},
+          // A document that is gone has no version. Its ledger entry is from the same commit.
+          sequence: b.exists ? b.version : ledger[i].version, authtype: "workload", authid: bridgeWorkload.split(":")[1], data: b.exists ? { new: b.data() as Data } : {},
         };
         return [[id, e]];
       }));
@@ -176,6 +178,19 @@ describe("where a mirrored change came from", { skip: pg ? false : "set FLYERBAS
     await w.deliver(bob, true);
     const known = await sourceOfEvent(db, ev.b);
     assert.deepEqual([who(known), known.time, known.key], ["user:bob", normTime(at(3)), sourceOfTrigger(bob, source).key]);
+
+    // A client whose plain queries are from before bob's trigger, as a projection that lags the log gives them.
+    let asked = 0;
+    const lagged = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const q = String(input).endsWith("/v1/query") ? JSON.parse(String(init?.body)) : undefined;
+      const res = await fetch(input, init);
+      if (!q || !JSON.stringify(q).includes(eventCollection)) return res;
+      asked++;
+      return q.consistency === "strong" ? res : Response.json({ ...(await res.json()), documents: [] });
+    }) as typeof fetch;
+    const ldb = new Flyerbase({ url: emu.url, fetch: lagged, token: token({ sub: "firebase-bridge", kind: "workload", roles: ["firebase-bridge"] }) });
+    assert.deepEqual(await sourceOfEvent(ldb, ev.b), known);
+    assert.equal(asked, 1);
   });
 
   test("a backfill, a repair and a replay say so", async () => {
