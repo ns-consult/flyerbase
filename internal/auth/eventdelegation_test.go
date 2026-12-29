@@ -51,6 +51,19 @@ func TestEventDelegation(t *testing.T) {
 		t.Fatalf("principal: %+v", p)
 	}
 
+	// After the user is signed out everywhere, a token from before is refused, and
+	// agents can still react to what the user did.
+	out, err := e.svc.Dir.SignOut(ctx, user.UID, time.Now, event.Origin{AuthType: event.AuthSystem, AuthID: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := principal(t, tok.AccessToken); !p.AuthTime.Before(out) {
+		t.Fatalf("a token from before counts from %s, after the sign-out at %s", p.AuthTime, out)
+	}
+	if p := principal(t, exchange(200, auth.EventSubjectToken(seq, upload.ID), sa1).AccessToken); p.AuthTime.Before(out) {
+		t.Fatalf("a token from after it counts from %s, before the sign-out at %s", p.AuthTime, out)
+	}
+
 	// The id must match what is at that sequence.
 	exchange(403, auth.EventSubjectToken(seq, "made-up"), sa1)
 	// Only agents registered for this event type.

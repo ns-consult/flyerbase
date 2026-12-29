@@ -120,6 +120,24 @@ func TestFirebaseIDTokenSamePrincipalAsFlyerbaseToken(t *testing.T) {
 				t.Fatalf("rules token %v", ref.Properties["token"])
 			}
 
+			// So does signing them out everywhere, for sign-ins from before.
+			if _, err := e.svc.Dir.SignOut(ctx, signedIn.UID, time.Now, admin); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				_, err := principalOf(t, a, idToken)
+				if errors.Is(err, caller.ErrSignedOut) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("a Firebase token from before the sign-out: %v", err)
+				}
+			}
+			extra["auth_time"] = time.Now().Add(2 * time.Second).Unix()
+			if _, err := principalOf(t, a, fbToken(t, tc.iss, tc.project, tc.sub, extra)); err != nil {
+				t.Fatalf("a Firebase token of a later sign-in: %v", err)
+			}
+
 			// Disabling the user refuses its Firebase tokens too.
 			if _, err := e.svc.Dir.SetDisabled(ctx, signedIn.UID, true, admin); err != nil {
 				t.Fatal(err)

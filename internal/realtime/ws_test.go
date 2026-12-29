@@ -289,6 +289,40 @@ func TestLiveDisableClosesWebSocket(t *testing.T) {
 	}
 }
 
+// After signing out everywhere the connection ends, and only a token of a later sign-in
+// opens one again.
+func TestWebSocketSignedOutEverywhere(t *testing.T) {
+	f := setup(t)
+	c := f.dial(t)
+	c.send(ClientMessage{Type: "auth", Token: token("alice")})
+	if m := c.next(); m.Type != "authenticated" {
+		t.Fatalf("%+v", m)
+	}
+	out := time.Now()
+	f.users.set("alice", caller.LiveUser{ValidSince: out})
+	select {
+	case <-c.msgs:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connection not closed")
+	}
+	if err := <-c.err; websocket.CloseStatus(err) != CloseUserDisabled || !strings.Contains(err.Error(), "signed out") {
+		t.Fatalf("close: %v", err)
+	}
+	signedIn := func(at time.Time) string {
+		b, _ := json.Marshal(caller.Claims{Sub: "alice", AuthTimeNS: at.UnixNano()})
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	c = f.dial(t)
+	c.send(ClientMessage{Type: "auth", Token: signedIn(out.Add(-1))})
+	if m := c.next(); m.Type != "error" || m.Status != 401 {
+		t.Fatalf("a sign-in from before: %+v", m)
+	}
+	c.send(ClientMessage{Type: "auth", Token: signedIn(out.Add(1))})
+	if m := c.next(); m.Type != "authenticated" {
+		t.Fatalf("a sign-in after it: %+v", m)
+	}
+}
+
 // A message for a target the client has unlistened is dropped; it must not
 // fail a write and close the connection, which carries other targets.
 func TestUnlistenedTargetDoesNotCloseConnection(t *testing.T) {

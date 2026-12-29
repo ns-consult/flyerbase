@@ -172,10 +172,12 @@ func mayConnect(u *User) error {
 
 func (s *Service) clientToken(u *User, cl *Client, model, scope, signIn string, authTime time.Time) (*Token, error) {
 	sub := ClientSubject(cl.Name, u.UID)
-	tok, exp, err := s.Issuer.Mint(Claims{
+	c := Claims{
 		Claims: jwt.Claims{Subject: sub}, Kind: KindAgent, Roles: cl.Roles,
 		OnBehalfOf: u.UID, OnBehalfRoles: u.Roles, AgentRevision: cmp.Or(model, UndeclaredModel), Scope: scope, Hops: 1, SignIn: signIn,
-	})
+	}
+	c.signedInAt(authTime)
+	tok, exp, err := s.Issuer.Mint(c)
 	if err != nil {
 		return nil, err
 	}

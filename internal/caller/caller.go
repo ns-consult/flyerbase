@@ -105,6 +105,9 @@ type Principal struct {
 	Hops          int
 	// SignIn is, for a person's own agent, the id of its sign-in (auth.AgentSignIn).
 	SignIn string
+	// AuthTime is when the user signed in, or for an agent the user it acts for. An
+	// agent's token that doesn't say so counts from when it was issued. Zero if unknown.
+	AuthTime time.Time
 	// Shared is set for a caller from another project environment that a
 	// share admitted. Its ID is {project}/{env}/{kind}/{sub}, so it never
 	// equals one of this project's ids, and it has no roles, token claims
@@ -225,8 +228,12 @@ type Claims struct {
 	Scope       string   `json:"scope,omitempty"` // space separated
 	Hops        int      `json:"hops,omitempty"`
 	SignIn      string   `json:"sid,omitempty"`
-	Kind        string   `json:"kind,omitempty"` // "user" (default), "agent" or "workload"
-	FunctionRev string   `json:"function_revision,omitempty"`
+	// When the user signed in: the second, and exactly.
+	AuthTime    float64 `json:"auth_time,omitempty"`
+	AuthTimeNS  int64   `json:"auth_time_ns,omitempty"`
+	IssuedAt    float64 `json:"iat,omitempty"`
+	Kind        string  `json:"kind,omitempty"` // "user" (default), "agent" or "workload"
+	FunctionRev string  `json:"function_revision,omitempty"`
 	// Custom claims of a Flyerbase token; Token and FirebaseUID are set
 	// by authn.FirebaseVerifier.
 	Custom      map[string]any `json:"claims,omitempty"`
@@ -428,12 +435,24 @@ func PrincipalFrom(r *http.Request) (Principal, error) {
 	return principalFromClaims(raw)
 }
 
+func (c *Claims) authTime() time.Time {
+	switch {
+	case c.AuthTimeNS > 0:
+		return time.Unix(0, c.AuthTimeNS)
+	case c.AuthTime > 0:
+		return time.Unix(int64(c.AuthTime), 0)
+	case c.Kind == "agent" && c.IssuedAt > 0:
+		return time.Unix(int64(c.IssuedAt), 0)
+	}
+	return time.Time{}
+}
+
 func principalFromClaims(raw []byte) (Principal, error) {
 	var c Claims
 	if err := json.Unmarshal(raw, &c); err != nil || c.Sub == "" {
 		return Principal{}, ErrBadClaims
 	}
-	p := Principal{ID: c.Sub, Roles: c.Roles}
+	p := Principal{ID: c.Sub, Roles: c.Roles, AuthTime: c.authTime()}
 	switch {
 	case c.Kind == "agent" || c.Kind == "workload":
 	case c.Token != nil:

@@ -3,6 +3,7 @@ package realtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -178,7 +179,11 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	refresh := func() {
 		if err := reauthAll(p); err != nil {
-			go func() { _ = conn.Close(CloseUserDisabled, "user disabled") }()
+			why := "user disabled"
+			if errors.Is(err, caller.ErrSignedOut) {
+				why = "signed out everywhere"
+			}
+			go func() { _ = conn.Close(CloseUserDisabled, why) }()
 		}
 	}
 	defer g.watchUsers(func(uid string) {

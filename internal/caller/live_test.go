@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/event"
 )
@@ -55,6 +56,49 @@ func TestApplyLive(t *testing.T) {
 	wl := Principal{AuthType: event.AuthWorkload, ID: "bob", Roles: []string{"admin"}}
 	if p, err := ApplyLive(d, wl); err != nil || !slices.Equal(p.Roles, []string{"admin"}) || wl.Concerns("bob") {
 		t.Fatalf("workloads are not users: %+v %v", p, err)
+	}
+}
+
+// Signing a user out everywhere ends what they, and agents acting for them, got before.
+func TestApplyLiveSignedOut(t *testing.T) {
+	out := time.Unix(1_800_000_000, 500)
+	d := liveMap{"alice": {Roles: []string{"editor"}, ValidSince: out}, "never": {}}
+	for _, c := range []struct {
+		name string
+		p    Principal
+		want error
+	}{
+		{"before", Principal{AuthType: event.AuthUser, ID: "alice", AuthTime: out.Add(-1)}, ErrSignedOut},
+		{"after", Principal{AuthType: event.AuthUser, ID: "alice", AuthTime: out}, nil},
+		{"unknown", Principal{AuthType: event.AuthUser, ID: "alice"}, ErrSignedOut},
+		{"anonymous", Principal{AuthType: event.AuthAnonymous, ID: "alice", AuthTime: out.Add(-1)}, ErrSignedOut},
+		{"never signed out", Principal{AuthType: event.AuthUser, ID: "never"}, nil},
+		{"agent before", Principal{AuthType: event.AuthAgent, ID: "a", OnBehalfOf: "alice", AuthTime: out.Add(-1)}, ErrSignedOut},
+		{"agent after", Principal{AuthType: event.AuthAgent, ID: "a", OnBehalfOf: "alice", AuthTime: out.Add(1)}, nil},
+		{"agent for nobody", Principal{AuthType: event.AuthAgent, ID: "alice"}, nil},
+		{"workload", Principal{AuthType: event.AuthWorkload, ID: "alice"}, nil},
+	} {
+		_, err := ApplyLive(d, c.p)
+		if !errors.Is(err, c.want) || err != nil && !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
+	}
+}
+
+func TestAuthTimeOfClaims(t *testing.T) {
+	for in, want := range map[string]int64{
+		`{"sub":"u","auth_time":1800000000,"auth_time_ns":1800000000000000123}`: 1800000000000000123,
+		`{"sub":"u","auth_time":1800000000,"iat":1800000100}`:                   1800000000e9,
+		`{"sub":"a","kind":"agent","obo":"u","iat":1800000100}`:                 1800000100e9,
+		`{"sub":"a","kind":"agent","obo":"u","iat":1800000100,"auth_time":7}`:   7e9,
+	} {
+		if p, err := principalFromClaims([]byte(in)); err != nil || p.AuthTime.UnixNano() != want {
+			t.Errorf("%s: %d %v, want %d", in, p.AuthTime.UnixNano(), err, want)
+		}
+	}
+	// A user's token that doesn't say when they signed in is not from when it was issued.
+	if p, _ := principalFromClaims([]byte(`{"sub":"u","iat":1800000100}`)); !p.AuthTime.IsZero() {
+		t.Errorf("a user's token without auth_time: %s", p.AuthTime)
 	}
 }
 

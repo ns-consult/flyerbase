@@ -78,7 +78,7 @@ If the token expires and no fresh one arrived, the gateway closes the connection
 (also for a token sent in the `Authorization` header when it connected)
 with code 4001. A gateway that is stopping, as in a deploy, closes it with 1001:
 connect again and resume. Anything other than JSON text closes it with 4002. A user who is
-disabled or deleted while connected is closed with 4003, and a change to their
+disabled, deleted or signed out everywhere while connected is closed with 4003, and a change to their
 roles re-authorizes their listeners as a fresh token would (see
 [Live roles](auth-api.md#live-roles-and-disabled-users)). Tokens are
 verified against the Auth API's JWKS, like bearer tokens on requests. Any page

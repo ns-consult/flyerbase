@@ -3,6 +3,7 @@ package caller
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/event"
 )
@@ -16,11 +17,29 @@ var ErrDisabled = fmt.Errorf("%w: user is disabled or deleted", ErrUnauthenticat
 // it was signed in.
 var ErrSignInEnded = fmt.Errorf("%w: this agent's sign-in was removed; sign it in again", ErrUnauthenticated)
 
+// ErrSignedOut means that the token is of a sign-in from before its user was signed out
+// everywhere.
+var ErrSignedOut = fmt.Errorf("%w: signed out everywhere since this sign-in; sign in again", ErrUnauthenticated)
+
 // LiveUser is a user's current state in the identity stream.
 type LiveUser struct {
 	Roles    []string
 	Disabled bool
 	Deleted  bool
+	// ValidSince is when the user was last signed out everywhere, or zero.
+	ValidSince time.Time
+}
+
+// refuses says why the user, or an agent of theirs, can't use a token of a sign-in at
+// authTime, or is nil. A token that doesn't say when that was is from before any sign-out.
+func (u LiveUser) refuses(authTime time.Time) error {
+	switch {
+	case u.Disabled || u.Deleted:
+		return ErrDisabled
+	case authTime.Before(u.ValidSince):
+		return ErrSignedOut
+	}
+	return nil
 }
 
 // LiveDirectory gives users' current roles and disabled flag, so a change
@@ -38,7 +57,8 @@ type LiveSignIns interface {
 }
 
 // ApplyLive replaces the roles a token carried with the user's current
-// ones, and refuses a user who is disabled or deleted. For an agent acting
+// ones, and refuses a user who is disabled or deleted, or was signed out
+// everywhere since the sign-in that the token is of. For an agent acting
 // for a user, it does the same for that user. Agents and workloads are not
 // in the identity stream, so their own roles stay as issued. A nil
 // directory changes nothing.
@@ -49,8 +69,8 @@ func ApplyLive(d LiveDirectory, p Principal) (Principal, error) {
 	switch {
 	case p.AuthType == event.AuthUser || p.AuthType == event.AuthAnonymous:
 		if u, ok := d.Lookup(p.ID); ok {
-			if u.Disabled || u.Deleted {
-				return Principal{}, ErrDisabled
+			if err := u.refuses(p.AuthTime); err != nil {
+				return Principal{}, err
 			}
 			p.Roles = slices.Clone(u.Roles)
 		}
@@ -59,8 +79,8 @@ func ApplyLive(d LiveDirectory, p Principal) (Principal, error) {
 			return Principal{}, ErrSignInEnded
 		}
 		if u, ok := d.Lookup(p.OnBehalfOf); ok {
-			if u.Disabled || u.Deleted {
-				return Principal{}, ErrDisabled
+			if err := u.refuses(p.AuthTime); err != nil {
+				return Principal{}, err
 			}
 			p.OnBehalfRoles = slices.Clone(u.Roles)
 		}
