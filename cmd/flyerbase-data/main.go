@@ -33,6 +33,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
+	"github.com/ns-consult/flyerbase/internal/statebackup"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
@@ -75,6 +76,10 @@ func run() error {
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
 	archiveEvery := flag.Duration("archive-max-age", 5*time.Minute, "with -archive, the longest an event waits for its copy in the archive: what can be lost if every NATS volume is")
+	stateOn := flag.Bool("state-backup", false, "copy the environment's other streams (accounts, flags, hosting releases, schedules, tasks, push registry, erasure ledger) to the archive bucket whenever they have changed; run in one replica (docs/archive.md)")
+	statePrefix := flag.String("state-prefix", statebackup.DefaultPrefix, "with -state-backup, the key prefix of the copies in the bucket")
+	stateEvery := flag.Duration("state-every", statebackup.DefaultEvery, "with -state-backup, how often to look for changes: what can be lost if every NATS volume is. Streams over 64 MiB are copied at most every hour")
+	stateKeep := flag.Duration("state-keep", statebackup.DefaultKeep, "with -state-backup, how long a copy stays after a newer one is there: all of the last hour's, then the last of each hour, and after a day the last of each day")
 	icebergOn := flag.Bool("iceberg", false, "with -archive, register each archived segment in an Iceberg table (SQL catalog in -pg; warehouse s3://{bucket}/iceberg) for DuckDB, Spark and Trino (internal/archive/lakehouse)")
 	erasureOn := flag.Bool("erasure", false, "run the erasure worker (ADR-0014, docs/erasure.md): erase the documents that `flyerbase erase` requests and secure-delete their earlier commit log events; run in exactly one replica, with -materialize")
 	erasureBucket := flag.String("erasure-storage-bucket", "", "with -erasure, the storage service's physical bucket (its -s3-bucket), reached at -s3-endpoint with the same S3 credentials as the archive: erase objects named by the personal map and in users' owner folders; empty leaves objects as a residual")
@@ -170,6 +175,19 @@ func run() error {
 		}
 	} else if err := log.Ensure(ctx, *replicas); err != nil {
 		return fmt.Errorf("stream: %w", err)
+	}
+	if *stateOn {
+		bucket := *s3Bucket
+		if bucket == "" {
+			bucket = fmt.Sprintf("fb-%s-%s-log", *project, *env)
+		}
+		w := &statebackup.Worker{Every: *stateEvery, Keep: *stateKeep, Env: statebackup.Env{JS: js, Project: *project, Env: *env, Prefix: *statePrefix,
+			Store: storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: bucket,
+				AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})}}
+		if err := w.Check(); err != nil {
+			return err
+		}
+		go func() { _ = w.Run(ctx) }()
 	}
 	store := &projection.Store{Pool: pool}
 	var archStore archive.Store // the log archive, with -archive

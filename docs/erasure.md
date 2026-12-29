@@ -116,6 +116,14 @@ events, which name documents and who asked. Only the `completed` record
 stays, so the ledger holds no personal data past the 30 days, and
 `erase status` still answers with `completed`.
 
+### The copies of accounts and other streams
+
+The archiver copies accounts, sessions, devices and the other streams to the
+archive bucket ([what is copied](archive.md#everything-else-in-nats)). It
+doesn't edit those copies. The next one, minutes after the erasure, is
+without the erased data, and the older ones are deleted after
+`archive.state.keep`, 7 days. Keep that well under 30 days.
+
 ### After restoring a backup
 
 A backup taken before an erasure brings the erased data back. After

@@ -55,6 +55,12 @@ spec:
             {{- with .Values.archive.maxAge }}
             - -archive-max-age={{ . }}
             {{- end }}
+            {{- if .Values.archive.state.enabled }}
+            - -state-backup
+            - -state-prefix={{ .Values.archive.state.prefix }}
+            - -state-every={{ .Values.archive.state.every }}
+            - -state-keep={{ .Values.archive.state.keep }}
+            {{- end }}
             {{- if .Values.archive.iceberg.enabled }}
             - -iceberg
             {{- end }}
