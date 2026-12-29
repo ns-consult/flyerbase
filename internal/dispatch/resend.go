@@ -35,7 +35,7 @@ func (d *Dispatcher) applyResends(ctx context.Context, triggers map[string]Trigg
 		t.Name, t.Base = t.base(), ""
 		// Of a shard's settings only the source differs, and that is not used.
 		t.Stream, t.Filter = d.DeadLetterStream, d.DeadLetterPrefix+"."+t.Name+"."+tokenResend+".*"
-		t.Types, t.StartAt, t.Schedule, t.Queue = nil, time.Time{}, nil, ""
+		t.Types, t.Fields, t.StartAt, t.Schedule, t.Queue = nil, nil, time.Time{}, nil, ""
 		want[t.Name] = t
 	}
 	for name, r := range d.resends {
@@ -94,7 +94,7 @@ func (d *Dispatcher) startResends(t, live Trigger) (*runner, error) {
 		Durable:       t.Name,
 		FilterSubject: t.Filter,
 		AckPolicy:     jetstream.AckExplicitPolicy,
-		AckWait:       t.Timeout + 10*time.Second,
+		AckWait:       t.Timeout + ackGrace,
 		// handleResend counts the attempts. If the server did, a dispatcher
 		// that dies during the last one would leave the request unanswered.
 		MaxDeliver:    -1,
@@ -117,7 +117,7 @@ func (d *Dispatcher) startResends(t, live Trigger) (*runner, error) {
 		_ = sub.Unsubscribe()
 		cancel()
 	}
-	return d.consume(ctx, stop, t, d.budget(live), cons, (*worker).handleResend)
+	return d.consume(ctx, stop, t, d.budget(live), cons, nil, (*worker).handleResend)
 }
 
 // handleResend sends the failure that a request names to the function, with
@@ -133,6 +133,10 @@ func (w *worker) handleResend(ctx context.Context, m jetstream.Msg) {
 	again := func(what string, err error) {
 		w.log.Error(what, "err", err, "request", md.Sequence.Stream)
 		_ = m.NakWithDelay(time.Second)
+	}
+	if m.Headers().Get(headerForget) != "" {
+		_ = m.Ack() // nobody wants this one sent
+		return
 	}
 	f := Failures{JS: w.d.JS, Stream: w.d.DeadLetterStream, Prefix: w.d.DeadLetterPrefix}
 	seq, err := strconv.ParseUint(m.Subject()[strings.LastIndexByte(m.Subject(), '.')+1:], 10, 64)

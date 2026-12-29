@@ -80,7 +80,11 @@ imported again: run a `flyerbase-data` built from this fix or later.
 | `request.time`, `duration.value(1, 'd')`, `timestamp.date(2030, 1, 1)` | `context.now`, `duration("1d")`, `datetime("2030-01-01")` |
 | `s.matches('.*@example[.]com')`, `s.matches('https?://.*')` | `s like "*@example.com"`, `s like "https://*" \|\| s like "http://*"` |
 | `request.resource.data.keys() == resource.data.keys()` | equality of the two `__keys__` sets |
+| `getAfter(...).data.order`, `existsAfter(...)` | `context.after.a0.data.order`, `context.after.a0.exists`: the Data API works out every write of the request (a single write, a batch or a transaction, masks and transforms done) before it asks about the first, and reads a document that the request doesn't write as `get` would |
 | `request.query.limit` | `context.limit` |
+| `request.resource.data.team == (request.auth != null ? request.auth.token.team : null)`, also in a function, and `c ? null : value` | only the side that `c` picks counts. A field compared with a claim, or either with `null`, at any depth, is compared by the enforcement point's encoding of both (`context.values`), so a missing field or claim is a no for `==` and `!=`, a null one equals `null` and differs from any text, and a claim of any type is no error |
+| `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a document field or claim at any depth, or `request.auth.uid`, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, a given start is not before its end, the end is 0 or before the start), so the rule says no |
+| `id == request.auth.uid + '-' + request.resource.data.code` (a part of the path compared by `==` or `!=` with up to eight texts, `request.auth.uid`, claims, parts of the path and fields of the new document, at any depth, joined by `+`) | `context.params.id == context.values.v0`: the enforcement point joins the texts for each request. A part that is missing or not a text leaves the value out, so the rule says no |
 | functions and `let` | inlined at each call |
 
 Names with two leading and trailing underscores are reserved in Firestore,
@@ -113,6 +117,82 @@ To enforce an imported ruleset, mount the same directory into both services:
   `allow list: if request.auth.uid == uid` lists a user's own notes.
   Collection group queries are denied for now.
 
+## Compare with what Firestore says
+
+`flyerbase rules replay` asks an imported ruleset what Firestore was asked, and
+names each case where the two don't agree. It needs no server and no network:
+
+```sh
+flyerbase rules replay -strict -cases cases.jsonl -firestore answers.jsonl rules/
+```
+
+```text
+other-edits        now yes
+guest-lists        now no   known: guests have to sign in from May on
+owner-reads-draft  no answer
+12 cases: 9 agree, 1 now yes, 0 now no, 1 no answer, 0 can't ask, 1 known
+```
+
+The file of `-cases` has a request on each line, with all documents that matter
+to it (here on several lines, to read it more easily):
+
+```json
+{"id": "owner-edits",
+ "auth": {"uid": "alice", "claims": {"team": "red"}},
+ "documents": {"posts/p1": {"owner": "alice"}},
+ "writes": [{"update": "posts/p1", "data": {"title": "Hi"}}],
+ "known": "why it is fine that the two don't agree"}
+```
+
+- Without `auth` it is a guest who asks. `claims`, `documents` and `known` can be
+  left out too.
+- There is either `get`, with a document's path, or `writes`. A write is a
+  `create`, a `set`, an `update` or a `delete`, and all but the last have `data`.
+  Its names are whole names: `a.b` is one field. All writes of a case are one
+  batch, so one that is refused refuses them all, and `get()` and `exists()` find
+  what was there before it.
+- A whole number is an integer, and one with a point or an exponent a double.
+
+Firestore's own answers come from its emulator, which runs on your machine
+(`firebase emulators:start --only firestore`):
+
+```sh
+flyerbase rules record -cases cases.jsonl -out answers.jsonl -emulator 127.0.0.1:8080 firestore.rules
+```
+
+It gives the emulator the old rules file, in a project of its own there, and asks
+about each case: it empties that project, puts the case's `documents` there past the
+rules, and then sends the request as the case's user. Without `-emulator` the address
+is in `FIRESTORE_EMULATOR_HOST`, and it has to be one of this machine. Only a refusal by
+the rules is a no. What fails for another reason, such as an update of a document that
+isn't there, is an `error`. The file is written once all cases were asked, so if
+something stops it, the one from before stays.
+
+The file of `-firestore` has these answers, in any order. The rules' time is
+the answer's `at`. An answer can have an `error` in place of the other two:
+
+```json
+{"id": "owner-edits", "allowed": true, "at": "2026-12-28T15:00:00Z"}
+```
+
+Empty lines and lines that begin with `#` are skipped in both files.
+
+| It says | when |
+| --- | --- |
+| `now yes` | Firestore said no, and these rules say yes |
+| `now no` | Firestore said yes, and these rules say no |
+| `no answer` | the other file has no answer to the case, or an error |
+| `can't ask` | a path isn't one of a document, or the case creates a document that is there or updates one that isn't |
+
+The rules are asked by the Data API's own code. So what the Data API refuses
+before the rules decide, such as a claim of another type than they want, is a no
+here too.
+
+With `-strict` the command fails, after the same report, unless each case agrees,
+or differs and has `known`. With `-json` it prints an object with `cases`, `agree`
+and `rest`, the cases that don't agree. What it prints never has a claim, a
+document's value or the words of an `error`, so it can be shown in CI.
+
 ## Coverage on public rules files
 
 [`testdata/corpus`](../internal/rules/firestore/testdata/corpus) holds 14
@@ -126,8 +206,8 @@ so a translator change shows its effect in review.
 
 Files without a license that allows copying are measured but not included.
 The [next-firebase-course rules](https://github.com/fireship-io/next-firebase-course/blob/5a6baa6c9ca86dc8020abaad78123256f21dafbb/firestore.rules)
-translate 8 of 11 allow statements (73%). Its gaps are `getAfter()` and
-`existsAfter()`, which check that a batch writes two documents together.
+translate all 11 allow statements (100%), with `getAfter()` and `existsAfter()`
+checking that a batch writes two documents together.
 
 ## Not translated
 
@@ -135,11 +215,21 @@ These become false and are listed in the report:
 
 - `size()` of values other than document fields, documents and wildcards
   (those read `__sizes__` and `context.paramSizes`, which the enforcement
-  point fills in); string functions (`lower`, `split`, concatenation); regular expressions
+  point fills in); string functions (`lower`, `split`; concatenation only to compare with a part of the path); regular expressions
   beyond literal text, `.*` and a few optional characters (`https?`).
+- Other uses of a range such as `x[1:3]`: a range of a list, a map, a
+  range, a `get()` document or a `=**` wildcard; a bound that is computed, a
+  fraction or no number; `in`, `is`, `size()`, `matches()`, `+` and `<` on a
+  range; a range compared with a number or `null`, alone as a condition, or
+  in the path of `exists()`. A range compared by `==` or `!=` with a text is
+  translated, at any depth of a field or claim (see the table above).
+- Other ways of joining texts with `+`: more than eight parts, a part that
+  is no text, a field or claim, path part or `request.auth.uid` (a number,
+  a call such as `lower()`, the whole document, a `=**` wildcard), and a
+  joined text compared with anything but a part of the path. At most eight
+  parts are joined.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
-- `getAfter()` and `existsAfter()`, which need the state after a batch.
 - `addedKeys()`, `removedKeys()` and `unchangedKeys()`. `changedKeys()` is
   read as `affectedKeys()` and reported as approximate.
 - `request.path`, `resource.__name__`, `request.query.orderBy`, map and list

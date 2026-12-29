@@ -177,7 +177,7 @@ function problemNeeds(p, o) {
     }
     const names = list.map((x) => x.t.title || x.t.task);
     out.push({ kind: "task", rank: 0, title: `${one ? names[0] : `${items(k)} of ${title}`} ${a.pull ? "is ready to review and merge" : one ? "needs a person" : "need a person"}`,
-      body: withoutIds([one ? a.detail : names.join("; ") + ".", a.pull ? "The map links its pull request" + ((a.readFirst || []).length ? " and the places in it to read first." : ".") : a.fix].filter(Boolean).join(" ")), meta: title, href: problemHref(p), action: "Open the map", tell: a.tell });
+      body: withoutIds([one ? a.detail : names.join("; ") + ".", a.pull ? (a.pull.startsWith("board:") ? "The map shows its change" : "The map links its pull request") + ((a.readFirst || []).length ? " and the places in it to read first." : ".") : a.fix].filter(Boolean).join(" ")), meta: title, href: problemHref(p), action: "Open the map", tell: a.tell });
   }
   return out;
 }

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cedar-policy/cedar-go/types"
 
@@ -53,8 +54,10 @@ func rulesAsk(args []string, stdout, stderr io.Writer) error {
 // rulesAsker puts questions to a ruleset, with a file for the database.
 type rulesAsker struct {
 	rs     *rules.RuleSet
+	dir    string
 	file   string
 	loader rules.MapLoader
+	now    time.Time // the time of the questions, if it isn't when each is asked
 }
 
 func newRulesAsker(dir, file string) (*rulesAsker, error) {
@@ -66,7 +69,7 @@ func newRulesAsker(dir, file string) (*rulesAsker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &rulesAsker{rs: rs, file: file, loader: loader}, nil
+	return &rulesAsker{rs: rs, dir: dir, file: file, loader: loader}, nil
 }
 
 // ask puts one question. who and what are TYPE::ID, and change is what an update
@@ -117,6 +120,9 @@ func (a *rulesAsker) ask(whoArg, action, whatArg string, change askedChange) (ru
 	}
 	e := rules.New(a.rs)
 	e.Loader = a.loader
+	if !a.now.IsZero() {
+		e.Now = func() time.Time { return a.now }
+	}
 	return e.Evaluate(context.Background(), req)
 }
 

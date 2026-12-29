@@ -22,6 +22,7 @@ import (
 
 const configUsage = `usage: flyerbase config [flags] <command>
 
+  check <file|->             check a flag set file locally before publishing; it needs no NATS
   publish <set> <file|->     publish a flagd flag set as a new revision (no-op if unchanged);
                              with -dry-run, only print what it would change
   get <set>                  print the current flag set
@@ -55,7 +56,7 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	want := map[string]int{"publish": 3, "get": 2, "history": 2, "diff": 3, "rollback": 3, "import": 2}
+	want := map[string]int{"check": 2, "publish": 3, "get": 2, "history": 2, "diff": 3, "rollback": 3, "import": 2}
 	if len(pos) == 0 || want[pos[0]] != len(pos) && (pos[0] != "diff" || len(pos) != 4) {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
@@ -68,6 +69,9 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	if pos[0] == "import" {
 		return importConfigFile(pos[1], stdin, stdout, os.Stderr)
+	}
+	if pos[0] == "check" {
+		return checkConfigFile(pos[1], stdin, stdout, *asJSON)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -211,6 +215,31 @@ func importConfigFile(file string, stdin io.Reader, stdout, stderr io.Writer) er
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	return enc.Encode(set)
+}
+
+// checkConfigFile validates a flag set locally and prints any mistakes found.
+func checkConfigFile(file string, stdin io.Reader, stdout io.Writer, asJSON bool) error {
+	raw, err := fileOrStdin(file, stdin)
+	if err != nil {
+		return err
+	}
+	rep, err := config.Check(raw)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		if err := rep.WriteJSON(stdout); err != nil {
+			return err
+		}
+	} else {
+		if err := rep.WriteText(stdout); err != nil {
+			return err
+		}
+	}
+	if len(rep.Mistakes) > 0 {
+		return fmt.Errorf("%w: %d mistake(s)", config.ErrInvalid, len(rep.Mistakes))
+	}
+	return nil
 }
 
 // fileOrStdin reads a file, or stdin for "-".

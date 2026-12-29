@@ -283,7 +283,7 @@ function needsBox(s) {
       el("div", {}, el("b", { text: `${row.length > 1 ? row.length + " tasks" : t.title || t.task}: ${reasonText[a.reason] || a.reason}` }),
         row.length > 1 ? el("ul", {}, row.map((r) => el("li", {}, el("button", { type: "button", class: "link", text: r.t.title || r.t.task, onclick: () => open(r.t) }))))
           : el("div", { text: named(withoutIds(a.detail)) }),
-        a.reason === "look-waiting" ? null : a.pull ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), "Review and merge ", safeLink(a.pull, pullName(a.pull)), startWith(a)) : a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), fixText(a)) : null),
+        a.reason === "look-waiting" ? null : a.pull ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), changeId(a.pull) ? "Read the change in its panel" : ["Review and merge ", safeLink(a.pull, pullName(a.pull))], startWith(a)) : a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), fixText(a)) : null),
       a.reason === "look-waiting" && row.length === 1 && tools.has("desk_changes") ? el("a", { class: "btn", href: lookHref(s, t), text: "Look at it" })
         : a.reason === "lock-waiting" ? el("a", { class: "btn", href: "../locks/?problem=" + encodeURIComponent(s.problem), text: "Lock tests" })
         : row.length > 1 ? el("span", {}) : el("button", { class: "btn", type: "button", text: "Open", onclick: () => open(t) }))));
@@ -335,7 +335,7 @@ function mapBox(s) {
 function reopened(m, title, t, by) {
   const no = (t.attempts || []).map((a) => a.rejected).find((r) => r && new Date(r.at).getTime() === new Date(m.at).getTime());
   if (no && no.broke) return `The work on ${title} broke something on the branch, so it is open again`;
-  if (no && no.conflictsWith) return `The pull request for ${title} no longer merges, so it is open again`;
+  if (no && no.conflictsWith) return `The change for ${title} no longer merges, so it is open again`;
   if (no && no.commit) return `The work on ${title} was reverted, so it is open again`;
   if (no && no.opinion) return `Two agents turned down the hand-in for ${title}, so it is open again`;
   if (m.by.holder === "checker") return `The work on ${title} no longer counts, so it is open again`;
@@ -489,7 +489,7 @@ function gapNote(t) {
   const shown = v && v.fakePatches ? once(v.fakePatches, (p) => p.sha256).filter((p) => fakes.some((f) => f.patch === p.sha256)) : [];
   return el("div", { class: "banner info gapnote" },
     el("div", {}, el("b", { text: "Known gap. " }), `${n === 1 ? "A wrong fix passes" : n + " wrong fixes pass"} its tests${names ? ` (${names})` : ""}. ${g.by ? `${begin(personName(g.by))} accepted that when locking it: "${g.why}"` : `The problem's rules locked the tests all the same, after ${rounds(t.lockedAfterAttacks)}.`}`),
-    gapMatters(t) ? el("div", { text: `Before ${waitsToGoOut(t) ? "a release takes it" : "its pull request merges"}, check that it isn't a fix like ${n === 1 ? "that one" : "those"}.` }) : null,
+    gapMatters(t) ? el("div", { text: `Before ${waitsToGoOut(t) ? "a release takes it" : "it merges"}, check that it isn't a fix like ${n === 1 ? "that one" : "those"}.` }) : null,
     v ? null : el("div", {}, el("button", { class: "btn", type: "button", text: n === 1 ? "Show the wrong fix" : "Show the wrong fixes", onclick: async () => {
       cards.set(g.card, { loading: true }); render();
       try { cards.set(g.card, await call("desk_card", { card: g.card })); } catch (e) { cards.set(g.card, { error: e.message }); }
@@ -526,7 +526,7 @@ function refuseBox(t, a) {
   ready();
   return el("div", { class: "refuse" },
     el("label", {}, el("b", { text: "What is wrong with it?" }), el("textarea", { rows: 3, maxlength: 1000, "data-keep": "refuse", disabled: r.busy, placeholder: "It only suits the tests, because…", text: r.reason, oninput: (e) => { r.reason = e.target.value; ready(); } })),
-    el("p", { class: "muted", text: (a.rejected ? "Whoever takes the task next reads this, instead of starting from this pull request." : "Whoever takes the task next reads this. The task goes back to the agents, unless another hand-in passed too.") + " This can't be taken back, and the pull request stays open until you close it." }),
+    el("p", { class: "muted", text: (a.rejected ? "Whoever takes the task next reads this, instead of starting from this change." : "Whoever takes the task next reads this. The task goes back to the agents, unless another hand-in passed too.") + " This can't be taken back" + (changeId(a.patch) ? "." : ", and the pull request stays open until you close it.") }),
     r.error ? el("div", { class: "banner err", role: "alert", text: r.error }) : null,
     el("div", { class: "chips" }, go, el("button", { class: "btn", type: "button", disabled: r.busy, text: "Cancel", onclick: () => { refusing = null; render(); } })));
 }
@@ -540,7 +540,7 @@ function attemptRow(a, n, t) {
     stopped(a) ? a.note ? el("span", { text: a.note }) : null : a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : silent(a) ? el("span", { text: "The desk stopped hearing from it, so the task went back to the others." }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
     // Which checks refused it: the desk tells whoever made the hand-in.
     (a.failed || []).map((f) => el("span", { text: `Didn't pass ${checkText[f.check] || f.check}${f.detail ? ": " + f.detail : ""}` })),
-    a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
+    changeId(a.patch) ? changeLink(a.patch, "", "try") : a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
     no ? el("span", { text: no.broke ? `It passed its own tests, and then broke others on the branch ${ago(no.at)}: ${no.broke.join(", ")}. ${no.reason || ""}` : no.conflictsWith ? `It passed its tests, and then stopped merging ${ago(no.at)}. ${no.reason}${a.handin === t.startsFrom ? " Whoever takes the task next starts from it." : ""}`
       : no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
       : `It passed its tests, but ${no.opinion ? "two agents" : personName(no.by)} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
@@ -569,7 +569,7 @@ function reviewBox(t, a) {
   return el("div", { class: "banner info review" },
     el("div", {}, el("b", { text: look ? "It waits for the owner's look. " : "Ready for a person to review and merge. " }), named(withoutIds(a.detail))),
     coverageBar(a.coverage),
-    el("div", {}, safeLink(a.pull, "Open " + pullName(a.pull))),
+    el("div", {}, changeLink(a.pull, "Open " + pullName(a.pull), "review")),
     places.length ? [el("b", { text: "Read these places first" }),
       el("span", { class: "muted", text: "The tests can't say whether they are right. None is a fault by itself." })] : null,
     kinds.map((k) => {
@@ -618,7 +618,7 @@ function panel(s) {
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
     waitsToGoOut(t) && !inParts(t) && tools.has("desk_changes") ? el("div", {}, el("a", { class: "btn", href: "../demo/?" + new URLSearchParams({ problem: s.problem, task: t.task }), text: "See what it does now" })) : null,
     (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (agentsTurn(a) ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), asked(s, a) && t.split ? "An agent asks whether to make it in parts." : withoutIds(a.detail), a.fix && !(asked(s, a) && t.split) ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null, asked(s, a) ? el("div", {}, el("a", { href: "#q-" + a.note, text: "Go to the question" })) : null)),
-    refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down. Its pull request is still open, so close it yourself", refused.patch ? [": ", safeLink(refused.patch, refused.patch)] : null, ".") : null,
+    refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down.", stillOpen(refused.patch)) : null,
     t.held && t.approved ? el("div", { class: "banner info" }, el("b", { text: "Approved, but it can't go out yet. " }), String(t.held)) : null,
     wantsNote(t),
     partsBox(s, t),

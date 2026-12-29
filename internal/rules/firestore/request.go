@@ -1,12 +1,15 @@
 package firestore
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -24,6 +27,18 @@ type Op struct {
 	Old, Next map[string]any
 	// UID is request.auth.uid, for get() paths that use it.
 	UID string
+	// Token is request.auth.token, the caller's claims, for the values the
+	// rules need worked out (ranges and joins of claims).
+	Token map[string]any
+	// After is the finished state of every document the request writes,
+	// by path (nil: deleted), for getAfter() and existsAfter(). A write's
+	// own document counts as Next when After leaves it out.
+	After map[string]map[string]any
+	// Read reads a stored document (nil: none) for getAfter() and
+	// existsAfter() of a document the request doesn't write. Without it
+	// only Old, for the request's own document, is known; other such
+	// rules say no.
+	Read func(path string) (map[string]any, error)
 }
 
 // Resolve picks the entity type for a document path: the most specific
@@ -102,8 +117,15 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 		Parents: []rules.Ref{{Type: "Collection", ID: segs[0]}}}
 	params := m.Params(op.Path)
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
-	if looks := m.lookups(ti, params, op); len(looks) > 0 {
+	looks, after := m.lookups(ti, params, op)
+	if len(looks) > 0 {
 		ctx["lookups"] = looks
+	}
+	if len(after) > 0 {
+		ctx["after"] = after
+	}
+	if vals := m.values(ti, params, op); len(vals) > 0 {
+		ctx["values"] = vals
 	}
 	return res, ctx, nil
 }
@@ -112,6 +134,12 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 // such as users/alice/posts. The document id is unknown, so wildcards that
 // name it stay unbound.
 func (m *Manifest) List(collection string, uid string) (string, map[string]any, error) {
+	return m.ListAs(collection, Op{UID: uid})
+}
+
+// ListAs is List for the caller of op (UID and Token): the values the rules
+// need are worked out with their claims. op.Path is ignored.
+func (m *Manifest) ListAs(collection string, op Op) (string, map[string]any, error) {
 	probe := strings.Trim(collection, "/") + "/\x00"
 	ti, ok := m.Resolve(probe)
 	if !ok {
@@ -124,14 +152,19 @@ func (m *Manifest) List(collection string, uid string) (string, map[string]any, 
 		}
 	}
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
-	if looks := m.lookups(ti, params, Op{UID: uid}); len(looks) > 0 {
+	op.Path, op.Old, op.Next = "", nil, nil
+	op.After, op.Read = nil, nil
+	if looks, _ := m.lookups(ti, params, op); len(looks) > 0 {
 		ctx["lookups"] = looks
+	}
+	if vals := m.values(ti, params, op); len(vals) > 0 {
+		ctx["values"] = vals
 	}
 	return ti.Name, ctx, nil
 }
 
-func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) map[string]any {
-	out := map[string]any{}
+func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) (map[string]any, map[string]any) {
+	out, after := map[string]any{}, map[string]any{}
 	for _, name := range ti.Lookups {
 		var l *LookupInfo
 		for i := range m.Lookups {
@@ -142,21 +175,17 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) map[strin
 		if l == nil {
 			continue
 		}
+		if l.After { // getAfter and existsAfter
+			if path, ok := lookupPath(l, params, op); ok {
+				if st, ok := m.afterState(path, l.Type, op); ok {
+					after[name] = st
+				}
+			}
+			continue
+		}
 		segs := make([]string, 0, len(l.Path))
 		for _, p := range l.Path {
-			var s string
-			switch {
-			case p.Lit != "":
-				s = p.Lit
-			case p.Param != "":
-				s, _ = params[p.Param].(string)
-			case p.Auth == "uid":
-				s = op.UID
-			case p.Field != "" && p.Doc == "resource":
-				s, _ = op.Old[p.Field].(string)
-			case p.Field != "" && p.Doc == "request":
-				s, _ = op.Next[p.Field].(string)
-			}
+			s, _ := part(p, params, op)
 			if s == "" || strings.Contains(s, "/") {
 				segs = nil
 				break
@@ -169,7 +198,293 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) map[strin
 			out[name] = strings.Join(segs[1:], "/")
 		}
 	}
+	return out, after
+}
+
+// lookupPath is the path of a lookup's document, false when a part of it
+// is missing or not a single segment.
+func lookupPath(l *LookupInfo, params map[string]any, op Op) (string, bool) {
+	segs := make([]string, 0, len(l.Path))
+	for _, p := range l.Path {
+		s, _ := part(p, params, op)
+		if s == "" || strings.Contains(s, "/") {
+			return "", false
+		}
+		segs = append(segs, s)
+	}
+	return strings.Join(segs, "/"), true
+}
+
+// afterState is {exists, data} of the document at path once the
+// request's writes are done; false when it can't be known.
+func (m *Manifest) afterState(path, typ string, op Op) (map[string]any, bool) {
+	doc, ok := op.After[path]
+	if !ok && path == strings.Trim(op.Path, "/") {
+		doc, ok = op.Next, op.Next != nil
+		if !ok && op.Read == nil {
+			doc, ok = op.Old, true
+		}
+	}
+	if !ok {
+		if op.Read == nil {
+			return nil, false
+		}
+		d, err := op.Read(path)
+		if err != nil {
+			return nil, false
+		}
+		doc = d
+	}
+	if doc == nil {
+		return map[string]any{"exists": false}, true
+	}
+	for i := range m.Types {
+		if m.Types[i].Name == typ {
+			return map[string]any{"exists": true, "data": shapeDoc(doc, &m.Types[i])}, true
+		}
+	}
+	return nil, false
+}
+
+// part finds the text of a lookup or value part, false when it is missing
+// or not a text.
+func part(p LookupPart, params map[string]any, op Op) (string, bool) {
+	var v any
+	switch {
+	case p.Lit != "":
+		return p.Lit, true
+	case p.Param != "":
+		v = params[p.Param]
+	case p.Auth == "uid":
+		if op.UID == "" {
+			return "", false
+		}
+		return op.UID, true
+	case p.Claim != "":
+		v = op.Token[p.Claim]
+	case p.Field != "" && p.Doc == "resource":
+		v = op.Old[p.Field]
+	case p.Field != "" && p.Doc == "request":
+		v = op.Next[p.Field]
+	default:
+		return "", true // the empty literal
+	}
+	for _, k := range p.Sub {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return "", false
+		}
+		v = m[k]
+	}
+	s, ok := v.(string)
+	return s, ok
+}
+
+// encode writes a value so that two encodings are equal exactly when
+// Firestore's == holds for the values: numbers by their value, whatever
+// their Go type, and null as "null".
+func encode(v any) (string, bool) {
+	switch x := v.(type) {
+	case nil:
+		return "null", true
+	case string:
+		return "s:" + x, true
+	case bool:
+		return "b:" + strconv.FormatBool(x), true
+	case time.Time:
+		return "t:" + x.UTC().Format(time.RFC3339Nano), true
+	case []any:
+		parts := make([]string, len(x))
+		for i, e := range x {
+			s, ok := encode(e)
+			if !ok {
+				return "", false
+			}
+			parts[i] = strconv.Quote(s)
+		}
+		return "l:[" + strings.Join(parts, ",") + "]", true
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, len(keys))
+		for i, k := range keys {
+			s, ok := encode(x[k])
+			if !ok {
+				return "", false
+			}
+			parts[i] = strconv.Quote(k) + ":" + strconv.Quote(s)
+		}
+		return "m:{" + strings.Join(parts, ",") + "}", true
+	}
+	switch n := v.(type) {
+	case int:
+		return "n:" + strconv.FormatInt(int64(n), 10), true
+	case int64:
+		return "n:" + strconv.FormatInt(n, 10), true
+	case int32:
+		return "n:" + strconv.FormatInt(int64(n), 10), true
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return "n:" + strconv.FormatInt(i, 10), true
+		}
+	}
+	if f, ok := number(v); ok {
+		// A whole float is written as the integer it equals, so 7 == 7.0
+		// as in Firestore, and integers past 2^53 stay exact.
+		if f == math.Trunc(f) && math.Abs(f) < 1<<63 {
+			return "n:" + strconv.FormatInt(int64(f), 10), true
+		}
+		if math.IsNaN(f) {
+			return "", false // NaN equals nothing
+		}
+		return "n:" + strconv.FormatFloat(f, 'g', -1, 64), true
+	}
+	return "", false
+}
+
+func number(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	}
+	return 0, false
+}
+
+// present finds a top-level field or claim, false when it is missing.
+func present(p LookupPart, op Op) (any, bool) {
+	var m map[string]any
+	var name string
+	switch {
+	case p.Claim != "":
+		m, name = op.Token, p.Claim
+	case p.Field != "" && p.Doc == "resource":
+		m, name = op.Old, p.Field
+	case p.Field != "" && p.Doc == "request":
+		m, name = op.Next, p.Field
+	default:
+		return nil, false
+	}
+	v, ok := m[name]
+	for _, k := range p.Sub {
+		sub, isMap := v.(map[string]any)
+		if !ok || !isMap {
+			return nil, false
+		}
+		v, ok = sub[k]
+	}
+	return v, ok
+}
+
+// values works out the texts the rules of ti read. A value whose part is
+// missing or not a text, or a range that Firestore refuses, is left out.
+func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string]any {
+	out := map[string]any{}
+	for _, name := range ti.Values {
+		for _, vi := range m.Values {
+			if vi.Name != name {
+				continue
+			}
+			if s, ok := vi.compute(params, op); ok {
+				out[name] = s
+			}
+		}
+	}
 	return out
+}
+
+func (vi *ValueInfo) compute(params map[string]any, op Op) (string, bool) {
+	switch vi.Kind {
+	case "cut":
+		if len(vi.Parts) != 1 {
+			return "", false
+		}
+		s, ok := part(vi.Parts[0], params, op)
+		if !ok {
+			return "", false
+		}
+		return cut(s, vi.Start, vi.End)
+	case "json":
+		if len(vi.Parts) != 1 {
+			return "", false
+		}
+		v, ok := present(vi.Parts[0], op)
+		if !ok {
+			return "", false
+		}
+		return encode(v)
+	case "join":
+		var b strings.Builder
+		for _, p := range vi.Parts {
+			s, ok := part(p, params, op)
+			if !ok {
+				return "", false
+			}
+			b.WriteString(s)
+		}
+		return b.String(), true
+	}
+	return "", false
+}
+
+// cut is s[start:end] as Firestore takes it: counted in UTF-16 units, and
+// an error (false) when a start is given that is negative or not before the
+// end of s, when an end is given that is 0, when end is past the end of s,
+// or when end is before start.
+func cut(s string, start, end *int) (string, bool) {
+	u := utf16.Encode([]rune(s))
+	lo, hi := 0, len(u)
+	if start != nil {
+		if *start < 0 || *start >= len(u) {
+			return "", false
+		}
+		lo = *start
+	}
+	if end != nil {
+		if *end <= 0 || *end > len(u) {
+			return "", false
+		}
+		hi = *end
+	}
+	if hi < lo {
+		return "", false
+	}
+	return fromUTF16(u[lo:hi]), true
+}
+
+// fromUTF16 decodes u, keeping a surrogate that a range cut in half as its
+// own (WTF-8) bytes, so that it equals no text but its own.
+func fromUTF16(u []uint16) string {
+	var b strings.Builder
+	for i := 0; i < len(u); i++ {
+		c := rune(u[i])
+		if utf16.IsSurrogate(c) && i+1 < len(u) {
+			if r := utf16.DecodeRune(c, rune(u[i+1])); r != utf8.RuneError {
+				b.WriteRune(r)
+				i++
+				continue
+			}
+		}
+		if utf16.IsSurrogate(c) {
+			b.Write([]byte{byte(0xE0 | c>>12), byte(0x80 | (c>>6)&0x3F), byte(0x80 | c&0x3F)})
+			continue
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
 }
 
 func paramSizes(params map[string]any) map[string]any {

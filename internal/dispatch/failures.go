@@ -43,13 +43,15 @@ const (
 // The dead letter stream holds three kinds of messages, per trigger:
 //
 //	{prefix}.{trigger}                a failure: the event, and why
-//	{prefix}.{trigger}.resend.{seq}   a request to send failure seq again
+//	{prefix}.{trigger}.resend.{seq}   a request to send failure seq again,
+//	                                  or the mark that somebody lets go of it
 //	{prefix}.{trigger}.failed.{seq}   the outcome, when that failed again
 //
 // Requests and outcomes only name the failure. So a failed event's content is
 // stored once and is gone 14 days after it first failed, however often it is
 // sent again (docs/erasure.md). A failure that the function has accepted is
-// deleted; its requests and outcomes expire.
+// deleted, as is one that somebody lets go of (Forget); its requests and
+// outcomes expire.
 const (
 	tokenResend = "resend"
 	tokenFailed = "failed"
@@ -78,7 +80,8 @@ type Failure struct {
 	Resent time.Time
 
 	seq          uint64 // of its message
-	lastRequest  uint64 // the newest request's sequence, 0 for none
+	lastRequest  uint64 // the sequence of the newest request or mark, 0 for none
+	forgotten    bool   // somebody has let go of it, and it isn't deleted yet
 	lastAnswered uint64 // the request that At, Reason, Status and Attempts answer
 }
 
@@ -91,7 +94,8 @@ func failureID(seq uint64, at time.Time) string {
 
 var (
 	// ErrNoFailure means that there is no failure with the id: it never
-	// was, its function has accepted it, or it is older than 14 days.
+	// was, its function has accepted it, somebody has let go of it, or it is
+	// older than 14 days.
 	ErrNoFailure = errors.New("no such failed event")
 	// ErrResent means that a failure is on its way to its function already.
 	ErrResent = errors.New("it was sent again already, and its function hasn't answered yet")
@@ -165,6 +169,9 @@ func (x *Failure) apply(kind string, h nats.Header, seq uint64, at time.Time) {
 	switch kind {
 	case tokenResend:
 		x.lastRequest = seq
+		if x.forgotten = h.Get(headerForget) != ""; x.forgotten {
+			return
+		}
 		if seq > x.lastAnswered {
 			x.Resent = at
 		}
@@ -358,7 +365,8 @@ func (f Failures) hasFunction(ctx context.Context, trigger string) (bool, error)
 // Resend asks the dispatcher to send a trigger's failures, as List or Get
 // returned them, to its function again, in the order given. It returns what
 // kept each from going, in the same order: nil, ErrResent and so on. Of two
-// that ask at once, one gets ErrResent. The second result is an error for all.
+// that ask at once, one gets ErrResent, or ErrForgotten if the other
+// lets go of the failure. The second result is an error for all.
 func (f Failures) Resend(ctx context.Context, trigger string, xs []Failure) ([]error, error) {
 	if ok, err := f.hasFunction(ctx, trigger); err != nil {
 		return nil, err
@@ -389,17 +397,12 @@ func (f Failures) Resend(ctx context.Context, trigger string, xs []Failure) ([]e
 			acks[i] = ack
 		}
 		for i, ack := range acks {
-			select {
-			case ok := <-ack.Ok():
-				requests = append(requests, ok.Sequence)
-			case errs[i] = <-ack.Err():
-			case <-ctx.Done():
-				errs[i] = ctx.Err()
-			}
-			var api *jetstream.APIError
-			if errors.As(errs[i], &api) && (api.ErrorCode == jetstream.JSErrCodeStreamWrongLastSequence ||
-				api.ErrorCode == jetstream.JSErrCodeStreamWrongLastSequenceConstant) { // the second with replicas
-				errs[i] = ErrResent
+			var seq uint64
+			switch seq, errs[i] = f.asked(ctx, ack); {
+			case errs[i] == nil:
+				requests = append(requests, seq)
+			case errors.Is(errs[i], errOvertaken):
+				errs[i] = f.resendOvertaken(ctx, stream, xs[i])
 			}
 		}
 	}
@@ -466,6 +469,8 @@ func (x Failure) resendable() error {
 		return ErrTooManyHops
 	case !x.Resent.IsZero():
 		return ErrResent
+	case x.forgotten:
+		return ErrForgotten
 	}
 	return nil
 }

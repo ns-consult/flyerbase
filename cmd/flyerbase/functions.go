@@ -14,15 +14,23 @@ import (
 
 const functionsHelp = `usage: flyerbase functions <command>
 
+  status [-json] [F]            print how far each function is: how many events wait for it and
+                                since when, how many it is working on, how many of those were
+                                tried before, when it last finished one and how many failed.
+                                With F, this one with what it listens to and its limits.
+                                -fail-over N ends with an error if more than N events wait
   failed [-function F] [-json]  list the events that functions didn't take, for 14 days, and why
   failed [-json] <id>           show one of them with its event, which can hold personal data
   resend <id>                   send one to the function that failed on it once more
   resend -function F            send it all that it failed on
+  forget <id>                   take one off that list and delete its event, so that
+                                nobody can send it again
+  forget -function F            the same for all that F failed on
   conformance <url>             check an event function against the dispatcher's protocol
 
 F is the whole name of the function's trigger: fn-thumbnails for the Function
 thumbnails (docs/functions.md#dead-letters).
-Flags of failed and resend: -nats URL (or $FLYERBASE_NATS_URL) -project P -env E
+Flags of status, failed, resend and forget: -nats URL (or $FLYERBASE_NATS_URL) -project P -env E
 
 conformance sends binary-mode CloudEvents the way the dispatcher does and
 checks the answers (docs/functions.md#conformance):
@@ -47,8 +55,10 @@ func functionsCmd(args []string, stdout io.Writer) error {
 		return errors.New("missing command")
 	}
 	switch args[0] {
-	case "failed", "resend":
+	case "failed", "resend", "forget":
 		return failuresCmd(args[0], args[1:], usage, stdout)
+	case "status":
+		return functionsStatusCmd(args[1:], usage, stdout)
 	case "conformance":
 	default:
 		usage()

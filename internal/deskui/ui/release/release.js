@@ -103,7 +103,7 @@ function sendBackBox(c, r) {
 function sentNote() {
   if (!sent) return null;
   return el("div", { class: "banner ok", role: "status" }, sent.down
-    ? [`"${sent.title}" is turned down, and its task is back with the agents. Its pull request is still open, so close it yourself: `, safeLink(sent.down.patch || sent.pull, sent.down.patch || sent.pull), "."]
+    ? [`"${sent.title}" is turned down, and its task is back with the agents.`, ...(stillOpen(sent.down.patch || sent.pull) || [])]
     : `The test is locked for "${sent.title}". The change had stopped counting already, so nothing else happened.`);
 }
 
@@ -178,7 +178,8 @@ function changeCard(c) {
     el("details", { open, ontoggle: (e) => { if (e.target.open) unfolded.add(c.task); else unfolded.delete(c.task); } },
       el("summary", { text: "How it was checked" + (look ? ", and where to look first" : "") }), checksOf(c)),
     c.hold ? admitBox(c) : null,
-    el("div", { class: "links" }, safeLink(c.pull, "Open its pull request"), el("a", { href: mapHref(c.task), text: c.hold ? "Its tries on the map" : "Its tries, and turning it down" })));
+    changeId(c.pull) && !(c.hold && mayAdmit()) ? changeLink(c.pull, "", "card") : null,
+    el("div", { class: "links" }, changeId(c.pull) ? null : safeLink(c.pull, "Open its pull request"), el("a", { href: mapHref(c.task), text: c.hold ? "Its tries on the map" : "Its tries, and turning it down" })));
 }
 
 function standing() {

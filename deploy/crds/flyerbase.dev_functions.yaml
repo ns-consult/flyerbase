@@ -401,6 +401,14 @@ spec:
                           - erased
                           type: string
                         type: array
+                      fields:
+                        description: |-
+                          Fields delivers a write only if one of these fields is different after
+                          it, by their paths, such as status or address.city. A document that is
+                          created or deleted has to have one of them. Empty means every write.
+                        items:
+                          type: string
+                        type: array
                       path:
                         minLength: 1
                         type: string
@@ -558,6 +566,13 @@ spec:
               trigger:
                 description: Trigger is the compiled trigger the dispatcher runs.
                 properties:
+                  fields:
+                    description: |-
+                      Fields are the document's fields that have to be different after an
+                      event for the function to get it.
+                    items:
+                      type: string
+                    type: array
                   filter:
                     type: string
                   queue:

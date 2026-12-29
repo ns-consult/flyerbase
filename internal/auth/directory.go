@@ -32,6 +32,7 @@ type User struct {
 	Disabled      bool           `json:"disabled,omitempty"`
 	CreatedAt     time.Time      `json:"createdAt"`
 	UpgradedAt    *time.Time     `json:"upgradedAt,omitempty"`
+	ValidSince    *time.Time     `json:"validSince,omitempty"`
 }
 
 // ProviderLink ties a user to one upstream identity.
@@ -46,6 +47,9 @@ var (
 	ErrAlreadyInUse = errors.New("credential already linked to another user")
 	ErrUIDInUse     = errors.New("uid already belongs to another user")
 )
+
+// errDeleted is ErrNotFound for somebody who was here and was deleted.
+var errDeleted = fmt.Errorf("%w: they were deleted", ErrNotFound)
 
 // Directory stores users as identity events in the project environment's
 // AUTH stream:
@@ -242,22 +246,71 @@ func (d *Directory) SetDisabled(ctx context.Context, uid string, disabled bool, 
 	return u, d.put(ctx, event.UserUpdated, u, seq, by)
 }
 
+// signOutAttempts is how often SignOut retries when another write updates the
+// user's record concurrently.
+const signOutAttempts = 20
+
+// SignOut records a new validSince timestamp on uid's record using one
+// auth.v1.userUpdated event, keeping every other field byte for byte as stored.
+// Only exact user IDs match (never email addresses); unknown or deleted users
+// return ErrNotFound.
+func (d *Directory) SignOut(ctx context.Context, uid string, now func() time.Time, by event.Origin) (time.Time, error) {
+	if uid == "" {
+		return time.Time{}, ErrNotFound
+	}
+	var err error
+	for range signOutAttempts {
+		u, data, seq, rerr := d.read(ctx, uid)
+		if rerr != nil {
+			return time.Time{}, rerr
+		}
+		since := now().UTC()
+		if u.ValidSince != nil && !since.After(*u.ValidSince) {
+			since = u.ValidSince.Add(time.Nanosecond)
+		}
+		record := map[string]json.RawMessage{}
+		if err := json.Unmarshal(data, &record); err != nil {
+			return time.Time{}, err
+		}
+		if record["validSince"], err = json.Marshal(since); err != nil {
+			return time.Time{}, err
+		}
+		if err = d.putData(ctx, event.UserUpdated, u.UID, record, seq, by); err == nil {
+			return since, nil
+		}
+		if !errors.Is(err, errConcurrent) {
+			return time.Time{}, err
+		}
+	}
+	return time.Time{}, err
+}
+
 func (d *Directory) claim(ctx context.Context, l ProviderLink, uid string, by event.Origin) error {
+	_, err := d.claimNew(ctx, l, uid, by)
+	return err
+}
+
+// claimNew is claim with the sequence of the event that it wrote, or 0 if the
+// link was the user's already.
+func (d *Directory) claimNew(ctx context.Context, l ProviderLink, uid string, by event.Origin) (uint64, error) {
 	ev, err := d.event(event.IdentityLinked, uid, by, linkData{UID: uid})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	b, _ := json.Marshal(ev)
-	_, err = d.JS.Publish(ctx, subject.AuthLink(d.Project, d.Env, l.Issuer, l.Subject), b,
+	ack, err := d.JS.Publish(ctx, subject.AuthLink(d.Project, d.Env, l.Issuer, l.Subject), b,
 		jetstream.WithExpectLastSequencePerSubject(0), jetstream.WithMsgID(ev.ID))
 	if isWrongSeq(err) {
 		owner, gerr := d.ByProvider(ctx, l)
 		if gerr == nil && owner.UID == uid {
-			return nil // already ours: a retried upgrade
+			return 0, nil // already ours: a retried upgrade
 		}
-		return ErrAlreadyInUse
+		return 0, ErrAlreadyInUse
 	}
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return ack.Sequence, nil
 }
 
 func (d *Directory) put(ctx context.Context, typ string, u *User, expect uint64, by event.Origin) error {

@@ -93,6 +93,22 @@ default. Your token is in the file that `-token-file` names, or in
 `FLYERBASE_TOKEN`, as for [`flyerbase data`](data-api.md#from-a-terminal). It
 goes to that address and never to the store.
 
+A token is good for a quarter of an hour. To stay signed in, give the file with your
+refresh token instead, and the address of the [Auth API](auth-api.md) in `-auth-url` or
+in `FLYERBASE_AUTH_URL`:
+
+```sh
+flyerbase storage list uploads -auth-url https://auth.example.com -refresh-token-file refresh.txt
+```
+
+Each command gets its token itself then, and `list` gets the next one if it takes
+longer than its token is good. If the Auth API gives a new refresh token, the file has it
+before the command goes on: it is replaced as a whole, and only you can read it then. The
+refresh token goes to the Auth API and nowhere else, and errors have neither token in
+them. If there is no next token, `list` ends with an error after what it has shown.
+`-refresh-token-file` doesn't go together with `-token-file`, and it counts more than
+`FLYERBASE_TOKEN`.
+
 - `flyerbase storage list BUCKET [FOLDER]` prints the folders, with a slash at
   their end, and the files with their size in bytes and their type, all by their
   full names, with a tab between them. Characters that a terminal would act on are printed as escapes,
@@ -101,10 +117,37 @@ goes to that address and never to the store.
   its name, or as `FILE`, or in it if that is a directory. A file that is there
   already stays, unless you give `-overwrite`. The name is taken only once the
   download is whole, so a broken one leaves nothing behind.
+- `flyerbase storage get BUCKET FOLDER [DIRECTORY] -recursive` saves all files of a
+  folder and of the folders in it. See [Saving a folder](#saving-a-folder).
 - `flyerbase storage put BUCKET NAME FILE` uploads a file, in place of one that
   has the name. `-type` sets its type. Without it, the ending of `NAME` decides, or
   else that of `FILE`, or it is `application/octet-stream`.
 - `flyerbase storage delete BUCKET NAME` deletes one file, never a folder.
+
+### Saving a folder
+
+```sh
+$ flyerbase storage get uploads flyers backup -recursive
+backup/jazz.png  48213 bytes
+backup/fair.txt  there already
+flyers/2026/a.png  not saved: backup/2026/a.png is there already. With -overwrite the new file takes its place
+1 saved (48213 bytes), 1 there already, 1 not saved
+```
+
+`flyers/2026/a.png` goes to `backup/2026/a.png`. Without `DIRECTORY` the files go to one that
+is called like the folder, or like the bucket if the folder is `/`, which is the whole
+bucket. You get what you may read; if that is nothing, it says so.
+
+- `there already` is a file that is here with the same content. It isn't written again, and
+  isn't loaded if the store knows its MD5. So run the command again to get what is
+  missing.
+- `not saved` says why, and the others are saved all the same. The command then ends with an
+  error. This happens to a file that is here with other content: with `-overwrite` the new one
+  takes its place. It also happens where something here is in the way, such as a
+  directory with the file's name, or a link that leads out of `DIRECTORY`: nothing is
+  written outside of it, also with `-overwrite`.
+
+Each file takes its name only once it is whole, so you can stop the command at any time.
 
 ## Rules
 

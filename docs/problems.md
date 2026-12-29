@@ -3882,7 +3882,8 @@ without it is left out there, since it then has to keep passing, like every othe
 test of a package under test: the change broke what worked. The desk refuses a version
 that does anything else, one whose tests [clash with another task's](#publishing-tasks),
 one against a change that no longer counts or that a release took, and a second one
-while another agent's waits for the checker or has shown something already. `desk_read`
+while another agent's waits for the checker or has shown something already, unless
+[a second agent](#a-second-agent-on-an-objection) doesn't agree with that. `desk_read`
 takes it as `spec` and `files`, and a terminal so:
 
 ```sh
@@ -3959,7 +3960,9 @@ back without a person ([#673](https://github.com/ns-consult/flyerbase/issues/673
   wrong fix in it: those were often written on top of the same first change, and may
   fail it for the mistake that they all have.
 - **If it doesn't**, the change stays. What both said stands beside it for the person
-  who decides about a release, and a locker can still lock the test.
+  who decides about a release, and a locker can still lock the test. Something may be
+  wrong with the change all the same, and only this test asks for too much. So another
+  agent may bring a better one from then on.
 
 Two agents send back at most two changes to a task's work like this, one after the
 other. The next one that fails such a test waits for a person, since the agents may
@@ -4256,6 +4259,9 @@ anyone. The pages link to it where the desk has that tool.
 - **Before and After** show what the change's demo printed without it and with
   it, side by side, with the lines that differ set apart. A change without a demo
   says that its locked tests failed before it and pass with it.
+- **Open its pull request** leads to the change. One that was handed in as a diff has no
+  pull request, so **Read the change** unfolds it on the page instead, file by file, with
+  the commit that it goes on (`desk_diff`). The map does the same at each try.
 - **Watch what is new** leads to [the demos](#the-demo-page), and so does a link on each
   card that has one.
 - **What it touches** where a mistake does the most harm (`touches`), such as access

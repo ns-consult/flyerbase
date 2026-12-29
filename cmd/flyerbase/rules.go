@@ -17,6 +17,10 @@ const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] f
        flyerbase rules check DIR
        flyerbase rules ask -entities FILE [-fields PATHS | -document JSON] DIR WHO ACTION WHAT
        flyerbase rules test -entities FILE [-coverage] [-min-coverage N] DIR QUESTIONS
+       flyerbase rules record -cases FILE -out FILE [-emulator HOST:PORT] firestore.rules
+       flyerbase rules replay -cases FILE -firestore FILE [-strict] [-json] DIR
+       flyerbase rules compare -entities FILE [-json] [-fail-on-yes] OLD NEW
+       flyerbase rules watch [-env ENV] [-project P] [-nats URL] [-no] [-who WHO] [-action A] [-on WHAT] [-limit N] [-for DUR] [-json]
 
 import translates Firestore Security Rules into a ruleset: schema.cedarschema,
 policies.cedar and paths.json, the manifest the Data API shapes requests
@@ -44,9 +48,42 @@ out as expected and a count, and exits with 1 if there are any. A question is
 a line with the expected answer, WHO, ACTION and WHAT:
   yes User::bob   get Post::shared
   no  User::carol get "Post::summer party"   # not a reader
+After update and create a question can end with the change, as ask takes it in
+-fields and -document:
+  yes User::bob update Post::shared with title,meta.rank
+  no  User::bob create Post::mine with {"owner": "alice"}
 With -coverage it also names the policies that decided none of the answers that
 came out as expected. With -min-coverage N it exits with 1 as well if less than N
-percent of the policies decided one.`
+percent of the policies decided one.
+
+replay asks imported rules what Firestore was asked, and names each case where
+the two don't agree: "now yes" where only these rules say yes, "now no" where
+only Firestore did. The file of -cases has a request on each line, and that of
+-firestore what Firestore said:
+  {"id": "bob-edits", "auth": {"uid": "bob"}, "documents": {"posts/p1": {"owner": "alice"}},
+   "writes": [{"update": "posts/p1", "data": {"title": "Hi"}}]}    (on one line)
+  {"id": "bob-edits", "allowed": false, "at": "2026-12-28T15:00:00Z"}
+With -strict it exits with 1 unless each case agrees, or differs and has a text
+"known" that says why. No claim and no document's value is printed
+(docs/rules-firestore.md).
+
+record writes such a file of answers. It asks Firestore's emulator on this machine,
+at -emulator or else FIRESTORE_EMULATOR_HOST, about each case of -cases under the
+rules in firestore.rules, in a project of its own there. What is neither a yes nor
+a no of the rules, such as an update of a document that isn't there, is an "error".
+
+compare asks the rulesets in the directories OLD and NEW about everybody and every
+document in FILE, and prints what somebody may do now or may not do any more:
+  now yes: User::bob get Post::news   # "public-read" allows it
+  now no: User::carol delete "Post::summer party"   # no policy allows it
+  2 of 120 answers differ
+It also names the actions and questions that only one of them knows. With -json it
+prints one JSON object. With -fail-on-yes it exits with 1 if anybody may do
+something new.
+
+watch follows live policy decisions over NATS from now on, printing one line per
+matching decision with time, yes or no, subject, action, resource, deciding
+policies and any errors.`
 
 var errCoverage = errors.New("coverage below -min-coverage")
 
@@ -56,6 +93,18 @@ func rulesCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	if len(args) > 0 && args[0] == "test" {
 		return rulesTest(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "record" {
+		return rulesRecord(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "replay" {
+		return rulesReplay(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "compare" {
+		return rulesCompare(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "watch" {
+		return rulesWatch(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || (args[0] != "import" && args[0] != "check") {
 		_, _ = fmt.Fprintln(stderr, rulesUsage)

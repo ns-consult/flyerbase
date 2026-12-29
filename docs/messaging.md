@@ -44,6 +44,8 @@ exactly one target, a token id, a topic or a user's uid:
 
 Notification and data together are limited to 4 KiB, as in FCM.
 
+A notification can also [open a page on a tap](#open-a-page-on-a-tap).
+
 Workers share one durable consumer of sends. For each send a worker
 resolves the target's devices and delivers to each through the provider
 adapter for its token, up to 16 at a time. It then publishes a receipt per
@@ -71,14 +73,100 @@ as `messaging.v1.progressed` events, of which the last one counts:
 A Function can listen to them to act when a message is done.
 
 If a worker stops in the middle, another one goes on with the devices that have
-no receipt yet. A worker that is told to stop doesn't wait for the push
-services: a device that it wasn't through with gets the message from the next
-worker. The same happens when a receipt or the last event can't be stored, so
-a device whose receipt was lost can get a message twice. After five tries a
-message is given up, and stays unfinished. A finished message goes to nobody
-else, whoever joins its topic later.
+no receipt yet. A server that is told to stop, for example in an update, tells
+its workers at once. They take no other message and begin with no other device.
+The push services get two seconds more to answer for the devices that the
+workers are at. Then a worker hands back the message that it isn't through
+with, and half a second later another one goes on with it. If there is no other
+server, the next one goes on with it as soon as it runs. A server that is
+killed can't hand anything back: its message waits for five minutes, until NATS
+gives it to another worker.
+
+The same happens when a receipt or the last event can't be stored, so a device
+whose receipt was lost can get a message twice. So can one whose push service
+hadn't answered yet when its worker stopped. After five tries a message is given
+up, and stays unfinished: each worker that begins with it is one try. A finished
+message goes to nobody else, whoever joins its topic later.
 
 The messages stream keeps sends, receipts and progress for 7 days.
+
+## Open a page on a tap
+
+A notification can have a `link`:
+
+```json
+{"uid": "alice",
+ "notification": {"title": "Jazz night", "body": "Friday 8 pm", "link": "https://example.com/events/abc"}}
+```
+
+It is a full `https` address of at most 2,048 bytes, without white space or
+control characters. It counts for the limit of 4 KiB, needs a title or a body
+beside it, and can't be used with a `link` in the message's `data`. Anything
+else is refused with 400. Each device has the link in one place:
+
+| Device | Where the link is | Who opens it |
+| --- | --- | --- |
+| Browser, through FCM | `webpush.fcm_options.link` | the browser |
+| Browser, with Web Push | `notification.link` in the push event's JSON | your service worker |
+| Android, through FCM | `link` in the message's data | your app |
+| iOS, through APNs | `link` beside `aps` in the payload | your app |
+
+A service worker for Web Push keeps the link with the notification and opens it
+on a tap:
+
+```js
+self.addEventListener("push", (event) => {
+  const { notification = {} } = event.data.json();
+  event.waitUntil(self.registration.showNotification(notification.title ?? "", {
+    body: notification.body,
+    image: notification.image,
+    data: { link: notification.link },
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const { link } = event.notification.data ?? {};
+  if (link) event.waitUntil(self.clients.openWindow(link));
+});
+```
+
+In an iOS app, the notification center's delegate opens it:
+
+```swift
+func userNotificationCenter(_ center: UNUserNotificationCenter,
+                            didReceive response: UNNotificationResponse) async {
+    let userInfo = response.notification.request.content.userInfo
+    if let link = userInfo["link"] as? String, let url = URL(string: link) {
+        await UIApplication.shared.open(url)
+    }
+}
+```
+
+On Android a tap starts your app's launcher activity, with the message's data as
+extras of its intent. The activity also gets a message without a link:
+
+```kotlin
+override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    openLink(intent)
+}
+
+override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    openLink(intent)
+}
+
+private fun openLink(from: Intent) {
+    val link = from.getStringExtra("link") ?: return
+    from.removeExtra("link") // so that turning the phone doesn't open it again
+    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+}
+```
+
+While the Android app is open it shows no notification by itself: your
+`FirebaseMessagingService` gets the message, with the link in
+`message.data["link"]`.
 
 ## Web Push
 
@@ -146,6 +234,8 @@ until rules open it.
 | Call | Action and resource |
 | --- | --- |
 | `POST /v1/messaging/devices` `{"provider", "token"}` | `registerDevice` on `Device::"{id}"` |
+| `GET /v1/messaging/devices` | signed in: your own devices; with `?uid=`, `manageDevice` on each |
+| `GET /v1/messaging/devices/{id}` | owner, or `manageDevice` |
 | `DELETE /v1/messaging/devices/{id}` | owner, or `manageDevice` |
 | `PUT /v1/messaging/topics/{topic}/devices/{id}` | owner or `manageDevice`, and `subscribe` on `Topic::"{topic}"` |
 | `DELETE /v1/messaging/topics/{topic}/devices/{id}` | owner, or `manageDevice` |
@@ -158,6 +248,21 @@ A device registered by a signed-in user belongs to that user. In rules,
 device registered without a user is managed by whoever holds its id, which
 only the registering client was told. Registering someone else's device
 needs `manageDevice`. A send answers 202 with the message id.
+
+`GET /v1/messaging/devices` lists your own devices, each with the topics it is
+in now:
+
+```json
+{"devices": [
+  {"id": "3f1c0a9be27d4586a1f0c2d3e4b5a697", "provider": "fcm", "topics": ["news", "offers"]},
+  {"id": "b2d4f6081a3c5e7092b4d6f8a0c1e3f5", "provider": "apns", "topics": []}
+]}
+```
+
+`?uid=bob` lists Bob's devices instead: those for which the rules allow you
+`manageDevice`. The others are left out, so an empty list can also mean that
+you may see none. Services and agents have no devices of their own and always
+need `?uid=`. The push token is never in an answer.
 
 The receipts of a message come with how far it is:
 
@@ -203,6 +308,39 @@ A device whose provider isn't configured gets a failed receipt.
 
 Go programs send messages, read receipts and wait until a message is finished
 with the [Go SDK](sdk-go.md#push-messages).
+
+## From a terminal
+
+`flyerbase messages` sends a push message and says which devices got it:
+
+```sh
+flyerbase messages send -to-user alice -title "Hello" -body "It works" -wait
+```
+
+```text
+01JFG0A1B2C3D4E5F6G7H8J9K4
+finished: 1 of 2 devices got it
+0f8e3c1d2b4a59687786a5b4c3d2e1f0  the push service no longer knows the token
+```
+
+- `flyerbase messages send` needs exactly one of `-to-user UID`, `-to-topic TOPIC` and
+  `-to-device ID`, and `-title`, `-body` or both. It prints the message's id.
+- With `-wait` it stays until the message is finished and prints what became of it. For
+  each device that didn't get it, there is a line with its id, a tab and the reason. It
+  exits with 1 if there is one, and if the message isn't finished after a minute, or
+  after the time in `-timeout`, such as `10s`.
+- `flyerbase messages show ID` prints the same of a message that was sent before. An id that
+  no message has is an error. It can also say `not finished`, or `unknown whether it is finished` if
+  the API can't say it.
+- `-json` prints one object instead, with `id`, `finished`, `devices`, `delivered` and
+  `failed`. What isn't known is left out.
+
+`send` never sends a message twice. If nobody can know whether it went out, for example because
+the connection broke, the error says that it may have been sent.
+
+`-url`, or `FLYERBASE_MESSAGING_URL`, is the API's address, `http://localhost:8080` by default. You
+sign in as with [`flyerbase data`](data-api.md#from-a-terminal), and the rules decide as
+they do for an app.
 
 ## Deploying
 

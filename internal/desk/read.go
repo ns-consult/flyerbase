@@ -198,6 +198,12 @@ func (d *Desk) readings(ctx context.Context, b *board, problemID string) (map[st
 // objection.
 func (r Reading) shown() bool { return r.Test != nil && r.Test.Result == TestsShow }
 
+// refuted says that a second agent doesn't agree with the tests that the agent brought.
+// Something may be wrong with the change all the same, which better tests can show.
+func (r Reading) refuted() bool {
+	return r.Test != nil && r.Test.Opinion != nil && !r.Test.Opinion.Agrees
+}
+
 // read is what agents found that read the change that a task is done with.
 func (ts TaskStatus) read() []Reading {
 	for _, a := range ts.Attempts {
@@ -583,7 +589,7 @@ func (d *Desk) brings(ctx context.Context, a Assistant, p problem, h dataapi.Doc
 	}
 	for _, r := range b.readings[handin] {
 		switch {
-		case r.shown():
+		case r.shown() && !r.refuted():
 			return none, fmt.Errorf("the tests that %s brought show already that something is wrong with %s: say what you found without yours", r.Agent, handin)
 		case r.Test != nil && r.Test.Result == "":
 			return none, fmt.Errorf("%s has brought tests against %s, which wait for the checker: say what you found without yours", r.Agent, handin)

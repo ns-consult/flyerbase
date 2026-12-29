@@ -3,7 +3,7 @@
 `github.com/ns-consult/flyerbase/sdk/go/flyerbase` is the Go client for the
 [Data API](data-api.md), for servers, functions, agent tools and scripts. It
 uses only the standard library, and nothing from the rest of the repository.
-It covers documents, queries, batches, transactions, listeners, search, storage and push messages.
+It covers documents, queries, batches, transactions, listeners, search, storage, push messages and task queues.
 
 ```go
 import "github.com/ns-consult/flyerbase/sdk/go/flyerbase"
@@ -20,8 +20,11 @@ if snap.Exists {
 ## Tokens
 
 `New` takes a `TokenSource`, a function called before every request.
-`StaticToken` sends one token; for a workload, return a fresh token from
-the Auth API's token exchange ([auth](auth-api.md)) and cache it until it
+`StaticToken` sends one token; `RefreshToken(authURL, refresh, OnRefreshToken(save))`
+exchanges a refresh token at the Auth API's `/v1/token` endpoint on first use,
+caches the access token, refreshes it proactively before expiry, and notifies
+`save` whenever the refresh token rotates. For a workload, return a fresh token
+from the Auth API's token exchange ([auth](auth-api.md)) and cache it until it
 expires.
 
 ## Documents
@@ -29,13 +32,18 @@ expires.
 | Call | Request | Notes |
 |---|---|---|
 | `Get(ctx, MinVersion(v)?)` | `GET /v1/documents/{path}` | A missing document is not an error: `Exists` is false. `MinVersion` waits until the projection has your write. |
-| `Create(ctx, data)` | `POST` | `ErrConflict` if it exists. |
-| `Set(ctx, data, IfVersion(v)?)` | `PUT` | Writes the whole document. |
-| `Update(ctx, fields, IfVersion(v)?)` | `PATCH ?updateMask=` | Dotted field paths change nested fields. The document must exist. |
-| `Delete(ctx, IfVersion(v)?)` | `DELETE` | |
+| `Create(ctx, data, opts...)` | `POST` | `ErrConflict` if it exists. |
+| `Set(ctx, data, opts...)` | `PUT` | Writes the whole document. |
+| `Update(ctx, fields, opts...)` | `PATCH ?updateMask=` | Dotted field paths change nested fields. The document must exist. |
+| `Delete(ctx, opts...)` | `DELETE` | |
 
 `IfVersion(v)` makes the write fail with `ErrConflict` unless the document
-is at version `v` (0: it must not exist). `Snapshot.DataTo(&v)` decodes the
+is at version `v` (0: it must not exist). Every document write, batch commit
+and transaction commit sends an `Idempotency-Key` (a random key by default, or
+a caller-supplied key via `IdempotencyKey(key)` on document writes) and retries
+up to twice within 90 seconds if the connection breaks or the server returns
+504 with `{"outcome":"unknown"}`; if the outcome stays unknown, the error
+matches `ErrUnknownOutcome`. `Snapshot.DataTo(&v)` decodes the
 fields into a struct.
 
 ## Queries
@@ -55,6 +63,39 @@ returns a changed copy. `All` reads later pages at least at the first page's
 `ReadAt`, so the pages agree. `Page.OmittedRules` lists permit rules the
 server could not turn into a filter (documents only they allow are left
 out).
+
+To count the documents of a query, or to add up a field of theirs or take its
+average, without reading them:
+
+```go
+r, err := db.Collection("cities").
+    Where(flyerbase.Where("state", "==", "CA")).
+    Aggregate(ctx, flyerbase.Count("cities"), flyerbase.Sum("people", "pop"), flyerbase.Average("mean", "pop"))
+if err != nil {
+    return err
+}
+fmt.Println(r.Values["cities"], r.Values["people"], r.Values["mean"]) // 2 4770000 2.385e+06
+```
+
+`Aggregate` sends one request with up to five aggregations, each with a name of
+its own ([Data API](data-api.md#aggregations)). `Values` has each result by that
+name:
+
+| Made with | Type of the result |
+|---|---|
+| `Count(name)` | `int64` |
+| `Sum(name, field)` | `int64`, `*big.Int` if a whole number is too large for that, or `float64`; 0 if no document has a number there |
+| `Average(name, field)` | `float64`, or `nil` if no document has a number there |
+
+- A sum and an average can also be NaN or infinite.
+- Without a `Limit` every document of the query counts, and here a limit may be
+  over 1000.
+- Beside a sum or an average, a count counts only the documents that have the
+  field, as the API does. To count them all, ask for the count by itself.
+- `ReadAt` is the log sequence that the numbers are consistent with: with
+  `MinVersion(r.ReadAt)` a later query sees at least the same writes.
+  `OmittedRules` lists, as in a `Page`, permit rules that the server could not
+  turn into a filter: documents only they allow don't count.
 
 ## Batches
 
@@ -237,6 +278,24 @@ sends nothing then. What the devices do with the two:
 | Apple's devices | show the picture only if the app has a notification service extension that loads it from the `image` in the payload | the newer message replaces one that still waits, and one that is shown already |
 | Browsers | your service worker gets it as `notification.image` and passes it to `showNotification`; not every browser shows it | the newer message replaces one that still waits; one that is shown already stays, unless your service worker gives both the same `tag` |
 
+A `Link` opens a page when somebody taps the message:
+
+```go
+id, err := db.SendMessage(ctx, flyerbase.Message{
+    User:  "alice",
+    Title: "Jazz night",
+    Body:  "Friday 8 pm",
+    Link:  "https://example.com/events/abc",
+})
+```
+
+- `Link` is a full `https` address of at most 2,048 bytes. The message needs a
+  `Title` or a `Body` beside it, and no `link` of its own in `Data`.
+  `SendMessage` refuses anything else and sends nothing.
+- Browsers that get the message through FCM open the page by themselves. In your
+  app and with Web Push,
+  [a few lines of code](messaging.md#open-a-page-on-a-tap) open it.
+
 [How each push service gets them](messaging.md#web-push) is in the Messaging API's
 page.
 
@@ -265,10 +324,103 @@ receipts, err := db.MessageReceipts(ctx, id) // so far
 status, err := db.MessageStatus(ctx, id)     // and whether more may come
 ```
 
+A message to a `Topic` goes to the devices in it. Your program says which those are:
+
+```go
+device, err := db.RegisterDevice(ctx, "fcm", token) // the token that the app got
+if err != nil {
+    log.Fatal(err)
+}
+err = db.Subscribe(ctx, "match-12", device)
+err = db.Unsubscribe(ctx, "match-12", device)
+err = db.UnregisterDevice(ctx, device) // no message reaches it any more
+```
+
+- `RegisterDevice` makes a device known and returns its id. The provider is `"fcm"`,
+  `"apns"` or `"webpush"`, and the token is what that push service gave to the app; for a browser it is
+  the JSON of its push subscription. Doing it again gives the same id.
+- `Subscribe` and `Unsubscribe` put a device in a topic and take it out. Doing it twice is
+  no error. A topic has 1 to 128 letters, digits, `_` and `-`.
+- `UnregisterDevice` forgets a device. If it isn't known, the error is `ErrNotFound`.
+
+Whoever has a device's token can send to the device, so no error has it in it. Don't log
+it either.
+
 All these calls go to `/v1/messaging/` at the client's URL, which the edge gateway
 routes to the Messaging API. The rules decide with the actions `send` and
 `readReceipts`. What the API refuses, such as a title, text and data of more
 than 4 KiB together, is an [`*Error`](#errors).
+
+## Task queues
+
+```go
+task, err := db.Enqueue(ctx, "thumbnails", flyerbase.Task{
+    ID:    "photo-42",
+    Data:  map[string]any{"photo": "photos/42.jpg"},
+    Delay: time.Hour,
+})
+if err != nil {
+    return err
+}
+fmt.Println(task.ID, task.At, task.Duplicate)
+```
+
+`Enqueue` puts a task into a [task queue](functions.md#task-queues), and the
+queue's function gets it once it is due.
+
+- `Data` is what the function gets, written as `encoding/json` does. It is the only
+  field that a task needs. A `json.RawMessage` or a `json.Number` keeps all its digits.
+- `At` is a time at which the task is due, and `Delay` is how long it waits. A task
+  has one of them or neither, and waits at most 30 days. Without them, or with an
+  `At` that has passed, it is due at once. The answer's `At` says when a task that
+  waits is due.
+- `ID` names the task. The queue doesn't take a second task with the same `ID` for 10
+  minutes. The answer's `Duplicate` is true then, and the task isn't added. Without
+  an `ID` the API makes one up, which is in the answer.
+
+`Enqueue` sends the task once and never again by itself. If the answer gets lost, the
+task may be in the queue or not. A task with an `ID` can safely be enqueued again
+within those 10 minutes; one without may then run twice.
+
+A task without `Data`, with both `At` and `Delay`, or one that waits less than nothing
+or more than 30 days is refused before anything is sent. The rules decide with the
+action `enqueue` on the queue ([rules](rules.md#task-queues)). What they or the API
+refuse is an [`*Error`](#errors).
+
+## Flags
+
+```go
+flags, err := db.Flags(ctx, flyerbase.FlagContext{"plan": "pro"})
+if err != nil {
+    log.Printf("flags: %v", err) // flags has none then, and the program goes on
+}
+if flags.Bool("new-checkout", false) {
+    // ...
+}
+```
+
+`Flags` asks the [Config API](config.md#serving-flags) once for all flags of whoever the
+client's token is for. `db.Flag(ctx, "new-checkout", about)` asks for one flag and gives the
+same type of value, which knows of no other flag. The `FlagContext` is what your program
+adds for the targeting. The server takes who somebody is from the token, whatever the
+context says.
+
+- `Bool`, `String`, `Int` and `Float` read a flag, and `JSON` one that is an object or a
+  list. The second argument is what counts if the flag isn't there, is switched off, has an
+  error or is of another kind. Nothing is converted: the text `"12"` is no `Int`.
+- `Int` keeps all digits of a whole number, also above 2^53, and takes `12.0` as 12. A
+  number with a fraction, or one that doesn't fit an `int64`, is only a `Float`.
+- `Why` says how a flag came to its value, for a log: the server's variant and reason, the
+  flag's error, `FLAG_NOT_FOUND`, or why the request failed.
+- The value stays as it is, and any number of goroutines can read it. Ask again to see
+  what has changed.
+
+If the request fails, there is an error, and the value beside it gives your second argument
+each time, so a program can go on without the flag server. What the server refuses is an
+[`*Error`](#errors), and a flag that isn't there is `ErrNotFound` for `Flag`.
+
+`WithConfigURL` sets the Config API's address if the Data API's doesn't serve
+`/ofrep/` too.
 
 ## Errors
 

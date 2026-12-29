@@ -298,6 +298,38 @@ func TestOpinionThatTheTestsAreWrong(t *testing.T) {
 	}
 }
 
+// Tests that the second agent doesn't agree with keep nobody from bringing better
+// ones, and those can send the change back.
+func TestBetterTestsAfterANo(t *testing.T) {
+	w := itemWorld(t)
+	id, card := w.objected("")
+	first := str(w.get("cards/"+card), "spec")
+	better := objecting("a1", "one", "TestEight")
+	w.advance(time.Minute)
+	if _, err := w.desk.Read(context.Background(), codex, "auto", id, better); err == nil || !strings.Contains(err.Error(), "brought show already that something is wrong") {
+		t.Fatalf("while nobody has judged the first ones, others come: %v", err)
+	}
+	w.judges(Assistant{Agent: "house", Model: "gpt-5"}, first, Judged{Says: "The task says nothing of 7."})
+
+	r := w.founds(codex, id, better)
+	if r.Test == nil || r.Test.Spec == first || len(w.waits()) != 1 {
+		t.Fatalf("codex brings %s, and %d wait for a card", mustJSON(t, r), len(w.waits()))
+	}
+	if _, err := w.desk.Read(context.Background(), Assistant{Agent: "house", Model: "gpt-5"}, "auto", id, objecting("a1", "one", "TestNine")); err == nil || !strings.Contains(err.Error(), "wait for the checker") {
+		t.Fatalf("while those wait, a third one's come: %v", err)
+	}
+	w.triedOn("a1", r.Test.Spec, nil)
+	w.advance(time.Minute)
+	w.toJudge(oliviasGemini.assistant(), r.Test.Spec, 1)
+	if out := w.judges(oliviasGemini.assistant(), r.Test.Spec, Judged{Agrees: true, Says: "Right for 8."}); !out.SentBack {
+		t.Fatalf("the desk answers %s", mustJSON(t, out))
+	}
+	if n := w.docs("rejections", "auto"); len(n) != 1 || str(n[0].Data, "opinion") != r.Test.Spec {
+		t.Fatalf("the changes turned down are %+v", n)
+	}
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", stateIs("a1", StateOpen))
+}
+
 // A no to one change's tests stays a no while the rules lock another's, which two
 // agents agree on.
 func TestNoBesideAYes(t *testing.T) {

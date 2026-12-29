@@ -40,10 +40,11 @@ var tracer = otel.Tracer("github.com/ns-consult/flyerbase/internal/storage")
 
 // Errors the HTTP layer maps to status codes.
 var (
-	ErrNotFound = errors.New("not found")
-	ErrDenied   = errors.New("permission denied")
-	ErrBadInput = errors.New("bad request")
-	ErrTooLarge = errors.New("object too large")
+	ErrNotFound         = errors.New("not found")
+	ErrDenied           = errors.New("permission denied")
+	ErrBadInput         = errors.New("bad request")
+	ErrTooLarge         = errors.New("object too large")
+	ErrMoveDeleteFailed = errors.New("copied object, but deleting the original failed: both files remain")
 )
 
 // Authorizer is the rules engine, in process or over HTTP.
@@ -365,8 +366,170 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 	return obj, nil
 }
 
+// Copy copies srcName to dstName inside bucket, and when move is true removes
+// srcName after the copy is stored and finalized. Rules for readObject on
+// srcName, writeObject on dstName with the source's actual size and content
+// type, and (for moves) deleteObject on srcName are checked before copying.
+func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dstName string, move bool) (_ Object, err error) {
+	ctx, span := tracer.Start(ctx, "storage.copy")
+	span.SetAttributes(attribute.String("flyerbase.bucket", bucket), attribute.String("flyerbase.source", srcName),
+		attribute.String("flyerbase.object", dstName), attribute.Bool("flyerbase.move", move))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
+
+	srcSubj, err := a.check(bucket, srcName)
+	if err != nil {
+		return Object{}, err
+	}
+	dstSubj, err := a.check(bucket, dstName)
+	if err != nil {
+		return Object{}, err
+	}
+	if srcName == dstName {
+		return Object{}, fmt.Errorf("%w: source and destination must differ", ErrBadInput)
+	}
+	copier, ok := a.Blobs.(Copier)
+	if !ok {
+		return Object{}, fmt.Errorf("%w: this store cannot copy objects", ErrBadInput)
+	}
+	var del Deleter
+	if move {
+		del, ok = a.Blobs.(Deleter)
+		if !ok {
+			return Object{}, fmt.Errorf("%w: this store cannot delete objects", ErrBadInput)
+		}
+	}
+
+	var info Info
+	if reg, ok := a.Blobs.(Registry); ok {
+		info, err = reg.Stat(ctx, key(bucket, srcName))
+	} else {
+		info.Size, info.ContentType, err = a.Blobs.Head(ctx, key(bucket, srcName))
+	}
+	if errors.Is(err, ErrNotFound) {
+		guess := mime.TypeByExtension(path.Ext(srcName))
+		if guess == "" {
+			guess = "application/octet-stream"
+		}
+		if _, derr := a.authorize(ctx, p, "readObject", srcName, 0, guess); derr != nil {
+			return Object{}, derr
+		}
+		if _, derr := a.authorize(ctx, p, "writeObject", dstName, 0, guess); derr != nil {
+			return Object{}, derr
+		}
+		if move {
+			if _, derr := a.authorize(ctx, p, "deleteObject", srcName, 0, guess); derr != nil {
+				return Object{}, derr
+			}
+		}
+		return Object{}, ErrNotFound
+	}
+	if err != nil {
+		return Object{}, fmt.Errorf("store: %w", err)
+	}
+
+	ctype := info.ContentType
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	if _, err := a.authorize(ctx, p, "readObject", srcName, info.Size, ctype); err != nil {
+		return Object{}, err
+	}
+	writeDec, err := a.authorize(ctx, p, "writeObject", dstName, info.Size, ctype)
+	if err != nil {
+		return Object{}, err
+	}
+	var delDec rules.Decision
+	if move {
+		delDec, err = a.authorize(ctx, p, "deleteObject", srcName, info.Size, ctype)
+		if err != nil {
+			return Object{}, err
+		}
+	}
+
+	finEv, err := a.newObjectEvent(ctx, p, event.ObjectFinalized, bucket, dstName, writeDec.Revision)
+	if err != nil {
+		return Object{}, err
+	}
+	if err := copier.Copy(ctx, key(bucket, srcName), key(bucket, dstName), ctype, finEv.ID); err != nil {
+		return Object{}, fmt.Errorf("store: %w", err)
+	}
+
+	obj := Object{
+		Bucket:      bucket,
+		Name:        dstName,
+		Size:        info.Size,
+		ContentType: ctype,
+		MD5Hash:     info.MD5Hash,
+		Revision:    writeDec.Revision,
+		Generation:  finEv.ID,
+	}
+	seq, err := a.publish(ctx, dstSubj, finEv, event.ObjectData{
+		Bucket:      bucket,
+		Name:        dstName,
+		Size:        info.Size,
+		ContentType: ctype,
+		MD5Hash:     info.MD5Hash,
+		Generation:  finEv.ID,
+	})
+	if err != nil {
+		return Object{}, err
+	}
+	obj.EventID, obj.Sequence = finEv.ID, seq
+
+	if move {
+		if err := del.Delete(ctx, key(bucket, srcName)); err != nil {
+			return Object{}, fmt.Errorf("%w: %w", ErrMoveDeleteFailed, err)
+		}
+		delEv, err := a.newObjectEvent(ctx, p, event.ObjectDeleted, bucket, srcName, delDec.Revision)
+		if err != nil {
+			return Object{}, err
+		}
+		if _, err := a.publish(ctx, srcSubj, delEv, event.ObjectData{
+			Bucket:      bucket,
+			Name:        srcName,
+			Size:        info.Size,
+			ContentType: ctype,
+			MD5Hash:     info.MD5Hash,
+			Generation:  info.Generation,
+		}); err != nil {
+			return Object{}, err
+		}
+	}
+	return obj, nil
+}
+
 // SignedURL authorizes a read and returns a URL to GET the object.
 func (a *API) SignedURL(ctx context.Context, p caller.Principal, bucket, name string) (string, time.Time, error) {
+	return a.signedURL(ctx, p, bucket, name, "")
+}
+
+// SignedDownloadURL authorizes a read and returns a signed GET URL with a
+// Content-Disposition attachment header. If downloadName is empty, the last
+// path segment of name is used.
+func (a *API) SignedDownloadURL(ctx context.Context, p caller.Principal, bucket, name, downloadName string) (string, time.Time, error) {
+	if _, err := a.check(bucket, name); err != nil {
+		return "", time.Time{}, err
+	}
+	if downloadName == "" {
+		if i := strings.LastIndexByte(name, '/'); i >= 0 {
+			downloadName = name[i+1:]
+		} else {
+			downloadName = name
+		}
+	}
+	if err := validateDownloadName(downloadName); err != nil {
+		return "", time.Time{}, err
+	}
+	return a.signedURL(ctx, p, bucket, name, formatContentDisposition(downloadName))
+}
+
+func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, disposition string) (string, time.Time, error) {
 	if _, err := a.check(bucket, name); err != nil {
 		return "", time.Time{}, err
 	}
@@ -388,8 +551,76 @@ func (a *API) SignedURL(ctx context.Context, p caller.Principal, bucket, name st
 	if ttl == 0 {
 		ttl = 15 * time.Minute
 	}
-	u, err := a.Blobs.SignGet(ctx, key(bucket, name), ttl)
+	var u string
+	if disposition != "" {
+		ds, ok := a.Blobs.(DispositionSigner)
+		if !ok {
+			return "", time.Time{}, fmt.Errorf("%w: this store cannot set a download name", ErrBadInput)
+		}
+		u, err = ds.SignGetWithDisposition(ctx, key(bucket, name), ttl, disposition)
+	} else {
+		u, err = a.Blobs.SignGet(ctx, key(bucket, name), ttl)
+	}
 	return u, time.Now().Add(ttl), err
+}
+
+func validateDownloadName(name string) error {
+	if name == "" || len(name) > 255 || !utf8.ValidString(name) || name == "." || name == ".." {
+		return fmt.Errorf("%w: download name %q", ErrBadInput, name)
+	}
+	for i := range len(name) {
+		b := name[i]
+		if b < 0x20 || b == 0x7f || b == '/' || b == '\\' {
+			return fmt.Errorf("%w: download name %q", ErrBadInput, name)
+		}
+	}
+	return nil
+}
+
+// formatContentDisposition returns an ASCII-only RFC 6266 / RFC 5987
+// Content-Disposition attachment header for a validated download name.
+func formatContentDisposition(name string) string {
+	asciiOnly := true
+	for i := range len(name) {
+		if name[i] >= 0x80 {
+			asciiOnly = false
+			break
+		}
+	}
+	if asciiOnly {
+		var b strings.Builder
+		b.WriteString(`attachment; filename="`)
+		for i := range len(name) {
+			if name[i] == '"' || name[i] == '\\' {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(name[i])
+		}
+		b.WriteByte('"')
+		return b.String()
+	}
+	var b strings.Builder
+	b.WriteString("attachment; filename*=UTF-8''")
+	for i := range len(name) {
+		c := name[i]
+		if isRFC5987AttrChar(c) {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+func isRFC5987AttrChar(c byte) bool {
+	if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+		return true
+	}
+	switch c {
+	case '!', '#', '$', '&', '+', '-', '.', '^', '_', '`', '|', '~':
+		return true
+	}
+	return false
 }
 
 func (a *API) authorize(ctx context.Context, p caller.Principal, action, name string, size int64, ctype string) (rules.Decision, error) {

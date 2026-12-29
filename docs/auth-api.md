@@ -62,6 +62,7 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `DELETE /v1/users/me/agents/{id}`, `DELETE /v1/users/me/agents?client={name}` | End one of those sign-ins, or all of a client's. Same `Authorization`. 404 for an id that the caller doesn't have. |
 | `POST /v1/revoke` | OAuth token revocation (RFC 7009), form encoded: `token` is a client agent's refresh token, and the sign-in that it is of ends. 200 also for a token that is no longer good. |
 | `POST /v1/accounts:setDisabled` | Disable or enable a user, like Firebase's `updateUser({disabled})`. Same `Authorization` as `setClaims`, body `{"uid": "...", "disabled": true}`. A disabled user can't sign in or refresh, and their unexpired tokens are refused within seconds. 404 for an unknown uid. |
+| `POST /v1/accounts:signOut` | Sign a user out on every device. `Authorization: Bearer <the user's own token>` (empty body, `{}` or their own `uid`), or an admin workload token with `{"uid": "..."}`. Refuses all refresh tokens from earlier sign-ins (including client agents); access tokens already out work until they expire, at most 15 minutes later. Answers `{"uid", "validSince"}`. 404 for an unknown uid. |
 
 ### Live roles and disabled users
 
@@ -392,6 +393,8 @@ flyerbase users roles ana@example.com approver editor -project acme -env prod
 flyerbase users roles ana@example.com -none -project acme -env prod
 ```
 
+`show` prints the person:
+
 ```text
 id       u1
 name     Ana Costa
@@ -417,6 +420,35 @@ since    2026-03-01T09:30:00Z
   change on top of theirs.
 - Like the import, the commands talk to the environment's `FB_{P}_{E}_AUTH` stream
   over NATS (`-nats`). To find an address they read every user's latest event.
+
+To see who your people are, list them:
+
+```sh
+flyerbase users list -project acme -env prod
+flyerbase users list -role admin -project acme -env prod
+flyerbase users list -role admin -blocked -project acme -env prod
+flyerbase users list -count -project acme -env prod
+```
+
+```text
+u1  Ana@example.com  approver, editor  -
+u2  bo@example.com   admin             blocked
+u3  -                -                 -
+```
+
+- A line has somebody's id, email address and roles, and `blocked` if they are. What
+  they don't have is `-`. The lines are in the order of the ids, byte by byte.
+- `-role` shows only the people who have exactly this role, and `-blocked` only those
+  who are blocked. With both, somebody has to be both.
+- It shows 100 people, or as many as `-limit` says. If there are more, the error output
+  says so, with the last id that was shown: `-after` with this id shows those who come
+  behind it.
+- `-count` prints only how many people there are. With `-role` and `-blocked` it counts
+  just those.
+- `-json` prints an object per person, one per line, with `id`, `email`, `roles` and
+  `blocked`.
+- Whoever was deleted isn't there. The command reads everybody's latest event and
+  changes nobody. If one can't be read, it fails rather than leave somebody out.
 
 ### Importing users
 
@@ -459,9 +491,26 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
 
   With `-json` that is the list `access`, with `uid` and what becomes different:
   `disabled`, `roles` with `from` and `to`, and `claims`, which is `true`.
+- Whoever was deleted here is left out, with nothing written about them, however
+  far their erasure is: an import never brings anybody back. It names them and
+  goes on with the rest, and they are neither conflicts nor an error:
+
+  ```text
+  imported: 1 created, 3 updated, 4 unchanged, 0 conflicts
+  deleted people not imported: 2 (an import never brings anybody back)
+    deleted u5
+    deleted u8
+  ```
+
+  With `-json` that is the list `deleted`, with their uids. It is `[]` if there
+  are none.
 - A user is skipped as a conflict, with nothing written, when one of their
   links belongs to another user or the uid is not valid. The command exits
-  non-zero when any user was skipped.
+  non-zero when any user was skipped. If another user gets the link only while
+  the import is writing, it names the conflict all the same, but the user's
+  record is there by then.
+- If somebody signs in, is changed or is deleted while the import is at work on
+  them, it reads them again and decides anew.
 - **Password hashes are not imported.** Flyerbase has no email and password
   sign-in, so the report only counts them. Those users keep signing in through
   Firebase until the identity cutover moves passwords (see the

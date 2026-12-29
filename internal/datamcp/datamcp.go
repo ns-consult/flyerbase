@@ -23,6 +23,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // Server serves the data tools for one env's Data API.
@@ -94,6 +95,24 @@ type SearchIn struct {
 	Limit      int    `json:"limit,omitempty" jsonschema:"at most 50; default 10"`
 }
 
+// AggregateIn counts documents and computes sums and averages over a collection
+// (POST /v1/aggregate).
+type AggregateIn struct {
+	Collection string   `json:"collection" jsonschema:"collection or subcollection path"`
+	Where      []Filter `json:"where,omitempty" jsonschema:"filter conditions, as in data_query"`
+	Count      bool     `json:"count,omitempty" jsonschema:"whether to return the matching document count"`
+	Sum        []string `json:"sum,omitempty" jsonschema:"field names to sum"`
+	Average    []string `json:"average,omitempty" jsonschema:"field names to average"`
+}
+
+// strongAggregate is the Data API POST /v1/aggregate body for AggregateIn.
+type strongAggregate struct {
+	Collection   string              `json:"collection"`
+	Where        []Filter            `json:"where,omitempty"`
+	Aggregations []query.Aggregation `json:"aggregations"`
+	Consistency  string              `json:"consistency"`
+}
+
 // CreateIn creates a document.
 type CreateIn struct {
 	Collection string         `json:"collection"`
@@ -134,6 +153,14 @@ func (s *Server) mcpServer() *mcp.Server {
 			out, err := s.call(ctx, req, http.MethodPost, "/v1/search", in)
 			return nil, out, err
 		})
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "data_aggregate",
+		Description: "Count documents and compute sums and averages over a collection (1 to 5 numbers per call), seeing every write committed before the call. A sum or average looks only at documents that have the field, and a count in the same call counts only those documents too.",
+		Annotations: ro,
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in AggregateIn) (*mcp.CallToolResult, Doc, error) {
+		out, err := s.aggregate(ctx, req, in)
+		return nil, out, err
+	})
 	mcp.AddTool(srv, &mcp.Tool{Name: "data_create", Description: "Create a document in a collection. Returns it, with its path."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in CreateIn) (*mcp.CallToolResult, Doc, error) {
 			id := in.ID
@@ -165,6 +192,102 @@ func (s *Server) mcpServer() *mcp.Server {
 			return nil, out, err
 		})
 	return srv
+}
+
+func (s *Server) aggregate(ctx context.Context, req *mcp.CallToolRequest, in AggregateIn) (Doc, error) {
+	if in.Collection == "" {
+		return nil, fmt.Errorf("collection is required")
+	}
+	total := len(in.Sum) + len(in.Average)
+	if in.Count {
+		total++
+	}
+	if total == 0 || total > query.MaxAggregations {
+		return nil, fmt.Errorf("request 1 to %d aggregations (got %d)", query.MaxAggregations, total)
+	}
+	aggs := make([]query.Aggregation, 0, total)
+	if in.Count {
+		aggs = append(aggs, query.Aggregation{Alias: "c", Op: query.AggCount})
+	}
+	seenSum := make(map[string]bool, len(in.Sum))
+	for i, f := range in.Sum {
+		if f == "" {
+			return nil, fmt.Errorf("sum field name is empty")
+		}
+		if seenSum[f] {
+			return nil, fmt.Errorf("duplicate sum field %q", f)
+		}
+		seenSum[f] = true
+		aggs = append(aggs, query.Aggregation{Alias: fmt.Sprintf("s%d", i), Op: query.AggSum, Field: f})
+	}
+	seenAvg := make(map[string]bool, len(in.Average))
+	for i, f := range in.Average {
+		if f == "" {
+			return nil, fmt.Errorf("average field name is empty")
+		}
+		if seenAvg[f] {
+			return nil, fmt.Errorf("duplicate average field %q", f)
+		}
+		seenAvg[f] = true
+		aggs = append(aggs, query.Aggregation{Alias: fmt.Sprintf("a%d", i), Op: query.AggAvg, Field: f})
+	}
+
+	rawOut, err := s.call(ctx, req, http.MethodPost, "/v1/aggregate", strongAggregate{
+		Collection:   in.Collection,
+		Where:        in.Where,
+		Aggregations: aggs,
+		Consistency:  dataapi.ConsistencyStrong,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result, ok := rawOut["result"].(map[string]any)
+	if !ok || result == nil {
+		return nil, fmt.Errorf("data api answer: missing result object")
+	}
+
+	out := Doc{}
+	if in.Count {
+		v, ok := result["c"]
+		if !ok {
+			return nil, fmt.Errorf("data api answer: missing count result")
+		}
+		if _, isNum := v.(float64); !isNum {
+			return nil, fmt.Errorf("data api answer: count result is not a number")
+		}
+		out["count"] = v
+	}
+	if len(in.Sum) > 0 {
+		sums := make(map[string]any, len(in.Sum))
+		for i, f := range in.Sum {
+			v, ok := result[fmt.Sprintf("s%d", i)]
+			if !ok {
+				return nil, fmt.Errorf("data api answer: missing sum result for %q", f)
+			}
+			if _, isNum := v.(float64); !isNum {
+				return nil, fmt.Errorf("data api answer: sum result for %q is not a number", f)
+			}
+			sums[f] = v
+		}
+		out["sum"] = sums
+	}
+	if len(in.Average) > 0 {
+		avgs := make(map[string]any, len(in.Average))
+		for i, f := range in.Average {
+			v, ok := result[fmt.Sprintf("a%d", i)]
+			if !ok {
+				return nil, fmt.Errorf("data api answer: missing average result for %q", f)
+			}
+			if v != nil {
+				if _, isNum := v.(float64); !isNum {
+					return nil, fmt.Errorf("data api answer: average result for %q is not a number or null", f)
+				}
+			}
+			avgs[f] = v
+		}
+		out["average"] = avgs
+	}
+	return out, nil
 }
 
 // docPath checks a document path: collection/id pairs, no empty or

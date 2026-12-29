@@ -1,12 +1,15 @@
 package auth
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
@@ -44,6 +47,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/token", s.token)
 	mux.HandleFunc("POST /v1/accounts:setClaims", s.setClaims)
 	mux.HandleFunc("POST /v1/accounts:setDisabled", s.setDisabled)
+	mux.HandleFunc("POST /v1/accounts:signOut", s.signOut)
 	mux.HandleFunc("DELETE /v1/users/me", s.deleteMe)
 	mux.HandleFunc("GET /v1/users/me/agents", s.myAgents)
 	mux.HandleFunc("DELETE /v1/users/me/agents", s.endMyAgents)
@@ -208,6 +212,63 @@ func (s *Service) setDisabled(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, err)
 	default:
 		reply(w, http.StatusOK, map[string]any{"uid": u.UID, "disabled": u.Disabled})
+	}
+}
+
+// signOut signs a user out on every device. Body may be empty, {}, or
+// {"uid": "..."}. A user signs themselves out; an admin workload signs out uid.
+func (s *Service) signOut(w http.ResponseWriter, r *http.Request) {
+	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		s.write(w, nil, ErrInvalidToken)
+		return
+	}
+	caller, err := s.Issuer.Verify(bearer)
+	if err != nil {
+		s.write(w, nil, err)
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		s.write(w, nil, ErrBadRequest)
+		return
+	}
+	var uid string
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 {
+		if trimmed[0] != '{' {
+			s.write(w, nil, ErrBadRequest)
+			return
+		}
+		var fields map[string]json.RawMessage
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		if err := dec.Decode(&fields); err != nil {
+			s.write(w, nil, ErrBadRequest)
+			return
+		}
+		if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+			s.write(w, nil, ErrBadRequest)
+			return
+		}
+		for k, v := range fields {
+			if k != "uid" {
+				s.write(w, nil, ErrBadRequest)
+				return
+			}
+			v = bytes.TrimSpace(v)
+			if len(v) == 0 || v[0] != '"' || json.Unmarshal(v, &uid) != nil || uid == "" {
+				s.write(w, nil, ErrBadRequest)
+				return
+			}
+		}
+	}
+	target, since, err := s.SignOut(r.Context(), caller, uid)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		reply(w, http.StatusNotFound, map[string]string{"error": "not_found", "error_description": err.Error()})
+	case err != nil:
+		s.write(w, nil, err)
+	default:
+		reply(w, http.StatusOK, map[string]string{"uid": target, "validSince": since.UTC().Format(time.RFC3339Nano)})
 	}
 }
 

@@ -85,10 +85,37 @@ func (o ObjectRef) Upload(ctx context.Context, r io.Reader, size int64, contentT
 	return &info, nil
 }
 
+// URLOption configures ObjectRef.URL.
+type URLOption func(*urlOptions)
+
+type urlOptions struct {
+	download    string
+	hasDownload bool
+}
+
+// SaveAs tells the browser to save the downloaded file under name.
+func SaveAs(name string) URLOption {
+	return func(o *urlOptions) {
+		o.download = name
+		o.hasDownload = true
+	}
+}
+
 // URL returns a signed URL that downloads the object without a token,
-// and when it expires (15 minutes).
-func (o ObjectRef) URL(ctx context.Context) (string, time.Time, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.url()+"?alt=url", nil)
+// and when it expires (15 minutes). Pass SaveAs to give the download a
+// filename.
+func (o ObjectRef) URL(ctx context.Context, opts ...URLOption) (string, time.Time, error) {
+	var cfg urlOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	q := url.Values{"alt": {"url"}}
+	if cfg.hasDownload {
+		q.Set("download", cfg.download)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.url()+"?"+q.Encode(), nil)
 	if err != nil {
 		return "", time.Time{}, err
 	}

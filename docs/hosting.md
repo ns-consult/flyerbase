@@ -122,6 +122,40 @@ Manifests and file bodies are cached in memory (file bodies up to 256 MiB,
 least recently used first out), which is safe because both are immutable.
 Only GET and HEAD are served.
 
+### Compression
+
+A browser that takes `gzip` gets text compressed: HTML, CSS, JavaScript, JSON,
+XML, SVG, WebAssembly, plain text and web app manifests, from 1,024 bytes on.
+The page for 404 and a rewrite's file are too. Pictures, videos, fonts and other
+files go out as they are, and so does a file that wouldn't get smaller. There is
+nothing to set up.
+
+- The compressed form has an `ETag` of its own, the file's with `-gzip` at its
+  end, and `If-None-Match` with it gets 304.
+- Every answer that depends on what the browser takes says `Vary:
+  Accept-Encoding`, after what the site's config has in `Vary`.
+- `Content-Length` is that of what is sent, also for `HEAD`.
+- Each file is compressed once, when it is first asked for, and kept in memory
+  within the same 256 MiB.
+- A path for which the config sets `Content-Encoding` is left alone: its files
+  are compressed already. Answers of functions pass through unchanged.
+
+### Parts of a file
+
+A browser that plays a video asks for a part of it at a time, and a download that
+broke off goes on where it stopped. Every file says `Accept-Ranges: bytes`, and a
+`GET` with one range, such as `Range: bytes=1000-1999`, `bytes=1000-` or
+`bytes=-500`, gets 206 with that part and its `Content-Range`.
+
+- A range that ends behind the file ends with it. One that begins behind it gets
+  416 with the file's length, as does every range of an empty file.
+- With `If-Range` and the file's `ETag`, the part comes only if the file is still
+  the same, and else the whole one.
+- A range that can't be read, several ranges at once and another unit get the
+  whole file. So does a `HEAD`, and a missing path gets the whole page for 404.
+- A part is always one of the file as it was deployed, never of its compressed
+  form.
+
 ## Redirects, rewrites and headers
 
 A site config has the shape of the `hosting` section of Firebase's
@@ -265,6 +299,7 @@ flyerbase hosting deploy www ./dist -config firebase.json   # upload, point live
 flyerbase hosting deploy www ./dist -channel pr-12          # a preview channel
 flyerbase hosting deploy www ./dist -channel pr-12 -expires 7d   # one that ends by itself
 flyerbase hosting release www live 3f9c0a1d2b4e5f60         # promote a release
+flyerbase hosting diff www live                             # what would a rollback change?
 flyerbase hosting rollback www live                         # back to the previous release
 flyerbase hosting remove www pr-12                          # take a preview down
 flyerbase hosting channels www
@@ -303,6 +338,29 @@ Nothing was deployed.
   channel serves nothing), the lists `new`, `changed`, `gone` and `rules`, and
   the number `unchanged`.
 
+### What a rollback would change
+
+`diff` says the same of a rollback before you do it, and changes nothing either. It
+compares the release that the channel serves now with the one that `rollback` would
+go back to, or with any stored release that you name:
+
+```sh
+flyerbase hosting diff www live
+flyerbase hosting diff www live 3f9c0a1d2b4e5f60
+```
+
+```text
+www/live release 3f9c0a1d2b4e5f60 compared with release 7a38238c09da4210:
+new file: /summer.html
+changed file: /index.html
+gone file: /winter.html
+unchanged files: 2
+```
+
+A new file is one that would be back, and a gone one is only in the release that the
+channel serves now. With `-json` there is one more key, `to`, with the release that it
+would go to. A channel without an earlier release, or a release that isn't stored, is an error.
+
 ## Trying a site on your own computer
 
 ```sh
@@ -312,8 +370,8 @@ Serving ./dist at http://localhost:5000 (Ctrl-C stops it)
 
 `serve` answers as the hosting server will after a deploy of the same
 directory with the same config: the same clean URLs, redirects, rewrites,
-headers, ETags and 404 page, for the same files, without those that the
-config's `ignore` list names. It needs no NATS, no bucket
+headers, ETags, compression, parts of files and 404 page, for the same files,
+without those that the config's `ignore` list names. It needs no NATS, no bucket
 and no keys. These things differ:
 
 - What you change, add or remove in the directory or in the config shows on

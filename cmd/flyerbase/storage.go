@@ -23,13 +23,15 @@ import (
 
 const storageUsage = `usage: flyerbase storage list <bucket> [folder]
        flyerbase storage get <bucket> <name> [file]
+       flyerbase storage get <bucket> <folder> [directory] -recursive
        flyerbase storage put <bucket> <name> <file>
        flyerbase storage delete <bucket> <name>
        flyerbase storage [flags] import <bucket> [prefix]
 
   list    print what is in a folder, or in the bucket: its folders, and its
           files with their size in bytes and their type
-  get     save a file on this computer, under its own name or as <file>
+  get     save a file on this computer, under its own name or as <file>, or
+          with -recursive all files of a folder, in <directory>
   put     upload <file> as <name>, in place of a file that has the name
   delete  delete one file
 
@@ -42,7 +44,14 @@ flags of list, get, put and delete:
                     http://localhost:8080)
   -token-file FILE  the file with your token (default: the token in
                     $FLYERBASE_TOKEN; without one you aren't signed in)
+  -refresh-token-file FILE   the file with your refresh token instead: the command
+                    gets its token with it, list each next one too, and writes a
+                    new refresh token to the file
+  -auth-url URL     the Auth API that gives them (default $FLYERBASE_AUTH_URL)
   -overwrite        get: save the file also in place of one that is there
+  -recursive        get: save everything in a folder, or with / in the bucket.
+                    What is here already with the same content is skipped, so
+                    run it again to get what is missing
   -type TYPE        put: the file's type, such as image/png (default: what the
                     ending of <name> stands for, or else that of <file>)
 
@@ -90,8 +99,11 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 	files := storageAsked{}
 	fs.StringVar(&files.url, "url", envOr("FLYERBASE_STORAGE_URL", "http://localhost:8080"), "Storage API")
 	tokenFile := fs.String("token-file", "", "file with your token")
+	refreshFile := fs.String("refresh-token-file", "", "file with your refresh token")
+	authURL := fs.String("auth-url", os.Getenv("FLYERBASE_AUTH_URL"), "Auth API")
 	typ := fs.String("type", "", "type of the uploaded file")
 	fs.BoolVar(&files.overwrite, "overwrite", false, "save in place of a file that is there")
+	fs.BoolVar(&files.recursive, "recursive", false, "save all files of a folder")
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -105,7 +117,7 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 	}
 	var given []string
 	fs.Visit(func(f *flag.Flag) { given = append(given, f.Name) })
-	if err := storageArgs(pos, given); errors.Is(err, errStorageUsage) {
+	if err := storageArgs(pos, given, files.recursive); errors.Is(err, errStorageUsage) {
 		fs.Usage()
 		return err
 	} else if err != nil {
@@ -116,6 +128,10 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 		if slices.Contains(given, "token-file") {
 			files.tokenFile = tokenFile
 		}
+		if slices.Contains(given, "refresh-token-file") {
+			files.refreshFile = refreshFile
+		}
+		files.authURL, files.authGiven = *authURL, slices.Contains(given, "auth-url")
 		if slices.Contains(given, "type") {
 			files.typ = typ
 		}

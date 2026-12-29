@@ -327,6 +327,7 @@ flyerbase data watch posts -where 'published == true'
 flyerbase data set posts/p1 '{"title": "Hello", "likes": 2}'
 flyerbase data update posts/p1 '{"likes": 3}'
 flyerbase data delete posts/p1
+flyerbase data load posts.jsonl
 flyerbase data history posts/p1
 ```
 
@@ -344,7 +345,7 @@ doesn't ask the API.
 the fields that you name: one that holds an object is replaced as a whole, not merged.
 Both print the document's new version, `posts/p1 is at version 1234`. `delete` deletes a
 document. `update` and `delete` fail if it isn't there. With `-json` all three print the
-API's answer.
+API's answer. `load` writes [a whole file of documents](#many-documents-from-a-file).
 
 - **Who asks.** The token is in the file that `-token-file` names, else in
   `$FLYERBASE_TOKEN`. Without either, the request goes out without one. The commands
@@ -410,6 +411,45 @@ API's answer.
   turned into a filter (see `omittedRules` in [Queries](#queries)), `list` names it. A
   change is sent once. If the connection breaks off before the answer, the error says that
   the document may have changed all the same.
+
+### Many documents from a file
+
+`flyerbase data load` writes the documents of a file, one per line, as `list -json` prints
+them. So you can save a collection and bring it back, or copy it to another environment:
+
+```sh
+flyerbase data list posts -json > posts.jsonl
+flyerbase data load posts.jsonl -dry-run
+flyerbase data load posts.jsonl
+flyerbase data list posts -json | flyerbase data load - -url https://data.staging.example.com
+```
+
+It says how many documents it wrote and how many it left alone: `1197 written, 0 skipped`.
+
+- **What a line is.** One JSON object with a document's `path`, its `data`, and `types` if
+  it has any. The document is written whole, to this path, with these types, and its
+  numbers stay as they are. The version, the times and whatever else is in the line don't
+  count. Lines without anything in them are passed over. A line can have up to 16 MiB. With `-`
+  as the file, the lines come from the standard input.
+- **Many at a time.** Up to 500 documents go to the API in [one
+  request](#batches-and-transactions), while the file is read, so it can be larger than your computer's
+  memory. If a document is in the file twice, the later line counts, or the first one with
+  `-only-new`. On a database with several shards, the API refuses a request whose documents
+  are on more than one of them, so `load` stops there.
+- **What is there already** is replaced. With `-only-new` it stays as it is and counts as
+  skipped, also if somebody else makes it meanwhile. A document that was deleted isn't there.
+- **To look first.** `-dry-run` writes nothing and asks nobody, so it needs neither an
+  address nor a token. It names every line that isn't a document on the error output, and
+  prints how many documents of each collection are in the file.
+- **A file that takes long.** With `-refresh-token-file`, `load` gets each next token before
+  the last one runs out. Without it, a file that takes longer than your token is good stops
+  in the middle, and you can go on from there with a new one.
+- **What goes wrong.** Nothing is sent twice. `load` stops, and the error says `go on with
+  -from-line 501`: every document before that line is through, and with this flag the next
+  `load` begins there. If a line isn't a document, that is the line. If the rules don't
+  allow one of the documents in a request, none of them is written, and the line is that of
+  the first. If the connection breaks off before an answer, some documents from there on
+  `may be written`. Loading them again does no harm.
 
 ### Watching from a terminal
 
@@ -626,6 +666,30 @@ order.
   409 if one has moved. Nothing is written. Each read is checked in turn, and
   since versions only grow, passing every check means all of them were current
   at the first one. The web SDK's `Transaction.check()` sends this.
+
+### What was written together
+
+Each change of a batch is an event of its own, with the transaction's id and how
+many events it has. Whoever got one of them asks for the others with the
+document's path and version:
+`GET /v1/transactions?path=items/a&version=42` answers with the commit that wrote
+version 42 of `items/a`, which also has a time and who wrote it:
+
+```json
+{"transactionId": "…", "size": 3, "complete": true, "writes": [
+  {"path": "items/a", "version": 42, "eventId": "…", "type": "dev.flyerbase.document.v1.updated"},
+  {"path": "items/b", "version": 43, "eventId": "…", "type": "dev.flyerbase.document.v1.created"},
+  {"path": "items/c", "version": 44, "eventId": "…", "type": "dev.flyerbase.document.v1.deleted"}]}
+```
+
+- The writes are in the order of the log. One that changed nothing has no event,
+  so it isn't there and doesn't count.
+- A write on its own has the id `""` and the size 1.
+- `complete` is false if the log no longer has some of the events. The others are
+  listed.
+- A version that the log doesn't have, or that another document has, is a 404.
+- Who may ask is as for [collections](#collections). It answers from the log and
+  shows no document's fields.
 
 ## Repeating a write safely
 

@@ -36,6 +36,7 @@ spec:
     document:                   # or storage: {bucket: uploads, prefix: users}, schedule: {cron: "@daily"}, task: {}, or config: {set: web}
       path: events/{id}
       events: [created, updated]    # empty means every write
+      fields: [status, address.city]    # only if one of these changes; empty means any
   delivery:
     timeout: 15s
     ordered: false
@@ -228,6 +229,8 @@ $ flyerbase functions failed -project demo -env dev
 $ flyerbase functions failed 4712-9c1e          # this one, with its event
 $ flyerbase functions resend 4712-9c1e          # once more, to fn-mail only
 $ flyerbase functions resend -function fn-mail  # all that fn-mail failed on
+$ flyerbase functions forget 4712-9c1e          # off the list, and its event is deleted
+$ flyerbase functions forget -function fn-mail  # the same for all that fn-mail failed on
 ```
 
 - Each line starts with the failure's id. `-function` takes the whole name of
@@ -255,10 +258,19 @@ $ flyerbase functions resend -function fn-mail  # all that fn-mail failed on
   What was sent again before that isn't lost: the next dispatcher delivers it.
   If that one no longer has the trigger, or the trigger is removed before the
   function has answered, the failure is no longer marked `sent again`.
+- `forget` takes a failure off the list for good and overwrites its event in the
+  stream, whatever the reason was. Nobody can send it again. The document, schedule or
+  task that the event came from stays as it is. It needs no dispatcher.
+- What is `sent again` is left alone until the function has answered: `forget <id>` is an
+  error then, and `forget -function` names each one that is left, lets go of the others
+  and exits with 1. If one person forgets a failure while another sends it again, one
+  of the two gets an error.
+- If `forget` was stopped in the middle, a failure that is still on the list can't be sent
+  again any more. Run `forget` once more.
 - Fourteen days are counted from the first failure, also for an event that
   failed again: its content is stored once, and `resend` only adds messages
   that name it, on `fb.{project}.{env}.dlq.{trigger}.resend.{sequence}` and
-  `.failed.{sequence}` in the same stream.
+  `.failed.{sequence}` in the same stream. `forget` leaves one on the first of these.
 
 ## Triggers
 
@@ -291,6 +303,33 @@ ConfigMap; it can also be written by hand:
 Changing a trigger keeps its consumer's position; removing it deletes the
 consumer. On a sharded database, `flyerbase-dispatcher -shards N` runs each
 document trigger as one consumer per shard (see [scaling](scaling.md)).
+
+### Only when a field changes
+
+A function on a document runs on every write to it. With `fields`, in
+`trigger.document` of a Function or in a trigger of this file, it only gets an
+update if one of these fields is different after it:
+
+```json
+{"triggers": [{"name": "mail-status", "stream": "FB_DEMO_DEV_DB_DEFAULT",
+  "filter": "fb.demo.dev.db.default.doc.orders.*", "fields": ["status", "address.city"],
+  "url": "http://mail-status.fb-demo-dev.svc.cluster.local"}]}
+```
+
+- A field is a path as in the [Data API](data-api.md), with backticks around a name
+  such as `` `first name` ``. A map counts as changed if anything in it is.
+- Values are compared as they are stored: the same text written again is no
+  change, `1` and `"1"` are different, and a field that comes or goes is a change.
+- A document that is created runs the function if it has one of the fields, and
+  one that is deleted if it had one. One that is erased always does, if `types`
+  has it, since that event doesn't say what was in the document.
+- An event that the function doesn't get counts as done. It isn't tried again,
+  isn't on the list of failed events and takes nothing of `rateLimit`.
+- An event has the [types](events.md) of the values after it, not of those before.
+  A value that only gets another type and reads the same, such as a string that
+  becomes a timestamp, counts as a change if nothing else in the document changes.
+- Only documents have fields: with a storage, schedule, queue or flag trigger,
+  `fields` is an error.
 
 ### Schedules
 
@@ -440,6 +479,19 @@ A task is in progress from when its function is first given it until it leaves t
 attempts and after the last one. A planned one waits for its time, and then goes into the queue as a
 new one. A list never has what is in a task, since that can be personal data. `-json` prints all of
 it for a program. Looking changes nothing: no task is delivered, delayed or taken away.
+
+To take a task out of its queue, such as one that its function keeps failing on, or to empty a queue:
+
+```sh
+flyerbase tasks delete thumbnails photo-42
+flyerbase tasks delete thumbnails -all
+```
+
+The function doesn't get those tasks again, whether they waited, were planned or were in progress. An attempt that
+runs at that moment isn't stopped, so the command names the tasks that the function had been given. If that attempt
+fails for good, the task still gets onto the list of failed events. What is added once `-all` has
+begun stays in the queue. A new task with the id of one that was taken out is dropped until 10 minutes after
+the first was added, as any other with an id that was there. `-json` prints the ids of the tasks that were taken out.
 
 ## Metrics
 

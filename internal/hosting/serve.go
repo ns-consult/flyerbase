@@ -49,6 +49,7 @@ type Server struct {
 	ready     chan struct{}
 	once      sync.Once
 	files     *lru
+	zipped    *zipper // in files too, so that one limit holds for both
 }
 
 func (s *Server) init() {
@@ -61,6 +62,7 @@ func (s *Server) init() {
 			limit = 256 << 20
 		}
 		s.files = newLRU(limit)
+		s.zipped = &zipper{files: s.files}
 	})
 }
 
@@ -257,7 +259,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("X-Flyerbase-Release", rel.Release)
-	m.answer(w, r, backend{cache: "public, max-age=3600", function: s.proxy, body: func(f File) ([]byte, error) {
+	m.answer(w, r, backend{cache: "public, max-age=3600", function: s.proxy, zipped: s.zipped, body: func(f File) ([]byte, error) {
 		body, err := s.file(r.Context(), t.Site, f)
 		if err != nil {
 			slog.Error("hosting: file", "site", t.Site, "hash", f.Hash, "err", err)
@@ -270,6 +272,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type backend struct {
 	body     func(f File) ([]byte, error)
 	function func(w http.ResponseWriter, r *http.Request, name string)
+	zipped   *zipper
 	// cache is the Cache-Control of files other than HTML, which the config
 	// can change.
 	cache string
@@ -326,13 +329,76 @@ func (m *loaded) answer(w http.ResponseWriter, r *http.Request, b backend) {
 		h.Set("Cache-Control", b.cache)
 	}
 	m.rules.header(p, h)
-	etag := strconv.Quote(f.Hash)
-	h.Set("ETag", etag)
-	if status == http.StatusOK && r.Header.Get("If-None-Match") == etag {
+	b.send(w, r, f, status)
+}
+
+// send sends a file, compressed if that makes it smaller and the browser takes
+// it so, or the part of it that the request asks for. The other headers are set.
+func (b backend) send(w http.ResponseWriter, r *http.Request, f File, status int) {
+	h := w.Header()
+	whole, small := strconv.Quote(f.Hash), strconv.Quote(gzipKey(f.Hash))
+	_, encoded := h["Content-Encoding"]
+	maybe := f.Size >= gzipFrom && compressible(f.ContentType) && !encoded
+	part, partly := span{}, false
+	if status == http.StatusOK {
+		if _, ok := h["Accept-Ranges"]; !ok {
+			h.Set("Accept-Ranges", "bytes")
+		}
+		part, partly = askedSpan(r, whole)
+	}
+	zip := maybe && takesGzip(r.Header)
+	if zip && status == http.StatusOK && hasETag(r.Header, small) {
+		varyByEncoding(h)
+		h.Set("ETag", small)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	body, err := b.body(f)
+	// A part is always one of the file as it was deployed.
+	zip = zip && !partly
+	same := !zip && status == http.StatusOK && hasETag(r.Header, whole)
+	if same || partly {
+		if made, ok := b.zipped.known(f); maybe && (!ok || made != nil) {
+			varyByEncoding(h)
+		}
+		h.Set("ETag", whole)
+	}
+	if same {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if partly {
+		body, err := b.body(f)
+		if err != nil {
+			http.Error(w, "file unavailable", http.StatusBadGateway)
+			return
+		}
+		sendSpan(w, f, body, part)
+		return
+	}
+	var body []byte
+	var err error
+	if maybe {
+		// Also for a browser that doesn't take it: only then is it known
+		// whether others get something else.
+		if body, err = b.zipped.zip(f, b.body); body != nil {
+			varyByEncoding(h)
+		}
+	}
+	etag := small
+	if !zip || body == nil {
+		etag = whole
+		if status == http.StatusOK && hasETag(r.Header, whole) && err == nil {
+			h.Set("ETag", etag)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if err == nil {
+			body, err = b.body(f)
+		}
+	} else {
+		h.Set("Content-Encoding", "gzip")
+	}
+	h.Set("ETag", etag)
 	if err != nil {
 		http.Error(w, "file unavailable", http.StatusBadGateway)
 		return
