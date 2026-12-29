@@ -528,7 +528,8 @@ slice is verified. The periodic job's exit codes have not changed.
 ## Run a Firebase function as it is
 
 `run-function-main.js` runs one function of a Firebase app on the events that
-Flyerbase's dispatcher sends, without a change to its code:
+Flyerbase's dispatcher sends, or for the app's own calls
+([`onCall`](#call-it-from-your-app)), without a change to its code:
 
 ```sh
 npm run build
@@ -547,9 +548,12 @@ second the name that it exports the function under. The program listens on
 | `onDocumentDeleted` | `document.v1.deleted` and `document.v1.erased` |
 | `onDocumentWritten` | all four |
 | `onSchedule` | `schedule.v1.fired` |
+| `onCall` | calls of the Firebase client SDK |
 
 These are the ones of `firebase-functions/v2`. With any other export the program
 stops at the start and says why, as it does when it can't load the module.
+
+An event gets one of these answers:
 
 | Answer | When |
 |---|---|
@@ -598,6 +602,48 @@ What the function gets, and what it doesn't:
   with its [Firestore endpoint](../../docs/firestore-api.md), else to Firebase.
 - It can't make a [dry run](../../docs/functions.md#dry-run), since the code would
   do what it always does. Such a delivery gets a 400, and the function isn't called.
+
+### Call it from your app
+
+A function made with `onCall` of `firebase-functions/v2/https` runs as it is too, and
+the app goes on calling it with the Firebase client SDK:
+
+```sh
+export FLYERBASE_ISSUER=https://auth.acme-prod.example
+export FLYERBASE_AUDIENCE=fb-acme-prod
+node dist/src/run-function-main.js ./app/index.js placeOrder
+```
+
+```ts
+const placeOrder = httpsCallableFromURL(getFunctions(), "https://place-order.acme.example");
+await placeOrder({ item: "coffee" });
+```
+
+The program checks the caller's token itself, since `firebase-functions` knows
+nothing of those that Flyerbase's [Auth API](../../docs/auth-api.md) gives:
+
+| Variable | What it is |
+|---|---|
+| `FLYERBASE_ISSUER` | Who gives the tokens. Without it the program stops at the start. |
+| `FLYERBASE_AUDIENCE` | For whom they are. Without it the program stops at the start. |
+| `FLYERBASE_JWKS_URL` | The issuer's keys. Default: `/.well-known/jwks.json` under the issuer. |
+
+| Call | What happens |
+|---|---|
+| Without a token | The function runs without `request.auth`. |
+| With a good token | `request.auth.uid` is the caller, and `request.auth.token` has all claims. |
+| With any other | 401 with `UNAUTHENTICATED`, and the function isn't called. |
+| When the keys can't be had | 503 with `UNAVAILABLE`, and the function isn't called. |
+
+- An `HttpsError` arrives with its status, message and details. Any other error
+  arrives as `INTERNAL` and is in the log.
+- Preflight requests and refusals follow the function's `cors`.
+- A call can have up to 10 MB, as in Firebase.
+- Anything in the log that looks like a token is written as `[token]`.
+- App Check tokens aren't checked, so the function never sees one: `request.app`
+  stays empty, and a function with `enforceAppCheck` refuses every call.
+- `firebase-functions` runs with `FIREBASE_DEBUG_MODE`, as in the Firebase emulator, so
+  that it reads the tokens that the program has checked and doesn't check them again.
 
 ## Reverse bridge
 

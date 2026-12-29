@@ -65,7 +65,7 @@ export function runnable(name: string, exported: unknown, decodes = false): Runn
   }
   throw new Error(
     `${name} is ${describe(exported)}, which is not supported: it has to be made with ` +
-      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, or with onSchedule of firebase-functions/v2/scheduler`,
+      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with onSchedule of firebase-functions/v2/scheduler, or with onCall of firebase-functions/v2/https`,
   );
 }
 
