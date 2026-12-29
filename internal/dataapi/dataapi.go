@@ -913,7 +913,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 			return QueryResult{}, err
 		}
 	}
-	res, err := a.Store.Query(ctx, q, rf.pred)
+	res, err := a.queryStore().Query(ctx, q, rf.pred)
 	if err != nil {
 		return QueryResult{}, err
 	}
@@ -1027,7 +1027,7 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 		return AggregateResult{}, err
 	}
 	q.Limit = limit
-	res, err := a.Store.Aggregate(ctx, q, r.Aggregations, rf.pred)
+	res, err := a.queryStore().Aggregate(ctx, q, r.Aggregations, rf.pred)
 	if err != nil {
 		return AggregateResult{}, err
 	}

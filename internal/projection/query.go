@@ -43,7 +43,7 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 	// updates both in the same transaction.
 	err = pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		if res.ReadAt, res.Shards, err = readAt(ctx, tx); err != nil {
+		if res.ReadAt, res.Shards, err = s.readAt(ctx, tx); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, c.SQL, c.Args...)
@@ -110,7 +110,7 @@ func (s *Store) Aggregate(ctx context.Context, q query.Query, aggs []query.Aggre
 	res := AggregateResult{Values: map[string]any{}}
 	err = pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		if res.ReadAt, res.Shards, err = readAt(ctx, tx); err != nil {
+		if res.ReadAt, res.Shards, err = s.readAt(ctx, tx); err != nil {
 			return err
 		}
 		dest := make([]any, len(aggs))

@@ -40,6 +40,9 @@ type Doc struct {
 // Store reads and writes projection tables in one Postgres schema.
 type Store struct {
 	Pool *pgxpool.Pool
+	// Sharded says that the database has more than one shard: Query and
+	// Aggregate then also tell where each shard was.
+	Sharded bool
 }
 
 // ErrNotCaughtUp is returned by WaitFor when the projection does not reach
