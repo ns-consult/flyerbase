@@ -32,6 +32,7 @@ const (
 //	GET  /.well-known/jwks.json
 //	POST /v1/accounts:signInAnonymously
 //	POST /v1/accounts:link          Authorization: Bearer <Flyerbase token>, {"idToken": "..."}
+//	POST /v1/accounts:lookup        Authorization: Bearer <admin workload token>: find people by id or address
 //	POST /v1/token                  OAuth token endpoint (form encoded), see docs/auth-api.md
 //	DELETE /v1/users/me             Authorization: Bearer <Flyerbase token>: ask to erase the caller
 //	GET /v1/users/me/agents         the same: where the caller's own agents are signed in
@@ -56,6 +57,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/accounts:link", s.link)
 	mux.HandleFunc("POST /v1/token", s.token)
 	mux.HandleFunc("POST /v1/accounts:setClaims", s.setClaims)
+	mux.HandleFunc("POST /v1/accounts:lookup", s.lookup)
 	mux.HandleFunc("POST /v1/accounts:setDisabled", s.setDisabled)
 	mux.HandleFunc("POST /v1/accounts:signOut", s.signOut)
 	mux.HandleFunc("DELETE /v1/users/me", s.deleteMe)
