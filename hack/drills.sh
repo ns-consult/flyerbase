@@ -13,6 +13,8 @@
 #      at its version. Write the other streams back from their copies, and
 #      check an account with a role, a disabled account, flags, a hosting
 #      release, a schedule and tasks.
+#   6. Postgres restored from its backup: take a real base backup, lose the
+#      database, and start it again from the backup, its WAL and the log.
 #
 # On top of `make dev-up` and `make upgrade`, which leaves the demo-dev env
 # installed in fb-demo-dev with three NATS replicas and the archive on.
@@ -303,4 +305,91 @@ code=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' -X POST "$DATA/v1/documents
 ack after-restore || fail "writes fail after the restore"
 check_acked
 
-echo "PASS: drills kept all ${#ACKED[@]} acknowledged writes through a lost NATS node, a lost pod, a lost database, a failed upgrade and the loss of every NATS volume"
+log "6. Postgres restored from its backup"
+# shellcheck source=../deploy/dev/versions.env
+source "$ROOT/deploy/dev/versions.env"
+# The plugin that makes the backups; its certificates come from cert-manager.
+helm upgrade --install barman-cloud plugin-barman-cloud --repo https://cloudnative-pg.github.io/charts \
+  --version "$BARMAN_CLOUD_CHART_VERSION" -n cnpg-system --wait --timeout 5m >/dev/null
+sql() { kubectl -n $NS exec $PG-1 -c postgres -- psql -qtAX -v ON_ERROR_STOP=1 flyerbase -c "$1"; }
+backups() { kubectl -n $NS get backups.postgresql.cnpg.io "$@"; }
+# backed_up: waits until a backup of the database has finished.
+backed_up() {
+  local i
+  for i in $(seq 1 150); do
+    backups -o json | jq -e --arg after "$1" '[.items[]|select(.status.phase=="completed" and .metadata.creationTimestamp>=$after)]|length>0' >/dev/null && return
+    # As the runbook says: one that failed isn't tried again, so ask for another.
+    if [ $((i % 30)) = 0 ] && backups -o json | jq -e --arg after "$1" '[.items[]|select(.metadata.creationTimestamp>=$after and .status.phase!="failed")]|length==0' >/dev/null; then
+      echo "no backup is running; asking for one"
+      take_backup
+    fi
+    sleep 2
+  done
+  backups -o yaml | tail -80 >&2
+  kubectl -n $NS logs $PG-1 -c plugin-barman-cloud --tail=40 >&2 || true
+  fail "no base backup finished within 5 minutes"
+}
+take_backup() {
+  kubectl -n $NS create -f - >/dev/null <<EOF
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata: {generateName: $PG-now-}
+spec: {cluster: {name: $PG}, method: plugin, pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}}
+EOF
+}
+# pg_metric NAME: a metric of the database pod, as Prometheus reads it.
+pg_metric() { kubectl get --raw "/api/v1/namespaces/$NS/pods/$PG-1:9187/proxy/metrics" | awk -v n="$1" '$1==n || index($1, n "{")==1 {printf "%.0f\n", $2; exit}'; }
+FROM=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+helm upgrade $RELEASE "$ROOT/deploy/charts/flyerbase-env" -n $NS --reuse-values --set postgres.backup.enabled=true \
+  --set postgres.backup.destinationPath=s3://e2e/postgres --set postgres.backup.s3.endpoint=http://seaweedfs-s3.storage.svc:8333 \
+  --set postgres.backup.s3.region=us-east-1 --set postgres.backup.credentialsSecret=e2e-s3 --wait --timeout 10m >/dev/null
+# The database restarts to take in the plugin.
+for _ in $(seq 1 150); do
+  kubectl -n $NS get pod $PG-1 -o json 2>/dev/null | jq -e '[.spec.initContainers[]?,.spec.containers[]|.name]|index("plugin-barman-cloud")' >/dev/null && break
+  sleep 2
+done
+wait_ready
+reforward
+ack before-backup || fail "writes fail with backups on"
+# Only in Postgres, so that a projection that was built again from the log can't pass for a restored one.
+sql "CREATE TABLE drill_marker (at text); INSERT INTO drill_marker VALUES ('before the base backup')"
+backed_up "$FROM"
+sql "INSERT INTO drill_marker VALUES ('after the base backup')"
+for i in $(seq 1 5); do ack "after-backup-$i" || fail "writes fail after the backup"; done
+WAL=$(sql "SELECT pg_walfile_name(pg_switch_wal())")
+for _ in $(seq 1 60); do
+  LAST=$(sql "SELECT coalesce(last_archived_wal, '') FROM pg_stat_archiver")
+  [[ ! "${LAST%%.*}" < "$WAL" ]] && break
+  sleep 2
+done
+[[ ! "${LAST%%.*}" < "$WAL" ]] || fail "the WAL segment $WAL was not archived; the last one is $LAST"
+# What the alerts look at (deploy/observability/prometheus/alerts.yml).
+for m in barman_cloud_cloudnative_pg_io_last_available_backup_timestamp cnpg_pg_stat_archiver_last_archived_time; do
+  for _ in $(seq 1 60); do V=$(pg_metric $m); [ "${V:-0}" -gt 0 ] && break; sleep 2; done
+  [ "${V:-0}" -gt 0 ] || fail "the metric $m is ${V:-missing} after a backup"
+done
+[ -n "$(pg_metric barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp)" ] && [ -n "$(pg_metric cnpg_pg_stat_archiver_last_failed_time)" ] ||
+  fail "a metric of failed backups is missing"
+BEFORE=$(count)
+SECONDS=0
+kubectl -n $NS delete cluster.postgresql.cnpg.io/$PG --wait=true >/dev/null
+kubectl -n $NS delete pvc -l cnpg.io/cluster=$PG --wait=true >/dev/null 2>&1 || true
+# Acknowledged with no database there: these come from the log.
+ack no-database || fail "writes fail while Postgres is gone"
+FROM=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+helm upgrade $RELEASE "$ROOT/deploy/charts/flyerbase-env" -n $NS --reuse-values \
+  --set postgres.recovery.serverName=$PG --set postgres.backup.serverName=$PG-2 --wait --timeout 10m >/dev/null
+kubectl -n $NS wait --for=condition=Ready cluster.postgresql.cnpg.io/$PG --timeout=10m >/dev/null || fail "the database didn't come back from its backup"
+kubectl -n $NS rollout restart deploy >/dev/null
+wait_ready
+reforward
+[ "$(sql "SELECT count(*) FROM drill_marker")" = 2 ] || fail "the restored database lacks a row: $(sql "SELECT at FROM drill_marker" | paste -sd,)"
+for _ in $(seq 1 120); do AFTER=$(count); [ "$AFTER" -gt "$BEFORE" ] && break; sleep 2; done
+[ "$AFTER" -gt "$BEFORE" ] || fail "the restored projection has $AFTER drill documents, want more than $BEFORE"
+check_acked
+echo "Postgres is back from its backup, with every write, after ${SECONDS}s"
+take_backup
+backed_up "$FROM"
+echo "the restored database has a backup of its own"
+
+echo "PASS: drills kept all ${#ACKED[@]} acknowledged writes through a lost NATS node, a lost pod, a lost database, a failed upgrade, the loss of every NATS volume and a restore of Postgres from its backup"

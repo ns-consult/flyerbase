@@ -88,8 +88,8 @@ jobs:
         env:
           FROM: ${{ steps.from.outputs.ref }}
       # The operations drills (docs/operations.md) on the upgraded env:
-      # lost NATS node, lost pod, lost database, failed upgrade, and every
-      # NATS volume lost.
+      # lost NATS node, lost pod, lost database, failed upgrade, every NATS
+      # volume lost, and Postgres restored from a real backup.
       - run: make drills
       # The identity provider's database lost, and restored from its backup.
       - run: make identity-drill
