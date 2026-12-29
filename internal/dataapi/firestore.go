@@ -49,6 +49,12 @@ func (a *API) needsNoRule(p Principal) bool {
 // from Firestore Security Rules.
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
 	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p)}
+	op.Read = func(path string) (map[string]any, error) {
+		if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
+			return docs[path], nil
+		}
+		return a.storedDoc(ctx, path)
+	}
 	if a.Firestore.UsesAfter() {
 		op.After = maps.Clone(afterFrom(ctx))
 		if op.After == nil {
@@ -57,12 +63,6 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 		switch action {
 		case "create", "update", "delete", "erase":
 			op.After[docPath] = next // nil on a delete
-		}
-		op.Read = func(path string) (map[string]any, error) {
-			if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
-				return docs[path], nil
-			}
-			return a.storedDoc(ctx, path)
 		}
 	}
 	res, fctx, err := a.Firestore.Request(op)
