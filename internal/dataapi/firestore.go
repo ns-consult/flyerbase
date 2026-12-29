@@ -39,6 +39,13 @@ func fsToken(p Principal) map[string]any {
 	return p.Token
 }
 
+// withShapedToken is p as the rules are asked about it: with the claims that they
+// expect, in the forms that they expect.
+func (a *API) withShapedToken(p Principal) Principal {
+	p.Token = a.Firestore.ShapeToken(p.Token)
+	return p
+}
+
 // needsNoRule reports whether p may use the documents that no match statement
 // covers, as Firebase's server SDKs do: a workload of this project, unless the
 // rules were imported with -no-workloads or before the manifest said so.
@@ -83,7 +90,7 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 	}
 	merged := maps.Clone(fctx)
 	maps.Copy(merged, rctx)
-	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Context: merged})
+	d, err := caller.Decide(ctx, a.Rules, a.withShapedToken(p), rules.Request{Action: action, Resource: res, Context: merged})
 	if err != nil {
 		if rules.IsBadInput(err) {
 			return d, fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -114,7 +121,7 @@ func (a *API) firestorePlan(p Principal, top, coll string, limit int) (req rules
 		fctx["limit"] = limit
 	}
 	return rules.PlanRequest{
-		Subject: p.Ref(), Action: "list", ResourceType: typ, Context: fctx,
+		Subject: a.withShapedToken(p).Ref(), Action: "list", ResourceType: typ, Context: fctx,
 		Parents: []rules.Ref{{Type: "Collection", ID: top}},
 	}, false, nil
 }
@@ -138,7 +145,7 @@ func (a *API) planCoveredSiblings(ctx context.Context, pl Planner, p Principal, 
 			fctx["limit"] = limit
 		}
 		rf, err := planned(ctx, pl, rules.PlanRequest{
-			Subject: p.Ref(), Action: "list", ResourceType: typ, Context: fctx,
+			Subject: a.withShapedToken(p).Ref(), Action: "list", ResourceType: typ, Context: fctx,
 			Parents: []rules.Ref{{Type: "Collection", ID: top}},
 		}, coll)
 		if err != nil {
@@ -231,8 +238,7 @@ func AskFirestoreRules(ctx context.Context, rs *rules.RuleSet, m *firestore.Mani
 	}
 	// There is no log to read getAfter()'s documents from: they are the case's.
 	ctx = context.WithValue(ctx, storedKey{}, c.Documents)
-	// Whatever keeps the rules from deciding, such as a claim of a type that
-	// they don't take, keeps the Data API from doing it too.
+	// Whatever keeps the rules from deciding keeps the Data API from doing it too.
 	allowed := func(action, path string, old, next, rctx map[string]any) bool {
 		_, err := a.decideFirestore(ctx, p, action, path, old, next, rctx)
 		return err == nil

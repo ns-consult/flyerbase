@@ -169,6 +169,9 @@ type Manifest struct {
 	Workloads bool         `json:"workloads,omitempty"`
 	Lookups   []LookupInfo `json:"lookups,omitempty"`
 	Values    []ValueInfo  `json:"values,omitempty"`
+	// Token are the claims that the rules read from the principal, for ShapeToken.
+	// It is nil in manifests from before it, and empty if there are none.
+	Token map[string]*Type `json:"token"`
 }
 
 // TypeInfo is one entity type: its template and the field types the rules
@@ -288,7 +291,7 @@ func countTypes(sizes, distinct map[string]bool) *Type {
 }
 
 func (t *translator) manifest() *Manifest {
-	m := &Manifest{Version: 1, Source: t.opts.Source, Workloads: t.opts.Workloads}
+	m := &Manifest{Version: 1, Source: t.opts.Source, Workloads: t.opts.Workloads, Token: t.token.Fields}
 	for _, et := range t.sortedTypes() {
 		ti := TypeInfo{Name: et.Name, Template: et.Tmpl.String(), Fields: et.Fields.Fields}
 		if len(et.Tmpl) > 0 && et.Tmpl[0].Lit != "" {
