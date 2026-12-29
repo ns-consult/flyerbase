@@ -63,7 +63,6 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/revoke` | OAuth token revocation (RFC 7009), form encoded: `token` is a client agent's refresh token, and the sign-in that it is of ends. 200 also for a token that is no longer good. |
 | `POST /v1/accounts:setDisabled` | Disable or enable a user, like Firebase's `updateUser({disabled})`. Same `Authorization` as `setClaims`, body `{"uid": "...", "disabled": true}`. A disabled user can't sign in or refresh, and their unexpired tokens are refused within seconds. 404 for an unknown uid. |
 | `POST /v1/accounts:signOut` | Sign a user out on every device. `Authorization: Bearer <the user's own token>` (empty body, `{}` or their own `uid`), or an admin workload token with `{"uid": "..."}`. Refuses all refresh tokens from earlier sign-ins (including client agents), and access tokens already out [within seconds](#live-roles-and-disabled-users). Services that don't follow users take those until they expire, at most 15 minutes later. Answers `{"uid", "validSince"}`. 404 for an unknown uid. |
-
 | `POST /v1/introspect` | Whether an access token is [still good](#checking-a-token-in-your-own-server) (RFC 7662), form encoded: `token`. `Authorization: Bearer <token of any workload>`; users and agents get 403. |
 
 ### Live roles and disabled users
