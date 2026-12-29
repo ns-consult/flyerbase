@@ -49,6 +49,8 @@ type Aggregates struct {
 	Values map[string]any
 	// ReadAt is the log sequence that the values are consistent with.
 	ReadAt int64
+	// Positions are each shard's, as in Page.
+	Positions []int64
 	// OmittedRules are permit rules the server could not turn into a filter;
 	// documents only they allow don't count.
 	OmittedRules []string
@@ -91,12 +93,13 @@ func (q Query) Aggregate(ctx context.Context, a ...Aggregation) (*Aggregates, er
 	var said struct {
 		Result       map[string]json.RawMessage `json:"result"`
 		ReadAt       int64                      `json:"readAt"`
+		Positions    []int64                    `json:"positions"`
 		OmittedRules []string                   `json:"omittedRules"`
 	}
 	if err := q.c.do(ctx, http.MethodPost, "/v1/aggregate", req, nil, &said); err != nil {
 		return nil, err
 	}
-	out := &Aggregates{Values: map[string]any{}, ReadAt: said.ReadAt, OmittedRules: said.OmittedRules}
+	out := &Aggregates{Values: map[string]any{}, ReadAt: said.ReadAt, Positions: said.Positions, OmittedRules: said.OmittedRules}
 	for _, x := range a {
 		raw, there := said.Result[x.name]
 		if !there {

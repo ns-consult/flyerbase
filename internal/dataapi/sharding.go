@@ -3,6 +3,7 @@ package dataapi
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -93,3 +94,35 @@ func (a *API) appendBatch(ctx context.Context, txID string, writes []commitlog.W
 }
 
 var errCrossShardRead = fmt.Errorf("%w: a version of another shard", ErrConflict)
+
+// readAt is a query's position as the API gives it. On a sharded database
+// that is one sequence per shard, and as a number the lowest of them, which
+// every shard has passed, as for realtime listeners.
+func (a *API) readAt(seq uint64, applied map[int]uint64) (uint64, []uint64) {
+	if a.Shards == nil {
+		return seq, nil
+	}
+	n := a.shards()
+	positions := make([]uint64, n)
+	for k := range positions {
+		positions[k] = applied[k]
+	}
+	return slices.Min(positions) * uint64(n), positions
+}
+
+// waitForPositions waits until the projection has applied each shard's
+// stream up to its place in positions, which an earlier query gave.
+func (a *API) waitForPositions(ctx context.Context, positions []uint64) error {
+	if len(positions) == 0 {
+		return nil
+	}
+	if a.Shards == nil || len(positions) != a.shards() {
+		return fmt.Errorf("%w: minPositions has %d positions, and the database has %d shards", ErrBadInput, len(positions), a.shards())
+	}
+	for k, seq := range positions {
+		if err := a.WaitForShard(ctx, k, seq); err != nil {
+			return err
+		}
+	}
+	return nil
+}

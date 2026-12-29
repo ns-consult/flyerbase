@@ -246,6 +246,18 @@ test("source cache reads without the network", async () => {
   await assert.rejects(new Flyerbase({ url: "http://data", fetch: srv.f }).doc("posts/p1").get({ source: "cache" }));
 });
 
+test("a strong read never comes from the cache", async () => {
+  const srv = fakeServer();
+  const cache = memoryCache();
+  const db = new Flyerbase({ url: "http://data", fetch: srv.f, cache });
+  await db.doc("posts/p1").set({ title: "Hi" });
+  await db.doc("posts/p1").get();
+  const off = new Flyerbase({ url: "http://data", fetch: () => Promise.reject(new TypeError("offline")), cache });
+  assert.equal((await off.doc("posts/p1").get()).fromCache, true);
+  await assert.rejects(off.doc("posts/p1").get({ consistency: "strong" }), /offline/);
+  await assert.rejects(off.collection("posts").get({ consistency: "strong" }), /offline/);
+});
+
 test("a 404 replaces a cached document", async () => {
   const srv = fakeServer();
   const db = new Flyerbase({ url: "http://data", fetch: srv.f, cache: memoryCache() });

@@ -20,6 +20,8 @@ type QueryResult struct {
 	// page was read. Every document is as of that sequence, so a realtime
 	// listener can continue from it.
 	ReadAt uint64
+	// Shards has each shard's sequence instead, on a sharded database.
+	Shards map[int]uint64
 	// Next is a cursor for the following page, empty on the last page.
 	Next string
 }
@@ -40,11 +42,10 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 	// One snapshot for the rows and the applied sequence: the materializer
 	// updates both in the same transaction.
 	err = pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		var applied int64
-		if err := tx.QueryRow(ctx, `SELECT applied FROM projection_generations WHERE live`).Scan(&applied); err != nil {
+		var err error
+		if res.ReadAt, res.Shards, err = readAt(ctx, tx); err != nil {
 			return err
 		}
-		res.ReadAt = uint64(applied)
 		rows, err := tx.Query(ctx, c.SQL, c.Args...)
 		if err != nil {
 			return err
@@ -93,7 +94,9 @@ type AggregateResult struct {
 	// Values by alias: count as int64, sum as a json.Number holding the
 	// exact sum, avg as float64 or nil.
 	Values map[string]any
+	// ReadAt and Shards are as in QueryResult.
 	ReadAt uint64
+	Shards map[int]uint64
 }
 
 // Aggregate computes aggregations over a query against the live
@@ -106,11 +109,10 @@ func (s *Store) Aggregate(ctx context.Context, q query.Query, aggs []query.Aggre
 	aggs, _ = query.NormalizeAggregations(aggs)
 	res := AggregateResult{Values: map[string]any{}}
 	err = pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		var applied int64
-		if err := tx.QueryRow(ctx, `SELECT applied FROM projection_generations WHERE live`).Scan(&applied); err != nil {
+		var err error
+		if res.ReadAt, res.Shards, err = readAt(ctx, tx); err != nil {
 			return err
 		}
-		res.ReadAt = uint64(applied)
 		dest := make([]any, len(aggs))
 		counts := make([]int64, len(aggs))
 		sums := make([]string, len(aggs))

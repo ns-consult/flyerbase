@@ -1,6 +1,6 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { Flyerbase, FlyerbaseError, type DocumentSnapshot, type QuerySnapshot } from "../src/index.js";
+import { count, Flyerbase, FlyerbaseError, type DocumentSnapshot, type QuerySnapshot } from "../src/index.js";
 import { pg, startEmulator, token, type Emulator } from "./emulator.js";
 
 const SHARDS = 4;
@@ -67,6 +67,22 @@ describe("a sharded database in the emulator", { skip: pg ? false : "set FLYERBA
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.deepEqual(got.sort(), [...ids].sort());
+  });
+
+  test("a query's positions name every shard, and the next page waits for them", async () => {
+    const erin = new Flyerbase({ url: emu.url, token: () => token("erin") });
+    const versions: number[] = [];
+    for (const [k, ids] of postsByShard()) versions.push((await erin.doc(`posts/${ids[0]}-e${k}`).set(post("erin"))).version);
+    const q = erin.collection("posts").where("owner", "==", "erin").limit(3);
+    const page = await q.get({ consistency: "strong" });
+    assert.equal(page.positions?.length, SHARDS);
+    assert.equal(page.readAt, Math.min(...page.positions!) * SHARDS);
+    for (const v of versions) assert.ok(page.positions![v % SHARDS] >= Math.floor(v / SHARDS), `${page.positions} has ${v}`);
+    const rest = await q.startAfter(page.nextCursor!).get({ minPositions: page.positions });
+    assert.equal(rest.size, 1);
+    assert.deepEqual((await q.limit(10).aggregate({ n: count() }, { minPositions: page.positions })).positions, page.positions);
+    const ahead = page.positions!.map((p) => p + 1000);
+    await assert.rejects(q.get({ minPositions: ahead }), (e: FlyerbaseError) => e.status === 503);
   });
 
   test("a batch stays in one shard", async () => {
