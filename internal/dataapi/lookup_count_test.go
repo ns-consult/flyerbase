@@ -94,7 +94,7 @@ func TestCountGoesByWhatRulesLookUp(t *testing.T) {
 		{"existsAfter(" + lookupMe + ")", 4, 4, refused},
 		{"!existsAfter(" + lookupMe + ")", refused, refused, 4},
 		{"get(" + lookupMe + ").data.role == 'reader'", 4, refused, refused},
-		{"get(" + lookupMe + ").data.get('banned', 'no') == 'no'", 4, refused, 4},
+		{"get(" + lookupMe + ").data.get('banned', 'no') == 'no'", 4, refused, refused},
 		{"'a' in get(" + lookupMe + ").data.tags", 4, refused, refused},
 		{"get(" + lookupMe + ").data.name.trim() == 'ann'", 4, refused, refused},
 		{"!exists(" + lookupMe + ") || resource.data.owner == request.auth.uid", 1, 1, 4},
