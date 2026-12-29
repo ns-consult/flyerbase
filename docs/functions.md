@@ -28,6 +28,9 @@ spec:
       value: flyer-base.com
   args: ["-verbose"]            # passed to the image's entrypoint
   serviceAccountName: publisher # the identity it gets workload tokens for
+  resources:                    # per instance, see "Memory and CPU"
+    requests: {memory: 256Mi, cpu: 100m}
+    limits: {memory: 1Gi}
   scaling:
     minScale: 0
     maxScale: 10
@@ -70,9 +73,33 @@ The controller:
 
 `kubectl get fn` shows readiness, the compiled filter and the URL. Reasons
 for `Ready=False` include `NoProject`, `Building` and `BuildFailed` (first
-build from source), `InvalidTrigger`, `ServiceFailed`, and Knative's own reasons while the
+build from source), `InvalidTrigger`, `InvalidResources`, `QuotaExceeded`, `ServiceFailed`, and Knative's own reasons while the
 revision rolls out. The API server rejects a Function with both `image` and
 `source`, or two triggers.
+
+### Memory and CPU
+
+`spec.resources` sets what each instance of a function gets, in the units that
+pods use. `requests` is kept free for the instance, and `limits` is the most
+that it can use: one that needs more memory is killed, one that wants more CPU
+is slowed down.
+
+| You set | An instance gets |
+|---|---|
+| Nothing | The namespace's defaults. In a namespace that an [`Environment`](projects.md) made: 64Mi and 25m CPU kept free, and at most 512Mi |
+| A memory request, no memory limit | That much memory, kept free and as the limit |
+| A limit, no request | The limit is kept free, too |
+
+For a function that needs 1 GiB now and then, set `limits: {memory: 1Gi}` and a
+smaller request. A change makes a new revision, which a
+[rollout](rollouts.md) can move traffic to.
+
+A function that asks for more than a `ResourceQuota` of the namespace allows in
+all, counting `minScale` instances, isn't ready: `Ready=False` has the reason
+`QuotaExceeded` and names the quota. A request above its limit has the reason
+`InvalidResources`. Either way, a revision that already runs goes on. A
+function that fits the quota alone, but not beside what else runs in the
+namespace, gets Knative's reason for it.
 
 Manifests: [`deploy/crds`](../deploy/crds) and
 [`deploy/functions`](../deploy/functions) (controller and RBAC, cluster-wide),
