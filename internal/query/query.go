@@ -51,13 +51,19 @@ const (
 
 // Query is a structured query over one collection, or over a collection
 // group: every collection whose last path segment is CollectionGroup, at any
-// depth, as in Firestore. Exactly one of the two is set. Filters are ANDed.
+// depth, as in Firestore, or over all collections (AllDescendants). Exactly one
+// of the three is set. Filters are ANDed.
 type Query struct {
-	Collection      string   `json:"collection,omitempty"`
-	CollectionGroup string   `json:"collectionGroup,omitempty"`
-	Where           []Filter `json:"where,omitempty"`
-	OrderBy         []Order  `json:"orderBy,omitempty"`
-	Limit           int      `json:"limit,omitempty"`
+	Collection      string `json:"collection,omitempty"`
+	CollectionGroup string `json:"collectionGroup,omitempty"`
+	// AllDescendants reads every document below the document Parent, which
+	// needn't exist, or without one every document there is. Such a query can
+	// only filter and order by DocumentID.
+	AllDescendants bool     `json:"allDescendants,omitempty"`
+	Parent         string   `json:"parent,omitempty"`
+	Where          []Filter `json:"where,omitempty"`
+	OrderBy        []Order  `json:"orderBy,omitempty"`
+	Limit          int      `json:"limit,omitempty"`
 	// StartAt and StartAfter take a cursor from a previous result.
 	StartAt    string `json:"startAt,omitempty"`
 	StartAfter string `json:"startAfter,omitempty"`
@@ -111,8 +117,9 @@ func (f Filter) IsComposite() bool { return f.Or != nil || f.And != nil }
 // DocumentID is the field name that filters and orders by the document
 // path, as Firestore's FieldPath.documentId(). Its values are document
 // paths; in a collection query a bare document id is taken as one in that
-// collection. Paths order as strings in code point order, which within one
-// collection is Firestore's order of document ids.
+// collection. Paths order segment by segment, as in Firestore. Within one
+// collection that is the code point order of the ids. A filter's path may hold a
+// NUL character, which the Admin SDKs use to name the end of a collection.
 const DocumentID = "__name__"
 
 // MaxDisjunctions is Firestore's limit on a query's filters in disjunctive
@@ -226,20 +233,25 @@ func checkCollection(c string) error {
 }
 
 // Group is the collection group the query reads: CollectionGroup, or the
-// last segment of Collection.
+// last segment of Collection. A query of all collections has none.
 func (q Query) Group() string {
-	if q.CollectionGroup != "" {
+	if q.CollectionGroup != "" || q.AllDescendants {
 		return q.CollectionGroup
 	}
 	return path.Base(strings.Trim(q.Collection, "/"))
 }
 
-// IsGroup reports whether q is a collection group query.
-func (q Query) IsGroup() bool { return q.CollectionGroup != "" }
+// IsGroup reports whether q reads collections wherever they are: a collection
+// group, or all of them.
+func (q Query) IsGroup() bool { return q.CollectionGroup != "" || q.AllDescendants }
 
 // Scope reports whether a document path is in the collection or collection
 // group q reads, whatever its data.
 func (q Query) Scope(docPath string) bool {
+	if q.AllDescendants {
+		docPath = strings.Trim(docPath, "/")
+		return docPath != "" && (q.Parent == "" || strings.HasPrefix(docPath, q.Parent+"/"))
+	}
 	parent := path.Dir(strings.Trim(docPath, "/"))
 	if q.IsGroup() {
 		return path.Base(parent) == q.CollectionGroup
@@ -256,12 +268,12 @@ func isInequality(op string) bool {
 }
 
 // errNUL refuses a NUL character, which no stored document holds and
-// Postgres takes in no argument.
+// Postgres takes in no argument. Only a path that bounds a query may have one.
 var errNUL = fmt.Errorf("%w: a query can't hold a NUL character", ErrInvalid)
 
 func filterNUL(fs []Filter) bool {
 	return slices.ContainsFunc(fs, func(f Filter) bool {
-		return nulchar.In(f.Value) || filterNUL(f.Or) || filterNUL(f.And)
+		return f.Field != DocumentID && nulchar.In(f.Value) || filterNUL(f.Or) || filterNUL(f.And)
 	})
 }
 
@@ -277,11 +289,20 @@ func (q Query) maxLimit() int {
 // order for every field with an inequality filter that is not already
 // ordered, as Firestore does. It returns a copy.
 func (q Query) Normalize() (_ Query, err error) {
-	q.Collection = strings.Trim(q.Collection, "/")
-	if nulchar.In(q.Collection) || nulchar.In(q.CollectionGroup) || filterNUL(q.Where) {
+	q.Collection, q.Parent = strings.Trim(q.Collection, "/"), strings.Trim(q.Parent, "/")
+	if nulchar.In(q.Collection) || nulchar.In(q.Parent) || nulchar.In(q.CollectionGroup) || filterNUL(q.Where) {
 		return q, errNUL
 	}
 	switch {
+	case q.AllDescendants:
+		if q.Collection != "" || q.CollectionGroup != "" {
+			return q, fmt.Errorf("%w: allDescendants reads all collections: give no collection or collectionGroup", ErrInvalid)
+		}
+		if segs := strings.Split(q.Parent, "/"); q.Parent != "" && (len(segs)%2 != 0 || slices.Contains(segs, "")) {
+			return q, fmt.Errorf("%w: parent %q is not a document path", ErrInvalid, q.Parent)
+		}
+	case q.Parent != "":
+		return q, fmt.Errorf("%w: parent goes with allDescendants", ErrInvalid)
 	case q.CollectionGroup != "" && q.Collection != "":
 		return q, fmt.Errorf("%w: give collection or collectionGroup, not both", ErrInvalid)
 	case q.CollectionGroup != "":
@@ -328,6 +349,9 @@ func (q Query) Normalize() (_ Query, err error) {
 			return q, fmt.Errorf("%w: field %q ordered twice", ErrInvalid, o.Field)
 		}
 		ordered[o.Field] = true
+		if o.Field != DocumentID && q.AllDescendants {
+			return q, errAllByName
+		}
 	}
 	n := normalizer{q: &q, ordered: ordered}
 	if q.Where, err = n.filters(q.Where); err != nil {
@@ -369,6 +393,10 @@ func (q Query) Normalize() (_ Query, err error) {
 	}
 	return q, nil
 }
+
+// errAllByName is Firestore's rule too: it has no index of a field over all
+// collections.
+var errAllByName = fmt.Errorf("%w: a query of all collections can only filter and order by %s", ErrInvalid, DocumentID)
 
 type normalizer struct {
 	q            *Query
@@ -421,6 +449,9 @@ func (n *normalizer) filter(f Filter) (Filter, error) {
 	if f.Field, err = canonicalField(f.Field); err != nil {
 		return f, err
 	}
+	if f.Field != DocumentID && n.q.AllDescendants {
+		return f, errAllByName
+	}
 	f.Value, f.Types = f.typedValue(), nil
 	switch f.Op {
 	case OpEq, OpNe, OpLt, OpLe, OpGt, OpGe, OpArrayContains:
@@ -462,7 +493,7 @@ func (n *normalizer) documentIDFilter(f Filter) (Filter, error) {
 		}
 		if !strings.Contains(s, "/") {
 			if n.q.IsGroup() {
-				return "", fmt.Errorf("%w: a collection group query filters %s by a full document path, not the id %q", ErrInvalid, DocumentID, s)
+				return "", fmt.Errorf("%w: a query of more than one collection filters %s by a full document path, not the id %q", ErrInvalid, DocumentID, s)
 			}
 			s = n.q.Collection + "/" + s
 		}
@@ -589,7 +620,7 @@ func (c Cursor) Encode() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// DecodeCursor parses a token from Encode.
+// DecodeCursor parses a token from Encode. Its path may hold a NUL character.
 func DecodeCursor(s string) (Cursor, error) {
 	var c Cursor
 	b, err := base64.RawURLEncoding.DecodeString(s)
@@ -599,15 +630,11 @@ func DecodeCursor(s string) (Cursor, error) {
 	if err != nil || c.Path == "" {
 		return c, fmt.Errorf("%w: bad cursor", ErrInvalid)
 	}
-	holds := nulchar.In(c.Path)
 	for _, raw := range c.Values {
 		var v any
 		if json.Unmarshal(raw, &v) == nil && nulchar.In(v) {
-			holds = true
+			return c, errNUL
 		}
-	}
-	if holds {
-		return c, errNUL
 	}
 	return c, nil
 }

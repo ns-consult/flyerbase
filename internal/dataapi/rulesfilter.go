@@ -45,7 +45,13 @@ func (a *API) planFilter(ctx context.Context, pl Planner, p Principal, coll stri
 // are ORed, each limited to documents under that collection. A top-level
 // collection whose rules allow nothing, or cannot be turned into a filter,
 // is left out, which only narrows the results.
+//
+// A query of all collections (group is "") goes the same way, but for a server
+// under imported rules, which may use documents that no rule covers too.
 func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, group string, limit int) (rulesFilter, error) {
+	if group == "" && a.Firestore != nil && a.needsNoRule(p) {
+		return rulesFilter{}, a.mayListAll(ctx, pl, p, limit)
+	}
 	var out rulesFilter
 	var parts []query.Pred
 	var denied error
@@ -90,15 +96,42 @@ func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, grou
 		return out, nil
 	}
 	if len(parts) == 0 {
-		if denied != nil {
-			return rulesFilter{}, fmt.Errorf("collection group %s: %w", group, denied)
+		what := "collection group " + group
+		if group == "" {
+			what = "a query of all collections"
 		}
-		return rulesFilter{}, fmt.Errorf("%w: no rules cover collection group %s", ErrDenied, group)
+		if denied != nil {
+			return rulesFilter{}, fmt.Errorf("%s: %w", what, denied)
+		}
+		return rulesFilter{}, fmt.Errorf("%w: no rules cover %s", ErrDenied, what)
 	}
 	// Even when every top-level collection allows everything, documents
 	// under a collection without a type stay out, as get and list deny them.
 	out.pred = query.Or(parts...)
 	return out, nil
+}
+
+// mayListAll returns an error unless p may list every document under the
+// imported rules. The import permits workloads everything, so this only fails if
+// a policy beside the imported ones forbids some of it.
+func (a *API) mayListAll(ctx context.Context, pl Planner, p Principal, limit int) error {
+	for _, t := range a.Firestore.Types {
+		req := rules.PlanRequest{Subject: p.Ref(), Action: "list", ResourceType: t.Name, Context: map[string]any{}}
+		if limit > 0 {
+			req.Context["limit"] = limit
+		}
+		if t.Collection != "" {
+			req.Parents = []rules.Ref{{Type: "Collection", ID: t.Collection}}
+		}
+		plan, err := pl.Plan(ctx, req)
+		if err != nil {
+			return err
+		}
+		if plan.Outcome != rules.PlanAllowAll {
+			return fmt.Errorf("%w: the rules hold back some of a query of all collections", ErrDenied)
+		}
+	}
+	return nil
 }
 
 // planTop plans the rules of top-level collection top; coll names what is
