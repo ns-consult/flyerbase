@@ -21,6 +21,11 @@ spec:
   storage:
     size: {{ .Values.postgres.storage }}
   {{- if .Values.postgres.backup.enabled }}
+  # The operator's own metrics, for the alerts about backups. It passes the
+  # annotations on to running pods, without a restart.
+  inheritedMetadata:
+    annotations:
+      {{- include "fb.scrape" "9187" | nindent 6 }}
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
@@ -78,6 +83,8 @@ metadata:
     {{- include "fb.labels" (dict "root" $ "name" "flyerbase-postgres") | nindent 4 }}
 spec:
   schedule: {{ .schedule | quote }}
+  # The first one right away: until there is one, nothing can be restored.
+  immediate: true
   backupOwnerReference: self
   cluster:
     name: {{ $.Release.Name }}-pg

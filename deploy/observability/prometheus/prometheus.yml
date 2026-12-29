@@ -37,6 +37,9 @@ scrape_configs:
         target_label: project
       - source_labels: [__meta_kubernetes_pod_label_flyerbase_dev_env]
         target_label: env
+      # Postgres pods, which the CloudNativePG operator makes, by database.
+      - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster]
+        target_label: postgres
     # A pod with several container ports yields one target per port; the
     # address rewrite above makes them identical, and Prometheus drops the
     # duplicates.

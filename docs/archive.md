@@ -63,8 +63,8 @@ The bucket then holds account data: emails, names, roles, and tasks'
 payloads. Give it no more readers than NATS has.
 
 The gauge `flyerbase.state_backup.age` says for each `stream` how many
-seconds ago its copy last had all there was. Alert when it passes an hour, or
-two for streams over 64 MiB. A stream that suddenly ends before its copy does
+seconds ago its copy last had all there was. An
+[alert](observability.md#alerts) fires when it passes two hours. A stream that suddenly ends before its copy does
 is not copied, and an error in the log says so: that is what a loss looks
 like, and the copy is what brings it back.
 

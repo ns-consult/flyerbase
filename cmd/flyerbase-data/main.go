@@ -254,14 +254,7 @@ func run() error {
 					}
 				}
 				for _, arc := range arcs {
-					go func() {
-						for ctx.Err() == nil {
-							if err := arc.Run(ctx); err != nil {
-								slog.Error("archiver stopped; restarting", "stream", arc.Stream(), "err", err)
-								time.Sleep(5 * time.Second)
-							}
-						}
-					}()
+					go arc.Keep(ctx)
 				}
 			}
 			go func() {
