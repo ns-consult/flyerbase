@@ -139,7 +139,7 @@ func ReadRequests(r io.Reader) ([]Request, error) {
 		if err := event.Unmarshal(raw, &req); err != nil {
 			return nil, fmt.Errorf("line %d: %w", n, err)
 		}
-		out = append(out, req)
+		out = append(out, req.restoreDoubles())
 	}
 	return out, sc.Err()
 }

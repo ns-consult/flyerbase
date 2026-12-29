@@ -51,6 +51,16 @@ func (a *API) needsNoRule(p Principal) bool {
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
 	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
 	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next}
+	readTypes := map[string]map[string]string{}
+	op.Read = func(path string) (map[string]any, error) {
+		if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
+			return docs[path], nil
+		}
+		dd, err := a.storedDoc(ctx, path)
+		readTypes[path] = dd.Types
+		return dd.New, err
+	}
+	op.ReadTypes = func(path string) map[string]string { return readTypes[path] }
 	if a.Firestore.UsesAfter() {
 		op.After = maps.Clone(afterFrom(ctx))
 		if op.After == nil {
@@ -58,20 +68,8 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 		}
 		switch action {
 		case "create", "update", "delete", "erase":
-			op.After[docPath] = next // nil on a delete
+			op.After[docPath] = rules.WithDoubles(next, types.next) // nil on a delete
 		}
-	}
-	if a.Firestore.UsesAfter() || a.Firestore.ReadsCounts() {
-		readTypes := map[string]map[string]string{}
-		op.Read = func(path string) (map[string]any, error) {
-			if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
-				return docs[path], nil
-			}
-			dd, err := a.storedDoc(ctx, path)
-			readTypes[path] = dd.Types
-			return dd.New, err
-		}
-		op.ReadTypes = func(path string) map[string]string { return readTypes[path] }
 	}
 	res, fctx, err := a.Firestore.Request(op)
 	if errors.Is(err, firestore.ErrNoMatch) {
@@ -321,7 +319,8 @@ type typesKey struct{}
 type typesOfDoc struct{ old, next map[string]string }
 
 // withDocTypes carries the type maps of the document that the rules are asked
-// about, so that they can tell a time from its text.
+// about, so that they can tell a time from its text, and a double from a whole
+// number.
 func withDocTypes(ctx context.Context, old, next map[string]string) context.Context {
 	if len(old) == 0 && len(next) == 0 {
 		return ctx
