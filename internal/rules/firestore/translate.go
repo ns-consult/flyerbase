@@ -1330,12 +1330,12 @@ func (t *translator) member(x *val, name string) *val {
 		if name == "data" && x.look.After {
 			c := "context.after." + x.look.Name
 			return &val{k: kExpr, cedar: c + ".data", t: x.look.Type.Fields, docRoot: "lookup", look: x.look,
-				guards: []string{"context has after", "context.after has " + x.look.Name, c + " has data"}}
+				guards: appendGuards(x.guards, "context has after", "context.after has "+x.look.Name, c+" has data")}
 		}
 		if name == "data" {
 			c := "context.lookups." + x.look.Name
 			return &val{k: kExpr, cedar: c, t: x.look.Type.Fields, docRoot: "lookup", look: x.look,
-				guards: []string{"context has lookups", "context.lookups has " + x.look.Name}}
+				guards: appendGuards(x.guards, "context has lookups", "context.lookups has "+x.look.Name)}
 		}
 		fail("get().%s is not translated", name)
 	case kNS:
@@ -1473,7 +1473,7 @@ func (t *translator) compareValue(x, y *val, op string) *val {
 		case x.k == kReqResource || x.docRoot == "next":
 			present = "resource has __next__"
 		case x.k == kGet:
-			present = t.exists(x.look)
+			present, guards = t.exists(x.look), x.guards
 		case x.k == kExpr && x.presence != "":
 			present, guards = x.presence, x.parentGuards
 		case x.k == kExpr && len(x.guards) > 0:
@@ -1878,6 +1878,9 @@ func (t *translator) path(p *PathLit, en *env) *val {
 		fail("path does not start with /databases/$(database)/documents")
 	}
 	out := make([]LookupPart, 0, len(parts))
+	// A part that isn't there, such as a guest's uid, is an error, so that there
+	// is no document to ask about. The wildcards of a match always are.
+	var guards []string
 	for _, pt := range parts {
 		if pt.Expr == nil {
 			out = append(out, LookupPart{Lit: pt.Lit})
@@ -1892,13 +1895,15 @@ func (t *translator) path(p *PathLit, en *env) *val {
 			out = append(out, LookupPart{Param: v.param})
 		case v.authUID:
 			out = append(out, LookupPart{Auth: "uid"})
+			guards = appendGuards(guards, v.guards...)
 		case v.docField != nil:
 			out = append(out, *v.docField)
+			guards = appendGuards(guards, v.guards...)
 		default:
 			fail("path segment %s is not a wildcard, request.auth.uid, a document field or a string", v.describe())
 		}
 	}
-	return &val{k: kPath, parts: out}
+	return &val{k: kPath, parts: out, guards: guards}
 }
 
 func (t *translator) lookupFor(parts []LookupPart, after bool) *lookup {
@@ -1993,9 +1998,9 @@ func (t *translator) call(c *Call, en *env) *val {
 				}
 				l := t.lookupFor(p.parts, strings.HasSuffix(id.Name, "After"))
 				if strings.HasPrefix(id.Name, "exists") {
-					return expr(paren(t.exists(l)), tBool())
+					return expr(paren(t.exists(l)), tBool(), p.guards)
 				}
-				return &val{k: kGet, look: l}
+				return &val{k: kGet, look: l, guards: p.guards}
 			case "int":
 				if len(c.Args) == 1 {
 					return t.toInt(t.val(c.Args[0], en))
@@ -2125,6 +2130,10 @@ func (t *translator) call(c *Call, en *env) *val {
 			}
 			there := has(recv.cedar, *args[0].str)
 			v := expr("(if "+there+" then "+f.cedar+" else "+d.cedar+")", f.t, recv.guards, d.guards)
+			if recv.docRoot == "lookup" && !recv.look.After {
+				// Without a document there is no data to have a default in.
+				v.guards = appendGuards(v.guards, t.exists(recv.look))
+			}
 			if isClaim(f) {
 				// A claim of another form is there, and not the default.
 				v.guards = appendGuards(v.guards, "("+there+" || !("+t.hasClaim(f)+"))")

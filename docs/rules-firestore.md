@@ -68,6 +68,15 @@ aggregation is refused. Queries for documents were not affected: they check each
 document. An aggregation also goes by the type that a list rule asks for, as in
 `resource.data.name is string`. The ruleset need not be imported again.
 
+**Import again if your rules look a document up at a path with
+`request.auth.uid` or a field of a document in it, or take a default for a field
+of a document that `get()` finds.** In Firestore, a part of the path that isn't
+there is an error, and so is the data of a document that isn't there, and an error
+refuses the request. Rules that were imported before 30 December 2026 took both for
+a document that is missing or empty, so such a rule could let in somebody whom
+Firestore keeps out. Import the rules again with a newer `flyerbase`, and deploy the
+new ruleset.
+
 **Import again if you use a leading recursive wildcard such as
 `match /{path=**}/items/{item}`.** Previously, importing such a rule
 created an entity type only for the top-level collection (`items/{item}`)
