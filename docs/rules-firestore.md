@@ -84,6 +84,7 @@ they did until they are imported again.
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
 | `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
 | `list.size() == 0`, `> 0` | `isEmpty()` |
+| `tags.toSet().size()` of a document's field | `__distinct__.tags`: how many different values the list has, as Firestore tells them apart; the enforcement point counts them. For a field that `get()` finds, `size()` and `toSet().size()` are in `context.counts`: the Data API reads the document from the log to count |
 | `x is string` | the field is present (the enforcement point drops values of other types) |
 | `request.time`, `duration.value(1, 'd')`, `timestamp.date(2030, 1, 1)` | `context.now`, `duration("1d")`, `datetime("2030-01-01")` |
 | `s.matches('.*@example[.]com')`, `s.matches('https?://.*')` | `s like "*@example.com"`, `s like "https://*" \|\| s like "http://*"` |
@@ -131,6 +132,13 @@ To enforce an imported ruleset, mount the same directory into both services:
   plan with the bound wildcards, so `match /users/{uid}/notes/{n}` with
   `allow list: if request.auth.uid == uid` lists a user's own notes.
   Collection group queries are denied for now.
+
+Rules that ask for a list without repeats, such as `tags.size() ==
+tags.toSet().size()`, let lists with repeats through if they were imported before
+Flyerbase counted the different values: `toSet().size()` was taken for the list's
+plain size. If your rules use `toSet().size()`, import your rules file again. A list
+that holds NaN or another value that can't be told apart from others has no such
+count, so a rule that asks for it says no.
 
 ## Try your app with them on your computer
 
@@ -254,8 +262,9 @@ checking that a batch writes two documents together.
 These become false and are listed in the report:
 
 - `size()` of values other than document fields, documents and wildcards
-  (those read `__sizes__` and `context.paramSizes`, which the enforcement
-  point fills in); string functions (`lower`, `split`; concatenation only to compare with a part of the path); regular expressions
+  (those read `__sizes__`, `__distinct__` and `context.paramSizes`, which the
+  enforcement point fills in), such as a nested list, a claim, a field that
+  `getAfter()` reads, or, in a rule for `list`, one that `get()` reads; string functions (`lower`, `split`; concatenation only to compare with a part of the path); regular expressions
   beyond literal text, `.*` and a few optional characters (`https?`).
 - Other uses of a range such as `x[1:3]`: a range of a list, a map, a
   range, a `get()` document or a `=**` wildcard; a bound that is computed, a
