@@ -122,6 +122,32 @@ func same(a, b map[uint64]string) bool {
 	}), func(k uint64) bool { return a[k] != b[k] })
 }
 
+// sameLeader gives a consumer the leader that its stream has. A copy comes from
+// the stream's leader, and one that only follows the consumer learns of an ack
+// a moment after the client does.
+func sameLeader(t *testing.T, js jetstream.JetStream, stream, consumer string) {
+	t.Helper()
+	ctx := context.Background()
+	for range 100 {
+		s, err := js.Stream(ctx, stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := s.Consumer(ctx, consumer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := s.CachedInfo().Cluster.Leader
+		if want != "" && c.CachedInfo().Cluster.Leader == want {
+			return
+		}
+		_, _ = js.Conn().Request("$JS.API.CONSUMER.LEADER.STEPDOWN."+stream+"."+consumer,
+			fmt.Appendf(nil, `{"placement": {"preferred": %q}}`, want), 5*time.Second)
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("%s and its consumer %s have different leaders", stream, consumer)
+}
+
 func TestCopyAndRestore(t *testing.T) {
 	for _, servers := range []int{1, 3} {
 		t.Run(fmt.Sprint(servers), func(t *testing.T) {
@@ -153,6 +179,9 @@ func TestCopyAndRestore(t *testing.T) {
 			cons, err := s.CreateConsumer(ctx, jetstream.ConsumerConfig{Durable: "reader", AckPolicy: jetstream.AckExplicitPolicy, FilterSubject: "fb.p.e.auth.>"})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if servers > 1 {
+				sameLeader(t, js, "FB_P_E_AUTH", "reader")
 			}
 			b, err := cons.Fetch(5)
 			if err != nil {

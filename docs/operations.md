@@ -119,6 +119,10 @@ What changed after the last copy is lost, and some of that matters:
 - A task that finished after the copy runs a second time, with the same ID.
 - Failed deliveries (the dead letters) are not copied.
 
+`make drills` goes through all of this in CI: it deletes every NATS volume,
+and looks for the documents, an account with a role, a disabled account that
+has to stay refused, flags, a hosting release, a schedule and tasks.
+
 **Steps.**
 
 1. Stop every service of the environment, before NATS is back if you can: a
