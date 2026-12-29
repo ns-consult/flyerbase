@@ -202,18 +202,6 @@ func (s *S3) ours(ctx context.Context, key, generation string, err error) error 
 	return ErrTaken
 }
 
-// free fails with ErrTaken if an object has the key.
-func (a *API) free(ctx context.Context, key string) error {
-	_, _, err := a.Blobs.Head(ctx, key)
-	switch {
-	case err == nil:
-		return ErrTaken
-	case errors.Is(err, ErrNotFound):
-		return nil
-	}
-	return fmt.Errorf("store: %w", err)
-}
-
 // Put implements Blobs.
 func (s *S3) Put(ctx context.Context, key string, body io.Reader, size int64, contentType string) error {
 	return s.PutGeneration(ctx, key, body, size, contentType, "")
