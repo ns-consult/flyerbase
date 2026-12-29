@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -125,7 +126,9 @@ func (r *runAFunctionOnlyWhenAFieldChangesRig) settle() {
 	for _, name := range r.names {
 		for {
 			if cons, err := r.js.Consumer(ctx, "FB_DEMO_DEV_DB_DEFAULT", name); err == nil {
-				if info, err := cons.Info(ctx); err == nil && info.NumPending == 0 && info.NumAckPending == 0 {
+				newest, nerr := runAFunctionOnlyWhenAFieldChangesNewest(ctx, r.js, "FB_DEMO_DEV_DB_DEFAULT", cons)
+				info, ierr := cons.Info(ctx)
+				if nerr == nil && ierr == nil && info.AckFloor.Stream >= newest && info.NumPending == 0 && info.NumAckPending == 0 {
 					break
 				}
 			}
@@ -135,6 +138,24 @@ func (r *runAFunctionOnlyWhenAFieldChangesRig) settle() {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
+}
+
+// runAFunctionOnlyWhenAFieldChangesNewest is the number of the newest event in a
+// stream that a consumer gets. Right after an event is written, the
+// consumer can still say for a moment that nothing waits for it.
+func runAFunctionOnlyWhenAFieldChangesNewest(ctx context.Context, js jetstream.JetStream, stream string, cons jetstream.Consumer) (uint64, error) {
+	s, err := js.Stream(ctx, stream)
+	if err != nil {
+		return 0, err
+	}
+	msg, err := s.GetLastMsgForSubject(ctx, cons.CachedInfo().Config.FilterSubject)
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return msg.Sequence, nil
 }
 
 func (r *runAFunctionOnlyWhenAFieldChangesRig) got(trigger string) []string {
