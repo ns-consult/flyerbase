@@ -14,6 +14,15 @@ export interface SeamOptions {
   flag: (key: string) => boolean;
 }
 
+/** One of the two systems. */
+export type Side = "flyerbase" | "firestore";
+
+/** Where a slice reads and writes. */
+export interface Route {
+  read: Side;
+  write: Side;
+}
+
 export interface Seam {
   /**
    * The store for one slice: reads from Flyerbase when fb.{slice}.read is
@@ -22,18 +31,22 @@ export interface Seam {
    */
   store(slice: string): DataStore;
   /** Where a slice reads and writes now. */
-  route(slice: string): { read: "flyerbase" | "firestore"; write: "flyerbase" | "firestore" };
+  route(slice: string): Route;
+}
+
+/** @internal Reads a slice's flags. */
+export function route(opts: SeamOptions, slice: string): Route {
+  return {
+    read: opts.flag(`fb.${slice}.read`) ? "flyerbase" : "firestore",
+    write: opts.flag(`fb.${slice}.write`) ? "flyerbase" : "firestore",
+  };
 }
 
 export function seam(opts: SeamOptions): Seam {
-  const route = (slice: string) => ({
-    read: opts.flag(`fb.${slice}.read`) ? ("flyerbase" as const) : ("firestore" as const),
-    write: opts.flag(`fb.${slice}.write`) ? ("flyerbase" as const) : ("firestore" as const),
-  });
   return {
-    route,
+    route: (slice) => route(opts, slice),
     store(slice) {
-      const r = route(slice);
+      const r = route(opts, slice);
       const read = opts[r.read];
       const write = opts[r.write];
       return read === write ? read : new Split(read, write);

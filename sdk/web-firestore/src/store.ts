@@ -99,4 +99,10 @@ export interface DataStore {
   collectionGroup(id: string): QueryRef;
   batch(): Batch;
   runTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
+  /** Flyerbase with offlineWrites: the writes in its queue, */
+  pendingWrites?(): Promise<{ path: string }[]>;
+  /** and an attempt to send them now. */
+  flushPendingWrites?(): Promise<void>;
+  /** Firestore: resolves once the server has answered every write made before, those of an earlier page included. */
+  waitForPendingWrites?(): Promise<void>;
 }
