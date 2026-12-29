@@ -600,7 +600,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		}
 	}
 	if op.dry {
-		return prepared{path: docPath, next: fsNext}, nil
+		return prepared{path: docPath, next: rules.WithDoubles(fsNext, types)}, nil
 	}
 	var dec rules.Decision
 	if action != "erase" { // Erase checked the caller; the rules have no say
