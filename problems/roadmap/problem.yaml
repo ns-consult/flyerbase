@@ -124,6 +124,10 @@ spec:
     - copy-or-rename-a-file
     - give-a-download-its-name
     - keep-large-whole-numbers-exact
+    - serve-firebases-init-js
+    - run-a-firebase-function-as-it-is
+    - try-your-app-with-its-own-rules-on-your-computer
+    - delete-a-whole-collection-from-your-server
   - name: rules-as-in-firestore
     title: Prove that your Firestore rules still decide the same
     description: >-
@@ -137,6 +141,13 @@ spec:
     - record-what-firestore-decides
     - import-rules-that-look-at-the-finished-write
     - import-rules-that-ask-whether-a-document-is-there
+    - refuse-a-list-that-says-something-twice
+    - apply-a-rule-to-a-collection-wherever-it-is
+    - let-your-server-write-where-no-rule-is
+    - check-a-texts-form-in-imported-rules
+    - query-a-collection-wherever-it-is-with-imported-rules
+    - allow-fractions-in-imported-rules
+    - work-out-a-date-in-imported-rules
   - name: whole-transactions
     title: Keep transactions whole while you move from Firebase
     description: >-
