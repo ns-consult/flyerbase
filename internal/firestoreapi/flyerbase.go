@@ -31,7 +31,8 @@ type fbClient struct {
 	written atomic.Uint64
 	// emulator maps the Firebase emulators' credentials: "Bearer owner"
 	// from Admin SDKs becomes an admin. Off, a token passes through as is.
-	emulator bool
+	emulator   bool
+	ownerToken string // sent for "Bearer owner"; empty: an admin's
 }
 
 type fbDoc struct {
@@ -140,13 +141,16 @@ func (c fbCursor) encode() string {
 // token is the caller's bearer token, forwarded to Flyerbase as it is: the
 // Data API and realtime gateway verify Flyerbase and Firebase ID tokens
 // (#323). With emulator set, the Firebase emulators' convention applies:
-// "Bearer owner" (Admin SDKs) becomes an admin, and an unsigned JWT (client
+// "Bearer owner" (Admin SDKs) becomes an admin (or Config.OwnerToken), and an unsigned JWT (client
 // SDKs' mockUserToken) passes through for Flyerbase's emulator to trust.
 func (c *fbClient) token(ctx context.Context) string {
 	md, _ := metadata.FromIncomingContext(ctx)
 	var auth string
 	if v := md.Get("authorization"); len(v) > 0 {
 		auth = v[0]
+	}
+	if c.emulator && c.ownerToken != "" && auth == "Bearer owner" {
+		return c.ownerToken
 	}
 	return mapToken(auth, c.emulator)
 }
