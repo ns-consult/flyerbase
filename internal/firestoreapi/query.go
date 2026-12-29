@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
@@ -412,7 +413,8 @@ func compareValues(a, b *pb.Value) int {
 	case *pb.Value_BooleanValue:
 		return cmp.Compare(btoi(x.BooleanValue), btoi(b.GetBooleanValue()))
 	case *pb.Value_IntegerValue, *pb.Value_DoubleValue:
-		return cmp.Compare(asFloat(a), asFloat(b))
+		c, _ := event.CompareNumbers(number(a), number(b))
+		return c
 	case *pb.Value_TimestampValue:
 		return x.TimestampValue.AsTime().Compare(b.GetTimestampValue().AsTime())
 	case *pb.Value_StringValue:
@@ -440,6 +442,14 @@ func compareValues(a, b *pb.Value) int {
 		return bytes.Compare(ab, bb)
 	}
 	return 0
+}
+
+// number is a number's value, an int64 or a float64.
+func number(v *pb.Value) any {
+	if x, ok := v.GetValueType().(*pb.Value_IntegerValue); ok {
+		return x.IntegerValue
+	}
+	return v.GetDoubleValue()
 }
 
 func btoi(b bool) int {
@@ -548,7 +558,11 @@ func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Fir
 				}
 				switch x := v.GetValueType().(type) {
 				case *pb.Value_IntegerValue:
-					a.isum += x.IntegerValue
+					if s := event.AddWhole(a.isum, x.IntegerValue); s-x.IntegerValue == a.isum {
+						a.isum = s
+					} else {
+						a.allInt = false // the sum is no int64: a double, as in Firestore
+					}
 					a.sum += float64(x.IntegerValue)
 					a.counted++
 				case *pb.Value_DoubleValue:

@@ -402,7 +402,7 @@ type DocumentData struct {
 func (e Event) Document() (DocumentData, error) {
 	var d DocumentData
 	if len(e.Data) > 0 {
-		if err := json.Unmarshal(e.Data, &d); err != nil {
+		if err := Unmarshal(e.Data, &d); err != nil {
 			return DocumentData{}, err
 		}
 	}
