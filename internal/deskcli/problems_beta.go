@@ -36,6 +36,7 @@ func (d *deskCLI) beta(args []string) error {
 	fs.StringVar(&j.Candidates, "candidates", "", "the workflow that tests what this puts together")
 	fs.StringVar(&j.Page, "page", "", "the problem's release page")
 	fs.DurationVar(&j.Every, "every", 6*time.Hour, "how old the branch may get")
+	fs.BoolVar(&j.Newest, "newest", false, "build the branch on the newest commit of the main branch now")
 	fs.BoolVar(&j.Releases, "releases", false, "take what the problem's owner approves to the main branch")
 	fs.BoolVar(&j.Dry, "dry-run", false, "push nothing and change nothing")
 	if err := parseNoArgs(fs, args); err != nil {
@@ -50,6 +51,8 @@ func (d *deskCLI) beta(args []string) error {
 		return errors.New("$GITHUB_TOKEN is required, unless this is a -dry-run")
 	case j.Every <= 0:
 		return errors.New("-every has to be more than 0")
+	case j.Newest && *wait != 0:
+		return errors.New("-newest is for one step, so it goes without -wait")
 	case *wait < 0:
 		return errors.New("-wait can't be less than 0")
 	}
