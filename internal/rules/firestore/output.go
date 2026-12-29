@@ -147,6 +147,15 @@ entity Collection;
 	if t.usesMatches {
 		b.WriteString("  \"matches\"?: Set<String>,\n")
 	}
+	if t.usesDiff {
+		b.WriteString("  \"diff\"?: {\n" +
+			"    \"affectedKeys\": Set<String>,\n" +
+			"    \"addedKeys\": Set<String>,\n" +
+			"    \"removedKeys\": Set<String>,\n" +
+			"    \"changedKeys\": Set<String>,\n" +
+			"    \"unchangedKeys\": Set<String>,\n" +
+			"  },\n")
+	}
 	b.WriteString("  \"updateMask\"?: Set<String>,\n  \"limit\"?: Long,\n  \"search\"?: Bool,\n};\n\n")
 	names := make([]string, len(types))
 	for i, et := range types {
@@ -166,9 +175,12 @@ type Manifest struct {
 	Matches []string   `json:"matches"`
 	// Workloads says that the rules leave Flyerbase workloads everything, so also
 	// what no match statement covers. Manifests from before it don't have it.
-	Workloads bool         `json:"workloads,omitempty"`
-	Lookups   []LookupInfo `json:"lookups,omitempty"`
-	Values    []ValueInfo  `json:"values,omitempty"`
+	Workloads bool `json:"workloads,omitempty"`
+	// Diff says that the rules read context.diff for request.resource.data.diff(resource.data).
+	// Manifests from before it read context.updateMask instead.
+	Diff    bool         `json:"diff,omitempty"`
+	Lookups []LookupInfo `json:"lookups,omitempty"`
+	Values  []ValueInfo  `json:"values,omitempty"`
 	// Token are the claims that the rules read from the principal, for ShapeToken.
 	// It is nil in manifests from before it, and empty if there are none.
 	Token map[string]*Type `json:"token"`
@@ -291,7 +303,7 @@ func countTypes(sizes, distinct map[string]bool) *Type {
 }
 
 func (t *translator) manifest() *Manifest {
-	m := &Manifest{Version: 1, Source: t.opts.Source, Workloads: t.opts.Workloads, Token: t.token.Fields}
+	m := &Manifest{Version: 1, Source: t.opts.Source, Workloads: t.opts.Workloads, Diff: t.usesDiff, Token: t.token.Fields}
 	for _, et := range t.sortedTypes() {
 		ti := TypeInfo{Name: et.Name, Template: et.Tmpl.String(), Fields: et.Fields.Fields}
 		if len(et.Tmpl) > 0 && et.Tmpl[0].Lit != "" {
