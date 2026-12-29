@@ -90,13 +90,20 @@ postgres:
   # "standard" images have and its "minimal" ones do not, for example
   # ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm.
   imageName: ""
-  # Base backups and WAL to Cloud Storage through the Barman Cloud plugin
+  # Base backups and WAL to a bucket through the Barman Cloud plugin
   # (docs/erasure.md, "Postgres backups"). The plugin must be installed
   # next to the CloudNativePG operator.
   backup:
     enabled: false
-    # gs://{bucket}/{path}; the Cluster's name is the server name under it.
+    # gs://{bucket}/{path} or s3://{bucket}/{path}.
     destinationPath: ""
+    # The folder under it. Empty is the Cluster's name, {release}-pg. A
+    # database restored from a backup needs a new one (docs/operations.md).
+    serverName: ""
+    # For s3://. An empty endpoint is Amazon's.
+    s3:
+      endpoint: ""
+      region: ""
     # Days a backup is kept. With the bucket's soft delete it must end
     # inside the 30 day erasure window (ADR-0014): retentionDays +
     # softDeleteDays <= 30, unless allowPastErasureWindow is set.
@@ -105,10 +112,19 @@ postgres:
     allowPastErasureWindow: false
     # Six-field cron (seconds first) for the daily base backup.
     schedule: "0 0 3 * * *"
-    # Empty uses GKE workload identity: grant the Kubernetes service
-    # account {release}-pg storage access on the bucket. Otherwise a
-    # Secret with a service account key under key credentials.json.
+    # Empty uses the workload identity of GKE, or the IAM role of EKS: grant
+    # the Kubernetes service account {release}-pg access to the bucket.
+    # Otherwise a Secret: for gs:// with a service account key under key
+    # credentials.json, for s3:// with S3_ACCESS_KEY_ID and
+    # S3_SECRET_ACCESS_KEY.
     credentialsSecret: ""
+  # Start a new database from a backup instead of empty (docs/operations.md,
+  # "Restore Postgres from a backup"). Only read when the Cluster is made.
+  recovery:
+    # The backup.serverName that the lost database had.
+    serverName: ""
+    # Stop at this time, such as 2026-12-29T14:00:00Z; empty takes all there is.
+    targetTime: ""
 
 rules:
   replicas: 2

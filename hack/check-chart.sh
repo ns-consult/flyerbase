@@ -158,6 +158,17 @@ if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --s
   echo "a 28 day retention past the erasure window rendered" >&2; exit 1
 fi
 render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://b/p --set postgres.backup.retentionDays=28 --set postgres.backup.allowPastErasureWindow=true >/dev/null
+S3B=(-f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=s3://b/p)
+BK=$(render "${S3B[@]}" --set postgres.backup.s3.endpoint=http://s3:8333 --set postgres.backup.s3.region=eu-west-1 --set postgres.backup.credentialsSecret=keys \
+  --set postgres.backup.serverName=demo-dev-pg-2 --set postgres.recovery.serverName=demo-dev-pg --set postgres.recovery.targetTime=2026-12-29T14:00:00Z)
+check <<<"$BK"
+for want in 'endpointURL: http://s3:8333' 'key: S3_SECRET_ACCESS_KEY' 'value: "eu-west-1"' 'serverName: demo-dev-pg-2' 'source: lost' 'targetTime: "2026-12-29T14:00:00Z"'; do
+  grep -qF -- "$want" <<<"$BK" || { echo "S3 backups lack: $want" >&2; exit 1; }
+done
+if grep -qF -e 'initdb:' -e 'googleCredentials' <<<"$BK"; then echo "a recovered database also starts empty, or S3 backups name Google" >&2; exit 1; fi
+grep -qF 'inheritFromIAMRole: true' <<<"$(render "${S3B[@]}")" || { echo "S3 backups without a Secret lack the IAM role" >&2; exit 1; }
+if render "${S3B[@]}" --set postgres.recovery.serverName=demo-dev-pg >/dev/null 2>&1; then echo "a recovery into its own backup's folder rendered" >&2; exit 1; fi
+if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.recovery.serverName=demo-dev-pg >/dev/null 2>&1; then echo "a recovery without a bucket rendered" >&2; exit 1; fi
 if grep -qF 'kind: ObjectStore' <<<"$(render -f "$ROOT/hack/e2e/values.yaml")"; then echo "backups rendered while off" >&2; exit 1; fi
 
 echo "-- backup metrics"

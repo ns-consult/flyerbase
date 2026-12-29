@@ -31,8 +31,36 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: {{ .Release.Name }}-pg-backup
+        {{- with .Values.postgres.backup.serverName }}
+        serverName: {{ . }}
+        {{- end }}
+  {{- end }}
+  {{- with .Values.postgres.recovery.serverName }}
+  {{- if not $.Values.postgres.backup.enabled }}
+  {{- fail "postgres.recovery reads from the bucket of postgres.backup, which is off" }}
+  {{- end }}
+  {{- if eq . ($.Values.postgres.backup.serverName | default (printf "%s-pg" $.Release.Name)) }}
+  {{- fail (printf "postgres.backup.serverName must be a new one, not %s: the restored database can't write into the folder it is read from" .) }}
+  {{- end }}
+  externalClusters:
+    - name: lost
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: {{ $.Release.Name }}-pg-backup
+          serverName: {{ . }}
   {{- end }}
   bootstrap:
+    {{- if .Values.postgres.recovery.serverName }}
+    recovery:
+      source: lost
+      database: flyerbase
+      owner: flyerbase
+      {{- with .Values.postgres.recovery.targetTime }}
+      recoveryTarget:
+        targetTime: {{ . | quote }}
+      {{- end }}
+    {{- else }}
     initdb:
       database: flyerbase
       owner: flyerbase
@@ -43,10 +71,12 @@ spec:
       postInitApplicationSQL:
         - CREATE EXTENSION IF NOT EXISTS vector
       {{- end }}
+    {{- end }}
 {{- with .Values.postgres.backup }}
 {{- if .enabled }}
-{{- if not (hasPrefix "gs://" .destinationPath) }}
-{{- fail "postgres.backup.destinationPath must be gs://{bucket}/{path}" }}
+{{- $s3 := hasPrefix "s3://" .destinationPath }}
+{{- if not (or $s3 (hasPrefix "gs://" .destinationPath)) }}
+{{- fail "postgres.backup.destinationPath must be gs://{bucket}/{path} or s3://{bucket}/{path}" }}
 {{- end }}
 {{- if and (gt (add (int .retentionDays) (int .softDeleteDays)) 30) (not .allowPastErasureWindow) }}
 {{- fail (printf "postgres.backup: %d retention days plus %d soft delete days end after the 30 day erasure window (ADR-0014); lower retentionDays or set allowPastErasureWindow" (int .retentionDays) (int .softDeleteDays)) }}
@@ -64,6 +94,22 @@ spec:
   retentionPolicy: {{ printf "%dd" (int .retentionDays) | quote }}
   configuration:
     destinationPath: {{ .destinationPath }}
+    {{- if $s3 }}
+    {{- with .s3.endpoint }}
+    endpointURL: {{ . }}
+    {{- end }}
+    s3Credentials:
+      {{- if .credentialsSecret }}
+      accessKeyId:
+        name: {{ .credentialsSecret }}
+        key: S3_ACCESS_KEY_ID
+      secretAccessKey:
+        name: {{ .credentialsSecret }}
+        key: S3_SECRET_ACCESS_KEY
+      {{- else }}
+      inheritFromIAMRole: true
+      {{- end }}
+    {{- else }}
     googleCredentials:
       {{- if .credentialsSecret }}
       applicationCredentials:
@@ -72,8 +118,25 @@ spec:
       {{- else }}
       gkeEnvironment: true
       {{- end }}
+    {{- end }}
     wal:
       compression: gzip
+  {{- if and $s3 (or .s3.endpoint .s3.region) }}
+  instanceSidecarConfiguration:
+    env:
+      {{- with .s3.region }}
+      - name: AWS_DEFAULT_REGION
+        value: {{ . | quote }}
+      {{- end }}
+      {{- if .s3.endpoint }}
+      # Other makers' stores don't all know the checksums that the AWS
+      # library sends unasked.
+      - name: AWS_REQUEST_CHECKSUM_CALCULATION
+        value: when_required
+      - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+        value: when_required
+      {{- end }}
+  {{- end }}
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup

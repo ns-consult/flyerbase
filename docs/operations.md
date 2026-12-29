@@ -11,7 +11,7 @@ losing the log is the one failure to guard against, with replicas and with
 the archive.
 
 `make drills` (after `make dev-up` and `make upgrade`) runs the lost node,
-lost pod, lost database, failed upgrade and lost NATS volumes runbooks on a kind cluster, and
+lost pod, lost database, failed upgrade, lost NATS volumes and Postgres backup runbooks on a kind cluster, and
 checks that every acknowledged write survives. CI runs it in the upgrade
 job.
 
@@ -216,14 +216,48 @@ Replay time grows with the log; for a big one, restoring a backup is faster.
 ## Restore Postgres from a backup
 
 With `postgres.backup.enabled`, CloudNativePG keeps base backups and WAL in
-object storage (Barman Cloud plugin). Restore into a new cluster with a
-`bootstrap.recovery` section naming the backup's ObjectStore (see the
-[CloudNativePG recovery guide](https://cloudnative-pg.io/documentation/current/recovery/)),
-then point the environment at it. The restored projection records the log
+object storage ([setup](erasure.md#postgres-backups)). A restore is faster
+than a rebuild for a big log. The restored projection records the log
 sequence it had applied, and the data service resumes from there, so every
 write after the backup is applied again from the log. Compaction may have
 removed older versions of a document since then; replaying its latest
 version gives the same result.
+
+1. Delete the broken cluster and its volumes, as in step 1
+   [above](#postgres-lost). The backups are in the bucket and stay.
+2. Make it again from the backup. Name the folder to read,
+   `{release}-pg` unless `postgres.backup.serverName` was set, and a new one
+   for the backups from now on, since a database can't write into the
+   folder of another:
+
+   ```yaml
+   postgres:
+     backup:
+       serverName: acme-prod-pg-2
+     recovery:
+       serverName: acme-prod-pg
+       # targetTime: 2026-12-29T14:00:00Z   # only up to here
+   ```
+
+   Sync the environment, or `helm upgrade`. Leave these values in
+   afterwards: `recovery` is only read when a database is made.
+3. Wait until it is ready, and restart the services so that they pick up its
+   credentials: `kubectl -n fb-{project}-{env} rollout restart deploy`.
+4. Take a base backup now. Until then there is none of the new database:
+
+   ```sh
+   kubectl cnpg backup {release}-pg -n fb-{project}-{env} \
+     --method plugin --plugin-name barman-cloud.cloudnative-pg.io
+   ```
+
+5. Run `flyerbase erase reapply` with the time of the backup, or the target
+   time ([erasure](erasure.md#after-restoring-a-backup)).
+6. Delete the old folder from the bucket within 30 days of the restore.
+   Retention only looks after the folder in use, so the old one would keep
+   erased people's data for good.
+
+`make drills` goes through steps 1 to 4 on a real backup in CI, checks that
+every acknowledged write reads back, and prints how long it took.
 
 ## The identity provider's database lost
 
