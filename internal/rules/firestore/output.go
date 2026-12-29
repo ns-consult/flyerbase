@@ -152,12 +152,15 @@ entity Collection;
 // translated rules: which entity type a document path is, the wildcards
 // to bind, and which documents to look up. It is paths.json in a ruleset.
 type Manifest struct {
-	Version int          `json:"version"`
-	Source  string       `json:"source"`
-	Types   []TypeInfo   `json:"types"`
-	Matches []string     `json:"matches"`
-	Lookups []LookupInfo `json:"lookups,omitempty"`
-	Values  []ValueInfo  `json:"values,omitempty"`
+	Version int        `json:"version"`
+	Source  string     `json:"source"`
+	Types   []TypeInfo `json:"types"`
+	Matches []string   `json:"matches"`
+	// Workloads says that the rules leave Flyerbase workloads everything, so also
+	// what no match statement covers. Manifests from before it don't have it.
+	Workloads bool         `json:"workloads,omitempty"`
+	Lookups   []LookupInfo `json:"lookups,omitempty"`
+	Values    []ValueInfo  `json:"values,omitempty"`
 }
 
 // TypeInfo is one entity type: its template and the field types the rules
@@ -227,7 +230,7 @@ type LookupPart struct {
 }
 
 func (t *translator) manifest() *Manifest {
-	m := &Manifest{Version: 1, Source: t.opts.Source}
+	m := &Manifest{Version: 1, Source: t.opts.Source, Workloads: t.opts.Workloads}
 	for _, et := range t.sortedTypes() {
 		ti := TypeInfo{Name: et.Name, Template: et.Tmpl.String(), Fields: et.Fields.Fields}
 		if len(et.Tmpl) > 0 && et.Tmpl[0].Lit != "" {
