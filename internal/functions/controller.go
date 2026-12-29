@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -64,13 +65,19 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(ksvc).
 		Owns(&batchv1.Job{}).
 		// A namespace's labels name its project and env.
-		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(r.functionsIn)).
+		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
+			return r.functionsIn(ctx, o.GetName())
+		})).
+		// A larger quota can make room for a function that asked for too much.
+		Watches(&corev1.ResourceQuota{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
+			return r.functionsIn(ctx, o.GetNamespace())
+		}), ctrlbuilder.WithPredicates(quotaChanged)).
 		Complete(r)
 }
 
-func (r *Reconciler) functionsIn(ctx context.Context, o client.Object) []ctrl.Request {
+func (r *Reconciler) functionsIn(ctx context.Context, namespace string) []ctrl.Request {
 	var list v1alpha1.FunctionList
-	if err := r.List(ctx, &list, client.InNamespace(o.GetName())); err != nil {
+	if err := r.List(ctx, &list, client.InNamespace(namespace)); err != nil {
 		return nil
 	}
 	out := make([]ctrl.Request, 0, len(list.Items))
@@ -85,6 +92,7 @@ func (r *Reconciler) functionsIn(ctx context.Context, o client.Object) []ctrl.Re
 // +kubebuilder:rbac:groups=serving.knative.dev,resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=resourcequotas,verbs=get;list;watch
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 
@@ -202,7 +210,18 @@ func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v
 	}
 	st.Trigger = ct
 
-	ksvc, err := r.applyService(ctx, fn, image, project, env, ns.Labels[RuntimeLabel])
+	// What the namespace can't hold keeps the running revision, too.
+	res, err := resources(fn.Spec.Resources)
+	if err != nil {
+		return notReady(st, fn, "InvalidResources", err.Error())
+	}
+	if over, err := r.overQuota(ctx, fn, res); err != nil {
+		return notReady(st, fn, "ServiceFailed", err.Error(), transient)
+	} else if over != "" {
+		return notReady(st, fn, "QuotaExceeded", over)
+	}
+
+	ksvc, err := r.applyService(ctx, fn, image, project, env, ns.Labels[RuntimeLabel], res)
 	if err != nil {
 		return notReady(st, fn, "ServiceFailed", err.Error(), transient)
 	}
@@ -249,7 +268,7 @@ var reservedEnv = map[string]bool{
 
 // applyService server-side applies the Knative Service, so fields Knative
 // defaults are left alone and an unchanged spec is a no-op.
-func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, image, project, env, runtimeClass string) (*unstructured.Unstructured, error) {
+func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, image, project, env, runtimeClass string, res corev1.ResourceRequirements) (*unstructured.Unstructured, error) {
 	envVars := []any{
 		map[string]any{"name": "FLYERBASE_PROJECT", "value": project},
 		map[string]any{"name": "FLYERBASE_ENV", "value": env},
@@ -280,6 +299,9 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, im
 	container := map[string]any{
 		"name": "function", "image": image, "env": envVars,
 		"volumeMounts": []any{map[string]any{"name": "flyerbase-token", "mountPath": tokenDir, "readOnly": true}},
+	}
+	if m := amounts(res); len(m) > 0 {
+		container["resources"] = m
 	}
 	if len(fn.Spec.Args) > 0 {
 		args := make([]any, len(fn.Spec.Args))

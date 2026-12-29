@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -58,6 +59,11 @@ type FunctionSpec struct {
 	// +optional
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
 
+	// Resources is the memory and CPU of each instance. What it doesn't set
+	// comes from the namespace's defaults, if it has any.
+	// +optional
+	Resources *FunctionResources `json:"resources,omitempty"`
+
 	// +optional
 	Scaling Scaling `json:"scaling,omitempty"`
 
@@ -108,6 +114,29 @@ type BuildEnv struct {
 	// +kubebuilder:validation:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
 	Name  string `json:"name"`
 	Value string `json:"value"`
+}
+
+// FunctionResources is what each instance of a function may use and what is
+// kept free for it, as in a pod.
+type FunctionResources struct {
+	// Requests is kept free for each instance.
+	// +optional
+	Requests *ResourceAmounts `json:"requests,omitempty"`
+	// Limits is the most that an instance gets. One that uses more memory is
+	// killed; one that wants more CPU is slowed down. Without a memory limit,
+	// a memory request is the limit too.
+	// +optional
+	Limits *ResourceAmounts `json:"limits,omitempty"`
+}
+
+// ResourceAmounts is an amount of memory and of CPU.
+type ResourceAmounts struct {
+	// Memory is in bytes, such as 1Gi.
+	// +optional
+	Memory *resource.Quantity `json:"memory,omitempty"`
+	// CPU is in cores, such as 2 or 500m.
+	// +optional
+	CPU *resource.Quantity `json:"cpu,omitempty"`
 }
 
 // Scaling maps to Knative autoscaling.
