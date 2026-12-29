@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
@@ -94,6 +95,12 @@ func (a *API) appendBatch(ctx context.Context, txID string, writes []commitlog.W
 }
 
 var errCrossShardRead = fmt.Errorf("%w: a version of another shard", ErrConflict)
+
+// queryStore is the projection as queries read it: only on a sharded
+// database do they need to know where each shard was.
+func (a *API) queryStore() *projection.Store {
+	return &projection.Store{Pool: a.Store.Pool, Sharded: a.Shards != nil}
+}
 
 // readAt is a query's position as the API gives it. On a sharded database
 // that is one sequence per shard, and as a number the lowest of them, which
