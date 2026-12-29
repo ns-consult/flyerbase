@@ -37,6 +37,7 @@ const (
 //	GET /v1/users/me/agents         the same: where the caller's own agents are signed in
 //	DELETE /v1/users/me/agents/{id} the same: end one of those, or with ?client= a client's
 //	POST /v1/introspect             Authorization: Bearer <workload token>: whether a token is still good
+//	POST /v1/accounts:mintToken     Authorization: Bearer <workload token>, a MintRequest: a user's token
 //	POST /v1/revoke                 a client agent's refresh token: end the sign-in it is of
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -57,6 +58,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/users/me/agents/{id}", s.endMyAgents)
 	mux.HandleFunc("POST /v1/revoke", s.revoke)
 	mux.HandleFunc("POST /v1/introspect", s.introspect)
+	mux.HandleFunc("POST /v1/accounts:mintToken", s.mintToken)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "auth")
@@ -75,7 +77,7 @@ func (s *Service) discovery(w http.ResponseWriter, _ *http.Request) {
 		"subject_types_supported":               []string{"public"},
 		"response_types_supported":              []string{"id_token"},
 		"claims_supported": []string{"sub", "kind", "anonymous", "roles", "obo", "obo_roles",
-			"agent_revision", "scope", "auth_time", "hops", "act", "sid", "claims"},
+			"agent_revision", "scope", "auth_time", "hops", "act", "sid", "minted_by", "claims"},
 	})
 }
 
@@ -127,6 +129,10 @@ func (s *Service) deleteMe(w http.ResponseWriter, r *http.Request) {
 	}
 	if caller.Kind != KindUser || caller.Subject == "" || caller.OnBehalfOf != "" || caller.Actor != nil {
 		s.write(w, nil, ErrForbidden)
+		return
+	}
+	if err := caller.errByServer(); err != nil {
+		s.write(w, nil, err)
 		return
 	}
 	// Erasure can't be undone: ask for a fresh sign-in, as Firebase does,
