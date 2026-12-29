@@ -382,7 +382,8 @@ func (d *Dispatcher) start(t Trigger) (*runner, error) {
 		// position and update the rest.
 		if strings.Contains(err.Error(), "deliver policy") || strings.Contains(err.Error(), "start time") {
 			if info, ierr := d.JS.Consumer(ctx, t.Stream, t.Name); ierr == nil {
-				cc.DeliverPolicy, cc.OptStartTime = info.CachedInfo().Config.DeliverPolicy, info.CachedInfo().Config.OptStartTime
+				old := info.CachedInfo().Config
+				cc.DeliverPolicy, cc.OptStartTime, cc.OptStartSeq = old.DeliverPolicy, old.OptStartTime, old.OptStartSeq
 				cons, err = d.JS.CreateOrUpdateConsumer(ctx, t.Stream, cc)
 			}
 		}
@@ -469,6 +470,10 @@ func (o outcome) String() string {
 }
 
 func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
+	if subject.IsRestoredMark(m.Subject()) {
+		_ = m.Ack()
+		return
+	}
 	md, err := m.Metadata()
 	if err != nil {
 		w.log.Error("metadata", "err", err)

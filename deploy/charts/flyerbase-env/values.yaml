@@ -304,6 +304,10 @@ archive:
   # Empty means fb-{project}-{env}-log. The bucket must exist.
   bucket: ""
   prefix: log
+  # The longest an event waits for its copy: what is lost at most if every
+  # NATS volume is (docs/operations.md, "All NATS volumes lost"). Shorter
+  # makes more, smaller files.
+  maxAge: 5m
   # Register each segment in an Iceberg table (SQL catalog in the projection's
   # Postgres, metadata under s3://{bucket}/iceberg), for DuckDB, Spark and Trino.
   iceberg:

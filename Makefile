@@ -59,7 +59,7 @@ minimal: ## Install the minimal chart profile (core data, auth, realtime) and ch
 shared-cluster: ## Attack one project from another on a cluster that they share (after SHARED=1 make dev-up)
 	hack/shared-cluster.sh
 
-drills: ## Run the operations drills (lost NATS node, lost pod, lost database, failed upgrade) on the upgraded env (after upgrade)
+drills: ## Run the operations drills (lost NATS node, lost pod, lost database, failed upgrade, every NATS volume lost) on the upgraded env (after upgrade)
 	hack/drills.sh
 
 upgrade: ## Install FROM (a git ref), write data, upgrade to this checkout and check it survived (after dev-up; FROM=origin/main)

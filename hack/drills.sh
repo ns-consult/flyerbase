@@ -8,6 +8,9 @@
 #      re-create it, and check the projection is rebuilt from the commit log.
 #   4. A failed upgrade: upgrade to an image that doesn't exist, then roll
 #      back with helm rollback.
+#   5. Every NATS volume lost: delete all NATS pods and volumes, write the
+#      commit log back from its archive, and check that every write is there
+#      at its version.
 #
 # On top of `make dev-up` and `make upgrade`, which leaves the demo-dev env
 # installed in fb-demo-dev with three NATS replicas and the archive on.
@@ -37,6 +40,14 @@ forwards() {
     for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$p/healthz" && break; sleep 1; done
   done
 }
+# restore_forwards: what flyerbase log restore needs.
+restore_forwards() {
+  kubectl -n nats port-forward svc/nats 14222:4222 >/dev/null 2>&1 & PIDS+=($!)
+  kubectl -n storage port-forward svc/seaweedfs-s3 18333:8333 >/dev/null 2>&1 & PIDS+=($!)
+  for p in 14222 18333; do
+    for _ in $(seq 1 30); do (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null && break; sleep 1; done
+  done
+}
 unforward() { [ ${#PIDS[@]} -eq 0 ] || kill "${PIDS[@]}" 2>/dev/null || true; PIDS=(); sleep 1; }
 reforward() { unforward; forwards; }
 trap unforward EXIT
@@ -44,8 +55,9 @@ AUTH=http://127.0.0.1:18090
 DATA=http://127.0.0.1:18091
 
 # write ID: one write; prints its version, or nothing if it wasn't acknowledged.
+# With -f, as the body of a 409 names a version too.
 write() {
-  curl -sS -m 20 -X POST "$DATA/v1/documents/events/drill-$1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  curl -fsS -m 20 -X POST "$DATA/v1/documents/events/drill-$1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"$1\", \"venue\": \"Drill hall\", \"description\": \"Drill\"}" 2>/dev/null |
     jq -r '.version // empty' 2>/dev/null || true
 }
@@ -156,4 +168,87 @@ reforward
 ack after-rollback || fail "writes fail after the rollback"
 check_acked
 
-echo "PASS: drills kept all ${#ACKED[@]} acknowledged writes through a lost NATS node, a lost pod, a lost database and a failed upgrade"
+log "5. every NATS volume lost"
+CLI=$ROOT/.dev/bin/flyerbase
+(cd "$ROOT" && go build -trimpath -o "$CLI" ./cmd/flyerbase)
+# A short wait for the copy, and a compacted log.
+helm upgrade $RELEASE "$ROOT/deploy/charts/flyerbase-env" -n $NS --reuse-values --set archive.maxAge=5s \
+  --set archive.compaction.enabled=true --set archive.compaction.keep=10s --set archive.compaction.interval=5s --wait --timeout 5m >/dev/null
+wait_ready
+reforward
+# patch ID TITLE VERSION: an update with If-Match; prints the HTTP status, then the version.
+patch() {
+  curl -sS -m 20 -w '\n%{http_code}' -X PATCH "$DATA/v1/documents/events/drill-$1?updateMask=venue" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' -H "If-Match: $3" -d "{\"venue\": \"$2\"}" | jq -rs '"\(.[1]) \(.[0].version // "")"'
+}
+ack updated || fail "writes fail before the loss"
+V=${ACKED[-1]#*=}
+for i in $(seq 1 20); do
+  read -r code V < <(patch updated "Hall $i" "$V")
+  [ "$code" = 200 ] || fail "update $i before the loss: HTTP $code"
+done
+ACKED[-1]="updated=$V"
+export S3_ACCESS_KEY_ID=fbtest S3_SECRET_ACCESS_KEY=fbtestsecret
+RESTORE=("$CLI" log restore -json -nats nats://127.0.0.1:14222 -project demo -env dev -replicas 3 -keep 1h
+  -s3-endpoint http://127.0.0.1:18333 -s3-bucket e2e)
+restore_forwards
+COPIED=0
+for _ in $(seq 1 60); do
+  # Nothing is archived yet right after the archiver's first start.
+  COPIED=$("${RESTORE[@]}" -dry-run 2>/dev/null | jq -r .lastArchived || true)
+  COPIED=${COPIED:-0}
+  [ "$COPIED" -ge "$V" ] && break
+  sleep 2
+done
+[ "$COPIED" -ge "$V" ] || fail "the archive ends at $COPIED, want $V"
+sleep 15 # a compaction
+unforward
+
+SECONDS=0
+REPLICAS=$(kubectl -n $NS get deploy -o json | jq -r '.items[] | "\(.metadata.name) \(.spec.replicas)"')
+kubectl -n $NS scale deploy --all --replicas=0 >/dev/null
+kubectl -n $NS wait --for=delete pod -l app.kubernetes.io/name=flyerbase-data --timeout=3m >/dev/null 2>&1 || true
+kubectl -n nats scale statefulset nats --replicas=0 >/dev/null
+kubectl -n nats wait --for=delete pod/nats-0 pod/nats-1 pod/nats-2 --timeout=3m >/dev/null 2>&1 || true
+kubectl -n nats delete pvc --all --wait=true --timeout=3m >/dev/null
+kubectl -n nats scale statefulset nats --replicas=3 >/dev/null
+kubectl -n nats rollout status statefulset nats --timeout=5m >/dev/null
+echo "every NATS volume is gone and NATS is back, empty, after ${SECONDS}s"
+restore_forwards
+for try in $(seq 1 10); do
+  DONE=$("${RESTORE[@]}") && break
+  [ "$try" -lt 10 ] || fail "the restore failed"
+  sleep 5 # JetStream may still be electing its leader
+done
+echo "restored after ${SECONDS}s: $DONE"
+while read -r d n; do kubectl -n $NS scale "deploy/$d" --replicas="$n" >/dev/null; done <<<"$REPLICAS"
+wait_ready
+PGURL=$(kubectl -n $NS get secret "$PG-app" -o json | jq -r '.data | "postgres://\(.username|@base64d):\(.password|@base64d|@uri)@127.0.0.1:15432/\(.dbname|@base64d)?sslmode=disable"')
+# A port-forward doesn't outlive a connection that Postgres resets, so each
+# try gets its own.
+REBUILT=
+for try in 1 2 3 4 5; do
+  kubectl -n $NS port-forward "svc/$PG-rw" 15432:5432 >"$ROOT/.dev/pg-forward.log" 2>&1 & PGPID=$!
+  for _ in $(seq 1 30); do grep -q 'Forwarding from' "$ROOT/.dev/pg-forward.log" && break; sleep 1; done
+  "$CLI" projection -nats nats://127.0.0.1:14222 -pg "$PGURL" -project demo -env dev -timeout 2m rebuild -force && REBUILT=1
+  kill $PGPID 2>/dev/null || true
+  wait $PGPID 2>/dev/null || true
+  [ -z "$REBUILT" ] || break
+  echo "rebuild, try $try, failed; the port-forward said:"
+  cat "$ROOT/.dev/pg-forward.log"
+  sleep 5
+done
+[ -n "$REBUILT" ] || fail "the projection was not rebuilt"
+forwards
+check_acked
+echo "every write is back after ${SECONDS}s"
+read -r code NEW < <(patch updated "After the loss" "$V")
+[ "$code" = 200 ] || fail "an update with If-Match on the restored version $V: HTTP $code"
+[ "$NEW" -ge "$(jq -r .next <<<"$DONE")" ] || fail "the first new version is $NEW: $DONE"
+code=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' -X POST "$DATA/v1/documents/events/drill-updated" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"updated\"}")
+[ "$code" = 409 ] || fail "a create over a restored document: HTTP $code, want 409"
+ack after-restore || fail "writes fail after the restore"
+check_acked
+
+echo "PASS: drills kept all ${#ACKED[@]} acknowledged writes through a lost NATS node, a lost pod, a lost database, a failed upgrade and the loss of every NATS volume"

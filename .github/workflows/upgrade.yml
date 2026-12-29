@@ -85,7 +85,8 @@ jobs:
         env:
           FROM: ${{ steps.from.outputs.ref }}
       # The operations drills (docs/operations.md) on the upgraded env:
-      # lost NATS node, lost pod, lost database, failed upgrade.
+      # lost NATS node, lost pod, lost database, failed upgrade, and every
+      # NATS volume lost.
       - run: make drills
       # The minimal chart profile (values-minimal.yaml) on the same cluster,
       # with the images the upgrade built.

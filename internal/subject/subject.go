@@ -54,6 +54,21 @@ func (s Scope) Prefix() string { return s.envPrefix() + ".db." + s.Database + ".
 // Consumers of documents never see them.
 func (s Scope) ReadCheckPrefix() string { return s.envPrefix() + ".db." + s.Database + ".readcheck" }
 
+// RestoredMark is the subject of the message that ends a restored commit log
+// (archive.Restore), given the database's or shard's document prefix. It is
+// under that prefix and names no document.
+func RestoredMark(prefix string) string { return prefix + ".restored" }
+
+// IsRestoredMark reports whether subj is a RestoredMark, which nothing that
+// follows documents has a use for.
+func IsRestoredMark(subj string) bool {
+	if !strings.HasSuffix(subj, ".doc.restored") {
+		return false
+	}
+	_, _, err := ParseDocument(subj)
+	return err != nil // or it is the document doc/restored
+}
+
 // Escape turns an arbitrary path segment into a valid NATS token. Letters,
 // digits, '-' and '_' pass through; every other byte, including '~', becomes
 // ~XX in upper-case hex. The mapping is reversible and stable, so a subject

@@ -649,6 +649,9 @@ type batch struct {
 }
 
 func (b *batch) add(subj string, raw []byte, seq uint64) error {
+	if subject.IsRestoredMark(subj) {
+		return nil // only its sequence counts
+	}
 	_, docPath, err := subject.ParseDocument(subj)
 	if err != nil {
 		return err
