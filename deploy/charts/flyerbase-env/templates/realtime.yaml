@@ -77,11 +77,7 @@ spec:
             {{- include "fb.sharesArg" . | trim | nindent 12 }}
             {{- include "fb.authArgs" . | trim | nindent 12 }}
           env:
-            - name: PG_URI
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "fb.pgSecret" . }}
-                  key: uri
+            {{- include "fb.pgEnv" . | nindent 12 }}
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-realtime") .) | trim | nindent 12 }}
             {{- include "fb.natsEnv" . | trim | nindent 12 }}
           ports:
@@ -94,10 +90,12 @@ spec:
           resources:
             {{- toYaml (.Values.realtime.resources | default .Values.resources) | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
-          {{- if .Values.shares }}
+          {{- if or .Values.shares (include "fb.pgCASecret" .) }}
           volumeMounts:
+            {{- include "fb.pgMount" . | trim | nindent 12 }}
             {{- include "fb.sharesMount" . | trim | nindent 12 }}
       volumes:
+        {{- include "fb.pgVolume" . | trim | nindent 8 }}
         {{- include "fb.sharesVolume" . | trim | nindent 8 }}
           {{- end }}
 {{- with .Values.realtime.autoscaling }}

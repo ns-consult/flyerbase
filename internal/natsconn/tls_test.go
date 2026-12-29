@@ -2,15 +2,8 @@ package natsconn
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
 	"fmt"
-	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -22,56 +15,9 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/testcert"
 )
-
-type testCA struct {
-	cert *x509.Certificate
-	key  *ecdsa.PrivateKey
-	pem  string
-}
-
-func newCA(t *testing.T) testCA {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "ca"}, IsCA: true, BasicConstraintsValid: true,
-		KeyUsage: x509.KeyUsageCertSign, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return testCA{cert, key, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))}
-}
-
-// issue writes a server certificate for names to dir.
-func (ca testCA) issue(t *testing.T, dir string, serial int64, names ...string) {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: names, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	kder, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, b := range map[string]*pem.Block{"tls.crt": {Type: "CERTIFICATE", Bytes: der}, "tls.key": {Type: "PRIVATE KEY", Bytes: kder}} {
-		if err := os.WriteFile(filepath.Join(dir, name), pem.EncodeToMemory(b), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
 
 // tlsServer runs NATS with the certificate in dir and returns its URL.
 func tlsServer(t *testing.T, dir, extra string) (*server.Server, string) {
@@ -102,17 +48,17 @@ func tlsBlock(dir string) string {
 }
 
 func TestTLSVerifiesTheServer(t *testing.T) {
-	ca, other := newCA(t), newCA(t)
+	ca, other := testcert.New(t), testcert.New(t)
 	dir := t.TempDir()
-	ca.issue(t, dir, 2, "localhost")
+	ca.Issue(t, dir, 2, "localhost")
 	_, url := tlsServer(t, dir, tlsBlock(dir))
 
 	wrong := t.TempDir()
-	ca.issue(t, wrong, 3, "somebody-else")
+	ca.Issue(t, wrong, 3, "somebody-else")
 	_, wrongURL := tlsServer(t, wrong, tlsBlock(wrong))
 	_, plainURL := tlsServer(t, t.TempDir(), "")
 
-	t.Setenv(CAEnv, ca.pem)
+	t.Setenv(CAEnv, ca.PEM)
 	nc, err := Connect(url)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +81,7 @@ func TestTLSVerifiesTheServer(t *testing.T) {
 	if err := refuse("a server without TLS", plainURL); !errors.Is(err, nats.ErrSecureConnWanted) {
 		t.Fatalf("a server without TLS: %v", err)
 	}
-	t.Setenv(CAEnv, other.pem)
+	t.Setenv(CAEnv, other.PEM)
 	_ = refuse("a certificate of another CA", url)
 	t.Setenv(CAEnv, "")
 	_ = refuse("a client without the CA", url)
@@ -143,12 +89,12 @@ func TestTLSVerifiesTheServer(t *testing.T) {
 
 // The Environment controller dials each server by its address.
 func TestTLSServerName(t *testing.T) {
-	ca := newCA(t)
+	ca := testcert.New(t)
 	dir := t.TempDir()
-	ca.issue(t, dir, 2, "nats.example")
+	ca.Issue(t, dir, 2, "nats.example")
 	_, url := tlsServer(t, dir, tlsBlock(dir))
 	url = strings.Replace(url, "localhost", "127.0.0.1", 1)
-	t.Setenv(CAEnv, ca.pem)
+	t.Setenv(CAEnv, ca.PEM)
 	for name, ok := range map[string]bool{"nats.example": true, "other.example": false, "": false} {
 		opt, err := TLS(name)
 		if err != nil {
@@ -165,13 +111,13 @@ func TestTLSServerName(t *testing.T) {
 }
 
 func TestTLSSettings(t *testing.T) {
-	ca := newCA(t)
+	ca := testcert.New(t)
 	file := filepath.Join(t.TempDir(), "ca.crt")
 	if err := os.WriteFile(file, []byte("not a certificate"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for name, env := range map[string]map[string]string{
-		"both":         {CAEnv: ca.pem, CAFileEnv: file},
+		"both":         {CAEnv: ca.PEM, CAFileEnv: file},
 		"garbage":      {CAEnv: "not a certificate"},
 		"garbage file": {CAFileEnv: file},
 		"no file":      {CAFileEnv: file + ".missing"},
@@ -185,9 +131,9 @@ func TestTLSSettings(t *testing.T) {
 // Certificates change while a service writes: first the server's, then the
 // CA. Every write that was acknowledged is in the stream afterwards.
 func TestTLSRotation(t *testing.T) {
-	ca, next := newCA(t), newCA(t)
+	ca, next := testcert.New(t), testcert.New(t)
 	dir := t.TempDir()
-	ca.issue(t, dir, 2, "localhost")
+	ca.Issue(t, dir, 2, "localhost")
 	s, url := tlsServer(t, dir, tlsBlock(dir))
 	caFile := filepath.Join(dir, "ca.crt")
 	trust := func(pems ...string) {
@@ -196,7 +142,7 @@ func TestTLSRotation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	trust(ca.pem)
+	trust(ca.PEM)
 	t.Setenv(CAFileEnv, caFile)
 
 	reconnected := make(chan struct{}, 10)
@@ -260,12 +206,12 @@ func TestTLSRotation(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	ca.issue(t, dir, 3, "localhost")
+	ca.Issue(t, dir, 3, "localhost")
 	rotate(3)
-	trust(ca.pem, next.pem)
-	next.issue(t, dir, 4, "localhost")
+	trust(ca.PEM, next.PEM)
+	next.Issue(t, dir, 4, "localhost")
 	rotate(4)
-	trust(next.pem)
+	trust(next.PEM)
 	rotate(4)
 	close(stop)
 	wg.Wait()

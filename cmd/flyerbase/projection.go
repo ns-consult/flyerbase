@@ -12,12 +12,12 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
+	"github.com/ns-consult/flyerbase/internal/pgconnect"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
@@ -79,7 +79,7 @@ func projectionCmd(args []string) error {
 	cmd, rest := pos[0], pos[1:]
 
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, *pgURL)
+	pool, err := pgconnect.New(ctx, *pgURL)
 	if err != nil {
 		return fmt.Errorf("postgres: %w", err)
 	}

@@ -109,6 +109,15 @@ check <<<"$NT"
 [ "$(grep -cF -- '- -nats=' <<<"$NT")" = "$(grep -cF 'name: FLYERBASE_NATS_CA' <<<"$NT")" ] ||
   { echo "a service gets -nats without the CA" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF FLYERBASE_NATS_CA; then echo "a CA rendered without nats.tls.caConfigMap" >&2; exit 1; fi
+echo "-- Postgres TLS"
+PT=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml")
+[ "$(grep -cF -- '- -pg=$(PG_URI)' <<<"$PT")" = "$(grep -cF 'value: /etc/flyerbase/pg-ca/ca.crt' <<<"$PT")" ] &&
+  [ "$(grep -cF -- '- -pg=$(PG_URI)' <<<"$PT")" = "$(grep -cE 'secretName: .*-pg-ca$' <<<"$PT")" ] ||
+  { echo "a service gets -pg without the database's CA" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.tls.verify=false | grep -qF pg-ca; then echo "a CA rendered with postgres.tls.verify off" >&2; exit 1; fi
+if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.create=false --set postgres.existingSecret=mine | grep -qF pg-ca; then echo "a CA rendered for a database of one's own" >&2; exit 1; fi
+render -f "$ROOT/hack/e2e/values.yaml" --set postgres.create=false --set postgres.existingSecret=mine --set postgres.tls.caSecret=my-ca | grep -qF 'secretName: my-ca' ||
+  { echo "postgres.tls.caSecret did not render" >&2; exit 1; }
 echo "-- shares"
 SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.types.products=Product \
   --set 'shares[0].name=catalog' --set 'shares[0].collection=products' --set 'shares[0].when=resource.published' \

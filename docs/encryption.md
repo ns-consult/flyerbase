@@ -11,7 +11,7 @@ event passes through NATS, so start there.
 | People and apps to the gateway | Yes, HTTPS ([Edge](edge.md)) |
 | Services, agents and the CLI to NATS | With `nats.tls.caConfigMap`, set up below. The server's certificate is checked |
 | NATS servers to each other | With `deploy/nats-tls/values.yaml`. Both sides' certificates are checked |
-| Services to Postgres | Yes by default with the chart's own database, but the certificate is not checked. Flyerbase asks for TLS and falls back to plaintext if a server doesn't offer it. With your own database, put `sslmode=verify-full` and `sslrootcert` in its URL |
+| Services to Postgres | Yes by default with the chart's own database, and the certificate is checked. For your own database, see [below](#postgres) |
 | Services to the object store | If its endpoint starts with `https://`. Google Cloud Storage and Amazon S3 do. The certificate has to come from a public CA |
 | Auth API to the identity provider | If its issuer starts with `https://` |
 | Identity provider (Keycloak) to its Postgres | No |
@@ -33,6 +33,22 @@ everything that leaves a node, and there are no certificates to manage:
 
 This does not prove to a service which server it talks to. TLS with a checked
 certificate does.
+
+## Postgres
+
+CloudNativePG makes a CA for each database and replaces it about every three
+months. The chart mounts the CA's certificate in each service that uses the
+database, and the services read it again for every connection, so nothing has
+to restart. `postgres.tls.verify: false` turns the check off.
+
+For a database of your own (`postgres.existingSecret`), put the certificate of
+its CA in a Secret under the key `ca.crt` and name it in
+`postgres.tls.caSecret`. The host in the connection URI has to be a name that
+the server's certificate holds. Without `caSecret`, Flyerbase asks for TLS but
+takes any certificate, and connects without TLS if the server has none.
+
+For the CLI and other programs, set `FLYERBASE_PG_CA_FILE` to the path of the
+certificate. It counts more than an `sslmode` in the URL.
 
 ## NATS with TLS
 

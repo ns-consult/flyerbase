@@ -71,6 +71,13 @@ postgres:
   storage: 5Gi
   # Otherwise, a Secret with the connection URI under key "uri".
   existingSecret: ""
+  tls:
+    # Connect to the database over TLS only, and check its certificate with
+    # the CA that CloudNativePG makes for it (docs/encryption.md).
+    verify: true
+    # The same for a database of your own (existingSecret): a Secret with the
+    # CA under key "ca.crt". Empty doesn't check the certificate.
+    caSecret: ""
   # Stop the database pods of an idle env and start them on the next
   # request (CloudNativePG hibernation, #184). The volumes stay; writes keep
   # landing in the commit log while it sleeps. Needs postgres.create.
