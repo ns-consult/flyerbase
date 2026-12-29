@@ -25,6 +25,9 @@ patches:
           issuer: https://securetoken.google.com/demo-firebase
           audiences:
             - demo-firebase
+          claimToHeaders:
+            - claim: sub
+              header: x-flyerbase-caller
           remoteJWKS:
             uri: https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com
             cacheDuration: 3600s

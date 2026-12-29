@@ -1,6 +1,15 @@
-# A route-wide ceiling, enforced by each Envoy replica (a local limit).
-# Per-caller limits keyed on the verified subject need Envoy's global rate
-# limit service; they come with quotas in a later phase.
+# Request limits (docs/edge.md, "Limits"). Each Envoy replica counts for
+# itself (local limits), so with N replicas a client gets up to N times these.
+#
+# A request with a token counts against its caller: security.yaml puts the
+# verified token's sub in x-flyerbase-caller, and gateway.yaml drops that
+# header from every request that comes in with it. A request without a token
+# counts against its client address. The two kinds have separate ceilings for
+# the route, so requests without a token can't use up the callers' share.
+# All IPv6 addresses count as one here: a rule for each of them ("::/0")
+# keeps Envoy from starting on a machine without IPv6. docs/edge.md says what
+# to put instead when the gateway has an IPv6 address.
+# hack/edge-limits.sh sends requests through a real Envoy to check all this.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
 metadata:
@@ -14,9 +23,23 @@ spec:
     type: Local
     local:
       rules:
-        - limit:
-            requests: 1000
-            unit: Second
+        - clientSelectors: # each caller
+            - headers: [{name: x-flyerbase-caller, type: Distinct}]
+          limit: {requests: 300, unit: Second}
+        - clientSelectors: # each address, without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {type: Distinct, value: 0.0.0.0/0}
+          limit: {requests: 100, unit: Second}
+        - clientSelectors: # all IPv6 addresses together
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {value: 0.0.0.0/0, invert: true}
+          limit: {requests: 100, unit: Second}
+        - clientSelectors: # all callers
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+"}]
+          limit: {requests: 1000, unit: Second}
+        - clientSelectors: # everyone without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+          limit: {requests: 500, unit: Second}
   timeout:
     http:
       requestTimeout: 15s
@@ -41,9 +64,23 @@ spec:
     type: Local
     local:
       rules:
-        - limit:
-            requests: 100
-            unit: Second
+        - clientSelectors: # each caller
+            - headers: [{name: x-flyerbase-caller, type: Distinct}]
+          limit: {requests: 30, unit: Second}
+        - clientSelectors: # each address, without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {type: Distinct, value: 0.0.0.0/0}
+          limit: {requests: 20, unit: Second}
+        - clientSelectors: # all IPv6 addresses together
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {value: 0.0.0.0/0, invert: true}
+          limit: {requests: 20, unit: Second}
+        - clientSelectors: # all callers
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+"}]
+          limit: {requests: 100, unit: Second}
+        - clientSelectors: # everyone without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+          limit: {requests: 50, unit: Second}
   timeout:
     http:
       requestTimeout: 120s
@@ -68,9 +105,23 @@ spec:
     type: Local
     local:
       rules:
-        - limit:
-            requests: 200
-            unit: Second
+        - clientSelectors: # each caller
+            - headers: [{name: x-flyerbase-caller, type: Distinct}]
+          limit: {requests: 20, unit: Second}
+        - clientSelectors: # each address, without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {type: Distinct, value: 0.0.0.0/0}
+          limit: {requests: 20, unit: Second}
+        - clientSelectors: # all IPv6 addresses together
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {value: 0.0.0.0/0, invert: true}
+          limit: {requests: 20, unit: Second}
+        - clientSelectors: # all callers
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+"}]
+          limit: {requests: 200, unit: Second}
+        - clientSelectors: # everyone without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+          limit: {requests: 100, unit: Second}
   timeout:
     http:
       requestTimeout: 0s
@@ -94,9 +145,23 @@ spec:
     type: Local
     local:
       rules:
-        - limit:
-            requests: 1000
-            unit: Second
+        - clientSelectors: # each caller
+            - headers: [{name: x-flyerbase-caller, type: Distinct}]
+          limit: {requests: 100, unit: Second}
+        - clientSelectors: # each address, without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {type: Distinct, value: 0.0.0.0/0}
+          limit: {requests: 100, unit: Second}
+        - clientSelectors: # all IPv6 addresses together
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {value: 0.0.0.0/0, invert: true}
+          limit: {requests: 100, unit: Second}
+        - clientSelectors: # all callers
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+"}]
+          limit: {requests: 1000, unit: Second}
+        - clientSelectors: # everyone without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+          limit: {requests: 500, unit: Second}
   timeout:
     http:
       requestTimeout: 5s
@@ -120,9 +185,13 @@ spec:
     type: Local
     local:
       rules:
-        - limit:
-            requests: 1000
-            unit: Second
+        - clientSelectors: # each address
+            - sourceCIDR: {type: Distinct, value: 0.0.0.0/0}
+          limit: {requests: 300, unit: Second}
+        - clientSelectors: # all IPv6 addresses together
+            - sourceCIDR: {value: 0.0.0.0/0, invert: true}
+          limit: {requests: 300, unit: Second}
+        - limit: {requests: 1000, unit: Second} # everyone
   timeout:
     http:
       requestTimeout: 60s
@@ -153,9 +222,23 @@ spec:
     type: Local
     local:
       rules:
-        - limit:
-            requests: 1000
-            unit: Second
+        - clientSelectors: # each caller
+            - headers: [{name: x-flyerbase-caller, type: Distinct}]
+          limit: {requests: 300, unit: Second}
+        - clientSelectors: # each address, without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {type: Distinct, value: 0.0.0.0/0}
+          limit: {requests: 200, unit: Second}
+        - clientSelectors: # all IPv6 addresses together
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {value: 0.0.0.0/0, invert: true}
+          limit: {requests: 200, unit: Second}
+        - clientSelectors: # all callers
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+"}]
+          limit: {requests: 1000, unit: Second}
+        - clientSelectors: # everyone without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+          limit: {requests: 1000, unit: Second}
   timeout:
     http:
       requestTimeout: 0s
@@ -164,3 +247,59 @@ spec:
     numRetries: 2
     retryOn:
       triggers: [connect-failure, refused-stream]
+---
+# Device tokens, topics and sends.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: messaging-limits
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: messaging
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - clientSelectors: # each caller
+            - headers: [{name: x-flyerbase-caller, type: Distinct}]
+          limit: {requests: 20, unit: Second}
+        - clientSelectors: # each address, without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {type: Distinct, value: 0.0.0.0/0}
+          limit: {requests: 20, unit: Second}
+        - clientSelectors: # all IPv6 addresses together
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+              sourceCIDR: {value: 0.0.0.0/0, invert: true}
+          limit: {requests: 20, unit: Second}
+        - clientSelectors: # all callers
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+"}]
+          limit: {requests: 200, unit: Second}
+        - clientSelectors: # everyone without a token
+            - headers: [{name: x-flyerbase-caller, type: RegularExpression, value: ".+", invert: true}]
+          limit: {requests: 100, unit: Second}
+---
+# Sign-in, token refresh and the public keys. Nobody has a verified token
+# here yet, so only the address counts; the Auth API limits each account
+# (flyerbase-auth -account-rate).
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: auth-limits
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: auth
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - clientSelectors: # each address
+            - sourceCIDR: {type: Distinct, value: 0.0.0.0/0}
+          limit: {requests: 20, unit: Second}
+        - clientSelectors: # all IPv6 addresses together
+            - sourceCIDR: {value: 0.0.0.0/0, invert: true}
+          limit: {requests: 20, unit: Second}
+        - limit: {requests: 500, unit: Second} # everyone

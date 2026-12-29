@@ -108,6 +108,11 @@ export interface GetOptions {
   source?: Source;
 }
 
+function retryAfter(res: Response): number | undefined {
+  const s = Number(res.headers.get("Retry-After") ?? NaN);
+  return s >= 0 ? s : undefined;
+}
+
 /** Options for a query. */
 export interface QueryGetOptions extends GetOptions {
   /** On a database with several shards: wait for what an earlier result's positions had. */
@@ -130,6 +135,8 @@ export class FlyerbaseError extends Error {
     message: string,
     /** On a version conflict: the document that moved, and its version in the log. */
     readonly conflictAt?: { path: string; version: number },
+    /** When throttled: how many seconds to wait, if the server said. */
+    readonly retryAfter?: number,
   ) {
     super(message);
     this.name = "FlyerbaseError";
@@ -137,6 +144,10 @@ export class FlyerbaseError extends Error {
   /** The write lost to a concurrent one, or a read in a transaction moved. */
   get conflict(): boolean {
     return this.status === 409;
+  }
+  /** Too many requests from this user or address: try again after retryAfter seconds. */
+  get throttled(): boolean {
+    return this.status === 429;
   }
 }
 
@@ -425,7 +436,7 @@ export class Flyerbase {
         }
         r = await this.send({ ...w, ifVersion });
       } catch (e) {
-        if (unreachable(e) || outcomeUnknown(e)) {
+        if (unreachable(e) || outcomeUnknown(e) || (e instanceof FlyerbaseError && e.throttled)) {
           this.scheduleRetry();
           return;
         }
@@ -770,10 +781,15 @@ export class Flyerbase {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
-    const json = text ? JSON.parse(text) : undefined;
+    let json;
+    try {
+      json = text ? JSON.parse(text) : undefined;
+    } catch (e) {
+      if (res.ok) throw e; // the gateway's own errors, such as a 429, aren't JSON
+    }
     if (!res.ok) {
       const at = typeof json?.path === "string" && typeof json?.version === "number" ? { path: json.path, version: json.version } : undefined;
-      throw new FlyerbaseError(res.status, json?.error ?? res.statusText, at);
+      throw new FlyerbaseError(res.status, json?.error ?? res.statusText, at, retryAfter(res));
     }
     return json as T;
   }
@@ -1403,6 +1419,7 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
   let backoff = 250;
   const run = async () => {
     while (!ctl.signal.aborted) {
+      let wait = 0;
       try {
         const headers = await db.headers({ Accept: "text/event-stream" });
         if (lastId) headers["Last-Event-ID"] = lastId;
@@ -1415,7 +1432,7 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
           } catch {
             // not JSON
           }
-          throw new FlyerbaseError(res.status, msg);
+          throw new FlyerbaseError(res.status, msg, undefined, retryAfter(res));
         }
         backoff = 250;
         for await (const ev of readEvents(res.body)) {
@@ -1451,13 +1468,15 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
         }
       } catch (e) {
         if (ctl.signal.aborted) return;
-        if (e instanceof FlyerbaseError && e.status >= 400 && e.status < 500) {
+        if (e instanceof FlyerbaseError && e.throttled) {
+          wait = (e.retryAfter ?? 0) * 1000;
+        } else if (e instanceof FlyerbaseError && e.status >= 400 && e.status < 500) {
           h.error?.(e);
           return; // retrying will not help
         }
       }
       if (ctl.signal.aborted) return;
-      await sleep(backoff);
+      await sleep(Math.max(backoff, wait));
       backoff = Math.min(backoff * 2, 10_000);
     }
   };

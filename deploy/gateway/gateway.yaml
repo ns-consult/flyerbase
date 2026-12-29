@@ -39,3 +39,8 @@ spec:
   timeout:
     http:
       requestReceivedTimeout: 30s
+  headers:
+    earlyRequestHeaders:
+      # Only a verified token may say who a request counts against
+      # (env/traffic.yaml).
+      remove: [x-flyerbase-caller]

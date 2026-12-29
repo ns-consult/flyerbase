@@ -47,6 +47,9 @@ auth:
   config: ""
   # Base URL agents exchange tokens at. Empty means the issuer.
   url: ""
+  # Tokens one account may get in a minute from each Auth API replica, by
+  # signing in or refreshing. More get 429 with Retry-After. 0 is no limit.
+  accountRate: 60
   # Serve DELETE /v1/users/me, so users can erase their own account
   # (docs/erasure.md). Needs archive.erasure.enabled.
   selfErasure: false

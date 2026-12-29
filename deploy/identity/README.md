@@ -33,5 +33,6 @@ kubectl -n identity create secret generic auth-signing-keys --from-file="$(date 
 ## Realm changes
 
 `demo-dev-realm.json` is imported on Keycloak's first start only; Keycloak skips
-realms that already exist. Change a running realm in the admin console
+realms that already exist, so settings added here later, such as the brute force
+detection, aren't in a realm from before. Change a running realm in the admin console
 (`https://id.flyer-base.com/admin/`), or delete the realm and restart to re-import.

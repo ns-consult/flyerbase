@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -346,6 +348,11 @@ func (s *Service) write(w http.ResponseWriter, t *Token, err error) {
 		status, code = http.StatusConflict, "uid_already_in_use"
 	case errors.Is(err, ErrHookDenied), errors.Is(err, ErrForbidden):
 		status, code = http.StatusForbidden, "access_denied"
+	}
+	var tm *TooManyError
+	if errors.As(err, &tm) {
+		status, code = http.StatusTooManyRequests, "too_many_requests"
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(tm.RetryAfter.Seconds()))))
 	}
 	msg := err.Error()
 	if status == http.StatusInternalServerError {
