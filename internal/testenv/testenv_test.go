@@ -2,8 +2,10 @@ package testenv
 
 import (
 	"fmt"
+	"net"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -61,5 +63,27 @@ func TestSchemaName(t *testing.T) {
 	}
 	if s := schemaName("Test/ä b"); !strings.HasPrefix(s, "t_testb_") {
 		t.Errorf("a schema is called %s", s)
+	}
+}
+
+// A program can listen where FreeAddr says, and no system gives that port to
+// somebody who asks for any free one: Linux begins at 32768, macOS and Windows
+// at 49152, and gVisor at 16000.
+func TestFreeAddr(t *testing.T) {
+	for range 50 {
+		addr := FreeAddr(t)
+		host, p, err := net.SplitHostPort(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if port, err := strconv.Atoi(p); err != nil || host != "127.0.0.1" || port < 1024 || port >= 16000 {
+			t.Errorf("FreeAddr is %s, want a port of 127.0.0.1 from 1024 to 15999", addr)
+		}
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Taken now, so it isn't given again.
+		defer func() { _ = l.Close() }()
 	}
 }

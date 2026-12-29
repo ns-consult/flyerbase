@@ -826,12 +826,7 @@ func TestServeSiteProgram(t *testing.T) {
 
 	// It is where it is told to be.
 	for _, host := range []string{"127.0.0.1", "localhost"} {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, port, _ := net.SplitHostPort(l.Addr().String())
-		_ = l.Close()
+		_, port, _ := net.SplitHostPort(testenv.FreeAddr(t))
 		if at, _, said = start("-addr", host+":"+port); at == "" {
 			t.Fatalf("with -addr %s:%s it ends with %s", host, port, said)
 		}

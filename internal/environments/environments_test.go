@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
+	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
 // setup runs the controller against an API server (envtest) and a real NATS
@@ -66,13 +68,13 @@ func setup(t *testing.T) (client.Client, string) {
 	}
 	create(t, c, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "nats"}})
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	addr := testenv.FreeAddr(t)
+	url := "nats://" + addr
+	_, p, _ := net.SplitHostPort(addr)
+	port, err := strconv.Atoi(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	url := "nats://" + l.Addr().String()
-	port := l.Addr().(*net.TCPAddr).Port
-	_ = l.Close()
 	accounts := &Accounts{Client: mgr.GetClient(), Namespace: "nats", URL: url, Replicas: 1, Servers: 1, Capacity: 3 << 30}
 	if err := mgr.Add(manager.RunnableFunc(accounts.Init)); err != nil {
 		t.Fatal(err)
