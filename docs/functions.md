@@ -352,7 +352,8 @@ sees `posts/p1/comments/c1`. A trigger can also list event types.
 
 `flyerbase-dispatcher -config triggers.json` reads triggers from a file and
 reloads it when it changes. The controller writes that file through the
-ConfigMap; it can also be written by hand:
+ConfigMap. [On your computer](#try-your-functions-on-your-computer), `flyerbase
+functions triggers` writes it from your Function files. It can also be written by hand:
 
 ```json
 {"triggers": [{"name": "publish-events", "stream": "FB_DEMO_DEV_DB_DEFAULT",
@@ -686,6 +687,77 @@ curl -X POST http://127.0.0.1:8090/v1/queues/thumbnails/tasks \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"id": "photo-42", "data": {"photo": "photos/42.jpg"}, "scheduleDelaySeconds": 5}'
 ```
+
+## Try your functions on your computer
+
+`flyerbase functions triggers` makes the dispatcher's list of triggers from the same
+`Function` files that a cluster gets, but with an address on your computer for each
+function. With it, the emulator and the dispatcher, a write wakes your function as it
+would on a cluster, with the same filter, tries, waits and limits.
+
+Start the emulator, in a clone of this repository, with an address for its log:
+
+```sh
+go run ./cmd/flyerbase-emulator -rules examples/quickstart/rules -types notes=Note -nats 127.0.0.1:4222
+```
+
+Start your function in another shell. This one stands in for it, and prints what it gets:
+
+```sh
+python3 -c '
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Function(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        print(self.headers["ce-type"], self.headers["ce-subject"], body, flush=True)
+        self.send_response(204); self.end_headers()
+HTTPServer(("127.0.0.1", 9000), Function).serve_forever()
+'
+```
+
+In a third shell, write its `Function` file, if you don't have one yet, make the list of
+triggers and start the dispatcher. The emulator's environment is `emulator`, and that of
+the other commands is `dev` unless you say so:
+
+```sh
+mkdir -p functions
+cat > functions/on-note.yaml <<'EOF'
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: on-note
+spec:
+  image: ghcr.io/example/on-note:v1
+  trigger:
+    document:
+      path: notes/{id}
+      events: [created]
+EOF
+go run ./cmd/flyerbase functions triggers -env emulator -url on-note=http://127.0.0.1:9000 functions/ > triggers.json
+go run ./cmd/flyerbase-dispatcher -nats nats://127.0.0.1:4222 -env emulator -config triggers.json
+```
+
+Then write a note. The function prints the event a moment later:
+
+```sh
+ALICE=$(printf '{"sub":"alice"}' | base64 | tr -d '=' | tr '/+' '_-')
+curl -X POST localhost:8090/v1/documents/notes/n1 -H "Authorization: Bearer $ALICE" \
+  -H 'Content-Type: application/json' -d '{"owner":"alice","text":"hello"}'
+```
+
+- A function gets only what happens after its trigger is there, so start the dispatcher
+  before you write. It reads `triggers.json` again when that changes.
+- Name files, which are read whatever they are called, or directories, of which every
+  `.yaml` and `.yml` file counts, also further below. What isn't a `Function` is passed over.
+- Give `-url NAME=URL` once for each function that you run. The command names every
+  function without one, or without a trigger, on standard error, and leaves it out.
+- `-project` and `-env` decide where the events come from, and the namespace in a file
+  doesn't. Take those that the emulator prints.
+- If a trigger isn't valid, two functions have one name, a `-url` names no function, or a
+  file can't be read, the command ends with an error and prints no list. A setting that a
+  `Function` doesn't have is such an error too, as with `kubectl apply`.
+- The emulator stores no files, so the dispatcher reports `stream not found` for a function
+  with a `storage` trigger. The others run.
 
 ## Metrics
 
