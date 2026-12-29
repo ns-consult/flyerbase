@@ -56,7 +56,7 @@ when others come or go meanwhile. Each page shows what is there when it is
 asked for.
 
 **You see what you may read.** A file is listed if the rules allow
-`readObject` on it, with the same question as for a download, and a folder if
+`readObject` on it with `context.listing` true (see [Rules](#rules)), and a folder if
 there is such a file anywhere below it. The answer is the same as if the others
 weren't there, but for a page that ends early: it doesn't say that something was left out, and a folder that
 isn't there looks like one with nothing for you in it, which is an empty list
@@ -243,6 +243,20 @@ in Cedar the delete is its own action, so translate such a rule into both
 delete separately. A schema without the `deleteObject` action denies every
 delete.
 Rules apply to every bucket alike for now.
+
+### A file that isn't in a listing
+
+With `readObject` the rules get `context.listing`: true if the question comes from a
+listing, and false if somebody wants that one file. Firebase's `allow get` is
+`!context.listing`, its `allow list` is `context.listing`, and its `allow read` is both,
+a rule that doesn't ask. The schema says `listing?: Bool` in the context.
+
+```cedar
+permit (principal, action == Action::"readObject", resource in Folder::"shared")
+when { context has listing && !context.listing };
+```
+
+`flyerbase storage get -recursive` saves what it finds, so it needs both the listing and the download.
 
 ## Events
 
