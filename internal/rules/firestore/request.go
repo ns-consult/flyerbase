@@ -274,7 +274,8 @@ func (m *Manifest) List(collection string, uid string) (string, map[string]any, 
 }
 
 // ListAs is List for the caller of op (UID and Token): the values the rules
-// need are worked out with their claims. op.Path is ignored.
+// need are worked out with their claims. op.Path is ignored. With op.Read,
+// what the rules read of other documents is there too, as for one document.
 func (m *Manifest) ListAs(collection string, op Op) (string, map[string]any, error) {
 	probe := strings.Trim(collection, "/") + "/\x00"
 	ti, ok := m.Resolve(probe)
@@ -291,10 +292,17 @@ func (m *Manifest) ListAs(collection string, op Op) (string, map[string]any, err
 	if m.usesMatches() {
 		ctx["matches"] = m.matchingKeys(strings.Split(probe, "/"))
 	}
-	op.Path, op.Old, op.Next = "", nil, nil
-	op.After, op.Read = nil, nil
-	if looks, _ := m.lookups(ti, params, op); len(looks) > 0 {
+	op.Path, op.Old, op.Next, op.After = "", nil, nil, nil
+	op = op.withDoubles()
+	looks, after := m.lookups(ti, params, op)
+	if len(looks) > 0 {
 		ctx["lookups"] = looks
+	}
+	if cs := m.lookupCounts(looks, params, op); len(cs) > 0 {
+		ctx["counts"] = cs
+	}
+	if len(after) > 0 {
+		ctx["after"] = after
 	}
 	if vals := m.values(ti, params, op); len(vals) > 0 {
 		ctx["values"] = vals
@@ -333,15 +341,48 @@ func (m *Manifest) ListDoc(docPath string, op Op) (string, map[string]any, error
 	}
 	params := m.Params(path)
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
-	op.Path, op.Old, op.Next = "", nil, nil
-	op.After, op.Read = nil, nil
-	if looks, _ := m.lookups(ti, params, op); len(looks) > 0 {
+	op.Path, op.Old, op.Next, op.After = "", nil, nil, nil
+	op = op.withDoubles()
+	looks, after := m.lookups(ti, params, op)
+	if len(looks) > 0 {
 		ctx["lookups"] = looks
+	}
+	if cs := m.lookupCounts(looks, params, op); len(cs) > 0 {
+		ctx["counts"] = cs
+	}
+	if len(after) > 0 {
+		ctx["after"] = after
 	}
 	if vals := m.values(ti, params, op); len(vals) > 0 {
 		ctx["values"] = vals
 	}
 	return ti.Name, ctx, nil
+}
+
+// UnknownLookups names the context entries for the documents that the rules
+// of type typ look up and that aren't in ctx, which ListAs or ListDoc made,
+// because their path depends on the document that is listed.
+func (m *Manifest) UnknownLookups(typ string, ctx map[string]any) []string {
+	params, _ := ctx["params"].(map[string]any)
+	var out []string
+	for i := range m.Types {
+		if m.Types[i].Name != typ {
+			continue
+		}
+		for _, l := range m.Lookups {
+			if !slices.Contains(m.Types[i].Lookups, l.Name) || !slices.ContainsFunc(l.Path, func(p LookupPart) bool {
+				return p.Param != "" && params[p.Param] == nil || p.Field != "" && p.Doc == "resource"
+			}) {
+				continue
+			}
+			if l.After {
+				out = append(out, "after."+l.Name)
+			} else {
+				out = append(out, "lookups."+l.Name)
+			}
+		}
+	}
+	return out
 }
 
 func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) (map[string]any, map[string]any) {

@@ -483,7 +483,11 @@ reason instead:
   is a cross-document lookup;
 - comparisons on `datetime`, `decimal` and other extension types, which documents
   store as strings whose order is not the value's order;
-- scopes on specific resources, and expressions that are not attribute tests.
+- scopes on specific resources, and expressions that are not attribute tests;
+- reading a context entry that the request names in `unknown`, such as
+  `lookups.r0`, because its value depends on the resource.
+
+Entities named in the context are loaded for a plan, as they are for a decision.
 
 The Data API leaves out a `permit` it cannot translate (that only narrows the
 results) and lists it in the reply's `omittedRules`. A `forbid` it cannot

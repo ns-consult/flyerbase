@@ -26,6 +26,15 @@ type PlanRequest struct {
 	// of, such as Collection::"posts" for a query on that collection. With
 	// them, `resource in X` scopes are decided now instead of left residual.
 	Parents []Ref `json:"parents,omitempty"`
+	// Unknown names context entries, such as "lookups.r0", whose value depends
+	// on the resource. A policy that reads one stays residual and can't become
+	// a filter. Without this the entry counts as absent, which is right only
+	// for a caller that evaluates each resource afterwards: a policy that asks
+	// whether something isn't there would hold for every resource.
+	Unknown []string `json:"unknown,omitempty"`
+	// Fitted says that the rules see no field whose value has another type
+	// than the schema's, so a filter has to ask for the type as well.
+	Fitted bool `json:"fitted,omitempty"`
 }
 
 // PlanOutcome is the overall answer of a plan.
@@ -80,10 +89,6 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 	if !slices.Contains(act.AppliesTo.Resources, types.EntityType(r.ResourceType)) {
 		return p, fmt.Errorf("%w: action %q does not apply to %s", ErrBadInput, r.Action, r.ResourceType)
 	}
-	ents, err := e.entities(ctx, rs, []Ref{r.Subject})
-	if err != nil {
-		return p, err
-	}
 	ctxMap := map[string]any{}
 	for k, v := range r.Context {
 		ctxMap[k] = v
@@ -93,6 +98,19 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 	cctx, err := toRecord(act.AppliesTo.Context, ctxMap, &refs)
 	if err != nil {
 		return p, fmt.Errorf("%w: context: %w", ErrBadInput, err)
+	}
+	// Entities named in context are loaded, as for a decision. Without them a
+	// policy would find nothing where there is something.
+	given := []Ref{r.Subject}
+	for _, uid := range refs {
+		given = append(given, Ref{Type: string(uid.Type), ID: string(uid.ID)})
+	}
+	ents, err := e.entities(ctx, rs, given)
+	if err != nil {
+		return p, err
+	}
+	for _, name := range r.Unknown {
+		cctx = withUnknown(cctx, "context", strings.Split(name, "."))
 	}
 
 	env := eval.Env{
@@ -130,7 +148,7 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 		default:
 			text := strings.TrimSpace(string(cedar.NewPolicyFromAST((*cast.Policy)(residual)).MarshalCedar()))
 			res := Residual{PolicyID: string(id), Effect: map[bool]string{true: "forbid", false: "permit"}[forbid], Cedar: text}
-			if f, err := filterOf(residual, shape); err != nil {
+			if f, err := filterOf(residual, docShape{shape, r.Fitted}); err != nil {
 				res.Untranslatable = err.Error()
 			} else {
 				res.Filter = &f
@@ -161,6 +179,22 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 		p = Plan{Outcome: PlanDenyAll, Revision: rs.Revision}
 	}
 	return p, nil
+}
+
+// withUnknown is rec with the entry at path left unknown.
+func withUnknown(rec types.Record, at string, path []string) types.Record {
+	m := rec.Map()
+	if m == nil {
+		m = types.RecordMap{}
+	}
+	at += "." + path[0]
+	if len(path) == 1 {
+		m[types.String(path[0])] = eval.Variable(types.String(at))
+		return types.NewRecord(m)
+	}
+	sub, _ := m[types.String(path[0])].(types.Record)
+	m[types.String(path[0])] = withUnknown(sub, at, path[1:])
+	return types.NewRecord(m)
 }
 
 // pinParents decides a `resource in X` scope when X is one of the known
