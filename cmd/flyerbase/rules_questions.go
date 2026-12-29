@@ -22,6 +22,7 @@ type rulesQuestion struct {
 	yes               bool   // the answer that is expected
 	who, action, what string
 	change            askedChange // what stands behind with
+	about             askedFile   // or that, about a file
 	wrong             string      // why it isn't a question, if it isn't one
 }
 
@@ -34,6 +35,7 @@ func rulesTest(args []string, stdout, stderr io.Writer) error {
 	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, rulesUsage) }
 	entities := fs.String("entities", "", "JSON array of entities ({type,id,properties,parents})")
 	names := fs.Bool("coverage", false, "name the policies that decided none of the answers")
+	owners := fs.String("owner-folders", "users", ownerFoldersUsage)
 	var least percentage
 	fs.Var(&least, "min-coverage", "fail if less than this percent of the policies decided an answer")
 	if err := fs.Parse(args); err != nil {
@@ -56,6 +58,7 @@ func rulesTest(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	asker.owners = strings.Split(*owners, ",")
 	failed, touched := 0, map[string]bool{}
 	for _, q := range questions {
 		said := q.wrong
@@ -154,7 +157,7 @@ func (a *rulesAsker) compare(q rulesQuestion) (said string, by []string) {
 	var d rules.Decision
 	err := q.change.fits(a.dir, q.action)
 	if err == nil {
-		d, err = a.ask(q.who, q.action, q.what, q.change)
+		d, err = a.ask(q.who, q.action, q.what, q.change, q.about)
 	}
 	switch {
 	case err != nil:
@@ -177,7 +180,7 @@ func rulesQuestions(file string) (questions []rulesQuestion) {
 		n++
 		text = strings.Trim(strings.TrimSuffix(text, "\r"), " \t")
 		q := rulesQuestion{line: n, text: text}
-		words, change, err := rulesWordsWith(text)
+		words, change, about, err := rulesWordsWith(text)
 		switch {
 		case err != nil:
 			q.wrong = err.Error()
@@ -188,7 +191,7 @@ func rulesQuestions(file string) (questions []rulesQuestion) {
 		case len(words) != 4:
 			q.wrong = fmt.Sprintf("not a question: it has %d words, not yes or no, WHO, ACTION and WHAT. One with a space in it goes in double quotes", len(words))
 		default:
-			q.yes, q.who, q.action, q.what, q.change = words[0] == "yes", words[1], words[2], words[3], change
+			q.yes, q.who, q.action, q.what, q.change, q.about = words[0] == "yes", words[1], words[2], words[3], change, about
 		}
 		questions = append(questions, q)
 	}
@@ -197,24 +200,43 @@ func rulesQuestions(file string) (questions []rulesQuestion) {
 
 // rulesWordsWith splits a line into its words, and reads the change that it ends
 // with if the word after a question's four is with.
-func rulesWordsWith(line string) (words []string, change askedChange, err error) {
+func rulesWordsWith(line string) (words []string, change askedChange, about askedFile, err error) {
 	rest := line
 	for len(words) < 5 {
 		word, after, ok, err := rulesWord(rest)
 		if err != nil {
-			return nil, change, err
+			return nil, change, about, err
 		}
 		if !ok {
-			return words, change, nil
+			return words, change, about, nil
 		}
 		words, rest = append(words, word), after
 	}
 	if words[4] == "with" && (words[0] == "yes" || words[0] == "no") {
-		change, err = rulesChange(words[2], rest)
-		return words[:4], change, err
+		if strings.HasPrefix(words[3], storageObject+"::") {
+			about, err = rulesFile(rest)
+		} else {
+			change, err = rulesChange(words[2], rest)
+		}
+		return words[:4], change, about, err
 	}
 	words, err = rulesWords(line)
-	return words, change, err
+	return words, change, about, err
+}
+
+// rulesFile reads what stands behind with in a question about a file.
+func rulesFile(text string) (about askedFile, err error) {
+	words, err := rulesWords(text)
+	if err != nil {
+		return about, err
+	}
+	if len(words) != 2 {
+		return about, errors.New("not a question: want the size and the type of the file after with, such as 2048 image/png")
+	}
+	if err := about.setSize(words[0]); err != nil {
+		return about, fmt.Errorf("not a question: %q is no size: %w", words[0], err)
+	}
+	return about, about.setType(words[1])
 }
 
 // rulesChange reads what stands behind with in a question about action.
