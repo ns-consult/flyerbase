@@ -20,6 +20,11 @@ nats:
   # own NATS account (ADR-0022). Needed on a cluster whose NATS has accounts.
   # Empty connects without credentials.
   nkeySecret: ""
+  tls:
+    # ConfigMap with the CA that signs the NATS servers' certificates, under
+    # key "ca.crt" (docs/encryption.md). Set, every service connects over TLS
+    # only and checks the server's certificate. Empty connects unencrypted.
+    caConfigMap: ""
   # JetStream replicas for the streams the services create.
   replicas: 3
   # Size of the JetStream file storage volume (deploy/argocd/nats.yaml), so
@@ -47,6 +52,9 @@ auth:
   config: ""
   # Base URL agents exchange tokens at. Empty means the issuer.
   url: ""
+  # Tokens one account may get in a minute from each Auth API replica, by
+  # signing in or refreshing. More get 429 with Retry-After. 0 is no limit.
+  accountRate: 60
   # Serve DELETE /v1/users/me, so users can erase their own account
   # (docs/erasure.md). Needs archive.erasure.enabled.
   selfErasure: false
@@ -63,6 +71,13 @@ postgres:
   storage: 5Gi
   # Otherwise, a Secret with the connection URI under key "uri".
   existingSecret: ""
+  tls:
+    # Connect to the database over TLS only, and check its certificate with
+    # the CA that CloudNativePG makes for it (docs/encryption.md).
+    verify: true
+    # The same for a database of your own (existingSecret): a Secret with the
+    # CA under key "ca.crt". Empty doesn't check the certificate.
+    caSecret: ""
   # Stop the database pods of an idle env and start them on the next
   # request (CloudNativePG hibernation, #184). The volumes stay; writes keep
   # landing in the commit log while it sleeps. Needs postgres.create.
@@ -75,13 +90,20 @@ postgres:
   # "standard" images have and its "minimal" ones do not, for example
   # ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm.
   imageName: ""
-  # Base backups and WAL to Cloud Storage through the Barman Cloud plugin
+  # Base backups and WAL to a bucket through the Barman Cloud plugin
   # (docs/erasure.md, "Postgres backups"). The plugin must be installed
   # next to the CloudNativePG operator.
   backup:
     enabled: false
-    # gs://{bucket}/{path}; the Cluster's name is the server name under it.
+    # gs://{bucket}/{path} or s3://{bucket}/{path}.
     destinationPath: ""
+    # The folder under it. Empty is the Cluster's name, {release}-pg. A
+    # database restored from a backup needs a new one (docs/operations.md).
+    serverName: ""
+    # For s3://. An empty endpoint is Amazon's.
+    s3:
+      endpoint: ""
+      region: ""
     # Days a backup is kept. With the bucket's soft delete it must end
     # inside the 30 day erasure window (ADR-0014): retentionDays +
     # softDeleteDays <= 30, unless allowPastErasureWindow is set.
@@ -90,10 +112,19 @@ postgres:
     allowPastErasureWindow: false
     # Six-field cron (seconds first) for the daily base backup.
     schedule: "0 0 3 * * *"
-    # Empty uses GKE workload identity: grant the Kubernetes service
-    # account {release}-pg storage access on the bucket. Otherwise a
-    # Secret with a service account key under key credentials.json.
+    # Empty uses the workload identity of GKE, or the IAM role of EKS: grant
+    # the Kubernetes service account {release}-pg access to the bucket.
+    # Otherwise a Secret: for gs:// with a service account key under key
+    # credentials.json, for s3:// with S3_ACCESS_KEY_ID and
+    # S3_SECRET_ACCESS_KEY.
     credentialsSecret: ""
+  # Start a new database from a backup instead of empty (docs/operations.md,
+  # "Restore Postgres from a backup"). Only read when the Cluster is made.
+  recovery:
+    # The backup.serverName that the lost database had.
+    serverName: ""
+    # Stop at this time, such as 2026-12-29T14:00:00Z; empty takes all there is.
+    targetTime: ""
 
 rules:
   replicas: 2
@@ -259,6 +290,10 @@ realtime:
   maxDuration: 1h
   # Recent document events kept in memory per pod for resuming listeners.
   buffer: 10000
+  # Documents one listener may hold when it asks for every match, as the
+  # Firestore endpoint does for a query without a limit. A query that matches
+  # more ends with an error. Each such listener keeps its documents in memory.
+  maxDocuments: 10000
   wsMaxListeners: 100
   # Page origins (host patterns) allowed to open a WebSocket; empty allows any.
   wsOrigins: []
@@ -292,6 +327,22 @@ archive:
   # Empty means fb-{project}-{env}-log. The bucket must exist.
   bucket: ""
   prefix: log
+  # The longest an event waits for its copy: what is lost at most if every
+  # NATS volume is (docs/operations.md, "All NATS volumes lost"). Shorter
+  # makes more, smaller files.
+  maxAge: 5m
+  # Copy the environment's other streams too: accounts, flags, hosting
+  # releases, schedules, tasks, the push registry and the erasure ledger
+  # (docs/archive.md#everything-else-in-nats).
+  state:
+    enabled: true
+    prefix: state
+    # How often to look for changes. Streams over 64 MiB are copied at most
+    # every hour.
+    every: 5m
+    # How long a copy stays once there is a newer one: all of the last
+    # hour's, then one an hour, and after a day one a day.
+    keep: 168h
   # Register each segment in an Iceberg table (SQL catalog in the projection's
   # Postgres, metadata under s3://{bucket}/iceberg), for DuckDB, Spark and Trino.
   iceberg:

@@ -31,6 +31,20 @@ default) the snapshot is the projection as it is, and writes it had not
 applied yet arrive as changes right after it. `flyerbase-firestore` asks for
 it, so a `getDoc` through the Listen stream right after a commit sees it.
 
+Add `&documents=all` to a query to follow more than a page of 1000 documents.
+The query's `limit` may then be up to `-max-documents` (10,000 by default, the
+chart's `realtime.maxDocuments`), and without a `limit` the listener has every
+match, in one consistent snapshot. Rules see such a query without a
+`context.limit`, so one that caps the size of a list refuses it. The gateway
+never leaves documents out: a query with more matches, or with more than 64 MiB
+in them when it is read, gets `400` with an error that gives the most it holds.
+If a write brings an open listener past it, the listener gets `reset`, and the
+error when it connects again. The answer has the header
+`X-Flyerbase-Documents: all`, which a gateway from before this parameter doesn't
+send. Each listener's documents stay in the gateway's memory, so ask for all of
+them only if you need them. `flyerbase-firestore` does, because a Firestore
+query without a limit has none.
+
 Every event's `id` is a log sequence. The events are:
 
 | Event | Data |
@@ -86,16 +100,6 @@ origin may connect unless `-ws-origins` lists the allowed ones: credentials are
 never cookies, so another origin gains nothing it could not do with its own
 token.
 
-## Pages at another address
-
-For listeners over `GET /v1/listen`, a browser asks the gateway whether a page at another
-address may read the stream. Name your pages' addresses with
-`-cors-origins=https://app.example.com,http://localhost:5173`, on `flyerbase-data` too if it
-serves the listeners (`-realtime`). The rules for an address are those of the
-[Data API](data-api.md#pages-at-another-address).
-
-WebSockets don't follow this flag: they keep their own `-ws-origins`.
-
 ## How a change is decided
 
 The gateway follows the database's commit log from the snapshot's `readAt`, with
@@ -116,6 +120,8 @@ which only the database orders, the gateway reads the view again from the
 projection instead.
 
 **Limit windows.** A query listener holds the query's `limit` (100 by default).
+One for every match (`documents=all` without a `limit`) has no window to keep:
+each event changes only its own document.
 A document that sorts into a full window pushes the last one out (`removed`); one
 that sorts past its end is not sent. When a document leaves a window that had
 more results behind it, the gateway reads the next documents from the

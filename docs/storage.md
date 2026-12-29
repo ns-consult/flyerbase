@@ -293,21 +293,7 @@ flyerbase storage import -project acme -env prod uploads users/
 | `-s3-public-endpoint` | the endpoint | host used in signed URLs, when callers reach the store elsewhere |
 | `-s3-bucket` | `fb-{project}-{env}` | physical bucket; logical buckets are prefixes |
 | `-create-bucket` | false | create it on start (local only) |
-| `-cors-origins` | none | pages that may call the service from a browser, see [below](#pages-at-another-address) |
 | `-issuer`, `-audience`, `-jwks`, `-trust-payload-header` | | as for the [Data API](data-api.md#configuration) |
-
-### Pages at another address
-
-`-cors-origins=https://app.example.com,http://localhost:5173` lets pages at these addresses
-upload, list, link and delete files from a browser. The rules for an address are those of
-the [Data API](data-api.md#pages-at-another-address).
-
-A signed link leads to the store and not to this service, so the flag has no say there. An
-`<img>`, a `<video>` or a plain link can use it from any page. For a page that reads the
-file with `fetch`, the store itself has to allow the page's address in its own CORS setting,
-such as the CORS configuration of an S3 bucket.
-
-### Keys
 
 Keys come from `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. Locally they are
 `fbtest` / `fbtestsecret` (`deploy/dev/seaweedfs.yaml`); CI runs the same

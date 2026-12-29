@@ -209,6 +209,68 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
     await assert.rejects(tx.check(), /commit checks the reads/);
   });
 
+  test("a conflict from check runs the transaction again", async () => {
+    const [a, b] = [alice.doc("posts/cr1"), alice.doc("posts/cr2")];
+    await a.create(post("alice", { title: "1" }));
+    const w = await b.create(post("alice", { title: "1" }));
+    await b.get({ minVersion: w.version });
+    let runs = 0;
+    let moved = 0; // a write that changes nothing would be no conflict
+    const read = (moves: number, maxAttempts?: number) => {
+      runs = 0;
+      return alice.runTransaction(
+        async (tx) => {
+          runs++;
+          const titles = [(await tx.get(a)).get("title"), (await tx.get(b)).get("title")];
+          if (runs <= moves) await b.update({ title: `moved ${++moved}` });
+          await tx.check();
+          return titles;
+        },
+        { maxAttempts },
+      );
+    };
+    assert.deepEqual(await read(1), ["1", "moved 1"]);
+    assert.equal(runs, 2);
+    await assert.rejects(read(9, 3), (e: unknown) => e instanceof FlyerbaseError && e.conflict);
+    assert.equal(runs, 3);
+    // Another error of the function still ends it, also after a conflict.
+    runs = 0;
+    await assert.rejects(
+      alice.runTransaction(async (tx) => {
+        runs++;
+        await tx.get(b);
+        await b.update({ title: "again" });
+        await tx.check().catch(() => {});
+        throw new Error("mine");
+      }),
+      /mine/,
+    );
+    assert.equal(runs, 1);
+  });
+
+  test("a strong read sees every write before it", async () => {
+    const dave = new Flyerbase({ url: emu.url, token: () => token("dave") });
+    const mine = dave.collection("posts").where("owner", "==", "dave").limit(10);
+    for (let i = 1; i <= 5; i++) {
+      await dave.doc(`posts/st${i}`).create(post("dave", { title: `${i}` }));
+      assert.equal((await dave.doc(`posts/st${i}`).get({ consistency: "strong" })).get("title"), `${i}`);
+      await dave.doc(`posts/st${i}`).update({ title: "x" });
+      const page = await mine.get({ consistency: "strong" });
+      assert.deepEqual(page.docs.map((d) => d.get("title")), Array(i).fill("x"));
+      assert.equal(page.positions, undefined);
+    }
+    await dave.doc("posts/st6").create(post("dave"));
+    assert.equal(await mine.count({ consistency: "strong" }), 6);
+    await dave.doc("posts/st1").delete();
+    const got = collector<QuerySnapshot>();
+    const stop = mine.onSnapshot((s) => got.push(s), undefined, { consistency: "strong" });
+    try {
+      assert.equal((await got.next()).size, 5);
+    } finally {
+      stop();
+    }
+  });
+
   test("document listener", async () => {
     const ref = alice.doc("posts/l1");
     const got = collector<DocumentSnapshot>();

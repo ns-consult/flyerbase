@@ -1,0 +1,23 @@
+# A daily backup of Keycloak's database to an S3 bucket outside the cluster,
+# and the Job that writes one back (README.md). Not part of ../, which works
+# without a bucket: apply it by itself.
+#
+# Needs the secret keycloak-backup: S3_ENDPOINT, S3_REGION, S3_BUCKET,
+# S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: identity
+
+resources:
+  - cronjob.yaml
+
+generatorOptions:
+  disableNameSuffixHash: true
+
+configMapGenerator:
+  - name: keycloak-backup-scripts
+    files:
+      - scripts/dump.sh
+      - scripts/put.sh
+      - scripts/get.sh
+      - scripts/restore.sh

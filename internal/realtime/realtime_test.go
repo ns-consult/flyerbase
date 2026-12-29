@@ -21,6 +21,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/ruledata"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -37,6 +38,17 @@ type fixture struct {
 
 func setup(t *testing.T) fixture {
 	t.Helper()
+	return setupWith(t, true)
+}
+
+// setupStopped is setup without a projection that runs.
+func setupStopped(t *testing.T) fixture {
+	t.Helper()
+	return setupWith(t, false)
+}
+
+func setupWith(t *testing.T, project bool) fixture {
+	t.Helper()
 	pool := testenv.Postgres(t)
 	_, js := testenv.NATS(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -50,7 +62,9 @@ func setup(t *testing.T) fixture {
 	}
 	done := make(chan struct{})
 	go func() {
-		_ = (&projection.Materializer{JS: js, Scope: scope, Store: st, Gen: 1}).Run(ctx)
+		if project {
+			_ = (&projection.Materializer{JS: js, Scope: scope, Store: st, Gen: 1}).Run(ctx)
+		}
 		close(done)
 	}()
 	rs, err := rules.LoadDir("../rules/testdata/ruleset")
@@ -58,7 +72,7 @@ func setup(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	eng := rules.New(rs)
-	eng.Loader = projection.RulesLoader{Store: st, Collections: map[string]string{"Post": "posts"}}
+	eng.Loader = ruledata.Loader{Log: l, Collections: map[string]string{"Post": "posts"}}
 	users := &fakeUsers{m: map[string]caller.LiveUser{}, subs: map[int]func(string){}}
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: map[string]string{"posts": "Post"},
 		Source: "//flyerbase/test", TrustPayloadHeader: true, AllowUnindexed: true, Live: users}

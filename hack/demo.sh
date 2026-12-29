@@ -80,9 +80,11 @@ echo "extractor $EXTRACTOR_REV, checker $CHECKER_REV, issuer $SA_ISSUER"
 
 MODEL=$DEMO/models/vision.yaml
 EXTRA=()
+# hack/e2e.sh made the ConfigMap.
+[ "${NATS_TLS:-}" != 1 ] || EXTRA+=(--set nats.tls.caConfigMap=nats-ca)
 if [ "${DEMO_MODEL:-stub}" = live ]; then
   MODEL=$ROOT/examples/flyer-triage/models/vision.yaml
-  EXTRA=(--set "modelgw.credentialsSecret=${DEMO_MODEL_SECRET:?set DEMO_MODEL_SECRET to a Secret with provider keys}")
+  EXTRA+=(--set "modelgw.credentialsSecret=${DEMO_MODEL_SECRET:?set DEMO_MODEL_SECRET to a Secret with provider keys}")
 fi
 
 say "install the demo on top of the e2e release"

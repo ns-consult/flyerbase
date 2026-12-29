@@ -16,6 +16,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 	"github.com/ns-consult/flyerbase/internal/openapi/openapitest"
 	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/ruledata"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -65,7 +66,7 @@ func dataStack(t *testing.T) stack {
 		t.Fatal(err)
 	}
 	eng := rules.New(rs)
-	eng.Loader = projection.RulesLoader{Store: st, Collections: Collections}
+	eng.Loader = ruledata.Loader{Log: l, Collections: Collections}
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: Types,
 		Source: "//flyerbase/projects/demo/envs/dev/databases/default", TrustPayloadHeader: true,
 		Domain: map[string]dataapi.DomainEvents{"approvals": dataapi.ApprovalEvents}}

@@ -116,6 +116,14 @@ events, which name documents and who asked. Only the `completed` record
 stays, so the ledger holds no personal data past the 30 days, and
 `erase status` still answers with `completed`.
 
+### The copies of accounts and other streams
+
+The archiver copies accounts, sessions, devices and the other streams to the
+archive bucket ([what is copied](archive.md#everything-else-in-nats)). It
+doesn't edit those copies. The next one, minutes after the erasure, is
+without the erased data, and the older ones are deleted after
+`archive.state.keep`, 7 days. Keep that well under 30 days.
+
 ### After restoring a backup
 
 A backup taken before an erasure brings the erased data back. After
@@ -132,12 +140,13 @@ backups for less than that.
 
 ### Postgres backups
 
-`postgres.backup.enabled` backs the projection database up to Cloud
-Storage with the [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/):
-WAL continuously and a base backup every day (`schedule`). On GKE Argo CD
-installs the plugin next to the operator (`deploy/argocd/barman-cloud.yaml`);
-elsewhere install the `plugin-barman-cloud` chart in the operator's
-namespace first. It needs cert-manager.
+`postgres.backup.enabled` backs the projection database up to a bucket with
+the [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/):
+WAL continuously, a base backup at once and then every day (`schedule`). On
+GKE Argo CD installs the plugin next to the operator
+(`deploy/argocd/barman-cloud.yaml`); elsewhere install the
+`plugin-barman-cloud` chart in the operator's namespace first. It needs
+cert-manager. Turning backups on restarts the database once.
 
 ```yaml
 postgres:
@@ -146,25 +155,58 @@ postgres:
     destinationPath: gs://acme-backups/prod
 ```
 
-Backups and their WAL are kept for `retentionDays` (21). Cloud Storage
-keeps deleted objects for `softDeleteDays` (7, the bucket default) more, so
-a backup is gone 28 days after it was taken, inside the 30 day window. The
-chart refuses a longer retention unless `allowPastErasureWindow` is set,
-and then old backups can hold erased data past the window. On GKE, grant
-the Kubernetes service account `{release}-pg` object access on the bucket;
-elsewhere set `credentialsSecret` to a Secret with a service account key
-under `credentials.json`.
+On GKE, grant the Kubernetes service account `{release}-pg` object access on
+the bucket; elsewhere set `credentialsSecret` to a Secret with a service
+account key under `credentials.json`. For Amazon S3, or a store that speaks
+its protocol:
 
-To restore, the runbook is:
+```yaml
+postgres:
+  backup:
+    enabled: true
+    destinationPath: s3://acme-backups/prod
+    s3:
+      endpoint: https://s3.example.com   # empty for Amazon
+      region: eu-west-1
+    # With S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY. Empty uses the IAM role
+    # of the service account {release}-pg.
+    credentialsSecret: acme-backup-keys
+```
 
-1. Create a new Cluster that bootstraps from the backup (`bootstrap.recovery`
-   with an `externalClusters` entry for the plugin, `serverName` the old
-   Cluster's name), with a recovery target time if needed. Note the time T
-   of the backup or target.
-2. Point `postgres.existingSecret` at the new Cluster's app Secret, or
-   rename it into place, and let the materializer catch up from the log.
-3. Run `flyerbase erase reapply` with T, as above, so every erasure since
-   T is applied to the restored rows again.
+The runbook for a restore is in
+[operations](operations.md#restore-postgres-from-a-backup), and CI runs it.
+[Alerts](observability.md#alerts) fire when a backup fails or is late.
+
+**Retention.** Backups and their WAL are kept for `retentionDays` (21). Cloud
+Storage keeps deleted objects for `softDeleteDays` (7, the bucket default)
+more, so a backup is gone 28 days after it was taken, inside the 30 day
+window. For S3 set `softDeleteDays` to how long the bucket keeps old versions
+of an object, 0 without versioning.
+
+The chart refuses a longer retention unless `allowPastErasureWindow` is set.
+What that means: a person who was erased is still in the older backups until
+those end, so "deleted within 30 days" is no longer true, and whoever restores
+one brings the person back until `flyerbase erase reapply` has run. That
+command knows the details of requests for 30 days only. For an older backup
+you need your own list of who was erased since. If you must keep backups
+longer, say so in your privacy notice, and keep them where few can read them.
+
+**A record of backup runs**, for an audit. Each run is a `Backup` object with
+its start, end and result:
+
+```sh
+kubectl -n fb-acme-prod get backups.postgresql.cnpg.io -o json |
+  jq -c '.items[] | {name: .metadata.name, phase: .status.phase, startedAt: .status.startedAt, stoppedAt: .status.stoppedAt, error: .status.error}'
+```
+
+These objects are no archive: they can go when their backup ends, and do go with the
+environment. Run the command every day and keep its output outside the
+cluster, best in a bucket with a retention lock. It names no person, so the
+erasure window doesn't apply to it. Prometheus has the same as
+`barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`, for as long
+as it keeps its data. As evidence of a restore keep the log of the `upgrade`
+job, or better, of the runbook run once a year on a copy of your own
+environment: it prints how long the restore took.
 
 ## Erasing a user: the personal data map
 

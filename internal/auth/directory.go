@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,8 +24,8 @@ type User struct {
 	Anonymous bool           `json:"anonymous"`
 	Providers []ProviderLink `json:"providers,omitempty"`
 	Email     string         `json:"email,omitempty"`
-	// EmailVerified and DisplayName come from an import (Firebase's
-	// emailVerified and displayName).
+	// EmailVerified (Email is known to be theirs) and DisplayName come
+	// from an import or an identity provider (see learn).
 	EmailVerified bool           `json:"emailVerified,omitempty"`
 	DisplayName   string         `json:"displayName,omitempty"`
 	Roles         []string       `json:"roles,omitempty"`
@@ -220,6 +221,45 @@ func (d *Directory) Link(ctx context.Context, uid string, l ProviderLink, email 
 		u.Email = email
 	}
 	return u, d.put(ctx, event.UserLinked, u, seq, by)
+}
+
+// learn adds what an identity provider says of the user to what is known:
+// an address and a name if there is none yet, and that the address is
+// theirs. It takes nothing back, as another provider may have said it. It
+// reports whether anything is new.
+func (u *User) learn(c *UpstreamClaims) bool {
+	email, verified, name := u.Email, u.EmailVerified, u.DisplayName
+	if u.Email == "" {
+		u.Email = c.Email
+	}
+	// What the provider says is about its own address for them.
+	if u.Email != "" && c.EmailVerified && strings.EqualFold(u.Email, c.Email) {
+		u.EmailVerified = true
+	}
+	if u.DisplayName == "" {
+		u.DisplayName = c.Name
+	}
+	return u.Email != email || u.EmailVerified != verified || u.DisplayName != name
+}
+
+// Learn stores what learn adds to user u, and returns the user as stored.
+func (d *Directory) Learn(ctx context.Context, u *User, c *UpstreamClaims, by event.Origin) (*User, error) {
+	if probe := *u; !probe.learn(c) {
+		return u, nil
+	}
+	for range 5 {
+		cur, seq, err := d.get(ctx, u.UID)
+		if err != nil {
+			return nil, err
+		}
+		if !cur.learn(c) {
+			return cur, nil
+		}
+		if err := d.put(ctx, event.UserUpdated, cur, seq, by); !errors.Is(err, errConcurrent) {
+			return cur, err
+		}
+	}
+	return nil, fmt.Errorf("%w of user %s, retry", errConcurrent, u.UID)
 }
 
 // SetClaims stores roles and custom claims returned by a blocking hook.

@@ -79,6 +79,18 @@ async function main() {
   });
   check("onSnapshot query, local then confirmed", seen.some((e) => e.pending), JSON.stringify(seen));
 
+  // Every match past a page of 1000, and an error in the callback for more than a listener holds.
+  const many = collection(db, "rooms", `${run}-many`, "messages");
+  for (let i = 0; i < 1500; i += 500) {
+    const b = writeBatch(db);
+    for (let n = i; n < i + 500; n++) b.set(doc(many, `m${n}`), { n });
+    await b.commit();
+  }
+  const size = await new Promise((resolve, reject) => onSnapshot(many, { includeMetadataChanges: true }, (s) => s.metadata.fromCache || resolve(s.size), reject));
+  check("onSnapshot without a limit gives every match", size === 1500, size);
+  const refused = await new Promise((resolve) => onSnapshot(query(many, limit(10001)), () => {}, resolve));
+  check("onSnapshot over the cap ends with an error", /10000/.test(refused.message), refused.message);
+
   // A change made by someone else (here: a second write through REST) reaches the listener.
   const remote = [];
   await new Promise((resolve, reject) => {

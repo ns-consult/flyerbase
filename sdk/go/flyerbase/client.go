@@ -223,6 +223,14 @@ func MinVersion(v int64) ReadOption {
 	return func(q url.Values) { q.Set("minVersion", strconv.FormatInt(v, 10)) }
 }
 
+// Strong makes the read see every write that was committed before it, by
+// whoever and through any server, at the cost of a question to the log.
+func Strong() ReadOption {
+	return func(q url.Values) { q.Set("consistency", consistencyStrong) }
+}
+
+const consistencyStrong = "strong"
+
 // Get reads the document. A missing document is not an error: the
 // snapshot has Exists false.
 func (d DocumentRef) Get(ctx context.Context, opts ...ReadOption) (*Snapshot, error) {

@@ -63,6 +63,10 @@ type Job struct {
 	// Every is how old the branch's last build may get while the main branch moves
 	// on and nothing else is new.
 	Every time.Duration
+	// Newest builds the branch on the newest commit of the main branch that the CI passed
+	// on, also when that isn't due and when the CI is still on an older one: a person asks
+	// for that once, such as when what the CI fails on is mended on the main branch.
+	Newest bool
 	// Say gets each thing that a run did or waits for, in a sentence.
 	Say func(line string)
 	// Now is the clock.

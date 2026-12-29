@@ -81,18 +81,16 @@ spec:
             {{- end }}
             {{- include "fb.sharesArg" . | trim | nindent 12 }}
             {{- with .Values.data.types }}
-            # Rules read related documents (an approval's event) from the projection.
-            - -pg=$(PG_URI)
+            # Rules read related documents (an approval's event) from the commit log.
+            - -project={{ $root.Values.project }}
+            - -env={{ $root.Values.env }}
+            - -database={{ $root.Values.database }}
+            {{- if gt (int $root.Values.data.shards) 1 }}
+            - -shards={{ $root.Values.data.shards }}
+            {{- end }}
             - -entities={{ range $i, $k := keys . | sortAlpha }}{{ if $i }},{{ end }}{{ index $.Values.data.types $k }}={{ $k }}{{ end }}
             {{- end }}
           env:
-            {{- if .Values.data.types }}
-            - name: PG_URI
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "fb.pgSecret" . }}
-                  key: uri
-            {{- end }}
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-rules") .) | trim | nindent 12 }}
             {{- include "fb.natsEnv" . | trim | nindent 12 }}
           ports:

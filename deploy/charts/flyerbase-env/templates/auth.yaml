@@ -60,6 +60,7 @@ spec:
             {{- if .Values.auth.config }}
             - -config=/config/auth-config.json
             {{- end }}
+            - -account-rate={{ int .Values.auth.accountRate }}
             {{- if .Values.auth.selfErasure }}
             {{- if not .Values.archive.erasure.enabled }}
             {{- fail "auth.selfErasure needs archive.erasure.enabled: nothing else carries the requests out" }}

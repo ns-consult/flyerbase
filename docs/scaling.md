@@ -96,7 +96,9 @@ What works today with more than one shard:
 sharing `-limit` between them; start the slice with `-from-time`, since each
 shard has its own sequence. A query's `minVersion` waits on
 one shard only; a session that writes to several shards and then queries
-should pass the version of the write it needs to see.
+should pass the version of the write it needs to see, or ask with
+`consistency=strong`. The next page of a query takes the `positions` of the
+one before it as `minPositions` ([Queries](data-api.md#queries)).
 
 ## What sharding would change
 

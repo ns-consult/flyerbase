@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -22,12 +21,12 @@ import (
 	identity "github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
-	"github.com/ns-consult/flyerbase/internal/cors"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
+	"github.com/ns-consult/flyerbase/internal/pgconnect"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -67,18 +66,14 @@ func run() error {
 	heartbeat := flag.Duration("heartbeat", 15*time.Second, "sync event interval on idle listeners")
 	maxDuration := flag.Duration("max-duration", time.Hour, "close SSE listeners after this long so clients reconnect with a fresh token")
 	origins := flag.String("ws-origins", "", "comma-separated page origins (host patterns) allowed to open a WebSocket; empty allows any")
+	maxDocuments := flag.Int("max-documents", 10000, "documents a listener with documents=all may hold in memory; past it the listener ends with an error")
 	maxTargets := flag.Int("ws-max-listeners", 100, "listeners per WebSocket connection")
 	buffer := flag.Int("buffer", 10000, "recent document events kept in memory for listeners")
 	shards := flag.Int("shards", 1, "commit log shards of the database (ADR-0013), as for flyerbase-data; above 1 only document listeners work yet")
-	corsList := flag.String("cors-origins", "", cors.Usage)
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
-	}
-	corsOrigins, err := cors.Parse(*corsList)
-	if err != nil {
-		return err
 	}
 	if err := firebase.Check(*issuer); err != nil {
 		return err
@@ -118,7 +113,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	pool, err := pgxpool.New(ctx, *pgURL)
+	pool, err := pgconnect.New(ctx, *pgURL)
 	if err != nil {
 		return fmt.Errorf("postgres: %w", err)
 	}
@@ -147,7 +142,7 @@ func run() error {
 			return fmt.Errorf("-shares: %w", err)
 		}
 	}
-	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: *heartbeat, MaxDuration: *maxDuration, MaxTargets: *maxTargets, Buffer: *buffer}
+	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: *heartbeat, MaxDuration: *maxDuration, MaxTargets: *maxTargets, Buffer: *buffer, MaxDocuments: *maxDocuments}
 	defer gw.Close()
 	if *liveRoles {
 		w := liveauth.Start(ctx, js, *project, *env, 10*time.Second)
@@ -164,12 +159,7 @@ func run() error {
 		}
 		h = hibernate.Middleware(&hibernate.Tracker{KV: kv}, h)
 	}
-	pages := cors.Rule{
-		Origins: corsOrigins,
-		Methods: []string{"GET"},
-		Headers: []string{"Authorization", "Last-Event-ID", authn.AppCheckHeader},
-	}
-	srv := &http.Server{Addr: *addr, Handler: pages.Handler(telemetry.WithMetrics(h)), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(h), ReadHeaderTimeout: 5 * time.Second}
 	srv.RegisterOnShutdown(gw.End)
 	slog.Info("listening", "addr", *addr, "stream", scope.Stream())
 	defer cancel() // first of the defers, so that nothing holds up the others

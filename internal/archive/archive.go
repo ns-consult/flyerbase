@@ -158,7 +158,7 @@ type Archiver struct {
 	Store  Store
 	Prefix string
 	// A segment is cut at MaxRecords events (default 10000) or when its
-	// oldest event has waited MaxAge (default 5 min), whichever is first.
+	// oldest event was stored MaxAge ago (default 5 min), whichever is first.
 	MaxRecords int
 	MaxAge     time.Duration
 	Logger     *slog.Logger
@@ -172,6 +172,8 @@ type Archiver struct {
 	// sharded database (ADR-0013). Run one archiver per shard; each
 	// shard's segments are keyed by its own stream name.
 	Shard subject.Shard
+
+	fresh freshness
 }
 
 // Stream is the stream this archiver copies.
@@ -187,6 +189,11 @@ func (a *Archiver) Stream() string {
 type Registrar interface {
 	Register(ctx context.Context, keys []string) (int, error)
 }
+
+// ErrBehindArchive means the stream ends before the archive does: it was
+// lost and made again, and has to be restored (Restore) before anything
+// writes to it.
+var ErrBehindArchive = errors.New("the commit log is behind its archive; restore it (flyerbase log restore)")
 
 var archived, _ = otel.Meter("github.com/ns-consult/flyerbase/archive").
 	Int64Gauge("flyerbase.archive.archived_sequence", metric.WithDescription("Highest commit log sequence in the archive"))
@@ -210,6 +217,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 		return fmt.Errorf("list archive: %w", err)
 	}
 	hw := HighWater(segs)
+	a.fresh.reached(hw)
 	if a.Table != nil && len(segs) > 0 {
 		keys := make([]string, len(segs))
 		for i, sg := range segs {
@@ -231,10 +239,16 @@ func (a *Archiver) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if info.State.LastSeq < hw || info.Config.Metadata[restoreKey] != "" {
+		// Not this archive's stream any more: the volumes were lost, and
+		// new events would take the sequences of archived ones.
+		return fmt.Errorf("%w: %s ends at %d, the archive at %d", ErrBehindArchive, stream, info.State.LastSeq, hw)
+	}
 	if first := info.State.FirstSeq; hw+1 < first && info.State.Msgs > 0 {
 		log.Error("archive: the stream no longer holds events that were never archived",
 			"stream", stream, "archived", hw, "streamFirst", first)
 		hw = first - 1
+		a.fresh.reached(hw)
 	}
 	cons, err := a.JS.OrderedConsumer(ctx, stream, jetstream.OrderedConsumerConfig{
 		DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
@@ -257,6 +271,16 @@ func (a *Archiver) Run(ctx context.Context) error {
 	attrs := metric.WithAttributes(attribute.String("stream", stream))
 	archived.Record(ctx, int64(hw), attrs)
 
+	var pos positionsWriter
+	savePositions := func() {
+		if err := pos.save(ctx, a.Store, a.Prefix, s); err != nil && ctx.Err() == nil {
+			log.Warn("archive: saving the consumers' positions failed", "stream", stream, "err", err)
+		}
+	}
+	savePositions()
+	every := time.NewTicker(min(maxAge, time.Minute))
+	defer every.Stop()
+
 	var buf []Record
 	var timer <-chan time.Time
 	flush := func() error {
@@ -268,6 +292,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 			return err
 		}
 		archived.Record(ctx, int64(seg.Last), attrs)
+		a.fresh.reached(seg.Last)
 		if a.Table != nil {
 			// A failure here restarts the archiver, which registers the
 			// segment at start.
@@ -285,6 +310,8 @@ func (a *Archiver) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-every.C:
+			savePositions()
 		case <-timer:
 			if err := flush(); err != nil {
 				return err
@@ -299,7 +326,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 				log.Warn("archive: event is not a CloudEvent; archiving it raw", "seq", md.Sequence.Stream, "err", err)
 			}
 			if len(buf) == 0 {
-				timer = time.After(maxAge)
+				timer = time.After(waitFor(maxAge, time.Since(md.Timestamp)))
 			}
 			buf = append(buf, rec)
 			if len(buf) >= maxRecs {
@@ -309,6 +336,14 @@ func (a *Archiver) Run(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// waitFor is how long an event that was stored age ago may still wait for its
+// segment. An archiver that starts again finds events that waited for the
+// one before it: they get only a moment, for the rest of them to arrive. A
+// full wait each time would put the copy off for as long as pods come and go.
+func waitFor(maxAge, age time.Duration) time.Duration {
+	return min(maxAge, max(maxAge-age, time.Second))
 }
 
 func toRecord(subj string, data []byte, seq uint64) (Record, error) {
@@ -333,6 +368,13 @@ func mustJSON(v any) []byte {
 }
 
 func (a *Archiver) write(ctx context.Context, recs []Record) (Segment, error) {
+	first, last := uint64(recs[0].Seq), uint64(recs[len(recs)-1].Seq)
+	return writeSegment(ctx, a.Store, a.Prefix, a.Stream(), first, last, recs)
+}
+
+// writeSegment stores recs as the segment of the range first to last. With
+// no records it says that the range holds nothing.
+func writeSegment(ctx context.Context, st Store, prefix, stream string, first, last uint64, recs []Record) (Segment, error) {
 	var b bytes.Buffer
 	w := parquet.NewGenericWriter[Record](&b, parquet.Compression(&parquet.Zstd))
 	if _, err := w.Write(recs); err != nil {
@@ -341,13 +383,12 @@ func (a *Archiver) write(ctx context.Context, recs []Record) (Segment, error) {
 	if err := w.Close(); err != nil {
 		return Segment{}, err
 	}
-	first, last := uint64(recs[0].Seq), uint64(recs[len(recs)-1].Seq)
-	day := recs[0].Time
-	if day.IsZero() {
-		day = time.Now()
+	day := time.Now()
+	if len(recs) > 0 && !recs[0].Time.IsZero() {
+		day = recs[0].Time
 	}
-	key := segmentKey(a.Prefix, a.Stream(), first, last, day)
-	if err := a.Store.Put(ctx, key, bytes.NewReader(b.Bytes()), int64(b.Len()), "application/vnd.apache.parquet"); err != nil {
+	key := segmentKey(prefix, stream, first, last, day)
+	if err := st.Put(ctx, key, bytes.NewReader(b.Bytes()), int64(b.Len()), "application/vnd.apache.parquet"); err != nil {
 		return Segment{}, fmt.Errorf("put %s: %w", key, err)
 	}
 	return Segment{Key: key, First: first, Last: last}, nil
@@ -363,13 +404,24 @@ func ReadFrom(ctx context.Context, st Store, prefix, stream string, from uint64,
 	if err != nil {
 		return err
 	}
+	return readSegments(ctx, st, segs, from, func(next, first uint64) error {
+		return fmt.Errorf("archive has a gap: next sequence %d, segment starts at %d", next, first)
+	}, fn)
+}
+
+// readSegments is ReadFrom over segs. gap is told of sequences that no
+// segment covers, and ends the read by returning an error.
+func readSegments(ctx context.Context, st Store, segs []Segment, from uint64, gap func(next, first uint64) error, fn func(Record) error) error {
 	next := from
 	for _, s := range segs {
 		if s.Last < next {
 			continue
 		}
 		if s.First > next {
-			return fmt.Errorf("archive has a gap: next sequence %d, segment starts at %d", next, s.First)
+			if err := gap(next, s.First); err != nil {
+				return err
+			}
+			next = s.First
 		}
 		raw, err := st.Get(ctx, s.Key)
 		if err != nil {
@@ -391,6 +443,9 @@ func ReadFrom(ctx context.Context, st Store, prefix, stream string, from uint64,
 			}
 			next = uint64(r.Seq) + 1
 		}
+		// An erasure can have taken the segment's last events: its range
+		// still counts as read.
+		next = max(next, s.Last+1)
 	}
 	return nil
 }

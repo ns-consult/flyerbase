@@ -19,9 +19,11 @@ single-pod `flyerbase-archiver` Deployment when `archive.enabled` is set.
 | `-s3-endpoint` | `http://seaweedfs-s3:8333` | Any S3-compatible store: SeaweedFS locally, Cloud Storage on GKE ([ADR-0007](adr/0007-object-store.md)). |
 | `-s3-bucket` | `fb-{project}-{env}-log` | The archive bucket. Keep it apart from user files. |
 | `-archive-prefix` | `log` | Key prefix inside the bucket. |
+| `-archive-max-age` | `5m` | The longest an event waits for its copy (chart `archive.maxAge`). |
 | `-iceberg` | off | Also register each segment in an Iceberg table (below). |
 
-A segment is cut every 10,000 events or 5 minutes, whichever comes first. The
+A segment is cut every 10,000 events or 5 minutes, whichever comes first. What
+hasn't been copied is what a loss of every NATS volume takes with it. The
 gauge `flyerbase.archive.archived_sequence` is the highest archived sequence;
 alert when it falls behind the stream's last sequence.
 
@@ -32,6 +34,61 @@ update return 404, turns a set into a create and lets a create through over a
 live document. If the stream drops events before they are archived, the archiver
 logs an error and continues from the stream's first event, and the archive has a
 gap.
+
+**Restoring.** `flyerbase log restore` writes the log back from the archive,
+each event at its old sequence ([runbook](operations.md#all-nats-volumes-lost)).
+For it the archiver also keeps `consumers.json` beside the segments: where
+each function trigger stood, saved at most every minute. An archiver whose
+stream ends before its archive does stops with an error, so a new, empty
+stream never mixes with the old one's events.
+
+## Everything else in NATS
+
+With `archive.state.enabled` (on by default with the archive) the archiver
+also copies the environment's other streams to the same bucket, under
+`state/`: accounts, flags, hosting releases, schedules, tasks and the rest of
+the table below. It looks every 5 minutes (`archive.state.every`) and copies
+each stream that has changed, whole, as JetStream's own snapshot. A stream
+over 64 MiB is copied at most every hour. Older copies are thinned out: every
+one of the last hour stays, then one an hour, and after a day one a day for
+seven days (`archive.state.keep`). `flyerbase state list` shows the newest of
+each stream, and `flyerbase state restore` writes them back
+([runbook](operations.md#all-nats-volumes-lost)).
+
+A copy also has each function trigger's place in the stream. With several NATS
+servers that place can be a moment behind the events, so after a restore a
+trigger may get the last few a second time, with the same event ID.
+
+The bucket then holds account data: emails, names, roles, and tasks'
+payloads. Give it no more readers than NATS has.
+
+The gauge `flyerbase.state_backup.age` says for each `stream` how many
+seconds ago its copy last had all there was. An
+[alert](observability.md#alerts) fires when it passes two hours. A stream that suddenly ends before its copy does
+is not copied, and an error in the log says so: that is what a loss looks
+like, and the copy is what brings it back.
+
+**What is copied, and what isn't:**
+
+| Where | What | After a loss of every NATS volume |
+|---|---|---|
+| `DB_*` streams | Documents: the commit logs | Backed up by the archive: `flyerbase log restore` |
+| `AUTH` | Accounts, linked identities, roles, disabled accounts, sign-outs | Backed up |
+| `CONFIG` | Flag sets and their history | Backed up |
+| `HOSTING` | Which release each channel shows. The files are in the storage bucket | Backed up |
+| `STORAGE` | Files' metadata and history. The files are in the storage bucket | Backed up |
+| `SCHEDULES` | Schedules and what they fired | Backed up; the dispatcher also makes schedules again from its configuration |
+| `TASKS`, `TASKIDS` | Tasks waiting and planned, and the IDs taken | Backed up; a task finished since the copy runs again |
+| `MESSAGING`, `MESSAGES` | Devices, topics, push messages and receipts | Backed up |
+| `ERASURE` | Requests for erasure | Backed up |
+| `AGENTS` | Agents' sessions and model usage (30 days) | Backed up |
+| Any other stream of the environment | Such as approvals, deployments and relationships | Backed up |
+| `ROLLOUTS`, `SWARMRUNS` buckets | Rollouts and swarm runs | Backed up |
+| `DLQ` | Failed deliveries (14 days) | Lost. Look at them, and send them again, before you replace NATS if you still can |
+| `budgets`, `HIBERNATE` and Firestore transaction buckets | Token budgets' counters, the database's last use, transactions in progress | Disposable: they start again from zero |
+| Postgres | Projections: documents, indexes, vectors | Rebuilt from the commit log, or [restored](operations.md#restore-postgres-from-a-backup) |
+| Object storage | Users' files, hosted files, this archive | Not copied by Flyerbase: use your provider's replication or versioning ([erasure](erasure.md) limits how long old versions may stay) |
+| Keycloak's database | People's passwords and links to Google and others, the realm and its signing keys | Not in NATS, so not touched. Its own [daily backup](operations.md#the-identity-providers-database-lost) has to be switched on |
 
 ## Compaction
 

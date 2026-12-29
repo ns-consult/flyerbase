@@ -259,7 +259,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 				fail(m.ID, fmt.Errorf("%w: at most %d listeners per connection", dataapi.ErrBadInput, maxTargets))
 				continue
 			}
-			l, err := newListener(g, cur, m.Doc, string(m.Query))
+			l, err := newListener(g, cur, m.Doc, string(m.Query), "")
 			if err != nil {
 				fail(m.ID, err)
 				continue

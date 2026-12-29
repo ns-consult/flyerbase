@@ -1,0 +1,116 @@
+# Tests of the alerts about backups: hack/check-alerts.sh.
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+
+tests:
+  - name: everything is copied in time
+    interval: 1m
+    input_series:
+      - series: flyerbase_archive_age_seconds{namespace="fb-a", stream="FB_A"}
+        values: 0+4x75 300x1500
+      - series: flyerbase_state_backup_age_seconds{namespace="fb-a", stream="FB_A_AUTH"}
+        values: 3600x1600
+      - series: barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="fb-a", postgres="a-pg", pod="a-pg-1"}
+        values: 60x1600
+      - series: barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="fb-a", postgres="a-pg", pod="a-pg-1"}
+        values: 0x1600
+      - series: cnpg_pg_stat_archiver_last_archived_time{namespace="fb-a", postgres="a-pg", pod="a-pg-1"}
+        values: 60x1600
+      - series: cnpg_pg_stat_archiver_last_failed_time{namespace="fb-a", postgres="a-pg", pod="a-pg-1"}
+        values: -1x1600
+    alert_rule_test:
+      - {eval_time: 25h, alertname: FlyerbaseArchiveStale}
+      - {eval_time: 25h, alertname: FlyerbaseStateBackupStale}
+      - {eval_time: 25h, alertname: FlyerbaseBackupUnreported}
+      - {eval_time: 25h, alertname: FlyerbasePostgresBackupFailed}
+      - {eval_time: 25h, alertname: FlyerbasePostgresBackupStale}
+      - {eval_time: 25h, alertname: FlyerbasePostgresWALArchiveFailing}
+
+  - name: each copy stops in one environment, and not in the other
+    interval: 1m
+    input_series:
+      - series: flyerbase_archive_age_seconds{namespace="fb-a", stream="FB_A"}
+        values: 0+60x60
+      - series: flyerbase_archive_age_seconds{namespace="fb-b", stream="FB_B"}
+        values: 10x60
+      - series: flyerbase_state_backup_age_seconds{namespace="fb-a", stream="FB_A_AUTH"}
+        values: 7100+60x60
+      - series: flyerbase_state_backup_age_seconds{namespace="fb-b", stream="FB_B_AUTH"}
+        values: 10x60
+    alert_rule_test:
+      - {eval_time: 30m, alertname: FlyerbaseArchiveStale}
+      - eval_time: 40m
+        alertname: FlyerbaseArchiveStale
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: fb-a, stream: FB_A}
+            exp_annotations:
+              summary: The archive of FB_A is 40m 0s behind
+              description: If every NATS volume were lost now, the writes since then would be too (docs/operations.md, "A backup is late or fails").
+      - eval_time: 10m
+        alertname: FlyerbaseStateBackupStale
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: fb-a, stream: FB_A_AUTH}
+            exp_annotations:
+              summary: The copy of FB_A_AUTH is 2h 8m 20s old and the stream has changed
+              description: See docs/operations.md, "A backup is late or fails".
+
+  - name: the archiver is gone
+    interval: 1m
+    input_series:
+      - series: flyerbase_archive_age_seconds{namespace="fb-a", stream="FB_A", pod="one"}
+        values: 10x10 stale
+      - series: flyerbase_archive_age_seconds{namespace="fb-b", stream="FB_B", pod="one"}
+        values: 10x10 stale
+      # A new pod takes over.
+      - series: flyerbase_archive_age_seconds{namespace="fb-b", stream="FB_B", pod="two"}
+        values: _x12 10x2000
+    alert_rule_test:
+      - {eval_time: 30m, alertname: FlyerbaseBackupUnreported}
+      - eval_time: 45m
+        alertname: FlyerbaseBackupUnreported
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: fb-a, stream: FB_A}
+            exp_annotations:
+              summary: Nothing reports on the copies of FB_A any more
+              description: See docs/operations.md, "A backup is late or fails".
+      - {eval_time: 25h, alertname: FlyerbaseBackupUnreported}
+
+  - name: Postgres
+    interval: 1m
+    input_series:
+      # Has had one backup, and then a failed one.
+      - series: barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="fb-a", postgres="a-pg", pod="a-pg-1"}
+        values: 60x1800
+      - series: barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="fb-a", postgres="a-pg", pod="a-pg-1"}
+        values: 0x10 600x1800
+      # The primary's WAL doesn't get out. A replica doesn't report.
+      - series: cnpg_pg_stat_archiver_last_archived_time{namespace="fb-a", postgres="a-pg", pod="a-pg-1"}
+        values: 60x1800
+      - series: cnpg_pg_stat_archiver_last_failed_time{namespace="fb-a", postgres="a-pg", pod="a-pg-1"}
+        values: -1x10 600x1800
+    alert_rule_test:
+      - {eval_time: 10m, alertname: FlyerbasePostgresBackupFailed}
+      - eval_time: 20m
+        alertname: FlyerbasePostgresBackupFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: fb-a, postgres: a-pg}
+            exp_annotations:
+              summary: The last base backup of a-pg failed
+              description: See docs/operations.md, "A backup is late or fails".
+      - {eval_time: 20m, alertname: FlyerbasePostgresWALArchiveFailing}
+      - eval_time: 30m
+        alertname: FlyerbasePostgresWALArchiveFailing
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: fb-a, postgres: a-pg}
+            exp_annotations:
+              summary: a-pg can't archive its WAL
+              description: Postgres keeps the WAL until it is archived, so its volume fills up too (docs/operations.md, "A backup is late or fails").
+      - {eval_time: 26h, alertname: FlyerbasePostgresBackupStale}
+      - eval_time: 28h
+        alertname: FlyerbasePostgresBackupStale
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: fb-a, postgres: a-pg}
+            exp_annotations:
+              summary: a-pg has had no base backup within the limit
+              description: See docs/operations.md, "A backup is late or fails".

@@ -10,6 +10,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/openapi/openapitest"
 	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/ruledata"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -40,6 +41,14 @@ service cloud.firestore {
 
 func setupFirestore(t *testing.T) fixture {
 	t.Helper()
+	f, _ := setupFirestoreRules(t, firestoreRules)
+	return f
+}
+
+// setupFirestoreRules serves the Data API with imported rules, and a
+// function that stops its projection where it is.
+func setupFirestoreRules(t *testing.T, src string) (fixture, func()) {
+	t.Helper()
 	pool := testenv.Postgres(t)
 	_, js := testenv.NATS(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -56,9 +65,10 @@ func setupFirestore(t *testing.T) fixture {
 		_ = (&projection.Materializer{JS: js, Scope: scope, Store: st, Gen: 1}).Run(ctx)
 		close(done)
 	}()
-	t.Cleanup(func() { cancel(); <-done })
+	stop := func() { cancel(); <-done }
+	t.Cleanup(stop)
 
-	res, err := firestore.Translate(firestoreRules, firestore.DefaultOptions())
+	res, err := firestore.Translate(src, firestore.DefaultOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,11 +90,11 @@ func setupFirestore(t *testing.T) fixture {
 		colls[k] = v
 	}
 	eng := rules.New(rs)
-	eng.Loader = projection.RulesLoader{Store: st, Collections: colls}
+	eng.Loader = ruledata.Loader{Log: l, Collections: colls}
 	api := &API{Log: l, Store: st, Rules: eng, Firestore: m, Source: "//flyerbase/projects/acme/envs/dev/databases/default", TrustPayloadHeader: true}
 	srv := httptest.NewServer(openapitest.DataAPI(t, api.Handler()))
 	t.Cleanup(srv.Close)
-	return fixture{srv: srv, log: l, api: api}
+	return fixture{srv: srv, log: l, api: api}, stop
 }
 
 func TestFirestoreRuleset(t *testing.T) {
@@ -117,14 +127,8 @@ func TestFirestoreRuleset(t *testing.T) {
 	}
 	var last float64
 	for _, s := range steps {
-		if s.c.method == "GET" || s.c.method == "DELETE" {
-			// Reads and get() lookups go to the projection: wait for the writes.
-			if _, out := f.do(t, call{who: "root", method: "GET", path: fmt.Sprintf("users/root?minVersion=%d", int64(last))}); out == nil {
-				t.Fatal("no response")
-			}
-			if s.c.method == "GET" {
-				s.c.path += fmt.Sprintf("?minVersion=%d", int64(last))
-			}
+		if s.c.method == "GET" { // reads come from the projection
+			s.c.path += fmt.Sprintf("?minVersion=%d", int64(last))
 		}
 		st, out := f.do(t, s.c)
 		if st != s.want {

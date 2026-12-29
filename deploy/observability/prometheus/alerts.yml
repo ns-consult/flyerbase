@@ -53,3 +53,88 @@ groups:
           description: >-
             A durable consumer is probably stuck or abandoned. The
             flyerbase-archiver log names it in "commit log compacted ... pinnedBy".
+
+  # Copies to restore from. The limits are the numbers in the first three
+  # rules: change them here.
+  - name: flyerbase-backups
+    rules:
+      # The commit log archive: events wait up to 5 minutes for their segment
+      # (flyerbase-data -archive-max-age).
+      - record: flyerbase:archive_age_limit:seconds
+        expr: vector(1800)
+      # The copies of accounts, flags, releases, schedules and tasks: every 5
+      # minutes, and every hour for a stream over 64 MiB.
+      - record: flyerbase:state_backup_age_limit:seconds
+        expr: vector(7200)
+      # Postgres base backups: one a day (postgres.backup.schedule).
+      - record: flyerbase:postgres_backup_age_limit:seconds
+        expr: vector(93600)
+
+      - alert: FlyerbaseArchiveStale
+        expr: |
+          max by (namespace, stream) (flyerbase_archive_age_seconds)
+            > on () group_left () flyerbase:archive_age_limit:seconds
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: The archive of {{ $labels.stream }} is {{ $value | humanizeDuration }} behind
+          description: >-
+            If every NATS volume were lost now, the writes since then would be
+            too (docs/operations.md, "A backup is late or fails").
+      - alert: FlyerbaseStateBackupStale
+        expr: |
+          max by (namespace, stream) (flyerbase_state_backup_age_seconds)
+            > on () group_left () flyerbase:state_backup_age_limit:seconds
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: The copy of {{ $labels.stream }} is {{ $value | humanizeDuration }} old and the stream has changed
+          description: See docs/operations.md, "A backup is late or fails".
+      # The process that makes the copies is gone, and its numbers with it.
+      # Ends by itself after a day, as when an environment is removed.
+      - alert: FlyerbaseBackupUnreported
+        expr: |
+          max by (namespace, stream) (last_over_time({__name__=~"flyerbase_(archive|state_backup)_age_seconds"}[1d]))
+            unless max by (namespace, stream) ({__name__=~"flyerbase_(archive|state_backup)_age_seconds"})
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: Nothing reports on the copies of {{ $labels.stream }} any more
+          description: See docs/operations.md, "A backup is late or fails".
+      - alert: FlyerbasePostgresBackupFailed
+        expr: |
+          max by (namespace, postgres) (barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp)
+            > max by (namespace, postgres) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The last base backup of {{ $labels.postgres }} failed
+          description: See docs/operations.md, "A backup is late or fails".
+      # 0 stands for "never". The first backup starts with the database.
+      - alert: FlyerbasePostgresBackupStale
+        expr: |
+          time() - max by (namespace, postgres) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)
+            > on () group_left () flyerbase:postgres_backup_age_limit:seconds
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.postgres }} has had no base backup within the limit"
+          description: See docs/operations.md, "A backup is late or fails".
+      # Without WAL a restore ends at the last base backup.
+      - alert: FlyerbasePostgresWALArchiveFailing
+        expr: |
+          max by (namespace, postgres) (cnpg_pg_stat_archiver_last_failed_time)
+            > max by (namespace, postgres) (cnpg_pg_stat_archiver_last_archived_time)
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.postgres }} can't archive its WAL"
+          description: >-
+            Postgres keeps the WAL until it is archived, so its volume fills
+            up too (docs/operations.md, "A backup is late or fails").

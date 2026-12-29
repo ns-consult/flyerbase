@@ -304,6 +304,7 @@ func TestProblemsBetaUsage(t *testing.T) {
 		{"-problem p -repository https://github.com/acme/app", "secret", "acme/app", "-repository is required, as owner/name, where $GITHUB_REPOSITORY doesn't say it"},
 		{"-problem p", "", "acme/app", "$GITHUB_TOKEN is required, unless this is a -dry-run"},
 		{"-problem p -every 0s", "secret", "acme/app", "-every has to be more than 0"},
+		{"-problem p -newest -wait 1h", "secret", "acme/app", "-newest is for one step, so it goes without -wait"},
 		{"-problem p -wait -1s", "secret", "acme/app", "-wait can't be less than 0"},
 		{"-problem p now", "secret", "acme/app", `unexpected argument "now"`},
 		{"-problem p -dry-run -config none.json", "", "acme/app", "the desk: "},

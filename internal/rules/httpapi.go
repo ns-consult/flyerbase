@@ -136,5 +136,9 @@ func fail(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if errors.Is(err, ErrUnavailable) {
+		http.Error(w, ErrUnavailable.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	http.Error(w, "evaluation failed", http.StatusInternalServerError)
 }

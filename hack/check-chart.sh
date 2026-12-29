@@ -42,6 +42,11 @@ if render -f "$ROOT/hack/e2e/values.yaml" --set rules.files.a=b | grep -q -- '- 
   echo "default profile embeds realtime in flyerbase-data" >&2; exit 1
 fi
 if grep -qE '^  replicas: [^1]|^  instances: [^1]' <<<"$MIN"; then echo "minimal profile has more than one replica" >&2; exit 1; fi
+echo "-- rules lookups"
+LOOK=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 -s templates/rules.yaml)
+for want in '- -project=demo' '- -env=dev' '- -database=default' '- -shards=4'; do
+  grep -qF -- "$want" <<<"$LOOK" || { echo "rules can't find the commit log: no $want" >&2; exit 1; }
+done
 echo "-- rules bundle"
 REF=reg.example/rules/app@sha256:$(printf '0%.0s' $(seq 64))
 BUN=$(render -f "$ROOT/hack/e2e/values.yaml" --set rules.existingConfigMap= --set rules.files.a=b --set rules.bundle.ref=$REF --set 'rules.bundle.identity=^x$')
@@ -58,6 +63,11 @@ render -f "$ROOT/hack/e2e/values.yaml" | check
 echo "-- demo"
 render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set-file auth.config=<(echo '{}') \
   --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' | check
+echo "-- state backup"
+grep -qF -- '- -state-backup' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true)" || { echo "archiver lacks -state-backup" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.state.enabled=false | grep -qF -- '-state-'; then
+  echo "-state-backup rendered while off" >&2; exit 1
+fi
 echo "-- iceberg archive"
 ICE=$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.iceberg.enabled=true)
 grep -qF -- '- -iceberg' <<<"$ICE" || { echo "archiver lacks -iceberg" >&2; exit 1; }
@@ -97,6 +107,22 @@ check <<<"$NK"
 [ "$(grep -cF -- '- -nats=' <<<"$NK")" = "$(grep -cF 'name: FLYERBASE_NATS_NKEY' <<<"$NK")" ] ||
   { echo "a service gets -nats without the env's nkey" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF FLYERBASE_NATS_NKEY; then echo "nkey rendered without nats.nkeySecret" >&2; exit 1; fi
+echo "-- NATS TLS"
+NT=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set nats.tls.caConfigMap=nats-ca)
+check <<<"$NT"
+# One service without the CA would be refused by NATS, or worse, talk to it unencrypted.
+[ "$(grep -cF -- '- -nats=' <<<"$NT")" = "$(grep -cF 'name: FLYERBASE_NATS_CA' <<<"$NT")" ] ||
+  { echo "a service gets -nats without the CA" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF FLYERBASE_NATS_CA; then echo "a CA rendered without nats.tls.caConfigMap" >&2; exit 1; fi
+echo "-- Postgres TLS"
+PT=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml")
+[ "$(grep -cF -- '- -pg=$(PG_URI)' <<<"$PT")" = "$(grep -cF 'value: /etc/flyerbase/pg-ca/ca.crt' <<<"$PT")" ] &&
+  [ "$(grep -cF -- '- -pg=$(PG_URI)' <<<"$PT")" = "$(grep -cE 'secretName: .*-pg-ca$' <<<"$PT")" ] ||
+  { echo "a service gets -pg without the database's CA" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.tls.verify=false | grep -qF pg-ca; then echo "a CA rendered with postgres.tls.verify off" >&2; exit 1; fi
+if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.create=false --set postgres.existingSecret=mine | grep -qF pg-ca; then echo "a CA rendered for a database of one's own" >&2; exit 1; fi
+render -f "$ROOT/hack/e2e/values.yaml" --set postgres.create=false --set postgres.existingSecret=mine --set postgres.tls.caSecret=my-ca | grep -qF 'secretName: my-ca' ||
+  { echo "postgres.tls.caSecret did not render" >&2; exit 1; }
 echo "-- shares"
 SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.types.products=Product \
   --set 'shares[0].name=catalog' --set 'shares[0].collection=products' --set 'shares[0].when=resource.published' \
@@ -125,15 +151,30 @@ if grep -qE -- '-peers=|-self=|PodDisruptionBudget' <<<"$FS"; then echo "one fir
 echo "-- postgres backups"
 BK="$(render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://fb-backups/demo-dev)"
 check <<<"$BK"
-for want in 'retentionPolicy: "21d"' 'barmanObjectName: demo-dev-pg-backup' 'gkeEnvironment: true' 'kind: ScheduledBackup'; do
+for want in 'retentionPolicy: "21d"' 'barmanObjectName: demo-dev-pg-backup' 'gkeEnvironment: true' 'kind: ScheduledBackup' 'prometheus.io/port: "9187"'; do
   grep -qF -- "$want" <<<"$BK" || { echo "backups lack: $want" >&2; exit 1; }
 done
 if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://b/p --set postgres.backup.retentionDays=28 >/dev/null 2>&1; then
   echo "a 28 day retention past the erasure window rendered" >&2; exit 1
 fi
 render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://b/p --set postgres.backup.retentionDays=28 --set postgres.backup.allowPastErasureWindow=true >/dev/null
+S3B=(-f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=s3://b/p)
+BK=$(render "${S3B[@]}" --set postgres.backup.s3.endpoint=http://s3:8333 --set postgres.backup.s3.region=eu-west-1 --set postgres.backup.credentialsSecret=keys \
+  --set postgres.backup.serverName=demo-dev-pg-2 --set postgres.recovery.serverName=demo-dev-pg --set postgres.recovery.targetTime=2026-12-29T14:00:00Z)
+check <<<"$BK"
+for want in 'endpointURL: http://s3:8333' 'key: S3_SECRET_ACCESS_KEY' 'value: "eu-west-1"' 'serverName: demo-dev-pg-2' 'source: lost' 'targetTime: "2026-12-29T14:00:00Z"'; do
+  grep -qF -- "$want" <<<"$BK" || { echo "S3 backups lack: $want" >&2; exit 1; }
+done
+if grep -qF -e 'initdb:' -e 'googleCredentials' <<<"$BK"; then echo "a recovered database also starts empty, or S3 backups name Google" >&2; exit 1; fi
+grep -qF 'inheritFromIAMRole: true' <<<"$(render "${S3B[@]}")" || { echo "S3 backups without a Secret lack the IAM role" >&2; exit 1; }
+if render "${S3B[@]}" --set postgres.recovery.serverName=demo-dev-pg >/dev/null 2>&1; then echo "a recovery into its own backup's folder rendered" >&2; exit 1; fi
+if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.recovery.serverName=demo-dev-pg >/dev/null 2>&1; then echo "a recovery without a bucket rendered" >&2; exit 1; fi
 if grep -qF 'kind: ObjectStore' <<<"$(render -f "$ROOT/hack/e2e/values.yaml")"; then echo "backups rendered while off" >&2; exit 1; fi
 
+echo "-- backup metrics"
+# The alerts about copies are blind without them (deploy/observability/prometheus/alerts.yml).
+AR=$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true | awk '/^# Source: .*templates\/archiver.yaml/{p=1} /^# Source: /&&!/archiver.yaml/{p=0} p')
+grep -qF 'prometheus.io/scrape: "true"' <<<"$AR" || { echo "Prometheus does not read the archiver's metrics" >&2; exit 1; }
 echo "-- erasure worker"
 grep -qF -- '- -self-erasure' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set auth.deploy=true --set auth.selfErasure=true --set archive.enabled=true --set archive.erasure.enabled=true)" || { echo "the Auth API lacks -self-erasure" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" --set auth.deploy=true --set auth.selfErasure=true >/dev/null 2>&1; then echo "self-service erasure rendered without the worker" >&2; exit 1; fi
@@ -286,7 +327,7 @@ SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 --set realtime.e
   --set modelgw.enabled=true --set postgres.imageName=ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm \
   --set-json 'vectors.specs=[{"collection":"events","fields":["title"],"model":"embeddings","dimensions":768}]')
 check <<<"$SH"
-[ "$(grep -cF -- '- -shards=4' <<<"$SH")" = 6 ] || { echo "data.shards did not render -shards on flyerbase-data, the archiver, the vector indexer, the dispatcher, realtime and the console" >&2; exit 1; }
+[ "$(grep -cF -- '- -shards=4' <<<"$SH")" = 7 ] || { echo "data.shards did not render -shards on flyerbase-data, flyerbase-rules, the archiver, the vector indexer, the dispatcher, realtime and the console" >&2; exit 1; }
 grep -qF -- '- -iceberg' <<<"$SH" || { echo "the archiver lost -iceberg with shards" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF -- '-shards'; then echo "-shards rendered with one shard" >&2; exit 1; fi
 echo "-- missing rules must fail"

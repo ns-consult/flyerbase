@@ -51,6 +51,8 @@ type queryRequest struct {
 	StartAt         string   `json:"startAt,omitempty"`
 	StartAfter      string   `json:"startAfter,omitempty"`
 	MinVersion      int64    `json:"minVersion,omitempty"`
+	MinPositions    []int64  `json:"minPositions,omitempty"`
+	Consistency     string   `json:"consistency,omitempty"`
 }
 
 // Collection is a query over the collection at path, such as posts or
@@ -107,11 +109,23 @@ func (q Query) StartAt(cursor string) Query { q.req.StartAt, q.req.StartAfter = 
 // MinVersion waits until the server's view has caught up with version v.
 func (q Query) MinVersion(v int64) Query { q.req.MinVersion = v; return q }
 
+// MinPositions waits until the server's view has caught up with the Positions
+// of an earlier Page or Aggregates, on a database with several shards.
+func (q Query) MinPositions(p []int64) Query { q.req.MinPositions = p; return q }
+
+// Strong makes the query, and an Aggregate or Listen of it, start from every
+// write that was committed before it, by whoever and through any server.
+func (q Query) Strong() Query { q.req.Consistency = consistencyStrong; return q }
+
 // Page is one page of query results.
 type Page struct {
 	Documents []*Snapshot `json:"documents"`
 	// ReadAt is the log sequence the page is consistent with.
 	ReadAt int64 `json:"readAt"`
+	// Positions are, on a database with several shards, the sequence of each
+	// shard's log that the page is consistent with; else there are none.
+	// ReadAt is then no version to wait for: use MinPositions.
+	Positions []int64 `json:"positions"`
 	// NextCursor is set when there may be more: pass it to StartAfter.
 	NextCursor string `json:"nextCursor"`
 	// OmittedRules are permit rules the server could not turn into a
@@ -132,7 +146,7 @@ func (q Query) Get(ctx context.Context) (*Page, error) {
 }
 
 // All runs the query page by page and returns every document. Pages after
-// the first read at least the first page's ReadAt.
+// the first read at least what the page before them did.
 func (q Query) All(ctx context.Context) ([]*Snapshot, error) {
 	var out []*Snapshot
 	for {
@@ -145,7 +159,10 @@ func (q Query) All(ctx context.Context) ([]*Snapshot, error) {
 			return out, nil
 		}
 		q = q.StartAfter(p.NextCursor)
-		if q.req.MinVersion < p.ReadAt {
+		q.req.Consistency = "" // what the first page waited for is there
+		if len(p.Positions) > 0 {
+			q.req.MinPositions = p.Positions
+		} else if q.req.MinVersion < p.ReadAt {
 			q.req.MinVersion = p.ReadAt
 		}
 	}

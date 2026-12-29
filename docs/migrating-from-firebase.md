@@ -473,12 +473,38 @@ so moving the identity provider does not sign anyone out.
 
 | Sign-in method | How it moves |
 |---|---|
-| Google, Apple, OIDC, SAML | Configure the same provider in Keycloak. Import each user's provider link from `firebase auth:export` with [`flyerbase users import`](auth-api.md#importing-users), so the same person gets the same uid. |
-| Email and password | Firebase hashes with a modified scrypt. Either add a Keycloak password hash provider for it and import the hashes, or migrate on first sign-in: check the password against Firebase once, then store it in Keycloak. |
+| Google, Apple, OIDC, SAML | Configure the same provider in Keycloak, and import with `-realm` (below), so the same person gets the same uid. |
+| Email and password | Firebase hashes with a modified scrypt. Either add a Keycloak password hash provider for it and import the hashes, or migrate on first sign-in: check the password against Firebase once, then store it in Keycloak. Without either, people set a new password by email, and keep their uid. |
 | Email link, phone | Keycloak needs an extension for each. Decide whether to keep them. |
 | Anonymous | Nothing to import. The uid already exists on the Flyerbase side. |
 | Custom tokens | The Auth API mints them. Change the server code that issues them. |
 | Blocking functions | Become [blocking hooks](auth-api.md#blocking-hooks). |
+
+Whoever signs in through Keycloak without a session from before must still be
+the user they were. In this order:
+
+1. Set up the realm: the providers, with the client or app ids that Firebase
+   used, and email sending. Nobody signs in through it yet.
+2. `firebase auth:export users.json --format=json --project acme-prod`.
+3. Import with the realm, first with `-dry-run`. The report names who has no
+   way in, such as people with only a phone number, and who used a provider
+   that you gave no alias:
+
+   ```sh
+   flyerbase users import users.json -firebase-project acme-prod -project acme -env prod \
+     -realm https://id.example.com/realms/acme -realm-provider google.com=google \
+     -realm-users realm-users.json
+   ```
+
+4. Load the users into the realm, with the ids that the import has just linked:
+   `kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json`,
+   and check that it skipped nobody who isn't in the file
+   ([how](auth-api.md#into-a-keycloak-realm)).
+5. Add the realm to the Auth API's upstreams, without `preserveSubject`.
+6. Sign in as one person of each kind on a new device, and compare the uid.
+7. Ship the build that signs in through Keycloak. Until old builds are gone,
+   people still sign up in Firebase: repeat steps 2 to 4 now and then, and once more
+   after the last old build.
 
 Import again as often as you like. Once you have blocked people or set roles in
 Flyerbase, add `-keep-access`, which leaves
@@ -489,8 +515,8 @@ Flyerbase stay deleted, also if the export still has them.
 choice above is still open. Run it with `-dry-run` first; re-running it later
 only applies what changed.
 
-Ship the build that signs in through Keycloak, keep Firebase as an upstream
-until old builds are below the floor, then remove it.
+Keep Firebase as an upstream until old builds are below the floor, then remove
+it.
 
 ### 8. Retire
 
@@ -565,7 +591,7 @@ The migration is also the first use of what Firebase lacks
 ## What still has to be built
 
 The bridge kit is complete. Stage 7 still asks for setup in Keycloak that
-Flyerbase does not script: configuring the same sign-in providers, and
+Flyerbase does not script: configuring the same sign-in providers and
 deciding what to do about Firebase password hashes, which `flyerbase users
 import` does not import ([Auth API](auth-api.md)).
 

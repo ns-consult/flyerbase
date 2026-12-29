@@ -29,6 +29,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/realtime"
+	"github.com/ns-consult/flyerbase/internal/ruledata"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -107,6 +108,8 @@ type options struct {
 	peers bool
 	// transport carries the service's Data API calls.
 	transport http.RoundTripper
+	// maxDocuments is the gateway's MaxDocuments.
+	maxDocuments int
 }
 
 func startWith(t *testing.T, o options) stack {
@@ -140,10 +143,10 @@ func startWith(t *testing.T, o options) stack {
 	}
 	eng := rules.New(rs)
 	types := map[string]string{"cities": "Doc", "counters": "Doc", "notes": "Doc"}
-	eng.Loader = projection.RulesLoader{Store: st, Collections: map[string]string{"Doc": "cities"}}
+	eng.Loader = ruledata.Loader{Log: l, Collections: map[string]string{"Doc": "cities"}}
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types, Source: "//flyerbase/test",
 		Verifier: o.verifier, AppCheck: o.appCheck, RequireAppCheck: o.requireAppCheck, AllowUnindexed: true}
-	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour}
+	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour, MaxDocuments: o.maxDocuments}
 	// The Data API and realtime gateway on their own URLs, as in the env
 	// chart. The Data API's requests are recorded.
 	cl := &calls{}

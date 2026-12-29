@@ -38,6 +38,12 @@ child of the write.
 | `flyerbase_jetstream_storage_used_bytes`, `flyerbase_jetstream_storage_limit_bytes` | JetStream file storage in use and available ([compaction](archive.md#compaction)) |
 | `flyerbase_commitlog_compacted_sequence`, `flyerbase_commitlog_compacted_events_total` | Compaction floor and events removed, per stream |
 | `flyerbase_archive_archived_sequence` | Highest archived sequence, per stream |
+| `flyerbase_archive_age_seconds` | How far the archive is behind its stream: time since it last held every event |
+| `flyerbase_archive_newest_event_timestamp_seconds` | When the newest archived event was written, per stream |
+| `flyerbase_state_backup_age_seconds` | Time since a stream's copy ([everything else in NATS](archive.md)) last held all of it |
+| `barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`, `barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp` | Last Postgres base backup that worked and that failed (0 for none), with `postgres.backup.enabled` |
+| `barman_cloud_cloudnative_pg_io_first_recoverability_point` | The earliest time Postgres can be restored to |
+| `cnpg_pg_stat_archiver_last_archived_time`, `cnpg_pg_stat_archiver_last_failed_time` | Last WAL segment that Postgres archived, and that it failed to |
 | `flyerbase_model_tokens_total` | Tokens of the model calls the [model gateway](agents.md#model-gateway) got an answer to, by `agent`, `model` (the Model resource), `provider_model` and `type` (`input` or `output`) |
 | `http_server_*` | Request duration and size from `otelhttp`, per service |
 
@@ -56,3 +62,14 @@ holds the alerting rules Prometheus loads. Route them with an Alertmanager. What
 | `FlyerbaseJetStreamStorageCritical` | It is over 90% full; JetStream refuses writes at 100% |
 | `FlyerbaseArchiveBehind` | The archive has not moved for 30 minutes while the stream changed |
 | `FlyerbaseCompactionStalled` | Compaction has not advanced for 6 hours although the archive has |
+| `FlyerbaseArchiveStale` | The archive is more than 30 minutes behind its stream |
+| `FlyerbaseStateBackupStale` | The copy of a changed stream is more than 2 hours old |
+| `FlyerbaseBackupUnreported` | The process that makes these copies has been gone for 30 minutes |
+| `FlyerbasePostgresBackupFailed` | The last base backup failed |
+| `FlyerbasePostgresBackupStale` | There has been no base backup for 26 hours, or never one |
+| `FlyerbasePostgresWALArchiveFailing` | Postgres has failed to archive its WAL for 15 minutes |
+
+The limits for the age of a backup are the numbers in the first three rules
+of the group `flyerbase-backups`. Set the one for Postgres to a little more
+than the time between two runs of `postgres.backup.schedule`. After a change
+run `hack/check-alerts.sh`, which also runs the rules' tests.

@@ -17,6 +17,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/realtime"
+	"github.com/ns-consult/flyerbase/internal/ruledata"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -77,7 +78,7 @@ func DataAPI(t *testing.T) string {
 		collections[e] = c
 	}
 	eng := rules.New(rs)
-	eng.Loader = projection.RulesLoader{Store: st, Collections: collections}
+	eng.Loader = ruledata.Loader{Log: l, Collections: collections}
 	// A read waits for the projection for as long as a busy machine can stand
 	// still. After a stall the consumer takes seconds to start anew.
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types, Indexes: indexes, ReadWait: 30 * time.Second,

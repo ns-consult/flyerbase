@@ -3516,7 +3516,11 @@ The release request is ready: https://github.com/acme/app/pull/712
 
 The branch follows the main one when it has something new to take, after a
 release or a revert there, when the two conflict, and when nothing is on it,
-which takes no test. Otherwise it follows once it is 6 hours old.
+which takes no test. Otherwise it follows once it is 6 hours old. While the CI
+tests changes on one commit of the main branch, or looks for the one that breaks
+something there, the job stays on that commit. When the mistake is one of the main
+branch and is mended there, `-newest` starts over on its newest commit that passed:
+run the workflow by hand with **newest** checked.
 
 **What it waits for on the desk.** GitHub starts a workflow when the CI is through with
 a pull request, and knows nothing of the desk. A verdict that comes after that, or a

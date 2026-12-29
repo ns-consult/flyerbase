@@ -29,6 +29,9 @@ on:
       - hack/operator-ready.sh
       - hack/minimal.sh
       - hack/drills.sh
+      - hack/identity-drill.sh
+      - deploy/identity/backup/**
+      - deploy/identity/keycloak-db.yaml
       - hack/dev-up.sh
       - deploy/dev/versions.env
       - .github/workflows/upgrade.yml
@@ -85,8 +88,11 @@ jobs:
         env:
           FROM: ${{ steps.from.outputs.ref }}
       # The operations drills (docs/operations.md) on the upgraded env:
-      # lost NATS node, lost pod, lost database, failed upgrade.
+      # lost NATS node, lost pod, lost database, failed upgrade, every NATS
+      # volume lost, and Postgres restored from a real backup.
       - run: make drills
+      # The identity provider's database lost, and restored from its backup.
+      - run: make identity-drill
       # The minimal chart profile (values-minimal.yaml) on the same cluster,
       # with the images the upgrade built.
       - run: make minimal

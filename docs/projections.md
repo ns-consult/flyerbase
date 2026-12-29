@@ -50,7 +50,8 @@ flyerbase projection drop 1       # when generation 2 has proven itself
    the wait.
 3. If every collection matches, it switches. `-no-switch` stops after the
    comparison. `switch <gen> -force` switches without comparing, for example
-   when the old generation is the broken one.
+   when the old generation is the broken one. `rebuild -force` does both,
+   and is the only way with `-shards` above 1.
 4. The previous generation keeps materializing, so `switch` back is instant.
    `drop` stops its materializer, deletes its consumer and its table. The live
    generation cannot be dropped.

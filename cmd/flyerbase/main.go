@@ -20,6 +20,8 @@ const usage = `usage: flyerbase <command>
   preview     plan a pull request's preview Functions (flyerbase preview -h)
   replay      replay recorded events against two function revisions as dry runs (flyerbase replay -h)
   erase       erase documents for good and track the request (flyerbase erase -h)
+  log         write a lost commit log back from its archive (flyerbase log -h)
+  state       list and write back the copies of accounts, flags, releases, schedules and tasks (flyerbase state -h)
   repair      correct the writes a bad function revision made (flyerbase repair -h)
   config      publish, inspect and roll back flag sets (flyerbase config -h)
   hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)
@@ -81,6 +83,16 @@ func main() {
 	case "erase":
 		if err := eraseCmd(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase erase:", err)
+			os.Exit(1)
+		}
+	case "log":
+		if err := logCmd(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase log:", err)
+			os.Exit(1)
+		}
+	case "state":
+		if err := stateCmd(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase state:", err)
 			os.Exit(1)
 		}
 	case "repair":

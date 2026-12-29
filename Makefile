@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 GO    ?= go
 BIN   := bin
 
-.PHONY: shared-cluster drills help build test lint fmt tidy clean generate envtest dev-up dev-down e2e e2e-images upgrade minimal demo preview site site-serve
+.PHONY: shared-cluster drills identity-drill help build test lint fmt tidy clean generate envtest dev-up dev-down e2e e2e-images upgrade minimal demo preview site site-serve
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -59,8 +59,11 @@ minimal: ## Install the minimal chart profile (core data, auth, realtime) and ch
 shared-cluster: ## Attack one project from another on a cluster that they share (after SHARED=1 make dev-up)
 	hack/shared-cluster.sh
 
-drills: ## Run the operations drills (lost NATS node, lost pod, lost database, failed upgrade) on the upgraded env (after upgrade)
+drills: ## Run the operations drills (lost NATS node, lost pod, lost database, failed upgrade, every NATS volume lost) on the upgraded env (after upgrade)
 	hack/drills.sh
+
+identity-drill: ## Lose the identity provider's database, restore it from its backup, and sign in again (after upgrade)
+	hack/identity-drill.sh
 
 upgrade: ## Install FROM (a git ref), write data, upgrade to this checkout and check it survived (after dev-up; FROM=origin/main)
 	hack/upgrade.sh

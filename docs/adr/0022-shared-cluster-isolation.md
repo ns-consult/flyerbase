@@ -104,8 +104,8 @@ Shared clusters set gVisor, as agent-written code already does
   serves the anonymous account and its streams disappear from view. So an
   install either has no accounts, as today, or starts with them. Moving one
   over means backing up its streams and restoring them into the accounts.
-- **Not covered.** Traffic to NATS is not encrypted inside the cluster. Envs
-  still share nodes, except for sandboxed functions, and share the gateway.
+- **Not covered.** Traffic to NATS is encrypted only with `nats.tls`
+  ([docs](../encryption.md)), added after this decision. Envs still share nodes, except for sandboxed functions, and share the gateway.
 
 ## Reopen condition
 

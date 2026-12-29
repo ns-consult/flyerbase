@@ -143,7 +143,7 @@ func (h *hub) wait(ctx context.Context, pos uint64, filter string) ([]step, erro
 func (s step) on(filter string, pos uint64) step {
 	var ms []logMsg
 	for _, m := range s.events {
-		if m.seq > pos && subjectMatches(filter, m.subject) {
+		if m.seq > pos && subjectMatches(filter, m.subject) && !subject.IsRestoredMark(m.subject) {
 			ms = append(ms, m)
 		}
 	}

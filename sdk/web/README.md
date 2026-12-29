@@ -42,16 +42,16 @@ const stop = db
 
 | Call | Data API |
 |---|---|
-| `doc(p).get({minVersion})` | `GET /v1/documents/{p}`; a missing document is a snapshot with `exists` false. |
+| `doc(p).get({minVersion, consistency})` | `GET /v1/documents/{p}`; `consistency: "strong"` sees every write committed before the read, and never comes from the cache (also for `query.get`, `aggregate`, `count` and `onSnapshot`); a missing document is a snapshot with `exists` false. |
 | `create`, `set`, `update`, `delete` | `POST`, `PUT`, `PATCH ?updateMask=`, `DELETE`; `{ifVersion}` sends `If-Match`. |
-| `query.get()` | `POST /v1/query`; `nextCursor` and `startAfter` page through results. |
+| `query.get()` | `POST /v1/query`; `nextCursor` and `startAfter` page through results. On a database with several shards, pass a page's `positions` to the next as `minPositions`. |
 | `where(or(filter(f, op, v), and(...)))` | OR and AND filters, nested; `documentId()` filters and orders by the document path (`where(documentId(), "in", ["a", "b"])`). |
 | `query.count({upTo})`, `query.aggregate({n: count(), total: sum(f), mean: average(f)})` | `POST /v1/aggregate`: computed in the database; `{data, readAt}`. |
 | `fieldPath(...segments)` | A field path for names that are not identifiers: `fieldPath("address", "zip code")` is ``address.`zip code` ``. |
 | `collectionGroup(id)` | A query over every collection named `id` at any depth (`collectionGroup` in `POST /v1/query`). |
 | `collection(c).search(text, {limit, minVersion})` | `POST /v1/search`: the documents closest in meaning, as `{hits: [{doc, distance}], model}`; needs a [vector index](../../docs/agents.md#semantic-memory) of the collection. |
 | `batch().commit()` | `POST /v1/batch`: all writes or none. |
-| `runTransaction(fn)` | Reads record their versions; `POST /v1/transactions/commit`; `fn` runs again on 409, or when a retry's read has not caught up (5 attempts). |
+| `runTransaction(fn)` | Reads record their versions; `POST /v1/transactions/commit`; `fn` runs again on 409, when `fn` fails with the conflict of `tx.check()`, or when a retry's read has not caught up (5 attempts). |
 | `new Transaction(db)` then `tx.check()` | A transaction that only reads: `POST /v1/transactions/commit` with no writes, 409 if a read document has moved since. Reads alone may lag the latest writes; `check` confirms them against the log. |
 | `onSnapshot` | `GET /v1/listen` over server-sent events, read with `fetch` so the token goes in the `Authorization` header. |
 
@@ -62,6 +62,8 @@ the `changes` of one log event. A listener that the gateway refuses (403, 400)
 reports the error and stops.
 
 Errors are `FlyerbaseError` with the HTTP `status`; `conflict` is true for 409.
+`throttled` is true for 429, too many requests from this user or address, and
+`retryAfter` is how many seconds to wait, if the server said.
 
 ### Value types
 

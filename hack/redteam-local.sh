@@ -91,7 +91,7 @@ up() {
   for _ in $(seq 1 40); do (exec 3<>"/dev/tcp/127.0.0.1/$nats") 2>/dev/null && break; sleep 0.25; done
   local n=nats://127.0.0.1:$nats iss=http://127.0.0.1:$auth
   start rules "$BIN/flyerbase-rules" -addr "127.0.0.1:$rules" -rules "$ROOT/examples/flyer-triage/rules" -nats "$n" \
-    -decision-subject fb.system.dev.decisions -ruleset-name default -pg "$pg" -entities Event=events
+    -decision-subject fb.system.dev.decisions -ruleset-name default -project "$project" -env dev -entities Event=events
   start auth "$BIN/flyerbase-auth" -addr "127.0.0.1:$auth" -project "$project" -env dev -nats "$n" -replicas 1 \
     -issuer "$iss" -keys "$STATE/keys"
   healthy rules "$rules"

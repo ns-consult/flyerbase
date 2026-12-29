@@ -1272,6 +1272,14 @@
           "minVersion": {
             "$ref": "#/components/schemas/Version"
           },
+          "minPositions": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "On a database with several shards: the positions of an earlier result. Waits until the projection has applied each shard's log up to its place in the list."
+          },
           "consistency": {
             "type": "string",
             "enum": [
@@ -1312,6 +1320,14 @@
             "type": "integer",
             "minimum": 0,
             "description": "The log sequence the results are consistent with."
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Only on a database with several shards: the sequence of each shard's log the results are consistent with. readAt is then the lowest of them times the number of shards."
           },
           "nextCursor": {
             "type": "string"
@@ -1401,6 +1417,14 @@
           "minVersion": {
             "$ref": "#/components/schemas/Version"
           },
+          "minPositions": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "On a database with several shards: the positions of an earlier result. Waits until the projection has applied each shard's log up to its place in the list."
+          },
           "consistency": {
             "type": "string",
             "enum": [
@@ -1467,6 +1491,14 @@
           "readAt": {
             "type": "integer",
             "minimum": 0
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Only on a database with several shards: the sequence of each shard's log the results are consistent with. readAt is then the lowest of them times the number of shards."
           },
           "omittedRules": {
             "type": "array",

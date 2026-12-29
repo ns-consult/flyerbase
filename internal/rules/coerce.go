@@ -12,6 +12,10 @@ import (
 // ErrBadInput wraps errors in request data that does not fit the schema.
 var ErrBadInput = errors.New("input does not match the schema")
 
+// ErrUnavailable is the error of a decision that needs a document which
+// can't be read right now. Nothing was decided; asking again may help.
+var ErrUnavailable = errors.New("rules: a document that the rules need can't be read right now")
+
 // toValue converts a JSON-decoded value into the Cedar value the schema
 // expects. This is what lets a Firestore-style document, where an owner is
 // just a string id and a timestamp is an RFC 3339 string, become a typed

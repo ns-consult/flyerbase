@@ -41,6 +41,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/openapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/realtime"
+	"github.com/ns-consult/flyerbase/internal/ruledata"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
@@ -201,7 +202,7 @@ func run() error {
 	for coll, typ := range types {
 		entityOf[typ] = coll
 	}
-	eng.Loader = projection.RulesLoader{Store: store, Collections: entityOf}
+	eng.Loader = ruledata.Loader{Log: log, Shards: sharded, Collections: entityOf}
 
 	api := &dataapi.API{
 		Log: log, Shards: sharded, Store: store, Rules: eng, Types: types,

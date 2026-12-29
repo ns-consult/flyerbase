@@ -12,6 +12,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/openapi/openapitest"
 	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/ruledata"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -56,7 +57,7 @@ func setupSharded(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	eng := rules.New(rs)
-	eng.Loader = projection.RulesLoader{Store: st, Collections: map[string]string{"Post": "posts"}}
+	eng.Loader = ruledata.Loader{Shards: sh, Collections: map[string]string{"Post": "posts"}}
 	api := &API{Shards: sh, Store: st, Rules: eng, Types: types, Source: "//flyerbase/projects/acme/envs/dev/databases/default", TrustPayloadHeader: true}
 	srv := httptest.NewServer(openapitest.DataAPI(t, api.Handler()))
 	t.Cleanup(srv.Close)

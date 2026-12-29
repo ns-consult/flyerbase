@@ -102,6 +102,12 @@ first). The reply is `{documents, readAt, nextCursor}`. `readAt` is the log sequ
 every returned document is consistent with; a realtime listener continues from
 it. `nextCursor` is present when the page is full.
 
+On a database with [several shards](scaling.md), the reply also has `positions`: the sequence of
+each shard's log that the documents are consistent with. `readAt` is then the lowest of them times
+the number of shards, which every shard has passed. As a `minVersion` it would wait for one shard
+only, so give the next query `"minPositions": [...]` with these `positions` instead. It waits for
+every shard, up to the same time as `minVersion`.
+
 - **Collections** may be nested (`cities/sf/landmarks`). The query covers that
   collection only.
 - **Collection groups.** Give `collectionGroup` instead of `collection` to query
@@ -244,7 +250,8 @@ them in the database without reading the documents out, as Firestore's
 
 The reply is `{"result": {"n": 2, "people": 4770000, "mean": 2385000}, "readAt": 99}`.
 
-- `"consistency": "strong"` waits for every earlier write, as for queries.
+- `"consistency": "strong"` waits for every earlier write, as for queries, and `minPositions` and
+  `positions` are as there.
 - `count` counts the matching documents, stopping at `upTo` if given.
 - `sum` adds the field's numeric values exactly and ignores other values; with
   none it is 0. `avg` is that sum as a double divided by their number, `null`
@@ -769,31 +776,3 @@ entity type. A collection with no type is closed, unless `*` names a type
 for all of them (`-types '*=Doc'`, for a test ruleset open to everything). In production the rules engine
 runs as a separate service (`-rules http://flyerbase-rules:8181`). Tests use it
 in process.
-
-### Pages at another address
-
-A browser lets a page call only its own address, unless the server at the other one
-agrees. If your app is at `https://app.example.com` and the Data API elsewhere, start
-`flyerbase-data` with the addresses of your pages:
-
-```sh
-flyerbase-data -cors-origins=https://app.example.com,http://localhost:5173
-```
-
-[`flyerbase-realtime`](realtime.md#pages-at-another-address),
-[`flyerbase-storage`](storage.md#pages-at-another-address) and the
-[Auth API](auth-api.md) have the same flag, and an app needs it on each one that it calls.
-
-- A page at one of these addresses can send every request that the web SDK sends, and
-  read each answer, refusals and errors too, with the headers `ETag` and `Retry-After`.
-- The browser's question before a request (`OPTIONS`) is answered without a token and
-  never reaches the rules or the store. All other requests need their token and pass the
-  rules as before.
-- An address has to match exactly, with its scheme and port, and there are no wildcards.
-  Write it as browsers send it: in small letters, with no `/` at the end and without `:443`
-  or `:80` where that is the usual port. The service doesn't start with anything else, and
-  the error names the entry.
-- Cookies are never allowed, and every answer has `Vary: Origin`, so that a cache doesn't
-  give one page the answer for another.
-
-Without the flag no page at another address can use the service.

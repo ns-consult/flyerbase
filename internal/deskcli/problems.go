@@ -172,6 +172,9 @@ Flags:
                      workflow_dispatch (default: the one of -ci)
   -every DURATION    how old the branch may get while the main one moves on and
                      nothing else is new (default 6h)
+  -newest            build it on the main branch's newest commit that the CI passed
+                     on now, also while the CI is still on an older one (one step,
+                     so without -wait)
   -page URL          the problem's release page, for the pull request to link to
                      (default: the one of the desk at -guest)
   -releases          take what the problem's owner approves on the desk to the

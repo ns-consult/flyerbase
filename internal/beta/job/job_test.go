@@ -651,6 +651,46 @@ func TestJobMainIsFaster(t *testing.T) {
 	w.offers("apples", true)
 }
 
+// What the CI fails on may be the main branch's mistake, which shows only with a change on
+// it. Once it is mended there, a person can have the job start over on the newest commit,
+// in place of leaving that change out.
+func TestJobNewest(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.onMain("a mistake", map[string]string{"new.txt": "wrong\n"})
+	w.settle()
+	w.passes("apples", fruit("a.txt", "apples"))
+	w.passesOn(111, "pears", w.head("main"), map[string]string{"b2.txt": "b\n", "tests/TestPears": "new.txt right\n"})
+	w.untested()
+	w.runs() // the CI is on both, on the commit with the mistake
+	was := w.head("beta-next")
+	mended := w.onMain("mended", map[string]string{"new.txt": "right\n"})
+	w.runs()
+	if w.head("beta-next") != was {
+		t.Fatal("it starts over by itself")
+	}
+
+	w.job.Newest = true
+	w.runs()
+	w.job.Newest = false
+	if w.head("beta-next") == was {
+		t.Fatal("it doesn't start over on the newest commit")
+	}
+	w.settle()
+	w.has("apples pears", mended)
+	w.offers("apples pears", true)
+	if len(w.left) != 0 {
+		t.Errorf("left out %q", w.left)
+	}
+
+	// With nothing newer there, it asks for no test.
+	w.job.Newest = true
+	if n := w.settle(); n != 0 {
+		t.Errorf("the CI ran %d times for what it passed on", n)
+	}
+	w.has("apples pears", mended)
+}
+
 // Agents start from the branch. So it follows the main one at once when that costs no
 // test, and when someone took back what they would build on.
 func TestJobFollowsAtOnce(t *testing.T) {

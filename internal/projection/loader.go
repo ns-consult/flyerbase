@@ -12,6 +12,10 @@ import (
 // Collections maps a Cedar entity type to the collection holding it, for
 // example "Post" -> "posts". Each document's parent is its Collection entity,
 // so `resource in Collection::"posts"` works.
+//
+// No service uses it any more: the projection can be behind, so rules read
+// with ruledata.Loader. It stays only until the roadmap items whose locked
+// tests name it are released.
 type RulesLoader struct {
 	Store       *Store
 	Collections map[string]string

@@ -7,10 +7,11 @@ The model behind all of them: the commit log (a JetStream stream per
 database) is the source of truth. Postgres holds projections of it, which
 can be rebuilt from the log and the archive ([projections](projections.md),
 [archive](archive.md)). So losing Postgres loses no acknowledged write, and
-losing the log is the one failure to guard against with replicas.
+losing the log is the one failure to guard against, with replicas and with
+the archive.
 
 `make drills` (after `make dev-up` and `make upgrade`) runs the lost node,
-lost pod, lost database and failed upgrade runbooks on a kind cluster, and
+lost pod, lost database, failed upgrade, lost NATS volumes and Postgres backup runbooks on a kind cluster, and
 checks that every acknowledged write survives. CI runs it in the upgrade
 job.
 
@@ -77,6 +78,121 @@ log when Postgres returns.
 replaces the pod. The projection's position is in Postgres, so a new
 materializer resumes from where the last one stopped.
 
+## All NATS volumes lost
+
+Replicas don't help when two of three servers lose their volumes at once: a
+zone outage, deleted volumes, a mistake. The commit log then has to be
+written back from its [archive](archive.md), so this needs
+`archive.enabled`.
+
+**What comes back.** Every write that reached the archive, at the version it
+had. `If-Match`, transactions and `minVersion` work on those versions as
+before.
+
+- **Recovery point:** `archive.maxAge` (5 minutes by default), or 10,000
+  events if they come faster. Writes made after the last copy are lost. Set
+  it lower to lose less; each copy is one more file.
+- **Recovery time:** reading the archive back and writing the log. With three
+  replicas, 20,000 events took 0.3 s and the million sequences left free 7 s
+  on one machine. Add the time to get NATS running, and to rebuild the
+  projection. On CI's small test cluster, with 2,000 events, all of it takes
+  a bit over a minute.
+
+**What clients see.** A version from a lost write names nothing any more: a
+write with it in `If-Match` is refused, and a read with it as `minVersion`
+gets the document as it was restored. It never comes to stand for another
+write, because the restored log goes on a million sequences later
+(`-margin`). Listeners reconnect and get a fresh snapshot. A retry of a
+request with an idempotency key from before the loss counts as a new
+request.
+
+**Accounts, flags, hosting releases, schedules, tasks** and the other
+streams come back from the copies the archiver makes every 5 minutes
+(`archive.state`, [what is copied](archive.md#everything-else-in-nats)).
+What changed after the last copy is lost, and some of that matters:
+
+- Somebody who was disabled, signed out everywhere or lost a role in those
+  minutes has it back. Look for such changes and make them again before you
+  let people in.
+- An account made in those minutes is gone. A person who signs in again gets
+  a new one, with another user ID.
+- A task that finished after the copy runs a second time, with the same ID.
+- Failed deliveries (the dead letters) are not copied.
+
+`make drills` goes through all of this in CI: it deletes every NATS volume,
+and looks for the documents, an account with a role, a disabled account that
+has to stay refused, flags, a hosting release, a schedule and tasks.
+
+**Steps.**
+
+1. Stop every service of the environment, before NATS is back if you can: a
+   service that finds no log makes an empty one, and takes creates over
+   documents that exist.
+   `kubectl -n fb-{project}-{env} get deploy` shows the replicas to go back
+   to, then `kubectl -n fb-{project}-{env} scale deploy --all --replicas=0`.
+   Pause Argo CD's sync first.
+2. Get NATS running again with empty volumes. If broken volumes are left:
+   scale the StatefulSet to 0, delete its volume claims, and scale it back.
+   Other environments on the same NATS need the same steps.
+3. Write each database's log back, from where NATS and the bucket can be
+   reached (such as through `kubectl port-forward`). `-dry-run` first shows
+   what is there and what is lost.
+
+   ```sh
+   export S3_ACCESS_KEY_ID=... S3_SECRET_ACCESS_KEY=...
+   flyerbase log restore -project acme -env prod -shards 1 -replicas 3 \
+     -s3-endpoint https://storage.googleapis.com -s3-bucket fb-acme-prod-log
+   # FB_ACME_PROD_DB_DEFAULT: wrote 8120 of 48211 archived events, up to 48230; new events start at 1048260
+   #   lost: the log was last seen at 48259, so events 48231 to 48259, and any after, never reached the archive
+   #   triggers go on where they stood: on-post-created
+   ```
+
+   `-shards` is `data.shards`. Of events older than `-keep` (168h) it writes
+   each document's latest, as [compaction](archive.md#compaction) would
+   leave them. Cut short, run it again: it goes on where it stopped. If a
+   service has written to the new, empty log already, it refuses;
+   `-replace` deletes those writes.
+4. Write the other streams back, also before any service runs:
+
+   ```sh
+   flyerbase state list -project acme -env prod \
+     -s3-endpoint https://storage.googleapis.com -s3-bucket fb-acme-prod-log
+   flyerbase state restore -project acme -env prod \
+     -s3-endpoint https://storage.googleapis.com -s3-bucket fb-acme-prod-log
+   # FB_ACME_PROD_AUTH: 1204 events, as of 2026-12-29T18:55:02Z
+   # FB_ACME_PROD_CONFIG: 12 events, as of 2026-12-29T16:20:01Z
+   ```
+
+   `-at` takes the copies from before a time, for when it is a mistake you
+   go back on. `-replicas` changes how many NATS servers hold each stream. It
+   refuses a stream that has events other than the copy's; `-replace` deletes
+   them. Cut short, run it again. NATS has to be the version that made the
+   copies, or a newer one.
+5. Start the services again, with the replicas from step 1.
+6. If Postgres survived, its projection still shows the lost writes. Build it
+   again and switch without comparing, then drop the old one:
+   `flyerbase projection -project acme -env prod -shards 1 rebuild -force`.
+   Without Postgres, follow [Postgres lost](#postgres-lost); the projection
+   is built from the restored log.
+7. Erasures: a completed one is gone from the archive too if the worker ran
+   with the archive, so its data doesn't come back. One that was asked for
+   but not completed goes on by itself, from the ledger that step 4 brought
+   back. Then run `flyerbase erase reapply` with the time of the oldest copy
+   you restored: the copies can hold accounts that were erased after it
+   ([erasure](erasure.md#after-restoring-a-backup)). A request made after the
+   ledger's copy has to be asked for again.
+8. Check that the archiver runs: it refuses a log that ends before the
+   archive does, and says so in its log.
+
+**Function triggers** go on from where they stood when the archiver last
+saved it, at most a minute before the loss. Events since then can come a
+second time, with the same event id. An archive written before triggers were
+saved has no positions: then they start with new events, and one with a start
+time in its configuration gets every restored event from the beginning.
+Restored events carry the time of the restore in the stream (the events
+themselves keep theirs), so use `-from-archive` to replay from a time before
+it.
+
 ## Postgres lost
 
 Postgres holds only projections (documents, indexes, vector indexes), all
@@ -100,14 +216,159 @@ Replay time grows with the log; for a big one, restoring a backup is faster.
 ## Restore Postgres from a backup
 
 With `postgres.backup.enabled`, CloudNativePG keeps base backups and WAL in
-object storage (Barman Cloud plugin). Restore into a new cluster with a
-`bootstrap.recovery` section naming the backup's ObjectStore (see the
-[CloudNativePG recovery guide](https://cloudnative-pg.io/documentation/current/recovery/)),
-then point the environment at it. The restored projection records the log
+object storage ([setup](erasure.md#postgres-backups)). A restore is faster
+than a rebuild for a big log. The restored projection records the log
 sequence it had applied, and the data service resumes from there, so every
 write after the backup is applied again from the log. Compaction may have
 removed older versions of a document since then; replaying its latest
 version gives the same result.
+
+1. Delete the broken cluster and its volumes, as in step 1
+   [above](#postgres-lost). The backups are in the bucket and stay.
+2. Make it again from the backup. Name the folder to read,
+   `{release}-pg` unless `postgres.backup.serverName` was set, and a new one
+   for the backups from now on, since a database can't write into the
+   folder of another:
+
+   ```yaml
+   postgres:
+     backup:
+       serverName: acme-prod-pg-2
+     recovery:
+       serverName: acme-prod-pg
+       # targetTime: 2026-12-29T14:00:00Z   # only up to here
+   ```
+
+   Sync the environment, or `helm upgrade`. Leave these values in
+   afterwards: `recovery` is only read when a database is made.
+3. Wait until it is ready, and restart the services so that they pick up its
+   credentials: `kubectl -n fb-{project}-{env} rollout restart deploy`.
+4. Take a base backup now. Until then there is none of the new database:
+
+   ```sh
+   kubectl cnpg backup {release}-pg -n fb-{project}-{env} \
+     --method plugin --plugin-name barman-cloud.cloudnative-pg.io
+   ```
+
+5. Run `flyerbase erase reapply` with the time of the backup, or the target
+   time ([erasure](erasure.md#after-restoring-a-backup)).
+6. Delete the old folder from the bucket within 30 days of the restore.
+   Retention only looks after the folder in use, so the old one would keep
+   erased people's data for good.
+
+`make drills` goes through steps 1 to 4 on a real backup in CI, checks that
+every acknowledged write reads back, and prints how long it took.
+
+## The identity provider's database lost
+
+Accounts, roles and blocks live in NATS. Who proves to be whom lives in the
+identity provider: with Keycloak as in
+[`deploy/identity`](../deploy/identity/README.md), its database holds
+passwords, links to Google and others, the realm's settings and the keys it
+signs with. Without it nobody signs in, and a new, empty one gives everybody
+another identity, which Flyerbase takes for another person.
+
+**Before.** Switch the daily backup on. It writes seven files, one a weekday,
+to a bucket you choose, which can be in another region:
+
+```sh
+kubectl -n identity create secret generic keycloak-backup \
+  --from-literal=S3_ENDPOINT=https://storage.googleapis.com --from-literal=S3_REGION=europe-west1 \
+  --from-literal=S3_BUCKET=acme-identity-backup \
+  --from-literal=S3_ACCESS_KEY_ID=... --from-literal=S3_SECRET_ACCESS_KEY=...
+kubectl apply -k deploy/identity/backup
+kubectl -n identity create job first-backup --from=cronjob/keycloak-backup   # try it now
+```
+
+For Cloud Storage those are an HMAC key's two halves. **Whoever can read the
+bucket can sign in as anybody:** a dump holds the realm's private keys, the
+Google client's secret and password hashes. Give it a bucket of its own.
+Turn versioning off, or delete old versions within 7 days, so that erased
+people's data ends inside the [30 days](erasure.md). If the job stops running,
+its last files stay: a lifecycle rule that deletes files after 14 days sees
+to that.
+
+`kube_cronjob_status_last_successful_time{cronjob="keycloak-backup"}`
+(kube-state-metrics) is when it last worked. Alert when that is more than
+26 hours ago.
+
+**What a restore loses.** Up to a day of changes. Somebody who first signed
+in since then gets a new identity at Keycloak and with it a new account.
+Somebody who was blocked in Flyerbase stays blocked, because that is in NATS;
+somebody blocked in Keycloak alone since then has to be blocked again.
+
+**Steps.**
+
+1. Stop Keycloak, after pausing Argo CD's sync:
+   `kubectl -n identity delete ksvc keycloak`. The people who are signed in
+   can go on until their Flyerbase sign-in ends.
+2. Make the database anew. If a broken one is left, delete it first with
+   `kubectl -n identity delete cluster.postgresql.cnpg.io keycloak-db`, which
+   deletes its volume too.
+
+   ```sh
+   kubectl apply -n identity -f deploy/identity/keycloak-db.yaml
+   kubectl -n identity wait --for=condition=Ready cluster.postgresql.cnpg.io/keycloak-db --timeout=5m
+   ```
+
+3. Set `DUMP` in `deploy/identity/backup/restore.yaml` to the weekday to
+   restore, in UTC, and run it. It writes all of the dump or nothing, and
+   refuses while Keycloak is connected.
+
+   ```sh
+   kubectl -n identity delete job keycloak-restore --ignore-not-found
+   kubectl apply -f deploy/identity/backup/restore.yaml
+   kubectl -n identity logs -f job/keycloak-restore -c restore
+   # restored: 2 realms, 1204 users
+   ```
+
+4. Start Keycloak: let Argo CD sync again, or
+   `kubectl apply -k deploy/identity`. It has to be the version that made the
+   dump, or a newer one.
+5. People who were erased since the dump are back in Keycloak. Ask for them
+   again with `flyerbase erase reapply` and the time of the dump
+   ([erasure](erasure.md#after-restoring-a-backup)).
+
+`make identity-drill` goes through this in CI: the same person signs in
+again, with the same identity, and the realm signs with the same keys.
+
+## A backup is late or fails
+
+**How you notice.** One of the alerts below. Nothing is broken for users, but
+a loss now would cost more than it should. How old each copy is at this
+moment: `flyerbase_archive_age_seconds`, `flyerbase_state_backup_age_seconds`
+and `time() - barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`.
+
+**`FlyerbaseArchiveStale`, `FlyerbaseStateBackupStale`.** The log of the pod
+that makes the copies (`flyerbase-archiver`) has the reason, as `archiver
+stopped; restarting` or `state backup`:
+
+1. The bucket refuses: check its name, that it is there, and the key in
+   `archive.s3.credentialsSecret`. The copies go on by themselves once it answers.
+2. `the commit log is behind its archive` or `not copied. Restore it`: the
+   stream was lost and made again. Restore it
+   ([all NATS volumes lost](#all-nats-volumes-lost)); don't delete the archive.
+3. No error: the stream grows faster than it is copied. Give the pod more CPU.
+
+**`FlyerbaseBackupUnreported`.** The pod is gone or can't start:
+`kubectl -n fb-{project}-{env} describe pod -l app.kubernetes.io/name=flyerbase-archiver`.
+If the archive was turned off or the environment removed on purpose, the
+alert ends by itself after a day.
+
+**`FlyerbasePostgresBackupFailed`, `FlyerbasePostgresBackupStale`.**
+
+1. `kubectl -n fb-{project}-{env} get backups.postgresql.cnpg.io` lists the runs, and
+   `describe` on the last one says why it failed: mostly no access to the bucket.
+2. No run at all since the last good one: check that the ScheduledBackup
+   isn't suspended and that the plugin runs in `cnpg-system`. An environment
+   whose database sleeps (`postgres.hibernate`) has no backups while it does.
+3. Take one now rather than wait for the next night:
+   `kubectl cnpg backup {release}-pg --method plugin --plugin-name barman-cloud.cloudnative-pg.io`.
+
+**`FlyerbasePostgresWALArchiveFailing`.** A restore would end at the last
+segment that got out, and Postgres keeps every later one, so its volume fills
+up. The primary's `plugin-barman-cloud` container logs the reason. Restore
+access to the bucket; Postgres then sends what it has kept.
 
 ## A deploy or a node upgrade
 

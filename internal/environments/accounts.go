@@ -191,7 +191,11 @@ func (a *Accounts) purge(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	nc, err := nats.Connect(a.URL, opt, nats.Timeout(5*time.Second))
+	secure, err := natsconn.TLS("")
+	if err != nil {
+		return err
+	}
+	nc, err := nats.Connect(a.URL, opt, secure, nats.Timeout(5*time.Second))
 	if err != nil {
 		return err
 	}
@@ -227,6 +231,11 @@ func (a *Accounts) each(ctx context.Context, seed string, do func(*nats.Conn, st
 	if err != nil {
 		return err
 	}
+	// The servers are dialed by address, and their certificates hold the name.
+	secure, err := natsconn.TLS(u.Hostname())
+	if err != nil {
+		return err
+	}
 	addrs, err := net.DefaultResolver.LookupHost(ctx, u.Hostname())
 	if err != nil {
 		return err
@@ -236,7 +245,7 @@ func (a *Accounts) each(ctx context.Context, seed string, do func(*nats.Conn, st
 	}
 	for _, addr := range addrs {
 		server := "nats://" + net.JoinHostPort(addr, u.Port())
-		nc, err := nats.Connect(server, opt, nats.Timeout(3*time.Second), nats.IgnoreDiscoveredServers(), nats.NoReconnect())
+		nc, err := nats.Connect(server, opt, secure, nats.Timeout(3*time.Second), nats.IgnoreDiscoveredServers(), nats.NoReconnect())
 		if err != nil {
 			return fmt.Errorf("%s: %w", server, err)
 		}

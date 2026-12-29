@@ -96,6 +96,7 @@ spec:
             - -heartbeat={{ .Values.realtime.heartbeat }}
             - -max-duration={{ .Values.realtime.maxDuration }}
             - -buffer={{ .Values.realtime.buffer }}
+            - -max-documents={{ int .Values.realtime.maxDocuments }}
             - -ws-max-listeners={{ .Values.realtime.wsMaxListeners }}
             {{- with .Values.realtime.wsOrigins }}
             - -ws-origins={{ join "," . }}
@@ -109,11 +110,7 @@ spec:
             {{- end }}
             {{- include "fb.authArgs" . | trim | nindent 12 }}
           env:
-            - name: PG_URI
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "fb.pgSecret" . }}
-                  key: uri
+            {{- include "fb.pgEnv" . | nindent 12 }}
             {{- with .Values.data.goMemLimit }}
             - name: GOMEMLIMIT
               value: {{ . | quote }}
@@ -130,8 +127,9 @@ spec:
           resources:
             {{- toYaml (.Values.data.resources | default .Values.resources) | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
-          {{- if or .Values.data.indexes .Values.vectors.enabled .Values.shares }}
+          {{- if or .Values.data.indexes .Values.vectors.enabled .Values.shares (include "fb.pgCASecret" .) }}
           volumeMounts:
+            {{- include "fb.pgMount" . | trim | nindent 12 }}
             {{- include "fb.sharesMount" . | trim | nindent 12 }}
             {{- if .Values.data.indexes }}
             - name: indexes
@@ -147,8 +145,9 @@ spec:
               readOnly: true
             {{- end }}
           {{- end }}
-      {{- if or .Values.data.indexes .Values.vectors.enabled .Values.shares }}
+      {{- if or .Values.data.indexes .Values.vectors.enabled .Values.shares (include "fb.pgCASecret" .) }}
       volumes:
+        {{- include "fb.pgVolume" . | trim | nindent 8 }}
         {{- include "fb.sharesVolume" . | trim | nindent 8 }}
         {{- if .Values.data.indexes }}
         - name: indexes

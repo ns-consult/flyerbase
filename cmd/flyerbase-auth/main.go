@@ -47,6 +47,7 @@ func run() error {
 	ttl := flag.Duration("ttl", 15*time.Minute, "ID token lifetime")
 	refreshTTL := flag.Duration("refresh-ttl", 30*24*time.Hour, "refresh token lifetime")
 	hookTimeout := flag.Duration("hook-timeout", 2*time.Second, "blocking hook timeout")
+	accountRate := flag.Int("account-rate", 60, "tokens one account may get in a minute by signing in or refreshing, for each replica of this service; more get 429. 0 is no limit")
 	replicas := flag.Int("replicas", 1, "identity stream replicas")
 	recentSignIn := flag.Duration("recent-sign-in", auth.DefaultRecentSignIn, "with -self-erasure, how recently a user must have signed in to delete their account")
 	selfErasure := flag.Bool("self-erasure", false, "serve DELETE /v1/users/me, which records a request in the erasure ledger (FB_{P}_{E}_ERASURE) for flyerbase-data -erasure to carry out")
@@ -106,6 +107,7 @@ func run() error {
 		Dir:      dir,
 		Hooks:    &auth.Hooks{URLs: cfg.Hooks, Timeout: *hookTimeout},
 		Config:   cfg,
+		Accounts: auth.NewAccountLimiter(*accountRate),
 	}
 	if *functionRevisions {
 		rc, err := rest.InClusterConfig()

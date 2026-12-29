@@ -155,11 +155,12 @@ var (
 // about how long a hibernated database takes to start.
 const RetryAfter = 15
 
-// Unavailable reports whether err means the projection database can't be
-// reached at all, as opposed to a failing query.
+// Unavailable reports whether err means the projection database, or a
+// document that the rules need, can't be reached at all, as opposed to a
+// failing query.
 func Unavailable(err error) bool {
 	var ce *pgconn.ConnectError
-	return errors.Is(err, ErrUnavailable) || errors.As(err, &ce) || errors.Is(err, syscall.ECONNREFUSED)
+	return errors.Is(err, ErrUnavailable) || errors.Is(err, rules.ErrUnavailable) || errors.As(err, &ce) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
 // Doc is a document as the API returns it.
@@ -588,10 +589,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 			rctx = map[string]any{}
 		}
 		rctx["approval"] = c.ApprovalID
-		// The rules read the approval from the projection, which can lag
-		// the log: a function reacting to approval.v1.granted writes within
-		// milliseconds of it. Wait for the approval to be projected so a
-		// real approval is never denied as missing.
+		// A rules service from before ruledata.Loader reads the approval
+		// from the projection, which can lag the log: a function reacting to
+		// approval.v1.granted writes within milliseconds of it. Wait for the
+		// approval to be projected so a real approval is never denied as
+		// missing while the services are being upgraded.
 		if err := a.awaitApproval(ctx, c.ApprovalID); err != nil {
 			return prepared{}, err
 		}
@@ -837,14 +839,19 @@ type QueryRequest struct {
 	// Consistency "strong" waits for every write committed before the
 	// query (see WaitStrong); "" or "eventual" reads the projection as is.
 	Consistency string `json:"consistency,omitempty"`
+	// MinPositions is an earlier result's Positions, to read at least that.
+	MinPositions []uint64 `json:"minPositions,omitempty"`
 }
 
 // QueryResult is one page of results.
 type QueryResult struct {
 	Documents []Doc `json:"documents"`
 	// ReadAt is the log sequence the results are consistent with.
-	ReadAt     uint64 `json:"readAt"`
-	NextCursor string `json:"nextCursor,omitempty"`
+	ReadAt uint64 `json:"readAt"`
+	// Positions are, on a sharded database, the sequence of each shard's
+	// log that the results are consistent with.
+	Positions  []uint64 `json:"positions,omitempty"`
+	NextCursor string   `json:"nextCursor,omitempty"`
 	// OmittedRules lists permit rules that could not be turned into a
 	// filter. Documents that only those rules would allow are missing.
 	OmittedRules []string `json:"omittedRules,omitempty"`
@@ -874,6 +881,9 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 			return QueryResult{}, err
 		}
 	}
+	if err := a.waitForPositions(ctx, r.MinPositions); err != nil {
+		return QueryResult{}, err
+	}
 	q, err := r.Normalize()
 	if err != nil {
 		return QueryResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -886,25 +896,31 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 			return QueryResult{}, err
 		}
 	}
+	// Rules see the page size as context.limit, like request.query.limit.
+	// A query for every match (Cap without a limit) has none, as in
+	// Firestore.
+	limit, rctx := q.Limit, map[string]any{"limit": q.Limit}
+	if r.Cap > 0 && r.Limit == 0 {
+		limit, rctx = 0, nil
+	}
 	var rf rulesFilter
 	pl, filtered := a.Rules.(Planner)
 	if filtered {
 		if q.IsGroup() {
-			rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, q.Limit)
+			rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, limit)
 		} else {
-			rf, err = a.planFilter(ctx, pl, p, q.Collection, q.Limit)
+			rf, err = a.planFilter(ctx, pl, p, q.Collection, limit)
 		}
 		if err != nil {
 			return QueryResult{}, err
 		}
 	}
-	res, err := a.Store.Query(ctx, q, rf.pred)
+	res, err := a.queryStore().Query(ctx, q, rf.pred)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	out := QueryResult{Documents: make([]Doc, 0, len(res.Docs)), ReadAt: res.ReadAt, NextCursor: res.Next, OmittedRules: rf.omitted}
-	// Rules see the page size as context.limit, like request.query.limit.
-	rctx := map[string]any{"limit": q.Limit}
+	out := QueryResult{Documents: make([]Doc, 0, len(res.Docs)), NextCursor: res.Next, OmittedRules: rf.omitted}
+	out.ReadAt, out.Positions = a.readAt(res.ReadAt, res.Shards)
 	trusted := filtered && a.TrustQueryFilters
 	var may []bool
 	if !trusted {
@@ -924,7 +940,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 		}
 		out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime, Types: d.Types})
 	}
-	span.SetAttributes(attribute.Int("flyerbase.results", len(out.Documents)), attribute.Int64("flyerbase.read_at", int64(res.ReadAt)))
+	span.SetAttributes(attribute.Int("flyerbase.results", len(out.Documents)), attribute.Int64("flyerbase.read_at", int64(out.ReadAt)))
 	return out, nil
 }
 
@@ -937,13 +953,17 @@ type AggregateRequest struct {
 	MinVersion   uint64              `json:"minVersion,omitempty"`
 	// Consistency as in QueryRequest.
 	Consistency string `json:"consistency,omitempty"`
+	// MinPositions is an earlier result's Positions, to read at least that.
+	MinPositions []uint64 `json:"minPositions,omitempty"`
 }
 
 // AggregateResult holds one value per aggregation, by alias.
 type AggregateResult struct {
 	Result map[string]any `json:"result"`
-	// ReadAt is the log sequence the result is consistent with.
-	ReadAt uint64 `json:"readAt"`
+	// ReadAt is the log sequence the result is consistent with, and
+	// Positions each shard's, as in QueryResult.
+	ReadAt    uint64   `json:"readAt"`
+	Positions []uint64 `json:"positions,omitempty"`
 	// OmittedRules, as in QueryResult: documents only those rules would
 	// allow are not counted.
 	OmittedRules []string `json:"omittedRules,omitempty"`
@@ -974,6 +994,9 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 		if err := a.waitFor(ctx, r.MinVersion); err != nil {
 			return AggregateResult{}, err
 		}
+	}
+	if err := a.waitForPositions(ctx, r.MinPositions); err != nil {
+		return AggregateResult{}, err
 	}
 	if _, err := query.CompileAggregate(r.Query, r.Aggregations, "documents", nil); err != nil {
 		return AggregateResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -1006,11 +1029,12 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 		return AggregateResult{}, err
 	}
 	q.Limit = limit
-	res, err := a.Store.Aggregate(ctx, q, r.Aggregations, rf.pred)
+	res, err := a.queryStore().Aggregate(ctx, q, r.Aggregations, rf.pred)
 	if err != nil {
 		return AggregateResult{}, err
 	}
-	return AggregateResult{Result: res.Values, ReadAt: res.ReadAt, OmittedRules: rf.omitted}, nil
+	at, positions := a.readAt(res.ReadAt, res.Shards)
+	return AggregateResult{Result: res.Values, ReadAt: at, Positions: positions, OmittedRules: rf.omitted}, nil
 }
 
 func (a *API) readWait() time.Duration {

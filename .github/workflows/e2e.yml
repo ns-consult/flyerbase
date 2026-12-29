@@ -12,6 +12,8 @@ on:
   pull_request:
     paths:
       - deploy/charts/**
+      - deploy/nats-tls/**
+      - internal/natsconn/**
       - deploy/observability/**
       - internal/telemetry/**
       - internal/hibernate/**
@@ -68,6 +70,8 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    env:
+      NATS_TLS: "1" # deploy/nats-tls: every service connects over TLS only
     steps:
       - uses: actions/checkout@v7
         with:

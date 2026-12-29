@@ -323,6 +323,9 @@ func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, resu
 	} else {
 		b, _ := json.Marshal(q)
 		v.Set("query", string(b))
+		if wholeQuery(*q) {
+			v.Set("documents", "all")
+		}
 	}
 	// A sync each time the log moves past the target, so the stream's read
 	// time, the minimum over its targets, is not held back by an idle one.
@@ -352,11 +355,23 @@ func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, resu
 		b, _ := io.ReadAll(res.Body)
 		return fbStatus(res.StatusCode, string(b))
 	}
-	sc := bufio.NewScanner(res.Body)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	if v.Has("documents") && res.Header.Get("X-Flyerbase-Documents") != "all" {
+		// The gateway is older than this service, mid-upgrade, and would
+		// leave documents out without a word. Ask again until it is not.
+		return errReconnect
+	}
+	// Not a Scanner, which has a longest line: a snapshot is one line.
+	rd := bufio.NewReaderSize(res.Body, 64<<10)
 	var ev sseEvent
-	for sc.Scan() {
-		line := sc.Text()
+	for {
+		line, err := rd.ReadString('\n')
+		if err != nil {
+			if err == io.EOF || ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("listen: %w", err)
+		}
+		line = strings.TrimSuffix(line, "\n")
 		switch {
 		case line == "":
 			if ev.Event != "" {
@@ -373,8 +388,4 @@ func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, resu
 			ev.Data = append(ev.Data, line[6:]...)
 		}
 	}
-	if err := sc.Err(); err != nil && ctx.Err() == nil {
-		return fmt.Errorf("listen: %w", err)
-	}
-	return nil
 }

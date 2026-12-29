@@ -1,0 +1,20 @@
+# TLS for the NATS chart, on top of the values you install it with
+# (docs/encryption.md). The servers then refuse unencrypted clients, and
+# servers without a certificate of the same CA.
+config:
+  nats:
+    tls:
+      enabled: true
+      secretName: nats-tls
+      merge:
+        min_version: "1.2"
+  cluster:
+    tls:
+      enabled: true
+      secretName: nats-tls
+      merge:
+        verify: true
+        min_version: "1.2"
+tlsCA:
+  enabled: true
+  secretName: nats-tls

@@ -93,10 +93,39 @@ export interface FlyerbaseOptions {
  */
 export type Source = "default" | "server" | "cache";
 
+/**
+ * How much a read has to have seen. strong: every write that was committed
+ * before it, by whoever and through any server, at the cost of a question to
+ * the log. eventual, the default: what the projection has now.
+ */
+export type Consistency = "eventual" | "strong";
+
 export interface GetOptions {
   /** Wait until the projection has caught up with this version (server reads). */
   minVersion?: number;
+  /** A strong read never answers from the cache: if the server can't be reached, it fails. */
+  consistency?: Consistency;
   source?: Source;
+}
+
+function retryAfter(res: Response): number | undefined {
+  const s = Number(res.headers.get("Retry-After") ?? NaN);
+  return s >= 0 ? s : undefined;
+}
+
+/** Options for a query. */
+export interface QueryGetOptions extends GetOptions {
+  /** On a database with several shards: wait for what an earlier result's positions had. */
+  minPositions?: number[];
+}
+
+/** What an aggregation waits for, as in QueryGetOptions. */
+export type AggregateOptions = Pick<QueryGetOptions, "minVersion" | "minPositions" | "consistency">;
+
+export interface ListenOptions {
+  includeMetadataChanges?: boolean;
+  /** strong: the first call has every write that was committed before the listener started. */
+  consistency?: Consistency;
 }
 
 /** An error from the Data API, with its HTTP status. */
@@ -106,6 +135,8 @@ export class FlyerbaseError extends Error {
     message: string,
     /** On a version conflict: the document that moved, and its version in the log. */
     readonly conflictAt?: { path: string; version: number },
+    /** When throttled: how many seconds to wait, if the server said. */
+    readonly retryAfter?: number,
   ) {
     super(message);
     this.name = "FlyerbaseError";
@@ -113,6 +144,10 @@ export class FlyerbaseError extends Error {
   /** The write lost to a concurrent one, or a read in a transaction moved. */
   get conflict(): boolean {
     return this.status === 409;
+  }
+  /** Too many requests from this user or address: try again after retryAfter seconds. */
+  get throttled(): boolean {
+    return this.status === 429;
   }
 }
 
@@ -200,6 +235,12 @@ export class QuerySnapshot {
     readonly nextCursor?: string,
     /** True when this came from the local cache, not the server. */
     readonly fromCache = false,
+    /**
+     * For get() on a database with several shards: the sequence of each
+     * shard's log the results are consistent with. readAt is then no version
+     * to wait for: pass these to the next page as minPositions.
+     */
+    readonly positions?: number[],
   ) {}
   /** True when a document in it includes writes the server has not confirmed. */
   get hasPendingWrites(): boolean {
@@ -276,6 +317,8 @@ export function average(field: string): AggregateField {
 export interface AggregateSnapshot<T extends Record<string, AggregateField>> {
   data: { [K in keyof T]: T[K]["op"] extends "avg" ? number | null : number };
   readAt: number;
+  /** Each shard's, as in QuerySnapshot. */
+  positions?: number[];
   omittedRules?: string[];
 }
 
@@ -307,6 +350,11 @@ function encodeWrite(data: Data, update = false): { data: Data; types?: TypeMap 
 }
 
 /** The server could not be reached: fetch threw, as it does offline. */
+/** What a query or an aggregation waits for, as the Data API takes it. */
+const waits = ({ minVersion, minPositions, consistency }: AggregateOptions) => ({ minVersion, minPositions, consistency });
+
+const startsStrong = (opts: ListenOptions) => (opts.consistency ? `&consistency=${opts.consistency}` : "");
+
 const unreachable = (e: unknown) => !(e instanceof FlyerbaseError) && !(e instanceof SyntaxError);
 /** A 504: the write may have committed; repeat it with its key to find out. */
 const outcomeUnknown = (e: unknown) => e instanceof FlyerbaseError && e.status === 504;
@@ -388,7 +436,7 @@ export class Flyerbase {
         }
         r = await this.send({ ...w, ifVersion });
       } catch (e) {
-        if (unreachable(e) || outcomeUnknown(e)) {
+        if (unreachable(e) || outcomeUnknown(e) || (e instanceof FlyerbaseError && e.throttled)) {
           this.scheduleRetry();
           return;
         }
@@ -672,9 +720,10 @@ export class Flyerbase {
         await tx.commit();
         return out;
       } catch (e) {
-        // An error from fn ends the transaction, unless it is a retry's read
-        // that the projection had not caught up for: nothing was written.
-        const again = ran ? e instanceof FlyerbaseError && e.conflict : tx.behind !== undefined && e === tx.behind;
+        // An error from fn ends the transaction, unless it is a conflict from
+        // check(), or a retry's read that the projection had not caught up
+        // for: nothing was written.
+        const again = ran ? e instanceof FlyerbaseError && e.conflict : tx.retry !== undefined && e === tx.retry;
         if (!(e instanceof FlyerbaseError) || !again || i >= attempts) throw e;
         if (e.conflictAt) floors.set(e.conflictAt.path, Math.max(floors.get(e.conflictAt.path) ?? 0, e.conflictAt.version));
         await sleep(Math.min(50 * 2 ** i, 1000) * Math.random());
@@ -732,10 +781,15 @@ export class Flyerbase {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
-    const json = text ? JSON.parse(text) : undefined;
+    let json;
+    try {
+      json = text ? JSON.parse(text) : undefined;
+    } catch (e) {
+      if (res.ok) throw e; // the gateway's own errors, such as a 429, aren't JSON
+    }
     if (!res.ok) {
       const at = typeof json?.path === "string" && typeof json?.version === "number" ? { path: json.path, version: json.version } : undefined;
-      throw new FlyerbaseError(res.status, json?.error ?? res.statusText, at);
+      throw new FlyerbaseError(res.status, json?.error ?? res.statusText, at, retryAfter(res));
     }
     return json as T;
   }
@@ -760,14 +814,18 @@ export class DocumentReference {
 
   /**
    * Reads the document. minVersion waits until the projection has caught
-   * up with that version, for reading your own writes. With a cache, a
+   * up with that version, for reading your own writes; consistency
+   * "strong" sees everybody's. With a cache, a
    * read that can't reach the server returns the cached state, marked
    * fromCache; source picks the server or the cache explicitly.
    */
   async get(opts: GetOptions = {}): Promise<DocumentSnapshot> {
     const source = opts.source ?? "default";
     if (source === "cache") return this.fromCache();
-    const q = opts.minVersion ? `?minVersion=${opts.minVersion}` : "";
+    const params = new URLSearchParams();
+    if (opts.minVersion) params.set("minVersion", String(opts.minVersion));
+    if (opts.consistency) params.set("consistency", opts.consistency);
+    const q = params.size > 0 ? `?${params}` : "";
     let snap: DocumentSnapshot;
     try {
       snap = toSnapshot(await this.db.request<DocJSON>("GET", `/v1/documents/${encodePath(this.path)}${q}`), this.db);
@@ -775,7 +833,7 @@ export class DocumentReference {
       if (e instanceof FlyerbaseError && e.status === 404) {
         snap = new DocumentSnapshot(this.path, undefined, 0);
       } else {
-        if (source === "default" && this.db.cache && unreachable(e)) {
+        if (source === "default" && opts.consistency !== "strong" && this.db.cache && unreachable(e)) {
           const c = await this.db.cached((c) => c.getDoc(this.path));
           if (c) return cachedSnapshot(c, this.db);
         }
@@ -831,7 +889,7 @@ export class DocumentReference {
   onSnapshot(
     next: (snap: DocumentSnapshot) => void,
     error?: (e: Error) => void,
-    opts: { includeMetadataChanges?: boolean } = {},
+    opts: ListenOptions = {},
   ): Unsubscribe {
     let current = new DocumentSnapshot(this.path, undefined, 0);
     let ready = false;
@@ -848,7 +906,7 @@ export class DocumentReference {
       local: (path) => ready && path === this.path && emit(),
       serverVersion: (path) => (path === this.path && ready ? current.version : undefined),
     });
-    const stop = listen(this.db, `doc=${encodeURIComponent(this.path)}`, {
+    const stop = listen(this.db, `doc=${encodeURIComponent(this.path)}${startsStrong(opts)}`, {
       snapshot: (docs, readAt) => {
         current = docs[0] ?? new DocumentSnapshot(this.path, undefined, readAt);
         ready = true;
@@ -904,20 +962,21 @@ export class Query {
    * (POST /v1/aggregate), without reading them: the query's limit, if set,
    * aggregates only its first that many, and may be above 1000.
    */
-  async aggregate<T extends Record<string, AggregateField>>(spec: T, opts: { minVersion?: number } = {}): Promise<AggregateSnapshot<T>> {
+  async aggregate<T extends Record<string, AggregateField>>(spec: T, opts: AggregateOptions = {}): Promise<AggregateSnapshot<T>> {
     const aggregations = Object.entries(spec).map(([alias, a]) => ({ alias, ...a }));
-    const res = (await this.db.request("POST", "/v1/aggregate", { ...this.q, aggregations, minVersion: opts.minVersion })) as {
+    const res = (await this.db.request("POST", "/v1/aggregate", { ...this.q, aggregations, ...waits(opts) })) as {
       result: Record<string, number | string | null>;
       readAt: number;
+      positions?: number[];
       omittedRules?: string[];
     };
     // JSON has no NaN or infinities: the Data API spells them as strings.
     const data = Object.fromEntries(Object.entries(res.result).map(([k, v]) => [k, typeof v === "string" ? Number(v) : v]));
-    return { data: data as AggregateSnapshot<T>["data"], readAt: res.readAt, ...(res.omittedRules && { omittedRules: res.omittedRules }) };
+    return { data: data as AggregateSnapshot<T>["data"], readAt: res.readAt, ...(res.positions && { positions: res.positions }), ...(res.omittedRules && { omittedRules: res.omittedRules }) };
   }
 
   /** The number of matching documents, counted in the database. */
-  async count(opts: { minVersion?: number; upTo?: number } = {}): Promise<number> {
+  async count(opts: AggregateOptions & { upTo?: number } = {}): Promise<number> {
     const snap = await this.aggregate({ count: count({ upTo: opts.upTo }) }, opts);
     return snap.data.count;
   }
@@ -933,7 +992,7 @@ export class Query {
    * state, marked fromCache. A cached document is not checked against the
    * query again, so one that changed since may no longer match.
    */
-  async get(opts: GetOptions = {}): Promise<QuerySnapshot> {
+  async get(opts: QueryGetOptions = {}): Promise<QuerySnapshot> {
     const source = opts.source ?? "default";
     const key = JSON.stringify(this.q);
     if (source === "cache") {
@@ -942,11 +1001,11 @@ export class Query {
       if (!snap) throw new FlyerbaseError(404, "query is not in the cache");
       return snap;
     }
-    let res: { documents: DocJSON[]; readAt: number; nextCursor?: string };
+    let res: { documents: DocJSON[]; readAt: number; positions?: number[]; nextCursor?: string };
     try {
-      res = await this.db.request("POST", "/v1/query", { ...this.q, minVersion: opts.minVersion });
+      res = await this.db.request("POST", "/v1/query", { ...this.q, ...waits(opts) });
     } catch (e) {
-      if (source === "default" && this.db.cache && unreachable(e)) {
+      if (source === "default" && opts.consistency !== "strong" && this.db.cache && unreachable(e)) {
         const snap = await this.fromCache(key);
         if (snap) return snap;
       }
@@ -962,6 +1021,8 @@ export class Query {
       res.readAt,
       docs.map((doc) => ({ type: "added", doc })),
       res.nextCursor,
+      false,
+      res.positions,
     );
   }
 
@@ -994,7 +1055,7 @@ export class Query {
   onSnapshot(
     next: (snap: QuerySnapshot) => void,
     error?: (e: Error) => void,
-    opts: { includeMetadataChanges?: boolean } = {},
+    opts: ListenOptions = {},
   ): Unsubscribe {
     let docs: DocumentSnapshot[] = [];
     let pending: { change: DocumentChange; newIndex: number }[] = [];
@@ -1060,7 +1121,7 @@ export class Query {
       local: (path) => ready && scoped(path) && emit(),
       serverVersion: (path) => (ready && scoped(path) ? readAt : undefined),
     });
-    const stop = listen(this.db, `query=${encodeURIComponent(JSON.stringify(q))}`, {
+    const stop = listen(this.db, `query=${encodeURIComponent(JSON.stringify(q))}${startsStrong(opts)}`, {
       snapshot: (d, at) => {
         docs = d;
         pending = [];
@@ -1211,8 +1272,12 @@ export class WriteBatch {
  */
 export class Transaction extends WriteBatch {
   private readonly reads = new Map<string, number>();
-  /** @internal The error of a read at a floor that the projection had not caught up with in time. */
-  behind?: FlyerbaseError;
+  /**
+   * @internal The error that runs the transaction again when its function
+   * fails with it: a conflict from check(), or a read at a floor that the
+   * projection had not caught up with in time.
+   */
+  retry?: FlyerbaseError;
 
   /** @internal floors: per path, a version an earlier attempt's conflict reported. */
   constructor(
@@ -1222,16 +1287,16 @@ export class Transaction extends WriteBatch {
     super(db);
   }
 
-  /** minVersion waits until the server's projection has applied that version, as for DocumentReference.get. */
-  async get(ref: DocumentReference, opts: { minVersion?: number } = {}): Promise<DocumentSnapshot> {
+  /** minVersion and consistency are as for DocumentReference.get. */
+  async get(ref: DocumentReference, opts: Pick<GetOptions, "minVersion" | "consistency"> = {}): Promise<DocumentSnapshot> {
     if (this.writes.length > 0) throw new Error("read every document before the first write");
     const floor = this.floors.get(ref.path);
     const minVersion = floor === undefined ? opts.minVersion : Math.max(floor, opts.minVersion ?? 0);
     let snap: DocumentSnapshot;
     try {
-      snap = await ref.get({ minVersion, source: "server" });
+      snap = await ref.get({ minVersion, consistency: opts.consistency, source: "server" });
     } catch (e) {
-      if (floor !== undefined && e instanceof FlyerbaseError && e.status === 503) this.behind = e;
+      if (floor !== undefined && e instanceof FlyerbaseError && e.status === 503) this.retry = e;
       throw e;
     }
     this.reads.set(ref.path, snap.version);
@@ -1241,19 +1306,27 @@ export class Transaction extends WriteBatch {
   /**
    * check asks the server whether every document read is still at the
    * version read, checked against the log rather than the projection, and
-   * fails with a conflict FlyerbaseError if one has moved. Use it before
-   * acting on a decision made from reads alone: reads are consistent with
-   * each other but may lag the latest writes, and commit() of a
-   * transaction with no writes sends nothing. Call it before any write.
+   * fails with a conflict FlyerbaseError if one has moved. In
+   * runTransaction, that conflict runs the function again. Use it before
+   * acting on a decision made from reads alone: they may lag the latest
+   * writes, and each is of its own moment, so two of them can show half of
+   * somebody else's commit. When check passes, all were true at the same
+   * moment. commit() of a transaction with no writes sends nothing. Call it
+   * before any write.
    */
   async check(): Promise<void> {
     if (this.writes.length > 0) throw new Error("check is for a transaction with no writes; commit checks the reads of one that writes");
     if (this.reads.size === 0) return;
     const reads = [...this.reads].map(([path, version]) => ({ path, version }));
-    await this.db.request("POST", "/v1/transactions/commit", { reads, writes: [] });
+    try {
+      await this.db.request("POST", "/v1/transactions/commit", { reads, writes: [] });
+    } catch (e) {
+      if (e instanceof FlyerbaseError && e.conflict) this.retry = e;
+      throw e;
+    }
   }
 
-  /** @internal A transaction with no writes commits nothing: its reads were consistent when made, but use check() to know they are current. */
+  /** @internal A transaction with no writes commits nothing. Its reads are not checked: that is what check() is for. */
   override commit(): Promise<CommitResult> {
     if (this.writes.length === 0) return Promise.resolve({ transactionId: "", writes: [] });
     const reads = [...this.reads].map(([path, version]) => ({ path, version }));
@@ -1346,6 +1419,7 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
   let backoff = 250;
   const run = async () => {
     while (!ctl.signal.aborted) {
+      let wait = 0;
       try {
         const headers = await db.headers({ Accept: "text/event-stream" });
         if (lastId) headers["Last-Event-ID"] = lastId;
@@ -1358,7 +1432,7 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
           } catch {
             // not JSON
           }
-          throw new FlyerbaseError(res.status, msg);
+          throw new FlyerbaseError(res.status, msg, undefined, retryAfter(res));
         }
         backoff = 250;
         for await (const ev of readEvents(res.body)) {
@@ -1394,13 +1468,15 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
         }
       } catch (e) {
         if (ctl.signal.aborted) return;
-        if (e instanceof FlyerbaseError && e.status >= 400 && e.status < 500) {
+        if (e instanceof FlyerbaseError && e.throttled) {
+          wait = (e.retryAfter ?? 0) * 1000;
+        } else if (e instanceof FlyerbaseError && e.status >= 400 && e.status < 500) {
           h.error?.(e);
           return; // retrying will not help
         }
       }
       if (ctl.signal.aborted) return;
-      await sleep(backoff);
+      await sleep(Math.max(backoff, wait));
       backoff = Math.min(backoff * 2, 10_000);
     }
   };

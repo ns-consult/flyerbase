@@ -58,6 +58,35 @@ test("transaction", async () => {
   assert.ok(!repeat || killedSince(start), "a transaction ran again though it was already saved");
 });
 
+test("a query without a limit gives every match, past a page of 1000", async () => {
+  const c = collection(db, "rooms", `${run}-many`, "messages");
+  for (let i = 0; i < 2500; i += 500) {
+    const b = writeBatch(db);
+    for (let n = i; n < i + 500; n++) b.set(doc(c, `m${n}`), { n });
+    await b.commit();
+  }
+  assert.equal((await getDocs(c)).size, 2500);
+  let unsub;
+  const sizes = [];
+  await new Promise((resolve, reject) => {
+    setTimeout(() => reject(new Error("timeout: " + sizes)), 20000);
+    unsub = onSnapshot(query(c, orderBy("n")), { includeMetadataChanges: true }, (qs) => {
+      sizes.push(qs.size);
+      const last = qs.docs.at(-1);
+      if (last?.get("seen") === true && qs.size === 2500 && !qs.metadata.hasPendingWrites) return resolve();
+      if (sizes.length === 1) updateDoc(doc(c, "m2499"), { seen: true }).catch(reject);
+    }, reject);
+  });
+  unsub();
+  // More than a listener holds: an error that names how many, not fewer documents.
+  // The callback may first get what the SDK still holds.
+  const refused = await new Promise((resolve, reject) => {
+    setTimeout(() => reject(new Error("no error")), 10000);
+    onSnapshot(query(c, limit(10001)), () => {}, resolve);
+  });
+  assert.match(refused.message, /10000/);
+});
+
 test("onSnapshot with local writes and server confirmation", async () => {
   const c = collection(db, "rooms", run, "messages");
   const events = [];

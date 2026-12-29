@@ -17,17 +17,18 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
-	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rollout"
+	"github.com/ns-consult/flyerbase/internal/ruledata"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/bundle"
 	"github.com/ns-consult/flyerbase/internal/share"
+	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -59,8 +60,12 @@ func run() error {
 	candWeight := flag.Int("candidate-weight", -1, "percent of subjects the candidate enforces for, without a rollout (0 = shadow only; -1 = wait for a release pointer)")
 	bucket := flag.String("rollouts-bucket", "", "KV bucket of release pointers (FB_{PROJECT}_{ENV}_ROLLOUTS); empty disables")
 	name := flag.String("ruleset-name", "default", "this ruleset's rollout target name")
-	pgURL := flag.String("pg", "", "Postgres URL of the projection, so rules can read related documents (resource.event.owner); empty: they fail closed")
-	entities := flag.String("entities", "", "entity type=collection pairs the projection serves, e.g. Event=events,Approval=approvals")
+	flag.String("pg", "", "not used any more: related documents come from the commit log")
+	entities := flag.String("entities", "", "entity type=collection pairs, e.g. Event=events,Approval=approvals: the documents that rules can read (resource.event.owner), from the commit log of -project, -env and -database at -nats; empty: rules that need one fail closed")
+	project := flag.String("project", "", "project whose documents rules read; required with -entities")
+	env := flag.String("env", "", "environment whose documents rules read; required with -entities")
+	db := flag.String("database", "default", "database whose documents rules read")
+	shards := flag.Int("shards", 1, "commit log shards of the database (ADR-0013), as for flyerbase-data")
 	sharesFile := flag.String("shares", "", "JSON file of the collections this environment shares with other project environments (ADR-0019): adds the SharedPrincipal type and one permit per share to the ruleset, reloaded with it")
 	liveBundle := flag.String("rules-bundle", "", "signed OCI ruleset bundle (registry/repo@sha256:...) to pull and serve instead of -rules")
 	candBundle := flag.String("candidate-bundle", "", "signed OCI ruleset bundle to pull as the candidate, instead of -candidate-rules")
@@ -111,20 +116,16 @@ func run() error {
 	// What the requests need goes on until the last of them is answered.
 	ctx, cancel := drain.Context(told, drain.Linger+grace)
 	defer cancel()
-	if *pgURL != "" {
-		cols := map[string]string{}
-		for _, kv := range strings.Split(*entities, ",") {
-			if typ, coll, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
-				cols[typ] = coll
-			}
+	if *entities != "" {
+		if js == nil || *project == "" || *env == "" {
+			return errors.New("-entities needs -nats, -project and -env: the commit log that rules read documents from")
 		}
-		pool, err := pgxpool.New(ctx, *pgURL)
+		l, err := loader(js, subject.Scope{Project: *project, Env: *env, Database: *db}, *shards, *entities)
 		if err != nil {
-			return fmt.Errorf("postgres: %w", err)
+			return err
 		}
-		defer pool.Close()
-		eng.Loader = projection.RulesLoader{Store: &projection.Store{Pool: pool}, Collections: cols}
-		slog.Info("reading related documents from the projection", "entities", *entities)
+		eng.Loader = l
+		slog.Info("reading related documents from the commit log", "entities", *entities)
 	}
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-rules")
 	if err != nil {
@@ -174,6 +175,24 @@ func run() error {
 	slog.Info("listening", "addr", *addr)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, grace)
+}
+
+// loader reads the documents of entities, type=collection pairs, from the
+// commit log of scope.
+func loader(js jetstream.JetStream, scope subject.Scope, shards int, entities string) (ruledata.Loader, error) {
+	l := ruledata.Loader{Log: &commitlog.Log{JS: js, Scope: scope}, Collections: map[string]string{}}
+	for _, kv := range strings.Split(entities, ",") {
+		if typ, coll, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
+			l.Collections[typ] = coll
+		}
+	}
+	if shards != 1 {
+		var err error
+		if l.Shards, err = commitlog.NewSharded(js, scope, shards, 0, 0); err != nil {
+			return l, fmt.Errorf("-shards: %w", err)
+		}
+	}
+	return l, nil
 }
 
 // newVerifier is swapped in tests, which trust a virtual Sigstore.

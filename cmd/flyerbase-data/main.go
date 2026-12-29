@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -21,7 +20,6 @@ import (
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
-	"github.com/ns-consult/flyerbase/internal/cors"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/erasure"
@@ -29,11 +27,13 @@ import (
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/messaging"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
+	"github.com/ns-consult/flyerbase/internal/pgconnect"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
+	"github.com/ns-consult/flyerbase/internal/statebackup"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
@@ -75,6 +75,11 @@ func run() error {
 	s3Bucket := flag.String("s3-bucket", "", "archive bucket (default fb-{project}-{env}-log)")
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
+	archiveEvery := flag.Duration("archive-max-age", 5*time.Minute, "with -archive, the longest an event waits for its copy in the archive: what can be lost if every NATS volume is")
+	stateOn := flag.Bool("state-backup", false, "copy the environment's other streams (accounts, flags, hosting releases, schedules, tasks, push registry, erasure ledger) to the archive bucket whenever they have changed; run in one replica (docs/archive.md)")
+	statePrefix := flag.String("state-prefix", statebackup.DefaultPrefix, "with -state-backup, the key prefix of the copies in the bucket")
+	stateEvery := flag.Duration("state-every", statebackup.DefaultEvery, "with -state-backup, how often to look for changes: what can be lost if every NATS volume is. Streams over 64 MiB are copied at most every hour")
+	stateKeep := flag.Duration("state-keep", statebackup.DefaultKeep, "with -state-backup, how long a copy stays after a newer one is there: all of the last hour's, then the last of each hour, and after a day the last of each day")
 	icebergOn := flag.Bool("iceberg", false, "with -archive, register each archived segment in an Iceberg table (SQL catalog in -pg; warehouse s3://{bucket}/iceberg) for DuckDB, Spark and Trino (internal/archive/lakehouse)")
 	erasureOn := flag.Bool("erasure", false, "run the erasure worker (ADR-0014, docs/erasure.md): erase the documents that `flyerbase erase` requests and secure-delete their earlier commit log events; run in exactly one replica, with -materialize")
 	erasureBucket := flag.String("erasure-storage-bucket", "", "with -erasure, the storage service's physical bucket (its -s3-bucket), reached at -s3-endpoint with the same S3 credentials as the archive: erase objects named by the personal map and in users' owner folders; empty leaves objects as a residual")
@@ -100,17 +105,13 @@ func run() error {
 	rtHeartbeat := flag.Duration("heartbeat", 15*time.Second, "with -realtime: sync event interval on idle listeners")
 	rtMaxDuration := flag.Duration("max-duration", time.Hour, "with -realtime: close SSE listeners after this long so clients reconnect with a fresh token")
 	rtOrigins := flag.String("ws-origins", "", "with -realtime: comma-separated page origins (host patterns) allowed to open a WebSocket; empty allows any")
+	rtMaxDocuments := flag.Int("max-documents", 10000, "with -realtime: documents a listener with documents=all may hold in memory; past it the listener ends with an error")
 	rtMaxTargets := flag.Int("ws-max-listeners", 100, "with -realtime: listeners per WebSocket connection")
 	rtBuffer := flag.Int("buffer", 10000, "with -realtime: recent document events kept in memory for listeners")
-	corsList := flag.String("cors-origins", "", cors.Usage)
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
-	}
-	corsOrigins, err := cors.Parse(*corsList)
-	if err != nil {
-		return err
 	}
 	if err := firebase.Check(*issuer); err != nil {
 		return err
@@ -154,7 +155,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	pool, err := pgxpool.New(ctx, *pgURL)
+	pool, err := pgconnect.New(ctx, *pgURL)
 	if err != nil {
 		return fmt.Errorf("postgres: %w", err)
 	}
@@ -174,6 +175,19 @@ func run() error {
 		}
 	} else if err := log.Ensure(ctx, *replicas); err != nil {
 		return fmt.Errorf("stream: %w", err)
+	}
+	if *stateOn {
+		bucket := *s3Bucket
+		if bucket == "" {
+			bucket = fmt.Sprintf("fb-%s-%s-log", *project, *env)
+		}
+		w := &statebackup.Worker{Every: *stateEvery, Keep: *stateKeep, Env: statebackup.Env{JS: js, Project: *project, Env: *env, Prefix: *statePrefix,
+			Store: storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: bucket,
+				AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})}}
+		if err := w.Check(); err != nil {
+			return err
+		}
+		go func() { _ = w.Run(ctx) }()
 	}
 	store := &projection.Store{Pool: pool}
 	var archStore archive.Store // the log archive, with -archive
@@ -218,7 +232,7 @@ func run() error {
 				// One archiver per shard stream (one for an unsharded database).
 				var arcs []*archive.Archiver
 				for _, sh := range shardList(scope, *shards) {
-					arcs = append(arcs, &archive.Archiver{JS: js, Scope: scope, Shard: sh, Store: s3, Prefix: *archivePrefix})
+					arcs = append(arcs, &archive.Archiver{JS: js, Scope: scope, Shard: sh, Store: s3, Prefix: *archivePrefix, MaxAge: *archiveEvery})
 				}
 				if *icebergOn {
 					tbl, err := logTable(ctx, *pgURL, bucket, scope, s3Config{endpoint: *s3Endpoint, region: *s3Region,
@@ -240,14 +254,7 @@ func run() error {
 					}
 				}
 				for _, arc := range arcs {
-					go func() {
-						for ctx.Err() == nil {
-							if err := arc.Run(ctx); err != nil {
-								slog.Error("archiver stopped; restarting", "stream", arc.Stream(), "err", err)
-								time.Sleep(5 * time.Second)
-							}
-						}
-					}()
+					go arc.Keep(ctx)
 				}
 			}
 			go func() {
@@ -412,18 +419,11 @@ func run() error {
 	var gw *realtime.Gateway
 	if *embedRealtime {
 		gw = realtimeGateway(api, js, scope, users, realtimeOptions{heartbeat: *rtHeartbeat, maxDuration: *rtMaxDuration,
-			origins: *rtOrigins, maxTargets: *rtMaxTargets, buffer: *rtBuffer})
+			origins: *rtOrigins, maxTargets: *rtMaxTargets, buffer: *rtBuffer, maxDocuments: *rtMaxDocuments})
 		defer gw.Close()
 	}
-	pages := cors.Rule{
-		Origins: corsOrigins,
-		Methods: []string{"GET", "POST", "PUT", "PATCH", "DELETE"},
-		Headers: []string{"Authorization", "Content-Type", "If-Match", dataapi.HeaderIdempotencyKey, authn.AppCheckHeader},
-	}
-	if gw != nil {
-		pages.Headers = append(pages.Headers, "Last-Event-ID")
-	}
-	srv := &http.Server{Addr: *addr, Handler: pages.Handler(dataMux(api, enqueue, gw)), ReadHeaderTimeout: 5 * time.Second}
+	mux := dataMux(api, enqueue, gw)
+	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if gw != nil {
 		srv.RegisterOnShutdown(gw.End)
 	}

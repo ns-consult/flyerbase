@@ -86,6 +86,8 @@ page, err := db.Collection("accounts").
   it is a 503, never older data. Ask again.
 - If another service or a browser does the reading, send it the version along with the
   id, for example in your API's answer.
+- In a database with several shards, a version counts only for the shard of its document. To
+  go on from a query, pass its `positions` as `minPositions` ([Queries](data-api.md#queries)).
 - The web SDK takes `{ minVersion }` in `get()`. Its `batch().commit()` returns the
   versions, but `runTransaction` returns only what your function returns. After one, use
   a strong read.
@@ -97,6 +99,16 @@ page, err := db.Collection("accounts").
 If you don't have a version, for example because someone else wrote, ask for a strong
 read. It contains every write that was committed before the read began:
 
+```go
+a, err := db.Doc("accounts/a").Get(ctx, flyerbase.Strong())
+page, err := db.Collection("accounts").Strong().Get(ctx)
+```
+
+```ts
+const a = await db.doc("accounts/a").get({ consistency: "strong" });
+const page = await db.collection("accounts").get({ consistency: "strong" });
+```
+
 ```sh
 curl "$URL/v1/documents/accounts/a?consistency=strong" -H "Authorization: Bearer $TOKEN"
 curl "$URL/v1/query" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -104,7 +116,8 @@ curl "$URL/v1/query" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: applica
 ```
 
 [Aggregations](data-api.md#aggregations) and [listeners](realtime.md#protocol) take it
-too. The Go and web SDKs have no option for it yet, so it takes a request like these.
+too, in both SDKs as well. In the web SDK a strong read never answers from the offline cache: it
+fails if the server can't be reached.
 
 **Two reads aren't one moment.** Between a read of `accounts/a` and one of `accounts/b`,
 a transfer can commit, and you see the money twice or not at all. That is also so with
@@ -133,8 +146,8 @@ _, err := db.RunTransaction(ctx, func(ctx context.Context, tx *flyerbase.Tx) err
 })
 ```
 
-In Go, a document that moved makes the function run again. In the web SDK, `check()` ends the
-transaction with the conflict, so start it again yourself.
+If a document has moved, `RunTransaction` runs the function again, as it does for a commit. So
+return the error that `Check` gives you.
 
 Something can change right after the check. If that matters, write the decision down in
 the same transaction, such as `state: "shipping"` on the order, instead of only checking.
@@ -277,13 +290,14 @@ you try again after that.
 - **Several shards.** A commit across top-level documents is a 400
   ([#1174](https://github.com/ns-consult/flyerbase/issues/1174)). `minVersion` waits only for the
   shard of the document that the version came from. `consistency=strong` on a query waits for all of
-  them, and `check` works across them. A query's `readAt` is 0 there, so don't use it as a
-  `minVersion`.
-- **Rules that look at another document** load it from the projection, which can be behind when you
-  write. If you take away a role that is stored in a document, a write right after it may still be
-  allowed. If something must always hold between two documents, let one service make those
-  writes and check it in a transaction. With [imported Firestore rules](rules-firestore.md), `getAfter()` and
-  `existsAfter()` do see the documents that the same commit writes.
-- **A stream leader that is cut off** from the other servers can answer strong reads and checks with
-  old data for some seconds. It can't commit writes, so a transaction that writes is safe
+  them, and `check` works across them. A query's `readAt` is no `minVersion` there: use its
+  `positions`.
+- **Rules that look at another document** see it as it was committed last, so a role that
+  you take away is gone for the next request ([Entities](rules.md#entities)). But the look
+  and the write are two steps: if the other document changes between them, the write still
+  goes through. If something must always hold between two documents, let one service make
+  those writes and check it in a transaction. With [imported Firestore rules](rules-firestore.md),
+  `getAfter()` and `existsAfter()` also see the documents that the same commit writes.
+- **A stream leader that is cut off** from the other servers can answer strong reads, checks and the
+  rules' lookups with old data for some seconds. It can't commit writes, so a transaction that writes is safe
   ([Limits](consistency.md#limits)).

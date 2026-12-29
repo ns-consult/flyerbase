@@ -147,6 +147,8 @@ whether the summed values were doubles.
 A `Listen` query target may have cursors and a limit, not an offset; the
 service keeps an end cursor itself, so documents leave the target as they move
 past it. `limitToLast` comes as such a query, reversed by the SDK.
+A listener has every document that its query matches, up to 10,000 (see
+[Compatibility](#compatibility)).
 
 A `Listen` target's resume token is its realtime listener's event id. The
 service sends it with `CURRENT` and after every change, and a target added
@@ -206,6 +208,14 @@ More differences stay. The four tests that fail are about the first three:
   gets `invalid-argument`. An index holds only the start of such a value, so it
   couldn't answer the range. `==`, `in` and `orderBy` work on them, and vectors
   order as in Firestore.
+- A listener holds at most 10,000 documents (`-max-documents` of the realtime
+  gateway, `realtime.maxDocuments` in the chart) and, when it is read, 64 MiB of
+  them. Firestore has no such cap. A query that matches more never gives fewer
+  documents without a word: `onSnapshot` calls its error callback with
+  `invalid-argument` and the number, at the start or when a write brings the query
+  past it. The web SDK's `getDocs` reads through a listener too, so it fails the
+  same way. Add a `limit` or filters, or read page by page. The Admin SDKs' `get()`
+  has no such cap.
 - Arrays order by length and then by their values, where Firestore compares the
   values first: `[2]` comes before `[1, 2]`. Maps order by their number of
   fields first.
