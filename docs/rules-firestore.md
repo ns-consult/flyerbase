@@ -57,6 +57,17 @@ and leave the rest to the user. Now the user's plan is applied as well.
 The data service works these lookups out, so the ruleset need not be
 imported again: run a `flyerbase-data` built from this fix or later.
 
+**Update the data service and the rules service if your list rules look
+documents up.** Until 30 December 2026 an aggregation query didn't load what
+a list rule reads with `exists()` or `get()`, and took it for missing. So a
+rule that asks whether a document is not there, or takes a default for a field
+of it, could count documents that the user may not list. Now such a document is
+loaded once for the query. Where its path depends on the document that is
+listed, as in `exists(/databases/$(database)/documents/members/$(id))`, the
+aggregation is refused. Queries for documents were not affected: they check each
+document. An aggregation also goes by the type that a list rule asks for, as in
+`resource.data.name is string`. The ruleset need not be imported again.
+
 **Import again if you use a leading recursive wildcard such as
 `match /{path=**}/items/{item}`.** Previously, importing such a rule
 created an entity type only for the top-level collection (`items/{item}`)
