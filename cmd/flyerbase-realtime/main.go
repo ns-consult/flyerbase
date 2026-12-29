@@ -21,6 +21,7 @@ import (
 	identity "github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/cors"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
@@ -70,10 +71,15 @@ func run() error {
 	maxTargets := flag.Int("ws-max-listeners", 100, "listeners per WebSocket connection")
 	buffer := flag.Int("buffer", 10000, "recent document events kept in memory for listeners")
 	shards := flag.Int("shards", 1, "commit log shards of the database (ADR-0013), as for flyerbase-data; above 1 only document listeners work yet")
+	corsList := flag.String("cors-origins", "", cors.Usage)
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	corsOrigins, err := cors.Parse(*corsList)
+	if err != nil {
+		return err
 	}
 	if err := firebase.Check(*issuer); err != nil {
 		return err
@@ -159,7 +165,12 @@ func run() error {
 		}
 		h = hibernate.Middleware(&hibernate.Tracker{KV: kv}, h)
 	}
-	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(h), ReadHeaderTimeout: 5 * time.Second}
+	pages := cors.Rule{
+		Origins: corsOrigins,
+		Methods: []string{"GET"},
+		Headers: []string{"Authorization", "Last-Event-ID", authn.AppCheckHeader},
+	}
+	srv := &http.Server{Addr: *addr, Handler: pages.Handler(telemetry.WithMetrics(h)), ReadHeaderTimeout: 5 * time.Second}
 	srv.RegisterOnShutdown(gw.End)
 	slog.Info("listening", "addr", *addr, "stream", scope.Stream())
 	defer cancel() // first of the defers, so that nothing holds up the others

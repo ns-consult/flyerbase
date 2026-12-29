@@ -20,6 +20,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/cors"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/erasure"
@@ -109,10 +110,15 @@ func run() error {
 	rtMaxDocuments := flag.Int("max-documents", 10000, "with -realtime: documents a listener with documents=all may hold in memory; past it the listener ends with an error")
 	rtMaxTargets := flag.Int("ws-max-listeners", 100, "with -realtime: listeners per WebSocket connection")
 	rtBuffer := flag.Int("buffer", 10000, "with -realtime: recent document events kept in memory for listeners")
+	corsList := flag.String("cors-origins", "", cors.Usage)
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	corsOrigins, err := cors.Parse(*corsList)
+	if err != nil {
+		return err
 	}
 	if err := firebase.Check(*issuer); err != nil {
 		return err
@@ -430,8 +436,15 @@ func run() error {
 			origins: *rtOrigins, maxTargets: *rtMaxTargets, buffer: *rtBuffer, maxDocuments: *rtMaxDocuments})
 		defer gw.Close()
 	}
-	mux := dataMux(api, enqueue, gw)
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	pages := cors.Rule{
+		Origins: corsOrigins,
+		Methods: []string{"GET", "POST", "PUT", "PATCH", "DELETE"},
+		Headers: []string{"Authorization", "Content-Type", "If-Match", dataapi.HeaderIdempotencyKey, authn.AppCheckHeader},
+	}
+	if gw != nil {
+		pages.Headers = append(pages.Headers, "Last-Event-ID")
+	}
+	srv := &http.Server{Addr: *addr, Handler: pages.Handler(dataMux(api, enqueue, gw)), ReadHeaderTimeout: 5 * time.Second}
 	if gw != nil {
 		srv.RegisterOnShutdown(gw.End)
 	}
