@@ -49,9 +49,11 @@ const (
 	MaxInValues  = 30
 )
 
-// Query is a structured query over one collection, or over a collection
-// group: every collection whose last path segment is CollectionGroup, at any
-// depth, as in Firestore. Exactly one of the two is set. Filters are ANDed.
+// Query is a structured query over one collection, over a collection
+// group (every collection whose last path segment is CollectionGroup, at any
+// depth, as in Firestore), or over every descendant of Parent when
+// AllDescendants is set and Collection and CollectionGroup are empty.
+// Filters are ANDed.
 type Query struct {
 	Collection      string   `json:"collection,omitempty"`
 	CollectionGroup string   `json:"collectionGroup,omitempty"`
@@ -61,6 +63,11 @@ type Query struct {
 	// StartAt and StartAfter take a cursor from a previous result.
 	StartAt    string `json:"startAt,omitempty"`
 	StartAfter string `json:"startAfter,omitempty"`
+	// AllDescendants with empty Collection and CollectionGroup is a kindless
+	// query: every document below Parent, whatever the collections there
+	// are called. Parent is a document path, or empty for the database root.
+	AllDescendants bool   `json:"allDescendants,omitempty"`
+	Parent         string `json:"parent,omitempty"`
 }
 
 // Filter compares a field with a value, or combines filters: a composite
@@ -106,8 +113,8 @@ func (f Filter) IsComposite() bool { return f.Or != nil || f.And != nil }
 // DocumentID is the field name that filters and orders by the document
 // path, as Firestore's FieldPath.documentId(). Its values are document
 // paths; in a collection query a bare document id is taken as one in that
-// collection. Paths order as strings in code point order, which within one
-// collection is Firestore's order of document ids.
+// collection. Paths order segment by segment, as Firestore resource names
+// do: a path that is a prefix of another comes first, so "a" < "a/x" < "a-2".
 const DocumentID = "__name__"
 
 // MaxDisjunctions is Firestore's limit on a query's filters in disjunctive
@@ -221,8 +228,11 @@ func checkCollection(c string) error {
 }
 
 // Group is the collection group the query reads: CollectionGroup, or the
-// last segment of Collection.
+// last segment of Collection. A kindless query has no group.
 func (q Query) Group() string {
+	if q.IsKindless() {
+		return ""
+	}
 	if q.CollectionGroup != "" {
 		return q.CollectionGroup
 	}
@@ -232,10 +242,30 @@ func (q Query) Group() string {
 // IsGroup reports whether q is a collection group query.
 func (q Query) IsGroup() bool { return q.CollectionGroup != "" }
 
-// Scope reports whether a document path is in the collection or collection
-// group q reads, whatever its data.
+// IsKindless reports whether q reads every descendant of Parent, whatever
+// the collections there are called.
+func (q Query) IsKindless() bool {
+	return q.AllDescendants && q.Collection == "" && q.CollectionGroup == ""
+}
+
+// Scope reports whether a document path is in the collection, collection
+// group, or descendant range q reads, whatever its data.
 func (q Query) Scope(docPath string) bool {
-	parent := path.Dir(strings.Trim(docPath, "/"))
+	p := strings.Trim(docPath, "/")
+	if q.IsKindless() {
+		if p == "" {
+			return false
+		}
+		segs := strings.Split(p, "/")
+		if len(segs) < 2 || len(segs)%2 != 0 || slices.Contains(segs, "") {
+			return false
+		}
+		if q.Parent == "" {
+			return true
+		}
+		return strings.HasPrefix(p, q.Parent+"/")
+	}
+	parent := path.Dir(p)
 	if q.IsGroup() {
 		return path.Base(parent) == q.CollectionGroup
 	}
@@ -256,7 +286,16 @@ var errNUL = fmt.Errorf("%w: a query can't hold a NUL character", ErrInvalid)
 
 func filterNUL(fs []Filter) bool {
 	return slices.ContainsFunc(fs, func(f Filter) bool {
-		return nulchar.In(f.Value) || filterNUL(f.Or) || filterNUL(f.And)
+		if filterNUL(f.Or) || filterNUL(f.And) {
+			return true
+		}
+		// A NUL is allowed in a document-name bound: recursive deletion
+		// uses one to mark the end of a collection. Stored names never
+		// hold a NUL, and Compile encodes the bound before it reaches SQL.
+		if f.Field == DocumentID {
+			return false
+		}
+		return nulchar.In(f.Value)
 	})
 }
 
@@ -265,21 +304,33 @@ func filterNUL(fs []Filter) bool {
 // ordered, as Firestore does. It returns a copy.
 func (q Query) Normalize() (_ Query, err error) {
 	q.Collection = strings.Trim(q.Collection, "/")
-	if nulchar.In(q.Collection) || nulchar.In(q.CollectionGroup) || filterNUL(q.Where) {
+	q.Parent = strings.Trim(q.Parent, "/")
+	if nulchar.In(q.Collection) || nulchar.In(q.CollectionGroup) || nulchar.In(q.Parent) || filterNUL(q.Where) {
 		return q, errNUL
 	}
 	switch {
 	case q.CollectionGroup != "" && q.Collection != "":
 		return q, fmt.Errorf("%w: give collection or collectionGroup, not both", ErrInvalid)
+	case q.IsKindless():
+		if q.Parent != "" {
+			if err := checkDocumentPath(q.Parent); err != nil {
+				return q, err
+			}
+		}
 	case q.CollectionGroup != "":
 		// Any collection id: only declared indexes need an identifier.
 		if strings.Contains(q.CollectionGroup, "/") {
 			return q, fmt.Errorf("%w: collection group %q is a path, not a collection id", ErrInvalid, q.CollectionGroup)
 		}
+	case q.AllDescendants:
+		return q, fmt.Errorf("%w: a kindless descendants query has an empty collection id", ErrInvalid)
 	default:
 		if err := checkCollection(q.Collection); err != nil {
 			return q, err
 		}
+	}
+	if q.Parent != "" && !q.IsKindless() {
+		return q, fmt.Errorf("%w: parent is only for a kindless descendants query", ErrInvalid)
 	}
 	switch {
 	case q.Limit == 0:
@@ -446,13 +497,13 @@ func (n *normalizer) documentIDFilter(f Filter) (Filter, error) {
 			return "", fmt.Errorf("%w: %s filters take document paths or ids, not %v", ErrInvalid, DocumentID, v)
 		}
 		if !strings.Contains(s, "/") {
-			if n.q.IsGroup() {
+			if n.q.IsGroup() || n.q.IsKindless() {
 				return "", fmt.Errorf("%w: a collection group query filters %s by a full document path, not the id %q", ErrInvalid, DocumentID, s)
 			}
 			s = n.q.Collection + "/" + s
 		}
-		if segs := strings.Split(s, "/"); len(segs)%2 != 0 || slices.Contains(segs, "") {
-			return "", fmt.Errorf("%w: %q is not a document path", ErrInvalid, s)
+		if err := checkDocumentPath(s); err != nil {
+			return "", err
 		}
 		return s, nil
 	}
@@ -584,15 +635,21 @@ func DecodeCursor(s string) (Cursor, error) {
 	if err != nil || c.Path == "" {
 		return c, fmt.Errorf("%w: bad cursor", ErrInvalid)
 	}
-	holds := nulchar.In(c.Path)
+	// A NUL is allowed in the cursor path, as in a document-name bound.
+	// Field values still cannot hold one: no stored document does.
 	for _, raw := range c.Values {
 		var v any
 		if json.Unmarshal(raw, &v) == nil && nulchar.In(v) {
-			holds = true
+			return c, errNUL
 		}
 	}
-	if holds {
-		return c, errNUL
-	}
 	return c, nil
+}
+
+func checkDocumentPath(p string) error {
+	segs := strings.Split(p, "/")
+	if p == "" || len(segs)%2 != 0 || slices.Contains(segs, "") {
+		return fmt.Errorf("%w: %q is not a document path", ErrInvalid, p)
+	}
+	return nil
 }

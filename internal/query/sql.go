@@ -71,6 +71,21 @@ $$;
 CREATE OR REPLACE FUNCTION fb_group(c text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT substring(c from '[^/]*$')
+$$;
+CREATE OR REPLACE FUNCTION fb_path_order(p text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT coalesce(string_agg(enc, '01' ORDER BY ord), '')
+  FROM (
+    SELECT ord,
+      coalesce((
+        SELECT string_agg(lpad(to_hex(get_byte(bytes, i) + 2), 2, '0'), '' ORDER BY i)
+        FROM generate_series(0, octet_length(bytes) - 1) AS i
+      ), '') AS enc
+    FROM (
+      SELECT s, convert_to(s, 'UTF8') AS bytes, ord
+      FROM unnest(string_to_array(coalesce(p, ''), '/')) WITH ORDINALITY AS t(s, ord)
+    ) segs
+  ) encoded
 $$;`
 
 // orderPrefixLen is how many characters of a string fb_key keeps.
@@ -489,7 +504,9 @@ func (c cmp) sql(b *builder) (string, error) {
 	return "", fmt.Errorf("%w: operator %q", ErrInvalid, c.op)
 }
 
-// pathSQL compares the document path, in the order of the path tie-break key.
+// pathSQL compares the document path in Firestore's segment-by-segment order.
+// Bounds are encoded with pathOrderKey so a NUL in a name bound never enters
+// a Postgres argument, and so the comparison matches ComparePaths.
 func (c cmp) pathSQL(b *builder) (string, error) {
 	switch c.op {
 	case OpEq, OpNe, OpLt, OpLe, OpGt, OpGe:
@@ -498,7 +515,7 @@ func (c cmp) pathSQL(b *builder) (string, error) {
 			return "", fmt.Errorf("%w: %s compares with a document path", ErrInvalid, DocumentID)
 		}
 		op := map[string]string{OpEq: "=", OpNe: "<>", OpLt: "<", OpLe: "<=", OpGt: ">", OpGe: ">="}[c.op]
-		return fmt.Sprintf(`(path COLLATE "C" %s %s::text COLLATE "C")`, op, b.arg(s)), nil
+		return fmt.Sprintf(`(%s COLLATE "C" %s %s::text COLLATE "C")`, pathOrderSQL, op, b.arg(pathOrderKey(s))), nil
 	case OpIn, OpNotIn:
 		var ps []string
 		for _, v := range asList(c.value) {
@@ -506,9 +523,9 @@ func (c cmp) pathSQL(b *builder) (string, error) {
 			if !ok {
 				return "", fmt.Errorf("%w: %s compares with document paths", ErrInvalid, DocumentID)
 			}
-			ps = append(ps, s)
+			ps = append(ps, pathOrderKey(s))
 		}
-		in := fmt.Sprintf("path = ANY(%s::text[])", b.arg(ps))
+		in := fmt.Sprintf(`%s COLLATE "C" = ANY(%s::text[])`, pathOrderSQL, b.arg(ps))
 		if c.op == OpNotIn {
 			return "(NOT " + in + ")", nil
 		}
@@ -594,17 +611,27 @@ type parts struct {
 func compileParts(q Query, extra Pred) (parts, error) {
 	b := &builder{}
 	where := []string{"NOT deleted"}
-	if !q.IsGroup() {
+	switch {
+	case q.IsKindless():
+		// Everything below Parent (or the whole database when Parent is empty).
+		// starts_with on parent+"/" keeps a sibling whose name only shares a
+		// prefix (sessions2 beside sessions) out of the result.
+		if q.Parent != "" {
+			where = append(where, "starts_with(path, "+b.arg(q.Parent+"/")+")")
+		}
+	case !q.IsGroup():
 		where = append(where, "collection = "+b.arg(q.Collection))
 	}
 	// The group is inlined, not bound, so that Postgres can prove the
 	// predicate of the partial composite index (IndexDDL) at plan time.
 	// A group that is not an identifier can have no declared index and needs
 	// no literal; a collection group query then binds it.
-	if lit := groupLiteral(q.Group()); lit != "" {
-		where = append(where, GroupColumn+" = "+lit)
-	} else if q.IsGroup() {
-		where = append(where, GroupColumn+" = "+b.arg(q.CollectionGroup))
+	if !q.IsKindless() {
+		if lit := groupLiteral(q.Group()); lit != "" {
+			where = append(where, GroupColumn+" = "+lit)
+		} else if q.IsGroup() {
+			where = append(where, GroupColumn+" = "+b.arg(q.CollectionGroup))
+		}
 	}
 	preds := make([]Pred, 0, len(q.Where)+1)
 	for _, f := range q.Where {
@@ -638,7 +665,7 @@ func compileParts(q Query, extra Pred) (parts, error) {
 			key{f.key, o.Desc()},
 			key{f.val, o.Desc()})
 	}
-	ks = append(ks, key{`path COLLATE "C"`, q.PathDesc()})
+	ks = append(ks, key{pathOrderSQL + ` COLLATE "C"`, q.PathDesc()})
 
 	if tok := q.StartAt + q.StartAfter; tok != "" {
 		c, err := DecodeCursor(tok)
@@ -657,7 +684,7 @@ func compileParts(q Query, extra Pred) (parts, error) {
 			k := orderKeys(b.arg(string(raw))+"::jsonb", typ)
 			vals = append(vals, k.rank, k.key, k.val)
 		}
-		vals = append(vals, b.arg(c.Path)+`::text COLLATE "C"`)
+		vals = append(vals, b.arg(pathOrderKey(c.Path))+`::text COLLATE "C"`)
 		var ors []string
 		for i := range ks {
 			var ands []string

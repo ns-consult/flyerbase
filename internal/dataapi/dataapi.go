@@ -890,7 +890,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	var rf rulesFilter
 	pl, filtered := a.Rules.(Planner)
 	if filtered {
-		if q.IsGroup() {
+		if q.IsGroup() || q.IsKindless() {
 			rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, q.Limit)
 		} else {
 			rf, err = a.planFilter(ctx, pl, p, q.Collection, q.Limit)
@@ -998,7 +998,7 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 		return AggregateResult{}, fmt.Errorf("%w: aggregations need a rules engine that can plan queries", ErrDenied)
 	}
 	var rf rulesFilter
-	if q.IsGroup() {
+	if q.IsGroup() || q.IsKindless() {
 		rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, limit)
 	} else {
 		rf, err = a.planFilter(ctx, pl, p, q.Collection, limit)

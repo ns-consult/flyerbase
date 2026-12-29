@@ -63,7 +63,7 @@ func (a *API) sharedQueryGate(p Principal, collection, group string) error {
 	if p.Shared == nil {
 		return nil
 	}
-	if group != "" || strings.Contains(collection, "/") {
+	if group != "" || strings.Contains(collection, "/") || collection == "" {
 		return fmt.Errorf("%w: only a shared top-level collection can be queried", ErrDenied)
 	}
 	return a.covered(p, collection)
