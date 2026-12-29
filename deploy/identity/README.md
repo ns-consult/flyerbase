@@ -30,6 +30,13 @@ openssl ecparam -name prime256v1 -genkey -noout -out "$(date +%F).pem"
 kubectl -n identity create secret generic auth-signing-keys --from-file="$(date +%F).pem"
 ```
 
+## Backups
+
+[`backup/`](backup/kustomization.yaml) copies Keycloak's database to an S3
+bucket once a day. It isn't part of this directory's kustomization, because it
+needs a bucket: [how to switch it on, and how to
+restore](../../docs/operations.md#the-identity-providers-database-lost).
+
 ## Realm changes
 
 `demo-dev-realm.json` is imported on Keycloak's first start only; Keycloak skips

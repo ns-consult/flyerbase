@@ -88,7 +88,7 @@ like, and the copy is what brings it back.
 | `budgets`, `HIBERNATE` and Firestore transaction buckets | Token budgets' counters, the database's last use, transactions in progress | Disposable: they start again from zero |
 | Postgres | Projections: documents, indexes, vectors | Rebuilt from the commit log, or [restored](operations.md#restore-postgres-from-a-backup) |
 | Object storage | Users' files, hosted files, this archive | Not copied by Flyerbase: use your provider's replication or versioning ([erasure](erasure.md) limits how long old versions may stay) |
-| Keycloak's database | Upstream passwords and sign-in providers | Not copied yet ([#1250](https://github.com/ns-consult/flyerbase/issues/1250)) |
+| Keycloak's database | People's passwords and links to Google and others, the realm and its signing keys | Not in NATS, so not touched. Its own [daily backup](operations.md#the-identity-providers-database-lost) has to be switched on |
 
 ## Compaction
 
