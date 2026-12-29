@@ -34,6 +34,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/ns-consult/flyerbase/docs/schemas"
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/drain"
@@ -43,6 +44,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/ruledata"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
@@ -58,6 +60,7 @@ func run() error {
 	pgURL := flag.String("pg", os.Getenv("FLYERBASE_EMULATOR_PG"), "Postgres URL for the projection (or FLYERBASE_EMULATOR_PG); empty runs a Postgres of its own, downloaded on first use")
 	rulesDir := flag.String("rules", "", "ruleset directory: one .cedarschema and .cedar files")
 	typeMap := flag.String("types", "", "collection=EntityType pairs, comma separated, e.g. posts=Post")
+	fsRuleset := flag.String("firestore-ruleset", "", "directory of a ruleset imported with `flyerbase rules import`, to try an app under its own Firestore rules; replaces -rules and -types (docs/rules-firestore.md)")
 	dataDir := flag.String("data", "", "directory for the log (default: a temporary one, deleted on exit)")
 	pgSchema := flag.String("schema", "", "Postgres schema for the projection (default: a new one per run, dropped on exit; set it with -data to keep data)")
 	project := flag.String("project", "demo", "project")
@@ -70,8 +73,15 @@ func run() error {
 	checkOpenAPI := flag.Bool("check-openapi", false, "check every Data API exchange against docs/schemas/openapi/data-api.openapi.json and list mismatches at GET "+mismatchesPath+" (SDK tests)")
 	natsAddr := flag.String("nats", "", "address of the log's NATS server, for commands that read the log, e.g. 127.0.0.1:4222; the host is 127.0.0.1, localhost or [::1] (default: a free port of 127.0.0.1)")
 	flag.Parse()
+	imported, err := loadImported(*fsRuleset, *rulesDir, *typeMap)
+	if err != nil {
+		return err
+	}
+	if imported != nil {
+		*rulesDir = *fsRuleset
+	}
 	if *rulesDir == "" {
-		return errors.New("set -rules to a ruleset directory (for a start, examples/quickstart/rules)")
+		return errors.New("set -rules to a ruleset directory (for a start, examples/quickstart/rules), or -firestore-ruleset to an imported one")
 	}
 	if *pgURL == "" && *vectorsFile != "" {
 		return errors.New("-vectors needs pgvector: pass -pg with a Postgres that has it")
@@ -202,12 +212,19 @@ func run() error {
 	for coll, typ := range types {
 		entityOf[typ] = coll
 	}
+	var verifier caller.TokenVerifier = unsignedTokens{}
+	var manifest *firestore.Manifest
+	ownerToken := ""
+	if imported != nil {
+		manifest, verifier, ownerToken = imported.manifest, imported, imported.owner
+		entityOf = imported.collections()
+	}
 	eng.Loader = ruledata.Loader{Log: log, Shards: sharded, Collections: entityOf}
 
 	api := &dataapi.API{
-		Log: log, Shards: sharded, Store: store, Rules: eng, Types: types,
+		Log: log, Shards: sharded, Store: store, Rules: eng, Types: types, Firestore: manifest,
 		Source:         fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
-		Verifier:       unsignedTokens{},
+		Verifier:       verifier,
 		AllowUnindexed: true,
 	}
 	if *vectorsFile != "" {
@@ -235,7 +252,7 @@ func run() error {
 	}
 	srv.RegisterOnShutdown(gw.End)
 	if *fsGRPC != "" {
-		if err := serveFirestore(ctx, "http://"+ln.Addr().String(), *fsGRPC, *fsHTTP); err != nil {
+		if err := serveFirestore(ctx, "http://"+ln.Addr().String(), *fsGRPC, *fsHTTP, ownerToken); err != nil {
 			return err
 		}
 	} else if *fsHTTP != "" {
@@ -322,9 +339,10 @@ func checked(mux *http.ServeMux, h http.Handler) (http.Handler, error) {
 
 // serveFirestore runs the Firestore-compatible endpoint in front of the
 // emulator's own Data API and realtime gateway, with the Firebase
-// emulators' credentials ("Bearer owner" is an admin). It stops with ctx.
-func serveFirestore(ctx context.Context, base, grpcAddr, httpAddr string) error {
-	srv := firestoreapi.New(firestoreapi.Config{Flyerbase: base, Emulator: true})
+// emulators' credentials ("Bearer owner" is an admin, or whoever ownerToken
+// names). It stops with ctx.
+func serveFirestore(ctx context.Context, base, grpcAddr, httpAddr, ownerToken string) error {
+	srv := firestoreapi.New(firestoreapi.Config{Flyerbase: base, Emulator: true, OwnerToken: ownerToken})
 	g := grpc.NewServer()
 	srv.Register(g)
 	lis, err := net.Listen("tcp", grpcAddr)
