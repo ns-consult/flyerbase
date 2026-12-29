@@ -49,7 +49,8 @@ func (a *API) needsNoRule(p Principal) bool {
 // decideFirestore asks the rules about a document under a ruleset imported
 // from Firestore Security Rules.
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
-	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p)}
+	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
+	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next}
 	if a.Firestore.UsesAfter() {
 		op.After = maps.Clone(afterFrom(ctx))
 		if op.After == nil {
@@ -59,12 +60,18 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 		case "create", "update", "delete", "erase":
 			op.After[docPath] = next // nil on a delete
 		}
+	}
+	if a.Firestore.UsesAfter() || a.Firestore.ReadsCounts() {
+		readTypes := map[string]map[string]string{}
 		op.Read = func(path string) (map[string]any, error) {
 			if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
 				return docs[path], nil
 			}
-			return a.storedDoc(ctx, path)
+			dd, err := a.storedDoc(ctx, path)
+			readTypes[path] = dd.Types
+			return dd.New, err
 		}
+		op.ReadTypes = func(path string) map[string]string { return readTypes[path] }
 	}
 	res, fctx, err := a.Firestore.Request(op)
 	if errors.Is(err, firestore.ErrNoMatch) {
@@ -305,8 +312,22 @@ func (l caseLoader) Load(_ context.Context, uid cedar.EntityUID) (*rules.Loaded,
 	return &rules.Loaded{Attrs: doc, Parents: []cedar.EntityUID{cedar.NewEntityUID("Collection", cedar.String(coll))}}, nil
 }
 
-// storedKey is for the documents that getAfter() reads in place of the log's.
+// storedKey is for the documents that getAfter() and the counts read in place of the log's.
 type storedKey struct{}
+
+type typesKey struct{}
+
+// typesOfDoc are the type maps of the stored and the proposed document.
+type typesOfDoc struct{ old, next map[string]string }
+
+// withDocTypes carries the type maps of the document that the rules are asked
+// about, so that they can tell a time from its text.
+func withDocTypes(ctx context.Context, old, next map[string]string) context.Context {
+	if len(old) == 0 && len(next) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, typesKey{}, typesOfDoc{old, next})
+}
 
 type afterKey struct{}
 
@@ -321,23 +342,20 @@ func afterFrom(ctx context.Context) map[string]map[string]any {
 	return m
 }
 
-// storedDoc reads a document as the log has it now, nil when there is none,
-// for getAfter() of a document that the request doesn't write.
-func (a *API) storedDoc(ctx context.Context, path string) (map[string]any, error) {
+// storedDoc reads a document as the log has it now, with no New if there is none,
+// for getAfter() of a document that the request doesn't write, and for the
+// counts of one that get() finds.
+func (a *API) storedDoc(ctx context.Context, path string) (event.DocumentData, error) {
 	if err := checkDocPath(path); err != nil {
-		return nil, nil //nolint:nilerr // a path that can't be a document names none
+		return event.DocumentData{}, nil //nolint:nilerr // a path that can't be a document names none
 	}
 	l, err := a.log(path)
 	if err != nil {
-		return nil, err
+		return event.DocumentData{}, err
 	}
 	cur, _, exists, err := l.Current(ctx, path)
 	if err != nil || !exists {
-		return nil, err
+		return event.DocumentData{}, err
 	}
-	dd, err := cur.Document()
-	if err != nil {
-		return nil, err
-	}
-	return dd.New, nil
+	return cur.Document()
 }

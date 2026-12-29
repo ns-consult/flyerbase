@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -26,6 +27,10 @@ type Op struct {
 	// Old is the stored document, nil when it does not exist. Next is the
 	// proposed document on a create or update.
 	Old, Next map[string]any
+	// OldTypes and NextTypes are their type maps (ADR-0016), nil if they
+	// have none or it isn't known. toSet().size() tells a time from its text
+	// by them.
+	OldTypes, NextTypes map[string]string
 	// UID is request.auth.uid, for get() paths that use it.
 	UID string
 	// Token is request.auth.token, the caller's claims, for the values the
@@ -36,10 +41,13 @@ type Op struct {
 	// own document counts as Next when After leaves it out.
 	After map[string]map[string]any
 	// Read reads a stored document (nil: none) for getAfter() and
-	// existsAfter() of a document the request doesn't write. Without it
-	// only Old, for the request's own document, is known; other such
-	// rules say no.
+	// existsAfter() of a document the request doesn't write, and for size()
+	// and toSet().size() of what get() finds. Without it only Old, for the
+	// request's own document, is known; other such rules say no.
 	Read func(path string) (map[string]any, error)
+	// ReadTypes is the type map of a document that Read has read. It may be
+	// nil.
+	ReadTypes func(path string) map[string]string
 }
 
 // Resolve picks the entity type for a document path: the most specific
@@ -144,10 +152,10 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	segs := strings.Split(strings.Trim(op.Path, "/"), "/")
 	props := map[string]any{}
 	if op.Old != nil {
-		props = shapeDoc(op.Old, ti)
+		props = shapeDoc(op.Old, op.OldTypes, ti)
 	}
 	if op.Next != nil {
-		props["__next__"] = shapeDoc(op.Next, ti)
+		props["__next__"] = shapeDoc(op.Next, op.NextTypes, ti)
 	}
 	res := rules.Ref{Type: ti.Name, ID: strings.Join(segs[1:], "/"), Properties: props,
 		Parents: []rules.Ref{{Type: "Collection", ID: segs[0]}}}
@@ -159,6 +167,9 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	looks, after := m.lookups(ti, params, op)
 	if len(looks) > 0 {
 		ctx["lookups"] = looks
+	}
+	if cs := m.lookupCounts(looks, params, op); len(cs) > 0 {
+		ctx["counts"] = cs
 	}
 	if len(after) > 0 {
 		ctx["after"] = after
@@ -285,6 +296,40 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) (map[stri
 	return out, after
 }
 
+// lookupCounts are the counts that the rules read of the documents that get()
+// finds. One that can't be read has none, so rules that read them say no.
+func (m *Manifest) lookupCounts(looks, params map[string]any, op Op) map[string]any {
+	out := map[string]any{}
+	for i := range m.Lookups {
+		l := &m.Lookups[i]
+		if _, ok := looks[l.Name]; !ok || !l.counted() {
+			continue
+		}
+		path, ok := lookupPath(l, params, op)
+		if !ok {
+			continue
+		}
+		doc, types := op.Old, op.OldTypes
+		if path != strings.Trim(op.Path, "/") {
+			if op.Read == nil {
+				continue
+			}
+			var err error
+			if doc, err = op.Read(path); err != nil {
+				continue
+			}
+			types = nil
+			if op.ReadTypes != nil {
+				types = op.ReadTypes(path)
+			}
+		}
+		if doc != nil {
+			out[l.Name] = counts(doc, types, l.Sizes, l.Distinct)
+		}
+	}
+	return out
+}
+
 // lookupPath is the path of a lookup's document, false when a part of it
 // is missing or not a single segment.
 func lookupPath(l *LookupInfo, params map[string]any, op Op) (string, bool) {
@@ -324,7 +369,7 @@ func (m *Manifest) afterState(path, typ string, op Op) (map[string]any, bool) {
 	}
 	for i := range m.Types {
 		if m.Types[i].Name == typ {
-			return map[string]any{"exists": true, "data": shapeDoc(doc, &m.Types[i])}, true
+			return map[string]any{"exists": true, "data": shapeDoc(doc, nil, &m.Types[i])}, true
 		}
 	}
 	return nil, false
@@ -377,6 +422,10 @@ func encode(v any) (string, bool) {
 		return "b:" + strconv.FormatBool(x), true
 	case time.Time:
 		return "t:" + x.UTC().Format(time.RFC3339Nano), true
+	case []byte:
+		return "y:" + string(x), true
+	case typedText:
+		return x.kind + ":" + x.text, true
 	case []any:
 		parts := make([]string, len(x))
 		for i, e := range x {
@@ -582,9 +631,9 @@ func paramSizes(params map[string]any) map[string]any {
 }
 
 // shapeDoc keeps the fields whose values fit the types the rules expect,
-// and adds __keys__. A value of another type is left out, so a rule that
+// and adds __keys__ and the counts the rules read. A value of another type is left out, so a rule that
 // reads it fails closed, as a type error does in Firestore.
-func shapeDoc(doc map[string]any, ti *TypeInfo) map[string]any {
+func shapeDoc(doc map[string]any, types map[string]string, ti *TypeInfo) map[string]any {
 	out := shapeRecord(doc, ti.Fields)
 	keys := make([]any, 0, len(doc))
 	names := make([]string, 0, len(doc))
@@ -596,24 +645,7 @@ func shapeDoc(doc map[string]any, ti *TypeInfo) map[string]any {
 		keys = append(keys, k)
 	}
 	out["__keys__"] = keys
-	if len(ti.Sizes) > 0 {
-		sizes := map[string]any{}
-		for _, n := range ti.Sizes {
-			if n == "__doc__" {
-				sizes[n] = len(keys)
-				continue
-			}
-			switch v := doc[n].(type) {
-			case string:
-				sizes[n] = utf8.RuneCountInString(v)
-			case []any:
-				sizes[n] = len(v)
-			case map[string]any:
-				sizes[n] = len(v)
-			}
-		}
-		out["__sizes__"] = sizes
-	}
+	maps.Copy(out, counts(doc, types, ti.Sizes, ti.Distinct))
 	return out
 }
 
