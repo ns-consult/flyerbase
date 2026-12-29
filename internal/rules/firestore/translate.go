@@ -152,6 +152,9 @@ type translator struct {
 	depth        int
 	untranslated int
 	usesMatches  bool
+	// intoDoc tells whether the value that is translated looks into resource
+	// (resource.data or resource.id), however deep inside it.
+	intoDoc bool
 	// line is that of the allow statement that is translated.
 	line int
 }
@@ -611,17 +614,43 @@ func (t *translator) atom(e Expr, en *env, neg bool) (out string) {
 	return whole(v, neg)
 }
 
+// resourceThere is true when the stored document is there. A list only
+// ever sees documents that are there, so a list does not ask __keys__:
+// query filters match stored documents, which have no such field.
+const resourceThere = `(action == Action::"list" || resource has __keys__)`
+
 // whole is a boolean value with its guards, negated if neg. A value with
 // its own negated form (neg) carries its guards inside both forms.
+// Looking into a missing resource is an error, so both sides are a no.
 func whole(v *val, neg bool) string {
+	var out string
 	if neg && v.neg != "" {
-		return paren(v.neg)
+		out = paren(v.neg)
+	} else {
+		body := v.cedar
+		if neg {
+			body = "!" + paren(body)
+		}
+		out = paren(and(append(append([]string{}, v.guards...), body)...))
 	}
-	body := v.cedar
-	if neg {
-		body = "!" + paren(body)
+	if v.needsDoc {
+		out = paren(and(resourceThere, out))
 	}
-	return paren(and(append(append([]string{}, v.guards...), body)...))
+	return out
+}
+
+// withNeeds marks v as looking into resource when any of xs does.
+func withNeeds(v *val, xs ...*val) *val {
+	if v == nil {
+		return v
+	}
+	for _, x := range xs {
+		if x != nil && x.needsDoc {
+			v.needsDoc = true
+			return v
+		}
+	}
+	return v
 }
 
 // boolPair is a boolean whose negation is not its plain opposite, as when
@@ -726,6 +755,10 @@ type val struct {
 	formSrc *LookupPart
 	// trimSize is trim().size(), a Long the enforcement point counts.
 	trimSize bool
+	// needsDoc is set when the value looks into resource: resource.data,
+	// resource.id, or a field of them. A missing document makes that an
+	// error, so the condition is a no even under !.
+	needsDoc bool
 }
 
 func (v *val) describe() string {
@@ -1004,7 +1037,27 @@ outer:
 	return out
 }
 
+// val translates an expression to a value, and marks it if working it out
+// looks into resource. A condition inside it asks for the document itself, so
+// that `c ? resource.data.a : null` stays a value where c is false.
 func (t *translator) val(e Expr, en *env) *val {
+	outside := t.intoDoc
+	t.intoDoc = false
+	v := t.valOf(e, en)
+	switch x := e.(type) {
+	case *Ternary:
+		t.intoDoc = false
+	case *Unary:
+		t.intoDoc = t.intoDoc && x.Op != "!"
+	case *Binary:
+		t.intoDoc = t.intoDoc && x.Op != "&&" && x.Op != "||"
+	}
+	v.needsDoc = v.needsDoc || t.intoDoc
+	t.intoDoc = t.intoDoc || outside
+	return v
+}
+
+func (t *translator) valOf(e Expr, en *env) *val {
 	switch x := e.(type) {
 	case *Lit:
 		switch v := x.Value.(type) {
@@ -1214,6 +1267,7 @@ func (t *translator) ident(x *Ident, en *env) *val {
 func (t *translator) docRoot(which string) *val {
 	switch which {
 	case "resource":
+		t.intoDoc = true
 		return &val{k: kExpr, cedar: "resource", t: t.cur.Fields, docRoot: which,
 			keys: "resource.__keys__", keysGuards: []string{"resource has __keys__"}}
 	case "next":
@@ -1267,6 +1321,7 @@ func (t *translator) member(x *val, name string) *val {
 			t.params["__id__"] = true
 			v := expr("context.params.__id__", tString(), []string{"context has params", "context.params has __id__"})
 			v.param = "__id__"
+			t.intoDoc = t.intoDoc || x.k == kResource
 			return v
 		}
 		fail("resource.%s is not translated", name)
@@ -1336,6 +1391,10 @@ func (t *translator) member(x *val, name string) *val {
 }
 
 func (t *translator) compare(x, y *val, op string) *val {
+	return withNeeds(t.compareValue(x, y, op), x, y)
+}
+
+func (t *translator) compareValue(x, y *val, op string) *val {
 	if x.computed || y.computed {
 		o := y
 		if y.computed {
@@ -1400,8 +1459,16 @@ func (t *translator) compare(x, y *val, op string) *val {
 			present = "false"
 		case x.k == kAuth:
 			present = "principal is User"
-		case x.k == kResource || x.docRoot == "resource":
-			present = `!(action == Action::"create")`
+		case x.k == kResource:
+			// On get of a missing document and on create, resource is null.
+			present = resourceThere
+		case x.docRoot == "resource":
+			// resource.data is a map when the document is there, never null.
+			// When it is missing, looking into resource is an error.
+			if op == "==" {
+				return boolPair("false", resourceThere)
+			}
+			return boolPair(resourceThere, "false")
 		case x.k == kReqResource || x.docRoot == "next":
 			present = "resource has __next__"
 		case x.k == kGet:
