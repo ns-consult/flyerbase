@@ -244,6 +244,8 @@ func filterPred(f rules.Filter) (query.Pred, error) {
 	switch {
 	case f.Const != nil:
 		return query.Const(*f.Const), nil
+	case f.Op == "number", f.Op == "int":
+		return numberPred(f)
 	case f.Not != nil:
 		p, err := filterPred(*f.Not)
 		if err != nil {
@@ -271,4 +273,15 @@ func filterPred(f rules.Filter) (query.Pred, error) {
 		return query.Has(f.Field), nil
 	}
 	return query.Cmp(f.Field, f.Op, f.Value), nil
+}
+
+// numberPred is what an imported rule asks of a number before it reads it.
+func numberPred(f rules.Filter) (query.Pred, error) {
+	if _, err := query.FieldPath(f.Field); err != nil {
+		return nil, err
+	}
+	if f.Op == "int" {
+		return query.Int(f.Field), nil
+	}
+	return query.Number(f.Field), nil
 }

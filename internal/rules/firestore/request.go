@@ -28,8 +28,8 @@ type Op struct {
 	// proposed document on a create or update.
 	Old, Next map[string]any
 	// OldTypes and NextTypes are their type maps (ADR-0016), nil if they
-	// have none or it isn't known. toSet().size() tells a time from its text
-	// by them.
+	// have none or it isn't known. They tell a double from a whole number,
+	// and for toSet().size() a time from its text.
 	OldTypes, NextTypes map[string]string
 	// UID is request.auth.uid, for get() paths that use it.
 	UID string
@@ -48,6 +48,21 @@ type Op struct {
 	// ReadTypes is the type map of a document that Read has read. It may be
 	// nil.
 	ReadTypes func(path string) map[string]string
+}
+
+// withDoubles is op with the numbers that a type map says are doubles as such.
+func (op Op) withDoubles() Op {
+	op.Old, op.Next = rules.WithDoubles(op.Old, op.OldTypes), rules.WithDoubles(op.Next, op.NextTypes)
+	if read, types := op.Read, op.ReadTypes; read != nil && types != nil {
+		op.Read = func(path string) (map[string]any, error) {
+			doc, err := read(path)
+			if err != nil {
+				return nil, err
+			}
+			return rules.WithDoubles(doc, types(path)), nil
+		}
+	}
+	return op
 }
 
 // Resolve picks the entity type for a document path: the most specific
@@ -145,6 +160,7 @@ func (m *Manifest) Params(path string) map[string]any {
 // holds params and lookups; the caller adds its own entries, such as
 // updateMask.
 func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
+	op = op.withDoubles()
 	ti, ok := m.Resolve(op.Path)
 	if !ok {
 		return rules.Ref{}, nil, fmt.Errorf("%w: %s", ErrNoMatch, op.Path)
@@ -178,6 +194,73 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 		ctx["values"] = vals
 	}
 	return res, ctx, nil
+}
+
+// lookupDocs loads the documents the type's get() and getAfter() values
+// read. A missing document is left out, so a check on one of its fields
+// fails closed.
+func (m *Manifest) lookupDocs(ti *TypeInfo, params map[string]any, op Op) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for _, name := range ti.Lookups {
+		var l *LookupInfo
+		for i := range m.Lookups {
+			if m.Lookups[i].Name == name {
+				l = &m.Lookups[i]
+			}
+		}
+		if l == nil {
+			continue
+		}
+		path, ok := lookupPath(l, params, op)
+		if !ok {
+			continue
+		}
+		if l.After {
+			if doc, ok := m.afterDoc(path, op); ok && doc != nil {
+				out[name] = doc
+			}
+			continue
+		}
+		// The document being created doesn't exist yet.
+		if op.Old == nil && path == strings.Trim(op.Path, "/") {
+			continue
+		}
+		if path == strings.Trim(op.Path, "/") && op.Old != nil {
+			out[name] = op.Old
+			continue
+		}
+		if op.Read == nil {
+			continue
+		}
+		doc, err := op.Read(path)
+		if err != nil || doc == nil {
+			continue
+		}
+		out[name] = doc
+	}
+	return out
+}
+
+// afterDoc is the raw document at path once the request's writes are done.
+func (m *Manifest) afterDoc(path string, op Op) (map[string]any, bool) {
+	doc, ok := op.After[path]
+	if !ok && path == strings.Trim(op.Path, "/") {
+		doc, ok = op.Next, op.Next != nil
+		if !ok && op.Read == nil {
+			doc, ok = op.Old, true
+		}
+	}
+	if !ok {
+		if op.Read == nil {
+			return nil, false
+		}
+		d, err := op.Read(path)
+		if err != nil {
+			return nil, false
+		}
+		doc = d
+	}
+	return doc, true
 }
 
 // List returns the entity type and context for a query on a collection,
@@ -280,7 +363,7 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) (map[stri
 		}
 		segs := make([]string, 0, len(l.Path))
 		for _, p := range l.Path {
-			s, _ := part(p, params, op)
+			s, _ := part(p, params, op, nil)
 			if s == "" || strings.Contains(s, "/") {
 				segs = nil
 				break
@@ -335,7 +418,7 @@ func (m *Manifest) lookupCounts(looks, params map[string]any, op Op) map[string]
 func lookupPath(l *LookupInfo, params map[string]any, op Op) (string, bool) {
 	segs := make([]string, 0, len(l.Path))
 	for _, p := range l.Path {
-		s, _ := part(p, params, op)
+		s, _ := part(p, params, op, nil)
 		if s == "" || strings.Contains(s, "/") {
 			return "", false
 		}
@@ -377,7 +460,7 @@ func (m *Manifest) afterState(path, typ string, op Op) (map[string]any, bool) {
 
 // part finds the text of a lookup or value part, false when it is missing
 // or not a text.
-func part(p LookupPart, params map[string]any, op Op) (string, bool) {
+func part(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (string, bool) {
 	var v any
 	switch {
 	case p.Lit != "":
@@ -395,6 +478,12 @@ func part(p LookupPart, params map[string]any, op Op) (string, bool) {
 		v = op.Old[p.Field]
 	case p.Field != "" && p.Doc == "request":
 		v = op.Next[p.Field]
+	case p.Lookup != "":
+		doc := looks[p.Lookup]
+		if doc == nil || p.Field == "" {
+			return "", false
+		}
+		v = doc[p.Field]
 	default:
 		return "", true // the empty literal
 	}
@@ -482,6 +571,8 @@ func number(v any) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
 		return n, true
+	case rules.Double:
+		return float64(n), true
 	case float32:
 		return float64(n), true
 	case int:
@@ -526,12 +617,19 @@ func present(p LookupPart, op Op) (any, bool) {
 // missing or not a text, or a range that Firestore refuses, is left out.
 func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string]any {
 	out := map[string]any{}
+	looks := m.lookupDocs(ti, params, op)
 	for _, name := range ti.Values {
 		for _, vi := range m.Values {
 			if vi.Name != name {
 				continue
 			}
-			if s, ok := vi.compute(params, op); ok {
+			if vi.Kind == "calc" {
+				if n, ok := calculated(vi.Calc, params, op, looks); ok {
+					out[name] = n
+				}
+				continue
+			}
+			if s, ok := vi.compute(params, op, looks); ok {
 				out[name] = s
 			}
 		}
@@ -539,13 +637,13 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 	return out
 }
 
-func (vi *ValueInfo) compute(params map[string]any, op Op) (string, bool) {
+func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[string]any) (string, bool) {
 	switch vi.Kind {
 	case "cut":
 		if len(vi.Parts) != 1 {
 			return "", false
 		}
-		s, ok := part(vi.Parts[0], params, op)
+		s, ok := part(vi.Parts[0], params, op, looks)
 		if !ok {
 			return "", false
 		}
@@ -562,7 +660,7 @@ func (vi *ValueInfo) compute(params map[string]any, op Op) (string, bool) {
 	case "join":
 		var b strings.Builder
 		for _, p := range vi.Parts {
-			s, ok := part(p, params, op)
+			s, ok := part(p, params, op, looks)
 			if !ok {
 				return "", false
 			}
@@ -678,6 +776,8 @@ func shape(v any, t *Type) (any, bool) {
 			return n, true
 		}
 		return nil, false
+	case "Number":
+		return rules.NumberOf(v)
 	case "Bool":
 		b, ok := v.(bool)
 		return b, ok
