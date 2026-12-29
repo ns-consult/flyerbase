@@ -111,7 +111,9 @@ from the Go types; CI fails if they are stale. Controller tests run against a
 real API server: `export KUBEBUILDER_ASSETS=$(make -s envtest)`.
 
 Templates for Go, Python and TypeScript are in
-[`templates/functions`](../templates/functions).
+[`templates/functions`](../templates/functions). A function that an app has on
+Firebase can also
+[run as it is](../migrate/firebase-bridge/README.md#run-a-firebase-function-as-it-is).
 
 ## From source
 
