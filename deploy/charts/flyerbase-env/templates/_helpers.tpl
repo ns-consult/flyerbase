@@ -75,7 +75,8 @@ securityContext:
 {{- end -}}
 
 {{/* The nkey that signs this env's services in to its own NATS account
-(ADR-0022). Goes in the env of every container that gets -nats. */}}
+(ADR-0022), and the CA that signs the NATS servers' certificates
+(docs/encryption.md). Goes in the env of every container that gets -nats. */}}
 {{- define "fb.natsEnv" -}}
 {{- with .Values.nats.nkeySecret }}
 - name: FLYERBASE_NATS_NKEY
@@ -83,6 +84,13 @@ securityContext:
     secretKeyRef:
       name: {{ . }}
       key: seed
+{{- end }}
+{{- with .Values.nats.tls.caConfigMap }}
+- name: FLYERBASE_NATS_CA
+  valueFrom:
+    configMapKeyRef:
+      name: {{ . }}
+      key: ca.crt
 {{- end }}
 {{- end -}}
 

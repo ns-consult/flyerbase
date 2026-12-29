@@ -1,0 +1,66 @@
+# The certificates of the NATS servers, made by cert-manager in namespace nats
+# (docs/encryption.md). A CA of our own signs them, since no public CA signs
+# names inside a cluster. Each lives 90 days and is replaced 30 days before
+# its end; the servers take the new one without a restart.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: nats-selfsigned
+  namespace: nats
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nats-ca
+  namespace: nats
+spec:
+  isCA: true
+  commonName: nats-ca
+  secretName: nats-ca
+  duration: 87600h # 10 years: every environment has to be told of a new CA
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Never
+  issuerRef:
+    name: nats-selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: nats-ca
+  namespace: nats
+spec:
+  ca:
+    secretName: nats-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nats-tls
+  namespace: nats
+spec:
+  secretName: nats-tls
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  # The servers also show it to each other.
+  usages: [digital signature, server auth, client auth]
+  dnsNames:
+    - nats
+    - nats.nats
+    - nats.nats.svc
+    - nats.nats.svc.cluster.local
+    - nats-headless
+    - nats-headless.nats.svc
+    - nats-headless.nats.svc.cluster.local
+    - "*.nats-headless"
+    - "*.nats-headless.nats.svc.cluster.local"
+    - localhost # kubectl port-forward
+  issuerRef:
+    name: nats-ca

@@ -18,6 +18,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
@@ -82,7 +83,7 @@ func rulesWatch(args []string, stdout, stderr io.Writer) error {
 		defer cancel()
 	}
 
-	nc, err := nats.Connect(*natsURL)
+	nc, err := natsconn.Connect(*natsURL)
 	if err != nil {
 		return fmt.Errorf("connect NATS: %w", err)
 	}
