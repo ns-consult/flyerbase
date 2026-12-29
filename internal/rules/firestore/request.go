@@ -326,6 +326,9 @@ func (m *Manifest) ListDoc(docPath string, op Op) (string, map[string]any, error
 	}
 	params := m.Params(path)
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
+	if m.usesMatches() {
+		ctx["matches"] = m.matchingKeys(strings.Split(path, "/"))
+	}
 	op.Path, op.Old, op.Next = "", nil, nil
 	op.After, op.Read = nil, nil
 	if looks, _ := m.lookups(ti, params, op); len(looks) > 0 {
