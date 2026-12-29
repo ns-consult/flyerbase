@@ -28,6 +28,7 @@ contracts:
 about:
   /docs/architecture/spec: the design of the whole platform and the reasons for it
   /docs/architecture/agents: how agents, swarms and the mesh of meshes fit the platform
+  /docs/guides/consistency-across-aggregates: strict reads and writes over several documents, and sagas where one commit is not enough
   /docs/guides/projections: the Postgres read model of the commit log, and replacing it without downtime
   /docs/guides/scaling: sharding the commit log and what it changes
 source:

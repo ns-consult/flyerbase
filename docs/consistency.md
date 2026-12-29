@@ -2,7 +2,8 @@
 
 Flyerbase makes a few promises about your data. This page says what they
 are, how the tests check them while parts of the system fail, and what the
-tests found.
+tests found. How to use the promises in an app, over several documents, is in
+[Consistency across aggregates](consistency-across-aggregates.md).
 
 ## What is promised
 
