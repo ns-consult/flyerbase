@@ -44,6 +44,10 @@ spec:
         issuer: http://demo-dev.flyerbase.localhost/auth
         audiences:
           - fb-demo-dev
+        # What traffic.yaml counts a caller's requests by.
+        claimToHeaders:
+          - claim: sub
+            header: x-flyerbase-caller
         remoteJWKS:
           # Fetched in-cluster; the backendRef decides where Envoy connects.
           uri: http://flyerbase-auth.fb-demo-dev.svc.cluster.local:8080/.well-known/jwks.json

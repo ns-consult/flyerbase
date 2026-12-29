@@ -62,6 +62,8 @@ the `changes` of one log event. A listener that the gateway refuses (403, 400)
 reports the error and stops.
 
 Errors are `FlyerbaseError` with the HTTP `status`; `conflict` is true for 409.
+`throttled` is true for 429, too many requests from this user or address, and
+`retryAfter` is how many seconds to wait, if the server said.
 
 ### Value types
 

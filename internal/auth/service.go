@@ -37,6 +37,9 @@ type Service struct {
 	// A stolen ID token or refresh token alone then cannot erase anyone.
 	// Zero means DefaultRecentSignIn.
 	RecentSignIn time.Duration
+	// Accounts, when set, bounds how often one account gets tokens by
+	// signing in or refreshing.
+	Accounts *AccountLimiter
 }
 
 // DefaultRecentSignIn is RecentSignIn's default.
@@ -186,6 +189,9 @@ func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink) (*T
 	if u.Disabled {
 		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
 	}
+	if err := s.Accounts.take(u.UID); err != nil {
+		return nil, err
+	}
 	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserSignedIn, Project: s.Project, Env: s.Env, User: u, Provider: link})
 	if err != nil {
 		return nil, err
@@ -217,6 +223,9 @@ func (s *Service) refreshOn(ctx context.Context, refresh, device string) (*Token
 	}
 	uid, authTime, err := s.Issuer.verifyRefresh(refresh)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.Accounts.take(uid); err != nil {
 		return nil, err
 	}
 	u, err := s.Dir.Get(ctx, uid)

@@ -111,6 +111,9 @@ func (s *Service) SignInClient(ctx context.Context, subjectToken, client, model,
 	if parent.Anonymous {
 		return nil, fmt.Errorf("%w: sign in with an account before connecting an agent", ErrForbidden)
 	}
+	if err := s.Accounts.take(parent.Subject); err != nil {
+		return nil, err
+	}
 	cl, err := s.client(client, model)
 	if err != nil {
 		return nil, err
@@ -207,6 +210,9 @@ func (s *Service) clientToken(u *User, cl *Client, model, scope, signIn string, 
 func (s *Service) refreshClient(ctx context.Context, c *clientRefreshClaims, device string) (*Token, error) {
 	cl, err := s.client(c.Client, c.Model)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.Accounts.take(c.Subject); err != nil {
 		return nil, err
 	}
 	scope := narrow(strings.Fields(c.Scope), cl.scopes())

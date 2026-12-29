@@ -65,6 +65,11 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:signOut` | Sign a user out on every device. `Authorization: Bearer <the user's own token>` (empty body, `{}` or their own `uid`), or an admin workload token with `{"uid": "..."}`. Refuses all refresh tokens from earlier sign-ins (including client agents), and access tokens already out [within seconds](#live-roles-and-disabled-users). Services that don't follow users take those until they expire, at most 15 minutes later. Answers `{"uid", "validSince"}`. 404 for an unknown uid. |
 | `POST /v1/introspect` | Whether an access token is [still good](#checking-a-token-in-your-own-server) (RFC 7662), form encoded: `token`. `Authorization: Bearer <token of any workload>`; users and agents get 403. |
 
+One account gets at most 60 tokens a minute by signing in or refreshing, from each
+replica (`-account-rate`, the chart's `auth.accountRate`). More get 429
+`too_many_requests` with `Retry-After` in seconds. [Edge](edge.md#sign-in) has the
+other limits on signing in.
+
 ### Live roles and disabled users
 
 A token lives 15 minutes, so on its own a removed role, a disabled user or

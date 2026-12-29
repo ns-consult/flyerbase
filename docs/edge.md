@@ -75,16 +75,83 @@ runs.
 
 - `ClientTrafficPolicy edge`: 1 MiB buffer per connection and a 30 s limit to
   receive a request.
-- `BackendTrafficPolicy data-limits`: 1000 requests per second per Envoy
-  replica on the Data API route, a 15 s request timeout, and retries only when
-  the request never reached the service (connect failure or refused stream),
-  so a write is never sent twice. Limits per caller need Envoy's global rate
-  limit service and arrive with quotas.
-- `BackendTrafficPolicy storage-limits`: 100 requests per second and a 120 s
-  timeout on the Storage API route, with the same retry rule.
-- `BackendTrafficPolicy firestore-limits`: 1000 requests per second on the
-  Firestore routes, no request timeout (Listen and Write streams stay open),
-  a 5 minute idle timeout, and the same retry rule.
+- `BackendTrafficPolicy data-limits`: a 15 s request timeout, and retries only
+  when the request never reached the service (connect failure or refused
+  stream), so a write is never sent twice.
+- `BackendTrafficPolicy storage-limits`: a 120 s timeout on the Storage API
+  route, with the same retry rule.
+- `BackendTrafficPolicy firestore-limits`: no request timeout on the Firestore
+  routes (Listen and Write streams stay open), a 5 minute idle timeout, and the
+  same retry rule.
+
+### Requests per client
+
+One client can't use up a route. Each route has these limits, in requests per
+second for each Envoy replica
+([`traffic.yaml`](../deploy/gateway/env/traffic.yaml)):
+
+| Route | Each caller with a token | Each address without one | All callers together | Everyone without a token together |
+|---|---|---|---|---|
+| `data` | 300 | 100 | 1000 | 500 |
+| `firestore`, `firestore-web` | 300 | 200 | 1000 | 1000 |
+| `config` | 100 | 100 | 1000 | 500 |
+| `storage` | 30 | 20 | 100 | 50 |
+| `realtime` (new listeners) | 20 | 20 | 200 | 100 |
+| `messaging` | 20 | 20 | 200 | 100 |
+| `auth` | | 20 | | 500 |
+| `hosting` | | 300 | | 1000 |
+
+- **A caller** is the `sub` of a token that the gateway has verified, whatever
+  address or token it comes with. `security.yaml` copies it to the header
+  `x-flyerbase-caller`, and the Gateway removes that header from every request
+  that arrives with it. Requests without a token have their own ceiling, so they
+  don't take from callers with one.
+- **An address** is the client's as Envoy sees it. Behind another proxy or load
+  balancer, set `clientIPDetection` in the `edge` ClientTrafficPolicy, or
+  everybody shares the proxy's address. People behind one office or mobile
+  network do share one.
+- **IPv6.** All IPv6 addresses together count as one address, since a rule for
+  each of them keeps Envoy from starting on a machine without IPv6. If your
+  gateway has an IPv6 address, replace `{value: 0.0.0.0/0, invert: true}` by
+  `{type: Distinct, value: "::/0"}`.
+- **The browser's Firestore SDK** sends its token inside the request, where the
+  gateway doesn't look, so it counts by address.
+- **Several replicas.** Each Envoy replica counts for itself. With three, a client
+  gets up to three times these numbers, depending on where its connections land.
+  A limit across replicas needs Envoy Gateway's global rate limit, a service and
+  a Redis of its own.
+- **What a client gets.** 429 with `Retry-After` in seconds; a gRPC client gets
+  `UNAVAILABLE`, which the Firestore SDKs try again. In the web SDK it is a
+  `FlyerbaseError` with `throttled` true and `retryAfter`. Listeners and queued
+  offline writes wait and try again by themselves.
+
+To change a number for one environment, patch the policy in its kustomization. The
+rules are in the order of the table, with the one for IPv6 third:
+
+```yaml
+patches:
+  - target: {kind: BackendTrafficPolicy, name: data-limits}
+    patch: |-
+      - op: replace
+        path: /spec/rateLimit/local/rules/0/limit/requests
+        value: 600
+```
+
+### Sign-in
+
+- The `auth` route has a limit for each address, above.
+- The Auth API gives one account at most 60 tokens a minute, by signing in or
+  refreshing, from each of its replicas (`flyerbase-auth -account-rate`, the
+  chart's `auth.accountRate`). More get 429 with `Retry-After` and the error
+  `too_many_requests`.
+- Passwords are checked by the identity provider. The realm in
+  [`deploy/identity`](../deploy/identity) turns on Keycloak's brute force
+  detection: after 10 wrong passwords an account is locked for a minute, after 20
+  for two, and so on up to 15 minutes. Two wrong tries within a second also lock it
+  for a minute. Failures are forgotten 12 hours after the last one. Somebody who
+  knows an account's name can lock it that way, for as long as they keep trying.
+  Keycloak imports a realm only once, so turn this on in the admin console of one
+  that already runs (Realm settings, Security defenses).
 
 ## Local cluster
 
@@ -110,3 +177,7 @@ curl -H 'Host: demo-dev.flyerbase.localhost' \
    translates to xDS. The offline translator ignores namespace labels, so the
    check widens the listener's namespace selector, and it does not check that
    backend Services exist.
+
+`hack/edge-limits.sh` then starts the Envoy of that release with the translated
+configuration and floods it: the client over its limit gets 429 while others on the
+same route are served.
