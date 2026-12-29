@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
+	"github.com/ns-consult/flyerbase/internal/event"
 )
 
 // Client calls a remote flyerbase-rules service. It has the same Evaluate
@@ -135,5 +137,5 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("rules service: %s", res.Status)
 	}
-	return json.NewDecoder(res.Body).Decode(out)
+	return event.Decode(json.NewDecoder(res.Body), out)
 }

@@ -2,7 +2,6 @@ package firestoreapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -12,6 +11,8 @@ import (
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/ns-consult/flyerbase/internal/event"
 )
 
 type rtChange struct {
@@ -217,7 +218,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 			switch ev.Event {
 			case "snapshot":
 				var snap rtSnapshot
-				if err := json.Unmarshal(ev.Data, &snap); err != nil {
+				if err := event.Unmarshal(ev.Data, &snap); err != nil {
 					return err
 				}
 				if reset {
@@ -245,7 +246,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 				return l.consistent(id, snap.ReadAt)
 			case "change":
 				var c rtChange
-				if err := json.Unmarshal(ev.Data, &c); err != nil {
+				if err := event.Unmarshal(ev.Data, &c); err != nil {
 					return err
 				}
 				if err := l.sendChange(db, id, doc != "", end, c); err != nil {
