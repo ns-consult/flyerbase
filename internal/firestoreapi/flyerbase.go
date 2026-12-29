@@ -16,6 +16,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // fbClient calls the Flyerbase Data API and realtime gateway over HTTP.
@@ -92,12 +94,19 @@ type fbOrder struct {
 type fbQuery struct {
 	Collection      string    `json:"collection,omitempty"`
 	CollectionGroup string    `json:"collectionGroup,omitempty"`
+	AllDescendants  bool      `json:"allDescendants,omitempty"`
+	Parent          string    `json:"parent,omitempty"`
 	Where           []any     `json:"where,omitempty"`
 	OrderBy         []fbOrder `json:"orderBy,omitempty"`
 	Limit           int       `json:"limit,omitempty"`
 	StartAt         string    `json:"startAt,omitempty"`
 	StartAfter      string    `json:"startAfter,omitempty"`
 	Consistency     string    `json:"consistency,omitempty"`
+}
+
+// comparePaths orders document paths as the Data API orders q's documents.
+func (q fbQuery) comparePaths(a, b string) int {
+	return query.Query{Collection: q.Collection, CollectionGroup: q.CollectionGroup, AllDescendants: q.AllDescendants}.ComparePaths(a, b)
 }
 
 // fbAggregation is one Data API aggregation (count, sum or avg).
