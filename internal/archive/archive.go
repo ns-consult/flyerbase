@@ -172,6 +172,8 @@ type Archiver struct {
 	// sharded database (ADR-0013). Run one archiver per shard; each
 	// shard's segments are keyed by its own stream name.
 	Shard subject.Shard
+
+	fresh freshness
 }
 
 // Stream is the stream this archiver copies.
@@ -215,6 +217,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 		return fmt.Errorf("list archive: %w", err)
 	}
 	hw := HighWater(segs)
+	a.fresh.reached(hw)
 	if a.Table != nil && len(segs) > 0 {
 		keys := make([]string, len(segs))
 		for i, sg := range segs {
@@ -245,6 +248,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 		log.Error("archive: the stream no longer holds events that were never archived",
 			"stream", stream, "archived", hw, "streamFirst", first)
 		hw = first - 1
+		a.fresh.reached(hw)
 	}
 	cons, err := a.JS.OrderedConsumer(ctx, stream, jetstream.OrderedConsumerConfig{
 		DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
@@ -288,6 +292,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 			return err
 		}
 		archived.Record(ctx, int64(seg.Last), attrs)
+		a.fresh.reached(seg.Last)
 		if a.Table != nil {
 			// A failure here restarts the archiver, which registers the
 			// segment at start.

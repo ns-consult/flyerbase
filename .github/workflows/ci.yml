@@ -566,6 +566,8 @@ jobs:
           restore-keys: chart-check-${{ hashFiles('hack/check-chart.sh') }}-
       - name: Lint and validate deploy/charts
         run: hack/check-chart.sh
+      - name: Check the alert rules and run their tests
+        run: hack/check-alerts.sh
 
   sandbox-image:
     name: Sandbox runtime image
