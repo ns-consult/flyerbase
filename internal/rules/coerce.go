@@ -72,6 +72,12 @@ func toValue(t resolved.IsType, v any, refs *[]types.EntityUID) (types.Value, er
 		}
 		return types.NewSet(out...), nil
 	case resolved.RecordType:
+		if isNumber(t) {
+			return numberValue(v)
+		}
+		if isParts(t) {
+			return partsValue(v)
+		}
 		m, ok := v.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("want object, got %T", v)
