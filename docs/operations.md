@@ -106,11 +106,18 @@ write, because the restored log goes on a million sequences later
 request with an idempotency key from before the loss counts as a new
 request.
 
-**What this doesn't bring back.** Everything else that lives in NATS: user
-accounts, storage metadata, tasks that waited in queues, flags and
-configuration, agent sessions, push registrations and the erasure ledger.
-[#1250](https://github.com/ns-consult/flyerbase/issues/1250) is about a
-backup of those.
+**Accounts, flags, hosting releases, schedules, tasks** and the other
+streams come back from the copies the archiver makes every 5 minutes
+(`archive.state`, [what is copied](archive.md#everything-else-in-nats)).
+What changed after the last copy is lost, and some of that matters:
+
+- Somebody who was disabled, signed out everywhere or lost a role in those
+  minutes has it back. Look for such changes and make them again before you
+  let people in.
+- An account made in those minutes is gone. A person who signs in again gets
+  a new one, with another user ID.
+- A task that finished after the copy runs a second time, with the same ID.
+- Failed deliveries (the dead letters) are not copied.
 
 **Steps.**
 
@@ -141,19 +148,36 @@ backup of those.
    leave them. Cut short, run it again: it goes on where it stopped. If a
    service has written to the new, empty log already, it refuses;
    `-replace` deletes those writes.
-4. Start the services again, with the replicas from step 1.
-5. If Postgres survived, its projection still shows the lost writes. Build it
+4. Write the other streams back, also before any service runs:
+
+   ```sh
+   flyerbase state list -project acme -env prod \
+     -s3-endpoint https://storage.googleapis.com -s3-bucket fb-acme-prod-log
+   flyerbase state restore -project acme -env prod \
+     -s3-endpoint https://storage.googleapis.com -s3-bucket fb-acme-prod-log
+   # FB_ACME_PROD_AUTH: 1204 events, as of 2026-12-29T18:55:02Z
+   # FB_ACME_PROD_CONFIG: 12 events, as of 2026-12-29T16:20:01Z
+   ```
+
+   `-at` takes the copies from before a time, for when it is a mistake you
+   go back on. `-replicas` changes how many NATS servers hold each stream. It
+   refuses a stream that has events other than the copy's; `-replace` deletes
+   them. Cut short, run it again. NATS has to be the version that made the
+   copies, or a newer one.
+5. Start the services again, with the replicas from step 1.
+6. If Postgres survived, its projection still shows the lost writes. Build it
    again and switch without comparing, then drop the old one:
    `flyerbase projection -project acme -env prod -shards 1 rebuild -force`.
    Without Postgres, follow [Postgres lost](#postgres-lost); the projection
    is built from the restored log.
-6. Erasures: a completed one is gone from the archive too if the worker ran
+7. Erasures: a completed one is gone from the archive too if the worker ran
    with the archive, so its data doesn't come back. One that was asked for
-   but not completed has to be asked for again. If you have the erasure
-   ledger back, `flyerbase erase reapply` with the time of the last copy
-   does that ([erasure](erasure.md#after-restoring-a-backup)); otherwise ask
-   for each again with `flyerbase erase`.
-7. Check that the archiver runs: it refuses a log that ends before the
+   but not completed goes on by itself, from the ledger that step 4 brought
+   back. Then run `flyerbase erase reapply` with the time of the oldest copy
+   you restored: the copies can hold accounts that were erased after it
+   ([erasure](erasure.md#after-restoring-a-backup)). A request made after the
+   ledger's copy has to be asked for again.
+8. Check that the archiver runs: it refuses a log that ends before the
    archive does, and says so in its log.
 
 **Function triggers** go on from where they stood when the archiver last

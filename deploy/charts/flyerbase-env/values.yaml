@@ -315,6 +315,18 @@ archive:
   # NATS volume is (docs/operations.md, "All NATS volumes lost"). Shorter
   # makes more, smaller files.
   maxAge: 5m
+  # Copy the environment's other streams too: accounts, flags, hosting
+  # releases, schedules, tasks, the push registry and the erasure ledger
+  # (docs/archive.md#everything-else-in-nats).
+  state:
+    enabled: true
+    prefix: state
+    # How often to look for changes. Streams over 64 MiB are copied at most
+    # every hour.
+    every: 5m
+    # How long a copy stays once there is a newer one: all of the last
+    # hour's, then one an hour, and after a day one a day.
+    keep: 168h
   # Register each segment in an Iceberg table (SQL catalog in the projection's
   # Postgres, metadata under s3://{bucket}/iceberg), for DuckDB, Spark and Trino.
   iceberg:

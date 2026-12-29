@@ -63,6 +63,11 @@ render -f "$ROOT/hack/e2e/values.yaml" | check
 echo "-- demo"
 render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set-file auth.config=<(echo '{}') \
   --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' | check
+echo "-- state backup"
+grep -qF -- '- -state-backup' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true)" || { echo "archiver lacks -state-backup" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.state.enabled=false | grep -qF -- '-state-'; then
+  echo "-state-backup rendered while off" >&2; exit 1
+fi
 echo "-- iceberg archive"
 ICE=$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.iceberg.enabled=true)
 grep -qF -- '- -iceberg' <<<"$ICE" || { echo "archiver lacks -iceberg" >&2; exit 1; }
