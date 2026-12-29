@@ -3,6 +3,7 @@ package firestore
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,6 +103,10 @@ type entityType struct {
 	lookups map[string]bool
 	// Fields whose size() the rules read, from __sizes__.
 	sizes map[string]bool
+	// Fields whose toSet().size() the rules read, from __distinct__.
+	distinct map[string]bool
+	// Fields that the rules count in a document that get() finds.
+	counted map[string]bool
 	// Values the type's policies read, by name.
 	values map[string]bool
 }
@@ -113,6 +118,9 @@ type lookup struct {
 	// After is a getAfter() or existsAfter() target: the document as it
 	// will be once the request's writes are done.
 	After bool
+	// Fields whose size() and toSet().size() the rules read, from
+	// context.counts.
+	sizes, distinct map[string]bool
 }
 
 type translator struct {
@@ -205,6 +213,21 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 	for name := range t.token.Fields {
 		if !mentions(policies, attr("principal.token", name)) && !mentions(policies, has("principal.token", name)) {
 			delete(t.token.Fields, name)
+		}
+	}
+	// So do the fields of a document that get() finds if the rules only count
+	// them: a list with values of several types is no error then.
+	code := withoutComments(policies)
+	for _, et := range t.types {
+		uncounted := code
+		for name := range et.counted {
+			for _, rec := range []string{sizesAttr, distinctAttr} {
+				uncounted = strings.ReplaceAll(uncounted, attr(rec, name), rec)
+				uncounted = strings.ReplaceAll(uncounted, has(rec, name), rec)
+			}
+			if !mentions(uncounted, attr("", name)) && !mentions(uncounted, has("", name)) {
+				delete(et.Fields.Fields, name)
+			}
 		}
 	}
 
@@ -307,7 +330,7 @@ func (t *translator) typeFor(tmpl Template) *entityType {
 	for i := 2; t.types[name] != nil || reservedType[name]; i++ {
 		name = fmt.Sprintf("%s%d", typeName(tmpl), i)
 	}
-	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}, sizes: map[string]bool{}, values: map[string]bool{}}
+	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}, sizes: map[string]bool{}, distinct: map[string]bool{}, counted: map[string]bool{}, values: map[string]bool{}}
 	t.types[name] = et
 	t.byKey[tmpl.key()] = et
 	return et
@@ -646,6 +669,12 @@ type val struct {
 	authUID  bool
 	docField *LookupPart
 	claim    string
+	// inLook is the name of a top-level field of the document that look finds.
+	inLook string
+	// distinct marks a list that toSet() made a set.
+	distinct bool
+	// count is the size() of a kSize as a number, if there is one.
+	count *val
 	// deep is a field or claim below the top level, for values.
 	deep *LookupPart
 	str  *string
@@ -1156,12 +1185,12 @@ func (t *translator) member(x *val, name string) *val {
 	case kGet:
 		if name == "data" && x.look.After {
 			c := "context.after." + x.look.Name
-			return &val{k: kExpr, cedar: c + ".data", t: x.look.Type.Fields, docRoot: "lookup",
+			return &val{k: kExpr, cedar: c + ".data", t: x.look.Type.Fields, docRoot: "lookup", look: x.look,
 				guards: []string{"context has after", "context.after has " + x.look.Name, c + " has data"}}
 		}
 		if name == "data" {
 			c := "context.lookups." + x.look.Name
-			return &val{k: kExpr, cedar: c, t: x.look.Type.Fields, docRoot: "lookup",
+			return &val{k: kExpr, cedar: c, t: x.look.Type.Fields, docRoot: "lookup", look: x.look,
 				guards: []string{"context has lookups", "context.lookups has " + x.look.Name}}
 		}
 		fail("get().%s is not translated", name)
@@ -1202,6 +1231,9 @@ func (t *translator) member(x *val, name string) *val {
 				doc = "request"
 			}
 			v.docField = &LookupPart{Field: name, Doc: doc}
+		}
+		if x.docRoot == "lookup" {
+			v.look, v.inLook = x.look, name
 		}
 		return v
 	}
@@ -1366,6 +1398,12 @@ func fieldPart(v *val) (LookupPart, bool) {
 
 // mentions tells whether text holds s as a whole name: principal.token.team
 // is not in principal.token.teamWord.
+// withoutComments is Cedar text without the lines that hold the rules file's
+// own words.
+func withoutComments(text string) string {
+	return strings.Join(slices.DeleteFunc(strings.Split(text, "\n"), func(l string) bool { return strings.HasPrefix(l, "//") }), "\n")
+}
+
 func mentions(text, s string) bool {
 	for i := 0; ; {
 		j := strings.Index(text[i:], s)
@@ -1439,6 +1477,21 @@ func (t *translator) sizeCmp(x, y *val, op string) *val {
 		x, y = y, x
 		op = flip[op]
 	}
+	if x.count != nil && (y.k == kSize || !emptiness(y, op)) {
+		x = x.count
+		if y.count != nil {
+			y = y.count
+		}
+		if y.k != kSize {
+			if op == "==" || op == "!=" {
+				return t.compare(x, y, op)
+			}
+			return t.order(x, y, op)
+		}
+	}
+	if x.k != kSize {
+		fail("size() compared with a size() that Cedar cannot count")
+	}
 	n, err := strconv.ParseInt(y.cedar, 10, 64)
 	if err != nil || y.t.Kind != "Long" {
 		fail("size() compared with something other than a number")
@@ -1452,6 +1505,14 @@ func (t *translator) sizeCmp(x, y *val, op string) *val {
 	}
 	fail("Cedar cannot count a list's elements (size() %s %d)", op, n)
 	return nil
+}
+
+// emptiness tells whether size() op n only asks if there is anything.
+func emptiness(n *val, op string) bool {
+	if n.k != kExpr {
+		return false
+	}
+	return n.cedar == "0" && op != "<" && op != ">=" || n.cedar == "1" && (op == "<" || op == ">=")
 }
 
 func (t *translator) order(x, y *val, op string) *val {
@@ -1639,7 +1700,7 @@ func (t *translator) lookupFor(parts []LookupPart, after bool) *lookup {
 		}
 		best = t.typeFor(tmpl)
 	}
-	l := &lookup{Name: fmt.Sprintf("r%d", len(t.looked)), Type: best, Parts: parts, After: after}
+	l := &lookup{Name: fmt.Sprintf("r%d", len(t.looked)), Type: best, Parts: parts, After: after, sizes: map[string]bool{}, distinct: map[string]bool{}}
 	if after {
 		l.Name = fmt.Sprintf("a%d", len(t.looked))
 	}
@@ -1729,8 +1790,18 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 		return expr(a.cedar+".containsAll("+recv.cedar+")", tBool(), recv.guards, a.guards)
 	case "size":
+		if recv.distinct && (recv.docField != nil || recv.inLook != "") {
+			return t.countOf(recv, distinctAttr)
+		}
 		if recv.docField != nil || recv.docRoot == "resource" || recv.docRoot == "next" {
-			return t.sizeOf(recv)
+			return t.countOf(recv, sizesAttr)
+		}
+		if recv.inLook != "" && !recv.look.After && !t.listing {
+			if recv.t.Kind != "Set" || recv.look.distinct[recv.inLook] {
+				return t.countOf(recv, sizesAttr)
+			}
+			// Whether it is empty, Cedar can tell by itself.
+			return &val{k: kSize, cedar: recv.cedar, guards: recv.guards, count: t.countOf(recv, sizesAttr)}
 		}
 		if recv.param != "" {
 			t.paramSizes[recv.param] = true
@@ -1742,7 +1813,9 @@ func (t *translator) call(c *Call, en *env) *val {
 		fail("Cedar has no size() for %s", recv.t)
 	case "toSet":
 		if recv.k == kExpr && unify(recv.t, tSet(nil), t.infer) {
-			return recv
+			set := *recv
+			set.distinct = true
+			return &set
 		}
 	case "keys":
 		if recv.keys != "" {
@@ -1795,20 +1868,38 @@ func (t *translator) call(c *Call, en *env) *val {
 	return nil
 }
 
-// sizeOf reads the size of a document field, or of the document, from
-// __sizes__, which the enforcement point fills in: Cedar cannot count.
-func (t *translator) sizeOf(v *val) *val {
-	doc, name := v.docRoot, "__doc__"
-	if v.docField != nil {
-		doc, name = v.docField.Doc, v.docField.Field
+// countOf reads a count of a document field, or of the document, from
+// __sizes__ or __distinct__, which the enforcement point fills in: Cedar
+// cannot count. Those of a document that get() finds are in context.counts.
+func (t *translator) countOf(v *val, record string) *val {
+	sizes, distinct, base, guards, name := t.cur.sizes, t.cur.distinct, "resource", []string{}, "__doc__"
+	switch {
+	case v.inLook != "":
+		if v.look.After {
+			fail("toSet().size() of a document that getAfter() reads is not translated")
+		}
+		if t.listing {
+			fail("toSet().size() of a document that get() reads is not translated for list")
+		}
+		sizes, distinct, base, name = v.look.sizes, v.look.distinct, "context.counts."+v.look.Name, v.inLook
+		guards = []string{"context has counts", "context.counts has " + v.look.Name}
+		v.look.Type.counted[name] = true
+	default:
+		doc := v.docRoot
+		if v.docField != nil {
+			doc, name = v.docField.Doc, v.docField.Field
+		}
+		if doc == "next" || doc == "request" {
+			base, guards = "resource.__next__", []string{"resource has __next__"}
+		}
 	}
-	base, guards := "resource", []string{}
-	if doc == "next" || doc == "request" {
-		base, guards = "resource.__next__", []string{"resource has __next__"}
+	if record == distinctAttr {
+		distinct[name] = true
+	} else {
+		sizes[name] = true
 	}
-	t.cur.sizes[name] = true
-	sz := base + ".__sizes__"
-	return expr(attr(sz, name), tLong(), guards, []string{base + " has __sizes__", has(sz, name)})
+	rec := base + "." + record
+	return expr(attr(rec, name), tLong(), guards, []string{base + " has " + record, has(rec, name)})
 }
 
 func (t *translator) nsCall(name string, c *Call) *val {

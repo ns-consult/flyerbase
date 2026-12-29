@@ -121,7 +121,7 @@ func (a *API) Search(ctx context.Context, p Principal, r SearchRequest) (_ Searc
 		if !found {
 			continue // deleted since it was indexed
 		}
-		if err := a.authorize(ctx, p, "list", h.Path, d.Data, rctx); err != nil {
+		if err := a.authorize(withDocTypes(ctx, d.Types, nil), p, "list", h.Path, d.Data, rctx); err != nil {
 			if errors.Is(err, ErrDenied) {
 				continue
 			}
