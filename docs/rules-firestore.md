@@ -78,7 +78,8 @@ imported again: run a `flyerbase-data` built from this fix or later.
 | `list.size() == 0`, `> 0` | `isEmpty()` |
 | `x is string` | the field is present (the enforcement point drops values of other types) |
 | `request.time`, `duration.value(1, 'd')`, `timestamp.date(2030, 1, 1)` | `context.now`, `duration("1d")`, `datetime("2030-01-01")` |
-| `s.matches('.*@example[.]com')`, `s.matches('https?://.*')` | `s like "*@example.com"`, `s like "https://*" \|\| s like "http://*"` |
+| `s.matches(pattern)` (any RE2 pattern Firestore accepts, including character classes, `{m,n}`, alternation, `\d`, `\w`, `\s`, `(?s)`, `(?i)` and `(?m)`), on a field of the new or stored document or of a `get()` document at any depth, a path part, a claim or `request.auth.uid` | `context.values.v0`: the enforcement point matches the whole text. A missing or non-text value is a no, even under `!` |
+| `s.trim()`, `s.trim().size()`, `s.trim() == 'ok'`, `s.trim().matches(...)` | `context.values.v0`: `trim()` removes Unicode whitespace, and `trim().size()` counts UTF-16 code units as Firestore does |
 | `request.resource.data.keys() == resource.data.keys()` | equality of the two `__keys__` sets |
 | `getAfter(...).data.order`, `existsAfter(...)` | `context.after.a0.data.order`, `context.after.a0.exists`: the Data API works out every write of the request (a single write, a batch or a transaction, masks and transforms done) before it asks about the first, and reads a document that the request doesn't write as `get` would |
 | `request.query.limit` | `context.limit` |
@@ -213,10 +214,12 @@ checking that a batch writes two documents together.
 
 These become false and are listed in the report:
 
-- `size()` of values other than document fields, documents and wildcards
-  (those read `__sizes__` and `context.paramSizes`, which the enforcement
-  point fills in); string functions (`lower`, `split`; concatenation only to compare with a part of the path); regular expressions
-  beyond literal text, `.*` and a few optional characters (`https?`).
+- `size()` of values other than document fields, documents, wildcards and
+  `trim()` (those read `__sizes__` and `context.paramSizes`, which the
+  enforcement point fills in); string functions (`lower`, `split`;
+  concatenation only to compare with a part of the path); a `matches()`
+  pattern that is not a literal, or that is not valid RE2 (lookarounds,
+  backreferences); `matches()` or `trim()` of a range.
 - Other uses of a range such as `x[1:3]`: a range of a list, a map, a
   range, a `get()` document or a `=**` wildcard; a bound that is computed, a
   fraction or no number; `in`, `is`, `size()`, `matches()`, `+` and `<` on a
@@ -240,3 +243,8 @@ Firestore rejects a query unless the rules hold for every document it could
 return. Flyerbase turns list rules into query filters instead
 ([plans](rules.md#plans-rules-as-query-filters)), so a query that Firestore
 would reject returns the allowed documents.
+
+A list query cannot read the stored document or the unknown document id, so
+a list query whose rules need `matches()` or `trim()` on the stored document
+(`resource.data`) or on `id` / `resource.id` is refused. List queries that
+only check claims, `request.auth.uid`, or parent path wildcards still work.

@@ -132,7 +132,7 @@ entity Collection;
 	if len(t.valued) > 0 {
 		b.WriteString("  \"values\"?: {\n")
 		for _, v := range t.valued {
-			fmt.Fprintf(&b, "    %q?: String,\n", v.Name)
+			fmt.Fprintf(&b, "    %q?: %s,\n", v.Name, v.cedarType())
 		}
 		b.WriteString("  },\n")
 	}
@@ -173,17 +173,33 @@ type TypeInfo struct {
 	Values []string `json:"values,omitempty"`
 }
 
-// ValueInfo is a text that the rules need and Cedar cannot compute, so the
+// ValueInfo is a value that the rules need and Cedar cannot compute, so the
 // enforcement point works it out for each request: context.values.<Name>.
 // Kind "cut" is Parts[0][Start:End], counted in UTF-16 units as Firestore
-// counts; kind "join" is the parts joined. A part that is missing or not a
-// text leaves the value out, so rules that read it fail closed.
+// counts; kind "join" is the parts joined; kind "trim" is Parts[0] with
+// Unicode whitespace removed; kind "trimSize" is the UTF-16 length of that
+// trimmed text; kind "match" is whether Parts[0] (trimmed first when Trim
+// is set) matches the whole of Pat. A part that is missing or not a text
+// leaves the value out, so rules that read it fail closed.
 type ValueInfo struct {
 	Name  string       `json:"name"`
 	Kind  string       `json:"kind"`
 	Parts []LookupPart `json:"parts"`
 	Start *int         `json:"start,omitempty"`
 	End   *int         `json:"end,omitempty"`
+	Pat   string       `json:"pat,omitempty"`
+	Trim  bool         `json:"trim,omitempty"`
+}
+
+func (v *ValueInfo) cedarType() string {
+	switch v.Kind {
+	case "match":
+		return "Bool"
+	case "trimSize":
+		return "Long"
+	default:
+		return "String"
+	}
 }
 
 // LookupInfo is a get() or exists() target: context.lookups.<Name>. With
@@ -210,15 +226,17 @@ func (m *Manifest) UsesAfter() bool {
 
 // LookupPart is one segment of a lookup path, or one part of a value: a
 // literal, a bound wildcard, the caller's uid, one of the caller's claims,
-// or a string field of the current ("resource") or proposed ("request")
-// document.
+// a string field of the current ("resource") or proposed ("request")
+// document, or a string field of a document read by get() (Lookup).
 type LookupPart struct {
-	Lit   string `json:"lit,omitempty"`
-	Param string `json:"param,omitempty"`
-	Auth  string `json:"auth,omitempty"`
-	Claim string `json:"claim,omitempty"`
-	Field string `json:"field,omitempty"`
-	Doc   string `json:"doc,omitempty"`
+	Lit    string `json:"lit,omitempty"`
+	Param  string `json:"param,omitempty"`
+	Auth   string `json:"auth,omitempty"`
+	Claim  string `json:"claim,omitempty"`
+	Field  string `json:"field,omitempty"`
+	Doc    string `json:"doc,omitempty"`
+	Lookup string `json:"lookup,omitempty"`
+	After  bool   `json:"after,omitempty"`
 	// Sub are the keys below a field or claim, for a value of a nested one.
 	Sub []string `json:"sub,omitempty"`
 }
