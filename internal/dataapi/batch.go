@@ -407,7 +407,7 @@ func (a *API) check(ctx context.Context, p Principal, reads []ReadVersion) (Comm
 			if err != nil {
 				return CommitResult{}, err
 			}
-			if err := a.authorize(ctx, p, "get", r.Path, dd.New, nil); err != nil {
+			if err := a.authorize(withDocTypes(ctx, dd.Types, nil), p, "get", r.Path, dd.New, nil); err != nil {
 				return CommitResult{}, err
 			}
 		}
