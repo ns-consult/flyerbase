@@ -247,9 +247,19 @@ func (s *Store) migrateGroupColumn(ctx context.Context) error {
 	return nil
 }
 
-// groupIndexCols serve collection group queries that need no composite
-// index, in path order.
+// groupIndexCols serve the queries of one collection by its group, in the
+// order of the paths. placeIndexes are for the others.
 const groupIndexCols = `(` + query.GroupColumn + `, (path COLLATE "C")) WHERE NOT deleted`
+
+// placeIndexes are for the queries over more than one collection that need no
+// composite index: a collection group, and all collections (a recursive
+// delete), in the order of their paths.
+func placeIndexes(table, conc string) []string {
+	return []string{
+		fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_places ON %s ((%s)) WHERE NOT deleted`, conc, table, table, query.PathPrefixSQL),
+		fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_group_places ON %s (%s, (%s)) WHERE NOT deleted`, conc, table, table, query.GroupColumn, query.PathPrefixSQL),
+	}
+}
 
 func addGroupColumn(table string) string {
 	return fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s`, table, query.GroupColumnDDL)
@@ -281,7 +291,8 @@ func (s *Store) createGeneration(ctx context.Context, gen int, state string, sta
 		);
 		CREATE INDEX IF NOT EXISTS %[1]s_collection ON %[1]s (collection) WHERE NOT deleted;
 		CREATE INDEX IF NOT EXISTS %[1]s_group ON %[1]s %[3]s;
-		CREATE INDEX IF NOT EXISTS %[1]s_data ON %[1]s USING gin (data jsonb_path_ops) WHERE NOT deleted;`, t, query.GroupColumnDDL, groupIndexCols)); err != nil {
+		CREATE INDEX IF NOT EXISTS %[1]s_data ON %[1]s USING gin (data jsonb_path_ops) WHERE NOT deleted;
+		%[4]s;`, t, query.GroupColumnDDL, groupIndexCols, strings.Join(placeIndexes(t, ""), ";\n"))); err != nil {
 		return err
 	}
 	_, err := s.Pool.Exec(ctx, `INSERT INTO projection_generations (gen, durable, state, start_seq, start_time) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
@@ -309,6 +320,7 @@ func (s *Store) EnsureIndexes(ctx context.Context, gen int, ixs []query.Index, c
 		fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_data ON %s USING gin (data jsonb_path_ops) WHERE NOT deleted`, conc, t, t),
 		fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_group ON %s %s`, conc, t, t, groupIndexCols),
 	}
+	stmts = append(stmts, placeIndexes(t, conc)...)
 	for _, ix := range ixs {
 		ddl, err := query.IndexDDL(t, ix, concurrently)
 		if err != nil {
@@ -328,6 +340,11 @@ func (s *Store) EnsureIndexes(ctx context.Context, gen int, ixs []query.Index, c
 	}
 	for _, name := range legacy {
 		stmts = append(stmts, fmt.Sprintf(`DROP INDEX %sIF EXISTS %s`, conc, name))
+	}
+	for _, ix := range ixs {
+		if name := ix.LegacyName(); name != "" {
+			stmts = append(stmts, fmt.Sprintf(`DROP INDEX %sIF EXISTS %s_%s`, conc, t, name))
+		}
 	}
 	for _, st := range stmts {
 		if _, err := s.Pool.Exec(ctx, st); err != nil {

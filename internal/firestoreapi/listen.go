@@ -168,7 +168,7 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 	}
 	var end *endCut
 	if p.end != nil {
-		end = &endCut{end: p.end, orders: p.orders, in: map[string]bool{}}
+		end = &endCut{end: p.end, orders: p.orders, q: p.q, in: map[string]bool{}}
 	}
 	go l.follow(tctx, db, id, doc, q, end, string(t.GetResumeToken()))
 	return nil
@@ -386,6 +386,7 @@ func docChange(d *pb.Document, id int32) *pb.ListenResponse {
 type endCut struct {
 	end    *pb.Cursor
 	orders []*pb.StructuredQuery_Order
+	q      fbQuery
 	in     map[string]bool
 }
 
@@ -394,7 +395,7 @@ func (e *endCut) keep(d *pb.Document) bool {
 	if e == nil {
 		return true
 	}
-	if pastEnd(d, e.end, e.orders) {
+	if pastEnd(d, e.end, e.orders, e.q) {
 		return false
 	}
 	e.in[d.GetName()] = true
