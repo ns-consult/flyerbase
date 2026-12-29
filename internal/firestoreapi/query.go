@@ -55,10 +55,18 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 		return p, status.Errorf(codes.InvalidArgument, "Collection id %q is invalid because it is reserved.", id)
 	}
 	if from[0].GetAllDescendants() {
-		if base != "" {
-			return p, status.Error(codes.Unimplemented, "collection group queries under a document are not supported")
+		if id := from[0].GetCollectionId(); id == "" {
+			// Kindless: every document below the parent, whatever the
+			// collections there are called. Parent may be the database
+			// root or a document path, including one that does not exist.
+			p.q.AllDescendants = true
+			p.q.Parent = base
+		} else {
+			if base != "" {
+				return p, status.Error(codes.Unimplemented, "collection group queries under a document are not supported")
+			}
+			p.q.CollectionGroup = id
 		}
-		p.q.CollectionGroup = from[0].GetCollectionId()
 	} else {
 		p.q.Collection = strings.TrimPrefix(base+"/"+from[0].GetCollectionId(), "/")
 	}
@@ -283,6 +291,9 @@ func cursor(c *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery, db stri
 		if coll == "" {
 			coll = q.CollectionGroup
 		}
+		if coll == "" {
+			coll = q.Parent
+		}
 		// A path before or after every document in the collection, in
 		// the order of the path tie-break.
 		first, last := coll+"/", coll+"/\U0010FFFF"
@@ -362,7 +373,7 @@ func pastEnd(doc *pb.Document, end *pb.Cursor, orders []*pb.StructuredQuery_Orde
 		o := orders[i]
 		f := fieldPath(o.GetField().GetFieldPath())
 		if f == nameField {
-			c = strings.Compare(doc.GetName(), v.GetReferenceValue())
+			c = query.ComparePaths(doc.GetName(), v.GetReferenceValue())
 		} else {
 			dv, _ := lookup(doc.GetFields(), fieldSegs(f))
 			c = compareValues(dv, v)
