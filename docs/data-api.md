@@ -570,6 +570,9 @@ columns existed, until their next write).
 
 ## Batches and transactions
 
+When to use which, how to read what you just wrote, and what to do where one commit
+isn't enough: [Consistency across aggregates](consistency-across-aggregates.md).
+
 ```json
 {
   "reads": [{"path": "accounts/a", "version": 41}, {"path": "rates/eur", "version": 7}],
