@@ -102,6 +102,12 @@ first). The reply is `{documents, readAt, nextCursor}`. `readAt` is the log sequ
 every returned document is consistent with; a realtime listener continues from
 it. `nextCursor` is present when the page is full.
 
+On a database with [several shards](scaling.md), the reply also has `positions`: the sequence of
+each shard's log that the documents are consistent with. `readAt` is then the lowest of them times
+the number of shards, which every shard has passed. As a `minVersion` it would wait for one shard
+only, so give the next query `"minPositions": [...]` with these `positions` instead. It waits for
+every shard, up to the same time as `minVersion`.
+
 - **Collections** may be nested (`cities/sf/landmarks`). The query covers that
   collection only.
 - **Collection groups.** Give `collectionGroup` instead of `collection` to query
@@ -244,7 +250,8 @@ them in the database without reading the documents out, as Firestore's
 
 The reply is `{"result": {"n": 2, "people": 4770000, "mean": 2385000}, "readAt": 99}`.
 
-- `"consistency": "strong"` waits for every earlier write, as for queries.
+- `"consistency": "strong"` waits for every earlier write, as for queries, and `minPositions` and
+  `positions` are as there.
 - `count` counts the matching documents, stopping at `upTo` if given.
 - `sum` adds the field's numeric values exactly and ignores other values; with
   none it is 0. `avg` is that sum as a double divided by their number, `null`

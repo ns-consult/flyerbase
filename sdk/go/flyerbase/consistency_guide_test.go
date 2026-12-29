@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -166,9 +168,30 @@ func TestGuideOneShard(t *testing.T) {
 	if _, err := b.Doc("accounts/a").Update(ctx, flyerbase.Data{"balance": 50}); err != nil {
 		t.Fatal(err)
 	}
-	st, out := b.call(t, "POST", "/v1/query", `{"collection": "accounts", "where": [{"field": "balance", "op": "==", "value": 50}], "consistency": "strong"}`)
-	if docs, _ := out["documents"].([]any); st != http.StatusOK || len(docs) != 1 {
-		t.Fatalf("strong query: %d %v", st, out)
+	s, err := b.Doc("accounts/a").Get(ctx, flyerbase.Strong())
+	if err != nil || s.Data["balance"] != 50.0 {
+		t.Fatalf("strong read: %+v %v", s, err)
+	}
+	if _, err := b.Doc("accounts/a").Update(ctx, flyerbase.Data{"balance": 51}); err != nil {
+		t.Fatal(err)
+	}
+	of51 := b.Collection("accounts").Where(flyerbase.Where("balance", "==", 51)).Strong()
+	if page, err = of51.Get(ctx); err != nil || len(page.Documents) != 1 || page.Positions != nil {
+		t.Fatalf("strong query: %+v %v", page, err)
+	}
+	if _, err := b.Doc("accounts/b").Update(ctx, flyerbase.Data{"balance": 51}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := of51.Aggregate(ctx, flyerbase.Count("n")); err != nil || n.Values["n"] != int64(2) {
+		t.Fatalf("strong count: %+v %v", n, err)
+	}
+	if _, err := b.Doc("accounts/b").Update(ctx, flyerbase.Data{"balance": 30}); err != nil {
+		t.Fatal(err)
+	}
+	l := of51.Listen(ctx)
+	defer l.Close()
+	if v, err := l.Next(ctx); err != nil || len(v.Docs) != 1 {
+		t.Fatalf("strong listener: %+v %v", v, err)
 	}
 
 	// Somebody else's write between the reads and the commit: it runs again.
@@ -407,8 +430,66 @@ func TestGuideSeveralShards(t *testing.T) {
 		t.Fatalf("check after a change: %d %v, want a 409 that names it", st, out)
 	}
 	// Strong waits for every shard.
-	st, out := b.call(t, "POST", "/v1/query", `{"collection": "accounts", "consistency": "strong"}`)
-	if docs, _ := out["documents"].([]any); st != http.StatusOK || len(docs) != 9 {
-		t.Fatalf("strong query: %d %v", st, out)
+	page, err := b.Collection("accounts").Strong().Get(ctx)
+	if err != nil || len(page.Documents) != 9 {
+		t.Fatalf("strong query: %+v %v", page, err)
 	}
+	// Its positions have every write, each on its shard.
+	if len(page.Positions) != 4 || page.ReadAt != slices.Min(page.Positions)*4 {
+		t.Fatalf("positions %v and readAt %d", page.Positions, page.ReadAt)
+	}
+	for _, v := range []int64{va, w.Version} {
+		if page.Positions[v%4] < v/4 {
+			t.Errorf("positions %v don't have version %d", page.Positions, v)
+		}
+	}
+	n, err := b.Collection("accounts").MinPositions(page.Positions).Aggregate(ctx, flyerbase.Count("n"))
+	if err != nil || n.Values["n"] != int64(9) || !slices.Equal(n.Positions, page.Positions) {
+		t.Fatalf("count at %v: %+v %v", page.Positions, n, err)
+	}
+	// A later page waits for all shards of the page before it.
+	asked := &queryBodies{}
+	db := flyerbase.New(b.url, token("teller"), flyerbase.WithHTTPClient(&http.Client{Transport: asked}))
+	all, err := db.Collection("accounts").Limit(4).Strong().All(ctx)
+	if err != nil || len(all) != 9 || len(asked.sent) != 3 {
+		t.Fatalf("%d documents in %d pages, %v", len(all), len(asked.sent), err)
+	}
+	for i, q := range asked.sent {
+		if first := i == 0; (q.Consistency == "strong") != first || slices.Equal(q.MinPositions, page.Positions) == first {
+			t.Errorf("page %d asked for %+v", i, q)
+		}
+	}
+	// A position that a shard isn't at yet is a 503.
+	ahead := slices.Clone(page.Positions)
+	ahead[3] += 1000
+	if _, err := b.Collection("accounts").MinPositions(ahead).Get(ctx); !errors.As(err, &fe) || fe.Status != http.StatusServiceUnavailable {
+		t.Errorf("positions ahead of the log: %v, want 503", err)
+	}
+	if _, err := b.Collection("accounts").MinPositions([]int64{1}).Get(ctx); !errors.As(err, &fe) || fe.Status != http.StatusBadRequest {
+		t.Errorf("one position for four shards: %v, want 400", err)
+	}
+}
+
+// queryBodies keeps what each query asked to wait for.
+type queryBodies struct {
+	sent []struct {
+		Consistency  string
+		MinPositions []int64
+	}
+}
+
+func (q *queryBodies) RoundTrip(r *http.Request) (*http.Response, error) {
+	b, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	q.sent = append(q.sent, struct {
+		Consistency  string
+		MinPositions []int64
+	}{})
+	if err := json.Unmarshal(b, &q.sent[len(q.sent)-1]); err != nil {
+		return nil, err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	return http.DefaultTransport.RoundTrip(r)
 }
