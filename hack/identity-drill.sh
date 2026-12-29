@@ -88,17 +88,24 @@ spec:
 EOF
 keycloak 1
 PASSWORD="drill-$RANDOM$RANDOM"
+# The user comes in as from flyerbase users import -realm (docs/auth-api.md):
+# the realm has to keep the id, or people get a new uid after a migration.
+ID=6f1c7a52-3f0e-5d0b-9a8e-$(printf '%012x' $((RANDOM * RANDOM)))
 # Over the admin API, so that the database is the only place it is in.
 kubectl -n $NS exec -i deploy/keycloak -- sh -eu >/dev/null <<EOF || fail "the realm or the user wasn't made"
 export PATH=\$PATH:/opt/keycloak/bin
 c="--config /tmp/kcadm"
 kcadm.sh config credentials \$c --server http://localhost:8080 --realm master --user admin --password drill
 kcadm.sh create realms \$c -s realm=drill -s enabled=true -s sslRequired=NONE
-kcadm.sh create users \$c -r drill -s username=ann -s enabled=true -s email=ann@example.com -s emailVerified=true -s firstName=Ann -s lastName=Drill
+kcadm.sh create partialImport \$c -r drill -f - <<'JSON'
+{"ifResourceExists": "SKIP", "users": [{"id": "$ID", "username": "ann", "email": "ann@example.com", "emailVerified": true,
+  "firstName": "Ann", "lastName": "Drill", "enabled": true}]}
+JSON
 kcadm.sh set-password \$c -r drill --username ann --new-password $PASSWORD
 EOF
 read -r code SUB < <(sign_in "$PASSWORD")
 [ "$code" = 200 ] && [ -n "$SUB" ] || fail "sign-in before the loss: HTTP $code"
+[ "$SUB" = "$ID" ] || fail "the realm gave an imported user the id $SUB, not $ID"
 KEYS=$(signing_keys)
 
 log "back up, and lose the database"

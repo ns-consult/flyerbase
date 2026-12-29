@@ -556,6 +556,8 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
   record is there by then.
 - If somebody signs in, is changed or is deleted while the import is at work on
   them, it reads them again and decides anew.
+- With `-realm`, the users keep their uids when a Keycloak realm signs them in
+  from now on ([below](#into-a-keycloak-realm)).
 - **Password hashes are not imported.** Flyerbase has no email and password
   sign-in, so the report only counts them. Those users keep signing in through
   Firebase until the identity cutover moves passwords (see the
@@ -563,6 +565,54 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
 
 It writes to the environment's `FB_{P}_{E}_AUTH` stream over NATS, which the
 Auth API must already have created.
+
+#### Into a Keycloak realm
+
+The Auth API knows a user by the issuer and subject of the token they bring.
+A realm's tokens carry the realm's own id for a user, so somebody who signs in
+through it for the first time would be a new user. With `-realm` the import
+decides those ids, links them, and writes the users with these ids for the
+realm to load:
+
+```sh
+flyerbase users import users.json -firebase-project acme-prod -project acme -env prod \
+  -realm https://id.example.com/realms/acme \
+  -realm-provider google.com=google -realm-provider saml.acme=acme \
+  -realm-users realm-users.json
+kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json
+```
+
+- `-realm` is the `iss` of the realm's tokens, and has to be a `user` upstream
+  without `preserveSubject`.
+- `-realm-provider` names a Firebase provider's alias in the realm. The alias
+  has to be the same provider with the same client, app or entity id: Apple and
+  Facebook give each app or team other ids for the same people, and those
+  wouldn't match.
+- **The import goes first.** Whoever signs in through a realm that knows them
+  before the import has run is a new user.
+- Users with an email address are loaded too if they had only a password, an
+  email link or a provider without an alias. They have no password there, so
+  they need the realm's "Forgot password", or confirm by email that a provider
+  account with their address is theirs. The realm must be able to send email for that.
+- The report names, by provider, who had one without an alias, and who has no
+  way into the realm at all: no email address and no provider it has, such as
+  people who only used a phone number. Anonymous users aren't loaded. They go on
+  with the session that they have.
+- Nobody is found by their address here. Somebody else with the same one gets
+  a user of their own. In the realm, leave Keycloak's "first broker login" flow
+  as it is, which asks for proof before it joins two accounts with one address,
+  and turn on `trustEmail` only for providers that verify addresses.
+- Both steps can be repeated. The ids are the same each time, and Keycloak skips
+  users that it has. If it skips somebody who came in another way, with another id,
+  their link leads nowhere. This names them:
+
+  ```sh
+  jq -r --slurpfile ours realm-users.json '[$ours[0].users[].id] as $ids |
+    .results[] | select(.id as $id | $ids | index($id) | not) | .resourceName' loaded.json
+  ```
+
+  Delete them in the realm and load the file again.
+- The file has names and addresses in it. Delete it afterwards.
 
 ## Function revisions
 

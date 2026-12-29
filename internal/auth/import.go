@@ -30,7 +30,9 @@ type ImportUser struct {
 	Roles         []string
 	Custom        map[string]any
 	Providers     []ProviderLink
-	CreatedAt     time.Time
+	// Accounts are the ways they signed in before, for a Realm.
+	Accounts  []ProviderAccount
+	CreatedAt time.Time
 	// Anonymous is true for a user with no email and no provider.
 	Anonymous bool
 }
@@ -54,6 +56,9 @@ type ImportReport struct {
 	// ProvidersSkipped counts provider links with no OIDC issuer to link
 	// (phone, password, facebook.com and so on), by provider id.
 	ProvidersSkipped map[string]int `json:"providersSkipped"`
+	// Realm says how they get into the realm that signs them in from now on,
+	// if the import is told of one (Realm.Link).
+	Realm *RealmReport `json:"realm,omitempty"`
 }
 
 // ImportConflict is a user the import skipped.
@@ -170,6 +175,7 @@ func ParseFirebaseExport(r io.Reader, project string) ([]ImportUser, *ImportRepo
 			}
 		}
 		for _, p := range fu.ProviderUserInfo {
+			u.Accounts = append(u.Accounts, ProviderAccount{ProviderID: p.ProviderID, RawID: p.RawID})
 			iss, ok := firebaseProviders[p.ProviderID]
 			if !ok || p.RawID == "" {
 				rep.ProvidersSkipped[p.ProviderID]++

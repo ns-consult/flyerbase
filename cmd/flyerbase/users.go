@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -50,6 +52,10 @@ instead of duplicating them, and merges users who already signed in through a
 preserveSubject upstream. Password hashes are not imported.
 Whoever was deleted here is left out, whatever the export says: an import never
 brings anybody back. It names them and goes on with the rest.
+With -realm https://HOST/realms/REALM the users keep their uids when that Keycloak
+realm signs them in: -realm-provider google.com=google names a provider's alias
+there (repeat it), and -realm-users FILE is written for the realm to load after
+the import. It says who can't get in there.
 It says whose access it changes: who gets blocked or let back in, and whose
 roles or other claims become different. With -keep-access, people who are here
 already keep theirs as it is.
@@ -61,6 +67,7 @@ FB_{P}_{E}_AUTH, which the Auth API must have created.`
 // them.
 var usersFlagsOf = map[string][]string{
 	"firebase-project": {"import"}, "dry-run": {"import"}, "keep-access": {"import"}, "json": {"import", "list"},
+	"realm": {"import"}, "realm-provider": {"import"}, "realm-users": {"import"},
 	"role": {"list"}, "blocked": {"list"}, "limit": {"list"}, "after": {"list"}, "count": {"list"},
 }
 
@@ -74,6 +81,17 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	dryRun := fs.Bool("dry-run", false, "report what would change, write nothing")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	keepAccess := fs.Bool("keep-access", false, "with import: leave blocks, roles and claims of people who are here already")
+	realm := auth.Realm{Aliases: map[string]string{}}
+	fs.StringVar(&realm.Issuer, "realm", "", "with import: the Keycloak realm that signs these users in from now on, https://{host}/realms/{realm}: they keep their uid there")
+	fs.Func("realm-provider", "with -realm: a Firebase provider and its alias in the realm, such as google.com=google; repeat it", func(v string) error {
+		id, alias, ok := strings.Cut(v, "=")
+		if !ok {
+			return errors.New("want {firebase provider}={alias}")
+		}
+		realm.Aliases[id] = alias
+		return nil
+	})
+	realmUsers := fs.String("realm-users", "", "with -realm: write the users to this file, for Keycloak's partial import")
 	none := fs.Bool("none", false, "with roles: take all roles away")
 	var list peopleList
 	fs.StringVar(&list.role, "role", "", "with list: show only people with this role")
@@ -134,6 +152,16 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if *fbProject == "" {
 		return errors.New("-firebase-project is required")
 	}
+	if realm.Issuer != "" {
+		if err := realm.Check(); err != nil {
+			return err
+		}
+		if *realmUsers == "" && !*dryRun {
+			return errors.New("-realm needs -realm-users: without these users in the realm, whoever signs in there is somebody new")
+		}
+	} else if *realmUsers != "" || len(realm.Aliases) > 0 {
+		return errors.New("-realm-users and -realm-provider go with -realm only")
+	}
 	in := stdin
 	if pos[1] != "-" {
 		f, err := os.Open(pos[1])
@@ -147,6 +175,9 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if realm.Issuer != "" {
+		rep.Realm = realm.Link(users)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
@@ -159,6 +190,11 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		return fmt.Errorf("stream %s: %w (start the Auth API for this environment first)", dir.Stream(), err)
 	}
 	rep, err = dir.ImportWith(ctx, users, auth.ImportOptions{DryRun: *dryRun, KeepAccess: *keepAccess}, rep, usersOrigin)
+	if err == nil && realm.Issuer != "" && *dryRun {
+		err = realm.WriteUsers(io.Discard, users, rep) // for the count
+	} else if err == nil && realm.Issuer != "" {
+		err = writeRealmUsers(*realmUsers, realm, users, rep)
+	}
 	if rep != nil {
 		if perr := printImport(stdout, rep, *asJSON); perr != nil && err == nil {
 			err = perr
@@ -168,6 +204,19 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		err = fmt.Errorf("%d users skipped as conflicts", len(rep.Conflicts))
 	}
 	return err
+}
+
+// writeRealmUsers writes the file for the realm. It has addresses in it, so
+// only its owner can read it.
+func writeRealmUsers(file string, realm auth.Realm, users []auth.ImportUser, rep *auth.ImportReport) error {
+	var b bytes.Buffer
+	if err := realm.WriteUsers(&b, users, rep); err != nil {
+		return err
+	}
+	if err := os.WriteFile(file, b.Bytes(), 0o600); err != nil {
+		return fmt.Errorf("the users are imported, but the file for the realm isn't written; run the import again: %w", err)
+	}
+	return nil
 }
 
 // usersOrigin is who the events of these commands are by.
@@ -230,7 +279,7 @@ func printImport(w io.Writer, rep *auth.ImportReport, asJSON bool) error {
 	for _, uid := range rep.Deleted {
 		_, _ = fmt.Fprintf(w, "  deleted %s\n", plain(uid))
 	}
-	if rep.PasswordHashesSkipped > 0 {
+	if rep.PasswordHashesSkipped > 0 && rep.Realm == nil {
 		_, _ = fmt.Fprintf(w, "password hashes not imported: %d (these users keep signing in through Firebase)\n", rep.PasswordHashesSkipped)
 	}
 	ids := make([]string, 0, len(rep.ProvidersSkipped))
@@ -240,6 +289,24 @@ func printImport(w io.Writer, rep *auth.ImportReport, asJSON bool) error {
 	sort.Strings(ids)
 	for _, id := range ids {
 		_, _ = fmt.Fprintf(w, "provider links not imported: %s %d\n", id, rep.ProvidersSkipped[id])
+	}
+	if r := rep.Realm; r != nil {
+		_, _ = fmt.Fprintf(w, "for the realm to load: %d\n", r.Users)
+		if r.NewPassword > 0 {
+			_, _ = fmt.Fprintf(w, "of them need a new password: %d (the realm gets no password hashes)\n", r.NewPassword)
+		}
+		for _, id := range slices.Sorted(maps.Keys(r.LeftOut)) {
+			_, _ = fmt.Fprintf(w, "can't use %s in the realm: %d\n", plain(id), len(r.LeftOut[id]))
+			for _, uid := range r.LeftOut[id] {
+				_, _ = fmt.Fprintf(w, "  %s\n", plain(uid))
+			}
+		}
+		if len(r.NoWayIn) > 0 {
+			_, _ = fmt.Fprintf(w, "no way into the realm: %d (no email address, and no provider that it has)\n", len(r.NoWayIn))
+		}
+		for _, uid := range r.NoWayIn {
+			_, _ = fmt.Fprintf(w, "  %s\n", plain(uid))
+		}
 	}
 	return err
 }
