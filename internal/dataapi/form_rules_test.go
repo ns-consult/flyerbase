@@ -329,7 +329,7 @@ func formHTTPJSON(t *testing.T, srvURL string, claims *Claims, method, path stri
 
 // TestFormAllTextSourcesAtAnyDepth verifies matches() and trim() on new document
 // fields, stored document fields, get() document fields (at depth 1, 2, and 3),
-// path wildcards and request.resource.id, claims (top-level and nested), and
+// path wildcards and resource.id, claims (top-level and nested), and
 // request.auth.uid, plus live HTTP Data API requests.
 func TestFormAllTextSourcesAtAnyDepth(t *testing.T) {
 	rng := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
@@ -526,7 +526,7 @@ func TestFormAllTextSourcesAtAnyDepth(t *testing.T) {
 			"  allow create: if org.matches('^[a-z]{2,4}$') &&",
 			"    org.trim().matches('^[a-z]{2,4}$') &&",
 			"    id.matches('^item-\\\\d{2,3}$') &&",
-			"    request.resource.id.trim().size() >= 7 &&",
+			"    resource.id.trim().size() >= 7 &&",
 			"    request.auth.uid.matches('^u-[a-z]{2,5}$') &&",
 			"    request.auth.uid.trim().size() >= 4 &&",
 			fmt.Sprintf("    request.auth.token.%s.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$') &&", f1),
