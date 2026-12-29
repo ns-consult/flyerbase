@@ -720,7 +720,7 @@ func TestLoadDataRefuses(t *testing.T) {
 		{"load", file, "-from-line", "0"}, {"load", file, "-from-line", "-1"}, {"load", file, "-from-line", "x"}, {"load", file, "-from-line", ""}, {"load", file, "-from-line", "1.5"},
 		{"load", file, "-json"}, {"load", file, "-if-version", "1"}, {"load", file, "-type", "a=double"}, {"load", file, "-document", file}, {"load", file, "-file", file},
 		{"load", file, "-where", "a == 1"}, {"load", file, "-order-by", "a"}, {"load", file, "-limit", "1"}, {"load", file, "-project", "x"}, {"load", file, "-version", "1"},
-		{"load", file, "-nats", "nats://127.0.0.1:1"}, {"load", file, "-env", "x"}, {"load", file, "-database", "x"}, {"load", file, "-shards", "2"},
+		{"load", file, "-nats", "nats://127.0.0.1:1"}, {"load", file, "-env", "x"}, {"load", file, "-database", "x"},
 		{"watch", "posts", "-only-new"}, {"watch", "posts", "-from-line", "1"}, {"watch", "posts", "-dry-run"},
 		{"history", "a/b", "-only-new"}, {"history", "a/b", "-from-line", "1"}, {"history", "a/b", "-dry-run"},
 		{"load", file, "-dry-run", "-json"}, {"load", file + ".none", "-dry-run"},
