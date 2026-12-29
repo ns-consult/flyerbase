@@ -1,7 +1,6 @@
 package event
 
 import (
-	"encoding/json"
 	"strconv"
 	"strings"
 )
@@ -57,7 +56,7 @@ func (e *Event) dataAt(path string) (string, bool) {
 		return "", false
 	}
 	var cur any
-	if err := json.Unmarshal(e.Data, &cur); err != nil {
+	if err := Unmarshal(e.Data, &cur); err != nil {
 		return "", false
 	}
 	for _, k := range strings.Split(path, ".") {
@@ -74,6 +73,8 @@ func (e *Event) dataAt(path string) (string, bool) {
 		return v, true
 	case float64:
 		return strconv.FormatFloat(v, 'f', -1, 64), true
+	case int64:
+		return strconv.FormatInt(v, 10), true
 	case bool:
 		return strconv.FormatBool(v), true
 	}
