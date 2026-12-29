@@ -34,6 +34,7 @@ func TestUsersImportForARealm(t *testing.T) {
 		{"-realm", realm}, // the users would not be in the realm
 		{"-realm-users", file},
 		{"-realm-provider", "google.com=google"},
+		{"-realm-passwords"},
 		{"-realm", realm + "/", "-realm-users", file},
 		{"-realm", realm, "-realm-users", file, "-realm-provider", "google.com"},
 	} {
@@ -58,6 +59,16 @@ no way into the realm: 1 (no email address, and no provider that it has)
 `
 	if err != nil || !strings.HasSuffix(out, want) || strings.Contains(out, "keep signing in through Firebase") {
 		t.Fatalf("import: %v\n%s", err, out)
+	}
+	// The hash in this export has no salt.
+	pw, err := run("-realm", realm, "-realm-users", file, "-realm-provider", "google.com=google", "-realm-passwords")
+	if err != nil || !strings.Contains(pw, "password hashes that can't be used: 1 (the hash has no salt, so it isn't Firebase's own)\n  u1\n") {
+		t.Fatalf("with passwords: %v\n%s", err, pw)
+	}
+	export = strings.Replace(export, `"passwordHash": "aA=="`, `"passwordHash": "aA==", "salt": "c2FsdA=="`, 1)
+	pw, err = run("-realm", realm, "-realm-users", file, "-realm-provider", "google.com=google", "-realm-passwords")
+	if err != nil || !strings.Contains(pw, "of them keep their Firebase password: 1\n") || strings.Contains(pw, "need a new password") {
+		t.Fatalf("with passwords: %v\n%s", err, pw)
 	}
 	st, err := os.Stat(file)
 	if err != nil {

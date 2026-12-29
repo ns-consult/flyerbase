@@ -41,6 +41,8 @@ type Service struct {
 	// Accounts, when set, bounds how often one account gets tokens by
 	// signing in or refreshing.
 	Accounts *AccountLimiter
+	// Passwords, when set, lets people sign in with an address and a password.
+	Passwords *Passwords
 }
 
 // DefaultRecentSignIn is RecentSignIn's default.
