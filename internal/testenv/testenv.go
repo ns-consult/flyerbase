@@ -5,7 +5,10 @@ package testenv
 import (
 	"context"
 	"crypto/rand"
+	"math/big"
+	"net"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +46,33 @@ func NATS(t testing.TB) (*nats.Conn, jetstream.JetStream) {
 		t.Fatal(err)
 	}
 	return nc, js
+}
+
+// FreeAddr is an address on this machine where nothing listens, for a program
+// that the test starts and that has to be told where to listen. Its port is
+// one that no system gives to somebody who asks for any free one (":0", or
+// the near end of a connection): with such a port, another test that runs at
+// the same time could get it before the program does, and then see the calls
+// that are meant for the program.
+func FreeAddr(t testing.TB) string {
+	t.Helper()
+	const first, count = 10000, 6000
+	var last error
+	for range 100 {
+		n, err := rand.Int(rand.Reader, big.NewInt(count))
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.FormatInt(first+n.Int64(), 10)))
+		if err != nil {
+			last = err
+			continue
+		}
+		_ = l.Close()
+		return l.Addr().String()
+	}
+	t.Fatalf("no free port on this machine: %v", last)
+	return ""
 }
 
 // service is where a test finds the service that an environment variable

@@ -382,12 +382,7 @@ func (w *stopWorld) serve(name string, o stopOpts) *stopServer {
 	if err := os.WriteFile(file, []byte(base64.RawURLEncoding.EncodeToString(raw)), 0o600); err != nil {
 		w.t.Fatal(err)
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	_ = l.Close()
+	addr := testenv.FreeAddr(w.t)
 	if o.nats == "" {
 		o.nats = w.nats
 	}

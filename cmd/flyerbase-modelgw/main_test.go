@@ -83,12 +83,7 @@ data: {"type":"message_stop"}
 		t.Fatal(err)
 	}
 	nc, _ := testenv.NATS(t)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	_ = l.Close()
+	addr := testenv.FreeAddr(t)
 
 	gw := exec.Command(os.Args[0], "-addr", addr, "-nats", nc.ConnectedUrl(), "-models", models, "-trust-payload-header", "-live-roles=false") //nolint:gosec // this test itself
 	gw.Env = append(os.Environ(), "MODELGW_TEST_MAIN=1", "ANTHROPIC_BASE_URL="+provider.URL, "ANTHROPIC_API_KEY=none")

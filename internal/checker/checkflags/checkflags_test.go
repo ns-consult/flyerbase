@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"flag"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +21,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/checker"
 	"github.com/ns-consult/flyerbase/internal/sandbox"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
+	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
 func parse(t *testing.T, args ...string) (*Flags, error) {
@@ -208,12 +208,7 @@ func TestServe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	_ = l.Close()
+	addr := testenv.FreeAddr(t)
 	pod, err := os.Hostname()
 	if err != nil {
 		t.Fatal(err)
