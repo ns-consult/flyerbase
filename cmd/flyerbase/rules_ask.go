@@ -29,6 +29,10 @@ func rulesAsk(args []string, stdout, stderr io.Writer) error {
 	var change askedChange
 	fs.Func("fields", "field paths that an update changes, separated by commas", change.addFields)
 	fs.Func("document", "JSON object that a create makes", change.setDocument)
+	var about askedFile
+	fs.Func("size", "size in bytes of the file asked about", about.setSize)
+	fs.Func("type", "content type of the file asked about", about.setType)
+	owners := fs.String("owner-folders", "users", ownerFoldersUsage)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -43,7 +47,8 @@ func rulesAsk(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	d, err := a.ask(fs.Arg(1), fs.Arg(2), fs.Arg(3), change)
+	a.owners = strings.Split(*owners, ",")
+	d, err := a.ask(fs.Arg(1), fs.Arg(2), fs.Arg(3), change, about)
 	if err != nil {
 		return err
 	}
@@ -57,6 +62,7 @@ type rulesAsker struct {
 	dir    string
 	file   string
 	loader rules.MapLoader
+	owners []string  // the top-level folders whose second segment is the owner
 	now    time.Time // the time of the questions, if it isn't when each is asked
 }
 
@@ -69,12 +75,12 @@ func newRulesAsker(dir, file string) (*rulesAsker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &rulesAsker{rs: rs, dir: dir, file: file, loader: loader}, nil
+	return &rulesAsker{rs: rs, dir: dir, file: file, loader: loader, owners: []string{"users"}}, nil
 }
 
 // ask puts one question. who and what are TYPE::ID, and change is what an update
 // or a create does, if that is known.
-func (a *rulesAsker) ask(whoArg, action, whatArg string, change askedChange) (rules.Decision, error) {
+func (a *rulesAsker) ask(whoArg, action, whatArg string, change askedChange, about askedFile) (rules.Decision, error) {
 	who, err := askedFor(whoArg)
 	if err != nil {
 		return rules.Decision{}, err
@@ -82,6 +88,15 @@ func (a *rulesAsker) ask(whoArg, action, whatArg string, change askedChange) (ru
 	what, err := askedFor(whatArg)
 	if err != nil {
 		return rules.Decision{}, err
+	}
+
+	_, described := a.loader[what]
+	isFile := what.Type == storageObject && !described
+	if !isFile && (about.size != nil || about.ctype != nil) {
+		if described && what.Type == storageObject {
+			return rules.Decision{}, fmt.Errorf("%s describes %q already: -size and -type don't go with it", a.file, whatArg)
+		}
+		return rules.Decision{}, fmt.Errorf("-size and -type describe a file, and %q isn't one", whatArg)
 	}
 
 	// The engine's answer for what it can't find is no, so a slip of the pen
@@ -96,7 +111,7 @@ func (a *rulesAsker) ask(whoArg, action, whatArg string, change askedChange) (ru
 			unknown = append(unknown, "the ruleset has no "+arg)
 		case !isEnum && !isEntity:
 			unknown = append(unknown, "the ruleset has no type "+strconv.Quote(string(uid.Type)))
-		case !isEnum && !inFile && (i == 0 || change.document == nil):
+		case !isEnum && !inFile && (i == 0 || change.document == nil && !isFile):
 			unknown = append(unknown, a.file+" has no "+arg)
 		}
 	}
@@ -111,6 +126,14 @@ func (a *rulesAsker) ask(whoArg, action, whatArg string, change askedChange) (ru
 		Subject:  rules.Ref{Type: string(who.Type), ID: string(who.ID)},
 		Resource: rules.Ref{Type: string(what.Type), ID: string(what.ID)}}
 	change.addTo(&req, a.loader[what])
+	if isFile {
+		if err := about.addTo(&req, a.owners); err != nil {
+			return rules.Decision{}, err
+		}
+		if err := about.enough(a.rs, a.loader, req); err != nil {
+			return rules.Decision{}, err
+		}
+	}
 	// Without the fields, the Data API's answer isn't known: it always gives
 	// them with an update.
 	if action == "update" && change.fields == nil {
