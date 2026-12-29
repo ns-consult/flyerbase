@@ -4,7 +4,9 @@ The browser client for a Flyerbase database: documents, queries, batches,
 transactions and realtime listeners, plus [Remote Config](#remote-config)
 flags. It talks to the [Data API](../../docs/data-api.md), the
 [realtime gateway](../../docs/realtime.md) and the
-[Config API](../../docs/config.md) over HTTP, with no runtime dependencies.
+[Config API](../../docs/config.md) over HTTP, with no runtime dependencies. It can
+also [keep somebody signed in](#stay-signed-in) with the
+[Auth API](../../docs/auth-api.md).
 
 ```ts
 import { Flyerbase } from "@flyerbase/web";
@@ -215,6 +217,75 @@ await fileRef.delete();
   `application/octet-stream`.
 - Files are never cached or queued offline, and failed storage calls are never
   retried automatically.
+
+## Stay signed in
+
+A token of the [Auth API](../../docs/auth-api.md) lasts fifteen minutes. A sign-in
+also gives a refresh token, and `refreshToken()` makes a token source of it that
+gets the next token by itself:
+
+```ts
+import { Flyerbase, refreshToken } from "@flyerbase/web";
+
+const KEY = "refresh-token";
+
+function start(token: string) {
+  return refreshToken({
+    url: "https://auth.example.com",
+    refreshToken: token,
+    onRefreshToken: (t) => localStorage.setItem(KEY, t), // save each new one
+    onSignedOut: signOut,
+  });
+}
+
+const saved = localStorage.getItem(KEY); // set after a sign-in, and kept over a reload
+let session = saved ? start(saved) : undefined;
+const db = new Flyerbase({ url: "https://api.example.com", token: () => session?.() });
+
+// The other tabs of the app get this event when one of them saves or removes it.
+window.addEventListener("storage", (e) => {
+  if (e.storageArea !== localStorage || (e.key !== KEY && e.key !== null)) return;
+  if (!e.newValue) signOut();
+  else session ??= start(e.newValue); // somebody signed in over there
+});
+
+function signOut() {
+  session?.signOut();
+  session = undefined;
+  localStorage.removeItem(KEY); // the other tabs sign out too
+  showSignIn();
+}
+```
+
+A new refresh token doesn't end the one before it, so a tab that is signed in goes
+on with its own when another tab saves one. An app that needs none of this can give
+the session to the client as it is: `new Flyerbase({ url, token: session })`.
+
+- The Auth API has to let pages at the app's address call it: `-cors-origins`, if
+  that isn't the same as its own.
+- It asks for the first token when a request needs one, and for the next one a
+  minute before the last one ends, or halfway through a shorter life. Many
+  requests at once ask only once.
+- `await session.refresh()` gets a new token right away, for example after
+  somebody's claims changed. It fails if there is none to be had.
+- If the Auth API can't be reached, or is in trouble, requests go on with the last
+  token while it is good. After that the client counts as offline: it reads from
+  its [cache](#offline), and writes that wait stay there.
+- If the Auth API refuses the refresh token, requests fail with a `FlyerbaseError`
+  whose `status` is 401, and `onSignedOut` is called once. The same goes for
+  requests after `session.signOut()`, without the call. For somebody who signs in
+  again, make a new session.
+
+**What it means to keep a refresh token in the browser.** Every script on the page
+can read `localStorage`, so a script that an attacker gets into the page (XSS) can
+take the refresh token along, and use it elsewhere until it ends or the user is
+signed out on every device (`accounts:signOut`). `session.signOut()` only forgets
+the tokens in this tab. To lower the risk, load no scripts that you don't trust and
+set a strict Content-Security-Policy. `sessionStorage` keeps the token for one tab
+only and until that is closed, though a script can read it there too. An app that
+can't take the risk keeps the token in memory alone, and people sign in again after a
+reload, or has its own server keep it in an `HttpOnly` cookie and give the page
+the short-lived tokens: `token: () => fetchTokenFromYourServer()`.
 
 ## Development
 
