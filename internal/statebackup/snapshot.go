@@ -125,7 +125,19 @@ func restore(ctx context.Context, nc *nats.Conn, stream string, config, state js
 	send := func(chunk []byte, wait time.Duration) (*nats.Msg, error) {
 		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
-		return nc.RequestWithContext(ctx, res.DeliverSubject, chunk)
+		for {
+			m, err := nc.RequestWithContext(ctx, res.DeliverSubject, chunk)
+			// In a cluster it takes a moment until every server knows who takes
+			// the chunks. This one reached nobody, so it can go again.
+			if !errors.Is(err, nats.ErrNoResponders) {
+				return m, err
+			}
+			select {
+			case <-ctx.Done():
+				return nil, err
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
 	}
 	for {
 		b, err := read()

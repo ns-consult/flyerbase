@@ -55,6 +55,10 @@ seven days (`archive.state.keep`). `flyerbase state list` shows the newest of
 each stream, and `flyerbase state restore` writes them back
 ([runbook](operations.md#all-nats-volumes-lost)).
 
+A copy also has each function trigger's place in the stream. With several NATS
+servers that place can be a moment behind the events, so after a restore a
+trigger may get the last few a second time, with the same event ID.
+
 The bucket then holds account data: emails, names, roles, and tasks'
 payloads. Give it no more readers than NATS has.
 

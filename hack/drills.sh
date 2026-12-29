@@ -10,7 +10,9 @@
 #      back with helm rollback.
 #   5. Every NATS volume lost: delete all NATS pods and volumes, write the
 #      commit log back from its archive, and check that every write is there
-#      at its version.
+#      at its version. Write the other streams back from their copies, and
+#      check an account with a role, a disabled account, flags, a hosting
+#      release, a schedule and tasks.
 #
 # On top of `make dev-up` and `make upgrade`, which leaves the demo-dev env
 # installed in fb-demo-dev with three NATS replicas and the archive on.
@@ -40,7 +42,7 @@ forwards() {
     for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$p/healthz" && break; sleep 1; done
   done
 }
-# restore_forwards: what flyerbase log restore needs.
+# restore_forwards: what flyerbase log restore and state restore need.
 restore_forwards() {
   kubectl -n nats port-forward svc/nats 14222:4222 >/dev/null 2>&1 & PIDS+=($!)
   kubectl -n storage port-forward svc/seaweedfs-s3 18333:8333 >/dev/null 2>&1 & PIDS+=($!)
@@ -170,9 +172,10 @@ check_acked
 
 log "5. every NATS volume lost"
 CLI=$ROOT/.dev/bin/flyerbase
-(cd "$ROOT" && go build -trimpath -o "$CLI" ./cmd/flyerbase)
+STATE=("$ROOT/.dev/bin/drillstate" -nats nats://127.0.0.1:14222 -project demo -env dev -replicas 3)
+(cd "$ROOT" && go build -trimpath -o "$CLI" ./cmd/flyerbase && go build -trimpath -o "${STATE[0]}" ./hack/drillstate)
 # A short wait for the copy, and a compacted log.
-helm upgrade $RELEASE "$ROOT/deploy/charts/flyerbase-env" -n $NS --reuse-values --set archive.maxAge=5s \
+helm upgrade $RELEASE "$ROOT/deploy/charts/flyerbase-env" -n $NS --reuse-values --set archive.maxAge=5s --set archive.state.every=5s \
   --set archive.compaction.enabled=true --set archive.compaction.keep=10s --set archive.compaction.interval=5s --wait --timeout 5m >/dev/null
 wait_ready
 reforward
@@ -191,7 +194,49 @@ ACKED[-1]="updated=$V"
 export S3_ACCESS_KEY_ID=fbtest S3_SECRET_ACCESS_KEY=fbtestsecret
 RESTORE=("$CLI" log restore -json -nats nats://127.0.0.1:14222 -project demo -env dev -replicas 3 -keep 1h
   -s3-endpoint http://127.0.0.1:18333 -s3-bucket e2e)
+S3=(-s3-endpoint http://127.0.0.1:18333 -s3-bucket e2e)
+export FLYERBASE_NATS_URL=nats://127.0.0.1:14222
 restore_forwards
+
+# What isn't a document: an account with a role, a disabled one, flags, a
+# hosting release, a schedule and tasks.
+EDITOR_=$(curl -fsS -X POST $AUTH/v1/accounts:signInAnonymously | jq -r .uid)
+SIGNIN=$(curl -fsS -X POST $AUTH/v1/accounts:signInAnonymously)
+BLOCKED=$(jq -r .uid <<<"$SIGNIN")
+BLOCKED_TOKEN=$(jq -r .access_token <<<"$SIGNIN")
+# blocked_read: the HTTP status of a read by the account that is to be disabled.
+blocked_read() { curl -sS -m 10 -o /dev/null -w '%{http_code}' "$DATA/v1/documents/events/drill-warmup" -H "Authorization: Bearer $BLOCKED_TOKEN" || true; }
+# refused_soon: it is refused as signed out within a minute.
+refused_soon() {
+  for _ in $(seq 1 30); do [ "$(blocked_read)" = 401 ] && return 0; sleep 2; done
+  return 1
+}
+[ "$(blocked_read)" != 401 ] || fail "a new account's token is refused"
+"$CLI" users roles "$EDITOR_" drill-editor >/dev/null
+"$CLI" users disable "$BLOCKED" >/dev/null
+refused_soon || fail "a disabled account's token still works after a minute"
+echo '{"flags": {"drill": {"state": "ENABLED", "variants": {"on": true, "off": false}, "defaultVariant": "on"}}}' |
+  "$CLI" config -replicas 3 publish drill - >/dev/null
+SITE=$(mktemp -d)
+echo "before the loss" >"$SITE/index.html"
+"$CLI" hosting -replicas 3 "${S3[@]}" -channel drill deploy drill "$SITE" >/dev/null
+"${STATE[@]}" put
+# state_of: all of it, as the commands show it.
+state_of() {
+  "$CLI" users show "$EDITOR_" && "$CLI" users show "$BLOCKED" && "$CLI" config get drill && "$CLI" hosting channels drill
+}
+WAS=$(state_of) || fail "looking at accounts, flags and releases failed before the loss"
+grep -q drill-editor <<<"$WAS" || fail "the role isn't there before the loss: $WAS"
+
+# Wait until the archiver has copied all of it by itself.
+LAST=$("${STATE[@]}" last)
+for i in $(seq 1 60); do
+  "$CLI" state list -json "${S3[@]}" 2>/dev/null | jq -e --argjson last "$LAST" \
+    '(map({(.stream): .seen.last}) | add) as $have | $last | to_entries | all($have[.key] != null and $have[.key] >= .value)' >/dev/null && break
+  [ "$i" -lt 60 ] || fail "the archiver didn't copy what is at $LAST: $("$CLI" state list "${S3[@]}" 2>&1)"
+  sleep 2
+done
+
 COPIED=0
 for _ in $(seq 1 60); do
   # Nothing is archived yet right after the archiver's first start.
@@ -220,7 +265,12 @@ for try in $(seq 1 10); do
   [ "$try" -lt 10 ] || fail "the restore failed"
   sleep 5 # JetStream may still be electing its leader
 done
+"$CLI" state restore -replicas 3 "${S3[@]}" || fail "the other streams were not restored"
 echo "restored after ${SECONDS}s: $DONE"
+# Before a service runs: the dispatcher takes out schedules it doesn't know.
+"${STATE[@]}" check || fail "the schedule or the tasks are not back"
+NOW=$(state_of) || fail "looking at accounts, flags and releases failed after the restore"
+[ "$NOW" = "$WAS" ] || fail "accounts, flags or releases are not as they were: $(diff <(echo "$WAS") <(echo "$NOW"))"
 while read -r d n; do kubectl -n $NS scale "deploy/$d" --replicas="$n" >/dev/null; done <<<"$REPLICAS"
 wait_ready
 PGURL=$(kubectl -n $NS get secret "$PG-app" -o json | jq -r '.data | "postgres://\(.username|@base64d):\(.password|@base64d|@uri)@127.0.0.1:15432/\(.dbname|@base64d)?sslmode=disable"')
@@ -242,6 +292,8 @@ done
 forwards
 check_acked
 echo "every write is back after ${SECONDS}s"
+refused_soon || fail "an account disabled before the loss can read after it"
+echo "accounts, roles, flags, a hosting release, a schedule and tasks are back, and a disabled account is still refused"
 read -r code NEW < <(patch updated "After the loss" "$V")
 [ "$code" = 200 ] || fail "an update with If-Match on the restored version $V: HTTP $code"
 [ "$NEW" -ge "$(jq -r .next <<<"$DONE")" ] || fail "the first new version is $NEW: $DONE"
