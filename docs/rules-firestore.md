@@ -132,6 +132,31 @@ To enforce an imported ruleset, mount the same directory into both services:
   `allow list: if request.auth.uid == uid` lists a user's own notes.
   Collection group queries are denied for now.
 
+## Try your app with them on your computer
+
+`flyerbase-emulator` runs an app under its own imported rules, with nothing
+else to set up:
+
+```sh
+flyerbase rules import -out rules firestore.rules
+flyerbase-emulator -firestore-ruleset rules \
+  -firestore 127.0.0.1:8080 -firestore-http 127.0.0.1:8081
+```
+
+Point the Firebase SDKs at it as at Firebase's Firestore emulator
+([firestore-api.md](firestore-api.md)). Documents, queries, listeners and
+transactions are decided as `flyerbase-data -firestore-ruleset` decides them.
+
+- An unsigned token, such as the web SDK's `mockUserToken`, is the user it
+  names, and `request.auth.token` is all that it says, custom claims included.
+- The Admin SDKs, which send `Bearer owner`, are your app's server: the rules
+  don't block them, unless you imported with `-no-workloads`.
+- The flag replaces `-rules` and `-types`. The emulator doesn't start with
+  either of them beside it, nor if the directory has no `paths.json` that it
+  can read.
+
+After a change to `firestore.rules`, import again and restart the emulator.
+
 ## Compare with what Firestore says
 
 `flyerbase rules replay` asks an imported ruleset what Firestore was asked, and
