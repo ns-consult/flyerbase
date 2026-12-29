@@ -105,6 +105,7 @@ spec:
     tasks:
     - look-after-files-from-the-browser
     - use-your-app-from-a-page-at-another-address
+    - stay-signed-in-from-the-browser
   - name: functions-and-messages
     title: Reach people and react to changes
     description: Push messages that lead somewhere, functions that run when they should, and agents that can count.
@@ -113,6 +114,7 @@ spec:
     - open-a-page-from-a-push-message
     - run-a-function-only-when-a-field-changes
     - let-agents-count-documents
+    - try-your-task-queues-on-your-computer
   - name: from-firebase
     title: Move over from Firebase without surprises
     tasks:
@@ -128,6 +130,9 @@ spec:
     - run-a-firebase-function-as-it-is
     - try-your-app-with-its-own-rules-on-your-computer
     - delete-a-whole-collection-from-your-server
+    - upload-only-if-the-name-is-free
+    - let-rules-allow-an-upload-but-no-overwrite
+    - call-a-firebase-function-from-your-app
   - name: rules-as-in-firestore
     title: Prove that your Firestore rules still decide the same
     description: >-
@@ -148,6 +153,9 @@ spec:
     - query-a-collection-wherever-it-is-with-imported-rules
     - allow-fractions-in-imported-rules
     - work-out-a-date-in-imported-rules
+    - let-people-in-whose-claim-has-another-form
+    - count-only-the-fields-that-changed-in-imported-rules
+    - compare-a-server-timestamp-with-the-rules-time
   - name: whole-transactions
     title: Keep transactions whole while you move from Firebase
     description: >-
