@@ -95,6 +95,7 @@ flags of load:
   -dry-run          write nothing and ask nobody: name every line that isn't a
                     document, and print how many documents of each collection
                     are in the file
+  -shards N         how many shards the database has (default 1)
 
 flags of list, and of watch with a collection:
   -where 'FIELD OP VALUE'       only the documents that match, such as
@@ -214,8 +215,16 @@ func dataCmd(args []string, stdout, stderr io.Writer) error {
 		past.path = pos[1]
 		return past.history(context.Background(), stdout, stderr, *asJSON)
 	}
-	if load.file = pos[1]; pos[0] == "load" && load.dryRun { // nor do they here
-		return load.check(stdout, stderr)
+	if pos[0] == "load" {
+		load.file, load.shards = pos[1], past.shards
+		if err := dataLoadShards(load.shards); err != nil {
+			return err
+		}
+		if load.dryRun { // nor do they here
+			return load.check(stdout, stderr)
+		}
+	} else {
+		load.file = pos[1]
 	}
 	base, err := apiAddress("Data API", *addr)
 	if err != nil {
@@ -324,7 +333,7 @@ var dataFlagsOf = []struct {
 	{"only-new", []string{"load"}}, {"from-line", []string{"load"}}, {"dry-run", []string{"load"}},
 	{"json", []string{"get", "list", "watch", "set", "update", "delete", "history"}},
 	{"nats", []string{"history"}}, {"project", []string{"history"}}, {"env", []string{"history"}}, {"database", []string{"history"}},
-	{"shards", []string{"history"}}, {"version", []string{"history"}},
+	{"shards", []string{"load", "history"}}, {"version", []string{"history"}},
 }
 
 // dataArgs refuses a command with arguments or flags that it doesn't take.
