@@ -61,13 +61,48 @@ func (m *Manifest) Resolve(path string) (*TypeInfo, bool) {
 }
 
 func moreSpecific(a, b Template) bool {
-	if a.recursive() != b.recursive() {
-		return !a.recursive()
+	if a.hasRecursive() != b.hasRecursive() {
+		return !a.hasRecursive()
 	}
 	if a.literals() != b.literals() {
 		return a.literals() > b.literals()
 	}
 	return len(a) > len(b)
+}
+
+// usesMatches tells whether rules can ask which match statements cover a document
+// (context.matches): only a recursive one covers a type in part.
+func (m *Manifest) usesMatches() bool {
+	for _, s := range m.Matches {
+		if ParseTemplate(s).hasRecursive() {
+			return true
+		}
+	}
+	return false
+}
+
+// matchingKeys returns the sorted, deduplicated template keys of every match
+// statement in m.Matches that binds segs, as []any for Cedar's Set<String>.
+func (m *Manifest) matchingKeys(segs []string) []any {
+	seen := map[string]bool{}
+	var keys []string
+	for _, s := range m.Matches {
+		tm := ParseTemplate(s)
+		if _, ok := tm.bind(segs); !ok {
+			continue
+		}
+		k := tm.key()
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	out := make([]any, len(keys))
+	for i, k := range keys {
+		out[i] = k
+	}
+	return out
 }
 
 // Params binds the wildcards of every match statement that covers path.
@@ -117,6 +152,9 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 		Parents: []rules.Ref{{Type: "Collection", ID: segs[0]}}}
 	params := m.Params(op.Path)
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
+	if m.usesMatches() {
+		ctx["matches"] = m.matchingKeys(segs)
+	}
 	looks, after := m.lookups(ti, params, op)
 	if len(looks) > 0 {
 		ctx["lookups"] = looks
@@ -219,6 +257,9 @@ func (m *Manifest) ListAs(collection string, op Op) (string, map[string]any, err
 		}
 	}
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
+	if m.usesMatches() {
+		ctx["matches"] = m.matchingKeys(strings.Split(probe, "/"))
+	}
 	op.Path, op.Old, op.Next = "", nil, nil
 	op.After, op.Read = nil, nil
 	if looks, _ := m.lookups(ti, params, op); len(looks) > 0 {
