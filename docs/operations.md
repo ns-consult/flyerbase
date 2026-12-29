@@ -221,6 +221,79 @@ write after the backup is applied again from the log. Compaction may have
 removed older versions of a document since then; replaying its latest
 version gives the same result.
 
+## The identity provider's database lost
+
+Accounts, roles and blocks live in NATS. Who proves to be whom lives in the
+identity provider: with Keycloak as in
+[`deploy/identity`](../deploy/identity/README.md), its database holds
+passwords, links to Google and others, the realm's settings and the keys it
+signs with. Without it nobody signs in, and a new, empty one gives everybody
+another identity, which Flyerbase takes for another person.
+
+**Before.** Switch the daily backup on. It writes seven files, one a weekday,
+to a bucket you choose, which can be in another region:
+
+```sh
+kubectl -n identity create secret generic keycloak-backup \
+  --from-literal=S3_ENDPOINT=https://storage.googleapis.com --from-literal=S3_REGION=europe-west1 \
+  --from-literal=S3_BUCKET=acme-identity-backup \
+  --from-literal=S3_ACCESS_KEY_ID=... --from-literal=S3_SECRET_ACCESS_KEY=...
+kubectl apply -k deploy/identity/backup
+kubectl -n identity create job first-backup --from=cronjob/keycloak-backup   # try it now
+```
+
+For Cloud Storage those are an HMAC key's two halves. **Whoever can read the
+bucket can sign in as anybody:** a dump holds the realm's private keys, the
+Google client's secret and password hashes. Give it a bucket of its own.
+Turn versioning off, or delete old versions within 7 days, so that erased
+people's data ends inside the [30 days](erasure.md). If the job stops running,
+its last files stay: a lifecycle rule that deletes files after 14 days sees
+to that.
+
+`kube_cronjob_status_last_successful_time{cronjob="keycloak-backup"}`
+(kube-state-metrics) is when it last worked. Alert when that is more than
+26 hours ago.
+
+**What a restore loses.** Up to a day of changes. Somebody who first signed
+in since then gets a new identity at Keycloak and with it a new account.
+Somebody who was blocked in Flyerbase stays blocked, because that is in NATS;
+somebody blocked in Keycloak alone since then has to be blocked again.
+
+**Steps.**
+
+1. Stop Keycloak, after pausing Argo CD's sync:
+   `kubectl -n identity delete ksvc keycloak`. The people who are signed in
+   can go on until their Flyerbase sign-in ends.
+2. Make the database anew. If a broken one is left, delete it first with
+   `kubectl -n identity delete cluster.postgresql.cnpg.io keycloak-db`, which
+   deletes its volume too.
+
+   ```sh
+   kubectl apply -n identity -f deploy/identity/keycloak-db.yaml
+   kubectl -n identity wait --for=condition=Ready cluster.postgresql.cnpg.io/keycloak-db --timeout=5m
+   ```
+
+3. Set `DUMP` in `deploy/identity/backup/restore.yaml` to the weekday to
+   restore, in UTC, and run it. It writes all of the dump or nothing, and
+   refuses while Keycloak is connected.
+
+   ```sh
+   kubectl -n identity delete job keycloak-restore --ignore-not-found
+   kubectl apply -f deploy/identity/backup/restore.yaml
+   kubectl -n identity logs -f job/keycloak-restore -c restore
+   # restored: 2 realms, 1204 users
+   ```
+
+4. Start Keycloak: let Argo CD sync again, or
+   `kubectl apply -k deploy/identity`. It has to be the version that made the
+   dump, or a newer one.
+5. People who were erased since the dump are back in Keycloak. Ask for them
+   again with `flyerbase erase reapply` and the time of the dump
+   ([erasure](erasure.md#after-restoring-a-backup)).
+
+`make identity-drill` goes through this in CI: the same person signs in
+again, with the same identity, and the realm signs with the same keys.
+
 ## A deploy or a node upgrade
 
 There is nothing to do: a service that is told to stop finishes what it has
