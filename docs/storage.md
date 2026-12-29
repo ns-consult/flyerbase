@@ -17,6 +17,7 @@ Cloud Storage on GKE ([ADR-0007](adr/0007-object-store.md)).
 | `GET /v1/buckets/{bucket}/objects?folder={name}` | What is in a folder, in pages. See [Listing a folder](#listing-a-folder). |
 | `DELETE /v1/buckets/{bucket}/objects/{name}` | Delete. Returns 200 with what the object was, the event id and its sequence. |
 | `POST /v1/buckets/{bucket}/objects/{name}` | Register an object that was copied into the store directly. Returns 201 when it was registered now, 200 when it was known already. See [Registering copied objects](#registering-copied-objects). |
+| `POST /v1/buckets/{bucket}/objects/{name}?copyFrom={old}` | Copy a file inside the store, or rename it with `&move=true`. Returns 201 with what an upload returns. See [Copying and renaming](#copying-and-renaming). |
 
 | Status | When |
 |---|---|
@@ -72,6 +73,23 @@ from there. Such a page says that there are files that you may not read, or that
 store was slow, but not which: the token is encrypted. The key comes from the store's
 secret key, so when that changes, a listing under way gets a 400 and has to begin
 again.
+
+## Copying and renaming
+
+A file can get another name without being downloaded and uploaded again. Both names are in the
+same bucket:
+
+```http
+POST /v1/buckets/uploads/objects/users/alice/new.png?copyFrom=users/alice/old.png&move=true
+```
+
+- Without `move=true` the old file stays. With it, it is deleted once the new one is there.
+- The content type stays that of the old file. A file that has the new name already is
+  replaced, as by an upload.
+- The rules are asked for `readObject` on the old file, `writeObject` on the new one with its
+  real size and type, and for a move `deleteObject` on the old one, before anything is copied.
+- Functions get the same events as for an upload and a delete.
+- If the delete of a move fails, the answer is an error that says that both files are there.
 
 ## From a terminal
 
