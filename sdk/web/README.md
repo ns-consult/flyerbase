@@ -224,6 +224,28 @@ await fileRef.delete();
 - Files are never cached or queued offline, and failed storage calls are never
   retried automatically.
 
+## Task queues
+
+Hand work to a [task queue](../../docs/functions.md#task-queues) from the browser
+or Node with `db.enqueue(queue, task)`:
+
+```ts
+const task = await db.enqueue("thumbnails", {
+  id: "photo-42",
+  data: { photo: "photos/42.jpg" },
+  delaySeconds: 60, // or at: new Date("2027-01-01T00:00:00Z")
+});
+// { id: "photo-42", at: Date | undefined, duplicate: false, pending: false }
+```
+
+- Pass `delaySeconds` (whole seconds, up to 30 days) or `at` (a `Date`, up to 30
+  days ahead), not both.
+- Giving a task an `id` makes it safe for the app to try again if a network call
+  fails or times out: the API deduplicates by `id` and sets `duplicate: true`
+  (and `pending: true` while the existing task has not yet finished).
+- Tasks are sent once, are never kept offline, and do not wait behind pending
+  offline document writes.
+
 ## Stay signed in
 
 A token of the [Auth API](../../docs/auth-api.md) lasts fifteen minutes. A sign-in
