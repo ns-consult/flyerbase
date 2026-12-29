@@ -76,6 +76,20 @@ projection is Postgres `jsonb`, which can't store one. So is a path that isn't
 UTF-8, such as `posts/%FF`. In an event logged before the API refused it, the
 projection has U+FFFD in its place.
 
+## Large whole numbers
+
+Whole numbers from -9223372036854775808 to 9223372036854775807 stay exact: in
+documents, their events, transforms, queries, rules and listeners. `5.0` and
+`1e3` come back as `5` and `1000`. A whole number beyond those limits, or one
+with a fraction, is a double, and so is a value [typed](#batches-and-transactions)
+`double`: it is rounded to about 16 digits. A number no double can hold, such as
+`1e400`, is a 400. A document written before numbers stayed exact keeps the
+rounded number it has.
+
+JavaScript rounds whole numbers above 2^53 (9007199254740992) when it reads
+JSON, and so the web SDK does too. An app in a browser that needs such a number
+exactly, like an id from another system, should keep it as a string.
+
 ## Queries
 
 `POST /v1/query` takes a Firestore-style structured query and reads it from the
@@ -613,7 +627,9 @@ order.
   batch, as UTC RFC 3339 with six fraction digits, so timestamps order as
   strings),
   `increment`, `maximum`, `minimum` (a field that is not a number counts as
-  absent), `arrayUnion` or `arrayRemove`. A field takes one transform. One that
+  absent), `arrayUnion` or `arrayRemove`. Whole numbers are added exactly, and a
+  sum past the [largest or smallest](#large-whole-numbers) becomes that one, as in
+  Firestore. A field takes one transform. One that
   is in the mask too is written first, or removed if `data` has no value for
   it, and then transformed. Each write's result carries `transformResults`: the new value,
   or `null` for the array transforms. The rules see the transformed document,

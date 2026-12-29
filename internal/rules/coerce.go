@@ -30,7 +30,7 @@ func toValue(t resolved.IsType, v any, refs *[]types.EntityUID) (types.Value, er
 	case resolved.LongType:
 		switch n := v.(type) {
 		case float64:
-			if n != float64(int64(n)) {
+			if n != float64(int64(n)) || n >= 1<<63 {
 				return nil, fmt.Errorf("want integer, got %v", n)
 			}
 			return types.Long(int64(n)), nil

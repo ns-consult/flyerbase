@@ -10,6 +10,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/vectors"
 )
 
@@ -142,7 +143,7 @@ func (a *API) serveSearch(w http.ResponseWriter, r *http.Request) {
 	var req SearchRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := event.Decode(dec, &req); err != nil {
 		fail(w, fmt.Errorf("%w: %w", ErrBadInput, err))
 		return
 	}
