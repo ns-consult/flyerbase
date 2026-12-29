@@ -221,6 +221,44 @@ write after the backup is applied again from the log. Compaction may have
 removed older versions of a document since then; replaying its latest
 version gives the same result.
 
+## A backup is late or fails
+
+**How you notice.** One of the alerts below. Nothing is broken for users, but
+a loss now would cost more than it should. How old each copy is at this
+moment: `flyerbase_archive_age_seconds`, `flyerbase_state_backup_age_seconds`
+and `time() - barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`.
+
+**`FlyerbaseArchiveStale`, `FlyerbaseStateBackupStale`.** The log of the pod
+that makes the copies (`flyerbase-archiver`) has the reason, as `archiver
+stopped; restarting` or `state backup`:
+
+1. The bucket refuses: check its name, that it is there, and the key in
+   `archive.s3.credentialsSecret`. The copies go on by themselves once it answers.
+2. `the commit log is behind its archive` or `not copied. Restore it`: the
+   stream was lost and made again. Restore it
+   ([all NATS volumes lost](#all-nats-volumes-lost)); don't delete the archive.
+3. No error: the stream grows faster than it is copied. Give the pod more CPU.
+
+**`FlyerbaseBackupUnreported`.** The pod is gone or can't start:
+`kubectl -n fb-{project}-{env} describe pod -l app.kubernetes.io/name=flyerbase-archiver`.
+If the archive was turned off or the environment removed on purpose, the
+alert ends by itself after a day.
+
+**`FlyerbasePostgresBackupFailed`, `FlyerbasePostgresBackupStale`.**
+
+1. `kubectl -n fb-{project}-{env} get backups.postgresql.cnpg.io` lists the runs, and
+   `describe` on the last one says why it failed: mostly no access to the bucket.
+2. No run at all since the last good one: check that the ScheduledBackup
+   isn't suspended and that the plugin runs in `cnpg-system`. An environment
+   whose database sleeps (`postgres.hibernate`) has no backups while it does.
+3. Take one now rather than wait for the next night:
+   `kubectl cnpg backup {release}-pg --method plugin --plugin-name barman-cloud.cloudnative-pg.io`.
+
+**`FlyerbasePostgresWALArchiveFailing`.** A restore would end at the last
+segment that got out, and Postgres keeps every later one, so its volume fills
+up. The primary's `plugin-barman-cloud` container logs the reason. Restore
+access to the bucket; Postgres then sends what it has kept.
+
 ## A deploy or a node upgrade
 
 There is nothing to do: a service that is told to stop finishes what it has

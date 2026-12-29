@@ -151,7 +151,7 @@ if grep -qE -- '-peers=|-self=|PodDisruptionBudget' <<<"$FS"; then echo "one fir
 echo "-- postgres backups"
 BK="$(render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://fb-backups/demo-dev)"
 check <<<"$BK"
-for want in 'retentionPolicy: "21d"' 'barmanObjectName: demo-dev-pg-backup' 'gkeEnvironment: true' 'kind: ScheduledBackup'; do
+for want in 'retentionPolicy: "21d"' 'barmanObjectName: demo-dev-pg-backup' 'gkeEnvironment: true' 'kind: ScheduledBackup' 'prometheus.io/port: "9187"'; do
   grep -qF -- "$want" <<<"$BK" || { echo "backups lack: $want" >&2; exit 1; }
 done
 if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://b/p --set postgres.backup.retentionDays=28 >/dev/null 2>&1; then
@@ -160,6 +160,10 @@ fi
 render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://b/p --set postgres.backup.retentionDays=28 --set postgres.backup.allowPastErasureWindow=true >/dev/null
 if grep -qF 'kind: ObjectStore' <<<"$(render -f "$ROOT/hack/e2e/values.yaml")"; then echo "backups rendered while off" >&2; exit 1; fi
 
+echo "-- backup metrics"
+# The alerts about copies are blind without them (deploy/observability/prometheus/alerts.yml).
+AR=$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true | awk '/^# Source: .*templates\/archiver.yaml/{p=1} /^# Source: /&&!/archiver.yaml/{p=0} p')
+grep -qF 'prometheus.io/scrape: "true"' <<<"$AR" || { echo "Prometheus does not read the archiver's metrics" >&2; exit 1; }
 echo "-- erasure worker"
 grep -qF -- '- -self-erasure' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set auth.deploy=true --set auth.selfErasure=true --set archive.enabled=true --set archive.erasure.enabled=true)" || { echo "the Auth API lacks -self-erasure" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" --set auth.deploy=true --set auth.selfErasure=true >/dev/null 2>&1; then echo "self-service erasure rendered without the worker" >&2; exit 1; fi
