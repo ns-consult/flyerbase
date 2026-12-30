@@ -151,9 +151,11 @@ spec:
     - check-a-files-name-and-kind-in-imported-rules
     - look-up-a-document-in-storage-rules
     - use-rules-for-documents-and-files-together
+    - multiply-and-add-in-imported-storage-rules
     - open-files-with-firebases-own-sdk
     - upload-files-with-firebases-own-sdk
     - go-on-with-a-large-upload-from-firebases-sdk
+    - run-a-firebase-function-for-a-task
   - name: rules-as-in-firestore
     title: Prove that your Firestore rules still decide the same
     description: >-
@@ -186,6 +188,13 @@ spec:
     - check-what-is-inside-a-map-in-imported-rules
     - find-names-and-numbers-in-one-claim
     - tell-a-time-from-a-text-in-imported-rules
+    - find-a-key-of-a-map-in-imported-rules
+    - read-an-entry-of-a-list-in-imported-rules
+    - see-what-changed-inside-a-map-in-imported-rules
+    - count-keys-and-changes-in-imported-rules
+    - go-from-one-document-to-the-next-in-imported-rules
+    - ask-the-rules-about-a-document-that-isnt-there
+    - run-your-firebase-rules-tests-on-the-emulator
   - name: whole-transactions
     title: Keep transactions whole while you move from Firebase
     description: >-
