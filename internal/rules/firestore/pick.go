@@ -22,10 +22,6 @@ func copyPart(p LookupPart) LookupPart {
 	return p
 }
 
-func (p pickInfo) parts() []LookupPart {
-	return []LookupPart{copyPart(p.Map), copyPart(p.Key)}
-}
-
 // mapPart is where the enforcement point finds the map that is indexed.
 func mapPart(v *val) (LookupPart, bool) {
 	if v == nil || v.dyn != nil || v.computed {
@@ -108,9 +104,6 @@ func (t *translator) pickIndex(recv, key, def *val) *val {
 		recv.t.Elem = nil
 	}
 	p := pickInfo{Map: m, Key: k}
-	if recv.needsDoc || key.needsDoc {
-		// kept on the value below
-	}
 	if def != nil {
 		lit, ok := literalValue(def)
 		if !ok {
