@@ -48,6 +48,18 @@ type Status struct {
 // shardName is the end that WithShards gives a trigger's name.
 var shardName = regexp.MustCompile(`_s[0-9]+$`)
 
+// functionOf is the name of the function that a consumer is of, or false if it is of
+// something else that reads the same stream. triggers are those with a consumer of
+// what is sent again.
+func functionOf(info *jetstream.ConsumerInfo, triggers map[string]bool) (string, bool) {
+	name := info.Name
+	if shard := shardName.FindString(name); shard != "" && !triggers[name] && strings.Contains(info.Config.FilterSubject, ".shard."+shard[2:]+".") {
+		name = strings.TrimSuffix(name, shard)
+	}
+	// The controller calls them fn-{name}.
+	return name, triggers[name] || strings.HasPrefix(name, "fn-")
+}
+
 // Statuses returns how far the functions of a project env are, by name. It only
 // reads what NATS knows of their consumers, so no event is given to anybody.
 func Statuses(ctx context.Context, js jetstream.JetStream, project, env string) ([]Status, error) {
@@ -100,12 +112,8 @@ func Statuses(ctx context.Context, js jetstream.JetStream, project, env string) 
 	byName := map[string]*Status{}
 	for _, s := range found {
 		c := s.info.Config
-		name := s.info.Name
-		if shard := shardName.FindString(name); shard != "" && !triggers[name] && strings.Contains(c.FilterSubject, ".shard."+shard[2:]+".") {
-			name = strings.TrimSuffix(name, shard)
-		}
-		// The controller calls them fn-{name}. Others read these streams too.
-		if !triggers[name] && !strings.HasPrefix(name, "fn-") {
+		name, ok := functionOf(s.info, triggers)
+		if !ok {
 			continue
 		}
 		st := byName[name]
