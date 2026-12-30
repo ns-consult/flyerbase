@@ -120,7 +120,7 @@ function qualityCard(s) {
   const all = handIns(s), back = all.filter(backOf), failed = all.filter((a) => a.verdict && a.verdict !== "pass"), w = wrongFixes([...histories.values()]);
   if (!all.length) return null;
   return pcard("Quality", numRow("Changes handed in", all.length), numRow("Failed their check", failed.length), numRow("Sent back after they passed", back.length),
-    w.tried ? el("p", { text: `Agents tried ${count(w.tried, "deliberately wrong fix", "deliberately wrong fixes")} to see whether the tests notice, and ${w.past} got past the tests of the time.` + (w.past ? ` Stronger tests now catch ${w.caught} of those.` : "") }) : null);
+    w.tried ? el("p", { text: `Agents tried ${count(w.tried, "deliberately wrong fix", "deliberately wrong fixes")} to see whether the tests notice, and ${w.past} got past the tests of the time.` + (w.past ? ` Stronger tests now catch ${w.caught} of those.` : "") + " One that gets past isn't a fault in a change: it means that no test would notice it." }) : null, faultsRow(s));
 }
 
 function costCard(s) {
@@ -138,7 +138,7 @@ function headline(s) {
 function progressView(s) {
   return [el("h1", { text: headline(s) }),
     !readAll() ? el("p", { class: "muted", role: "status", text: "Reading what happened to each item…" }) : historyMissed ? el("p", { class: "muted", text: "Some items' history couldn't be read, so a few numbers leave them out." }) : null,
-    el("div", { class: "pcards" }, ...[standingCard(s), epicsCard(s), releaseCard(s), burnCard(s), readAll() ? [stepsCard(s), paceCard(s), qualityCard(s)] : null, costCard(s)].flat())];
+    el("div", { class: "pcards" }, ...[standingCard(s), releaseCard(s), newsCard(s), daysCard(s), burnCard(s), epicsCard(s), readAll() ? [stepsCard(s), paceCard(s), qualityCard(s)] : null, costCard(s)].flat())];
 }
 
 function render() { redraw(draw); }
@@ -175,7 +175,7 @@ async function readHistories() {
   const asked = problem, was = (t) => JSON.stringify([t.state, t.spec, (t.writes || []).length, (t.attempts || []).length]);
   const todo = wantsHistory().filter((t) => (histories.get(t.task) || {}).was !== was(t));
   const missed = [];
-  await Promise.all([1, 2, 3, 4].map(async () => {
+  await Promise.all([1, 2].map(async () => {
     for (let t = todo.shift(); t && asked === problem; t = todo.shift()) {
       let versions = (histories.get(t.task) || {}).versions;
       try { versions = (await call("desk_history", { problem: asked, task: t.task })).versions || []; } catch { missed.push(t.task); }
@@ -196,6 +196,7 @@ async function load() {
     if (asked !== problem) return; // another was picked meanwhile
     got = r; error = ""; lastRead = Date.now();
     readHistories();
+    readChanges().then(render);
   } catch (e) { error = e.message; }
 }
 

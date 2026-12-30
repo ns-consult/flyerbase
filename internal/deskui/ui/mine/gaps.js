@@ -26,8 +26,7 @@ const fakesOf = (story) => story.flatMap((v) => v.attacks.flatMap((a) => a.fakes
 // unanswered is the objections to an item's standing change that a failing test proved
 // and that no second agent judged.
 function unanswered(t) {
-  return (t.attempts || []).filter((a) => a.verified && !a.rejected).flatMap((a) => a.readings || [])
-    .filter((r) => r.objects && r.test && r.test.result === "shown" && !r.test.opinion);
+  return (t.attempts || []).filter((a) => a.verified && !a.rejected).flatMap((a) => proven(a.readings));
 }
 
 // familyOf is which maker's model that is: whoever attacks tests runs another than their writer.
@@ -53,10 +52,10 @@ function waitsForAttack(s, now) {
 // is nothing to say. Lower ranks need a person more.
 function gapOf(t, story, waits) {
   const fakes = fakesOf(story || []), n = (mark) => fakes.filter((f) => f.mark === mark).length;
-  const open = n("open"), unknown = n("unknown"), closed = n("closed"), proven = unanswered(t), wait = waits.find((w) => w.t.task === t.task);
-  if (!fakes.length && !proven.length && !wait) return null;
-  const rank = proven.length && !t.released ? 0 : open ? 1 : wait ? 2 : proven.length ? 3 : unknown ? 4 : 5;
-  return { t, story: story || [], fakes, open, unknown, closed, caught: n("caught"), proven, wait, rank, look: rank < 5 };
+  const open = n("open"), unknown = n("unknown"), closed = n("closed"), faults = unanswered(t), wait = waits.find((w) => w.t.task === t.task);
+  if (!fakes.length && !faults.length && !wait) return null;
+  const rank = faults.length && !t.released ? 0 : open ? 1 : wait ? 2 : faults.length ? 3 : unknown ? 4 : 5;
+  return { t, story: story || [], fakes, open, unknown, closed, caught: n("caught"), faults, wait, rank, look: rank < 5 };
 }
 
 // workOf is what each agent did since from, by its id: a kind, when, and on what.
