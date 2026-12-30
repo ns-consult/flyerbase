@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -1365,7 +1364,7 @@ func (b *board) attention(ts TaskStatus, tries []Release, p problem, now time.Ti
 		out = append(out, a.needsNewTests())
 	}
 	if len(out) == 0 && n < p.maxAttempts {
-		out = b.givenBack(ts, tries)
+		out = b.givenBack(ts, tries, now)
 	}
 	if n >= p.maxAttempts {
 		had := fmt.Sprintf("%d attempts", n)
@@ -1398,17 +1397,16 @@ func (r Release) note() string {
 // givenBack is what an open task needs from a person, when the desk keeps it
 // from whoever gave it back. Anyone else still gets it, but that person's
 // other agents don't, and often there is nobody else.
-func (b *board) givenBack(ts TaskStatus, tries []Release) []Attention {
-	merged := lastMerged(maps.Values(b.tasks))
+func (b *board) givenBack(ts TaskStatus, tries []Release, now time.Time) []Attention {
 	for _, r := range slices.Backward(tries) {
-		if r.SpecHash != ts.SpecHash || !r.withheld(merged) {
+		if r.SpecHash != ts.SpecHash || !r.withheld(b.tree, now) {
 			continue
 		}
 		if r.Why == WhyTooBig {
 			return []Attention{{Reason: NeedsSplit, Detail: "An attempt gave it back as too big" + r.note(),
 				Fix: "Split it into smaller tasks, or lock a spec that asks for less. Until then, the desk keeps it from whoever gave it back."}}
 		}
-		if !b.othersLeft(ts.Task) { // while one is left, its merge brings this one back
+		if !b.othersLeft(ts.Task) { // while one is left, a merge brings this one back
 			return []Attention{{Reason: NeedsOtherTask, Detail: "An attempt gave it back because it needs another task first, and no other is left to merge" + r.note(),
 				Fix: "Add the task it needs, or lock a spec that does without it."}}
 		}
