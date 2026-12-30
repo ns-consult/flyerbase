@@ -1622,7 +1622,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_say` | Writes [on a problem's board](#notes-questions-and-answers): a note, a question, an answer, or a message to one of its agents. A person says there [how they would break a task](#how-would-you-break-this). A yes there can make [an item in parts](#an-item-in-parts). For whoever works on the problem. |
 | `desk_diff` | Gives a change that was handed in as a diff, and the commit that it goes on, to whoever may read the hand-in. |
 | `desk_changes` | Lists [what passed and isn't on the main branch yet](#what-a-release-would-bring), with what a person needs to decide about it, to anyone who can read the problem. |
-| `desk_admit` | Lets members' changes on the problem's branch, where they [wait for that](#looking-at-members-changes-first). The problem's owner only, as themselves. |
+| `desk_admit` | Lets changes on the problem's branch that wait for that: [members'](#looking-at-members-changes-first), or ones that [let something through](#a-change-that-lets-something-through). The problem's owner only, as themselves. |
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_add` | Adds [an item](#adding-an-item) to a problem: what someone wants, in their own words, for an agent or a person to write tests for. |
 | `desk_close` | Takes a task off the desk, or puts a closed one back ([closing a task](#closing-a-task)). People only, as themselves. |
@@ -3537,6 +3537,37 @@ flyerbase desk admit -problem roadmap t5   # let it on, once you have read its p
 - **It is no release.** What is on the branch still takes an approval to get to the main
   one.
 - **What is on the branch already stays there** when you turn this on.
+
+#### A change that lets something through
+
+An agent that [reads a change](#another-agent-reads-each-change) can bring [a
+test](#an-objection-with-a-test) that shows a fault in it. Most such faults stop nothing:
+the change goes on, and whoever approves the release sees what was found. One kind does.
+If the reader says that somebody or something gets through who should be refused, by
+beginning with the words `Lets in:`, and the checker has seen the change fail the test,
+the change waits, whoever made it:
+
+```sh
+flyerbase desk read -problem roadmap -handin ID -objects -spec DIR/task.yaml \
+  -text "Lets in: a guest reads a private post when its owner field is missing."
+```
+
+- **It leaves the branch**, if it is there already, and no release brings it. The job
+  builds the branch without it, as if it had never been there. `desk_changes` has it
+  under `waiting`, with `hold.fault` saying what was shown, by whom, and on which card.
+- **A second agent weighs it first**, as [with any such
+  test](#a-second-agent-on-an-objection). If that one agrees, the change goes back to be
+  mended, and the test becomes one of the task's own. If it doesn't, the change goes on.
+  The board asks for the owner with `fault-waiting` after an hour without an answer, or
+  at once where no agent may answer.
+- **The owner can decide at any time.** `flyerbase desk admit -problem roadmap t5` lets
+  the change on all the same. That yes is for the faults that were shown by then: a new
+  one makes the change wait again, and a yes from before doesn't count for it. Locking
+  the test turns the change down.
+- **Only a test does this.** Without one, or while the checker is yet to run it, an
+  objection is something to read. Nor does it take back what a release already has.
+- It needs a [branch](#a-branch-for-what-passed) of the problem's own, and nothing in the
+  problem's file.
 - **On GitHub you needn't approve anything.** [GitHub holds back the
   workflows](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
   of a pull request from a fork until a maintainer lets them run. The job doesn't wait for
@@ -4598,6 +4629,7 @@ task has:
 | `question` | An agent [asks something](#notes-questions-and-answers) about the task, and nobody has answered yet. `note` is the question, by its `id` among the feed's `notes`, and the detail has the beginning of it. |
 | `merge-waiting` | A hand-in passed the checker, and its pull request (`pull`) hasn't merged yet. Not where work collects on [a branch](#a-branch-for-what-passed): there it goes on by itself. `coverage` and `detail` say how much of its new code the tests run, if the verdict does. The fix is to review it, and then to merge it or [turn it down](#turning-a-hand-in-down). `readFirst` has the [places to start with](#what-a-reviewer-reads-first), if the verdict names any, each with a `link` to its line in the diff when the pull request is on github.com. When the task has a `gap`, this names its fakes, so that the review can look for one like them. When [an agent that read it](#another-agent-reads-each-change) objects, it says why, and that comes first. |
 | `look-waiting` | A member's change passed the checker, and stays off the problem's branch until the owner [has looked at it](#looking-at-members-changes-first). `pull`, `readFirst` and `coverage` are as for `merge-waiting`. |
+| `fault-waiting` | An agent has shown that a change [lets something through](#a-change-that-lets-something-through) that should be refused. It stays off the branch and out of a release until somebody has weighed that: a second agent's turn first, for an hour. `pull`, `readFirst` and `coverage` are as for `merge-waiting`. |
 
 A task that is held or being checked needs nobody, unless an agent asks
 something about it: it waits for its holder or the checker. So does one whose
