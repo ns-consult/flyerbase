@@ -1127,8 +1127,11 @@ func (s *loadShardsStore) stopped(t *testing.T, r lookDataRun, docs []loadDataDo
 	if later > 0 && (!says || strings.Contains(low, "nothing from line")) {
 		t.Errorf("line %d is written, and line %d isn't, and it doesn't say that later ones may be written:\n%s", later, first, r.stderr)
 	}
-	if later == 0 && !unsure && says {
-		t.Errorf("nothing after line %d is written, and it says that something may be:\n%s", first, r.stderr)
+	// Written ones between from and first count too: that is so if the line at from
+	// was there before the run and the API wasn't asked about it yet.
+	some := later > 0 || slices.ContainsFunc(docs[min(from, first)-1:first-1], func(d loadDataDoc) bool { return s.wrote[d.path] })
+	if !some && !unsure && says {
+		t.Errorf("nothing after line %d is written, and it says that something may be:\n%s", from, r.stderr)
 	}
 	if !unsure && t.Failed() {
 		t.FailNow()
