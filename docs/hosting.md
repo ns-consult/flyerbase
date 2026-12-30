@@ -206,12 +206,15 @@ each kind winning:
 3. Rewrites: a `destination` serves that file of the release, and a
    `function` sends the request, with any method, its path, query and body,
    to the Function's in-cluster URL. `X-Forwarded-Host` carries the site's
-   host.
+   host. An answer without a `Cache-Control` gets `private`, as on Firebase.
 4. `/404.html`, then a plain 404.
 
 Static files are served for GET and HEAD only; other methods reach a site
 only through a function rewrite. Header rules add their headers to static
 responses, matched on the requested path.
+
+The config's cache headers are for files that are there. A 404 and a page in place of
+a missing script are `no-cache`, whatever the config says ([why](#a-cdn-in-front)).
 
 ### One address for each page
 
@@ -257,6 +260,44 @@ the old ones back. So both addresses are `Cache-Control: no-cache`, also where a
 rule says something else. They come before redirects and rewrites, but a file of the site
 at one of them wins. With a `firebaseConfig`, no rewrite answers anything else under
 `/__/`. Without one, both addresses are a 404 unless the site answers them itself.
+
+## A CDN in front
+
+A CDN may keep what the hosting server's `Cache-Control` allows. Let it go by that
+header, and don't give it a time of its own for all answers or for `*.js`: the server
+sees to it that no wrong answer, and nobody's own, is kept for others.
+
+| Answer | `Cache-Control` | May the CDN keep it? |
+| --- | --- | --- |
+| A file that is there | the config's, else an hour, or `no-cache` for HTML | Yes, as the header says |
+| A page that a rewrite shows at an address such as `/orders/17` | the config's, else `no-cache` | Yes, as the header says |
+| HTML that a rewrite shows at an address such as `/assets/app.3f2a.js` | `no-cache` | Only if it asks the server each time |
+| A 404 of the site | `no-cache` | Only if it asks the server each time |
+| A function's answer | the function's, else `private` | Only if the function says so |
+| A function's answer that sets a cookie | `private, no-cache` | No |
+| An error: no site or release at this host, a function that can't be reached | `no-store` | No |
+
+The third row is why a cache can keep scripts for a year. After a release the old
+`/assets/app.3f2a.js` is gone, and a rewrite of `**` answers with `index.html` for it. If
+a CDN kept that page as the script, everybody would get it, also after a rollback has
+brought the script back. It is about addresses whose last part ends like another kind of
+file than `.html`.
+
+Where an answer is `no-cache`, `private, no-cache` or `no-store` for one of these reasons,
+the headers `Expires`, `CDN-Cache-Control` and `Surrogate-Control` are left out too. The
+config's other headers stay.
+
+The CDN has to keep each host, path and query apart, so all three belong in its cache
+key:
+
+- **Host**: one server has many sites and [previews](#channels) with the same paths. Pass
+  the visitor's `Host` on, too, since the server finds the site by it.
+- **Path**: as it is, with upper and lower case.
+- **Query**: a function gets it and can answer differently.
+
+It also has to heed `Vary: Accept-Encoding`, which [compressed](#compression) files have.
+A release doesn't clear a CDN. What it may keep it goes on serving until the time is up,
+so give a long one only to files whose name changes with what is in them.
 
 ## What a firebase.json brings
 
