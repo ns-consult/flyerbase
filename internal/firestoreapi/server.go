@@ -195,6 +195,12 @@ type docState struct {
 	touched bool
 	// verified is set when a verify write names the document.
 	verified bool
+	// denied is why the caller may not read the document. It is then taken for
+	// missing, since the caller may be allowed to create it.
+	denied error
+	// blind is set when the commit's result doesn't depend on what a denied
+	// document is, so that it can be written without knowing.
+	blind bool
 }
 
 // apply commits Firestore writes as one Flyerbase batch: directly when the
@@ -230,10 +236,14 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 			return st, nil
 		}
 		d, found, err := s.fb.get(ctx, path)
+		var denied error
+		if status.Code(err) == codes.PermissionDenied {
+			denied, err = err, nil
+		}
 		if err != nil {
 			return nil, err
 		}
-		st := &docState{version: d.Version, exists: found, fields: map[string]*pb.Value{}}
+		st := &docState{denied: denied, version: d.Version, exists: found, fields: map[string]*pb.Value{}}
 		if found {
 			st.fields = jsonToDoc(d.Data, d.Types, db)
 		}
@@ -269,6 +279,12 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		st, err := state(path)
 		if err != nil {
 			return nil, nil, err
+		}
+		if st.denied != nil && !st.touched && w.GetCurrentDocument() == nil && !verify {
+			st.blind = w.GetDelete() != "" || w.GetUpdateMask() == nil
+		}
+		if st.denied != nil && !st.touched && (verify || w.GetCurrentDocument().GetUpdateTime() != nil || w.GetCurrentDocument().GetExists()) {
+			return nil, nil, st.denied
 		}
 		if pc := w.GetCurrentDocument(); pc != nil {
 			switch c := pc.GetConditionType().(type) {
@@ -331,6 +347,7 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 
 	var fbw []fbWrite
 	var reads []fbRead
+	optional := map[string]bool{}
 	if t != nil {
 		t.mu.Lock()
 		for p, v := range t.reads {
@@ -346,22 +363,41 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		if !st.touched {
 			continue
 		}
-		v := st.version
+		ifVersion := &st.version
+		if st.blind {
+			ifVersion = nil
+		}
 		switch {
 		case st.exists:
 			data, types, err := docToJSON(st.fields, db)
 			if err != nil {
 				return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 			}
-			fbw = append(fbw, fbWrite{Op: "set", Path: path, Data: data, Types: types, IfVersion: &v})
-		case v > 0:
-			fbw = append(fbw, fbWrite{Op: "delete", Path: path, IfVersion: &v})
+			fbw = append(fbw, fbWrite{Op: "set", Path: path, Data: data, Types: types, IfVersion: ifVersion})
+		default:
+			// Also when it isn't there: the rules have to allow it.
+			fbw = append(fbw, fbWrite{Op: "delete", Path: path, IfVersion: ifVersion})
+			if st.version == 0 {
+				optional[path] = true
+			}
 		}
 	}
 	versions := map[string]uint64{}
 	var maxVer uint64
 	if len(fbw) > 0 {
-		res, err := s.fb.commit(ctx, reads, fbw)
+		res, err := s.commitOptional(ctx, reads, fbw, optional)
+		if status.Code(err) == codes.NotFound && len(missingDocs(err)) == 0 {
+			// A Data API from before it named them.
+			fbw = slices.DeleteFunc(fbw, func(w fbWrite) bool { return w.Op == "delete" && optional[w.Path] })
+			res, err = s.commitOptional(ctx, reads, fbw, nil)
+		}
+		if status.Code(err) == codes.Aborted {
+			for _, st := range states {
+				if st.denied != nil && !st.blind {
+					return nil, nil, st.denied // it is there after all
+				}
+			}
+		}
 		if err != nil {
 			return nil, nil, err
 		}

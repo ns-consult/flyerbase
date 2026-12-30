@@ -15,7 +15,7 @@ listeners use the [realtime gateway](realtime.md), not this API.
 
 | Method | Path | Meaning |
 |---|---|---|
-| `GET` | `/v1/documents/{path}?minVersion=N` | Read. With `minVersion`, the read waits until the projection has reached that version, which gives read-your-writes. With `consistency=strong`, it waits until the projection has applied every write committed before the read, through any replica. |
+| `GET` | `/v1/documents/{path}?minVersion=N` | Read. With `minVersion`, the read waits until the projection has reached that version, which gives read-your-writes. With `consistency=strong`, it waits until the projection has applied every write committed before the read, through any replica. With `missing=rules` and imported Firestore rules, a missing document is a 403 for a caller whom the rules don't let read it. |
 | `POST` | `/v1/documents/{collection}/{id}` | Create. Returns 409 if the document already exists. |
 | `PUT` | `/v1/documents/{path}` | Set: replace the document, or create it. |
 | `PATCH` | `/v1/documents/{path}?updateMask=a,b` | Update the listed fields. A field that is in the mask but missing from the body is removed. |
@@ -37,7 +37,7 @@ nothing, and the answer has the document's current `version` and `eventId`.
 | 400 | The path is not a document path, the body is not JSON, or the document does not fit its collection's schema |
 | 401 | The bearer token is invalid: bad signature, wrong issuer or audience, or expired |
 | 403 | The rules deny the request, or no rules cover the collection |
-| 404 | The document does not exist |
+| 404 | The document does not exist. For a batch that deletes documents that aren't there, `missing` lists them |
 | 409 | Version conflict: a document isn't at the version that the request asked for, with `If-Match`, `ifVersion`, a create or a transaction's `reads`. The body names it: `{"error", "path", "version"}`, with the document's version in the log. If the server can't tell which document moved, which is rare, only `error` is there |
 | 503 | `minVersion`, or the log head for `consistency=strong`, was not reached in time |
 | 503 + `Retry-After` | The projection database is unavailable, for example hibernated and waking ([#184](https://github.com/ns-consult/flyerbase/issues/184)); retry after the given seconds |

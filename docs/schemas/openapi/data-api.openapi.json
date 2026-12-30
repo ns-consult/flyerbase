@@ -29,6 +29,17 @@
             }
           },
           {
+            "name": "missing",
+            "in": "query",
+            "description": "rules: with imported Firestore rules, ask them before answering that the document isn't there, as Firestore does. A caller whom they refuse gets a 403 instead of a 404.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "rules"
+              ]
+            }
+          },
+          {
             "name": "consistency",
             "in": "query",
             "description": "strong waits until the projection has applied every write committed before the read, from any replica; eventual (the default) reads the projection as it is.",
@@ -1055,6 +1066,13 @@
           "version": {
             "$ref": "#/components/schemas/Version",
             "description": "On a 409 version conflict: the document's version in the log. Retry reads with it as minVersion."
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "On a 404 for a batch: the documents that it deletes and that aren't there. Nothing was written."
           }
         }
       },
