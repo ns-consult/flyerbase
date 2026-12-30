@@ -371,6 +371,47 @@ flyerbase functions conformance http://localhost:8081/
 
 CI runs it against the three templates (`hack/function-conformance.sh`).
 
+### Posting only once
+
+An event can come again after your function has done its work, for example when it
+stopped before it had answered. If it posts a payment to a ledger, the payment is then
+posted twice. Services prevent that with an `Idempotency-Key` header: they enter a
+second posting with the same key only once. So each time the event comes, your function
+has to send the same key for the same posting.
+
+**Make the key of the event's id (`ce-id`) and of which posting of that event it is**,
+such as `01J8...-debit` and `01J8...-credit`. A random key, or one with the time in it,
+is another one at each delivery. The id alone isn't enough once an event leads to two
+postings.
+
+`-outside` plays such a ledger and checks it. Start your function with that address as
+the one that it posts to:
+
+```sh
+PORT=8081 LEDGER_URL=http://127.0.0.1:9099 go run . &
+flyerbase functions conformance -outside 127.0.0.1:9099 http://localhost:8081/
+```
+
+The ledger answers each `POST`, `PUT`, `PATCH` and `DELETE` with 201 and `{}`. Those are
+postings. Any other method gets 200 and `{}` and doesn't count. After the checks above
+come two more:
+
+- `posts-once` delivers an event and breaks the delivery off at the first posting, as a
+  crash would. Then it delivers the same event twice more, each time to the end. It
+  fails, and says at which posting and why, if a posting had no `Idempotency-Key`, if a
+  key came again with another method, address or body, if the same posting came under
+  more keys than within a single delivery, or if the last delivery brought a new key.
+  Sending nothing the second time is fine. If nothing was posted at all, it fails too.
+- `dry-run-posts-nothing` delivers another event as a [dry run](#dry-run) and fails if
+  the function posted.
+
+Bodies are compared byte for byte, so leave out what changes, such as the time of
+sending.
+
+If your function does nothing with the usual event, give it one with `-event FILE`: an
+[event](events.md) in CloudEvents' JSON. All checks send that one. These two give it new
+ids, so that a function that remembers what it has seen takes it for a new one.
+
 ## Dead letters
 
 An event is dead-lettered when the function rejects it, when retries run out
