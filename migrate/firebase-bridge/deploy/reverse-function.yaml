@@ -9,7 +9,9 @@
 # service account is registered with the Auth API as the firebase-bridge
 # workload, so the bridge's own Flyerbase writes come back as echoes and are
 # dropped. Put its Firestore identity, service_account:{email}, in the
-# forward bridge's ignoreOrigins.
+# forward bridge's ignoreOrigins. In a namespace that the Environment controller
+# made, cloudIdentity needs the operator's -network-metadata-server
+# (docs/functions.md, "A cloud identity").
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -27,6 +29,7 @@ spec:
   image: ghcr.io/ns-consult/firebase-backfill:latest
   args: ["dist/src/reverse-main.js"]
   serviceAccountName: firebase-reverse-bridge
+  cloudIdentity: true
   env:
     - name: FLYERBASE_URL
       value: http://flyerbase-data.fb-acme-prod.svc

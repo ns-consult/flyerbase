@@ -13,7 +13,8 @@
 # FUNCTIONS=0 leaves out Knative and gVisor, for a cluster without them;
 # SKIP_BUILD=1 uses the last run's images; LOAD is the command that loads
 # images into the cluster; NODE_RANGE is the nodes' address range, if it isn't
-# a private one.
+# a private one; METADATA=0 leaves out the stand-in for a cloud's metadata
+# server, which needs kind.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,6 +24,7 @@ export PATH=$ROOT/.dev/bin:$PATH
 source "$ROOT/deploy/dev/versions.env"
 CLUSTER=${CLUSTER:-flyerbase}
 FUNCTIONS=${FUNCTIONS:-1}
+METADATA=${METADATA:-1}
 LOAD=${LOAD:-kind load docker-image --name $CLUSTER}
 NATS_URL=nats://nats.nats.svc.cluster.local:4222
 OUT=$ROOT/.dev/shared
@@ -61,7 +63,8 @@ RUNTIME=gvisor
 kubectl -n flyerbase-system patch deploy/flyerbase-environments --type=json -p '[
   {"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "flyerbase-e2e/flyerbase-environments:'$TAG'"},
   {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "-function-runtime='$RUNTIME'"},
-  {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "-network-not-internet='$PRIVATE'"}]' >/dev/null
+  {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "-network-not-internet='$PRIVATE'"},
+  {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "-network-metadata-server=169.254.169.254:80"}]' >/dev/null
 helm upgrade --install nats nats --repo https://nats-io.github.io/k8s/helm/charts/ --version "$NATS_CHART_VERSION" \
   -n nats -f "$ROOT/deploy/environments/nats-values.yaml" --wait --timeout 5m >/dev/null
 kubectl -n flyerbase-system rollout status deploy/flyerbase-environments --timeout=2m
@@ -157,15 +160,32 @@ SHOP_PG=$SHOP_PG.fb-shop-dev.svc.cluster.local:5432
 log "from inside the shop, everything is reachable"
 probe fb-shop-dev friend '"app": "friend"' "open:$SHOP_DATA" "open:$SHOP_PG" "nats-has:$NATS_URL=SHOP_DEV"
 
+METADATA_OPEN=() METADATA_TWIN=()
+if [ "$METADATA" = 1 ]; then
+  log "a metadata server beside the nodes, as in a cloud"
+  # It listens on two ports, since the policy names one of them.
+  docker rm -f flyerbase-metadata flyerbase-metadata-other >/dev/null 2>&1 || true
+  docker run -d --name flyerbase-metadata --network kind -e ADDR=:80 "flyerbase-e2e/isolationprobe:$TAG" >/dev/null
+  docker run -d --name flyerbase-metadata-other --network container:flyerbase-metadata -e ADDR=:8080 "flyerbase-e2e/isolationprobe:$TAG" >/dev/null
+  AT=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' flyerbase-metadata)
+  NODES=$(kubectl get nodes -o jsonpath='{.items[*].metadata.name}')
+  docker run --rm --network container:flyerbase-metadata --cap-add NET_ADMIN --entrypoint ip \
+    "$(docker inspect -f '{{.Config.Image}}' "${NODES%% *}")" addr add 169.254.169.254/32 dev lo
+  for node in $NODES; do docker exec "$node" ip route replace 169.254.169.254/32 via "$AT"; done
+  METADATA_OPEN=("open:169.254.169.254:80") METADATA_TWIN=("open:169.254.169.254:80" "open:169.254.169.254:8080")
+fi
+
 log "attack: a pod and a function of the rival"
 ATTACKS=("open:flyerbase-data.fb-rival-dev.svc.cluster.local:8080" "blocked:$SHOP_DATA" "blocked:$SHOP_PG"
   "nats-anonymous:$NATS_URL" "nats-has:$NATS_URL=RIVAL_DEV" "nats-lacks:$NATS_URL=SHOP")
-probe fb-rival-dev pod '"app": "attacker"' "${ATTACKS[@]}"
+probe fb-rival-dev pod '"app": "attacker"' "${ATTACKS[@]}" "${METADATA_TWIN[@]}"
 if [ "$FUNCTIONS" = 1 ]; then
   # Kourier would forward a request to any project's function.
   ATTACKS+=(gvisor "blocked:kourier-internal.kourier-system.svc.cluster.local:80")
 fi
 probe fb-rival-dev function "$FN" "${ATTACKS[@]}" "blocked:kubernetes.default.svc.cluster.local:443" "blocked:169.254.169.254:80"
+probe fb-rival-dev cloud "$FN, \"flyerbase.dev/cloud-identity\": \"true\"" "${METADATA_OPEN[@]}" "${ATTACKS[@]}" \
+  "blocked:kubernetes.default.svc.cluster.local:443" "blocked:169.254.169.254:8080"
 
 if [ "$FUNCTIONS" = 1 ]; then
   log "a real function runs in the sandbox"
