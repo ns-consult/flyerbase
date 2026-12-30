@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -53,17 +52,6 @@ func fbKitRandHex(t *testing.T, n int) string {
 		t.Fatal(err)
 	}
 	return hex.EncodeToString(b)
-}
-
-func fbKitFreeAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	return addr
 }
 
 type fbKitObj struct {
@@ -262,7 +250,7 @@ func (b *fbKitSafeBuf) String() string {
 
 func startFbKitServer(t *testing.T, natsURL, rulesURL, s3URL, physical string, extraArgs ...string) (*fbKitRunning, error) {
 	t.Helper()
-	addr := fbKitFreeAddr(t)
+	addr := testenv.FreeAddr(t)
 	args := []string{
 		"-addr", addr,
 		"-nats", natsURL,
@@ -432,9 +420,10 @@ func fbRulesImport(t *testing.T, text string, flags ...string) (dir, printed str
 	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	bin := fbKitCLIBinary(t) // before the time starts
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, fbKitCLIBinary(t), append(append([]string{"rules", "import", "-out", dir}, flags...), file)...)
+	cmd := exec.CommandContext(ctx, bin, append(append([]string{"rules", "import", "-out", dir}, flags...), file)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -461,7 +450,7 @@ func fbRulesServe(t *testing.T, text string, flags ...string) *fbFiles {
 		t.Fatalf("the import ended with %d", code)
 	}
 	nc, _ := testenv.NATS(t)
-	addr := fbKitFreeAddr(t)
+	addr := testenv.FreeAddr(t)
 	out := &fbKitSafeBuf{}
 	cmd := exec.Command(fbRulesService(t), "-addr", addr, "-rules", dir, "-imported", "-nats", nc.ConnectedUrl(), "-project", "demo", "-env", "dev")
 	cmd.Stdout, cmd.Stderr = out, out

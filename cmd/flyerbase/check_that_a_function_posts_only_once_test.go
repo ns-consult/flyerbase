@@ -24,6 +24,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/functions/conformance"
+	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
 type postsOnceCheckResult struct {
@@ -156,19 +157,6 @@ func postsOnceNewClient(t *testing.T) *http.Client {
 	tr := &http.Transport{}
 	t.Cleanup(tr.CloseIdleConnections)
 	return &http.Client{Timeout: 5 * time.Second, Transport: tr}
-}
-
-func postsOnceFreeAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
 }
 
 func postsOnceRand(prefix string) string {
@@ -313,7 +301,7 @@ func postsOnceWriteEventFile(t *testing.T, dir, name string, ev *event.Event) st
 func TestPostsOnceDemo(t *testing.T) {
 	client := postsOnceNewClient(t)
 
-	goodAddr := postsOnceFreeAddr(t)
+	goodAddr := testenv.FreeAddr(t)
 	good := newPostsOnceMock(t, func(r *http.Request, d postsOnceDelivery) (bool, int) {
 		if d.DryRun {
 			return false, 0
@@ -322,7 +310,7 @@ func TestPostsOnceDemo(t *testing.T) {
 		return false, 0
 	})
 
-	badAddr := postsOnceFreeAddr(t)
+	badAddr := testenv.FreeAddr(t)
 	bad := newPostsOnceMock(t, func(r *http.Request, _ postsOnceDelivery) (bool, int) {
 		_, _, _ = postsOnceCallLedger(r.Context(), client, http.MethodPost, badAddr, "/payments", "", false, []byte(`{"amount":100}`))
 		return false, 0
@@ -369,7 +357,7 @@ func TestPostsOnceConformingAndLedger(t *testing.T) {
 	t.Run("all-four-methods-and-ledger-201", func(t *testing.T) {
 		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 			t.Run(method, func(t *testing.T) {
-				addr := postsOnceFreeAddr(t)
+				addr := testenv.FreeAddr(t)
 				client := postsOnceNewClient(t)
 				path := "/" + postsOnceRand("entries")
 				var body []byte
@@ -401,7 +389,7 @@ func TestPostsOnceConformingAndLedger(t *testing.T) {
 	})
 
 	t.Run("other-methods-answered-and-ignored", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		readPath := "/" + postsOnceRand("lookup")
 		payPath := "/" + postsOnceRand("pay")
@@ -429,7 +417,7 @@ func TestPostsOnceConformingAndLedger(t *testing.T) {
 	})
 
 	t.Run("multiple-distinct-postings-and-crash-recovery", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		p1 := "/" + postsOnceRand("debit")
 		p2 := "/" + postsOnceRand("credit")
@@ -468,7 +456,7 @@ func TestPostsOnceConformingAndLedger(t *testing.T) {
 		// Sending the exact same posting twice in a single delivery under two distinct
 		// stable keys (id-1, id-2) has 2 total keys and 2 keys within a single delivery,
 		// so it must pass.
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		path := "/" + postsOnceRand("line")
 		body := []byte(fmt.Sprintf(`{"sku":%q,"qty":1}`, postsOnceRand("sku")))
@@ -499,7 +487,7 @@ func TestPostsOnceConformingAndLedger(t *testing.T) {
 	})
 
 	t.Run("concurrent-postings-on-redelivery", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		p1 := "/" + postsOnceRand("conc-a")
 		p2 := "/" + postsOnceRand("conc-b")
@@ -538,7 +526,7 @@ func TestPostsOnceConformingAndLedger(t *testing.T) {
 	t.Run("nothing-on-second-and-third-delivery-is-fine", func(t *testing.T) {
 		for _, postThroughAttempt := range []int{1, 2} {
 			t.Run(fmt.Sprintf("stops-after-%d", postThroughAttempt), func(t *testing.T) {
-				addr := postsOnceFreeAddr(t)
+				addr := testenv.FreeAddr(t)
 				client := postsOnceNewClient(t)
 				path := "/" + postsOnceRand("dedup")
 				body := []byte(fmt.Sprintf(`{"n":%q}`, postsOnceRand("v")))
@@ -563,7 +551,7 @@ func TestPostsOnceConformingAndLedger(t *testing.T) {
 
 func TestPostsOnceBreaksOffFirstDelivery(t *testing.T) {
 	t.Run("breaks-at-first-posting-not-on-get-and-delivers-twice-more-to-end", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		readPath := "/" + postsOnceRand("check")
 		payPath := "/" + postsOnceRand("pay")
@@ -652,7 +640,7 @@ func TestPostsOnceBreaksOffFirstDelivery(t *testing.T) {
 		// Delivery 1 sends keyA with r.Context() (which may abort when delivery 1 breaks off).
 		// Deliveries 2 and 3 both send keyB (consistent with each other, different from keyA).
 		// posts-once must STILL fail, proving step 1's posting was taken.
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		path := "/" + postsOnceRand("charge")
 		body := []byte(fmt.Sprintf(`{"charge":%q}`, postsOnceRand("ch")))
@@ -688,7 +676,7 @@ func TestPostsOnceBreaksOffFirstDelivery(t *testing.T) {
 	t.Run("breaks-off-on-put-patch-delete-too", func(t *testing.T) {
 		for _, method := range []string{http.MethodPut, http.MethodPatch, http.MethodDelete} {
 			t.Run(method, func(t *testing.T) {
-				addr := postsOnceFreeAddr(t)
+				addr := testenv.FreeAddr(t)
 				client := postsOnceNewClient(t)
 				path := "/" + postsOnceRand("mut")
 				var body []byte
@@ -735,7 +723,7 @@ func postsOnceContainsAnyCI(s string, subs ...string) bool {
 func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	for _, kind := range []string{"distinct-header-bytes", "distinct-body-bytes"} {
 		t.Run(kind, func(t *testing.T) {
-			addr := postsOnceFreeAddr(t)
+			addr := testenv.FreeAddr(t)
 			client := postsOnceNewClient(t)
 			path := "/" + postsOnceRand("entry")
 			token := postsOnceRand("receipt")
@@ -779,7 +767,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 			{"empty-header", http.MethodPost, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				addr := postsOnceFreeAddr(t)
+				addr := testenv.FreeAddr(t)
 				client := postsOnceNewClient(t)
 				path := "/" + postsOnceRand("nokey")
 				var body []byte
@@ -806,7 +794,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	})
 
 	t.Run("missing-key-on-second-posting-names-second", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		p1 := "/" + postsOnceRand("first")
 		p2 := "/" + postsOnceRand("second")
@@ -836,7 +824,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	})
 
 	t.Run("same-key-different-method", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		path := "/" + postsOnceRand("meth")
 		body := []byte(fmt.Sprintf(`{"v":%q}`, postsOnceRand("v")))
@@ -867,7 +855,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	})
 
 	t.Run("same-key-different-path", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		p1 := "/" + postsOnceRand("addrA")
 		p2 := "/" + postsOnceRand("addrB")
@@ -899,7 +887,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	})
 
 	t.Run("same-key-different-query", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		base := "/" + postsOnceRand("qpath")
 		q1 := base + "?acct=" + postsOnceRand("a")
@@ -929,7 +917,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	})
 
 	t.Run("same-key-different-body", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		path := "/" + postsOnceRand("body")
 		b1 := []byte(fmt.Sprintf(`{"amount":%d}`, 100+rand.IntN(500)))
@@ -962,7 +950,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 
 	t.Run("same-key-reused-for-two-postings-in-one-delivery", func(t *testing.T) {
 		// Classic bug: using ce-id alone as Idempotency-Key for two different postings.
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		p1 := "/" + postsOnceRand("debit")
 		p2 := "/" + postsOnceRand("credit")
@@ -987,7 +975,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	})
 
 	t.Run("same-posting-under-new-key-each-delivery", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		path := "/" + postsOnceRand("randkey")
 		body := []byte(fmt.Sprintf(`{"v":%q}`, postsOnceRand("same")))
@@ -1013,7 +1001,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	t.Run("same-posting-two-keys-then-nothing-on-last-delivery", func(t *testing.T) {
 		// Delivery 1 sends k1, delivery 2 sends k2 (same posting), delivery 3 sends nothing.
 		// Only rule 3 (more keys than within a single delivery) catches this; rule 4 does not fire.
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		path := "/" + postsOnceRand("twokeys")
 		body := []byte(fmt.Sprintf(`{"v":%q}`, postsOnceRand("same")))
@@ -1048,7 +1036,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	t.Run("two-identical-postings-per-delivery-with-three-total-keys", func(t *testing.T) {
 		// Delivery 1 sends k1; deliveries 2 and 3 send k2 and k3 (all identical postings).
 		// Max keys within a single delivery is 2, total keys is 3 (> 2), and delivery 3 has no new key.
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		path := "/" + postsOnceRand("threekeys")
 		body := []byte(fmt.Sprintf(`{"v":%q}`, postsOnceRand("dup")))
@@ -1081,7 +1069,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	t.Run("last-delivery-brings-unseen-key-with-unique-body", func(t *testing.T) {
 		// Each delivery has a unique body AND unique key, so rules 2 and 3 do not fire.
 		// Only rule 4 (last delivery brought a key not seen before) catches this.
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		path := "/" + postsOnceRand("freshbody")
 		k3 := postsOnceRand("lastkey")
@@ -1108,7 +1096,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	})
 
 	t.Run("last-delivery-adds-extra-key-after-two-good-keys", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		p1 := "/" + postsOnceRand("p1")
 		p2 := "/" + postsOnceRand("p2")
@@ -1138,7 +1126,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 	t.Run("nothing-posted-at-all", func(t *testing.T) {
 		for _, mode := range []string{"silent", "only-get", "only-during-earlier-checks"} {
 			t.Run(mode, func(t *testing.T) {
-				addr := postsOnceFreeAddr(t)
+				addr := testenv.FreeAddr(t)
 				client := postsOnceNewClient(t)
 				path := "/" + postsOnceRand("noop")
 				m := newPostsOnceMock(t, func(_ *http.Request, d postsOnceDelivery) (bool, int) {
@@ -1168,7 +1156,7 @@ func TestPostsOnceDetectsIdempotencyFaults(t *testing.T) {
 
 func TestPostsOnceDryRunPostsNothing(t *testing.T) {
 	t.Run("only-dry-run-posted", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		path := "/" + postsOnceRand("dryonly")
 		var recorded atomic.Bool
@@ -1199,7 +1187,7 @@ func TestPostsOnceDryRunPostsNothing(t *testing.T) {
 	t.Run("fails-when-dry-run-posts-any-write-method", func(t *testing.T) {
 		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 			t.Run(method, func(t *testing.T) {
-				addr := postsOnceFreeAddr(t)
+				addr := testenv.FreeAddr(t)
 				client := postsOnceNewClient(t)
 				path := "/" + postsOnceRand("dry")
 				var body []byte
@@ -1221,7 +1209,7 @@ func TestPostsOnceDryRunPostsNothing(t *testing.T) {
 	})
 
 	t.Run("allows-get-during-dry-run", func(t *testing.T) {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		readPath := "/" + postsOnceRand("read")
 		payPath := "/" + postsOnceRand("pay")
@@ -1255,7 +1243,7 @@ func TestPostsOnceDryRunPostsNothing(t *testing.T) {
 		// This function caches processed ce-ids and skips already-seen ids BEFORE checking dry-run,
 		// and forgets to skip posting during dry-run. It only fails dry-run-posts-nothing if step 3
 		// sends a fresh ce-id that wasn't used in step 1/2 or earlier checks.
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		path := "/" + postsOnceRand("dedup-dry")
 		body := []byte(fmt.Sprintf(`{"v":%q}`, postsOnceRand("v")))
@@ -1295,7 +1283,7 @@ func TestPostsOnceCustomEventAndUniqueIDs(t *testing.T) {
 	fileID := customEv.ID
 	evPath := postsOnceWriteEventFile(t, dir, "custom-event.json", customEv)
 
-	addr := postsOnceFreeAddr(t)
+	addr := testenv.FreeAddr(t)
 	client := postsOnceNewClient(t)
 	payPath := "/" + postsOnceRand("ledger")
 
@@ -1323,7 +1311,7 @@ func TestPostsOnceCustomEventAndUniqueIDs(t *testing.T) {
 	postsOnceAssertOnlyFailed(t, outDefault, errDefault, "posts-once")
 
 	// With -event, the custom event is delivered and all 7 checks pass.
-	addr1 := postsOnceFreeAddr(t)
+	addr1 := testenv.FreeAddr(t)
 	m1 := newPostsOnceMock(t, makeHandler(addr1))
 	out1, err1 := postsOnceRunQuiet("conformance", "-outside", addr1, "-event", evPath, m1.srv.URL)
 	postsOnceAssertAll7Pass(t, out1, err1)
@@ -1380,7 +1368,7 @@ func TestPostsOnceCustomEventAndUniqueIDs(t *testing.T) {
 	_, run1Step12, run1Step3 := collectStepIDs(t, m1.snapshotDeliveries())
 
 	// A second run with the same -event file must also get fresh ids not used in run 1.
-	addr2 := postsOnceFreeAddr(t)
+	addr2 := testenv.FreeAddr(t)
 	m2 := newPostsOnceMock(t, makeHandler(addr2))
 	out2, err2 := postsOnceRunQuiet("conformance", "-outside", addr2, "-event", evPath, m2.srv.URL)
 	postsOnceAssertAll7Pass(t, out2, err2)
@@ -1434,7 +1422,7 @@ func TestPostsOncePreflightErrors(t *testing.T) {
 		return false, 0
 	})
 
-	freeAddr := postsOnceFreeAddr(t)
+	freeAddr := testenv.FreeAddr(t)
 	cases := []struct {
 		name string
 		args []string
@@ -1551,7 +1539,7 @@ func TestPostsOnceCLIWithoutOutsideAndDocs(t *testing.T) {
 		path := "/" + postsOnceRand("cli")
 		body := []byte(fmt.Sprintf(`{"v":%q}`, postsOnceRand("v")))
 
-		addrOK := postsOnceFreeAddr(t)
+		addrOK := testenv.FreeAddr(t)
 		good := newPostsOnceMock(t, func(_ *http.Request, d postsOnceDelivery) (bool, int) {
 			if d.DryRun {
 				return false, 0
@@ -1565,7 +1553,7 @@ func TestPostsOnceCLIWithoutOutsideAndDocs(t *testing.T) {
 		}
 		postsOnceAssertAll7Pass(t, stdout, nil)
 
-		addrBad := postsOnceFreeAddr(t)
+		addrBad := testenv.FreeAddr(t)
 		bad := newPostsOnceMock(t, func(_ *http.Request, d postsOnceDelivery) (bool, int) {
 			if d.DryRun {
 				return false, 0
@@ -1635,7 +1623,7 @@ func TestPostsOnceFreshProcessIDs(t *testing.T) {
 	const child = "FLYERBASE_TEST_POSTS_ONCE_IDS"
 	const mark = "conformance-step-ids="
 	if os.Getenv(child) == "1" {
-		addr := postsOnceFreeAddr(t)
+		addr := testenv.FreeAddr(t)
 		client := postsOnceNewClient(t)
 		m := newPostsOnceMock(t, func(_ *http.Request, d postsOnceDelivery) (bool, int) {
 			if d.AfterBadData && !d.DryRun {
