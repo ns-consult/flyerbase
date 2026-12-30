@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
@@ -37,6 +38,12 @@ const (
 	CAFileEnv = "FLYERBASE_NATS_CA_FILE"
 )
 
+// pingEvery is how often a connection asks its server for a sign of life. Two that
+// stay without an answer end it, and it goes on with another server. A server whose
+// machine or zone is gone says nothing, and with the library's two minutes its
+// clients would wait for it for up to six.
+var pingEvery = 10 * time.Second
+
 // Connect connects to url with opts, signing in with the nkey in SeedEnv or
 // SeedFileEnv when one is set, and over TLS when CAEnv or CAFileEnv is.
 func Connect(url string, opts ...nats.Option) (*nats.Conn, error) {
@@ -51,7 +58,8 @@ func Connect(url string, opts ...nats.Option) (*nats.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nats.Connect(url, append(opts, secure)...)
+	alive := []nats.Option{nats.PingInterval(pingEvery), nats.MaxPingsOutstanding(2)}
+	return nats.Connect(url, append(append(alive, opts...), secure)...)
 }
 
 // TLS is the option that requires TLS and verifies the server with the CAs in
