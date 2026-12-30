@@ -66,6 +66,9 @@ func (s *server) ListDocuments(ctx context.Context, r *pb.ListDocumentsRequest) 
 	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
 		return nil, err
 	}
+	if err := unsupported(r); err != nil {
+		return nil, err
+	}
 	if r.GetCollectionId() == "" {
 		return nil, grpcstatus.Error(codes.InvalidArgument, "collection_id is required")
 	}
@@ -118,6 +121,9 @@ func (s *server) ListDocuments(ctx context.Context, r *pb.ListDocumentsRequest) 
 // cut here: the token is the last id of the page before.
 func (s *server) ListCollectionIds(ctx context.Context, r *pb.ListCollectionIdsRequest) (*pb.ListCollectionIdsResponse, error) { //nolint:revive // the gRPC method name
 	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
+		return nil, err
+	}
+	if err := unsupported(r); err != nil {
 		return nil, err
 	}
 	ids, err := s.fb.collections(ctx, relPath(r.GetParent()))

@@ -71,6 +71,21 @@ func TestIndexes(t *testing.T) {
 	}
 }
 
+// TestVectorIndexes: a vector index isn't built as an ordered one on the
+// vector's field.
+func TestVectorIndexes(t *testing.T) {
+	ixs, err := ParseIndexes(strings.NewReader(`{"indexes":[
+	  {"collectionGroup":"products","fields":[{"fieldPath":"embedding","vectorConfig":{"dimension":768,"flat":{}}}]},
+	  {"collectionGroup":"products","fields":[{"fieldPath":"kind","order":"ASCENDING"},{"fieldPath":"embedding","vectorConfig":{"dimension":3,"flat":{}}}]},
+	  {"collectionGroup":"products","fields":[{"fieldPath":"kind"},{"fieldPath":"price","order":"DESCENDING","vectorConfig":null}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ixs) != 1 || ixs[0].String() != "products (kind ASCENDING, price DESCENDING)" {
+		t.Errorf("%v", ixs)
+	}
+}
+
 func TestCollectionGroupIndexes(t *testing.T) {
 	ixs, err := ParseIndexes(strings.NewReader(`{"indexes":[
 	  {"collectionGroup":"landmarks","queryScope":"COLLECTION_GROUP","fields":[{"fieldPath":"kind"},{"fieldPath":"rank","order":"DESCENDING"}]},

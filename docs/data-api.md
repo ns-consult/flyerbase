@@ -232,7 +232,8 @@ with an order (including the implicit order of a range filter), needs a
 A query that needs an index that is not declared fails with 400 and names the
 index to add, for example `cities (state ASCENDING, pop DESCENDING)`. One index
 also serves the fully reversed order. Equality fields may come in any order.
-`arrayConfig` entries are accepted and skipped. On startup the Data API builds
+`arrayConfig` entries are accepted and skipped, and so is a whole index with a
+`vectorConfig` entry, as there is no `findNearest`. On startup the Data API builds
 missing indexes on the live generation with `CREATE INDEX CONCURRENTLY`, so
 writes are not blocked. Indexes are only added that way; removing one or
 changing a layout is a new generation ([projections](projections.md)). `-allow-unindexed` turns the check off

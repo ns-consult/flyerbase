@@ -314,6 +314,9 @@ func txnStatus(err error) error {
 }
 
 func (s *server) begin(ctx context.Context, o *pb.TransactionOptions) ([]byte, *txn, error) {
+	if o.GetReadOnly().GetReadTime() != nil {
+		return nil, nil, errPastRead
+	}
 	readOnly := o.GetReadOnly() != nil
 	id, err := s.txns.Begin(ctx, readOnly)
 	if err != nil {

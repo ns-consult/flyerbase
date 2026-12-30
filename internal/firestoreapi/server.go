@@ -60,6 +60,9 @@ func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb
 	if err := s.check(r.GetName(), r.GetName()); err != nil {
 		return nil, err
 	}
+	if err := unsupported(r); err != nil {
+		return nil, err
+	}
 	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
 		return nil, err
@@ -85,6 +88,9 @@ func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb
 
 func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firestore_BatchGetDocumentsServer) error {
 	if err := s.check(r.GetDatabase(), r.GetDocuments()...); err != nil {
+		return err
+	}
+	if err := unsupported(r); err != nil {
 		return err
 	}
 	ctx := st.Context()

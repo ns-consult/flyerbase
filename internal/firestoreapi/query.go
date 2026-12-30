@@ -56,6 +56,9 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 	if len(from) != 1 {
 		return p, status.Error(codes.InvalidArgument, "a query reads exactly one collection")
 	}
+	if sq.GetFindNearest() != nil {
+		return p, status.Error(codes.Unimplemented, "findNearest is not supported: the query would return documents that are not ordered by distance")
+	}
 	base := relPath(parent)
 	if id := from[0].GetCollectionId(); reservedID(id) {
 		return p, status.Errorf(codes.InvalidArgument, "Collection id %q is invalid because it is reserved.", id)
@@ -491,6 +494,9 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
 		return err
 	}
+	if err := unsupported(r); err != nil {
+		return err
+	}
 	ctx := st.Context()
 	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
@@ -537,6 +543,9 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 // matching document.
 func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Firestore_RunAggregationQueryServer) error {
 	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
+		return err
+	}
+	if err := unsupported(r); err != nil {
 		return err
 	}
 	ctx := st.Context()
