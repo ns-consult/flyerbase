@@ -214,7 +214,7 @@ func (a *API) mayRead(r *http.Request, bucket, name string) (Info, error) {
 	info, err := store.Stat(ctx, key(bucket, name))
 	if errors.Is(err, ErrNotFound) {
 		// Answer as a denial would for callers who may not read it.
-		if _, derr := a.authorizeRead(ctx, p, bucket, false, name, 0, "application/octet-stream"); derr != nil {
+		if _, derr := a.authorizeRead(ctx, p, bucket, false, name, 0, "application/octet-stream", false); derr != nil {
 			return Info{}, derr
 		}
 		return Info{}, ErrNotFound
@@ -222,7 +222,7 @@ func (a *API) mayRead(r *http.Request, bucket, name string) (Info, error) {
 	if err != nil {
 		return Info{}, fmt.Errorf("store: %w", err)
 	}
-	_, err = a.authorizeRead(ctx, p, bucket, false, name, info.Size, info.ContentType)
+	_, err = a.authorizeRead(ctx, p, bucket, false, name, info.Size, info.ContentType, true)
 	return info, err
 }
 

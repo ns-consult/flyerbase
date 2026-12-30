@@ -76,6 +76,9 @@ type Env struct {
 	Project, Env string
 	Store        Store
 	Prefix       string // empty is DefaultPrefix
+
+	// whole is for a file: the commit logs and the sites' files too.
+	whole bool
 }
 
 func (e Env) prefix() string {
@@ -133,17 +136,24 @@ func (e Env) covered(c jetstream.StreamConfig) bool {
 			return strings.EqualFold(strings.ReplaceAll(kv, "-", "_"), subject.EnvStream(e.Project, e.Env, family))
 		})
 	}
+	if sites, ok := strings.CutPrefix(c.Name, "OBJ_"); ok {
+		return e.whole && sites == subject.EnvStream(e.Project, e.Env, "SITES")
+	}
 	root := subject.Root + "." + e.Project + "." + e.Env + "."
 	if len(c.Subjects) == 0 || !strings.HasPrefix(c.Subjects[0], root) {
 		return false
 	}
 	switch family, _, _ := strings.Cut(strings.TrimPrefix(c.Subjects[0], root), "."); family {
 	case "db": // a commit log, which the archive copies
-		return false
+		return e.whole
 	case "dlq": // failed deliveries, kept for two weeks to look at
 		return false
 	}
 	return true
+}
+
+func (e Env) isLog(c jetstream.StreamConfig) bool {
+	return len(c.Subjects) > 0 && strings.HasPrefix(c.Subjects[0], subject.Root+"."+e.Project+"."+e.Env+".db.")
 }
 
 // streams returns the environment's streams that get a copy, by name.

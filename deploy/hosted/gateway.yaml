@@ -1,0 +1,59 @@
+# The way in: Kourier, the gateway of all our public sites (deploy/knative-serving).
+# Knative makes such an Ingress for each DomainMapping. This one is made by hand,
+# as a DomainMapping takes no wildcard.
+apiVersion: networking.internal.knative.dev/v1alpha1
+kind: Ingress
+metadata:
+  name: apps
+  namespace: flyerbase-system
+  annotations:
+    networking.knative.dev/ingress.class: kourier.ingress.networking.knative.dev
+spec:
+  # The certificate comes by DNS, so no challenge needs plain HTTP.
+  httpOption: Redirected
+  tls:
+    - hosts: ["*.built.flyer-base.com"]
+      secretName: apps-tls
+      secretNamespace: flyerbase-system
+  rules:
+    - hosts: ["*.built.flyer-base.com"]
+      visibility: ExternalIP
+      http:
+        paths:
+          - splits:
+              - percent: 100
+                serviceName: flyerbase-front
+                serviceNamespace: flyerbase-system
+                servicePort: 8080
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: apps
+  namespace: flyerbase-system
+spec:
+  secretName: apps-tls
+  # The first name is the dashboard's.
+  dnsNames: [built.flyer-base.com, "*.built.flyer-base.com"]
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt-dns
+---
+# Let's Encrypt gives wildcards only for a DNS check. The zone is in
+# flyerbase-infra (envs/dev/hosted.tf), which lets cert-manager write in it.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-dns
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-dns-account
+    solvers:
+      - selector:
+          dnsZones: [built.flyer-base.com]
+        dns01:
+          cloudDNS:
+            project: flyer-base
+            hostedZoneName: built-flyer-base-com

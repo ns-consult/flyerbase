@@ -25,7 +25,7 @@ func TestPage(t *testing.T) {
 	for path, want := range map[string]string{"/locks/": `src="locks.js"`, "/locks/locks.js": "accepted: gaps.map", "/shared/desk.css": ".card",
 		"/shared/common.js": "readingRow", "/problems/": `src="problem.js"`, "/problems/problem.js": "desk_reject", "/problems/agents.js": "desk_say", "/problems/angles.js": "anglesBox", "/problems/matters.js": "mattersBox", "/problems/file.js": "desk_open", "/problems/add.js": "desk_add", "/problems/members.js": "desk_members", "/problems/close.js": "desk_close", "/problems/writers.js": "writersBox", "/problems/parts.js": "partsBox", "/problems/budget.js": "budgetBar", "/problems/graph.js": "graphBox", "/problems/epics.js": "epicGroups", "/problems/story.js": "desk_history", "/shared/live.js": "text/event-stream", "/shared/change.js": "desk_diff",
 		"/progress/": `src="progress.js"`, "/progress/progress.js": "epicsCard", "/progress/numbers.js": "function median", "/progress/people.js": "function peopleOf", "/progress/product.js": "function newsCard", "/progress/progress.css": ".stagebar",
-		"/mine/": `src="mine.js"`, "/mine/mine.js": "anglesBox", "/mine/gaps.js": "function waitsForAttack", "/mine/mine.css": ".track",
+		"/mine/": `src="mine.js"`, "/mine/mine.js": "anglesBox", "/mine/gaps.js": "function waitsForAttack", "/mine/mine.css": ".track", "/mine/alerts.js": "desk_alerts", "/mine/sw.js": "showNotification", "/mine/app.json": `"standalone"`,
 		"/ideas/": `src="ideas.js"`, "/ideas/ideas.js": "desk_idea_back", "/ideas/idea.js": "desk_idea_decide", "/ideas/ideas.css": ".idearow",
 		"/release/": `src="release.js"`, "/release/release.js": "desk_changes", "/release/approve.js": "desk_approve", "/release/admit.js": "desk_admit",
 		"/demo/": `src="demo.js"`, "/demo/demo.js": "desk_demo_answer", "/demo/player.js": "function newPlayer", "/demo/demo.css": ".player",
@@ -59,6 +59,14 @@ func TestPage(t *testing.T) {
 func TestPageSiteAuth(t *testing.T) {
 	h := Handler(Config{AuthURL: "https://auth.example.com", SiteAuth: "/auth/"})
 	if _, body := get(t, h, "/shared/config.json"); !strings.Contains(body, `"siteAuth":"/auth"`) {
+		t.Fatalf("config %s", body)
+	}
+}
+
+// A desk that can send alerts tells the pages the key to ask a browser with.
+func TestPagePushKey(t *testing.T) {
+	h := Handler(Config{PushKey: "BPublic"})
+	if _, body := get(t, h, "/shared/config.json"); !strings.Contains(body, `"pushKey":"BPublic"`) {
 		t.Fatalf("config %s", body)
 	}
 }

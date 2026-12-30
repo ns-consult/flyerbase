@@ -1,0 +1,77 @@
+# The event logs of the hosted apps (deploy/hosted), with an account for each.
+# It waits for the accounts file that the Environment controller writes. The
+# values are those of deploy/environments/nats-values.yaml, plus resources.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nats-apps
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  project: default
+  source:
+    repoURL: https://nats-io.github.io/k8s/helm/charts/
+    chart: nats
+    targetRevision: 2.15.3 # NATS_CHART_VERSION in deploy/dev/versions.env
+    helm:
+      releaseName: nats
+      valuesObject:
+        config:
+          cluster:
+            enabled: true
+            replicas: 3
+          jetstream:
+            enabled: true
+            fileStore:
+              pvc:
+                size: 10Gi # -nats-capacity in controller.yaml
+            memoryStore:
+              enabled: true
+              maxSize: 256Mi
+          merge:
+            # An update's event has the document before and after it, each up to 1 MiB,
+            # as JSON. NATS starts out with 1 MiB, and advises no more than 8.
+            max_payload: 8388608
+            # Relative to /etc/nats-config. The chart mounts it in the reloader too,
+            # which reloads NATS when it changes.
+            00$include: ../flyerbase-accounts/accounts.conf
+        container:
+          merge:
+            resources:
+              requests: {cpu: 50m, memory: 128Mi}
+              limits: {memory: 1Gi}
+          patch:
+            - op: add
+              path: /volumeMounts/-
+              value:
+                name: flyerbase-accounts
+                mountPath: /etc/flyerbase-accounts
+        podTemplate:
+          topologySpreadConstraints:
+            kubernetes.io/hostname:
+              maxSkew: 1
+              whenUnsatisfiable: ScheduleAnyway
+          patch:
+            - op: add
+              path: /spec/volumes/-
+              value:
+                name: flyerbase-accounts
+                configMap:
+                  name: flyerbase-nats-accounts
+                  items:
+                    - key: accounts.conf
+                      path: accounts.conf
+        # Anonymous connections are refused, so nats-box could not sign in.
+        natsBox:
+          enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nats-apps
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

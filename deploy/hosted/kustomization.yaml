@@ -1,0 +1,54 @@
+# The hosted Flyerbase on our own cluster: people's apps at
+# {id}.built.flyer-base.com, each an Environment of deploy/environments
+# (docs/projects.md). The dashboard that makes them is at built.flyer-base.com and
+# has a repository of its own. Beside it runs a NATS with an account for each
+# app (deploy/argocd/nats-apps.yaml): the one of the demo has no accounts.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../environments
+  - gateway.yaml
+components:
+  - ../environments/postgres
+  - ../environments/front
+  - ../environments/apps
+  - ../environments/export
+configMapGenerator:
+  - name: flyerbase-app-values
+    namespace: flyerbase-system
+    files: [values.yaml]
+patches:
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: flyerbase-front, namespace: flyerbase-system}
+      data: {domain: built.flyer-base.com}
+  # The accounts file is beside the NATS that reads it.
+  - target: {kind: Role, name: flyerbase-environments-accounts}
+    patch: |-
+      - {op: replace, path: /metadata/namespace, value: nats-apps}
+  - target: {kind: RoleBinding, name: flyerbase-environments-accounts}
+    patch: |-
+      - {op: replace, path: /metadata/namespace, value: nats-apps}
+  - target: {kind: Namespace, name: nats}
+    patch: |-
+      - {op: replace, path: /metadata/name, value: nats-apps}
+  # deploy/argocd/functions.yaml makes it, and has pods there too.
+  - target: {kind: Namespace, name: flyerbase-system}
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: flyerbase-system}
+  # With these, all apps would go.
+  - target: {kind: CustomResourceDefinition}
+    patch: |-
+      - {op: add, path: /metadata/annotations/argocd.argoproj.io~1sync-options, value: Prune=false}
+  - target: {kind: Deployment, name: flyerbase-environments}
+    patch: |-
+      # The last one counts.
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: -nats-namespace=nats-apps}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: "-nats-url=nats://nats-headless.nats-apps.svc.cluster.local:4222"}
+      # 40 apps fit the 10Gi of a NATS server, and 15 at once the cluster as it is.
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: -default-event-log=250Mi}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: -max-awake=15}
