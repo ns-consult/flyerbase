@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -280,6 +281,10 @@ func localTrigger(project, env string, fn *v1alpha1.Function, addr string) (*dis
 		return nil, fmt.Errorf("rate limit %q: use a count per s, m or h, such as 5/s", d.RateLimit)
 	}
 	if _, err := functions.ParseRate(d.RateLimit); err != nil {
+		return nil, err
+	}
+	// The cluster's maximum isn't known here.
+	if err := functions.CheckTimeout(fn.Spec, math.MaxInt64); err != nil {
 		return nil, err
 	}
 	ct, err := functions.Compile(project, env, fn.Name, fn.Spec.Trigger)

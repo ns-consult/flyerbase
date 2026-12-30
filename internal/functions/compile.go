@@ -3,10 +3,12 @@
 package functions
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/config"
@@ -132,6 +134,49 @@ func Compile(project, env, name string, t *v1alpha1.FunctionTrigger) (*v1alpha1.
 // TriggerName is the dispatcher trigger of Function name, and the name of
 // its schedule.
 func TriggerName(name string) string { return "fn-" + name }
+
+// DefaultMaxTimeout is the longest timeout of a Function on a cluster whose
+// operator hasn't set another: Knative's own default maximum.
+const DefaultMaxTimeout = 10 * time.Minute
+
+// knativeTimeout is what a revision gets that doesn't ask for a timeout.
+const knativeTimeout = 5 * time.Minute
+
+// CheckTimeout refuses a Function's timeout that isn't one, is over most, or
+// says something else than its delivery.timeout.
+func CheckTimeout(spec v1alpha1.FunctionSpec, most time.Duration) error {
+	if spec.Timeout == nil {
+		return nil
+	}
+	t := spec.Timeout.Duration
+	switch d := spec.Delivery.Timeout; {
+	case t <= 0:
+		return fmt.Errorf("timeout %s: it has to be longer than nothing", t)
+	case t > most:
+		return fmt.Errorf("timeout %s is over this cluster's maximum of %s", t, most)
+	case d != nil && d.Duration != t:
+		return fmt.Errorf("timeout is %s and delivery.timeout is %s: a function has one, so leave out delivery.timeout", t, d.Duration)
+	}
+	return nil
+}
+
+// revisionTimeout is the timeout in seconds that a Function's revision has to
+// ask for, or 0 where Knative's own is enough. A delivery.timeout that is over
+// the maximum was always taken, so it isn't refused now: the revision gets the
+// maximum.
+func revisionTimeout(spec v1alpha1.FunctionSpec, most time.Duration) (int64, error) {
+	most = cmp.Or(most, DefaultMaxTimeout)
+	if err := CheckTimeout(spec, most); err != nil {
+		return 0, err
+	}
+	var t time.Duration
+	if spec.Timeout != nil {
+		t = spec.Timeout.Duration
+	} else if d := spec.Delivery.Timeout; d != nil && d.Duration > knativeTimeout {
+		t = min(d.Duration, most)
+	}
+	return min(int64((t+time.Second-1)/time.Second), int64(most/time.Second)), nil
+}
 
 // ParseRate reads a Delivery rateLimit such as 5/s, 30/m or 100/h as
 // deliveries per second. Empty is 0, no limit.

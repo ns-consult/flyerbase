@@ -7,6 +7,7 @@ import (
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 // watch is one raw Listen stream with one target.
@@ -17,17 +18,35 @@ type watch struct {
 
 func listenTo(ctx context.Context, t *testing.T, g pb.FirestoreClient, doc string, token []byte) watch {
 	t.Helper()
+	return watchTarget(ctx, t, g, &pb.Target{
+		TargetType: &pb.Target_Documents{Documents: &pb.Target_DocumentsTarget{Documents: []string{testDB + "/documents/" + doc}}},
+		ResumeType: &pb.Target_ResumeToken{ResumeToken: token},
+	})
+}
+
+// listenToFirst listens to the first ten documents of a collection.
+func listenToFirst(ctx context.Context, t *testing.T, g pb.FirestoreClient, coll string, token []byte) watch {
+	t.Helper()
+	return watchTarget(ctx, t, g, &pb.Target{
+		TargetType: &pb.Target_Query{Query: &pb.Target_QueryTarget{Parent: testDB + "/documents",
+			QueryType: &pb.Target_QueryTarget_StructuredQuery{StructuredQuery: &pb.StructuredQuery{
+				From:  []*pb.StructuredQuery_CollectionSelector{{CollectionId: coll}},
+				Limit: wrapperspb.Int32(10),
+			}}}},
+		ResumeType: &pb.Target_ResumeToken{ResumeToken: token},
+	})
+}
+
+const testDB = "projects/" + testProject + "/databases/(default)"
+
+func watchTarget(ctx context.Context, t *testing.T, g pb.FirestoreClient, target *pb.Target) watch {
+	t.Helper()
 	st, err := g.Listen(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	db := "projects/" + testProject + "/databases/(default)"
-	err = st.Send(&pb.ListenRequest{Database: db, TargetChange: &pb.ListenRequest_AddTarget{AddTarget: &pb.Target{
-		TargetId:   1,
-		TargetType: &pb.Target_Documents{Documents: &pb.Target_DocumentsTarget{Documents: []string{db + "/documents/" + doc}}},
-		ResumeType: &pb.Target_ResumeToken{ResumeToken: token},
-	}}})
-	if err != nil {
+	target.TargetId = 1
+	if err := st.Send(&pb.ListenRequest{Database: testDB, TargetChange: &pb.ListenRequest_AddTarget{AddTarget: target}}); err != nil {
 		t.Fatal(err)
 	}
 	return watch{t, st}
@@ -74,7 +93,7 @@ func kinds(rs []*pb.ListenResponse) (resets, docs int) {
 	return resets, docs
 }
 
-// A target added with a resume token continues from it: with nothing
+// A query target added with a resume token continues from it: with nothing
 // missed it is current at once, with no reset and no documents resent
 // (the test gateway's heartbeat is an hour, so this needs the gateway's
 // sync on resume); a missed write arrives as a change; every change moves
@@ -91,7 +110,7 @@ func TestListenResumeTokens(t *testing.T) {
 	owner := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer owner"))
 
 	first, cancelFirst := context.WithCancel(owner)
-	w := listenTo(first, t, g, "notes/r", nil)
+	w := listenToFirst(first, t, g, "notes", nil)
 	// The document comes in the snapshot, or after it as a change if the
 	// projection lags; either way a token follows once it is current.
 	var tok []byte
@@ -116,7 +135,7 @@ func TestListenResumeTokens(t *testing.T) {
 
 	// Nothing missed.
 	second, cancelSecond := context.WithCancel(owner)
-	w = listenTo(second, t, g, "notes/r", tok)
+	w = listenToFirst(second, t, g, "notes", tok)
 	rs := w.until(isCurrent)
 	if r, d := kinds(rs); r != 0 || d != 0 {
 		t.Fatalf("resume with nothing missed: %d resets, %d documents: %v", r, d, rs)
@@ -140,7 +159,7 @@ func TestListenResumeTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	third, cancelThird := context.WithCancel(owner)
-	w = listenTo(third, t, g, "notes/r", tok2)
+	w = listenToFirst(third, t, g, "notes", tok2)
 	// If the projection has not applied it yet, the gateway resumes with
 	// nothing to replay: the target is current at once, at the token, and
 	// the write follows as a change. Otherwise it comes in a snapshot,
@@ -161,9 +180,30 @@ func TestListenResumeTokens(t *testing.T) {
 	cancelThird()
 
 	// A token from elsewhere: a fresh view, after a reset.
-	w = listenTo(owner, t, g, "notes/r", []byte("not-a-token"))
+	w = listenToFirst(owner, t, g, "notes", []byte("not-a-token"))
 	rs = w.until(isCurrent)
 	if r, d := kinds(rs); r != 1 || d != 1 {
 		t.Fatalf("bad token: %d resets, %d documents: %v", r, d, rs)
+	}
+}
+
+// A document target starts over with the document also when nothing was missed:
+// the SDK keeps the token of a document that it has dropped from its cache.
+func TestListenResumeDocument(t *testing.T) {
+	s := start(t)
+	c := client(t, s)
+	if _, err := c.Doc("notes/r").Set(t.Context(), map[string]any{"n": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Doc("notes/r").Get(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	g := grpcClient(t, s)
+	owner := metadata.NewOutgoingContext(t.Context(), metadata.Pairs("authorization", "Bearer owner"))
+	rs := listenTo(owner, t, g, "notes/r", nil).until(isCurrent)
+	tok := rs[len(rs)-1].GetTargetChange().GetResumeToken()
+	rs = listenTo(owner, t, g, "notes/r", tok).until(isCurrent)
+	if r, d := kinds(rs); r != 1 || d != 1 {
+		t.Fatalf("resumed at %q: %d resets, %d documents: %v", tok, r, d, rs)
 	}
 }

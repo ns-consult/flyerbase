@@ -119,17 +119,32 @@ func InCluster() (*REST, error) {
 // SetTraffic implements Client with a JSON merge patch, which replaces the
 // whole traffic list.
 func (c *REST) SetTraffic(ctx context.Context, namespace, name string, traffic []Target) error {
-	body, err := json.Marshal(map[string]any{"spec": map[string]any{"traffic": traffic}})
+	path := fmt.Sprintf("/apis/serving.knative.dev/v1/namespaces/%s/services/%s", url.PathEscape(namespace), url.PathEscape(name))
+	err := c.Do(ctx, http.MethodPatch, path, "application/merge-patch+json", map[string]any{"spec": map[string]any{"traffic": traffic}}, nil)
+	if err != nil {
+		return fmt.Errorf("knative: patch %s/%s: %w", namespace, name, err)
+	}
+	return nil
+}
+
+// Do sends body, if it isn't nil, as JSON of the given type to the Kubernetes
+// API, and reads the answer into out, if that isn't nil.
+func (c *REST) Do(ctx context.Context, method, path, contentType string, body, out any) error {
+	var in io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		in = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(c.Host, "/")+path, in)
 	if err != nil {
 		return err
 	}
-	u := fmt.Sprintf("%s/apis/serving.knative.dev/v1/namespaces/%s/services/%s",
-		strings.TrimSuffix(c.Host, "/"), url.PathEscape(namespace), url.PathEscape(name))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, u, bytes.NewReader(body))
-	if err != nil {
-		return err
+	if body != nil {
+		req.Header.Set("Content-Type", contentType)
 	}
-	req.Header.Set("Content-Type", "application/merge-patch+json")
 	if c.Token != nil {
 		tok, err := c.Token()
 		if err != nil {
@@ -148,7 +163,10 @@ func (c *REST) SetTraffic(ctx context.Context, namespace, name string, traffic [
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("knative: patch %s/%s: %s: %s", namespace, name, resp.Status, bytes.TrimSpace(msg))
+		return fmt.Errorf("%s: %s", resp.Status, bytes.TrimSpace(msg))
 	}
-	return nil
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
 }

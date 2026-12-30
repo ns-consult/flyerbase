@@ -287,27 +287,29 @@ type Tx struct {
 	reads  map[string]int64
 	floors map[string]int64
 	// checked is an error RunTransaction retries when fn returns it: the
-	// conflict of a Check, or a retry's read that the server's view had not
-	// caught up for.
+	// conflict of a Check, or a read that the server's view had not caught up
+	// for.
 	checked error
 }
 
 // ErrReadAfterWrite is returned by Tx.Get after the first write.
 var ErrReadAfterWrite = errors.New("flyerbase: read every document before the first write")
 
-// Get reads a document and records the version it saw (0 if missing).
+// Get reads a document and records the version it saw (0 if missing). It is
+// a strong read: it sees every write committed before it.
 func (t *Tx) Get(ctx context.Context, d DocumentRef, opts ...ReadOption) (*Snapshot, error) {
 	if len(t.writes) > 0 {
 		return nil, ErrReadAfterWrite
 	}
-	f, floored := t.floors[d.Path]
-	if floored {
+	// What a view that is behind shows would lose at the commit.
+	opts = append([]ReadOption{Strong()}, opts...)
+	if f, ok := t.floors[d.Path]; ok {
 		opts = append(opts, MinVersion(f))
 	}
 	s, err := d.Get(ctx, opts...)
 	if err != nil {
 		var fe *Error
-		if floored && errors.As(err, &fe) && fe.Status == http.StatusServiceUnavailable {
+		if errors.As(err, &fe) && fe.Status == http.StatusServiceUnavailable {
 			t.checked = err
 		}
 		return nil, err

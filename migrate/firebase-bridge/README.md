@@ -795,6 +795,20 @@ is settled, so a record that stays needs a look:
   as it should be, or delete it again after writing it. Either gives the
   forward bridge a new event.
 
+## Export the users
+
+`firebase auth:export` leaves out accounts at OIDC and SAML providers. This writes
+the same file with them, for [`flyerbase users import`](../../docs/auth-api.md#importing-users):
+
+```sh
+GOOGLE_CLOUD_PROJECT=acme-prod node dist/src/users-main.js users.json
+```
+
+It lists the users through the Admin SDK with your
+[application default credentials](https://cloud.google.com/docs/authentication/application-default-credentials).
+To have the password hashes in the file, these need the permission
+`firebaseauth.configs.getHashConfig`. Only you can read the file. Delete it after the import.
+
 ## Rules for the bridge's collections
 
 The bridge writes `_mirror`, `_mirror_conflicts`, `_mirror_backfill` and

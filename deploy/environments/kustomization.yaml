@@ -11,4 +11,4 @@ resources:
 images:
   - name: flyerbase-environments
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-environments
-    digest: sha256:7a04428b964568cf5b58b24deabfc179a8372b758b86c9da9bdde61f9d0067ef
+    digest: sha256:916878e2ff12f6a271752ab12dc6ee1f442e53d842e51bb11650664ba3306cfb

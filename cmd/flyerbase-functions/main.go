@@ -27,6 +27,7 @@ func main() {
 	builderImage := flag.String("builder-image", functions.DefaultBuilderImage, "Cloud Native Buildpacks builder")
 	fetchImage := flag.String("fetch-image", functions.DefaultFetchImage, "image with git, wget and tar that fetches the source")
 	pushSecret := flag.String("push-secret", "", "dockerconfigjson Secret in each function namespace that may push to the registry")
+	maxTimeout := flag.Duration("max-timeout", functions.DefaultMaxTimeout, "longest timeout a Function may ask for; no more than max-revision-timeout-seconds in Knative's config-defaults")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -53,7 +54,7 @@ func main() {
 		log.Error(err, "manager")
 		os.Exit(1)
 	}
-	if err := (&functions.Reconciler{Client: mgr.GetClient(), Builder: &functions.Builder{
+	if err := (&functions.Reconciler{Client: mgr.GetClient(), MaxTimeout: *maxTimeout, Builder: &functions.Builder{
 		Registry: *registry, Insecure: *insecure, BuilderImage: *builderImage,
 		FetchImage: *fetchImage, PushSecret: *pushSecret,
 	}}).SetupWithManager(mgr); err != nil {

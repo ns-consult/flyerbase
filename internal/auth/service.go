@@ -105,6 +105,14 @@ func (s *Service) signIn(ctx context.Context, idpToken, provider string) (*Token
 	}
 	link := ProviderLink{Issuer: up.Issuer, Subject: c.Subject}
 	u, err := s.Dir.ByProvider(ctx, link)
+	if errors.Is(err, ErrNotFound) && !up.PreserveSubject {
+		// A server may have made them already, for whoever has this address.
+		if waiting, werr := s.byAddress(ctx, c); werr != nil {
+			return nil, werr
+		} else if waiting != nil {
+			u, err = s.join(ctx, waiting, link, c)
+		}
+	}
 	switch {
 	case errors.Is(err, ErrNotFound) && up.PreserveSubject:
 		if u, err = s.createPreserved(ctx, c, link); err != nil {
@@ -112,7 +120,7 @@ func (s *Service) signIn(ctx context.Context, idpToken, provider string) (*Token
 		}
 	case errors.Is(err, ErrNotFound):
 		u = &User{UID: event.NewID(), Providers: []ProviderLink{link}, CreatedAt: time.Now().UTC()}
-		u.learn(c)
+		u.learn(c, &link)
 		res, herr := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
 		if herr != nil {
 			return nil, herr
@@ -152,7 +160,7 @@ func (s *Service) createPreserved(ctx context.Context, c *UpstreamClaims, link P
 		at = event.AuthAnonymous
 	}
 	u := &User{UID: c.Subject, Anonymous: c.Anonymous(), Providers: []ProviderLink{link}, CreatedAt: time.Now().UTC()}
-	u.learn(c)
+	u.learn(c, &link)
 	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
 	if err != nil {
 		return nil, err
@@ -210,7 +218,7 @@ func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink, c *
 	if err := s.Accounts.take(u.UID); err != nil {
 		return nil, err
 	}
-	if lu, err := s.Dir.Learn(ctx, u, c, s.origin(event.AuthUser, u.UID)); err == nil {
+	if lu, err := s.Dir.Learn(ctx, u, c, link, s.origin(event.AuthUser, u.UID)); err == nil {
 		u = lu
 	} else {
 		// No reason to keep them out: the next sign-in tells it again.

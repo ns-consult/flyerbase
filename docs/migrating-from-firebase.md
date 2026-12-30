@@ -237,7 +237,8 @@ further until it has reported zero, and complete, for several days of real traff
 
 **Rules.** Translate Security Rules to Cedar by hand, collection by
 collection ([rules](rules.md), with a worked Storage example in
-[storage](storage.md#rules)). The bridge gets its own narrow policy:
+[storage](storage.md#rules), and an [import of `storage.rules`](rules-storage.md) that
+knows paths and methods so far). The bridge gets its own narrow policy:
 
 ```cedar
 @id("bridge-mirror")
@@ -278,10 +279,10 @@ function can move before its data does.
 - **Where its writes go.** While Firebase is the system of record for a
   collection, a moved function still writes to Firestore with the Admin SDK.
   It switches to the Data API when that collection flips in stage 6.
-- **HTTP and callable functions.** Put the function's public hostname on the
-  edge. An `HTTPRoute` splits traffic between the Cloud Functions URL (an Envoy
-  Gateway `Backend`) and the Knative revision. Move the weight with a
-  [rollout](rollouts.md) and its error-rate check.
+- **HTTP and callable functions.** Make each one a
+  [public function](functions.md#public-functions). It gets an address, a timeout
+  and request limits of its own. Then have its callers use the new address, or split
+  the traffic of an address of yours [between both sides](#split-an-http-function).
 - **Scheduled functions and task queues.** [Schedules](functions.md#schedules)
   and [task queues](functions.md#task-queues) have direct counterparts. Move a
   schedule by disabling it on one side and enabling it on the other.
@@ -485,6 +486,7 @@ so moving the identity provider does not sign anyone out.
 | Phone | The import brings the numbers, and the Auth API [sends the codes](auth-api.md#phone-numbers) through a hook of yours, which calls your provider of text messages. The client calls `accounts:sendPhoneCode` and `accounts:signInWithPhone` instead of `signInWithPhoneNumber` and `confirm`. There is no reCAPTCHA: the limits on countries, numbers and callers take its place. Linking a number to an account that exists, and a number as second factor, aren't there yet. |
 | Anonymous | Nothing to import. The uid already exists on the Flyerbase side. |
 | Custom tokens | The Auth API [mints a user's token](auth-api.md#tokens-that-a-server-mints) for a server that names the uid, with claims for that token only. Change the server code that calls `createCustomToken`. What it gets is the token itself, so the client sends it as it is, instead of calling `signInWithCustomToken`, and asks your server for the next one: there is no refresh token. Rules that check for the provider `custom` stay as they are. |
+| Users that a server manages | [The Auth API's calls](auth-api.md#managing-users-from-a-server) take the place of `createUser`, `updateUser`, `deleteUser` and `listUsers`, and `accounts:lookup` that of `getUser` and `getUserByEmail`. Change the server code. |
 | Blocking functions | Become [blocking hooks](auth-api.md#blocking-hooks). |
 
 Whoever signs in through Keycloak without a session from before must still be
@@ -492,7 +494,9 @@ the user they were. In this order:
 
 1. Set up the realm: the providers, with the client or app ids that Firebase
    used, and email sending. Nobody signs in through it yet.
-2. `firebase auth:export users.json --format=json --project acme-prod`.
+2. `firebase auth:export users.json --format=json --project acme-prod`. That file leaves out
+   accounts at OIDC and SAML providers. If you have any, write it with
+   [the bridge](../migrate/firebase-bridge/README.md#export-the-users) instead.
 3. Import with the realm, first with `-dry-run`. The report names who has no
    way into the realm, such as people with only a phone number, who
    [sign in at the Auth API](auth-api.md#phone-numbers), and who used a provider
@@ -557,7 +561,7 @@ Dependencies decide the order across products:
 | Firestore indexes | Composite indexes | The Data API reads `firestore.indexes.json` as is ([queries](data-api.md#queries)) | Runs today |
 | Security Rules | Cedar rules, OpenFGA | Translate by hand, replay recorded requests, shadow, canary | Runs today |
 | Cloud Functions, events | Function with a trigger | Dry run from mirrored events, then switch the live side | Runs today |
-| Cloud Functions, HTTP and callable | Function on Knative | Weighted route at the edge | Runs today |
+| Cloud Functions, HTTP and callable | [Public function](functions.md#public-functions) on Knative | A new address for its callers, or a [weighted route](#split-an-http-function) at the edge | Runs today, on a cluster with the edge installed |
 | Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other | Runs today |
 | Pub/Sub | [Topics](functions.md#topics) | Subscribers first, then publishers ([below](#move-a-pubsub-topic)) | Runs today, without ordering keys and message schemas |
 | Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`, the bridge's Storage triggers and download URL rewrite. |
@@ -567,6 +571,41 @@ Dependencies decide the order across products:
 | App Check | App attestation service | Verify both tokens at the edge during the overlap | On the roadmap |
 | Realtime Database | Open decision | Keep it, or model the tree as documents | Not planned yet |
 | Analytics, Crashlytics, Performance | Out of scope | Keep them, or export with OpenTelemetry | Stays |
+
+## Split an HTTP function
+
+An address of your own can lead to the Cloud Function and to the public Flyerbase
+function `checkout` at once, by weight. A [rollout](rollouts.md) moves the weights, and
+gives everything back to Cloud Functions when the function on Flyerbase fails too often.
+
+1. Copy [`split.yaml`](../deploy/gateway/function-split/split.yaml) into the
+   environment's namespace, and change the hosts and names. It needs the edge with
+   [`enableBackend`](edge.md#install-the-edge). At first Cloud Functions gets everything.
+   `https://api.example.com/checkout/orders` reaches either side as `/orders`, with the
+   method, body and token of the caller.
+2. Move the callers to that address, which changes nothing yet for them. An app with
+   callable functions gives the SDK the address in place of a region:
+   `getFunctions(app, 'https://api.example.com')`. Callers of the old
+   `cloudfunctions.net` or `run.app` address stay with Cloud Functions, so installed
+   apps move only with an update.
+3. Set `rollouts.bindRoutes` in the env chart, so that the rollouts service may change
+   the route.
+4. Start the rollout in
+   [`rollout.json`](../deploy/gateway/function-split/rollout.json) with
+   `flyerbase rollout start -f rollout.json` ([rollouts](rollouts.md#api-and-cli)). It goes from 1 to 10 to 50 percent, waits there for your
+   go-ahead, and then moves everything. If more than 1 percent of the answers from
+   Flyerbase are server errors, it sets the weights back to 100 and 0.
+
+To go back later, start a rollout with `stable` and `candidate` exchanged and the check on
+`backend/0`, or set the weights by hand.
+
+- Each request goes to one side by chance, so one caller can meet both. Both have to
+  accept the same tokens and work on the same data ([stages](#the-stages)).
+- The check sees status codes only. Add one on latency or on a number of your own if a
+  wrong answer can come with a 200.
+- The route has no request limits until you give its `BackendTrafficPolicy` some.
+- What is tested is a real Envoy with stand-ins for both sides, not a deployed Cloud
+  Function.
 
 ## Move a Pub/Sub topic
 

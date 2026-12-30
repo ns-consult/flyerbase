@@ -161,6 +161,13 @@ func TestCheckerRefusesRejectedChanges(t *testing.T) {
 	w.handin(alice, "another", "t2", body, pr(3), 9)
 	outcome("another", "pass")
 	w.runner.after = nil
+	// Whoever made it took it back, which is no judgment on the change.
+	w.handin(alice, "hers", "t2", body, pr(3), 10)
+	outcome("hers", "pass")
+	w.write(alice, create("rejections/hers", map[string]any{"problem": "p1", "task": "t2", "handin": "hers", "specHash": sha(body),
+		"takenBack": true, "reason": "its docs are wrong", "createdAt": w.stamp(20)}))
+	w.handin(alice, "hers again", "t2", body, pr(3), 11)
+	outcome("hers again", "pass")
 	w.handin(alice, "fake", "t2", body, pr(2), 11)
 	outcome("fake", "pass")
 	reject("fake")

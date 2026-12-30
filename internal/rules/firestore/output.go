@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
 // Issue severities.
@@ -79,6 +81,9 @@ entity Collection;
 		extra := []string{`"__keys__"?: Set<String>`}
 		for name, ct := range countTypes(et.sizes, et.distinct).Fields {
 			extra = append(extra, cedarString(name)+"?: "+ct.cedarType("  "))
+		}
+		if slices.ContainsFunc(t.looked, func(l *lookup) bool { return l.Type == et }) {
+			extra = append(extra, cedarString(rules.FittedAttr)+"?: Bool")
 		}
 		sort.Strings(extra)
 		fmt.Fprintf(&b, "\n// /%s\n", et.Tmpl)
@@ -169,8 +174,10 @@ entity Collection;
 // translated rules: which entity type a document path is, the wildcards
 // to bind, and which documents to look up. It is paths.json in a ruleset.
 type Manifest struct {
-	Version int        `json:"version"`
-	Source  string     `json:"source"`
+	Version int    `json:"version"`
+	Source  string `json:"source"`
+	// Service is StorageService in a ruleset for files, and else empty.
+	Service string     `json:"service,omitempty"`
 	Types   []TypeInfo `json:"types"`
 	Matches []string   `json:"matches"`
 	// Workloads says that the rules leave Flyerbase workloads everything, so also
@@ -202,6 +209,10 @@ type TypeInfo struct {
 	// Values are the texts the enforcement point works out for the rules
 	// of this type, by name.
 	Values []string `json:"values,omitempty"`
+	// Texts are the paths of the fields that the rules compare with a text. A
+	// time, bytes or a reference there isn't equal to the text that JSON has
+	// for it.
+	Texts [][]string `json:"texts,omitempty"`
 }
 
 // ValueInfo is a value that the rules need and Cedar cannot compute, so the
@@ -214,8 +225,13 @@ type TypeInfo struct {
 // time and duration that Calc works out. Kind "pick" is the encoding of
 // Parts[0][Key], or of Default when the key is absent; "pickKind" is its type
 // name; "pickNum" is that value as a number; "pickIn" is whether it is in List;
-// "enc" is the encoding of Parts[0]. A part that is missing or not a text
-// leaves the value out, so rules that read it fail closed.
+// "enc" is the encoding of Parts[0]; kind "equal" is whether the two Sides
+// are equal in Firestore, whatever they are, and kind "kind" is whether the one
+// in Sides is a "list", a "map" or "other"; kinds "text", "flag" and "number"
+// are the one in Sides if it is that; kind "size" is size() of Parts[0] (a text,
+// a list or a map); kind "keys" is the keys of the map in Parts[0]. A part that
+// is missing or of the wrong kind leaves the value out, so rules that read it
+// fail closed.
 type ValueInfo struct {
 	Name       string       `json:"name"`
 	Kind       string       `json:"kind"`
@@ -225,6 +241,7 @@ type ValueInfo struct {
 	Calc       []CalcStep   `json:"calc,omitempty"`
 	Pat        string       `json:"pat,omitempty"`
 	Trim       bool         `json:"trim,omitempty"`
+	Sides      []Operand    `json:"sides,omitempty"`
 	Key        *LookupPart  `json:"key,omitempty"`
 	List       *LookupPart  `json:"list,omitempty"`
 	Sub        []string     `json:"sub,omitempty"`
@@ -234,12 +251,14 @@ type ValueInfo struct {
 
 func (v *ValueInfo) cedarType() string {
 	switch v.Kind {
-	case "calc", "pickNum":
+	case "calc", "number", "pickNum":
 		return numberType
-	case "match", "pickIn":
+	case "match", "equal", "flag", "pickIn":
 		return "Bool"
-	case "trimSize":
+	case "trimSize", "size":
 		return "Long"
+	case "keys":
+		return "Set<String>"
 	case "date":
 		return "datetime"
 	case "duration":
@@ -330,6 +349,9 @@ func (t *translator) manifest() *Manifest {
 			ti.Values = append(ti.Values, n)
 		}
 		sort.Strings(ti.Values)
+		for _, at := range slices.Sorted(maps.Keys(et.texts)) {
+			ti.Texts = append(ti.Texts, et.texts[at])
+		}
 		m.Types = append(m.Types, ti)
 	}
 	for p := range t.matches {

@@ -32,6 +32,7 @@ const (
 	headerReason         = "Flyerbase-Reason"
 	headerStatus         = "Flyerbase-Status"
 	headerAttempts       = "Flyerbase-Attempts"
+	headerTimeout        = "Flyerbase-Timeout" // the trigger's, if the last attempt took longer
 	headerTrigger        = "Flyerbase-Trigger"
 	headerSourceStream   = "Flyerbase-Source-Stream"
 	headerSourceSequence = "Flyerbase-Source-Sequence"
@@ -75,6 +76,9 @@ type Failure struct {
 	Reason   string
 	Status   int
 	Attempts int
+	// Timeout is the trigger's timeout if the last attempt took longer than
+	// that, and 0 if it didn't.
+	Timeout time.Duration
 	// Resent is when it was sent again, if the function has neither
 	// accepted it nor failed on it since.
 	Resent time.Time
@@ -165,6 +169,19 @@ func (x *Failure) outcome(h nats.Header, at time.Time) {
 	x.At, x.Reason = at, h.Get(headerReason)
 	x.Status, _ = strconv.Atoi(h.Get(headerStatus))
 	x.Attempts, _ = strconv.Atoi(h.Get(headerAttempts))
+	x.Timeout, _ = time.ParseDuration(h.Get(headerTimeout))
+}
+
+// statusTimedOut stands in for the status of an attempt that was cut off
+// because the trigger's timeout was over.
+const statusTimedOut = -1
+
+// setStatus says how the last attempt was answered.
+func (t Trigger) setStatus(h nats.Header, status int) {
+	h.Set(headerStatus, strconv.Itoa(max(status, 0)))
+	if status == statusTimedOut {
+		h.Set(headerTimeout, t.Timeout.String())
+	}
 }
 
 // apply takes in a later message about the failure. The order of a request and

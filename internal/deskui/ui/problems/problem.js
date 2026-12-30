@@ -112,7 +112,7 @@ function shared(id) {
 // which only its author sees when it failed.
 const outcomes = { "gave-up": "given back", expired: "ran out of time", revoked: "taken back" };
 function howEnded(a) {
-  if (a.rejected) return a.rejected.broke ? ["broke something", "expired"] : a.rejected.conflictsWith ? ["stopped merging", "expired"] : a.rejected.commit ? ["reverted", "rejected"] : ["turned down", "rejected"];
+  if (a.rejected) return a.rejected.broke ? ["broke something", "expired"] : a.rejected.conflictsWith ? ["stopped merging", "expired"] : a.rejected.commit ? ["reverted", "rejected"] : a.rejected.takenBack ? ["taken back", "rejected"] : ["turned down", "rejected"];
   if (a.verified) return ["verified", "verified"];
   if (a.outcome === "done") return a.verdict === "fail" ? ["failed its check", "failed"] : ["handed in", "handed-in"];
   return [silent(a) ? "went quiet" : outcomes[a.outcome] || a.outcome, a.outcome];
@@ -337,6 +337,7 @@ function reopened(m, title, t, by) {
   if (no && no.broke) return `The work on ${title} broke something on the branch, so it is open again`;
   if (no && no.conflictsWith) return `The change for ${title} no longer merges, so it is open again`;
   if (no && no.commit) return `The work on ${title} was reverted, so it is open again`;
+  if (no && no.takenBack) return `${by} took back the change for ${title}, so it is open again`;
   if (no && no.opinion) return `Two agents turned down the hand-in for ${title}, so it is open again`;
   if (m.by.holder === "checker") return `The work on ${title} no longer counts, so it is open again`;
   return no ? `${by} turned down the hand-in for ${title}, so it is open again` : `${by} put ${title} back on the board`;
@@ -543,6 +544,7 @@ function attemptRow(a, n, t) {
     changeId(a.patch) ? changeLink(a.patch, "", "try") : a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
     no ? el("span", { text: no.broke ? `It passed its own tests, and then broke others on the branch ${ago(no.at)}: ${no.broke.join(", ")}. ${no.reason || ""}` : no.conflictsWith ? `It passed its tests, and then stopped merging ${ago(no.at)}. ${no.reason}${a.handin === t.startsFrom ? " Whoever takes the task next starts from it." : ""}`
       : no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
+      : no.takenBack ? `It passed its tests, but ${who(a)} took it back ${ago(no.at)}: "${no.reason}"`
       : `It passed its tests, but ${no.opinion ? "two agents" : personName(no.by)} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
     (a.readings || []).map((r) => readingRow(r, who)),
     canRefuse(t, a) ? refuseBox(t, a) : null);

@@ -5,13 +5,16 @@
 package edgelimits
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -38,9 +41,16 @@ const (
 
 type object = map[string]any
 
+// setup is what a test changes in the translated configuration.
+type setup struct {
+	to      map[string]string // where a cluster leads, if not to the test's one backend
+	weights map[string]int    // of the clusters that share a route
+	admin   string            // the address of Envoy's own pages, if there are to be any
+}
+
 // envoy starts Envoy with the translated configuration in EDGE_XDS, every
 // cluster of it leading to backend, and returns its address.
-func envoy(t *testing.T, backend string) string {
+func envoy(t *testing.T, backend string, s setup) string {
 	t.Helper()
 	bin, xds := os.Getenv("ENVOY"), os.Getenv("EDGE_XDS")
 	if bin == "" || xds == "" {
@@ -60,15 +70,29 @@ func envoy(t *testing.T, backend string) string {
 	routes := map[string]any{}
 	clusters := []any{}
 	seen := map[string]bool{}
-	bhost, bport, _ := net.SplitHostPort(backend)
-	to := object{"socketAddress": object{"address": bhost, "portValue": atoi(t, bport)}}
 	cluster := func(name string) {
 		if name == "" || seen[name] {
 			return
 		}
 		seen[name] = true
+		addr := backend
+		if s.to[name] != "" {
+			addr = s.to[name]
+		}
+		bhost, bport, _ := net.SplitHostPort(addr)
+		endpoint := object{"address": object{"socketAddress": object{"address": bhost, "portValue": atoi(t, bport)}}}
+		// The name that the real cluster looks up, which autoHostRewrite takes.
+		walk(dump.XDS, func(o object) {
+			if la, ok := o["loadAssignment"].(object); ok && o["name"] == name {
+				walk(la, func(o object) {
+					if sa, ok := o["socketAddress"].(object); ok {
+						endpoint["hostname"] = sa["address"]
+					}
+				})
+			}
+		})
 		clusters = append(clusters, object{"name": name, "type": "STATIC", "loadAssignment": object{"clusterName": name,
-			"endpoints": []any{object{"lbEndpoints": []any{object{"endpoint": object{"address": to}}}}}}})
+			"endpoints": []any{object{"lbEndpoints": []any{object{"endpoint": endpoint}}}}}})
 	}
 	walk(dump.XDS, func(o object) {
 		if rc, ok := o["routeConfig"].(object); ok {
@@ -81,6 +105,21 @@ func envoy(t *testing.T, backend string) string {
 		}
 		if c, ok := o["cluster"].(string); ok {
 			cluster(c)
+		}
+		if w, ok := o["weightedClusters"].(object); ok {
+			kept := []any{}
+			for _, c := range w["clusters"].([]any) {
+				c := c.(object)
+				name := c["name"].(string)
+				cluster(name)
+				if n, ok := s.weights[name]; ok {
+					c["weight"] = n
+				}
+				if c["weight"] != 0 {
+					kept = append(kept, c)
+				}
+			}
+			w["clusters"] = kept
 		}
 	})
 	if listener == nil || len(routes) == 0 {
@@ -97,7 +136,12 @@ func envoy(t *testing.T, backend string) string {
 			delete(o, "rds")
 		}
 	})
-	conf, err := json.Marshal(object{"staticResources": object{"listeners": []any{listener}, "clusters": clusters}})
+	all := object{"staticResources": object{"listeners": []any{listener}, "clusters": clusters}}
+	if s.admin != "" {
+		ahost, aport, _ := net.SplitHostPort(s.admin)
+		all["admin"] = object{"address": object{"socketAddress": object{"address": ahost, "portValue": atoi(t, aport)}}}
+	}
+	conf, err := json.Marshal(all)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +262,15 @@ func (c caller) flood(t *testing.T, stop <-chan struct{}) (ok, refused *atomic.I
 	return ok, refused, wg.Wait
 }
 
-func TestOneClientCannotUseUpARoute(t *testing.T) {
+// edge starts Envoy in front of a backend that has the Auth API's keys and
+// gives every other request to handler. It returns a function that makes a
+// caller at an address, with a token if sub isn't empty.
+func edge(t *testing.T, handler http.HandlerFunc) func(ip, path, sub string) caller {
+	return edgeWith(t, handler, setup{})
+}
+
+func edgeWith(t *testing.T, handler http.HandlerFunc, s setup) func(ip, path, sub string) caller {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -226,16 +278,18 @@ func TestOneClientCannotUseUpARoute(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/jwks.json") {
 			_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: key.Public(), KeyID: "k", Algorithm: "ES256", Use: "sig"}}})
+			return
 		}
+		handler(w, r)
 	}))
-	defer backend.Close()
-	addr := envoy(t, backend.Listener.Addr().String())
+	t.Cleanup(backend.Close)
+	addr := envoy(t, backend.Listener.Addr().String(), s)
 
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: key, KeyID: "k"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	from := func(ip, path, sub string) caller {
+	return func(ip, path, sub string) caller {
 		d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(ip)}}
 		c := caller{url: "http://" + addr + path, header: http.Header{},
 			c: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DialContext: d.DialContext, MaxIdleConnsPerHost: 32}}}
@@ -249,6 +303,10 @@ func TestOneClientCannotUseUpARoute(t *testing.T) {
 		}
 		return c
 	}
+}
+
+func TestOneClientCannotUseUpARoute(t *testing.T) {
+	from := edge(t, func(http.ResponseWriter, *http.Request) {})
 
 	for _, tc := range []struct {
 		name            string
@@ -270,6 +328,9 @@ func TestOneClientCannotUseUpARoute(t *testing.T) {
 			}()}},
 		{"sign-in from an address", from("127.0.0.6", "/auth/v1/token", ""), 20,
 			[]caller{from("127.0.0.7", "/auth/v1/token", "")}, nil},
+		{"a public function with limits of its own", from("127.0.0.8", "/functions/export", ""), 5,
+			// The same address at another function, and a caller at this one.
+			[]caller{from("127.0.0.8", "/functions/hello", ""), from("127.0.0.8", "/functions/export", "calm")}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stop := make(chan struct{})
@@ -340,5 +401,95 @@ func TestOneClientCannotUseUpARoute(t *testing.T) {
 	}
 	if over.Load() == 0 {
 		t.Error("twelve addresses were never refused")
+	}
+}
+
+// A public Function gets the request as it was sent, but for the start of the
+// path. The routes are those of internal/functions/testdata/public.
+func TestPublicFunction(t *testing.T) {
+	type request struct {
+		method, uri, host string
+		header            http.Header
+		size              int64
+		sum               [32]byte
+	}
+	var last request
+	calls := 0
+	from := edge(t, func(w http.ResponseWriter, r *http.Request) {
+		h := sha256.New()
+		n, _ := io.Copy(h, r.Body)
+		last, calls = request{r.Method, r.RequestURI, r.Host, r.Header, n, [32]byte(h.Sum(nil))}, calls+1
+		w.Header().Set("X-From", "the function")
+		w.WriteHeader(http.StatusTeapot)
+	})
+	send := func(c caller, method string, body []byte) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(method, c.url, bytes.NewReader(body))
+		req.Host = host
+		for k, v := range c.header {
+			req.Header[k] = v
+		}
+		res, err := c.c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res
+	}
+
+	// A form with a file of 40 MB, and a query that must stay as it is.
+	var form bytes.Buffer
+	mw := multipart.NewWriter(&form)
+	part, err := mw.CreateFormFile("file", "video.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.CopyN(part, rand.Reader, 40<<20)
+	_ = mw.Close()
+	c := from("127.0.0.2", "/functions/hello/a%20b/c?d=e%2Ff&d=g", "alice")
+	c.header.Set("Content-Type", mw.FormDataContentType())
+	c.header.Set("X-Jwt-Payload", "made up")
+	c.header.Set("X-Custom", "kept")
+	res := send(c, http.MethodPut, form.Bytes())
+	if res.StatusCode != http.StatusTeapot || res.Header.Get("X-From") != "the function" {
+		t.Errorf("answer: %d %v", res.StatusCode, res.Header)
+	}
+	if last.method != http.MethodPut || last.uri != "/a%20b/c?d=e%2Ff&d=g" || last.host != "hello.fb-demo-dev.svc.cluster.local" {
+		t.Errorf("the function got %s %s for %s", last.method, last.uri, last.host)
+	}
+	if last.size != int64(form.Len()) || last.sum != sha256.Sum256(form.Bytes()) {
+		t.Errorf("the function got a body of %d bytes, not the %d that were sent", last.size, form.Len())
+	}
+	for k, want := range map[string]string{
+		"Authorization": c.header.Get("Authorization"), "Content-Type": mw.FormDataContentType(), "X-Custom": "kept", "X-Jwt-Payload": "",
+		"X-Flyerbase-Caller": "alice", "X-Forwarded-Host": host, "X-Forwarded-Prefix": "/functions/hello",
+	} {
+		if got := last.header.Get(k); got != want {
+			t.Errorf("%s: %q, want %q", k, got, want)
+		}
+	}
+
+	for path, want := range map[string]string{"/functions/hello": "/", "/functions/hello/": "/", "/functions/hello?a=b": "/?a=b"} {
+		if send(from("127.0.0.2", path, ""), http.MethodPost, nil); last.uri != want {
+			t.Errorf("%s reached the function as %s, want %s", path, last.uri, want)
+		}
+	}
+	if last.header.Get("X-Flyerbase-Caller") != "" {
+		t.Error("a request without a token has a caller")
+	}
+
+	before := calls
+	bad := from("127.0.0.2", "/functions/hello", "")
+	bad.header.Set("Authorization", "Bearer not.a.token")
+	if res := send(bad, http.MethodGet, nil); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("a bad token got %d, want 401", res.StatusCode)
+	}
+	for _, path := range []string{"/functions/hello2", "/functions/", "/functions/other"} {
+		if res := send(from("127.0.0.2", path, ""), http.MethodGet, nil); res.StatusCode != http.StatusNotFound {
+			t.Errorf("%s got %d, want 404", path, res.StatusCode)
+		}
+	}
+	if calls != before {
+		t.Errorf("%d requests reached a function that shouldn't have", calls-before)
 	}
 }

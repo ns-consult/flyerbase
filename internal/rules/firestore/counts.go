@@ -2,13 +2,14 @@ package firestore
 
 import (
 	"encoding/base64"
-	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/ns-consult/flyerbase/internal/query"
+	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
 // Cedar can't count, so the enforcement point does it: the
@@ -58,6 +59,25 @@ func sizeOfValue(v any) (int, bool) {
 		return len(v), true
 	}
 	return 0, false
+}
+
+// keysOfValue is the keys of a map, sorted, including those whose value is
+// null. It is false for anything that isn't a map.
+func keysOfValue(v any) ([]any, bool) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	names := make([]string, 0, len(m))
+	for k := range m {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	out := make([]any, len(names))
+	for i, k := range names {
+		out[i] = k
+	}
+	return out, true
 }
 
 // fieldTypes are a document's types by top-level field, and then by the path
@@ -159,7 +179,7 @@ func withType(v any, t string) (any, bool) {
 		return typedText{"reference", s}, isText
 	case "double":
 		if f, ok := query.ParseDouble(v); ok {
-			return f, !math.IsNaN(f)
+			return rules.Double(f), true
 		}
 		return v, !isText
 	case "geopoint":

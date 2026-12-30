@@ -33,7 +33,7 @@ release that holds the fix and nothing that breaks an install
 ([docs/compatibility.md](docs/compatibility.md)). Older releases get none. Until the
 first release is out, fixes land on `main` only.
 
-One person maintains Flyerbase, so we promise no time to a fix. The worst come first:
+[One person](docs/support.md) maintains Flyerbase, so we promise no time to a fix. The worst come first:
 what lets somebody read or change another's data, or take over an account, goes before
 everything else.
 

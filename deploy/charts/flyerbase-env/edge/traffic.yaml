@@ -170,8 +170,10 @@ spec:
     retryOn:
       triggers: [connect-failure, refused-stream, reset]
 ---
-# Hosting: static files from memory, and function rewrites, which may take
-# as long as a Function request.
+# Hosting: static files from memory, and function rewrites. A Function's own
+# timeout ends its requests (docs/functions.md#timeouts), so this is only the
+# longest that one may have. Envoy also cuts off a request on which nothing
+# moves for 5 minutes, unless told otherwise.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
 metadata:
@@ -194,7 +196,8 @@ spec:
         - limit: {requests: 1000, unit: Second} # everyone
   timeout:
     http:
-      requestTimeout: 60s
+      requestTimeout: 10m
+      streamIdleTimeout: 10m
   retry:
     numRetries: 2
     retryOn:

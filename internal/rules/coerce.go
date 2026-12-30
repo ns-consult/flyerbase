@@ -129,6 +129,57 @@ func toRecord(shape resolved.RecordType, m map[string]any, refs *[]types.EntityU
 	return types.NewRecord(out), nil
 }
 
+// FittedAttr in the schema of an entity type says that its documents have no
+// schema, as with rules imported from Firestore: a loaded value of another type
+// than the policies expect is no error. No entity has the attribute.
+const FittedAttr = "__fitted__"
+
+// fitted is attrs without the values that don't fit shape, if it has
+// FittedAttr. __keys__ then has the names of them all, so that the policies can
+// tell a value that is left out from one that isn't there.
+func fitted(shape resolved.RecordType, attrs map[string]any) map[string]any {
+	if _, ok := shape[FittedAttr]; !ok {
+		return attrs
+	}
+	out := make(map[string]any, len(attrs)+1)
+	keys := make([]any, 0, len(attrs))
+	for name, v := range attrs {
+		keys = append(keys, name)
+		if attr, ok := shape[types.String(name)]; ok && v != nil {
+			if v, ok := fittedValue(attr.Type, v); ok {
+				out[name] = v
+			}
+		}
+	}
+	out["__keys__"] = keys
+	return out
+}
+
+// fittedValue is v as fitted keeps it, false if it doesn't fit t. In a map only
+// what doesn't fit is left out.
+func fittedValue(t resolved.IsType, v any) (any, bool) {
+	rec, ok := t.(resolved.RecordType)
+	m, isMap := v.(map[string]any)
+	if !ok || !isMap || isNumber(rec) || isParts(rec) {
+		var refs []types.EntityUID
+		_, err := toValue(t, v, &refs)
+		return v, err == nil
+	}
+	out := make(map[string]any, len(m))
+	for name, attr := range rec {
+		if e, there := m[string(name)]; there && e != nil {
+			if e, ok := fittedValue(attr.Type, e); ok {
+				out[string(name)] = e
+				continue
+			}
+		}
+		if !attr.Optional {
+			return nil, false
+		}
+	}
+	return out, true
+}
+
 // toUID accepts "id", {"type": T, "id": "id"} or {"id": "id"}.
 func toUID(et types.EntityType, v any) (types.EntityUID, error) {
 	switch x := v.(type) {

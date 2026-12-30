@@ -40,19 +40,27 @@ func TestSignInKeepsWhatTheProviderSays(t *testing.T) {
 	if updates() != 0 {
 		t.Fatal("a first sign-in took more than one event")
 	}
-	// Later ones take nothing back and write nothing.
+	// Later ones that say less take nothing back and write nothing.
 	in("ana", claims("ana@example.com", false, ""))
-	in("ana", claims("other@example.com", true, "Somebody"))
+	in("ana", claims("ANA@example.com", true, "Ana Ruiz"))
 	in("ana", nil)
 	is(ana, "ana@example.com", true, "Ana Ruiz")
 	if updates() != 0 {
 		t.Fatal("a sign-in that said nothing new was written")
 	}
 
-	// An address that is confirmed later, and only that very address.
+	// What changed at the provider changes here. A new address is only theirs
+	// if the provider says so of that one.
+	in("ana", claims("ana@new.example", true, "Ana Ruiz Gil"))
+	is(ana, "ana@new.example", true, "Ana Ruiz Gil")
+	in("ana", claims("ana@third.example", false, "Ana Ruiz Gil"))
+	is(ana, "ana@third.example", false, "Ana Ruiz Gil")
+	if updates() != 2 {
+		t.Fatalf("two changes took %d events", updates())
+	}
+
+	// An address that is confirmed later.
 	bo := in("bo", claims("bo@example.com", false, ""))
-	is(bo, "bo@example.com", false, "")
-	in("bo", claims("bo@elsewhere.example", true, ""))
 	is(bo, "bo@example.com", false, "")
 	in("bo", claims("Bo@Example.com", true, "Bo"))
 	is(bo, "bo@example.com", true, "Bo")
@@ -82,4 +90,51 @@ func TestSignInKeepsWhatTheProviderSays(t *testing.T) {
 	}
 	e.signIn(403, e.idp.token(t, "fay", "flyerbase-app", claims("fay@example.com", true, "Fay")))
 	is(fay, "fay@example.com", false, "")
+}
+
+// Only the account at a provider that an address or a name came from changes
+// it, not another one of the same person. What an import brought stays until
+// a provider has said the same.
+func TestOnlyWhereItCameFromChangesTheProfile(t *testing.T) {
+	e := setup(t)
+	by := event.Origin{Source: "//t", AuthType: event.AuthSystem}
+	is := func(uid, email string, verified bool, name string) {
+		t.Helper()
+		u, err := e.svc.Dir.Get(t.Context(), uid)
+		if err != nil || u.Email != email || u.EmailVerified != verified || u.DisplayName != name {
+			t.Fatalf("have %q %v %q (%v), want %q %v %q", u.Email, u.EmailVerified, u.DisplayName, err, email, verified, name)
+		}
+	}
+	claims := func(email string, verified bool, name string) map[string]any {
+		return map[string]any{"email": email, "email_verified": verified, "name": name}
+	}
+	in := func(sub string, c map[string]any) *auth.Token {
+		t.Helper()
+		return e.signIn(200, e.idp.token(t, sub, "flyerbase-app", c))
+	}
+
+	// The first account knows no name, so that comes from the second.
+	gus := in("gus", claims("gus@example.com", true, ""))
+	e.call("/v1/accounts:link", 200, nil, gus.AccessToken, `{"idToken":"`+e.idp.token(t, "gus-work", "flyerbase-app", claims("gus@work.example", true, "Gus"))+`"}`)
+	is(gus.UID, "gus@example.com", true, "Gus")
+	in("gus-work", claims("gus@other.example", true, "Gus W."))
+	is(gus.UID, "gus@example.com", true, "Gus W.")
+	in("gus", claims("gus@home.example", true, "Augustus"))
+	is(gus.UID, "gus@home.example", true, "Gus W.")
+
+	// An import, whose name isn't the provider's.
+	iss := in("hal-first", nil)
+	first, err := e.svc.Dir.Get(t.Context(), iss.UID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Dir.Import(t.Context(), []auth.ImportUser{{UID: "hal", Email: "hal@example.com", EmailVerified: true, DisplayName: "Captain Hal",
+		Providers: []auth.ProviderLink{{Issuer: first.Providers[0].Issuer, Subject: "hal"}}}}, false, nil, by); err != nil {
+		t.Fatal(err)
+	}
+	in("hal", claims("hal@old.example", true, "Hal"))
+	is("hal", "hal@example.com", true, "Captain Hal")
+	in("hal", claims("hal@example.com", true, "Hal")) // now it is known whose address it is
+	in("hal", claims("hal@new.example", true, "Hal"))
+	is("hal", "hal@new.example", true, "Captain Hal")
 }
