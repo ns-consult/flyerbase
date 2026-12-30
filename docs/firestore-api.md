@@ -252,13 +252,31 @@ after one sync from each of the other targets, not their next heartbeat.
 
 ## SDK suites
 
-CI runs four suites of the Firebase SDKs, unchanged, against
-`flyerbase-emulator -firestore` ([test/firebase-sdks](../test/firebase-sdks/README.md)):
-`firebase-admin` and the Node client over gRPC, `firestore/lite` over REST,
-and the browser SDK in Chromium over WebChannel, both streaming and long
-polling. CI also runs them through three replicas behind Envoy, set up as
-the gateway routes them, and kills one replica mid-run
-([`replicas.sh`](../test/firebase-sdks/replicas.sh)).
+Four suites run the Firebase SDKs, unchanged
+([test/firebase-sdks](../test/firebase-sdks/README.md)), in four setups:
+
+| Suite | SDK and protocol | Emulator | Replicas | Tokens | Cluster |
+| --- | --- | --- | --- | --- | --- |
+| `admin` | `firebase-admin`, gRPC | yes | yes | yes | yes |
+| `client` | `firebase/firestore` in Node, gRPC | yes | yes | yes | yes |
+| `lite` | `firebase/firestore/lite`, REST | yes | yes | yes | yes |
+| `browser` | `firebase/firestore` in Chromium, WebChannel (streaming and long polling) | yes | yes | yes | yes |
+| `server`, `tokens` | tokens that end during the run, or are missing or bad | no | no | yes | `tokens` |
+| `cluster` | `firebase-admin` while replicas go away | no | no | no | yes |
+| Conformance ([below](#compatibility)) | `firebase/firestore` in Node and Chromium, and lite | yes | no | no | no |
+| Android and Apple | gRPC | yes | no | no | no |
+
+- **Emulator**: `flyerbase-emulator -firestore`, on every pull request.
+- **Replicas**: three replicas behind Envoy, one of them killed during the run, with the
+  emulator behind them, on every pull request
+  ([`replicas.sh`](../test/firebase-sdks/replicas.sh)).
+- **Tokens**: the services without `-emulator`, over TLS, with tokens that the Auth API
+  issues, on every pull request ([`server.sh`](../test/firebase-sdks/server.sh)).
+- **Cluster**: an env from the chart, through the gateway, with verified tokens, three
+  replicas of the endpoint and a replicated log
+  ([`cluster.sh`](../test/firebase-sdks/cluster.sh)). It runs when the endpoint or its
+  way to it changes, and every night: once while a replica is deleted, and once with a
+  projection that lags behind the log.
 
 The [Android](../test/firebase-android/README.md) and
 [Apple](../test/firebase-apple/README.md) SDKs, also unchanged, run a smoke

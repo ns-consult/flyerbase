@@ -1,16 +1,14 @@
 // firebase/firestore/lite (REST over fetch) against the compat endpoint.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { initializeApp } from "firebase/app";
+import * as sdk from "firebase/firestore/lite";
 import {
-  getFirestore, connectFirestoreEmulator, doc, collection, setDoc, getDoc, updateDoc, query, where, orderBy,
+  doc, collection, setDoc, getDoc, updateDoc, query, where, orderBy,
   getDocs, runTransaction, writeBatch, increment, getCount, Timestamp, terminate,
 } from "firebase/firestore/lite";
+import { clientFirestore } from "./client-app.mjs";
 
-const [host, port] = (process.env.FIRESTORE_REST_HOST ?? "127.0.0.1:8092").split(":");
-const app = initializeApp({ projectId: "demo", apiKey: "x" }, "lite-" + Date.now());
-const db = getFirestore(app);
-connectFirestoreEmulator(db, host, Number(port), { mockUserToken: { user_id: "alice", sub: "alice" } });
+const db = clientFirestore(sdk, "lite-" + Date.now(), process.env.FIRESTORE_REST_HOST ?? "127.0.0.1:8092");
 const run = Date.now().toString(36);
 after(() => terminate(db));
 

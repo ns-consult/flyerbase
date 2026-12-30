@@ -463,8 +463,8 @@ jobs:
           for _ in $(seq 60); do nc -z 127.0.0.1 8091 && nc -z 127.0.0.1 8092 && exit 0; sleep 1; done
           cat /tmp/emulator.log; exit 1
       - run: npm test
-      # The Admin SDK as a server in production: no -emulator, TLS, and tokens
-      # that are verified.
+      # The SDKs as in production: no -emulator, TLS, and tokens that are
+      # verified. firebase-cluster.yml has the gateway and replicas too.
       - run: |
           PGPASSWORD=pg createdb -h localhost -U postgres server
           ./server.sh 'postgres://postgres:pg@localhost:5432/server?sslmode=disable'
