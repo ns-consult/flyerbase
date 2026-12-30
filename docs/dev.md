@@ -32,6 +32,9 @@ export KUBECONFIG=$PWD/.dev/kubeconfig PATH=$PWD/.dev/bin:$PATH
 kubectl get pods -A
 ```
 
+[What an install runs, and which versions](versions.md) says what else than these you may run,
+and how they are kept current.
+
 `make dev-up` is safe to re-run. It reuses an existing cluster and upgrades
 what is installed.
 
