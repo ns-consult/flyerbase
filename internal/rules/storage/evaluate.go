@@ -22,6 +22,37 @@ type Request struct {
 	// Auth is request.auth: nil for a visitor, and else a map with uid and token.
 	Auth any
 	Time time.Time
+	// Stored is resource, the file that has the name, and Incoming is request.resource,
+	// the one that is to have it. Each is nil where there is none, and for a listing.
+	Stored, Incoming *File
+}
+
+// File is what the conditions can ask of a file. Two that are alike are still two: Firebase
+// also compares what isn't here, such as when they were made.
+type File struct {
+	Size              int64
+	ContentType, Name string
+}
+
+// field is a field of a file, or false for one that isn't known here.
+func (f *File) field(name string) (any, bool) {
+	switch name {
+	case "size":
+		return json.Number(strconv.FormatInt(f.Size, 10)), true
+	case "contentType":
+		return f.ContentType, true
+	case "name":
+		return f.Name, true
+	}
+	return nil, false
+}
+
+// orNull is the file as a value.
+func (f *File) orNull() any {
+	if f == nil {
+		return nil
+	}
+	return f
 }
 
 // errNoValue is what Firebase calls an error: something is missing or of another kind.
@@ -107,6 +138,10 @@ func (e *evaluation) value(n *node, f *frame) (any, error) {
 		return e.req.Auth, nil
 	case "time":
 		return e.req.Time, nil
+	case opStored:
+		return e.req.Stored.orNull(), nil
+	case opIncoming:
+		return e.req.Incoming.orNull(), nil
 	case "name":
 		return e.part(n.N)
 	case "arg":
@@ -129,9 +164,15 @@ func (e *evaluation) value(n *node, f *frame) (any, error) {
 	case "list":
 		return xs, nil
 	case "member":
-		m, _ := xs[0].(map[string]any)
-		if v, ok := m[n.Text]; ok {
-			return v, nil
+		switch of := xs[0].(type) {
+		case map[string]any:
+			if v, ok := of[n.Text]; ok {
+				return v, nil
+			}
+		case *File:
+			if v, ok := of.field(n.Text); ok {
+				return v, nil
+			}
 		}
 	case "date":
 		return date(xs)
@@ -276,6 +317,9 @@ func same(a, b any) bool {
 	case time.Time:
 		b, ok := b.(time.Time)
 		return ok && a.Equal(b)
+	case *File:
+		b, ok := b.(*File)
+		return ok && a == b
 	case pathValue:
 		b, ok := b.(pathValue)
 		return ok && slices.Equal(a, b)
