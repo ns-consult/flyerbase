@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -31,6 +32,9 @@ type MailConfig struct {
 	// for the link and how long it is good.
 	Subject string `json:"subject,omitempty"`
 	Text    string `json:"text,omitempty"`
+	// ResetSubject and ResetText are the same for a new password.
+	ResetSubject string `json:"resetSubject,omitempty"`
+	ResetText    string `json:"resetText,omitempty"`
 }
 
 // SMTPConfig is the mail server that the operator brings.
@@ -44,8 +48,8 @@ type SMTPConfig struct {
 	From         string `json:"from"` // "App <noreply@app.example>"
 }
 
-// LinkMail is the body that the hook gets. The link signs in whoever opens
-// it, so the hook must send it to Email and nowhere else.
+// LinkMail is the body that the hook gets. Kind is signIn or resetPassword.
+// The link lets in whoever opens it, so the hook must send it to Email and nowhere else.
 type LinkMail struct {
 	Kind      string    `json:"kind"`
 	Email     string    `json:"email"`
@@ -56,6 +60,9 @@ type LinkMail struct {
 const (
 	defaultLinkSubject = "Your sign-in link"
 	defaultLinkText    = "Open this link to sign in. It works once, for {minutes} minutes:\n\n{link}\n\nIf you didn't ask for it, you can ignore this mail.\n"
+
+	defaultResetSubject = "Set a new password"
+	defaultResetText    = "Open this link to set a new password. It works once, for {minutes} minutes:\n\n{link}\n\nIf you didn't ask for it, you can ignore this mail. Your password stays as it is.\n"
 
 	// mailTimeout bounds one try to hand a mail over.
 	mailTimeout = 15 * time.Second
@@ -69,15 +76,17 @@ func (c *MailConfig) check() error {
 		if u, err := url.Parse(c.Hook); err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
 			return fmt.Errorf("mail: hook %q is not an http(s) URL", c.Hook)
 		}
-		if c.Subject != "" || c.Text != "" {
-			return errors.New("mail: the hook writes the mail, so subject and text count for nothing")
+		if c.Subject != "" || c.Text != "" || c.ResetSubject != "" || c.ResetText != "" {
+			return errors.New("mail: the hook writes the mail, so subjects and texts count for nothing")
 		}
 		return nil
 	}
-	if c.Text != "" && !strings.Contains(c.Text, "{link}") {
-		return errors.New("mail: text has no {link}")
+	for _, t := range []string{c.Text, c.ResetText} {
+		if t != "" && !strings.Contains(t, "{link}") {
+			return errors.New("mail: a text has no {link}")
+		}
 	}
-	if strings.ContainsAny(c.Subject, "\r\n") {
+	if strings.ContainsAny(c.Subject+c.ResetSubject, "\r\n") {
 		return errors.New("mail: subject has a line break")
 	}
 	s := c.SMTP
@@ -218,12 +227,9 @@ func (m *Mailer) smtp(ctx context.Context, l LinkMail) error {
 }
 
 func (m *Mailer) message(l LinkMail) []byte {
-	subj, text := m.c.Subject, m.c.Text
-	if subj == "" {
-		subj = defaultLinkSubject
-	}
-	if text == "" {
-		text = defaultLinkText
+	subj, text := cmp.Or(m.c.Subject, defaultLinkSubject), cmp.Or(m.c.Text, defaultLinkText)
+	if l.Kind == kindReset {
+		subj, text = cmp.Or(m.c.ResetSubject, defaultResetSubject), cmp.Or(m.c.ResetText, defaultResetText)
 	}
 	minutes := max(int(time.Until(l.ExpiresAt).Round(time.Minute).Minutes()), 1)
 	fill := strings.NewReplacer("{link}", l.Link, "{minutes}", fmt.Sprint(minutes))
