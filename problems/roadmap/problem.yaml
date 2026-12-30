@@ -91,6 +91,7 @@ spec:
     - several-sites-in-one-firebase-json
     - send-your-site-compressed
     - play-a-part-of-a-file
+    - keep-wrong-answers-out-of-a-cdn
   - name: go-apps
     title: Build your app in Go
     tasks:
@@ -121,6 +122,8 @@ spec:
     - let-agents-count-documents
     - try-your-task-queues-on-your-computer
     - start-your-functions-triggers-on-your-computer
+    - see-how-far-one-change-got
+    - check-that-a-function-posts-only-once
   - name: from-firebase
     title: Move over from Firebase without surprises
     tasks:
@@ -143,6 +146,7 @@ spec:
     - run-a-firebase-function-when-a-file-changes
     - use-files-with-the-emulator
     - name-the-parts-of-a-files-path-in-rules
+    - let-people-in-from-a-firebase-tenant
   - name: rules-as-in-firestore
     title: Prove that your Firestore rules still decide the same
     description: >-
