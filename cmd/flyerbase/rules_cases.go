@@ -196,11 +196,15 @@ func asFirestoreWrite(v any) (dataapi.FirestoreWrite, error) {
 		}
 	}
 	// Without the first condition a write under an empty name would be one.
-	if w.Path, ok = o[w.Op].(string); w.Op == "" || !ok || !onlyHas(o, w.Op, "data") {
-		return w, errors.New("a write has one of create, set, update and delete with a document's path, and data")
+	if w.Path, ok = o[w.Op].(string); w.Op == "" || !ok || !onlyHas(o, w.Op, "data", "serverTimestamps") {
+		return w, errors.New("a write has one of create, set, update and delete with a document's path, data, and perhaps serverTimestamps")
 	}
 	data, there := o["data"]
+	times, isTimes := o["serverTimestamps"]
 	if w.Op == "delete" {
+		if isTimes {
+			return w, errors.New("a delete has no serverTimestamps")
+		}
 		if there {
 			return w, errors.New("a delete has no data")
 		}
@@ -209,7 +213,23 @@ func asFirestoreWrite(v any) (dataapi.FirestoreWrite, error) {
 	if w.Data, ok = data.(map[string]any); !ok {
 		return w, fmt.Errorf("the data of a write with %s has to be an object", w.Op)
 	}
-	if w.Op == "update" && len(w.Data) == 0 {
+	if isTimes {
+		list, ok := times.([]any)
+		if !ok {
+			return w, errors.New("serverTimestamps has to be a list of names of fields")
+		}
+		for _, v := range list {
+			name, _ := v.(string)
+			if name == "" {
+				return w, errors.New("serverTimestamps has to be a list of names of fields")
+			}
+			if _, both := w.Data[name]; both || slices.Contains(w.ServerTimestamps, name) {
+				return w, fmt.Errorf("the field %.100q is there twice, in data or serverTimestamps", name)
+			}
+			w.ServerTimestamps = append(w.ServerTimestamps, name)
+		}
+	}
+	if w.Op == "update" && len(w.Data)+len(w.ServerTimestamps) == 0 {
 		return w, errors.New("an update names at least one field")
 	}
 	return w, exactNumbers(w.Data)
