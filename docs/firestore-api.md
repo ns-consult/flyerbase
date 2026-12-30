@@ -212,6 +212,12 @@ A document may have 1 MiB, as in Firestore and counted the same way, and a
 larger one gets `invalid-argument`. The NATS server must take messages of 8 MiB
 for that ([data-api.md](data-api.md#sizes)).
 
+A request may have 18 MiB, as in
+[Firestore](https://firebase.google.com/docs/firestore/quotas), over every
+protocol. A larger one gets `invalid-argument` with Firestore's message, and
+nothing of it is saved. Over 64 MiB, gRPC doesn't read a request any more and
+answers `resource-exhausted`.
+
 More differences stay. The four tests that fail are about the first three:
 
 - An endpoint has one database (above), so documents can't be kept apart
@@ -222,6 +228,10 @@ More differences stay. The four tests that fail are about the first three:
   gets `invalid-argument`. An index holds only the start of such a value, so it
   couldn't answer the range. `==`, `in` and `orderBy` work on them, and vectors
   order as in Firestore.
+- A commit has at most 500 writes, and a transaction reads at most 500
+  documents. Firestore used to have the first limit and took it away. What is
+  above gets `invalid-argument`. The Admin SDKs' `BulkWriter` and
+  `recursiveDelete` send smaller ones by themselves.
 - A listener holds at most 10,000 documents (`-max-documents` of the realtime
   gateway, `realtime.maxDocuments` in the chart) and, when it is read, 64 MiB of
   them. Firestore has no such cap. A query that matches more never gives fewer

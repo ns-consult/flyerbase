@@ -91,6 +91,19 @@ async function main() {
   const refused = await new Promise((resolve) => onSnapshot(query(many, limit(10001)), () => {}, resolve));
   check("onSnapshot over the cap ends with an error", /10000/.test(refused.message), refused.message);
 
+  // Over WebChannel a write is a form, in which JSON is up to three times as long.
+  const big = collection(db, "rooms", `${run}-large`, "messages");
+  const text = "\"x\" ".repeat((18 << 10) / 4);
+  const large = writeBatch(db);
+  for (let n = 0; n < 500; n++) large.set(doc(big, `m${n}`), { text });
+  await large.commit();
+  const stored = await getDocs(query(big, limit(1)));
+  check("a batch of 500 writes and 9 MiB", stored.docs[0].get("text") === text);
+  const over = writeBatch(db);
+  for (let n = 0; n < 19; n++) over.set(doc(big, `over${n}`), { text: "x".repeat(1_000_000) });
+  const no = await over.commit().then(() => ({}), (e) => e);
+  check("a batch above the limit is refused", no.code === "invalid-argument" && /payload size exceeds the limit/.test(no.message), String(no.message));
+
   // A change made by someone else (here: a second write through REST) reaches the listener.
   const remote = [];
   await new Promise((resolve, reject) => {

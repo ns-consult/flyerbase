@@ -39,6 +39,9 @@ func (w Write) msgID() string {
 	return w.Event.ID
 }
 
+// largeBatchWait is how much longer an attempt may take for each MiB.
+const largeBatchWait = 100 * time.Millisecond
+
 // ErrBatch wraps errors about a batch's shape.
 var ErrBatch = errors.New("invalid batch")
 
@@ -89,6 +92,11 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 	if retries == 0 {
 		retries = 8
 	}
+	size := 0
+	for _, m := range msgs {
+		size += len(m.Data)
+	}
+	timeout += time.Duration(size>>20) * largeBatchWait
 	var lastErr error
 	busy, uncertain := 0, false
 	for attempt := 0; attempt < retries; attempt++ {

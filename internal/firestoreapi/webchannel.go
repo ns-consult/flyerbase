@@ -105,8 +105,12 @@ func (wc *webChannel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer sess.hold(wc.idle)()
-		form, _ := readForm(r)
-		for _, m := range formMessages(form) {
+		messages, _, err := readMessages(w, r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		for _, m := range messages {
 			select {
 			case sess.in <- m:
 			case <-sess.ctx.Done():
@@ -161,7 +165,7 @@ func (wc *webChannel) drop(sid string) {
 }
 
 func (wc *webChannel) open(w http.ResponseWriter, r *http.Request, rpc string) {
-	form, err := readForm(r)
+	messages, form, err := readMessages(w, r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -199,7 +203,7 @@ func (wc *webChannel) open(w http.ResponseWriter, r *http.Request, rpc string) {
 		sess.done = true
 		sess.mu.Unlock()
 	}()
-	for _, m := range formMessages(form) {
+	for _, m := range messages {
 		select {
 		case sess.in <- m:
 		case <-ctx.Done():
@@ -286,13 +290,32 @@ func asciiOnly(s string) string {
 	return sb.String()
 }
 
-func readForm(r *http.Request) (url.Values, error) {
-	b, err := io.ReadAll(r.Body)
-	if err != nil {
-		return nil, err
+// readMessages reads a forward channel request. One that is too large is
+// tooLarge instead of its messages, so that its stream ends with the error.
+func readMessages(w http.ResponseWriter, r *http.Request) ([][]byte, url.Values, error) {
+	// A form spells most characters of JSON with three.
+	b, err := readBody(w, r, 3*MaxRequest+1<<20)
+	if errors.Is(err, errTooLarge) {
+		return [][]byte{tooLarge}, nil, nil
 	}
-	return url.ParseQuery(string(b))
+	if err != nil {
+		return nil, nil, err
+	}
+	form, err := url.ParseQuery(string(b))
+	if err != nil {
+		return nil, nil, err
+	}
+	messages := formMessages(form)
+	for i, m := range messages {
+		if len(m) > MaxRequest {
+			messages[i] = tooLarge
+		}
+	}
+	return messages, form, nil
 }
+
+// tooLarge stands for a message above MaxRequest. No message is empty.
+var tooLarge = []byte{}
 
 // formMessages returns the messages of a forward channel request in order: each
 // is reqN___data__, a JSON string, since the SDK sends raw JSON.
@@ -300,7 +323,7 @@ func formMessages(form url.Values) [][]byte {
 	n, _ := strconv.Atoi(form.Get("count"))
 	ofs, _ := strconv.Atoi(form.Get("ofs"))
 	var out [][]byte
-	for i := 0; i < n; i++ {
+	for i := range min(n, len(form)) {
 		if v := form.Get(fmt.Sprintf("req%d___data__", i)); v != "" {
 			out = append(out, []byte(v))
 		}
@@ -330,6 +353,9 @@ func (b *wcBidi[Req, Res]) Context() context.Context { return b.sess.ctx }
 func (b *wcBidi[Req, Res]) Recv() (*Req, error) {
 	select {
 	case m := <-b.sess.in:
+		if len(m) == 0 {
+			return nil, errTooLarge
+		}
 		req := new(Req)
 		if err := fromJSON(m, any(req).(proto.Message)); err != nil {
 			return nil, err

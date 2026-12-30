@@ -52,3 +52,18 @@ test("lite: transaction that reads more than it writes", async () => {
   });
   assert.deepEqual([seen, runs], [5, 2]);
 });
+
+test("lite: a batch of 500 writes and 9 MiB, and one above the limit", async () => {
+  const c = collection(db, "rooms", `lite-large-${run}`, "messages");
+  const text = "x".repeat(18 << 10);
+  const b = writeBatch(db);
+  for (let n = 0; n < 500; n++) b.set(doc(c, `m${n}`), { text });
+  await b.commit();
+  assert.equal((await getCount(c)).data().count, 500);
+  assert.equal((await getDoc(doc(c, "m499"))).get("text"), text);
+  const over = writeBatch(db);
+  for (let n = 0; n < 19; n++) over.set(doc(c, `over${n}`), { text: "x".repeat(1_000_000) });
+  // The SDK names every answer 400 failed-precondition.
+  await assert.rejects(over.commit(), (e) => e.code === "failed-precondition" && /payload size exceeds the limit/.test(e.message));
+  assert.equal((await getDoc(doc(c, "over0"))).exists(), false);
+});

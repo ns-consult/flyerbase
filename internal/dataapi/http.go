@@ -222,7 +222,7 @@ func (a *API) serveCommit(withReads bool) http.HandlerFunc {
 			return
 		}
 		var req CommitRequest
-		if err := decodeBody(w, r, maxBody, true, &req); err != nil {
+		if err := decodeBody(w, r, maxCommitBody, true, &req); err != nil {
 			fail(w, err)
 			return
 		}
