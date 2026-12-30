@@ -2011,6 +2011,9 @@ func (t *translator) inValue(x, y *val) *val {
 	if x.k != kExpr {
 		fail("%s in a list", x.describe())
 	}
+	if y.t != nil && (y.t.Kind == "DynMap" || y.t.Kind == "Record") {
+		fail("in needs a list or a map, got %s", y.t)
+	}
 	if !unify(y.t, tSet(nil), t.infer) {
 		fail("in needs a list, got %s", y.t)
 	}
