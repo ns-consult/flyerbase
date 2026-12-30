@@ -398,7 +398,13 @@ func (l *listener) inView(ctx context.Context, path string, data map[string]any,
 			rctx = map[string]any{"limit": l.q.Limit}
 		}
 	}
-	rev, ok, err := l.g.API.Allowed(ctx, l.p, action, path, data, rctx)
+	var rev string
+	var ok bool
+	if l.docPath == "" && l.q.CollectionGroup != "" {
+		rev, ok, err = l.g.API.AllowedInGroup(ctx, l.p, l.q.CollectionGroup, path, data, rctx)
+	} else {
+		rev, ok, err = l.g.API.Allowed(ctx, l.p, action, path, data, rctx)
+	}
 	if err != nil {
 		return false, false, err
 	}

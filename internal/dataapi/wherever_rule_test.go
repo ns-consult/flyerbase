@@ -181,12 +181,12 @@ func TestWhereverRuleDemo(t *testing.T) {
 	say("  %-18s %-38s -> %s", "2-level list", "partners/gold/items", map[bool]string{true: "allowed", false: "refused"}[listGot])
 	results = append(results, demoResult{"list partners/gold/items", listGot, true, fmt.Sprintf("%d %s", listStatus, listBody)})
 
-	// Collection group query over items stays refused as today.
+	// A collection group query over items goes by the same rule.
 	*d.plans.last = rules.Plan{}
 	grpStatus, grpBody := d.send(alice, http.MethodPost, "/v1/query", map[string]any{"collectionGroup": "items", "limit": 5})
-	grpRefused := grpStatus == http.StatusForbidden && d.plans.last.Outcome == ""
-	say("  %-18s %-38s -> %s (%d)", "collection group", "items", map[bool]string{true: "refused as today", false: "unexpected"}[grpRefused], grpStatus)
-	results = append(results, demoResult{"collectionGroup items", grpRefused, true, fmt.Sprintf("%d %s", grpStatus, grpBody)})
+	grpFiltered := d.plans.last.Outcome == rules.PlanAllowAll
+	say("  %-18s %-38s -> %s (%d)", "collection group", "items", map[bool]string{true: "goes by the rule", false: "unexpected"}[grpFiltered], grpStatus)
+	results = append(results, demoResult{"collectionGroup items", grpFiltered, true, fmt.Sprintf("%d %s", grpStatus, grpBody)})
 
 	for _, r := range results {
 		if r.got != r.want {
@@ -318,18 +318,18 @@ func TestWhereverRuleDataAPIListAndGroupRefused(t *testing.T) {
 		}
 	}
 
-	// A collection group query over all items collections must stay refused as today.
+	// A collection group query over all items collections goes by the rules that cover them all.
 	*d.plans.last = rules.Plan{}
 	st, body := d.send(gold, http.MethodPost, "/v1/query", map[string]any{"collectionGroup": "items", "limit": 5})
-	if st != http.StatusForbidden || d.plans.last.Outcome != "" {
-		t.Errorf("collectionGroup query items: HTTP %d outcome=%q body=%s, want 403 refused as today", st, d.plans.last.Outcome, body)
+	if d.plans.last.Outcome != rules.PlanConditional {
+		t.Errorf("collectionGroup query items: HTTP %d outcome=%q body=%s, want only what the rules let through", st, d.plans.last.Outcome, body)
 	}
 	*d.plans.last = rules.Plan{}
 	st, body = d.send(gold, http.MethodPost, "/v1/aggregate", map[string]any{
 		"collectionGroup": "items",
 		"aggregations":    []map[string]any{{"alias": "n", "op": "count"}},
 	})
-	if st != http.StatusForbidden || d.plans.last.Outcome != "" {
-		t.Errorf("collectionGroup aggregate items: HTTP %d outcome=%q body=%s, want 403 refused as today", st, d.plans.last.Outcome, body)
+	if d.plans.last.Outcome != rules.PlanConditional {
+		t.Errorf("collectionGroup aggregate items: HTTP %d outcome=%q body=%s, want only what the rules let through", st, d.plans.last.Outcome, body)
 	}
 }

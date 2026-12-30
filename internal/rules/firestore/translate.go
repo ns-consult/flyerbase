@@ -396,7 +396,7 @@ func (t *translator) emitAll() string {
 		emitted, covered := 0, 0
 		for _, et := range t.sortedTypes() {
 			cs, ok := covers(r.tmpl, et.Tmpl)
-			needMatch := false
+			needMatch := r.tmpl.key() != et.Tmpl.key()
 			if ok && len(cs) > 0 && r.tmpl.recursives() > 1 {
 				// The constraints are of one way to split the path; there can be more.
 				cs, ok = nil, false

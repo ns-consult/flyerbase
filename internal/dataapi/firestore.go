@@ -103,6 +103,50 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 	return d, nil
 }
 
+// decideFirestoreGroup asks the leading-wildcard matches that open group
+// about a document. A match for the document's place does not decide a
+// collection group query.
+func (a *API) decideFirestoreGroup(ctx context.Context, p Principal, group, docPath string, old map[string]any, rctx map[string]any) (rules.Decision, error) {
+	if !a.Firestore.CoversGroup(group) {
+		return rules.Decision{}, fmt.Errorf("%w: no rules cover collection group %s", ErrDenied, group)
+	}
+	if a.needsNoRule(p) {
+		return rules.Decision{Allow: true}, nil
+	}
+	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
+	op := firestore.Op{Path: docPath, Old: old, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old}
+	readTypes := map[string]map[string]string{}
+	op.Read = func(path string) (map[string]any, error) {
+		if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
+			return docs[path], nil
+		}
+		dd, err := a.storedDoc(ctx, path)
+		readTypes[path] = dd.Types
+		return dd.New, err
+	}
+	op.ReadTypes = func(path string) map[string]string { return readTypes[path] }
+	res, fctx, err := a.Firestore.RequestGroup(group, op)
+	if errors.Is(err, firestore.ErrNoMatch) {
+		return rules.Decision{}, fmt.Errorf("%w: no match statement covers collection group %s", ErrDenied, group)
+	}
+	if err != nil {
+		return rules.Decision{}, err
+	}
+	merged := maps.Clone(fctx)
+	maps.Copy(merged, rctx)
+	d, err := caller.Decide(ctx, a.Rules, a.withShapedToken(p), rules.Request{Action: "list", Resource: res, Context: merged})
+	if err != nil {
+		if rules.IsBadInput(err) {
+			return d, fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		return d, err
+	}
+	if !d.Allow {
+		return d, ErrDenied
+	}
+	return d, nil
+}
+
 // firestorePlan is the plan request for a query on collection coll. If it is
 // free, no match statement covers the collection and p needs none, so there is
 // nothing to ask.
