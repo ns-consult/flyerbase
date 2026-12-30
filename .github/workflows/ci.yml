@@ -467,8 +467,8 @@ jobs:
       - run: |
           PGPASSWORD=pg createdb -h localhost -U postgres list_rules
           ./list-rules.sh 'postgres://postgres:pg@localhost:5432/list_rules?sslmode=disable'
-      # The Admin SDK as a server in production: no -emulator, TLS, and tokens
-      # that are verified.
+      # The SDKs as in production: no -emulator, TLS, and tokens that are
+      # verified. firebase-cluster.yml has the gateway and replicas too.
       - run: |
           PGPASSWORD=pg createdb -h localhost -U postgres server
           ./server.sh 'postgres://postgres:pg@localhost:5432/server?sslmode=disable'

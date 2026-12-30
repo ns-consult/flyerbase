@@ -1,20 +1,19 @@
 // The Firebase JS client SDK (firebase/firestore) against the compat
-// endpoint, unchanged. In Node it speaks gRPC; connectFirestoreEmulator with
-// mockUserToken sends an unsigned ID token, which Flyerbase's emulator trusts.
+// endpoint, unchanged. In Node it speaks gRPC. client-app.mjs sets it up:
+// against the emulator with connectFirestoreEmulator, whose mockUserToken is
+// an unsigned ID token that Flyerbase's emulator trusts.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { initializeApp } from "firebase/app";
+import * as sdk from "firebase/firestore";
 import {
-  getFirestore, connectFirestoreEmulator, doc, collection, setDoc, getDoc, addDoc, updateDoc, deleteDoc,
+  doc, collection, setDoc, getDoc, addDoc, updateDoc, deleteDoc,
   query, where, orderBy, limit, getDocs, onSnapshot, runTransaction, writeBatch, increment, serverTimestamp,
   getCountFromServer, Timestamp, terminate,
 } from "firebase/firestore";
+import { clientFirestore } from "./client-app.mjs";
 import { killedSince } from "./repeats.mjs";
 
-const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8091").split(":");
-const app = initializeApp({ projectId: "demo", apiKey: "x" }, "client-" + Date.now());
-const db = getFirestore(app);
-connectFirestoreEmulator(db, host, Number(port), { mockUserToken: { user_id: "alice", sub: "alice" } });
+const db = clientFirestore(sdk, "client-" + Date.now(), process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8091");
 const run = Date.now().toString(36);
 after(() => terminate(db));
 

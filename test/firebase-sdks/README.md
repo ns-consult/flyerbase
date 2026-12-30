@@ -12,6 +12,12 @@ The Firebase SDKs, unchanged, against the Firestore-compatible endpoint
 | `client.test.mjs` | `firebase/firestore` in Node | gRPC |
 | `lite.test.mjs` | `firebase/firestore/lite` | REST |
 | `browser.test.mjs` | `firebase/firestore` in Chromium | WebChannel, streaming and long polling |
+| `tokens.test.mjs` | the Node client and lite, with no token or a bad one | gRPC and REST |
+| `cluster.test.mjs` | `firebase-admin`, while replicas go away | gRPC |
+
+[Where each suite runs](../../docs/firestore-api.md#sdk-suites) is in the endpoint's page.
+`admin-app.mjs` and `client-app.mjs` set the SDKs up: as for the Firestore emulator, or
+with `FLYERBASE_HOST` as in production.
 
 Run them locally against `flyerbase-emulator`:
 
@@ -39,19 +45,38 @@ createdb list_rules
 ./list-rules.sh 'postgres://localhost/list_rules?sslmode=disable'
 ```
 
-## The Admin SDK without emulator mode
+## Without emulator mode
 
-`server.sh` runs the Admin suite as an app's server runs in production
-([docs/firestore-api.md](../../docs/firestore-api.md#a-server-with-the-admin-sdk)):
-`flyerbase-firestore` without `-emulator`, TLS in front, and tokens from the Auth API
-that the Data API verifies. Then `server.test.mjs` lets calls, a transaction and a
+`server.sh` runs the suites as in production: `flyerbase-firestore` without `-emulator`,
+TLS in front, and tokens from the Auth API that the Data API verifies. The Admin suite
+sends a workload's token
+([docs/firestore-api.md](../../docs/firestore-api.md#a-server-with-the-admin-sdk)), the
+others that of a signed-in user. `server.test.mjs` lets calls, a transaction and a
 listener go on past the end of their tokens, and tries credentials that must be
-refused.
+refused. `SUITES="lite.test.mjs"` runs only what it names, and `LAG=1` makes the
+projection lag behind the log.
 
 ```sh
 npm ci
 createdb server   # its own database: the script starts with an empty log
 ./server.sh 'postgres://localhost/server?sslmode=disable'
+```
+
+## On a cluster
+
+`cluster.sh` (workflow `firebase-cluster`, when the endpoint or its way to it changes,
+and every night) installs an env from the chart in the local cluster and runs the suites
+through the gateway, against the env's host over TLS. The endpoint has three replicas,
+the commit log three copies, and no process has `-emulator`. It runs the suites while
+one replica is deleted, then `cluster.test.mjs`, in which a transaction must commit after
+every replica that it could have read on is gone, and then the suites again with each
+batch of the projection 0.3 s late ([`lag.sql`](lag.sql)).
+
+```sh
+WITHOUT="knative seaweedfs gvisor agent_sandbox registry" make dev-up
+hack/e2e-images.sh firebase
+(cd test/firebase-sdks && npm ci && npx playwright install chromium)
+test/firebase-sdks/cluster.sh
 ```
 
 ## Three replicas, one killed
