@@ -197,6 +197,33 @@ spec:
         - name: flyerbase-hosting
           port: 8080
 ---
+# Deploys of sites from CI (docs/hosting.md, "Deploying from CI"). No policy of
+# security.yaml: deploy tokens have an audience of their own, which
+# flyerbase-hosting verifies, and it answers nobody without one.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: deploy
+spec:
+  parentRefs:
+    - name: edge
+      namespace: flyerbase-edge
+  hostnames:
+    - demo-dev.flyerbase.localhost
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/sites/
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Jwt-Payload
+      backendRefs:
+        - name: flyerbase-hosting
+          port: 8081
+---
 # Firestore-compatible endpoint (docs/firestore-api.md), gRPC for the Admin,
 # Android, Apple and Node SDKs. Exact methods, so the WebChannel paths
 # below (/google.firestore.v1.Firestore/Listen/channel) stay HTTP. Tokens are

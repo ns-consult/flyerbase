@@ -242,6 +242,10 @@ hosting:
   functionURL: ""
   # In-memory cache of file bodies, per pod.
   cacheBytes: 268435456
+  # Serve the deploy API on port 8081, and at the edge under /v1/sites/ of
+  # edge.apiHost: `flyerbase hosting -url` deploys through it with the tokens
+  # that auth.config's deployers get (docs/hosting.md#deploying-from-ci).
+  deployApi: false
   # Empty means storage.bucket.
   bucket: ""
   # Each empty field falls back to storage.s3.

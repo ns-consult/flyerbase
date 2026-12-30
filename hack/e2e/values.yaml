@@ -38,6 +38,7 @@ hosting:
   hosts:
     www.demo-dev.flyerbase.localhost: www/live
   previewDomain: sites.demo-dev.flyerbase.localhost
+  deployApi: true
 messaging:
   enabled: true
   replicas: 1

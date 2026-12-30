@@ -57,7 +57,18 @@ if [ "${NATS_TLS:-}" = 1 ]; then
   export FLYERBASE_NATS_CA_FILE=$OUT/nats-ca.crt
 fi
 "$ROOT/hack/operator-ready.sh" $NS
+# A service account stands in for a CI job that may deploy previews of the site www.
+jq -n --arg iss "$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)" --arg sub "system:serviceaccount:$NS:ci" '{
+  upstreams: [{
+    issuer: $iss, audience: "fb-demo-dev", kind: "deployer",
+    jwksUrl: "https://kubernetes.default.svc/openid/v1/jwks",
+    caFile: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+    tokenFile: "/var/run/secrets/kubernetes.io/serviceaccount/token"
+  }],
+  deployers: [{name: "www-previews", issuer: $iss, subject: $sub, allow: ["hosting:www/ci-*"]}]
+}' >"$OUT/e2e-auth-config.json"
 helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS \
+  --set-file auth.config="$OUT/e2e-auth-config.json" \
   -f "$ROOT/hack/e2e/values.yaml" ${TLS_VALUES[@]+"${TLS_VALUES[@]}"} --wait --timeout 10m
 kubectl -n flyerbase-system rollout status deploy/flyerbase-functions --timeout=5m
 kubectl -n observability rollout status deploy/jaeger --timeout=5m
@@ -112,6 +123,7 @@ forward $NS flyerbase-data 18081 8080
 forward $NS flyerbase-realtime 18082 8080
 forward $NS flyerbase-config 18084 8080
 forward $NS flyerbase-hosting 18085 8080
+forward $NS flyerbase-hosting 18088 8081
 forward $NS flyerbase-messaging 18086 8080
 forward $NS pushsink 18087 8080
 forward storage seaweedfs-s3 18333 8333
@@ -264,6 +276,19 @@ hosting rollback www live
 for _ in $(seq 1 30); do [ "$(site $LIVE /)" = "200 $R1" ] && break; sleep 1; done
 [ "$(site $LIVE /)" = "200 $R1" ] || fail "rollback: $(site $LIVE /)"
 hosting history www live
+# The same over the deploy API, as a CI job that has neither NATS nor the bucket's keys.
+kubectl -n $NS create serviceaccount ci --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+from_ci() {
+  FLYERBASE_JOB_TOKEN=$(kubectl -n $NS create token ci --audience fb-demo-dev) "$OUT/flyerbase-cli" hosting "$@" \
+    -url http://127.0.0.1:18088 -auth-url http://127.0.0.1:18080
+}
+echo '<h1>e2e from CI</h1>' >"$SITE/index.html"
+R3=$(from_ci deploy www "$SITE" -config "$OUT/firebase.json" -channel ci-1 -json | jq -r .release)
+FROM_CI=www--ci-1.sites.demo-dev.flyerbase.localhost
+for _ in $(seq 1 30); do [ "$(site $FROM_CI /)" = "200 $R3" ] && break; sleep 1; done
+grep -q 'e2e from CI' <<<"$(body $FROM_CI /)" || fail "deployed from CI: $(site $FROM_CI /), want 200 $R3"
+if from_ci release www live "$R3"; then fail "a credential for previews moved live"; fi
+[ "$(site $LIVE /)" = "200 $R1" ] || fail "live after CI's try: $(site $LIVE /)"
 
 log "messaging"
 # Register the fake push service's subscription as this user's browser, send
@@ -474,6 +499,7 @@ log "hibernation"
 # a write still lands in the log while it sleeps, and the read that follows
 # wakes it and sees the write.
 helm upgrade demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS -f "$ROOT/hack/e2e/values.yaml" \
+  --set-file auth.config="$OUT/e2e-auth-config.json" \
   ${TLS_VALUES[@]+"${TLS_VALUES[@]}"} --set postgres.hibernate.enabled=true --set postgres.hibernate.idle=1m --wait --timeout 5m >/dev/null
 kubectl -n $NS rollout status deploy/flyerbase-hibernate --timeout=3m
 forward $NS flyerbase-data 18091 8080

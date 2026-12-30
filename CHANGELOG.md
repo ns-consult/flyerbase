@@ -43,6 +43,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - What a command changes with an environment's own keys says who ran it, and
   `flyerbase changes` lists those changes. [Security controls](docs/security-controls.md)
   says what an audit asks for, and which part is yours.
+- CI can deploy sites with no secret stored there and no access to NATS or the bucket:
+  `flyerbase hosting deploy -url` signs in with the job's own identity token and goes through
+  a deploy API, `hosting.deployApi` in the chart
+  ([docs/hosting.md](docs/hosting.md#deploying-from-ci)).
 - `flyerbase bench transactions` measures what transactions on one document cost
   ([docs/scaling.md](docs/scaling.md#transactions-on-one-document)).
 - A query that orders or filters by one field gets its index by itself on a large

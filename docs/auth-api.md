@@ -782,8 +782,8 @@ To see who can deploy, read `deployers` in the config. To take it away from one,
 entry and apply the chart: once the Auth API runs with the new config the job gets no more
 tokens, and the last one ends within 10 minutes.
 
-No service takes these tokens yet: deploying sites with one is
-[being built](https://github.com/ns-consult/flyerbase/issues/1242).
+[`flyerbase hosting -url`](hosting.md#deploying-from-ci) gets such a token by itself and
+deploys sites with it.
 
 ## Client agents
 

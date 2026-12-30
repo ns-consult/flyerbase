@@ -335,6 +335,61 @@ flyerbase hosting history www live
 `-nats`, `-project`, `-env` and `-json`; deploy and the moves also take
 `-s3-endpoint`, `-s3-bucket` and `-s3-region`.
 
+### Deploying from CI
+
+With `-url`, the command goes through the environment's own API instead of NATS and
+the bucket. It needs no secret: the CI service signs a token that says which job this is,
+and the Auth API exchanges it for one that deploys the sites and channels you list, for
+10 minutes at most ([how to list them](auth-api.md#a-credential-that-can-only-deploy)).
+Set `hosting.deployApi: true` in the env chart. Then in GitHub Actions:
+
+```yaml
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write   # the job may ask GitHub for its identity token
+    steps:
+      - uses: actions/checkout@v6
+      - run: npm ci && npm run build
+      - run: flyerbase hosting deploy www ./dist -config firebase.json -url https://api.example.com -project acme -env prod
+```
+
+- Every command above but `serve` works so, with the same output. `channels` lists only
+  the channels that the credential is for.
+- `-project` and `-env` make the audience that the job asks GitHub for, `fb-acme-prod`
+  here. It must be the one in the Auth API's config; `-audience` sets another.
+- With another CI service, put the job's identity token in `$FLYERBASE_JOB_TOKEN` or in a
+  file for `-job-token-file`. In GitLab that is a job's `id_tokens`.
+- `-auth-url` is the Auth API, by default `/auth` below `-url`, where the
+  [edge](edge.md) has it.
+- Only files that the site hasn't stored yet are sent. The API checks the hash of each,
+  stores a release only once all its files are there, and never changes a stored one.
+- When two jobs move one channel at the same moment, one of them fails with `channel moved
+  concurrently`. A job that starts later replaces what an earlier one released, so use
+  [concurrency groups](https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency)
+  if the order of commits matters.
+- [`flyerbase hosting history`](#cli) names the credential of each move, and
+  [`flyerbase changes`](security-controls.md) also the run that used it.
+- A release has at most 50,000 files, each of 32 MiB at most. The gateway gives a request
+  30 seconds to arrive, so a file of 32 MiB needs a line that sends 9 Mbit/s.
+
+The requests, each with `Authorization: Bearer {deploy token}`. An error is
+`{"error": "...", "message": "..."}`.
+
+| Request | What it does |
+|---|---|
+| `PUT /v1/sites/{site}/files/{sha256}` | stores a file under the hash of its content |
+| `POST /v1/sites/{site}/releases` | takes a release's list of files and its config; answers with `missing`, the hashes to send first, or with `release`, its id |
+| `GET /v1/sites/{site}/channels` | the channels and what each serves |
+| `GET /v1/sites/{site}/channels/{channel}/history` | the channel's moves and removals |
+| `POST /v1/sites/{site}/channels/{channel}/compare` | what a `manifest`, a stored `release` or, with neither, a rollback would change |
+| `POST /v1/sites/{site}/channels/{channel}/release` | points the channel at `release`; `expires` is a time or `never` |
+| `POST /v1/sites/{site}/channels/{channel}/rollback` | goes back to `release`, or to the one before |
+| `DELETE /v1/sites/{site}/channels/{channel}` | takes a preview down |
+
 ### What a deploy would change
 
 With `-dry-run`, `deploy` says what it would change on the channel, and changes
@@ -466,6 +521,7 @@ hosting:
   hosts:
     www.example.com: www/live
   previewDomain: preview.example.com   # www--pr-12.preview.example.com
+  deployApi: true                      # deploys over HTTPS, for CI
 ```
 
 Files come from the env bucket (`storage.bucket` unless `hosting.bucket` is

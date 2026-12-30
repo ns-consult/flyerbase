@@ -174,6 +174,10 @@ type onlyNewKey struct{}
 // onlyNew marks a write that only makes an object where there is none.
 func onlyNew(ctx context.Context) context.Context { return context.WithValue(ctx, onlyNewKey{}, true) }
 
+// OnlyNew makes the S3 store's writes with this context fail with ErrTaken where there is
+// an object already.
+func OnlyNew(ctx context.Context) context.Context { return onlyNew(ctx) }
+
 func isOnlyNew(ctx context.Context) bool { v, _ := ctx.Value(onlyNewKey{}).(bool); return v }
 
 func ifNoneMatch(ctx context.Context) *string {
