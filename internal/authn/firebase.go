@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,13 +36,19 @@ type SubjectResolver interface {
 // The returned claims are sub (the Flyerbase uid), anonymous (the
 // sign-in provider was "anonymous"), roles (a "roles" custom claim that is
 // a list of strings), claims (the other custom claims), exp, iss,
-// firebase_uid, and token (the whole verified payload, which is what
+// firebase_uid (the sub as Firebase has it), and token (the whole verified payload, which is what
 // Firestore Security Rules call request.auth.token). Live roles (caller.ApplyLive) then apply as for any user.
 type FirebaseVerifier struct {
 	Project string
 	// JWKSURL defaults to FirebaseJWKSURL; tests point it at a local key.
 	JWKSURL  string
 	Subjects SubjectResolver
+	// Tenants are the Identity Platform tenants of the project whose people
+	// may come in. Somebody of a tenant is TenantUID(tenant, sub), never one
+	// that Subjects knows. Everybody else's tenant is refused.
+	Tenants []string
+	// RequireTenant refuses the project's own people.
+	RequireTenant bool
 
 	once sync.Once
 	v    *Verifier
@@ -104,11 +111,6 @@ func (f *FirebaseVerifier) Verify(ctx context.Context, token string) (json.RawMe
 	if len(c.Sub) > 128 {
 		return nil, fmt.Errorf("%w: sub longer than 128 characters", ErrInvalid)
 	}
-	if c.Firebase.Tenant != "" {
-		// Identity Platform tenants are separate user pools; mapping them
-		// needs a tenant-aware link, which nothing configures yet.
-		return nil, fmt.Errorf("%w: multi-tenant Firebase tokens are not supported", ErrInvalid)
-	}
 	future := v.now().Add(30 * time.Second)
 	if c.Iat == nil || unix(*c.Iat).After(future) {
 		return nil, fmt.Errorf("%w: iat in the future", ErrInvalid)
@@ -116,12 +118,9 @@ func (f *FirebaseVerifier) Verify(ctx context.Context, token string) (json.RawMe
 	if c.AuthTime == nil || unix(*c.AuthTime).After(future) {
 		return nil, fmt.Errorf("%w: auth_time in the future", ErrInvalid)
 	}
-	uid := c.Sub
-	if f.Subjects != nil {
-		uid, err = f.Subjects.Resolve(ctx, v.Issuer, c.Sub)
-		if err != nil {
-			return nil, fmt.Errorf("resolve firebase uid: %w", err)
-		}
+	uid, err := f.uid(ctx, c.Firebase.Tenant, c.Sub)
+	if err != nil {
+		return nil, err
 	}
 	out := map[string]any{
 		"sub": uid, "iss": v.Issuer, "exp": c.Exp, "auth_time": *c.AuthTime, "firebase_uid": c.Sub,
@@ -144,6 +143,40 @@ func (f *FirebaseVerifier) Verify(ctx context.Context, token string) (json.RawMe
 	}
 	return json.Marshal(out)
 }
+
+// uid is the Flyerbase uid of the person that a token is of. The token's
+// signature, project, issuer and times have to be right already.
+func (f *FirebaseVerifier) uid(ctx context.Context, tenant, sub string) (string, error) {
+	switch {
+	case tenant != "" && len(f.Tenants) == 0:
+		return "", fmt.Errorf("%w: multi-tenant Firebase tokens are not supported", ErrInvalid)
+	case tenant != "" && !slices.Contains(f.Tenants, tenant):
+		return "", fmt.Errorf("%w: Firebase tenant %q isn't one that may come in", ErrInvalid, tenant)
+	case tenant != "":
+		// The Auth API's links are of the project's own people.
+		return TenantUID(tenant, sub), nil
+	case f.RequireTenant:
+		return "", fmt.Errorf("%w: a Firebase token without a tenant", ErrInvalid)
+	}
+	uid := sub
+	if f.Subjects != nil {
+		var err error
+		if uid, err = f.Subjects.Resolve(ctx, f.Issuer(), sub); err != nil {
+			return "", fmt.Errorf("resolve firebase uid: %w", err)
+		}
+	}
+	for _, t := range f.Tenants {
+		if strings.HasPrefix(uid, TenantUID(t, "")) {
+			return "", fmt.Errorf("%w: uid reads like one of Firebase tenant %q", ErrInvalid, t)
+		}
+	}
+	return uid, nil
+}
+
+// TenantUID is the Flyerbase uid of somebody in an Identity Platform tenant.
+// Two tenants, and the project itself, can each have somebody with one
+// Firebase uid. The tenant's name has no dot, so the first one ends it.
+func TenantUID(tenant, sub string) string { return tenant + "." + sub }
 
 // ByIssuer sends each token to the verifier for its (unverified) iss, so a
 // service can accept Flyerbase tokens and Firebase ID tokens on one
