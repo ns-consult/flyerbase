@@ -1134,6 +1134,12 @@ func (a *API) Allowed(ctx context.Context, p Principal, action, docPath string, 
 	return allowed(a.decide(ctx, p, action, docPath, data, rctx))
 }
 
+// WithKinds carries the type map of the document that Allowed is asked about. Imported
+// rules go by it to tell a whole number from 7.0, and a text from bytes or a reference.
+func WithKinds(ctx context.Context, types map[string]string) context.Context {
+	return withDocTypes(ctx, types, nil)
+}
+
 // AllowedInQuery is Allowed for a version of a document in the result of query
 // q. types is its type map.
 func (a *API) AllowedInQuery(ctx context.Context, p Principal, q query.Query, docPath string, data map[string]any, types map[string]string, rctx map[string]any) (revision string, ok bool, err error) {
