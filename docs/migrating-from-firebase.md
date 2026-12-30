@@ -493,7 +493,9 @@ the user they were. In this order:
 
 1. Set up the realm: the providers, with the client or app ids that Firebase
    used, and email sending. Nobody signs in through it yet.
-2. `firebase auth:export users.json --format=json --project acme-prod`.
+2. `firebase auth:export users.json --format=json --project acme-prod`. That file leaves out
+   accounts at OIDC and SAML providers. If you have any, write it with
+   [the bridge](../migrate/firebase-bridge/README.md#export-the-users) instead.
 3. Import with the realm, first with `-dry-run`. The report names who has no
    way into the realm, such as people with only a phone number, who
    [sign in at the Auth API](auth-api.md#phone-numbers), and who used a provider
