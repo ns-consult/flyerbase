@@ -1631,6 +1631,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_take_back` | Takes back a change that passed its check, for whoever handed it in ([taking your own change back](#taking-your-own-change-back)). |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_history` | Reads [how a task's tests got stronger](#how-a-tasks-tests-got-stronger): every version of them, and what the attacks on it found. |
+| `desk_attacks` | Reads what the attacks on all of a problem's tasks found, in one call and shorter than `desk_history`: per task the versions of its tests, and per attack its `agent`, `at` and wrong fixes, each with `wrong`, `then` and `now`. |
 | `desk_reject` | Turns down a hand-in that passed its check ([turning a hand-in down](#turning-a-hand-in-down)). People only, as themselves. |
 | `desk_demo_answer` | Says whether a change on the problem's branch is what was meant, after its demo ([answering a demo](#answering-a-demo)). The problem's owner only, as themselves. |
 | `desk_approve` | Approves a release with some of what passed, or takes that back ([approving a release](#approving-a-release)). The problem's owner only, as themselves. |

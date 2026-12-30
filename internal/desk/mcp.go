@@ -142,6 +142,7 @@ const (
 	ToolCard      = "desk_card"
 	ToolDiff      = "desk_diff"
 	ToolHistory   = "desk_history"
+	ToolAttacks   = "desk_attacks"
 	ToolConfirm   = "desk_confirm"
 	ToolReject    = "desk_reject"
 	ToolTakeBack  = "desk_take_back"
@@ -753,6 +754,12 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 		Description: "Read how a task's tests came to be what they are: every version of them, oldest first, with what is different from the one before, who attacked it, what they found weak and each wrong fix that they wrote. then says what that version made of a wrong fix, now what the newest version did that the checker tried it on, and caughtBy which one first caught it. Needs no sign-in for a public problem."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in HistoryIn) (*mcp.CallToolResult, History, error) {
 			out, err := s.Desk.History(ctx, s.as(req), in.Problem, in.Task)
+			return nil, out, err
+		})
+	addTool(s, srv, &mcp.Tool{Name: ToolAttacks, Annotations: ro,
+		Description: "Read what the attacks on the tests of all of a problem's tasks found, in one call: per task the versions of its tests, oldest first, and per attack who made it, when, and each wrong fix with what is wrong with it. then and now are as in desk_history, which says more of one task. Needs no sign-in for a public problem."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, AttackLog, error) {
+			out, err := s.Desk.Attacks(ctx, s.as(req), in.Problem)
 			return nil, out, err
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolSay,

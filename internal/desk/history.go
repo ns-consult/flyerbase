@@ -174,16 +174,9 @@ func (b *board) attacksOn(ctx context.Context, as Client, spec string, later []d
 				return nil, err
 			}
 		}
-		rec := attackOf(doc)
-		atk, err := rec.Open()
-		if err != nil {
-			continue // it doesn't hold together, so the checker makes nothing of it either
+		if is, ok := b.foundBy(doc, spec, later); ok {
+			out = append(out, is)
 		}
-		is := Tried{Attack: rec.ID, Agent: rec.Assistant, Model: rec.Model, At: bornAt(doc), Note: atk.Note, Flags: atk.Flags, Fakes: []TriedFake{}}
-		for _, f := range atk.Fakes {
-			is.Fakes = append(is.Fakes, b.becomes(TriedFake{Name: f.Name, Kind: f.Kind, Wrong: f.Wrong, Patch: patchHash(f)}, spec, later))
-		}
-		out = append(out, is)
 	}
 	return out, nil
 }
