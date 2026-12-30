@@ -1004,15 +1004,12 @@ func TestMissingValueBrackets(t *testing.T) {
 	}
 }
 
-// Every other conditional is reported with its line and allows nothing, and the rest of the file is imported.
+// Uses of `c ? value : null` that aren't translated are reported with their line and allow nothing, and the
+// rest of the file is imported. Choices between two values aren't asked about: another roadmap item,
+// import-rules-that-choose-between-two-values, has them translated.
 func TestMissingValueReports(t *testing.T) {
 	d := newMissingValueDocs(t)
 	conds := []string{
-		"(request.auth != null ? %s : 'none') == request.resource.data.team",
-		"(request.auth != null ? %s : 'none') != request.resource.data.team",
-		"(request.auth != null ? %s : request.resource.data.group) == request.resource.data.team",
-		"(request.auth != null ? 1 : 2) == request.resource.data.size",
-		"(request.auth != null ? 'red' : 'blue') != 'green'",
 		"(request.auth != null ? %s : null) in ['red']",
 		"!((request.auth != null ? %s : null) in ['blue'])",
 		"(request.auth != null ? %s : null) is string",
