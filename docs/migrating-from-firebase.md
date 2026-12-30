@@ -485,6 +485,7 @@ so moving the identity provider does not sign anyone out.
 | Phone | The import brings the numbers, and the Auth API [sends the codes](auth-api.md#phone-numbers) through a hook of yours, which calls your provider of text messages. The client calls `accounts:sendPhoneCode` and `accounts:signInWithPhone` instead of `signInWithPhoneNumber` and `confirm`. There is no reCAPTCHA: the limits on countries, numbers and callers take its place. Linking a number to an account that exists, and a number as second factor, aren't there yet. |
 | Anonymous | Nothing to import. The uid already exists on the Flyerbase side. |
 | Custom tokens | The Auth API [mints a user's token](auth-api.md#tokens-that-a-server-mints) for a server that names the uid, with claims for that token only. Change the server code that calls `createCustomToken`. What it gets is the token itself, so the client sends it as it is, instead of calling `signInWithCustomToken`, and asks your server for the next one: there is no refresh token. Rules that check for the provider `custom` stay as they are. |
+| Users that a server manages | [The Auth API's calls](auth-api.md#managing-users-from-a-server) take the place of `createUser`, `updateUser`, `deleteUser` and `listUsers`, and `accounts:lookup` that of `getUser` and `getUserByEmail`. Change the server code. |
 | Blocking functions | Become [blocking hooks](auth-api.md#blocking-hooks). |
 
 Whoever signs in through Keycloak without a session from before must still be
