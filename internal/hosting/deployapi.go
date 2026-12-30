@@ -117,22 +117,8 @@ func (a *DeployAPI) Handler() http.Handler {
 func (a *DeployAPI) serve(w http.ResponseWriter, r *http.Request, h func(deployCall) (any, error)) {
 	w.Header().Set("Cache-Control", "no-store")
 	c := deployCall{ResponseWriter: w, Request: r, site: r.PathValue("site"), channel: r.PathValue("channel")}
-	tok, ok := authn.BearerToken(r)
-	if !ok {
-		answer(w, http.StatusUnauthorized, "unauthenticated", "a deploy token is needed")
-		return
-	}
-	raw, err := a.Verifier.Verify(r.Context(), tok)
-	if err != nil && !errors.Is(err, authn.ErrInvalid) {
-		slog.Error("hosting: verify a deploy token", "err", err)
-		answer(w, http.StatusServiceUnavailable, "unavailable", "the token can't be checked now")
-		return
-	}
-	if err == nil {
-		c.claims, err = deploytoken.Parse(raw)
-	}
-	if err != nil {
-		answer(w, http.StatusUnauthorized, "unauthenticated", "this is no valid deploy token of this environment")
+	var ok bool
+	if c.claims, ok = deploytoken.Caller(w, r, a.Verifier); !ok {
 		return
 	}
 	// Whatever the request is, first whether the caller may have to do with this at
@@ -142,7 +128,8 @@ func (a *DeployAPI) serve(w http.ResponseWriter, r *http.Request, h func(deployC
 		allowed = c.claims.Channel(c.site, c.channel)
 	}
 	var out any
-	if err = errNoGrant; allowed {
+	err := errNoGrant
+	if allowed {
 		out, err = h(c)
 	}
 	if err == nil {
@@ -152,28 +139,22 @@ func (a *DeployAPI) serve(w http.ResponseWriter, r *http.Request, h func(deployC
 	}
 	switch {
 	case errors.Is(err, errNoGrant):
-		answer(w, http.StatusForbidden, "forbidden", err.Error())
+		deploytoken.Answer(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, errTooLarge):
-		answer(w, http.StatusRequestEntityTooLarge, "too_large", err.Error())
+		deploytoken.Answer(w, http.StatusRequestEntityTooLarge, "too_large", err.Error())
 	case errors.Is(err, ErrLive):
-		answer(w, http.StatusBadRequest, "live", err.Error())
+		deploytoken.Answer(w, http.StatusBadRequest, "live", err.Error())
 	case errors.Is(err, ErrInvalid):
-		answer(w, http.StatusBadRequest, "invalid", err.Error())
+		deploytoken.Answer(w, http.StatusBadRequest, "invalid", err.Error())
 	case errors.Is(err, ErrNotFound):
-		answer(w, http.StatusNotFound, "not_found", err.Error())
+		deploytoken.Answer(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, ErrConflict):
-		answer(w, http.StatusConflict, "conflict", err.Error())
+		deploytoken.Answer(w, http.StatusConflict, "conflict", err.Error())
 	case r.Context().Err() != nil:
 	default:
 		slog.Error("hosting: deploy API", "site", c.site, "channel", c.channel, "err", err)
-		answer(w, http.StatusInternalServerError, "internal", "internal error")
+		deploytoken.Answer(w, http.StatusInternalServerError, "internal", "internal error")
 	}
-}
-
-func answer(w http.ResponseWriter, status int, code, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "message": msg})
 }
 
 // origin is who a move is by: the credential, and who used it.

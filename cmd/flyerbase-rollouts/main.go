@@ -17,6 +17,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/deploytoken"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/rollout"
@@ -37,7 +39,11 @@ func main() {
 }
 
 func run() error {
-	addr := flag.String("addr", ":8282", "API address")
+	addr := flag.String("addr", ":8282", "API address for deploy tokens of the Auth API, which name the targets that their holder may move")
+	operatorAddr := flag.String("operator-addr", "127.0.0.1:8283", "API address that trusts every caller; keep it on loopback, where kubectl port-forward gets to; empty for none")
+	issuer := flag.String("issuer", "", "token issuer (the Auth API's -issuer); without it -addr serves no rollouts")
+	audience := flag.String("audience", "", "audience of the environment's tokens (default fb-{project}-{env})")
+	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
 	natsURL := flag.String("nats", nats.DefaultURL, "NATS URL")
 	project := flag.String("project", "demo", "project")
 	env := flag.String("env", "dev", "environment")
@@ -115,15 +121,27 @@ func run() error {
 	go m.Run(ctx)
 
 	mux := http.NewServeMux()
-	mux.Handle("/v1/", rollout.Handler(m))
+	if *audience == "" {
+		*audience = fmt.Sprintf("fb-%s-%s", *project, *env)
+	}
+	if *issuer != "" {
+		mux.Handle("/v1/", rollout.DeployHandler(m, &authn.Verifier{Issuer: *issuer, Audience: deploytoken.Audience(*audience), JWKSURL: *jwksURL}))
+	} else {
+		mux.HandleFunc("/v1/", func(w http.ResponseWriter, _ *http.Request) {
+			deploytoken.Answer(w, http.StatusForbidden, "forbidden", "this service takes no tokens, since it runs without -issuer: an operator reaches it at its -operator-addr")
+		})
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		if nc.Status() != nats.CONNECTED {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 	})
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	slog.Info("listening", "addr", *addr, "bucket", kv.Bucket())
+	servers := []*http.Server{{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}}
+	if *operatorAddr != "" {
+		servers = append(servers, &http.Server{Addr: *operatorAddr, Handler: rollout.Handler(m), ReadHeaderTimeout: 5 * time.Second})
+	}
+	slog.Info("listening", "addr", *addr, "operators", *operatorAddr, "bucket", kv.Bucket())
 	defer cancel() // first of the defers, so that nothing holds up the others
-	return drain.Serve(told, srv, grace)
+	return drain.ServeAll(told, grace, servers...)
 }

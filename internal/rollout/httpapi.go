@@ -1,11 +1,16 @@
 package rollout
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
+
+	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/deploytoken"
 )
 
 // SpecJSON is the wire form of a Spec: durations as Go duration strings
@@ -65,11 +70,12 @@ type view struct {
 	Status    Status   `json:"status"`
 	Checks    []string `json:"checks,omitempty"`
 	Members   []Member `json:"members,omitempty"`
+	By        *Actor   `json:"by,omitempty"`
 }
 
 func toView(r Rollout) view {
 	v := view{ID: r.Spec.ID, Kind: r.Spec.Kind, Target: r.Spec.Target, Stable: r.Spec.Stable,
-		Candidate: r.Spec.Candidate, Steps: len(r.Spec.Strategy.Steps), Status: r.Status, Members: r.Spec.Members}
+		Candidate: r.Spec.Candidate, Steps: len(r.Spec.Strategy.Steps), Status: r.Status, Members: r.Spec.Members, By: r.By}
 	for _, c := range r.Spec.Strategy.Checks {
 		v.Checks = append(v.Checks, c.Name)
 	}
@@ -84,9 +90,35 @@ func toView(r Rollout) view {
 //	POST /v1/rollouts/{id}/resume  continue a paused step
 //	POST /v1/rollouts/{id}/abort   roll back now (body: {"reason": "..."}, optional)
 //
-// The caller is trusted: put the API behind the gateway's operator check.
-func Handler(m *Manager) http.Handler {
+// Every caller is trusted: serve it only where nobody but an operator gets to, such as
+// the loopback address of the pod. DeployHandler is for all others.
+func Handler(m *Manager) http.Handler { return handler(m, nil) }
+
+// DeployHandler is Handler for the holders of deploy tokens (internal/deploytoken),
+// which v verifies. Each sees, starts, resumes and aborts the rollouts of the targets
+// that its token names, and of a release only if it names every member.
+func DeployHandler(m *Manager, v *authn.Verifier) http.Handler { return handler(m, v) }
+
+func handler(m *Manager, v *authn.Verifier) http.Handler {
 	mux := http.NewServeMux()
+	// may is whether the caller has the right to all that a rollout moves.
+	may := func(r *http.Request, s Spec) bool {
+		c, _ := r.Context().Value(callerKey{}).(*deploytoken.Claims)
+		if v == nil {
+			return true
+		}
+		targets := s.Targets()
+		return c != nil && len(targets) > 0 && !slices.ContainsFunc(targets, func(t Member) bool { return !c.Moves(string(t.Kind), t.Target) })
+	}
+	// get is a rollout that the caller may have to do with. One that it may not is as
+	// one that there isn't.
+	get := func(r *http.Request) (Rollout, error) {
+		ro, err := m.Get(r.PathValue("id"))
+		if err == nil && !may(r, ro.Spec) {
+			return Rollout{}, ErrNotFound
+		}
+		return ro, err
+	}
 	mux.HandleFunc("POST /v1/rollouts", func(w http.ResponseWriter, r *http.Request) {
 		var j SpecJSON
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&j); err != nil {
@@ -98,6 +130,10 @@ func Handler(m *Manager) http.Handler {
 			httpError(w, err)
 			return
 		}
+		if !may(r, spec) {
+			deploytoken.Answer(w, http.StatusForbidden, "forbidden", "this credential doesn't allow a rollout of that")
+			return
+		}
 		ro, err := m.Start(r.Context(), spec)
 		if err != nil {
 			httpError(w, err)
@@ -105,15 +141,17 @@ func Handler(m *Manager) http.Handler {
 		}
 		writeJSON(w, http.StatusCreated, toView(ro))
 	})
-	mux.HandleFunc("GET /v1/rollouts", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /v1/rollouts", func(w http.ResponseWriter, r *http.Request) {
 		out := []view{}
-		for _, r := range m.List() {
-			out = append(out, toView(r))
+		for _, ro := range m.List() {
+			if may(r, ro.Spec) {
+				out = append(out, toView(ro))
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"rollouts": out})
 	})
 	mux.HandleFunc("GET /v1/rollouts/{id}", func(w http.ResponseWriter, r *http.Request) {
-		ro, err := m.Get(r.PathValue("id"))
+		ro, err := get(r)
 		if err != nil {
 			httpError(w, err)
 			return
@@ -121,7 +159,10 @@ func Handler(m *Manager) http.Handler {
 		writeJSON(w, http.StatusOK, toView(ro))
 	})
 	mux.HandleFunc("POST /v1/rollouts/{id}/resume", func(w http.ResponseWriter, r *http.Request) {
-		ro, err := m.Resume(r.Context(), r.PathValue("id"))
+		ro, err := get(r)
+		if err == nil {
+			ro, err = m.Resume(r.Context(), ro.Spec.ID)
+		}
 		if err != nil {
 			httpError(w, err)
 			return
@@ -133,15 +174,31 @@ func Handler(m *Manager) http.Handler {
 			Reason string `json:"reason"`
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
-		ro, err := m.Abort(r.Context(), r.PathValue("id"), body.Reason)
+		ro, err := get(r)
+		if err == nil {
+			ro, err = m.Abort(r.Context(), ro.Spec.ID, body.Reason)
+		}
 		if err != nil {
 			httpError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, toView(ro))
 	})
-	return mux
+	if v == nil {
+		return mux
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		c, ok := deploytoken.Caller(w, r, v)
+		if !ok {
+			return
+		}
+		ctx := WithActor(context.WithValue(r.Context(), callerKey{}, c), Actor{Name: c.Name, Operator: c.By})
+		mux.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
+
+type callerKey struct{}
 
 func httpError(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError

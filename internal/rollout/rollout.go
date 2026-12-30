@@ -9,6 +9,7 @@
 package rollout
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -209,6 +210,27 @@ type Status struct {
 type Rollout struct {
 	Spec   Spec   `json:"spec"`
 	Status Status `json:"status"`
+	// By is the credential that started, resumed or aborted it last. It is nil if an
+	// operator did, who came to the service itself.
+	By *Actor `json:"by,omitempty"`
+}
+
+// Actor is a credential for deploying (internal/deploytoken) and who used it.
+type Actor struct {
+	Name     string `json:"name"`
+	Operator string `json:"operator,omitempty"`
+}
+
+type actorKey struct{}
+
+// WithActor says who a call of the Manager is by.
+func WithActor(ctx context.Context, a Actor) context.Context {
+	return context.WithValue(ctx, actorKey{}, &a)
+}
+
+func actorOf(ctx context.Context) *Actor {
+	a, _ := ctx.Value(actorKey{}).(*Actor)
+	return a
 }
 
 // Traffic is the split a Router applies.

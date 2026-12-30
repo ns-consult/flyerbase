@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -22,6 +23,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/deploytoken"
 	"github.com/ns-consult/flyerbase/internal/hosting"
+	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
@@ -76,7 +78,7 @@ func newDeployWorld(t *testing.T, life time.Duration) *deployWorld {
 	cfg := &auth.Config{
 		Upstreams: []auth.Upstream{{Issuer: ci.URL, Audience: "fb-acme-dev", Kind: auth.KindDeployer}},
 		Deployers: []auth.Deployer{
-			{Name: "www-production", Issuer: ci.URL, Subject: w.subject, Allow: []string{"hosting:www"}},
+			{Name: "www-production", Issuer: ci.URL, Subject: w.subject, Allow: []string{"hosting:www", "rollout:ruleset/default"}},
 			{Name: "www-previews", Issuer: ci.URL, Subject: "repo:acme/app:pull_request", Allow: []string{"hosting:www/pr-*"}},
 		},
 	}
@@ -104,6 +106,11 @@ func newDeployWorld(t *testing.T, life time.Duration) *deployWorld {
 	}
 	edge.Handle("/v1/sites/", (&hosting.DeployAPI{Env: w.sites, TempDir: t.TempDir(),
 		Verifier: &authn.Verifier{Issuer: srv.URL + "/auth", Audience: deploytoken.Audience("fb-acme-dev")}}).Handler())
+
+	still := rollout.RouterFunc(func(context.Context, rollout.Spec, rollout.Traffic) error { return nil })
+	edge.Handle("/v1/rollouts", rollout.DeployHandler(rollout.NewManager(&rollout.Controller{Source: "//test",
+		Routers: map[rollout.Kind]rollout.Router{rollout.KindRuleSet: still, rollout.KindFunction: still}}),
+		&authn.Verifier{Issuer: srv.URL + "/auth", Audience: deploytoken.Audience("fb-acme-dev")}))
 
 	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", ci.URL+"/idtoken?api-version=2.0")
 	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "runner-secret")
@@ -173,6 +180,36 @@ func TestHostingFromAGitHubJob(t *testing.T) {
 	w.subject = "repo:mallory/app:environment:production"
 	if _, err := w.run("deploy", "www", one); err == nil || !strings.Contains(err.Error(), "a deploy token from the Auth API") {
 		t.Errorf("somebody else's repository: %v", err)
+	}
+}
+
+func TestRolloutFromAGitHubJob(t *testing.T) {
+	w := newDeployWorld(t, 15*time.Minute)
+	start := func(kind, target string, flags ...string) error {
+		t.Helper()
+		file := filepath.Join(t.TempDir(), "spec.json")
+		spec := fmt.Sprintf(`{"id":"r-%s","kind":%q,"target":%q,"stable":"a","candidate":"b","strategy":{"steps":[{"weight":10,"hold":"10m"}]}}`, kind, kind, target)
+		if err := os.WriteFile(file, []byte(spec), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return rolloutCmd(append(append([]string{"-server", w.edge}, flags...), "start", "-f", file))
+	}
+	signIn := []string{"-auth-url", w.edge + "/auth", "-project", "acme"}
+	if err := start("ruleset", "default"); err == nil || !strings.Contains(err.Error(), "a deploy token is needed") {
+		t.Errorf("without a token: %v", err)
+	}
+	if err := start("function", "shop/checkout", signIn...); err == nil || !strings.Contains(err.Error(), "doesn't allow a rollout of that") {
+		t.Errorf("of what it wasn't given: %v", err)
+	}
+	if err := start("ruleset", "default", signIn...); err != nil {
+		t.Error(err)
+	}
+	w.subject = "repo:mallory/app:environment:production"
+	if err := start("ruleset", "default", signIn...); err == nil || !strings.Contains(err.Error(), "a deploy token from the Auth API") {
+		t.Errorf("somebody else's repository: %v", err)
+	}
+	if err := start("ruleset", "default", "-audience", "x"); err == nil || !strings.Contains(err.Error(), "there is no -auth-url") {
+		t.Errorf("-audience alone: %v", err)
 	}
 }
 
