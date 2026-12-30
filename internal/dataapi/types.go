@@ -3,11 +3,13 @@ package dataapi
 import (
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
@@ -145,6 +147,58 @@ func checkTypes(doc map[string]any, types map[string]string) error {
 	return nil
 }
 
+// givesDouble reports whether types names the value at segs a double.
+func givesDouble(types map[string]string, segs []string) bool {
+	for k, t := range types {
+		if t != TypeDouble {
+			continue
+		}
+		if s, err := typeSegs(k); err == nil && slices.Equal(s, segs) {
+			return true
+		}
+	}
+	return false
+}
+
+// roundDoubles is doc with its values of type double as float64s: a whole
+// number that isn't one is rounded. It doesn't change doc.
+func roundDoubles(doc map[string]any, types map[string]string) map[string]any {
+	for k, t := range types {
+		if t != TypeDouble {
+			continue
+		}
+		segs, err := typeSegs(k)
+		if err != nil {
+			continue
+		}
+		v, _ := valueAt(doc, segs)
+		if n, ok := v.(int64); ok && len(segs) > 0 {
+			doc = withValue(doc, segs, float64(n)).(map[string]any)
+		}
+	}
+	return doc
+}
+
+// withValue is v with the value at segs, which exists, replaced by n. It
+// copies the maps and lists on the way.
+func withValue(v any, segs []string, n any) any {
+	if len(segs) == 0 {
+		return n
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		x = maps.Clone(x)
+		x[segs[0]] = withValue(x[segs[0]], segs[1:], n)
+		return x
+	case []any:
+		i, _ := strconv.Atoi(segs[0])
+		x = slices.Clone(x)
+		x[i] = withValue(x[i], segs[1:], n)
+		return x
+	}
+	return v
+}
+
 func valueAt(v any, segs []string) (any, bool) {
 	for _, s := range segs {
 		switch x := v.(type) {
@@ -202,7 +256,7 @@ func checkShape(t string, v any) error {
 			// JSON has no NaN or infinities: a double spells them.
 			return nil
 		}
-		if _, ok := v.(float64); !ok {
+		if _, ok := event.CompareNumbers(v, v); !ok {
 			return fmt.Errorf("a double is a number, \"NaN\", \"Infinity\" or \"-Infinity\"")
 		}
 	default:

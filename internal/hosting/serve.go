@@ -279,10 +279,14 @@ type backend struct {
 }
 
 // answer answers a request with the files and rules of a release. The order
-// is Firebase Hosting's: redirects, then exact static files, then pages, which
+// is Firebase Hosting's: the site's Firebase settings, redirects, then exact static files, then pages, which
 // trailingSlash may have at another address, then rewrites, then /404.html.
 func (m *loaded) answer(w http.ResponseWriter, r *http.Request, b backend) {
 	p := path.Clean("/" + r.URL.Path)
+	if f, body, ok := m.settings(r.URL.Path); ok {
+		m.sendSettings(w, r, b, f, body)
+		return
+	}
 	if loc, code, ok := m.rules.redirect(r, p); ok {
 		http.Redirect(w, r, loc, code)
 		return
@@ -300,7 +304,7 @@ func (m *loaded) answer(w http.ResponseWriter, r *http.Request, b backend) {
 		w.WriteHeader(http.StatusMovedPermanently)
 		return
 	}
-	if !ok {
+	if !ok && !m.keepsReserved(r.URL.Path) {
 		if rw, matched := m.rules.rewrite(p); matched {
 			if rw.Function != "" {
 				b.function(w, r, rw.Function)
@@ -309,9 +313,7 @@ func (m *loaded) answer(w http.ResponseWriter, r *http.Request, b backend) {
 			_, f, ok = m.Lookup(rw.Destination)
 		}
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !readsOnly(w, r) {
 		return
 	}
 	status := http.StatusOK
@@ -330,6 +332,17 @@ func (m *loaded) answer(w http.ResponseWriter, r *http.Request, b backend) {
 	}
 	m.rules.header(p, h)
 	b.send(w, r, f, status)
+}
+
+// readsOnly answers a request that is neither a GET nor a HEAD, and says
+// whether it is one of them.
+func readsOnly(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return true
+	}
+	w.Header().Set("Allow", "GET, HEAD")
+	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	return false
 }
 
 // send sends a file, compressed if that makes it smaller and the browser takes

@@ -89,10 +89,10 @@ service firebase.storage {
 		t.Fatal(err)
 	}
 	r := res.Report
-	if r.Allows != 3 || r.Translated != 0 || r.Partial != 1 || r.Dropped != 2 {
+	if r.Allows != 3 || r.Translated != 1 || r.Partial != 1 || r.Dropped != 1 {
 		t.Errorf("report = %+v", r)
 	}
-	if len(r.Issues) != 4 {
+	if len(r.Issues) != 3 {
 		t.Errorf("issues:\n%s", r.Markdown())
 	}
 }

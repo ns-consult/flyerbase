@@ -67,6 +67,8 @@ func Open(ctx context.Context, c Config) (catalog.Catalog, error) {
 	if c.S3Endpoint != "" {
 		// SeaweedFS, MinIO and the like serve path-style URLs.
 		props["s3.force-virtual-addressing"] = "false"
+		// Without it Cloud Storage refuses the client's signature and checksums.
+		props["s3.compat-mode"] = "true"
 	}
 	cat, err := sqlcat.NewCatalog(ctx, "flyerbase", c.DB, sqlcat.Postgres, props)
 	if err != nil {

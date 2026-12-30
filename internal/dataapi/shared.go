@@ -58,12 +58,12 @@ func (a *API) sharedGate(p Principal, action, docPath string) error {
 }
 
 // sharedQueryGate lets a shared principal query only a shared top-level
-// collection, never a collection group or a subcollection.
+// collection, never a collection group, all collections or a subcollection.
 func (a *API) sharedQueryGate(p Principal, collection, group string) error {
 	if p.Shared == nil {
 		return nil
 	}
-	if group != "" || strings.Contains(collection, "/") {
+	if group != "" || collection == "" || strings.Contains(collection, "/") {
 		return fmt.Errorf("%w: only a shared top-level collection can be queried", ErrDenied)
 	}
 	return a.covered(p, collection)

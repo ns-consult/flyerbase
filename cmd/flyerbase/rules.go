@@ -16,7 +16,8 @@ import (
 const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] firestore.rules
        flyerbase rules check DIR
        flyerbase rules ask -entities FILE [-fields PATHS | -document JSON] DIR WHO ACTION WHAT
-       flyerbase rules test -entities FILE [-coverage] [-min-coverage N] DIR QUESTIONS
+       flyerbase rules ask -entities FILE [-size BYTES] [-type TYPE] [-owner-folders FOLDERS] DIR WHO ACTION StorageObject::PATH
+       flyerbase rules test -entities FILE [-coverage] [-min-coverage N] [-owner-folders FOLDERS] DIR QUESTIONS
        flyerbase rules record -cases FILE -out FILE [-emulator HOST:PORT] firestore.rules
        flyerbase rules replay -cases FILE -firestore FILE [-strict] [-json] DIR
        flyerbase rules compare -entities FILE [-json] [-fail-on-yes] OLD NEW
@@ -42,6 +43,10 @@ asks about an update of just these fields, written as in the Data API's
 updateMask. If a policy looks at them, an update can't be asked about without.
   flyerbase rules ask -entities data.json -document '{"owner": "bob"}' rules/ User::bob create Post::new
 asks about a new document with these fields, which needn't be in FILE.
+  flyerbase rules ask -entities data.json -size 2048 -type image/png rules/ User::bob writeObject StorageObject::users/bob/a.png
+asks about a file with this size and type, as the Storage API does. FILE needn't
+have the file or its folders. In the folders of -owner-folders (users) the second
+part of the path is the owner's uid.
 
 test asks all questions of the file QUESTIONS, prints those that don't come
 out as expected and a count, and exits with 1 if there are any. A question is
@@ -52,6 +57,8 @@ After update and create a question can end with the change, as ask takes it in
 -fields and -document:
   yes User::bob update Post::shared with title,meta.rank
   no  User::bob create Post::mine with {"owner": "alice"}
+A question about a file ends with its size and type:
+  yes User::bob writeObject StorageObject::users/bob/a.png with 2048 image/png
 With -coverage it also names the policies that decided none of the answers that
 came out as expected. With -min-coverage N it exits with 1 as well if less than N
 percent of the policies decided one.

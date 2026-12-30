@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
@@ -53,12 +54,17 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 	if id := from[0].GetCollectionId(); reservedID(id) {
 		return p, status.Errorf(codes.InvalidArgument, "Collection id %q is invalid because it is reserved.", id)
 	}
-	if from[0].GetAllDescendants() {
+	switch {
+	case from[0].GetAllDescendants() && from[0].GetCollectionId() == "":
+		// Everything below a path, whatever the collections there are called:
+		// the Admin SDKs' recursiveDelete.
+		p.q.AllDescendants, p.q.Parent = true, base
+	case from[0].GetAllDescendants():
 		if base != "" {
 			return p, status.Error(codes.Unimplemented, "collection group queries under a document are not supported")
 		}
 		p.q.CollectionGroup = from[0].GetCollectionId()
-	} else {
+	default:
 		p.q.Collection = strings.TrimPrefix(base+"/"+from[0].GetCollectionId(), "/")
 	}
 	db := dbName(parent)
@@ -285,6 +291,9 @@ func cursor(c *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery, db stri
 		// A path before or after every document in the collection, in
 		// the order of the path tie-break.
 		first, last := coll+"/", coll+"/\U0010FFFF"
+		if q.AllDescendants {
+			first, last = "\x01", "\U0010FFFF"
+		}
 		if nameDesc(orders) {
 			first, last = last, first
 		}
@@ -316,7 +325,7 @@ func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb
 		}
 		for _, d := range res.Documents {
 			doc := s.toDoc(db, d)
-			if p.end != nil && pastEnd(doc, p.end, p.orders) {
+			if p.end != nil && pastEnd(doc, p.end, p.orders, p.q) {
 				return readAt, nil
 			}
 			if t != nil {
@@ -354,14 +363,14 @@ func fieldPaths(sel *pb.StructuredQuery_Projection) []string {
 	return out
 }
 
-// pastEnd reports whether doc comes after an end cursor.
-func pastEnd(doc *pb.Document, end *pb.Cursor, orders []*pb.StructuredQuery_Order) bool {
+// pastEnd reports whether doc comes after an end cursor of q.
+func pastEnd(doc *pb.Document, end *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery) bool {
 	c := 0
 	for i, v := range end.GetValues() {
 		o := orders[i]
 		f := fieldPath(o.GetField().GetFieldPath())
 		if f == nameField {
-			c = strings.Compare(doc.GetName(), v.GetReferenceValue())
+			c = q.comparePaths(relPath(doc.GetName()), relPath(v.GetReferenceValue()))
 		} else {
 			dv, _ := lookup(doc.GetFields(), fieldSegs(f))
 			c = compareValues(dv, v)
@@ -412,7 +421,8 @@ func compareValues(a, b *pb.Value) int {
 	case *pb.Value_BooleanValue:
 		return cmp.Compare(btoi(x.BooleanValue), btoi(b.GetBooleanValue()))
 	case *pb.Value_IntegerValue, *pb.Value_DoubleValue:
-		return cmp.Compare(asFloat(a), asFloat(b))
+		c, _ := event.CompareNumbers(number(a), number(b))
+		return c
 	case *pb.Value_TimestampValue:
 		return x.TimestampValue.AsTime().Compare(b.GetTimestampValue().AsTime())
 	case *pb.Value_StringValue:
@@ -440,6 +450,14 @@ func compareValues(a, b *pb.Value) int {
 		return bytes.Compare(ab, bb)
 	}
 	return 0
+}
+
+// number is a number's value, an int64 or a float64.
+func number(v *pb.Value) any {
+	if x, ok := v.GetValueType().(*pb.Value_IntegerValue); ok {
+		return x.IntegerValue
+	}
+	return v.GetDoubleValue()
 }
 
 func btoi(b bool) int {
@@ -548,7 +566,11 @@ func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Fir
 				}
 				switch x := v.GetValueType().(type) {
 				case *pb.Value_IntegerValue:
-					a.isum += x.IntegerValue
+					if s := event.AddWhole(a.isum, x.IntegerValue); s-x.IntegerValue == a.isum {
+						a.isum = s
+					} else {
+						a.allInt = false // the sum is no int64: a double, as in Firestore
+					}
 					a.sum += float64(x.IntegerValue)
 					a.counted++
 				case *pb.Value_DoubleValue:

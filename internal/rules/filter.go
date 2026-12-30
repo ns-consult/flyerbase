@@ -16,7 +16,8 @@ import (
 // values as stored in documents (entity references as their id).
 //
 // Op is one of the Data API's query operators ("==", "!=", "<", "<=", ">",
-// ">=", "array-contains", "array-contains-any") or "has".
+// ">=", "array-contains", "array-contains-any") "has", "number" (the field is a number) or "int" (it
+// is a whole one that isn't saved as a double).
 type Filter struct {
 	And   []Filter `json:"and,omitempty"`
 	Or    []Filter `json:"or,omitempty"`
@@ -80,6 +81,9 @@ func filterNode(n xast.IsNode, shape resolved.RecordType) (Filter, error) {
 		}
 		return Filter{And: []Filter{l, r}}, nil
 	case xast.NodeTypeOr:
+		if f, ok := numberOrder(x, shape); ok {
+			return f, nil
+		}
 		l, err := filterNode(x.Left, shape)
 		if err != nil {
 			return Filter{}, err
@@ -90,12 +94,18 @@ func filterNode(n xast.IsNode, shape resolved.RecordType) (Filter, error) {
 		}
 		return Filter{Or: []Filter{l, r}}, nil
 	case xast.NodeTypeNot:
+		if field, ok := numberField(x.Arg, shape, DoubleAttr); ok {
+			return Filter{Field: field, Op: "int"}, nil
+		}
 		a, err := filterNode(x.Arg, shape)
 		if err != nil {
 			return Filter{}, err
 		}
 		return Filter{Not: &a}, nil
 	case xast.NodeTypeHas:
+		if field, ok := numberField(x.Arg, shape); ok && x.Value == NumberAttr {
+			return Filter{Field: field, Op: "number"}, nil
+		}
 		field, t, err := fieldPath(x.Arg, shape)
 		if err != nil {
 			return Filter{}, err
@@ -105,6 +115,9 @@ func filterNode(n xast.IsNode, shape resolved.RecordType) (Filter, error) {
 		}
 		if field != "" {
 			field += "."
+		}
+		if r, ok := t.(resolved.RecordType); ok && isNumber(r[x.Value].Type) {
+			return Filter{Field: field + string(x.Value), Op: "number"}, nil
 		}
 		return Filter{Field: field + string(x.Value), Op: "has"}, nil
 	case xast.NodeTypeAccess:
@@ -161,6 +174,13 @@ func compare(l, r xast.IsNode, op string, shape resolved.RecordType) (Filter, er
 	if !isResourcePath(l) {
 		l, r, op = r, l, flipped[op]
 	}
+	if field, ok := numberField(l, shape, NumberAttr); ok && (op == "==" || op == "!=") {
+		v, err := literal(r)
+		if err != nil {
+			return Filter{}, err
+		}
+		return Filter{Field: field, Op: op, Value: v}, nil
+	}
 	field, t, err := fieldPath(l, shape)
 	if err != nil {
 		return Filter{}, err
@@ -180,6 +200,71 @@ func compare(l, r xast.IsNode, op string, shape resolved.RecordType) (Filter, er
 		return Filter{}, err
 	}
 	return Filter{Field: field, Op: op, Value: v}, nil
+}
+
+// numberField is the field whose number n reads the attributes attrs of.
+func numberField(n xast.IsNode, shape resolved.RecordType, attrs ...types.String) (string, bool) {
+	for i := len(attrs) - 1; i >= 0; i-- {
+		a, ok := n.(xast.NodeTypeAccess)
+		if !ok || a.Value != attrs[i] {
+			return "", false
+		}
+		n = a.Arg
+	}
+	field, t, err := fieldPath(n, shape)
+	return field, err == nil && isNumber(t)
+}
+
+// numberOrder is the comparison of a field with a constant that an imported rule
+// writes as a.whole < b.whole || (a.whole == b.whole && a.part < b.part), with
+// <= at the end for <=.
+func numberOrder(or xast.NodeTypeOr, shape resolved.RecordType) (Filter, bool) {
+	first, ok1 := or.Left.(xast.NodeTypeLessThan)
+	and, ok2 := or.Right.(xast.NodeTypeAnd)
+	if !ok1 || !ok2 {
+		return Filter{}, false
+	}
+	same, ok := and.Left.(xast.NodeTypeEquals)
+	if !ok {
+		return Filter{}, false
+	}
+	var last xast.BinaryNode
+	op := "<"
+	switch x := and.Right.(type) {
+	case xast.NodeTypeLessThan:
+		last = x.BinaryNode
+	case xast.NodeTypeLessThanOrEqual:
+		last, op = x.BinaryNode, "<="
+	default:
+		return Filter{}, false
+	}
+	side := func(b xast.BinaryNode, left bool) xast.IsNode {
+		if left {
+			return b.Left
+		}
+		return b.Right
+	}
+	for _, left := range []bool{true, false} {
+		field, ok := numberField(side(first.BinaryNode, left), shape, NumberAttr, WholeAttr)
+		again, ok1 := numberField(side(same.BinaryNode, left), shape, NumberAttr, WholeAttr)
+		part, ok2 := numberField(side(last, left), shape, NumberAttr, PartAttr)
+		if !ok || !ok1 || !ok2 || again != field || part != field {
+			continue
+		}
+		w, err := literal(side(first.BinaryNode, !left))
+		w2, err1 := literal(side(same.BinaryNode, !left))
+		p, err2 := literal(side(last, !left))
+		wl, ok := w.(int64)
+		pl, ok1 := p.(int64)
+		if err != nil || err1 != nil || err2 != nil || !ok || !ok1 || w2 != w {
+			return Filter{}, false
+		}
+		if !left {
+			op = flipped[op]
+		}
+		return Filter{Field: field, Op: op, Value: joinNumber(wl, pl)}, true
+	}
+	return Filter{}, false
 }
 
 func isResourcePath(n xast.IsNode) bool {
@@ -211,6 +296,9 @@ func fieldPath(n xast.IsNode, shape resolved.RecordType) (string, resolved.IsTyp
 	var t resolved.IsType = shape
 	for i, s := range segs {
 		rec, ok := t.(resolved.RecordType)
+		if ok && isNumber(t) {
+			return "", nil, untranslatable("%s is a number, which this reads a part of", strings.Join(segs[:i], "."))
+		}
 		if !ok {
 			if _, isEnt := t.(resolved.EntityType); isEnt {
 				return "", nil, untranslatable("%s reads another entity's attributes (a cross-document lookup)", strings.Join(segs[:i+1], "."))
@@ -253,6 +341,10 @@ func jsonValue(v types.Value) (any, error) {
 		return int64(x), nil
 	case types.Boolean:
 		return bool(x), nil
+	case types.Record:
+		if n, ok := numberFrom(x); ok {
+			return n, nil
+		}
 	case types.EntityUID:
 		if isResourceVar(xast.NodeValue{Value: x}) {
 			return nil, untranslatable("compares the resource with itself")

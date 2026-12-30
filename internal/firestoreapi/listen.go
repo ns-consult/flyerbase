@@ -2,7 +2,6 @@ package firestoreapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
@@ -168,7 +168,7 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 	}
 	var end *endCut
 	if p.end != nil {
-		end = &endCut{end: p.end, orders: p.orders, in: map[string]bool{}}
+		end = &endCut{end: p.end, orders: p.orders, q: p.q, in: map[string]bool{}}
 	}
 	go l.follow(tctx, db, id, doc, q, end, string(t.GetResumeToken()))
 	return nil
@@ -235,7 +235,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 			switch ev.Event {
 			case "snapshot":
 				var snap rtSnapshot
-				if err := json.Unmarshal(ev.Data, &snap); err != nil {
+				if err := event.Unmarshal(ev.Data, &snap); err != nil {
 					return err
 				}
 				if reset {
@@ -263,7 +263,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 				return l.consistent(id, snap.ReadAt)
 			case "change":
 				var c rtChange
-				if err := json.Unmarshal(ev.Data, &c); err != nil {
+				if err := event.Unmarshal(ev.Data, &c); err != nil {
 					return err
 				}
 				if err := l.sendChange(db, id, doc != "", end, c); err != nil {
@@ -386,6 +386,7 @@ func docChange(d *pb.Document, id int32) *pb.ListenResponse {
 type endCut struct {
 	end    *pb.Cursor
 	orders []*pb.StructuredQuery_Order
+	q      fbQuery
 	in     map[string]bool
 }
 
@@ -394,7 +395,7 @@ func (e *endCut) keep(d *pb.Document) bool {
 	if e == nil {
 		return true
 	}
-	if pastEnd(d, e.end, e.orders) {
+	if pastEnd(d, e.end, e.orders, e.q) {
 		return false
 	}
 	e.in[d.GetName()] = true

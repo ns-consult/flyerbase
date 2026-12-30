@@ -56,7 +56,7 @@ when others come or go meanwhile. Each page shows what is there when it is
 asked for.
 
 **You see what you may read.** A file is listed if the rules allow
-`readObject` on it, with the same question as for a download, and a folder if
+`readObject` on it with `context.listing` true (see [Rules](#rules)), and a folder if
 there is such a file anywhere below it. The answer is the same as if the others
 weren't there, but for a page that ends early: it doesn't say that something was left out, and a folder that
 isn't there looks like one with nothing for you in it, which is an empty list
@@ -73,6 +73,48 @@ from there. Such a page says that there are files that you may not read, or that
 store was slow, but not which: the token is encrypted. The key comes from the store's
 secret key, so when that changes, a listing under way gets a 400 and has to begin
 again.
+
+## Only if the name is free
+
+`If-None-Match: *` on an upload, a copy or a rename makes only a new file: 412 if one has
+the name (`flyerbase storage put -new`). On a store that doesn't know the header, two uploads
+at the same moment can still both go through.
+
+## Rules for new files and for overwrites
+
+When the rules are asked for `writeObject`, `context.replaces` says whether a file has the name
+already: `false` for a new file, `true` for an overwrite. That is how the three methods of
+Firebase's rules are written:
+
+| Firebase | Cedar |
+| --- | --- |
+| `allow create` | `when { context has replaces && !context.replaces }` |
+| `allow update` | `when { context has replaces && context.replaces }` |
+| `allow write` | no condition: `create` and `update`, and `deleteObject` for `delete` |
+
+```cedar
+@id("new-files-only")
+permit (principal is User, action == Action::"writeObject", resource is StorageObject)
+when { context has replaces && !context.replaces };
+```
+
+The schema has to declare it, or the rules don't get it and decide as before:
+
+```cedar
+action "writeObject" appliesTo {
+  principal: [User],
+  resource: [StorageObject],
+  context: { "replaces"?: Bool },
+};
+```
+
+- For a copy or a rename it is about the new name.
+- If several uploads want one free name at the same moment, one of them makes the file. The
+  others are asked about once more, with `true`.
+- Registering a file that was copied into the store directly counts as new until the file
+  is registered.
+- If the store can't say whether there is a file, the write fails and the rules aren't asked.
+- Reading, listing and deleting don't have it.
 
 ## Copying and renaming
 
@@ -202,6 +244,20 @@ delete separately. A schema without the `deleteObject` action denies every
 delete.
 Rules apply to every bucket alike for now.
 
+### A file that isn't in a listing
+
+With `readObject` the rules get `context.listing`: true if the question comes from a
+listing, and false if somebody wants that one file. Firebase's `allow get` is
+`!context.listing`, its `allow list` is `context.listing`, and its `allow read` is both,
+a rule that doesn't ask. The schema says `listing?: Bool` in the context.
+
+```cedar
+permit (principal, action == Action::"readObject", resource in Folder::"shared")
+when { context has listing && !context.listing };
+```
+
+`flyerbase storage get -recursive` saves what it finds, so it needs both the listing and the download.
+
 ## Events
 
 After the bytes are stored, the API appends `dev.flyerbase.object.v1.finalized`
@@ -293,8 +349,53 @@ flyerbase storage import -project acme -env prod uploads users/
 | `-s3-public-endpoint` | the endpoint | host used in signed URLs, when callers reach the store elsewhere |
 | `-s3-bucket` | `fb-{project}-{env}` | physical bucket; logical buckets are prefixes |
 | `-create-bucket` | false | create it on start (local only) |
+| `-cors-origins` | none | pages that may call the service from a browser, see [below](#pages-at-another-address) |
 | `-issuer`, `-audience`, `-jwks`, `-trust-payload-header` | | as for the [Data API](data-api.md#configuration) |
+
+### Pages at another address
+
+`-cors-origins=https://app.example.com,http://localhost:5173` lets pages at these addresses
+upload, list, link and delete files from a browser. The rules for an address are those of
+the [Data API](data-api.md#pages-at-another-address).
+
+A signed link leads to the store and not to this service, so the flag has no say there. An
+`<img>`, a `<video>` or a plain link can use it from any page. For a page that reads the
+file with `fetch`, the store itself has to allow the page's address in its own CORS setting,
+such as the CORS configuration of an S3 bucket.
+
+### Keys
 
 Keys come from `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. Locally they are
 `fbtest` / `fbtestsecret` (`deploy/dev/seaweedfs.yaml`); CI runs the same
 SeaweedFS version and sets `FLYERBASE_TEST_S3` so the S3 test runs against it.
+
+On **Google Cloud Storage** they are the two halves of an [HMAC
+key](https://docs.cloud.google.com/storage/docs/authentication/managing-hmackeys) of a service account
+that has the role `roles/storage.objectUser` on the bucket, and nothing else. An organization policy
+`storage.restrictAuthTypes` that forbids such keys must leave this project out:
+
+```sh
+gcloud storage hmac create fb-storage@PROJECT.iam.gserviceaccount.com
+kubectl create secret generic flyerbase-storage-s3 \
+  --from-literal=S3_ACCESS_KEY_ID=GOOG1E... --from-literal=S3_SECRET_ACCESS_KEY=...
+```
+
+Set `-s3-endpoint https://storage.googleapis.com` and `-s3-region auto`, as the chart does by default.
+The tests send every kind of request through a stand-in for Google's front end, which changes headers
+on the way. The workflow
+[`cloud-storage`](../.github/workflows/cloud-storage.yml) runs Storage, import and hosting against a real
+bucket every week, once it has one. Give it a bucket and an account of its own, since whoever can change
+a workflow in the repository can use the key:
+
+```sh
+gcloud storage buckets create gs://BUCKET --location=us-central1 --uniform-bucket-level-access
+echo '{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 1}}]}' > one-day.json
+gcloud storage buckets update gs://BUCKET --lifecycle-file=one-day.json
+gcloud iam service-accounts create fb-storage-test
+gcloud storage buckets add-iam-policy-binding gs://BUCKET \
+  --member=serviceAccount:fb-storage-test@PROJECT.iam.gserviceaccount.com --role=roles/storage.objectUser
+gcloud storage hmac create fb-storage-test@PROJECT.iam.gserviceaccount.com
+gh variable set GCS_TEST_BUCKET --body BUCKET
+gh secret set GCS_TEST_KEY_ID
+gh secret set GCS_TEST_SECRET
+```

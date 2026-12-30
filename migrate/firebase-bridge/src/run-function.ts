@@ -1,0 +1,279 @@
+// Runs a function made with firebase-functions on Flyerbase's events, as it
+// is: a server for the dispatcher's binary-mode CloudEvents (docs/functions.md)
+// that hands each to the function as the event that Firebase would send. The
+// app's own firebase-functions makes the snapshots out of it, so their values
+// are of the classes that the app imports.
+
+import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import { decodeData, Timestamp, type Data } from "@flyerbase/web";
+import { documentEventData, type EventDocument } from "./firestore-event.js";
+import { RefPath } from "./firestore.js";
+import { normTime } from "./mirror.js";
+
+const documentEvent = "dev.flyerbase.document.v1.";
+const scheduleFired = "dev.flyerbase.schedule.v1.fired";
+const firestoreEvent = "google.cloud.firestore.document.v1.";
+
+/** The kinds of document functions, and the Flyerbase events that each takes. An erasure is a delete to every consumer (ADR-0014). */
+const documentKinds: Record<string, { name: string; takes: string[] }> = {
+  created: { name: "onDocumentCreated", takes: ["created"] },
+  updated: { name: "onDocumentUpdated", takes: ["updated"] },
+  deleted: { name: "onDocumentDeleted", takes: ["deleted", "erased"] },
+  written: { name: "onDocumentWritten", takes: ["created", "updated", "deleted", "erased"] },
+};
+
+/** An event that the function isn't for, or that can't be read. Delivering it again can't help. */
+class BadEvent extends Error {}
+
+interface CloudEvent {
+  id: string;
+  type: string;
+  source: string;
+  subject: string;
+  time: string;
+  /** The trace of the write that caused it. */
+  traceparent?: string;
+  data: Record<string, unknown>;
+}
+
+/** A function that the server can run. */
+export interface Runnable {
+  /** What it is, for the log: "onDocumentCreated orders/{orderId}". */
+  what: string;
+  /** Checks that the event is one for the function, and returns the call with it. Throws BadEvent if it isn't. */
+  prepare(e: CloudEvent): () => Promise<void>;
+}
+
+type AnyFunction = ((...args: unknown[]) => unknown) & {
+  __endpoint?: {
+    platform?: string;
+    scheduleTrigger?: unknown;
+    eventTrigger?: { eventType?: string; eventFilters?: Record<string, unknown>; eventFilterPathPatterns?: Record<string, unknown> };
+    [trigger: string]: unknown;
+  };
+};
+
+/** What an app's module exports under name, ready to run. Throws an error that names what is wrong with it. */
+export function runnable(name: string, exported: unknown, decodes = false): Runnable {
+  const fn = exported as AnyFunction;
+  const endpoint = typeof exported === "function" ? fn.__endpoint : undefined;
+  if (endpoint?.platform === "gcfv2") {
+    if (endpoint.scheduleTrigger) return schedule(fn);
+    const type = endpoint.eventTrigger?.eventType ?? "";
+    const kind = type.startsWith(firestoreEvent) ? type.slice(firestoreEvent.length) : "";
+    if (Object.hasOwn(documentKinds, kind)) return onDocument(fn, kind, decodes);
+  }
+  throw new Error(
+    `${name} is ${describe(exported)}, which is not supported: it has to be made with ` +
+      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with onSchedule of firebase-functions/v2/scheduler, or with onCall of firebase-functions/v2/https`,
+  );
+}
+
+function describe(exported: unknown): string {
+  if (typeof exported !== "function") return exported === null ? "null" : `of type ${typeof exported}`;
+  const endpoint = (exported as AnyFunction).__endpoint;
+  if (!endpoint) return "a plain function";
+  const trigger = endpoint.eventTrigger?.eventType ?? Object.keys(endpoint).find((k) => k.endsWith("Trigger")) ?? "unknown";
+  return `a ${endpoint.platform === "gcfv1" ? "1st gen " : ""}Firebase function with the trigger ${trigger}`;
+}
+
+/**
+ * Whether the app's firebase-functions decodes %-escapes in the parameters it
+ * takes from a document's path, as the versions from 7 do.
+ */
+export async function decodesParams(require: (id: string) => unknown): Promise<boolean> {
+  let id: string | undefined;
+  try {
+    const { onDocumentCreated } = require("firebase-functions/v2/firestore") as { onDocumentCreated(path: string, f: (e: { params: { id: string } }) => void): AnyFunction };
+    await onDocumentCreated("a/{id}", (e) => void (id = e.params.id))({ id: "", type: `${firestoreEvent}created`, document: "a/%25" });
+  } catch {
+    // The app finds firebase-functions in another way, or not at all.
+  }
+  return id === "%";
+}
+
+function onDocument(fn: AnyFunction, kind: string, decodes: boolean): Runnable {
+  const { name, takes } = documentKinds[kind];
+  const trigger = fn.__endpoint!.eventTrigger!;
+  const declared = trigger.eventFilterPathPatterns?.document ?? trigger.eventFilters?.document;
+  // A path can be a parameter of the app (defineString), which has its value once the app is loaded.
+  const given = typeof declared === "string" ? declared : (declared as { value?(): unknown } | undefined)?.value?.();
+  if (typeof given !== "string" || !given) throw new Error(`the ${name} function has no document path. A parameter that it comes from has to be in the environment`);
+  const pattern = given.replace(/^\/+|\/+$/g, "");
+  const fits = pathMatcher(pattern);
+  return {
+    what: `${name} ${pattern}`,
+    prepare(e) {
+      const change = e.type.startsWith(documentEvent) ? e.type.slice(documentEvent.length) : "";
+      if (!takes.includes(change)) throw new BadEvent(`${name} doesn't take an event of type ${e.type}`);
+      const path = e.subject.startsWith("documents/") ? e.subject.slice("documents/".length) : "";
+      if (!path) throw new BadEvent(`the subject ${JSON.stringify(e.subject)} is not a document's: documents/{path}`);
+      if (!fits(path)) throw new BadEvent(`the document ${path} doesn't fit the function's path ${pattern}`);
+      const event = toFirebase(e, kind, change, path, decodes);
+      return async () => void (await fn(event));
+    },
+  };
+}
+
+/** Whether a document's path fits a path pattern of Eventarc: {name}, {name=glob}, {name=**}, * within a segment and ** for any number of them. */
+function pathMatcher(pattern: string): (path: string) => boolean {
+  const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  let re = "";
+  for (const segment of pattern.split("/")) {
+    const glob = segment.replace(/\{[^/{}=]+(?:=([^/{}]*))?\}/g, (_, g?: string) => g ?? "*");
+    re += glob.includes("**") ? "(?:/[^/]+)*" : `/${glob === "*" ? "[^/]+" : glob.split("*").map(literal).join("[^/]*")}`;
+  }
+  const whole = new RegExp(`^${re}$`, "s");
+  return (path) => whole.test(`/${path}`);
+}
+
+/** The event that Firebase sends for the change. */
+function toFirebase(e: CloudEvent, kind: string, change: string, path: string, decodes: boolean): Record<string, unknown> {
+  const project = process.env.GCLOUD_PROJECT || /\/projects\/([^/]+)/.exec(e.source)?.[1] || "flyerbase";
+  const database = `projects/${project}/databases/(default)`;
+  const [second, fraction] = normTime(e.time).split(/[.Z]/);
+  const time = new Timestamp(Date.parse(`${second}Z`) / 1000, Number(fraction));
+  const image = (key: "old" | "new"): EventDocument => {
+    const { [key]: data = {}, types = {} } = e.data; // an empty document is left out
+    if (!isMap(data)) throw new BadEvent(`the event's ${key} is not a document`);
+    if (!isMap(types)) throw new BadEvent("the event's types is not a map");
+    // Flyerbase's events don't have the times of the documents, only their own.
+    return { name: `${database}/documents/${path}`, data: typed(data, types), time };
+  };
+  return {
+    specversion: "1.0",
+    id: e.id,
+    source: `//firestore.googleapis.com/${database}`,
+    type: firestoreEvent + kind,
+    subject: e.subject,
+    time: e.time,
+    ...(e.traceparent && { traceparent: e.traceparent }),
+    datacontenttype: "application/protobuf",
+    project,
+    location: "",
+    database: "(default)",
+    namespace: "(default)",
+    document: decodes ? path.replaceAll("%", "%25") : path,
+    data: documentEventData({
+      ...(change === "created" ? {} : { oldValue: image("old") }),
+      ...(change === "created" || change === "updated" ? { value: image("new") } : {}),
+    }),
+  };
+}
+
+const isMap = (v: unknown): v is Data => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * A document's data with the values that its types (ADR-0016) name. The types
+ * are those of the new document. The old one gets the same where its values
+ * have the form for it.
+ */
+function typed(data: Data, types: Data): Data {
+  const out = structuredClone(data);
+  for (const [path, type] of Object.entries(types)) {
+    try {
+      decodeData(out, { [path]: String(type) }, (p) => (/^[^/]+\/[^/]+(\/[^/]+\/[^/]+)*$/.test(p) ? new RefPath(p) : undefined));
+    } catch {
+      // Not base64 or not a place on earth: the value stays as it is.
+    }
+  }
+  return out;
+}
+
+/** Cloud Scheduler calls a schedule function by HTTP, and so does this. */
+function schedule(fn: AnyFunction): Runnable {
+  return {
+    what: "onSchedule",
+    prepare(e) {
+      if (e.type !== scheduleFired) throw new BadEvent(`onSchedule doesn't take an event of type ${e.type}`);
+      const headers: Record<string, string> = {
+        "x-cloudscheduler-jobname": e.subject.replace(/^schedules\//, ""),
+        "x-cloudscheduler-scheduletime": e.time,
+        ...(e.traceparent && { traceparent: e.traceparent }),
+      };
+      return async () => {
+        let status = 200;
+        const res = {
+          status(code: number) {
+            status = code;
+            return res;
+          },
+          send: () => res,
+          end: () => res,
+        };
+        await fn({ headers, header: (k: string) => headers[k.toLowerCase()] }, res);
+        // It has logged the error's message itself, and keeps the error.
+        if (status >= 300) throw new Error(`the schedule function answered ${status}: its error is in the log above`);
+      };
+    },
+  };
+}
+
+/**
+ * A header's text. Flyerbase sends UTF-8, such as a document's name, and Node
+ * reads every byte as a character.
+ */
+function header(h: IncomingHttpHeaders, k: string): string {
+  const v = h[k];
+  const raw = (Array.isArray(v) ? v[0] : v) ?? "";
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.from(raw, "latin1"));
+  } catch {
+    return raw;
+  }
+}
+
+function readEvent(h: IncomingHttpHeaders, body: string): CloudEvent {
+  const e = { id: header(h, "ce-id"), type: header(h, "ce-type"), source: header(h, "ce-source"), subject: header(h, "ce-subject"), time: header(h, "ce-time") };
+  const missing = (["id", "type", "subject", "time"] as const).filter((k) => !e[k]);
+  if (missing.length) throw new BadEvent(`not a CloudEvent in binary mode: no ${missing.map((k) => `ce-${k}`).join(", ")}`);
+  // A dry run is to change nothing, and the function would do what it always does.
+  if (header(h, "ce-flyerbasedryrun") === "true") throw new BadEvent("a function that runs as it is can't make a dry run");
+  if (Number.isNaN(Date.parse(e.time)) || !/^\d{4}-\d\d-\d\dT/.test(e.time)) throw new BadEvent(`ce-time ${JSON.stringify(e.time)} is not a time`);
+  let data: unknown = {};
+  try {
+    if (body.trim()) data = JSON.parse(body);
+  } catch (err) {
+    throw new BadEvent(`the event's data is not JSON: ${(err as Error).message}`);
+  }
+  if (!isMap(data)) throw new BadEvent("the event's data is not a JSON object");
+  return { ...e, traceparent: header(h, "traceparent") || undefined, data };
+}
+
+/**
+ * The server that runs one function: 204 when the function is done, 400 for an
+ * event that it isn't for, which the dispatcher doesn't send again, and 500 when
+ * the function fails, so that it does.
+ */
+export function functionServer(name: string, run: Runnable): Server {
+  return createServer((req, res) => {
+    const answer = (status: number, text?: string) => res.writeHead(status, text === undefined ? {} : { "content-type": "text/plain; charset=utf-8" }).end(text);
+    if (req.method !== "POST") {
+      req.resume();
+      res.setHeader("allow", "POST");
+      answer(405, "events come by POST");
+      return;
+    }
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("error", () => res.destroy()); // the sender has gone
+    req.on("end", async () => {
+      let id = "";
+      try {
+        const e = readEvent(req.headers, Buffer.concat(chunks).toString());
+        id = e.id;
+        const call = run.prepare(e);
+        await call();
+        answer(204);
+      } catch (err) {
+        if (err instanceof BadEvent) {
+          console.error(`${name}: event ${id || "without an id"} refused: ${err.message}`);
+          answer(400, err.message);
+          return;
+        }
+        console.error(`${name}: event ${id} failed:`, err);
+        answer(500, `${name} failed: its error is in the log`);
+      }
+    });
+  });
+}
