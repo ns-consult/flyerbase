@@ -123,7 +123,8 @@ func (t *translator) isNumeric(x *val, name string) *val {
 // "+", "-", "*" and "neg" replace the last two numbers, or the last one. "int"
 // puts int() of the text in Part on it, or of the part At that split(Sep) of it
 // gives, and "whole" replaces a number with int() of it. "date" makes the time
-// of a year, a month and a day, and "duration" a duration of the Unit.
+// of a year, a month and a day, and "duration" a duration of the Unit. "get" puts
+// the number that Get gives on it, and "getSize" the size() of what it gives.
 type CalcStep struct {
 	Op      string      `json:"op"`
 	Num     string      `json:"num,omitempty"`
@@ -133,6 +134,7 @@ type CalcStep struct {
 	Sep     *string     `json:"sep,omitempty"`
 	At      int64       `json:"at,omitempty"`
 	Unit    string      `json:"unit,omitempty"`
+	Get     *Operand    `json:"get,omitempty"`
 }
 
 func calcKey(steps []CalcStep) string {
@@ -220,7 +222,7 @@ func countSteps(v *val, record string) []CalcStep {
 
 // calculated is the outcome of steps: an int64 or a rules.Double, a time.Time or
 // a duration (millis). It is false for what is an error in Firestore.
-func calculated(steps []CalcStep, params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
+func calculated(steps []CalcStep, params map[string]any, op Op, looks lookedUp) (any, bool) {
 	var stack []any
 	for _, s := range steps {
 		var n any
@@ -235,14 +237,14 @@ func calculated(steps []CalcStep, params map[string]any, op Op, looks map[string
 				n, ok = i, err == nil
 			}
 		case "value":
-			v, found, inside := valueAt(*s.Part, params, op, looks)
+			v, found, inside := valueAt(*s.Part, params, op, looks.docs)
 			if !found && inside && s.Default != nil {
 				n, ok = calculated(s.Default, params, op, looks)
 			} else if n, ok = rules.NumberOf(v); !found {
 				ok = false
 			}
 		case "size", "distinct":
-			v, found, _ := valueAt(*s.Part, params, op, looks)
+			v, found, _ := valueAt(*s.Part, params, op, looks.docs)
 			size, sized := sizeOfValue(v)
 			if s.Op == "distinct" {
 				types := op.OldTypes
@@ -258,6 +260,16 @@ func calculated(steps []CalcStep, params map[string]any, op Op, looks map[string
 				m, isMap := v.(map[string]any)
 				n, ok = int64(len(m)), found && isMap
 			}
+		case "get", "getSize":
+			v, there := s.Get.value(params, op, looks)
+			if n, ok = rules.NumberOf(v); s.Op == "getSize" {
+				size, sized := sizeOfValue(v)
+				if b, isBytes := v.([]byte); isBytes {
+					size, sized = len(b), true
+				}
+				n, ok = int64(size), sized
+			}
+			ok = ok && there
 		case "neg":
 			if len(stack) == 0 {
 				return nil, false
@@ -272,7 +284,7 @@ func calculated(steps []CalcStep, params map[string]any, op Op, looks map[string
 				n, ok = arithmetic("-", int64(0), last)
 			}
 		case "int":
-			n, ok = intOfText(s, params, op, looks)
+			n, ok = intOfText(s, params, op, looks.docs)
 		case "whole", "duration":
 			if len(stack) == 0 {
 				return nil, false

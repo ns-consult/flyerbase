@@ -621,6 +621,9 @@ func (t *translator) atom(e Expr, en *env, neg bool) (out string) {
 	if v.k == kPick || v.k == kError {
 		return whole(t.pickAsBool(v), neg)
 	}
+	if v.k == kGetVal {
+		v = t.askBool("flag", v)
+	}
 	if v.k != kExpr {
 		fail("not a boolean: %s", v.describe())
 	}
@@ -699,6 +702,7 @@ const (
 	kLiteral // a list or map of the rules file that only == and != read
 	kPick
 	kError
+	kGetVal // a map.get() that the enforcement point works out, in operand
 )
 
 // val is a translated value. A kExpr carries Cedar text, its type and the
@@ -829,6 +833,8 @@ func (v *val) describe() string {
 		return "an unreadable value"
 	case kSplit:
 		return "a part of split()"
+	case kGetVal:
+		return "what get() with a default gives"
 	case kWild:
 		return "the =** wildcard " + v.param + ", which is a path"
 	}
@@ -1037,7 +1043,7 @@ func (t *translator) value(vi ValueInfo) *val {
 	t.cur.values[d.Name] = true
 	typ := tString()
 	switch d.Kind {
-	case "match", "equal", "flag":
+	case "match", "equal", "flag", "within", "hasAny", "hasAll", "hasOnly":
 		typ = tBool()
 	case "trimSize", "size":
 		typ = tLong()
@@ -1304,6 +1310,9 @@ func (t *translator) valOf(e Expr, en *env) *val {
 		case "in":
 			return t.in(t.val(x.X, en), t.val(x.Y, en))
 		case "is":
+			if l, ok := x.Y.(*Lit); ok && l.Value == nil {
+				return t.is(t.val(x.X, en), "null")
+			}
 			id, ok := x.Y.(*Ident)
 			if !ok {
 				fail("is needs a type name")
@@ -1526,6 +1535,9 @@ func (t *translator) member(x *val, name string) *val {
 }
 
 func (t *translator) compare(x, y *val, op string) *val {
+	if gets(x, y) {
+		return t.compareGet(x, y, op)
+	}
 	if isPick(x) || isPick(y) || t.pickDepth > 0 {
 		return withNeeds(t.comparePick(x, y, op), x, y)
 	}
@@ -1886,6 +1898,7 @@ func emptiness(n *val, op string) bool {
 }
 
 func (t *translator) order(x, y *val, op string) *val {
+	x, y = t.getNum(x), t.getNum(y)
 	if isPick(x) || isPick(y) || t.pickDepth > 0 {
 		return withNeeds(t.orderPick(x, y, op), x, y)
 	}
@@ -1923,6 +1936,9 @@ func (t *translator) orderValue(x, y *val, op string) *val {
 }
 
 func (t *translator) in(x, y *val) *val {
+	if gets(x, y) {
+		return t.askBool("within", x, y)
+	}
 	if isPick(x) || isPick(y) || y.k == kChoice || y.k == kNull || emptyList(y) || t.pickDepth > 0 {
 		return withNeeds(t.inPick(x, y), x, y)
 	}
@@ -1977,6 +1993,10 @@ var typeNames = map[string]func() *Type{
 }
 
 func (t *translator) is(x *val, name string) *val {
+	if x.k == kGetVal || x.k == kExpr && x.operand != nil && x.operand.Default != nil && !t.listing {
+		// Of a default and a field of another kind Cedar would know only one.
+		return t.isGet(x, name)
+	}
 	if x.dyn != nil {
 		return t.isKeyed(x, name)
 	}
@@ -2035,6 +2055,7 @@ func (v *val) withKeys() *val {
 }
 
 func (t *translator) arith(x, y *val, op string) *val {
+	x, y = t.getNum(x), t.getNum(y)
 	if isPick(x) || isPick(y) || t.pickDepth > 0 {
 		return t.arithPick(x, y, op)
 	}
@@ -2319,6 +2340,14 @@ func (t *translator) call(c *Call, en *env) *val {
 	for i, a := range c.Args {
 		args[i] = t.val(a, en)
 	}
+	if m.Name == "get" {
+		if v := t.mapGet(recv, args); v != nil {
+			return v
+		}
+	}
+	if recv.k == kGetVal && (len(args) != 1 || gets(recv, args[0])) {
+		return t.getCall(recv, m.Name, args)
+	}
 	form := m.Name == "trim" || m.Name == "matches" || (m.Name == "size" && recv.trimmed)
 	if !form {
 		plain(m.Name+"()", append([]*val{recv}, args...)...)
@@ -2465,9 +2494,15 @@ func (t *translator) call(c *Call, en *env) *val {
 				// A claim of another form is there, and not the default.
 				v.guards = appendGuards(v.guards, "("+there+" || !("+t.hasClaim(f)+"))")
 			}
-			if recv.docRoot == "lookup" || f.t.numeric() && f.docField != nil && f.deep == nil {
+			if recv.docRoot == "lookup" || f.docField != nil && f.deep == nil {
 				// A field that is null or of another type is there, and not the default.
 				v.guards = appendGuards(appendGuards(v.guards, f.parentGuards...), "(!"+f.presence+" || "+there+")")
+			}
+			if f.deep != nil && !isClaim(f) {
+				// The same goes for a field of a map. A list plan can't tell it.
+				if ks := t.keysValue(recv); ks != nil {
+					v.guards = appendGuards(v.guards, `(action == Action::"list" || `+there+" || "+paren(and(append(append([]string{}, ks.guards...), "!"+ks.cedar+".contains("+cedarString(*args[0].str)+")")...))+")")
+				}
 			}
 			if f.t.numeric() {
 				v.form = either(there, f, d)
