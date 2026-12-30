@@ -81,7 +81,8 @@ projection has U+FFFD in its place.
 | What | Limit |
 |---|---|
 | A document | 1 MiB (1,048,576 bytes), [counted as Firestore does](https://firebase.google.com/docs/firestore/storage-size): UTF-8 text without its JSON escapes, 8 bytes for a number |
-| The body of a write | 10 MiB of JSON |
+| The body of a write to one document | 10 MiB of JSON |
+| The body of a batch or transaction | 64 MiB of JSON, with up to 500 writes |
 | The body of a query | 1 MiB of JSON |
 | An event in the commit log | the NATS server's `max_payload`: 8 MiB in the values that come with Flyerbase |
 

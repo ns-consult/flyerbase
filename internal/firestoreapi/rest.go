@@ -62,7 +62,11 @@ func restHandler(s *server, self string, peers Peers) http.Handler {
 			write(w, d, err)
 			return
 		}
-		body, _ := io.ReadAll(r.Body)
+		body, err := readBody(w, r, MaxRequest)
+		if err != nil {
+			write(w, nil, err)
+			return
+		}
 		decode := func(m proto.Message) bool {
 			if len(body) == 0 {
 				return true
