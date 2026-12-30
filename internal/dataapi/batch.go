@@ -237,7 +237,7 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 		reads[i] = commitlog.Read{Path: r.Path, Version: v}
 	}
 
-	txID, at := event.NewID(), writeTime()
+	txID, at := event.NewID(), a.writeTime()
 	if a.Firestore != nil && a.Firestore.UsesAfter() {
 		// getAfter() and existsAfter() see the whole batch, whatever its
 		// order: work out every write before the rules see the first.
