@@ -1670,7 +1670,7 @@
               "array",
               "null"
             ],
-            "maxItems": 500,
+            "maxItems": 10000,
             "items": {
               "$ref": "#/components/schemas/ReadVersion"
             }

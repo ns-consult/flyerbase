@@ -83,6 +83,7 @@ projection has U+FFFD in its place.
 | A document | 1 MiB (1,048,576 bytes), [counted as Firestore does](https://firebase.google.com/docs/firestore/storage-size): UTF-8 text without its JSON escapes, 8 bytes for a number |
 | The body of a write to one document | 10 MiB of JSON |
 | The body of a batch or transaction | 64 MiB of JSON, with up to 500 writes |
+| What a transaction reads | 10,000 documents and 100 queries |
 | The body of a query | 1 MiB of JSON |
 | An event in the commit log | the NATS server's `max_payload`: 8 MiB in the values that come with Flyerbase |
 
@@ -723,6 +724,12 @@ order.
   contention. Read checks stay in the log as a record of what each transaction
   relied on; the projection, listeners and archive replay skip them. `/v1/batch`
   rejects `reads` and `queries`.
+
+  A batch has room for 500 read checks, and a transaction may read 10,000
+  documents. The rest are checked in the log just before the batch, which is then
+  appended on the condition that nothing was written since, as for a query (next
+  point). A commit after 2,000 reads takes about 50 ms on one machine with a single
+  NATS server.
 - **Queries in transactions.** Reads name documents, so they can't speak for
   what a query did *not* return: that no hold exists for an order, or that these
   three are all of them. For that, `/v1/transactions/commit` takes `queries`. Each

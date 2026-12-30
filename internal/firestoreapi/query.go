@@ -350,7 +350,9 @@ func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb
 				return readAt, nil
 			}
 			if t != nil && !p.sums {
-				t.saw(d.Path, d.Version)
+				if err := t.saw(d.Path, d.Version); err != nil {
+					return 0, err
+				}
 			}
 			if skipped < p.offset {
 				skipped++

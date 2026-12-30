@@ -333,10 +333,14 @@ More differences stay. The four tests that fail are about the first three:
   gets `invalid-argument`. An index holds only the start of such a value, so it
   couldn't answer the range. `==`, `in` and `orderBy` work on them, and vectors
   order as in Firestore.
-- A commit has at most 500 writes, and a transaction reads at most 500
-  documents. Firestore used to have the first limit and took it away. What is
-  above gets `invalid-argument`. The Admin SDKs' `BulkWriter` and
+- A commit has at most 500 writes, a limit that Firestore used to have and took
+  away. A commit above it gets `invalid-argument`. The Admin SDKs' `BulkWriter` and
   `recursiveDelete` send smaller ones by themselves.
+- A transaction reads at most 10,000 documents, with their paths and versions in
+  one NATS message (`max_payload`, 8 MiB in the values that come with Flyerbase),
+  and 100 queries. The read that goes over the first two gets `invalid-argument`,
+  which says so; more queries fail at the commit. Firestore has no such number,
+  only its limits on size and time.
 - A listener holds at most 10,000 documents (`-max-documents` of the realtime
   gateway, `realtime.maxDocuments` in the chart) and, when it is read, 64 MiB of
   them. Firestore has no such cap. A query that matches more never gives fewer

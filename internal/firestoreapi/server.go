@@ -11,6 +11,7 @@ import (
 	"time"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -72,7 +73,9 @@ func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb
 		return nil, inTxn(t, err)
 	}
 	if t != nil {
-		t.saw(path, d.Version)
+		if err := t.saw(path, d.Version); err != nil {
+			return nil, err
+		}
 		if err := s.keep(ctx, t); err != nil {
 			return nil, err
 		}
@@ -102,6 +105,25 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 		}
 	}
 	readTime := versionTime(s.fb.written.Load())
+	// A transaction keeps its reads before the client gets them, many at once:
+	// each time it writes all that it has read so far.
+	var ready []*pb.BatchGetDocumentsResponse
+	send := func() error {
+		if err := s.keep(ctx, t); err != nil {
+			return err
+		}
+		for _, res := range ready {
+			if err := st.Send(res); err != nil {
+				return err
+			}
+		}
+		ready = ready[:0]
+		return nil
+	}
+	atOnce := 1
+	if t != nil {
+		atOnce = 100
+	}
 	for i, name := range r.GetDocuments() {
 		path := relPath(name)
 		d, found, err := s.fb.get(ctx, path)
@@ -109,8 +131,7 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 			return inTxn(t, err)
 		}
 		if t != nil {
-			t.saw(path, d.Version)
-			if err := s.keep(ctx, t); err != nil {
+			if err := t.saw(path, d.Version); err != nil {
 				return err
 			}
 		}
@@ -123,11 +144,13 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 		} else {
 			res.Result = &pb.BatchGetDocumentsResponse_Missing{Missing: name}
 		}
-		if err := st.Send(res); err != nil {
-			return err
+		if ready = append(ready, res); len(ready) >= atOnce {
+			if err := send(); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	return send()
 }
 
 func (s *server) BeginTransaction(ctx context.Context, r *pb.BeginTransactionRequest) (*pb.BeginTransactionResponse, error) {
@@ -433,14 +456,28 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 // must still be the documents' versions, as a batch would check them, and its
 // queries' results still the same.
 func (s *server) checkReads(ctx context.Context, reads []fbRead, queries []json.RawMessage) error {
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(16)
 	for _, r := range reads {
-		d, _, err := s.fb.get(ctx, r.Path)
-		if err != nil {
-			return err
+		if gctx.Err() != nil {
+			break
 		}
-		if d.Version != r.Version {
-			return status.Errorf(codes.Aborted, "%s changed since the transaction read it", r.Path)
-		}
+		g.Go(func() error {
+			d, _, err := s.fb.get(gctx, r.Path)
+			if err != nil {
+				return err
+			}
+			if d.Version != r.Version {
+				return status.Errorf(codes.Aborted, "%s changed since the transaction read it", r.Path)
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return status.FromContextError(err).Err()
 	}
 	if len(queries) == 0 {
 		return nil
