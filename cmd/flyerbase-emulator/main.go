@@ -1,7 +1,7 @@
 // Command flyerbase-emulator runs a database for local development and SDK
 // tests in one process: an embedded NATS JetStream server, the projection
-// materializer, the rules engine, the Data API and the realtime gateway,
-// all on one port with CORS open. It runs a Postgres of its own for the
+// materializer, the rules engine, the Data API, the realtime gateway and the
+// Storage API, all on one port with CORS open. It runs a Postgres of its own for the
 // projection unless -pg names one.
 //
 // Like Firebase's emulators, it does not verify token signatures: a bearer
@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -62,7 +63,8 @@ func run() error {
 	rulesDir := flag.String("rules", "", "ruleset directory: one .cedarschema and .cedar files")
 	typeMap := flag.String("types", "", "collection=EntityType pairs, comma separated, e.g. posts=Post")
 	fsRuleset := flag.String("firestore-ruleset", "", "directory of a ruleset imported with `flyerbase rules import`, to try an app under its own Firestore rules; replaces -rules and -types (docs/rules-firestore.md)")
-	dataDir := flag.String("data", "", "directory for the log (default: a temporary one, deleted on exit)")
+	dataDir := flag.String("data", "", "directory for the log and the files (default: a temporary one, deleted on exit)")
+	urlTTL := flag.Duration("url-ttl", 15*time.Minute, "how long the signed address of a file is good for, at least 1s (docs/storage.md)")
 	pgSchema := flag.String("schema", "", "Postgres schema for the projection (default: a new one per run, dropped on exit; set it with -data to keep data)")
 	project := flag.String("project", "demo", "project")
 	env := flag.String("env", "emulator", "environment")
@@ -86,6 +88,9 @@ func run() error {
 	}
 	if *pgURL == "" && *vectorsFile != "" {
 		return errors.New("-vectors needs pgvector: pass -pg with a Postgres that has it")
+	}
+	if *urlTTL < time.Second {
+		return fmt.Errorf("-url-ttl %s: use at least 1s", *urlTTL)
 	}
 	types := map[string]string{}
 	for _, pair := range strings.Split(*typeMap, ",") {
@@ -243,6 +248,10 @@ func run() error {
 		Verifier: verifier,
 		Source:   fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env),
 	}
+	files, err := newFiles(ctx, filepath.Join(dir, "files"), js, eng, verifier, *project, *env, *urlTTL)
+	if err != nil {
+		return err
+	}
 	mux := http.NewServeMux()
 	enqueue.Register(mux)
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope}
@@ -257,11 +266,12 @@ func run() error {
 		}
 	}
 	mux.Handle("/", data)
-	srv := &http.Server{Handler: cors(mux), ReadHeaderTimeout: 5 * time.Second}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err
 	}
+	files.register(mux, ln.Addr())
+	srv := &http.Server{Handler: cors(mux), ReadHeaderTimeout: 5 * time.Second}
 	srv.RegisterOnShutdown(gw.End)
 	if *fsGRPC != "" {
 		if err := serveFirestore(ctx, "http://"+ln.Addr().String(), *fsGRPC, *fsHTTP, ownerToken); err != nil {
@@ -310,7 +320,7 @@ func cors(h http.Handler) http.Handler {
 		if o := r.Header.Get("Origin"); o != "" {
 			w.Header().Set("Access-Control-Allow-Origin", o)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-Match, Idempotency-Key, Last-Event-ID")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-Match, If-None-Match, Idempotency-Key, Last-Event-ID")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Expose-Headers", "ETag")
 		}
