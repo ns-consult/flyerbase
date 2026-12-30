@@ -354,6 +354,21 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 				return errReconnect
 			case "expired":
 				return errReconnect
+			case "error":
+				var e struct {
+					Error  string `json:"error"`
+					Status int    `json:"status"`
+				}
+				if err := event.Unmarshal(ev.Data, &e); err != nil {
+					return err
+				}
+				if e.Status == 403 {
+					msg := e.Error
+					if msg == "" {
+						msg = "permission denied"
+					}
+					return status.Error(codes.PermissionDenied, msg)
+				}
 			}
 			return nil
 		})
