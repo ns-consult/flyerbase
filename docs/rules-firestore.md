@@ -77,6 +77,16 @@ a document that is missing or empty, so such a rule could let in somebody whom
 Firestore keeps out. Import the rules again with a newer `flyerbase`, and deploy the
 new ruleset.
 
+**Import again if your rules choose between two values with `condition ? a : b`.**
+Until this change, `flyerbase rules import` dropped every rule that chose between
+two texts, lists, maps or documents, such as a helper that returns a caller's
+roles or `[]`. Those rules now translate, with Firestore's short circuit: only
+the side the condition picks counts, and an error on that side, or a condition
+that cannot be decided, is a no even under `!`. A picked value that is no list
+makes `in`, `hasAny`, `hasAll` and `hasOnly` a no. A use whose meaning cannot
+be kept is reported with its line. Import the rules again with a
+newer `flyerbase`, and deploy the new ruleset.
+
 **Import again if you use a leading recursive wildcard such as
 `match /{path=**}/items/{item}`.** Previously, importing such a rule
 created an entity type only for the top-level collection (`items/{item}`)
@@ -129,6 +139,7 @@ before this change still drops those rules until you import the file again.
 | `getAfter(...).data.order`, `existsAfter(...)` | `context.after.a0.data.order`, `context.after.a0.exists`: the Data API works out every write of the request (a single write, a batch or a transaction, masks and transforms done) before it asks about the first, and reads a document that the request doesn't write as `get` would |
 | `request.query.limit`, `request.query.offset` | `context.limit`, `context.offset`: what the client asked for, also if the query is read in pages. Without a limit there is none (`null` in Firestore), and the offset is 0 |
 | `request.resource.data.team == (request.auth != null ? request.auth.token.team : null)`, also in a function, and `c ? null : value` | only the side that `c` picks counts. A field compared with a claim, or either with `null`, at any depth, is compared by the enforcement point's encoding of both (`context.values`), so a missing field or claim is a no for `==` and `!=`, a null one equals `null` and differs from any text, and a claim of any type is no error |
+| `c ? a : b` where `a` and `b` are texts, numbers, yes or no, lists (including `[]`), maps or documents, from a literal, a claim, a document or a function parameter | only the side that `c` picks counts. The result can be compared, ordered, used with `in`, `hasAny`, `hasAll` and `hasOnly`, calculated with, have a field read from it, go through further functions, and stand inside another choice. An unreadable picked side, or a condition that cannot be decided, is a no for `==`, `!=` and under `!`. Sides of different kinds get Firestore's answer for the side that is picked. A picked value that is no list, `null` included, makes `in`, `hasAny`, `hasAll` and `hasOnly` a no, even under `!`. Looking into a missing `resource` on the picked side is a no. A use Cedar cannot keep, such as ordering texts or joining two chosen texts with `+`, is reported with its line and not counted as translated. A list query or a count whose rule chooses by the stored document gives only documents the rule allows, or is refused |
 | `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a document field or claim at any depth, or `request.auth.uid`, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, a given start is not before its end, the end is 0 or before the start), so the rule says no |
 | `id == request.auth.uid + '-' + request.resource.data.code` (a part of the path compared by `==` or `!=` with up to eight texts, `request.auth.uid`, claims, parts of the path and fields of the new document, at any depth, joined by `+`) | `context.params.id == context.values.v0`: the enforcement point joins the texts for each request. A part that is missing or not a text leaves the value out, so the rule says no |
 | functions and `let` | inlined at each call |
