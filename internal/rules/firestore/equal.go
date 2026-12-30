@@ -359,21 +359,6 @@ func (t *translator) tryPlain(x, y *val, op string) *val {
 	})
 }
 
-// cedarPlain is the comparison of the shaped Cedar attributes, without reading
-// a lookup's field from context.values.
-func (t *translator) cedarPlain(x, y *val, op string) *val {
-	return t.attempt(func() *val {
-		t.unifyPair(x, y)
-		if x.t.Kind == "Set" || x.t.Kind == "Record" {
-			return nil
-		}
-		if fractional(x, y) {
-			return compareNumbers(x, y, op)
-		}
-		return expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
-	})
-}
-
 // foundKinds are the kinds of ValueInfo that are what get() finds, if it is of
 // a type of Cedar.
 var foundKinds = map[string]string{"String": "text", "Bool": "flag", "Number": "number"}

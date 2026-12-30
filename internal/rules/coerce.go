@@ -139,10 +139,6 @@ const FittedAttr = "__fitted__"
 // fitted is attrs without the values that don't fit shape, if it has
 // FittedAttr. __keys__ then has the names of them all, so that the policies can
 // tell a value that is left out from one that isn't there.
-func fitted(shape resolved.RecordType, attrs map[string]any) map[string]any {
-	return fittedTyped(shape, attrs, nil)
-}
-
 func fittedTyped(shape resolved.RecordType, attrs map[string]any, typs map[string]string) map[string]any {
 	if _, ok := shape[FittedAttr]; !ok {
 		return attrs

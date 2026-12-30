@@ -11,12 +11,6 @@ import (
 // (ADR-0016) says which is which. A document written without kinds has only
 // texts; where a rule needs a time, a text in the usual form still counts.
 
-// kindAt is the ADR-0016 kind of the value at p, "" if JSON tells it or the
-// value is a claim, a path part or a literal.
-func kindAt(p LookupPart, op Op, looks lookedUp) string {
-	return typeAt(p, op, looks)
-}
-
 // typedAt is the value at p as its kind, not as JSON holds it. It is false
 // when the value is missing or is not what its kind says.
 func typedAt(p LookupPart, params map[string]any, op Op, looks lookedUp) (any, bool) {
@@ -118,37 +112,35 @@ func documentValue(x *val) bool {
 }
 
 // typedMembership tells whether in/hasAny/hasAll/hasOnly should look at kinds.
-// Only a text, or a list of texts, is looked for: a fraction in a list stays
-// untranslated, as before.
+// A document field in a list of texts, a text in a document list, and
+// hasAny/hasAll/hasOnly of a document list with a list of texts. A field in a
+// claim list keeps the translation it had, so a mixed claim still matches.
 func (t *translator) typedMembership(x, y *val) bool {
-	if t.plain || !documentValue(x) && !documentValue(y) {
+	if t.plain {
 		return false
 	}
-	if t.operandOf(x) == nil || t.operandOf(y) == nil {
-		return false
-	}
-	textish := func(v *val) bool {
-		if v.str != nil || v.authUID || v.param != "" {
-			return true
-		}
+	listOfTexts := func(v *val) bool {
 		o := t.operandOf(v)
-		if o == nil {
+		if o == nil || o.Kind != "list" {
 			return false
 		}
-		if o.Kind == "text" || o.Kind == "part" || o.Kind == "get" {
-			return true
-		}
-		if o.Kind == "list" {
-			for _, e := range o.Items {
-				if e.Kind != "text" && e.Kind != "part" && e.Kind != "get" {
-					return false
-				}
+		for _, e := range o.Items {
+			if e.Kind != "text" {
+				return false
 			}
-			return true
 		}
-		return false
+		return true
 	}
-	return textish(x) && textish(y)
+	textNeedle := func(v *val) bool {
+		return v.str != nil || v.authUID || v.param != ""
+	}
+	if documentValue(x) && listOfTexts(y) && t.operandOf(x) != nil {
+		return true
+	}
+	if documentValue(y) && textNeedle(x) && t.operandOf(y) != nil {
+		return true
+	}
+	return documentValue(x) && documentValue(y) && t.operandOf(x) != nil && t.operandOf(y) != nil
 }
 
 // isByKind asks the enforcement point what kind x is. During a list plan the
