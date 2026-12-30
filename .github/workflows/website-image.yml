@@ -67,6 +67,8 @@ jobs:
           # Pack only the static output, so no Node or Go buildpack detects.
           mkdir -p "$RUNNER_TEMP/site"
           cp -R public "$RUNNER_TEMP/site/public"
+          # Cache headers: the buildpack includes this file in its server block.
+          cp deploy/cache.conf "$RUNNER_TEMP/site/cache.conf"
 
       - uses: google-github-actions/auth@v3
         with:
@@ -86,6 +88,7 @@ jobs:
             --path "$RUNNER_TEMP/site" \
             --env BP_WEB_SERVER=nginx \
             --env BP_WEB_SERVER_ROOT=public \
+            --env BP_WEB_SERVER_INCLUDE_FILE_PATH=cache.conf \
             --tag "$image:main" \
             --publish
           digest=$(gcloud artifacts docker images describe "$image:$GITHUB_SHA" --format='value(image_summary.digest)')
