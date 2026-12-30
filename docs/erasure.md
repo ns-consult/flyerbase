@@ -104,6 +104,7 @@ copies it missed still go:
 | `DLQ` | 14 days | Counted from the first failure. [Sending an event again](functions.md#dead-letters) makes no copy of it, and `flyerbase functions forget` overwrites it at once. |
 | `AUTHLINKS` ([email links](auth-api.md#email-links)) | A day after the link's end | Has the address, until the link is used. |
 | `MESSAGES` (sends, receipts) | 7 days | |
+| `TOPICS` (messages published to [topics](functions.md#topics)) | 7 days | |
 
 The commit log, `AUTH`, `STORAGE` and the messaging registry are scrubbed
 by the job instead. The erasure ledger keeps only `completed` records
