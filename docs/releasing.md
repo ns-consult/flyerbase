@@ -1,4 +1,47 @@
-# Releasing the web SDK
+# Releasing
+
+## The platform
+
+A release is a tag. Its images, chart, manifests and command line tool have the same
+version and belong together. To publish one:
+
+1. Pick a commit of `main` whose checks have passed.
+2. Tag it and push the tag. A version with a suffix, `v0.1.0-rc.1`, is a prerelease.
+
+   ```sh
+   git tag v0.1.0 && git push origin v0.1.0
+   ```
+
+3. The [`release`](../.github/workflows/release.yml) workflow refuses a commit that
+   isn't on `main` or failed a check. It pushes the images and the chart, signs them,
+   and drafts the [GitHub release](https://github.com/ns-consult/flyerbase/releases).
+4. Read the draft's notes, say what an operator must do by hand, and publish it.
+
+What it publishes:
+
+| What | Where |
+| --- | --- |
+| An image of each service, amd64 and arm64 | `ghcr.io/ns-consult/flyerbase/<service>:v0.1.0` |
+| The chart | `oci://ghcr.io/ns-consult/charts/flyerbase-env`, version `0.1.0` |
+| Controllers for environments and functions, values for NATS | `flyerbase-environments.yaml`, `flyerbase-functions.yaml`, `nats-values.yaml` in the release |
+| `flyerbase` and `flyerbase-emulator` for Linux and macOS | `flyerbase-<version>-<os>-<arch>.tar.gz` in the release |
+| Checksums of the files, and their signature | `SHA256SUMS`, `SHA256SUMS.sigstore.json` in the release |
+
+Not there yet: the checker's image (for the [problems desk](problems.md)), and
+manifests for the rollouts service, identity and the edge. Theirs in `deploy/` still
+name this project's hosts.
+
+**The first release needs one more step.** GitHub makes a new package private, and only
+the web page can change that. The workflow stops at "Anyone can pull them" and names
+the packages. Open each under the organization's
+[packages](https://github.com/orgs/ns-consult/packages), choose **Package settings**,
+**Change visibility**, **Public**, and run the failed job again. A service that is new
+in a later release needs it too.
+
+`hack/release.sh files v0.1.0 out/` builds the files on your computer. A pull request
+that changes the release's scripts builds everything and publishes nothing.
+
+## The web SDK
 
 `@flyerbase/web` ([sdk/web](../sdk/web)) is published to npm by the
 [`web-sdk-release`](../.github/workflows/web-sdk-release.yml) workflow. It
@@ -9,7 +52,7 @@ it as npm would, installs the tarball into an empty project, and imports
 and type-checks against it. CI runs the same check on every change to the
 SDK.
 
-## One-time setup on npm
+### One-time setup on npm
 
 npm can't trust a workflow for a package that doesn't exist yet, so the
 first version is published from a terminal, and every later one from the
