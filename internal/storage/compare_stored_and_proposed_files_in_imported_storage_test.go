@@ -888,7 +888,7 @@ func TestCompareFilesStoreFails(t *testing.T) {
 
 func TestCompareFilesReport(t *testing.T) {
 	good := []string{
-		"request.resource.size < 5 * 1", // counted below as bad: there is no arithmetic yet
+		"request.resource.size < 5 * 1",
 		"request.resource.size < 10", "resource.contentType == 'text/plain'", "resource.name != request.resource.name || resource == null", "fits(request.resource)",
 	}
 	bad := []string{
@@ -904,7 +904,6 @@ func TestCompareFilesReport(t *testing.T) {
 		"resource == null || strange(resource)", "resource == null || badMeta()",
 		"request.resource.data.size != 3", "resource.data.size != 3",
 	}
-	good, bad = good[1:], append(bad, good[0])
 	header := "function fits(f) { return f == null || f.size < 10; }\n" +
 		"function strange(f) { return math.abs(1.5) != f.size; }\n" +
 		"function badMeta() { return resource.metadata.owner == 'x'; }\n" +
