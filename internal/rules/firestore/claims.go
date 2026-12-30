@@ -88,6 +88,9 @@ func (m *Manifest) ShapeToken(token map[string]any) map[string]any {
 func shapeClaims(claims map[string]any, fields map[string]*Type) map[string]any {
 	out := map[string]any{}
 	for name, ft := range fields {
+		if ft != nil && ft.Kind == "DynMap" {
+			continue
+		}
 		if v, ok := shapeClaim(claims[name], ft); ok {
 			out[name] = v
 		}
