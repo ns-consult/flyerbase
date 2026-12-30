@@ -374,7 +374,7 @@ func (b *board) writersTurn(ts *TaskStatus, needs []Attention, tries, writes []R
 		since = latest(since, latest(writes[n-1].logged, b.note(writes[n-1].Question).Answered))
 	}
 	for _, r := range tries {
-		if r.SpecHash == ts.SpecHash && r.Why == WhySpecSeemsWrong {
+		if r.SpecHash == ts.SpecHash && r.callsWrong() {
 			ts.calledWrong = append(ts.calledWrong, seat{r.Holder, r.Agent})
 		}
 	}
@@ -461,7 +461,7 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem, now ti
 	}
 	had, back := map[string]int{}, map[string]bool{}
 	for _, r := range tries {
-		if had[r.SpecHash]++; r.Why == WhySpecSeemsWrong || had[r.SpecHash] >= p.maxAttempts {
+		if had[r.SpecHash]++; r.callsWrong() || had[r.SpecHash] >= p.maxAttempts {
 			back[r.SpecHash] = true
 		}
 	}

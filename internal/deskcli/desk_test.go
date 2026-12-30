@@ -192,6 +192,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		w.record(req, desk.ToolHandin, in)
 		return nil, desk.HandinOut{Handin: "problems/pilot/handins/" + in.Task}, nil
 	})
+	w.upholdTool(srv)
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolTakeBack}, func(_ context.Context, req *mcp.CallToolRequest, in desk.TakeBackIn) (*mcp.CallToolResult, desk.TurnedDown, error) {
 		w.record(req, desk.ToolTakeBack, in)
 		out := desk.TurnedDown{Handin: in.Handin, Problem: "pilot", Task: "t1", Patch: "board:" + in.Handin, Rejected: desk.Rejected{TakenBack: true, Reason: in.Reason}}
@@ -216,6 +217,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	// As the desk does, only a person signed in as themselves is offered
 	// desk_confirm, desk_reject, desk_approve, desk_admit, desk_close, desk_members and desk_open.
 	people := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
+	w.upholdTool(people)
 	people.AddReceivingMiddleware(w.tells)
 	w.lockTools(srv)
 	w.lockTools(people)

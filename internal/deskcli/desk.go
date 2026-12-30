@@ -95,6 +95,11 @@ Working tasks, through the desk's MCP tools:
              passed its check, when you find a fault in it that its tests
              don't show. The task goes back to the agents, and you can take
              it again to hand in the mended change
+  uphold     -task T -why REASON [-token-file FILE]: say that a task's
+             tests are right after all, if you gave it back with
+             spec_seems_wrong by mistake. It goes back to the agents at
+             once, with the same tests. With their own token, an owner of
+             the problem says so whoever it was
   release    -task T -why REASON [-note TEXT] [-tokens N]: give the task back;
              REASON is spec_seems_wrong, needs_other_task, too_big,
              out_of_time or other, and unclear in place of spec_seems_wrong
@@ -568,6 +573,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.reject(rest)
 	case "take-back":
 		return d.takeBack(rest)
+	case "uphold":
+		return d.uphold(rest)
 	case "admit":
 		return d.admit(rest)
 	case "approve":

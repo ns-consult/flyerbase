@@ -203,6 +203,9 @@ func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Rele
 		}
 		for _, r := range rs {
 			last(mover(r.Holder, r.Agent), r.logged)
+			if r.Upheld != nil {
+				last(r.mover(), r.Upheld.At)
+			}
 		}
 		for _, h := range hs {
 			v := verdicts[lastSegment(h.Path)]

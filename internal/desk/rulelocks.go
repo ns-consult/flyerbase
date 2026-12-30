@@ -253,7 +253,7 @@ func (b *board) unattacked(spec dataapi.Doc) bool {
 // calledWrong notes which versions of a task's tests agents gave back as wrong.
 func (b *board) calledWrong(releases []Release) {
 	for _, r := range releases {
-		if r.Why == WhySpecSeemsWrong {
+		if r.callsWrong() {
 			if b.wrong == nil {
 				b.wrong = map[string]bool{}
 			}

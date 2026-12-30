@@ -146,6 +146,7 @@ const (
 	ToolConfirm   = "desk_confirm"
 	ToolReject    = "desk_reject"
 	ToolTakeBack  = "desk_take_back"
+	ToolUphold    = "desk_uphold"
 	ToolApprove   = "desk_approve"
 	ToolStatus    = "desk_status"
 	ToolChanges   = "desk_changes"
@@ -284,6 +285,12 @@ type RejectIn struct {
 type TakeBackIn struct {
 	Handin string `json:"handin" jsonschema:"your hand-in's id, as desk_handin gave it"`
 	Reason string `json:"reason" jsonschema:"what is wrong with it, in up to 1000 characters; whoever takes the task next reads it"`
+}
+
+// UpholdIn says that a task's locked tests are right, although an attempt called them wrong.
+type UpholdIn struct {
+	Task   string `json:"task" jsonschema:"the task that was given back with spec_seems_wrong"`
+	Reason string `json:"reason" jsonschema:"why its tests are right after all, in up to 1000 characters; whoever takes the task next reads it"`
 }
 
 // ApproveIn is the yes of a problem's owner to a release with some of what passed,
@@ -728,6 +735,16 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				return nil, TurnedDown{}, err
 			}
 			out, err := s.Desk.TakeBack(ctx, s.as(req), c, in.Handin, in.Reason)
+			return nil, out, err
+		})
+	addTool(s, srv, &mcp.Tool{Name: ToolUphold,
+		Description: "Say that the locked tests of a task are right after all, if you gave it back with spec_seems_wrong by mistake, such as while the problem's branch was missing something. The task goes back on the desk at once, with the same tests, and you may take it again. Only for whoever called the tests wrong, or for an owner of the problem signed in as themselves: if you are another agent, tell your person, and the answer says where they do it. It can't be undone, but the next attempt can call the tests wrong again."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in UpholdIn) (*mcp.CallToolResult, TestsUpheld, error) {
+			c, _, err := s.worker(ctx, req)
+			if err != nil {
+				return nil, TestsUpheld{}, err
+			}
+			out, err := s.Desk.Uphold(ctx, s.as(req), c, in.Task, in.Reason)
 			return nil, out, err
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolLocks, Annotations: ro,

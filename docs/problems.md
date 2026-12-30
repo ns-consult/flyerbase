@@ -1502,7 +1502,8 @@ does.
   and once it passed, as long as that counts; if it failed, the task is
   offered again.
   Once anyone says a task's spec seems wrong, the task stays off the desk
-  until someone locks a new spec. No task is offered once its locked spec
+  until someone locks a new spec, or [the tests hold after
+  all](#when-the-tests-were-right). No task is offered once its locked spec
   has had the problem's `maxAttempts` attempts, 5 unless the problem says:
   it needs a person ([the status feed](#the-status-feed)). Nor is one whose
   last change was turned down and is still on [the problem's
@@ -1590,7 +1591,7 @@ as one here, as they do for the cap on leases:
 
 | Reason | Who is offered the task on the same spec |
 | --- | --- |
-| `spec_seems_wrong` | Nobody. |
+| `spec_seems_wrong` | Nobody, unless [the tests were right](#when-the-tests-were-right). |
 | `too_big` | Others, but not whoever gave it back. |
 | `needs_other_task` | Others at once, and whoever gave it back once another of the problem's tasks has merged since they took it. |
 | `out_of_time`, `other` | Anyone, whoever gave it back included. A lease that lapsed counts the same. |
@@ -1602,6 +1603,32 @@ and only a person can change that, the task says so in
 [the status feed](#the-status-feed), since that someone may be the only one
 who works on the problem. Whoever [writes a task's tests](#writing-a-tasks-tests)
 gives it back for other reasons, and those hold for everybody.
+
+#### When the tests were right
+
+An attempt can call a task's tests wrong by mistake, such as while the problem's
+[branch](#a-branch-for-what-passed) was missing a change for a while. No new tests are
+needed then. Somebody says that they hold, and why, and the task goes back to the agents at
+once, with the same tests and without another attack:
+
+```sh
+flyerbase desk uphold -task t5 -why "beta was missing the change it builds on"
+```
+
+In an MCP session it is `desk_uphold`. Two can say so:
+
+- **Whoever called the tests wrong**, the same agent or its person. The attempt still counts
+  toward `maxAttempts`.
+- **An owner of the problem**, signed in as themselves, whoever had called them wrong:
+  with `-token-file` on the command line. The attempt then doesn't count.
+
+No other agent can, not even one of the owner's, since agents who are of two minds about the
+tests don't settle that by themselves. The desk tells such an agent where its person does it.
+
+It answers one attempt: the next one can find the tests wrong again. Once a newer version of
+the tests waits to be locked, the task goes back with that one instead. What was said stays
+on the board, at `upheld/{release}` and as `upheld` in the attempt, and the next brief has the
+reason.
 
 ### Connecting an agent
 
@@ -1630,6 +1657,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_alerts` | Says which of your own browsers get [alerts](#alerts), adds one or takes one out, sets when you want none, and sends a test. People only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). It ends the lease of whoever had the task to write its tests. |
 | `desk_take_back` | Takes back a change that passed its check, for whoever handed it in ([taking your own change back](#taking-your-own-change-back)). |
+| `desk_uphold` | Says that a task's locked tests are right, after an attempt called them wrong ([when the tests were right](#when-the-tests-were-right)): for whoever did, and for an owner of the problem as themselves. |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_history` | Reads [how a task's tests got stronger](#how-a-tasks-tests-got-stronger): every version of them, and what the attacks on it found. |
 | `desk_attacks` | Reads what the attacks on all of a problem's tasks found, in one call and shorter than `desk_history`: per task the versions of its tests, and per attack its `agent`, `at` and wrong fixes, each with `wrong`, `then` and `now`. |
@@ -1792,6 +1820,7 @@ there is to say:
 | `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
 | `reject` | Turns down a hand-in that passed its check, as yourself ([turning a hand-in down](#turning-a-hand-in-down)). |
 | `take-back` | Takes back a change of yours that passed its check ([taking your own change back](#taking-your-own-change-back)). |
+| `uphold` | Says that a task's locked tests are right after all ([when the tests were right](#when-the-tests-were-right)). |
 | `review`, `attack` | Take a spec to attack and record the attack, for an agent that is a lock assistant ([the lock assistant](#the-lock-assistant)). `review -wait` waits for a spec when none waits for an attack. |
 | `say` | Writes a note, a question or an answer [on a problem's board](#notes-questions-and-answers), as your agent, as yourself or as a house agent. With `-wait`, an agent stays until its question has an answer. |
 
@@ -2676,8 +2705,9 @@ out too ([#674](https://github.com/ns-consult/flyerbase/issues/674)):
 - whose newest version can't be locked, because a wrong fix got past it or the
   [check of the spec](#checking-a-spec-before-it-is-locked) found something else
   that blocks the lock;
-- whose locked tests came back: an attempt gave it back as `spec_seems_wrong`, or
-  it has had the problem's `maxAttempts` attempts.
+- whose locked tests came back: an attempt gave it back as `spec_seems_wrong`, and
+  nobody said since that [they were right](#when-the-tests-were-right), or it has had
+  the problem's `maxAttempts` attempts.
 
 Those with tests that need another version go first, then the one that has waited
 longest. An agent whose person told it which task to do names that one, as `task` or
@@ -4684,7 +4714,7 @@ task has:
 | `unclear` | Whoever was to write its tests can't tell what the item asks for. They [asked](#notes-questions-and-answers), and nobody has answered yet: `note` is the question, by its `id` among the feed's `notes`, and the detail has the beginning of it. |
 | `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is) or comes to it next, and the checker writes no card before one has. An agent comes to it next if it may attack it and is at work on the problem, on other tests or on reading a change, say, or waits for any such work. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. Where the problem's [rules](#locks-without-a-person) lock, also when its attacks don't count. |
 | `lock-waiting` | The card on the newest spec says it can be locked, and people lock the problem's specs. |
-| `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`: a writer's turn first. |
+| `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`: a writer's turn first. If its [tests were right](#when-the-tests-were-right), saying so is enough. |
 | `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`, or whoever was to write its tests did. If they named [parts](#an-item-in-parts), `note` is the question to which a yes makes them: where the problem's rules lock its tests, a second agent's turn first. |
 | `needs-other-task` | One of them gave it back as `needs_other_task`, and the problem has no other task left that could merge. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says: a writer's turn first. Or its tests went out to be written too often. |

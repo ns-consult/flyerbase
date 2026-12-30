@@ -261,6 +261,8 @@ type Release struct {
 	// that they would make it in.
 	Question string          `json:"question,omitempty"`
 	Parts    []problems.Part `json:"parts,omitempty"`
+	// Upheld says that the tests hold, if this called them wrong and it no longer stands.
+	Upheld *Upheld `json:"upheld,omitempty"`
 	// Tokens is what the attempt spent, by its holder's own count: what it
 	// said when it ended, or at its last heartbeat if that was more.
 	Tokens int64 `json:"tokens,omitempty"`
@@ -321,7 +323,8 @@ func (p problem) tries(attempts []Release, verdicts map[string]verdict) []Releas
 			stopped[r.SpecHash]++
 			return stopped[r.SpecHash] <= p.maxAttempts
 		}
-		return r.Reason == ReasonRevoked || verdicts[r.id].rejected.Unfit()
+		overruled := r.Upheld != nil && !r.Upheld.TakenBack
+		return r.Reason == ReasonRevoked || overruled || verdicts[r.id].rejected.Unfit()
 	})
 }
 
@@ -715,7 +718,7 @@ func (d *Desk) releases(ctx context.Context, problemID string) ([]Release, error
 	for i, doc := range docs {
 		out[i] = releaseOf(doc)
 	}
-	return out, nil
+	return out, d.uphold(ctx, problemID, out)
 }
 
 // take claims a task for the caller, once the lease on it that lapsed is
@@ -890,7 +893,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			if r.Holder == c.holder() {
 				theirs++
 			}
-			if r.Why == WhySpecSeemsWrong || r.Holder == c.holder() && r.withheld(merged) {
+			if r.callsWrong() || r.Holder == c.holder() && r.withheld(merged) {
 				keeps = r.Why
 			}
 		}
@@ -1334,7 +1337,10 @@ func (d *Desk) graveyard(ctx context.Context, task string) ([]Release, error) {
 		out = append(out, releaseOf(doc))
 	}
 	slices.SortFunc(out, func(a, b Release) int { return a.At.Compare(b.At) })
-	return out, nil
+	if len(docs) == 0 {
+		return out, nil
+	}
+	return out, d.uphold(ctx, str(docs[0].Data, "problem"), out)
 }
 
 // holderPath names a holder's count on a problem. The holder is hashed, as
