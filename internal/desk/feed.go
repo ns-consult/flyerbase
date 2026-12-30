@@ -213,7 +213,7 @@ func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Rele
 				last(&Mover{Holder: MovedByChecker}, v.at)
 			}
 			if v.rejected != nil {
-				last(v.rejected.mover(), v.rejected.At)
+				last(v.rejected.mover(h), v.rejected.At)
 			}
 		}
 	case StateLeased:

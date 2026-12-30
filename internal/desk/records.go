@@ -49,8 +49,9 @@ func (d *Desk) escapes(ctx context.Context, b *board, problemID string) (map[str
 	}
 	hashes := map[string]bool{}
 	for _, doc := range slices.Concat(failed, rejected) {
-		// One that only stopped fitting in was right.
-		if str(doc.Data, "conflictsWith") == "" && len(strs(doc.Data, "broke")) == 0 {
+		// One that only stopped fitting in was right, and whoever took back their own says
+		// what is wrong with it, not that the tests should have caught it.
+		if str(doc.Data, "conflictsWith") == "" && len(strs(doc.Data, "broke")) == 0 && doc.Data["takenBack"] == nil {
 			hashes[str(doc.Data, "specHash")] = true
 		}
 	}

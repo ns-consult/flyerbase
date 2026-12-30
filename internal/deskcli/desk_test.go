@@ -192,6 +192,14 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		w.record(req, desk.ToolHandin, in)
 		return nil, desk.HandinOut{Handin: "problems/pilot/handins/" + in.Task}, nil
 	})
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolTakeBack}, func(_ context.Context, req *mcp.CallToolRequest, in desk.TakeBackIn) (*mcp.CallToolResult, desk.TurnedDown, error) {
+		w.record(req, desk.ToolTakeBack, in)
+		out := desk.TurnedDown{Handin: in.Handin, Task: "t1", Patch: "board:" + in.Handin, Rejected: desk.Rejected{TakenBack: true, Reason: in.Reason}}
+		if in.Handin == "t1-8" {
+			out.Patch = "https://github.com/acme/app/pull/8"
+		}
+		return nil, out, nil
+	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolRelease}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ReleaseIn) (*mcp.CallToolResult, desk.ReleaseOut, error) {
 		w.record(req, desk.ToolRelease, in)
 		if w.release != nil {
