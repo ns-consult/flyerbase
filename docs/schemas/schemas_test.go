@@ -92,8 +92,12 @@ func TestValidateAnswer(t *testing.T) {
 	if err := schemas.ValidateAnswer(typ, []byte(`{"writes": []}`)); err != nil {
 		t.Fatal(err)
 	}
+	if err := schemas.ValidateAnswer(typ, []byte(`{"writes": [], "calls": [{"method": "POST", "address": "https://ledger.example/entries", "body": {"cents": 1250}}]}`)); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]string{
 		"no writes":       `{}`,
+		"no address":      `{"writes": [], "calls": [{"method": "POST"}]}`,
 		"GET is no write": `{"writes": [{"method": "GET", "path": "a/b"}]}`,
 		"not JSON":        `{"writes":`,
 	} {

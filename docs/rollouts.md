@@ -310,7 +310,8 @@ function (`dispatch.KnativeResolver` finds them by URL host):
   ([dry run](functions.md#dry-run)). Shadow failures never retry or
   dead-letter.
 - Each mirrored event also goes to stable as a dry run (it only reads), and
-  the two answers are compared as sets of writes. The result is counted in
+  the two answers are compared as sets of writes and of
+  [calls to other services](functions.md#dry-run). The result is counted in
   `flyerbase_dispatch_shadow_comparisons_total{trigger, result}`: `match`,
   `differ`, `unsupported` (an answer is not a dry-run result, for example a
   function built before the SDKs supported it) or `failed`. A `differ` is
