@@ -1,9 +1,17 @@
 {{- $root := . -}}
 {{- $ctx := dict "root" . "name" "flyerbase-rules" -}}
-{{- $cm := .Values.rules.existingConfigMap | default (printf "%s-rules" .Release.Name) -}}
+{{- $cm := include "fb.rulesConfigMap" . -}}
 {{- $bundle := .Values.rules.bundle -}}
 {{- if and (or $bundle.ref $bundle.candidate) (not $bundle.identity) }}
 {{- fail "rules.bundle needs rules.bundle.identity: the signing identity a bundle must carry" }}
+{{- end }}
+{{- if .Values.rules.imported }}
+{{- if .Values.data.types }}
+{{- fail "rules.imported replaces data.types: an imported ruleset's paths.json says which type each path has" }}
+{{- end }}
+{{- if and .Values.rules.files (not $bundle.ref) (not .Values.rules.existingConfigMap) (not (hasKey .Values.rules.files "paths.json")) }}
+{{- fail "rules.imported needs all files that flyerbase rules import wrote: rules.files has no paths.json" }}
+{{- end }}
 {{- end }}
 {{- if not (or .Values.rules.existingConfigMap $bundle.ref) }}
 apiVersion: v1
@@ -80,6 +88,17 @@ spec:
             - -bundle-dir=/var/lib/flyerbase/bundles
             {{- end }}
             {{- include "fb.sharesArg" . | trim | nindent 12 }}
+            {{- if .Values.rules.imported }}
+            # get() and exists() read documents from the commit log; which
+            # ones is in the ruleset's paths.json.
+            - -imported
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -database={{ .Values.database }}
+            {{- if gt (int .Values.data.shards) 1 }}
+            - -shards={{ .Values.data.shards }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.data.types }}
             # Rules read related documents (an approval's event) from the commit log.
             - -project={{ $root.Values.project }}

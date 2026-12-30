@@ -308,7 +308,9 @@ The reply is `{"result": {"n": 2, "people": 4770000, "mean": 2385000}, "readAt":
   `limit` as `context.limit`. Without a limit the context has none, as
   `request.query.limit` is unset in Firestore, so a rule that caps list pages
   also refuses an unlimited count. No document comes back to check one by one, so
-  an API whose rules service cannot plan refuses aggregations with 403.
+  an API whose rules service cannot plan refuses aggregations with 403. So is one
+  where the only rule that allows it looks another document up at a path that
+  depends on the document that is counted.
 
 ### Collections
 

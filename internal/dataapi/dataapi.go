@@ -912,10 +912,14 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	var rf rulesFilter
 	pl, filtered := a.Rules.(Planner)
 	if filtered {
+		planCtx := ctx
+		if !a.TrustQueryFilters {
+			planCtx = withEachChecked(ctx)
+		}
 		if q.IsGroup() {
-			rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, limit)
+			rf, err = a.planGroupFilter(planCtx, pl, p, q.CollectionGroup, limit)
 		} else {
-			rf, err = a.planFilter(ctx, pl, p, q.Collection, limit)
+			rf, err = a.planFilter(planCtx, pl, p, q.Collection, limit)
 		}
 		if err != nil {
 			return QueryResult{}, err

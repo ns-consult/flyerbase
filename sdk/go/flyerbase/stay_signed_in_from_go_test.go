@@ -1014,17 +1014,12 @@ func TestStaySignedInFromGoOutageUsesStillGoodToken(t *testing.T) {
 
 	// Part 5: Unreachable Auth API with no token and after full expiry must not
 	// return ErrUnauthenticated or poison the refresh token, and must recover
-	// once the Auth API becomes reachable again.
+	// once the Auth API becomes reachable again. Its address is one that the other
+	// tests' servers never get while it is away.
+	addr := testenv.FreeAddr(t)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			errs <- fmt.Errorf("reserve loopback port: %w", err)
-			return
-		}
-		addr := ln.Addr().String()
-		_ = ln.Close()
 
 		rtOff := staySignedInFromGoRand("rt-offline")
 		atOff1 := staySignedInFromGoRand("at-off1")

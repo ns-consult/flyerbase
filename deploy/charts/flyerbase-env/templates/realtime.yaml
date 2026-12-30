@@ -40,11 +40,13 @@ spec:
         {{- include "fb.labels" $ctx | nindent 8 }}
       annotations:
         {{- include "fb.scrape" "8080" | nindent 8 }}
+        {{- include "fb.importedChecksum" . | trim | nindent 8 }}
     spec:
       {{- include "fb.podSecurity" . | nindent 6 }}
       # Listeners reconnect and resume from their last version, so a pod
       # going away costs a reconnect. Give open streams time to drain.
       terminationGracePeriodSeconds: 30
+      {{- include "fb.importedInit" . | trim | nindent 6 }}
       containers:
         - name: realtime
           image: {{ include "fb.image" $ctx }}
@@ -74,6 +76,7 @@ spec:
             {{- with .Values.realtime.wsOrigins }}
             - -ws-origins={{ join "," . }}
             {{- end }}
+            {{- include "fb.importedArg" . | trim | nindent 12 }}
             {{- include "fb.sharesArg" . | trim | nindent 12 }}
             {{- include "fb.authArgs" . | trim | nindent 12 }}
           env:
@@ -90,13 +93,15 @@ spec:
           resources:
             {{- toYaml (.Values.realtime.resources | default .Values.resources) | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
-          {{- if or .Values.shares (include "fb.pgCASecret" .) }}
+          {{- if or .Values.shares .Values.rules.imported (include "fb.pgCASecret" .) }}
           volumeMounts:
             {{- include "fb.pgMount" . | trim | nindent 12 }}
             {{- include "fb.sharesMount" . | trim | nindent 12 }}
+            {{- include "fb.importedMount" . | trim | nindent 12 }}
       volumes:
         {{- include "fb.pgVolume" . | trim | nindent 8 }}
         {{- include "fb.sharesVolume" . | trim | nindent 8 }}
+        {{- include "fb.importedVolume" . | trim | nindent 8 }}
           {{- end }}
 {{- with .Values.realtime.autoscaling }}
 {{- if .enabled }}

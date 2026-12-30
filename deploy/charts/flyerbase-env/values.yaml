@@ -136,6 +136,12 @@ rules:
   files: {}
   # Or a ConfigMap you manage that holds them.
   existingConfigMap: ""
+  # The ruleset was made by `flyerbase rules import` from Firestore rules
+  # (docs/rules-firestore.md#install-it-with-the-chart). The Data API, the
+  # realtime gateway and the rules engine then read its paths.json. Give all
+  # of its files, in files, existingConfigMap or a signed bundle, and leave
+  # data.types empty.
+  imported: false
   # Release pointers for rule canaries (ADR-0011). Empty disables them.
   rolloutsBucket: ""
   rulesetName: default
