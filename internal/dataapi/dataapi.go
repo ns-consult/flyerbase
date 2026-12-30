@@ -1113,12 +1113,160 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 		return AggregateResult{}, err
 	}
 	q.Limit = r.Limit
+	if a.Firestore != nil && !a.TrustQueryFilters {
+		return a.aggregateAllowed(ctx, p, q, r.Aggregations, rf, asked)
+	}
 	res, err := a.queryStore().Aggregate(ctx, q, r.Aggregations, rf.pred)
 	if err != nil {
 		return AggregateResult{}, err
 	}
 	at, positions := a.readAt(res.ReadAt, res.Shards)
 	return AggregateResult{Result: res.Values, ReadAt: at, Positions: positions, OmittedRules: rf.omitted}, nil
+}
+
+// aggregateAllowed counts only the documents that the list rules allow.
+// A filter for `is string` still finds a timestamp, bytes or a reference,
+// which JSON holds as a text; a query drops those when it asks the rules
+// again, and a count has to do the same.
+func (a *API) aggregateAllowed(ctx context.Context, p Principal, q query.Query, aggs []query.Aggregation, rf rulesFilter, asked ruleQuery) (AggregateResult, error) {
+	aggs, err := query.NormalizeAggregations(aggs)
+	if err != nil {
+		return AggregateResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	rctx := map[string]any{}
+	asked.into(rctx)
+	limit := q.Limit
+	page := q
+	page.StartAt, page.StartAfter = "", ""
+	var docs []projection.Doc
+	scanned := 0
+	var readAt uint64
+	var shards map[int]uint64
+	for {
+		page.Limit = query.MaxLimit
+		if limit > 0 && limit-scanned < page.Limit {
+			page.Limit = limit - scanned
+		}
+		if page.Limit <= 0 {
+			break
+		}
+		res, err := a.queryStore().Query(ctx, page, rf.pred)
+		if err != nil {
+			return AggregateResult{}, err
+		}
+		readAt, shards = res.ReadAt, res.Shards
+		may, err := a.mayList(ctx, p, q.CollectionGroup, res.Docs, rctx)
+		if err != nil {
+			return AggregateResult{}, err
+		}
+		for i, d := range res.Docs {
+			scanned++
+			if may[i] {
+				docs = append(docs, d)
+			}
+		}
+		if res.Next == "" || limit > 0 && scanned >= limit {
+			break
+		}
+		page.StartAfter = res.Next
+	}
+	at, pos := a.readAt(readAt, shards)
+	return AggregateResult{Result: aggregateDocs(docs, aggs), ReadAt: at, Positions: pos, OmittedRules: rf.omitted}, nil
+}
+
+func typeKeyOf(field string) string {
+	segs, err := query.FieldPath(field)
+	if err != nil {
+		return field
+	}
+	return query.FormatTypePath(segs)
+}
+
+func aggregateDocs(docs []projection.Doc, aggs []query.Aggregation) map[string]any {
+	needField := false
+	for _, a := range aggs {
+		if a.Field != "" {
+			needField = true
+			break
+		}
+	}
+	if needField {
+		docs = slices.DeleteFunc(slices.Clone(docs), func(d projection.Doc) bool {
+			for _, a := range aggs {
+				if a.Field == "" {
+					continue
+				}
+				if _, ok := query.Lookup(d.Data, a.Field); !ok {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	out := map[string]any{}
+	for _, a := range aggs {
+		switch a.Op {
+		case query.AggCount:
+			n := int64(len(docs))
+			if a.UpTo > 0 && n > int64(a.UpTo) {
+				n = int64(a.UpTo)
+			}
+			out[a.Alias] = n
+		case query.AggSum, query.AggAvg:
+			var sum float64
+			var exact json.Number
+			whole := true
+			n := 0
+			var acc int64
+			for _, d := range docs {
+				v, ok := query.Lookup(d.Data, a.Field)
+				if !ok {
+					continue
+				}
+				if d.Types[typeKeyOf(a.Field)] == TypeDouble {
+					if f, ok := query.ParseDouble(v); ok {
+						v = f
+					}
+				}
+				num, ok := rules.NumberOf(v)
+				if !ok {
+					continue
+				}
+				n++
+				if i, isInt := num.(int64); isInt && whole {
+					acc += i
+					exact = json.Number(strconv.FormatInt(acc, 10))
+					sum += float64(i)
+					continue
+				}
+				whole = false
+				f, _ := rules.NumberOf(num)
+				switch x := f.(type) {
+				case int64:
+					sum += float64(x)
+				case rules.Double:
+					sum += float64(x)
+				}
+			}
+			if a.Op == query.AggAvg {
+				if n == 0 {
+					out[a.Alias] = nil
+				} else {
+					out[a.Alias] = query.SpellDouble(sum / float64(n))
+				}
+				continue
+			}
+			switch {
+			case n == 0:
+				out[a.Alias] = json.Number("0")
+			case whole:
+				out[a.Alias] = exact
+			default:
+				out[a.Alias] = query.SpellDouble(sum)
+			}
+		}
+	}
+	return out
 }
 
 func (a *API) readWait() time.Duration {

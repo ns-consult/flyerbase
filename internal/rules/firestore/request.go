@@ -990,7 +990,7 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 				continue
 			}
 			if vi.Kind == "pickNum" {
-				if n, ok := vi.computePick(params, op, looks.docs); ok {
+				if n, ok := vi.computePick(params, op, looks); ok {
 					out[name] = n
 				}
 				continue
@@ -1023,6 +1023,9 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks lookedUp) (any,
 	case "json":
 		if len(vi.Parts) != 1 {
 			return "", false
+		}
+		if typed, ok := typedAt(vi.Parts[0], params, op, looks); ok {
+			return encode(typed)
 		}
 		v, ok := present(vi.Parts[0], op)
 		if !ok {
@@ -1063,7 +1066,7 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks lookedUp) (any,
 			return re.MatchString(s), true
 		}
 	case "pick", "pickKind", "pickIn", "enc":
-		return vi.computePick(params, op, looks.docs)
+		return vi.computePick(params, op, looks)
 	case "size":
 		if len(vi.Parts) != 1 {
 			return nil, false
@@ -1155,7 +1158,7 @@ func paramSizes(params map[string]any) map[string]any {
 // and adds __keys__ and the counts the rules read. A value of another type is left out, so a rule that
 // reads it fails closed, as a type error does in Firestore.
 func shapeDoc(doc map[string]any, types map[string]string, ti *TypeInfo) map[string]any {
-	out := shapeRecord(noTexts(rewriteSchemaKinds(doc, types, ti.Fields, ""), types, ti.Texts), ti.Fields)
+	out := shapeRecord(noTexts(rewriteSchemaKinds(doc, types, ti.Fields, nil), types, ti.Texts), ti.Fields)
 	keys := make([]any, 0, len(doc))
 	names := make([]string, 0, len(doc))
 	for k := range doc {

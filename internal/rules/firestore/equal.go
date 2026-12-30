@@ -125,6 +125,10 @@ func (t *translator) operandOf(v *val) *Operand {
 	return nil
 }
 
+func datetimeCompared(x, y *val) bool {
+	return x.t != nil && x.t.Kind == "datetime" || y.t != nil && y.t.Kind == "datetime"
+}
+
 // anyKind tells whether v is a value of a document or a claim, which can be of any kind.
 func anyKind(v *val) bool {
 	_, field := fieldPart(v)
@@ -225,7 +229,8 @@ func (t *translator) equalSides(x, y *val, op string) *val {
 		if t.infer {
 			return nil
 		}
-		if t.sameKind(x, y) {
+		timed := x.t != nil && x.t.Kind == "datetime" || y.t != nil && y.t.Kind == "datetime"
+		if t.sameKind(x, y) && !timed {
 			c := x
 			if anyKind(y) {
 				c = y
@@ -242,6 +247,7 @@ func (t *translator) equalSides(x, y *val, op string) *val {
 				return nil
 			}
 		}
+	case datetimeCompared(x, y) && (documentValue(x) || documentValue(y) || anyKind(x) || anyKind(y)):
 	default:
 		return nil
 	}

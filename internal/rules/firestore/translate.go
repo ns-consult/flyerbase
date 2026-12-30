@@ -2798,7 +2798,14 @@ func (t *translator) nsCall(name string, c *Call, en *env) *val {
 			if _, ok := dateOf(n[0], n[1], n[2]); !ok {
 				fail("timestamp.date(%d, %d, %d), a day that doesn't exist,", n[0], n[1], n[2])
 			}
-			return expr(fmt.Sprintf(`datetime("%04d-%02d-%02d")`, n[0], n[1], n[2]), tDatetime())
+			d := expr(fmt.Sprintf(`datetime("%04d-%02d-%02d")`, n[0], n[1], n[2]), tDatetime())
+			d.calc = []CalcStep{
+				{Op: "number", Num: strconv.FormatInt(n[0], 10)},
+				{Op: "number", Num: strconv.FormatInt(n[1], 10)},
+				{Op: "number", Num: strconv.FormatInt(n[2], 10)},
+				{Op: "date"},
+			}
+			return d
 		}
 	}
 	fail("%s() is not translated", name)

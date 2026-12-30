@@ -9,6 +9,8 @@ import (
 
 	"github.com/cedar-policy/cedar-go/types"
 	"github.com/cedar-policy/cedar-go/x/exp/schema/resolved"
+
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // ErrBadInput wraps errors in request data that does not fit the schema.
@@ -143,7 +145,7 @@ func fittedTyped(shape resolved.RecordType, attrs map[string]any, typs map[strin
 	if _, ok := shape[FittedAttr]; !ok {
 		return attrs
 	}
-	attrs = rewriteTextKinds(shape, attrs, typs, "")
+	attrs = rewriteTextKinds(shape, attrs, typs, nil)
 	out := make(map[string]any, len(attrs)+1)
 	keys := make([]any, 0, len(attrs))
 	for name, v := range attrs {
@@ -186,7 +188,7 @@ func fittedValue(t resolved.IsType, v any) (any, bool) {
 // rewriteTextKinds is attrs with a timestamp, bytes or a reference, where the
 // schema takes a text, as a text that equals no document's text. A field the
 // schema takes as a datetime keeps its RFC 3339 text.
-func rewriteTextKinds(shape resolved.RecordType, attrs map[string]any, typs map[string]string, prefix string) map[string]any {
+func rewriteTextKinds(shape resolved.RecordType, attrs map[string]any, typs map[string]string, prefix []string) map[string]any {
 	if len(typs) == 0 || attrs == nil {
 		return attrs
 	}
@@ -199,17 +201,13 @@ func rewriteTextKinds(shape resolved.RecordType, attrs map[string]any, typs map[
 		if !ok || v == nil {
 			continue
 		}
-		path := string(name)
-		if prefix != "" {
-			path = prefix + "." + path
-		}
-		out[string(name)] = rewriteTextKind(attr.Type, v, typs, path)
+		out[string(name)] = rewriteTextKind(attr.Type, v, typs, append(append([]string{}, prefix...), string(name)))
 	}
 	return out
 }
 
-func rewriteTextKind(t resolved.IsType, v any, typs map[string]string, path string) any {
-	kind := typs[path]
+func rewriteTextKind(t resolved.IsType, v any, typs map[string]string, path []string) any {
+	kind := typs[query.FormatTypePath(path)]
 	switch t := t.(type) {
 	case resolved.StringType:
 		if s, ok := v.(string); ok && (kind == "timestamp" || kind == "bytes" || kind == "reference") {
@@ -222,7 +220,7 @@ func rewriteTextKind(t resolved.IsType, v any, typs map[string]string, path stri
 		}
 		out := make([]any, len(list))
 		for i, e := range list {
-			out[i] = rewriteTextKind(t.Element, e, typs, path+"."+strconv.Itoa(i))
+			out[i] = rewriteTextKind(t.Element, e, typs, append(append([]string{}, path...), strconv.Itoa(i)))
 		}
 		return out
 	case resolved.RecordType:

@@ -134,7 +134,13 @@ the type map beside the document ([ADR-0016](adr/0016-firestore-value-types.md))
 says which is which. Until this change a timestamp opened a rule that asked
 for a text. A document written without kinds has only texts: where a rule
 needs a time, a text in the usual form still counts as one, and where it
-needs a text, it is a text. A timestamp or bytes as a part of the path of
+needs a text, it is a text. A document that has kinds is different: a text
+that looks like a time is still a text, and does not compare as a time.
+The kinds count for a value chosen with `?:`, for a field named by a
+dynamic key, for a name with a dot, and for `int()` or `split()` of what
+`get()` finds. A timestamp is no map key. A list query under `v is string`
+leaves out those other kinds, and a count of that query does the same. A
+timestamp or bytes as a part of the path of
 `exists()` or `get()` is an error. Rules imported before this change keep
 the old answers until you import the file again.
 

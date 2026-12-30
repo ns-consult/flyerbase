@@ -290,7 +290,7 @@ func calculated(steps []CalcStep, params map[string]any, op Op, looks lookedUp) 
 				n, ok = arithmetic("-", int64(0), last)
 			}
 		case "int":
-			n, ok = intOfText(s, params, op, looks.docs)
+			n, ok = intOfText(s, params, op, looks)
 		case "whole", "duration":
 			if len(stack) == 0 {
 				return nil, false

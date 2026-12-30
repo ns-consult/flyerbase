@@ -34,10 +34,15 @@ func notAText(kind string) bool {
 // rewriteSchemaKinds is doc with a timestamp, bytes or a reference, where the
 // rules take a text, as a text that equals none of the document's texts. A
 // field the rules take as a time keeps its RFC 3339 text.
-func rewriteSchemaKinds(doc map[string]any, typs map[string]string, fields map[string]*Type, prefix string) map[string]any {
+func rewriteSchemaKinds(doc map[string]any, typs map[string]string, fields map[string]*Type, prefix []string) map[string]any {
 	if len(typs) == 0 || doc == nil {
 		return doc
 	}
+	byPath := typesByPath(typs)
+	return rewriteSchemaKindsAt(doc, byPath, fields, prefix)
+}
+
+func rewriteSchemaKindsAt(doc map[string]any, byPath map[string]string, fields map[string]*Type, prefix []string) map[string]any {
 	out := maps.Clone(doc)
 	for name, ft := range fields {
 		if ft == nil {
@@ -47,23 +52,19 @@ func rewriteSchemaKinds(doc map[string]any, typs map[string]string, fields map[s
 		if !ok || v == nil {
 			continue
 		}
-		path := name
-		if prefix != "" {
-			path = prefix + "." + path
-		}
-		out[name] = rewriteSchemaKind(v, typs, ft, path)
+		out[name] = rewriteSchemaKind(v, byPath, ft, append(append([]string{}, prefix...), name))
 	}
 	return out
 }
 
-func rewriteSchemaKind(v any, typs map[string]string, t *Type, path string) any {
+func rewriteSchemaKind(v any, byPath map[string]string, t *Type, path []string) any {
 	if t == nil {
 		return v
 	}
 	switch t.Kind {
 	case "String", "":
-		if s, ok := v.(string); ok && notAText(typs[path]) {
-			return "\x00" + typs[path] + ":" + s
+		if s, ok := v.(string); ok && notAText(byPath[valuePath(path...)]) {
+			return "\x00" + byPath[valuePath(path...)] + ":" + s
 		}
 	case "Set":
 		list, ok := v.([]any)
@@ -72,7 +73,7 @@ func rewriteSchemaKind(v any, typs map[string]string, t *Type, path string) any 
 		}
 		out := make([]any, len(list))
 		for i, e := range list {
-			out[i] = rewriteSchemaKind(e, typs, t.Elem, path+"."+strconv.Itoa(i))
+			out[i] = rewriteSchemaKind(e, byPath, t.Elem, append(append([]string{}, path...), strconv.Itoa(i)))
 		}
 		return out
 	case "Record":
@@ -80,7 +81,7 @@ func rewriteSchemaKind(v any, typs map[string]string, t *Type, path string) any 
 		if !ok {
 			return v
 		}
-		return rewriteSchemaKinds(m, typs, t.Fields, path)
+		return rewriteSchemaKindsAt(m, byPath, t.Fields, path)
 	}
 	return v
 }
