@@ -67,12 +67,14 @@ func (c *condition) check(parts int) error {
 		}
 		want, limit := -1, -1
 		switch n.Op {
-		case "!", "member":
+		case "!", "member", "size", "lower", "upper", "at":
 			want = 1
-		case "&&", "||", "==", "!=", "<", "<=", ">", ">=", "in":
+		case "&&", "||", "==", "!=", "<", "<=", ">", ">=", "in", "matches", "split":
 			want = 2
 		case "date":
 			want = 3
+		case opStored, opIncoming:
+			want = 0
 		case "name":
 			limit = parts
 		case "arg":
@@ -85,7 +87,11 @@ func (c *condition) check(parts int) error {
 				want = c.Funcs[n.N].Args
 			}
 		}
-		if want >= 0 && len(n.X) != want || limit >= 0 && (n.N < 0 || n.N >= limit) {
+		if n.Op == "at" {
+			if len(n.X) != 1 {
+				return false
+			}
+		} else if want >= 0 && len(n.X) != want || limit >= 0 && (n.N < 0 || n.N >= limit) {
 			return false
 		}
 		return !slices.ContainsFunc(n.X, func(x *node) bool { return !ok(x, funcs, args, lets) })
@@ -331,7 +337,15 @@ func (c *compiler) expr(e firestore.Expr, in env) (*node, error) {
 	case *firestore.Unread:
 		return nil, fmt.Errorf("something that can't be read (%s)", x.Why)
 	case *firestore.Index:
-		return nil, errors.New("an index in brackets")
+		of, err := c.expr(x.X, in)
+		if err != nil {
+			return nil, err
+		}
+		i, ok := intIndex(x.Index)
+		if !ok {
+			return nil, errors.New("an index that isn't a whole number")
+		}
+		return &node{Op: "at", N: i, X: []*node{of}}, nil
 	case *firestore.Slice:
 		return nil, errors.New("a range in brackets")
 	case *firestore.MapLit:
@@ -371,14 +385,11 @@ func literal(v any, negative bool) (*node, error) {
 
 func (c *compiler) call(x *firestore.Call, in env) (*node, error) {
 	if m, ok := x.Fn.(*firestore.Member); ok {
-		if !in.isGlobal(m.X, "timestamp") || m.Name != "date" || len(x.Args) != 3 {
-			if id, ok := m.X.(*firestore.Ident); ok {
-				return nil, fmt.Errorf("%s.%s()", id.Name, m.Name)
-			}
-			return nil, fmt.Errorf(".%s()", m.Name)
+		if in.isGlobal(m.X, "timestamp") && m.Name == "date" && len(x.Args) == 3 {
+			args, err := c.all(x.Args, in)
+			return &node{Op: "date", X: args}, err
 		}
-		args, err := c.all(x.Args, in)
-		return &node{Op: "date", X: args}, err
+		return c.method(m, x.Args, in)
 	}
 	id, ok := x.Fn.(*firestore.Ident)
 	if !ok {
@@ -397,6 +408,67 @@ func (c *compiler) call(x *firestore.Call, in env) (*node, error) {
 	}
 	n, err := c.function(f, at)
 	return &node{Op: "call", N: n, X: args}, err
+}
+
+func (c *compiler) method(m *firestore.Member, args []firestore.Expr, in env) (*node, error) {
+	recv, err := c.expr(m.X, in)
+	if err != nil {
+		return nil, err
+	}
+	switch m.Name {
+	case "matches", "split":
+		if len(args) != 1 {
+			return nil, fmt.Errorf("%s() with a number of arguments that isn't 1", m.Name)
+		}
+		pat, ok := stringLit(args[0])
+		if !ok {
+			return nil, fmt.Errorf("%s() needs a literal regular expression", m.Name)
+		}
+		if m.Name == "matches" {
+			if _, err := compileWhole(pat); err != nil {
+				return nil, fmt.Errorf("the pattern of matches() can't be read")
+			}
+		} else if _, err := splitter(pat); err != nil {
+			return nil, fmt.Errorf("the pattern of split() can't be read")
+		}
+		return &node{Op: m.Name, X: []*node{recv, {Op: "text", Text: pat}}}, nil
+	case "size", "lower", "upper":
+		if len(args) != 0 {
+			return nil, fmt.Errorf("%s() with arguments", m.Name)
+		}
+		return &node{Op: m.Name, X: []*node{recv}}, nil
+	}
+	if id, ok := m.X.(*firestore.Ident); ok {
+		return nil, fmt.Errorf("%s.%s()", id.Name, m.Name)
+	}
+	return nil, fmt.Errorf(".%s()", m.Name)
+}
+
+func stringLit(e firestore.Expr) (string, bool) {
+	lit, ok := e.(*firestore.Lit)
+	if !ok {
+		return "", false
+	}
+	s, ok := lit.Value.(string)
+	return s, ok
+}
+
+func intIndex(e firestore.Expr) (int, bool) {
+	switch x := e.(type) {
+	case *firestore.Lit:
+		n, ok := x.Value.(int64)
+		if !ok {
+			return 0, false
+		}
+		return int(n), true
+	case *firestore.Unary:
+		if x.Op != "-" {
+			return 0, false
+		}
+		n, ok := intIndex(x.X)
+		return -n, ok
+	}
+	return 0, false
 }
 
 // function finds the nearest function of the name, and the scope that it stands in.
