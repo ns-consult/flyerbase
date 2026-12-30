@@ -40,7 +40,7 @@ var ErrReadersBehind = errors.New("auth: a reader of the identity stream has not
 // identity stream has passed it, secure-deletes the user subject's earlier
 // events (email, name, providers, claims) and every message on the user's
 // provider link subjects, so the same upstream account signs up again as
-// a new user, and the record of where their agents were signed in. Before the scrub, each provider link owned by one of
+// a new user, and the records of their and their agents' sign-ins. Before the scrub, each provider link owned by one of
 // upstreams has its upstream user deleted (the Keycloak user), so a
 // failure there leaves the links in place for the retry. Running it again
 // scrubs what is left. wait bounds the wait for readers.
@@ -109,18 +109,20 @@ func (d *Directory) EraseUser(ctx context.Context, uid string, by event.Origin, 
 			return out, err
 		}
 	}
-	// Where their agents were signed in, with the names of their machines.
-	agents := subject.AuthAgents(d.Project, d.Env, uid)
-	for {
-		m, err := st.GetLastMsgForSubject(ctx, agents)
-		if errors.Is(err, jetstream.ErrMsgNotFound) {
-			break
-		}
-		if err != nil {
-			return out, err
-		}
-		if err := del(m.Sequence); err != nil {
-			return out, err
+	// Where their agents were signed in, with the names of their machines, and their
+	// own sign-ins, with who they are at each provider.
+	for _, subj := range []string{subject.AuthAgents(d.Project, d.Env, uid), subject.AuthSignIns(d.Project, d.Env, uid)} {
+		for {
+			m, err := st.GetLastMsgForSubject(ctx, subj)
+			if errors.Is(err, jetstream.ErrMsgNotFound) {
+				break
+			}
+			if err != nil {
+				return out, err
+			}
+			if err := del(m.Sequence); err != nil {
+				return out, err
+			}
 		}
 	}
 	for _, l := range providers {

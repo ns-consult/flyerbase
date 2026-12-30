@@ -122,7 +122,7 @@ needs the next one to be safe.
 | 4. Move triggers and functions | Event functions run from mirrored events, HTTP functions get weighted routes. | Firebase for data | Re-enable the Firebase function |
 | 5. Flip reads | A growing cohort reads from Flyerbase. Writes still go to Firebase. | Firebase | Flag to 0 percent |
 | 6. Flip writes | Slice by slice, writes go to Flyerbase. The reverse bridge keeps Firebase current for old builds. | Flyerbase, per slice | Flag back, Firebase is still current |
-| 7. Cut over identity | Keycloak becomes the identity provider. Sessions survive. | Flyerbase | Re-add Firebase as an upstream |
+| 7. Cut over identity | Keycloak becomes the identity provider. Sessions survive. | Flyerbase | [Bring the users back](#going-back-to-firebase-authentication), until the Firebase project is deleted. New passwords are set anew. |
 | 8. Retire | Old builds are below the floor. Bridges off, Firebase read-only, then removed. | Flyerbase | Before deletion only |
 
 ### 1. Seam and edge
@@ -237,7 +237,8 @@ further until it has reported zero, and complete, for several days of real traff
 
 **Rules.** Translate Security Rules to Cedar by hand, collection by
 collection ([rules](rules.md), with a worked Storage example in
-[storage](storage.md#rules)). The bridge gets its own narrow policy:
+[storage](storage.md#rules), and an [import of `storage.rules`](rules-storage.md) that
+knows paths and methods so far). The bridge gets its own narrow policy:
 
 ```cedar
 @id("bridge-mirror")
@@ -479,7 +480,7 @@ so moving the identity provider does not sign anyone out.
 
 | Sign-in method | How it moves |
 |---|---|
-| Google, Apple, OIDC, SAML | Configure the same provider in Keycloak, and import with `-realm` (below), so the same person gets the same uid. |
+| Google, Apple, OIDC, SAML | Configure the same provider in Keycloak, and import with `-realm` (below), so the same person gets the same uid. Code and rules that read `sign_in_attributes` need [some more setup](auth-api.md#which-provider-somebody-came-through). |
 | Email and password | People keep their passwords. Import with `-realm-passwords` (below), and give the Auth API your project's [hash parameters](auth-api.md#email-and-password). It checks the Firebase hash at the first sign-in, and from then on Keycloak has the password with its own algorithm. The client posts to `accounts:signInWithPassword` instead of calling `signInWithEmailAndPassword`, and to [`accounts:sendPasswordResetLink`](auth-api.md#a-forgotten-password) instead of `sendPasswordResetEmail`. |
 | Email link | The Auth API [sends such links](auth-api.md#email-links) over your mail server or a hook of yours. The client calls `accounts:sendSignInLink` and `accounts:signInWithEmailLink` instead of `sendSignInLinkToEmail` and `signInWithEmailLink`, and a server `accounts:createSignInLink` instead of `generateSignInWithEmailLink`. The links have the same parameters, `mode` and `oobCode`. |
 | Phone | The import brings the numbers, and the Auth API [sends the codes](auth-api.md#phone-numbers) through a hook of yours, which calls your provider of text messages. The client calls `accounts:sendPhoneCode` and `accounts:signInWithPhone` instead of `signInWithPhoneNumber` and `confirm`. There is no reCAPTCHA: the limits on countries, numbers and callers take its place. Linking a number to an account that exists, and a number as second factor, aren't there yet. |
@@ -528,6 +529,58 @@ isn't carried over by the next import. Those people need a new one.
 
 Keep Firebase as an upstream until old builds are below the floor, then remove
 it.
+
+#### Going back to Firebase Authentication
+
+Accepting Firebase's tokens again isn't enough: whoever signed up since the cutover
+isn't in Firebase, and blocks, roles and claims changed since aren't there either.
+As long as the Firebase project exists, bring them back in this order:
+
+1. Have Firebase as an upstream with `preserveSubject`, if you removed it, and keep the realm
+   as one too. Sessions go on: they are Flyerbase's own.
+2. `firebase auth:export now.json --format=json --project acme-prod`, by somebody who
+   may read password hashes.
+3. Write the file for Firebase, and read
+   [what the command says](auth-api.md#exporting-users-for-firebase) about people left out:
+
+   ```sh
+   flyerbase users export back.json -firebase-project acme-prod -firebase-users now.json \
+     -project acme -env prod -realm https://id.example.com/realms/acme \
+     -realm-provider google.com=google -realm-client flyerbase-auth -realm-secret-file secret
+   ```
+
+4. Link the same file here. Without this, somebody who signed up since the cutover is
+   refused when they come with a Firebase token, since their uid is taken:
+   `flyerbase users import back.json -firebase-project acme-prod -project acme -env prod -keep-access`.
+5. Load it into Firebase, with your project's
+   [hash parameters](auth-api.md#email-and-password):
+
+   ```sh
+   firebase auth:import back.json --project acme-prod --hash-algo=SCRYPT \
+     --hash-key=... --salt-separator=... --rounds=8 --mem-cost=14
+   ```
+
+6. Delete the people in Firebase whom the report names as deleted here.
+7. Let the app sign in through Firebase again. Repeat steps 2 to 6 when nobody uses the
+   build that signs in through Keycloak any more, and then remove the realm.
+
+What happens to each way of signing in:
+
+| Sign-in method | On the way back |
+|---|---|
+| Password, not changed since the cutover | Works in Firebase. The hash that Firebase still has is kept. |
+| Password set or changed since the cutover | Doesn't come along: Keycloak's hash isn't one that this import carries. The old password doesn't work either. Send these people, whom the report names, a reset with `sendPasswordResetEmail`, or let them use an email link. |
+| Google, Apple and other providers in the file | Works, with the same uid, if the realm uses the same client or app ids as Firebase. |
+| OIDC and SAML | `auth:import` doesn't take them. The report names whose account is left out. Add it with `providerToLink` of the Admin SDK's `updateUser`. |
+| Phone | Works with the same number. |
+| Anonymous | People keep their Flyerbase session. |
+
+[A test](../internal/auth/firebaseback_test.go) goes there and back with the export and
+the checks of Firebase's own command line tool and with its Auth emulator: somebody who signed up after
+the cutover and somebody whose claims and block were changed are in Firebase afterwards with
+the same uid and state, and sign in, or don't. The emulator doesn't check password hashes, and nobody
+has run this against a real Firebase project yet. So rehearse it with a second project
+before the cutover.
 
 ### 8. Retire
 

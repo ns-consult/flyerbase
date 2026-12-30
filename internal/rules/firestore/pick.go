@@ -1,502 +1,515 @@
 package firestore
 
 import (
-	"fmt"
-	"strings"
+	"math"
+	"strconv"
 
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
-// pickInfo is a map lookup whose key is known only when the request comes:
-// map[key] or map.get(key, default), then Sub fields of that value.
-type pickInfo struct {
-	Map        LookupPart
-	Key        LookupPart
-	Sub        []string
-	HasDefault bool
-	Default    any
+// A kPick is `c ? a : b` where a and b are values. Cedar has no such
+// operator, so each use expands to the side that c picks. An error in c,
+// or in the picked side, is a no for ==, != and !, as in Firestore.
+
+func errVal() *val { return &val{k: kError} }
+
+func failClosed() *val { return boolPair("false", "false") }
+
+func isPick(v *val) bool { return v != nil && (v.k == kPick || v.k == kError) }
+
+func (t *translator) pickOf(c, nc string, tv, fv *val) *val {
+	return &val{k: kPick, pickIf: c, pickElse: nc, pickT: tv, pickF: fv}
 }
 
-func copyPart(p LookupPart) LookupPart {
-	p.Sub = append([]string{}, p.Sub...)
-	return p
+func markNeedsDoc(v *val, needs bool) {
+	if v == nil || !needs {
+		return
+	}
+	v.needsDoc = true
+	if v.k == kPick {
+		markNeedsDoc(v.pickT, true)
+		markNeedsDoc(v.pickF, true)
+	}
 }
 
-// mapPart is where the enforcement point finds the map that is indexed.
-func mapPart(v *val) (LookupPart, bool) {
-	if v == nil || v.dyn != nil || v.computed {
-		return LookupPart{}, false
+// mapPick applies fn to the value a pick chooses, and keeps a pick of the
+// results. A branch that Firestore cannot read becomes an error value.
+func (t *translator) mapPick(x *val, fn func(*val) *val) *val {
+	if x.k == kError {
+		return x
 	}
-	switch {
-	case v.lookField != nil:
-		return copyPart(*v.lookField), true
-	case v.docRoot == "resource":
-		return LookupPart{Doc: "resource"}, true
-	case v.docRoot == "next":
-		return LookupPart{Doc: "request"}, true
-	case v.docRoot == "lookup" && v.look != nil:
-		return LookupPart{Lookup: v.look.Name, After: v.look.After}, true
-	case v.cedar == "principal.token":
-		return LookupPart{Doc: "token"}, true
+	if x.k != kPick {
+		t.pickDepth++
+		saved := t.intoDoc
+		t.intoDoc = false
+		defer func() {
+			t.pickDepth--
+			t.intoDoc = saved
+		}()
+		r := fn(x)
+		markNeedsDoc(r, x.needsDoc || t.intoDoc)
+		return r
 	}
-	if p, ok := fieldPart(v); ok {
-		return p, true
-	}
-	return LookupPart{}, false
+	return t.pickOf(x.pickIf, x.pickElse, t.mapPick(x.pickT, fn), t.mapPick(x.pickF, fn))
 }
 
-// keyPart is a key that is a text known at request time: request.auth.uid, a
-// claim, a path name or a document field. Literals stay static members.
-func keyPart(v *val) (LookupPart, bool) {
-	if v == nil || v.dyn != nil || v.str != nil || v.computed {
-		return LookupPart{}, false
+// asBoolPick uses a pick where a yes-or-no is needed. Only the picked
+// side counts, and an undecidable condition is a no even under !.
+func (t *translator) asBoolPick(p *val, use func(*val) *val) *val {
+	if p.k == kError {
+		return failClosed()
 	}
-	src := v.textSource()
-	if src == nil {
-		return LookupPart{}, false
+	if p.k != kPick {
+		t.pickDepth++
+		defer func() { t.pickDepth-- }()
+		return withNeeds(use(p), p)
 	}
-	return copyPart(*src), true
+	a := t.asBoolPick(p.pickT, use)
+	b := t.asBoolPick(p.pickF, use)
+	pos := or(paren(and(p.pickIf, whole(a, false))), paren(and(p.pickElse, whole(b, false))))
+	neg := or(paren(and(p.pickIf, whole(a, true))), paren(and(p.pickElse, whole(b, true))))
+	return boolPair(pos, neg)
 }
 
-func pickNeedsDoc(p pickInfo) bool {
-	return p.Map.Doc == "resource" || p.Key.Doc == "resource"
-}
-
-func (t *translator) pickValue(p pickInfo, kind string) *val {
-	vi := ValueInfo{Kind: kind, Parts: []LookupPart{copyPart(p.Map)}, Key: ptrPart(p.Key), Sub: append([]string{}, p.Sub...), HasDefault: p.HasDefault, Default: p.Default}
-	v := t.value(vi)
-	v.computed = false
-	if kind == "pick" {
-		info := p
-		info.Map, info.Key = copyPart(p.Map), copyPart(p.Key)
-		info.Sub = append([]string{}, p.Sub...)
-		v.dyn = &info
-	}
-	if pickNeedsDoc(p) {
-		v.needsDoc = true
-	}
-	return v
-}
-
-func ptrPart(p LookupPart) *LookupPart {
-	c := copyPart(p)
-	return &c
-}
-
-// pickIndex translates map[key] or, with def, map.get(key, def).
-func (t *translator) pickIndex(recv, key, def *val) *val {
-	m, ok := mapPart(recv)
-	if !ok {
-		return nil
-	}
-	k, ok := keyPart(key)
-	if !ok && key != nil && key.str != nil {
-		k, ok = LookupPart{Lit: *key.str}, true
-	}
-	if !ok {
-		return nil
-	}
-	if recv.t != nil && (recv.docField != nil || recv.claim != "" || recv.deep != nil || recv.lookField != nil) {
-		// The map is read from the raw document or claims, so it must not
-		// be typed as a string: a list or a text there is a no, not a 400.
-		recv.t.Kind = "DynMap"
-		recv.t.Fields = nil
-		recv.t.Elem = nil
-	}
-	p := pickInfo{Map: m, Key: k}
-	if def != nil {
-		lit, ok := literalValue(def)
-		if !ok {
-			fail("map.get() default is %s", def.describe())
+func (t *translator) pickAsBool(v *val) *val {
+	return t.asBoolPick(v, func(x *val) *val {
+		if x.k == kError {
+			return failClosed()
 		}
-		p.HasDefault, p.Default = true, lit
-	}
-	v := t.pickValue(p, "pick")
-	if recv.needsDoc || key.needsDoc || pickNeedsDoc(p) {
-		v.needsDoc = true
-	}
-	return v
+		if x.k != kExpr || !unify(x.t, tBool(), t.infer) {
+			fail("not a boolean: %s", x.describe())
+		}
+		return x
+	})
 }
 
-func (t *translator) pickMember(x *val, name string) *val {
-	p := *x.dyn
-	p.Map, p.Key = copyPart(p.Map), copyPart(p.Key)
-	p.Sub = append(append([]string{}, p.Sub...), name)
-	v := t.pickValue(p, "pick")
-	v.needsDoc = x.needsDoc || v.needsDoc
-	return v
+func boolLit(v *val) (b bool, ok bool) {
+	if v == nil || v.k != kExpr || v.t == nil || v.t.Kind != "Bool" || v.neg != "" || len(v.guards) > 0 {
+		return false, false
+	}
+	switch v.cedar {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	}
+	return false, false
 }
 
-func literalValue(v *val) (any, bool) {
-	switch {
-	case v.k == kNull:
-		return nil, true
-	case v.str != nil:
-		return *v.str, true
-	case v.num != nil:
-		return v.num, true
-	case v.t != nil && v.t.Kind == "Bool" && (v.cedar == "true" || v.cedar == "false"):
-		return v.cedar == "true", true
-	}
-	return nil, false
+func isBoolVal(v *val) bool {
+	return v != nil && v.k == kExpr && v.t != nil && v.t.Kind == "Bool"
 }
 
-func encodeLit(v *val) (string, bool) {
-	if v.k == kNull {
-		return "null", true
+func (t *translator) compareBools(x, y *val, op string) *val {
+	if b, ok := boolLit(y); ok {
+		return t.boolEquals(x, b, op)
 	}
-	lit, ok := literalValue(v)
-	if !ok {
+	if b, ok := boolLit(x); ok {
+		return t.boolEquals(y, b, op)
+	}
+	bothT := and(whole(x, false), whole(y, false))
+	bothF := and(whole(x, true), whole(y, true))
+	diff := or(paren(and(whole(x, false), whole(y, true))), paren(and(whole(x, true), whole(y, false))))
+	same := or(paren(bothT), paren(bothF))
+	if op == "==" {
+		return boolPair(same, diff)
+	}
+	return boolPair(diff, same)
+}
+
+func (t *translator) boolEquals(x *val, wantTrue bool, op string) *val {
+	pos, neg := whole(x, false), whole(x, true)
+	if !wantTrue {
+		pos, neg = neg, pos
+	}
+	if op == "!=" {
+		pos, neg = neg, pos
+	}
+	return boolPair(pos, neg)
+}
+
+func knownKind(v *val) string {
+	if v == nil || v.t == nil {
+		return ""
+	}
+	return v.t.Kind
+}
+
+func kindsClash(x, y *val) bool {
+	a, b := knownKind(x), knownKind(y)
+	if a == "" || b == "" {
+		return false
+	}
+	if x.t.numeric() && y.t.numeric() {
+		return false
+	}
+	return a != b
+}
+
+func readable(vs ...*val) string {
+	var gs []string
+	for _, v := range vs {
+		if v == nil {
+			continue
+		}
+		if v.k == kError {
+			gs = appendGuards(gs, "false")
+			continue
+		}
+		// A yes-or-no that can fail (a comparison, &&, ||, or !) keeps its
+		// error in cedar and neg, not in guards. It has a value only when
+		// one of those forms holds.
+		if v.neg != "" && v.t != nil && v.t.Kind == "Bool" {
+			gs = appendGuards(gs, or(whole(v, false), whole(v, true)))
+			continue
+		}
+		gs = appendGuards(gs, v.guards...)
+	}
+	return and(gs...)
+}
+
+// mixedEq is Firestore's == and != for values of different kinds: equal
+// is a no, unequal is a yes, and a missing side is a no for both.
+func mixedEq(x, y *val, op string) *val {
+	g := readable(x, y)
+	if op == "==" {
+		return boolPair("false", g)
+	}
+	return boolPair(g, "false")
+}
+
+func emptyList(v *val) bool {
+	return v != nil && (v.empty || (v.k == kExpr && v.cedar == "[]"))
+}
+
+func encodedLit(v *val) (string, bool) {
+	if emptyList(v) {
+		return "l:[]", true
+	}
+	if v == nil || v.k != kExpr {
 		return "", false
 	}
-	return encode(lit)
+	if v.str != nil {
+		return "s:" + *v.str, true
+	}
+	if b, ok := boolLit(v); ok {
+		return "b:" + strconv.FormatBool(b), true
+	}
+	switch n := v.num.(type) {
+	case int64:
+		return "n:" + strconv.FormatInt(n, 10), true
+	case rules.Double:
+		f := float64(n)
+		if math.IsNaN(f) {
+			return "", false
+		}
+		if f == math.Trunc(f) && f >= math.MinInt64 && f < 1<<63 {
+			return "n:" + strconv.FormatInt(int64(f), 10), true
+		}
+		return "n:" + strconv.FormatFloat(f, 'g', -1, 64), true
+	}
+	return "", false
 }
 
-// encOf is the enforcement point's encoding of v, so that values of any type
-// can be compared.
-func (t *translator) encOf(v *val) (*val, bool) {
-	if v.dyn != nil {
-		return v, true
-	}
-	if enc, ok := encodeLit(v); ok {
-		return expr(cedarString(enc), tString()), true
-	}
+func (t *translator) encodedOf(v *val) (*val, bool) {
 	if j, ok := t.jsonOf(v); ok {
 		return j, true
 	}
-	if v.lookField != nil {
-		p := copyPart(*v.lookField)
-		e := t.value(ValueInfo{Kind: "enc", Parts: []LookupPart{p}})
-		e.computed = false
-		return e, true
-	}
-	if src := v.textSource(); src != nil && v.str == nil {
-		e := t.value(ValueInfo{Kind: "enc", Parts: []LookupPart{copyPart(*src)}})
-		e.computed = false
-		if src.Doc == "resource" {
-			e.needsDoc = true
-		}
-		return e, true
-	}
-	if v.param != "" {
-		e := t.value(ValueInfo{Kind: "enc", Parts: []LookupPart{{Param: v.param}}})
-		e.computed = false
-		return e, true
-	}
-	if v.authUID {
-		e := t.value(ValueInfo{Kind: "enc", Parts: []LookupPart{{Auth: "uid"}}})
-		e.computed = false
-		return e, true
-	}
-	return nil, false
-}
-
-func (t *translator) comparePick(x, y *val, op string) *val {
-	if x.k == kNull {
-		x, y = y, x
-	}
-	if y.k == kNull {
-		enc, ok := t.encOf(x)
-		if !ok {
-			fail("comparing %s with null", x.describe())
-		}
-		g := and(enc.guards...)
-		isNull := and(g, enc.cedar+` == "null"`)
-		nonNull := and(g, enc.cedar+` != "null"`)
-		if op == "==" {
-			return withNeeds(boolPair(isNull, nonNull), x, y)
-		}
-		return withNeeds(boolPair(nonNull, isNull), x, y)
-	}
-	xe, ok1 := t.encOf(x)
-	ye, ok2 := t.encOf(y)
-	if !ok1 || !ok2 {
-		fail("comparing %s with %s", x.describe(), y.describe())
-	}
-	g := and(append(append([]string{}, xe.guards...), ye.guards...)...)
-	eq, ne := and(g, xe.cedar+" == "+ye.cedar), and(g, xe.cedar+" != "+ye.cedar)
-	if op == "==" {
-		return withNeeds(boolPair(eq, ne), x, y)
-	}
-	return withNeeds(boolPair(ne, eq), x, y)
-}
-
-func (t *translator) pickNum(x *val) *val {
-	if x.dyn == nil {
-		return x
-	}
-	n := t.pickValue(*x.dyn, "pickNum")
-	n.needsDoc = x.needsDoc
-	return n
-}
-
-func (t *translator) orderPick(x, y *val, op string) *val {
-	if x.dyn != nil {
-		x = t.pickNum(x)
-	}
-	if y.dyn != nil {
-		y = t.pickNum(y)
-	}
-	if x.k != kExpr || y.k != kExpr {
-		fail("ordering %s and %s", x.describe(), y.describe())
-	}
-	if t.infer && x.t.Kind == "" && y.t.Kind == "" {
-		unify(x.t, tLong(), true)
-	}
-	t.unifyPair(x, y)
-	if !x.t.numeric() || !y.t.numeric() {
-		fail("Cedar cannot order %s values", x.t)
-	}
-	pos := compareNumbers(x, y, op)
-	negOp := map[string]string{"<": ">=", "<=": ">", ">": "<=", ">=": "<"}[op]
-	neg := compareNumbers(x, y, negOp)
-	return withNeeds(boolPair(whole(pos, false), whole(neg, false)), x, y)
-}
-
-func (t *translator) isPick(x *val, name string) *val {
-	if _, ok := typeNames[name]; !ok {
-		fail("type %s is not translated", name)
-	}
-	kind := t.pickValue(*x.dyn, "pickKind")
-	kind.needsDoc = x.needsDoc
-	g := and(kind.guards...)
-	var pos, neg string
-	switch name {
-	case "int", "float", "number", "string", "bool", "list", "map":
-		if name == "number" {
-			pos = and(g, "("+kind.cedar+` == "int" || `+kind.cedar+` == "float")`)
-			neg = and(g, "("+kind.cedar+` != "int" && `+kind.cedar+` != "float")`)
-		} else {
-			pos = and(g, kind.cedar+" == "+cedarString(name))
-			neg = and(g, kind.cedar+" != "+cedarString(name))
-		}
-	case "timestamp", "duration":
-		pos, neg = "false", g
-	default:
-		fail("type %s is not translated", name)
-	}
-	return withNeeds(boolPair(pos, neg), x)
-}
-
-func listPart(v *val) (LookupPart, bool) {
-	if v.lookField != nil {
-		return copyPart(*v.lookField), true
-	}
-	return fieldPart(v)
-}
-
-func (t *translator) inPick(x, y *val) *val {
-	enc, ok := t.encOf(x)
+	s, ok := encodedLit(v)
 	if !ok {
-		fail("%s in a list", x.describe())
+		return nil, false
 	}
-	if y.listLit {
-		elems := make([]string, len(y.listLits))
-		for i, e := range y.listLits {
-			elems[i] = cedarString(e)
+	return expr(cedarString(s), tString()), true
+}
+
+// compareEncoded compares two values by the enforcement point's encoding,
+// so a field of any type can meet a picked string, number or list.
+func (t *translator) compareEncoded(x, y *val, op string) *val {
+	ex, ok1 := t.encodedOf(x)
+	ey, ok2 := t.encodedOf(y)
+	if !ok1 || !ok2 {
+		return nil
+	}
+	g := and(append(append([]string{}, ex.guards...), ey.guards...)...)
+	eq, ne := and(g, ex.cedar+" == "+ey.cedar), and(g, ex.cedar+" != "+ey.cedar)
+	if op == "==" {
+		return boolPair(eq, ne)
+	}
+	return boolPair(ne, eq)
+}
+
+func (t *translator) asList(v *val) bool {
+	if emptyList(v) {
+		return true
+	}
+	if v == nil || v.k != kExpr {
+		return false
+	}
+	return unify(v.t, tSet(nil), t.infer)
+}
+
+func (t *translator) emptyCmp(list, empty *val, op string) *val {
+	if emptyList(list) {
+		if op == "==" {
+			return expr("true", tBool())
 		}
-		set := "[" + strings.Join(elems, ", ") + "]"
-		g := and(enc.guards...)
-		pos := and(g, set+".contains("+enc.cedar+")")
-		neg := and(g, "!"+set+".contains("+enc.cedar+")")
-		return withNeeds(boolPair(pos, neg), x, y)
+		return expr("false", tBool())
 	}
-	if p, ok := listPart(y); ok {
-		vi := ValueInfo{Kind: "pickIn", Parts: []LookupPart{copyPart(x.dyn.Map)}, Key: ptrPart(x.dyn.Key), Sub: append([]string{}, x.dyn.Sub...), HasDefault: x.dyn.HasDefault, Default: x.dyn.Default, List: ptrPart(p)}
-		in := t.value(vi)
-		in.computed = false
-		if x.needsDoc || p.Doc == "resource" {
-			in.needsDoc = true
+	if !t.asList(list) {
+		if t.pickDepth > 0 {
+			return mixedEq(list, empty, op)
 		}
-		g := and(in.guards...)
-		return withNeeds(boolPair(and(g, in.cedar), and(g, "!"+in.cedar)), x, y)
+		fail("comparing %s with %s", list.describe(), empty.describe())
 	}
-	fail("in needs a list, got %s", y.describe())
+	emptyish := list.cedar + ".isEmpty()"
+	switch op {
+	case "==":
+		return expr(emptyish, tBool(), list.guards)
+	case "!=":
+		return boolPair(and(append(append([]string{}, list.guards...), "!"+emptyish)...), and(append(append([]string{}, list.guards...), emptyish)...))
+	}
+	fail("ordering a list")
 	return nil
 }
 
-func pickKey(vi ValueInfo) string {
-	var b strings.Builder
-	if vi.Key != nil {
-		p := vi.Key
-		fmt.Fprintf(&b, "k:%q|%s|%s|%s|%s|%s|%s|%t|%q/", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Lookup, p.After, p.Sub)
+func (t *translator) comparePick(x, y *val, op string) *val {
+	if x.k == kError || y.k == kError {
+		return failClosed()
 	}
-	if vi.List != nil {
-		p := vi.List
-		fmt.Fprintf(&b, "l:%q|%s|%s|%s|%s|%s|%s|%t|%q/", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Lookup, p.After, p.Sub)
+	if x.k == kPick {
+		return t.asBoolPick(x, func(a *val) *val { return t.compare(a, y, op) })
 	}
-	fmt.Fprintf(&b, "s:%q|d:%t|%#v", vi.Sub, vi.HasDefault, vi.Default)
-	return b.String()
-}
-
-// pickRaw is the value of a map lookup, or the default. false when Firestore
-// would fail: a missing or non-map container, a key that isn't a text, a
-// missing key without a default, or a nested field that isn't there.
-func pickRaw(vi ValueInfo, params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
-	if len(vi.Parts) != 1 || vi.Key == nil {
-		return nil, false
+	if y.k == kPick {
+		return t.asBoolPick(y, func(b *val) *val { return t.compare(x, b, op) })
 	}
-	key, ok := keyText(*vi.Key, params, op, looks)
-	if !ok {
-		return nil, false
-	}
-	m, ok := mapAt(vi.Parts[0], params, op, looks)
-	if !ok {
-		return nil, false
-	}
-	v, found := m[key]
-	if !found {
-		if !vi.HasDefault {
-			return nil, false
-		}
-		v = vi.Default
-	}
-	for _, name := range vi.Sub {
-		sub, isMap := v.(map[string]any)
-		if !isMap {
-			return nil, false
-		}
-		v, found = sub[name]
-		if !found {
-			return nil, false
-		}
-	}
-	return v, true
-}
-
-func keyText(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (string, bool) {
-	if p.Auth == "uid" {
-		if op.UID == "" {
-			return "", false
-		}
-		return op.UID, true
-	}
-	if p.Param != "" {
-		s, ok := params[p.Param].(string)
-		return s, ok
-	}
-	return part(p, params, op, looks)
-}
-
-func mapAt(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (map[string]any, bool) {
-	if p.Doc == "token" && p.Claim == "" && p.Field == "" && len(p.Sub) == 0 {
-		if op.Token == nil {
-			return nil, false
-		}
-		return op.Token, true
-	}
-	v, found, _ := valueAt(p, params, op, looks)
-	if !found {
-		return nil, false
-	}
-	m, ok := v.(map[string]any)
-	return m, ok
-}
-
-func valueOf(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
-	if p.Auth == "uid" {
-		if op.UID == "" {
-			return nil, false
-		}
-		return op.UID, true
-	}
-	if p.Param != "" {
-		v, ok := params[p.Param]
-		return v, ok
-	}
-	if p.Lit != "" {
-		return p.Lit, true
-	}
-	v, found, _ := valueAt(p, params, op, looks)
-	return v, found
-}
-
-func kindOf(v any) string {
-	switch v.(type) {
-	case nil:
-		return "null"
-	case string:
-		return "string"
-	case bool:
-		return "bool"
-	case []any:
-		return "list"
-	case map[string]any:
-		return "map"
-	}
-	n, ok := rules.NumberOf(v)
-	if !ok {
-		return ""
-	}
-	if _, isInt := n.(int64); isInt {
-		return "int"
-	}
-	return "float"
-}
-
-func (vi *ValueInfo) computePick(params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
-	switch vi.Kind {
-	case "pick":
-		v, ok := pickRaw(*vi, params, op, looks)
-		if !ok {
-			return nil, false
-		}
-		return encode(v)
-	case "pickKind":
-		v, ok := pickRaw(*vi, params, op, looks)
-		if !ok {
-			return nil, false
-		}
-		k := kindOf(v)
-		return k, k != ""
-	case "pickNum":
-		v, ok := pickRaw(*vi, params, op, looks)
-		if !ok {
-			return nil, false
-		}
-		return rules.NumberOf(v)
-	case "pickIn":
-		v, ok := pickRaw(*vi, params, op, looks)
-		if !ok || vi.List == nil {
-			return nil, false
-		}
-		list, found := valueOf(*vi.List, params, op, looks)
-		arr, isList := list.([]any)
-		if !found || !isList {
-			return nil, false
-		}
-		want, ok := encode(v)
-		if !ok {
-			return nil, false
-		}
-		for _, e := range arr {
-			got, ok := encode(e)
-			if ok && got == want {
-				return true, true
+	if op == "==" || op == "!=" {
+		if t.pickDepth > 0 {
+			if v := t.compareEncoded(x, y, op); v != nil {
+				return v
 			}
 		}
-		return false, true
-	case "enc":
-		if len(vi.Parts) != 1 {
-			return nil, false
+		if emptyList(x) || emptyList(y) {
+			list, empty := x, y
+			if emptyList(x) {
+				list, empty = y, x
+			}
+			if emptyList(list) {
+				if op == "==" {
+					return expr("true", tBool())
+				}
+				return expr("false", tBool())
+			}
+			if t.asList(list) {
+				return t.emptyCmp(list, empty, op)
+			}
+			if t.pickDepth > 0 {
+				return mixedEq(list, empty, op)
+			}
 		}
-		v, ok := valueOf(vi.Parts[0], params, op, looks)
-		if !ok {
-			return nil, false
+		if isBoolVal(x) && isBoolVal(y) && (t.pickDepth > 0 || x.neg != "" || y.neg != "") {
+			return t.compareBools(x, y, op)
 		}
-		return encode(v)
+		if t.pickDepth > 0 && x.k == kExpr && y.k == kExpr && kindsClash(x, y) {
+			return mixedEq(x, y, op)
+		}
 	}
-	return nil, false
+	return t.compareValue(x, y, op)
 }
 
-func literalEncodings(vs []*val) ([]string, bool) {
-	out := make([]string, len(vs))
-	for i, v := range vs {
-		enc, ok := encodeLit(v)
-		if !ok {
-			return nil, false
-		}
-		out[i] = enc
+func orderable(v *val) bool {
+	if v == nil || v.k != kExpr || v.t == nil {
+		return true
 	}
-	return out, true
+	k := v.t.Kind
+	return k == "" || v.t.numeric() || k == "Long" || k == "datetime" || k == "duration"
+}
+
+func (t *translator) orderPick(x, y *val, op string) *val {
+	if x.k == kError || y.k == kError {
+		return failClosed()
+	}
+	if x.k == kPick {
+		return t.asBoolPick(x, func(a *val) *val { return t.order(a, y, op) })
+	}
+	if y.k == kPick {
+		return t.asBoolPick(y, func(b *val) *val { return t.order(x, b, op) })
+	}
+	if t.pickDepth > 0 && x.k == kExpr && y.k == kExpr && kindsClash(x, y) {
+		return failClosed()
+	}
+	if t.pickDepth > 0 && (!orderable(x) || !orderable(y)) {
+		fail("Cedar cannot order %s and %s", x.describe(), y.describe())
+	}
+	return t.orderValue(x, y, op)
+}
+
+func (t *translator) inPick(x, y *val) *val {
+	if x.k == kError || y.k == kError || y.k == kNull {
+		return failClosed()
+	}
+	if y.k == kChoice {
+		return t.choiceBool(y, func(b *val) *val { return t.in(x, b) })
+	}
+	if x.k == kChoice {
+		return t.choiceBool(x, func(a *val) *val { return t.in(a, y) })
+	}
+	if y.k == kPick {
+		return t.asBoolPick(y, func(b *val) *val { return t.in(x, b) })
+	}
+	if x.k == kPick {
+		return t.asBoolPick(x, func(a *val) *val { return t.in(a, y) })
+	}
+	if emptyList(y) {
+		return boolPair("false", readable(x, y))
+	}
+	if t.pickDepth > 0 && y.k == kExpr && y.t != nil && y.t.Kind != "" && y.t.Kind != "Set" && y.t.Kind != "Record" && y.keys == "" {
+		return failClosed()
+	}
+	if y.k != kExpr {
+		if t.pickDepth > 0 {
+			return failClosed()
+		}
+		fail("in %s", y.describe())
+	}
+	return t.inValue(x, y)
+}
+
+// choiceBool uses `c ? value : null` where a yes-or-no is needed. The null
+// side is a no, even under !.
+func (t *translator) choiceBool(y *val, use func(*val) *val) *val {
+	rv := withNeeds(use(y.choice), y.choice)
+	pos := and(y.pick, whole(rv, false))
+	neg := and(y.pick, whole(rv, true))
+	return boolPair(pos, neg)
+}
+
+func bothText(x, y *val) bool {
+	return x != nil && y != nil && x.k == kExpr && y.k == kExpr &&
+		((x.t != nil && x.t.Kind == "String") || x.str != nil) &&
+		((y.t != nil && y.t.Kind == "String") || y.str != nil)
+}
+
+func (t *translator) arithPick(x, y *val, op string) *val {
+	if isPick(x) || isPick(y) {
+		if x.k == kPick {
+			return t.mapPick(x, func(a *val) *val { return t.arith(a, y, op) })
+		}
+		if y.k == kPick {
+			return t.mapPick(y, func(b *val) *val { return t.arith(x, b, op) })
+		}
+		return errVal()
+	}
+	if t.pickDepth > 0 && op == "+" && bothText(x, y) {
+		fail("Cedar has no string concatenation")
+	}
+	if t.pickDepth > 0 && (x.k != kExpr || y.k != kExpr || (x.t != nil && x.t.Kind != "" && !x.t.numeric() && x.t.Kind != "datetime" && x.t.Kind != "duration") ||
+		(y.t != nil && y.t.Kind != "" && !y.t.numeric() && y.t.Kind != "datetime" && y.t.Kind != "duration")) {
+		return errVal()
+	}
+	return t.arithValue(x, y, op)
+}
+
+func (t *translator) hasPick(recv *val, name string, arg *val) *val {
+	if recv.k == kError || arg.k == kError || recv.k == kNull || arg.k == kNull {
+		return failClosed()
+	}
+	if recv.k == kChoice {
+		return t.choiceBool(recv, func(r *val) *val { return t.hasPick(r, name, arg) })
+	}
+	if arg.k == kChoice {
+		return t.choiceBool(arg, func(a *val) *val { return t.hasPick(recv, name, a) })
+	}
+	if recv.k == kPick {
+		return t.asBoolPick(recv, func(r *val) *val { return t.hasPick(r, name, arg) })
+	}
+	if arg.k == kPick {
+		return t.asBoolPick(arg, func(a *val) *val { return t.hasPick(recv, name, a) })
+	}
+	if emptyList(recv) || emptyList(arg) {
+		return t.hasEmpty(recv, name, arg)
+	}
+	if recv.k != kExpr || arg.k != kExpr {
+		if t.pickDepth > 0 {
+			return failClosed()
+		}
+		fail("%s needs a list", name)
+	}
+	if !unify(recv.t, tSet(nil), t.infer) || !unify(arg.t, tSet(nil), t.infer) {
+		if t.pickDepth > 0 {
+			return failClosed()
+		}
+		fail("%s on %s", name, recv.t)
+	}
+	if !unify(recv.t.Elem, arg.t.Elem, t.infer) && !unify(arg.t.Elem, recv.t.Elem, t.infer) {
+		if t.pickDepth > 0 {
+			return failClosed()
+		}
+		fail("%s mixes %s and %s", name, recv.t.Elem, arg.t.Elem)
+	}
+	switch name {
+	case "hasAny":
+		return expr(recv.cedar+".containsAny("+arg.cedar+")", tBool(), recv.guards, arg.guards)
+	case "hasAll":
+		return expr(recv.cedar+".containsAll("+arg.cedar+")", tBool(), recv.guards, arg.guards)
+	}
+	return expr(arg.cedar+".containsAll("+recv.cedar+")", tBool(), recv.guards, arg.guards)
+}
+
+func (t *translator) hasEmpty(recv *val, name string, arg *val) *val {
+	if !t.asList(recv) || !t.asList(arg) {
+		if t.pickDepth > 0 {
+			return failClosed()
+		}
+		fail("%s needs a list", name)
+	}
+	g := readable(recv, arg)
+	switch name {
+	case "hasAny":
+		return boolPair("false", g)
+	case "hasAll":
+		if emptyList(arg) {
+			return boolPair(g, "false")
+		}
+		if emptyList(recv) {
+			if arg.k == kExpr && arg.cedar != "" {
+				return boolPair(and(g, arg.cedar+".isEmpty()"), and(g, "!"+arg.cedar+".isEmpty()"))
+			}
+			return boolPair("false", g)
+		}
+	case "hasOnly":
+		if emptyList(recv) {
+			return boolPair(g, "false")
+		}
+		if emptyList(arg) {
+			if recv.k == kExpr && recv.cedar != "" {
+				return boolPair(and(g, recv.cedar+".isEmpty()"), and(g, "!"+recv.cedar+".isEmpty()"))
+			}
+			return boolPair("false", g)
+		}
+	}
+	return failClosed()
+}
+
+func (t *translator) sizePick(recv *val) *val {
+	if recv.k == kError {
+		return errVal()
+	}
+	if recv.k == kPick {
+		return t.mapPick(recv, t.sizePick)
+	}
+	if emptyList(recv) {
+		v := &val{k: kSize, cedar: "", guards: recv.guards, count: numLit(0), needsDoc: recv.needsDoc}
+		return v
+	}
+	if recv.k == kExpr && unify(recv.t, tSet(nil), t.infer) {
+		return &val{k: kSize, cedar: recv.cedar, guards: recv.guards, needsDoc: recv.needsDoc}
+	}
+	if t.pickDepth > 0 && recv.k == kExpr && recv.t != nil && recv.t.Kind == "String" {
+		fail("Cedar has no size() for %s", recv.t)
+	}
+	if t.pickDepth > 0 {
+		return errVal()
+	}
+	fail("Cedar has no size() for %s", recv.t)
+	return nil
 }

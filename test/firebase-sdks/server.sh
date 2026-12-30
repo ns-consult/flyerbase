@@ -81,4 +81,4 @@ export GOOGLE_APPLICATION_CREDENTIALS=$work/flyerbase.json FLYERBASE_HOST=localh
 export NODE_EXTRA_CA_CERTS=$work/tls.crt GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=$work/tls.crt
 cd test/firebase-sdks
 read -ra suites <<<"${SUITES:-admin.test.mjs contention.test.mjs server.test.mjs client.test.mjs lite.test.mjs browser.test.mjs tokens.test.mjs}"
-node --test --test-concurrency=1 "${suites[@]}"
+node --test --test-timeout=300000 --test-concurrency=1 "${suites[@]}"

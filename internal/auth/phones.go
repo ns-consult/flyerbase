@@ -433,11 +433,11 @@ func (s *Service) SignInWithPhone(ctx context.Context, session, code string) (*T
 	}
 	link := phoneLink(phone)
 	if u == nil {
-		if u, err = s.signUp(ctx, &User{Providers: []ProviderLink{link}}); err != nil {
+		if u, err = s.signUp(ctx, &User{Providers: []ProviderLink{link}}, providerPhone); err != nil {
 			return nil, err
 		}
 	}
-	return s.signedIn(ctx, u, &link, &UpstreamClaims{}, providerPhone)
+	return s.signedIn(ctx, u, &link, &UpstreamClaims{}, SignIn{Provider: providerPhone})
 }
 
 // sendPhoneCode: {phone}.

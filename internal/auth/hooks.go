@@ -38,6 +38,8 @@ type HookRequest struct {
 	User      *User         `json:"user"`
 	Provider  *ProviderLink `json:"provider,omitempty"`
 	Upgrading bool          `json:"upgrading,omitempty"`
+	// SignIn is the provider behind the sign-in. Provider can be one that brokers it.
+	SignIn *SignIn `json:"signIn,omitempty"`
 }
 
 // HookResponse is an optional answer. Roles and Claims, when present, replace

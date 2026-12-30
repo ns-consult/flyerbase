@@ -232,6 +232,31 @@ with an order (including the implicit order of a range filter), needs a
 A query that needs an index that is not declared fails with 400 and names the
 index to add, for example `cities (state ASCENDING, pop DESCENDING)`. One index
 also serves the fully reversed order. Equality fields may come in any order.
+
+**Several indexes serve a query together**, as in Firestore, so a list with many
+optional filters doesn't need an index for each combination. The declared indexes
+serve a query if some of them, all of its collection group and scope,
+
+- end in the query's orders, all as in the query or all reversed,
+- have only fields that the query compares with `==` before those, and
+- have each of these fields in at least one of them.
+
+With `(team, due)`, `(owner, due)` and `(state, due)`, a query by `due` can filter on
+any of the three fields, or on two or all of them. Each value of an `in` and each
+alternative of an `or` is a query of its own here. The planner reads one of the
+indexes in order, checks the other filters on each document, and stops at the limit.
+Firestore jumps between the indexes instead. So where few of the documents that one
+filter lets through pass the others, the query reads many to fill a page, and an
+index with all of the fields is faster.
+
+`flyerbase indexes check -indexes firestore.indexes.json queries.json` says, without
+a database, which of an app's queries the declared indexes don't serve and what each
+needs. `queries.json` has them as this API takes them, and values can be left out:
+
+```json
+[{"collection": "tasks", "where": [{"field": "team", "op": "=="}], "orderBy": [{"field": "due"}]}]
+```
+
 `arrayConfig` entries are accepted and skipped, and so is a whole index with a
 `vectorConfig` entry, as there is no `findNearest`. On startup the Data API builds
 missing indexes on the live generation with `CREATE INDEX CONCURRENTLY`, so
