@@ -652,6 +652,12 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 				}
 				continue
 			}
+			if vi.Kind == "pickNum" {
+				if n, ok := vi.computePick(params, op, looks); ok {
+					out[name] = n
+				}
+				continue
+			}
 			if s, ok := vi.compute(params, op, looks); ok {
 				out[name] = s
 			}
@@ -713,6 +719,8 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 			}
 			return re.MatchString(s), true
 		}
+	case "pick", "pickKind", "pickIn", "enc":
+		return vi.computePick(params, op, looks)
 	}
 	return "", false
 }
@@ -796,6 +804,9 @@ func shapeDoc(doc map[string]any, types map[string]string, ti *TypeInfo) map[str
 func shapeRecord(doc map[string]any, fields map[string]*Type) map[string]any {
 	out := map[string]any{}
 	for name, ft := range fields {
+		if ft != nil && ft.Kind == "DynMap" {
+			continue
+		}
 		v, ok := doc[name]
 		if !ok || v == nil {
 			continue

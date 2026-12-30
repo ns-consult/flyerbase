@@ -759,6 +759,11 @@ type val struct {
 	// resource.id, or a field of them. A missing document makes that an
 	// error, so the condition is a no even under !.
 	needsDoc bool
+	// dyn is a map lookup whose key is known at request time.
+	dyn *pickInfo
+	// listLit is a list of literals, encoded as listLits for `in`.
+	listLit  bool
+	listLits []string
 }
 
 func (v *val) describe() string {
@@ -984,7 +989,7 @@ func (t *translator) value(vi ValueInfo) *val {
 	for _, p := range vi.Parts {
 		fmt.Fprintf(&key, "%q|%s|%s|%s|%s|%s|%s|%t|%q/", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Lookup, p.After, p.Sub)
 	}
-	fmt.Fprintf(&key, "%s|%t|%s", vi.Pat, vi.Trim, calcKey(vi.Calc))
+	fmt.Fprintf(&key, "%s|%t|%s|%s", vi.Pat, vi.Trim, calcKey(vi.Calc), pickKey(vi))
 	d, ok := t.values[key.String()]
 	if !ok {
 		vi.Name = fmt.Sprintf("v%d", len(t.valued))
@@ -999,15 +1004,21 @@ func (t *translator) value(vi ValueInfo) *val {
 		typ = tBool()
 	case "trimSize":
 		typ = tLong()
-	case "calc":
+	case "calc", "pickNum":
 		typ = tNumber()
 	case "date":
 		typ = tDatetime()
 	case "duration":
 		typ = tDuration()
+	case "pickIn":
+		typ = tBool()
 	}
 	v := expr("context.values."+d.Name, typ, []string{"context has values", "context.values has " + d.Name})
 	v.computed, v.calc = d.Calc == nil, d.Calc
+	switch d.Kind {
+	case "pick", "pickKind", "pickNum", "pickIn", "enc":
+		v.computed = false
+	}
 	if d.Kind == "trim" {
 		v.trimmed = true
 	}
@@ -1081,12 +1092,14 @@ func (t *translator) valOf(e Expr, en *env) *val {
 		elem := &Type{}
 		var parts []string
 		var guards []string
+		var elems []*val
 		for _, el := range x.Elems {
 			v := t.val(el, en)
 			if v.k != kExpr {
 				fail("list element is %s", v.describe())
 			}
 			plain("a list", v)
+			elems = append(elems, v)
 			if elem.Kind == "" && v.t.Kind != "" {
 				elem = v.t
 			} else if !unify(v.t, elem, t.infer) {
@@ -1101,7 +1114,11 @@ func (t *translator) valOf(e Expr, en *env) *val {
 			parts = append(parts, v.cedar)
 			guards = appendGuards(guards, v.guards...)
 		}
-		return expr("["+strings.Join(parts, ", ")+"]", tSet(elem), guards)
+		lv := expr("["+strings.Join(parts, ", ")+"]", tSet(elem), guards)
+		if lits, ok := literalEncodings(elems); ok {
+			lv.listLit, lv.listLits = true, lits
+		}
+		return lv
 	case *Slice:
 		base := t.val(x.X, en)
 		src := base.source()
@@ -1126,10 +1143,14 @@ func (t *translator) valOf(e Expr, en *env) *val {
 		if n, ok := i.num.(int64); ok {
 			return t.splitPart(t.val(x.X, en), n)
 		}
-		if i.str == nil {
-			fail("index with a computed key")
+		base := t.val(x.X, en)
+		if i.str != nil {
+			return t.member(base, *i.str)
 		}
-		return t.member(t.val(x.X, en), *i.str)
+		if v := t.pickIndex(base, i, nil); v != nil {
+			return v
+		}
+		fail("index with a computed key")
 	case *Unary:
 		if x.Op == "!" {
 			return expr(paren(t.cond(x.X, en, true)), tBool())
@@ -1280,6 +1301,15 @@ func (t *translator) docRoot(which string) *val {
 }
 
 func (t *translator) member(x *val, name string) *val {
+	if x.dyn != nil {
+		return t.pickMember(x, name)
+	}
+	if x.t != nil && x.t.Kind == "DynMap" {
+		s := name
+		if v := t.pickIndex(x, &val{k: kExpr, cedar: cedarString(name), t: tString(), str: &s}, nil); v != nil {
+			return v
+		}
+	}
 	switch x.k {
 	case kRequest:
 		switch name {
@@ -1420,6 +1450,9 @@ func (t *translator) compareValue(x, y *val, op string) *val {
 	}
 	if y.k == kWild {
 		return compareWild(y, x, op)
+	}
+	if x.dyn != nil || y.dyn != nil {
+		return t.comparePick(x, y, op)
 	}
 	if x.computed || y.computed {
 		o := y
@@ -1753,6 +1786,9 @@ func (t *translator) order(x, y *val, op string) *val {
 	if x.trimSize || y.trimSize {
 		return t.compareForm(x, y, op)
 	}
+	if x.dyn != nil || y.dyn != nil {
+		return t.orderPick(x, y, op)
+	}
 	if x.k != kExpr || y.k != kExpr {
 		fail("ordering %s and %s", x.describe(), y.describe())
 	}
@@ -1774,6 +1810,9 @@ func (t *translator) order(x, y *val, op string) *val {
 }
 
 func (t *translator) in(x, y *val) *val {
+	if x.dyn != nil {
+		return t.inPick(x, y)
+	}
 	plain("in", x, y)
 	if y.k != kExpr {
 		fail("in %s", y.describe())
@@ -1818,6 +1857,9 @@ var typeNames = map[string]func() *Type{
 }
 
 func (t *translator) is(x *val, name string) *val {
+	if x.dyn != nil {
+		return t.isPick(x, name)
+	}
 	if x.k == kWild {
 		return expr(strconv.FormatBool(name == "path"), tBool())
 	}
@@ -2144,7 +2186,7 @@ func (t *translator) call(c *Call, en *env) *val {
 			return expr("context.diff."+m.Name, tSet(tString()), []string{"context has diff"})
 		}
 	case "get":
-		if len(args) == 2 && args[0].str != nil && recv.k == kExpr {
+		if len(args) == 2 && recv.dyn == nil && args[0].str != nil && recv.k == kExpr && (recv.t == nil || recv.t.Kind != "DynMap") {
 			f := t.member(recv, *args[0].str)
 			d := args[1]
 			if d.k != kExpr {
@@ -2174,6 +2216,11 @@ func (t *translator) call(c *Call, en *env) *val {
 				}
 			}
 			return v
+		}
+		if len(args) == 2 {
+			if v := t.pickIndex(recv, args[0], args[1]); v != nil {
+				return v
+			}
 		}
 		fail("map.get() with a computed key")
 	case "matches":
