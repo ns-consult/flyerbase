@@ -49,6 +49,9 @@ func (a *API) planFilter(ctx context.Context, pl Planner, p Principal, coll stri
 // A query of all collections (group is "") goes the same way, but for a server
 // under imported rules, which may use documents that no rule covers too.
 func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, group string, limit int) (rulesFilter, error) {
+	if a.Firestore != nil && group != "" {
+		return a.planFirestoreGroup(ctx, pl, p, group, limit)
+	}
 	if group == "" && a.Firestore != nil && a.needsNoRule(p) {
 		return rulesFilter{}, a.mayListAll(ctx, pl, p, limit)
 	}
@@ -132,6 +135,96 @@ func (a *API) mayListAll(ctx context.Context, pl Planner, p Principal, limit int
 		}
 	}
 	return nil
+}
+
+// planFirestoreGroup plans a collection group query under imported rules.
+// Only matches with a leading recursive wildcard open the group; a match
+// for one place does not, and does not widen a covering match. Each
+// covering match is planned with its own wildcard bindings. A workload
+// sees every document of a covered group, unless the rules were imported
+// with -no-workloads.
+func (a *API) planFirestoreGroup(ctx context.Context, pl Planner, p Principal, group string, limit int) (rulesFilter, error) {
+	if !a.Firestore.CoversGroup(group) {
+		return rulesFilter{}, fmt.Errorf("%w: no rules cover collection group %s", ErrDenied, group)
+	}
+	if a.needsNoRule(p) {
+		return rulesFilter{}, nil
+	}
+	op, readErr := a.listOp(ctx, p)
+	plans, err := a.Firestore.ListGroup(group, op)
+	if err != nil {
+		return rulesFilter{}, fmt.Errorf("%w: no rules cover collection group %s", ErrDenied, group)
+	}
+	if err := readErr(); err != nil {
+		return rulesFilter{}, fmt.Errorf("%w: read a document for the rules: %w", rules.ErrUnavailable, err)
+	}
+	var out rulesFilter
+	var parts []query.Pred
+	var denied error
+	allowAll := false
+	for _, gp := range plans {
+		rf, err := a.planFirestoreGroupType(ctx, pl, p, group, gp, limit)
+		if errors.Is(err, ErrDenied) {
+			denied = err
+			continue
+		}
+		if err != nil {
+			return rulesFilter{}, err
+		}
+		out.omitted = append(out.omitted, rf.omitted...)
+		if rf.pred == nil {
+			allowAll = true
+			continue
+		}
+		parts = append(parts, rf.pred)
+	}
+	if err := readErr(); err != nil {
+		return rulesFilter{}, fmt.Errorf("%w: read a document for the rules: %w", rules.ErrUnavailable, err)
+	}
+	if allowAll {
+		return out, nil
+	}
+	if len(parts) == 0 {
+		if denied != nil {
+			return rulesFilter{}, denied
+		}
+		return rulesFilter{}, fmt.Errorf("%w: no rules cover collection group %s", ErrDenied, group)
+	}
+	out.pred = query.Or(parts...)
+	return out, nil
+}
+
+func (a *API) planFirestoreGroupType(ctx context.Context, pl Planner, p Principal, group string, gp firestore.GroupPlan, limit int) (rulesFilter, error) {
+	fctx := maps.Clone(gp.Context)
+	if fctx == nil {
+		fctx = map[string]any{}
+	}
+	if limit > 0 {
+		fctx["limit"] = limit
+	}
+	req := rules.PlanRequest{
+		Subject: a.withShapedToken(p).Ref(), Action: "list", ResourceType: gp.Type, Context: fctx,
+		Unknown: a.unknownLookups(ctx, gp.Type, fctx), Fitted: true,
+	}
+	out, err := planned(ctx, pl, req, "collection group "+group)
+	if err != nil || !p.Delegated() {
+		return out, err
+	}
+	// An agent acting for a user gets no more than that user, including
+	// when the agent's token carries a narrowed scope.
+	req.Subject = p.User()
+	user, err := planned(ctx, pl, req, "collection group "+group)
+	if err != nil {
+		return rulesFilter{}, err
+	}
+	out.omitted = append(out.omitted, user.omitted...)
+	switch {
+	case out.pred == nil:
+		out.pred = user.pred
+	case user.pred != nil:
+		out.pred = query.And(out.pred, user.pred)
+	}
+	return out, nil
 }
 
 // planTop plans the rules of top-level collection top; coll names what is

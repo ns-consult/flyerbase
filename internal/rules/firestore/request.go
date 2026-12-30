@@ -95,8 +95,12 @@ func moreSpecific(a, b Template) bool {
 }
 
 // usesMatches tells whether rules can ask which match statements cover a document
-// (context.matches): only a recursive one covers a type in part.
+// (context.matches). The import writes that into the manifest. Manifests from
+// before it only did so when a match was recursive.
 func (m *Manifest) usesMatches() bool {
+	if m.UsesMatches {
+		return true
+	}
 	for _, s := range m.Matches {
 		if ParseTemplate(s).hasRecursive() {
 			return true
@@ -308,6 +312,198 @@ func (m *Manifest) ListAs(collection string, op Op) (string, map[string]any, err
 		ctx["values"] = vals
 	}
 	return ti.Name, ctx, nil
+}
+
+// CoversGroup reports whether a match with a leading recursive wildcard
+// opens a collection group query for group.
+func (m *Manifest) CoversGroup(group string) bool {
+	for _, s := range m.Matches {
+		if ParseTemplate(s).CoversGroup(group) {
+			return true
+		}
+	}
+	for i := range m.Types {
+		if ParseTemplate(m.Types[i].Template).CoversGroup(group) {
+			return true
+		}
+	}
+	return false
+}
+
+// GroupPlan is the entity type and context for a query of one covering
+// match of a collection group. Path wildcards and the document id stay
+// unbound, except a collection wildcard which is the group's name.
+type GroupPlan struct {
+	Type    string
+	Context map[string]any
+}
+
+// coveringMatches is every match statement that opens a collection group
+// query for group, in the order of m.Matches.
+func (m *Manifest) coveringMatches(group string) []Template {
+	var out []Template
+	seen := map[string]bool{}
+	add := func(s string) {
+		tm := ParseTemplate(s)
+		if !tm.CoversGroup(group) || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, tm)
+	}
+	for _, s := range m.Matches {
+		add(s)
+	}
+	if len(out) == 0 {
+		for i := range m.Types {
+			add(m.Types[i].Template)
+		}
+	}
+	return out
+}
+
+// typeForMatch is the entity type of a match template, by template key.
+func (m *Manifest) typeForMatch(tm Template) *TypeInfo {
+	key := tm.key()
+	for i := range m.Types {
+		if ParseTemplate(m.Types[i].Template).key() == key {
+			return &m.Types[i]
+		}
+	}
+	return nil
+}
+
+// groupListParams binds only what a collection group query knows of tm:
+// the group's name, when the match asks for the collection.
+func groupListParams(tm Template, group string) map[string]any {
+	params := map[string]any{}
+	if len(tm) >= 2 {
+		coll := tm[len(tm)-2]
+		if coll.Var != "" && !coll.Recursive {
+			params[coll.Var] = group
+		}
+	}
+	return params
+}
+
+// groupDocParams binds tm's wildcards for path, and the document id.
+func groupDocParams(tm Template, path string) (map[string]any, bool) {
+	segs := strings.Split(strings.Trim(path, "/"), "/")
+	b, ok := tm.bind(segs)
+	if !ok {
+		return nil, false
+	}
+	params := make(map[string]any, len(b)+1)
+	for k, v := range b {
+		params[k] = v
+	}
+	if len(segs) > 0 {
+		params["__id__"] = segs[len(segs)-1]
+	}
+	return params, true
+}
+
+// groupContext is the rules context for one covering match of a group.
+func (m *Manifest) groupContext(ti *TypeInfo, tm Template, params map[string]any, op Op) map[string]any {
+	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
+	if m.usesMatches() {
+		ctx["matches"] = []any{tm.key()}
+	}
+	looks, after := m.lookups(ti, params, op)
+	if len(looks) > 0 {
+		ctx["lookups"] = looks
+	}
+	if cs := m.lookupCounts(looks, params, op); len(cs) > 0 {
+		ctx["counts"] = cs
+	}
+	if len(after) > 0 {
+		ctx["after"] = after
+	}
+	if vals := m.values(ti, params, op); len(vals) > 0 {
+		ctx["values"] = vals
+	}
+	return ctx
+}
+
+// ListGroup is ListAs for a collection group query: one plan input per
+// match that opens the group. Each match keeps its own wildcard names, so
+// two covering matches that reuse a name for different parts of the path
+// do not overwrite each other. A group that no such match covers is
+// ErrNoMatch.
+func (m *Manifest) ListGroup(group string, op Op) ([]GroupPlan, error) {
+	matches := m.coveringMatches(group)
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("%w: collection group %s", ErrNoMatch, group)
+	}
+	listOp := op
+	listOp.Path, listOp.Old, listOp.Next, listOp.After = "", nil, nil, nil
+	listOp = listOp.withDoubles()
+	var out []GroupPlan
+	for _, tm := range matches {
+		ti := m.typeForMatch(tm)
+		if ti == nil {
+			continue
+		}
+		params := groupListParams(tm, group)
+		out = append(out, GroupPlan{Type: ti.Name, Context: m.groupContext(ti, tm, params, listOp)})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: collection group %s", ErrNoMatch, group)
+	}
+	return out, nil
+}
+
+// GroupAsk is one covering match's rules request for a document in a
+// collection group query.
+type GroupAsk struct {
+	Resource rules.Ref
+	Context  map[string]any
+}
+
+// AsksGroup is Request for a document as a collection group query sees it:
+// one ask per covering match that binds the path. A match for the
+// document's place does not decide the group, and each covering match
+// binds its own wildcards.
+func (m *Manifest) AsksGroup(group string, op Op) ([]GroupAsk, error) {
+	op = op.withDoubles()
+	path := strings.Trim(op.Path, "/")
+	segs := strings.Split(path, "/")
+	if len(segs) < 2 || segs[len(segs)-2] != group {
+		return nil, fmt.Errorf("%w: %s", ErrNoMatch, op.Path)
+	}
+	matches := m.coveringMatches(group)
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("%w: collection group %s", ErrNoMatch, group)
+	}
+	var out []GroupAsk
+	for _, tm := range matches {
+		params, ok := groupDocParams(tm, path)
+		if !ok {
+			continue
+		}
+		ti := m.typeForMatch(tm)
+		if ti == nil {
+			continue
+		}
+		props := map[string]any{}
+		if op.Old != nil {
+			props = shapeDoc(op.Old, op.OldTypes, ti)
+		}
+		if op.Next != nil {
+			props["__next__"] = shapeDoc(op.Next, op.NextTypes, ti)
+		}
+		res := rules.Ref{Type: ti.Name, ID: strings.Join(segs[1:], "/"), Properties: props,
+			Parents: []rules.Ref{{Type: "Collection", ID: segs[0]}}}
+		ctx := m.groupContext(ti, tm, params, op)
+		if m.Diff && op.Old != nil && op.Next != nil {
+			ctx["diff"] = diffKeys(op.Old, op.Next, op.OldTypes, op.NextTypes)
+		}
+		out = append(out, GroupAsk{Resource: res, Context: ctx})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrNoMatch, op.Path)
+	}
+	return out, nil
 }
 
 // CoveredDocuments is the paths of the documents in collection that a match

@@ -37,6 +37,30 @@ func (t Template) recursive() bool { return len(t) > 0 && t[len(t)-1].Recursive 
 // hasRecursive reports whether any segment of t is a recursive wildcard.
 func (t Template) hasRecursive() bool { return t.recursives() > 0 }
 
+// CoversGroup reports whether t opens a collection group query for group.
+// Firestore allows that only for a leading recursive wildcard: a catch-all
+// such as /{document=**}, a match for every collection such as
+// /{path=**}/{coll}/{id}, or a match for that collection at every depth
+// such as /{path=**}/feedback/{id}. A match for one place, for some
+// documents of the collection, or for a collection above or below it does
+// not. Collection ids may contain a dot; they are still one path segment.
+func (t Template) CoversGroup(group string) bool {
+	if group == "" || len(t) == 0 {
+		return false
+	}
+	if len(t) == 1 && t[0].Recursive {
+		return true
+	}
+	if len(t) != 3 || !t[0].Recursive {
+		return false
+	}
+	coll, id := t[1], t[2]
+	if coll.Recursive || id.Recursive || id.Var == "" {
+		return false
+	}
+	return coll.Var != "" || coll.Lit == group
+}
+
 // recursives counts the recursive wildcards.
 func (t Template) recursives() int {
 	n := 0
