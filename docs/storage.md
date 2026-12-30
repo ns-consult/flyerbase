@@ -340,6 +340,9 @@ flyerbase storage import -project acme -env prod uploads users/
   an object name.
 - `-no-event` registers without events, and `-json` prints one line per
   object and then the counts.
+- `-dry-run` prints for each object what the run would do and changes nothing.
+  With `-rules` it asks the rules as well, so those that they refuse are
+  `failed`, and the command exits non-zero.
 
 ## Configuration
 

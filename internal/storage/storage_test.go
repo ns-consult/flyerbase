@@ -381,8 +381,9 @@ func TestImport(t *testing.T) {
 	}
 	alice := caller.Principal{AuthType: event.AuthUser, ID: "alice"}
 
-	dry, err := f.api.Import(ctx, alice, "uploads", "users/", ImportOptions{DryRun: true})
-	if err != nil || dry.WouldRegister != 4 || dry.Known != 1 || dry.Registered != 0 {
+	var foreseen []ImportResult
+	dry, err := f.api.Import(ctx, alice, "uploads", "users/", ImportOptions{DryRun: true, OnObject: func(r ImportResult) { foreseen = append(foreseen, r) }})
+	if err != nil || dry.WouldRegister != 3 || dry.Known != 1 || dry.Failed != 1 || dry.Registered != 0 {
 		t.Fatalf("dry run: %+v %v", dry, err)
 	}
 	if n := len(f.events(t)); n != 1 {
@@ -406,6 +407,15 @@ func TestImport(t *testing.T) {
 		"users/alice/up.gif=known", "users/bob/x.gif=failed"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("objects: %v", names)
+	}
+	// The dry run said the same of each, and why.
+	for i, r := range foreseen {
+		if r.Outcome == "would_register" {
+			foreseen[i].Outcome = "registered"
+		}
+	}
+	if !slices.Equal(foreseen, seen) {
+		t.Fatalf("the dry run foresaw %+v, want %+v", foreseen, seen)
 	}
 	if n := len(f.events(t)); n != 4 {
 		t.Fatalf("%d events, want 4 (one upload, three registered)", n)
