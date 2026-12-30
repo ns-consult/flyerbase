@@ -149,9 +149,21 @@ func kindsClash(x, y *val) bool {
 func readable(vs ...*val) string {
 	var gs []string
 	for _, v := range vs {
-		if v != nil {
-			gs = appendGuards(gs, v.guards...)
+		if v == nil {
+			continue
 		}
+		if v.k == kError {
+			gs = appendGuards(gs, "false")
+			continue
+		}
+		// A yes-or-no that can fail (a comparison, &&, ||, or !) keeps its
+		// error in cedar and neg, not in guards. It has a value only when
+		// one of those forms holds.
+		if v.neg != "" && v.t != nil && v.t.Kind == "Bool" {
+			gs = appendGuards(gs, or(whole(v, false), whole(v, true)))
+			continue
+		}
+		gs = appendGuards(gs, v.guards...)
 	}
 	return and(gs...)
 }
