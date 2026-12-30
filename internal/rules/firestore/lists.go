@@ -129,7 +129,13 @@ func (t *translator) listNeedle(x *val) (cedar string, guards []string, ok bool)
 			kind = "tagNum"
 		}
 		v := t.value(ValueInfo{Kind: kind, Parts: []LookupPart{*src}})
-		return `{"v": ` + v.cedar + `}`, appendGuards(x.guards, v.guards...), true
+		guards := v.guards
+		// A tagged needle is read from the raw value. An unknown field type
+		// must not require the shaped attribute, which drops numbers.
+		if x.t != nil && x.t.Kind != "" {
+			guards = appendGuards(x.guards, v.guards...)
+		}
+		return `{"v": ` + v.cedar + `}`, guards, true
 	}
 	return "", nil, false
 }

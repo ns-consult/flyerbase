@@ -1976,6 +1976,9 @@ func (t *translator) inValue(x, y *val) *val {
 			y.t.markTagged()
 		}
 	}
+	if t.infer && x.t.Kind == "" && y.t.tagged() && !y.t.Mixed {
+		unify(x.t, tNumber(), true)
+	}
 	if !y.t.tagged() {
 		if !unify(y.t.Elem, x.t, t.infer) && !unify(x.t, y.t.Elem, t.infer) {
 			fail("%s in a list of %s", x.t, y.t.Elem)
