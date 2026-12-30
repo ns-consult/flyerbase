@@ -224,7 +224,7 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if _, err := dir.JS.Stream(ctx, dir.Stream()); err != nil {
 		return fmt.Errorf("stream %s: %w (start the Auth API for this environment first)", dir.Stream(), err)
 	}
-	rep, err = dir.ImportWith(ctx, users, auth.ImportOptions{DryRun: *dryRun, KeepAccess: *keepAccess}, rep, usersOrigin)
+	rep, err = dir.ImportWith(ctx, users, auth.ImportOptions{DryRun: *dryRun, KeepAccess: *keepAccess}, rep, usersOrigin())
 	if err == nil && realm.Issuer != "" && *dryRun {
 		err = realm.WriteUsers(io.Discard, users, rep) // for the count
 	} else if err == nil && realm.Issuer != "" {
@@ -313,7 +313,9 @@ func writeRealmUsers(file string, realm auth.Realm, users []auth.ImportUser, rep
 }
 
 // usersOrigin is who the events of these commands are by.
-var usersOrigin = event.Origin{AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal}
+func usersOrigin() event.Origin {
+	return event.Origin{AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal, Operator: operatorName()}
+}
 
 // userDirectory connects to an environment's users. done ends the connection.
 func userDirectory(natsURL, project, env string) (dir *auth.Directory, done func(), err error) {

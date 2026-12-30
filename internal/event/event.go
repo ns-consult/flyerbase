@@ -176,6 +176,9 @@ type Event struct {
 	// event, from its verified workload token (never from the request), so
 	// a bad revision's writes can be found and repaired.
 	FunctionRevision string `json:"functionrevision,omitempty"`
+	// Operator is who ran the command that made this change with an environment's own
+	// keys, as that machine says: whoever holds the keys could have named somebody else.
+	Operator string `json:"operator,omitempty"`
 
 	// Causality. CorrelationID is shared by everything one request caused;
 	// CausationID is the id of the event that directly caused this one.
@@ -249,6 +252,9 @@ func (e *Event) Validate() error {
 	if e.FunctionRevision != "" && e.AuthType != AuthWorkload {
 		bad("functionrevision is only valid for authtype workload")
 	}
+	if e.Operator != "" && e.AuthType != AuthOperator && e.AuthType != AuthSystem {
+		bad("operator is only valid for authtype operator or system")
+	}
 	if e.CorrelationID == "" {
 		bad("correlationid is required")
 	}
@@ -305,6 +311,8 @@ type Origin struct {
 	AgentRevision string
 	// FunctionRevision of a workload principal, from its token.
 	FunctionRevision string
+	// Operator ran the command, for a change made with an environment's own keys.
+	Operator string
 }
 
 // New starts a new causal chain: the event is its own correlation root.
@@ -320,7 +328,8 @@ func New(typ, subject string, o Origin, data any) (*Event, error) {
 		TraceParent: o.TraceParent, AuthType: o.AuthType, AuthID: o.AuthID,
 		CorrelationID: id, Hops: 0, Sensitivity: o.Sensitivity,
 		OnBehalfOf: o.OnBehalfOf, AgentRevision: o.AgentRevision, FunctionRevision: o.FunctionRevision,
-		Data: raw,
+		Operator: o.Operator,
+		Data:     raw,
 	}, nil
 }
 

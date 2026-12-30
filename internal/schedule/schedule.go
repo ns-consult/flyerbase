@@ -87,11 +87,17 @@ func (s Spec) pattern() string {
 	return s.Cron
 }
 
+// OperatorHeader names who started a schedule by hand.
+const OperatorHeader = "Flyerbase-Operator"
+
 // Env is one project env's schedules.
 type Env struct {
 	JS           jetstream.JetStream
 	Project, Env string
 	Replicas     int
+	// Operator starts a schedule by hand (Run). The message says so in
+	// OperatorHeader: its event is the same as one of the timetable's.
+	Operator string
 }
 
 func (e Env) prefix() string {

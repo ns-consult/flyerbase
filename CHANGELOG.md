@@ -40,6 +40,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 
 - `flyerbase users export` writes every user to a file, and `flyerbase users import` brings
   them back ([docs/auth-api.md](docs/auth-api.md#exporting-users-and-restoring-them)).
+- What a command changes with an environment's own keys says who ran it, and
+  `flyerbase changes` lists those changes. [Security controls](docs/security-controls.md)
+  says what an audit asks for, and which part is yours.
 - `flyerbase bench transactions` measures what transactions on one document cost
   ([docs/scaling.md](docs/scaling.md#transactions-on-one-document)).
 - A query that orders or filters by one field gets its index by itself on a large
