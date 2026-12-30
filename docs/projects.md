@@ -40,20 +40,23 @@ environment's namespace, or read its Secrets, controls that environment.
 You need a cluster whose network enforces NetworkPolicies, the CloudNativePG
 operator, and for functions Knative and a `RuntimeClass` named `gvisor`.
 
-The project's own images are private: [build
-them](install-minimal.md#build-the-images), and `flyerbase-environments` and
+Take the files of one [release](https://github.com/ns-consult/flyerbase/releases):
+the controllers' manifests name its images, and its `flyerbase` command installs its
+chart. From a commit of `main`, [build the
+images](install-minimal.md#build-the-images-yourself), and `flyerbase-environments` and
 `flyerbase-functions` the same way. Put your registry in the `images:` entry of
 `deploy/environments/kustomization.yaml` and `deploy/functions/kustomization.yaml`,
-with `newTag: main` in place of the digest, and pass
+with `newTag: main` in place of the digest, apply these directories with `-k`, and pass
 `-set images.repository=$REGISTRY` to `flyerbase projects create`.
 
 Install the controller first: it writes the accounts file, and NATS waits for
 it.
 
 ```sh
-kubectl apply --server-side -k deploy/environments
+RELEASE=https://github.com/ns-consult/flyerbase/releases/download/v0.1.0
+kubectl apply --server-side -f $RELEASE/flyerbase-environments.yaml
 helm upgrade --install nats nats --repo https://nats-io.github.io/k8s/helm/charts/ \
-  -n nats -f deploy/environments/nats-values.yaml --wait
+  -n nats -f $RELEASE/nats-values.yaml --wait
 kubectl -n knative-serving patch configmap/config-features --type merge \
   -p '{"data":{"kubernetes.podspec-runtimeclassname":"enabled"}}'
 ```
