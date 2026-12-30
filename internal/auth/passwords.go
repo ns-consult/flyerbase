@@ -166,7 +166,7 @@ func (s *Service) ChangePassword(ctx context.Context, caller *Claims, current, p
 	if u, err = s.Dir.Get(ctx, u.UID); err != nil {
 		return nil, err
 	}
-	return s.userToken(u, s.Issuer.now(), providerPassword)
+	return s.userToken(u, s.Issuer.now(), SignIn{Provider: providerPassword})
 }
 
 // SetUserPassword gives a user a new password, like Firebase's

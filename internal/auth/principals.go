@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 )
 
 // Agent is an agent the Auth API will issue tokens to. Until the Agent
@@ -74,6 +75,14 @@ func LoadConfig(path string) (*Config, error) {
 	for _, u := range c.Upstreams {
 		if u.PreserveSubject && u.Kind != KindUser {
 			return nil, fmt.Errorf("%s: upstream %q: preserveSubject is only for kind %q", path, u.Issuer, KindUser)
+		}
+		if u.Federation != nil {
+			if u.Kind != KindUser {
+				return nil, fmt.Errorf("%s: upstream %q: federation is only for kind %q", path, u.Issuer, KindUser)
+			}
+			if err := u.Federation.check(strings.HasPrefix(u.Issuer, FirebaseIssuer(""))); err != nil {
+				return nil, fmt.Errorf("%s: upstream %q: %w", path, u.Issuer, err)
+			}
 		}
 		if u.SignInProvider != "" && u.Kind != KindUser {
 			return nil, fmt.Errorf("%s: upstream %q: signInProvider is only for kind %q", path, u.Issuer, KindUser)

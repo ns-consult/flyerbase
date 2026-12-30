@@ -1,0 +1,46 @@
+name: Firebase Authentication
+
+# Moves users away from Firebase Authentication and back, with the code of
+# Firebase's command line tool and its Auth emulator
+# (docs/migrating-from-firebase.md#going-back-to-firebase-authentication).
+
+on:
+  pull_request:
+    paths:
+      - internal/auth/**
+      - test/firebase-auth/**
+      - .github/workflows/firebase-auth.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  way-back:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FIREBASE_AUTH_EMULATOR_HOST: 127.0.0.1:9099
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Start the Auth emulator
+        run: |
+          mkdir "$RUNNER_TEMP/firebase" && cd "$RUNNER_TEMP/firebase"
+          npm install --ignore-scripts --no-audit --no-fund firebase-tools@16.0.1
+          echo "FIREBASE_TOOLS=$PWD/node_modules/firebase-tools" >> "$GITHUB_ENV"
+          echo '{"emulators": {"auth": {"host": "127.0.0.1", "port": 9099}, "ui": {"enabled": false}}}' > firebase.json
+          nohup npx firebase emulators:start --only auth --project demo-acme > emulator.log 2>&1 &
+          for _ in $(seq 60); do curl -sf -o /dev/null http://127.0.0.1:9099/ && exit 0; sleep 1; done
+          cat emulator.log; exit 1
+      - name: Test
+        shell: bash # for pipefail
+        run: go test ./internal/auth -run '^TestWayBackToFirebase$' -v 2>&1 | grep -v '^{' | tee out.txt
+      - name: It wasn't skipped
+        run: |
+          grep -q -- '--- PASS: TestWayBackToFirebase/emulator' out.txt

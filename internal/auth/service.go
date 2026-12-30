@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -88,7 +87,7 @@ func (s *Service) SignInAnonymously(ctx context.Context) (*Token, error) {
 	if err := s.Dir.Create(ctx, u, s.origin(event.AuthAnonymous, u.UID)); err != nil {
 		return nil, err
 	}
-	return s.userToken(u, s.Issuer.now(), providerAnonymous)
+	return s.userToken(u, s.Issuer.now(), SignIn{Provider: providerAnonymous})
 }
 
 // SignIn exchanges an identity provider's ID token for Flyerbase tokens,
@@ -103,6 +102,10 @@ func (s *Service) signIn(ctx context.Context, idpToken, provider string) (*Token
 	if err != nil {
 		return nil, err
 	}
+	in := up.signIn(c)
+	if provider != "" {
+		in = SignIn{Provider: provider}
+	}
 	link := ProviderLink{Issuer: up.Issuer, Subject: c.Subject}
 	u, err := s.Dir.ByProvider(ctx, link)
 	if errors.Is(err, ErrNotFound) && !up.PreserveSubject {
@@ -115,13 +118,13 @@ func (s *Service) signIn(ctx context.Context, idpToken, provider string) (*Token
 	}
 	switch {
 	case errors.Is(err, ErrNotFound) && up.PreserveSubject:
-		if u, err = s.createPreserved(ctx, c, link); err != nil {
+		if u, err = s.createPreserved(ctx, c, link, &in); err != nil {
 			return nil, err
 		}
 	case errors.Is(err, ErrNotFound):
 		u = &User{UID: event.NewID(), Providers: []ProviderLink{link}, CreatedAt: time.Now().UTC()}
 		u.learn(c, &link)
-		res, herr := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
+		res, herr := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link, SignIn: &in})
 		if herr != nil {
 			return nil, herr
 		}
@@ -146,12 +149,12 @@ func (s *Service) signIn(ctx context.Context, idpToken, provider string) (*Token
 			return nil, err
 		}
 	}
-	return s.signedIn(ctx, u, &link, c, cmp.Or(provider, up.provider(c)))
+	return s.signedIn(ctx, u, &link, c, in)
 }
 
 // createPreserved creates a user under the upstream's sub, for an upstream
 // with preserveSubject.
-func (s *Service) createPreserved(ctx context.Context, c *UpstreamClaims, link ProviderLink) (*User, error) {
+func (s *Service) createPreserved(ctx context.Context, c *UpstreamClaims, link ProviderLink, in *SignIn) (*User, error) {
 	if !validUID(c.Subject) {
 		return nil, fmt.Errorf("%w: sub %q can't be a uid (at most 128 characters, no /)", ErrBadRequest, c.Subject)
 	}
@@ -161,7 +164,7 @@ func (s *Service) createPreserved(ctx context.Context, c *UpstreamClaims, link P
 	}
 	u := &User{UID: c.Subject, Anonymous: c.Anonymous(), Providers: []ProviderLink{link}, CreatedAt: time.Now().UTC()}
 	u.learn(c, &link)
-	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
+	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link, SignIn: in})
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +188,7 @@ func (s *Service) Link(ctx context.Context, caller *Claims, idpToken string) (*T
 	if err != nil {
 		return nil, err
 	}
+	in := up.signIn(c)
 	link := ProviderLink{Issuer: up.Issuer, Subject: c.Subject}
 	cur, err := s.Dir.Get(ctx, caller.Subject)
 	if err != nil {
@@ -194,7 +198,7 @@ func (s *Service) Link(ctx context.Context, caller *Claims, idpToken string) (*T
 		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
 	}
 	if cur.Anonymous {
-		res, herr := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: cur, Provider: &link, Upgrading: true})
+		res, herr := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: cur, Provider: &link, Upgrading: true, SignIn: &in})
 		if herr != nil {
 			return nil, herr
 		}
@@ -208,10 +212,10 @@ func (s *Service) Link(ctx context.Context, caller *Claims, idpToken string) (*T
 	if err != nil {
 		return nil, err
 	}
-	return s.signedIn(ctx, u, &link, c, up.provider(c))
+	return s.signedIn(ctx, u, &link, c, in)
 }
 
-func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink, c *UpstreamClaims, provider string) (*Token, error) {
+func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink, c *UpstreamClaims, in SignIn) (*Token, error) {
 	if u.Disabled {
 		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
 	}
@@ -224,7 +228,7 @@ func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink, c *
 		// No reason to keep them out: the next sign-in tells it again.
 		slog.Warn("auth: keep what the identity provider says of a user", "uid", u.UID, "err", err)
 	}
-	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserSignedIn, Project: s.Project, Env: s.Env, User: u, Provider: link})
+	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserSignedIn, Project: s.Project, Env: s.Env, User: u, Provider: link, SignIn: &in})
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +237,15 @@ func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink, c *
 			return nil, err
 		}
 	}
-	return s.userToken(u, s.Issuer.now(), provider)
+	now := s.Issuer.now()
+	tok, err := s.userToken(u, now, in)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Dir.recordSignIn(ctx, u.UID, in, now, s.origin(event.AuthUser, u.UID)); err != nil {
+		slog.WarnContext(ctx, "auth: a sign-in isn't written down", "uid", u.UID, "err", err)
+	}
+	return tok, nil
 }
 
 // Refresh mints a new ID token from a refresh token. The user record is read
@@ -253,7 +265,7 @@ func (s *Service) refreshOn(ctx context.Context, refresh, device string) (*Token
 	if rc.Typ == typClientRefresh && rc.Subject != "" {
 		return s.refreshClient(ctx, &rc, device)
 	}
-	uid, authTime, provider, err := s.Issuer.verifyRefresh(refresh)
+	uid, authTime, in, err := s.Issuer.verifyRefresh(refresh)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +285,7 @@ func (s *Service) refreshOn(ctx context.Context, refresh, device string) (*Token
 	if revoked(u, authTime) {
 		return nil, ErrInvalidToken
 	}
-	return s.userToken(u, authTime, provider)
+	return s.userToken(u, authTime, in)
 }
 
 func revoked(u *User, authTime time.Time) bool {
@@ -291,16 +303,18 @@ func claimAuthTime(c *Claims) time.Time {
 	}
 }
 
-// userToken mints u's ID and refresh tokens for a sign-in at authTime by provider.
-func (s *Service) userToken(u *User, authTime time.Time, provider string) (*Token, error) {
+// userToken mints u's ID and refresh tokens for a sign-in at authTime.
+func (s *Service) userToken(u *User, authTime time.Time, in SignIn) (*Token, error) {
 	c := Claims{Claims: jwt.Claims{Subject: u.UID}, Kind: KindUser, Anonymous: u.Anonymous, Roles: u.Roles, Custom: u.Custom}
-	c.profile(u, provider)
+	in = in.forToken()
+	c.profile(u, in.Provider)
+	c.SignInSubject, c.SignInAttributes, c.SignInAttributesLeftOut = in.Subject, in.Attributes, in.leftOut
 	c.signedInAt(authTime)
 	tok, exp, err := s.Issuer.Mint(c)
 	if err != nil {
 		return nil, err
 	}
-	rt, err := s.Issuer.mintRefresh(u.UID, authTime, provider)
+	rt, err := s.Issuer.mintRefresh(u.UID, authTime, in)
 	if err != nil {
 		return nil, err
 	}

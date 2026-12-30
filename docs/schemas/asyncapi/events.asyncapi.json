@@ -124,6 +124,27 @@
       },
       "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_AUTH"
     },
+    "authSignIns": {
+      "address": "fb.{project}.{env}.auth.signins.{uid}",
+      "description": "A user's sign-ins and the provider of each; the newest 20 per subject are kept.",
+      "messages": {
+        "auth.v1.userSignedIn": {
+          "$ref": "#/components/messages/auth.v1.userSignedIn"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "uid": {
+          "description": "User id. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_AUTH"
+    },
     "authUsers": {
       "address": "fb.{project}.{env}.auth.user.{uid}",
       "description": "Identity events about one user.",
@@ -686,6 +707,14 @@
           "$ref": "#/components/schemas/auth.v1.userLinked"
         },
         "title": "auth.v1.userLinked"
+      },
+      "auth.v1.userSignedIn": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.auth.v1.userSignedIn",
+        "payload": {
+          "$ref": "#/components/schemas/auth.v1.userSignedIn"
+        },
+        "title": "auth.v1.userSignedIn"
       },
       "auth.v1.userUpdated": {
         "contentType": "application/cloudevents+json",
@@ -1274,6 +1303,31 @@
               },
               "type": {
                 "const": "dev.flyerbase.auth.v1.userLinked"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "auth.v1.userSignedIn": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/auth.v1.userSignedIn.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/auth.v1.userSignedIn.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.auth.v1.userSignedIn"
               }
             },
             "required": [
@@ -2367,6 +2421,17 @@
       "messages": [
         {
           "$ref": "#/channels/authLinks/messages/auth.v1.identityLinked"
+        }
+      ]
+    },
+    "receiveAuthSignIns": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/authSignIns"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/authSignIns/messages/auth.v1.userSignedIn"
         }
       ]
     },

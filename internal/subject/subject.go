@@ -228,6 +228,11 @@ func AuthAgentsAll(project, env string) string {
 	return fmt.Sprintf("%s.%s.%s.auth.agents.>", Root, project, env)
 }
 
+// AuthSignIns returns the subject of one user's latest sign-ins.
+func AuthSignIns(project, env, uid string) string {
+	return fmt.Sprintf("%s.%s.%s.auth.signins.%s", Root, project, env, Escape(uid))
+}
+
 // AuthLink returns the subject that records which user an upstream identity
 // (issuer and subject of an identity provider or workload token) belongs to.
 func AuthLink(project, env, issuer, sub string) string {

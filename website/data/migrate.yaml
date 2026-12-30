@@ -225,7 +225,9 @@ stages:
       - Users and provider links are imported with their uids.
       - New builds sign in through Keycloak. Firebase stays an upstream for old builds.
     verify: Sign-in success rate per method. No uid appears twice.
-    rollback: Point sign-in back at Firebase. It is still a trusted upstream.
+    rollback: >-
+      Export the users for Firebase, import them there and point sign-in back at it. Same uids,
+      claims and blocks. Passwords set since the cutover are set anew.
     sim:
       old: 10
       slider: {label: Sign-ins through Keycloak, value: 50}

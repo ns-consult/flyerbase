@@ -40,7 +40,8 @@ const usersUsage = `usage: flyerbase users [flags] <command>
                           with their uids, emails, provider links and custom claims,
                           or from the file of an export
   export <file|->         write every user to a file, for a backup: import brings
-                          them back, also into an empty environment
+                          them back, also into an empty environment. With
+                          -firebase-project, a file for 'firebase auth:import'
 
 <who> is a user's id, or their email address in any case. If several users
 have the address, the command lists their ids and changes nobody.
@@ -66,14 +67,22 @@ It says whose access it changes: who gets blocked or let back in, and whose
 roles or other claims become different. With -keep-access, people who are here
 already keep theirs as it is.
 
+For export: -firebase-project ID writes who is new to that project, or differs
+there, for the way back to Firebase. It needs -firebase-users FILE, the project's own
+export of now, which has what isn't here, such as the password hashes. With -realm
+https://HOST/realms/REALM, -realm-provider google.com=google, -realm-client ID and
+-realm-secret-file FILE it asks that Keycloak realm which providers people use there.
+It says who needs a new password, and who was left out and why. -json prints that.
+
 The commands write auth.v1.userCreated / userUpdated events to
 FB_{P}_{E}_AUTH, which the Auth API must have created.`
 
 // usersFlagsOf says which commands a flag is for. The others are for all of
 // them.
 var usersFlagsOf = map[string][]string{
-	"firebase-project": {"import"}, "dry-run": {"import"}, "keep-access": {"import"}, "json": {"import", "list"},
-	"realm": {"import"}, "realm-provider": {"import"}, "realm-users": {"import"}, "realm-passwords": {"import"},
+	"firebase-project": {"import", "export"}, "dry-run": {"import"}, "keep-access": {"import"}, "json": {"import", "list", "export"},
+	"firebase-users": {"export"}, "realm-client": {"export"}, "realm-secret-file": {"export"},
+	"realm": {"import", "export"}, "realm-provider": {"import", "export"}, "realm-users": {"import"}, "realm-passwords": {"import"},
 	"role": {"list"}, "blocked": {"list"}, "limit": {"list"}, "after": {"list"}, "count": {"list"},
 }
 
@@ -99,6 +108,10 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	})
 	realmUsers := fs.String("realm-users", "", "with -realm: write the users to this file, for Keycloak's partial import")
 	fs.BoolVar(&realm.Passwords, "realm-passwords", false, "with -realm: put the Firebase password hashes into that file, for the Auth API to check at the first sign-in")
+	var back firebaseBack
+	fs.StringVar(&back.users, "firebase-users", "", "with export: the Firebase project's own export of now")
+	fs.StringVar(&back.client, "realm-client", "", "with export and -realm: the client that may read the realm's users")
+	fs.StringVar(&back.secretFile, "realm-secret-file", "", "with export and -realm: the file with that client's secret")
 	none := fs.Bool("none", false, "with roles: take all roles away")
 	var list peopleList
 	fs.StringVar(&list.role, "role", "", "with list: show only people with this role")
@@ -157,11 +170,18 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		return peopleCmd(dir, pos[0], pos[1], pos[2:], stdout)
 	}
 	if pos[0] == "export" {
+		back.project, back.realm, back.asJSON = *fbProject, realm, *asJSON
+		if err := back.check(given); err != nil {
+			return err
+		}
 		dir, done, err := userDirectory(*natsURL, *project, *env)
 		if err != nil {
 			return err
 		}
 		defer done()
+		if back.project != "" {
+			return back.run(dir, pos[1], stdout)
+		}
 		return exportUsers(dir, pos[1], stdout)
 	}
 	if realm.Issuer != "" {
@@ -238,8 +258,7 @@ func parseUsers(in io.Reader, fbProject string, toRealm bool) ([]auth.ImportUser
 	return users, &auth.ImportReport{}, err
 }
 
-// exportUsers writes everybody to file, which only its owner can read. The
-// file appears once it is whole.
+// exportUsers writes everybody to file, which only its owner can read.
 func exportUsers(dir *auth.Directory, file string, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
@@ -247,12 +266,27 @@ func exportUsers(dir *auth.Directory, file string, stdout io.Writer) error {
 		_, err := dir.Export(ctx, stdout)
 		return err
 	}
+	var n int
+	err := writeWhole(file, func(w io.Writer) (err error) {
+		n, err = dir.Export(ctx, w)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "exported: %d\n", n)
+	return err
+}
+
+// writeWhole makes a file that only its owner can read. It appears once it is
+// whole.
+func writeWhole(file string, write func(io.Writer) error) error {
 	f, err := os.CreateTemp(filepath.Dir(file), ".users-*") // 0600
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
-	n, err := dir.Export(ctx, f)
+	err = write(f)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -262,10 +296,6 @@ func exportUsers(dir *auth.Directory, file string, stdout io.Writer) error {
 	if err == nil {
 		err = os.Rename(f.Name(), file)
 	}
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(stdout, "exported: %d\n", n)
 	return err
 }
 
