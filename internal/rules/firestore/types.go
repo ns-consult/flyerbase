@@ -14,6 +14,13 @@ type Type struct {
 	Kind   string           `json:"kind"`
 	Elem   *Type            `json:"elem,omitempty"`
 	Fields map[string]*Type `json:"fields,omitempty"`
+	// Mixed is a list the rules look in for both texts and whole numbers.
+	Mixed bool `json:"mixed,omitempty"`
+	// Tagged is a list whose values are written as tagged texts, so texts,
+	// whole numbers and other values can sit in one Cedar set.
+	Tagged bool `json:"tagged,omitempty"`
+	// Frac is a list the rules look in for a number that has a fraction.
+	Frac bool `json:"frac,omitempty"`
 }
 
 func tString() *Type   { return &Type{Kind: "String"} }
@@ -35,6 +42,9 @@ func (t *Type) String() string {
 		return "unknown"
 	}
 	if t.Kind == "Set" {
+		if t.tagged() {
+			return "Set<tagged>"
+		}
 		return "Set<" + t.Elem.String() + ">"
 	}
 	return t.Kind
@@ -72,6 +82,8 @@ func unify(slot, want *Type, infer bool) bool {
 		switch want.Kind {
 		case "Set":
 			slot.Elem = &Type{}
+			slot.Mixed = want.Mixed
+			slot.Tagged = want.Tagged
 		case "Record":
 			if slot.Fields == nil {
 				slot.Fields = map[string]*Type{}
@@ -81,14 +93,33 @@ func unify(slot, want *Type, infer bool) bool {
 	if slot.numeric() && want.numeric() {
 		return true
 	}
-	if slot.Kind != want.Kind {
-		return false
-	}
-	if slot.Kind == "Set" {
+	if slot.Kind == "Set" && want.Kind == "Set" {
 		if slot.Elem == nil {
 			slot.Elem = &Type{}
 		}
+		if want.Elem == nil {
+			want.Elem = &Type{}
+		}
+		if slot.tagged() || want.tagged() {
+			if infer || slot.tagged() && want.tagged() || slot.Elem.Kind == "" || want.Elem.Kind == "" {
+				slot.markTagged()
+				want.markTagged()
+				if slot.Mixed || want.Mixed || slot.Elem.Kind == "String" && want.Elem.numeric() || slot.Elem.numeric() && want.Elem.Kind == "String" {
+					slot.markMixed()
+					want.markMixed()
+				}
+				return true
+			}
+		}
+		if infer && ((slot.Elem.Kind == "String" && want.Elem.numeric()) || (slot.Elem.numeric() && want.Elem.Kind == "String")) {
+			slot.markMixed()
+			want.markMixed()
+			return true
+		}
 		return unify(slot.Elem, want.Elem, infer)
+	}
+	if slot.Kind != want.Kind {
+		return false
 	}
 	return true
 }
@@ -106,6 +137,10 @@ func (t *Type) settle() {
 		if t.Elem == nil {
 			t.Elem = &Type{}
 		}
+		if t.tagged() {
+			t.Elem.Kind = "String"
+			return
+		}
 		t.Elem.settle()
 	case "Record":
 		for _, f := range t.Fields {
@@ -118,6 +153,9 @@ func (t *Type) settle() {
 func (t *Type) cedarType(indent string) string {
 	switch t.Kind {
 	case "Set":
+		if t.tagged() {
+			return "Set<" + taggedElem + ">"
+		}
 		if t.Elem.Kind == "Number" {
 			return "Set<" + partsType + ">"
 		}

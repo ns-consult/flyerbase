@@ -377,6 +377,9 @@ func jsonValue(v types.Value) (any, error) {
 		if n, ok := numberFrom(x); ok {
 			return n, nil
 		}
+		if v, ok := taggedFilterValue(x); ok {
+			return v, nil
+		}
 	case types.EntityUID:
 		if isResourceVar(xast.NodeValue{Value: x}) {
 			return nil, untranslatable("compares the resource with itself")

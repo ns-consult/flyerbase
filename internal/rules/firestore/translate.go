@@ -741,6 +741,9 @@ type val struct {
 	lookField *LookupPart
 	// num is a number in the rules file, an int64 or a rules.Double.
 	num any
+	// listElems are the elements of a list literal, so a mixed membership
+	// check can retag a list of texts.
+	listElems []*val
 	// calc is how the enforcement point works a number out, if it isn't a
 	// document field, a claim or num.
 	calc []CalcStep
@@ -995,7 +998,7 @@ func (t *translator) value(vi ValueInfo) *val {
 	t.cur.values[d.Name] = true
 	typ := tString()
 	switch d.Kind {
-	case "match":
+	case "match", "mapKey", "isList":
 		typ = tBool()
 	case "trimSize":
 		typ = tLong()
@@ -1081,27 +1084,72 @@ func (t *translator) valOf(e Expr, en *env) *val {
 		elem := &Type{}
 		var parts []string
 		var guards []string
+		vals := make([]*val, 0, len(x.Elems))
+		mixed := false
+		hasStr, hasNum, hasFrac := false, false, false
 		for _, el := range x.Elems {
 			v := t.val(el, en)
 			if v.k != kExpr {
 				fail("list element is %s", v.describe())
 			}
 			plain("a list", v)
-			if elem.Kind == "" && v.t.Kind != "" {
-				elem = v.t
-			} else if !unify(v.t, elem, t.infer) {
-				fail("list mixes %s and %s", elem, v.t)
+			vals = append(vals, v)
+			if v.t.Kind == "String" {
+				hasStr = true
 			}
 			if v.t.numeric() {
-				elem = tNumber()
-				f := formOf(v)
-				parts, guards = append(parts, f.parts), appendGuards(guards, f.guards...)
-				continue
+				hasNum = true
 			}
+			if fractionalLit(v) {
+				hasFrac = true
+			}
+			if elem.Kind == "" && v.t.Kind != "" {
+				elem = v.t
+			} else if v.t.Kind != "" && elem.Kind != "" && v.t.Kind != elem.Kind && !(v.t.numeric() && elem.numeric()) {
+				if (v.t.Kind == "String" && elem.numeric()) || (v.t.numeric() && elem.Kind == "String") {
+					mixed = true
+				} else if !unify(v.t, elem, t.infer) {
+					fail("list mixes %s and %s", elem, v.t)
+				}
+			} else if !unify(v.t, elem, t.infer) && !(v.t.numeric() && elem.numeric()) && !(elem.Kind == "" || v.t.Kind == "") {
+				fail("list mixes %s and %s", elem, v.t)
+			}
+		}
+		if hasStr && hasNum {
+			if hasFrac {
+				fail("list mixes %s and %s", tString(), tNumber())
+			}
+			mixed = true
+		}
+		if mixed || hasNum {
+			for _, v := range vals {
+				needle, g, ok := t.listNeedle(v)
+				if !ok {
+					if mixed {
+						fail("list mixes %s and %s", tString(), tNumber())
+					}
+					fail("list element is %s", v.describe())
+				}
+				parts, guards = append(parts, needle), appendGuards(guards, g...)
+			}
+			out := tTagged()
+			if mixed {
+				out.Mixed = true
+			}
+			if hasFrac {
+				out.Frac = true
+			}
+			v := expr("["+strings.Join(parts, ", ")+"]", out, guards)
+			v.listElems = vals
+			return v
+		}
+		for _, v := range vals {
 			parts = append(parts, v.cedar)
 			guards = appendGuards(guards, v.guards...)
 		}
-		return expr("["+strings.Join(parts, ", ")+"]", tSet(elem), guards)
+		v := expr("["+strings.Join(parts, ", ")+"]", tSet(elem), guards)
+		v.listElems = vals
+		return v
 	case *Slice:
 		base := t.val(x.X, en)
 		src := base.source()
@@ -1791,21 +1839,54 @@ func (t *translator) in(x, y *val) *val {
 	if !unify(y.t, tSet(nil), t.infer) {
 		fail("in needs a list, got %s", y.t)
 	}
-	if t.infer && x.t.Kind == "" && y.t.Elem.numeric() {
+	if t.infer && x.t.Kind == "" && y.t.Elem != nil && y.t.Elem.numeric() {
 		unify(x.t, y.t.Elem, true)
 	}
-	if !unify(y.t.Elem, x.t, t.infer) && !unify(x.t, y.t.Elem, t.infer) {
+	if fractionalLit(x) {
+		y.t.Frac = true
+	}
+	if y.t.Frac && (x.t.Kind == "String" || y.t.Mixed) {
 		fail("%s in a list of %s", x.t, y.t.Elem)
 	}
-	v := expr(y.cedar+".contains("+x.cedar+")", tBool(), x.guards, y.guards)
-	if x.t.numeric() {
-		f := formOf(x)
-		v = expr(y.cedar+".contains("+f.parts+")", tBool(), f.guards, y.guards)
+	if fractionalLit(x) && (y.t.Mixed || y.t.Elem != nil && y.t.Elem.Kind == "String" && !y.t.tagged()) {
+		fail("%s in a list of %s", x.t, y.t.Elem)
+	}
+	if t.infer && (y.t.tagged() || x.t.numeric() || y.t.Elem != nil && y.t.Elem.numeric() || x.t.Kind == "String" && y.t.Elem != nil && y.t.Elem.numeric() || x.t.numeric() && y.t.Elem != nil && y.t.Elem.Kind == "String" && !y.t.tagged()) {
+		stringList := x.t.Kind == "String" || y.t.Mixed || y.t.Elem != nil && y.t.Elem.Kind == "String" && !y.t.tagged()
+		if stringList {
+			if y.t.Frac || fractionalLit(x) {
+				fail("%s in a list of %s", x.t, y.t.Elem)
+			}
+			y.t.markMixed()
+		} else {
+			y.t.markTagged()
+		}
+	}
+	if !y.t.tagged() {
+		if !unify(y.t.Elem, x.t, t.infer) && !unify(x.t, y.t.Elem, t.infer) {
+			fail("%s in a list of %s", x.t, y.t.Elem)
+		}
+	} else if x.t.Kind != "" && x.t.Kind != "String" && !x.t.numeric() && x.t.Kind != "Bool" {
+		fail("%s in a list of %s", x.t, y.t.Elem)
+	}
+	var v *val
+	if y.t.tagged() {
+		needle, g, ok := t.listNeedle(x)
+		if !ok {
+			fail("%s in a list of texts and numbers", x.describe())
+		}
+		v = expr(y.cedar+".contains("+needle+")", tBool(), g, y.guards)
+	} else {
+		v = expr(y.cedar+".contains("+x.cedar+")", tBool(), x.guards, y.guards)
+		if x.t.numeric() {
+			f := formOf(x)
+			v = expr(y.cedar+".contains("+f.parts+")", tBool(), f.guards, y.guards)
+		}
 	}
 	if isClaim(x) && !isClaim(y) {
 		return t.claimInList(x, y, v)
 	}
-	return v
+	return t.withMapKeys(x, y, v)
 }
 
 var typeNames = map[string]func() *Type{
@@ -2060,16 +2141,65 @@ func (t *translator) call(c *Call, en *env) *val {
 		if !unify(recv.t, tSet(nil), t.infer) || !unify(a.t, tSet(nil), t.infer) {
 			fail("%s on %s", m.Name, recv.t)
 		}
-		if !unify(recv.t.Elem, a.t.Elem, t.infer) && !unify(a.t.Elem, recv.t.Elem, t.infer) {
+		if a.t.Frac || recv.t.Frac {
+			recv.t.Frac, a.t.Frac = true, true
+		}
+		if (recv.t.Frac || a.t.Frac) && (recv.t.Mixed || a.t.Mixed || recv.t.Elem != nil && recv.t.Elem.Kind == "String" && !recv.t.tagged() || a.t.Elem != nil && a.t.Elem.Kind == "String" && !a.t.tagged()) {
 			fail("%s mixes %s and %s", m.Name, recv.t.Elem, a.t.Elem)
 		}
-		switch m.Name {
-		case "hasAny":
-			return expr(recv.cedar+".containsAny("+a.cedar+")", tBool(), recv.guards, a.guards)
-		case "hasAll":
-			return expr(recv.cedar+".containsAll("+a.cedar+")", tBool(), recv.guards, a.guards)
+		if t.infer && (recv.t.tagged() || a.t.tagged() || recv.t.Elem != nil && recv.t.Elem.numeric() || a.t.Elem != nil && a.t.Elem.numeric() || recv.t.Elem != nil && a.t.Elem != nil && ((recv.t.Elem.Kind == "String" && a.t.Elem.numeric()) || (recv.t.Elem.numeric() && a.t.Elem.Kind == "String"))) {
+			stringList := recv.t.Mixed || a.t.Mixed || recv.t.Elem != nil && recv.t.Elem.Kind == "String" && !recv.t.tagged() || a.t.Elem != nil && a.t.Elem.Kind == "String" && !a.t.tagged()
+			if stringList {
+				recv.t.markMixed()
+				a.t.markMixed()
+			} else {
+				recv.t.markTagged()
+				a.t.markTagged()
+			}
 		}
-		return expr(a.cedar+".containsAll("+recv.cedar+")", tBool(), recv.guards, a.guards)
+		if !recv.t.tagged() && !a.t.tagged() {
+			if !unify(recv.t.Elem, a.t.Elem, t.infer) && !unify(a.t.Elem, recv.t.Elem, t.infer) {
+				fail("%s mixes %s and %s", m.Name, recv.t.Elem, a.t.Elem)
+			}
+		}
+		if recv.t.tagged() != a.t.tagged() && !t.infer {
+			if recv.t.tagged() {
+				a.t.markTagged()
+			} else {
+				recv.t.markTagged()
+			}
+		}
+		recvCedar, argCedar := recv.cedar, a.cedar
+		recvGuards, argGuards := recv.guards, a.guards
+		if recv.t.tagged() || a.t.tagged() {
+			if tagged, g, ok := t.taggedSet(recv); ok {
+				recvCedar, recvGuards = tagged, g
+			} else if !t.infer {
+				fail("%s on a list that is not tagged", m.Name)
+			}
+			if tagged, g, ok := t.taggedSet(a); ok {
+				argCedar, argGuards = tagged, g
+			} else if !t.infer {
+				fail("%s of a list that is not tagged", m.Name)
+			}
+		}
+		var out *val
+		emptyArg := argCedar == "[]" || len(a.listElems) == 0 && a.cedar == "[]"
+		switch {
+		case emptyArg && m.Name == "hasAll":
+			out = boolPair(and(recvGuards...), "false")
+		case emptyArg && m.Name == "hasAny":
+			out = boolPair("false", and(recvGuards...))
+		case emptyArg && m.Name == "hasOnly":
+			out = expr(recvCedar+".isEmpty()", tBool(), recvGuards)
+		case m.Name == "hasAny":
+			out = expr(recvCedar+".containsAny("+argCedar+")", tBool(), recvGuards, argGuards)
+		case m.Name == "hasAll":
+			out = expr(recvCedar+".containsAll("+argCedar+")", tBool(), recvGuards, argGuards)
+		default:
+			out = expr(argCedar+".containsAll("+recvCedar+")", tBool(), recvGuards, argGuards)
+		}
+		return t.listCall(recv, out)
 	case "trim":
 		if len(args) != 0 {
 			fail("trim() takes no arguments")

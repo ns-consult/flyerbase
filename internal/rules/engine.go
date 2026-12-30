@@ -316,7 +316,11 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 			if l == nil {
 				continue // missing: rules touching it fail closed
 			}
-			if err := add(uid, l.Attrs, l.Parents); err != nil {
+			attrs := l.Attrs
+			if rs.shape != nil {
+				attrs = rs.shape(string(uid.Type), attrs)
+			}
+			if err := add(uid, attrs, l.Parents); err != nil {
 				return nil, err
 			}
 		}

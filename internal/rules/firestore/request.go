@@ -719,6 +719,45 @@ func present(p LookupPart, op Op) (any, bool) {
 	return v, ok
 }
 
+func claimAt(token map[string]any, p LookupPart) (any, bool) {
+	if token == nil || p.Claim == "" {
+		return nil, false
+	}
+	v, ok := token[p.Claim]
+	for _, k := range p.Sub {
+		m, isMap := v.(map[string]any)
+		if !ok || !isMap {
+			return nil, false
+		}
+		v, ok = m[k]
+	}
+	return v, ok
+}
+
+func partValue(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
+	if p.Lit != "" {
+		return p.Lit, true
+	}
+	if p.Auth == "uid" {
+		if op.UID == "" {
+			return nil, false
+		}
+		return op.UID, true
+	}
+	if p.Param != "" {
+		v, ok := params[p.Param]
+		return v, ok
+	}
+	v, found, _ := valueAt(p, params, op, looks)
+	if found {
+		return v, true
+	}
+	if p.Claim != "" {
+		return claimAt(op.Token, p)
+	}
+	return nil, false
+}
+
 // values works out the texts the rules of ti read. A value whose part is
 // missing or not a text, or a range that Firestore refuses, is left out.
 func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string]any {
@@ -760,9 +799,77 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 		}
 		v, ok := present(vi.Parts[0], op)
 		if !ok {
-			return "", false
+			v, ok, _ = valueAt(vi.Parts[0], params, op, looks)
+			if !ok {
+				return "", false
+			}
 		}
 		return encode(v)
+	case "tag", "tagNum":
+		if len(vi.Parts) != 1 {
+			return "", false
+		}
+		v, found, _ := valueAt(vi.Parts[0], params, op, looks)
+		if !found {
+			if vi.Parts[0].Lit != "" {
+				v, found = vi.Parts[0].Lit, true
+			} else if vi.Parts[0].Auth == "uid" && op.UID != "" {
+				v, found = op.UID, true
+			} else if vi.Parts[0].Param != "" {
+				v, found = params[vi.Parts[0].Param]
+			}
+		}
+		if !found {
+			return "", false
+		}
+		if vi.Kind == "tagNum" {
+			if _, ok := encodeNumberOnly(v); !ok {
+				return "", false
+			}
+		}
+		return encode(v)
+	case "mapKey":
+		if len(vi.Parts) != 2 {
+			return false, false
+		}
+		needle, ok := partValue(vi.Parts[0], params, op, looks)
+		if !ok {
+			return false, false
+		}
+		name, isStr := needle.(string)
+		if !isStr {
+			return false, true
+		}
+		hay, found, _ := valueAt(vi.Parts[1], params, op, looks)
+		if !found {
+			if vi.Parts[1].Claim != "" {
+				hay, found = claimAt(op.Token, vi.Parts[1])
+			}
+		}
+		if !found {
+			return false, false
+		}
+		switch hay.(type) {
+		case []any:
+			return false, true
+		case map[string]any:
+			_, has := hay.(map[string]any)[name]
+			return has, true
+		}
+		return false, false
+	case "isList":
+		if len(vi.Parts) != 1 {
+			return false, false
+		}
+		hay, found, _ := valueAt(vi.Parts[0], params, op, looks)
+		if !found && vi.Parts[0].Claim != "" {
+			hay, found = claimAt(op.Token, vi.Parts[0])
+		}
+		if !found {
+			return false, false
+		}
+		_, isList := hay.([]any)
+		return isList, true
 	case "join":
 		var b strings.Builder
 		for _, p := range vi.Parts {
@@ -924,6 +1031,12 @@ func shape(v any, t *Type) (any, bool) {
 		list, ok := v.([]any)
 		if !ok {
 			return nil, false
+		}
+		if t.tagged() {
+			return taggedList(list)
+		}
+		if t.Elem != nil && t.Elem.Kind == "String" {
+			return stringListKeepExtras(list)
 		}
 		out := make([]any, 0, len(list))
 		for _, e := range list {

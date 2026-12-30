@@ -228,7 +228,7 @@ func (v *ValueInfo) cedarType() string {
 	switch v.Kind {
 	case "calc":
 		return numberType
-	case "match":
+	case "match", "mapKey", "isList":
 		return "Bool"
 	case "trimSize":
 		return "Long"
