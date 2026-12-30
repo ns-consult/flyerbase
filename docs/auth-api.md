@@ -25,6 +25,7 @@ token signed with it has expired.
 | `minted_by` | User tokens that a server asked for: that [workload's name](#tokens-that-a-server-mints). |
 | `email`, `email_verified`, `name`, `phone_number` | Users: what the [user record](#identity-events) says. `email_verified` is always there. |
 | `sign_in_provider` | Users: how they [signed in](#facts-about-the-user). |
+| `sign_in_sub`, `sign_in_attributes` | Users: who they are at the provider, and [what it said of them](#which-provider-somebody-came-through). |
 | `claims` | Custom claims from blocking hooks. Rules may read them. |
 | `obo` | On-behalf-of tokens: the user the agent acts for. Stays the original user along a chain. |
 | `obo_roles` | That user's roles, for the rules engine's second evaluation as the user. |
@@ -144,8 +145,8 @@ So an imported rule decides the same for both tokens. In your own Cedar policies
 `phone`, `custom` for a [token that a server mints](#tokens-that-a-server-mints),
 `google.com` or `apple.com` for Google or Apple as an upstream, and what a Firebase token
 said when it was exchanged. Any other upstream is called by its issuer's URL, unless its
-`signInProvider` in the [config](#config) gives it a name such as `oidc.acme`. That goes
-for a Keycloak realm too, whichever provider is behind it. The value stays the same when
+`signInProvider` in the [config](#config) gives it a name such as `oidc.acme`. For the
+provider behind a Keycloak realm, see [below](#which-provider-somebody-came-through). The value stays the same when
 the token is refreshed. It is missing for somebody who signed in before tokens had it,
 until they sign in again.
 
@@ -158,6 +159,67 @@ A new address or name at the provider is in the tokens from the next sign-in on
 A token stays small: a name over 256 bytes or an address over 320 is left out. Everything
 else, such as the other providers of the account, is only in the user record
 (`accounts:lookup`).
+
+### Which provider somebody came through
+
+If your customers sign in through their own SAML or OIDC provider, a hook, a rule or a
+server can tell which one it was, who the person is there, and what the provider said of
+them. A client can't change any of it.
+
+| Firebase ID token | Flyerbase token | Hooks |
+|---|---|---|
+| `firebase.sign_in_provider` | `sign_in_provider` | `signIn.provider` |
+| `firebase.identities["saml.acme"]` | `sign_in_sub` | `signIn.sub` |
+| `firebase.sign_in_attributes` | `sign_in_attributes` | `signIn.attributes` |
+
+Imported Firestore rules read them in the first column's places, under
+`request.auth.token`. They are of the last sign-in, and refreshed tokens keep them. The
+user record doesn't have them, since one user can have several providers.
+
+The Auth API sees one issuer for all providers behind a realm. `federation` in the
+[config](#config) says where its tokens name the provider, and which attributes go on:
+
+```json
+{"issuer": "https://keycloak.example/realms/acme-dev", "audience": "flyerbase-app", "kind": "user",
+ "federation": {
+   "providerClaim": "identity_provider", "subjectClaim": "identity_provider_identity",
+   "providers": {
+     "saml.acme": {"attributes": {"department": "acme_department"}},
+     "bee": {"name": "oidc.bee"}
+   }}}
+```
+
+- `providers` are by their alias in the realm. `name` is what Flyerbase calls one, by
+  default the alias. A provider that isn't listed is passed on under its alias, without
+  attributes.
+- `attributes` has a name and the claim to take it from. The Auth API passes on nothing
+  else of the token and logs no values. The [identity events](#identity-events) say which provider each
+  sign-in came through, not its attributes. Keycloak keeps those that you import into a user there.
+- Without the claim, somebody signed in at the realm itself, and `sign_in_provider` is the
+  issuer. A check that asks for `saml.acme` refuses them.
+- Attributes over 2 KiB as JSON are left out of the token, which then has
+  `"sign_in_attributes_left_out": true`. Hooks get them all.
+- A Firebase project as an upstream takes only `providers`, with the names in
+  `firebase.sign_in_attributes` as claims:
+  `{"providers": {"saml.acme": {"attributes": {"department": "department"}}}}`.
+
+In the realm:
+
+1. On the app's client, add two mappers of the type "User Session Note", for the notes
+   `identity_provider` and `identity_provider_identity`, each to a claim of that name in
+   the ID token.
+2. The second note is the person's username at the provider: for SAML the NameID. For an
+   OIDC provider, add a "Username Template Importer" with the template `${CLAIM.sub}` and
+   the target `BROKER_USERNAME`, and it is their `sub`.
+3. For each attribute, add an "Attribute Importer" to the provider, with the sync mode
+   "force", so that each sign-in brings the value of the day. Import into a user attribute
+   that only this provider writes, such as `acme_department`. A "User Attribute" mapper on
+   the client puts it into the ID token.
+4. In the realm's user profile, let only administrators edit these attributes (for
+   unmanaged ones: "Only administrators can write"). Otherwise people can change their own.
+
+`TestKeycloakBrokeredProviders` in `internal/auth` sets a realm up like this and signs in through
+a SAML and an OIDC provider.
 
 ### Tokens that a server mints
 
@@ -699,8 +761,13 @@ Configured per hook name. The Auth API POSTs:
 ```json
 {"hook": "beforeUserCreated", "project": "acme", "env": "dev",
  "user": {"uid": "...", "anonymous": true, "email": "...", "emailVerified": true, "displayName": "..."},
- "provider": {"issuer": "...", "sub": "..."}, "upgrading": true}
+ "provider": {"issuer": "...", "sub": "..."}, "upgrading": true,
+ "signIn": {"provider": "saml.acme", "sub": "ann@acme.example", "attributes": {"department": "Fireworks"}}}
 ```
+
+`signIn` says [which provider](#which-provider-somebody-came-through) somebody came
+through, also if a realm brokers it. To let a company's people in through its own provider only, refuse
+any other `signIn.provider` for their addresses.
 
 A 2xx with an empty body allows. A 2xx with `{"roles": [...], "claims": {...}}`
 allows and stores those on the user. `{"deny": "reason"}`, any other status, a
@@ -729,6 +796,7 @@ user from before this was kept gets it at their next sign-in.
 | Subject | Events |
 |---|---|
 | `fb.{p}.{e}.auth.user.{uid}` | `auth.v1.userCreated`, `.userLinked`, `.userUpdated`, `.userDeleted` |
+| `fb.{p}.{e}.auth.signins.{uid}` | `auth.v1.userSignedIn`: when the user signed in, through which provider, and who they are there. The newest 20 of a user are kept. Refreshes and anonymous sign-ins aren't in it. |
 | `fb.{p}.{e}.auth.agents.{uid}` | `auth.v1.agentsUpdated`: where the user's agents are signed in. Only the newest event is kept. |
 | `fb.{p}.{e}.auth.link.{issuer}.{sub}` | `auth.v1.identityLinked`, written once with an expected sequence of 0. With `unlinked`, the account was [taken off its user](#email-links). The issuer `email` stands for the address of somebody whom a server created or who signed up with a link; its `sub` is a hash. |
 

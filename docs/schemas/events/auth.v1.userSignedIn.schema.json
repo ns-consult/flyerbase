@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/auth.v1.userSignedIn.schema.json",
+  "title": "dev.flyerbase.auth.v1.userSignedIn data",
+  "description": "A user signed in, linked a provider or became a user by signing in. What the provider said of them isn't here. The newest 20 of a user are kept.",
+  "type": "object",
+  "required": ["uid", "provider", "at"],
+  "additionalProperties": false,
+  "properties": {
+    "uid": { "type": "string", "minLength": 1 },
+    "provider": { "type": "string", "minLength": 1, "description": "As in the token's sign_in_provider." },
+    "sub": { "type": "string", "description": "The user's identifier at the provider, if it is known." },
+    "at": { "type": "string", "format": "date-time" }
+  }
+}

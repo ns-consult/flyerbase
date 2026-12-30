@@ -248,7 +248,10 @@ type Claims struct {
 	Name           string `json:"name,omitempty"`
 	PhoneNumber    string `json:"phone_number,omitempty"`
 	SignInProvider string `json:"sign_in_provider,omitempty"`
-	OboVerified    *bool  `json:"obo_email_verified,omitempty"`
+	// The rest of the sign-in: who they are at the provider and what it said of them.
+	SignInSub        string         `json:"sign_in_sub,omitempty"`
+	SignInAttributes map[string]any `json:"sign_in_attributes,omitempty"`
+	OboVerified      *bool          `json:"obo_email_verified,omitempty"`
 	// Custom claims of a Flyerbase token; Token and FirebaseUID are set
 	// by authn.FirebaseVerifier.
 	Custom      map[string]any `json:"claims,omitempty"`
@@ -486,7 +489,14 @@ func (c *Claims) firebaseToken() map[string]any {
 		t["auth_time"] = int64(c.AuthTime)
 	}
 	if c.SignInProvider != "" {
-		t["firebase"] = map[string]any{"sign_in_provider": c.SignInProvider}
+		fb := map[string]any{"sign_in_provider": c.SignInProvider}
+		if c.SignInSub != "" {
+			fb["identities"] = map[string]any{c.SignInProvider: []any{c.SignInSub}}
+		}
+		if len(c.SignInAttributes) > 0 {
+			fb["sign_in_attributes"] = c.SignInAttributes
+		}
+		t["firebase"] = fb
 	}
 	return t
 }
