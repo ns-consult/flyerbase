@@ -294,19 +294,28 @@ func releaseOf(doc dataapi.Doc) Release {
 // what others logged: the desk's own clock only says how long it lasted.
 func (r Release) began() time.Time { return r.logged.Add(r.StartedAt.Sub(r.At)) }
 
+// namedWithin is how long the desk keeps a task from whoever gave it back for the task
+// that their note names. Past that, any merge brings it back: the note may have meant
+// something else, or two tasks may name each other.
+const namedWithin = 24 * time.Hour
+
 // withheld says whether the desk keeps a task that was given back from
-// whoever gave it back, on the same spec, when another of the problem's
-// tasks last merged at merged. Too big stays too big until the spec changes.
-// One that needs another task is worth another look once one has merged that
-// they couldn't have seen. Any other reason was about the attempt, not about
+// whoever gave it back, on the same spec, with the problem's tasks as they are in t.
+// Too big stays too big until the spec changes. One that needs another task is worth
+// another look once the one that their note names is done, or, if it names none, once
+// any has merged that they couldn't have seen. Any other reason was about the attempt, not about
 // the task, so it is theirs to take again: one person's agents would leave
 // it lying otherwise.
-func (r Release) withheld(merged time.Time) bool {
+func (r Release) withheld(t tree, now time.Time) bool {
 	switch r.Why {
 	case WhyTooBig:
 		return true
 	case WhyNeedsOtherTask:
-		return !merged.After(r.began())
+		if !lastMerged(maps.Values(t.tasks)).After(r.began()) {
+			return true
+		}
+		need := t.named(r.Note, r.Task)
+		return need != "" && !t.over(need) && now.Sub(r.logged) < namedWithin
 	}
 	return false
 }
@@ -835,7 +844,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 		}
 	}
 	wrong := notMeant(answers, handins)
-	locked, merged, of := newestLocks(locks), lastMerged(slices.Values(tasks)), treeOf(tasks)
+	locked, of := newestLocks(locks), treeOf(tasks)
 	var cands []candidate
 	for _, t := range tasks {
 		id := lastSegment(t.Path)
@@ -893,7 +902,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			if r.Holder == c.holder() {
 				theirs++
 			}
-			if r.callsWrong() || r.Holder == c.holder() && r.withheld(merged) {
+			if r.callsWrong() || r.Holder == c.holder() && r.withheld(of, now) {
 				keeps = r.Why
 			}
 		}
