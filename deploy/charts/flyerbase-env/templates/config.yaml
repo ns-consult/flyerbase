@@ -22,6 +22,11 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+    {{- if .Values.config.deployApi }}
+    - name: deploy
+      port: 8081
+      targetPort: deploy
+    {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -54,12 +59,20 @@ spec:
             - -sync-addr=127.0.0.1:8090
             - -flagd=http://127.0.0.1:8016
             {{- include "fb.authArgs" . | trim | nindent 12 }}
+            {{- if .Values.config.deployApi }}
+            {{- if .Values.auth.trustPayloadHeader }}{{ fail "config.deployApi verifies tokens, so it needs auth.issuer and not auth.trustPayloadHeader" }}{{ end }}
+            - -deploy-addr=:8081
+            {{- end }}
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-config") .) | trim | nindent 12 }}
             {{- include "fb.natsEnv" . | trim | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080
+            {{- if .Values.config.deployApi }}
+            - name: deploy
+              containerPort: 8081
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /healthz

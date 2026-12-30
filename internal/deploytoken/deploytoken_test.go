@@ -25,7 +25,7 @@ func TestGrants(t *testing.T) {
 		"rollout:function/shop/checkout": true, "rollout:function/shop/*": true, "rollout:agent/*": true, "rollout:ruleset/default": true,
 		"rollout:release/x": false, "rollout:*": false, "rollout:function": false, "rollout:function/": false, "rollout:function/*/x": false, "rollout:function/../x": false,
 		"hosting:*": false, "hosting:w*": false, "hosting:www/*-x": false, "hosting:www/a/b": false, "hosting:www/": false,
-		"hosting:WWW": false, "www": false, "config:web": false, "": false, "hosting:www\n": false,
+		"hosting:WWW": false, "www": false, "config:web": true, "config:web-*": true, "config:*": true, "config:": false, "config:*x": false, "config:a/b": false, "config:Web": false, "config:web\n": false, "": false, "hosting:www\n": false,
 	} {
 		if err := CheckGrant(g); (err == nil) != ok {
 			t.Errorf("%q: %v", g, err)
@@ -65,5 +65,17 @@ func TestParseTakesOnlyDeployTokens(t *testing.T) {
 		if _, err := Parse([]byte(raw)); (err == nil) != ok {
 			t.Errorf("%s: %v", raw, err)
 		}
+	}
+}
+
+func TestConfigGrants(t *testing.T) {
+	c := &Claims{Allow: []string{"config:web", "config:app-*", "hosting:docs", "rollout:config/other"}}
+	for set, want := range map[string]bool{"web": true, "web2": false, "app-ios": true, "app": false, "docs": false, "other": false, "": false} {
+		if got := c.Flags(set); got != want {
+			t.Errorf("%q: %v", set, got)
+		}
+	}
+	if !(&Claims{Allow: []string{"config:*"}}).Flags("web") || c.Site("web") || c.Moves("config", "web") {
+		t.Error("the grant of every set, or a grant that counts for another kind")
 	}
 }

@@ -88,11 +88,17 @@ func (e Env) Diff(ctx context.Context, set string, revisions ...string) (*Revisi
 		}
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("%s has no revision %s, or no longer: the last %d are kept, and flyerbase config history %[1]s lists them",
-			set, strings.Join(slices.Compact(missing), " and no "), History)
+		return nil, notKept(fmt.Sprintf("%s has no revision %s, or no longer: the last %d are kept, and flyerbase config history %[1]s lists them",
+			set, strings.Join(slices.Compact(missing), " and no "), History))
 	}
 	return &RevisionDiff{Set: set, From: from, To: to, Difference: Compare(sets[from], sets[to])}, nil
 }
+
+// notKept says that a set has no such revision.
+type notKept string
+
+func (e notKept) Error() string { return string(e) }
+func (e notKept) Unwrap() error { return ErrNotFound }
 
 // Difference is what changes from one flag set to another: the flags that are
 // new, gone and changed, the shared conditions that changed, and the set's own

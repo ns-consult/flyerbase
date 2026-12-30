@@ -35,6 +35,26 @@ needs more than that, give them a cluster of their own
 People who use a project need no access to Kubernetes. Whoever can write to an
 environment's namespace, or read its Secrets, controls that environment.
 
+### Deploy from CI
+
+A CI job needs neither. It exchanges its own identity token for one that lives 10 minutes
+and allows only [what you name](auth-api.md#a-credential-that-can-only-deploy) in one
+environment:
+
+| What you allow | The job may | It also sees | Switched on by |
+|---|---|---|---|
+| `hosting:www`, `hosting:www/staging`, `hosting:www/pr-*` | Upload, release, roll back and remove a [site](hosting.md#deploying-from-ci) or those channels of it | Those channels' history | `hosting.deployApi` |
+| `config:web`, `config:web-*` | Publish and roll back a [flag set](config.md#publishing-from-ci) | The set's flags, targeting rules and history | `config.deployApi` |
+| `rollout:function/shop/checkout`, `rollout:function/shop/*` | Start, resume and abort a [rollout](rollouts.md#who-may-start-a-rollout) of a target: a function, ruleset, agent, site or flag set | Those rollouts, and numbers of your Prometheus through their checks | `-issuer` of the rollouts service |
+
+With none of these can it read or write documents, files or accounts, read an event stream or
+a Secret, or do anything in another environment. A site and a flag set do reach your
+users: whoever may release `www/live` decides what runs in their browsers. Each change names
+the credential and the job's run.
+
+Everything else needs the environment's own key or access to the cluster: rulesets, indexes,
+functions, schedules, users, erasure and repair.
+
 ## Set up the cluster
 
 You need a cluster whose network enforces NetworkPolicies, the CloudNativePG

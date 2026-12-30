@@ -6,11 +6,13 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,7 +23,9 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/config"
 	"github.com/ns-consult/flyerbase/internal/deploytoken"
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/hosting"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -33,6 +37,7 @@ type deployWorld struct {
 	edge, github string
 	subject      string // of the job
 	exchanged    atomic.Int32
+	flags        config.Env
 	sites        hosting.Env
 }
 
@@ -78,7 +83,7 @@ func newDeployWorld(t *testing.T, life time.Duration) *deployWorld {
 	cfg := &auth.Config{
 		Upstreams: []auth.Upstream{{Issuer: ci.URL, Audience: "fb-acme-dev", Kind: auth.KindDeployer}},
 		Deployers: []auth.Deployer{
-			{Name: "www-production", Issuer: ci.URL, Subject: w.subject, Allow: []string{"hosting:www", "rollout:ruleset/default"}},
+			{Name: "www-production", Issuer: ci.URL, Subject: w.subject, Allow: []string{"hosting:www", "rollout:ruleset/default", "config:web"}},
 			{Name: "www-previews", Issuer: ci.URL, Subject: "repo:acme/app:pull_request", Allow: []string{"hosting:www/pr-*"}},
 		},
 	}
@@ -105,6 +110,13 @@ func newDeployWorld(t *testing.T, life time.Duration) *deployWorld {
 		t.Fatal(err)
 	}
 	edge.Handle("/v1/sites/", (&hosting.DeployAPI{Env: w.sites, TempDir: t.TempDir(),
+		Verifier: &authn.Verifier{Issuer: srv.URL + "/auth", Audience: deploytoken.Audience("fb-acme-dev")}}).Handler())
+
+	w.flags = config.Env{JS: js, Project: "acme", Env: "dev"}
+	if err := w.flags.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	edge.Handle("/v1/flags/", (&config.DeployAPI{Env: w.flags,
 		Verifier: &authn.Verifier{Issuer: srv.URL + "/auth", Audience: deploytoken.Audience("fb-acme-dev")}}).Handler())
 
 	still := rollout.RouterFunc(func(context.Context, rollout.Spec, rollout.Traffic) error { return nil })
@@ -210,6 +222,83 @@ func TestRolloutFromAGitHubJob(t *testing.T) {
 	}
 	if err := start("ruleset", "default", "-audience", "x"); err == nil || !strings.Contains(err.Error(), "there is no -auth-url") {
 		t.Errorf("-audience alone: %v", err)
+	}
+}
+
+func TestConfigFromAGitHubJob(t *testing.T) {
+	w := newDeployWorld(t, 15*time.Minute)
+	one := `{"flags":{"banner":{"state":"ENABLED","variants":{"a":1,"b":2},"defaultVariant":"a"}}}`
+	two := strings.Replace(one, `"defaultVariant":"a"`, `"defaultVariant":"b"`, 1)
+	run := func(stdin string, args ...string) (string, error) {
+		var out bytes.Buffer
+		err := configCmd(append(args, "-url", w.edge, "-project", "acme"), strings.NewReader(stdin), &out)
+		return out.String(), err
+	}
+	must := func(stdin, want string, args ...string) string {
+		t.Helper()
+		out, err := run(stdin, args...)
+		if err != nil || !strings.Contains(out, want) {
+			t.Fatalf("%v: %v\n%s\nwant %q", args, err, out, want)
+		}
+		return out
+	}
+	must(one, "web has no revision yet", "publish", "web", "-", "-dry-run")
+	must(one, "published web revision", "publish", "web", "-")
+	must(one, "web is unchanged", "publish", "web", "-")
+	must(two, "changed flag: banner", "publish", "web", "-", "-dry-run")
+	must(two, "changed: banner", "publish", "web", "-")
+	hist, err := w.flags.History(t.Context(), "web")
+	if err != nil || len(hist) != 2 {
+		t.Fatalf("%d revisions, %v", len(hist), err)
+	}
+	first := hist[0].Revision
+	must("", "banner", "diff", "web", first)
+	must("", "rolled back web revision "+first, "rollback", "web", first)
+	must("", `"defaultVariant": "a"`, "get", "web")
+	must("", "www-production (rollback)", "history", "web")
+	last, err := w.flags.Current(t.Context(), "web")
+	if err != nil || last.Event.AuthType != event.AuthOperator || last.Event.AuthID != "www-production" || !strings.Contains(last.Event.Operator, "acme/app") {
+		t.Errorf("the event names %+v, %v", last.Event, err)
+	}
+
+	if _, err := run(one, "publish", "mobile", "-"); err == nil || !strings.Contains(err.Error(), "doesn't allow that") {
+		t.Errorf("a set it wasn't given: %v", err)
+	}
+	if _, err := run("", "rollback", "web", "nope"); !errors.Is(err, config.ErrNotFound) {
+		t.Errorf("a revision that isn't there: %v", err)
+	}
+	if _, err := run("{}", "publish", "web", "-"); !errors.Is(err, config.ErrInvalid) {
+		t.Errorf("no flag set: %v", err)
+	}
+	if _, err := run(one, "publish", "web", "-", "-nats", "nats://x"); err == nil || !strings.Contains(err.Error(), "-url does without") {
+		t.Errorf("-nats with -url: %v", err)
+	}
+	w.subject = "repo:acme/app:pull_request"
+	if _, err := run("", "get", "web"); err == nil || !strings.Contains(err.Error(), "doesn't allow that") {
+		t.Errorf("the credential for previews reads the flags: %v", err)
+	}
+}
+
+func TestDeployersAreListed(t *testing.T) {
+	cfg := `{"agents":[{"name":"x"}],"deployers":[
+	  {"name":"www-production","issuer":"https://ci.example","subject":"repo:acme/app:environment:production","claims":{"ref":"main"},"allow":["hosting:www","config:web"]},
+	  {"name":"odd","issuer":"https://ci.example","subject":"s","allow":["data:*"]}]}`
+	var out bytes.Buffer
+	if err := deployersCmd([]string{"-"}, strings.NewReader(cfg), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := `NAME            MAY                 HELD BY                                         ISSUER
+www-production  hosting:www         repo:acme/app:environment:production, ref=main  https://ci.example
+                config:web
+odd             data:* (not valid)  s                                               https://ci.example
+`
+	got := regexp.MustCompile(`(?m) +$`).ReplaceAllString(out.String(), "")
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	out.Reset()
+	if err := deployersCmd([]string{"-json", "-"}, strings.NewReader(`{}`), &out); err != nil || out.String() != "[]\n" {
+		t.Errorf("none: %q, %v", out.String(), err)
 	}
 }
 

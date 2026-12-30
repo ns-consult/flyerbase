@@ -59,8 +59,9 @@ the CI run of the e2e workflow, whose cluster runs with TLS on NATS.
 - So operators are authenticated by your cluster. Use its sign-in with a second factor,
   give people access to single namespaces, and nobody a standing right to read Secrets
   who can work without it.
-- A [CI job](https://github.com/ns-consult/flyerbase/issues/1243) can't have a key that
-  allows less than everything in its environment yet.
+- A CI job can have a credential that [only deploys what you name](projects.md#deploy-from-ci):
+  sites, flag sets and rollouts. It is no secret to keep, and `flyerbase deployers` lists them.
+  Other operator commands still need the environment's key, which opens everything in it.
 - The [console](console.md) shows without a sign-in unless you set one up. Then only the
   owners on your list can change anything.
 - The [rollouts API](rollouts.md#who-may-start-a-rollout) trusts who reaches port 8283 of its

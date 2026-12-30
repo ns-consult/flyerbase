@@ -183,7 +183,7 @@ echo "-- edge"
 EV=(-f "$ROOT/hack/edge-values.yaml")
 ED=$(render "${EV[@]}" -s templates/edge.yaml)
 [ "$(grep -c '^kind: Certificate' <<<"$ED")" = 4 ] || { echo "the edge should ask for four certificates" >&2; exit 1; }
-[ "$(grep -cF 'kind: ListenerSet' <<<"$ED")" = 12 ] || { echo "the listeners, all ten routes and those of public Functions should be on the ListenerSet" >&2; exit 1; }
+[ "$(grep -cF 'kind: ListenerSet' <<<"$ED")" = 13 ] || { echo "the listeners, all eleven routes and those of public Functions should be on the ListenerSet" >&2; exit 1; }
 for want in 'issuer: https://api.example.com/auth' 'name: letsencrypt-dns' 'statusCode: 301' '- fb-demo-dev'; do
   grep -qF -- "$want" <<<"$ED" || { echo "the edge lacks: $want" >&2; exit 1; }
 done
@@ -397,6 +397,10 @@ if render -f "$ROOT/hack/e2e/values.yaml" -s templates/hosting.yaml --set hostin
   echo "the deploy API is there without hosting.deployApi" >&2; exit 1
 fi
 if render -f "$ROOT/hack/e2e/values.yaml" --set auth.trustPayloadHeader=true >/dev/null 2>&1; then echo "rendered the deploy API without token checks" >&2; exit 1; fi
+for want in '-deploy-addr=:8081' 'targetPort: deploy' 'containerPort: 8081'; do
+  grep -qF -- "$want" <<<"$(render -f "$ROOT/hack/e2e/values.yaml" -s templates/config.yaml)" || { echo "config.deployApi: missing $want" >&2; exit 1; }
+done
+if render "${EV[@]}" --set config.deployApi=false | grep -qE 'name: flags|value: /v1/flags/'; then echo "the edge routes to a deploy API that is off" >&2; exit 1; fi
 echo "-- messaging without a provider must fail"
 if render -f "$ROOT/hack/e2e/values.yaml" --set messaging.webPush.secret= >/dev/null 2>&1; then
   echo "rendered messaging without a provider" >&2; exit 1

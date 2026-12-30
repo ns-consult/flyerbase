@@ -224,6 +224,32 @@ spec:
         - name: flyerbase-hosting
           port: 8081
 ---
+# Publishing flag sets (docs/config.md#publishing-from-ci). The service checks the
+# deploy token.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: flags
+spec:
+  parentRefs:
+    - name: edge
+      namespace: flyerbase-edge
+  hostnames:
+    - demo-dev.flyerbase.localhost
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/flags/
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Jwt-Payload
+      backendRefs:
+        - name: flyerbase-config
+          port: 8081
+---
 # Firestore-compatible endpoint (docs/firestore-api.md), gRPC for the Admin,
 # Android, Apple and Node SDKs. Exact methods, so the WebChannel paths
 # below (/google.firestore.v1.Firestore/Listen/channel) stay HTTP. Tokens are

@@ -146,6 +146,51 @@ changed flag: page-size
   the values before and after, `from` and `to`. A side that has nothing there has no value, which
   isn't the same as `null`.
 
+## Publishing from CI
+
+A CI job needs no key for NATS. It can publish through the environment's API with a
+[credential that can only deploy](auth-api.md#a-credential-that-can-only-deploy), which it
+gets with its own identity token. In the chart's values, set `config.deployApi: true` and
+name what the job may publish:
+
+```json
+{"name": "flags-production", "issuer": "https://token.actions.githubusercontent.com",
+ "subject": "repo:acme/app:environment:production", "allow": ["config:web"]}
+```
+
+`config:web` is that one set, `config:web-*` those whose names start so, `config:*` all of
+them. In GitHub Actions:
+
+```yaml
+permissions:
+  id-token: write
+steps:
+  - run: flyerbase config publish web flags.json -url https://api.example.com -project acme -env prod
+```
+
+- `publish` (also with `-dry-run`), `get`, `history`, `diff` and `rollback` all work with
+  `-url`. Other CI services give their token in `-job-token-file` or
+  `$FLYERBASE_JOB_TOKEN`.
+- The credential also lets the job read the set, with its targeting rules. It
+  can't publish or read another set, or anything else in the environment.
+- The event of such a revision has `authtype` `operator`, the credential's name as `authid`
+  and the job's run as `operator`. `flyerbase config history` shows the credential.
+- The Auth API is taken to be at `{-url}/auth`. Name another with `-auth-url`.
+
+The requests, each with `Authorization: Bearer {deploy token}`:
+
+| Request | Answer |
+|---|---|
+| `GET /v1/flags/{set}` | The current revision, with its `flags`, `time` and `by` |
+| `GET /v1/flags/{set}/history` | The kept revisions, oldest first |
+| `GET /v1/flags/{set}/diff?revision=R` | What a rollback to R would change. With a second `revision`, what changes from the first to it |
+| `POST /v1/flags/{set}/compare`, a flag set | `{"text"}`: what publishing it would change |
+| `POST /v1/flags/{set}/publish`, a flag set | `{"revision"}`: the new revision, or null if nothing changes |
+| `POST /v1/flags/{set}/rollback`, `{"revision"}` | The same |
+
+An error has `error` and `message`: 400 `invalid`, 401 `unauthenticated`, 403 `forbidden`,
+404 `not_found`, 409 `conflict` if somebody else published in between, 413 `too_large` above 1 MiB.
+
 ## Importing from Remote Config
 
 `flyerbase config import` turns a Firebase Remote Config template into a flag set. It
@@ -228,7 +273,7 @@ The env chart runs both containers in the `flyerbase-config` Deployment
 (default `[web]`) every `config.pollInterval` seconds. A set that hasn't been
 published yet is served as `{"flags": {}}`, because flagd exits when a source
 fails. The edge routes `/ofrep/` to it, with the same token check as the other
-APIs. The e2e test publishes a set targeted at its user and checks that the
+APIs, and `/v1/flags/` to its [deploy API](#publishing-from-ci) if that is on. The e2e test publishes a set targeted at its user and checks that the
 user gets the flag and a guest claiming that uid doesn't.
 
 ## Functions on flag changes

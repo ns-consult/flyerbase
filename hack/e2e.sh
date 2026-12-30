@@ -70,7 +70,7 @@ jq -n --arg iss "$(kubectl get --raw /.well-known/openid-configuration | jq -r .
     caFile: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
     tokenFile: "/var/run/secrets/kubernetes.io/serviceaccount/token"
   }],
-  deployers: [{name: "www-previews", issuer: $iss, subject: $sub, allow: ["hosting:www/ci-*"]}]
+  deployers: [{name: "www-previews", issuer: $iss, subject: $sub, allow: ["hosting:www/ci-*", "config:ci-*"]}]
 }' >"$OUT/e2e-auth-config.json"
 helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS \
   --set-file auth.config="$OUT/e2e-auth-config.json" \
@@ -131,6 +131,7 @@ forward $NS flyerbase-realtime 18082 8080
 forward $NS flyerbase-config 18084 8080
 forward $NS flyerbase-hosting 18085 8080
 forward $NS flyerbase-hosting 18095 8081
+forward $NS flyerbase-config 18099 8081
 forward $NS flyerbase-messaging 18086 8080
 forward $NS pushsink 18087 8080
 forward storage seaweedfs-s3 18333 8333
@@ -286,16 +287,22 @@ hosting history www live
 # The same over the deploy API, as a CI job that has neither NATS nor the bucket's keys.
 kubectl -n $NS create serviceaccount ci --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 from_ci() {
-  FLYERBASE_JOB_TOKEN=$(kubectl -n $NS create token ci --audience fb-demo-dev) "$OUT/flyerbase-cli" hosting "$@" \
-    -url http://127.0.0.1:18095 -auth-url http://127.0.0.1:18080
+  local port=$1; shift
+  FLYERBASE_JOB_TOKEN=$(kubectl -n $NS create token ci --audience fb-demo-dev) "$OUT/flyerbase-cli" "$@" \
+    -url "http://127.0.0.1:$port" -auth-url http://127.0.0.1:18080
 }
 echo '<h1>e2e from CI</h1>' >"$SITE/index.html"
-R3=$(from_ci deploy www "$SITE" -config "$OUT/firebase.json" -channel ci-1 -json | jq -r .release)
+R3=$(from_ci 18095 hosting deploy www "$SITE" -config "$OUT/firebase.json" -channel ci-1 -json | jq -r .release)
 FROM_CI=www--ci-1.sites.demo-dev.flyerbase.localhost
 for _ in $(seq 1 30); do [ "$(site $FROM_CI /)" = "200 $R3" ] && break; sleep 1; done
 grep -q 'e2e from CI' <<<"$(body $FROM_CI /)" || fail "deployed from CI: $(site $FROM_CI /), want 200 $R3"
-if from_ci release www live "$R3"; then fail "a credential for previews moved live"; fi
+if from_ci 18095 hosting release www live "$R3"; then fail "a credential for previews moved live"; fi
 [ "$(site $LIVE /)" = "200 $R1" ] || fail "live after CI's try: $(site $LIVE /)"
+
+from_ci 18099 config publish ci-flags "$OUT/flags.json"
+[ "$(from_ci 18099 config history ci-flags | awk 'END{print $4}')" = www-previews ] || fail "a flag set published from CI: $(from_ci 18099 config history ci-flags)"
+if from_ci 18099 config publish web "$OUT/flags.json"; then fail "a credential for ci-* published web"; fi
+kubectl -n $NS get configmap flyerbase-auth -o jsonpath='{.data.auth-config\.json}' | "$OUT/flyerbase-cli" deployers - | grep 'www-previews .*hosting:www/ci-\*' || fail "flyerbase deployers"
 
 log "messaging"
 # Register the fake push service's subscription as this user's browser, send

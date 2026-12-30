@@ -1,12 +1,6 @@
 package rollout
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,58 +11,17 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/deploytoken"
+	"github.com/ns-consult/flyerbase/internal/deploytoken/deploytokentest"
 	"github.com/ns-consult/flyerbase/internal/event"
 )
-
-// issuer signs tokens as the Auth API does.
-type issuer struct {
-	t   *testing.T
-	key *ecdsa.PrivateKey
-	url string
-}
-
-func newIssuer(t *testing.T) issuer {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub, err := key.PublicKey.Bytes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	b64 := base64.RawURLEncoding.EncodeToString
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"keys":[{"kty":"EC","crv":"P-256","alg":"ES256","use":"sig","kid":"k","x":%q,"y":%q}]}`, b64(pub[1:33]), b64(pub[33:]))
-	}))
-	t.Cleanup(srv.Close)
-	return issuer{t, key, srv.URL}
-}
-
-func (i issuer) token(aud, kind string, allow ...string) string {
-	i.t.Helper()
-	b64 := base64.RawURLEncoding.EncodeToString
-	claims, _ := json.Marshal(map[string]any{"iss": i.url, "aud": aud, "sub": "shop-ci", "kind": kind, "by": "run 7", "allow": allow,
-		"exp": time.Now().Add(time.Minute).Unix()})
-	signed := b64([]byte(`{"alg":"ES256","kid":"k"}`)) + "." + b64(claims)
-	sum := sha256.Sum256([]byte(signed))
-	r, s, err := ecdsa.Sign(rand.Reader, i.key, sum[:])
-	if err != nil {
-		i.t.Fatal(err)
-	}
-	sig := make([]byte, 64)
-	r.FillBytes(sig[:32])
-	s.FillBytes(sig[32:])
-	return signed + "." + b64(sig)
-}
 
 func TestDeployTokensMoveOnlyWhatTheyName(t *testing.T) {
 	c, rt, m, ev, ck := newRig(t)
 	c.Routers[KindRuleSet] = rt
 	mgr := NewManager(c)
-	iss := newIssuer(t)
+	iss := deploytokentest.NewIssuer(t)
 	aud := deploytoken.Audience("fb-demo-dev")
-	srv := httptest.NewServer(DeployHandler(mgr, &authn.Verifier{Issuer: iss.url, Audience: aud}))
+	srv := httptest.NewServer(DeployHandler(mgr, &authn.Verifier{Issuer: iss.URL, Audience: aud}))
 	defer srv.Close()
 	operators := httptest.NewServer(Handler(mgr))
 	defer operators.Close()
@@ -97,12 +50,12 @@ func TestDeployTokensMoveOnlyWhatTheyName(t *testing.T) {
 		}
 		return fmt.Sprintf(`{"id":%q,"kind":"release","strategy":{"steps":[{"weight":50,"hold":"5m"}]},"members":[%s]}`, id, strings.Join(ms, ","))
 	}
-	tok := iss.token(aud, deploytoken.Kind, "rollout:function/shop/*", "hosting:www")
+	tok := iss.Token(aud, deploytoken.Kind, "rollout:function/shop/*", "hosting:www")
 
 	// Nobody without a token for deploying to this environment gets to anything.
-	for name, bad := range map[string]string{"none": "", "no token": "x", "a user's": iss.token("fb-demo-dev", "user", "rollout:function/shop/*"),
-		"another environment's": iss.token("fb-demo-prod#deploy", deploytoken.Kind, "rollout:function/shop/*"),
-		"not a deployer's":      iss.token(aud, "workload", "rollout:function/shop/*")} {
+	for name, bad := range map[string]string{"none": "", "no token": "x", "a user's": iss.Token("fb-demo-dev", "user", "rollout:function/shop/*"),
+		"another environment's": iss.Token("fb-demo-prod#deploy", deploytoken.Kind, "rollout:function/shop/*"),
+		"not a deployer's":      iss.Token(aud, "workload", "rollout:function/shop/*")} {
 		for _, r := range [][2]string{{"POST", "/v1/rollouts"}, {"GET", "/v1/rollouts"}, {"GET", "/v1/rollouts/x"}, {"POST", "/v1/rollouts/x/abort"}, {"POST", "/v1/rollouts/x/resume"}} {
 			if code, body := ask(srv.URL, bad, r[0], r[1], spec("x", "function", "shop/checkout")); code != http.StatusUnauthorized {
 				t.Errorf("%s token, %s %s: %d %s", name, r[0], r[1], code, body)

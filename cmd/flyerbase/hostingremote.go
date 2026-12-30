@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/auth"
+	"github.com/ns-consult/flyerbase/internal/deploytoken"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/hosting"
 )
@@ -67,7 +68,7 @@ func deployClient(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-// remoteFlags are the hosting command's flags for the deploy API.
+// remoteFlags are the flags for a deploy API, of the commands hosting and config.
 type remoteFlags struct {
 	url *string
 	signInFlags
@@ -75,13 +76,13 @@ type remoteFlags struct {
 
 func addRemoteFlags(fs *flag.FlagSet) remoteFlags {
 	return remoteFlags{
-		url:         fs.String("url", "", "the environment's API, to go through it rather than to NATS and the bucket"),
+		url:         fs.String("url", "", "the environment's API, to go through it with a deploy token rather than straight to NATS"),
 		signInFlags: addSignInFlags(fs, "the Auth API (default {-url}/auth)"),
 	}
 }
 
 // open is the deploy API that the flags name, and nil without -url.
-func (f remoteFlags) open(fs *flag.FlagSet, project, env string) (sites, error) {
+func (f remoteFlags) open(fs *flag.FlagSet, project, env string) (*deploytoken.Client, error) {
 	mine := map[string]bool{"auth-url": true, "job-token-file": true, "audience": true}
 	direct := map[string]bool{"nats": true, "replicas": true, "s3-endpoint": true, "s3-bucket": true, "s3-region": true}
 	var wrong error
@@ -90,7 +91,7 @@ func (f remoteFlags) open(fs *flag.FlagSet, project, env string) (sites, error) 
 			wrong = fmt.Errorf("-%s is for the deploy API, and there is no -url", fl.Name)
 		}
 		if *f.url != "" && direct[fl.Name] {
-			wrong = fmt.Errorf("-%s is for NATS and the bucket, which -url does without", fl.Name)
+			wrong = fmt.Errorf("-%s is for going straight to the environment, which -url does without", fl.Name)
 		}
 	})
 	if wrong != nil || *f.url == "" {
@@ -109,7 +110,7 @@ func (f remoteFlags) open(fs *flag.FlagSet, project, env string) (sites, error) 
 	if err != nil {
 		return nil, err
 	}
-	return hosting.Remote{URL: strings.TrimSuffix(base.String(), "/"), Token: d.token, HTTP: client}, nil
+	return &deploytoken.Client{URL: strings.TrimSuffix(base.String(), "/"), Token: d.token, HTTP: client}, nil
 }
 
 // jobToken is how to get the CI job's identity token: from a file, from
