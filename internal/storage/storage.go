@@ -33,7 +33,6 @@ import (
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/rules"
-	storagerules "github.com/ns-consult/flyerbase/internal/rules/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -71,9 +70,6 @@ type API struct {
 	OwnerFolders []string
 	// Paths name parts of a file's path for the rules, in context.params.
 	Paths []Path
-	// Firebase are the match paths of an imported storage.rules file. With
-	// them the rules are asked about get, list, create and delete.
-	Firebase *storagerules.Matcher
 	// URLTTL is how long signed URLs live. Default 15 minutes.
 	URLTTL time.Duration
 	// ListTime is how long List looks for files before it ends its page with
@@ -723,11 +719,6 @@ func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, na
 	res, folders := a.entities(name, size, ctype)
 	with["bucket"] = bucket
 	with["params"] = pathParams(a.Paths, name)
-	if a.Firebase != nil {
-		listing, _ := with["listing"].(bool)
-		action = firebaseMethod(action, listing)
-		with["matches"] = a.Firebase.Matches(bucket, name)
-	}
 	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders, Context: with})
 	if err != nil {
 		if rules.IsBadInput(err) {
@@ -739,22 +730,6 @@ func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, na
 		return d, ErrDenied
 	}
 	return d, nil
-}
-
-// firebaseMethod is the method that Firebase's rules know an action by. An upload
-// is a create there too if it replaces a file: update is for metadata alone.
-func firebaseMethod(action string, listing bool) string {
-	switch {
-	case action == "readObject" && listing:
-		return "list"
-	case action == "readObject":
-		return "get"
-	case action == "writeObject":
-		return "create"
-	case action == "deleteObject":
-		return "delete"
-	}
-	return action
 }
 
 // entities returns the StorageObject and its Folder chain:

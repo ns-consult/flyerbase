@@ -449,8 +449,7 @@ These become false and are listed in the report:
   range, a joined text, a duration, `request.time` or what `getAfter()` reads.
   A list query is refused if it needs to know whether a whole list or map of the
   stored document equals another value.
-- `service firebase.storage` in the same file. The report names it as skipped: put it
-  in a file of its own and [import that](rules-storage.md) for the Storage API.
+- `service firebase.storage` (Storage rules are a separate ruleset).
 
 Firestore rejects a query unless the rules hold for every document it could
 return. Flyerbase turns list rules into query filters instead
