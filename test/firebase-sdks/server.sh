@@ -2,9 +2,9 @@
 # Runs the SDK suites as an app runs in production: against
 # flyerbase-firestore without -emulator, over TLS, with tokens that the Auth
 # API issues and the Data API verifies, a workload's for the Admin SDK and a
-# signed-in user's for the client SDKs. server.test.mjs has tokens that
-# expire while calls, a transaction and a listener go on, and tokens.test.mjs
-# none, or bad ones.
+# signed-in user's for the client SDKs. The commit log is on three NATS
+# servers. server.test.mjs has tokens that expire while calls, a transaction
+# and a listener go on, and tokens.test.mjs none, or bad ones.
 #
 #   test/firebase-sdks/server.sh <postgres URL>
 #
@@ -40,16 +40,26 @@ cat > "$work/auth.json" <<JSON
 {"upstreams": [{"issuer": "http://127.0.0.1:8461", "audience": "flyerbase-auth", "jwksUrl": "http://127.0.0.1:8461/jwks", "kind": "workload"}],
  "workloads": [{"name": "app-server", "workload": "system:serviceaccount:shop:server"}]}
 JSON
-start "$bin/nats-server" -js -a 127.0.0.1 -p 4422 -sd "$work/nats" > "$logs/nats.log" 2>&1
-wait_port 4422
-nats=nats://127.0.0.1:4422
+# Three servers, so every write waits until two of them have it.
+routes=nats://127.0.0.1:4522,nats://127.0.0.1:4523,nats://127.0.0.1:4524
+nats=nats://127.0.0.1:4422,nats://127.0.0.1:4423,nats://127.0.0.1:4424
+for i in 2 3 4; do
+  start "$bin/nats-server" -js -n "nats-$i" -a 127.0.0.1 -p "442$i" -sd "$work/nats-$i" -m "843$i" \
+    -cluster_name sdks -cluster "nats://127.0.0.1:452$i" -routes "$routes" > "$logs/nats-$i.log" 2>&1
+done
+# Streams can be made once the three have a leader.
+for _ in $(seq 60); do
+  jsz=$(curl -sf 127.0.0.1:8432/jsz || true)
+  [[ $jsz == *'"leader"'* ]] && break
+  sleep 1
+done
 export TOKEN_SECONDS=4
 start "$bin/flyerbase-auth" -addr 127.0.0.1:8452 -nats "$nats" -issuer "$TOKEN_ISSUER" -config "$work/auth.json" \
   -ttl "${TOKEN_SECONDS}s" > "$logs/auth.log" 2>&1
 start "$bin/flyerbase-rules" -addr 127.0.0.1:8453 -rules test/firebase-sdks/server-rules > "$logs/rules.log" 2>&1
 wait_port 8452
 wait_port 8453
-start "$bin/flyerbase-data" -addr 127.0.0.1:8454 -nats "$nats" -pg "$pg" -rules http://127.0.0.1:8453 -realtime -indexes test/firebase-sdks/indexes.json \
+start "$bin/flyerbase-data" -addr 127.0.0.1:8454 -nats "$nats" -replicas 3 -pg "$pg" -rules http://127.0.0.1:8453 -realtime -indexes test/firebase-sdks/indexes.json \
   -types notes=Doc,cities=Doc,counters=Doc,rooms=Doc -issuer "$TOKEN_ISSUER" -jwks http://127.0.0.1:8452/.well-known/jwks.json > "$logs/data.log" 2>&1
 wait_port 8454
 start "$bin/flyerbase-firestore" -flyerbase http://127.0.0.1:8454 -grpc 127.0.0.1:8455 -http 127.0.0.1:8456 > "$logs/firestore.log" 2>&1
@@ -70,5 +80,5 @@ unset FIRESTORE_EMULATOR_HOST
 export GOOGLE_APPLICATION_CREDENTIALS=$work/flyerbase.json FLYERBASE_HOST=localhost:8443
 export NODE_EXTRA_CA_CERTS=$work/tls.crt GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=$work/tls.crt
 cd test/firebase-sdks
-read -ra suites <<<"${SUITES:-admin.test.mjs server.test.mjs client.test.mjs lite.test.mjs browser.test.mjs tokens.test.mjs}"
+read -ra suites <<<"${SUITES:-admin.test.mjs contention.test.mjs server.test.mjs client.test.mjs lite.test.mjs browser.test.mjs tokens.test.mjs}"
 node --test --test-concurrency=1 "${suites[@]}"

@@ -27,7 +27,7 @@ const usage = `usage: flyerbase <command>
   hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)
   users       look people up, block them, set their roles, import them from Firebase (flyerbase users -h)
   desk        sign your own agent in to a shared problems desk, and work its tasks (flyerbase desk -h)
-  bench       measure a database's write throughput over the Data API (flyerbase bench writes -h)
+  bench       measure a database's writes and transactions over the Data API (flyerbase bench writes -h)
   storage     list, save, upload and delete files; register copied ones (flyerbase storage -h)
   messages    send a push message, and see which devices got it (flyerbase messages -h)
   schema      check event schema changes against a base (flyerbase schema diff -h)

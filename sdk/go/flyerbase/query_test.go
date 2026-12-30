@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -242,5 +243,74 @@ func TestRunTransactionProjectionBehind(t *testing.T) {
 	var fe *flyerbase.Error
 	if runs, err := appendTitle(3); runs != 3 || !errors.As(err, &fe) || fe.Status != http.StatusServiceUnavailable {
 		t.Fatalf("%d runs, %v; want 3 runs and the read's 503", runs, err)
+	}
+}
+
+// askedTransport writes down the documents it was asked for. With away set,
+// that many of them get a 503.
+type askedTransport struct {
+	mu    sync.Mutex
+	asked []string
+	away  int
+}
+
+func (a *askedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodGet {
+		a.mu.Lock()
+		a.asked = append(a.asked, r.URL.Query().Get("consistency"))
+		away := a.away > 0
+		if away {
+			a.away--
+		}
+		a.mu.Unlock()
+		if away {
+			w := httptest.NewRecorder()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return w.Result(), nil
+		}
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Transactions one after the other never lose to each other: each reads what
+// the one before it wrote. A first read that the server's view isn't ready
+// for runs again.
+func TestRunTransactionReadsWhatWasCommitted(t *testing.T) {
+	ctx := context.Background()
+	tr := &askedTransport{}
+	db := flyerbase.New(emulator(t), token("fresh"), flyerbase.WithHTTPClient(&http.Client{Transport: tr}))
+	ref := db.Doc("posts/fresh")
+	p := post("fresh")
+	p["body"] = 0
+	if _, err := ref.Create(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	runs, last := 0, 0.0
+	add := func(ctx context.Context, tx *flyerbase.Tx) error {
+		runs++
+		s, err := tx.Get(ctx, ref)
+		if err != nil {
+			return err
+		}
+		last = s.Data["body"].(float64) + 1
+		tx.Update(ref, flyerbase.Data{"body": last})
+		return nil
+	}
+	for range 20 {
+		if _, err := db.RunTransaction(ctx, add); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runs != 20 || last != 20 {
+		t.Errorf("%d runs and %v at the end, want 20 and 20", runs, last)
+	}
+	tr.away = 2
+	if _, err := db.RunTransaction(ctx, add); err != nil || runs != 23 || last != 21 {
+		t.Errorf("behind twice: %d runs, %v at the end, %v; want 23 and 21", runs, last, err)
+	}
+	for _, c := range tr.asked {
+		if c != "strong" {
+			t.Errorf("a transaction read with consistency %q, want strong", c)
+		}
 	}
 }
