@@ -64,6 +64,14 @@ type FunctionSpec struct {
 	// +optional
 	Resources *FunctionResources `json:"resources,omitempty"`
 
+	// Timeout is how long the function may take for a request or an event,
+	// such as 9m, for all that is between it and its caller. Without one it is
+	// 30 s for an event and what Knative gives a revision (5 minutes) for a
+	// request. The cluster has a maximum, 10 minutes unless its operator
+	// raises it.
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+
 	// +optional
 	Scaling Scaling `json:"scaling,omitempty"`
 
@@ -276,6 +284,8 @@ type Delivery struct {
 	MaxDeliver int `json:"maxDeliver,omitempty"`
 	// +optional
 	Backoff []metav1.Duration `json:"backoff,omitempty"`
+	// Timeout is how long the dispatcher waits for an answer, where the
+	// function has no timeout of its own (spec.timeout).
 	// +optional
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
 	// Concurrency is in-flight deliveries per dispatcher replica.

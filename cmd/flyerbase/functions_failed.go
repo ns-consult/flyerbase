@@ -25,7 +25,8 @@ type failedJSON struct {
 	Function  string          `json:"function"`
 	FailedAt  time.Time       `json:"failedAt"`
 	Reason    string          `json:"reason"`
-	Status    int             `json:"status,omitempty"` // left out if the function gave no answer
+	Status    int             `json:"status,omitempty"`   // left out if the function gave no answer
+	TimedOut  string          `json:"timedOut,omitempty"` // the timeout, if the last attempt took longer
 	Attempts  int             `json:"attempts"`
 	SentAgain bool            `json:"sentAgain"`
 	Event     json.RawMessage `json:"event,omitempty"`
@@ -126,8 +127,12 @@ func listFailures(list []dispatch.Failure, function string, asJSON bool, stdout 
 }
 
 func failureJSON(x dispatch.Failure) failedJSON {
-	return failedJSON{ID: x.ID, Function: x.Trigger, FailedAt: x.At.UTC(), Reason: x.Reason, Status: x.Status,
+	out := failedJSON{ID: x.ID, Function: x.Trigger, FailedAt: x.At.UTC(), Reason: x.Reason, Status: x.Status,
 		Attempts: x.Attempts, SentAgain: !x.Resent.IsZero()}
+	if x.Timeout > 0 {
+		out.TimedOut = x.Timeout.String()
+	}
+	return out
 }
 
 // failureLines is a line for each failure, in columns.
@@ -145,6 +150,9 @@ func failureLines(list []dispatch.Failure) string {
 		rows[i] = []string{x.ID, spelled(x.Trigger, ""), x.At.UTC().Format(time.RFC3339), spelled(x.Reason, ""), status, attempts}
 		if !x.Resent.IsZero() {
 			rows[i] = append(rows[i], "sent again")
+		}
+		if x.Timeout > 0 {
+			rows[i][4] = "timed out after " + x.Timeout.String()
 		}
 		for c := range width {
 			width[c] = max(width[c], len(rows[i][c]))

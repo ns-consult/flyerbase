@@ -1,6 +1,7 @@
 package functions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,9 @@ type Reconciler struct {
 	client.Client
 	// Builder builds Functions from source. Nil refuses source.
 	Builder *Builder
+	// MaxTimeout is the longest timeout that a Function may ask for: no more
+	// than Knative's max-revision-timeout-seconds. 0 means DefaultMaxTimeout.
+	MaxTimeout time.Duration
 }
 
 // SetupWithManager registers the controller.
@@ -221,7 +225,12 @@ func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v
 		return notReady(st, fn, "QuotaExceeded", over)
 	}
 
-	ksvc, err := r.applyService(ctx, fn, image, project, env, ns.Labels[RuntimeLabel], res)
+	timeout, err := revisionTimeout(fn.Spec, r.MaxTimeout)
+	if err != nil {
+		return notReady(st, fn, "InvalidTimeout", err.Error())
+	}
+
+	ksvc, err := r.applyService(ctx, fn, image, project, env, ns.Labels[RuntimeLabel], res, timeout)
 	if err != nil {
 		return notReady(st, fn, "ServiceFailed", err.Error(), transient)
 	}
@@ -268,7 +277,7 @@ var reservedEnv = map[string]bool{
 
 // applyService server-side applies the Knative Service, so fields Knative
 // defaults are left alone and an unchanged spec is a no-op.
-func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, image, project, env, runtimeClass string, res corev1.ResourceRequirements) (*unstructured.Unstructured, error) {
+func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, image, project, env, runtimeClass string, res corev1.ResourceRequirements, timeout int64) (*unstructured.Unstructured, error) {
 	envVars := []any{
 		map[string]any{"name": "FLYERBASE_PROJECT", "value": project},
 		map[string]any{"name": "FLYERBASE_ENV", "value": env},
@@ -328,6 +337,11 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, im
 	}
 	if c := fn.Spec.Scaling.Concurrency; c != nil {
 		podSpec["containerConcurrency"] = *c
+	}
+	if timeout > 0 {
+		// Knative has a second limit, for the first byte of the answer, with
+		// a default of its own.
+		podSpec["timeoutSeconds"], podSpec["responseStartTimeoutSeconds"] = timeout, timeout
 	}
 	tmplMeta := map[string]any{"labels": map[string]any{FunctionLabel: fn.Name}}
 	if len(annotations) > 0 {
@@ -414,8 +428,8 @@ func FileTrigger(f *v1alpha1.Function) dispatch.FileTrigger {
 	for _, b := range d.Backoff {
 		ft.Backoff = append(ft.Backoff, b.Duration.String())
 	}
-	if d.Timeout != nil {
-		ft.Timeout = d.Timeout.Duration.String()
+	if t := cmp.Or(f.Spec.Timeout, d.Timeout); t != nil {
+		ft.Timeout = t.Duration.String()
 	}
 	if s := f.Status.Trigger.Since; s != nil {
 		t := s.Time
