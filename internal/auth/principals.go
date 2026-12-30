@@ -57,6 +57,8 @@ type Config struct {
 	Passwords *PasswordConfig `json:"passwords,omitempty"`
 	// EmailLinks, if set, lets people sign in with a link sent by email.
 	EmailLinks *EmailLinkConfig `json:"emailLinks,omitempty"`
+	// Phones, if set, lets people sign in with a code sent by text message.
+	Phones *PhoneConfig `json:"phones,omitempty"`
 }
 
 // LoadConfig reads a config file.
@@ -81,6 +83,11 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if c.EmailLinks != nil {
 		if err := c.EmailLinks.check(); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if c.Phones != nil {
+		if err := c.Phones.check(); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}

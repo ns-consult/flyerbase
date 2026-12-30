@@ -17,7 +17,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -117,9 +116,6 @@ const (
 	// linkMemory is how long after a link's end its code is still known, to
 	// tell a used link and an expired one from a wrong one.
 	linkMemory = 24 * time.Hour
-	// linkQueue is how many mails can wait, and linkSenders how many are sent
-	// at a time.
-	linkQueue, linkSenders = 1000, 4
 )
 
 // Why a link doesn't work.
@@ -151,12 +147,7 @@ type EmailLinks struct {
 	dir        *Directory
 	perAddress *AccountLimiter
 	perCaller  *AccountLimiter
-	queue      chan func(context.Context)
-	senders    sync.WaitGroup
-	stop       context.CancelFunc
-	mu         sync.RWMutex // over closing queue
-	closed     bool
-	retry      time.Duration
+	*sendQueue
 }
 
 // NewEmailLinks makes the stream of links and starts to follow the users'
@@ -169,7 +160,6 @@ func NewEmailLinks(ctx context.Context, d *Directory, c EmailLinkConfig, replica
 		Config: c, Addresses: NewAddresses(d), Replicas: replicas, dir: d,
 		perAddress: newLimiter(cmp.Or(c.PerAddressAnHour, 5), time.Hour, "mails to this address"),
 		perCaller:  newLimiter(cmp.Or(c.PerCallerAnHour, 30), time.Hour, "mails asked for from here"),
-		queue:      make(chan func(context.Context), linkQueue), retry: 2 * time.Second,
 	}
 	if c.Mail != nil {
 		var err error
@@ -187,44 +177,9 @@ func NewEmailLinks(ctx context.Context, d *Directory, c EmailLinkConfig, replica
 	}); err != nil {
 		return nil, fmt.Errorf("stream %s: %w", l.stream(), err)
 	}
-	run, stop := context.WithCancel(context.WithoutCancel(ctx))
-	l.stop = stop
-	go l.Addresses.Run(run)
-	for range linkSenders {
-		l.senders.Go(func() {
-			for job := range l.queue {
-				job(run)
-			}
-		})
-	}
+	l.sendQueue = newSendQueue(ctx, "mails")
+	go l.Addresses.Run(l.run)
 	return l, nil
-}
-
-// Close sends what is waiting, for wait at most.
-func (l *EmailLinks) Close(wait time.Duration) {
-	l.mu.Lock()
-	if !l.closed {
-		l.closed = true
-		close(l.queue)
-	}
-	l.mu.Unlock()
-	t := time.AfterFunc(wait, l.stop)
-	l.senders.Wait()
-	t.Stop()
-	l.stop()
-}
-
-func (l *EmailLinks) enqueue(job func(context.Context)) error {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	if !l.closed {
-		select {
-		case l.queue <- job:
-			return nil
-		default:
-		}
-	}
-	return &TooManyError{RetryAfter: 30 * time.Second, What: "mails waiting"}
 }
 
 func (l *EmailLinks) lifetime() time.Duration {
@@ -427,16 +382,7 @@ func (s *Service) mailLink(ctx context.Context, kind, email string, to *url.URL)
 		return err
 	}
 	m := LinkMail{Kind: kind, Email: email, Link: link, ExpiresAt: exp}
-	for try := 1; ; try++ {
-		if err = l.Mailer.Send(ctx, m); err == nil || try == 3 {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(time.Duration(try) * l.retry):
-		}
-	}
+	return l.thrice(ctx, func(ctx context.Context) error { return l.Mailer.Send(ctx, m) })
 }
 
 // CreateLink gives a workload a link to deliver itself, like Firebase's
@@ -499,7 +445,7 @@ func (s *Service) SignInWithEmailLink(ctx context.Context, email, code string) (
 	}
 	link := addressLink(rec.Email)
 	if u == nil {
-		if u, err = s.signUpByAddress(ctx, rec.Email, link); err != nil {
+		if u, err = s.signUp(ctx, &User{Providers: []ProviderLink{link}, Email: rec.Email, EmailVerified: true}); err != nil {
 			return nil, err
 		}
 	}
@@ -579,10 +525,12 @@ func addressLink(email string) ProviderLink {
 	return ProviderLink{Issuer: "email", Subject: hex.EncodeToString(h[:])}
 }
 
-// signUpByAddress makes a user. Two links for one address that are opened at
-// once make one: the address's link is claimed first.
-func (s *Service) signUpByAddress(ctx context.Context, email string, link ProviderLink) (*User, error) {
-	u := &User{UID: event.NewID(), Providers: []ProviderLink{link}, Email: email, EmailVerified: true, CreatedAt: time.Now().UTC()}
+// signUp makes a user who has only proved to have the first of their
+// providers. Two that come at once for one make one user: the link is claimed
+// first.
+func (s *Service) signUp(ctx context.Context, u *User) (*User, error) {
+	u.UID, u.CreatedAt = event.NewID(), time.Now().UTC()
+	link := u.Providers[0]
 	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
 	if err != nil {
 		return nil, err
@@ -593,7 +541,7 @@ func (s *Service) signUpByAddress(ctx context.Context, email string, link Provid
 	err = s.Dir.Create(ctx, u, s.origin(event.AuthUser, u.UID))
 	if errors.Is(err, ErrAlreadyInUse) {
 		w, werr := s.Dir.ByProvider(ctx, link)
-		if werr == nil && !strings.EqualFold(w.Email, email) {
+		if werr == nil && !strings.EqualFold(w.Email, u.Email) {
 			werr = ErrAlreadyInUse
 		}
 		return w, werr

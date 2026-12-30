@@ -103,6 +103,7 @@ copies it missed still go:
 | `AGENTS` (sessions, model usage) | 30 days | Sessions on a user's behalf are also erased. Swarm budgets count in a key-value store, so they don't depend on it. |
 | `DLQ` | 14 days | Counted from the first failure. [Sending an event again](functions.md#dead-letters) makes no copy of it, and `flyerbase functions forget` overwrites it at once. |
 | `AUTHLINKS` ([email links](auth-api.md#email-links)) | A day after the link's end | Has the address, until the link is used. |
+| `AUTHCODES` ([phone numbers](auth-api.md#phone-numbers)) | 10 minutes after the code's end | Has the number, until the code is used. |
 | `MESSAGES` (sends, receipts) | 7 days | |
 | `TOPICS` (messages published to [topics](functions.md#topics)) | 7 days | |
 
