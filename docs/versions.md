@@ -13,10 +13,10 @@ may run instead.
 | [PostgreSQL](https://www.postgresql.org/support/versioning/) | projections and Keycloak's accounts | 19.0 | 16 to 19; the tests run on 16 and 19 | not stated |
 | [CloudNativePG](https://cloudnative-pg.io/docs/current/supported_releases) | runs Postgres | 1.31.0 | 1.31 | 1.35 to 1.37 |
 | [Barman Cloud plugin](https://github.com/cloudnative-pg/plugin-barman-cloud/releases) | Postgres backups, if they are on | 0.16.0 | 0.16 | not stated |
-| [cert-manager](https://cert-manager.io/docs/releases/) | certificates of the edge, NATS and webhooks | 1.21.3 | 1.21 | 1.33 to 1.36 |
+| [cert-manager](https://cert-manager.io/docs/releases/) | certificates of the edge, NATS and webhooks | 1.21.4 | 1.21 | 1.33 to 1.36 |
 | [Knative Serving](https://github.com/knative/community/blob/main/mechanics/RELEASE-SCHEDULE.md) | functions and agents | 1.24.2 | 1.24 | 1.35 or later |
 | [Envoy Gateway](https://gateway.envoyproxy.io/news/releases/matrix/) | the edge, if it is on | 1.10.1 | 1.10 | 1.34 to 1.37 |
-| [Keycloak](https://www.keycloak.org/downloads) | the identity provider that we ship | 26.8.3 | 26.8 | not stated |
+| [Keycloak](https://www.keycloak.org/downloads) | the identity provider that we ship | 26.8.4 | 26.8 | not stated |
 | [Prometheus](https://prometheus.io/docs/introduction/release-cycle/) | metrics and alerts | 3.17.0 | 3.x | not stated |
 | [Alertmanager](https://github.com/prometheus/alertmanager/releases) | sends the alerts, if it is on | 0.35.1 | 0.35 | not stated |
 | [SeaweedFS](https://github.com/seaweedfs/seaweedfs/releases) | object storage of the examples; any S3 store will do | 4.58 | any S3 store that keeps `If-None-Match` | not stated |

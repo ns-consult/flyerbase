@@ -21,7 +21,7 @@ spec:
       timeoutSeconds: 300
       containers:
         - name: keycloak
-          image: quay.io/keycloak/keycloak:26.8.3
+          image: quay.io/keycloak/keycloak:26.8.4
           args: ["start", "--import-realm"]
           ports:
             - containerPort: 8080
