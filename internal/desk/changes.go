@@ -293,6 +293,9 @@ type Demo struct {
 	// even build without the change, Before's result is build-failed.
 	Before *problems.Shown `json:"before,omitempty"`
 	After  *problems.Shown `json:"after,omitempty"`
+	// Story tells the two to somebody who doesn't know the item. It is there only if they
+	// have the lines that it shows.
+	Story *problems.Story `json:"story,omitempty"`
 }
 
 // Maker is who made a hand-in, as an attempt names its holder.
@@ -394,6 +397,9 @@ func (b *board) change(ts TaskStatus) Change {
 				if c.Demo.Before = card.body.Demo; c.Demo.Before != nil {
 					break
 				}
+			}
+			if l.Story.HoldsFor(c.Demo.Before, c.Demo.After) {
+				c.Demo.Story = l.Story
 			}
 		}
 	}

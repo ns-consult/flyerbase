@@ -13,6 +13,18 @@ apiVersion: ` + APIVersion + `
 kind: ` + Kind + `
 metadata:
   name: {{task}}
+  # If the spec has a demo (see the end): the same as a short film for somebody who doesn't
+  # know the item, before the change and with it. A line is a piece of one that the test
+  # prints, copied as it is, and "look" says what it means. Leave out "before" if the test
+  # doesn't build without the change.
+  # labels:
+  #   story: |
+  #     problem: [WHAT HAPPENED TO SOMEBODY, WHAT THEY COULD NOT DO]
+  #     before:
+  #     - line: PRINTED WITHOUT IT
+  #     after:
+  #     - line: PRINTED WITH THE CHANGE
+  #       look: WHAT IT MEANS
 spec:
   problem: {{problem}}
   title: {{title}}
@@ -82,7 +94,8 @@ func SpecToFill(problem, task, title string) string {
 
 // toFill are the sentences of specToFill that its writer has to replace, and
 // that would hold together as they are.
-var toFill = []string{"WHAT PEOPLE NOTICE", "WHAT IS TRUE THEN", "WHAT THE TESTS SHOW", "WHAT TO LOOK AT"}
+var toFill = []string{"WHAT PEOPLE NOTICE", "WHAT IS TRUE THEN", "WHAT THE TESTS SHOW", "WHAT TO LOOK AT",
+	"WHAT HAPPENED TO SOMEBODY", "WHAT THEY COULD NOT DO", "PRINTED WITHOUT IT", "PRINTED WITH THE CHANGE", "WHAT IT MEANS"}
 
 // unfilled is the first of those that a spec still has, or "".
 func (l Loaded) unfilled() string {
@@ -92,6 +105,9 @@ func (l Loaded) unfilled() string {
 	}
 	if d := l.Spec.Demo; d != nil {
 		said = append(said, d.Watch)
+	}
+	if l.Story != nil {
+		said = append(said, l.Story.says()...)
 	}
 	for _, s := range said {
 		if slices.Contains(toFill, s) {

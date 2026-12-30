@@ -303,6 +303,7 @@ func TestChangesShowWhatTheyDo(t *testing.T) {
     test: TestDouble
   brief:
 `, 1)
+	body = strings.Replace(body, "metadata:\n", "metadata:\n  labels:\n    story: |\n      problem: [You double 3.]\n      before: [{line: \"3\", look: Still 3.}]\n      after: [{line: \"6\"}]\n", 1)
 	w.spec("p1", "t2", "s-t2b", body)
 	w.write(olivia, update("tasks/t1", map[string]any{"status": "closed"}), update("tasks/t3", map[string]any{"status": "closed"}))
 	check := func(minutes int, demo *problems.Shown) (string, map[string]any) {
@@ -333,7 +334,8 @@ func TestChangesShowWhatTheyDo(t *testing.T) {
 		"author": "alice", "body": string(v), "createdAt": stamp(w.now())}), update("handins/"+id, map[string]any{"verified": true}))
 	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", stateIs("t2", StateVerified))
 
-	want := &Demo{Watch: "The 3 becomes a 6.", Before: &problems.Shown{Result: "fail", Printed: "3"}, After: &problems.Shown{Result: "pass", Printed: "6\n<b>", Cut: true}}
+	want := &Demo{Watch: "The 3 becomes a 6.", Before: &problems.Shown{Result: "fail", Printed: "3"}, After: &problems.Shown{Result: "pass", Printed: "6\n<b>", Cut: true},
+		Story: &problems.Story{Problem: []string{"You double 3."}, Before: []problems.StoryLine{{Line: "3", Look: "Still 3."}}, After: []problems.StoryLine{{Line: "6"}}}}
 	var over Changes
 	must(t, connect(t, w.mcpURL(), &asOlivia), ToolChanges, ProblemIn{Problem: "p1"}, &over)
 	for how, got := range map[string]Changes{"read directly": w.changes(asOlivia, "olivia"), "over MCP": over} {

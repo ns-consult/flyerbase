@@ -136,6 +136,7 @@ const findingText = {
   "no-clauses": "nothing says when it is done", "unmapped-clause": "a clause has no test", "clause-test-not-must-pass": "a clause's test needn't pass",
   "unmapped-test": "a test checks no clause", "family-unknown": "model family not known", "assistant-flag": "a lock assistant's doubt",
   "demo-prints-nothing": "the before and after has no before",
+  "demo-story-not-printed": "the demo's story shows a line that wasn't printed",
   "takes-a-place": "it would replace a file of the repository", "drops-tests": "tests of the repository go away",
   "changes-tests": "it changes tests of the repository", "shows-nothing": "the objection's test shows nothing",
   "slow-tests": "its tests take long",

@@ -189,6 +189,8 @@ type Loaded struct {
 	SHA256 string
 	// Timeout is Spec.Timeout parsed, or DefaultTimeout.
 	Timeout time.Duration
+	// Story tells the spec's demo to somebody who doesn't know the item, if it has one.
+	Story *Story
 }
 
 var (
@@ -326,6 +328,9 @@ func (l *Loaded) validate() error {
 		if !slices.ContainsFunc(s.Tests.MustPass, func(m PackageTests) bool { return m.Package == d.Package && slices.Contains(m.Tests, d.Test) }) {
 			return fmt.Errorf("spec.demo: %q in %q isn't one of the tests in spec.tests.mustPass", d.Test, d.Package)
 		}
+	}
+	if err := l.loadStory(); err != nil {
+		return err
 	}
 	for i, p := range s.Tests.KeepPassing {
 		if err := checkPackage(p, true); err != nil {
