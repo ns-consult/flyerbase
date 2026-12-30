@@ -159,6 +159,9 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 	if r.Manifest != "" && r.Resource.Type == "" {
 		return Decision{ID: event.NewID(), Revision: enforce.Revision}, nil
 	}
+	if err := enforce.knows(ctx, r.Manifest, r.Resource.Type); err != nil {
+		return Decision{}, err
+	}
 	now := e.Now()
 	if r.At != nil {
 		now = *r.At
