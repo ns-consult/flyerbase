@@ -14,6 +14,7 @@ export PATH=$ROOT/.dev/bin:$PATH
 NS=identity
 DIR=$ROOT/deploy/identity
 IMAGE=$(sed -n 's/^ *image: \(quay.io\/keycloak\/keycloak:.*\)$/\1/p' "$DIR/keycloak.yaml")
+DBURL=$(sed -n 's/^ *value: \(jdbc:.*\)$/\1/p' "$DIR/keycloak.yaml")
 PGPOD=(-l cnpg.io/cluster=keycloak-db)
 log() { printf '\n== %s\n' "$*"; }
 fail() {
@@ -78,13 +79,15 @@ spec:
           args: [start-dev]
           env:
             - {name: KC_DB, value: postgres}
-            - {name: KC_DB_URL, value: "jdbc:postgresql://keycloak-db-rw:5432/keycloak"}
+            - {name: KC_DB_URL, value: "$DBURL"}
             - {name: KC_DB_USERNAME, valueFrom: {secretKeyRef: {name: keycloak-db-app, key: username}}}
             - {name: KC_DB_PASSWORD, valueFrom: {secretKeyRef: {name: keycloak-db-app, key: password}}}
             - {name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin}
             - {name: KC_BOOTSTRAP_ADMIN_PASSWORD, value: drill}
           readinessProbe: {httpGet: {path: /realms/master, port: 8080}, periodSeconds: 3, failureThreshold: 100}
           resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 1536Mi}}
+          volumeMounts: [{name: db-ca, mountPath: /etc/keycloak-db-ca, readOnly: true}]
+      volumes: [{name: db-ca, secret: {secretName: keycloak-db-ca, items: [{key: ca.crt, path: ca.crt}]}}]
 EOF
 keycloak 1
 PASSWORD="drill-$RANDOM$RANDOM"
@@ -103,6 +106,10 @@ kcadm.sh create partialImport \$c -r drill -f - <<'JSON'
 JSON
 kcadm.sh set-password \$c -r drill --username ann --new-password $PASSWORD
 EOF
+# Its connections are encrypted: the database says so itself.
+PLAIN=$(kubectl -n $NS exec keycloak-db-1 -c postgres -- psql -tAc \
+  "SELECT count(*) FILTER (WHERE NOT ssl) || ' of ' || count(*) FROM pg_stat_ssl JOIN pg_stat_activity USING (pid) WHERE usename = 'keycloak'")
+case $PLAIN in 0\ of\ [1-9]*) echo "not encrypted: $PLAIN of Keycloak's connections to its database" ;; *) fail "Keycloak's connections without TLS: $PLAIN" ;; esac
 read -r code SUB < <(sign_in "$PASSWORD")
 [ "$code" = 200 ] && [ -n "$SUB" ] || fail "sign-in before the loss: HTTP $code"
 [ "$SUB" = "$ID" ] || fail "the realm gave an imported user the id $SUB, not $ID"

@@ -25,13 +25,20 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/ns-consult/flyerbase/internal/privateca"
 )
 
 // Setup installs global trace and meter providers for a service. Traces go
 // to the OTLP endpoint in OTEL_EXPORTER_OTLP_ENDPOINT when set (normally the
 // OpenTelemetry Collector); metrics are served for Prometheus by
-// MetricsHandler. The returned function flushes and shuts down.
+// MetricsHandler. The returned function flushes and shuts down. As the first
+// thing that every service does, it also has them trust a private certificate
+// authority (package privateca).
 func Setup(ctx context.Context, service string) (func(context.Context) error, error) {
+	if err := privateca.Trust(); err != nil {
+		return nil, err
+	}
 	res := resource.NewSchemaless(semconv.ServiceName(service))
 	var tpOpts []sdktrace.TracerProviderOption
 	tpOpts = append(tpOpts, sdktrace.WithResource(res))
