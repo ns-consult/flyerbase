@@ -13,7 +13,6 @@ import (
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/subject"
-	"github.com/ns-consult/flyerbase/internal/tasks"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -53,12 +52,15 @@ func realtimeHandler(gw *realtime.Gateway, activity any) http.Handler {
 	return h
 }
 
-// dataMux is everything flyerbase-data serves: task queues, the Data API,
-// metrics, and with gw the realtime listeners beside them.
-func dataMux(api *dataapi.API, enqueue *tasks.API, gw *realtime.Gateway) *http.ServeMux {
+// routes are the APIs beside the documents.
+type routes []interface{ Register(mux *http.ServeMux) }
+
+// dataMux is everything flyerbase-data serves: task queues and topics, the
+// Data API, metrics, and with gw the realtime listeners beside them.
+func dataMux(api *dataapi.API, enqueue routes, gw *realtime.Gateway) *http.ServeMux {
 	mux := http.NewServeMux()
-	if enqueue != nil {
-		enqueue.Register(mux)
+	for _, r := range enqueue {
+		r.Register(mux)
 	}
 	mux.Handle("/", api.Handler())
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())

@@ -3,7 +3,7 @@
 `github.com/ns-consult/flyerbase/sdk/go/flyerbase` is the Go client for the
 [Data API](data-api.md), for servers, functions, agent tools and scripts. It
 uses only the standard library, and nothing from the rest of the repository.
-It covers documents, queries, batches, transactions, listeners, search, storage, push messages and task queues.
+It covers documents, queries, batches, transactions, listeners, search, storage, push messages, task queues and topics.
 
 ```go
 import "github.com/ns-consult/flyerbase/sdk/go/flyerbase"
@@ -390,6 +390,20 @@ A task without `Data`, with both `At` and `Delay`, or one that waits less than n
 or more than 30 days is refused before anything is sent. The rules decide with the
 action `enqueue` on the queue ([rules](rules.md#task-queues)). What they or the API
 refuse is an [`*Error`](#errors).
+
+## Topics
+
+```go
+id, err := db.Publish(ctx, "user-signed-up", flyerbase.TopicMessage{
+    Data:       map[string]any{"uid": "alice"},
+    Attributes: map[string]string{"plan": "free"},
+})
+```
+
+`Publish` sends a message to every Function that subscribes to a [topic](functions.md#topics), and returns its id once
+it is stored. The payload is `Data`, written as `encoding/json` does, or `Bytes`. `Attributes` alone will do. The message
+is sent once and never again by itself: a program that publishes again after a lost answer may have published twice.
+The rules decide with the action `publish` on the topic ([rules](rules.md#topics)).
 
 ## Flags
 

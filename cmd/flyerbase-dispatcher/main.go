@@ -29,6 +29,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/tasks"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
+	"github.com/ns-consult/flyerbase/internal/topics"
 )
 
 func main() {
@@ -78,6 +79,9 @@ func run() error {
 	queues := tasks.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
 	if err := queues.Ensure(ctx); err != nil {
 		return fmt.Errorf("tasks stream: %w", err)
+	}
+	if err := (topics.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}).Ensure(ctx); err != nil {
+		return fmt.Errorf("topics stream: %w", err)
 	}
 	// Config triggers read flag set revisions (docs/config.md).
 	if err := (flagsets.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}).Ensure(ctx); err != nil {
