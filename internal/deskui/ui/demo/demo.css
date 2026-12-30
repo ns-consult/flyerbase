@@ -11,6 +11,9 @@ main.demo { max-width: 780px; }
 pre.screen { height: min(320px, calc(var(--rows, 12) * 1.6em + 28px)); white-space: pre-wrap; overflow-wrap: anywhere; animation: none; }
 .screen .typed { color: #fff; font-weight: 700; }
 .screen .told { color: #98a2b3; }
+.screen mark { background: rgb(255 214 102 / 28%); color: #fff; border-radius: 3px; }
+.screen .look { margin: 2px 0 10px; padding-left: 12px; border-left: 3px solid #ffd666; color: #fff; font-family: system-ui, sans-serif; }
+.problem { font-size: 16px; font-weight: 600; }
 .answers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .answers .btn { justify-content: center; min-height: 48px; font-size: 15px; }
 .btn[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }

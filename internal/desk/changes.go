@@ -201,6 +201,9 @@ type LastRelease struct {
 	Commit string    `json:"commit"`
 	At     time.Time `json:"at"`
 	Tasks  []string  `json:"tasks"`
+	// Changes are what it brought, in the order in which that passed. Only who asks for
+	// them gets them.
+	Changes []Change `json:"changes,omitempty"`
 }
 
 // Change is a hand-in that passed, with what a person needs to decide about
@@ -293,6 +296,9 @@ type Demo struct {
 	// even build without the change, Before's result is build-failed.
 	Before *problems.Shown `json:"before,omitempty"`
 	After  *problems.Shown `json:"after,omitempty"`
+	// Story tells the two to somebody who doesn't know the item. It is there only if they
+	// have the lines that it shows.
+	Story *problems.Story `json:"story,omitempty"`
 }
 
 // Maker is who made a hand-in, as an attempt names its holder.
@@ -307,6 +313,12 @@ type Maker struct {
 // for c, whose credentials as carries. Whoever may read the problem may read
 // it, as with its status: it names only hand-ins that passed.
 func (d *Desk) Changes(ctx context.Context, as Client, c Caller, problemID string) (Changes, error) {
+	return d.changes(ctx, as, c, problemID, false)
+}
+
+// changes is Changes, and with released also says of each change that the newest
+// release brought what it says of those that wait.
+func (d *Desk) changes(ctx context.Context, as Client, c Caller, problemID string, released bool) (Changes, error) {
 	pd, err := as.Get(ctx, "problems/"+problemID)
 	if err != nil {
 		return Changes{}, err
@@ -328,6 +340,15 @@ func (d *Desk) Changes(ctx context.Context, as Client, c Caller, problemID strin
 			out.Waiting = append(out.Waiting, b.change(ts))
 		} else {
 			out.Changes = append(out.Changes, b.change(ts))
+		}
+	}
+	if released && out.Last != nil {
+		there := slices.DeleteFunc(slices.Clone(tasks), func(ts TaskStatus) bool {
+			return ts.passing == nil || !slices.Contains(out.Last.Tasks, ts.Task)
+		})
+		inOrder(there)
+		for _, ts := range there {
+			out.Last.Changes = append(out.Last.Changes, b.change(ts))
 		}
 	}
 	for _, ts := range tasks {
@@ -355,10 +376,15 @@ func (p problem) unreleased(tasks []TaskStatus) []TaskStatus {
 			out = append(out, ts)
 		}
 	}
-	slices.SortStableFunc(out, func(x, y TaskStatus) int {
+	inOrder(out)
+	return out
+}
+
+// inOrder sorts tasks whose work passed by when it did.
+func inOrder(tasks []TaskStatus) {
+	slices.SortStableFunc(tasks, func(x, y TaskStatus) int {
 		return cmp.Or(x.verdict.at.Compare(y.verdict.at), strings.Compare(x.passing.Path, y.passing.Path))
 	})
-	return out
 }
 
 // passedCommits are the commits of a hand-in that its verdict is about: those up
@@ -394,6 +420,9 @@ func (b *board) change(ts TaskStatus) Change {
 				if c.Demo.Before = card.body.Demo; c.Demo.Before != nil {
 					break
 				}
+			}
+			if l.Story.HoldsFor(c.Demo.Before, c.Demo.After) {
+				c.Demo.Story = l.Story
 			}
 		}
 	}

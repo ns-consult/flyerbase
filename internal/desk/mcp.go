@@ -198,6 +198,12 @@ type ProblemIn struct {
 	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
 }
 
+// ChangesIn asks what passed on a problem.
+type ChangesIn struct {
+	Problem  string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Released bool   `json:"released,omitempty" jsonschema:"also list, under last, each change that the newest release brought"`
+}
+
 // OpenIn opens a problem, or brings it up to date with its file.
 type OpenIn struct {
 	File  string `json:"file" jsonschema:"the problem file, problem.yaml, byte for byte"`
@@ -650,9 +656,9 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolChanges, Annotations: ro,
 		Description: "List what passed every check on a problem and isn't on its repository's main branch yet, in the order it passed: for each change its task and what that asks for, its pull request, who made it, the tests that it passed and what those are known to let through, and where a review starts. Where the problem's work collects on a branch first, onBranch says which of them the next release can bring, needs which others one doesn't merge without, request where a person opens the pull request that releases them, or finds the open one, and last what the newest release brought. If releases is set, a job in the repository releases what the problem's owner approves with desk_approve: approved says who did and when, waits which others such a change waits for, held why else it doesn't go out yet, takenBack that the main branch had it with others and took them back, and view is what an approval names. Needs no sign-in for a public problem."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Changes, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in ChangesIn) (*mcp.CallToolResult, Changes, error) {
 			c := s.viewer(ctx, req)
-			out, err := s.Desk.Changes(ctx, s.as(req), c, in.Problem)
+			out, err := s.Desk.changes(ctx, s.as(req), c, in.Problem, in.Released)
 			if err != nil {
 				return nil, Changes{}, err
 			}

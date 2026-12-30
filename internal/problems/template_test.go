@@ -27,7 +27,8 @@ func TestSpecToFill(t *testing.T) {
 	sum := sha256.Sum256([]byte(source))
 	body = strings.NewReplacer("AREA", "bills", "id: ID", "id: count", "TestNAME", "TestCount", "COMMIT", strings.Repeat("a", 40),
 		"DIRECTORY", "internal/shop", "NAME_test.go", "count_test.go", "SHA256", hex.EncodeToString(sum[:]), "  # demo:", "  demo:",
-		"  #   watch:", "    watch:", "  #   package:", "    package:", "  #   test:", "    test:").Replace(body)
+		"  #   watch:", "    watch:", "  #   package:", "    package:", "  #   test:", "    test:",
+		"  # labels:", "  labels:", "  #   story:", "    story:", "  #     ", "      ").Replace(body)
 	// It would hold together with these too, but says nothing yet.
 	for i, s := range toFill {
 		if strings.Count(body, s) != 1 {
@@ -46,7 +47,7 @@ func TestSpecToFill(t *testing.T) {
 		t.Fatalf("%v\n%s", err, body)
 	}
 	if l.Metadata.Name != "count-items" || l.Spec.Problem != "shop" || l.Spec.Title != title || l.Spec.Demo == nil || l.Spec.Demo.Test != "TestCount" ||
-		l.Spec.Says == "" || len(l.Spec.Brief.DoneWhen) != 1 || len(l.Spec.Tests.KeepPassing) != 1 || l.Spec.Timeout != "10m" {
+		l.Spec.Says == "" || l.Story == nil || len(l.Story.After) != 1 || len(l.Spec.Brief.DoneWhen) != 1 || len(l.Spec.Tests.KeepPassing) != 1 || l.Spec.Timeout != "10m" {
 		t.Errorf("filled in, it is %+v", l.Spec)
 	}
 }

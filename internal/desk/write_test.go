@@ -716,7 +716,7 @@ func TestWriterBrief(t *testing.T) {
 		"\n\nProblem: Runs itself (auto)\nTask: Task a0 (a0)\nAsked for: Double is right for a0 too.\nWhy it needs tests: Nobody has drafted a spec for it yet.\n"+
 			"Locks: the problem's rules lock its tests, and no person does: once an attack by a model of another family than yours finds nothing that gets past them, "+
 			"or after 2 attacks whatever still does. They have had none so far\n\nSpec file to fill in (task.yaml):\n# The tests of a task",
-		"\n  name: a0\nspec:\n  problem: auto\n  title: \"Task a0\"\n")
+		"\n  name: a0\n", "\nspec:\n  problem: auto\n  title: \"Task a0\"\n")
 	if f := b.SpecFiles(); len(f) != 1 || f[SpecFile] != problems.SpecToFill("auto", "a0", "Task a0") {
 		t.Fatalf("the files to start from: %q", f)
 	}
