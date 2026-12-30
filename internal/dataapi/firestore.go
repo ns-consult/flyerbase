@@ -123,11 +123,15 @@ func (a *API) decideFirestoreGroup(ctx context.Context, p Principal, group, docP
 	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
 	op := firestore.Op{Path: docPath, Old: old, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old}
 	readTypes := map[string]map[string]string{}
+	var failed error
 	op.Read = func(path string) (map[string]any, error) {
 		if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
 			return docs[path], nil
 		}
 		dd, err := a.storedDoc(ctx, path)
+		if err != nil && failed == nil {
+			failed = fmt.Errorf("%w: read %s for the rules: %w", rules.ErrUnavailable, path, err)
+		}
 		readTypes[path] = dd.Types
 		return dd.New, err
 	}
@@ -138,6 +142,9 @@ func (a *API) decideFirestoreGroup(ctx context.Context, p Principal, group, docP
 	}
 	if err != nil {
 		return rules.Decision{}, err
+	}
+	if failed != nil {
+		return rules.Decision{}, failed
 	}
 	merged := maps.Clone(fctx)
 	maps.Copy(merged, rctx)

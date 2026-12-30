@@ -149,9 +149,13 @@ func (a *API) planFirestoreGroup(ctx context.Context, pl Planner, p Principal, g
 	if a.needsNoRule(p) {
 		return rulesFilter{}, nil
 	}
-	plans, err := a.Firestore.ListGroup(group, firestore.Op{UID: fsUID(p), Token: fsToken(p)})
+	op, readErr := a.listOp(ctx, p)
+	plans, err := a.Firestore.ListGroup(group, op)
 	if err != nil {
 		return rulesFilter{}, fmt.Errorf("%w: no rules cover collection group %s", ErrDenied, group)
+	}
+	if err := readErr(); err != nil {
+		return rulesFilter{}, err
 	}
 	var out rulesFilter
 	var parts []query.Pred
@@ -196,6 +200,7 @@ func (a *API) planFirestoreGroupType(ctx context.Context, pl Planner, p Principa
 	}
 	req := rules.PlanRequest{
 		Subject: a.withShapedToken(p).Ref(), Action: "list", ResourceType: gp.Type, Context: fctx,
+		Unknown: a.unknownLookups(ctx, gp.Type, fctx), Fitted: true,
 	}
 	out, err := planned(ctx, pl, req, "collection group "+group)
 	if err != nil || !p.Delegated() {

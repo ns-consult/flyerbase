@@ -359,10 +359,11 @@ func (m *Manifest) ListGroup(group string, op Op) ([]GroupPlan, error) {
 			ctx["matches"] = m.groupMatchKeys(group, nil)
 		}
 		listOp := op
-		listOp.Path, listOp.Old, listOp.Next = "", nil, nil
-		listOp.After, listOp.Read = nil, nil
+		listOp.Path, listOp.Old, listOp.Next, listOp.After = "", nil, nil, nil
+		listOp = listOp.withDoubles()
 		looks := map[string]any{}
 		vals := map[string]any{}
+		counts := map[string]any{}
 		for j := range m.Types {
 			if m.Types[j].Name != ti.Name {
 				continue
@@ -377,6 +378,12 @@ func (m *Manifest) ListGroup(group string, op Op) ([]GroupPlan, error) {
 		}
 		if len(looks) > 0 {
 			ctx["lookups"] = looks
+			if cs := m.lookupCounts(looks, params, listOp); len(cs) > 0 {
+				maps.Copy(counts, cs)
+			}
+		}
+		if len(counts) > 0 {
+			ctx["counts"] = counts
 		}
 		if len(vals) > 0 {
 			ctx["values"] = vals
