@@ -1,0 +1,25 @@
+# deploy/identity in two zones (docs/operations.md#a-lost-zone): two instances of
+# Keycloak, of its database and of the Auth API.
+#
+#   kubectl apply -k deploy/zones/identity
+#
+# or, with Argo CD, make this the path in deploy/argocd/identity.yaml. Knative takes the
+# spread only with a feature switched on, once for the cluster:
+#
+#   kubectl -n knative-serving patch configmap config-features --type merge \
+#     -p '{"data":{"kubernetes.podspec-topologyspreadconstraints":"enabled"}}'
+#
+# The two Keycloaks find each other through the database and talk on port 7800 of their
+# pods. A NetworkPolicy of yours has to allow that.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: identity
+
+resources:
+  - ../../identity
+  - disruption.yaml
+
+patches:
+  - path: keycloak-db.yaml
+  - path: keycloak.yaml
+  - path: auth-api.yaml

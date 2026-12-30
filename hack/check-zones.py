@@ -34,6 +34,12 @@ for d in docs:
         if d["spec"]["instances"] < 2 or (a.get("podAntiAffinityType"), a.get("topologyKey")) != ("required", ZONE):
             wrong.append(f"{name}: Postgres is not in two zones")
         several.append(name)
+    if d["apiVersion"].startswith("serving.knative.dev/") and d["kind"] == "Service":
+        # Knative makes a Deployment of it, whose pods have this label.
+        t = d["spec"]["template"]
+        least = int(t["metadata"]["annotations"]["autoscaling.knative.dev/min-scale"])
+        labels = {"serving.knative.dev/service": name}
+        d = {"kind": "Deployment", "spec": {"replicas": least, "template": {"metadata": {"labels": labels}, "spec": t["spec"]}}}
     if d["kind"] not in ("Deployment", "StatefulSet"):
         continue
     replicas = autoscaled.get(name, d["spec"].get("replicas", 1))

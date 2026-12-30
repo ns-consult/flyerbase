@@ -53,7 +53,8 @@ helm template nats nats --repo https://nats-io.github.io/k8s/helm/charts/ --vers
 helm template cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version "$CNPG_CHART_VERSION" -n cnpg-system \
   -f "$ROOT/deploy/zones/cnpg-values.yaml" >"$WORK/zones-cnpg.yaml"
 cat >"$WORK/zones-env.yaml" <<<"$ZONES"
-python3 -I "$ROOT/hack/check-zones.py" "$WORK/zones-env.yaml" "$WORK/zones-nats.yaml" "$WORK/zones-cnpg.yaml"
+kustomize build "$ROOT/deploy/zones/identity" >"$WORK/zones-identity.yaml"
+python3 -I "$ROOT/hack/check-zones.py" "$WORK"/zones-{env,nats,cnpg,identity}.yaml
 if render -f "$ROOT/hack/edge-values.yaml" -f "$CHART/values-zones.yaml" --set postgres.instances=1 >/dev/null 2>&1; then
   echo "one Postgres instance passed for several zones" >&2; exit 1
 fi

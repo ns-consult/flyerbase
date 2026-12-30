@@ -1,0 +1,18 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: keycloak-db
+spec:
+  instances: 2
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: topology.kubernetes.io/zone
+  # What Keycloak stores is in no log that could bring it back, unlike an
+  # environment's Postgres. So a commit waits for the standby, and goes on
+  # without one while there is none.
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred

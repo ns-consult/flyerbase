@@ -91,6 +91,7 @@ things, but nothing keeps them out of the same zone.
 | NATS | [`deploy/zones/nats-values.yaml`](../deploy/zones/nats-values.yaml) for the NATS chart, before anything is stored | One of three servers in each zone |
 | The Postgres operator | [`deploy/zones/cnpg-values.yaml`](../deploy/zones/cnpg-values.yaml) for its chart | Two, in different zones |
 | An environment | [`values-zones.yaml`](../deploy/charts/flyerbase-env/values-zones.yaml) and `auth.keysSecret` | Two copies of each service and of Postgres, in different zones |
+| The identity provider | [`deploy/zones/identity`](../deploy/zones/identity/kustomization.yaml) in place of `deploy/identity`, and one setting of Knative that it names | Two instances of Keycloak, of its database and of the Auth API, in different zones |
 
 This has a price: the nodes, and traffic between zones. A pod that finds no node in the zone
 it needs stays `Pending`, so each zone needs room. On a running environment, the first and
@@ -116,9 +117,9 @@ zone away yet.
 there. Losing another one stops writes. Services with one copy are away for about six minutes:
 the archiver, the console, the vector indexer, and the tool proxy, model gateway and sandbox
 unless you raise their `replicas`. A function that had its only instance in the zone starts
-anew with the next event or request. The [identity provider](../deploy/identity) of this
-repository is one instance with one database, so new sign-ins through it wait. Who is signed
-in stays so.
+anew with the next event or request. Sign-ins through Keycloak go on with the instance that is
+left, also those that began at the other one. With `deploy/identity` as it is, a single
+instance, new sign-ins wait. Who is signed in stays so.
 
 **What to do.**
 
