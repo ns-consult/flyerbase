@@ -129,6 +129,43 @@ func toRecord(shape resolved.RecordType, m map[string]any, refs *[]types.EntityU
 	return types.NewRecord(out), nil
 }
 
+// toRecordLoaded is toRecord for a document the engine looked up. The
+// stored value can be of another type than the rules expect: that field is
+// left out, so a rule that reads it fails closed instead of refusing the
+// request.
+func toRecordLoaded(shape resolved.RecordType, m map[string]any, refs *[]types.EntityUID) (types.Record, error) {
+	out := types.RecordMap{}
+	for name, attr := range shape {
+		v, ok := m[string(name)]
+		if !ok || v == nil {
+			if !attr.Optional {
+				return types.Record{}, fmt.Errorf("missing required attribute %q", name)
+			}
+			continue
+		}
+		cv, err := toValueLoaded(attr.Type, v, refs)
+		if err != nil {
+			if attr.Optional {
+				continue
+			}
+			return types.Record{}, fmt.Errorf("%s: %w", name, err)
+		}
+		out[name] = cv
+	}
+	return types.NewRecord(out), nil
+}
+
+func toValueLoaded(t resolved.IsType, v any, refs *[]types.EntityUID) (types.Value, error) {
+	if rec, ok := t.(resolved.RecordType); ok && !isNumber(rec) && !isParts(rec) {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("want object, got %T", v)
+		}
+		return toRecordLoaded(rec, m, refs)
+	}
+	return toValue(t, v, refs)
+}
+
 // toUID accepts "id", {"type": T, "id": "id"} or {"id": "id"}.
 func toUID(et types.EntityType, v any) (types.EntityUID, error) {
 	switch x := v.(type) {
@@ -157,6 +194,22 @@ func entityFromAttrs(s *resolved.Schema, uid types.EntityUID, attrs map[string]a
 		return types.Entity{}, fmt.Errorf("%w: unknown entity type %s", ErrBadInput, uid.Type)
 	}
 	rec, err := toRecord(def.Shape, attrs, refs)
+	if err != nil {
+		return types.Entity{}, fmt.Errorf("%w: %s: %w", ErrBadInput, uid, err)
+	}
+	*refs = append(*refs, parents...)
+	return types.Entity{UID: uid, Parents: types.NewEntityUIDSet(parents...), Attributes: rec}, nil
+}
+
+func entityFromLoaded(s *resolved.Schema, uid types.EntityUID, attrs map[string]any, parents []types.EntityUID, refs *[]types.EntityUID) (types.Entity, error) {
+	def, ok := s.Entities[uid.Type]
+	if !ok {
+		if _, isEnum := s.Enums[uid.Type]; isEnum {
+			return types.Entity{UID: uid}, nil
+		}
+		return types.Entity{}, fmt.Errorf("%w: unknown entity type %s", ErrBadInput, uid.Type)
+	}
+	rec, err := toRecordLoaded(def.Shape, attrs, refs)
 	if err != nil {
 		return types.Entity{}, fmt.Errorf("%w: %s: %w", ErrBadInput, uid, err)
 	}

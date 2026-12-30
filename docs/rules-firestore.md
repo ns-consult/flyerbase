@@ -91,6 +91,12 @@ and to Firestore a path never equals a text, so `==` is a no and `!=` a yes.
 Imports before this fix compared the text of the path, which could let
 somebody in whom Firestore refuses.
 
+**Import again if a rule looks at `keys()` or `size()` inside a map**, such
+as `request.resource.data.address.keys().hasOnly(['street', 'city'])` or
+`request.resource.data.address.street.size() <= 100`. Until this change the
+import dropped such a rule, so nobody could write there. A ruleset imported
+before this change still drops those rules until you import the file again.
+
 ## How Firestore maps to Cedar
 
 | Firestore | Cedar |
@@ -107,6 +113,7 @@ somebody in whom Firestore refuses.
 | `resource.id` | `context.params.__id__` |
 | `resource == null`, `resource != null` | `resource` is null on create and on get of a document that is not there (`resource has __keys__` is the stored document). A list only sees documents that are there. Looking into a null `resource` (`resource.data`, `resource.id`, fields, `in`, `keys()`, `size()`) is an error and a no, even under `!`; a true `\|\|` sibling still allows |
 | `data.keys().hasOnly([...])` | `[...].containsAll(resource.__next__.__keys__)` |
+| `address.keys()`, `address.street.size()`, `keys()` and `size()` of a map or a value at any depth of the stored or incoming document, of a claim, or of a document that `get()` reads, and `keys()` of such a whole document | `context.values.v0`: the enforcement point reads the raw value. `size()` is a text's length, counted as for a top-level field, or a list's or map's number of entries. A map's field whose value is `null` is still one of its keys. A missing field, a parent that isn't a map, `size()` of a number, a boolean or `null`, and `keys()` of anything but a map are a no, even under `!`; a true `\|\|` sibling still allows. The kind of a field is known only when the request comes, so another rule that uses the same field as a text, a list, a number or a map does not turn the request into an error |
 | `diff(resource.data).affectedKeys()`, `addedKeys()`, `removedKeys()`, `changedKeys()`, `unchangedKeys()` | `context.diff.affectedKeys` (and `addedKeys`, `removedKeys`, `changedKeys`, `unchangedKeys`): top-level fields partitioned by comparing the stored and proposed documents' actual values after merges and transforms (map key order is ignored, list order matters, `1` equals `1.0`, integers past `2^53` stay exact, and a timestamp differs from a plain text). Native Cedar rules and previously imported rulesets still receive the write's named fields in `context.updateMask` |
 | `get(/databases/$(database)/documents/users/$(uid)).data.role` | `context.lookups.r0.role` |
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
@@ -375,14 +382,15 @@ checking that a batch writes two documents together.
 
 These become false and are listed in the report:
 
-- `size()` of values other than document fields, documents, wildcards and
-  `trim()` (those read `__sizes__`, `__distinct__`, `context.counts` and
-  `context.paramSizes`, which the enforcement point fills in), such as a nested
-  list, a claim, a field that `getAfter()` reads, or, in a rule for `list`, one
-  that `get()` reads; string functions (`lower`, `split`; concatenation only to
-  compare with a part of the path); a `matches()` pattern that is not a literal,
-  or that is not valid RE2 (lookarounds, backreferences); `matches()` or
-  `trim()` of a range.
+- `size()` of values other than document fields, nested fields, claims,
+  documents, wildcards and `trim()` (those read `__sizes__`, `__distinct__`,
+  `context.counts`, `context.paramSizes` and `context.values`, which the
+  enforcement point fills in), such as a field that `getAfter()` reads, or, in
+  a rule for `list`, a top-level field that `get()` reads; `diff()` of a map
+  that is not the document itself; string functions (`lower`, `split`;
+  concatenation only to compare with a part of the path); a `matches()`
+  pattern that is not a literal, or that is not valid RE2 (lookarounds,
+  backreferences); `matches()` or `trim()` of a range.
 - Other uses of a range such as `x[1:3]`: a range of a list, a map, a
   range, a `get()` document or a `=**` wildcard; a bound that is computed, a
   fraction or no number; `in`, `is`, `size()`, `matches()`, `+` and `<` on a
@@ -411,3 +419,6 @@ A list query cannot read the stored document or the unknown document id, so
 a list query whose rules need `matches()` or `trim()` on the stored document
 (`resource.data`) or on `id` / `resource.id` is refused. List queries that
 only check claims, `request.auth.uid`, or parent path wildcards still work.
+A list whose rules look at `keys()` or `size()` inside a map of the stored
+document never shows a document that the rule keeps out: the plan may refuse
+the query rather than guess.

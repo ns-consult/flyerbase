@@ -211,8 +211,10 @@ type TypeInfo struct {
 // blanks at its ends; kind "trimSize" is the UTF-16 length of that trimmed
 // text; kind "match" is whether Parts[0] (trimmed first when Trim is set)
 // matches the whole of Pat; kinds "calc", "date" and "duration" are the number,
-// time and duration that Calc works out. A part that is missing or not a text
-// leaves the value out, so rules that read it fail closed.
+// time and duration that Calc works out; kind "size" is size() of Parts[0]
+// (a text, a list or a map); kind "keys" is the keys of the map in Parts[0].
+// A part that is missing or of the wrong kind leaves the value out, so rules
+// that read it fail closed.
 type ValueInfo struct {
 	Name  string       `json:"name"`
 	Kind  string       `json:"kind"`
@@ -230,8 +232,10 @@ func (v *ValueInfo) cedarType() string {
 		return numberType
 	case "match":
 		return "Bool"
-	case "trimSize":
+	case "trimSize", "size":
 		return "Long"
+	case "keys":
+		return "Set<String>"
 	case "date":
 		return "datetime"
 	case "duration":

@@ -316,9 +316,18 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 			if l == nil {
 				continue // missing: rules touching it fail closed
 			}
-			if err := add(uid, l.Attrs, l.Parents); err != nil {
+			if e.Parents != nil {
+				more, err := e.moreParents(ctx, uid)
+				if err != nil {
+					return nil, err
+				}
+				l.Parents = append(append([]types.EntityUID{}, l.Parents...), more...)
+			}
+			ent, err := entityFromLoaded(rs.Schema, uid, l.Attrs, l.Parents, &frontier)
+			if err != nil {
 				return nil, err
 			}
+			out[uid] = ent
 		}
 	}
 	return out, nil
