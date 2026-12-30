@@ -48,8 +48,8 @@ type Result struct {
 	Report   *firestore.Report
 }
 
-// StorageOnly reports a file that has firebase.storage and no cloud.firestore.
-func StorageOnly(f *firestore.File) bool {
+// Only reports a file that has firebase.storage and no cloud.firestore.
+func Only(f *firestore.File) bool {
 	var storage, docs bool
 	for _, s := range f.Services {
 		switch s.Name {

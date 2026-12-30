@@ -156,7 +156,7 @@ func rulesCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	var report *firestore.Report
 	var entities string
-	if storagerules.StorageOnly(parsed) {
+	if storagerules.Only(parsed) {
 		sres, err := storagerules.TranslateFile(parsed, storagerules.Options{Source: opts.Source, Workloads: opts.Workloads})
 		if err != nil {
 			return err
