@@ -547,11 +547,14 @@ second the name that it exports the function under. The program listens on
 | `onDocumentUpdated` | `document.v1.updated` |
 | `onDocumentDeleted` | `document.v1.deleted` and `document.v1.erased` |
 | `onDocumentWritten` | all four |
+| `onObjectFinalized` | `object.v1.finalized` |
+| `onObjectDeleted` | `object.v1.deleted` |
 | `onSchedule` | `schedule.v1.fired` |
 | `onCall` | calls of the Firebase client SDK |
 
 These are the ones of `firebase-functions/v2`. With any other export the program
-stops at the start and says why, as it does when it can't load the module.
+stops at the start and says why, as it does when it can't load the module. So it does
+with `onObjectArchived` and `onObjectMetadataUpdated`: Flyerbase has no such events.
 
 An event gets one of these answers:
 
@@ -602,6 +605,42 @@ What the function gets, and what it doesn't:
   with its [Firestore endpoint](../../docs/firestore-api.md), else to Firebase.
 - It can't make a [dry run](../../docs/functions.md#dry-run), since the code would
   do what it always does. Such a delivery gets a 400, and the function isn't called.
+
+### Run it when a file changes
+
+Functions made with `onObjectFinalized` and `onObjectDeleted` of
+`firebase-functions/v2/storage` run after an upload and a delete. This one gets the
+files in the folder `users` of the bucket `uploads`, also those further below:
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: make-thumbnail
+spec:
+  image: ghcr.io/acme/functions@sha256:...
+  args: ["dist/src/run-function-main.js", "/app", "makeThumbnail"]
+  trigger:
+    storage:
+      bucket: uploads
+      prefix: users
+```
+
+- The trigger says which files count. `event.bucket` and `event.data.bucket` are the name of
+  Flyerbase's bucket. A bucket in the function's options isn't compared with it, and the
+  function needs none.
+- A trigger for a bucket sends uploads and deletes. The function answers those of the other
+  kind with a 400: they don't start it and aren't sent again, but each is on the
+  [list of failed events](../../docs/functions.md#dead-letters).
+- `event.data` has `bucket`, `name`, `size` as a number, `contentType`, `md5Hash`,
+  `generation` and `timeCreated`. `generation` is Flyerbase's own, a text that isn't a number.
+  `timeCreated` is the time of the event if the event names no other. What Flyerbase doesn't
+  know, such as `metadata`, is missing.
+- The event brings no bytes. The function still reads the file itself, from wherever its own
+  code looks: with the Admin SDK that is Cloud Storage. To have it read the file from Flyerbase,
+  change that line to the [Storage API](../../docs/storage.md).
+- Name the bucket there, as in `getStorage().bucket(event.data.bucket)`. The app has a default
+  one only if `FIREBASE_CONFIG` names it.
 
 ### Call it from your app
 
