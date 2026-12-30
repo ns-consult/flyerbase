@@ -27,6 +27,8 @@ import (
 //	POST /v1/buckets/{bucket}/objects/{name...}           register an object copied into the store
 //	DELETE /v1/buckets/{bucket}/objects/{name...}         delete
 //	GET /v1/buckets/{bucket}/objects?folder=NAME          what is in a folder, in pages
+//
+// With FirebaseBuckets it also answers Firebase's own SDK (see firebase).
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /v1/buckets/{bucket}/objects/{name...}", a.put)
@@ -36,6 +38,9 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/buckets/{bucket}/objects", a.list)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
+	if len(a.FirebaseBuckets) > 0 {
+		mux.HandleFunc(firebasePrefix, a.firebase)
+	}
 	return otelhttp.NewHandler(mux, "storage")
 }
 

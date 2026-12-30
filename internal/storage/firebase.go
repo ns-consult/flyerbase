@@ -1,0 +1,273 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/subject"
+)
+
+// firebasePrefix is where Firebase's own SDK looks for files.
+const firebasePrefix = "/v0/b/"
+
+// errChanged says that an object isn't the one that was asked about any more.
+var errChanged = errors.New("the file changed meanwhile")
+
+// Opener is a store that can read a part of an object.
+type Opener interface {
+	// Open reads length bytes from start of the object that info is of, or
+	// returns errChanged if there is another one by now.
+	Open(ctx context.Context, key string, info Info, start, length int64) (io.ReadCloser, error)
+}
+
+// ParseFirebaseBuckets reads the -firebase-buckets flag: pairs such as
+// shop.appspot.com=uploads with commas between them.
+func ParseFirebaseBuckets(list string) (map[string]string, error) {
+	out := map[string]string{}
+	for pair := range strings.SplitSeq(list, ",") {
+		if pair = strings.TrimSpace(pair); pair == "" {
+			continue
+		}
+		sdk, bucket, ok := strings.Cut(pair, "=")
+		if !ok || sdk == "" || strings.ContainsAny(sdk, "/: ") {
+			return nil, fmt.Errorf("%q isn't a pair such as shop.appspot.com=uploads", pair)
+		}
+		if _, err := subject.Object("p", "e", bucket, "x"); err != nil {
+			return nil, fmt.Errorf("%q: %q can't be the name of a bucket", pair, bucket)
+		}
+		if _, twice := out[sdk]; twice {
+			return nil, fmt.Errorf("%q is there twice", sdk)
+		}
+		out[sdk] = bucket
+	}
+	return out, nil
+}
+
+// firebaseFile is a file's metadata as Firebase's SDK reads it.
+type firebaseFile struct {
+	Name           string `json:"name"`
+	Bucket         string `json:"bucket"`
+	Generation     string `json:"generation"`
+	Metageneration string `json:"metageneration"`
+	ContentType    string `json:"contentType"`
+	TimeCreated    string `json:"timeCreated,omitempty"`
+	Updated        string `json:"updated,omitempty"`
+	Size           string `json:"size"`
+	MD5Hash        string `json:"md5Hash,omitempty"`
+}
+
+// firebase answers Firebase's own SDK:
+//
+//	GET /v0/b/{SDK bucket}/o/{name}             the file's metadata
+//	GET /v0/b/{SDK bucket}/o/{name}?alt=media   the file, or the part of it that Range asks for
+//
+// The name is one part of the path, with %2F for its slashes.
+func (a *API) firebase(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	media := r.URL.Query().Get("alt") == "media"
+	if media {
+		// A file that is opened here must not run as a page of this host.
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "sandbox")
+	}
+	path := strings.Split(strings.TrimPrefix(r.URL.EscapedPath(), firebasePrefix), "/")
+	sdkBucket, err := url.PathUnescape(path[0])
+	bucket, ok := a.FirebaseBuckets[sdkBucket]
+	if err != nil || !ok || len(path) < 2 || len(path) > 3 || path[1] != "o" {
+		failFirebase(w, http.StatusNotFound, "Not found. The bucket isn't one of -firebase-buckets, or the file's name isn't one part of the path, with %2F for its slashes.")
+		return
+	}
+	if len(path) == 2 || r.Method != http.MethodGet && r.Method != http.MethodHead {
+		failFirebase(w, http.StatusBadRequest, "This is not supported yet. A file's metadata and its bytes can be read, but not changed, and files can't be listed, uploaded or deleted here.")
+		return
+	}
+	name, err := url.PathUnescape(path[2])
+	if err != nil {
+		failFirebase(w, http.StatusBadRequest, "The file's name isn't valid.")
+		return
+	}
+	p, err := a.Auth.Principal(asBearer(r))
+	if err != nil {
+		firebaseError(w, err)
+		return
+	}
+	info, err := a.mayRead(r.Context(), p, bucket, name)
+	if err != nil {
+		firebaseError(w, err)
+		return
+	}
+	if media {
+		a.firebaseMedia(w, r, p, bucket, name, info)
+		return
+	}
+	out := firebaseFile{
+		Name: name, Bucket: sdkBucket, ContentType: info.ContentType, MD5Hash: info.MD5Hash, Size: strconv.FormatInt(info.Size, 10),
+		Generation: info.Generation, Metageneration: "1", // metadata alone never changes
+	}
+	if out.Generation == "" { // copied into the store and not registered
+		out.Generation = strconv.FormatInt(info.Modified.UnixMicro(), 10)
+	}
+	if !info.Modified.IsZero() {
+		out.Updated = info.Modified.UTC().Format("2006-01-02T15:04:05.000Z")
+		out.TimeCreated = out.Updated
+	}
+	reply(w, http.StatusOK, out)
+}
+
+// asBearer is r with a token that came as Authorization: Firebase TOKEN, as the SDK
+// sends it, in the way that all other calls have it.
+func asBearer(r *http.Request) *http.Request {
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "Firebase") {
+		return r
+	}
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+token)
+	return r
+}
+
+// mayRead is what the store holds about a file that the caller may read.
+func (a *API) mayRead(ctx context.Context, p caller.Principal, bucket, name string) (Info, error) {
+	if _, err := a.check(bucket, name); err != nil {
+		return Info{}, err
+	}
+	store, ok := a.Blobs.(Registry)
+	if !ok {
+		return Info{}, errors.New("this store has no metadata")
+	}
+	info, err := store.Stat(ctx, key(bucket, name))
+	if errors.Is(err, ErrNotFound) {
+		// Answer as a denial would for callers who may not read it.
+		if _, derr := a.authorizeRead(ctx, p, bucket, false, name, 0, "application/octet-stream"); derr != nil {
+			return Info{}, derr
+		}
+		return Info{}, ErrNotFound
+	}
+	if err != nil {
+		return Info{}, fmt.Errorf("store: %w", err)
+	}
+	_, err = a.authorizeRead(ctx, p, bucket, false, name, info.Size, info.ContentType)
+	return info, err
+}
+
+func (a *API) firebaseMedia(w http.ResponseWriter, r *http.Request, p caller.Principal, bucket, name string, info Info) {
+	store, ok := a.Blobs.(Opener)
+	if !ok {
+		firebaseError(w, errors.New("this store can't read a part of a file"))
+		return
+	}
+	var (
+		body          io.ReadCloser
+		start, length int64
+		part          bool
+	)
+	for try := 0; ; try++ {
+		if start, length, part, ok = byteRange(r.Header, info.Size); !ok {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", info.Size))
+			failFirebase(w, http.StatusRequestedRangeNotSatisfiable, "The file has no bytes in this range.")
+			return
+		}
+		if r.Method == http.MethodHead {
+			break
+		}
+		var err error
+		if body, err = store.Open(r.Context(), key(bucket, name), info, start, length); err == nil {
+			defer func() { _ = body.Close() }()
+			break
+		}
+		// The rules decided about the file that was there. Another one is another question.
+		if (errors.Is(err, errChanged) || errors.Is(err, ErrNotFound)) && try < 3 {
+			if info, err = a.mayRead(r.Context(), p, bucket, name); err == nil {
+				continue
+			}
+		}
+		firebaseError(w, err)
+		return
+	}
+	ctype := info.ContentType
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	h := w.Header()
+	h.Set("Content-Type", ctype)
+	h.Set("Accept-Ranges", "bytes")
+	h.Set("Content-Length", strconv.FormatInt(length, 10))
+	status := http.StatusOK
+	if part {
+		h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, start+length-1, info.Size))
+		status = http.StatusPartialContent
+	}
+	w.WriteHeader(status)
+	if body != nil {
+		if _, err := io.CopyN(w, body, length); err != nil && r.Context().Err() == nil {
+			slog.Warn("a download broke off", "err", err)
+		}
+	}
+}
+
+// byteRange reads a Range header of one range. All others stand for the whole file,
+// and so does any range of an empty file: getBytes with a limit sends one. ok is false
+// if the file has no byte in the range.
+func byteRange(h http.Header, size int64) (start, length int64, part, ok bool) {
+	unit, spec, found := strings.Cut(h.Get("Range"), "=")
+	first, last, dash := strings.Cut(strings.TrimSpace(spec), "-")
+	// No answer has an ETag that If-Range could name.
+	if !found || !dash || !strings.EqualFold(unit, "bytes") || size == 0 || h.Get("If-Range") != "" || !digits(first) || !digits(last) || first+last == "" {
+		return 0, size, false, true
+	}
+	// A number that is too large comes back as the largest one.
+	from, _ := strconv.ParseInt(first, 10, 64)
+	to, _ := strconv.ParseInt(last, 10, 64)
+	switch {
+	case first == "":
+		if to == 0 {
+			return 0, 0, false, false
+		}
+		from, to = max(size-to, 0), size-1
+	case last == "":
+		to = size - 1
+	case to < from:
+		return 0, size, false, true
+	}
+	if from >= size {
+		return 0, 0, false, false
+	}
+	return from, min(to, size-1) - from + 1, true, true
+}
+
+func digits(s string) bool { return strings.Trim(s, "0123456789") == "" }
+
+// firebaseError answers with err. The messages are fixed, since those of err can name
+// the bucket behind the SDK's.
+func firebaseError(w http.ResponseWriter, err error) {
+	status := Status(err)
+	msg := "Internal error."
+	switch status {
+	case http.StatusBadRequest:
+		msg = "The file's name or the token's claims aren't valid."
+	case http.StatusUnauthorized:
+		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		msg = "The token isn't valid."
+	case http.StatusForbidden:
+		msg = "Permission denied by the rules."
+	case http.StatusNotFound:
+		msg = "Not found. There is no file with this name."
+	case http.StatusServiceUnavailable:
+		msg = "The rules can't decide right now. Try again."
+	default:
+		slog.Error("storage request failed", "err", err)
+	}
+	failFirebase(w, status, msg)
+}
+
+func failFirebase(w http.ResponseWriter, status int, msg string) {
+	reply(w, status, map[string]any{"error": map[string]any{"code": status, "message": msg}})
+}

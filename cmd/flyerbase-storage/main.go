@@ -61,6 +61,7 @@ func run() error {
 	pathList := flag.String("paths", "", "comma-separated paths that name parts of a file's path for the rules, e.g. /tenants/{tenantId}/{rest=**}")
 	listTime := flag.Duration("list-time", 5*time.Second, "how long a listing looks for files that the caller may read before it ends its page early (0 is no limit)")
 	corsList := flag.String("cors-origins", "", cors.Usage)
+	firebaseBuckets := flag.String("firebase-buckets", "", "comma-separated pairs of the bucket that Firebase's own SDK asks for and the one that it gets, e.g. shop.appspot.com=uploads (docs/storage.md); empty leaves that SDK out")
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
@@ -73,6 +74,10 @@ func run() error {
 	corsOrigins, err := cors.Parse(*corsList)
 	if err != nil {
 		return err
+	}
+	sdkBuckets, err := storage.ParseFirebaseBuckets(*firebaseBuckets)
+	if err != nil {
+		return fmt.Errorf("-firebase-buckets: %w", err)
 	}
 	if err := firebase.Check(*issuer); err != nil {
 		return err
@@ -144,6 +149,11 @@ func run() error {
 		Origins: corsOrigins,
 		Methods: []string{"GET", "PUT", "POST", "DELETE"},
 		Headers: []string{"Authorization", "Content-Type", authn.AppCheckHeader},
+	}
+	if len(sdkBuckets) > 0 {
+		api.FirebaseBuckets = sdkBuckets
+		pages.Methods = append(pages.Methods, "PATCH") // so that a page can read why it is refused
+		pages.Headers = append(pages.Headers, "Range", "X-Firebase-Storage-Version", "X-Firebase-GMPID")
 	}
 	srv := &http.Server{Addr: *addr, Handler: pages.Handler(telemetry.WithMetrics(api.Handler())), ReadHeaderTimeout: 5 * time.Second}
 	slog.Info("listening", "addr", *addr, "bucket", *s3Bucket)
