@@ -92,7 +92,7 @@ func (c *Client) EvaluateAll(ctx context.Context, rs []Request) ([]Decision, err
 func toWire(r Request) authzenRequest {
 	return authzenRequest{
 		Subject: r.Subject, Action: struct{ Name string }{r.Action},
-		Resource: r.Resource, Context: r.Context, Entities: r.Entities,
+		Resource: r.Resource, Context: r.Context, Entities: r.Entities, At: r.At,
 	}
 }
 
