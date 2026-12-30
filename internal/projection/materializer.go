@@ -433,6 +433,17 @@ func upsertSQL(gen int) string {
 
 // apply writes a batch and the applied sequence in one transaction.
 func (m *Materializer) apply(ctx context.Context, b *batch, last uint64) error {
+	for {
+		err := m.write(ctx, b, last)
+		if again, derr := m.Store.dropTooLong(ctx, m.Gen, err); derr != nil {
+			return errors.Join(err, derr)
+		} else if !again {
+			return err
+		}
+	}
+}
+
+func (m *Materializer) write(ctx context.Context, b *batch, last uint64) error {
 	var db interface {
 		Begin(ctx context.Context) (pgx.Tx, error)
 	} = m.Store.Pool

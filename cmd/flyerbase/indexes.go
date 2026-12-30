@@ -54,9 +54,12 @@ func indexesCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	have, err := query.ParseIndexes(f)
+	conf, err := query.ParseIndexConfig(f)
 	if err != nil {
 		return fmt.Errorf("%s: %w", *file, err)
+	}
+	for _, w := range conf.Warnings {
+		fmt.Fprintf(os.Stderr, "%s: ignored: %s\n", *file, w)
 	}
 	if name := fs.Arg(0); name != "-" {
 		q, err := os.Open(name)
@@ -81,7 +84,7 @@ func indexesCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		fillValues(q.Where)
 		out[i] = servedQuery{Query: raw, Served: true}
-		switch err := query.CheckIndexes(q, have); {
+		switch err := query.CheckIndexes(q, conf.Indexes); {
 		case errors.Is(err, query.ErrNeedsIndex):
 			out[i].Served, out[i].Why = false, err.Error()
 			missing++

@@ -214,3 +214,84 @@ func TestCheckEntries(t *testing.T) {
 		}
 	}
 }
+
+// fieldOverrides leave single fields out of the automatic indexes, and what has no
+// effect here is named.
+func TestFieldOverrides(t *testing.T) {
+	c, err := ParseIndexConfig(strings.NewReader(`{"indexes": [], "fieldOverrides": [
+	  {"collectionGroup": "logs", "fieldPath": "body", "indexes": []},
+	  {"collectionGroup": "logs", "fieldPath": "at", "ttl": true, "indexes": [
+	    {"order": "DESCENDING", "queryScope": "COLLECTION"}, {"arrayConfig": "CONTAINS", "queryScope": "COLLECTION"}]},
+	  {"collectionGroup": "logs", "fieldPath": "meta.id", "indexes": [{"order": "ASCENDING", "queryScope": "COLLECTION_GROUP"}]},
+	  {"collectionGroup": "raw", "fieldPath": "*", "indexes": []},
+	  {"collectionGroup": "raw", "fieldPath": "kept", "indexes": [{"order": "ASCENDING"}, {"vectorConfig": {"dimension": 3}}, {"order": "SIDEWAYS"}]},
+	  {"collectionGroup": "a b", "fieldPath": "x", "indexes": []}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		group, field        string
+		collection, inGroup bool // left out
+	}{
+		{"logs", "body", true, true},
+		{"logs", "at", false, true},
+		{"logs", "meta.id", true, false},
+		{"logs", "other", false, false},
+		{"raw", "any", true, true},
+		{"raw", "kept", false, true},
+		{"notes", "body", false, false},
+	} {
+		ix := Index{Group: x.group, Fields: []Order{{Field: x.field}}}
+		if got := c.Exempt(ix); got != x.collection {
+			t.Errorf("%s: %v", ix, got)
+		}
+		ix.GroupScope = true
+		if got := c.Exempt(ix); got != x.inGroup {
+			t.Errorf("%s: %v", ix, got)
+		}
+	}
+	got := strings.Join(c.Warnings, "\n")
+	for _, want := range []string{"of at in logs: ttl", "of kept in raw: a vector index", `of kept in raw: order "SIDEWAYS"`, "of x in a b: not a"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no warning %q in\n%s", want, got)
+		}
+	}
+	if len(c.Warnings) != 4 {
+		t.Errorf("warnings:\n%s", got)
+	}
+	if none, err := ParseIndexConfig(strings.NewReader(`{"indexes": []}`)); err != nil || none.Exempt(Index{Group: "a", Fields: []Order{{Field: "b"}}}) {
+		t.Errorf("without overrides: %v", err)
+	}
+}
+
+func TestSingleFieldIndexesOfQueries(t *testing.T) {
+	eq := Filter{Field: "a", Op: "==", Value: 1}
+	over := Filter{Field: "n", Op: ">", Value: 1}
+	for _, c := range []struct {
+		q    Query
+		want string
+	}{
+		{Query{Collection: "c"}, ""},
+		{Query{Collection: "c", Where: []Filter{eq}}, ""},
+		{Query{Collection: "c", Where: []Filter{eq, over}}, ""},
+		{Query{Collection: "c", OrderBy: []Order{{Field: "n"}, {Field: "m"}}}, ""},
+		{Query{Collection: "c", OrderBy: []Order{{Field: DocumentID}}}, ""},
+		{Query{Collection: "x/y/c", Where: []Filter{over}}, "c (n ASCENDING)"},
+		{Query{Collection: "c", OrderBy: []Order{{Field: "n", Direction: "desc"}}}, "c (n ASCENDING)"},
+		{Query{CollectionGroup: "c", OrderBy: []Order{{Field: "n"}}}, "c (n ASCENDING) COLLECTION_GROUP"},
+		{Query{Collection: "c", OrderBy: []Order{{Field: "n"}}, Where: []Filter{{Field: "tags", Op: "array-contains", Value: "x"}}}, "c (n ASCENDING)"},
+	} {
+		n, err := c.q.Normalize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, ix := range SingleFieldIndexes(n) {
+			got += ix.String()
+		}
+		if got != c.want {
+			t.Errorf("%+v: %q, want %q", c.q, got, c.want)
+		}
+	}
+}
