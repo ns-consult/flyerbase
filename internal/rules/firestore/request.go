@@ -95,19 +95,15 @@ func moreSpecific(a, b Template) bool {
 }
 
 // usesMatches tells whether rules can ask which match statements cover a document
-// (context.matches): a recursive one covers a type in part, and a match whose
-// template is not the type's own is held to the matches that cover the document.
+// (context.matches). The import writes that into the manifest. Manifests from
+// before it only did so when a match was recursive.
 func (m *Manifest) usesMatches() bool {
-	for i, s := range m.Matches {
-		tm := ParseTemplate(s)
-		if tm.hasRecursive() {
+	if m.UsesMatches {
+		return true
+	}
+	for _, s := range m.Matches {
+		if ParseTemplate(s).hasRecursive() {
 			return true
-		}
-		for _, o := range m.Matches[i+1:] {
-			ot := ParseTemplate(o)
-			if tm.key() != ot.key() && (overlaps(tm, ot) || typeName(tm) == typeName(ot)) {
-				return true
-			}
 		}
 	}
 	return false
