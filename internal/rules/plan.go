@@ -2,6 +2,7 @@ package rules
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,6 +34,47 @@ type PlanRequest struct {
 	// than the schema's, as an imported ruleset wants it. Else such a
 	// document is an error.
 	Fitted bool `json:"fitted,omitempty"`
+}
+
+// UnmarshalJSON takes unknown as names or as the values the planner used
+// before, so a caller that still sends {"name":"lookups.r0"} is understood.
+func (r *PlanRequest) UnmarshalJSON(b []byte) error {
+	type plain PlanRequest
+	var raw struct {
+		plain
+		Unknown json.RawMessage `json:"unknown,omitempty"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*r = PlanRequest(raw.plain)
+	if len(raw.Unknown) == 0 || string(raw.Unknown) == "null" {
+		return nil
+	}
+	var names []string
+	if err := json.Unmarshal(raw.Unknown, &names); err == nil {
+		r.Unknown = names
+		return nil
+	}
+	var vals []Unknown
+	if err := json.Unmarshal(raw.Unknown, &vals); err != nil {
+		return err
+	}
+	r.Unknown = make([]string, len(vals))
+	fields := map[string]any{}
+	for i, u := range vals {
+		r.Unknown[i] = u.Name
+		if u.Field != "" {
+			fields[u.Name] = u.Field
+		}
+	}
+	if len(fields) > 0 {
+		if r.Context == nil {
+			r.Context = map[string]any{}
+		}
+		r.Context["unknownFields"] = fields
+	}
+	return nil
 }
 
 // PlanOutcome is the overall answer of a plan.
