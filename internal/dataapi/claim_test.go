@@ -411,8 +411,8 @@ func TestClaimDemo(t *testing.T) {
 	if s6 != http.StatusOK {
 		t.Fatalf("number != string = %d, want 200", s6)
 	}
-	if s7 != http.StatusForbidden {
-		t.Fatalf("map with in = %d, want 403", s7)
+	if s7 != http.StatusOK {
+		t.Fatalf("map with in = %d, want 200", s7)
 	}
 	if s8 != http.StatusOK {
 		t.Fatalf("owner query with numeric permissions = %d %s, want 200", s8, qBody)
@@ -655,9 +655,9 @@ func TestClaimMixedListAndNonList(t *testing.T) {
 		{"number", map[string]any{"tags": 7}, false, false, false, false, false, false, false, false, false, false, false},
 		{"bool", map[string]any{"tags": true}, false, false, false, false, false, false, false, false, false, false, false},
 		{"null", map[string]any{"tags": nil}, false, false, false, false, false, false, false, false, false, false, false},
-		// Maps: must fail closed for both in and !in (nobody gets more than Firestore).
-		{"map_with_key", map[string]any{"tags": map[string]any{a: 1}}, false, false, false, false, false, false, false, false, false, false, false},
-		{"map_other_key", map[string]any{"tags": map[string]any{c: 1}}, false, false, false, false, false, false, false, false, false, false, false},
+		// Maps: `in` checks map keys as in Firestore; list-only methods still fail closed.
+		{"map_with_key", map[string]any{"tags": map[string]any{a: 1}}, true, false, false, false, false, false, false, false, false, false, false},
+		{"map_other_key", map[string]any{"tags": map[string]any{c: 1}}, false, true, false, false, false, false, false, false, false, false, false},
 		{"missing", map[string]any{}, false, false, false, false, false, false, false, false, false, false, false},
 	}
 
@@ -835,11 +835,11 @@ func TestClaimQuery(t *testing.T) {
 		return paths
 	}
 
-	// Owner gets own doc even with wrong-form permissions (number, text, map, null, bool, missing).
+	// Owner gets own doc even with non-matching permissions (number, text, map without perm, null, bool).
 	for name, val := range map[string]any{
 		"number": 7,
 		"text":   perm,
-		"map":    map[string]any{perm: 1},
+		"map":    map[string]any{"other": 1},
 		"null":   nil,
 		"bool":   true,
 	} {
@@ -853,10 +853,15 @@ func TestClaimQuery(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("orders mixed list: got %v, want 2 docs", got)
 	}
-	// Map claim {perm: 1} must NOT grant bob access to alice's order.
+	// Map claim {perm: 1} finds perm among map keys and grants bob access to both orders.
 	got = queryPaths("orders map claim", bob, map[string]any{"permissions": map[string]any{perm: 1}}, "orders", http.StatusOK)
+	if len(got) != 2 {
+		t.Fatalf("orders map claim: got %v, want 2 docs", got)
+	}
+	// Map claim without perm only lets bob see his own order.
+	got = queryPaths("orders map claim other key", bob, map[string]any{"permissions": map[string]any{"other": 1}}, "orders", http.StatusOK)
 	if len(got) != 1 || got[0] != "orders/o2" {
-		t.Fatalf("orders map claim: got %v, want [orders/o2]", got)
+		t.Fatalf("orders map claim other key: got %v, want [orders/o2]", got)
 	}
 
 	// role != blocked: number allowed, blocked refused, missing refused.
