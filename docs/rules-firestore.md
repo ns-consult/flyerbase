@@ -478,7 +478,8 @@ These become false and are listed in the report:
 - `get()` with a map that has something in it as the default, or with a name
   that is known only when the request comes in a list of names or after a `{}`
   default.
-- `service firebase.storage` (Storage rules are a separate ruleset).
+- `service firebase.storage` in the same file. The report names it as skipped: put it
+  in a file of its own and [import that](rules-storage.md) for the Storage API.
 
 Firestore rejects a query unless the rules hold for every document it could
 return. Flyerbase turns list rules into query filters instead
