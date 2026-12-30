@@ -5,7 +5,9 @@
 A release is a tag. Its images, chart, manifests and command line tool have the same
 version and belong together. To publish one:
 
-1. Pick a commit of `main` whose checks have passed.
+1. Pick a commit of `main` whose checks have passed, and whose
+   [CHANGELOG.md](../CHANGELOG.md) has a section for the version. A prerelease uses the
+   section of the version it leads to.
 2. Tag it and push the tag. A version with a suffix, `v0.1.0-rc.1`, is a prerelease.
 
    ```sh
@@ -13,9 +15,12 @@ version and belong together. To publish one:
    ```
 
 3. The [`release`](../.github/workflows/release.yml) workflow refuses a commit that
-   isn't on `main` or failed a check. It pushes the images and the chart, signs them,
+   isn't on `main`, failed a check or has no such section. It upgrades an install of the
+   release before to this one ([upgrade test](dev.md#upgrade-test); before the first
+   release, of `main` a week ago) and publishes nothing if that fails. Then it pushes
+   the images and the chart, signs them,
    and drafts the [GitHub release](https://github.com/ns-consult/flyerbase/releases).
-4. Read the draft's notes, say what an operator must do by hand, and publish it.
+4. Read the draft, whose notes are the changelog's section, and publish it.
 
 What it publishes:
 
