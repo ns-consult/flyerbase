@@ -679,6 +679,8 @@ Firebase uid keep working:
 - A Firebase token whose `firebase.sign_in_provider` is `anonymous` creates an
   anonymous user. When a later token for the same `sub` is not anonymous (the
   user linked a provider in Firebase), the user is marked upgraded.
+- A token of somebody in an Identity Platform tenant is refused with 401, with or
+  without `preserveSubject`: a tenant's people aren't the project's own.
 - Other upstreams are unchanged: their first sign-in mints a new uid.
 
 ### Calling services with Firebase ID tokens

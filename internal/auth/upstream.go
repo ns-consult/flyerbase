@@ -57,6 +57,9 @@ type UpstreamClaims struct {
 // FirebaseClaims is the firebase claim of a Firebase Auth ID token.
 type FirebaseClaims struct {
 	SignInProvider string `json:"sign_in_provider,omitempty"`
+	// Tenant is there, whatever it holds, on a token of somebody in an Identity
+	// Platform tenant.
+	Tenant json.RawMessage `json:"tenant,omitempty"`
 }
 
 // Anonymous reports a Firebase anonymous sign-in.
@@ -124,6 +127,11 @@ func (v *Verifier) Verify(ctx context.Context, raw, kind string) (*Upstream, *Up
 	}
 	if c.Subject == "" {
 		return nil, nil, ErrInvalidToken
+	}
+	// A tenant's people are others than the project's own, though a uid can be in
+	// both. Links and uids here are of the project's own.
+	if c.Firebase != nil && c.Firebase.Tenant != nil {
+		return nil, nil, fmt.Errorf("%w: people of a Firebase tenant can't sign in here", ErrInvalidToken)
 	}
 	return up, &c, nil
 }
