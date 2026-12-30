@@ -20,6 +20,11 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+    {{- if .Values.hosting.deployApi }}
+    - name: deploy
+      port: 8081
+      targetPort: deploy
+    {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -60,6 +65,11 @@ spec:
             - -s3-endpoint={{ .Values.hosting.s3.endpoint | default .Values.storage.s3.endpoint }}
             - -s3-region={{ .Values.hosting.s3.region | default .Values.storage.s3.region }}
             - -s3-bucket={{ required "hosting.bucket or storage.bucket is required" (.Values.hosting.bucket | default .Values.storage.bucket) }}
+            {{- if .Values.hosting.deployApi }}
+            {{- if .Values.auth.trustPayloadHeader }}{{ fail "hosting.deployApi verifies tokens, so it needs auth.issuer and not auth.trustPayloadHeader" }}{{ end }}
+            - -deploy-addr=:8081
+            {{- include "fb.authArgs" . | trim | nindent 12 }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ .Values.hosting.s3.credentialsSecret | default .Values.storage.s3.credentialsSecret }}
@@ -71,6 +81,13 @@ spec:
               containerPort: 8080
             - name: admin
               containerPort: 9090
+            {{- if .Values.hosting.deployApi }}
+            - name: deploy
+              containerPort: 8081
+          volumeMounts:
+            - name: uploads
+              mountPath: /tmp
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /healthz
@@ -78,4 +95,12 @@ spec:
           resources:
             {{- toYaml .Values.resources | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
+      {{- if .Values.hosting.deployApi }}
+      volumes:
+        # Files on their way to the bucket, until their content is checked: at
+        # most 16 of 32 MiB at a time.
+        - name: uploads
+          emptyDir:
+            sizeLimit: 1Gi
+      {{- end }}
 {{- end }}

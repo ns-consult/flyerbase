@@ -17,6 +17,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/deploytoken"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/hosting"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
@@ -48,6 +50,10 @@ func run() error {
 	s3Endpoint := flag.String("s3-endpoint", "http://seaweedfs-s3:8333", "S3-compatible endpoint")
 	s3Bucket := flag.String("s3-bucket", "", "physical bucket (default fb-{project}-{env})")
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
+	deployAddr := flag.String("deploy-addr", "", "listen address for the deploy API, e.g. :8081 (default none); needs -issuer")
+	issuer := flag.String("issuer", "", "issuer of deploy tokens (the Auth API's -issuer)")
+	audience := flag.String("audience", "", "audience of the environment's other tokens (default fb-{project}-{env})")
+	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
 	flag.Parse()
 
 	targets, err := parseHosts(*hosts)
@@ -59,6 +65,12 @@ func run() error {
 	}
 	if *functionURL != "" && !strings.Contains(*functionURL, "{name}") {
 		return errors.New("-function-url must contain {name}")
+	}
+	if *deployAddr != "" && *issuer == "" {
+		return errors.New("-deploy-addr needs -issuer")
+	}
+	if *audience == "" {
+		*audience = fmt.Sprintf("fb-%s-%s", *project, *env)
 	}
 	if *s3Bucket == "" {
 		*s3Bucket = fmt.Sprintf("fb-%s-%s", *project, *env)
@@ -122,7 +134,11 @@ func run() error {
 		{Addr: *addr, Handler: srv, ReadHeaderTimeout: 5 * time.Second},
 		{Addr: *adminAddr, Handler: admin, ReadHeaderTimeout: 5 * time.Second},
 	}
-	slog.Info("listening", "sites", *addr, "admin", *adminAddr, "hosts", len(targets), "preview", *previewDomain)
+	if *deployAddr != "" {
+		api := &hosting.DeployAPI{Env: he, Verifier: &authn.Verifier{Issuer: *issuer, Audience: deploytoken.Audience(*audience), JWKSURL: *jwksURL}}
+		servers = append(servers, &http.Server{Addr: *deployAddr, Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second})
+	}
+	slog.Info("listening", "sites", *addr, "admin", *adminAddr, "deploy", *deployAddr, "hosts", len(targets), "preview", *previewDomain)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.ServeAll(told, grace, servers...)
 }

@@ -203,6 +203,36 @@ spec:
     retryOn:
       triggers: [connect-failure, refused-stream]
 ---
+# Deploys: one request for each new file, of up to 32 MiB. The command waits and
+# goes on when it meets the limit.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: deploy-limits
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: deploy
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - clientSelectors: # each address
+            - sourceCIDR: {type: Distinct, value: 0.0.0.0/0}
+          limit: {requests: 100, unit: Second}
+        - clientSelectors: # all IPv6 addresses together
+            - sourceCIDR: {value: 0.0.0.0/0, invert: true}
+          limit: {requests: 100, unit: Second}
+        - limit: {requests: 200, unit: Second} # everyone
+  timeout:
+    http:
+      requestTimeout: 5m
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers: [connect-failure, refused-stream]
+---
 # Firestore gRPC: unary calls like the data route, and Listen and Write
 # streams that stay open, so no request timeout; the SDKs reconnect after an
 # idle close. Retries only when the request never reached a replica, as

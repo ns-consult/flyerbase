@@ -105,6 +105,7 @@ spec:
 {{- /* Only routes to services that this release runs. */}}
 {{- $on := dict "data" true "auth" .Values.auth.deploy "realtime" .Values.realtime.enabled "config" .Values.config.enabled
   "messaging" .Values.messaging.enabled "storage" .Values.storage.enabled "hosting" .Values.hosting.enabled
+  "deploy" (and .Values.hosting.enabled .Values.hosting.deployApi)
   "firestore" .Values.firestore.enabled "firestore-web" .Values.firestore.enabled "functions" true }}
 {{- range $route, $_ := $e.limits }}
 {{- if not (hasKey $on $route) }}{{ fail (printf "edge.limits.%s: there is no such route" $route) }}{{ end }}
