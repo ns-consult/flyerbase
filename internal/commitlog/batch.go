@@ -68,6 +68,11 @@ type Read struct {
 // The writes get consecutive sequences after the read checks; AppendBatch
 // returns them in order.
 func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, reads []Read) ([]uint64, error) {
+	return l.appendBatch(ctx, batchID, writes, reads, nil)
+}
+
+// appendBatch is AppendBatch, and AppendBatchAt if end is set.
+func (l *Log) appendBatch(ctx context.Context, batchID string, writes []Write, reads []Read, end *uint64) ([]uint64, error) {
 	if len(writes) == 0 || len(writes) > MaxBatch {
 		return nil, fmt.Errorf("%w: %d writes, want 1 to %d", ErrBatch, len(writes), MaxBatch)
 	}
@@ -80,6 +85,9 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 	msgs, err := l.batchMsgs(batchID, writes, reads)
 	if err != nil {
 		return nil, err
+	}
+	if end != nil {
+		msgs[0].Header.Set(jetstream.ExpectedLastSeqHeader, strconv.FormatUint(*end, 10))
 	}
 
 	timeout, retries := l.Timeout, l.Retries
@@ -157,6 +165,9 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 				continue
 			}
 			if isWrongSeq(err) {
+				if end != nil && movedPast(apiErr, *end) {
+					return nil, ErrMoved
+				}
 				return nil, fmt.Errorf("%w: %s", ErrConflict, apiErr.Description)
 			}
 			if isFull(err) {

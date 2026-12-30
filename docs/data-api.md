@@ -22,7 +22,7 @@ listeners use the [realtime gateway](realtime.md), not this API.
 | `DELETE` | `/v1/documents/{path}` | Delete. |
 | `POST` | `/v1/query` | Structured query over one collection; see [Queries](#queries). |
 | `POST` | `/v1/batch` | Up to 500 writes, all or none; see [Batches and transactions](#batches-and-transactions). |
-| `POST` | `/v1/transactions/commit` | Writes plus the versions of the documents they were based on. |
+| `POST` | `/v1/transactions/commit` | Writes plus the versions of the documents, and the queries, that they were based on. |
 
 Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 `If-Match: <version>` to write only if the document is still at that version.
@@ -689,12 +689,47 @@ order.
   write yet and lose again, which used up the web SDK's five attempts under
   contention. Read checks stay in the log as a record of what each transaction
   relied on; the projection, listeners and archive replay skip them. `/v1/batch`
-  rejects `reads`.
+  rejects `reads` and `queries`.
+- **Queries in transactions.** Reads name documents, so they can't speak for
+  what a query did *not* return: that no hold exists for an order, or that these
+  three are all of them. For that, `/v1/transactions/commit` takes `queries`. Each
+  is the query as it was asked, or the query of an aggregation, with `readAt` (on a
+  sharded database `positions`) from its result:
+
+  ```json
+  {
+    "queries": [{"collection": "holds", "where": [{"field": "orderId", "op": "==", "value": "o1"}], "limit": 50, "readAt": 812}],
+    "writes": [{"op": "update", "path": "orders/o1", "data": {"state": "released"}}]
+  }
+  ```
+
+  The commit is a 409 if a write since `readAt` created, changed or removed a
+  document that matches the query, whoever made it. The reply names the document
+  and its version: run the transaction again, and read the query with that as
+  `minVersion`. Writes that don't match, in the same collection or in others, don't
+  disturb it. Of a result that its `limit` cut short, give the `nextCursor` as
+  `until`: what sorts after it then doesn't count either. An aggregation is refused
+  for any change to what it counted or summed, even if the numbers stay the same.
+  A write to a document that the rules don't let the caller list goes unnoticed, as
+  the query didn't show it. Rules that look up other documents are asked as of the
+  commit.
+
+  Nothing is locked. The commit reads the log from `readAt` on for documents of the
+  query's collection, and then appends its batch with the condition that the log
+  still ends there (`Nats-Expected-Last-Sequence`). If any other write came first,
+  it looks at that one too and tries again, up to 200 times. So a transaction with
+  queries takes longer on a busy database: beside 1,400 other writes a second, on
+  one machine with a single NATS server, the slowest of 50 took 0.17 seconds. It
+  looks at up to 2,000 writes to the collections queried, and is a 409 after that. A
+  query of a collection group looks at every write to the database. There are at
+  most 100 queries. Commit within the time that [compaction](archive.md#compaction)
+  keeps full history for, a week by default, as older writes may be gone. On a sharded database, a transaction with writes can only query
+  below the top-level document that it writes to, as with its reads.
 - **Read-only transactions.** Reads come from the projection, which can lag the
   log, so a decision made from reads alone may rest on an old state. Commit the
   reads with no writes to check them: the server compares each read with the
   document's latest version in the log, applying the `get` rule, and returns
-  409 if one has moved. Nothing is written. Each read is checked in turn, and
+  409 if one has moved. `queries` are checked too, on all shards. Nothing is written. Each read is checked in turn, and
   since versions only grow, passing every check means all of them were current
   at the first one. The web SDK's `Transaction.check()` sends this.
 
