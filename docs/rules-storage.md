@@ -85,10 +85,17 @@ A rule can limit what is uploaded, and look at the file that is there:
 ```text
 rules_version = '2';
 service firebase.storage {
+  function isSmallPicture(file) {
+    return file.size < 5000000 && file.contentType in ['image/png', 'image/jpeg'];
+  }
   match /b/{bucket}/o {
     match /pictures/{file} {
       allow get: if resource.contentType != 'image/svg+xml';
-      allow create: if resource == null && request.resource.size < 5000000;
+      allow create: if resource == null && isSmallPicture(request.resource);
+    }
+    match /notes/{file} {
+      allow write: if request.resource == null
+                   || request.resource.size < 10000 && request.resource.contentType == 'text/plain';
     }
   }
 }
@@ -126,11 +133,13 @@ service firebase.storage {
   left out, since the rule would let in more then.
 - `null` has no size, type or name: to ask for one is an error too. So `allow write: if request.resource.size < 10`
   refuses each delete, since nothing comes in with it. `request.resource == null || request.resource.size < 10` allows it.
-- For an upload in place of a file, `resource` is the old file and `request.resource` the new one.
-- A copy or move is a `get` of the source, and a `create` with the source's size and type under the new name.
-  A file that was copied into the store is `null` as `resource` until it is registered.
-- For a listing both are `null`, as on Firebase.
-- Other fields of a file, such as `md5Hash`, `metadata` and `timeCreated`, aren't translated.
+- For an upload in place of a file, `resource` is the old file and `request.resource` the new one. If somebody else takes
+  a free name meanwhile, the rules are asked again, with that file.
+- A copy or move is a `get` of the source, and a `create` with the source's size and type under the new name. A move is a
+  `delete` of the source too. A file that was copied into the store is `null` as `resource` until it is registered.
+- For a listing both are `null`, as on Firebase. So `allow read: if resource.size < 10` lists nothing.
+- Other fields of a file, such as `md5Hash`, `metadata` and `timeCreated`, aren't translated, also where an argument or a
+  `let` is the file. Neither is `request.method`.
 - In a listing, the file's own name isn't known, as on Firebase: a condition that needs what `{file}` or `{rest=**}`
   at the end of the path stands for is a no for `list`. The names of the folders are there.
 - A function sees its arguments, its `let`s, and the names and functions of the `match` statements around it, the nearest
