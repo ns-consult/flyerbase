@@ -60,7 +60,7 @@ jobs:
           for _ in $(seq 60); do nc -z 127.0.0.1 8091 && nc -z 127.0.0.1 8092 && exit 0; sleep 1; done
           cat /tmp/emulator.log; exit 1
       # The SDK's emulator settings: lite speaks REST (port 8092), the full
-      # SDK in Node gRPC (8091). Failing tests don't fail the job; the
+      # SDK in Node gRPC (8091), and in a browser WebChannel (8092). Failing tests don't fail the job; the
       # summary counts them.
       - name: firestore/lite
         working-directory: js-sdk/packages/firestore
@@ -77,15 +77,32 @@ jobs:
           FIRESTORE_EMULATOR_PORT: "8091"
           FIRESTORE_EMULATOR_PROJECT_ID: test-emulator
         run: npx vitest run --project=node test/integration --reporter=json --outputFile="$RUNNER_TEMP/node.json" || true
+      # Two tests that fail in Node too are left out here. They end by a
+      # timeout and never close their clients, which then hold the six
+      # connections that a browser opens to a host, and every later test
+      # waits for one.
+      - name: firestore in Chromium
+        working-directory: js-sdk/packages/firestore
+        env:
+          FIRESTORE_TARGET_BACKEND: emulator
+          FIRESTORE_EMULATOR_PORT: "8092"
+          FIRESTORE_EMULATOR_PROJECT_ID: test-emulator
+          LEAVE_OUT: multi-db when online|SDK orders query the same way online and offline
+        run: |
+          npx playwright install --with-deps chromium > /dev/null
+          timeout 20m npx vitest run --project=browser test/integration -t "^(?!.*($LEAVE_OUT))" \
+            --reporter=verbose --reporter=json --outputFile="$RUNNER_TEMP/browser.json" > "$RUNNER_TEMP/browser.log" 2>&1 || true
+          tail -n 60 "$RUNNER_TEMP/browser.log"
       - name: Summary
         run: |
-          node test/firestore-conformance/summarize.mjs lite="$RUNNER_TEMP/lite.json" node="$RUNNER_TEMP/node.json" > "$RUNNER_TEMP/summary.md"
+          node test/firestore-conformance/summarize.mjs lite="$RUNNER_TEMP/lite.json" node="$RUNNER_TEMP/node.json" browser="$RUNNER_TEMP/browser.json" > "$RUNNER_TEMP/summary.md"
           { echo "## Firebase JS SDK ($JS_SDK_REF) against flyerbase-firestore"; echo; cat "$RUNNER_TEMP/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: firestore-conformance
           path: |
             ${{ runner.temp }}/*.json
+            ${{ runner.temp }}/browser.log
             ${{ runner.temp }}/summary.md
       - name: Emulator log
         if: failure()
