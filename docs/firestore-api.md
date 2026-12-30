@@ -24,6 +24,10 @@ flyerbase-emulator -pg "$PG" -rules ./rules -types cities=City \
   -firestore 127.0.0.1:8080 -firestore-http 127.0.0.1:8081
 ```
 
+The `-firestore` address answers gRPC and HTTP together, so
+`FIRESTORE_EMULATOR_HOST` can be that one address. `-firestore-http` still
+serves REST and WebChannel on its own port.
+
 In the env chart, set `firestore.enabled`, and `firestore.replicas` for more
 than one replica: the chart then passes the NATS URL, a headless
 `flyerbase-firestore-peers` Service and a PodDisruptionBudget.
@@ -70,6 +74,13 @@ Android. On Apple platforms, set `settings.host` to `host:8091` and
 `settings.isSSLEnabled` to `false`: with `useEmulator` followed by other
 settings, our test's SDK still tried TLS and never connected. Production hosts
 use the SDKs' host and TLS settings instead.
+
+On `flyerbase-emulator`, `FIRESTORE_EMULATOR_HOST` is the `-firestore`
+address, which also answers HTTP. Tests with `@firebase/rules-unit-testing`
+then load rules and clear documents as they do on Firebase's emulator.
+Firestore refuses a query that could return a document the rules refuse;
+Flyerbase may return only the allowed documents. Storage rules tests are
+out of scope.
 
 ## A server with the Admin SDK
 
