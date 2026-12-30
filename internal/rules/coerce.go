@@ -129,6 +129,33 @@ func toRecord(shape resolved.RecordType, m map[string]any, refs *[]types.EntityU
 	return types.NewRecord(out), nil
 }
 
+// FittedAttr in the schema of an entity type says that its documents have no
+// schema, as with rules imported from Firestore: a loaded value of another type
+// than the policies expect is no error. No entity has the attribute.
+const FittedAttr = "__fitted__"
+
+// fitted is attrs without the values that don't fit shape, if it has
+// FittedAttr. __keys__ then has the names of them all, so that the policies can
+// tell a value that is left out from one that isn't there.
+func fitted(shape resolved.RecordType, attrs map[string]any) map[string]any {
+	if _, ok := shape[FittedAttr]; !ok {
+		return attrs
+	}
+	out := make(map[string]any, len(attrs)+1)
+	keys := make([]any, 0, len(attrs))
+	for name, v := range attrs {
+		keys = append(keys, name)
+		if attr, ok := shape[types.String(name)]; ok && v != nil {
+			var refs []types.EntityUID
+			if _, err := toValue(attr.Type, v, &refs); err == nil {
+				out[name] = v
+			}
+		}
+	}
+	out["__keys__"] = keys
+	return out
+}
+
 // toUID accepts "id", {"type": T, "id": "id"} or {"id": "id"}.
 func toUID(et types.EntityType, v any) (types.EntityUID, error) {
 	switch x := v.(type) {
