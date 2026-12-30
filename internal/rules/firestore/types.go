@@ -162,6 +162,9 @@ func recordType(fields map[string]*Type, extra []string, indent string) string {
 	return b.String()
 }
 
+// CedarString quotes s as a Cedar string literal.
+func CedarString(s string) string { return cedarString(s) }
+
 // cedarString quotes s as a Cedar string literal.
 func cedarString(s string) string {
 	var b strings.Builder
