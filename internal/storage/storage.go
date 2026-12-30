@@ -339,6 +339,9 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 	if !ok {
 		return Object{}, fmt.Errorf("%w: this store cannot register objects", ErrBadInput)
 	}
+	if one, ok := a.Blobs.(interface{ oneRegistration() func() }); ok {
+		defer one.oneRegistration()()
+	}
 	info, err := reg.Stat(ctx, key(bucket, name))
 	if errors.Is(err, ErrNotFound) {
 		// As for reads: a path the caller may not write is 403 either way.
