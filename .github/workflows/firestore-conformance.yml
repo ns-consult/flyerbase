@@ -90,7 +90,7 @@ jobs:
           LEAVE_OUT: multi-db when online|SDK orders query the same way online and offline
         run: |
           npx playwright install --with-deps chromium > /dev/null
-          timeout 20m npx vitest run --project=browser test/integration -t "^(?!.*($LEAVE_OUT))" \
+          timeout 10m npx vitest run --project=browser test/integration -t "^(?!.*($LEAVE_OUT))" \
             --reporter=verbose --reporter=json --outputFile="$RUNNER_TEMP/browser.json" > "$RUNNER_TEMP/browser.log" 2>&1 || true
           tail -n 60 "$RUNNER_TEMP/browser.log"
       - name: Summary

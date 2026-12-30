@@ -3,8 +3,8 @@
 The Firebase JS SDK's own Firestore integration tests, unchanged, against
 `flyerbase-firestore` ([docs](../../docs/firestore-api.md#compatibility)).
 Workflow `firestore-conformance.yml` runs them weekly (and on demand, for
-any SDK tag): `firestore/lite` over REST and the full SDK in Node over gRPC,
-with the SDK's emulator settings. The run's summary has each suite's pass
+any SDK tag): `firestore/lite` over REST, and the full SDK in Node over gRPC and in
+Chromium over WebChannel, with the SDK's emulator settings. The run's summary has each suite's pass
 rate and the failing tests.
 
 `rules/` is open to anyone, as the Firestore emulator is with no rules, and
@@ -26,5 +26,10 @@ FIRESTORE_EMULATOR_PORT=8092 TEST_PLATFORM=node_lite npx vitest run --project=no
   --reporter=json --outputFile=/tmp/lite.json
 FIRESTORE_EMULATOR_PORT=8091 npx vitest run --project=node test/integration \
   --reporter=json --outputFile=/tmp/node.json
-node ~/flyerbase/test/firestore-conformance/summarize.mjs lite=/tmp/lite.json node=/tmp/node.json
+npx playwright install --with-deps chromium
+FIRESTORE_EMULATOR_PORT=8092 npx vitest run --project=browser test/integration \
+  -t '^(?!.*(multi-db when online|SDK orders query the same way online and offline))' \
+  --reporter=json --outputFile=/tmp/browser.json
+node ~/flyerbase/test/firestore-conformance/summarize.mjs lite=/tmp/lite.json node=/tmp/node.json \
+  browser=/tmp/browser.json
 ```

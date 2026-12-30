@@ -597,9 +597,9 @@ for a while, because the Data API also verifies Firebase ID tokens
 
 Check what your app uses against the endpoint's
 [compatibility table](firestore-api.md#compatibility) first. The Firebase JS
-SDK's own integration tests run against it every week. They pass about 97% of
-the lite SDK's tests and 85% of the full SDK's. The failures are listed by
-issue, and an app that avoids those features works unchanged.
+SDK's own integration tests run against it every week. All of
+the lite SDK's tests pass, and 99% of the full SDK's, in Node and in a browser. The
+section names what the others need, and an app that avoids that works unchanged.
 
 ## What you can do after that you could not do before
 
