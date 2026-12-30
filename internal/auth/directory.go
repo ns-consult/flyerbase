@@ -47,6 +47,9 @@ var (
 	ErrNotFound     = errors.New("user not found")
 	ErrAlreadyInUse = errors.New("credential already linked to another user")
 	ErrUIDInUse     = errors.New("uid already belongs to another user")
+	// ErrUnlinked is an upstream identity that was taken off its user
+	// (Directory.Unlink). It signs nobody in until they link it again.
+	ErrUnlinked = errors.New("this way to sign in was removed from the account; sign in another way and link it again")
 )
 
 // errDeleted is ErrNotFound for somebody who was here and was deleted.
@@ -56,7 +59,7 @@ var errDeleted = fmt.Errorf("%w: they were deleted", ErrNotFound)
 // AUTH stream:
 //
 //	fb.{p}.{e}.auth.user.{uid}               userCreated, userLinked, userDeleted
-//	fb.{p}.{e}.auth.link.{issuer}.{sub}      identityLinked, written once
+//	fb.{p}.{e}.auth.link.{issuer}.{sub}      identityLinked, written once and again by Unlink
 //	fb.{p}.{e}.auth.agents.{uid}             agentsUpdated, only the newest is kept (signins.go)
 //
 // Link subjects are written with an expected last sequence of 0, so one
@@ -85,6 +88,9 @@ func (d *Directory) Ensure(ctx context.Context, replicas int) error {
 
 type linkData struct {
 	UID string `json:"uid"`
+	// Unlinked says that the identity isn't the user's any more. Only they
+	// can have it back.
+	Unlinked bool `json:"unlinked,omitempty"`
 }
 
 // Get loads a user by id.
@@ -117,6 +123,9 @@ func (d *Directory) ByProvider(ctx context.Context, l ProviderLink) (*User, erro
 	var ld linkData
 	if err := json.Unmarshal(ev.Data, &ld); err != nil {
 		return nil, err
+	}
+	if ld.Unlinked {
+		return nil, ErrUnlinked
 	}
 	u, err := d.Get(ctx, ld.UID)
 	if errors.Is(err, ErrNotFound) {
@@ -338,8 +347,14 @@ func (d *Directory) claimNew(ctx context.Context, l ProviderLink, uid string, by
 		return 0, err
 	}
 	b, _ := json.Marshal(ev)
-	ack, err := d.JS.Publish(ctx, subject.AuthLink(d.Project, d.Env, l.Issuer, l.Subject), b,
-		jetstream.WithExpectLastSequencePerSubject(0), jetstream.WithMsgID(ev.ID))
+	subj := subject.AuthLink(d.Project, d.Env, l.Issuer, l.Subject)
+	ack, err := d.JS.Publish(ctx, subj, b, jetstream.WithExpectLastSequencePerSubject(0), jetstream.WithMsgID(ev.ID))
+	if isWrongSeq(err) {
+		var was linkData
+		if old, seq, lerr := d.last(ctx, subj); lerr == nil && json.Unmarshal(old.Data, &was) == nil && was.Unlinked && was.UID == uid {
+			ack, err = d.JS.Publish(ctx, subj, b, jetstream.WithExpectLastSequencePerSubject(seq), jetstream.WithMsgID(ev.ID+"-again"))
+		}
+	}
 	if isWrongSeq(err) {
 		owner, gerr := d.ByProvider(ctx, l)
 		if gerr == nil && owner.UID == uid {
@@ -351,6 +366,37 @@ func (d *Directory) claimNew(ctx context.Context, l ProviderLink, uid string, by
 		return 0, err
 	}
 	return ack.Sequence, nil
+}
+
+// Unlink takes an upstream identity off a user, so that it signs nobody in
+// any more (ErrUnlinked). It is the user's to link again.
+func (d *Directory) Unlink(ctx context.Context, uid string, l ProviderLink, by event.Origin) error {
+	subj := subject.AuthLink(d.Project, d.Env, l.Issuer, l.Subject)
+	held := linkData{UID: uid}
+	old, seq, err := d.last(ctx, subj)
+	if err == nil {
+		err = json.Unmarshal(old.Data, &held)
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if held.UID == uid && !held.Unlinked {
+		ev, err := d.event(event.IdentityLinked, uid, by, linkData{UID: uid, Unlinked: true})
+		if err != nil {
+			return err
+		}
+		b, _ := json.Marshal(ev)
+		if _, err := d.JS.Publish(ctx, subj, b, jetstream.WithExpectLastSequencePerSubject(seq), jetstream.WithMsgID(ev.ID)); err != nil {
+			return err
+		}
+	}
+	_, _, err = d.change(ctx, uid, by, func(u *User) (string, any, bool) {
+		kept := slices.DeleteFunc(slices.Clone(u.Providers), func(p ProviderLink) bool { return p == l })
+		changed := len(kept) < len(u.Providers)
+		u.Providers = kept
+		return "providers", kept, changed
+	}, false)
+	return err
 }
 
 func (d *Directory) put(ctx context.Context, typ string, u *User, expect uint64, by event.Origin) error {
@@ -389,7 +435,7 @@ func isWrongSeq(err error) bool {
 // to, for services that accept upstream tokens directly (Firebase ID
 // tokens, authn.FirebaseVerifier). Without a link the upstream sub is the
 // uid, which is the uid preserveSubject gives that user on first sign-in.
-// Links are written once, so found ones are cached for good; misses are
+// Links rarely change, so found ones are cached for linkTTL; misses are
 // cached for MissTTL (default 10 s) so a first sign-in shows up quickly.
 type LinkResolver struct {
 	Dir     *Directory
@@ -402,9 +448,13 @@ type LinkResolver struct {
 }
 
 type linkHit struct {
-	uid string
-	at  time.Time // zero for a found link
+	uid   string
+	until time.Time
 }
+
+// linkTTL is how long an identity that was taken off a user can still count
+// as theirs in a service that takes upstream tokens directly.
+const linkTTL = time.Minute
 
 // Resolve returns the Flyerbase uid for issuer and sub.
 func (r *LinkResolver) Resolve(ctx context.Context, issuer, sub string) (string, error) {
@@ -416,10 +466,10 @@ func (r *LinkResolver) Resolve(ctx context.Context, issuer, sub string) (string,
 	r.mu.Lock()
 	h, ok := r.cache[l]
 	r.mu.Unlock()
-	if ok && (h.at.IsZero() || time.Since(h.at) < ttl) {
+	if ok && time.Now().Before(h.until) {
 		return h.uid, nil
 	}
-	h = linkHit{uid: sub, at: time.Now()}
+	h = linkHit{uid: sub, until: time.Now().Add(ttl)}
 	ev, _, err := r.Dir.last(ctx, subject.AuthLink(r.Dir.Project, r.Dir.Env, issuer, sub))
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -430,7 +480,10 @@ func (r *LinkResolver) Resolve(ctx context.Context, issuer, sub string) (string,
 		if err := json.Unmarshal(ev.Data, &ld); err != nil || ld.UID == "" {
 			return "", fmt.Errorf("link %s: bad data", sub)
 		}
-		h = linkHit{uid: ld.UID}
+		if ld.Unlinked {
+			return "", ErrUnlinked
+		}
+		h = linkHit{uid: ld.UID, until: time.Now().Add(linkTTL)}
 	}
 	limit := r.Max
 	if limit == 0 {

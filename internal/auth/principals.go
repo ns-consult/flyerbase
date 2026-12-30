@@ -55,6 +55,8 @@ type Config struct {
 	MaxEventAge string `json:"maxEventAge,omitempty"`
 	// Passwords, if set, lets people sign in with an address and a password.
 	Passwords *PasswordConfig `json:"passwords,omitempty"`
+	// EmailLinks, if set, lets people sign in with a link sent by email.
+	EmailLinks *EmailLinkConfig `json:"emailLinks,omitempty"`
 }
 
 // LoadConfig reads a config file.
@@ -74,6 +76,11 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if c.Passwords != nil {
 		if err := c.Passwords.check(c.Upstreams); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if c.EmailLinks != nil {
+		if err := c.EmailLinks.check(); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
