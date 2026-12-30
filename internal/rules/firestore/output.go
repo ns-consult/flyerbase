@@ -174,10 +174,8 @@ entity Collection;
 // translated rules: which entity type a document path is, the wildcards
 // to bind, and which documents to look up. It is paths.json in a ruleset.
 type Manifest struct {
-	Version int    `json:"version"`
-	Source  string `json:"source"`
-	// Service is StorageService in a ruleset for files, and else empty.
-	Service string     `json:"service,omitempty"`
+	Version int        `json:"version"`
+	Source  string     `json:"source"`
 	Types   []TypeInfo `json:"types"`
 	Matches []string   `json:"matches"`
 	// Workloads says that the rules leave Flyerbase workloads everything, so also
