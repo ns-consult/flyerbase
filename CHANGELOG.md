@@ -74,6 +74,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   answer with errors, failed events, waiting tasks, late schedules and certificates, each
   with a runbook ([docs/observability.md](docs/observability.md#alerts)). They can be sent
   to a webhook or Slack, and there is a Grafana dashboard.
+- `values-zones.yaml` keeps the copies of each service, of Postgres and of NATS in different
+  zones, and draining a node takes one copy of a service at a time
+  ([docs/operations.md](docs/operations.md#a-lost-zone)).
 
 ### Fixed
 

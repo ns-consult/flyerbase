@@ -1,0 +1,24 @@
+# NATS on three zones, one server in each (docs/operations.md#a-lost-zone). Give it
+# to the NATS chart after the values you have:
+#
+#   helm upgrade nats nats --repo https://nats-io.github.io/k8s/helm/charts/ -n nats \
+#     --reuse-values -f deploy/zones/nats-values.yaml
+#
+# or, with Argo CD, add it to valuesObject in deploy/argocd/nats.yaml.
+#
+# Set it before you store anything: a server whose volume is already in the zone of
+# another one can't move, and doesn't start until its volume is deleted.
+config:
+  cluster:
+    enabled: true
+    replicas: 3
+podTemplate:
+  topologySpreadConstraints:
+    topology.kubernetes.io/zone:
+      maxSkew: 1
+      whenUnsatisfiable: DoNotSchedule
+      # Not two in one of two zones while there are no nodes in the third yet.
+      minDomains: 3
+# The chart's default: a drain takes one server at a time.
+podDisruptionBudget:
+  enabled: true

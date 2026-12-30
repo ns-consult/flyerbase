@@ -82,6 +82,9 @@ spec:
       serviceAccountName: flyerbase-sandbox
       terminationGracePeriodSeconds: {{ add (int64 .Values.sandbox.graceSeconds) 30 }}
       {{- include "fb.podSecurity" . | nindent 6 }}
+      {{- with include "fb.zoneSpread" $ctx }}
+      {{- . | nindent 6 }}
+      {{- end }}
       containers:
         - name: sandbox
           image: {{ include "fb.image" $ctx }}

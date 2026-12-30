@@ -1,0 +1,17 @@
+# Two of the operator that makes a standby of Postgres the primary, in two zones
+# (docs/operations.md#a-lost-zone). With a single one, a zone that takes it along
+# leaves Postgres without a primary until Kubernetes starts it elsewhere, which
+# takes more than five minutes.
+#
+#   helm upgrade cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts \
+#     -n cnpg-system --reuse-values -f deploy/zones/cnpg-values.yaml
+replicaCount: 2
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+    nodeTaintsPolicy: Honor
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: cloudnative-pg
+    matchLabelKeys: [pod-template-hash]

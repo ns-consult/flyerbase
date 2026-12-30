@@ -42,18 +42,6 @@ spec:
     - name: http
       port: 8092
       targetPort: http
----
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: flyerbase-firestore
-  labels:
-    {{- include "fb.labels" $ctx | nindent 4 }}
-spec:
-  maxUnavailable: 1
-  selector:
-    matchLabels:
-      {{- include "fb.selector" $ctx | nindent 6 }}
 {{- end }}
 ---
 apiVersion: apps/v1
@@ -73,6 +61,9 @@ spec:
         {{- include "fb.labels" $ctx | nindent 8 }}
     spec:
       {{- include "fb.podSecurity" . | nindent 6 }}
+      {{- with include "fb.zoneSpread" $ctx }}
+      {{- . | nindent 6 }}
+      {{- end }}
       # Listen and Write streams end with the pod; the SDKs reconnect.
       terminationGracePeriodSeconds: 15
       containers:

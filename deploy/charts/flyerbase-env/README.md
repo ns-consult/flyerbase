@@ -32,6 +32,10 @@ For a small install, [`values-minimal.yaml`](values-minimal.yaml) runs only
 the core: data (serving realtime listeners too, `realtime.embedded`), rules
 and the Auth API, one replica each, with every optional component off ([minimal install](../../../docs/install-minimal.md)).
 
+For an environment that goes on when a zone is lost, [`values-zones.yaml`](values-zones.yaml)
+keeps the copies of each service and of Postgres in different zones ([a lost
+zone](../../../docs/operations.md#a-lost-zone)).
+
 Cluster-wide pieces are installed once, outside this chart, by the Argo CD
 app of apps in [`deploy/argocd`](../../argocd): NATS, CloudNativePG, Knative
 Serving, the identity stack, the rollouts service, and the Function

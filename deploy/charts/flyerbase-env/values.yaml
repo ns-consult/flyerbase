@@ -14,6 +14,13 @@ images:
   digests: {}
   #  flyerbase-data: sha256:...
 
+zones:
+  # Keep the replicas of each service, and the instances of Postgres, in
+  # different zones (docs/operations.md#a-lost-zone). It needs nodes in two
+  # zones or more, with the label topology.kubernetes.io/zone that clouds give
+  # them. values-zones.yaml has this and the numbers that go with it.
+  spread: false
+
 nats:
   url: nats://nats.nats.svc:4222
   # Secret with the nkey seed, under key "seed", that signs this env in to its

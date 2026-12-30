@@ -1,0 +1,38 @@
+{{- /* Draining nodes takes one pod of a service at a time, so the last ready one of
+  several stays. A single one gets no budget: it would keep a node from being
+  drained at all. */}}
+{{- $v := .Values }}
+{{- $realtime := int $v.realtime.replicas }}
+{{- if $v.realtime.autoscaling.enabled }}{{ $realtime = int $v.realtime.autoscaling.minReplicas }}{{ end }}
+{{- $replicas := dict
+  "auth" (ternary (int (include "fb.authReplicas" .)) 0 $v.auth.deploy)
+  "config" (ternary (int $v.config.replicas) 0 $v.config.enabled)
+  "data" (int $v.data.replicas)
+  "desk" (ternary (int $v.desk.replicas) 0 $v.desk.enabled)
+  "dispatcher" (ternary (int $v.dispatcher.replicas) 0 $v.dispatcher.enabled)
+  "firestore" (ternary (int $v.firestore.replicas) 0 $v.firestore.enabled)
+  "hosting" (ternary (int $v.hosting.replicas) 0 $v.hosting.enabled)
+  "messaging" (ternary (int $v.messaging.replicas) 0 $v.messaging.enabled)
+  "modelgw" (ternary (int $v.modelgw.replicas) 0 $v.modelgw.enabled)
+  "realtime" (ternary $realtime 0 (and $v.realtime.enabled (not $v.realtime.embedded)))
+  "rules" (int $v.rules.replicas)
+  "sandbox" (ternary (int $v.sandbox.replicas) 0 $v.sandbox.enabled)
+  "storage" (ternary (int $v.storage.replicas) 0 $v.storage.enabled)
+  "tools" (ternary (int $v.tools.replicas) 0 $v.tools.enabled) }}
+{{- range $name, $n := $replicas }}
+{{- if gt $n 1 }}
+{{- $ctx := dict "root" $ "name" (printf "flyerbase-%s" $name) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: flyerbase-{{ $name }}
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+{{- end }}
+{{- end }}
