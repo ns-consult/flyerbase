@@ -45,6 +45,8 @@ type Service struct {
 	Passwords *Passwords
 	// EmailLinks, when set, lets people sign in with a link sent by email.
 	EmailLinks *EmailLinks
+	// Phones, when set, lets people sign in with a code sent by text message.
+	Phones *Phones
 }
 
 // DefaultRecentSignIn is RecentSignIn's default.

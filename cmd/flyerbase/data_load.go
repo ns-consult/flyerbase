@@ -444,7 +444,8 @@ func (c dataClient) loadBatch(ctx context.Context, token func() (string, error),
 		if i := slices.IndexFunc(q.docs[:n], func(d loadDoc) bool { return d.path == refused.path }); onlyNew && refused.status == http.StatusConflict && i >= 0 {
 			return i, nil
 		}
-		if strings.Contains(refused.words, "spans shards") {
+		// Not in the middle of the words: a path that somebody chose can be there.
+		if refused.status == http.StatusBadRequest && strings.HasPrefix(strings.TrimPrefix(refused.words, "bad request: "), "batch spans shards") {
 			return -1, fmt.Errorf("%w: -shards must be the database's shard count", err)
 		}
 		return -1, err

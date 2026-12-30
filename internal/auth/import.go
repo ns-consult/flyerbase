@@ -56,7 +56,7 @@ type ImportReport struct {
 	// Only a realm can take them (Realm.Passwords).
 	PasswordHashesSkipped int `json:"passwordHashesSkipped"`
 	// ProvidersSkipped counts provider links with no OIDC issuer to link
-	// (phone, password, facebook.com and so on), by provider id.
+	// (password, facebook.com and so on), by provider id.
 	ProvidersSkipped map[string]int `json:"providersSkipped"`
 	// PasswordHashesUnusable is whose hash no realm could use, by the reason.
 	PasswordHashesUnusable map[string][]string `json:"passwordHashesUnusable,omitempty"`
@@ -116,8 +116,8 @@ func validUID(uid string) bool {
 
 // ParseFirebaseExport reads the output of `firebase auth:export --format=json`.
 // Each user is linked to the project's Firebase issuer under its uid, so a
-// preserveSubject sign-in finds it, and to Google and Apple under their
-// rawId. Custom claims become claims, except a roles array of strings, which
+// preserveSubject sign-in finds it, to Google and Apple under their rawId,
+// and to their phone number (PhoneConfig). Custom claims become claims, except a roles array of strings, which
 // becomes roles. The report carries the counts of what was left out.
 func ParseFirebaseExport(r io.Reader, project string) ([]ImportUser, *ImportReport, error) {
 	var exp struct {
@@ -189,6 +189,10 @@ func ParseFirebaseExport(r io.Reader, project string) ([]ImportUser, *ImportRepo
 		}
 		for _, p := range fu.ProviderUserInfo {
 			u.Accounts = append(u.Accounts, ProviderAccount{ProviderID: p.ProviderID, RawID: p.RawID})
+			if p.ProviderID == phoneIssuer && phonePattern.MatchString(p.RawID) {
+				u.Providers = append(u.Providers, phoneLink(p.RawID))
+				continue
+			}
 			iss, ok := firebaseProviders[p.ProviderID]
 			if !ok || p.RawID == "" {
 				rep.ProvidersSkipped[p.ProviderID]++

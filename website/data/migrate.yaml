@@ -342,7 +342,7 @@ plan:
   - {stage: 7, needs: [federated], state: kit, text: "Configure the same providers in Keycloak and import provider links with their uids."}
   - {stage: 7, needs: [password], state: today, text: "Import with the password hashes. Each one moves to Keycloak's own algorithm at the first sign-in."}
   - {stage: 7, needs: [emailLink], state: today, text: "Switch on email links in the Auth API, with your mail server or a hook that sends the mail."}
-  - {stage: 7, needs: [phone], state: roadmap, text: "Decide whether to keep phone sign-in. Keycloak needs an extension for it."}
+  - {stage: 7, needs: [phone], state: today, text: "Switch on phone numbers in the Auth API, with a hook that hands the codes to your provider of text messages."}
   - {stage: 7, needs: [hosting], state: roadmap, text: "Hosting is on the roadmap. Until then keep Firebase Hosting, or serve the site from any static host behind the edge."}
   - {stage: 7, needs: [fcm], state: roadmap, text: "Messaging is on the roadmap. Delivery passes through FCM and APNs either way, so keep sending as you do."}
   - {stage: 7, needs: [appcheck], state: roadmap, text: "App attestation is on the roadmap. Keep App Check on the Firebase side during the overlap."}

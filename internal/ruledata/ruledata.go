@@ -66,7 +66,7 @@ func (l Loader) Load(ctx context.Context, uid types.EntityUID) (*rules.Loaded, e
 		return nil, err
 	}
 	return &rules.Loaded{
-		Attrs:   d.New,
+		Attrs:   rules.WithDoubles(d.New, d.Types),
 		Parents: []types.EntityUID{types.NewEntityUID("Collection", types.String(coll))},
 	}, nil
 }

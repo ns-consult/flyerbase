@@ -85,6 +85,12 @@ newer `flyerbase` covers that collection at every depth alongside any other
 matching rules, while rulesets imported before this change keep deciding as
 they did until they are imported again.
 
+**Import again if a rule compares a `=**` wildcard**, such as `path ==
+'teams/red'` in `match /{path=**}/logs/{id}`. The wildcard stands for a path,
+and to Firestore a path never equals a text, so `==` is a no and `!=` a yes.
+Imports before this fix compared the text of the path, which could let
+somebody in whom Firestore refuses.
+
 ## How Firestore maps to Cedar
 
 | Firestore | Cedar |
@@ -95,6 +101,7 @@ they did until they are imported again.
 | `request.auth != null` | `principal is User` |
 | `request.auth.uid`, `request.auth.token.x` | `principal.uid`, `principal.token.x` |
 | a wildcard such as `uid` | `context.params.uid` |
+| a `=**` wildcard such as `path` | a path, not a text: `path is path` is a yes, and `==` with a text, a part of the path or `request.auth.uid` a no (`!=` a yes) |
 | `resource.data.x` | `resource.x` |
 | `request.resource.data.x` | `resource.__next__.x` |
 | `resource.id` | `context.params.__id__` |
@@ -376,6 +383,8 @@ These become false and are listed in the report:
   a call such as `lower()`, the whole document, a `=**` wildcard), and a
   joined text compared with anything but a part of the path. At most eight
   parts are joined.
+- Other uses of a `=**` wildcard: `size()`, `matches()`, one part of it
+  (`path[0]`), in a list, and compared with a document's field.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
 - `request.path`, `resource.__name__`, `request.query.orderBy`, map and list
