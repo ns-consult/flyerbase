@@ -54,31 +54,9 @@ func (d *Directory) EraseUser(ctx context.Context, uid string, by event.Origin, 
 		return out, err
 	}
 	userSubj := subject.AuthUser(d.Project, d.Env, uid)
-	// Every provider the user ever had, from all their events.
-	var events []jetstream.RawStreamMsg
-	links := map[string]bool{}
-	var providers []ProviderLink
-	for from := uint64(1); ; {
-		m, err := st.GetMsg(ctx, from, jetstream.WithGetMsgSubject(userSubj))
-		if errors.Is(err, jetstream.ErrMsgNotFound) {
-			break
-		}
-		if err != nil {
-			return out, err
-		}
-		events = append(events, *m)
-		var ev event.Event
-		var u User
-		if json.Unmarshal(m.Data, &ev) == nil && json.Unmarshal(ev.Data, &u) == nil {
-			for _, l := range u.Providers {
-				s := subject.AuthLink(d.Project, d.Env, l.Issuer, l.Subject)
-				if !links[s] {
-					links[s] = true
-					providers = append(providers, l)
-				}
-			}
-		}
-		from = m.Sequence + 1
+	events, providers, err := d.history(ctx, st, uid)
+	if err != nil {
+		return out, err
 	}
 	if len(events) == 0 {
 		return out, nil
@@ -145,20 +123,10 @@ func (d *Directory) EraseUser(ctx context.Context, uid string, by event.Origin, 
 			return out, err
 		}
 	}
-	for l := range links {
-		m, err := st.GetLastMsgForSubject(ctx, l)
-		if errors.Is(err, jetstream.ErrMsgNotFound) {
-			continue
-		}
+	for _, l := range providers {
+		n, err := releaseOn(ctx, st, subject.AuthLink(d.Project, d.Env, l.Issuer, l.Subject), uid)
+		out.Removed += n
 		if err != nil {
-			return out, err
-		}
-		var ev event.Event
-		var ld linkData
-		if json.Unmarshal(m.Data, &ev) != nil || json.Unmarshal(ev.Data, &ld) != nil || ld.UID != uid {
-			continue // another user's link
-		}
-		if err := del(m.Sequence); err != nil { // links are written once
 			return out, err
 		}
 	}
