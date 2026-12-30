@@ -195,6 +195,9 @@ function typed(data: Data, types: Data): Data {
   return out;
 }
 
+/** The bucket of a file function that names none, in an app that has no default one. */
+export const noBucket = "no-default-bucket";
+
 /**
  * What FIREBASE_CONFIG has to be while the app is loaded, if not what it is.
  * A file function that names no bucket throws while it is made if
@@ -213,7 +216,7 @@ export function configWithBucket(env: NodeJS.ProcessEnv): string | undefined {
   } else if (env.GCLOUD_PROJECT) {
     return undefined; // it takes the project's then
   }
-  return config.storageBucket ? undefined : JSON.stringify({ ...config, storageBucket: "no-default-bucket" });
+  return config.storageBucket ? undefined : JSON.stringify({ ...config, storageBucket: noBucket });
 }
 
 /** A file function, which gets the files that the trigger of its Function names, whatever bucket is in its options. */

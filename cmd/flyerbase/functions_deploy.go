@@ -1,0 +1,337 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/ns-consult/flyerbase/api/v1alpha1"
+)
+
+const (
+	// codebaseLabel names the codebase that a Function was deployed from.
+	codebaseLabel = "flyerbase.dev/codebase"
+	// exportAnnotation is the name that a Firebase codebase exports a function
+	// under. migrate/firebase-bridge/src/codebase.ts writes it.
+	exportAnnotation = "flyerbase.dev/export"
+)
+
+// deployment makes the Functions of one codebase in a namespace what the files say.
+type deployment struct {
+	client              client.Client
+	out                 io.Writer
+	namespace, codebase string
+	only                []string // names of Functions or exports; empty is all
+	prune, takeOver     bool
+	dryRun              bool
+	wait, poll          time.Duration
+}
+
+// functionsDeployCmd is flyerbase functions deploy.
+func functionsDeployCmd(args []string, usage func(), stdout io.Writer) error {
+	flags := flag.NewFlagSet("functions deploy", flag.ContinueOnError)
+	flags.Usage = usage
+	d := deployment{out: stdout, poll: time.Second}
+	flags.StringVar(&d.namespace, "namespace", "", "namespace of the environment")
+	flags.StringVar(&d.codebase, "codebase", "", "name of the codebase")
+	kubeContext := flags.String("context", "", "kubeconfig context")
+	only := flags.String("only", "", "only these functions, with commas between them")
+	flags.BoolVar(&d.prune, "prune", false, "delete the codebase's Functions that the files don't have")
+	flags.BoolVar(&d.takeOver, "take-over", false, "change Functions of another codebase or of none")
+	flags.BoolVar(&d.dryRun, "dry-run", false, "only say what would change")
+	flags.DurationVar(&d.wait, "wait", 5*time.Minute, "how long to wait until the functions are ready")
+	var paths []string
+	for {
+		if err := flags.Parse(args); err != nil {
+			return err
+		}
+		if flags.NArg() == 0 {
+			break
+		}
+		paths = append(paths, flags.Arg(0))
+		args = flags.Args()[1:]
+	}
+	if d.namespace == "" || d.codebase == "" || len(paths) == 0 {
+		return errors.New("want -namespace, -codebase and the files or directories that the Function resources are in")
+	}
+	if errs := validation.IsDNS1123Label(d.codebase); len(errs) > 0 {
+		return fmt.Errorf("-codebase %q: %s", d.codebase, errs[0])
+	}
+	if *only != "" {
+		d.only = strings.Split(*only, ",")
+	}
+	fns, err := d.read(paths)
+	if err != nil {
+		return err
+	}
+	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(),
+		&clientcmd.ConfigOverrides{CurrentContext: *kubeContext}).ClientConfig()
+	if err != nil {
+		return err
+	}
+	scheme := runtime.NewScheme()
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		return err
+	}
+	if d.client, err = client.New(cfg, client.Options{Scheme: scheme}); err != nil {
+		return err
+	}
+	return d.run(context.Background(), fns)
+}
+
+// read gives the Functions to deploy, by their names.
+func (d *deployment) read(paths []string) ([]*v1alpha1.Function, error) {
+	if d.prune && len(d.only) > 0 {
+		return nil, errors.New("-prune looks at the whole codebase, so it can't be used with -only")
+	}
+	files, err := functionFiles(paths)
+	if err != nil {
+		return nil, err
+	}
+	in := map[string]string{}
+	left := map[string]bool{} // of -only
+	for _, name := range d.only {
+		left[name] = true
+	}
+	var out []*v1alpha1.Function
+	for _, file := range files {
+		fns, err := readFunctions(file)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", onOneLine(file), err)
+		}
+		for _, fn := range fns {
+			wrong := func(err error) error { return fmt.Errorf("%s: function %q: %w", onOneLine(file), fn.Name, err) }
+			if other, twice := in[fn.Name]; twice {
+				return nil, wrong(fmt.Errorf("it is in %s too", onOneLine(other)))
+			}
+			in[fn.Name] = file
+			if fn.Namespace != "" && fn.Namespace != d.namespace {
+				return nil, wrong(fmt.Errorf("its file puts it in the namespace %q, not in %q", fn.Namespace, d.namespace))
+			}
+			if of := fn.Labels[codebaseLabel]; of != "" && of != d.codebase {
+				return nil, wrong(fmt.Errorf("its file says that it is of the codebase %q", of))
+			}
+			// The cluster knows the project; the rules are the same for each.
+			if _, err := localTrigger("demo", "dev", fn, ""); err != nil {
+				return nil, wrong(err)
+			}
+			fn.Status = v1alpha1.FunctionStatus{}
+			export := fn.Annotations[exportAnnotation]
+			if len(d.only) > 0 && !slices.Contains(d.only, fn.Name) && (export == "" || !slices.Contains(d.only, export)) {
+				continue
+			}
+			delete(left, fn.Name)
+			delete(left, export)
+			fn.Namespace = d.namespace
+			if fn.Labels == nil {
+				fn.Labels = map[string]string{}
+			}
+			fn.Labels[codebaseLabel] = d.codebase
+			out = append(out, fn)
+		}
+	}
+	if len(left) > 0 {
+		return nil, fmt.Errorf("-only names functions that the files don't have: %s", strings.Join(slices.Sorted(maps.Keys(left)), ", "))
+	}
+	if len(out) == 0 {
+		return nil, errors.New("the files have no Function")
+	}
+	slices.SortFunc(out, func(a, b *v1alpha1.Function) int { return cmp.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// run asks the cluster about every change first, so that it makes none if one
+// of them would be refused.
+func (d *deployment) run(ctx context.Context, fns []*v1alpha1.Function) error {
+	var there v1alpha1.FunctionList
+	if err := d.client.List(ctx, &there, client.InNamespace(d.namespace)); err != nil {
+		return err
+	}
+	now := map[string]*v1alpha1.Function{}
+	for i := range there.Items {
+		now[there.Items[i].Name] = &there.Items[i]
+	}
+	change := map[string]string{}
+	var refused []error
+	for _, fn := range fns {
+		old := now[fn.Name]
+		if old != nil && old.Labels[codebaseLabel] != d.codebase && !d.takeOver {
+			of := "isn't of a codebase"
+			if other := old.Labels[codebaseLabel]; other != "" {
+				of = fmt.Sprintf("is of the codebase %q", other)
+			}
+			refused = append(refused, fmt.Errorf("%s is in the namespace already and %s: -take-over changes it all the same", fn.Name, of))
+			continue
+		}
+		what, err := d.apply(ctx, fn, true)
+		if err != nil {
+			refused = append(refused, fmt.Errorf("%s: %w", fn.Name, err))
+		}
+		change[fn.Name] = what
+	}
+	if len(refused) > 0 {
+		return fmt.Errorf("nothing is changed: %w", errors.Join(refused...))
+	}
+	inFiles := map[string]bool{}
+	for _, fn := range fns {
+		inFiles[fn.Name] = true
+	}
+	var extra []*v1alpha1.Function
+	if len(d.only) == 0 {
+		for i := range there.Items {
+			if fn := &there.Items[i]; fn.Labels[codebaseLabel] == d.codebase && !inFiles[fn.Name] {
+				extra = append(extra, fn)
+			}
+		}
+	}
+
+	would := ""
+	if d.dryRun {
+		would = "would be "
+	}
+	for _, fn := range fns {
+		what := change[fn.Name]
+		if !d.dryRun {
+			var err error
+			if what, err = d.apply(ctx, fn, false); err != nil {
+				return fmt.Errorf("%s: %w", fn.Name, err)
+			}
+		}
+		if what == "unchanged" {
+			d.say("%s: unchanged\n", fn.Name)
+		} else {
+			d.say("%s: %s%s\n", fn.Name, would, what)
+		}
+	}
+	for _, fn := range extra {
+		if !d.prune {
+			d.say("%s: not in the files, left as it is (-prune deletes it)\n", fn.Name)
+			continue
+		}
+		if !d.dryRun {
+			// Only the one that was looked at, not one that somebody made since.
+			err := d.client.Delete(ctx, fn, client.Preconditions{UID: &fn.UID, ResourceVersion: &fn.ResourceVersion})
+			if client.IgnoreNotFound(err) != nil {
+				return fmt.Errorf("%s: %w", fn.Name, err)
+			}
+		}
+		d.say("%s: %sdeleted\n", fn.Name, would)
+	}
+	if d.dryRun || d.wait <= 0 {
+		return nil
+	}
+	return d.ready(ctx, fns)
+}
+
+// apply makes the Function on the cluster what the file says, and says what that
+// was. Labels and annotations that others put on it stay.
+func (d *deployment) apply(ctx context.Context, fn *v1alpha1.Function, dry bool) (string, error) {
+	var create []client.CreateOption
+	if dry {
+		create = append(create, client.DryRunAll)
+	}
+	what := ""
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var old v1alpha1.Function
+		err := d.client.Get(ctx, client.ObjectKeyFromObject(fn), &old)
+		if apierrors.IsNotFound(err) {
+			what = "created"
+			return d.client.Create(ctx, fn.DeepCopy(), create...)
+		}
+		if err != nil {
+			return err
+		}
+		if of := old.Labels[codebaseLabel]; of != d.codebase && !d.takeOver {
+			return fmt.Errorf("somebody else deployed it just now, from the codebase %q", of)
+		}
+		want := old.DeepCopy()
+		want.Spec = *fn.Spec.DeepCopy()
+		want.Labels = merged(old.Labels, fn.Labels)
+		want.Annotations = merged(old.Annotations, fn.Annotations)
+		// The cluster fills in its defaults, so it has to say whether that is a change.
+		would := want.DeepCopy()
+		if err := d.client.Update(ctx, would, client.DryRunAll); err != nil {
+			return err
+		}
+		if equality.Semantic.DeepEqual(old.Spec, would.Spec) && maps.Equal(old.Labels, would.Labels) && maps.Equal(old.Annotations, would.Annotations) {
+			what = "unchanged"
+			return nil
+		}
+		what = "changed"
+		if dry {
+			return nil
+		}
+		return d.client.Update(ctx, want)
+	})
+	return what, err
+}
+
+func merged(a, b map[string]string) map[string]string {
+	out := maps.Clone(a)
+	if out == nil {
+		out = map[string]string{}
+	}
+	maps.Copy(out, b)
+	return out
+}
+
+// ready waits until the controller says of each Function, as it is now, that it is ready.
+func (d *deployment) ready(ctx context.Context, fns []*v1alpha1.Function) error {
+	ctx, cancel := context.WithTimeout(ctx, d.wait)
+	defer cancel()
+	waiting := map[string]string{} // and why
+	for _, fn := range fns {
+		waiting[fn.Name] = "the function controller has said nothing about it yet"
+	}
+	for {
+		for _, name := range slices.Sorted(maps.Keys(waiting)) {
+			var fn v1alpha1.Function
+			err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: name}, &fn)
+			if ctx.Err() != nil {
+				break
+			}
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			cond := meta.FindStatusCondition(fn.Status.Conditions, "Ready")
+			switch {
+			case cond == nil || cond.ObservedGeneration != fn.Generation:
+			case cond.Status == "True":
+				d.say("%s: ready\n", name)
+				delete(waiting, name)
+			default:
+				waiting[name] = strings.TrimSuffix(cond.Reason+": "+cond.Message, ": ")
+			}
+		}
+		if len(waiting) == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			var why []string
+			for _, name := range slices.Sorted(maps.Keys(waiting)) {
+				why = append(why, fmt.Sprintf("\n  %s: %s", name, onOneLine(waiting[name])))
+			}
+			return fmt.Errorf("deployed, but not ready after %s:%s", d.wait, strings.Join(why, ""))
+		case <-time.After(d.poll):
+		}
+	}
+}
+
+func (d *deployment) say(format string, args ...any) { _, _ = fmt.Fprintf(d.out, format, args...) }

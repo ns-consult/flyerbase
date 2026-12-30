@@ -1,0 +1,222 @@
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
+  name: "admin-audit-on-any"
+  annotations:
+    flyerbase.dev/export: "admin.audit.onAny"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-function-main.js","/app","admin.audit.onAny"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+  scaling:
+    maxScale: 7
+  trigger:
+    document:
+      path: "{c}/{id}"
+  delivery:
+    maxDeliver: 1
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
+  name: "admin-clean-up"
+  annotations:
+    flyerbase.dev/export: "admin.cleanUp"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-function-main.js","/app","admin.cleanUp"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+  scaling:
+    maxScale: 7
+  trigger:
+    schedule:
+      every: "5m"
+  delivery:
+    maxDeliver: 1
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
+  name: "every-morning"
+  annotations:
+    flyerbase.dev/export: "everyMorning"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-function-main.js","/app","everyMorning"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+  scaling:
+    maxScale: 7
+  trigger:
+    schedule:
+      cron: "0 0 9 * * 1-5"
+      timeZone: "Europe/Vienna"
+  delivery:
+    maxDeliver: 4
+    backoff: ["5s","10s","12s"]
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
+  name: "inside-only"
+  annotations:
+    flyerbase.dev/export: "insideOnly"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-request-main.js","/app","insideOnly"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+  scaling:
+    maxScale: 7
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
+  name: "on-gone"
+  annotations:
+    flyerbase.dev/export: "onGone"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-function-main.js","/app","onGone"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+  scaling:
+    maxScale: 7
+  trigger:
+    document:
+      database: "shop"
+      path: "orders/{id}"
+      events: ["deleted","erased"]
+  delivery:
+    maxDeliver: 1
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
+  name: "on-order"
+  annotations:
+    flyerbase.dev/export: "onOrder"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-function-main.js","/app","onOrder"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+  serviceAccountName: "orders"
+  scaling:
+    minScale: 2
+    maxScale: 7
+  trigger:
+    document:
+      path: "orders/{id}"
+      events: ["created"]
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
+  name: "place-order"
+  annotations:
+    flyerbase.dev/export: "placeOrder"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-function-main.js","/app","placeOrder"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+    - name: "MAIL_KEY"
+      valueFrom:
+        secretKeyRef:
+          name: "shop-secrets"
+          key: "MAIL_KEY"
+  scaling:
+    maxScale: 7
+    concurrency: 20
+  http:
+    public: true
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
+  name: "thumbnail"
+  annotations:
+    flyerbase.dev/export: "thumbnail"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-function-main.js","/app","thumbnail"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+  scaling:
+    maxScale: 7
+  trigger:
+    storage:
+      bucket: "uploads"
+      events: ["finalized"]
+  delivery:
+    maxDeliver: 1
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
+  name: "webhook"
+  annotations:
+    flyerbase.dev/export: "webhook"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-request-main.js","/app","webhook"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+  resources:
+    limits:
+      memory: "512Mi"
+      cpu: "1"
+  timeout: "30s"
+  scaling:
+    maxScale: 7
+  http:
+    public: true

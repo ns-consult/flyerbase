@@ -288,6 +288,9 @@ function can move before its data does.
 - **Scheduled functions and task queues.** [Schedules](functions.md#schedules)
   and [task queues](functions.md#task-queues) have direct counterparts. Move a
   schedule by disabling it on one side and enabling it on the other.
+- **A whole codebase.** The kit makes a `Function` of each function that the code
+  exports, with its trigger and options, and one command deploys them
+  ([Deploy a whole codebase](../migrate/firebase-bridge/README.md#deploy-a-whole-codebase)).
 
 **Is the state mirror enough?** The mirror brings each document to its latest state,
 and can skip a state in between when triggers run out of order.
