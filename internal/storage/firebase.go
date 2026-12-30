@@ -74,6 +74,10 @@ type firebaseFile struct {
 //	GET /v0/b/{SDK bucket}/o/{name}?alt=media   the file, or the part of it that Range asks for
 //
 // With &token= and the downloadTokens of the metadata, the second is for anybody.
+//
+//	GET /v0/b/{SDK bucket}/o?prefix=a/&delimiter=/   the folders and the files right in a/
+//	DELETE /v0/b/{SDK bucket}/o/{name}               deletes the file
+//
 // The name is one part of the path, with %2F for its slashes.
 func (a *API) firebase(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -90,8 +94,16 @@ func (a *API) firebase(w http.ResponseWriter, r *http.Request) {
 		failFirebase(w, http.StatusNotFound, "Not found. The bucket isn't one of -firebase-buckets, or the file's name isn't one part of the path, with %2F for its slashes.")
 		return
 	}
-	if len(path) == 2 || r.Method != http.MethodGet && r.Method != http.MethodHead {
-		failFirebase(w, http.StatusBadRequest, "This is not supported yet. A file's metadata and its bytes can be read, but not changed, and files can't be listed, uploaded or deleted here.")
+	reads := r.Method == http.MethodGet || r.Method == http.MethodHead
+	switch {
+	case len(path) == 2 && reads:
+		a.firebaseList(w, r, sdkBucket, bucket)
+		return
+	case len(path) == 3 && r.Method == http.MethodDelete:
+		a.firebaseDelete(w, r, bucket, path[2])
+		return
+	case len(path) == 2 || !reads:
+		failFirebase(w, http.StatusBadRequest, "This is not supported yet. Files can be read, listed and deleted here, but not uploaded, and their metadata can't be changed.")
 		return
 	}
 	name, err := url.PathUnescape(path[2])
