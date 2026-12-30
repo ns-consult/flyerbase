@@ -32,9 +32,10 @@ func (c *Client) Evaluate(ctx context.Context, r Request) (Decision, error) {
 }
 
 // A batch stays well below the service's body limit, also of a service from
-// before it was raised, and short enough for the client's timeout.
+// before it was raised, and short enough for the client's timeout. A page of
+// 1000 small documents, the largest there is, takes four.
 const (
-	maxBatch      = 50
+	maxBatch      = 250
 	maxBatchBytes = 1 << 19
 )
 
