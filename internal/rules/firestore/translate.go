@@ -169,6 +169,11 @@ type translator struct {
 	// pickDepth is set while a side of `c ? a : b` is used, so a kind that
 	// Firestore refuses is a no rather than an untranslated rule.
 	pickDepth int
+	// elements are the types of what anyList looks for, by the list.
+	elements  map[string]map[string]bool
+	listTypes map[string]*Type
+	// plain is set while a list is searched as Cedar does it.
+	plain bool
 	// fallibleBool keeps an error in a yes-or-no, so `==` and `!=` of it
 	// stay a no, as when that yes-or-no is a side of a choice.
 	fallibleBool bool
@@ -183,7 +188,7 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 	t := &translator{
 		opts: opts, types: map[string]*entityType{}, byKey: map[string]*entityType{},
 		token: tRecord(), params: map[string]bool{}, paramSizes: map[string]bool{}, lookups: map[string]*lookup{},
-		values: map[string]*ValueInfo{}, matches: map[string]Template{}, issues: map[string]Issue{},
+		values: map[string]*ValueInfo{}, matches: map[string]Template{}, elements: map[string]map[string]bool{}, listTypes: map[string]*Type{}, issues: map[string]Issue{},
 		report: &Report{Source: opts.Source},
 	}
 	if f.Version != "2" && strings.Contains(fmtFile(f), "=**") {
@@ -219,6 +224,7 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 		known = len(t.types)
 		t.emitAll()
 	}
+	t.settleLists()
 	for _, et := range t.types {
 		et.Fields.settle()
 	}
@@ -1976,9 +1982,10 @@ func (t *translator) inValue(x, y *val) *val {
 		return t.inKeyed(x, y)
 	}
 	plain("in", x, y)
-	if asked(x) || asked(y) {
+	if asked(x) || asked(y) || t.anyList("in", x, y) {
 		return t.askList("in", x, y)
 	}
+	t.otherElements(y, x)
 	if y.k != kExpr {
 		fail("in %s", y.describe())
 	}
@@ -2598,9 +2605,11 @@ func (t *translator) call(c *Call, en *env) *val {
 
 // has is x.hasAny(y), x.hasAll(y) or x.hasOnly(y), by op.
 func (t *translator) has(op string, x, y *val) *val {
-	if asked(x) || asked(y) {
+	if asked(x) || asked(y) || t.anyList(op, x, y) {
 		return t.askList(op, x, y)
 	}
+	t.otherElements(x, y)
+	t.otherElements(y, x)
 	if x.k != kExpr || y.k != kExpr {
 		fail("%s needs a list", op)
 	}
