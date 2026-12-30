@@ -17,7 +17,8 @@ import (
 // Equality filters are served by the generation's GIN index on data, and a
 // query with a single order and no other filters needs nothing more. Any
 // query that orders by two fields, or combines an equality filter with an
-// order, needs a composite index, as in Firestore.
+// order, needs a composite index, as in Firestore, or several that serve it together
+// (serve).
 type Index struct {
 	Group  string
 	Fields []Order
@@ -249,15 +250,57 @@ func (ix Index) Covers(need Index, eqCount int) bool {
 	return same || reversed
 }
 
+// partOf returns the fields that ix serves by equality if it can serve need together
+// with others: its last fields are need's orders, or all of them reversed, and the ones
+// before are among need's equality fields.
+func (ix Index) partOf(need Need) ([]string, bool) {
+	orders := len(need.Fields) - need.EqCount
+	n := len(ix.Fields) - orders
+	if n < 0 {
+		return nil, false
+	}
+	var eq []string
+	part := Index{Group: need.Group, GroupScope: need.GroupScope}
+	for _, f := range ix.Fields[:n] {
+		if !slices.ContainsFunc(need.Fields[:need.EqCount], func(o Order) bool { return o.Field == f.Field }) || slices.Contains(eq, f.Field) {
+			return nil, false
+		}
+		eq = append(eq, f.Field)
+		part.Fields = append(part.Fields, f)
+	}
+	part.Fields = append(part.Fields, need.Fields[need.EqCount:]...)
+	return eq, ix.Covers(part, n)
+}
+
+// serve reports whether the declared indexes have serve need. As in Firestore, several
+// that end in its orders do so together if each of its equality fields is in one of
+// them. Firestore merges them. Postgres reads one in order and checks the other filters
+// on each document, until the limit is reached.
+func serve(have []Index, need Need) bool {
+	eq := map[string]bool{}
+	found := false
+	for _, ix := range have {
+		fields, ok := ix.partOf(need)
+		if !ok {
+			continue
+		}
+		found = true
+		for _, f := range fields {
+			eq[f] = true
+		}
+	}
+	return found && len(eq) == need.EqCount
+}
+
 // CheckIndexes returns an error naming the index to add if q needs a
-// composite index that is not in have.
+// composite index and those in have don't serve it.
 func CheckIndexes(q Query, have []Index) error {
 	q, err := q.Normalize()
 	if err != nil {
 		return err
 	}
 	for _, need := range RequiredIndexes(q) {
-		if !slices.ContainsFunc(have, func(ix Index) bool { return ix.Covers(need.Index, need.EqCount) }) {
+		if !serve(have, need) {
 			return fmt.Errorf("%w: this query needs a composite index: %s", ErrNeedsIndex, need.Index)
 		}
 	}
