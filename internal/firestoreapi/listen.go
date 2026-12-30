@@ -139,7 +139,9 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 		if len(x.Documents.GetDocuments()) != 1 {
 			return status.Error(codes.Unimplemented, "a document target must name exactly one document")
 		}
-		doc = relPath(x.Documents.GetDocuments()[0])
+		if doc = relPath(x.Documents.GetDocuments()[0]); doc == "" {
+			return l.reject(id, status.Error(codes.InvalidArgument, "a document target must name a document"))
+		}
 	case *pb.Target_Query:
 		var err error
 		p, err = buildQuery(x.Query.GetParent(), x.Query.GetStructuredQuery())
@@ -154,6 +156,8 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 		qq := p.q
 		qq.Limit = p.limit // 0: every match
 		q = &qq
+	default: // such as a pipeline, which this API version has no name for
+		return l.reject(id, status.Error(codes.Unimplemented, "a target must be a document or a structured query"))
 	}
 	tctx, cancel := context.WithCancel(ctx)
 	l.mu.Lock()

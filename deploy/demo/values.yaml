@@ -9,11 +9,11 @@ env: dev
 images:
   # .github/workflows/images.yml pins each service's digest here on main.
   digests:
-    flyerbase-data: "sha256:267b7e9a1fdfcded99179fc38aa0a6c0a4e2f7943f1796372afeba0c6a06bcff"
+    flyerbase-data: "sha256:1dd3a586ff0263a90ee7a72776b93e79459de0f2bca4db158a780c12a62e9d29"
     flyerbase-dispatcher: "sha256:54db9c291fbd17bf288f061db545b2c729ac2c4356d6bdc61570733529287660"
-    flyerbase-modelgw: "sha256:835ea318c35b8a9d4b60c9313f76720912eadbceb7fd6fb24bd4cb4f0c6bd0f3"
-    flyerbase-rules: "sha256:f1d3dc27b6043f2fbcec4d32286629ceaa9debd6f018d8670ac3758232f8b4ff"
-    flyerbase-storage: "sha256:07b3837b6862720e1c127811d689397a1ecf135526a5210b39a2218da79b4ac4"
+    flyerbase-modelgw: "sha256:acf53b66395aafefce55f3813e2aa9bdbf98bc47f2260deb8e9ccf28fb729417"
+    flyerbase-rules: "sha256:fde455bc6fc080d48cf0b481cbb4f6568bee3e154f382deeef287f0ef3885c2d"
+    flyerbase-storage: "sha256:2593e1b4b62878abc7cb8ab42d5dd2e2c2f8b7bb8d92d547fdfd10186511a412"
 
 auth:
   # Agents exchange tokens in cluster; tokens still carry the public issuer.
@@ -157,7 +157,7 @@ dispatcher:
 agents:
   # demo-images.yml pins both images to the flyer-triage digest on main.
   - name: flyer-extractor
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:020d72de3ef8bf2c3469f09f3bfdf7382dd1ced40e69a02d886fd93d966fcacd
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:6b2017c104ddf8d9b037fa253c793e5f4a762b59d3fa8719d203236df35d2852
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/extractor/agent.yaml
     scaling: { minScale: 1 }
@@ -165,7 +165,7 @@ agents:
       storage: { bucket: uploads, prefix: flyers/ }
     delivery: { timeout: 2m }
   - name: flyer-checker
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:020d72de3ef8bf2c3469f09f3bfdf7382dd1ced40e69a02d886fd93d966fcacd
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:6b2017c104ddf8d9b037fa253c793e5f4a762b59d3fa8719d203236df35d2852
     program: /flyer-checker
     manifest: /flyer-triage/agents/checker/agent.yaml
     scaling: { minScale: 1 }
@@ -179,7 +179,7 @@ agents:
   # when the owner starts a SwarmRun; members skip board writes that are no
   # work for them without a model call.
   - name: guide-lead
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:020d72de3ef8bf2c3469f09f3bfdf7382dd1ced40e69a02d886fd93d966fcacd
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:6b2017c104ddf8d9b037fa253c793e5f4a762b59d3fa8719d203236df35d2852
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/guide/lead/agent.yaml
     args: [-swarm=/flyer-triage/agents/guide/swarm.yaml]
@@ -187,7 +187,7 @@ agents:
       document: { path: "boards/{id}", events: [created, updated] }
     delivery: { timeout: 2m }
   - name: guide-writer
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:020d72de3ef8bf2c3469f09f3bfdf7382dd1ced40e69a02d886fd93d966fcacd
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:6b2017c104ddf8d9b037fa253c793e5f4a762b59d3fa8719d203236df35d2852
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/guide/writer/agent.yaml
     args: [-swarm=/flyer-triage/agents/guide/swarm.yaml]
@@ -195,7 +195,7 @@ agents:
       document: { path: "boards/{id}", events: [created, updated] }
     delivery: { timeout: 2m }
   - name: guide-reviewer
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:020d72de3ef8bf2c3469f09f3bfdf7382dd1ced40e69a02d886fd93d966fcacd
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:6b2017c104ddf8d9b037fa253c793e5f4a762b59d3fa8719d203236df35d2852
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/guide/reviewer/agent.yaml
     args: [-swarm=/flyer-triage/agents/guide/swarm.yaml]
