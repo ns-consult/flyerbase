@@ -50,6 +50,8 @@ type Info struct {
 	Modified time.Time
 	// ETag names the object's content, if the store has one.
 	ETag string
+	// Written is when the store itself wrote the object, whatever its source says.
+	Written time.Time
 }
 
 // Registry is a store that keeps a generation on each object, so objects
@@ -273,7 +275,7 @@ func (s *S3) Stat(ctx context.Context, key string) (Info, error) {
 		Size: aws.ToInt64(out.ContentLength), ContentType: aws.ToString(out.ContentType),
 		MD5Hash: etagMD5(aws.ToString(out.ETag)), Generation: out.Metadata[generationKey],
 		Modified: modified(out.Metadata["mtime"], aws.ToTime(out.LastModified)),
-		ETag:     aws.ToString(out.ETag),
+		ETag:     aws.ToString(out.ETag), Written: aws.ToTime(out.LastModified).UTC(),
 	}, nil
 }
 
@@ -411,6 +413,10 @@ func (s *S3) Open(ctx context.Context, key string, info Info, start, length int6
 		return nil, fmt.Errorf("store: %w", err)
 	}
 	same := aws.ToString(out.ETag) == info.ETag && out.Metadata[generationKey] == info.Generation
+	// A file that isn't registered has no generation that tells it from an equal one.
+	if info.Generation == "" && !aws.ToTime(out.LastModified).Equal(info.Written) {
+		same = false
+	}
 	if got := aws.ToInt64(out.ContentLength); !same || got != length {
 		_ = out.Body.Close()
 		if same {
