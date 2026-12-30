@@ -680,6 +680,7 @@ const (
 	kSize
 	kChoice
 	kSplit
+	kWild // a =** wildcard, which is a path and no text
 )
 
 // val is a translated value. A kExpr carries Cedar text, its type and the
@@ -727,8 +728,6 @@ type val struct {
 	// the path may be compared with.
 	joined    bool
 	joinParts []LookupPart
-	// recursive marks a =** wildcard, which is a path and no text.
-	recursive bool
 
 	look   *lookup
 	parts  []LookupPart
@@ -788,6 +787,8 @@ func (v *val) describe() string {
 		return "a conditional value"
 	case kSplit:
 		return "a part of split()"
+	case kWild:
+		return "the =** wildcard " + v.param + ", which is a path"
 	}
 	return v.cedar
 }
@@ -834,7 +835,7 @@ func (v *val) formSource() *LookupPart {
 // field, one of a get() document, a claim or request.auth.uid. It is nil for
 // anything else.
 func (v *val) textSource() *LookupPart {
-	if v.computed || v.recursive {
+	if v.computed {
 		return nil
 	}
 	if v.lookField != nil {
@@ -915,7 +916,7 @@ func (t *translator) join(b *Binary, en *env, force bool) *val {
 			parts = append(parts, v.joinParts...)
 			continue
 		}
-		if v.recursive {
+		if v.k == kWild {
 			fail("joining the =** wildcard %s, which is a path", v.param)
 		}
 		src := v.source()
@@ -1107,9 +1108,6 @@ func (t *translator) valOf(e Expr, en *env) *val {
 		if src == nil || base.str != nil {
 			fail("a range of %s: only ranges of a path part, a document field, request.auth.uid or a claim are translated", base.describe())
 		}
-		if base.param != "" && en.sc.isRecursive(base.param) {
-			fail("a range of the =** wildcard %s, which is a path", base.param)
-		}
 		if !unify(base.t, tString(), t.infer) {
 			fail("a range of %s: only ranges of a text are translated", base.t)
 		}
@@ -1243,10 +1241,12 @@ func (t *translator) ident(x *Ident, en *env) *val {
 		return t.val(th.e, th.env)
 	}
 	if en.sc.isWild(x.Name) {
+		if en.sc.isRecursive(x.Name) {
+			return &val{k: kWild, param: x.Name, t: &Type{Kind: "path"}}
+		}
 		t.params[x.Name] = true
 		v := expr(attr("context.params", x.Name), tString(), []string{"context has params", has("context.params", x.Name)})
 		v.param = x.Name
-		v.recursive = en.sc.isRecursive(x.Name)
 		return v
 	}
 	switch x.Name {
@@ -1330,12 +1330,12 @@ func (t *translator) member(x *val, name string) *val {
 		if name == "data" && x.look.After {
 			c := "context.after." + x.look.Name
 			return &val{k: kExpr, cedar: c + ".data", t: x.look.Type.Fields, docRoot: "lookup", look: x.look,
-				guards: []string{"context has after", "context.after has " + x.look.Name, c + " has data"}}
+				guards: appendGuards(x.guards, "context has after", "context.after has "+x.look.Name, c+" has data")}
 		}
 		if name == "data" {
 			c := "context.lookups." + x.look.Name
 			return &val{k: kExpr, cedar: c, t: x.look.Type.Fields, docRoot: "lookup", look: x.look,
-				guards: []string{"context has lookups", "context.lookups has " + x.look.Name}}
+				guards: appendGuards(x.guards, "context has lookups", "context.lookups has "+x.look.Name)}
 		}
 		fail("get().%s is not translated", name)
 	case kNS:
@@ -1395,7 +1395,29 @@ func (t *translator) compare(x, y *val, op string) *val {
 	return withNeeds(t.compareValue(x, y, op), x, y)
 }
 
+// compareWild compares a =** wildcard. Its value is a path, so it never equals a
+// text, however alike the two look.
+func compareWild(w, o *val, op string) *val {
+	switch {
+	case o.k == kNull || o.k == kExpr && !o.computed && (o.str != nil || o.authUID || o.param != ""):
+	case o.k == kWild && o.param == w.param:
+		op = map[string]string{"==": "!=", "!=": "=="}[op]
+	default:
+		fail("comparing %s with %s", w.describe(), o.describe())
+	}
+	if op == "==" {
+		return boolPair("false", and(o.guards...))
+	}
+	return boolPair(and(o.guards...), "false")
+}
+
 func (t *translator) compareValue(x, y *val, op string) *val {
+	if x.k == kWild {
+		return compareWild(x, y, op)
+	}
+	if y.k == kWild {
+		return compareWild(y, x, op)
+	}
 	if x.computed || y.computed {
 		o := y
 		if y.computed {
@@ -1406,9 +1428,6 @@ func (t *translator) compareValue(x, y *val, op string) *val {
 		}
 		if (x.joined || y.joined) && o.param == "" {
 			fail("a joined text compared with %s: only a part of the path is", o.describe())
-		}
-		if (x.joined || y.joined) && o.recursive {
-			fail("a joined text compared with the =** wildcard %s, which is a path", o.param)
 		}
 		if (x.trimmed || y.trimmed || x.trimSize || y.trimSize) && !x.joined && !y.joined {
 			return t.compareForm(x, y, op)
@@ -1473,7 +1492,7 @@ func (t *translator) compareValue(x, y *val, op string) *val {
 		case x.k == kReqResource || x.docRoot == "next":
 			present = "resource has __next__"
 		case x.k == kGet:
-			present = t.exists(x.look)
+			present, guards = t.exists(x.look), x.guards
 		case x.k == kExpr && x.presence != "":
 			present, guards = x.presence, x.parentGuards
 		case x.k == kExpr && len(x.guards) > 0:
@@ -1796,6 +1815,9 @@ var typeNames = map[string]func() *Type{
 }
 
 func (t *translator) is(x *val, name string) *val {
+	if x.k == kWild {
+		return expr(strconv.FormatBool(name == "path"), tBool())
+	}
 	mk, ok := typeNames[name]
 	if !ok {
 		fail("type %s is not translated", name)
@@ -1878,6 +1900,9 @@ func (t *translator) path(p *PathLit, en *env) *val {
 		fail("path does not start with /databases/$(database)/documents")
 	}
 	out := make([]LookupPart, 0, len(parts))
+	// A part that isn't there, such as a guest's uid, is an error, so that there
+	// is no document to ask about. The wildcards of a match always are.
+	var guards []string
 	for _, pt := range parts {
 		if pt.Expr == nil {
 			out = append(out, LookupPart{Lit: pt.Lit})
@@ -1892,13 +1917,15 @@ func (t *translator) path(p *PathLit, en *env) *val {
 			out = append(out, LookupPart{Param: v.param})
 		case v.authUID:
 			out = append(out, LookupPart{Auth: "uid"})
+			guards = appendGuards(guards, v.guards...)
 		case v.docField != nil:
 			out = append(out, *v.docField)
+			guards = appendGuards(guards, v.guards...)
 		default:
 			fail("path segment %s is not a wildcard, request.auth.uid, a document field or a string", v.describe())
 		}
 	}
-	return &val{k: kPath, parts: out}
+	return &val{k: kPath, parts: out, guards: guards}
 }
 
 func (t *translator) lookupFor(parts []LookupPart, after bool) *lookup {
@@ -1993,9 +2020,9 @@ func (t *translator) call(c *Call, en *env) *val {
 				}
 				l := t.lookupFor(p.parts, strings.HasSuffix(id.Name, "After"))
 				if strings.HasPrefix(id.Name, "exists") {
-					return expr(paren(t.exists(l)), tBool())
+					return expr(paren(t.exists(l)), tBool(), p.guards)
 				}
-				return &val{k: kGet, look: l}
+				return &val{k: kGet, look: l, guards: p.guards}
 			case "int":
 				if len(c.Args) == 1 {
 					return t.toInt(t.val(c.Args[0], en))
@@ -2080,7 +2107,7 @@ func (t *translator) call(c *Call, en *env) *val {
 			// Whether it is empty, Cedar can tell by itself.
 			return &val{k: kSize, cedar: recv.cedar, guards: recv.guards, count: t.countOf(recv, sizesAttr)}
 		}
-		if recv.param != "" {
+		if recv.k == kExpr && recv.param != "" {
 			t.paramSizes[recv.param] = true
 			v := expr(attr("context.paramSizes", recv.param), tLong(), []string{"context has paramSizes", has("context.paramSizes", recv.param)})
 			v.calc = []CalcStep{{Op: "size", Part: &LookupPart{Param: recv.param}}}
@@ -2125,6 +2152,10 @@ func (t *translator) call(c *Call, en *env) *val {
 			}
 			there := has(recv.cedar, *args[0].str)
 			v := expr("(if "+there+" then "+f.cedar+" else "+d.cedar+")", f.t, recv.guards, d.guards)
+			if recv.docRoot == "lookup" && !recv.look.After {
+				// Without a document there is no data to have a default in.
+				v.guards = appendGuards(v.guards, t.exists(recv.look))
+			}
 			if isClaim(f) {
 				// A claim of another form is there, and not the default.
 				v.guards = appendGuards(v.guards, "("+there+" || !("+t.hasClaim(f)+"))")

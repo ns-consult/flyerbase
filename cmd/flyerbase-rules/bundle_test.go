@@ -54,6 +54,23 @@ func TestFetchBundles(t *testing.T) {
 	if rs, err := rules.LoadDir(live); err != nil || rs.Revision != rev {
 		t.Fatalf("loaded %v %v, want revision %s", rs, err, rev)
 	}
+	// What the chart's init container runs leaves the files in the same place.
+	fetched := t.TempDir()
+	if err := fetch([]string{"-bundle", signed, "-bundle-identity", policy.Identity, "-bundle-dir", fetched}); err != nil {
+		t.Fatal(err)
+	}
+	if rs, err := rules.LoadDir(filepath.Join(fetched, "live")); err != nil || rs.Revision != rev {
+		t.Fatalf("fetched %v %v, want revision %s", rs, err, rev)
+	}
+	for name, args := range map[string][]string{
+		"unsigned":         {"-bundle", unsigned, "-bundle-identity", policy.Identity, "-bundle-dir", t.TempDir()},
+		"without identity": {"-bundle", signed, "-bundle-dir", t.TempDir()},
+		"without a bundle": {"-bundle-identity", policy.Identity, "-bundle-dir", t.TempDir()},
+	} {
+		if err := fetch(args); err == nil {
+			t.Fatalf("fetch %s worked", name)
+		}
+	}
 	// A restart fetches again over what is there.
 	if _, _, err := fetchBundles(ctx, signed, signed, dir, policy); err != nil {
 		t.Fatalf("second fetch: %v", err)

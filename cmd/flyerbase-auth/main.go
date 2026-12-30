@@ -121,6 +121,12 @@ func run() error {
 		// The mails that people were promised, once no more requests come.
 		defer svc.EmailLinks.Close(grace)
 	}
+	if cfg.Phones != nil {
+		if svc.Phones, err = auth.NewPhones(ctx, dir, *cfg.Phones, *replicas); err != nil {
+			return err
+		}
+		defer svc.Phones.Close(grace)
+	}
 	if *functionRevisions {
 		rc, err := rest.InClusterConfig()
 		if err != nil {

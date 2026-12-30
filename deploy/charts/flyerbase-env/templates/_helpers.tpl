@@ -246,3 +246,66 @@ prometheus.io/port: {{ . | quote }}
     name: {{ .Release.Name }}-shares
 {{- end }}
 {{- end -}}
+
+{{/* An imported Firestore ruleset (rules.imported, docs/rules-firestore.md).
+Every service that shapes rules requests reads its paths.json, from the
+rules ConfigMap or from the signed bundle. */}}
+{{- define "fb.rulesConfigMap" -}}
+{{- .Values.rules.existingConfigMap | default (printf "%s-rules" .Release.Name) -}}
+{{- end -}}
+
+{{- define "fb.importedArg" -}}
+{{- if .Values.rules.imported }}
+- -firestore-ruleset=/etc/flyerbase/rules{{ if .Values.rules.bundle.ref }}/live{{ end }}
+{{- end }}
+{{- end -}}
+
+{{- define "fb.importedMount" -}}
+{{- if .Values.rules.imported }}
+- name: rules
+  mountPath: /etc/flyerbase/rules
+  readOnly: true
+{{- end }}
+{{- end -}}
+
+{{- define "fb.importedVolume" -}}
+{{- if .Values.rules.imported }}
+- name: rules
+  {{- if .Values.rules.bundle.ref }}
+  emptyDir:
+    sizeLimit: 64Mi
+  {{- else }}
+  configMap:
+    name: {{ include "fb.rulesConfigMap" . }}
+  {{- end }}
+{{- end }}
+{{- end -}}
+
+{{/* Verifies and unpacks the bundle before the service starts. */}}
+{{- define "fb.importedInit" -}}
+{{- if and .Values.rules.imported .Values.rules.bundle.ref }}
+initContainers:
+  - name: ruleset
+    image: {{ include "fb.image" (dict "root" . "name" "flyerbase-rules") }}
+    imagePullPolicy: {{ .Values.images.pullPolicy }}
+    args:
+      - fetch
+      - -bundle={{ .Values.rules.bundle.ref }}
+      - -bundle-identity={{ .Values.rules.bundle.identity }}
+      - -bundle-issuer={{ .Values.rules.bundle.issuer }}
+      - -bundle-dir=/etc/flyerbase/rules
+    resources:
+      {{- toYaml .Values.resources | trim | nindent 6 }}
+    {{- include "fb.containerSecurity" . | nindent 4 }}
+    volumeMounts:
+      - name: rules
+        mountPath: /etc/flyerbase/rules
+{{- end }}
+{{- end -}}
+
+{{/* paths.json is read at the start, so new files need new pods. */}}
+{{- define "fb.importedChecksum" -}}
+{{- if and .Values.rules.imported (not .Values.rules.bundle.ref) (not .Values.rules.existingConfigMap) }}
+checksum/ruleset: {{ toJson .Values.rules.files | sha256sum }}
+{{- end }}
+{{- end -}}

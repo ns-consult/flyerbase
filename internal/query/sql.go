@@ -181,6 +181,16 @@ func Number(field string) Pred { return number{field, false} }
 // Int holds when the field is a whole number that isn't saved as a double.
 func Int(field string) Pred { return number{field, true} }
 
+// Type holds when the field has a value of this type: "string", "number", "bool",
+// "list" or "map".
+func Type(field, name string) (Pred, error) {
+	rank, ok := map[string]int{"bool": 1, "number": 2, "string": 3, "list": 4, "map": 5}[name]
+	if !ok {
+		return nil, fmt.Errorf("%w: there is no type %q", ErrInvalid, name)
+	}
+	return ofType{field, rank}, nil
+}
+
 // Under holds for documents in top-level collection top or in any
 // collection beneath it.
 func Under(top string) Pred { return under(top) }
@@ -211,6 +221,19 @@ type has struct{ field string }
 type number struct {
 	field string
 	whole bool
+}
+
+type ofType struct {
+	field string
+	rank  int
+}
+
+func (t ofType) sql(*builder) (string, error) {
+	f, err := fieldKeys(t.field)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("(%s = %d)", f.rank, t.rank), nil
 }
 
 type constant bool

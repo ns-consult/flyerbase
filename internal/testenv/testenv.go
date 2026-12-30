@@ -7,9 +7,13 @@ import (
 	"crypto/rand"
 	"math/big"
 	"net"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -157,4 +161,45 @@ func S3(t testing.TB) (endpoint, key, secret string) {
 		key, secret = "fbtest", "fbtestsecret"
 	}
 	return endpoint, key, secret
+}
+
+// S3Bucket returns the bucket that a test uses. FLYERBASE_TEST_S3_BUCKET names
+// one that exists, for a cloud's store where the key may not make buckets;
+// ensure makes one with the test's own name otherwise. Other tests, and other
+// runs, use the same, so a test puts its keys below a name of its own.
+func S3Bucket(t testing.TB, own string, ensure func(bucket string) error) string {
+	t.Helper()
+	if b := os.Getenv("FLYERBASE_TEST_S3_BUCKET"); b != "" {
+		return b
+	}
+	if err := ensure(own); err != nil {
+		t.Fatal(err)
+	}
+	return own
+}
+
+// GoogleFrontEnd puts what Google has in front of Cloud Storage before an S3
+// store: it changes Accept-Encoding, and the store then checks the signature
+// of what it got. So a client that signs that header is refused, and here also
+// one that signs the AWS SDK's own headers. changed counts the requests of S3
+// clients, which ask for no encoding.
+func GoogleFrontEnd(t testing.TB, endpoint string) (front string, changed func() int) {
+	t.Helper()
+	store, err := url.Parse(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n atomic.Int64
+	srv := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.Out.URL.Scheme, r.Out.URL.Host = store.Scheme, store.Host // the Host header stays, since it is signed
+		v := r.In.Header.Get("Accept-Encoding")
+		r.Out.Header.Set("Accept-Encoding", v+",gzip(gfe)")
+		r.Out.Header.Del("Amz-Sdk-Invocation-Id")
+		r.Out.Header.Del("Amz-Sdk-Request")
+		if v == "identity" { // and not the gzip that Go's client asks for by itself
+			n.Add(1)
+		}
+	}})
+	t.Cleanup(srv.Close)
+	return srv.URL, func() int { return int(n.Load()) }
 }

@@ -127,6 +127,23 @@ test("stay-signed-in-browser: a refusal counts at once, also while the last toke
   }
 });
 
+test("stay-signed-in-browser: an onSignedOut that throws doesn't hide that nobody is signed in", async () => {
+  const rt = rand("rt");
+  let outs = 0;
+  const session = make({
+    url: "https://auth.example.test",
+    refreshToken: rt,
+    onSignedOut: () => { outs++; throw new TypeError("no such page"); },
+    fetch: async () => json({ error: "invalid_grant" }, 401),
+  });
+  for (const what of ["the request", "the request after it"]) {
+    const err = await failure(session(), what);
+    signedOut(err, what);
+    clean(err, [rt], what);
+  }
+  assert.equal(outs, 1, "onSignedOut is called once");
+});
+
 test("stay-signed-in-browser: refresh gives a token that was asked for after the call", async () => {
   const rts = [rand("rt1"), rand("rt2"), rand("rt3")];
   const ats = [rand("at1"), rand("at2")];
