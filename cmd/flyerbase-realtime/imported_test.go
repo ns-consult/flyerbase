@@ -201,6 +201,22 @@ func TestImportedRuleset(t *testing.T) {
 	if _, err := l.Append(ctx, "other/x", commitlog.Any, ev); err != nil {
 		t.Fatal(err)
 	}
+	// Until the projection has it, a listener gets no document and no refusal.
+	for late := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		req, _ := http.NewRequest("GET", data.URL+"/v1/documents/other/x", nil)
+		as(req, "bob")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode == http.StatusForbidden {
+			break
+		}
+		if res.StatusCode != http.StatusNotFound || time.Now().After(late) {
+			t.Fatalf("bob reads other/x: %s, want 403", res.Status)
+		}
+	}
 
 	code, file := listen("bob", "doc", "orgs/o1/files/f1")
 	if code != http.StatusOK {
