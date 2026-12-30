@@ -28,7 +28,8 @@ type Upstream struct {
 	// JWKSURL is optional; without it, OIDC discovery under Issuer is used.
 	JWKSURL string `json:"jwksUrl,omitempty"`
 	// Kind is "user" for identity providers, "workload" for service
-	// account issuers. A token is only accepted where its kind fits.
+	// account issuers, "deployer" for a CI service's identity tokens. A token is
+	// only accepted where its kind fits.
 	Kind string `json:"kind"`
 	// CAFile and TokenFile are for an issuer that only serves its keys to
 	// authenticated callers over a private CA, such as the cluster's own

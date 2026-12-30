@@ -42,6 +42,8 @@ type Config struct {
 	Upstreams []Upstream `json:"upstreams"`
 	Agents    []Agent    `json:"agents,omitempty"`
 	Workloads []Workload `json:"workloads,omitempty"`
+	// Deployers are the credentials of CI jobs that can deploy and nothing else.
+	Deployers []Deployer `json:"deployers,omitempty"`
 	// Clients are the agents people may sign in to act for themselves,
 	// on their own machines and subscriptions.
 	Clients []Client          `json:"clients,omitempty"`
@@ -115,6 +117,9 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: workload %q needs a name and a unique workload", path, w.Name)
 		}
 		seen[w.Workload] = true
+	}
+	if err := checkDeployers(&c); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	names := map[string]bool{}
 	for _, cl := range c.Clients {

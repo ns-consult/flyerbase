@@ -42,6 +42,12 @@ if render -f "$ROOT/hack/e2e/values.yaml" --set rules.files.a=b | grep -q -- '- 
   echo "default profile embeds realtime in flyerbase-data" >&2; exit 1
 fi
 if grep -qE '^  replicas: [^1]|^  instances: [^1]' <<<"$MIN"; then echo "minimal profile has more than one replica" >&2; exit 1; fi
+echo "-- a new auth config restarts the Auth API"
+sums=$(for c in '{}' '{"maxHops":2}'; do
+  render --set storage.bucket=b --set rules.files.a=b --set auth.deploy=true --set auth.issuer=https://auth.example \
+    --set-file auth.config=<(echo "$c") -s templates/auth.yaml | grep 'checksum/config: '
+done | sort -u | wc -l)
+[ "$sums" = 2 ] || { echo "the Auth API keeps running with an old config" >&2; exit 1; }
 echo "-- rules lookups"
 LOOK=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 -s templates/rules.yaml)
 for want in '- -project=demo' '- -env=dev' '- -database=default' '- -shards=4'; do

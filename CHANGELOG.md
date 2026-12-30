@@ -66,6 +66,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 
 ### Fixed
 
+- A new `auth.config` in the chart's values restarts the Auth API. Before, it kept the old
+  one until something else restarted it, so whoever was taken out of it kept their access.
 - With more than one replica that materializes, as in the chart, a composite or
   single-field index on a database in use was never built, and Postgres couldn't clean up
   old rows while the replicas ran. Both work now, without a step by hand.
