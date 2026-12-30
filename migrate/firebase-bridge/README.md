@@ -608,8 +608,9 @@ What the function gets, and what it doesn't:
 
 ### Run it when a file changes
 
-Functions made with `onObjectFinalized` and `onObjectDeleted` of
-`firebase-functions/v2/storage` run after an upload and a delete. This one gets the
+Functions made with `onObjectFinalized` of `firebase-functions/v2/storage` run after an
+upload. The program runs those made with `onObjectDeleted` too, but no trigger sends them a
+delete yet ([issue 1344](https://github.com/ns-consult/flyerbase/issues/1344)). This one gets the
 files in the folder `users` of the bucket `uploads`, also those further below:
 
 ```yaml
@@ -629,8 +630,8 @@ spec:
 - The trigger says which files count. `event.bucket` and `event.data.bucket` are the name of
   Flyerbase's bucket. A bucket in the function's options isn't compared with it, and the
   function needs none.
-- A trigger for a bucket sends uploads and deletes. The function answers those of the other
-  kind with a 400: they don't start it and aren't sent again, but each is on the
+- A trigger for a bucket sends uploads alone. A function for deletes answers them with a
+  400: they don't start it and aren't sent again, but each is on the
   [list of failed events](../../docs/functions.md#dead-letters).
 - `event.data` has `bucket`, `name`, `size` as a number, `contentType`, `md5Hash`,
   `generation` and `timeCreated`. `generation` is Flyerbase's own, a text that isn't a number.

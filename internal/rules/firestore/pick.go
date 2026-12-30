@@ -2,6 +2,7 @@ package firestore
 
 import (
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -102,6 +103,18 @@ func boolLit(v *val) (b bool, ok bool) {
 func isBoolVal(v *val) bool {
 	return v != nil && v.k == kExpr && v.t != nil && v.t.Kind == "Bool"
 }
+
+// isAnswer tells whether v is what a comparison or the like comes to. It is a yes or
+// a no, never null, and nothing at all if a value that it needs is missing.
+func (t *translator) isAnswer(v *val) bool {
+	if _, lit := boolLit(v); lit {
+		return false
+	}
+	return isBoolVal(v) && t.operandOf(v) == nil
+}
+
+// decided is a yes if v comes to a yes or a no.
+func decided(v *val) string { return paren(paren(whole(v, false)) + " || " + paren(whole(v, true))) }
 
 func (t *translator) compareBools(x, y *val, op string) *val {
 	if b, ok := boolLit(y); ok {
@@ -315,6 +328,12 @@ func (t *translator) comparePick(x, y *val, op string) *val {
 		if isBoolVal(x) && isBoolVal(y) && (t.pickDepth > 0 || x.neg != "" || y.neg != "") {
 			return t.compareBools(x, y, op)
 		}
+		if y.k == kNull && t.isAnswer(x) || x.k == kNull && t.isAnswer(y) {
+			if x.k == kNull {
+				x = y
+			}
+			return boolPair("false", decided(x)).negatedIf(op == "!=")
+		}
 		if t.pickDepth > 0 && x.k == kExpr && y.k == kExpr && kindsClash(x, y) {
 			return mixedEq(x, y, op)
 		}
@@ -370,6 +389,23 @@ func (t *translator) inPick(x, y *val) *val {
 	}
 	if t.pickDepth > 0 && y.k == kExpr && y.t != nil && y.t.Kind != "" && y.t.Kind != "Set" && y.t.Kind != "Record" && y.keys == "" {
 		return failClosed()
+	}
+	if o := y.operand; o != nil && o.Kind == "list" && o.fixed() && t.isAnswer(x) {
+		// Only a true or a false in the list counts.
+		has := func(b bool) bool {
+			return slices.ContainsFunc(o.Items, func(e Operand) bool { return e.Kind == "bool" && e.Bool == b })
+		}
+		among := func(yes, no bool) string {
+			out := "false"
+			if yes {
+				out = paren(whole(x, false))
+			}
+			if no {
+				out = or(out, paren(whole(x, true)))
+			}
+			return paren(out)
+		}
+		return boolPair(among(has(true), has(false)), among(!has(true), !has(false)))
 	}
 	if asked(x) || asked(y) {
 		return t.inValue(x, y)
