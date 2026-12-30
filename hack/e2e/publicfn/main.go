@@ -1,5 +1,6 @@
 // Command publicfn is a public Function for the e2e test (hack/e2e.sh). It
-// says what reached it, after waiting for as long as ?wait= asks.
+// says what reached it, after waiting for as long as ?wait= asks. With
+// REJECT_EVENTS it rejects every CloudEvent.
 package main
 
 import (
@@ -16,6 +17,10 @@ import (
 func main() {
 	srv := &http.Server{Addr: ":" + os.Getenv("PORT"), ReadHeaderTimeout: 5 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if os.Getenv("REJECT_EVENTS") != "" && r.Header.Get("Ce-Id") != "" {
+				http.Error(w, "no events here", http.StatusUnprocessableEntity)
+				return
+			}
 			sum := sha256.New()
 			n, err := io.Copy(sum, r.Body)
 			if err != nil {

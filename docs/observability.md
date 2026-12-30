@@ -60,7 +60,7 @@ Projection lag of about 50 ms p99 is the line set in the commit-path spike.
 ## Alerts
 
 [`deploy/observability/prometheus/alerts.yml`](../deploy/observability/prometheus/alerts.yml)
-holds the alerting rules Prometheus loads. Route them with an Alertmanager. Each names
+holds the alerting rules Prometheus loads. [Alertmanager sends them](#sending-alerts). Each names
 its runbook in [operations](operations.md) as `runbook_url`. `critical` is for what
 users notice now or soon, `warning` for what can wait until morning.
 
@@ -85,6 +85,9 @@ users notice now or soon, `warning` for what can wait until morning.
 | `FlyerbasePostgresReplicaBehind` | A replica has been over a minute behind for 5 minutes |
 | `FlyerbaseServiceErrors` | Over 5% of a service's answers, and more than 10, are 5xx for 5 minutes |
 | `FlyerbaseServiceDown` | A running pod hasn't answered Prometheus for 5 minutes |
+| `FlyerbaseContainerCrashLoop` | A container crashes again and again, for 5 minutes |
+| `FlyerbaseContainerOutOfMemory` | A container used more memory than it may, and was started again |
+| `FlyerbasePodNotStarting` | A pod has not started for 15 minutes |
 | `FlyerbaseEventsDeadLettered` | A trigger gave up on an event in the last 15 minutes |
 | `FlyerbaseTasksWaiting` | The oldest task of a queue has waited for over 30 minutes |
 | `FlyerbaseScheduleLate` | A schedule should have fired over 3 minutes ago |
@@ -92,10 +95,92 @@ users notice now or soon, `warning` for what can wait until morning.
 | `FlyerbaseCertificateExpiring` | Such a certificate ends in less than 3 days |
 
 The ones about Postgres need `cnpg` metrics, and the ones about certificates need
-cert-manager's. Prometheus finds both by their pods' annotations. A pod that
-crashes at start has no metrics, so nothing here tells of it yet.
+cert-manager's. Prometheus finds both by their pods' annotations.
 
 The limits for the age of a backup are the numbers in the first three rules
 of the group `flyerbase-backups`. Set the one for Postgres to a little more
 than the time between two runs of `postgres.backup.schedule`. After a change
 run `hack/check-alerts.sh`, which also runs the rules' tests.
+
+### Sending alerts
+
+Prometheus sends alerts to the Alertmanager in its namespace, if there is one.
+[`deploy/observability/alertmanager`](../deploy/observability/alertmanager) is one that
+posts them to a webhook, such as that of a paging service. Put the address into a file of
+its own, since who has it can send you messages:
+
+```sh
+kubectl -n observability create secret generic alert-receiver --from-file=url=address.txt
+kubectl apply -k deploy/observability/alertmanager         # Alertmanager's own JSON
+kubectl apply -k deploy/observability/alertmanager-slack   # or messages for Slack
+```
+
+With Argo CD, move [`deploy/argocd/alerting/alerting.yaml`](../deploy/argocd/alerting/alerting.yaml)
+one folder up instead of the last two. A critical alert goes out after 10 seconds and again every 2
+hours, a warning after 30 seconds and every 12. All that is wrong with an environment
+comes in one message, and what follows from a cause that is known already is left out. To
+send them elsewhere, change `alertmanager.yml`
+([its receivers](https://prometheus.io/docs/alerting/latest/configuration/)).
+
+To see that it arrives, send one yourself:
+
+```sh
+kubectl -n observability exec deploy/alertmanager -- amtool \
+  --alertmanager.url=http://localhost:9093 alert add test severity=critical namespace=test
+```
+
+If Prometheus itself is down, nobody sends anything. Have something outside of the
+cluster ask for `/-/healthy` of Prometheus, or for a page of yours.
+
+### Pods that crash
+
+Only Kubernetes knows of a container that crashes or has no memory left.
+`kubectl apply -k deploy/observability/kube-state-metrics` has it tell Prometheus. If the
+cluster runs kube-state-metrics already, Prometheus finds that one by its label
+`app.kubernetes.io/name`.
+
+## Dashboard
+
+[`deploy/observability/dashboards/flyerbase.json`](../deploy/observability/dashboards/flyerbase.json)
+shows writes, reads, errors, answer times, projection lag, log storage, and each function's
+invocations and failures. In Grafana, take Dashboards, New, Import, and choose the
+Prometheus above as its source. It needs no plugin.
+
+## Objectives
+
+What to promise is yours to choose. These are a start for an environment with three NATS
+servers and two instances of Postgres, counted over 30 days. Keep that many days of
+metrics: the Prometheus in this repository keeps two.
+
+| Objective | Target | A month allows |
+|---|---|---|
+| The Data API answers without a server error | 99.9% of requests | 1 in 1,000, or 43 minutes of all |
+| A write shows in reads and queries within a second | 99% of writes | 1 in 100 |
+| An event gets to its function, with its retries | 99.9% of events | 1 in 1,000 |
+
+The Data API, as a share from 0 to 1:
+
+```promql
+1 - sum by (namespace) (increase(http_server_request_duration_seconds_count{service="flyerbase-data", http_response_status_code=~"5.."}[30d]))
+  / sum by (namespace) (increase(http_server_request_duration_seconds_count{service="flyerbase-data"}[30d]))
+```
+
+From write to read:
+
+```promql
+sum by (namespace) (increase(flyerbase_projection_lag_seconds_bucket{le="1"}[30d]))
+  / sum by (namespace) (increase(flyerbase_projection_lag_seconds_count[30d]))
+```
+
+Delivery to functions. An event that a function rejects counts against it, so look at one
+`trigger` to tell a fault of the platform from one of the function:
+
+```promql
+sum by (namespace, trigger) (increase(flyerbase_dispatch_deliveries_total{outcome="delivered"}[30d]))
+  / (sum by (namespace, trigger) (increase(flyerbase_dispatch_deliveries_total{outcome="delivered"}[30d]))
+    + (sum by (namespace, trigger) (increase(flyerbase_dispatch_dead_letters_total[30d])) or 0 * sum by (namespace, trigger) (increase(flyerbase_dispatch_deliveries_total{outcome="delivered"}[30d]))))
+```
+
+A write that got a `504` may have been made. It counts as an error here, since the
+client can't know. Requests that never reached the service, because the edge or the
+network was down, are in none of these.

@@ -19,6 +19,7 @@ Application at this folder; Argo CD then syncs every Application here.
 | `demo` | [`deploy/demo`](../demo) | The hosted flyer triage demo at demo.flyer-base.com: a `flyerbase-env` release plus the demo's functions and host |
 | `envs` (ApplicationSet) | [`deploy/envs`](../envs) | One `flyerbase-env` release per folder, in `fb-{project}-{env}` |
 | `website` | [`deploy/website`](../website) | The project website as a Knative Service, mapped to flyer-base.com |
+| `alertmanager`, `kube-state-metrics` (in [`alerting/`](alerting), not switched on) | [`deploy/observability`](../observability) | Alerts to a webhook or Slack, and alerts about pods that crash. Move the file up to turn them on ([sending alerts](../../docs/observability.md#sending-alerts)) |
 | `envoy-gateway`, `edge` (in [`edge/`](edge), not switched on) | Envoy Gateway Helm chart, [`deploy/edge`](../edge) | HTTPS for environments on their own domains. Move the files up to turn it on; it adds a load balancer ([edge](../../docs/edge.md#install-the-edge)) |
 
 Sync waves order them: cert-manager, NATS and CloudNativePG (0), Knative, Prometheus, the Barman Cloud plugin,
