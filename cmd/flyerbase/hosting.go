@@ -51,8 +51,16 @@ dev.flyerbase.hosting.v1.released event on FB_{P}_{E}_HOSTING, and each
 removal a dev.flyerbase.hosting.v1.removed. Files go to the env bucket;
 S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set for deploy, release,
 rollback and diff.
+With -url https://api.example.com, all but serve go through the environment's
+own API and need neither NATS nor the bucket's keys. That is for CI: the job's
+identity token gives it the rights that the Auth API's config lists for it. In
+GitHub Actions the job needs only the permission id-token: write; elsewhere put
+the token in $FLYERBASE_JOB_TOKEN or a file, -job-token-file. -auth-url is the
+Auth API (default {-url}/auth), and -audience what the token is asked for in
+GitHub (default fb-{project}-{env}).
 Flags: -nats URL -project P -env E -replicas N -channel C -config FILE -no-release
-       -dry-run -expires 7d|12h|30m|90s -addr HOST:PORT -site NAME -s3-endpoint URL -s3-bucket B -s3-region R -json`
+       -dry-run -expires 7d|12h|30m|90s -addr HOST:PORT -site NAME -s3-endpoint URL -s3-bucket B -s3-region R -json
+       -url URL -auth-url URL -job-token-file FILE -audience A`
 
 // hostingCmd runs the hosting CLI. blobs replaces the S3 store in tests.
 func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
@@ -77,6 +85,7 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 	s3Bucket := fs.String("s3-bucket", "", "physical bucket (default fb-{project}-{env})")
 	s3Region := fs.String("s3-region", "us-east-1", "S3 region")
 	asJSON := fs.Bool("json", false, "print JSON")
+	remote := addRemoteFlags(fs)
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -140,36 +149,22 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	nc, err := natsconn.Connect(*natsURL)
-	if err != nil {
-		return fmt.Errorf("nats: %w", err)
-	}
-	defer nc.Close()
-	js, err := jetstream.New(nc)
+	he, err := remote.open(fs, *project, *env)
 	if err != nil {
 		return err
 	}
-	if blobs == nil {
-		key, secret := os.Getenv("S3_ACCESS_KEY_ID"), os.Getenv("S3_SECRET_ACCESS_KEY")
-		switch pos[0] {
-		case "deploy", "release", "rollback", "diff":
-			if key == "" || secret == "" {
-				return errors.New("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set")
-			}
+	if he == nil {
+		store := storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: *s3Bucket}
+		if store.Bucket == "" {
+			store.Bucket = fmt.Sprintf("fb-%s-%s", *project, *env)
 		}
-		if *s3Bucket == "" {
-			*s3Bucket = fmt.Sprintf("fb-%s-%s", *project, *env)
+		direct, closeNATS, err := openHosting(ctx, *natsURL, hosting.Env{Blobs: blobs, Project: *project, Env: *env, Replicas: *replicas},
+			store, pos[0], *dryRun)
+		if err != nil {
+			return err
 		}
-		blobs = storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: *s3Bucket,
-			AccessKey: key, SecretKey: secret})
-	}
-	he := hosting.Env{JS: js, Blobs: blobs, Project: *project, Env: *env, Replicas: *replicas}
-	// remove has nothing to remove where there is no stream, and what only
-	// compares makes none.
-	if pos[0] != "remove" && pos[0] != "diff" && !*dryRun {
-		if err := he.Create(ctx); err != nil {
-			return fmt.Errorf("hosting stream: %w", err)
-		}
+		defer closeNATS()
+		he = direct
 	}
 	origin := event.Origin{Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", *project, *env),
 		AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal, Operator: operatorName()}
@@ -353,6 +348,38 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 		}
 		return tw.Flush()
 	}
+}
+
+// openHosting is the environment's hosting itself, for a command that has access to NATS
+// and the bucket.
+func openHosting(ctx context.Context, natsURL string, he hosting.Env, store storage.S3Config, command string, dryRun bool) (*hosting.Env, func(), error) {
+	if he.Blobs == nil {
+		store.AccessKey, store.SecretKey = os.Getenv("S3_ACCESS_KEY_ID"), os.Getenv("S3_SECRET_ACCESS_KEY")
+		switch command {
+		case "deploy", "release", "rollback", "diff":
+			if store.AccessKey == "" || store.SecretKey == "" {
+				return nil, nil, errors.New("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set")
+			}
+		}
+		he.Blobs = storage.NewS3(store)
+	}
+	nc, err := natsconn.Connect(natsURL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("nats: %w", err)
+	}
+	if he.JS, err = jetstream.New(nc); err != nil {
+		nc.Close()
+		return nil, nil, err
+	}
+	// remove has nothing to remove where there is no stream, and what only
+	// compares makes none.
+	if command != "remove" && command != "diff" && !dryRun {
+		if err := he.Create(ctx); err != nil {
+			nc.Close()
+			return nil, nil, fmt.Errorf("hosting stream: %w", err)
+		}
+	}
+	return &he, nc.Close, nil
 }
 
 // printChanges says what a deploy or a move to a stored release would change,

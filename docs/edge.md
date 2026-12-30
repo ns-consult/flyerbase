@@ -28,6 +28,7 @@ Envoy Gateway and applies them, and `hack/check-edge.sh` validates them in CI.
 | `firestore` (GRPCRoute) | each `google.firestore.v1.Firestore` method | `flyerbase-firestore:8091` | verified when present |
 | `firestore-web` | `/v1/projects/...`, `/google.firestore.v1.Firestore/{Listen,Write}/channel` | `flyerbase-firestore:8092` | verified when present |
 | `hosting` | every path on the site hosts and `*.sites.{env host}` | `flyerbase-hosting:8080` | none, sites are public |
+| `deploy` | `/v1/sites/...`, with `hosting.deployApi` | `flyerbase-hosting:8081` | the service checks it: a [deploy token](hosting.md#deploying-from-ci) |
 
 | `function-{name}` | `/functions/{name}`, `/functions/{name}/...`, served as `/...` | the Function's Knative Service | verified when present |
 
@@ -203,6 +204,7 @@ runs.
 - `BackendTrafficPolicy hosting-limits`: up to 10 minutes for a request, which is
   the longest that a [function behind a site](functions.md#timeouts) may take
   (`edge.functionTimeout` in the chart's values), and the same retry rule.
+- `BackendTrafficPolicy deploy-limits`: a 5 minute timeout, and the same retry rule.
 - `BackendTrafficPolicy function-{name}`: the timeout of that
   [public Function](functions.md#public-functions) and 5 seconds more, so that the
   function's own limit ends a request, and the same retry rule.
@@ -224,6 +226,7 @@ second for each Envoy replica
 | each public Function | 100 | 100 | 1000 | 500 |
 | `auth` | | 20 | | 500 |
 | `hosting` | | 300 | | 1000 |
+| `deploy` | | 100 | | 200 |
 
 - **A caller** is the `sub` of a token that the gateway has verified, whatever
   address or token it comes with. `security.yaml` copies it to the header
@@ -250,8 +253,8 @@ second for each Envoy replica
   offline writes wait and try again by themselves.
 
 To change a number for one environment, set it in its values. The names go with
-the columns of the table: `caller`, `address`, `callers` and `guests`. `auth` and
-`hosting` have only the second and the last. `functions` is for every public Function
+the columns of the table: `caller`, `address`, `callers` and `guests`. `auth`,
+`hosting` and `deploy` have only the second and the last. `functions` is for every public Function
 that doesn't say otherwise in its own `spec.http.limits`.
 
 ```yaml

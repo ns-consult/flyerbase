@@ -183,7 +183,7 @@ echo "-- edge"
 EV=(-f "$ROOT/hack/edge-values.yaml")
 ED=$(render "${EV[@]}" -s templates/edge.yaml)
 [ "$(grep -c '^kind: Certificate' <<<"$ED")" = 4 ] || { echo "the edge should ask for four certificates" >&2; exit 1; }
-[ "$(grep -cF 'kind: ListenerSet' <<<"$ED")" = 11 ] || { echo "the listeners, all nine routes and those of public Functions should be on the ListenerSet" >&2; exit 1; }
+[ "$(grep -cF 'kind: ListenerSet' <<<"$ED")" = 12 ] || { echo "the listeners, all ten routes and those of public Functions should be on the ListenerSet" >&2; exit 1; }
 for want in 'issuer: https://api.example.com/auth' 'name: letsencrypt-dns' 'statusCode: 301' '- fb-demo-dev'; do
   grep -qF -- "$want" <<<"$ED" || { echo "the edge lacks: $want" >&2; exit 1; }
 done
@@ -388,6 +388,15 @@ echo "-- hosting without hosts must fail"
 if render -f "$ROOT/hack/e2e/values.yaml" --set hosting.previewDomain= --set hosting.hosts=null >/dev/null 2>&1; then
   echo "rendered hosting without hosts or a preview domain" >&2; exit 1
 fi
+echo "-- the deploy API"
+DEP=$(render -f "$ROOT/hack/e2e/values.yaml" -s templates/hosting.yaml)
+for want in '-deploy-addr=:8081' '-issuer=http://flyerbase-auth' 'targetPort: deploy' 'mountPath: /tmp'; do
+  grep -qF -- "$want" <<<"$DEP" || { echo "hosting.deployApi: missing $want" >&2; exit 1; }
+done
+if render -f "$ROOT/hack/e2e/values.yaml" -s templates/hosting.yaml --set hosting.deployApi=false | grep -E 'deploy-addr|8081|uploads'; then
+  echo "the deploy API is there without hosting.deployApi" >&2; exit 1
+fi
+if render -f "$ROOT/hack/e2e/values.yaml" --set auth.trustPayloadHeader=true >/dev/null 2>&1; then echo "rendered the deploy API without token checks" >&2; exit 1; fi
 echo "-- messaging without a provider must fail"
 if render -f "$ROOT/hack/e2e/values.yaml" --set messaging.webPush.secret= >/dev/null 2>&1; then
   echo "rendered messaging without a provider" >&2; exit 1
