@@ -349,8 +349,10 @@ its owner. A `ParentSource` adds parents from OpenFGA (#15).
 A caller can pass `properties` to supply an entity directly. The Data API does
 this for the proposed document on a create.
 
-`context.now` is always set by the engine. If the caller sends a value, it is
-replaced.
+`context.now` is always set by the engine. If the caller sends a value in the
+context, it is replaced. A service that enforces the rules can send a time of its
+own as `at`, beside the context. Only the Data API does so, and only for writes
+under rules imported from Firestore, whose `request.time` is the time of the write.
 
 A missing entity makes the rules that touch it fail to apply, so the default is
 deny.
