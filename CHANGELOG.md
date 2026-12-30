@@ -1,0 +1,54 @@
+# Changelog
+
+What changes for those who run Flyerbase or build on it. Each release has a section
+here, and its [GitHub release](https://github.com/ns-consult/flyerbase/releases) shows
+the same text. A section has:
+
+- **Breaking**: what worked before and doesn't, or works differently, with what to do.
+- **Steps by hand**: what an operator must do that `helm upgrade` doesn't.
+- **New** and **Fixed**: what is worth knowing, not every change.
+
+[docs/compatibility.md](docs/compatibility.md) says what may change between releases.
+
+## 0.1.0
+
+The first numbered release. Flyerbase is pre-alpha.
+
+### Breaking
+
+Nothing: there is no release before it. If you ran a commit of `main`, the images and
+the chart now come from `ghcr.io/ns-consult`, and `image.repository` in the chart's
+values names them. `principal.emailVerified` is now what the identity provider said. It
+was true for everybody who isn't anonymous. Who signed in before the Auth API kept that
+gets it at their next sign-in.
+
+### Steps by hand
+
+None for a new install. Follow [docs/projects.md](docs/projects.md), or
+[docs/install-minimal.md](docs/install-minimal.md) for a small one.
+
+### New
+
+- An image of each service for amd64 and arm64, signed and with its list of parts, the
+  chart, the controllers' manifests, and `flyerbase` and `flyerbase-emulator` for Linux
+  and macOS ([docs/releasing.md](docs/releasing.md)).
+- The document database with its Data API, realtime listeners, rules, sign-in, storage,
+  hosting, messaging, config, functions and rollouts.
+- An endpoint that Firebase's own Firestore SDKs talk to unchanged
+  ([docs/firestore-api.md](docs/firestore-api.md)), and a way to move from Firebase in
+  steps ([docs/migrating-from-firebase.md](docs/migrating-from-firebase.md)).
+
+- `flyerbase users export` writes every user to a file, and `flyerbase users import` brings
+  them back ([docs/auth-api.md](docs/auth-api.md#exporting-users-and-restoring-them)).
+- `flyerbase bench transactions` measures what transactions on one document cost
+  ([docs/scaling.md](docs/scaling.md#transactions-on-one-document)).
+- An environment on your own domains over HTTPS, set up from the chart's values
+  ([docs/edge.md](docs/edge.md#your-own-domains)).
+- `timeout` of a `Function`: up to 10 minutes for an event or a request
+  ([docs/functions.md](docs/functions.md#timeouts)).
+
+### Not there yet
+
+- Manifests for the rollouts service and identity that don't name this project's hosts,
+  and the checker's image.
+- Load tests on a cluster of several machines.

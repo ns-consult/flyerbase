@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -87,12 +88,17 @@ func (s *Service) SignInAnonymously(ctx context.Context) (*Token, error) {
 	if err := s.Dir.Create(ctx, u, s.origin(event.AuthAnonymous, u.UID)); err != nil {
 		return nil, err
 	}
-	return s.userToken(u, s.Issuer.now())
+	return s.userToken(u, s.Issuer.now(), providerAnonymous)
 }
 
 // SignIn exchanges an identity provider's ID token for Flyerbase tokens,
 // creating the user on first sign-in.
 func (s *Service) SignIn(ctx context.Context, idpToken string) (*Token, error) {
+	return s.signIn(ctx, idpToken, "")
+}
+
+// signIn is SignIn by provider, or by the one that the token is of ("").
+func (s *Service) signIn(ctx context.Context, idpToken, provider string) (*Token, error) {
 	up, c, err := s.Upstream.Verify(ctx, idpToken, KindUser)
 	if err != nil {
 		return nil, err
@@ -106,7 +112,7 @@ func (s *Service) SignIn(ctx context.Context, idpToken string) (*Token, error) {
 		}
 	case errors.Is(err, ErrNotFound):
 		u = &User{UID: event.NewID(), Providers: []ProviderLink{link}, CreatedAt: time.Now().UTC()}
-		u.learn(c)
+		u.learn(c, &link)
 		res, herr := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
 		if herr != nil {
 			return nil, herr
@@ -132,7 +138,7 @@ func (s *Service) SignIn(ctx context.Context, idpToken string) (*Token, error) {
 			return nil, err
 		}
 	}
-	return s.signedIn(ctx, u, &link, c)
+	return s.signedIn(ctx, u, &link, c, cmp.Or(provider, up.provider(c)))
 }
 
 // createPreserved creates a user under the upstream's sub, for an upstream
@@ -146,7 +152,7 @@ func (s *Service) createPreserved(ctx context.Context, c *UpstreamClaims, link P
 		at = event.AuthAnonymous
 	}
 	u := &User{UID: c.Subject, Anonymous: c.Anonymous(), Providers: []ProviderLink{link}, CreatedAt: time.Now().UTC()}
-	u.learn(c)
+	u.learn(c, &link)
 	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
 	if err != nil {
 		return nil, err
@@ -194,17 +200,17 @@ func (s *Service) Link(ctx context.Context, caller *Claims, idpToken string) (*T
 	if err != nil {
 		return nil, err
 	}
-	return s.signedIn(ctx, u, &link, c)
+	return s.signedIn(ctx, u, &link, c, up.provider(c))
 }
 
-func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink, c *UpstreamClaims) (*Token, error) {
+func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink, c *UpstreamClaims, provider string) (*Token, error) {
 	if u.Disabled {
 		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
 	}
 	if err := s.Accounts.take(u.UID); err != nil {
 		return nil, err
 	}
-	if lu, err := s.Dir.Learn(ctx, u, c, s.origin(event.AuthUser, u.UID)); err == nil {
+	if lu, err := s.Dir.Learn(ctx, u, c, link, s.origin(event.AuthUser, u.UID)); err == nil {
 		u = lu
 	} else {
 		// No reason to keep them out: the next sign-in tells it again.
@@ -219,7 +225,7 @@ func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink, c *
 			return nil, err
 		}
 	}
-	return s.userToken(u, s.Issuer.now())
+	return s.userToken(u, s.Issuer.now(), provider)
 }
 
 // Refresh mints a new ID token from a refresh token. The user record is read
@@ -239,7 +245,7 @@ func (s *Service) refreshOn(ctx context.Context, refresh, device string) (*Token
 	if rc.Typ == typClientRefresh && rc.Subject != "" {
 		return s.refreshClient(ctx, &rc, device)
 	}
-	uid, authTime, err := s.Issuer.verifyRefresh(refresh)
+	uid, authTime, provider, err := s.Issuer.verifyRefresh(refresh)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +265,7 @@ func (s *Service) refreshOn(ctx context.Context, refresh, device string) (*Token
 	if revoked(u, authTime) {
 		return nil, ErrInvalidToken
 	}
-	return s.userToken(u, authTime)
+	return s.userToken(u, authTime, provider)
 }
 
 func revoked(u *User, authTime time.Time) bool {
@@ -277,15 +283,16 @@ func claimAuthTime(c *Claims) time.Time {
 	}
 }
 
-// userToken mints u's ID and refresh tokens for a sign-in at authTime.
-func (s *Service) userToken(u *User, authTime time.Time) (*Token, error) {
+// userToken mints u's ID and refresh tokens for a sign-in at authTime by provider.
+func (s *Service) userToken(u *User, authTime time.Time, provider string) (*Token, error) {
 	c := Claims{Claims: jwt.Claims{Subject: u.UID}, Kind: KindUser, Anonymous: u.Anonymous, Roles: u.Roles, Custom: u.Custom}
+	c.profile(u, provider)
 	c.signedInAt(authTime)
 	tok, exp, err := s.Issuer.Mint(c)
 	if err != nil {
 		return nil, err
 	}
-	rt, err := s.Issuer.mintRefresh(u.UID, authTime)
+	rt, err := s.Issuer.mintRefresh(u.UID, authTime, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -362,10 +369,10 @@ func (s *Service) Delegate(ctx context.Context, subjectToken, actorToken string,
 	var c Claims
 	switch {
 	case parent.Kind == KindUser:
-		c = Claims{OnBehalfOf: parent.Subject, OnBehalfRoles: parent.Roles, Hops: 1}
+		c = Claims{OnBehalfOf: parent.Subject, OnBehalfRoles: parent.Roles, OnBehalfVerified: parent.EmailVerified, Hops: 1}
 	case parent.Kind == KindAgent && parent.OnBehalfOf != "":
 		c = Claims{
-			OnBehalfOf: parent.OnBehalfOf, OnBehalfRoles: parent.OnBehalfRoles, Hops: parent.Hops + 1, SignIn: parent.SignIn,
+			OnBehalfOf: parent.OnBehalfOf, OnBehalfRoles: parent.OnBehalfRoles, OnBehalfVerified: parent.OnBehalfVerified, Hops: parent.Hops + 1, SignIn: parent.SignIn,
 			Actor: &Actor{Sub: parent.Subject, Act: parent.Actor},
 		}
 	default:

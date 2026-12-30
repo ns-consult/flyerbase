@@ -5,12 +5,15 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"math"
 	"strconv"
 	"strings"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -52,6 +55,9 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 	from := sq.GetFrom()
 	if len(from) != 1 {
 		return p, status.Error(codes.InvalidArgument, "a query reads exactly one collection")
+	}
+	if sq.GetFindNearest() != nil {
+		return p, status.Error(codes.Unimplemented, "findNearest is not supported: the query would return documents that are not ordered by distance")
 	}
 	base := relPath(parent)
 	if id := from[0].GetCollectionId(); reservedID(id) {
@@ -315,6 +321,7 @@ func cursor(c *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery, db stri
 func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb.Document) error) (readAt uint64, err error) {
 	sent, skipped := 0, 0
 	q := p.q
+	q.Whole = &fbWhole{Limit: p.limit, Offset: p.offset}
 	for {
 		want := 1000
 		if p.limit > 0 && p.limit+p.offset-sent-skipped < want {
@@ -324,6 +331,12 @@ func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb
 		res, err := s.fb.query(ctx, q)
 		if err != nil {
 			return 0, err
+		}
+		if len(res.OmittedRules) > 0 && q.StartAfter == "" {
+			// Firestore has no place for this in an answer.
+			slog.WarnContext(ctx, "firestore: a query leaves out what these list rules allow, since they can't be turned into a filter",
+				"collection", q.Collection, "rules", res.OmittedRules)
+			_ = grpc.SetTrailer(ctx, metadata.Pairs("flyerbase-omitted-rules", strings.Join(res.OmittedRules, ","))) // no trailer over REST
 		}
 		if res.ReadAt > readAt {
 			readAt = res.ReadAt
@@ -337,7 +350,9 @@ func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb
 				return readAt, nil
 			}
 			if t != nil && !p.sums {
-				t.saw(d.Path, d.Version)
+				if err := t.saw(d.Path, d.Version); err != nil {
+					return 0, err
+				}
 			}
 			if skipped < p.offset {
 				skipped++
@@ -479,6 +494,9 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
 		return err
 	}
+	if err := unsupported(r); err != nil {
+		return err
+	}
 	ctx := st.Context()
 	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
@@ -525,6 +543,9 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 // matching document.
 func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Firestore_RunAggregationQueryServer) error {
 	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
+		return err
+	}
+	if err := unsupported(r); err != nil {
 		return err
 	}
 	ctx := st.Context()

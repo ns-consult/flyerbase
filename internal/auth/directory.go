@@ -26,14 +26,18 @@ type User struct {
 	Email     string         `json:"email,omitempty"`
 	// EmailVerified (Email is known to be theirs) and DisplayName come
 	// from an import or an identity provider (see learn).
-	EmailVerified bool           `json:"emailVerified,omitempty"`
-	DisplayName   string         `json:"displayName,omitempty"`
-	Roles         []string       `json:"roles,omitempty"`
-	Custom        map[string]any `json:"claims,omitempty"`
-	Disabled      bool           `json:"disabled,omitempty"`
-	CreatedAt     time.Time      `json:"createdAt"`
-	UpgradedAt    *time.Time     `json:"upgradedAt,omitempty"`
-	ValidSince    *time.Time     `json:"validSince,omitempty"`
+	EmailVerified bool   `json:"emailVerified,omitempty"`
+	DisplayName   string `json:"displayName,omitempty"`
+	// EmailFrom and DisplayNameFrom are the provider accounts that those came
+	// from, which may change them.
+	EmailFrom       *ProviderLink  `json:"emailFrom,omitempty"`
+	DisplayNameFrom *ProviderLink  `json:"displayNameFrom,omitempty"`
+	Roles           []string       `json:"roles,omitempty"`
+	Custom          map[string]any `json:"claims,omitempty"`
+	Disabled        bool           `json:"disabled,omitempty"`
+	CreatedAt       time.Time      `json:"createdAt"`
+	UpgradedAt      *time.Time     `json:"upgradedAt,omitempty"`
+	ValidSince      *time.Time     `json:"validSince,omitempty"`
 }
 
 // ProviderLink ties a user to one upstream identity.
@@ -232,28 +236,53 @@ func (d *Directory) Link(ctx context.Context, uid string, l ProviderLink, email 
 	return u, d.put(ctx, event.UserLinked, u, seq, by)
 }
 
-// learn adds what an identity provider says of the user to what is known:
-// an address and a name if there is none yet, and that the address is
-// theirs. It takes nothing back, as another provider may have said it. It
-// reports whether anything is new.
-func (u *User) learn(c *UpstreamClaims) bool {
-	email, verified, name := u.Email, u.EmailVerified, u.DisplayName
-	if u.Email == "" {
-		u.Email = c.Email
+// learn takes over what an identity provider says of the user: an address and
+// a name if there is none yet, a new one if the one that is there came from
+// the same account at the provider, and that the address is theirs. What came
+// from elsewhere stays. link is nil for somebody who has only shown that they
+// get mail at the address. It reports whether anything is new.
+func (u *User) learn(c *UpstreamClaims, link *ProviderLink) bool {
+	was := *u
+	if newer(u.Email, c.Email, u.EmailFrom, link) {
+		if !strings.EqualFold(u.Email, c.Email) {
+			u.EmailVerified = false
+			u.Email = c.Email
+		}
+		u.EmailFrom = link
 	}
 	// What the provider says is about its own address for them.
 	if u.Email != "" && c.EmailVerified && strings.EqualFold(u.Email, c.Email) {
 		u.EmailVerified = true
 	}
-	if u.DisplayName == "" {
-		u.DisplayName = c.Name
+	if newer(u.DisplayName, c.Name, u.DisplayNameFrom, link) {
+		u.DisplayName, u.DisplayNameFrom = c.Name, link
 	}
-	return u.Email != email || u.EmailVerified != verified || u.DisplayName != name
+	return u.Email != was.Email || u.EmailVerified != was.EmailVerified || u.DisplayName != was.DisplayName ||
+		!sameLink(u.EmailFrom, was.EmailFrom) || !sameLink(u.DisplayNameFrom, was.DisplayNameFrom)
 }
 
-// Learn stores what learn adds to user u, and returns the user as stored.
-func (d *Directory) Learn(ctx context.Context, u *User, c *UpstreamClaims, by event.Origin) (*User, error) {
-	if probe := *u; !probe.learn(c) {
+// newer reports whether said, from the provider account link, takes the place
+// of have, which came from the account from (nil if that isn't known). An
+// equal one does if it tells where have comes from.
+func newer(have, said string, from, link *ProviderLink) bool {
+	switch {
+	case said == "":
+		return false
+	case have == "":
+		return true
+	case from == nil:
+		return link != nil && strings.EqualFold(have, said)
+	}
+	return sameLink(from, link)
+}
+
+func sameLink(a, b *ProviderLink) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+// Learn stores what learn changes of user u, and returns the user as stored.
+func (d *Directory) Learn(ctx context.Context, u *User, c *UpstreamClaims, link *ProviderLink, by event.Origin) (*User, error) {
+	if probe := *u; !probe.learn(c, link) {
 		return u, nil
 	}
 	for range 5 {
@@ -261,7 +290,7 @@ func (d *Directory) Learn(ctx context.Context, u *User, c *UpstreamClaims, by ev
 		if err != nil {
 			return nil, err
 		}
-		if !cur.learn(c) {
+		if !cur.learn(c, link) {
 			return cur, nil
 		}
 		if err := d.put(ctx, event.UserUpdated, cur, seq, by); !errors.Is(err, errConcurrent) {

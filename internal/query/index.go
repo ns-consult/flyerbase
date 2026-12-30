@@ -43,12 +43,16 @@ type IndexFile struct {
 			FieldPath   string `json:"fieldPath"`
 			Order       string `json:"order,omitempty"`
 			ArrayConfig string `json:"arrayConfig,omitempty"`
+			// VectorConfig makes it a vector index, for findNearest.
+			VectorConfig json.RawMessage `json:"vectorConfig,omitempty"`
 		} `json:"fields"`
 	} `json:"indexes"`
 }
 
 // ParseIndexes reads a firestore.indexes.json document. Fields with an
-// arrayConfig are skipped: array-contains is served by the GIN index.
+// arrayConfig are skipped: array-contains is served by the GIN index. An
+// index with a vectorConfig is skipped whole: only findNearest reads it, and
+// no query here does.
 func ParseIndexes(r io.Reader) ([]Index, error) {
 	var f IndexFile
 	if err := json.NewDecoder(r).Decode(&f); err != nil {
@@ -67,7 +71,12 @@ func ParseIndexes(r io.Reader) ([]Index, error) {
 		default:
 			return nil, fmt.Errorf("%w: queryScope %q", ErrInvalid, d.QueryScope)
 		}
+		vector := false
 		for _, fl := range d.Fields {
+			if len(fl.VectorConfig) > 0 && string(fl.VectorConfig) != "null" {
+				vector = true
+				continue
+			}
 			if fl.ArrayConfig != "" {
 				continue
 			}
@@ -84,6 +93,9 @@ func ParseIndexes(r io.Reader) ([]Index, error) {
 				return nil, fmt.Errorf("%w: order %q", ErrInvalid, fl.Order)
 			}
 			ix.Fields = append(ix.Fields, o)
+		}
+		if vector {
+			continue
 		}
 		if len(ix.Fields) == 0 {
 			return nil, fmt.Errorf("%w: index on %s has no ordered fields", ErrInvalid, d.CollectionGroup)

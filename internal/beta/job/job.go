@@ -104,6 +104,11 @@ const (
 	unsettled = 4 * time.Hour
 )
 
+// transport is the job's own way to GitHub. The one that http.DefaultTransport holds is
+// everybody's: whoever closes its idle connections, as a closing httptest.Server does, can
+// end a request here.
+var transport = http.DefaultTransport.(*http.Transport).Clone()
+
 // Run takes the next steps for the problem's branch and its release request, as far as
 // it gets now: the CI can take longer than a run should. If there is more to do soon,
 // such as when the CI is through or the checker has its verdict on a hand-in, again is
@@ -130,7 +135,7 @@ func (j Job) Run(ctx context.Context) (again time.Duration, err error) {
 		return 0, err
 	}
 	k := keeper{Job: j, ch: ch, builder: builder{main: j.Main, branch: ch.Branch, releases: j.Releases, held: map[string]string{}, repo: repo{run: j.exec, remote: j.Remote}},
-		gh:    github{api: j.API, token: j.Token, name: j.Repository, ci: j.CI, candidates: firstOf(j.Candidates, j.CI), dry: j.Dry, http: &http.Client{Timeout: time.Minute}, calls: new(int), seen: j.Seen},
+		gh:    github{api: j.API, token: j.Token, name: j.Repository, ci: j.CI, candidates: firstOf(j.Candidates, j.CI), dry: j.Dry, http: &http.Client{Timeout: time.Minute, Transport: transport}, calls: new(int), seen: j.Seen},
 		heads: map[string]string{}, listed: map[string]entry{}, about: map[string]desk.Change{}, writers: map[string]bool{}}
 	j.Seen.turn()
 	errs, err := k.look(ctx)

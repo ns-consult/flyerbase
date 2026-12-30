@@ -201,7 +201,7 @@ each message's `token`, and `listen` takes it back as `resume`.
 The [`flyerbase-env` chart](../deploy/charts/flyerbase-env/README.md) runs the
 gateway as `flyerbase-realtime` (`realtime.*` values): a stateless Deployment,
 optionally with a HorizontalPodAutoscaler on CPU and memory, since memory tracks
-open listeners. The edge route (`deploy/gateway/env`) sends `/v1/listen` and
+open listeners. The [edge](edge.md) route sends `/v1/listen` and
 `/v1/connect` to it with no request timeout; idle streams stay open because of
 the 15 s `sync` heartbeat. Scaling down closes listeners, which reconnect to
 another replica and resume, so the autoscaler scales down slowly.

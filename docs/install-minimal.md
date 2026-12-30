@@ -38,24 +38,23 @@ helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.
   -n cnpg-system --create-namespace --wait
 ```
 
-### Build the images
+### Pick a release
 
-The project's own images are private, so build the three services this profile
-runs and push them to a registry your cluster can pull from:
+A [release](https://github.com/ns-consult/flyerbase/releases) has everything in one
+version: images for amd64 and arm64 that anyone can pull, the chart, and the
+`flyerbase` command for Linux and macOS.
 
 ```sh
-REGISTRY=registry.example.com/flyerbase
-mkdir -p build
-for svc in flyerbase-auth flyerbase-data flyerbase-rules; do
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o build/$svc ./cmd/$svc
-  docker build --platform linux/amd64 --build-arg CMD=$svc -t $REGISTRY/$svc:main \
-    -f hack/e2e/Dockerfile build
-  docker push $REGISTRY/$svc:main
-done
+VERSION=0.1.0
+helm show values oci://ghcr.io/ns-consult/charts/flyerbase-env --version $VERSION
 ```
 
-Use `arm64` if your nodes do. Other components need their own image, built the
-same way from `cmd/`.
+The chart's defaults name the images of its own version. To mirror them, copy them to
+your registry under the same names and tags, and set `images.repository`. [Check the
+signatures](supply-chain.md#verify-an-image) of what you mirror.
+
+If the releases page is still empty, or you run a commit of `main`, [build the
+images](#build-the-images-yourself) first.
 
 ### Install an env
 
@@ -69,9 +68,9 @@ openssl ecparam -name prime256v1 -genkey -noout -out key.pem
 kubectl -n fb-demo-dev create secret generic auth-keys --from-file=key.pem
 kubectl -n fb-demo-dev create configmap rules --from-file=examples/quickstart/rules
 
-helm upgrade --install demo-dev deploy/charts/flyerbase-env -n fb-demo-dev \
-  -f deploy/charts/flyerbase-env/values-minimal.yaml \
-  --set images.repository=$REGISTRY \
+helm pull oci://ghcr.io/ns-consult/charts/flyerbase-env --version $VERSION --untar
+helm upgrade --install demo-dev oci://ghcr.io/ns-consult/charts/flyerbase-env \
+  --version $VERSION -n fb-demo-dev -f flyerbase-env/values-minimal.yaml \
   --set auth.keysSecret=auth-keys --set rules.existingConfigMap=rules \
   --set data.types.notes=Note --wait
 ```
@@ -87,6 +86,28 @@ event buffer (`realtime.buffer`). Put them behind your ingress, or
 in-cluster URL: set `auth.issuer` to its public URL once clients reach it
 from outside, and sign-in providers in `auth.config`
 ([config](auth-api.md#config)).
+
+## Build the images yourself
+
+Build the three services this profile runs from a checkout, and push them to a
+registry your cluster can pull from:
+
+```sh
+REGISTRY=registry.example.com/flyerbase
+mkdir -p build
+for svc in flyerbase-auth flyerbase-data flyerbase-rules; do
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o build/$svc ./cmd/$svc
+  docker build --platform linux/amd64 --build-arg CMD=$svc -t $REGISTRY/$svc:main \
+    -f hack/e2e/Dockerfile build
+  docker push $REGISTRY/$svc:main
+done
+```
+
+Use `arm64` if your nodes do. Other components need their own image, built the
+same way from `cmd/`.
+
+Then install the chart from the checkout, `deploy/charts/flyerbase-env` in place of the
+`oci://` address and `--version`, with `--set images.repository=$REGISTRY`.
 
 ## Turning things back on
 

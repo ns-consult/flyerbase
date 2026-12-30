@@ -3,13 +3,14 @@
 #   docker build -f deploy/sandbox/Dockerfile -t flyerbase-sandbox-runtime .
 # Pods from this image run under gVisor with no network, no service account
 # token and a read-only root; /work is a tmpfs (see the SandboxTemplate).
-FROM golang:1.27 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27 AS build
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ENV CGO_ENABLED=0 GOOS=linux
-RUN go build -trimpath -o /out/flyerbase-sandbox-exec ./cmd/flyerbase-sandbox-exec
+RUN GOARCH=$TARGETARCH go build -trimpath -o /out/flyerbase-sandbox-exec ./cmd/flyerbase-sandbox-exec
 
 FROM python:3.14-slim-trixie
 # Node.js for javascript programs; nothing else is installed, and pip is

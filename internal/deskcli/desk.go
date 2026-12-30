@@ -91,6 +91,10 @@ Working tasks, through the desk's MCP tools:
              the repository to push to it
   diff       -handin H: print a change that was handed in like that, and
              the commit that it was made on
+  take-back  -handin H -why REASON: take back a change of yours that has
+             passed its check, when you find a fault in it that its tests
+             don't show. The task goes back to the agents, and you can take
+             it again to hand in the mended change
   release    -task T -why REASON [-note TEXT] [-tokens N]: give the task back;
              REASON is spec_seems_wrong, needs_other_task, too_big,
              out_of_time or other, and unclear in place of spec_seems_wrong
@@ -562,6 +566,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.confirm(rest)
 	case "reject":
 		return d.reject(rest)
+	case "take-back":
+		return d.takeBack(rest)
 	case "admit":
 		return d.admit(rest)
 	case "approve":

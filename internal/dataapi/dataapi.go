@@ -274,6 +274,9 @@ func (a *API) writeTime() time.Time {
 type writeOp struct {
 	// at is the write's time; zero means now.
 	at time.Time
+	// rulesFirst asks an imported ruleset before it answers that a
+	// precondition doesn't hold.
+	rulesFirst bool
 	// latest reads the document from the log's leader (Log.Latest) rather
 	// than any replica, for a retry after a conflict.
 	latest     bool
@@ -385,7 +388,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 // version read, by the log's leader. As versions only grow, they all were
 // at once, when the first was asked about.
 func (a *API) unmoved(ctx context.Context, reads []commitlog.Read) error {
-	for _, r := range reads {
+	return each(ctx, reads, func(ctx context.Context, _ int, r commitlog.Read) error {
 		l, err := a.log(r.Path)
 		if err != nil {
 			return err
@@ -397,8 +400,8 @@ func (a *API) unmoved(ctx context.Context, reads []commitlog.Read) error {
 		if seq != r.Version {
 			return versionConflict(r.Path, a.apiVersion(r.Path, seq), "%s changed during the write", r.Path)
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // prepared is an authorized write, ready to append.
@@ -452,8 +455,23 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		version = a.apiVersion(docPath, seq)
 		missingOK = op.expect == 0 && !exists
 	}
+	// In a batch under an imported ruleset the rules come before a precondition
+	// that doesn't hold, as in Firestore, so that the answer tells nobody more than
+	// the rules do. unmet waits until they have allowed the write.
+	var unmet error
+	refuse := func(err error) error {
+		if a.Firestore == nil || !op.rulesFirst {
+			return err
+		}
+		if unmet == nil {
+			unmet = err
+		}
+		return nil
+	}
 	if op.expect != commitlog.Any && op.expect != version && !missingOK {
-		return prepared{}, versionConflict(docPath, version, "%s is at version %d, not %d", docPath, version, op.expect)
+		if err := refuse(versionConflict(docPath, version, "%s is at version %d, not %d", docPath, version, op.expect)); err != nil {
+			return prepared{}, err
+		}
 	}
 	var old map[string]any
 	var oldTypes map[string]string
@@ -471,10 +489,12 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	typ, action, next, mask := op.kind, "", map[string]any(nil), op.mask
 	switch op.kind {
 	case event.DocumentCreated:
-		if exists {
-			return prepared{}, fmt.Errorf("%w: %s already exists", ErrConflict, docPath)
-		}
 		action, next = "create", op.data
+		if exists {
+			if err := refuse(fmt.Errorf("%w: %s already exists", ErrConflict, docPath)); err != nil {
+				return prepared{}, err
+			}
+		}
 	case "set":
 		if exists {
 			typ, action, next = event.DocumentUpdated, "update", op.data
@@ -483,11 +503,13 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 			typ, action, next = event.DocumentCreated, "create", op.data
 		}
 	case event.DocumentUpdated:
+		action, next = "update", maps.Clone(old)
 		if !exists {
-			return prepared{}, ErrNotFound
+			if err := refuse(ErrNotFound); err != nil {
+				return prepared{}, err
+			}
+			next = map[string]any{}
 		}
-		action = "update"
-		next = maps.Clone(old)
 		applyMask(next, op.data, mask)
 	case opMerge:
 		typ, action, next = event.DocumentUpdated, "update", maps.Clone(old)
@@ -497,7 +519,9 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		applyMask(next, op.data, mask)
 	case event.DocumentDeleted:
 		if !exists {
-			return prepared{}, ErrNotFound
+			if err := refuse(ErrNotFound); err != nil {
+				return prepared{}, err
+			}
 		}
 		action = "delete"
 	case event.DocumentErased:
@@ -616,6 +640,10 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		}
 	}
 
+	if unmet != nil {
+		return prepared{}, unmet
+	}
+
 	if action == "update" && len(changedFields(old, next)) == 0 && maps.Equal(oldTypes, types) {
 		return prepared{path: docPath, ev: cur, same: true, version: seq, revision: dec.Revision, results: results}, nil
 	}
@@ -711,12 +739,13 @@ func (a *API) ruleRequest(action, docPath string, doc, rctx map[string]any) (rul
 
 // mayList says for each of docs whether p may list it, as authorize does
 // for one, but asks the rules about all of them at once. Its error is one
-// that ends the query, never ErrDenied.
-func (a *API) mayList(ctx context.Context, p Principal, docs []projection.Doc, rctx map[string]any) ([]bool, error) {
+// that ends the query, never ErrDenied. group is the collection group that
+// the query is on, if it is on one.
+func (a *API) mayList(ctx context.Context, p Principal, group string, docs []projection.Doc, rctx map[string]any) ([]bool, error) {
 	may := make([]bool, len(docs))
 	if a.Firestore != nil {
 		for i, d := range docs {
-			err := a.authorize(withDocTypes(ctx, d.Types, nil), p, "list", d.Path, d.Data, rctx)
+			_, err := a.decideList(withDocTypes(ctx, d.Types, nil), p, group, d.Path, d.Data, rctx)
 			if err != nil && !errors.Is(err, ErrDenied) {
 				return nil, err
 			}
@@ -854,6 +883,33 @@ type QueryRequest struct {
 	Consistency string `json:"consistency,omitempty"`
 	// MinPositions is an earlier result's Positions, to read at least that.
 	MinPositions []uint64 `json:"minPositions,omitempty"`
+	// Whole is the query that this one reads a page of, if it isn't one by
+	// itself. The rules see its limit and offset.
+	Whole *WholeQuery `json:"whole,omitempty"`
+}
+
+// WholeQuery is a query that is read in pages.
+type WholeQuery struct {
+	Limit  int `json:"limit,omitempty"`  // 0: every match
+	Offset int `json:"offset,omitempty"` // how many matches the reader skips
+}
+
+// asked is what the rules see of the query that r reads, whose page is limit long.
+func (r QueryRequest) asked(limit int) (ruleQuery, error) {
+	w := r.Whole
+	if w == nil {
+		if r.Cap > 0 && r.Limit == 0 {
+			limit = 0
+		}
+		return ruleQuery{limit: limit}, nil
+	}
+	switch {
+	case w.Limit < 0 || w.Offset < 0:
+		return ruleQuery{}, fmt.Errorf("%w: whole.limit and whole.offset can't be negative", ErrBadInput)
+	case w.Limit > 0 && limit > w.Limit+w.Offset:
+		return ruleQuery{}, fmt.Errorf("%w: the page's limit, %d, is more than the whole query reads", ErrBadInput, limit)
+	}
+	return ruleQuery{limit: w.Limit, offset: w.Offset}, nil
 }
 
 // QueryResult is one page of results.
@@ -904,6 +960,9 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
 		return QueryResult{}, err
 	}
+	if err := a.groupGate(q.CollectionGroup); err != nil {
+		return QueryResult{}, err
+	}
 	if !a.AllowUnindexed {
 		if err := query.CheckIndexes(q, a.Indexes); err != nil {
 			return QueryResult{}, err
@@ -912,10 +971,12 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	// Rules see the page size as context.limit, like request.query.limit.
 	// A query for every match (Cap without a limit) has none, as in
 	// Firestore.
-	limit, rctx := q.Limit, map[string]any{"limit": q.Limit}
-	if r.Cap > 0 && r.Limit == 0 {
-		limit, rctx = 0, nil
+	asked, err := r.asked(q.Limit)
+	if err != nil {
+		return QueryResult{}, err
 	}
+	rctx := map[string]any{}
+	asked.into(rctx)
 	var rf rulesFilter
 	pl, filtered := a.Rules.(Planner)
 	if filtered {
@@ -924,9 +985,9 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 			planCtx = withEachChecked(ctx)
 		}
 		if q.IsGroup() {
-			rf, err = a.planGroupFilter(planCtx, pl, p, q.CollectionGroup, limit)
+			rf, err = a.planGroupFilter(planCtx, pl, p, q.CollectionGroup, asked)
 		} else {
-			rf, err = a.planFilter(planCtx, pl, p, q.Collection, limit)
+			rf, err = a.planCollection(planCtx, pl, p, q.Collection, asked)
 		}
 		if err != nil {
 			return QueryResult{}, err
@@ -941,7 +1002,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	trusted := filtered && a.TrustQueryFilters
 	var may []bool
 	if !trusted {
-		if may, err = a.mayList(ctx, p, res.Docs, rctx); err != nil {
+		if may, err = a.mayList(ctx, p, q.CollectionGroup, res.Docs, rctx); err != nil {
 			return QueryResult{}, err
 		}
 	}
@@ -1018,13 +1079,16 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 	if _, err := query.CompileAggregate(r.Query, r.Aggregations, "documents", nil); err != nil {
 		return AggregateResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	limit := r.Limit
+	asked := ruleQuery{limit: r.Limit}
 	q := r.Query
 	q.Limit = 1 // validated above; the page limit does not apply
 	if q, err = q.Normalize(); err != nil {
 		return AggregateResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
 	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
+		return AggregateResult{}, err
+	}
+	if err := a.groupGate(q.CollectionGroup); err != nil {
 		return AggregateResult{}, err
 	}
 	if !a.AllowUnindexed {
@@ -1038,14 +1102,14 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 	}
 	var rf rulesFilter
 	if q.IsGroup() {
-		rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, limit)
+		rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, asked)
 	} else {
-		rf, err = a.planFilter(ctx, pl, p, q.Collection, limit)
+		rf, err = a.planCollection(ctx, pl, p, q.Collection, asked)
 	}
 	if err != nil {
 		return AggregateResult{}, err
 	}
-	q.Limit = limit
+	q.Limit = r.Limit
 	res, err := a.queryStore().Aggregate(ctx, q, r.Aggregations, rf.pred)
 	if err != nil {
 		return AggregateResult{}, err
@@ -1065,7 +1129,16 @@ func (a *API) readWait() time.Duration {
 // with the given data, and returns the ruleset revision that decided. The
 // realtime gateway uses it to filter changes. A denial is not an error.
 func (a *API) Allowed(ctx context.Context, p Principal, action, docPath string, data map[string]any, rctx map[string]any) (revision string, ok bool, err error) {
-	d, err := a.decide(ctx, p, action, docPath, data, rctx)
+	return allowed(a.decide(ctx, p, action, docPath, data, rctx))
+}
+
+// AllowedInQuery is Allowed for a version of a document in the result of query
+// q. types is its type map.
+func (a *API) AllowedInQuery(ctx context.Context, p Principal, q query.Query, docPath string, data map[string]any, types map[string]string, rctx map[string]any) (revision string, ok bool, err error) {
+	return allowed(a.decideList(withDocTypes(ctx, types, nil), p, q.CollectionGroup, docPath, data, rctx))
+}
+
+func allowed(d rules.Decision, err error) (revision string, ok bool, _ error) {
 	if errors.Is(err, ErrDenied) {
 		return d.Revision, false, nil
 	}
@@ -1091,6 +1164,15 @@ type VersionConflict struct {
 
 func (e *VersionConflict) Error() string { return ErrConflict.Error() + ": " + e.msg }
 func (e *VersionConflict) Unwrap() error { return ErrConflict }
+
+// MissingError is an ErrNotFound for a batch that deletes documents that aren't
+// there. The rules allow all of its writes, and none is done.
+type MissingError struct{ Paths []string }
+
+func (e *MissingError) Error() string {
+	return ErrNotFound.Error() + ": " + strings.Join(e.Paths, ", ")
+}
+func (e *MissingError) Unwrap() error { return ErrNotFound }
 
 func versionConflict(path string, version uint64, format string, args ...any) error {
 	return &VersionConflict{Path: path, Version: version, msg: fmt.Sprintf(format, args...)}

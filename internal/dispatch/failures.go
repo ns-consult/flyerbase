@@ -32,6 +32,7 @@ const (
 	headerReason         = "Flyerbase-Reason"
 	headerStatus         = "Flyerbase-Status"
 	headerAttempts       = "Flyerbase-Attempts"
+	headerTimeout        = "Flyerbase-Timeout" // the trigger's, if the last attempt took longer
 	headerTrigger        = "Flyerbase-Trigger"
 	headerSourceStream   = "Flyerbase-Source-Stream"
 	headerSourceSequence = "Flyerbase-Source-Sequence"
@@ -75,11 +76,16 @@ type Failure struct {
 	Reason   string
 	Status   int
 	Attempts int
+	// Timeout is the trigger's timeout if the last attempt took longer than
+	// that, and 0 if it didn't.
+	Timeout time.Duration
 	// Resent is when it was sent again, if the function has neither
 	// accepted it nor failed on it since.
 	Resent time.Time
 
 	seq          uint64 // of its message
+	sourceStream string // where the event itself is, or was
+	sourceSeq    uint64
 	lastRequest  uint64 // the sequence of the newest request or mark, 0 for none
 	forgotten    bool   // somebody has let go of it, and it isn't deleted yet
 	lastAnswered uint64 // the request that At, Reason, Status and Attempts answer
@@ -131,6 +137,8 @@ func (f Failures) List(ctx context.Context, trigger string) ([]Failure, error) {
 		if len(tok) == 1 {
 			x := &Failure{ID: failureID(md.Sequence.Stream, md.Timestamp), Trigger: tok[0], seq: md.Sequence.Stream}
 			x.outcome(m.Headers(), md.Timestamp)
+			x.sourceStream = m.Headers().Get(headerSourceStream)
+			x.sourceSeq, _ = strconv.ParseUint(m.Headers().Get(headerSourceSequence), 10, 64)
 			bySeq[x.seq] = x
 			return
 		}
@@ -161,6 +169,19 @@ func (x *Failure) outcome(h nats.Header, at time.Time) {
 	x.At, x.Reason = at, h.Get(headerReason)
 	x.Status, _ = strconv.Atoi(h.Get(headerStatus))
 	x.Attempts, _ = strconv.Atoi(h.Get(headerAttempts))
+	x.Timeout, _ = time.ParseDuration(h.Get(headerTimeout))
+}
+
+// statusTimedOut stands in for the status of an attempt that was cut off
+// because the trigger's timeout was over.
+const statusTimedOut = -1
+
+// setStatus says how the last attempt was answered.
+func (t Trigger) setStatus(h nats.Header, status int) {
+	h.Set(headerStatus, strconv.Itoa(max(status, 0)))
+	if status == statusTimedOut {
+		h.Set(headerTimeout, t.Timeout.String())
+	}
 }
 
 // apply takes in a later message about the failure. The order of a request and

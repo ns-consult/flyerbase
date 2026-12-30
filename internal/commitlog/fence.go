@@ -73,9 +73,11 @@ type Change struct {
 type Documents struct {
 	// Collection is a collection's path.
 	Collection string
-	// Under is a document's path, for all that is below it. Without it and
-	// Collection, it is every document of the log.
+	// Under is a document's path, for all that is below it.
 	Under string
+	// Path is one document's path. Without any of the three, it is every
+	// document of the log.
+	Path string
 }
 
 // filter is the subject filter for d in this log, which on a sharded database
@@ -83,6 +85,8 @@ type Documents struct {
 func (l *Log) filter(d Documents) (string, error) {
 	path, cut, wild := "x/x", ".x.x", ".>"
 	switch {
+	case d.Path != "":
+		path, cut, wild = d.Path, "", ""
 	case d.Collection != "":
 		path, cut, wild = d.Collection+"/x", ".x", ".*"
 	case d.Under != "":
@@ -97,6 +101,27 @@ func (l *Log) filter(d Documents) (string, error) {
 		subj, _ = l.Shard.Rebase(subj)
 	}
 	return subj, nil
+}
+
+// ChangedSince returns the sequence of the first message about a document after
+// sequence after and up to sequence upTo, 0 if there is none: whether a Read of
+// it at after would hold. It reads the stream's leader.
+func (l *Log) ChangedSince(ctx context.Context, path string, after, upTo uint64) (uint64, error) {
+	if after >= upTo {
+		return 0, nil
+	}
+	filter, err := l.filter(Documents{Path: path})
+	if err != nil {
+		return 0, err
+	}
+	m, err := l.msgFromLeader(ctx, map[string]any{"seq": after + 1, "next_by_subj": filter})
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return 0, nil
+	}
+	if err != nil || m.Sequence > upTo {
+		return 0, err
+	}
+	return m.Sequence, nil
 }
 
 // NextChange returns the first event of one of docs after sequence after and up

@@ -243,7 +243,7 @@ func (w *world) run() error {
 	w.again, err = w.job.Run(context.Background())
 	calls = len(w.hub.Calls) - w.hub.Same - calls
 	if w.again != 0 && w.again != max(30*time.Second, time.Duration(calls)*12*time.Second) {
-		w.t.Fatalf("it called GitHub %d times for something new, and wants to run again in %s", calls, w.again)
+		w.t.Fatalf("it called GitHub %d times for something new, and wants to run again in %s; its error is %v", calls, w.again, err)
 	}
 	if waits := slices.ContainsFunc(w.said, comesBack.MatchString); w.job.Dry && w.again != 0 || !w.job.Dry && waits && w.again == 0 {
 		w.t.Fatalf("a run that is dry: %v wants to run again in %s, and said:\n%s", w.job.Dry, w.again, strings.Join(w.said, "\n"))

@@ -56,6 +56,54 @@ one shard and 2,622 with four, and 64 writers did 4,859 and 4,153. Shards pay
 off when each stream's leader sits on a different server and waits on its own
 replicas, so measure them on a three server cluster.
 
+## Transactions on one document
+
+Nothing is locked: of two transactions that read and change the same document,
+the later commit loses and its function runs again. So a document that many
+transactions change at once costs attempts and time.
+
+With the Firebase Admin SDK for Node and its default options (5 attempts),
+through the Firestore endpoint, on a commit log with three replicas. The three
+NATS servers, Postgres and the test ran on one 4 core cloud container, five
+runs ([`contention.test.mjs`](../test/firebase-sdks/contention.test.mjs), on
+every pull request):
+
+| Transactions started at once | Attempts, p50 | Attempts, max | p50 s | p99 s |
+|---|---|---|---|---|
+| 50, each reads and changes the one document | 2 | 3 to 4 | 1.2 to 1.5 | 3.5 to 6.1 |
+| 20, each also reads 100 documents with a query | 2 | 3 to 4 | 1.0 to 1.6 | 2.7 to 5.8 |
+| 100, as the first (one run) | 3 | 4 | 2.3 | 5.8 |
+
+All of them committed. With 200 at once (one run) not all did: at least one ran
+five times and failed. Most of the time is the SDK's own wait before it runs a
+function again, a second or more. A network between the servers makes each
+commit take longer, so expect more attempts there.
+
+`flyerbase bench transactions` measures an environment of your own over the
+Data API, with the Go SDK's transactions. `-reads` is how many more documents
+each one reads, and `-attempts` how often it may run:
+
+```sh
+flyerbase bench transactions \
+  -url https://data.dev.example.com -token "$TOKEN" \
+  -collection bench -doc '{"owner":"bench-user"}' -n 200 -c 16
+```
+
+The emulator on the same container, 200 transactions that all change one
+document, where each worker starts the next as soon as one is done:
+
+| At a time | Attempts allowed | Committed | Attempts, p50 | Attempts, max | p50 ms | p99 ms |
+|---|---|---|---|---|---|---|
+| 1 | 5 | 200 | 1 | 1 | 6 | 17 |
+| 16 | 5 | 192 | 1 | 5 | 7 | 954 |
+| 64 | 5 | 166 | 3 | 5 | 437 | 1,926 |
+| 64 | 10 | 200 | 3 | 8 | 385 | 2,688 |
+
+A constant stream of transactions on one document is harder than a burst: a new
+one gets in while those that lost wait. Allow more attempts for such a
+document. If it is only a sum or a count, use `increment`, which needs no
+transaction and never loses, or keep the count in several documents.
+
 ## Turn on sharding
 
 Set the shard count when the database is created, and never change it

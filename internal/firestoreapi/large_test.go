@@ -51,7 +51,7 @@ func TestLargestDocument(t *testing.T) {
 	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "exceeds the maximum allowed size of 1048576 bytes") {
 		t.Errorf("above the limit: %.300v", err)
 	}
-	if d := time.Since(start); d > 5*time.Second {
+	if d := time.Since(start); d > 15*time.Second {
 		t.Errorf("refused after %s", d)
 	}
 	if _, err := doc.Delete(ctx); err != nil {

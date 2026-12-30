@@ -7,6 +7,8 @@ The Firebase SDKs, unchanged, against the Firestore-compatible endpoint
 | Suite | SDK | Protocol |
 |---|---|---|
 | `admin.test.mjs` | `firebase-admin` | gRPC |
+| `contention.test.mjs` | `firebase-admin`, many transactions on one document | gRPC |
+| `list-rules.test.mjs` | `firebase/firestore`, under an imported ruleset | gRPC |
 | `server.test.mjs` | `firebase-admin`, without emulator mode | gRPC |
 | `client.test.mjs` | `firebase/firestore` in Node | gRPC |
 | `lite.test.mjs` | `firebase/firestore/lite` | REST |
@@ -30,6 +32,19 @@ cd test/firebase-sdks && npm ci && npx playwright install chromium && npm test
 
 `FIRESTORE_EMULATOR_HOST` and `FIRESTORE_REST_HOST` move the endpoint for the
 Node suites; the browser suite uses 127.0.0.1:8092.
+
+## Queries under imported rules
+
+`list-rules.sh` imports `list-rules/firestore.rules` and runs `list-rules.test.mjs`
+under it: `getDocs`, a count and a listener for each kind of list rule. The test file
+passes against Firebase's own emulator too, with the same rules, so it expects what
+Firestore does. Run it there with `FIRESTORE_EMULATOR_HOST` and `PROJECT` set after
+changing it.
+
+```sh
+createdb list_rules
+./list-rules.sh 'postgres://localhost/list_rules?sslmode=disable'
+```
 
 ## Without emulator mode
 

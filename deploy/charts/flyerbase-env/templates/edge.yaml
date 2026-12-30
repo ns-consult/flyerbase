@@ -1,0 +1,158 @@
+{{- /*
+The environment's own hosts at the shared Gateway (docs/edge.md): listeners
+and certificates, a redirect from HTTP, and the routes, token policy and limits
+of edge/*.yaml with the hosts and the issuer of this environment.
+*/ -}}
+{{- if .Values.edge.enabled }}
+{{- $e := .Values.edge }}
+{{- $gateway := dict "group" "gateway.networking.k8s.io" "kind" "Gateway" "name" $e.gateway.name "namespace" $e.gateway.namespace }}
+{{- $ctx := dict "root" . "name" "flyerbase-edge" }}
+{{- $labels := include "fb.labels" $ctx | fromYaml }}
+{{- $api := required "edge.enabled needs edge.apiHost" $e.apiHost }}
+{{- $scheme := ternary "https" "http" $e.tls.enabled }}
+{{- if .Values.auth.trustPayloadHeader }}{{ fail "auth.trustPayloadHeader is for tests: with edge.enabled anyone could send the header" }}{{ end }}
+{{- $issuer := required "auth.issuer is required" .Values.auth.issuer }}
+{{- if and .Values.auth.deploy (not (regexMatch (printf "^%s://%s(:[0-9]+)?/auth$" $scheme (regexQuoteMeta $api)) $issuer)) }}
+{{- fail (printf "auth.deploy serves the Auth API at %s://%s/auth, so auth.issuer must be that, not %s" $scheme $api $issuer) }}
+{{- end }}
+
+{{- /* Host name -> name of its listener, certificate and Secret. */}}
+{{- $sites := list }}
+{{- if .Values.hosting.enabled }}
+{{- $sites = keys .Values.hosting.hosts | sortAlpha }}
+{{- with .Values.hosting.previewDomain }}{{ $sites = append $sites (printf "*.%s" .) }}{{ end }}
+{{- if has $api $sites }}{{ fail (printf "%s is edge.apiHost and in hosting.hosts: a site needs a host of its own" $api) }}{{ end }}
+{{- end }}
+{{- $hosts := prepend $sites $api }}
+{{- if gt (len $hosts) 64 }}{{ fail (printf "the edge takes 64 hosts for each environment, this one has %d" (len $hosts)) }}{{ end }}
+{{- $parent := $gateway }}
+{{- if $e.tls.enabled }}
+{{- $parent = dict "group" "gateway.networking.k8s.io" "kind" "ListenerSet" "name" "flyerbase-edge" }}
+# One HTTPS listener for each host, so that a host without its certificate yet
+# doesn't keep the others from being served.
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: flyerbase-edge
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  parentRef:
+    {{- toYaml $gateway | nindent 4 }}
+  listeners:
+    {{- range $host := $hosts }}
+    - name: {{ $host | replace "*" "preview" }}
+      hostname: {{ $host | quote }}
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ include "fb.edgeSecret" (dict "edge" $e "host" $host) }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- end }}
+---
+# Plain HTTP leads to HTTPS. The certificate issuer's own check of a host
+# (/.well-known/acme-challenge/...) has a longer path, which goes first.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: flyerbase-to-https
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  parentRefs:
+    - {{- toYaml (merge (dict "sectionName" $e.gateway.httpListener) $gateway) | nindent 6 }}
+  hostnames:
+    {{- toYaml $hosts | nindent 4 }}
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+{{- range $host := $hosts }}
+{{- if not (index $e.tls.secrets $host) }}
+{{- $ref := $e.tls.issuer }}
+{{- if hasPrefix "*." $host }}{{ $ref = $e.tls.wildcardIssuer }}{{ end }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "fb.edgeSecret" (dict "edge" $e "host" $host) }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  secretName: {{ include "fb.edgeSecret" (dict "edge" $e "host" $host) }}
+  dnsNames:
+    - {{ $host | quote }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    group: cert-manager.io
+    kind: {{ $ref.kind }}
+    name: {{ required (printf "%s needs a certificate: set edge.tls.%s.name, or edge.tls.secrets" $host (ternary "wildcardIssuer" "issuer" (hasPrefix "*." $host))) $ref.name }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- /* Only routes to services that this release runs. */}}
+{{- $on := dict "data" true "auth" .Values.auth.deploy "realtime" .Values.realtime.enabled "config" .Values.config.enabled
+  "messaging" .Values.messaging.enabled "storage" .Values.storage.enabled "hosting" .Values.hosting.enabled
+  "firestore" .Values.firestore.enabled "firestore-web" .Values.firestore.enabled }}
+{{- range $route, $_ := $e.limits }}
+{{- if not (hasKey $on $route) }}{{ fail (printf "edge.limits.%s: there is no such route" $route) }}{{ end }}
+{{- end }}
+{{- range $file := list "routes" "security" "traffic" }}
+{{- range $text := splitList "\n---\n" ($.Files.Get (printf "edge/%s.yaml" $file)) }}
+{{- $d := fromYaml $text }}
+{{- $name := $d.metadata.name }}
+{{- $_ := set $d.metadata "labels" $labels }}
+{{- $keep := false }}
+{{- if eq $file "routes" }}
+{{- $keep = index $on $name }}
+{{- $_ := set $d.spec "parentRefs" (list $parent) }}
+{{- $_ := set $d.spec "hostnames" (ternary $sites (list $api) (eq $name "hosting")) }}
+{{- else }}
+{{- $refs := list }}
+{{- range $d.spec.targetRefs }}{{ if index $on .name }}{{ $refs = append $refs . }}{{ end }}{{ end }}
+{{- $_ := set $d.spec "targetRefs" $refs }}
+{{- $keep = gt (len $refs) 0 }}
+{{- end }}
+{{- if eq $file "security" }}
+{{- $p := first $d.spec.jwt.providers }}
+{{- $_ := set $p "issuer" $issuer }}
+{{- $_ := set $p "audiences" (list ($.Values.auth.audience | default (printf "fb-%s-%s" $.Values.project $.Values.env))) }}
+{{- if $.Values.auth.deploy }}
+{{- $_ := set $p.remoteJWKS "uri" (printf "http://flyerbase-auth.%s.svc.cluster.local:8080/.well-known/jwks.json" $.Release.Namespace) }}
+{{- else }}
+{{- $_ := set $p.remoteJWKS "uri" ($.Values.auth.jwks | default (printf "%s/.well-known/jwks.json" $issuer)) }}
+{{- $_ := unset $p.remoteJWKS "backendRefs" }}
+{{- end }}
+{{- end }}
+{{- if eq $file "traffic" }}
+{{- $rules := $d.spec.rateLimit.local.rules }}
+{{- $places := dict "caller" (list 0) "address" (list 1 2) "callers" (list 3) "guests" (list 4) }}
+{{- if eq (len $rules) 3 }}{{ $places = dict "address" (list 0 1) "guests" (list 2) }}{{ end }}
+{{- $route := trimSuffix "-limits" $name }}
+{{- if eq $route "hosting" }}
+{{- $_ := set $d.spec.timeout "http" (dict "requestTimeout" $e.functionTimeout "streamIdleTimeout" $e.functionTimeout) }}
+{{- end }}
+{{- range $who, $n := index $e.limits $route }}
+{{- if not (hasKey $places $who) }}{{ fail (printf "edge.limits.%s.%s: expected one of %s" $route $who (keys $places | sortAlpha | join ", ")) }}{{ end }}
+{{- range index $places $who }}{{ $_ := set (index $rules .).limit "requests" (int $n) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if $keep }}
+---
+{{ toYaml $d }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

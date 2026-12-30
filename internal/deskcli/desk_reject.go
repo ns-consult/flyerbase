@@ -183,6 +183,8 @@ func turnedDownLines(ts desk.TaskStatus) []string {
 			switch {
 			case r.Opinion != "":
 				who = "two agents"
+			case r.TakenBack:
+				who = "taken back by whoever made it"
 			case r.Commit != "":
 				who = "reverted in " + r.Commit[:min(len(r.Commit), 12)]
 			case (r.ConflictsWith != "" || len(r.Broke) > 0) && a.Handin != ts.StartsFrom:

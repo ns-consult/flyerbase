@@ -1331,6 +1331,9 @@ func (t *translator) member(x *val, name string) *val {
 		if name == "limit" {
 			return expr("context.limit", tLong(), []string{"context has limit"})
 		}
+		if name == "offset" {
+			return expr("context.offset", tLong(), []string{"context has offset"})
+		}
 		fail("request.query.%s is not translated", name)
 	case kResource, kReqResource:
 		switch name {

@@ -1,5 +1,6 @@
 # The shared edge. Each project env attaches its own HTTPRoutes from its own
-# namespace; only namespaces labelled flyerbase.dev/edge=enabled may attach.
+# namespace, and listeners for its own hosts; only namespaces labelled
+# flyerbase.dev/edge=enabled may attach.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -12,6 +13,14 @@ metadata:
   namespace: flyerbase-edge
 spec:
   gatewayClassName: flyerbase
+  # Each env adds HTTPS listeners for its own hosts, with its own certificates
+  # (the chart's edge values).
+  allowedListeners:
+    namespaces:
+      from: Selector
+      selector:
+        matchLabels:
+          flyerbase.dev/edge: enabled
   listeners:
     - name: http
       protocol: HTTP
@@ -42,5 +51,5 @@ spec:
   headers:
     earlyRequestHeaders:
       # Only a verified token may say who a request counts against
-      # (env/traffic.yaml).
+      # (the chart's edge/traffic.yaml).
       remove: [x-flyerbase-caller]

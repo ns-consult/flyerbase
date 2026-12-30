@@ -206,12 +206,15 @@ each kind winning:
 3. Rewrites: a `destination` serves that file of the release, and a
    `function` sends the request, with any method, its path, query and body,
    to the Function's in-cluster URL. `X-Forwarded-Host` carries the site's
-   host.
+   host. An answer without a `Cache-Control` gets `private`, as on Firebase.
 4. `/404.html`, then a plain 404.
 
 Static files are served for GET and HEAD only; other methods reach a site
 only through a function rewrite. Header rules add their headers to static
 responses, matched on the requested path.
+
+The config's cache headers are for files that are there. A 404 and a page in place of
+a missing script are `no-cache`, whatever the config says ([why](#a-cdn-in-front)).
 
 ### One address for each page
 
@@ -257,6 +260,44 @@ the old ones back. So both addresses are `Cache-Control: no-cache`, also where a
 rule says something else. They come before redirects and rewrites, but a file of the site
 at one of them wins. With a `firebaseConfig`, no rewrite answers anything else under
 `/__/`. Without one, both addresses are a 404 unless the site answers them itself.
+
+## A CDN in front
+
+A CDN may keep what the hosting server's `Cache-Control` allows. Let it go by that
+header, and don't give it a time of its own for all answers or for `*.js`: the server
+sees to it that no wrong answer, and nobody's own, is kept for others.
+
+| Answer | `Cache-Control` | May the CDN keep it? |
+| --- | --- | --- |
+| A file that is there | the config's, else an hour, or `no-cache` for HTML | Yes, as the header says |
+| A page that a rewrite shows at an address such as `/orders/17` | the config's, else `no-cache` | Yes, as the header says |
+| HTML that a rewrite shows at an address such as `/assets/app.3f2a.js` | `no-cache` | Only if it asks the server each time |
+| A 404 of the site | `no-cache` | Only if it asks the server each time |
+| A function's answer | the function's, else `private` | Only if the function says so |
+| A function's answer that sets a cookie | `private, no-cache` | No |
+| An error: no site or release at this host, a function that can't be reached | `no-store` | No |
+
+The third row is why a cache can keep scripts for a year. After a release the old
+`/assets/app.3f2a.js` is gone, and a rewrite of `**` answers with `index.html` for it. If
+a CDN kept that page as the script, everybody would get it, also after a rollback has
+brought the script back. It is about addresses whose last part ends like another kind of
+file than `.html`.
+
+Where an answer is `no-cache`, `private, no-cache` or `no-store` for one of these reasons,
+the headers `Expires`, `CDN-Cache-Control` and `Surrogate-Control` are left out too. The
+config's other headers stay.
+
+The CDN has to keep each host, path and query apart, so all three belong in its cache
+key:
+
+- **Host**: one server has many sites and [previews](#channels) with the same paths. Pass
+  the visitor's `Host` on, too, since the server finds the site by it.
+- **Path**: as it is, with upper and lower case.
+- **Query**: a function gets it and can answer differently.
+
+It also has to heed `Vary: Accept-Encoding`, which [compressed](#compression) files have.
+A release doesn't clear a CDN. What it may keep it goes on serving until the time is up,
+so give a long one only to files whose name changes with what is in them.
 
 ## What a firebase.json brings
 
@@ -426,6 +467,38 @@ flyerbase-hosting -project demo -env dev \
 `-function-url` is where function rewrites go, with `{name}` replaced by the
 Function's name; without it, function rewrites answer 502.
 
+## A CDN or cache in front
+
+Point the CDN at the site's host on [your edge](edge.md#your-own-domains), and
+the domain that people use at the CDN.
+
+- **The host.** Name the domain in `hosting.hosts` too and let the CDN send it on
+  as the `Host` header, since the host picks the site and its channel.
+- **Keep to `Cache-Control`.** Turn off settings that make the CDN keep files for a
+  time of its own. HTML is `no-cache`: the CDN may store it but has to ask each
+  time, and gets a short 304 when nothing changed. So a promotion or a rollback
+  shows on the next load.
+- **Files that aren't HTML** may be kept for an hour. With a hash in the name, as
+  bundlers make them, that is right: a new release has other names. A file that
+  keeps its name can be an hour old after a move, at the CDN and in browsers. Give
+  such files `no-cache` in the config's [`headers`](#redirects-rewrites-and-headers):
+
+  ```json
+  {"headers": [{"source": "/sw.js", "headers": [{"key": "Cache-Control", "value": "no-cache"}]}]}
+  ```
+
+- **The CDN must keep the compressed and the plain form apart**, by `Vary:
+  Accept-Encoding`.
+- **Limits by address.** Every request then comes from the CDN's addresses, which
+  share one limit. Tell the edge where the real address is
+  ([requests per client](edge.md#requests-per-client)).
+- **The certificate** of the host at your edge is still renewed there. Let's
+  Encrypt's check asks for `/.well-known/acme-challenge/...` over plain HTTP, so
+  the CDN has to pass that path on.
+
+To see what is served, look at `X-Flyerbase-Release`: after a rollback it
+names the old release on every HTML page, through the CDN too.
+
 ## In the env chart
 
 ```yaml
@@ -439,6 +512,8 @@ hosting:
 Files come from the env bucket (`storage.bucket` unless `hosting.bucket` is
 set) with the Storage API's S3 settings. Function rewrites go to
 `http://{name}.<namespace>.svc.cluster.local` unless `hosting.functionURL` is
-set. The end-to-end test (`hack/e2e.sh`) deploys a site with the CLI,
+set. With `edge.enabled` the hosts are served over HTTPS, with certificates that
+renew by themselves ([your own domains](edge.md#your-own-domains)). The
+end-to-end test (`hack/e2e.sh`) deploys a site with the CLI,
 previews a second release on `pr-1`, follows a function rewrite to a Function,
 promotes and rolls back.

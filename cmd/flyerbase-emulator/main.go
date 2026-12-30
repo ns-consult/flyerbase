@@ -365,7 +365,7 @@ func checked(mux *http.ServeMux, h http.Handler) (http.Handler, error) {
 // names). It stops with ctx.
 func serveFirestore(ctx context.Context, base, grpcAddr, httpAddr, ownerToken string) error {
 	srv := firestoreapi.New(firestoreapi.Config{Flyerbase: base, Emulator: true, OwnerToken: ownerToken})
-	g := grpc.NewServer()
+	g := grpc.NewServer(firestoreapi.ServerOptions()...)
 	srv.Register(g)
 	lis, err := net.Listen("tcp", grpcAddr)
 	if err != nil {

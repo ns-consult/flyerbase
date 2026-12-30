@@ -74,7 +74,7 @@ func run() error {
 		cfg.Peers = firestoreapi.DNSPeers(*peers, port)
 	}
 	srv := firestoreapi.New(cfg)
-	g := grpc.NewServer()
+	g := grpc.NewServer(firestoreapi.ServerOptions()...)
 	srv.Register(g)
 	lis, err := net.Listen("tcp", *grpcAddr)
 	if err != nil {

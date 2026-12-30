@@ -3,9 +3,10 @@ name: upgrade
 # Upgrade test (#332, hack/upgrade.sh): install the older version on kind,
 # write known data, helm upgrade in place to the commit under test, and check
 # every write survived. Pull requests upgrade from their base; the nightly
-# run upgrades from the latest release tag, or until there are tags from main
-# a week ago (at the earliest, from the version this test came with), to
-# catch changes that only break across several commits.
+# run and a release upgrade from the latest release tag before the commit,
+# or until there are tags from main a week ago (at the earliest, from the
+# version this test came with), to catch changes that only break across
+# several commits.
 on:
   pull_request:
     paths:
@@ -40,6 +41,8 @@ on:
       - .github/actions/disk/**
   schedule:
     - cron: "17 6 * * *"
+  # A release (release.yml): nothing is published when this fails.
+  workflow_call:
   workflow_dispatch:
     inputs:
       from:
@@ -69,7 +72,7 @@ jobs:
         run: |
           if [ -n "$INPUT" ]; then from=$INPUT
           elif [ -n "$BASE" ]; then from=$BASE
-          elif tag=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null); then from=$tag
+          elif tag=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null); then from=$tag
           else
             # Versions before the one that came with this test may lack what
             # it needs, such as the chart.
