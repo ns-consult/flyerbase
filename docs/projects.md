@@ -251,7 +251,8 @@ the key that signs people in. **Keep it like a password.** It doesn't have:
 
 - Uploaded files in a bucket, functions, and what an archive already moved out of the event log.
 - Passwords, which are in Keycloak. People who sign in by an email link or with Google need none.
-- Settings in the operator's `values.yaml`, such as who sends the mails. Those are the other cluster's.
+- Settings in the operator's `values.yaml`, such as who sends the mails and
+  who may sign up. Those are the other cluster's.
 
 The app keeps running while it is exported. What people write after that isn't in the file, so
 pause them, or announce the move, before the last export. The import refuses a file that was cut short, and an
