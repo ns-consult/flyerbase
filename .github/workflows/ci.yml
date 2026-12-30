@@ -642,7 +642,8 @@ jobs:
   checker-image:
     name: Checker image
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 18 minutes and more on a slow runner.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - name: See whether the image or its checks changed
