@@ -69,10 +69,14 @@ func (a *API) planCollection(ctx context.Context, pl Planner, p Principal, coll 
 // is left out, which only narrows the results.
 //
 // A query of all collections (group is "") goes the same way, but for a server
-// under imported rules, which may use documents that no rule covers too.
+// under imported rules, which may use documents that no rule covers too. With
+// rules imported from Firestore, planFirestoreGroup plans one of a group.
 func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, group string, asked ruleQuery) (rulesFilter, error) {
 	if group == "" && a.Firestore != nil && a.needsNoRule(p) {
 		return rulesFilter{}, a.mayListAll(ctx, pl, p, asked)
+	}
+	if a.Firestore != nil && group != "" {
+		return a.planFirestoreGroup(ctx, pl, p, group, asked)
 	}
 	var out rulesFilter
 	var parts []query.Pred
@@ -183,6 +187,11 @@ func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll st
 			Parents: []rules.Ref{{Type: "Collection", ID: top}},
 		}
 	}
+	return plannedFor(ctx, pl, p, req, coll)
+}
+
+// plannedFor is planned for p, whom req names.
+func plannedFor(ctx context.Context, pl Planner, p Principal, req rules.PlanRequest, coll string) (rulesFilter, error) {
 	out, err := planned(ctx, pl, req, coll)
 	if err != nil || !p.Delegated() {
 		return out, err
