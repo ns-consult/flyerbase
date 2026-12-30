@@ -33,6 +33,10 @@ on:
       - hack/imported/**
       - hack/drills.sh
       - hack/identity-drill.sh
+      - hack/zone-drill.sh
+      - deploy/zones/**
+      - internal/natsconn/**
+      - internal/pgconnect/**
       - deploy/identity/backup/**
       - deploy/identity/keycloak-db.yaml
       - hack/dev-up.sh
@@ -109,6 +113,9 @@ jobs:
         env:
           TAG: to
           SKIP_BUILD: "1"
+      # A zone with its nodes gone while writing. Last, since what else runs on
+      # the cluster loses a node too.
+      - run: make zone-drill
       - name: Diagnostics on failure
         if: failure()
         run: |

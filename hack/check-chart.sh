@@ -52,6 +52,8 @@ helm template nats nats --repo https://nats-io.github.io/k8s/helm/charts/ --vers
   -f "$ROOT/deploy/dev/nats-values.yaml" -f "$ROOT/deploy/zones/nats-values.yaml" >"$WORK/zones-nats.yaml"
 helm template cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version "$CNPG_CHART_VERSION" -n cnpg-system \
   -f "$ROOT/deploy/zones/cnpg-values.yaml" >"$WORK/zones-cnpg.yaml"
+[ "$(helm template barman-cloud plugin-barman-cloud --repo https://cloudnative-pg.github.io/charts --version "$BARMAN_CLOUD_CHART_VERSION" -n cnpg-system \
+  -f "$ROOT/deploy/zones/barman-values.yaml" | grep -cF 'tolerationSeconds: 10')" = 2 ] || { echo "the backup plugin stays on a lost node for minutes" >&2; exit 1; }
 cat >"$WORK/zones-env.yaml" <<<"$ZONES"
 kustomize build "$ROOT/deploy/zones/identity" >"$WORK/zones-identity.yaml"
 python3 -I "$ROOT/hack/check-zones.py" "$WORK"/zones-{env,nats,cnpg,identity}.yaml

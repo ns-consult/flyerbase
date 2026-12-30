@@ -11,7 +11,7 @@ losing the log is the one failure to guard against, with replicas and with
 the archive.
 
 `make drills` (after `make dev-up` and `make upgrade`) runs the lost node,
-lost pod, lost database, failed upgrade, lost NATS volumes and Postgres backup runbooks on a kind cluster, and
+lost pod, lost database, failed upgrade, lost NATS volumes and Postgres backup runbooks on a kind cluster, `make zone-drill` the lost zone one, and
 checks that every acknowledged write survives. CI runs it in the upgrade
 job.
 
@@ -90,6 +90,7 @@ things, but nothing keeps them out of the same zone.
 |---|---|---|
 | NATS | [`deploy/zones/nats-values.yaml`](../deploy/zones/nats-values.yaml) for the NATS chart, before anything is stored | One of three servers in each zone |
 | The Postgres operator | [`deploy/zones/cnpg-values.yaml`](../deploy/zones/cnpg-values.yaml) for its chart | Two, in different zones |
+| Its backup plugin, if you use it | [`deploy/zones/barman-values.yaml`](../deploy/zones/barman-values.yaml) for its chart | Still one, that starts in another zone within seconds |
 | An environment | [`values-zones.yaml`](../deploy/charts/flyerbase-env/values-zones.yaml) and `auth.keysSecret` | Two copies of each service and of Postgres, in different zones |
 | The identity provider | [`deploy/zones/identity`](../deploy/zones/identity/kustomization.yaml) in place of `deploy/identity`, and one setting of Knative that it names | Two instances of Keycloak, of its database and of the Auth API, in different zones |
 
@@ -105,13 +106,19 @@ you:
   requests go to pods that are gone, and time out.
 - NATS elects new leaders within seconds. Two of three servers go on taking writes.
 - If the zone had Postgres' primary, CloudNativePG promotes the other instance once the node
-  counts as lost. Until then reads and writes get `503`. The new primary may lack the last
-  moments, and catches up from the log. No acknowledged write is lost.
+  counts as lost. Until then reads, queries and writes that need a document read first get
+  `503`. The new primary may lack the last moments, and catches up from the log. No
+  acknowledged write is lost.
+- The operator does nothing for a database with backups while the backup plugin is away, not
+  even a promotion. With the plugin's own defaults that takes more than five minutes if it was
+  in the same zone. With the values above it starts elsewhere 10 seconds after its node counts
+  as lost.
 - After five more minutes Kubernetes starts the lost pods in the zones that are left.
 
-So count on up to two minutes in which writes fail. That is what the parts are set to do.
-[Nobody has measured it](https://github.com/ns-consult/flyerbase/issues/1252) by taking a
-zone away yet.
+So count on up to two minutes in which writes fail and up to four in which reads do.
+`make zone-drill` measures it on a kind cluster whose three workers stand for zones: it kills
+the one with Postgres' primary and the backup plugin while writing, and fails if either takes
+longer or an acknowledged write is lost.
 
 **What gets worse.** There is no third NATS server until the zone is back, since its volume is
 there. Losing another one stops writes. Services with one copy are away for about six minutes:

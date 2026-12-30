@@ -391,16 +391,31 @@ describe("groups on the way back", { skip: pg ? false : "set FLYERBASE_TEST_PG" 
       let reading = true;
       // The emulator's plain getAll, unlike Firestore's, can return a commit's first
       // document from before it and the second from after it. A transaction's reads are checked.
-      const read = async () => void seen.add(JSON.stringify((await fs.runTransaction((tx) => tx.getAll(...refs))).map((s) => s.data()?.n ?? null)));
+      // Read-only, so that the reader holds no lock that a delivery waits for.
+      const read = async () => void seen.add(JSON.stringify((await fs.runTransaction((tx) => tx.getAll(...refs), { readOnly: true })).map((s) => s.data()?.n ?? null)));
       const reader = (async () => {
         while (reading) await read();
       })();
       const events: DocumentEvent[] = [];
       for (let n = 1; n <= 8; n++) events.push(...(await w.commit(n, { a: { n }, b: n % 3 === 0 ? null : { n } })));
       // All at once, twice, the latest first.
-      await Promise.all([...events, ...events].reverse().map((e) => w.bridge(fs as unknown as FsLike).handle(e)));
-      reading = false;
-      await reader;
+      // On a slow machine the emulator gives up on a lock (ABORTED), and a delivery that
+      // fails is made again, as Eventarc does.
+      const deliver = async (e: DocumentEvent) => {
+        for (let left = 5; ; left--) {
+          try {
+            return await w.bridge(fs as unknown as FsLike).handle(e);
+          } catch (err) {
+            if ((err as { code?: number }).code !== 10 || left === 0) throw err;
+          }
+        }
+      };
+      try {
+        await Promise.all([...events, ...events].reverse().map(deliver));
+      } finally {
+        reading = false;
+        await reader;
+      }
       await read();
       assert.ok(seen.has("[8,8]"), [...seen].join(" "));
       for (const s of seen) {
