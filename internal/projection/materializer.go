@@ -142,6 +142,9 @@ func (m *Materializer) Run(ctx context.Context) error {
 	}
 }
 
+// lockPoll is how often a materializer that stands by asks for the generation's lock.
+const lockPoll = 250 * time.Millisecond
+
 // turn takes the generation's lock, resets the consumer to the applied
 // sequence and applies events until ctx is done or something fails.
 func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
@@ -159,8 +162,21 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 		cancel()
 	}()
 	log.Debug("projection: waiting for the generation's lock", "generation", m.Gen)
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended(current_schema() || ':' || $1, 0))`, m.lockKey()); err != nil {
-		return fmt.Errorf("lock: %w", err)
+	// Asked for again and again: a statement that waits for the lock holds a snapshot all
+	// that time, so no index would ever be built concurrently and no row vacuumed.
+	for {
+		var mine bool
+		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended(current_schema() || ':' || $1, 0))`, m.lockKey()).Scan(&mine); err != nil {
+			return fmt.Errorf("lock: %w", err)
+		}
+		if mine {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(lockPoll):
+		}
 	}
 	m.db = conn
 	defer func() { m.db = nil }()

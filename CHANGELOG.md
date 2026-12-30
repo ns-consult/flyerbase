@@ -60,6 +60,12 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - `cloudIdentity` of a `Function`: the cloud's credentials for its own service account,
   where the operator allows it ([docs/functions.md](docs/functions.md#a-cloud-identity)).
 
+### Fixed
+
+- With more than one replica that materializes, as in the chart, a composite or
+  single-field index on a database in use was never built, and Postgres couldn't clean up
+  old rows while the replicas ran. Both work now, without a step by hand.
+
 ### Not there yet
 
 - Manifests for the rollouts service and identity that don't name this project's hosts,
