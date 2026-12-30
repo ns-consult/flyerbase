@@ -67,9 +67,9 @@ func (c *condition) check(parts int) error {
 		}
 		want, limit := -1, -1
 		switch n.Op {
-		case "!", "member", "size", "lower", "upper", "at":
+		case "!", "neg", "member", "size", "lower", "upper", "at":
 			want = 1
-		case "&&", "||", "==", "!=", "<", "<=", ">", ">=", "in", "matches", "split":
+		case "&&", "||", "==", "!=", "<", "<=", ">", ">=", "in", "matches", "split", "+", "-", "*", "%":
 			want = 2
 		case "date":
 			want = 3
@@ -319,7 +319,13 @@ func (c *compiler) expr(e firestore.Expr, in env) (*node, error) {
 		return &node{Op: "member", Text: x.Name, X: []*node{of}}, err
 	case *firestore.Unary:
 		if lit, ok := x.X.(*firestore.Lit); ok && x.Op == "-" {
-			return literal(lit.Value, true)
+			if n, err := literal(lit.Value, true); err == nil {
+				return n, nil
+			}
+		}
+		if x.Op == "-" {
+			of, err := c.expr(x.X, in)
+			return &node{Op: "neg", X: []*node{of}}, err
 		}
 		if x.Op != "!" {
 			return nil, fmt.Errorf("%s before something that isn't a number", x.Op)
@@ -327,7 +333,7 @@ func (c *compiler) expr(e firestore.Expr, in env) (*node, error) {
 		of, err := c.expr(x.X, in)
 		return &node{Op: "!", X: []*node{of}}, err
 	case *firestore.Binary:
-		if !slices.Contains([]string{"&&", "||", "==", "!=", "<", "<=", ">", ">=", "in"}, x.Op) {
+		if !slices.Contains([]string{"&&", "||", "==", "!=", "<", "<=", ">", ">=", "in", "+", "-", "*", "%"}, x.Op) {
 			return nil, fmt.Errorf("the operator %s", x.Op)
 		}
 		both, err := c.all([]firestore.Expr{x.X, x.Y}, in)
