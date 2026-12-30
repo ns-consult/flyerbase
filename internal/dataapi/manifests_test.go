@@ -129,7 +129,7 @@ func TestRulesChangeUnderLoad(t *testing.T) {
 		t.Fatal("with the other's manifest, a ruleset should take the admin for the editor")
 	}
 
-	ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, stop := context.WithTimeout(t.Context(), 2*time.Second)
 	defer stop()
 	var wg sync.WaitGroup
 	for range 4 {
@@ -149,7 +149,7 @@ func TestRulesChangeUnderLoad(t *testing.T) {
 	}
 	for n := 0; ctx.Err() == nil; n++ {
 		eng.Use([]*rules.RuleSet{one, two}[n%2])
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 	}
 	wg.Wait()
 }

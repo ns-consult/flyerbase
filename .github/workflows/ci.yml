@@ -101,7 +101,9 @@ jobs:
         include:
           - { part: "cmd/flyerbase, 1/2", of: 1/2, grep: "-E '/cmd/flyerbase$'" }
           - { part: "cmd/flyerbase, 2/2", of: 2/2, grep: "-E '/cmd/flyerbase$'" }
-          - { part: the others, of: 1/1, grep: "-vE '/cmd/flyerbase$'" }
+          # Go stops a package's tests after ten minutes, and beside the others these took that long.
+          - { part: the Data API, of: 1/1, grep: "-E '/internal/dataapi$'" }
+          - { part: the others, of: 1/1, grep: "-vE '/cmd/flyerbase$|/internal/dataapi$'" }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
