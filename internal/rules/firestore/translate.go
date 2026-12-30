@@ -1982,7 +1982,7 @@ func (t *translator) inValue(x, y *val) *val {
 		return t.inKeyed(x, y)
 	}
 	plain("in", x, y)
-	if asked(x) || asked(y) || t.anyList("in", x, y) {
+	if asked(x) || asked(y) || t.anyList("in", x, y) || t.typedMembership(x, y) {
 		return t.askList("in", x, y)
 	}
 	t.otherElements(y, x)
@@ -2048,6 +2048,10 @@ func (t *translator) is(x *val, name string) *val {
 	if x.k == kWild {
 		return expr(strconv.FormatBool(name == "path"), tBool())
 	}
+	if documentValue(x) && (name == "string" || name == "timestamp" || name == "bytes" || name == "path") {
+		plain := t.attempt(func() *val { return t.isPlain(x, name) })
+		return t.isByKind(x, name, plain)
+	}
 	mk, ok := typeNames[name]
 	if !ok {
 		fail("type %s is not translated", name)
@@ -2078,6 +2082,31 @@ func (t *translator) is(x *val, name string) *val {
 		// a field of the declared type is present exactly when it is that type.
 		if !t.infer && x.t.Kind != want.Kind {
 			// It may be what want says, and left out.
+			return boolPair("false", and(x.guards...))
+		}
+		unify(x.t, want, t.infer)
+		return expr("true", tBool(), x.guards)
+	}
+	if x.t.Kind == want.Kind {
+		return expr("true", tBool(), x.guards)
+	}
+	return boolPair("false", and(x.guards...))
+}
+
+// isPlain is `x is name` as Cedar can tell it from the shaped document: a
+// field of the declared type is present exactly when it fitted that type.
+func (t *translator) isPlain(x *val, name string) *val {
+	mk, ok := typeNames[name]
+	if !ok {
+		fail("type %s is not translated", name)
+	}
+	want := mk()
+	if x.k != kExpr {
+		fail("%s is %s", x.describe(), name)
+	}
+	plain("is", x)
+	if x.presence != "" {
+		if !t.infer && x.t.Kind != want.Kind {
 			return boolPair("false", and(x.guards...))
 		}
 		unify(x.t, want, t.infer)
@@ -2408,6 +2437,12 @@ func (t *translator) call(c *Call, en *env) *val {
 		if len(args) != 0 {
 			fail("trim() takes no arguments")
 		}
+		if recv.operand != nil && recv.operand.Default != nil {
+			v := t.value(ValueInfo{Kind: "trim", Sides: []Operand{*recv.operand}})
+			v.trimmed = true
+			v.formSrc = recv.formSource()
+			return withNeeds(v, recv)
+		}
 		src := recv.formSource()
 		if src == nil {
 			fail("trim() of %s: only a path part, a document field, a get() field, a claim or request.auth.uid is translated", recv.describe())
@@ -2579,7 +2614,7 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 		// Patterns Cedar's like already expressed keep that translation, so
 		// rules imported before this change keep the same answers.
-		if !recv.trimmed && !recv.computed && recv.k == kExpr && recv.lookField == nil {
+		if !recv.trimmed && !recv.computed && recv.k == kExpr && recv.lookField == nil && !documentValue(recv) {
 			if pats, ok := regexToLike(pat); ok && unify(recv.t, tString(), t.infer) {
 				alts := make([]string, len(pats))
 				for i, p := range pats {
@@ -2587,6 +2622,11 @@ func (t *translator) call(c *Call, en *env) *val {
 				}
 				return expr(paren(strings.Join(alts, " || ")), tBool(), recv.guards)
 			}
+		}
+		if recv.operand != nil && (recv.operand.Default != nil || recv.operand.Kind == "get") {
+			mv := t.value(ValueInfo{Kind: "match", Sides: []Operand{*recv.operand}, Pat: pat, Trim: recv.trimmed})
+			g := and(mv.guards...)
+			return boolPair(and(g, mv.cedar), and(g, "!"+mv.cedar))
 		}
 		src := recv.formSource()
 		if src == nil || recv.k != kExpr {
@@ -2605,7 +2645,7 @@ func (t *translator) call(c *Call, en *env) *val {
 
 // has is x.hasAny(y), x.hasAll(y) or x.hasOnly(y), by op.
 func (t *translator) has(op string, x, y *val) *val {
-	if asked(x) || asked(y) || t.anyList(op, x, y) {
+	if asked(x) || asked(y) || t.anyList(op, x, y) || t.typedMembership(x, y) {
 		return t.askList(op, x, y)
 	}
 	t.otherElements(x, y)

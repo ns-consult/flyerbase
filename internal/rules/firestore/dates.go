@@ -130,6 +130,11 @@ func intOfText(s CalcStep, params map[string]any, op Op, looks map[string]map[st
 	if s.Part.Auth == "uid" {
 		v, found = op.UID, op.UID != ""
 	}
+	if s.Part != nil {
+		if typed, ok := typedAt(*s.Part, params, op, lookedUp{docs: looks}); ok {
+			v = typed
+		}
+	}
 	text, ok := v.(string)
 	if !found || !ok {
 		return nil, false
