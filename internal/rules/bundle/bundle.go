@@ -192,7 +192,7 @@ func Unpack(img v1.Image, dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if rs.Revision != want {
+	if !rs.Is(want) {
 		return "", fmt.Errorf("%w: files are revision %s, manifest says %s", ErrInvalid, rs.Revision, want)
 	}
 	return rs.Revision, nil

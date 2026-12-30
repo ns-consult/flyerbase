@@ -280,6 +280,11 @@ func (l *library) lookup(_ context.Context, rev string) (*rules.RuleSet, error) 
 	if rs, ok := l.sets[rev]; ok {
 		return rs, nil
 	}
+	for _, rs := range l.sets {
+		if rs.Is(rev) {
+			return rs, nil
+		}
+	}
 	return nil, fmt.Errorf("ruleset %s is not loaded here; mount it as -rules or -candidate-rules", rev)
 }
 

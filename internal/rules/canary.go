@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -21,7 +20,7 @@ const DecisionDiverged = event.DecisionDiverged
 //
 //	sum(rate(flyerbase_rules_shadow_evaluations_total{candidate="{{candidate}}",diverged="true"}[5m]))
 //	/ sum(rate(flyerbase_rules_shadow_evaluations_total{candidate="{{candidate}}"}[5m]))
-var shadowEvaluations, _ = otel.Meter("github.com/ns-consult/flyerbase/rules").Int64Counter(
+var shadowEvaluations, _ = meter.Int64Counter(
 	"flyerbase.rules.shadow_evaluations",
 	metric.WithDescription("Shadow ruleset evaluations, by candidate revision and whether they diverged"))
 
@@ -29,6 +28,13 @@ type staged struct {
 	rs      *RuleSet
 	rollout string
 	traffic rollout.Traffic
+}
+
+func candidateOf(c *staged) string {
+	if c == nil {
+		return ""
+	}
+	return c.rs.Revision
 }
 
 // Stage makes rs the candidate ruleset of a rollout, split as t says:
@@ -66,11 +72,11 @@ type Router struct {
 
 // Route implements rollout.Router.
 func (r Router) Route(ctx context.Context, spec rollout.Spec, t rollout.Traffic) error {
-	if live := r.Engine.RuleSet().Revision; t.Idle() {
-		if live != spec.Stable && live != spec.Candidate {
-			return fmt.Errorf("live ruleset is %s, not the rollout's stable %s", live, spec.Stable)
+	if live := r.Engine.RuleSet(); t.Idle() {
+		if !live.Is(spec.Stable) && !live.Is(spec.Candidate) {
+			return fmt.Errorf("live ruleset is %s, not the rollout's stable %s", live.Revision, spec.Stable)
 		}
-		if live == spec.Candidate { // a rollback after promotion
+		if live.Is(spec.Candidate) && !live.Is(spec.Stable) { // a rollback after promotion
 			rs, err := r.Lookup(ctx, spec.Stable)
 			if err != nil {
 				return err
@@ -84,7 +90,7 @@ func (r Router) Route(ctx context.Context, spec rollout.Spec, t rollout.Traffic)
 	if err != nil {
 		return err
 	}
-	if rs.Revision != spec.Candidate {
+	if !rs.Is(spec.Candidate) {
 		return fmt.Errorf("lookup returned %s for %s", rs.Revision, spec.Candidate)
 	}
 	r.Engine.Stage(spec.ID, rs, t)

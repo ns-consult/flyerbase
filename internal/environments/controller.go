@@ -40,6 +40,9 @@ type NATSAccounts interface {
 type Reconciler struct {
 	client.Client
 	NATS NATSAccounts
+	// Databases gives each environment a database on a shared server. Nil
+	// leaves the env chart to run a Postgres of the environment's own.
+	Databases *Databases
 	// NATSReplicas is reported in the status, for the chart.
 	NATSReplicas int64
 	// Defaults are the limits of an environment whose project sets none.
@@ -79,7 +82,7 @@ func (r *Reconciler) environmentsOf(ctx context.Context, o client.Object) []ctrl
 	return out
 }
 
-// The controller reads the two Secrets it makes by name and lists none. The
+// The controller reads the Secrets it makes by name and lists none. The
 // manager must not cache Secrets or ConfigMaps, which would list them
 // (cmd/flyerbase-environments). Its rights in the NATS namespace are in
 // deploy/environments/controller.yaml.
@@ -91,6 +94,7 @@ func (r *Reconciler) environmentsOf(ctx context.Context, o client.Object) []ctrl
 // +kubebuilder:rbac:groups="",resources=resourcequotas;limitranges,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,resourceNames=flyerbase-nats;flyerbase-nats-sys,verbs=get
+// +kubebuilder:rbac:groups="",resources=secrets,resourceNames=flyerbase-postgres,verbs=get;update
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=create
 
 // Reconcile implements reconcile.Reconciler.
@@ -187,6 +191,18 @@ func (r *Reconciler) reconcile(ctx context.Context, env *v1alpha1.Environment) e
 		return err
 	}
 	env.Status.NATSAccount, env.Status.NATSReplicas = name, r.NATSReplicas
+	env.Status.PostgresSecret, env.Status.PostgresCASecret = "", ""
+	if r.Databases != nil {
+		if err := r.Databases.ensure(ctx, r.Client, name, func(o client.Object) error {
+			return controllerutil.SetControllerReference(env, o, r.Scheme())
+		}); err != nil {
+			return err
+		}
+		env.Status.PostgresSecret = PostgresSecret
+		if r.Databases.CAFile != "" {
+			env.Status.PostgresCASecret = PostgresSecret
+		}
+	}
 	if err := r.NATS.Check(ctx, k.seed); err != nil {
 		return notReady{"WaitingForNATS", "NATS does not accept the environment's key yet: " + err.Error()}
 	}
@@ -256,8 +272,8 @@ func (r *Reconciler) quota(ctx context.Context, env *v1alpha1.Environment, ns st
 }
 
 // delete removes the environment in an order that leaves nothing behind: the
-// pods first, so nothing writes to the log any more, then the log, then the
-// account.
+// pods first, so nothing writes to the log any more, then the database, the log
+// and the account.
 func (r *Reconciler) delete(ctx context.Context, env *v1alpha1.Environment) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(env, finalizer) {
 		return ctrl.Result{}, nil
@@ -276,6 +292,11 @@ func (r *Reconciler) delete(ctx context.Context, env *v1alpha1.Environment) (ctr
 			}
 		}
 		return ctrl.Result{RequeueAfter: r.Retry}, nil
+	}
+	if r.Databases != nil {
+		if err := r.Databases.drop(ctx, name); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	if err := r.NATS.Delete(ctx, name); err != nil {
 		return ctrl.Result{}, err

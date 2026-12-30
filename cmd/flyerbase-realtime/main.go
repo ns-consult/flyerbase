@@ -101,12 +101,15 @@ func run() error {
 		}
 		types[k] = v
 	}
+	rulesClient := &rules.Client{BaseURL: *rulesURL}
 	var manifest *firestore.Manifest
+	var manifests *dataapi.Manifests
 	if *fsRuleset != "" {
 		var err error
-		if manifest, err = firestore.LoadManifest(*fsRuleset); err != nil {
+		if manifests, err = dataapi.NewManifests(rulesClient, *fsRuleset); err != nil {
 			return fmt.Errorf("-firestore-ruleset: %w", err)
 		}
+		manifest = manifests.Live()
 	}
 	scope := subject.Scope{Project: *project, Env: *env, Database: *db}
 	told, stop := drain.Signals()
@@ -142,9 +145,12 @@ func run() error {
 			return fmt.Errorf("-shards: %w", err)
 		}
 	}
+	if manifests != nil {
+		go manifests.Follow(ctx, 5*time.Second)
+	}
 	api := &dataapi.API{
 		Log: &commitlog.Log{JS: js, Scope: scope}, Shards: sharded, Store: &projection.Store{Pool: pool, Singles: &projection.SingleIndexes{}},
-		Rules: &rules.Client{BaseURL: *rulesURL}, Types: types, Firestore: manifest, TrustPayloadHeader: *trustHeader,
+		Rules: rulesClient, Types: types, Firestore: manifest, Manifests: manifests, TrustPayloadHeader: *trustHeader,
 		// Listeners take whatever query they are given; indexes only matter
 		// for the snapshot, which is one page.
 		AllowUnindexed: true,

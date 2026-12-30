@@ -1,0 +1,44 @@
+# Optional: one Postgres server for the databases of all environments
+# (docs/projects.md, "One database server for all"). Add it to the
+# kustomization that uses deploy/environments:
+#
+#   components:
+#     - postgres
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - cluster.yaml
+patches:
+  - target:
+      kind: Deployment
+      name: flyerbase-environments
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: -shared-postgres=postgresql://postgres@environments-rw.flyerbase-system.svc:5432/postgres
+      - op: add
+        path: /spec/template/spec/containers/0/env
+        value:
+          - name: PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: environments-superuser
+                key: password
+          - name: FLYERBASE_PG_CA_FILE
+            value: /etc/flyerbase/pg-ca/ca.crt
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts
+        value:
+          - name: pg-ca
+            mountPath: /etc/flyerbase/pg-ca
+            readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes
+        value:
+          - name: pg-ca
+            secret:
+              secretName: environments-ca
+              # Without the CA's key, which the operator keeps in the same Secret.
+              items:
+                - key: ca.crt
+                  path: ca.crt

@@ -117,6 +117,10 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 func (a *API) commitOnce(ctx context.Context, p Principal, req CommitRequest, unconditional bool) (CommitResult, error) {
 	for attempt := 0; ; attempt++ {
 		res, err := a.commit(ctx, p, req, attempt > 0)
+		if errors.Is(err, errNeedsBatch) {
+			ctx = withWholeBatch(ctx, true)
+			res, err = a.commit(ctx, p, req, attempt > 0)
+		}
 		if !errors.As(err, new(movedMeanwhile)) {
 			return res, err
 		}
@@ -280,7 +284,10 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	}
 
 	txID, at := event.NewID(), a.writeTime()
-	if a.Firestore != nil && a.Firestore.UsesAfter() {
+	whole, _ := ctx.Value(wholeBatchKey{}).(bool)
+	whole = whole || a.Firestore != nil && a.current().Firestore.UsesAfter()
+	ctx = withWholeBatch(ctx, whole)
+	if whole {
 		// getAfter() and existsAfter() see the whole batch, whatever its
 		// order: work out every write before the rules see the first.
 		after := make(map[string]map[string]any, len(req.Writes))
@@ -308,6 +315,9 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	var logged []int                        // and their places in req.Writes
 	var missing []string                    // what a delete doesn't find
 	for i, w := range req.Writes {
+		if a.Manifests != nil {
+			w.Data = deepCopyMap(w.Data) // the batch may have to be begun again: errNeedsBatch
+		}
 		op, err := batchOp(w, expect[i])
 		if err != nil {
 			return CommitResult{}, err

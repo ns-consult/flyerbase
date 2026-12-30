@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"os"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/environments"
+	"github.com/ns-consult/flyerbase/internal/pgconnect"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -48,6 +50,7 @@ func main() {
 	notInternet := flag.String("network-not-internet", strings.Join(network.NotInternet, ","), "address ranges that functions may not reach: the cluster's pods, services and nodes")
 	metadata := flag.String("network-metadata-server", "", "IP:PORT list of the cloud's metadata server, for functions with spec.cloudIdentity; only where it gives pods the credentials of their own service account, not the node's")
 	opts := zap.Options{EncoderConfigOptions: []zap.EncoderConfigOption{telemetry.ControllerLogs}}
+	sharedPostgres := flag.String("shared-postgres", "", "connection URI of one Postgres server that gives each environment a database, instead of a server of its own; for a superuser, with the password in $PGPASSWORD; $"+pgconnect.CAFileEnv+" names the server's CA")
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)).WithValues("service", "flyerbase-environments"))
@@ -90,6 +93,17 @@ func main() {
 		log.Error(err, "manager")
 		os.Exit(1)
 	}
+	var databases *environments.Databases
+	if *sharedPostgres != "" {
+		// The pool connects when it is first used, so a server that is down
+		// doesn't keep the controller from starting.
+		admin, err := pgconnect.New(context.Background(), *sharedPostgres)
+		if err != nil {
+			log.Error(err, "-shared-postgres")
+			os.Exit(2)
+		}
+		databases = &environments.Databases{Admin: admin, CAFile: os.Getenv(pgconnect.CAFileEnv)}
+	}
 	accounts := &environments.Accounts{Client: mgr.GetClient(), Namespace: *natsNamespace, URL: *natsURL,
 		Servers: *natsServers, Replicas: *natsReplicas, Capacity: natsCapacity.Value()}
 	// NATS waits for the accounts file, so write it before there is any
@@ -98,7 +112,7 @@ func main() {
 		log.Error(err, "accounts")
 		os.Exit(1)
 	}
-	if err := (&environments.Reconciler{Client: mgr.GetClient(), NATS: accounts, NATSReplicas: *natsReplicas, Defaults: limits,
+	if err := (&environments.Reconciler{Client: mgr.GetClient(), NATS: accounts, Databases: databases, NATSReplicas: *natsReplicas, Defaults: limits,
 		Network: network, FunctionRuntime: *functionRuntime, Retry: 5 * time.Second}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "controller")
 		os.Exit(1)

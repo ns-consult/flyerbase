@@ -71,6 +71,18 @@ Function pods run user code, so an env can require a `RuntimeClass` for them.
 Shared clusters set gVisor, as agent-written code already does
 ([ADR-0012](0012-agent-sandbox.md)).
 
+### 4. One Postgres server, if the cluster has one for all (added 2026-12-30)
+
+Each env had its own Postgres. That was most of a small env's memory, and most of the time
+that it takes to start. The controller can instead give each env a database and a role on
+one server. An env's role can connect to no other database, and only Flyerbase's own
+services have it: functions can't reach the server. The database is a projection of the
+env's own log ([ADR-0009](0009-projection-store-postgres-jsonb.md)), so this shares
+processor, memory and disk, and never the source of truth.
+
+Measured on one node with a nearly empty env: 37 MiB for the env's pods instead of 107 MiB
+with its Postgres, and 5 to 8 s from no pods to ready instead of 27 s.
+
 ## Alternatives considered
 
 - **NATS operator mode (accounts as signed JWTs).** New accounts work at once,
