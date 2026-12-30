@@ -187,6 +187,26 @@ A story holds only what was printed. The spec's check compares `before` with wha
 prints on the base, and `desk_changes` has a `story` only if both printouts have its lines.
 Without one, the demo plays as a whole, so a story that is off stops no change.
 
+#### The videos of a release
+
+Nobody records anything. Once a release of the roadmap is on the main branch,
+[`release-videos.yml`](../.github/workflows/release-videos.yml) asks the desk for what it
+brought (`desk_changes` with `released`, whose `last` then lists the `changes`) and draws a
+video of some 20 seconds of each change that has a story. `release.mp4` has all of them, and
+names the other changes. They are at the bottom of the workflow's run, for 90 days.
+
+To make them yourself, with Playwright, its Chromium and ffmpeg there:
+
+```sh
+node hack/release-videos/render.js hack/release-videos/testdata/release.json videos
+```
+
+A video shows what the desk's answer says, and nothing else: the story's lines, which the
+locked test printed, the spec's `says`, and that another agent read the change, if one did
+and none objects.
+
+#### How to print a demo
+
 **For a function**, take an [example](https://go.dev/blog/examples). It passes only if it
 prints what its comment says, so "after" is what was locked:
 

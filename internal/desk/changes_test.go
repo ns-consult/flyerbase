@@ -191,6 +191,12 @@ func TestWorkCollectsOnABranch(t *testing.T) {
 	if got := w.changes(asOlivia, "olivia"); strings.Contains(mustJSON(t, got), `"changes":null`) {
 		t.Fatal("no changes are null, not an empty list")
 	}
+	// Who asks for them gets what that release brought, and not what an earlier one did.
+	var over Changes
+	must(t, connect(t, w.mcpURL(), &asOlivia), ToolChanges, ChangesIn{Problem: "p1", Released: true}, &over)
+	if l := over.Last; l == nil || len(l.Changes) != 1 || l.Changes[0].Task != "t3" || l.Changes[0].Handin == "" || len(over.Changes) != 0 {
+		t.Errorf("of the last release it says %s", mustJSON(t, over))
+	}
 }
 
 // The checker writes down what is on a problem's branch and forgets it once there
