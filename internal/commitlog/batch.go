@@ -97,6 +97,9 @@ func (l *Log) appendBatch(ctx context.Context, batchID string, writes []Write, r
 	if retries == 0 {
 		retries = 8
 	}
+	if end == nil {
+		l.waitHold(ctx)
+	}
 	var lastErr error
 	busy, uncertain := 0, false
 	for attempt := 0; attempt < retries; attempt++ {

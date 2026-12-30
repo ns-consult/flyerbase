@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -42,6 +43,9 @@ const (
 	// maxFollow bounds how often a batch is appended again after another
 	// write came between. Each time has the same chance, whatever is written.
 	maxFollow = 200
+	// followAlone is how many times it goes without asking other writers to
+	// wait for it (commitlog.Log.Hold).
+	followAlone = 5
 )
 
 // resultChanged is an ErrConflict about a query of the transaction.
@@ -168,7 +172,19 @@ func (a *API) appendAfterQueries(ctx context.Context, p Principal, txID string, 
 		}
 	}
 	l, left := a.shardLog(k), maxQueryChanges
-	for range maxFollow {
+	var hold time.Duration // the last one asked for
+	var held time.Time
+	defer func() {
+		if hold > 0 {
+			l.Hold(0)
+		}
+	}()
+	for try := range maxFollow {
+		if try >= followAlone && time.Since(held) > 2*hold {
+			hold = min(max(2*hold, 25*time.Millisecond), 100*time.Millisecond)
+			held = time.Now()
+			l.Hold(hold)
+		}
 		end, err := l.LastFromLeader(ctx)
 		if err != nil {
 			return nil, err

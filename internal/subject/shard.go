@@ -85,6 +85,9 @@ func (sh Shard) Prefix() string { return sh.dbPrefix() + ".doc" }
 // ReadCheckPrefix is the subject prefix of the shard's read checks.
 func (sh Shard) ReadCheckPrefix() string { return sh.dbPrefix() + ".readcheck" }
 
+// Hold is Scope.Hold for the shard's log.
+func (sh Shard) Hold() string { return sh.dbPrefix() + ".hold" }
+
 // Document is the subject of a document in this shard. It fails if the
 // document belongs to another shard.
 func (sh Shard) Document(path string) (string, error) {

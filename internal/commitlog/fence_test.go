@@ -1,6 +1,7 @@
 package commitlog
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -198,5 +199,105 @@ func TestAppendBatchAtOnAReplicatedStream(t *testing.T) {
 	noise.Wait()
 	if moved.Load() == 0 {
 		t.Error("no batch ever met another write: the test shows nothing")
+	}
+}
+
+// A batch gets in between writers that never pause, on a cluster, where there
+// is always a write on its way.
+func TestHold(t *testing.T) {
+	c := faults.NewCluster(t, 3)
+	_, js := c.Connect(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	l := &Log{JS: js, Scope: scope}
+	if err := l.Ensure(ctx, 3); err != nil {
+		t.Fatal(err)
+	}
+	c.WaitHealthy(js, scope.Stream(), 30*time.Second)
+	wctx, stop := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	var written atomic.Int64
+	for i := range 8 {
+		wg.Go(func() {
+			w := &Log{JS: js, Scope: scope}
+			for n := 0; wctx.Err() == nil; n++ {
+				path := fmt.Sprintf("others/w%d-%d", i, n)
+				if _, err := w.Append(ctx, path, 0, created(t, path)); err != nil {
+					t.Error(err)
+					return
+				}
+				written.Add(1)
+			}
+		})
+	}
+	for written.Load() < 50 {
+		time.Sleep(time.Millisecond)
+	}
+	try := func(hold bool) (tries int) {
+		for tries = 1; tries < 100; tries++ {
+			if hold && tries%10 == 1 {
+				l.Hold(maxHold)
+			}
+			end, err := l.LastFromLeader(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := fmt.Sprintf("holds/%v-%d", hold, tries)
+			_, err = l.AppendBatchAt(ctx, path, []Write{{Path: path, Event: created(t, path)}}, nil, end)
+			if err == nil {
+				l.Hold(0)
+				return tries
+			}
+			if !errors.Is(err, ErrMoved) {
+				t.Fatal(err)
+			}
+		}
+		return tries
+	}
+	alone := try(false)
+	before := written.Load()
+	with := try(true)
+	t.Logf("%d tries, and %d with a hold", alone, with)
+	if with > 50 {
+		t.Errorf("a batch with a hold took %d tries", with)
+	}
+	// The others go on.
+	for deadline := time.Now().Add(5 * time.Second); written.Load() < before+50; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the other writers stopped")
+		}
+	}
+	stop()
+	wg.Wait()
+}
+
+func TestHoldsLeaveHalfOfTheTime(t *testing.T) {
+	var h holds
+	var held time.Duration
+	start := time.Now()
+	for time.Since(start) < time.Second {
+		h.ask(time.Hour) // it is asked for all the time
+		h.mu.Lock()
+		if time.Now().Before(h.until) {
+			held += time.Millisecond
+		}
+		h.mu.Unlock()
+		time.Sleep(time.Millisecond)
+	}
+	if held > 600*time.Millisecond {
+		t.Errorf("held for %s of a second", held)
+	}
+	h = holds{}
+	h.ask(maxHold)
+	go func() { time.Sleep(10 * time.Millisecond); h.ask(0) }()
+	start = time.Now()
+	h.wait(context.Background())
+	if d := time.Since(start); d < 5*time.Millisecond || d > 80*time.Millisecond {
+		t.Errorf("waited %s for a hold that was over after 10ms", d)
+	}
+	start = time.Now()
+	h.wait(context.Background())
+	if d := time.Since(start); d > 5*time.Millisecond {
+		t.Errorf("waited %s without a hold", d)
 	}
 }

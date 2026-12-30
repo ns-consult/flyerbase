@@ -717,9 +717,12 @@ order.
   Nothing is locked. The commit reads the log from `readAt` on for documents of the
   query's collection, and then appends its batch with the condition that the log
   still ends there (`Nats-Expected-Last-Sequence`). If any other write came first,
-  it looks at that one too and tries again, up to 200 times. So a transaction with
-  queries takes longer on a busy database: beside 1,400 other writes a second, on
-  one machine with a single NATS server, the slowest of 50 took 0.17 seconds. It
+  it looks at that one too and tries again, up to 200 times. On a busy database
+  some other write is always on its way, so after five tries it asks the other
+  writers, over plain NATS, to wait for a moment: 100 ms at most, and never more than
+  half of the time. Only speed depends on that, not correctness. Beside 1,400 other
+  writes a second, on one machine with a single NATS server, the slowest of 50
+  commits took 0.2 seconds. A commit
   looks at up to 2,000 writes to the collections queried, and is a 409 after that. A
   query of a collection group looks at every write to the database. There are at
   most 100 queries. Commit within the time that [compaction](archive.md#compaction)

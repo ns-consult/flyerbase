@@ -413,6 +413,8 @@ func emptyChecksUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 	runCtx, cancel := context.WithTimeout(ctx, dur)
 	defer cancel()
 	var title, committed, conflicts, found atomic.Int64
+	workCtx, stopWork := context.WithCancel(ctx)
+	defer stopWork()
 	var wg sync.WaitGroup
 	seeds := make([]*rand.Rand, 8)
 	for i := range seeds {
@@ -420,7 +422,7 @@ func emptyChecksUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 	}
 	for i, r := range seeds {
 		wg.Go(func() {
-			for n := 0; runCtx.Err() == nil; n++ {
+			for n := 0; workCtx.Err() == nil; n++ {
 				if i >= 6 { // a writer that checks nothing, with titles of its own
 					opCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 					_, _ = api.Create(opCtx, alice, fmt.Sprintf("posts/w%d-%d", i, n), titled("alice", fmt.Sprintf("w%d-%d", i, n), nil), "")
@@ -465,6 +467,12 @@ func emptyChecksUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 	}
 	c.RestartAll()
 	c.WaitHealthy(admin, scope.Stream(), 60*time.Second)
+	// On a slow machine little gets through beside the failures.
+	enough := func() bool { return committed.Load() >= 20 && conflicts.Load() >= 20 }
+	for end := time.Now().Add(time.Minute); !enough() && time.Now().Before(end); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	stopWork()
 	wg.Wait()
 
 	al := &commitlog.Log{JS: admin, Scope: scope}
@@ -493,7 +501,7 @@ func emptyChecksUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 		by[k] = ch.Path
 	}
 	t.Logf("%d created, %d conflicts, %d found one", committed.Load(), conflicts.Load(), found.Load())
-	if committed.Load() < 5 || conflicts.Load() == 0 {
+	if !enough() {
 		t.Error("too few to prove anything")
 	}
 }
