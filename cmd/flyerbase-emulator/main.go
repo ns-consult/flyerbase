@@ -121,7 +121,7 @@ func run() error {
 		defer func() { _ = os.RemoveAll(d) }()
 		dir = d
 	}
-	ns, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: logAt.port(), DontListen: true, JetStream: true, StoreDir: dir, NoSigs: true, NoLog: true})
+	ns, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: logAt.port(), DontListen: true, MaxPayload: commitlog.MaxPayload, JetStream: true, StoreDir: dir, NoSigs: true, NoLog: true})
 	if err != nil {
 		return err
 	}
@@ -365,7 +365,7 @@ func checked(mux *http.ServeMux, h http.Handler) (http.Handler, error) {
 // names). It stops with ctx.
 func serveFirestore(ctx context.Context, base, grpcAddr, httpAddr, ownerToken string) error {
 	srv := firestoreapi.New(firestoreapi.Config{Flyerbase: base, Emulator: true, OwnerToken: ownerToken})
-	g := grpc.NewServer()
+	g := grpc.NewServer(firestoreapi.ServerOptions()...)
 	srv.Register(g)
 	lis, err := net.Listen("tcp", grpcAddr)
 	if err != nil {

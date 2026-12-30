@@ -34,12 +34,13 @@ other database is `not-found`, so an app that uses two never sees one's
 documents in the other. Give each database its own environment.
 
 At the edge, the `firestore` GRPCRoute and `firestore-web` HTTPRoute in
-[`deploy/gateway/env`](../deploy/gateway/env/routes.yaml) send the gRPC
+[`edge/routes.yaml`](../deploy/charts/flyerbase-env/edge/routes.yaml) send the gRPC
 methods to port 8091 and the REST and WebChannel paths to port 8092, on the
 env's host, so an SDK points at that host on port 443. Tokens are checked
 there as on the data route ([Edge](edge.md#tokens)): a Flyerbase token, or a
 Firebase ID token with the `deploy/gateway/firebase` component. A server
-using the Admin SDK sends a Flyerbase workload token, since a Google OAuth
+using the Admin SDK sends a Flyerbase workload token
+([how](#a-server-with-the-admin-sdk)), since a Google OAuth
 access token is not a JWT the edge can verify. Streams have no request
 timeout, and the edge retries a request only when it never reached a
 replica (a connect failure or refused stream), so a write is never sent twice
@@ -70,12 +71,84 @@ Android. On Apple platforms, set `settings.host` to `host:8091` and
 settings, our test's SDK still tried TLS and never connected. Production hosts
 use the SDKs' host and TLS settings instead.
 
+## A server with the Admin SDK
+
+A server is a workload to Flyerbase: it has an identity where it runs, and trades that
+for a Flyerbase token at the Auth API. Google's libraries do this trade by themselves,
+from a credentials file of the type `external_account`, and get a new token before the
+old one ends. So an unchanged Admin SDK needs that file and the host, in one place:
+
+```js
+import { initializeApp } from "firebase-admin/app";
+import { getFirestore } from "firebase-admin/firestore";
+
+initializeApp({ projectId: "shop" });
+getFirestore().settings({ host: "shop-prod.example.com", ssl: true, keyFilename: "/etc/flyerbase/flyerbase.json" });
+```
+
+`keyFilename` is for this connection only, so an app that still uses other Firebase
+services keeps its credentials for those. If it uses none, name the file in
+`GOOGLE_APPLICATION_CREDENTIALS` instead. An app that starts with `cert(...)` has to
+leave that out for Firestore. `flyerbase.json` holds no secret:
+
+```json
+{
+  "type": "external_account",
+  "audience": "fb-shop-prod",
+  "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+  "token_url": "https://shop-prod.example.com/auth/v1/token",
+  "credential_source": {"file": "/var/run/secrets/flyerbase/token"}
+}
+```
+
+- **On Kubernetes**, the file it names is a projected service account token with the
+  audience `flyerbase-auth`. Kubernetes keeps it fresh.
+- **Elsewhere**, any OIDC issuer works. On Cloud Run or Cloud Functions, for example, take
+  the identity token of Google's metadata server:
+  `"credential_source": {"url": "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=flyerbase-auth", "headers": {"Metadata-Flavor": "Google"}}`.
+  We test the file, not this one.
+
+The Auth API has to know the issuer and the server
+([Config](auth-api.md#config)):
+
+```json
+{
+  "upstreams": [{"issuer": "https://accounts.google.com", "audience": "flyerbase-auth", "kind": "workload"}],
+  "workloads": [{"name": "shop-server", "workload": "<sub of the token>"}]
+}
+```
+
+The SDK takes a host without TLS for an emulator and then sends `Bearer owner`, which is
+refused here. So inside the cluster, too, use the env's host at the gateway.
+
+**What the server may do.** It is the principal `Workload::"shop-server"`. In a ruleset
+from `flyerbase rules import` the policy `fs-workloads` lets workloads do everything
+that a `match` statement covers, as rules don't bind Firebase's server SDKs, unless you
+imported with `-no-workloads`. In your own Cedar policies, permit what it needs.
+`Bearer owner`, unsigned tokens and Google's own access tokens are refused.
+With `-emulator` the server is a user with the role `admin` instead, so a policy for
+workloads isn't tried there.
+
+**What it costs.** Unlike on Firebase, each access is a decision of the rules engine.
+Measured with everything on one 4-core machine, 100 calls each, one at a time:
+
+| Call | Decisions | Median | 95th percentile |
+| --- | --- | --- | --- |
+| `get` | 1 | 4.6 ms | 6.0 ms |
+| `getAll` of 10 | 10 | 17 ms | 20 ms |
+| `update` | 1 | 3.8 ms | 5.1 ms |
+| Batch of 10 updates | 10 | 21 ms | 24 ms |
+| Transaction, one read and one write | 2 | 9.6 ms | 11 ms |
+| Query that returns 20 | 1 plan, and 1 request that checks the results | 6.4 ms | 8.4 ms |
+| `count()` | 1 plan | 4.4 ms | 5.5 ms |
+
 ## Credentials
 
 The service forwards the caller's `Authorization` and `X-Firebase-AppCheck`
 headers to Flyerbase as they are (gRPC metadata, REST headers, or
 WebChannel's `$httpHeaders`). The Data API and realtime gateway verify
-Flyerbase tokens and Firebase ID tokens (`-firebase-project`), and App Check
+Flyerbase tokens and Firebase ID tokens (`-firebase-project`, and
+[`-firebase-tenants`](auth-api.md#people-in-a-tenant) for people in a tenant), and App Check
 tokens with `-firebase-app-check`. `-emulator` adds the Firebase emulators'
 convention: `Bearer owner`, which the Admin SDKs send to an emulator,
 becomes an admin. Use it only locally, behind `flyerbase-emulator`. With
@@ -93,6 +166,16 @@ mask, and server timestamps are the commit time. Two writes to the same
 document in one commit, a delete with an exists precondition, and array
 transforms with timestamps, bytes or references in them fall back to
 reading the documents and writing them whole with `ifVersion`.
+
+A transaction's commit also says which queries it ran, counts and sums
+included, and where in the log each was read. If a write since has put a
+document into a result, taken one out or changed one in it, the commit is
+`ABORTED` and the SDK runs the function again. So a transaction that found no
+hold on an order can't release it beside one that places a hold. Unlike
+Firestore, nothing is locked: the later commit loses, and a transaction that is
+open for long beside many writes to the same collection may run several times
+([data-api.md](data-api.md#batches-and-transactions)). A read-only transaction
+isn't checked, and each of its reads is of the moment it is made.
 
 Each commit carries an idempotency key. If the Data API's answer is lost
 (a broken connection, or a 504 with `"outcome": "unknown"`), the service
@@ -170,13 +253,31 @@ after one sync from each of the other targets, not their next heartbeat.
 
 ## SDK suites
 
-CI runs four suites of the Firebase SDKs, unchanged, against
-`flyerbase-emulator -firestore` ([test/firebase-sdks](../test/firebase-sdks/README.md)):
-`firebase-admin` and the Node client over gRPC, `firestore/lite` over REST,
-and the browser SDK in Chromium over WebChannel, both streaming and long
-polling. CI also runs them through three replicas behind Envoy, set up as
-the gateway routes them, and kills one replica mid-run
-([`replicas.sh`](../test/firebase-sdks/replicas.sh)).
+Four suites run the Firebase SDKs, unchanged
+([test/firebase-sdks](../test/firebase-sdks/README.md)), in four setups:
+
+| Suite | SDK and protocol | Emulator | Replicas | Tokens | Cluster |
+| --- | --- | --- | --- | --- | --- |
+| `admin` | `firebase-admin`, gRPC | yes | yes | yes | yes |
+| `client` | `firebase/firestore` in Node, gRPC | yes | yes | yes | yes |
+| `lite` | `firebase/firestore/lite`, REST | yes | yes | yes | yes |
+| `browser` | `firebase/firestore` in Chromium, WebChannel (streaming and long polling) | yes | yes | yes | yes |
+| `server`, `tokens` | tokens that end during the run, or are missing or bad | no | no | yes | `tokens` |
+| `cluster` | `firebase-admin` while replicas go away | no | no | no | yes |
+| Conformance ([below](#compatibility)) | `firebase/firestore` in Node and Chromium, and lite | yes | no | no | no |
+| Android and Apple | gRPC | yes | no | no | no |
+
+- **Emulator**: `flyerbase-emulator -firestore`, on every pull request.
+- **Replicas**: three replicas behind Envoy, one of them killed during the run, with the
+  emulator behind them, on every pull request
+  ([`replicas.sh`](../test/firebase-sdks/replicas.sh)).
+- **Tokens**: the services without `-emulator`, over TLS, with tokens that the Auth API
+  issues, on every pull request ([`server.sh`](../test/firebase-sdks/server.sh)).
+- **Cluster**: an env from the chart, through the gateway, with verified tokens, three
+  replicas of the endpoint and a replicated log
+  ([`cluster.sh`](../test/firebase-sdks/cluster.sh)). It runs when the endpoint or its
+  way to it changes, and every night: once while a replica is deleted, and once with a
+  projection that lags behind the log.
 
 The [Android](../test/firebase-android/README.md) and
 [Apple](../test/firebase-apple/README.md) SDKs, also unchanged, run a smoke
@@ -208,6 +309,21 @@ One difference is here to stay: a string can't hold a NUL character (`\u0000`),
 which Postgres can't store. Such a write or query gets `invalid-argument`. One
 of the suite's tests writes random characters and fails when it draws a NUL.
 
+These get `unimplemented`, so that an app doesn't take another answer for the one it
+asked for: `findNearest` (vector search), reads at a past time (`readTime`, also of a
+read-only transaction) and query explain. A vector index in `firestore.indexes.json` is
+skipped.
+
+A document may have 1 MiB, as in Firestore and counted the same way, and a
+larger one gets `invalid-argument`. The NATS server must take messages of 8 MiB
+for that ([data-api.md](data-api.md#sizes)).
+
+A request may have 18 MiB, as in
+[Firestore](https://firebase.google.com/docs/firestore/quotas), over every
+protocol. A larger one gets `invalid-argument` with Firestore's message, and
+nothing of it is saved. Over 64 MiB, gRPC doesn't read a request any more and
+answers `resource-exhausted`.
+
 More differences stay. The four tests that fail are about the first three:
 
 - An endpoint has one database (above), so documents can't be kept apart
@@ -218,6 +334,14 @@ More differences stay. The four tests that fail are about the first three:
   gets `invalid-argument`. An index holds only the start of such a value, so it
   couldn't answer the range. `==`, `in` and `orderBy` work on them, and vectors
   order as in Firestore.
+- A commit has at most 500 writes, a limit that Firestore used to have and took
+  away. A commit above it gets `invalid-argument`. The Admin SDKs' `BulkWriter` and
+  `recursiveDelete` send smaller ones by themselves.
+- A transaction reads at most 10,000 documents, with their paths and versions in
+  one NATS message (`max_payload`, 8 MiB in the values that come with Flyerbase),
+  and 100 queries. The read that goes over the first two gets `invalid-argument`,
+  which says so; more queries fail at the commit. Firestore has no such number,
+  only its limits on size and time.
 - A listener holds at most 10,000 documents (`-max-documents` of the realtime
   gateway, `realtime.maxDocuments` in the chart) and, when it is read, 64 MiB of
   them. Firestore has no such cap. A query that matches more never gives fewer

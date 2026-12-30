@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
@@ -53,18 +54,17 @@ func (s *server) direct(ctx context.Context, db string, writes []*pb.Write, t *t
 		fbw = append(fbw, fw)
 		kinds[i] = k
 	}
-	var reads []fbRead
-	if t != nil {
-		t.mu.Lock()
-		for p, v := range t.reads {
-			reads = append(reads, fbRead{Path: p, Version: v})
+	reads, queries := t.read()
+	optional := map[string]bool{} // Firestore deletes a missing document without complaint
+	for _, w := range writes {
+		if isPlainDelete(w) {
+			optional[relPath(w.GetDelete())] = true
 		}
-		t.mu.Unlock()
 	}
-	res, err := s.fb.commit(ctx, reads, fbw)
-	if status.Code(err) == codes.NotFound && slices.ContainsFunc(writes, isPlainDelete) {
-		// Firestore deletes a missing document without complaint; the
-		// Data API refuses, and nothing was written: work it out in apply.
+	res, err := s.commitOptional(ctx, reads, queries, fbw, optional)
+	if status.Code(err) == codes.NotFound && len(optional) > 0 && len(missingDocs(err)) == 0 {
+		// A Data API from before it named them. Nothing was written: work it
+		// out in apply.
 		return nil, nil, false, nil
 	}
 	if err != nil {
@@ -74,16 +74,23 @@ func (s *server) direct(ctx context.Context, db string, writes []*pb.Write, t *t
 	for _, w := range res.Writes {
 		maxVer = max(maxVer, w.Version)
 	}
+	if maxVer == 0 {
+		maxVer = s.fb.written.Load()
+	}
 	ct = versionTime(maxVer)
 	results = make([]*pb.WriteResult, len(writes))
+	done := map[string]fbWriteResult{}
+	for _, w := range res.Writes {
+		done[w.Path] = w
+	}
 	for i := range writes {
 		r := &pb.WriteResult{UpdateTime: ct}
-		if i < len(res.Writes) {
-			r.UpdateTime = versionTime(res.Writes[i].Version)
+		if w, ok := done[fbw[i].Path]; ok {
+			r.UpdateTime = versionTime(w.Version)
 			for j, kind := range kinds[i] {
 				var v any
-				if j < len(res.Writes[i].TransformResults) {
-					v = res.Writes[i].TransformResults[j]
+				if j < len(w.TransformResults) {
+					v = w.TransformResults[j]
 				}
 				r.TransformResults = append(r.TransformResults, transformResult(kind, v))
 			}
@@ -114,7 +121,7 @@ func directWrite(w *pb.Write, db string) (fw fbWrite, kinds []string, ok bool, e
 	case nil:
 		return fw, nil, false, nil // a verify: apply checks it
 	case *pb.Write_Delete:
-		if exists != 0 || len(w.GetUpdateTransforms()) > 0 {
+		if exists < 0 || len(w.GetUpdateTransforms()) > 0 {
 			return fw, nil, false, nil
 		}
 		return fbWrite{Op: "delete", Path: relPath(op.Delete), IfVersion: ifVersion}, nil, true, nil
@@ -314,6 +321,9 @@ func typesUnder(types map[string]string, mask []string) map[string]string {
 // update time FAILED_PRECONDITION. A transaction's stale read stays
 // ABORTED, so the SDK retries it.
 func preconditionStatus(err error, writes []*pb.Write) error {
+	if missing := missingDocs(err); status.Code(err) == codes.NotFound && len(missing) > 0 {
+		return status.Errorf(codes.NotFound, "no document to delete: %s", strings.Join(missing, ", "))
+	}
 	if status.Code(err) != codes.Aborted {
 		return err
 	}
@@ -342,6 +352,38 @@ func preconditionStatus(err error, writes []*pb.Write) error {
 		}
 	}
 	return err
+}
+
+// commitOptional commits a batch without those deletes in optional whose
+// document isn't there. The Data API refuses such a batch, writes nothing and
+// names them, once the rules allow all of its writes.
+func (s *server) commitOptional(ctx context.Context, reads []fbRead, queries []json.RawMessage, writes []fbWrite, optional map[string]bool) (fbCommitResult, error) {
+	for {
+		if len(writes) == 0 {
+			return fbCommitResult{}, s.checkReads(ctx, reads, queries)
+		}
+		res, err := s.fb.commit(ctx, reads, queries, writes)
+		if status.Code(err) != codes.NotFound {
+			return res, err
+		}
+		missing := missingDocs(err)
+		rest := slices.DeleteFunc(slices.Clone(writes), func(w fbWrite) bool {
+			return w.Op == "delete" && optional[w.Path] && slices.Contains(missing, w.Path)
+		})
+		if len(rest) != len(writes)-len(missing) || len(missing) == 0 {
+			return res, err
+		}
+		writes = rest
+	}
+}
+
+// missingDocs are the documents that a refused batch deletes and that aren't there.
+func missingDocs(err error) []string {
+	var body struct {
+		Missing []string `json:"missing"`
+	}
+	_ = json.Unmarshal([]byte(status.Convert(err).Message()), &body)
+	return body.Missing
 }
 
 // isPlainDelete reports whether w deletes a document with no precondition.

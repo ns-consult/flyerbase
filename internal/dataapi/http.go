@@ -14,7 +14,6 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
-	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -50,7 +49,7 @@ func (a *API) AuthenticateExpires(r *http.Request) (Principal, time.Time, error)
 
 // Handler serves the API under /v1/documents/{path...}.
 //
-//	GET    /v1/documents/{path}?minVersion=N   read (&consistency=strong)
+//	GET    /v1/documents/{path}?minVersion=N   read (&consistency=strong, &missing=rules)
 //	POST   /v1/documents/{collection}/{id}     create (fails if it exists)
 //	PUT    /v1/documents/{path}                set (If-Match: version optional)
 //	PATCH  /v1/documents/{path}?updateMask=a,b update fields
@@ -138,6 +137,12 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		d, err := a.Get(ctx, p, docPath, minV)
+		if errors.Is(err, ErrNotFound) && a.Firestore != nil && r.URL.Query().Get("missing") == "rules" {
+			// As in Firestore, the rules say who may know that nothing is there.
+			if refused := a.authorize(ctx, p, "get", docPath, nil, nil); refused != nil {
+				err = refused
+			}
+		}
 		if err != nil {
 			fail(w, err)
 			return
@@ -153,8 +158,8 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body map[string]any
-	if err := event.Decode(json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)), &body); err != nil {
-		fail(w, ErrBadInput)
+	if err := decodeBody(w, r, maxBody, false, &body); err != nil {
+		fail(w, err)
 		return
 	}
 	switch r.Method {
@@ -183,10 +188,8 @@ func (a *API) serveQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req QueryRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	dec.DisallowUnknownFields()
-	if err := event.Decode(dec, &req); err != nil {
-		fail(w, fmt.Errorf("%w: %w", ErrBadInput, err))
+	if err := decodeBody(w, r, 1<<20, true, &req); err != nil {
+		fail(w, err)
 		return
 	}
 	res, err := a.Query(r.Context(), p, req)
@@ -205,10 +208,8 @@ func (a *API) serveAggregate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req AggregateRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	dec.DisallowUnknownFields()
-	if err := event.Decode(dec, &req); err != nil {
-		fail(w, fmt.Errorf("%w: %w", ErrBadInput, err))
+	if err := decodeBody(w, r, 1<<20, true, &req); err != nil {
+		fail(w, err)
 		return
 	}
 	res, err := a.Aggregate(r.Context(), p, req)
@@ -227,14 +228,12 @@ func (a *API) serveCommit(withReads bool) http.HandlerFunc {
 			return
 		}
 		var req CommitRequest
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 10<<20))
-		dec.DisallowUnknownFields()
-		if err := event.Decode(dec, &req); err != nil {
-			fail(w, fmt.Errorf("%w: %w", ErrBadInput, err))
+		if err := decodeBody(w, r, maxCommitBody, true, &req); err != nil {
+			fail(w, err)
 			return
 		}
-		if !withReads && len(req.Reads) > 0 {
-			fail(w, fmt.Errorf("%w: reads belong in /v1/transactions/commit", ErrBadInput))
+		if !withReads && len(req.Reads)+len(req.Queries) > 0 {
+			fail(w, fmt.Errorf("%w: reads and queries belong in /v1/transactions/commit", ErrBadInput))
 			return
 		}
 		res, err := a.Commit(r.Context(), p, req)
@@ -303,6 +302,9 @@ func fail(w http.ResponseWriter, err error) {
 		// The document's version in the log: retry reads with it as
 		// minVersion.
 		body["path"], body["version"] = vc.Path, vc.Version
+	}
+	if m := (*MissingError)(nil); errors.As(err, &m) {
+		body["missing"] = m.Paths
 	}
 	reply(w, status, body)
 }

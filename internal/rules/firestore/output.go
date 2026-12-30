@@ -156,7 +156,7 @@ entity Collection;
 			"    \"unchangedKeys\": Set<String>,\n" +
 			"  },\n")
 	}
-	b.WriteString("  \"updateMask\"?: Set<String>,\n  \"limit\"?: Long,\n  \"search\"?: Bool,\n};\n\n")
+	b.WriteString("  \"updateMask\"?: Set<String>,\n  \"limit\"?: Long,\n  \"offset\"?: Long,\n  \"search\"?: Bool,\n};\n\n")
 	names := make([]string, len(types))
 	for i, et := range types {
 		names[i] = et.Name

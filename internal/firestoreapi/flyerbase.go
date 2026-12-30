@@ -61,13 +61,23 @@ type fbRead struct {
 	Version uint64 `json:"version"`
 }
 
+// fbQueryRead is a query that a transaction read (dataapi.QueryRead).
+type fbQueryRead struct {
+	fbQuery
+	ReadAt    uint64   `json:"readAt"`
+	Positions []uint64 `json:"positions,omitempty"`
+	Until     string   `json:"until,omitempty"`
+}
+
 type fbCommitResult struct {
-	TransactionID string `json:"transactionId"`
-	Writes        []struct {
-		Path             string `json:"path"`
-		Version          uint64 `json:"version"`
-		TransformResults []any  `json:"transformResults"`
-	} `json:"writes"`
+	TransactionID string          `json:"transactionId"`
+	Writes        []fbWriteResult `json:"writes"`
+}
+
+type fbWriteResult struct {
+	Path             string `json:"path"`
+	Version          uint64 `json:"version"`
+	TransformResults []any  `json:"transformResults"`
 }
 
 // fbFilter is a field filter. A composite filter is fbComposite.
@@ -102,6 +112,14 @@ type fbQuery struct {
 	StartAt         string    `json:"startAt,omitempty"`
 	StartAfter      string    `json:"startAfter,omitempty"`
 	Consistency     string    `json:"consistency,omitempty"`
+	Whole           *fbWhole  `json:"whole,omitempty"`
+}
+
+// fbWhole is what the client asked for, for the rules, when a query is read in
+// pages.
+type fbWhole struct {
+	Limit  int `json:"limit,omitempty"`
+	Offset int `json:"offset,omitempty"`
 }
 
 // comparePaths orders document paths as the Data API orders q's documents.
@@ -124,14 +142,19 @@ type fbAggregateRequest struct {
 
 type fbAggregateResult struct {
 	// A number, null, or a string for NaN and the infinities.
-	Result map[string]any `json:"result"`
-	ReadAt uint64         `json:"readAt"`
+	Result    map[string]any `json:"result"`
+	ReadAt    uint64         `json:"readAt"`
+	Positions []uint64       `json:"positions"`
 }
 
 type fbQueryResult struct {
-	Documents  []fbDoc `json:"documents"`
-	ReadAt     uint64  `json:"readAt"`
-	NextCursor string  `json:"nextCursor"`
+	Documents  []fbDoc  `json:"documents"`
+	ReadAt     uint64   `json:"readAt"`
+	Positions  []uint64 `json:"positions"`
+	NextCursor string   `json:"nextCursor"`
+	// OmittedRules are the list rules that couldn't be asked for the query:
+	// it lacks the documents that only they allow.
+	OmittedRules []string `json:"omittedRules"`
 }
 
 // fbCursor is Flyerbase's query cursor, built here from Firestore cursor values.
@@ -262,7 +285,7 @@ func fbStatus(code int, msg string) error {
 // get reads a document; found is false when it does not exist.
 func (c *fbClient) get(ctx context.Context, path string) (d fbDoc, found bool, err error) {
 	err = c.read(ctx, func() error {
-		return c.do(ctx, http.MethodGet, "/v1/documents/"+path+"?consistency=strong", nil, &d)
+		return c.do(ctx, http.MethodGet, "/v1/documents/"+path+"?consistency=strong&missing=rules", nil, &d)
 	})
 	if status.Code(err) == codes.NotFound {
 		return fbDoc{Path: path}, false, nil
@@ -270,13 +293,16 @@ func (c *fbClient) get(ctx context.Context, path string) (d fbDoc, found bool, e
 	return d, err == nil, err
 }
 
-func (c *fbClient) commit(ctx context.Context, reads []fbRead, writes []fbWrite) (fbCommitResult, error) {
+func (c *fbClient) commit(ctx context.Context, reads []fbRead, queries []json.RawMessage, writes []fbWrite) (fbCommitResult, error) {
 	var res fbCommitResult
 	path := "/v1/batch"
+	if writes == nil {
+		writes = []fbWrite{}
+	}
 	body := map[string]any{"writes": writes, "idempotencyKey": newIdempotencyKey()}
-	if len(reads) > 0 {
+	if len(reads)+len(queries) > 0 {
 		path = "/v1/transactions/commit"
-		body["reads"] = reads
+		body["reads"], body["queries"] = reads, queries
 	}
 	err := c.settle(ctx, func() error { return c.do(ctx, http.MethodPost, path, body, &res) })
 	if err == nil {
@@ -317,6 +343,11 @@ func (c *fbClient) query(ctx context.Context, q fbQuery) (fbQueryResult, error) 
 	q.Consistency = "strong"
 	var res fbQueryResult
 	err := c.read(ctx, func() error { return c.do(ctx, http.MethodPost, "/v1/query", q, &res) })
+	if q.Whole != nil && status.Code(err) == codes.InvalidArgument && strings.Contains(err.Error(), `unknown field "whole"`) {
+		// A Data API from before it, while both are being updated.
+		q.Whole = nil
+		err = c.read(ctx, func() error { return c.do(ctx, http.MethodPost, "/v1/query", q, &res) })
+	}
 	return res, err
 }
 

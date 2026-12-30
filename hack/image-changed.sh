@@ -11,6 +11,10 @@
 # that pin its digest (spaces between them), and <commands> the Go
 # commands it holds: names under cmd/, or paths. It may be empty.
 # Anything it can't find out counts as a change.
+#
+# LATER in the environment names folders whose changes can wait for a day, with
+# spaces between them: code that is linked in but that the commands take only
+# types from. They come along with the next change that counts.
 set -uo pipefail
 
 image=$1 files=$2 commands=$3
@@ -44,6 +48,9 @@ git cat-file -e "$built^{commit}" 2>/dev/null || git fetch --quiet --depth=1 ori
 age=$((($(date +%s) - $(git show -s --format=%ct "$built")) / 86400))
 [ "$age" -lt 7 ] || changed "built $age days ago"
 
+waits=()
+[ "$age" -ge 1 ] || for d in ${LATER:-}; do waits+=(":(exclude)$d"); done
+
 root=$(git rev-parse --show-toplevel)
 targets=()
 for c in $commands; do
@@ -56,7 +63,7 @@ if [ ${#targets[@]} -gt 0 ]; then
   while read -r d; do paths+=("${d#"$root"/}"); done <<<"$dirs"
 fi
 [ ${#paths[@]} -gt 0 ] || changed "it names nothing to compare"
-diff=$(git diff --name-only "$built" HEAD -- "${paths[@]}" ':(exclude)*_test.go') || changed "can't compare with $built"
+diff=$(git diff --name-only "$built" HEAD -- "${paths[@]}" ':(exclude)*_test.go' "${waits[@]}") || changed "can't compare with $built"
 [ -z "$diff" ] || changed "since $built: $(echo "$diff" | head -5 | tr '\n' ' ')"
 echo "$name: nothing changed since $built" >&2
 echo same

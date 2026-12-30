@@ -1,0 +1,75 @@
+name: firebase-cluster
+
+# The Firebase SDK suites against an env that the chart installs on kind,
+# through the gateway, with real tokens and several replicas
+# (test/firebase-sdks/cluster.sh). CI runs the same suites against the
+# emulator on every pull request; this one takes longer, so it runs when the
+# endpoint or its way to it changes, and every night for everything else.
+on:
+  pull_request:
+    paths:
+      - cmd/flyerbase-firestore/**
+      - internal/firestoreapi/**
+      - test/firebase-sdks/**
+      - deploy/gateway/**
+      - deploy/charts/flyerbase-env/edge/**
+      - deploy/charts/flyerbase-env/templates/edge.yaml
+      - deploy/charts/flyerbase-env/templates/firestore.yaml
+      - deploy/dev/versions.env
+      - hack/dev-up.sh
+      - hack/e2e-images.sh
+      - .github/workflows/firebase-cluster.yml
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firebase-cluster-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suites:
+    name: Firebase SDKs on a cluster
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WITHOUT: knative seaweedfs gvisor agent_sandbox registry
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/disk
+      - uses: ./.github/actions/go
+        with:
+          for: images
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: test/firebase-sdks/package-lock.json
+      - name: Raise inotify limits for a four-node cluster
+        run: sudo sysctl fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
+      - name: The cluster, the images and the SDKs, side by side
+        run: |
+          make dev-up & up=$!
+          hack/e2e-images.sh firebase & images=$!
+          (cd test/firebase-sdks && npm ci && npx playwright install --with-deps chromium) & sdks=$!
+          wait $up && wait $images && wait $sdks
+      - run: test/firebase-sdks/cluster.sh
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          export KUBECONFIG=$PWD/.dev/kubeconfig PATH=$PWD/.dev/bin:$PATH
+          kubectl get pods -A -o wide || true
+          kubectl -n flyerbase-edge get gateway edge -o yaml || true
+          kubectl -n fb-demo-dev get listenerset,grpcroute,httproute,securitypolicy,backendtrafficpolicy -o json |
+            jq -r '.items[] | "\(.kind)/\(.metadata.name) \([.status | .. | .conditions? // empty | .[] | select(.status == "False") | "\(.reason): \(.message)"] | unique | join("; "))"' || true
+          kubectl -n fb-demo-dev get certificate,certificaterequest -o wide || true
+          for d in auth data realtime firestore rules; do
+            echo "--- $d"; kubectl -n fb-demo-dev logs -l app.kubernetes.io/name=flyerbase-$d --prefix --tail=80 || true
+          done
+          kubectl -n envoy-gateway-system logs -l gateway.envoyproxy.io/owning-gateway-name=edge -c envoy --tail=150 || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -40 || true
+      - run: make dev-down
+        if: always()

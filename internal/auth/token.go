@@ -29,6 +29,18 @@ type Claims struct {
 	Anonymous bool     `json:"anonymous,omitempty"`
 	Roles     []string `json:"roles,omitempty"`
 
+	// What the user record says of a user, so that rules and servers have it as
+	// they do in a Firebase ID token (profile). EmailVerified is always there in a
+	// user's token, which tells it from one of before these were.
+	Email         string `json:"email,omitempty"`
+	EmailVerified *bool  `json:"email_verified,omitempty"`
+	Name          string `json:"name,omitempty"`
+	PhoneNumber   string `json:"phone_number,omitempty"`
+	// SignInProvider is how the user signed in, in Firebase's words: anonymous,
+	// password (an email link too), phone, custom (MintToken), google.com, or the
+	// upstream's signInProvider. Refreshes keep it.
+	SignInProvider string `json:"sign_in_provider,omitempty"`
+
 	// AuthTime is when the user last signed in (OpenID Connect auth_time).
 	// Refreshes keep it, so it says how fresh the sign-in is, not the
 	// token. An agent's token has it of the user it acts for, so that services
@@ -39,9 +51,11 @@ type Claims struct {
 	// Delegation. Set only on agent tokens issued by token exchange.
 	OnBehalfOf    string   `json:"obo,omitempty"`
 	OnBehalfRoles []string `json:"obo_roles,omitempty"`
-	AgentRevision string   `json:"agent_revision,omitempty"`
-	Scope         string   `json:"scope,omitempty"` // space separated, RFC 8693
-	Hops          int      `json:"hops,omitempty"`
+	// OnBehalfVerified is EmailVerified of the user that an agent acts for.
+	OnBehalfVerified *bool  `json:"obo_email_verified,omitempty"`
+	AgentRevision    string `json:"agent_revision,omitempty"`
+	Scope            string `json:"scope,omitempty"` // space separated, RFC 8693
+	Hops             int    `json:"hops,omitempty"`
 	// SignIn is the sign-in of a person's own agent that the token is of (AgentSignIn).
 	SignIn string `json:"sid,omitempty"`
 	Actor  *Actor `json:"act,omitempty"`
@@ -98,6 +112,34 @@ type refreshClaims struct {
 	// each ID token it mints. AuthTimeNS carries sub-second precision.
 	AuthTime   *jwt.NumericDate `json:"auth_time,omitempty"`
 	AuthTimeNS int64            `json:"auth_time_ns,omitempty"`
+	// SignInProvider is passed on like AuthTime. A refresh token from before it was
+	// kept has none.
+	SignInProvider string `json:"sign_in_provider,omitempty"`
+}
+
+// The longest name and address that go into a token, in bytes. A longer one is in
+// the user record only.
+const (
+	maxNameInToken    = 256
+	maxAddressInToken = 320
+)
+
+// profile puts what the record says of u into c, for a sign-in by provider.
+func (c *Claims) profile(u *User, provider string) {
+	verified := u.EmailVerified && !u.Anonymous
+	c.EmailVerified, c.SignInProvider = &verified, provider
+	if len(u.Email) <= maxAddressInToken {
+		c.Email = u.Email
+	}
+	if len(u.DisplayName) <= maxNameInToken {
+		c.Name = u.DisplayName
+	}
+	for _, l := range u.Providers {
+		if l.Issuer == phoneIssuer {
+			c.PhoneNumber = l.Subject
+			break
+		}
+	}
 }
 
 // Issuer signs tokens for one project environment.
@@ -141,11 +183,11 @@ func (is *Issuer) Mint(c Claims) (string, time.Time, error) {
 
 // MintRefresh signs a refresh token for a user who signs in now.
 func (is *Issuer) MintRefresh(uid string) (string, error) {
-	return is.mintRefresh(uid, is.now())
+	return is.mintRefresh(uid, is.now(), "")
 }
 
-// mintRefresh signs a refresh token for a user who signed in at authTime.
-func (is *Issuer) mintRefresh(uid string, authTime time.Time) (string, error) {
+// mintRefresh signs a refresh token for a user who signed in at authTime by provider.
+func (is *Issuer) mintRefresh(uid string, authTime time.Time, provider string) (string, error) {
 	now := is.now().Truncate(time.Second)
 	s, err := is.Keys.Signer()
 	if err != nil {
@@ -155,7 +197,7 @@ func (is *Issuer) mintRefresh(uid string, authTime time.Time) (string, error) {
 		Issuer: is.URL, Audience: jwt.Audience{is.refreshAudience()}, Subject: uid,
 		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(is.RefreshTTL)),
 		ID: event.NewID(),
-	}, Typ: "refresh"}
+	}, Typ: "refresh", SignInProvider: provider}
 	if !authTime.IsZero() {
 		rc.AuthTime = jwt.NewNumericDate(authTime.Truncate(time.Second))
 		rc.AuthTimeNS = authTime.UnixNano()
@@ -184,20 +226,20 @@ func (is *Issuer) Verify(raw string) (*Claims, error) {
 
 // VerifyRefresh checks a refresh token and returns its user id.
 func (is *Issuer) VerifyRefresh(raw string) (string, error) {
-	uid, _, err := is.verifyRefresh(raw)
+	uid, _, _, err := is.verifyRefresh(raw)
 	return uid, err
 }
 
-// verifyRefresh checks a refresh token and returns its user id and sign-in
-// time. A refresh token from before auth_time was kept has a zero time,
+// verifyRefresh checks a refresh token and returns its user id, sign-in
+// time and sign-in provider. A refresh token from before auth_time was kept has a zero time,
 // which reads as a sign-in long ago.
-func (is *Issuer) verifyRefresh(raw string) (string, time.Time, error) {
+func (is *Issuer) verifyRefresh(raw string) (uid string, authTime time.Time, provider string, err error) {
 	var c refreshClaims
 	if err := is.verify(raw, is.refreshAudience(), &c, &c.Claims); err != nil {
-		return "", time.Time{}, err
+		return "", time.Time{}, "", err
 	}
 	if c.Typ != "refresh" || c.Subject == "" {
-		return "", time.Time{}, ErrInvalidToken
+		return "", time.Time{}, "", ErrInvalidToken
 	}
 	var at time.Time
 	switch {
@@ -206,7 +248,7 @@ func (is *Issuer) verifyRefresh(raw string) (string, time.Time, error) {
 	case c.AuthTime != nil:
 		at = c.AuthTime.Time().UTC()
 	}
-	return c.Subject, at, nil
+	return c.Subject, at, c.SignInProvider, nil
 }
 
 func (is *Issuer) verify(raw, aud string, out any, std *jwt.Claims) error {

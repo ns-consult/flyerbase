@@ -1,0 +1,51 @@
+# Chart values for cluster.sh, which adds the host, the signing key, the rules
+# and the indexes. Two of what production has two of, and three replicas of
+# the endpoint: one goes away in the test.
+project: demo
+env: dev
+images:
+  repository: flyerbase-e2e
+  tag: e2e
+  pullPolicy: Never
+nats:
+  storage: 2Gi
+auth:
+  deploy: true
+  jwks: http://flyerbase-auth:8080/.well-known/jwks.json
+  keysSecret: auth-keys
+edge:
+  enabled: true
+  tls:
+    issuer:
+      name: test-ca
+postgres:
+  instances: 1
+  storage: 1Gi
+rules:
+  existingConfigMap: rules
+data:
+  replicas: 2
+  types:
+    notes: Doc
+    cities: Doc
+    counters: Doc
+    rooms: Doc
+realtime:
+  replicas: 2
+firestore:
+  enabled: true
+  replicas: 3
+storage:
+  enabled: false
+config:
+  enabled: false
+dispatcher:
+  enabled: false
+rollouts:
+  bindRole: false
+resources:
+  requests:
+    cpu: 25m
+    memory: 48Mi
+  limits:
+    memory: 256Mi

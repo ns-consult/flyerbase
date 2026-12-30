@@ -309,3 +309,8 @@ initContainers:
 checksum/ruleset: {{ toJson .Values.rules.files | sha256sum }}
 {{- end }}
 {{- end -}}
+
+{{- /* The Secret with a host's certificate: a given one, or cert-manager's. */ -}}
+{{- define "fb.edgeSecret" -}}
+{{- index .edge.tls.secrets .host | default (printf "edge-tls-%s" (.host | replace "*" "preview" | sha256sum | trunc 10)) -}}
+{{- end -}}

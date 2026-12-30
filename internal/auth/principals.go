@@ -75,6 +75,9 @@ func LoadConfig(path string) (*Config, error) {
 		if u.PreserveSubject && u.Kind != KindUser {
 			return nil, fmt.Errorf("%s: upstream %q: preserveSubject is only for kind %q", path, u.Issuer, KindUser)
 		}
+		if u.SignInProvider != "" && u.Kind != KindUser {
+			return nil, fmt.Errorf("%s: upstream %q: signInProvider is only for kind %q", path, u.Issuer, KindUser)
+		}
 	}
 	if c.Passwords != nil {
 		if err := c.Passwords.check(c.Upstreams); err != nil {

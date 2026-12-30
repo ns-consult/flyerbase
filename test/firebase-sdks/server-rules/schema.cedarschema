@@ -1,0 +1,24 @@
+// Schema for server.sh: every collection maps to Doc, and only the app's
+// server and signed-in users may do anything.
+entity User = { roles: Set<String> };
+entity Guest;
+entity Workload = { roles: Set<String> };
+entity Collection;
+entity Doc in [Collection];
+
+type RequestContext = {
+  now: datetime,
+  updateMask?: Set<String>,
+  limit?: Long,
+};
+
+action get, list appliesTo {
+  principal: [User, Guest, Workload],
+  resource: [Doc],
+  context: RequestContext,
+};
+action create, update, delete appliesTo {
+  principal: [User, Guest, Workload],
+  resource: [Doc],
+  context: RequestContext,
+};

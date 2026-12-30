@@ -11,7 +11,6 @@ import (
 
 	cedar "github.com/cedar-policy/cedar-go/types"
 
-	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -58,20 +57,7 @@ func (a *API) needsNoRule(p Principal) bool {
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
 	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
 	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next}
-	readTypes := map[string]map[string]string{}
-	var failed error
-	op.Read = func(path string) (map[string]any, error) {
-		if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
-			return docs[path], nil
-		}
-		dd, err := a.storedDoc(ctx, path)
-		if err != nil && failed == nil {
-			failed = fmt.Errorf("%w: read %s for the rules: %w", rules.ErrUnavailable, path, err)
-		}
-		readTypes[path] = dd.Types
-		return dd.New, err
-	}
-	op.ReadTypes = func(path string) map[string]string { return readTypes[path] }
+	readErr := a.readsStored(ctx, &op)
 	if a.Firestore.UsesAfter() {
 		op.After = maps.Clone(afterFrom(ctx))
 		if op.After == nil {
@@ -92,30 +78,45 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 	if err != nil {
 		return rules.Decision{}, err
 	}
-	if failed != nil { // the rules would take the document for one that isn't there
-		return rules.Decision{}, failed
+	if err := readErr(); err != nil { // the rules would take the document for one that isn't there
+		return rules.Decision{}, err
 	}
-	merged := maps.Clone(fctx)
-	maps.Copy(merged, rctx)
-	d, err := caller.Decide(ctx, a.Rules, a.withShapedToken(p), rules.Request{Action: action, Resource: res, Context: merged, At: writeTimeFrom(ctx)})
-	if err != nil {
-		if rules.IsBadInput(err) {
-			return d, fmt.Errorf("%w: %w", ErrBadInput, err)
+	return a.decideWith(ctx, p, action, res, fctx, rctx)
+}
+
+// readsStored lets op read the documents that the rules look up. The function it
+// returns is the error of the first one that couldn't be read.
+func (a *API) readsStored(ctx context.Context, op *firestore.Op) func() error {
+	readTypes := map[string]map[string]string{}
+	var failed error
+	op.Read = func(path string) (map[string]any, error) {
+		if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
+			return docs[path], nil
 		}
-		return d, err
+		dd, err := a.storedDoc(ctx, path)
+		if err != nil && failed == nil {
+			failed = fmt.Errorf("%w: read %s for the rules: %w", rules.ErrUnavailable, path, err)
+		}
+		readTypes[path] = dd.Types
+		return dd.New, err
 	}
-	if !d.Allow {
-		return d, ErrDenied
-	}
-	return d, nil
+	op.ReadTypes = func(path string) map[string]string { return readTypes[path] }
+	return func() error { return failed }
+}
+
+// queryOp is op for the plan of a query by p, with readsStored's error.
+func (a *API) queryOp(ctx context.Context, p Principal) (firestore.Op, func() error) {
+	op := firestore.Op{UID: fsUID(p), Token: fsToken(p)}
+	readErr := a.readsStored(ctx, &op)
+	return op, readErr
 }
 
 // firestorePlan is the plan request for a query on collection coll. If it is
 // free, no match statement covers the collection and p needs none, so there is
 // nothing to ask.
-func (a *API) firestorePlan(ctx context.Context, p Principal, top, coll string, limit int) (req rules.PlanRequest, free bool, err error) {
-	op, readErr := a.listOp(ctx, p)
-	typ, fctx, err := a.Firestore.ListAs(coll, op)
+func (a *API) firestorePlan(ctx context.Context, p Principal, top, coll string, asked ruleQuery) (req rules.PlanRequest, free bool, err error) {
+	op, readErr := a.queryOp(ctx, p)
+	req, err = a.Firestore.PlanQuery(coll, op)
 	if errors.Is(err, firestore.ErrNoMatch) && a.needsNoRule(p) {
 		if len(a.Firestore.CoveredDocuments(coll)) == 0 {
 			return rules.PlanRequest{}, true, nil
@@ -128,33 +129,11 @@ func (a *API) firestorePlan(ctx context.Context, p Principal, top, coll string, 
 	if err := readErr(); err != nil {
 		return rules.PlanRequest{}, false, err
 	}
-	if limit > 0 { // an aggregation without a limit has none, as request.query.limit
-		fctx["limit"] = limit
-	}
-	return rules.PlanRequest{
-		Subject: a.withShapedToken(p).Ref(), Action: "list", ResourceType: typ, Context: fctx,
-		Parents: []rules.Ref{{Type: "Collection", ID: top}},
-		Unknown: a.unknownLookups(ctx, typ, fctx), Fitted: true,
-	}, false, nil
-}
-
-// listOp is p's list of documents that aren't known yet, for the rules. The
-// function it returns is the error of the first document that couldn't be read.
-func (a *API) listOp(ctx context.Context, p Principal) (firestore.Op, func() error) {
-	var failed error
-	types := map[string]map[string]string{}
-	return firestore.Op{
-		UID: fsUID(p), Token: fsToken(p),
-		Read: func(path string) (map[string]any, error) {
-			dd, err := a.storedDoc(ctx, path)
-			if err != nil && failed == nil {
-				failed = err
-			}
-			types[path] = dd.Types
-			return dd.New, err
-		},
-		ReadTypes: func(path string) map[string]string { return types[path] },
-	}, func() error { return failed }
+	req.Context["offset"] = 0 // unlike a limit, it is there without being asked for
+	asked.into(req.Context)
+	req.Subject = a.withShapedToken(p).Ref()
+	req.Parents = []rules.Ref{{Type: "Collection", ID: top}}
+	return req, false, nil
 }
 
 type checkedKey struct{}
@@ -165,20 +144,10 @@ func withEachChecked(ctx context.Context) context.Context {
 	return context.WithValue(ctx, checkedKey{}, true)
 }
 
-// unknownLookups names what the rules look up at a path that depends on the
-// document. A plan can't tell what is there, so where nothing looks at the
-// documents again, such as for a count, no filter may come of it.
-func (a *API) unknownLookups(ctx context.Context, typ string, fctx map[string]any) []string {
-	if ctx.Value(checkedKey{}) != nil {
-		return nil
-	}
-	return a.Firestore.UnknownLookups(typ, fctx)
-}
-
 // planCoveredSiblings plans a query on a collection that a workload may use
 // where no match covers a document, while some documents of the collection
 // are covered. Unmatched documents stay open; covered ones keep their rules.
-func (a *API) planCoveredSiblings(ctx context.Context, pl Planner, p Principal, top, coll string, limit int) (rulesFilter, error) {
+func (a *API) planCoveredSiblings(ctx context.Context, pl Planner, p Principal, top, coll string, asked ruleQuery) (rulesFilter, error) {
 	paths := a.Firestore.CoveredDocuments(coll)
 	var out rulesFilter
 	var covered, allowed []query.Pred
@@ -186,22 +155,19 @@ func (a *API) planCoveredSiblings(ctx context.Context, pl Planner, p Principal, 
 	for _, path := range paths {
 		id := query.Cmp(query.DocumentID, query.OpEq, path)
 		covered = append(covered, id)
-		op, readErr := a.listOp(ctx, p)
-		typ, fctx, err := a.Firestore.ListDoc(path, op)
+		op, readErr := a.queryOp(ctx, p)
+		req, err := a.Firestore.PlanDocument(path, op)
 		if err != nil {
 			continue
 		}
 		if err := readErr(); err != nil {
 			return rulesFilter{}, err
 		}
-		if limit > 0 {
-			fctx["limit"] = limit
-		}
-		rf, err := planned(ctx, pl, rules.PlanRequest{
-			Subject: a.withShapedToken(p).Ref(), Action: "list", ResourceType: typ, Context: fctx,
-			Parents: []rules.Ref{{Type: "Collection", ID: top}},
-			Unknown: a.unknownLookups(ctx, typ, fctx), Fitted: true,
-		}, coll)
+		req.Context["offset"] = 0
+		asked.into(req.Context)
+		req.Subject = a.withShapedToken(p).Ref()
+		req.Parents = []rules.Ref{{Type: "Collection", ID: top}}
+		rf, err := planned(ctx, pl, req, coll)
 		if err != nil {
 			if errors.Is(err, ErrDenied) {
 				continue

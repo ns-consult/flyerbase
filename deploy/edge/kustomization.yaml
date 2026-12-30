@@ -1,0 +1,8 @@
+# The edge of a real cluster: the shared Gateway and the issuer of the hosts'
+# certificates. Needs Envoy Gateway, and cert-manager with its Gateway API
+# support on (docs/edge.md#your-own-domains).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../gateway
+  - cluster-issuer.yaml

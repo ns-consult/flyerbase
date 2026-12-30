@@ -1,0 +1,187 @@
+name: release
+
+# Publishes a numbered release (docs/releasing.md): an image of each service
+# for amd64 and arm64, signed and with its SBOM, the Helm chart, the cluster's
+# controllers and the command line tool. Only a v* tag publishes; whoever may
+# push one decides on the release. The GitHub release is a draft at first.
+#
+# A pull request that changes how a release is made builds all of it and
+# publishes nothing.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - hack/release.sh
+      - hack/release-notes.sh
+      - CHANGELOG.md
+      - deploy/Dockerfile.release
+      - deploy/sandbox/Dockerfile
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGES: ghcr.io/ns-consult/flyerbase
+  CHARTS: ghcr.io/ns-consult/charts
+  VERSION: ${{ github.event_name == 'push' && github.ref_name || 'v0.0.0-pr' }}
+
+jobs:
+  files:
+    name: Chart, manifests and command line tool
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: The commit is on main and passed its checks
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_SHA isn't on main"; exit 1; }
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" --jq '.check_runs[] | [.name, .status, .conclusion] | @tsv' > checks
+          for name in "Go build and lint" "Go tests (the others)" "Helm chart"; do
+            grep -qF "$name"$'\t'completed$'\t'success checks || { echo "::error::\"$name\" hasn't passed on $GITHUB_SHA"; exit 1; }
+          done
+          if grep -E $'\t(failure|timed_out)$' checks; then echo "::error::these checks failed"; exit 1; fi
+      - name: The changelog has a section for it
+        run: |
+          version=$VERSION
+          # A pull request has no version of its own: try the newest section.
+          [ "$GITHUB_EVENT_NAME" = push ] || version=v$(sed -n 's/^## \([0-9].*\)$/\1/p' CHANGELOG.md | sed -n 1p)
+          hack/release-notes.sh "$version"
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: hack/release.sh files "$VERSION" out
+      - name: Try them
+        run: |
+          mkdir try && tar -xzf out/flyerbase-"${VERSION#v}"-linux-amd64.tar.gz -C try --strip-components 1
+          [ "$(try/flyerbase version)" = "$VERSION" ]
+          helm template demo out/flyerbase-env-*.tgz -f deploy/charts/flyerbase-env/values-minimal.yaml \
+            --set auth.keysSecret=keys --set rules.existingConfigMap=rules > chart.yaml
+          grep -q "image: $IMAGES/flyerbase-data:$VERSION$" chart.yaml
+          if grep -n 'image: us-east1' chart.yaml out/*.yaml; then echo "::error::an image of the project's own registry"; exit 1; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: files
+          path: out
+          retention-days: 5
+
+  # An install of the release before must survive the upgrade to this one.
+  upgrade:
+    name: Upgrade from the release before
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/upgrade.yml
+
+  images:
+    name: Images
+    needs: [files, upgrade]
+    # A pull request publishes nothing, so it skips the upgrade.
+    if: ${{ !cancelled() && needs.files.result == 'success' && (needs.upgrade.result == 'success' || (github.event_name == 'pull_request' && needs.upgrade.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      images: ${{ steps.build.outputs.images }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Only the sandbox runtime installs packages in an arm64 image.
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Sign in to the registry
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - id: build
+        env:
+          PUSH: ${{ github.event_name == 'push' && '1' || '' }}
+        run: |
+          hack/release.sh images "$VERSION" out
+          echo "images=$(cat out/images.json)" >> "$GITHUB_OUTPUT"
+
+  sign:
+    name: Sign ${{ matrix.image.name }}
+    if: github.event_name == 'push'
+    needs: [files, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless signing
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.images) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Sign in to the registry
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - uses: ./.github/actions/sign-and-scan
+        with:
+          image: ${{ env.IMAGES }}/${{ matrix.image.name }}
+          digest: ${{ matrix.image.digest }}
+          name: release-${{ matrix.image.name }}
+
+  publish:
+    name: Chart and draft release
+    if: github.event_name == 'push'
+    needs: [files, images, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # the release
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: files
+          path: out
+      - uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - name: Publish the chart
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "$TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm push out/flyerbase-env-*.tgz "oci://$CHARTS" 2>&1 | tee push.log
+          digest=$(grep -oE 'sha256:[0-9a-f]{64}' push.log | head -n 1)
+          cosign sign --yes "$CHARTS/flyerbase-env@$digest"
+          cosign sign-blob --yes --bundle out/SHA256SUMS.sigstore.json out/SHA256SUMS
+      - name: Anyone can pull them
+        env:
+          LIST: ${{ needs.images.outputs.images }}
+        run: hack/release-public.sh "$VERSION" "$LIST"
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          hack/release-notes.sh "$VERSION" > notes.md
+          flags=(--draft --verify-tag --notes-file notes.md --title "$VERSION")
+          case $VERSION in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$VERSION" "${flags[@]}" out/*
+          echo "Drafted $VERSION. Read its notes, then publish it: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"

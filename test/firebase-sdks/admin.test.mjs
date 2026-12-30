@@ -1,14 +1,12 @@
-// firebase-admin (Node, gRPC) against the compat endpoint, unchanged:
-// FIRESTORE_EMULATOR_HOST points it at the proxy, as at the Firestore emulator.
+// firebase-admin (Node, gRPC) against the compat endpoint, unchanged
+// (admin-app.mjs sets it up).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { initializeApp } from "firebase-admin/app";
-import { getFirestore, FieldValue, Timestamp, GeoPoint } from "firebase-admin/firestore";
+import { FieldValue, Timestamp, GeoPoint } from "firebase-admin/firestore";
+import { adminFirestore } from "./admin-app.mjs";
 import { killedSince } from "./repeats.mjs";
 
-process.env.FIRESTORE_EMULATOR_HOST ??= "127.0.0.1:8091";
-const app = initializeApp({ projectId: "demo" }, "admin-" + Date.now());
-const db = getFirestore(app);
+const db = adminFirestore("admin-" + Date.now());
 const run = Date.now().toString(36);
 const col = (name) => db.collection(name).doc(run).collection(name);
 after(() => db.terminate());
@@ -149,4 +147,19 @@ test("onSnapshot: document and query listeners", async () => {
   await Promise.race([Promise.all([got, qgot]), new Promise((_, rej) => setTimeout(() => rej(new Error(`timeout doc=${seen} query=${qseen.join(" | ")}`)), 10000))]);
   assert.deepEqual(seen.filter((v) => v !== null), [1, 2]);
   assert.equal(qseen.at(-1), "live:2,other:5");
+});
+
+// Firestore takes requests of up to 18 MiB, more than gRPC servers start out with.
+test("a batch of 500 writes and 9 MiB, and one above the limit", async () => {
+  const c = col("rooms");
+  const text = "x".repeat(18 << 10);
+  const b = db.batch();
+  for (let n = 0; n < 500; n++) b.create(c.doc(`large${n}`), { n, text });
+  await b.commit();
+  assert.equal((await c.where("n", ">=", 0).count().get()).data().count, 500);
+  assert.equal((await c.doc("large499").get()).get("text"), text);
+  const over = db.batch();
+  for (let n = 0; n < 19; n++) over.create(c.doc(`over${n}`), { text: "x".repeat(1_000_000) });
+  await assert.rejects(over.commit(), (e) => e.code === 3 && /payload size exceeds the limit: 18874368 bytes/.test(e.message));
+  assert.equal((await c.doc("over0").get()).exists, false);
 });

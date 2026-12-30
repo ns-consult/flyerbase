@@ -88,13 +88,13 @@ check() {
   # A nested path: one's own notes, and nobody else's.
   call 201 POST "documents/users/$me/notes/$note" '{"text": "first"}'
   call 403 POST "documents/users/someone/notes/$note" '{"text": "first"}'
-  call 200 GET "documents/users/$me/notes/$note"
+  call 200 GET "documents/users/$me/notes/$note?consistency=strong"
   # get() and exists(): a file is for members, whom the org's owner names.
   call 201 POST "documents/orgs/$org" "{\"owner\": \"$me\"}"
   call 403 POST "documents/orgs/$org/files/plan" '{"name": "early"}'
   call 201 POST "documents/orgs/$org/members/$me" '{"role": "editor"}'
   call 201 POST "documents/orgs/$org/files/plan" '{"name": "plan-one"}'
-  call 200 GET "documents/orgs/$org/files/plan"
+  call 200 GET "documents/orgs/$org/files/plan?consistency=strong"
   # Queries, once the projection has the note.
   for _ in $(seq 1 30); do
     call 200 POST query "{\"collection\": \"users/$me/notes\", \"limit\": 10}"

@@ -3,6 +3,7 @@ package firestoreapi
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -58,6 +60,9 @@ func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb
 	if err := s.check(r.GetName(), r.GetName()); err != nil {
 		return nil, err
 	}
+	if err := unsupported(r); err != nil {
+		return nil, err
+	}
 	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
 		return nil, err
@@ -68,7 +73,9 @@ func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb
 		return nil, inTxn(t, err)
 	}
 	if t != nil {
-		t.saw(path, d.Version)
+		if err := t.saw(path, d.Version); err != nil {
+			return nil, err
+		}
 		if err := s.keep(ctx, t); err != nil {
 			return nil, err
 		}
@@ -83,6 +90,9 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 	if err := s.check(r.GetDatabase(), r.GetDocuments()...); err != nil {
 		return err
 	}
+	if err := unsupported(r); err != nil {
+		return err
+	}
 	ctx := st.Context()
 	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
@@ -90,11 +100,30 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 	}
 	var newTxn []byte
 	if r.GetNewTransaction() != nil {
-		if newTxn, t, err = s.begin(ctx); err != nil {
+		if newTxn, t, err = s.begin(ctx, r.GetNewTransaction()); err != nil {
 			return err
 		}
 	}
 	readTime := versionTime(s.fb.written.Load())
+	// A transaction keeps its reads before the client gets them, many at once:
+	// each time it writes all that it has read so far.
+	var ready []*pb.BatchGetDocumentsResponse
+	send := func() error {
+		if err := s.keep(ctx, t); err != nil {
+			return err
+		}
+		for _, res := range ready {
+			if err := st.Send(res); err != nil {
+				return err
+			}
+		}
+		ready = ready[:0]
+		return nil
+	}
+	atOnce := 1
+	if t != nil {
+		atOnce = 100
+	}
 	for i, name := range r.GetDocuments() {
 		path := relPath(name)
 		d, found, err := s.fb.get(ctx, path)
@@ -102,8 +131,7 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 			return inTxn(t, err)
 		}
 		if t != nil {
-			t.saw(path, d.Version)
-			if err := s.keep(ctx, t); err != nil {
+			if err := t.saw(path, d.Version); err != nil {
 				return err
 			}
 		}
@@ -116,18 +144,20 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 		} else {
 			res.Result = &pb.BatchGetDocumentsResponse_Missing{Missing: name}
 		}
-		if err := st.Send(res); err != nil {
-			return err
+		if ready = append(ready, res); len(ready) >= atOnce {
+			if err := send(); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	return send()
 }
 
 func (s *server) BeginTransaction(ctx context.Context, r *pb.BeginTransactionRequest) (*pb.BeginTransactionResponse, error) {
 	if err := s.check(r.GetDatabase()); err != nil {
 		return nil, err
 	}
-	id, _, err := s.begin(ctx)
+	id, _, err := s.begin(ctx, r.GetOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -195,6 +225,12 @@ type docState struct {
 	touched bool
 	// verified is set when a verify write names the document.
 	verified bool
+	// denied is why the caller may not read the document. It is then taken for
+	// missing, since the caller may be allowed to create it.
+	denied error
+	// blind is set when the commit's result doesn't depend on what a denied
+	// document is, so that it can be written without knowing.
+	blind bool
 }
 
 // apply commits Firestore writes as one Flyerbase batch: directly when the
@@ -230,16 +266,20 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 			return st, nil
 		}
 		d, found, err := s.fb.get(ctx, path)
+		var denied error
+		if status.Code(err) == codes.PermissionDenied {
+			denied, err = err, nil
+		}
 		if err != nil {
 			return nil, err
 		}
-		st := &docState{version: d.Version, exists: found, fields: map[string]*pb.Value{}}
+		st := &docState{denied: denied, version: d.Version, exists: found, fields: map[string]*pb.Value{}}
 		if found {
 			st.fields = jsonToDoc(d.Data, d.Types, db)
 		}
 		if t != nil {
 			t.mu.Lock()
-			rv, read := t.reads[path]
+			rv, read := t.reads.Docs[path]
 			t.mu.Unlock()
 			if read && rv != d.Version {
 				return nil, status.Errorf(codes.Aborted, "%s changed since the transaction read it", path)
@@ -269,6 +309,12 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		st, err := state(path)
 		if err != nil {
 			return nil, nil, err
+		}
+		if st.denied != nil && !st.touched && w.GetCurrentDocument() == nil && !verify {
+			st.blind = w.GetDelete() != "" || w.GetUpdateMask() == nil
+		}
+		if st.denied != nil && !st.touched && (verify || w.GetCurrentDocument().GetUpdateTime() != nil || w.GetCurrentDocument().GetExists()) {
+			return nil, nil, st.denied
 		}
 		if pc := w.GetCurrentDocument(); pc != nil {
 			switch c := pc.GetConditionType().(type) {
@@ -330,14 +376,8 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 	}
 
 	var fbw []fbWrite
-	var reads []fbRead
-	if t != nil {
-		t.mu.Lock()
-		for p, v := range t.reads {
-			reads = append(reads, fbRead{Path: p, Version: v})
-		}
-		t.mu.Unlock()
-	}
+	reads, queries := t.read()
+	optional := map[string]bool{}
 	for _, path := range order {
 		st := states[path]
 		if st.verified && !st.touched && !slices.ContainsFunc(reads, func(r fbRead) bool { return r.Path == path }) {
@@ -346,22 +386,41 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		if !st.touched {
 			continue
 		}
-		v := st.version
+		ifVersion := &st.version
+		if st.blind {
+			ifVersion = nil
+		}
 		switch {
 		case st.exists:
 			data, types, err := docToJSON(st.fields, db)
 			if err != nil {
 				return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 			}
-			fbw = append(fbw, fbWrite{Op: "set", Path: path, Data: data, Types: types, IfVersion: &v})
-		case v > 0:
-			fbw = append(fbw, fbWrite{Op: "delete", Path: path, IfVersion: &v})
+			fbw = append(fbw, fbWrite{Op: "set", Path: path, Data: data, Types: types, IfVersion: ifVersion})
+		default:
+			// Also when it isn't there: the rules have to allow it.
+			fbw = append(fbw, fbWrite{Op: "delete", Path: path, IfVersion: ifVersion})
+			if st.version == 0 {
+				optional[path] = true
+			}
 		}
 	}
 	versions := map[string]uint64{}
 	var maxVer uint64
 	if len(fbw) > 0 {
-		res, err := s.fb.commit(ctx, reads, fbw)
+		res, err := s.commitOptional(ctx, reads, queries, fbw, optional)
+		if status.Code(err) == codes.NotFound && len(missingDocs(err)) == 0 {
+			// A Data API from before it named them.
+			fbw = slices.DeleteFunc(fbw, func(w fbWrite) bool { return w.Op == "delete" && optional[w.Path] })
+			res, err = s.commitOptional(ctx, reads, queries, fbw, nil)
+		}
+		if status.Code(err) == codes.Aborted {
+			for _, st := range states {
+				if st.denied != nil && !st.blind {
+					return nil, nil, st.denied // it is there after all
+				}
+			}
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -371,7 +430,7 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 				maxVer = w.Version
 			}
 		}
-	} else if err := s.checkReads(ctx, reads); err != nil {
+	} else if err := s.checkReads(ctx, reads, queries); err != nil {
 		return nil, nil, err
 	}
 	if maxVer == 0 {
@@ -394,18 +453,37 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 }
 
 // checkReads is a commit with nothing to write: the transaction's reads
-// must still be the documents' versions, as a batch would check them.
-func (s *server) checkReads(ctx context.Context, reads []fbRead) error {
+// must still be the documents' versions, as a batch would check them, and its
+// queries' results still the same.
+func (s *server) checkReads(ctx context.Context, reads []fbRead, queries []json.RawMessage) error {
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(16)
 	for _, r := range reads {
-		d, _, err := s.fb.get(ctx, r.Path)
-		if err != nil {
-			return err
+		if gctx.Err() != nil {
+			break
 		}
-		if d.Version != r.Version {
-			return status.Errorf(codes.Aborted, "%s changed since the transaction read it", r.Path)
-		}
+		g.Go(func() error {
+			d, _, err := s.fb.get(gctx, r.Path)
+			if err != nil {
+				return err
+			}
+			if d.Version != r.Version {
+				return status.Errorf(codes.Aborted, "%s changed since the transaction read it", r.Path)
+			}
+			return nil
+		})
 	}
-	return nil
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return status.FromContextError(err).Err()
+	}
+	if len(queries) == 0 {
+		return nil
+	}
+	_, err := s.fb.commit(ctx, nil, queries, nil)
+	return err
 }
 
 func lookup(fields map[string]*pb.Value, segs []string) (*pb.Value, bool) {

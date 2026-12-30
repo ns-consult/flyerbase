@@ -113,12 +113,15 @@ func (s *Service) DelegateForEvent(ctx context.Context, subjectToken, actorToken
 		return nil, fmt.Errorf("%w: %s events carry no user to act for", ErrForbidden, ev.AuthType)
 	}
 	var roles []string
+	var verified *bool
 	if s.Dir != nil {
 		u, err := s.Dir.Get(ctx, uid)
 		if err != nil {
 			return nil, fmt.Errorf("%w: user %s: %w", ErrForbidden, uid, err)
 		}
 		roles = u.Roles
+		v := u.EmailVerified && !u.Anonymous
+		verified = &v
 	}
 	hops := ev.Hops + 1
 	if hops > s.maxHops() {
@@ -130,7 +133,7 @@ func (s *Service) DelegateForEvent(ctx context.Context, subjectToken, actorToken
 	c := Claims{
 		Claims: jwt.Claims{Subject: agent.Name, Expiry: jwt.NewNumericDate(time.Now().Add(EventTokenTTL))},
 		Kind:   KindAgent, Roles: agent.Roles, AgentRevision: agent.Revision,
-		OnBehalfOf: uid, OnBehalfRoles: roles, Hops: hops, Scope: strings.Join(agent.Scopes, " "),
+		OnBehalfOf: uid, OnBehalfRoles: roles, OnBehalfVerified: verified, Hops: hops, Scope: strings.Join(agent.Scopes, " "),
 	}
 	// No sign-in is behind it: what counts is that the user hadn't been signed out
 	// everywhere since they lent their authority, which is now.

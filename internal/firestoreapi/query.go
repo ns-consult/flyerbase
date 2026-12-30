@@ -5,12 +5,15 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"math"
 	"strconv"
 	"strings"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -42,6 +45,9 @@ type plan struct {
 	end    *pb.Cursor
 	orders []*pb.StructuredQuery_Order
 	sel    *pb.StructuredQuery_Projection
+	// sums is a query whose documents are only added up. A transaction need
+	// not remember each: the query stands for them.
+	sums bool
 }
 
 func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
@@ -49,6 +55,9 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 	from := sq.GetFrom()
 	if len(from) != 1 {
 		return p, status.Error(codes.InvalidArgument, "a query reads exactly one collection")
+	}
+	if sq.GetFindNearest() != nil {
+		return p, status.Error(codes.Unimplemented, "findNearest is not supported: the query would return documents that are not ordered by distance")
 	}
 	base := relPath(parent)
 	if id := from[0].GetCollectionId(); reservedID(id) {
@@ -306,10 +315,13 @@ func cursor(c *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery, db stri
 	return cur.encode(), nil
 }
 
-// run executes a plan, calling fn for each result in order.
+// run executes a plan, calling fn for each result in order. A transaction t
+// remembers each page that it reads as a query of its own, with the position in
+// the log that it was read at.
 func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb.Document) error) (readAt uint64, err error) {
 	sent, skipped := 0, 0
 	q := p.q
+	q.Whole = &fbWhole{Limit: p.limit, Offset: p.offset}
 	for {
 		want := 1000
 		if p.limit > 0 && p.limit+p.offset-sent-skipped < want {
@@ -320,16 +332,27 @@ func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb
 		if err != nil {
 			return 0, err
 		}
+		if len(res.OmittedRules) > 0 && q.StartAfter == "" {
+			// Firestore has no place for this in an answer.
+			slog.WarnContext(ctx, "firestore: a query leaves out what these list rules allow, since they can't be turned into a filter",
+				"collection", q.Collection, "rules", res.OmittedRules)
+			_ = grpc.SetTrailer(ctx, metadata.Pairs("flyerbase-omitted-rules", strings.Join(res.OmittedRules, ","))) // no trailer over REST
+		}
 		if res.ReadAt > readAt {
 			readAt = res.ReadAt
+		}
+		if err := t.queried(q, res.ReadAt, res.Positions, res.NextCursor); err != nil {
+			return 0, err
 		}
 		for _, d := range res.Documents {
 			doc := s.toDoc(db, d)
 			if p.end != nil && pastEnd(doc, p.end, p.orders, p.q) {
 				return readAt, nil
 			}
-			if t != nil {
-				t.saw(d.Path, d.Version)
+			if t != nil && !p.sums {
+				if err := t.saw(d.Path, d.Version); err != nil {
+					return 0, err
+				}
 			}
 			if skipped < p.offset {
 				skipped++
@@ -471,6 +494,9 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
 		return err
 	}
+	if err := unsupported(r); err != nil {
+		return err
+	}
 	ctx := st.Context()
 	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
@@ -478,7 +504,7 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 	}
 	var newTxn []byte
 	if r.GetNewTransaction() != nil {
-		if newTxn, t, err = s.begin(ctx); err != nil {
+		if newTxn, t, err = s.begin(ctx, r.GetNewTransaction()); err != nil {
 			return err
 		}
 	}
@@ -519,19 +545,45 @@ func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Fir
 	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
 		return err
 	}
+	if err := unsupported(r); err != nil {
+		return err
+	}
 	ctx := st.Context()
-	aq := r.GetStructuredAggregationQuery()
-	p, err := buildQuery(r.GetParent(), aq.GetStructuredQuery())
+	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
 		return err
 	}
+	var newTxn []byte
+	if r.GetNewTransaction() != nil {
+		if newTxn, t, err = s.begin(ctx, r.GetNewTransaction()); err != nil {
+			return err
+		}
+	}
+	res, err := s.aggregate(ctx, r, t)
+	if err == nil {
+		err = s.keep(ctx, t)
+	}
+	if err != nil {
+		return inTxn(t, err)
+	}
+	res.Transaction = newTxn
+	return st.Send(res)
+}
+
+func (s *server) aggregate(ctx context.Context, r *pb.RunAggregationQueryRequest, t *txn) (*pb.RunAggregationQueryResponse, error) {
+	aq := r.GetStructuredAggregationQuery()
+	p, err := buildQuery(r.GetParent(), aq.GetStructuredQuery())
+	if err != nil {
+		return nil, err
+	}
 	if n := len(aq.GetAggregations()); n > query.MaxAggregations {
-		return status.Errorf(codes.InvalidArgument, "the maximum number of aggregations allowed in an aggregation query is %d. Received: %d", query.MaxAggregations, n)
+		return nil, status.Errorf(codes.InvalidArgument, "the maximum number of aggregations allowed in an aggregation query is %d. Received: %d", query.MaxAggregations, n)
 	}
 	if p.end == nil && p.offset == 0 {
-		return s.aggregateInDB(st, p, aq.GetAggregations())
+		return s.aggregateInDB(ctx, p, aq.GetAggregations(), t)
 	}
 	db := dbName(r.GetParent())
+	p.sums = true
 	type acc struct {
 		n       int64
 		sum     float64
@@ -548,7 +600,7 @@ func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Fir
 			accs[i].upTo = c.GetUpTo().GetValue()
 		}
 	}
-	readAt, err := s.run(ctx, db, p, nil, func(d *pb.Document) error {
+	readAt, err := s.run(ctx, db, p, t, func(d *pb.Document) error {
 		for _, a := range accs {
 			switch {
 			case a.agg.GetCount() != nil:
@@ -583,7 +635,7 @@ func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Fir
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	fields := map[string]*pb.Value{}
 	for _, a := range accs {
@@ -606,14 +658,14 @@ func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Fir
 		}
 		fields[a.agg.GetAlias()] = v
 	}
-	return st.Send(&pb.RunAggregationQueryResponse{
+	return &pb.RunAggregationQueryResponse{
 		Result:   &pb.AggregationResult{AggregateFields: fields},
 		ReadTime: versionTime(readAt),
-	})
+	}, nil
 }
 
 // aggregateInDB runs aggregations through the Data API.
-func (s *server) aggregateInDB(st pb.Firestore_RunAggregationQueryServer, p plan, aggs []*pb.StructuredAggregationQuery_Aggregation) error {
+func (s *server) aggregateInDB(ctx context.Context, p plan, aggs []*pb.StructuredAggregationQuery_Aggregation, t *txn) (*pb.RunAggregationQueryResponse, error) {
 	q := p.q
 	q.Limit = p.limit
 	ops := make([]fbAggregation, len(aggs))
@@ -630,21 +682,24 @@ func (s *server) aggregateInDB(st pb.Firestore_RunAggregationQueryServer, p plan
 			ops[i].Op = "avg"
 			ops[i].Field = fieldPath(a.GetAvg().GetField().GetFieldPath())
 		default:
-			return status.Error(codes.InvalidArgument, "an aggregation needs count, sum or avg")
+			return nil, status.Error(codes.InvalidArgument, "an aggregation needs count, sum or avg")
 		}
 	}
-	res, err := s.fb.aggregate(st.Context(), q, ops)
+	res, err := s.fb.aggregate(ctx, q, ops)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if err := t.queried(q, res.ReadAt, res.Positions, ""); err != nil {
+		return nil, err
 	}
 	fields := map[string]*pb.Value{}
 	for _, a := range ops {
 		fields[a.Alias] = aggValue(a.Op, res.Result[a.Alias])
 	}
-	return st.Send(&pb.RunAggregationQueryResponse{
+	return &pb.RunAggregationQueryResponse{
 		Result:   &pb.AggregationResult{AggregateFields: fields},
 		ReadTime: versionTime(res.ReadAt),
-	})
+	}, nil
 }
 
 // aggValue is an aggregation result as Firestore types it: count is an

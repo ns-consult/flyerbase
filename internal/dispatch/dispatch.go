@@ -34,6 +34,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/time/rate"
 
+	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -424,7 +425,7 @@ func (d *Dispatcher) consume(ctx context.Context, cancel context.CancelFunc, t T
 			handle(w, ctx, m)
 		}()
 	},
-		jetstream.PullMaxMessages(t.Concurrency),
+		commitlog.PullAtMost(d.JS, t.Concurrency),
 		// After a consumer leader change the server forgets outstanding pulls
 		// and the client notices only on a missed heartbeat; the defaults
 		// stalled delivery for 30 s in the spike.

@@ -39,6 +39,9 @@ func (w Write) msgID() string {
 	return w.Event.ID
 }
 
+// largeBatchWait is how much longer an attempt may take for each MiB.
+const largeBatchWait = 100 * time.Millisecond
+
 // ErrBatch wraps errors about a batch's shape.
 var ErrBatch = errors.New("invalid batch")
 
@@ -68,6 +71,11 @@ type Read struct {
 // The writes get consecutive sequences after the read checks; AppendBatch
 // returns them in order.
 func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, reads []Read) ([]uint64, error) {
+	return l.appendBatch(ctx, batchID, writes, reads, nil)
+}
+
+// appendBatch is AppendBatch, and AppendBatchAt if end is set.
+func (l *Log) appendBatch(ctx context.Context, batchID string, writes []Write, reads []Read, end *uint64) ([]uint64, error) {
 	if len(writes) == 0 || len(writes) > MaxBatch {
 		return nil, fmt.Errorf("%w: %d writes, want 1 to %d", ErrBatch, len(writes), MaxBatch)
 	}
@@ -81,6 +89,9 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 	if err != nil {
 		return nil, err
 	}
+	if end != nil {
+		msgs[0].Header.Set(jetstream.ExpectedLastSeqHeader, strconv.FormatUint(*end, 10))
+	}
 
 	timeout, retries := l.Timeout, l.Retries
 	if timeout == 0 {
@@ -88,6 +99,14 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 	}
 	if retries == 0 {
 		retries = 8
+	}
+	size := 0
+	for _, m := range msgs {
+		size += len(m.Data)
+	}
+	timeout += time.Duration(size>>20) * largeBatchWait
+	if end == nil {
+		l.waitHold(ctx)
 	}
 	var lastErr error
 	busy, uncertain := 0, false
@@ -157,6 +176,9 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 				continue
 			}
 			if isWrongSeq(err) {
+				if end != nil && movedPast(apiErr, *end) {
+					return nil, ErrMoved
+				}
 				return nil, fmt.Errorf("%w: %s", ErrConflict, apiErr.Description)
 			}
 			if isFull(err) {
@@ -300,6 +322,11 @@ func (l *Log) batchMsgs(batchID string, writes []Write, reads []Read) ([]*nats.M
 		m.Header.Set("Nats-Batch-Sequence", strconv.Itoa(i+1))
 		if i == len(msgs)-1 {
 			m.Header.Set("Nats-Batch-Commit", "1")
+		}
+		if i >= len(reads) {
+			if err := l.checkSize(writes[i-len(reads)].Path, m); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return msgs, nil

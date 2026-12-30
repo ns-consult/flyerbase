@@ -20,6 +20,23 @@ type Planner interface {
 	Plan(ctx context.Context, r rules.PlanRequest) (rules.Plan, error)
 }
 
+// ruleQuery is what the rules see of a query, as request.query in Firestore's.
+type ruleQuery struct {
+	limit  int // 0: none
+	offset int
+}
+
+// into puts q into the rules' context. A query without a limit has none there,
+// as request.query.limit is unset in Firestore's rules.
+func (q ruleQuery) into(rctx map[string]any) {
+	if q.limit > 0 {
+		rctx["limit"] = q.limit
+	}
+	if q.offset > 0 {
+		rctx["offset"] = q.offset
+	}
+}
+
 // rulesFilter is what the rules add to a query.
 type rulesFilter struct {
 	pred    query.Pred // nil: no restriction
@@ -35,7 +52,12 @@ type rulesFilter struct {
 // results; its id is reported. A forbid that cannot be translated rejects
 // the query, since leaving it out would widen them.
 func (a *API) planFilter(ctx context.Context, pl Planner, p Principal, coll string, limit int) (rulesFilter, error) {
-	return a.planTop(ctx, pl, p, strings.SplitN(coll, "/", 2)[0], coll, limit)
+	return a.planCollection(ctx, pl, p, coll, ruleQuery{limit: limit})
+}
+
+// planCollection is planFilter with all that the rules see of the query.
+func (a *API) planCollection(ctx context.Context, pl Planner, p Principal, coll string, asked ruleQuery) (rulesFilter, error) {
+	return a.planTop(ctx, pl, p, strings.SplitN(coll, "/", 2)[0], coll, asked)
 }
 
 // planGroupFilter is planFilter for a collection group query. A document's
@@ -47,10 +69,14 @@ func (a *API) planFilter(ctx context.Context, pl Planner, p Principal, coll stri
 // is left out, which only narrows the results.
 //
 // A query of all collections (group is "") goes the same way, but for a server
-// under imported rules, which may use documents that no rule covers too.
-func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, group string, limit int) (rulesFilter, error) {
+// under imported rules, which may use documents that no rule covers too. With
+// rules imported from Firestore, planFirestoreGroup plans one of a group.
+func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, group string, asked ruleQuery) (rulesFilter, error) {
 	if group == "" && a.Firestore != nil && a.needsNoRule(p) {
-		return rulesFilter{}, a.mayListAll(ctx, pl, p, limit)
+		return rulesFilter{}, a.mayListAll(ctx, pl, p, asked)
+	}
+	if a.Firestore != nil && group != "" {
+		return a.planFirestoreGroup(ctx, pl, p, group, asked)
 	}
 	var out rulesFilter
 	var parts []query.Pred
@@ -64,7 +90,7 @@ func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, grou
 		named = append(named, query.Under(top))
 	}
 	for _, top := range slices.Sorted(maps.Keys(a.Types)) {
-		rf, err := a.planTop(ctx, pl, p, top, top, limit)
+		rf, err := a.planTop(ctx, pl, p, top, top, asked)
 		if errors.Is(err, ErrDenied) {
 			denied = err
 			continue
@@ -114,12 +140,10 @@ func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, grou
 // mayListAll returns an error unless p may list every document under the
 // imported rules. The import permits workloads everything, so this only fails if
 // a policy beside the imported ones forbids some of it.
-func (a *API) mayListAll(ctx context.Context, pl Planner, p Principal, limit int) error {
+func (a *API) mayListAll(ctx context.Context, pl Planner, p Principal, asked ruleQuery) error {
 	for _, t := range a.Firestore.Types {
 		req := rules.PlanRequest{Subject: p.Ref(), Action: "list", ResourceType: t.Name, Context: map[string]any{}}
-		if limit > 0 {
-			req.Context["limit"] = limit
-		}
+		asked.into(req.Context)
 		if t.Collection != "" {
 			req.Parents = []rules.Ref{{Type: "Collection", ID: t.Collection}}
 		}
@@ -136,13 +160,13 @@ func (a *API) mayListAll(ctx context.Context, pl Planner, p Principal, limit int
 
 // planTop plans the rules of top-level collection top; coll names what is
 // queried, for errors.
-func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll string, limit int) (rulesFilter, error) {
+func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll string, asked ruleQuery) (rulesFilter, error) {
 	var req rules.PlanRequest
 	if a.Firestore != nil {
-		r, free, err := a.firestorePlan(ctx, p, top, coll, limit)
+		r, free, err := a.firestorePlan(ctx, p, top, coll, asked)
 		if err != nil {
 			if errors.Is(err, firestore.ErrNoMatch) && a.needsNoRule(p) {
-				return a.planCoveredSiblings(ctx, pl, p, top, coll, limit)
+				return a.planCoveredSiblings(ctx, pl, p, top, coll, asked)
 			}
 			return rulesFilter{}, err
 		}
@@ -155,18 +179,19 @@ func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll st
 		if !ok {
 			return rulesFilter{}, fmt.Errorf("%w: no rules cover collection %q", ErrDenied, top)
 		}
-		// An aggregation without a limit has none in the context, as
-		// request.query.limit is unset in Firestore's rules.
 		rctx := map[string]any{}
-		if limit > 0 {
-			rctx["limit"] = limit
-		}
+		asked.into(rctx)
 		req = rules.PlanRequest{
 			Subject: p.Ref(), Action: "list", ResourceType: typ,
 			Context: rctx,
 			Parents: []rules.Ref{{Type: "Collection", ID: top}},
 		}
 	}
+	return plannedFor(ctx, pl, p, req, coll)
+}
+
+// plannedFor is planned for p, whom req names.
+func plannedFor(ctx context.Context, pl Planner, p Principal, req rules.PlanRequest, coll string) (rulesFilter, error) {
 	out, err := planned(ctx, pl, req, coll)
 	if err != nil || !p.Delegated() {
 		return out, err
@@ -190,8 +215,37 @@ func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll st
 	return out, nil
 }
 
-// planned turns the rules' plan for req into a filter.
+// planned turns the rules' plan for req into a filter. Where each document is
+// held against the rules again, a rule about a document whose path has something
+// of the found one in it needn't be a filter: `!exists(...)` lets all of them
+// through, and the ones that it refuses are dropped later.
 func planned(ctx context.Context, pl Planner, req rules.PlanRequest, coll string) (rulesFilter, error) {
+	out, err := plannedAlone(ctx, pl, req, coll)
+	if ctx.Value(checkedKey{}) == nil || len(out.omitted) == 0 || err != nil && !errors.Is(err, ErrDenied) {
+		return out, err
+	}
+	missing := req
+	missing.Unknown = slices.DeleteFunc(slices.Clone(req.Unknown), func(u rules.Unknown) bool { return firestore.IsLookup(u.Name) })
+	if len(missing.Unknown) == len(req.Unknown) {
+		return out, err
+	}
+	wide, werr := plannedAlone(ctx, pl, missing, coll)
+	if errors.Is(werr, ErrDenied) {
+		return out, err
+	}
+	if werr != nil {
+		return rulesFilter{}, werr
+	}
+	wide.omitted = out.omitted
+	if err == nil && wide.pred != nil {
+		wide.pred = query.Or(out.pred, wide.pred)
+	}
+	return wide, nil
+}
+
+// plannedAlone is planned with a filter that lets nothing through that the rules
+// refuse. If it is denied, omitted still names the rules that can't be filters.
+func plannedAlone(ctx context.Context, pl Planner, req rules.PlanRequest, coll string) (rulesFilter, error) {
 	plan, err := pl.Plan(ctx, req)
 	if err != nil {
 		return rulesFilter{}, err
@@ -200,6 +254,9 @@ func planned(ctx context.Context, pl Planner, req rules.PlanRequest, coll string
 	case rules.PlanAllowAll:
 		return rulesFilter{}, nil
 	case rules.PlanDenyAll:
+		if len(plan.Permits) > 0 {
+			break // the rules that can't be filters are named below
+		}
 		return rulesFilter{}, fmt.Errorf("%w: the rules let you list no documents in %s with this query", ErrDenied, coll)
 	}
 
@@ -216,10 +273,13 @@ func planned(ctx context.Context, pl Planner, req rules.PlanRequest, coll string
 			reasons = append(reasons, fmt.Sprintf("%s: %v", r.PolicyID, err))
 			continue
 		}
+		if r.Narrowed != "" {
+			out.omitted = append(out.omitted, r.PolicyID)
+		}
 		permits = append(permits, pr)
 	}
 	if len(permits) == 0 {
-		return rulesFilter{}, fmt.Errorf("%w: no rule that allows listing %s could be turned into a filter (%s)", ErrDenied, coll, strings.Join(reasons, "; "))
+		return rulesFilter{omitted: out.omitted}, fmt.Errorf("%w: no rule that allows listing %s could be turned into a filter (%s)", ErrDenied, coll, strings.Join(reasons, "; "))
 	}
 	var forbids []query.Pred
 	for _, r := range plan.Forbids {

@@ -83,14 +83,14 @@ at the same moment can still both go through.
 ## Rules for new files and for overwrites
 
 When the rules are asked for `writeObject`, `context.replaces` says whether a file has the name
-already: `false` for a new file, `true` for an overwrite. That is how the three methods of
-Firebase's rules are written:
+already: `false` for a new file, `true` for an overwrite. This is how Firebase's rules are written:
 
 | Firebase | Cedar |
 | --- | --- |
-| `allow create` | `when { context has replaces && !context.replaces }` |
-| `allow update` | `when { context has replaces && context.replaces }` |
-| `allow write` | no condition: `create` and `update`, and `deleteObject` for `delete` |
+| `allow create` | no condition: on Firebase an upload is a `create`, also over a file that is there |
+| `allow create: if resource == null` | `when { context has replaces && !context.replaces }` |
+| `allow update` | nothing: it is about a file's metadata alone, which can't be changed here yet |
+| `allow write` | no condition, and `deleteObject` for `delete` |
 
 ```cedar
 @id("new-files-only")
@@ -299,7 +299,46 @@ in Cedar the delete is its own action, so translate such a rule into both
 (`action in [Action::"writeObject", Action::"deleteObject"]`) or allow the
 delete separately. A schema without the `deleteObject` action denies every
 delete.
-Rules apply to every bucket alike for now.
+The rules get the bucket's name in `context.bucket`. A rule that doesn't look at it applies to
+every bucket alike.
+
+### Names for the parts of a path
+
+Firebase's rules give names to parts of a path, as in `match /tenants/{tenantId}/{file}`.
+`-paths` does that here, with one or more paths and commas between them:
+
+```sh
+flyerbase-storage -paths '/tenants/{tenantId}/members/{memberId}/{file},/public/{rest=**}'
+```
+
+For every question about a file, the rules find the parts in `context.params`:
+
+```cedar
+permit (principal is User, action == Action::"readObject", resource in Folder::"tenants")
+when {
+  context has params && context.params has tenantId &&
+  principal has token && principal.token has tenantId &&
+  context.params.tenantId == principal.token.tenantId
+};
+```
+
+- A path has to fit from its beginning to its end, to the letter. The first one above doesn't fit
+  `tenants/t1/members/m1/x/a.pdf`, so that file has none of its names.
+- `{rest=**}` can only be the last part. It is all that is left, with its slashes, and an empty
+  text if nothing is.
+- If several paths fit, all their names are there. A name that would have two values is left out,
+  so a rule that needs it says no.
+- Where no path fits, and without the flag, `context.params` is empty.
+
+A path that isn't one stops the program at its start. So does a name that is twice in one path, or
+`**` before the end. The schema says which names there can be, all of them optional:
+
+```text
+bucket?: String,
+params?: { tenantId?: String, memberId?: String, file?: String, rest?: String },
+```
+
+A ruleset whose schema has neither decides as before.
 
 ### A file that isn't in a listing
 
@@ -387,7 +426,8 @@ flyerbase storage import -project acme -env prod uploads users/
 
 - It talks to the store and NATS directly, like `flyerbase hosting`, as the
   operator `flyerbase-cli`. Whoever runs it holds the store's keys already, so
-  it checks no rules unless `-rules` names the rules engine.
+  it checks no rules unless `-rules` names the rules engine. Give it the same `-paths` as
+  the service then, so that the rules find the [names](#names-for-the-parts-of-a-path).
 - Each object's `timeCreated` is rclone's `mtime` metadata when the copy kept
   it, otherwise when the store wrote the object. Registering keeps the other
   metadata.
@@ -406,6 +446,7 @@ flyerbase storage import -project acme -env prod uploads users/
 | `-s3-public-endpoint` | the endpoint | host used in signed URLs, when callers reach the store elsewhere |
 | `-s3-bucket` | `fb-{project}-{env}` | physical bucket; logical buckets are prefixes |
 | `-create-bucket` | false | create it on start (local only) |
+| `-paths` | none | names for parts of a file's path, see [above](#names-for-the-parts-of-a-path) |
 | `-cors-origins` | none | pages that may call the service from a browser, see [below](#pages-at-another-address) |
 | `-issuer`, `-audience`, `-jwks`, `-trust-payload-header` | | as for the [Data API](data-api.md#configuration) |
 

@@ -10,9 +10,13 @@ Envoy Gateway and applies them, and `hack/check-edge.sh` validates them in CI.
 - `deploy/gateway/` is cluster-wide: the `flyerbase` GatewayClass, and one
   Gateway `edge` in `flyerbase-edge` with connection limits. Only namespaces
   labelled `flyerbase.dev/edge: enabled` can attach routes to it.
-- `deploy/gateway/env/` is one project env, shown for project `demo`, env
-  `dev`, in namespace `fb-demo-dev` on host `demo-dev.flyerbase.localhost`.
-  The Helm chart (issue #20) templates it per env.
+- [`deploy/charts/flyerbase-env/edge/`](../deploy/charts/flyerbase-env/edge) has
+  the routes, the token policy and the limits of one environment. The chart fills
+  in its hosts and issuer when `edge.enabled` is set
+  ([below](#your-own-domains)).
+- `deploy/gateway/env/` uses the same files as they are, for project `demo`, env
+  `dev`, in namespace `fb-demo-dev` on host `demo-dev.flyerbase.localhost`,
+  without TLS.
 
 | Route | Path | Backend | Token |
 |---|---|---|---|
@@ -26,6 +30,107 @@ Envoy Gateway and applies them, and `hack/check-edge.sh` validates them in CI.
 | `hosting` | every path on the site hosts and `*.sites.{env host}` | `flyerbase-hosting:8080` | none, sites are public |
 
 Functions are routed here once issue #18 lands.
+
+## Your own domains
+
+Name an environment's hosts in its values. The chart then makes the HTTPS
+listeners, the certificates, a redirect from plain HTTP, the routes, the token
+checks and the limits:
+
+```yaml
+edge:
+  enabled: true
+  apiHost: api.example.com
+  tls:
+    issuer:
+      name: letsencrypt-edge
+auth:
+  deploy: true                             # or the issuer of an Auth API elsewhere
+  issuer: https://api.example.com/auth
+  jwks: http://flyerbase-auth:8080/.well-known/jwks.json
+hosting:
+  enabled: true
+  hosts:
+    www.example.com: www/live
+```
+
+- **Every host has a listener and a certificate of its own.** To add a domain to a
+  site that is live, add a line to `hosting.hosts` and point its DNS at the
+  gateway. The hosts that are there already are served all the time, also while the
+  new one waits for its certificate.
+- **Certificates** come from [cert-manager](https://cert-manager.io/), which
+  renews them by itself. For one that you have already, name its Secret:
+  `edge.tls.secrets: {www.example.com: my-tls}`.
+- **Plain HTTP** is answered with a 301 to the same address over HTTPS.
+- **Only services that run** get a route. Without `auth.deploy` there is none for
+  `/auth`, and the tokens of `auth.issuer` are checked with the keys at
+  `auth.jwks`.
+- The namespace needs the label `flyerbase.dev/edge=enabled`. An environment can
+  have 64 hosts.
+
+### Install the edge
+
+On a cluster with the Argo CD tree, move the two files of
+[`deploy/argocd/edge`](../deploy/argocd/edge) up into `deploy/argocd`. They
+install Envoy Gateway, the Gateway and an issuer for Let's Encrypt
+([`deploy/edge`](../deploy/edge)). They are apart because the Gateway asks the
+cloud for a load balancer, which costs money.
+
+By hand:
+
+```sh
+helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.1 \
+  -n envoy-gateway-system --create-namespace --wait
+kubectl apply -k deploy/edge
+```
+
+A cloud may install resource kinds of the Gateway API of its own, as GKE does when
+its Gateway controller is on. They must have `ListenerSet` (Gateway API 1.5 or
+later), or turn them off and let Envoy Gateway's chart bring them.
+
+Both ways, turn on cert-manager's support for the Gateway API once Envoy Gateway
+is there, since cert-manager doesn't start without its resource kinds. These are
+values of cert-manager's Helm chart:
+
+```yaml
+config:
+  apiVersion: controller.config.cert-manager.io/v1alpha1
+  kind: ControllerConfiguration
+  gatewayAPI:
+    enabled: true
+```
+
+Then point the DNS of each host at the address of the Gateway:
+
+```sh
+kubectl -n flyerbase-edge get gateway edge -o jsonpath='{.status.addresses[*].value}'
+```
+
+### A preview domain
+
+`hosting.previewDomain: preview.example.com` serves every channel at
+`{site}--{channel}.preview.example.com` with one wildcard certificate. Let's
+Encrypt gives those only to an issuer that can write to your DNS zone, so name
+one in `edge.tls.wildcardIssuer`. For Google Cloud DNS, for example:
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-dns
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-dns-account
+    solvers:
+      - dns01:
+          cloudDNS:
+            project: my-project
+```
+
+cert-manager has the same for
+[other DNS providers](https://cert-manager.io/docs/configuration/acme/dns01/).
 
 ## Tokens
 
@@ -54,7 +159,9 @@ kustomize component `deploy/gateway/firebase` adds a second provider to
 from Google). Envoy accepts a token that either provider verifies. Set the
 project id in the component, and run the Data API and realtime with
 `-firebase-project` to match, since they verify the token again (see
-[Auth API](auth-api.md#calling-services-with-firebase-id-tokens)).
+[Auth API](auth-api.md#calling-services-with-firebase-id-tokens)). Envoy doesn't look at
+the tenant of Google's Identity Platform. The services do, with
+[`-firebase-tenants`](auth-api.md#people-in-a-tenant).
 
 ### Why services verify again
 
@@ -88,7 +195,7 @@ runs.
 
 One client can't use up a route. Each route has these limits, in requests per
 second for each Envoy replica
-([`traffic.yaml`](../deploy/gateway/env/traffic.yaml)):
+([`traffic.yaml`](../deploy/charts/flyerbase-env/edge/traffic.yaml)):
 
 | Route | Each caller with a token | Each address without one | All callers together | Everyone without a token together |
 |---|---|---|---|---|
@@ -125,8 +232,19 @@ second for each Envoy replica
   `FlyerbaseError` with `throttled` true and `retryAfter`. Listeners and queued
   offline writes wait and try again by themselves.
 
-To change a number for one environment, patch the policy in its kustomization. The
-rules are in the order of the table, with the one for IPv6 third:
+To change a number for one environment, set it in its values. The names go with
+the columns of the table: `caller`, `address`, `callers` and `guests`. `auth` and
+`hosting` have only the second and the last.
+
+```yaml
+edge:
+  limits:
+    data: {caller: 600, callers: 2000}
+    hosting: {address: 100}
+```
+
+Without the chart, patch the policy in the environment's kustomization. The rules
+are in the order of the table, with the one for IPv6 third:
 
 ```yaml
 patches:
@@ -176,8 +294,14 @@ curl -H 'Host: demo-dev.flyerbase.localhost' \
    the CRD rules, requires every route and policy to be accepted, and
    translates to xDS. The offline translator ignores namespace labels, so the
    check widens the listener's namespace selector, and it does not check that
-   backend Services exist.
+   backend Services exist;
+3. does the same for what the chart renders with `edge.enabled`, with one host
+   whose certificate is missing: that one waits and every other host is served.
 
 `hack/edge-limits.sh` then starts the Envoy of that release with the translated
 configuration and floods it: the client over its limit gets 429 while others on the
 same route are served.
+
+`test/firebase-sdks/cluster.sh` installs an environment with `edge.enabled` on a
+kind cluster, with a certificate from cert-manager, and runs the Firebase SDKs
+against `https://` with the Auth API's own tokens.

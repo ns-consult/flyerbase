@@ -127,7 +127,7 @@ somebody in whom Firestore refuses.
 | `s.trim()`, `s.trim().size()`, `s.trim() == 'ok'`, `s.trim().matches(...)` | `context.values.v0`: `trim()` removes blanks up to U+0020 (spaces, tabs, line ends) from both ends but no others, such as a non-breaking space, and `trim().size()` counts UTF-16 code units as Firestore does |
 | `request.resource.data.keys() == resource.data.keys()` | equality of the two `__keys__` sets |
 | `getAfter(...).data.order`, `existsAfter(...)` | `context.after.a0.data.order`, `context.after.a0.exists`: the Data API works out every write of the request (a single write, a batch or a transaction, masks and transforms done) before it asks about the first, and reads a document that the request doesn't write as `get` would |
-| `request.query.limit` | `context.limit` |
+| `request.query.limit`, `request.query.offset` | `context.limit`, `context.offset`: what the client asked for, also if the query is read in pages. Without a limit there is none (`null` in Firestore), and the offset is 0 |
 | `request.resource.data.team == (request.auth != null ? request.auth.token.team : null)`, also in a function, and `c ? null : value` | only the side that `c` picks counts. A field compared with a claim, or either with `null`, at any depth, is compared by the enforcement point's encoding of both (`context.values`), so a missing field or claim is a no for `==` and `!=`, a null one equals `null` and differs from any text, and a claim of any type is no error |
 | `c ? a : b` where `a` and `b` are texts, numbers, yes or no, lists (including `[]`), maps or documents, from a literal, a claim, a document or a function parameter | only the side that `c` picks counts. The result can be compared, ordered, used with `in`, `hasAny`, `hasAll` and `hasOnly`, calculated with, have a field read from it, go through further functions, and stand inside another choice. An unreadable picked side, or a condition that cannot be decided, is a no for `==`, `!=` and under `!`. Sides of different kinds get Firestore's answer for the side that is picked. A list query or a count whose rule chooses by the stored document gives only documents the rule allows, or is refused |
 | `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a document field or claim at any depth, or `request.auth.uid`, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, a given start is not before its end, the end is 0 or before the start), so the rule says no |
@@ -142,7 +142,8 @@ permits Flyerbase workloads everything (`-no-workloads` turns that off). That
 includes documents that no match statement covers, such as a collection that
 only your server uses: a workload of the project can read, write, query and
 count them, and everybody else is refused. After `-no-workloads` they are
-closed to workloads too. The import writes which of the two it is into
+closed to workloads too. Listing the ids of collections is no matter of the rules, as
+in Firestore: workloads may do it either way. The import writes which of the two it is into
 `paths.json`. A ruleset that was imported before Flyerbase did so still refuses
 workloads there: import your rules again to let your server in. An
 agent acting for a user gets that user's access (`-no-delegated-agents`
@@ -203,11 +204,27 @@ don't switch `paths.json` along with the policies yet.
 operation: the resource entity with the stored document's fields, the
 proposed document under `__next__`, `__keys__` for both, the bound
 wildcards and the lookup ids. A missing document has no `__keys__`, so
-imported rules can tell `resource == null` as Firestore does. The Data
-API still answers 404 for a get of a missing document before it asks
-any rules. It drops fields whose values don't fit the
+imported rules can tell `resource == null` as Firestore does.
+
+In a batch, a transaction and the Firestore endpoint the rules come before
+preconditions, as in Firestore, so an answer never tells a caller more than the
+rules do. A create of a document that exists, or an
+update or delete of one that doesn't, is a 403 for a caller whom the rules
+refuse, and a 409 or 404 only for one whom they allow. A get of a missing
+document through the Firestore endpoint is a 403 in the same way. The Data API's
+own requests for a single document answer 404 for a missing one without asking
+the rules. A `GET` with `missing=rules` asks them.
+
+`test/rules-rest` holds this to the Firestore emulator. It sends the same
+requests to both with the same rules, from six callers, for documents that are
+there and that aren't, and compares the status, the error code, what was read
+and what is stored afterwards. To run it on your computer, start the Firestore
+emulator and a Postgres, and call
+`FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 test/rules-rest/run.sh <postgres URL>`.
+
+The Data API drops fields whose values don't fit the
 schema, so a rule that reads one fails closed, as a type error does in
-Firestore. `Manifest.List` does the same for a query on a collection.
+Firestore. `Manifest.PlanQuery` does the same for a query on a collection.
 
 In a write, `request.time` is the time that the write's server timestamps get, to
 the millisecond, also if the rules service runs elsewhere with a clock of its own.
@@ -251,7 +268,16 @@ To enforce an imported ruleset, mount the same directory into both services:
   type of its match statement; a path no match covers is denied. Queries
   plan with the bound wildcards, so `match /users/{uid}/notes/{n}` with
   `allow list: if request.auth.uid == uid` lists a user's own notes.
-  Collection group queries are denied for now.
+
+A query on a collection group, such as every session's `feedback`, needs a match
+that covers the whole group, as in Firestore: `match /{path=**}/feedback/{id}` or
+`match /{document=**}`. Its `allow list` decides alone, for queries, counts, sums and
+listeners. A match on one place, such as `match /sessions/{s}/feedback/{id}`, neither
+opens such a query nor adds documents to it, and `path` and `id` have no value in one.
+A workload gets every document of the group. It may also query a group that no match
+covers anywhere, but not one that only matches on one place cover. If a policy that
+you added yourself forbids documents of one of those places, the query on the group is
+refused.
 
 Rules that ask for a list without repeats, such as `tags.size() ==
 tags.toSet().size()`, let lists with repeats through if they were imported before
@@ -416,7 +442,26 @@ return. Flyerbase turns list rules into query filters instead
 ([plans](rules.md#plans-rules-as-query-filters)), so a query that Firestore
 would reject returns the allowed documents.
 
-A list query cannot read the stored document or the unknown document id, so
-a list query whose rules need `matches()` or `trim()` on the stored document
-(`resource.data`) or on `id` / `resource.id` is refused. List queries that
-only check claims, `request.auth.uid`, or parent path wildcards still work.
+For queries, listeners and counts:
+
+- **What is the same for all documents is decided first:** claims,
+  `request.auth.uid`, the wildcards of the collection's path, the query's limit, and
+  each `get()`, `exists()`, `getAfter()` or `existsAfter()` whose path has only such
+  parts. A query under a rule that looks up the caller's membership is so allowed or
+  refused as a whole.
+- **A stored field becomes a filter** where a rule compares it with a claim, a
+  looked up field or a constant (`==`, `!=`, and `<`, `<=`, `>`, `>=` with a
+  constant), asks for it in a list claim, asks whether it is there, null or of a type
+  (`is string`), or whether a list has a value.
+- **Other uses of the stored document can't be a filter:** `matches()`, `trim()`,
+  ranges, `size()`, a comparison of times, the document's id, and a look-up whose path
+  has a field or the id in it. A query whose rules all need one is refused, and the
+  refusal names the rules. Where one is a side of `||`, or another rule allows part,
+  the query finds what the rest allows, and `omittedRules` in the
+  [reply](data-api.md#queries) names the rule that was left out. Firebase's SDKs have no
+  place for that, so the Firestore endpoint logs it, and sends it as the gRPC trailer
+  `flyerbase-omitted-rules`.
+- **`!exists()` with the document's id or a field in the path** works in a query, since
+  the Data API holds each document that it finds against the rules once more. It names
+  the rule in `omittedRules` all the same. A count doesn't look at the documents and is
+  refused.

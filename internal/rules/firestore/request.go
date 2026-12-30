@@ -133,11 +133,19 @@ func (m *Manifest) matchingKeys(segs []string) []any {
 // A name bound to two different values is left out, so rules using it
 // fail closed.
 func (m *Manifest) Params(path string) map[string]any {
-	segs := strings.Split(strings.Trim(path, "/"), "/")
+	ts := make([]Template, len(m.Matches))
+	for i, s := range m.Matches {
+		ts[i] = ParseTemplate(s)
+	}
+	return bindAll(ts, strings.Split(strings.Trim(path, "/"), "/"))
+}
+
+// bindAll is Params for the match statements ts.
+func bindAll(ts []Template, segs []string) map[string]any {
 	out := map[string]any{}
 	clash := map[string]bool{}
-	for _, s := range m.Matches {
-		b, ok := ParseTemplate(s).bind(segs)
+	for _, t := range ts {
+		b, ok := t.bind(segs)
 		if !ok {
 			continue
 		}
@@ -176,9 +184,19 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	res := rules.Ref{Type: ti.Name, ID: strings.Join(segs[1:], "/"), Properties: props,
 		Parents: []rules.Ref{{Type: "Collection", ID: segs[0]}}}
 	params := m.Params(op.Path)
+	ctx := m.context(ti, params, m.matchingKeys(segs), op)
+	if m.Diff && op.Old != nil && op.Next != nil {
+		ctx["diff"] = diffKeys(op.Old, op.Next, op.OldTypes, op.NextTypes)
+	}
+	return res, ctx, nil
+}
+
+// context is what the rules for ti read besides the document and the caller:
+// params, the keys of the match statements that count, and what op looks up.
+func (m *Manifest) context(ti *TypeInfo, params map[string]any, matches []any, op Op) map[string]any {
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
 	if m.usesMatches() {
-		ctx["matches"] = m.matchingKeys(segs)
+		ctx["matches"] = matches
 	}
 	looks, after := m.lookups(ti, params, op)
 	if len(looks) > 0 {
@@ -193,10 +211,7 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	if vals := m.values(ti, params, op); len(vals) > 0 {
 		ctx["values"] = vals
 	}
-	if m.Diff && op.Old != nil && op.Next != nil {
-		ctx["diff"] = diffKeys(op.Old, op.Next, op.OldTypes, op.NextTypes)
-	}
-	return res, ctx, nil
+	return ctx
 }
 
 // lookupDocs loads the documents the type's get() and getAfter() values
@@ -266,50 +281,6 @@ func (m *Manifest) afterDoc(path string, op Op) (map[string]any, bool) {
 	return doc, true
 }
 
-// List returns the entity type and context for a query on a collection,
-// such as users/alice/posts. The document id is unknown, so wildcards that
-// name it stay unbound.
-func (m *Manifest) List(collection string, uid string) (string, map[string]any, error) {
-	return m.ListAs(collection, Op{UID: uid})
-}
-
-// ListAs is List for the caller of op (UID and Token): the values the rules
-// need are worked out with their claims. op.Path is ignored. With op.Read,
-// what the rules read of other documents is there too, as for one document.
-func (m *Manifest) ListAs(collection string, op Op) (string, map[string]any, error) {
-	probe := strings.Trim(collection, "/") + "/\x00"
-	ti, ok := m.Resolve(probe)
-	if !ok {
-		return "", nil, fmt.Errorf("%w: %s", ErrNoMatch, collection)
-	}
-	params := m.Params(probe)
-	for k, v := range params {
-		if s, _ := v.(string); strings.Contains(s, "\x00") {
-			delete(params, k)
-		}
-	}
-	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
-	if m.usesMatches() {
-		ctx["matches"] = m.matchingKeys(strings.Split(probe, "/"))
-	}
-	op.Path, op.Old, op.Next, op.After = "", nil, nil, nil
-	op = op.withDoubles()
-	looks, after := m.lookups(ti, params, op)
-	if len(looks) > 0 {
-		ctx["lookups"] = looks
-	}
-	if cs := m.lookupCounts(looks, params, op); len(cs) > 0 {
-		ctx["counts"] = cs
-	}
-	if len(after) > 0 {
-		ctx["after"] = after
-	}
-	if vals := m.values(ti, params, op); len(vals) > 0 {
-		ctx["values"] = vals
-	}
-	return ti.Name, ctx, nil
-}
-
 // CoveredDocuments is the paths of the documents in collection that a match
 // statement names one by one, such as posts/special for /posts/special and
 // for /{path=**}/special. Where no match covers any document of the
@@ -329,60 +300,6 @@ func (m *Manifest) CoveredDocuments(collection string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
-}
-
-// ListDoc is ListAs for one document that a match statement covers: the
-// entity type and context for a list of that document.
-func (m *Manifest) ListDoc(docPath string, op Op) (string, map[string]any, error) {
-	path := strings.Trim(docPath, "/")
-	ti, ok := m.Resolve(path)
-	if !ok {
-		return "", nil, fmt.Errorf("%w: %s", ErrNoMatch, path)
-	}
-	params := m.Params(path)
-	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
-	op.Path, op.Old, op.Next, op.After = "", nil, nil, nil
-	op = op.withDoubles()
-	looks, after := m.lookups(ti, params, op)
-	if len(looks) > 0 {
-		ctx["lookups"] = looks
-	}
-	if cs := m.lookupCounts(looks, params, op); len(cs) > 0 {
-		ctx["counts"] = cs
-	}
-	if len(after) > 0 {
-		ctx["after"] = after
-	}
-	if vals := m.values(ti, params, op); len(vals) > 0 {
-		ctx["values"] = vals
-	}
-	return ti.Name, ctx, nil
-}
-
-// UnknownLookups names the context entries for the documents that the rules
-// of type typ look up and that aren't in ctx, which ListAs or ListDoc made,
-// because their path depends on the document that is listed.
-func (m *Manifest) UnknownLookups(typ string, ctx map[string]any) []string {
-	params, _ := ctx["params"].(map[string]any)
-	var out []string
-	for i := range m.Types {
-		if m.Types[i].Name != typ {
-			continue
-		}
-		for _, l := range m.Lookups {
-			if !slices.Contains(m.Types[i].Lookups, l.Name) || !slices.ContainsFunc(l.Path, func(p LookupPart) bool {
-				return p.Param != "" && params[p.Param] == nil || p.Field != "" && p.Doc == "resource"
-			}) {
-				continue
-			}
-			if l.After {
-				out = append(out, "after."+l.Name)
-			} else {
-				out = append(out, "lookups."+l.Name)
-			}
-		}
-	}
-	return out
 }
 
 func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) (map[string]any, map[string]any) {

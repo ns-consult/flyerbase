@@ -112,6 +112,8 @@ type Log struct {
 	// sharded database (ADR-0013): its stream and subjects are the shard's,
 	// and it refuses documents of other shards. Use NewSharded.
 	Shard subject.Shard
+
+	holds holds
 }
 
 // names are the stream and subjects the log writes: the database's, or its
@@ -120,6 +122,7 @@ type names interface {
 	Document(path string) (string, error)
 	Stream() string
 	ReadCheckPrefix() string
+	Hold() string
 }
 
 func (l *Log) names() names {
@@ -196,10 +199,17 @@ func (l *Log) AppendKeyed(ctx context.Context, path string, expect uint64, ev *e
 	if retries == 0 {
 		retries = 8
 	}
+	m := nats.NewMsg(subj)
+	m.Data = body
+	m.Header.Set(jetstream.MsgIDHeader, msgID)
+	if err := l.checkSize(path, m); err != nil {
+		return 0, err
+	}
 	opts := []jetstream.PublishOpt{jetstream.WithMsgID(msgID)}
 	if expect != Any {
 		opts = append(opts, jetstream.WithExpectLastSequencePerSubject(expect))
 	}
+	l.waitHold(ctx)
 	var lastErr error
 	busy, uncertain := 0, false
 	for attempt := 0; attempt < retries; attempt++ {
@@ -246,6 +256,9 @@ func (l *Log) AppendKeyed(ctx context.Context, path string, expect uint64, ev *e
 			// Retrying won't free storage; say so now rather than after
 			// every retry, and not as an unknown outcome.
 			return 0, outcome(uncertain, fmt.Errorf("%w: %w", ErrFull, err))
+		}
+		if isTooLarge(err) {
+			return 0, outcome(uncertain, fmt.Errorf("%w: %s: %w", ErrTooLarge, path, err))
 		}
 		lastErr, uncertain = refusal(err), uncertain || !settled(err)
 	}

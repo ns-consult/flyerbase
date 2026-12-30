@@ -15,14 +15,14 @@ listeners use the [realtime gateway](realtime.md), not this API.
 
 | Method | Path | Meaning |
 |---|---|---|
-| `GET` | `/v1/documents/{path}?minVersion=N` | Read. With `minVersion`, the read waits until the projection has reached that version, which gives read-your-writes. With `consistency=strong`, it waits until the projection has applied every write committed before the read, through any replica. |
+| `GET` | `/v1/documents/{path}?minVersion=N` | Read. With `minVersion`, the read waits until the projection has reached that version, which gives read-your-writes. With `consistency=strong`, it waits until the projection has applied every write committed before the read, through any replica. With `missing=rules` and imported Firestore rules, a missing document is a 403 for a caller whom the rules don't let read it. |
 | `POST` | `/v1/documents/{collection}/{id}` | Create. Returns 409 if the document already exists. |
 | `PUT` | `/v1/documents/{path}` | Set: replace the document, or create it. |
 | `PATCH` | `/v1/documents/{path}?updateMask=a,b` | Update the listed fields. A field that is in the mask but missing from the body is removed. |
 | `DELETE` | `/v1/documents/{path}` | Delete. |
 | `POST` | `/v1/query` | Structured query over one collection; see [Queries](#queries). |
 | `POST` | `/v1/batch` | Up to 500 writes, all or none; see [Batches and transactions](#batches-and-transactions). |
-| `POST` | `/v1/transactions/commit` | Writes plus the versions of the documents they were based on. |
+| `POST` | `/v1/transactions/commit` | Writes plus the versions of the documents, and the queries, that they were based on. |
 
 Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 `If-Match: <version>` to write only if the document is still at that version.
@@ -37,7 +37,7 @@ nothing, and the answer has the document's current `version` and `eventId`.
 | 400 | The path is not a document path, the body is not JSON, or the document does not fit its collection's schema |
 | 401 | The bearer token is invalid: bad signature, wrong issuer or audience, or expired |
 | 403 | The rules deny the request, or no rules cover the collection |
-| 404 | The document does not exist |
+| 404 | The document does not exist. For a batch that deletes documents that aren't there, `missing` lists them |
 | 409 | Version conflict: a document isn't at the version that the request asked for, with `If-Match`, `ifVersion`, a create or a transaction's `reads`. The body names it: `{"error", "path", "version"}`, with the document's version in the log. If the server can't tell which document moved, which is rare, only `error` is there |
 | 503 | `minVersion`, or the log head for `consistency=strong`, was not reached in time |
 | 503 + `Retry-After` | The projection database is unavailable, for example hibernated and waking ([#184](https://github.com/ns-consult/flyerbase/issues/184)); retry after the given seconds |
@@ -75,6 +75,34 @@ A NUL character (`\u0000`) in a string, a field name or a path is a 400: the
 projection is Postgres `jsonb`, which can't store one. So is a path that isn't
 UTF-8, such as `posts/%FF`. In an event logged before the API refused it, the
 projection has U+FFFD in its place.
+
+## Sizes
+
+| What | Limit |
+|---|---|
+| A document | 1 MiB (1,048,576 bytes), [counted as Firestore does](https://firebase.google.com/docs/firestore/storage-size): UTF-8 text without its JSON escapes, 8 bytes for a number |
+| The body of a write to one document | 10 MiB of JSON |
+| The body of a batch or transaction | 64 MiB of JSON, with up to 500 writes |
+| What a transaction reads | 10,000 documents and 100 queries |
+| The body of a query | 1 MiB of JSON |
+| An event in the commit log | the NATS server's `max_payload`: 8 MiB in the values that come with Flyerbase |
+
+What is larger gets a 400 at once that names the limit, and nothing is written.
+
+An update's event holds the document before and after it. NATS starts out with
+a `max_payload` of 1 MiB, with which a document above half of that can be
+created but not updated. So if you run NATS with values of your own, set it to
+8 MiB, the most that NATS advises:
+
+```yaml
+config:
+  merge:
+    max_payload: 8388608
+```
+
+NATS takes the new value without a restart. Two documents of 1 MiB fit in 8 MiB
+of JSON, unless most of their characters are ones that JSON spells with
+six, such as `<` and `&`.
 
 ## Large whole numbers
 
@@ -204,7 +232,8 @@ with an order (including the implicit order of a range filter), needs a
 A query that needs an index that is not declared fails with 400 and names the
 index to add, for example `cities (state ASCENDING, pop DESCENDING)`. One index
 also serves the fully reversed order. Equality fields may come in any order.
-`arrayConfig` entries are accepted and skipped. On startup the Data API builds
+`arrayConfig` entries are accepted and skipped, and so is a whole index with a
+`vectorConfig` entry, as there is no `findNearest`. On startup the Data API builds
 missing indexes on the live generation with `CREATE INDEX CONCURRENTLY`, so
 writes are not blocked. Indexes are only added that way; removing one or
 changing a layout is a new generation ([projections](projections.md)). `-allow-unindexed` turns the check off
@@ -229,7 +258,10 @@ before this are rebuilt in the background on startup.
 caller does not restate the rules. The Data API asks the rules engine's plan
 endpoint ([rules](rules.md#plans-rules-as-query-filters)) which documents of the
 collection the caller may `list`, with the page size in `context.limit`
-(Firebase's `request.query.limit`), and adds the answer to the SQL:
+(Firebase's `request.query.limit`), and adds the answer to the SQL. A client that
+reads a larger query in pages says so with `"whole": {"limit": 5000, "offset": 0}`: the
+rules then see that limit, or none if it is left out, and the offset. A page can't be
+longer than the whole.
 
 ```text
 client filters AND (permit1 OR permit2 ...) AND NOT (forbid1 OR forbid2 ...)
@@ -691,12 +723,56 @@ order.
   write yet and lose again, which used up the web SDK's five attempts under
   contention. Read checks stay in the log as a record of what each transaction
   relied on; the projection, listeners and archive replay skip them. `/v1/batch`
-  rejects `reads`.
+  rejects `reads` and `queries`.
+
+  A batch has room for 500 read checks, and a transaction may read 10,000
+  documents. The rest are checked in the log just before the batch, which is then
+  appended on the condition that nothing was written since, as for a query (next
+  point). A commit after 2,000 reads takes about 50 ms on one machine with a single
+  NATS server.
+- **Queries in transactions.** Reads name documents, so they can't speak for
+  what a query did *not* return: that no hold exists for an order, or that these
+  three are all of them. For that, `/v1/transactions/commit` takes `queries`. Each
+  is the query as it was asked, or the query of an aggregation, with `readAt` (on a
+  sharded database `positions`) from its result:
+
+  ```json
+  {
+    "queries": [{"collection": "holds", "where": [{"field": "orderId", "op": "==", "value": "o1"}], "limit": 50, "readAt": 812}],
+    "writes": [{"op": "update", "path": "orders/o1", "data": {"state": "released"}}]
+  }
+  ```
+
+  The commit is a 409 if a write since `readAt` created, changed or removed a
+  document that matches the query, whoever made it. The reply names the document
+  and its version: run the transaction again, and read the query with that as
+  `minVersion`. Writes that don't match, in the same collection or in others, don't
+  disturb it. Of a result that its `limit` cut short, give the `nextCursor` as
+  `until`: what sorts after it then doesn't count either. An aggregation is refused
+  for any change to what it counted or summed, even if the numbers stay the same.
+  A write to a document that the rules don't let the caller list goes unnoticed, as
+  the query didn't show it. Rules that look up other documents are asked as of the
+  commit.
+
+  Nothing is locked. The commit reads the log from `readAt` on for documents of the
+  query's collection, and then appends its batch with the condition that the log
+  still ends there (`Nats-Expected-Last-Sequence`). If any other write came first,
+  it looks at that one too and tries again, up to 200 times. On a busy database
+  some other write is always on its way, so after five tries it asks the other
+  writers, over plain NATS, to wait for a moment: 100 ms at most, and never more than
+  half of the time. Only speed depends on that, not correctness. Beside 1,400 other
+  writes a second, on one machine with a single NATS server, the slowest of 50
+  commits took 0.2 seconds. A commit
+  looks at up to 2,000 writes to the collections queried, and is a 409 after that. A
+  query of a collection group looks at every write to the database. There are at
+  most 100 queries. Commit within the time that [compaction](archive.md#compaction)
+  keeps full history for, a week by default, as older writes may be gone. On a sharded database, a transaction with writes can only query
+  below the top-level document that it writes to, as with its reads.
 - **Read-only transactions.** Reads come from the projection, which can lag the
   log, so a decision made from reads alone may rest on an old state. Commit the
   reads with no writes to check them: the server compares each read with the
   document's latest version in the log, applying the `get` rule, and returns
-  409 if one has moved. Nothing is written. Each read is checked in turn, and
+  409 if one has moved. `queries` are checked too, on all shards. Nothing is written. Each read is checked in turn, and
   since versions only grow, passing every check means all of them were current
   at the first one. The web SDK's `Transaction.check()` sends this.
 

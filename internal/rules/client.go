@@ -30,11 +30,11 @@ func (c *Client) Evaluate(ctx context.Context, r Request) (Decision, error) {
 	return out.toDecision(), nil
 }
 
-// A batch stays well below the service's body limit and short enough for
-// the client's timeout.
+// A batch stays well below the service's body limit, also of a service from
+// before it was raised, and short enough for the client's timeout.
 const (
 	maxBatch      = 50
-	maxBatchBytes = maxBody / 2
+	maxBatchBytes = 1 << 19
 )
 
 // EvaluateAll is Evaluate for several requests, answered in order, with as
