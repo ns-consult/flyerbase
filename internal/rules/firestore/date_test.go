@@ -10,6 +10,12 @@ import (
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
+// All tests of the package run in a zone away from UTC. It is set before any of
+// them starts a server, whose timers read time.Local for as long as they run.
+func init() {
+	time.Local = time.FixedZone("UTC+05:45", 5*3600+45*60)
+}
+
 func dateImportRules(t *testing.T, body string) (*Result, *rules.Engine) {
 	t.Helper()
 	src := "rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n" + body + "\n  }\n}\n"
@@ -111,11 +117,11 @@ func TestDateImportReport(t *testing.T) {
 }
 
 // TestDateComputedBoundaries checks decisions after a manifest round trip.
-// Run serially so that a UTC build host cannot hide local-midnight arithmetic.
+// The zone that init sets keeps a UTC build host from hiding local-midnight arithmetic.
 func TestDateComputedBoundaries(t *testing.T) {
-	local := time.Local
-	time.Local = time.FixedZone("UTC+05:45", 5*3600+45*60)
-	defer func() { time.Local = local }()
+	if _, offset := time.Now().Zone(); offset == 0 {
+		t.Fatal("the local zone is UTC, which hides local-midnight arithmetic")
+	}
 	midnight := time.Date(2028, 2, 29, 0, 0, 0, 0, time.UTC)
 	const parsed = "parse(resource.data.day)"
 	for _, tc := range []struct {
