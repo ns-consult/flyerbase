@@ -94,6 +94,16 @@ func (m *Manifest) planRequest(ti *TypeInfo, params map[string]any, unbound map[
 		unknown("counts."+l.Name, why)
 	}
 	looks, after := m.lookups(ti, params, op)
+	// A list plan cannot bind the document's id. Leaving that lookup out
+	// would make !exists() a no once the lookup unknowns are set aside, and
+	// a query would refuse the whole list. Name none instead: the first plan
+	// still treats the lookup as unknown, and the wider plan lets documents
+	// through so each one can be held against the rules.
+	for name := range d.lookups {
+		if _, ok := looks[name]; !ok {
+			looks[name] = lookupNoneID
+		}
+	}
 	counted := m.lookupCounts(looks, params, op)
 	vals := m.values(ti, params, op)
 	for i := range m.Values {
@@ -123,6 +133,46 @@ func (m *Manifest) planRequest(ti *TypeInfo, params map[string]any, unbound map[
 // look up.
 func IsLookup(name string) bool {
 	return strings.HasPrefix(name, "lookups.") || strings.HasPrefix(name, "counts.") || strings.HasPrefix(name, "after.")
+}
+
+// UnknownLookups are the lookups of resourceType whose path follows from the
+// document, so a list plan cannot decide them up front.
+func (m *Manifest) UnknownLookups(resourceType string, ctx map[string]any) []string {
+	var ti *TypeInfo
+	for i := range m.Types {
+		if m.Types[i].Name == resourceType {
+			ti = &m.Types[i]
+			break
+		}
+	}
+	if ti == nil {
+		return nil
+	}
+	params, _ := ctx["params"].(map[string]any)
+	unbound := map[string]bool{}
+	for k, v := range params {
+		if s, _ := v.(string); strings.Contains(s, "\x00") {
+			unbound[k] = true
+		}
+	}
+	d := fromDocument{unbound: unbound, lookups: map[string]bool{}}
+	var out []string
+	for i := range m.Lookups {
+		l := &m.Lookups[i]
+		if !slices.Contains(ti.Lookups, l.Name) || !slices.ContainsFunc(l.Path, d.part) {
+			continue
+		}
+		d.lookups[l.Name] = true
+		if l.After {
+			out = append(out, "after."+l.Name)
+			continue
+		}
+		out = append(out, "lookups."+l.Name)
+		if l.counted() {
+			out = append(out, "counts."+l.Name)
+		}
+	}
+	return out
 }
 
 // fromDocument tells what follows from a document that isn't known.
