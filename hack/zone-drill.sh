@@ -2,7 +2,8 @@
 # Lose a zone while writing (docs/operations.md#a-lost-zone). The local cluster's
 # three workers stand for three zones. The drill installs the profile for zones, kills
 # the worker that has Postgres' primary, and one NATS server with it, and checks that
-#   - writes work again within WITHIN seconds, with nobody doing anything;
+#   - writes work again within WRITES seconds and reads within READS, with nobody doing
+#     anything;
 #   - every write that was acknowledged reads back, before and after the zone returns;
 #   - NATS and Postgres are whole again once it has.
 #
@@ -15,7 +16,8 @@ export PATH=$ROOT/.dev/bin:$PATH
 NS=${NS:-fb-demo-dev}
 RELEASE=${RELEASE:-demo-dev}
 PG=$RELEASE-pg
-WITHIN=${WITHIN:-120}
+WRITES=${WRITES:-120}
+READS=${READS:-240}
 # shellcheck source=../deploy/dev/versions.env
 source "$ROOT/deploy/dev/versions.env"
 VICTIM=
@@ -56,6 +58,8 @@ log "the profile for three zones"
   fail "the nodes have no three zones: make dev-up labels those of a new cluster"
 helm upgrade cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version "$CNPG_CHART_VERSION" \
   -n cnpg-system --reuse-values -f "$ROOT/deploy/zones/cnpg-values.yaml" --wait --timeout 5m >/dev/null
+helm upgrade barman-cloud plugin-barman-cloud --repo https://cloudnative-pg.github.io/charts --version "$BARMAN_CLOUD_CHART_VERSION" \
+  -n cnpg-system --reuse-values -f "$ROOT/deploy/zones/barman-values.yaml" --wait --timeout 5m >/dev/null
 "$ROOT/hack/operator-ready.sh" $NS
 helm upgrade $RELEASE "$ROOT/deploy/charts/flyerbase-env" -n $NS --reuse-values \
   -f "$ROOT/deploy/charts/flyerbase-env/values-zones.yaml" --wait --timeout 10m >/dev/null
@@ -149,9 +153,21 @@ while [ $row -lt 15 ] && [ $SECONDS -lt 400 ]; do
 done
 [ $row -ge 15 ] || fail "no 15 writes in a row within 400 seconds of the loss"
 echo "$failed of $n writes were not acknowledged. Since second $since all were"
-[ "$since" -le "$WITHIN" ] || fail "writes took $since seconds to come back, and the docs say $WITHIN"
-NOW=$(kubectl -n $NS get cluster.postgresql.cnpg.io/$PG -o jsonpath='{.status.currentPrimary}')
-[ "$NOW" != "$PRIMARY" ] || fail "$PRIMARY is still the primary"
+[ "$since" -le "$WRITES" ] || fail "writes took $since seconds to come back, and the docs say $WRITES"
+# Reads wait for Postgres' new primary, and then for what was written meanwhile.
+LATEST=${ACKED[-1]}
+until [ "$(kubectl -n $NS get cluster.postgresql.cnpg.io/$PG -o jsonpath='{.status.currentPrimary}')" != "$PRIMARY" ]; do
+  [ $SECONDS -lt 400 ] || fail "$PRIMARY is still the primary after 400 seconds"
+  sleep 1
+done
+echo "the standby is the primary after $SECONDS seconds"
+until curl -fsS -o /dev/null -m 5 "$DATA/v1/documents/events/zone-${LATEST%%=*}?minVersion=${LATEST#*=}" -H "Authorization: Bearer $TOKEN" 2>/dev/null; do
+  [ $SECONDS -lt 400 ] || fail "the latest write can't be read 400 seconds after the loss"
+  sleep 1
+done
+reads=$SECONDS
+echo "the latest write reads back after $reads seconds"
+[ "$reads" -le "$READS" ] || fail "reads took $reads seconds to come back, and the docs say $READS"
 read_back
 
 log "the zone is back"
@@ -161,4 +177,4 @@ kubectl wait --for=condition=Ready "node/$VICTIM_NODE" --timeout=5m >/dev/null |
 whole
 ack after || fail "writes fail with the zone back"
 read_back
-echo "PASS: with a zone gone, writes were back after $since seconds, and all ${#ACKED[@]} acknowledged ones are kept"
+echo "PASS: with a zone gone, writes were back after $since seconds, reads after $reads, and all ${#ACKED[@]} acknowledged ones are kept"
