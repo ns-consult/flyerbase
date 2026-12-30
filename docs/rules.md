@@ -94,6 +94,7 @@ The API follows the OpenID AuthZEN Authorization API 1.0.
 | `POST /access/v1/evaluation` | One decision |
 | `POST /access/v1/evaluations` | A batch of decisions, answered in order. What several of them need is loaded once |
 | `POST /access/v1/plan` | Flyerbase extension: which resources of a type are allowed, for queries |
+| `GET /access/v1/manifest` | Flyerbase extension: the `paths.json` of the live [imported ruleset](rules-firestore.md#changing-the-rules), or with `?id=` of the live or candidate one that has this id |
 | `GET /healthz` | Liveness, plus the live revision |
 
 ```json

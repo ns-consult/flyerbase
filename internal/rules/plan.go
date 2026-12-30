@@ -33,6 +33,8 @@ type PlanRequest struct {
 	// than the schema's, as an imported ruleset wants it. Else such a
 	// document is an error.
 	Fitted bool `json:"fitted,omitempty"`
+	// Manifest is as in Request.
+	Manifest string `json:"manifest,omitempty"`
 }
 
 // PlanOutcome is the overall answer of a plan.
@@ -83,6 +85,9 @@ type Plan struct {
 func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 	rs := e.current.Load()
 	p := Plan{Revision: rs.Revision}
+	if !rs.fits(r.Manifest) {
+		return p, rs.refuse(ctx)
+	}
 	action := types.NewEntityUID("Action", types.String(r.Action))
 	act, ok := rs.Schema.Actions[action]
 	if !ok || act.AppliesTo == nil {

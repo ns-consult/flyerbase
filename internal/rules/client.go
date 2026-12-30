@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -92,7 +93,7 @@ func (c *Client) EvaluateAll(ctx context.Context, rs []Request) ([]Decision, err
 func toWire(r Request) authzenRequest {
 	return authzenRequest{
 		Subject: r.Subject, Action: struct{ Name string }{r.Action},
-		Resource: r.Resource, Context: r.Context, Entities: r.Entities, At: r.At,
+		Resource: r.Resource, Context: r.Context, Entities: r.Entities, At: r.At, Manifest: r.Manifest,
 	}
 }
 
@@ -111,6 +112,42 @@ func (c *Client) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 	return out, err
 }
 
+// Manifest asks for a ruleset's manifest; see Engine.Manifest. A service that
+// doesn't know of manifests has none.
+func (c *Client) Manifest(ctx context.Context, id string) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/access/v1/manifest?id="+url.QueryEscape(id), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	res, err := c.client().Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, "", ErrNoManifest
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("rules service: %s", res.Status)
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
+	if err != nil {
+		return nil, "", err
+	}
+	got := res.Header.Get(manifestHeader)
+	if got != ManifestID(b) || id != "" && got != id {
+		return nil, "", fmt.Errorf("rules service: the manifest isn't the one it says it is (%s)", got)
+	}
+	return b, got, nil
+}
+
+func (c *Client) client() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return &http.Client{Timeout: 2 * time.Second, Transport: otelhttp.NewTransport(http.DefaultTransport)}
+}
+
 func (c *Client) post(ctx context.Context, path string, in, out any) error {
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -121,11 +158,7 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 2 * time.Second, Transport: otelhttp.NewTransport(http.DefaultTransport)}
-	}
-	res, err := hc.Do(req)
+	res, err := c.client().Do(req)
 	if err != nil {
 		return err
 	}
@@ -133,6 +166,9 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 	if res.StatusCode == http.StatusBadRequest {
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 		return fmt.Errorf("%w: %s", ErrBadInput, bytes.TrimSpace(msg))
+	}
+	if want := res.Header.Get(manifestHeader); res.StatusCode == http.StatusConflict && want != "" {
+		return &ManifestError{Want: want}
 	}
 	if res.StatusCode == http.StatusServiceUnavailable {
 		return fmt.Errorf("rules service: %w", ErrUnavailable)

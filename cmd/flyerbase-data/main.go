@@ -131,11 +131,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	rulesClient := &rules.Client{BaseURL: *rulesURL}
 	var manifest *firestore.Manifest
+	var manifests *dataapi.Manifests
 	if *fsRuleset != "" {
-		if manifest, err = firestore.LoadManifest(*fsRuleset); err != nil {
+		if manifests, err = dataapi.NewManifests(rulesClient, *fsRuleset); err != nil {
 			return err
 		}
+		manifest = manifests.Live()
 	}
 	specs, err := loadVectorSpecs(*vectorsFile)
 	if err != nil {
@@ -332,8 +335,11 @@ func run() error {
 			}
 		}()
 	}
+	if manifests != nil {
+		go manifests.Follow(ctx, 5*time.Second)
+	}
 	api := &dataapi.API{
-		Log: log, Shards: sharded, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types, Firestore: manifest,
+		Log: log, Shards: sharded, Store: store, Rules: rulesClient, Types: types, Firestore: manifest, Manifests: manifests,
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		TrustPayloadHeader: *trustHeader,
 		IndexesNow:         declaredIndexes(indexes), AllowUnindexed: *allowUnindexed,

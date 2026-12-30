@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
@@ -70,31 +69,55 @@ func (a *API) decideList(ctx context.Context, p Principal, group, docPath string
 	if a.Firestore == nil || group == "" {
 		return a.decide(ctx, p, "list", docPath, doc, rctx)
 	}
-	if err := errors.Join(a.groupGate(group), a.sharedGate(p, "list", docPath)); err != nil {
+	if err := a.sharedGate(p, "list", docPath); err != nil {
 		return rules.Decision{}, err
 	}
 	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
-	op, readErr := a.queryOp(ctx, p)
-	op.Path, op.Old, op.OldTypes = docPath, doc, types.old
-	res, fctx, err := a.Firestore.GroupRequest(group, op)
-	if err != nil {
-		return rules.Decision{}, err
-	}
-	if err := readErr(); err != nil {
-		return rules.Decision{}, err
-	}
-	return a.decideWith(ctx, p, "list", res, fctx, rctx)
+	return a.decideWith(ctx, p, "list", rctx, func(a *API) (rules.Ref, map[string]any, error) {
+		if err := a.groupGate(group); err != nil {
+			return rules.Ref{}, nil, errUncovered{err}
+		}
+		op, readErr := a.queryOp(ctx, p)
+		op.Path, op.Old, op.OldTypes = docPath, doc, types.old
+		res, fctx, err := a.Firestore.GroupRequest(group, op)
+		if err != nil {
+			return rules.Ref{}, nil, err
+		}
+		return res, fctx, readErr()
+	})
 }
 
-// decideWith asks the rules about res in the context that the imported rules
-// need and the request's own.
-func (a *API) decideWith(ctx context.Context, p Principal, action string, res rules.Ref, fctx, rctx map[string]any) (rules.Decision, error) {
-	merged := maps.Clone(fctx)
-	if action == "list" {
-		merged["offset"] = 0
+// errUncovered is the denial of a request that no match statement covers, which
+// the rules can't be asked about.
+type errUncovered struct{ error }
+
+func (e errUncovered) Unwrap() error { return e.error }
+
+// decideWith asks the rules about what shape makes of the request, in the
+// context that the imported rules need and the request's own.
+func (a *API) decideWith(ctx context.Context, p Principal, action string, rctx map[string]any, shape func(a *API) (rules.Ref, map[string]any, error)) (rules.Decision, error) {
+	var uncovered error
+	d, err := a.decideShaped(ctx, p, func(a *API) (rules.Request, error) {
+		uncovered = nil
+		res, fctx, err := shape(a)
+		if errors.As(err, new(errUncovered)) && a.manifestID != "" {
+			// Unless the ruleset that decides has another manifest, that's it.
+			uncovered = err
+			return rules.Request{Action: action}, nil
+		}
+		if err != nil {
+			return rules.Request{}, err
+		}
+		merged := maps.Clone(fctx)
+		if action == "list" {
+			merged["offset"] = 0
+		}
+		maps.Copy(merged, rctx)
+		return rules.Request{Action: action, Resource: res, Context: merged, At: writeTimeFrom(ctx)}, nil
+	})
+	if uncovered != nil && (err == nil || rules.IsBadInput(err)) {
+		return d, uncovered
 	}
-	maps.Copy(merged, rctx)
-	d, err := caller.Decide(ctx, a.Rules, a.withShapedToken(p), rules.Request{Action: action, Resource: res, Context: merged, At: writeTimeFrom(ctx)})
 	if err != nil {
 		if rules.IsBadInput(err) {
 			return d, fmt.Errorf("%w: %w", ErrBadInput, err)
