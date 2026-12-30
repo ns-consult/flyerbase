@@ -226,11 +226,18 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 		// first event that is not part of it. Compaction (archive.Compactor)
 		// can have removed members of an old batch that a document later
 		// overwrote, so a remainder that does not arrive soon is not coming.
-		for txRemaining(msgs) > 0 {
+		for rest := txRemaining(msgs); rest > 0; {
 			select {
 			case msg := <-in.C():
 				in.Took(msg)
 				msgs = append(msgs, msg)
+				// To count the whole batch again for each event reads a large
+				// one hundreds of times.
+				if sameTx(msgs[len(msgs)-2:]) {
+					rest--
+				} else {
+					rest = txRemaining(msgs[len(msgs)-1:])
+				}
 				continue
 			case <-time.After(m.txWait()):
 				// Slow is not gone: a cut connection or a new consumer
@@ -332,6 +339,14 @@ func txRemaining(msgs []jetstream.Msg) int {
 		n++
 	}
 	return max(size-n, 0)
+}
+
+// sameTx reports whether two events belong to one transaction.
+func sameTx(msgs []jetstream.Msg) bool {
+	var a, b struct {
+		TxID string `json:"transactionid"`
+	}
+	return json.Unmarshal(msgs[0].Data(), &a) == nil && json.Unmarshal(msgs[1].Data(), &b) == nil && a.TxID == b.TxID
 }
 
 // txPending reports whether the stream still holds the event after the

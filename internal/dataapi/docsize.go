@@ -22,6 +22,11 @@ const maxDocumentSize = 1 << 20
 // several times larger than it counts.
 const maxBody = 10 << 20
 
+// maxCommitBody is the largest body that a batch or transaction may have. The
+// Firestore endpoint sends a commit of up to 18 MiB on, and its writes can be
+// several times larger as this API's JSON.
+const maxCommitBody = 64 << 20
+
 // checkDocumentSize fails if a document is too large to store.
 func checkDocumentSize(docPath string, doc map[string]any, types map[string]string) error {
 	if n := documentSize(docPath, doc, types); n > maxDocumentSize {

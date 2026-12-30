@@ -148,3 +148,18 @@ test("onSnapshot: document and query listeners", async () => {
   assert.deepEqual(seen.filter((v) => v !== null), [1, 2]);
   assert.equal(qseen.at(-1), "live:2,other:5");
 });
+
+// Firestore takes requests of up to 18 MiB, more than gRPC servers start out with.
+test("a batch of 500 writes and 9 MiB, and one above the limit", async () => {
+  const c = col("rooms");
+  const text = "x".repeat(18 << 10);
+  const b = db.batch();
+  for (let n = 0; n < 500; n++) b.create(c.doc(`large${n}`), { n, text });
+  await b.commit();
+  assert.equal((await c.where("n", ">=", 0).count().get()).data().count, 500);
+  assert.equal((await c.doc("large499").get()).get("text"), text);
+  const over = db.batch();
+  for (let n = 0; n < 19; n++) over.create(c.doc(`over${n}`), { text: "x".repeat(1_000_000) });
+  await assert.rejects(over.commit(), (e) => e.code === 3 && /payload size exceeds the limit: 18874368 bytes/.test(e.message));
+  assert.equal((await c.doc("over0").get()).exists, false);
+});

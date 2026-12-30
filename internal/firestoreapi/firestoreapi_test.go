@@ -183,7 +183,7 @@ func startWith(t *testing.T, o options) stack {
 		return c
 	}
 	srv := New(cfg(hs.Listener.Addr().String()))
-	g := grpc.NewServer()
+	g := grpc.NewServer(ServerOptions()...)
 	srv.Register(g)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -193,7 +193,7 @@ func startWith(t *testing.T, o options) stack {
 	hs.Config.Handler = srv.HTTPHandler()
 	hs.Start()
 	addr2 := ""
-	g2 := grpc.NewServer()
+	g2 := grpc.NewServer(ServerOptions()...)
 	var http2 *httptest.Server
 	if o.replica2 {
 		srv2 := New(cfg(hs2.Listener.Addr().String()))

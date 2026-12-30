@@ -271,13 +271,18 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	seqs := make([]uint64, len(req.Writes)) // API versions
 	var writes []commitlog.Write            // the writes that change something
 	var logged []int                        // and their places in req.Writes
+	var missing []string                    // what a delete doesn't find
 	for i, w := range req.Writes {
 		op, err := batchOp(w, expect[i])
 		if err != nil {
 			return CommitResult{}, err
 		}
-		op.latest, op.at = latest, at
+		op.latest, op.at, op.rulesFirst = latest, at, true
 		pw, err := a.prepare(ctx, p, w.Path, op)
+		if op.kind == event.DocumentDeleted && errors.Is(err, ErrNotFound) {
+			missing = append(missing, w.Path)
+			continue
+		}
 		if err != nil {
 			return CommitResult{}, fmt.Errorf("write %d (%s): %w", i, w.Path, err)
 		}
@@ -304,6 +309,9 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 		if r, ok, err := a.storedCommit(ctx, p, req, errRepeat); ok || !errors.Is(err, errRepeat) {
 			return r, err
 		}
+	}
+	if len(missing) > 0 {
+		return CommitResult{}, &MissingError{Paths: missing}
 	}
 	if len(writes) == 0 {
 		txID = "" // the log has no trace of it
