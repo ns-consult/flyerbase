@@ -692,7 +692,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: .dev/edge-check
-          key: edge-check-${{ hashFiles('hack/check-edge.sh', 'deploy/dev/versions.env') }}-${{ hashFiles('deploy/gateway/**') }}
+          key: edge-check-${{ hashFiles('hack/check-edge.sh', 'deploy/dev/versions.env') }}-${{ hashFiles('deploy/gateway/**', 'deploy/charts/flyerbase-env/edge/**', 'deploy/charts/flyerbase-env/templates/edge.yaml') }}
           restore-keys: edge-check-${{ hashFiles('hack/check-edge.sh', 'deploy/dev/versions.env') }}-
       - name: Validate deploy/gateway with kubeconform and egctl
         run: hack/check-edge.sh

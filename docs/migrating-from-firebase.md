@@ -562,7 +562,7 @@ Dependencies decide the order across products:
 | Pub/Sub | [Topics](functions.md#topics) | Subscribers first, then publishers ([below](#move-a-pubsub-topic)) | Runs today, without ordering keys and message schemas |
 | Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`, the bridge's Storage triggers and download URL rewrite. |
 | Remote Config | Config API, flagd, OpenFeature | Import the template as a flag set | Runs today |
-| Hosting | Hosting server | Point DNS at the edge when it exists | On the roadmap |
+| Hosting | Hosting server | Name the domain in the [environment's values](edge.md#your-own-domains), then point its DNS at the edge | Runs today, on a cluster with the edge installed |
 | Cloud Messaging | Messaging API | Delivery still passes through FCM and APNs. Only the token registry and fan-out move. | On the roadmap |
 | App Check | App attestation service | Verify both tokens at the edge during the overlap | On the roadmap |
 | Realtime Database | Open decision | Keep it, or model the tree as documents | Not planned yet |

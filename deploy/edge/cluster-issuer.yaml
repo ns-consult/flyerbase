@@ -1,0 +1,22 @@
+# Let's Encrypt, which checks a host with a request over plain HTTP. The answer
+# goes through the Gateway, so the host's DNS has to lead there first. It gives
+# no wildcard certificates this way: a preview domain needs an issuer that
+# checks over DNS (docs/edge.md#a-preview-domain).
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-edge
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-edge-account
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs:
+              - group: gateway.networking.k8s.io
+                kind: Gateway
+                name: edge
+                namespace: flyerbase-edge
+                sectionName: http
