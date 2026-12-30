@@ -176,6 +176,18 @@ func (e *evaluation) value(n *node, f *frame) (any, error) {
 		}
 	case "date":
 		return date(xs)
+	case "matches":
+		return matchesText(xs[0], xs[1])
+	case "split":
+		return splitText(xs[0], xs[1])
+	case "size":
+		return sizeOf(xs[0])
+	case "lower":
+		return lowerText(xs[0])
+	case "upper":
+		return upperText(xs[0])
+	case "at":
+		return atIndex(xs[0], n.N)
 	case "==":
 		return equal(xs[0], xs[1]), nil
 	case "!=":
