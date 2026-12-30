@@ -650,6 +650,14 @@ func valueReadsLookup(vi *ValueInfo, name string) bool {
 			return true
 		}
 	}
+	// A map key or a list known only at request time, such as
+	// get(path).data.key, is stored beside the map rather than in Parts.
+	if vi.Key != nil && vi.Key.Lookup == name {
+		return true
+	}
+	if vi.List != nil && vi.List.Lookup == name {
+		return true
+	}
 	if calcReadsLookup(vi.Calc, name) {
 		return true
 	}
