@@ -762,14 +762,14 @@ type val struct {
 	formSrc *LookupPart
 	// trimSize is trim().size(), a Long the enforcement point counts.
 	trimSize bool
+	// operand is v as the enforcement point compares it, where that doesn't
+	// follow from the rest.
+	operand *Operand
 	// counted is a size() whose count is always used, also for size() == 0:
 	// Cedar has no list to ask isEmpty() of.
 	counted bool
 	// tokenRoot is request.auth.token as a whole.
 	tokenRoot bool
-	// operand is v as the enforcement point compares it, where that doesn't
-	// follow from the rest.
-	operand *Operand
 	// needsDoc is set when the value looks into resource: resource.data,
 	// resource.id, or a field of them. A missing document makes that an
 	// error, so the condition is a no even under !.

@@ -1,0 +1,72 @@
+# One address for the Cloud Function "checkout" and the public Function of the
+# same name, by weight (docs/migrating-from-firebase.md#split-an-http-function).
+# Copy it into the namespace of the environment, and change the hosts and names.
+# rollout.json beside it moves the weights.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  name: checkout-on-firebase
+spec:
+  endpoints:
+    # The host of the function's Cloud Run service. A first generation function has
+    # {region}-{project}.cloudfunctions.net and its name as the path.
+    - fqdn: {hostname: checkout-abc123-ue.a.run.app, port: 443}
+  tls:
+    wellKnownCACertificates: System
+---
+# Cloud Run and Knative both find the function by the host, so each side gets
+# its own. The caller's is in X-Forwarded-Host.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata:
+  name: host-of-the-backend
+spec:
+  urlRewrite:
+    hostname: {type: Backend}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: checkout
+  labels:
+    flyerbase.dev/edge-token: verified # tokens are checked as for a public Function
+spec:
+  parentRefs:
+    - {group: gateway.networking.k8s.io, kind: ListenerSet, name: flyerbase-edge}
+  hostnames: [api.example.com]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /checkout}
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path: {type: ReplacePrefixMatch, replacePrefixMatch: /}
+        - type: ExtensionRef
+          extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: host-of-the-backend}
+      # A backend with a filter of its own is a cluster of its own in Envoy, and
+      # so has its own metrics. The rollout's check needs them.
+      backendRefs:
+        - group: gateway.envoyproxy.io
+          kind: Backend
+          name: checkout-on-firebase
+          port: 443
+          weight: 100
+          filters: &own
+            - type: RequestHeaderModifier
+              requestHeaderModifier: {remove: [X-Jwt-Payload]}
+        - group: gateway.envoyproxy.io
+          kind: Backend
+          name: function-checkout # made by the Function controller
+          port: 80
+          weight: 0
+          filters: *own
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: checkout
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: checkout}
+  timeout:
+    http: {requestTimeout: 5m, streamIdleTimeout: 5m}

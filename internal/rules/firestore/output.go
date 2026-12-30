@@ -225,10 +225,10 @@ type TypeInfo struct {
 // time and duration that Calc works out; kind "equal" is whether the two Sides
 // are equal in Firestore, whatever they are, and kind "kind" is whether the one
 // in Sides is a "list", a "map" or "other"; kinds "text", "flag" and "number"
-// are the one in Sides if it is that; kind "size" is size() of Parts[0] (a
-// text, a list or a map); kind "keys" is the keys of the map in Parts[0]. A
-// part that is missing or of the wrong kind leaves the value out, so rules
-// that read it fail closed.
+// are the one in Sides if it is that; kind "size" is size() of Parts[0] (a text,
+// a list or a map); kind "keys" is the keys of the map in Parts[0]. A part that
+// is missing or of the wrong kind leaves the value out, so rules that read it
+// fail closed.
 type ValueInfo struct {
 	Name  string       `json:"name"`
 	Kind  string       `json:"kind"`

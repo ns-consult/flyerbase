@@ -146,8 +146,8 @@ func fitted(shape resolved.RecordType, attrs map[string]any) map[string]any {
 	for name, v := range attrs {
 		keys = append(keys, name)
 		if attr, ok := shape[types.String(name)]; ok && v != nil {
-			if fv, ok := fitAttr(attr.Type, v); ok {
-				out[name] = fv
+			if v, ok := fittedValue(attr.Type, v); ok {
+				out[name] = v
 			}
 		}
 	}
@@ -155,34 +155,29 @@ func fitted(shape resolved.RecordType, attrs map[string]any) map[string]any {
 	return out
 }
 
-// fitAttr is v if it fits t. A map keeps the fields that fit and leaves out
-// the others, so one nested value of another type does not hide the rest.
-func fitAttr(t resolved.IsType, v any) (any, bool) {
-	if rec, ok := t.(resolved.RecordType); ok && !isNumber(rec) && !isParts(rec) {
-		m, ok := v.(map[string]any)
-		if !ok {
+// fittedValue is v as fitted keeps it, false if it doesn't fit t. In a map only
+// what doesn't fit is left out.
+func fittedValue(t resolved.IsType, v any) (any, bool) {
+	rec, ok := t.(resolved.RecordType)
+	m, isMap := v.(map[string]any)
+	if !ok || !isMap || isNumber(rec) || isParts(rec) {
+		var refs []types.EntityUID
+		_, err := toValue(t, v, &refs)
+		return v, err == nil
+	}
+	out := make(map[string]any, len(m))
+	for name, attr := range rec {
+		if e, there := m[string(name)]; there && e != nil {
+			if e, ok := fittedValue(attr.Type, e); ok {
+				out[string(name)] = e
+				continue
+			}
+		}
+		if !attr.Optional {
 			return nil, false
 		}
-		out := make(map[string]any, len(m))
-		for name, e := range m {
-			if e == nil {
-				continue
-			}
-			attr, ok := rec[types.String(name)]
-			if !ok {
-				continue
-			}
-			if fv, ok := fitAttr(attr.Type, e); ok {
-				out[name] = fv
-			}
-		}
-		return out, true
 	}
-	var refs []types.EntityUID
-	if _, err := toValue(t, v, &refs); err != nil {
-		return nil, false
-	}
-	return v, true
+	return out, true
 }
 
 // toUID accepts "id", {"type": T, "id": "id"} or {"id": "id"}.

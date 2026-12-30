@@ -20,6 +20,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/rollout"
+	"github.com/ns-consult/flyerbase/internal/rollout/httproute"
 	"github.com/ns-consult/flyerbase/internal/rollout/knative"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -42,7 +43,7 @@ func run() error {
 	env := flag.String("env", "dev", "environment")
 	replicas := flag.Int("replicas", 1, "KV bucket and deploy stream replicas")
 	prom := flag.String("prometheus", "", "Prometheus URL for checks; empty disables checks")
-	kn := flag.Bool("knative", false, "also move Knative Service traffic for kind function (needs in-cluster RBAC)")
+	kn := flag.Bool("knative", false, "also move Knative Service traffic, and the weights of httproute/ targets, for kind function (needs in-cluster RBAC)")
 	flag.Parse()
 
 	told, stop := drain.Signals()
@@ -84,7 +85,13 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		fn = rollout.Chain(knative.Router{Client: rc}, pointer)
+		services, routes := rollout.Chain(knative.Router{Client: rc}, pointer), httproute.Router{API: rc}
+		fn = rollout.RouterFunc(func(ctx context.Context, spec rollout.Spec, t rollout.Traffic) error {
+			if httproute.Is(spec.Target) {
+				return routes.Route(ctx, spec, t)
+			}
+			return services.Route(ctx, spec, t)
+		})
 	}
 	c := &rollout.Controller{
 		Routers: map[rollout.Kind]rollout.Router{

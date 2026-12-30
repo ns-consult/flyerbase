@@ -26,6 +26,7 @@ one release per project env, into namespace `fb-{project}-{env}`.
 | `flyerbase-firestore` | The [Firestore-compatible endpoint](../../../docs/firestore-api.md) for unchanged Firebase SDKs: gRPC on 8091, REST and WebChannel on 8092. One replica until #324 | `firestore.enabled` |
 | Postgres | A CloudNativePG `Cluster` for the projection | `postgres.create` |
 | RoleBinding | Lets the [rollouts service](../../../docs/rollouts.md) shift traffic between function revisions | `rollouts.bindRole` |
+| RoleBinding | Lets it move the weights of the namespace's HTTPRoutes, for [a function in two places](../../../docs/rollouts.md#functions-in-two-places) | `rollouts.bindRoutes`, off |
 
 For a small install, [`values-minimal.yaml`](values-minimal.yaml) runs only
 the core: data (serving realtime listeners too, `realtime.embedded`), rules
