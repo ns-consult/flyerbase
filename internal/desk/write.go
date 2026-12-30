@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -374,7 +373,7 @@ func (b *board) writersTurn(ts *TaskStatus, needs []Attention, tries, writes []R
 		since = latest(since, latest(writes[n-1].logged, b.note(writes[n-1].Question).Answered))
 	}
 	for _, r := range tries {
-		if r.SpecHash == ts.SpecHash && r.Why == WhySpecSeemsWrong {
+		if r.SpecHash == ts.SpecHash && r.callsWrong() {
 			ts.calledWrong = append(ts.calledWrong, seat{r.Holder, r.Agent})
 		}
 	}
@@ -437,8 +436,8 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem, now ti
 				fix = fmt.Sprintf("Take it off the board with flyerbase desk close -problem %s -task %s, and add its parts one by one.", p.id, ts.Task)
 			}
 			return []Attention{{Reason: NeedsSplit, Detail: "Whoever was to write its tests finds it too big for one task" + last.note(), Fix: fix}}, true
-		case last.Why == WhyNeedsOtherTask && last.withheld(lastMerged(maps.Values(b.tasks))):
-			if b.othersLeft(ts.Task) { // the next merge brings this one back
+		case last.Why == WhyNeedsOtherTask && last.withheld(b.tree, now):
+			if b.othersLeft(ts.Task) { // a merge brings this one back
 				return nil, true
 			}
 			return []Attention{{Reason: NeedsOtherTask, Detail: "Whoever was to write its tests says that it needs another task first, and no other is left to merge" + last.note(),
@@ -461,7 +460,7 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem, now ti
 	}
 	had, back := map[string]int{}, map[string]bool{}
 	for _, r := range tries {
-		if had[r.SpecHash]++; r.Why == WhySpecSeemsWrong || had[r.SpecHash] >= p.maxAttempts {
+		if had[r.SpecHash]++; r.callsWrong() || had[r.SpecHash] >= p.maxAttempts {
 			back[r.SpecHash] = true
 		}
 	}

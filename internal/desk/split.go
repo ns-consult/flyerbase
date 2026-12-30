@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,6 +65,21 @@ func treeOf(tasks []dataapi.Doc) tree {
 // inParts says that an open task is made in parts, which may be done by now.
 func (t tree) inParts(id string) bool {
 	return len(t.parts[id]) > 0 && str(t.tasks[id].Data, "status") == "open"
+}
+
+// aName is a word that could be a task's name.
+var aName = regexp.MustCompile(`[a-z0-9]+(?:-[a-z0-9]+)*`)
+
+// named is the other task that a note about this one names first, or none. It passes
+// over an item that this is a part of and a task that comes after this one, since
+// neither can be done before it, and over a name that is a plain word too.
+func (t tree) named(note, id string) string {
+	for _, word := range aName.FindAllString(note, -1) {
+		if _, ok := t.tasks[word]; ok && strings.ContainsAny(word, "-0123456789") && !t.within(id, word) && !t.comesAfter(word, id) {
+			return word
+		}
+	}
+	return ""
 }
 
 // over says that nobody has anything left to do for a task: it is done or closed, or

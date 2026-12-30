@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: upheld }
+spec:
+  owner: problems
+  schema: { ref: schemas/upheld.schema.json, compatibility: backward }
+  storage:
+    collection: upheld
+    entityType: UpheldTests
+    indexes:
+      - [problem, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/upheld.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

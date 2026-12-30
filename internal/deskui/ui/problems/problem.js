@@ -541,6 +541,7 @@ function attemptRow(a, n, t) {
     el("div", {}, el("b", { text: n ? `Try ${n}: ${how}` : "No try: its agent was stopped or couldn't work" }), " ", el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat })),
     el("span", { class: "muted", text: [who(a), a.model, a.tokens ? tok(a.tokens) + " tokens" : "", at].filter(Boolean).join(" · ") }),
     stopped(a) ? a.note ? el("span", { text: a.note }) : null : a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : silent(a) ? el("span", { text: "The desk stopped hearing from it, so the task went back to the others." }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
+    upheldLine(a),
     // Which checks refused it: the desk tells whoever made the hand-in.
     (a.failed || []).map((f) => el("span", { text: `Didn't pass ${checkText[f.check] || f.check}${f.detail ? ": " + f.detail : ""}` })),
     changeId(a.patch) ? changeLink(a.patch, "", "try") : a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
@@ -622,6 +623,7 @@ function panel(s) {
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
     waitsToGoOut(t) && !inParts(t) && tools.has("desk_changes") ? el("div", {}, el("a", { class: "btn", href: "../demo/?" + new URLSearchParams({ problem: s.problem, task: t.task }), text: "See what it does now" })) : null,
     (t.attention || []).map((a) => a.reason === "fault-waiting" ? el("div", { class: "banner err" }, el("b", { text: reasonText[a.reason] + ". " }), named(withoutIds(a.detail)), el("div", {}, el("a", { href: lookHref(s, t), text: "Look at it on the release page" }))) : a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (agentsTurn(a) ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), asked(s, a) && t.split ? "An agent asks whether to make it in parts." : withoutIds(a.detail), a.fix && !(asked(s, a) && t.split) ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null, asked(s, a) ? el("div", {}, el("a", { href: "#q-" + a.note, text: "Go to the question" })) : null)),
+    upholdBox(t),
     refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down.", stillOpen(refused.patch)) : null,
     t.held && t.approved ? el("div", { class: "banner info" }, el("b", { text: "Approved, but it can't go out yet. " }), String(t.held)) : null,
     wantsNote(t),

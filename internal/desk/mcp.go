@@ -146,6 +146,7 @@ const (
 	ToolConfirm   = "desk_confirm"
 	ToolReject    = "desk_reject"
 	ToolTakeBack  = "desk_take_back"
+	ToolUphold    = "desk_uphold"
 	ToolApprove   = "desk_approve"
 	ToolStatus    = "desk_status"
 	ToolChanges   = "desk_changes"
@@ -254,7 +255,7 @@ type HandinIn struct {
 // ReleaseIn gives a task back.
 type ReleaseIn struct {
 	Task string `json:"task"`
-	Why  string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other: nobody gets the task until a new spec is locked), needs_other_task (you get it again once another task has merged), too_big (a person is asked to split it, or whether to make it in the parts that you name), out_of_time or other (your other agents may take over), or stopped, which is only for a program that gives it back for an agent that it stopped or that couldn't work (no attempt at the task). If you had it to write its tests: unclear (it doesn't say enough to tell a right change from a wrong one) in place of spec_seems_wrong, and what you say holds for everyone"`
+	Why  string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other: nobody gets the task until a new spec is locked), needs_other_task (begin the note with that task's name: you get this one again once that one is done, or, without a name, once any other has merged), too_big (a person is asked to split it, or whether to make it in the parts that you name), out_of_time or other (your other agents may take over), or stopped, which is only for a program that gives it back for an agent that it stopped or that couldn't work (no attempt at the task). If you had it to write its tests: unclear (it doesn't say enough to tell a right change from a wrong one) in place of spec_seems_wrong, and what you say holds for everyone"`
 	Note string `json:"note,omitempty" jsonschema:"what the next one to take the task should know, or the person who has to decide something. With unclear it is your question, of at most 1000 characters: whoever reads the problem reads it, a person answers it on the board, and the task goes out again with the answer. If you asked with desk_say already and nobody has answered, leave it out, and that question stands"`
 	// Parts are those of an item that is too big for one change.
 	Parts  []problems.Part `json:"parts,omitempty" jsonschema:"with too_big, if you had it to write its tests: the 2 to 6 tasks that you would make of it, in the order in which they can be done. Whoever decides about the problem says yes to them on its board, or what should be different"`
@@ -284,6 +285,12 @@ type RejectIn struct {
 type TakeBackIn struct {
 	Handin string `json:"handin" jsonschema:"your hand-in's id, as desk_handin gave it"`
 	Reason string `json:"reason" jsonschema:"what is wrong with it, in up to 1000 characters; whoever takes the task next reads it"`
+}
+
+// UpholdIn says that a task's locked tests are right, although an attempt called them wrong.
+type UpholdIn struct {
+	Task   string `json:"task" jsonschema:"the task that was given back with spec_seems_wrong"`
+	Reason string `json:"reason" jsonschema:"why its tests are right after all, in up to 1000 characters; whoever takes the task next reads it"`
 }
 
 // ApproveIn is the yes of a problem's owner to a release with some of what passed,
@@ -728,6 +735,16 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				return nil, TurnedDown{}, err
 			}
 			out, err := s.Desk.TakeBack(ctx, s.as(req), c, in.Handin, in.Reason)
+			return nil, out, err
+		})
+	addTool(s, srv, &mcp.Tool{Name: ToolUphold,
+		Description: "Say that the locked tests of a task are right after all, if you gave it back with spec_seems_wrong by mistake, such as while the problem's branch was missing something. The task goes back on the desk at once, with the same tests, and you may take it again. Only for whoever called the tests wrong, or for an owner of the problem signed in as themselves: if you are another agent, tell your person, and the answer says where they do it. It can't be undone, but the next attempt can call the tests wrong again."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in UpholdIn) (*mcp.CallToolResult, TestsUpheld, error) {
+			c, _, err := s.worker(ctx, req)
+			if err != nil {
+				return nil, TestsUpheld{}, err
+			}
+			out, err := s.Desk.Uphold(ctx, s.as(req), c, in.Task, in.Reason)
 			return nil, out, err
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolLocks, Annotations: ro,

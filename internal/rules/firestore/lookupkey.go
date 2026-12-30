@@ -378,7 +378,7 @@ func keyText(p LookupPart, params map[string]any, op Op, looks map[string]map[st
 		s, ok := params[p.Param].(string)
 		return s, ok
 	}
-	return part(p, params, op, looks)
+	return part(p, params, op, lookedUp{docs: looks})
 }
 
 func mapAt(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (map[string]any, bool) {

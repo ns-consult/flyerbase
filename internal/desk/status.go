@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -377,6 +376,8 @@ type Attempt struct {
 	// Question is the note on the board that asks what the task means, if the
 	// holder gave it back as unclear.
 	Question string `json:"question,omitempty"`
+	// Upheld is who said since that the tests are right, if it called them wrong.
+	Upheld *Upheld `json:"upheld,omitempty"`
 	// Tokens is what the attempt spent, by its holder's own count.
 	Tokens int64 `json:"tokens,omitempty"`
 	// Handin is the hand-in's document id and Patch its pull request.
@@ -601,9 +602,15 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	}
 	// How it went for those who made a task's change, and for those who wrote
 	// its tests.
+	ended := make([]Release, len(docs[1]))
+	for i, doc := range docs[1] {
+		ended[i] = releaseOf(doc)
+	}
+	if err := d.uphold(ctx, p.id, ended); err != nil {
+		return nil, nil, err
+	}
 	releases, writes := map[string][]Release{}, map[string][]Release{}
-	for _, doc := range docs[1] {
-		r := releaseOf(doc)
+	for _, r := range ended {
 		if len(r.Parts) > 0 && b.decided == nil {
 			if b.decided, err = d.decisions(ctx, p.id); err != nil {
 				return nil, nil, err
@@ -1232,7 +1239,7 @@ func attempts(rs []Release, hs []dataapi.Doc, verdicts map[string]verdict, c Cal
 	var out []Attempt
 	for _, r := range rs {
 		a := Attempt{Holder: r.Holder, Agent: r.Agent, Model: r.Model, Seat: seatOf(r.Holder, r.Agent), SpecHash: r.SpecHash,
-			Started: r.StartedAt, Ended: r.At, Outcome: r.Reason, Why: r.Why, Note: r.Note, Question: r.Question, Tokens: r.Tokens}
+			Started: r.StartedAt, Ended: r.At, Outcome: r.Reason, Why: r.Why, Note: r.Note, Question: r.Question, Upheld: r.Upheld, Tokens: r.Tokens}
 		if h, ok := byID[r.id]; ok {
 			delete(byID, r.id)
 			a.handIn(r.id, h, verdicts[r.id], c)
@@ -1347,17 +1354,17 @@ func (b *board) attention(ts TaskStatus, tries []Release, p problem, now time.Ti
 			continue
 		}
 		n, last = n+1, latest(last, r.logged)
-		if r.Why == WhySpecSeemsWrong {
+		if r.callsWrong() {
 			detail := "An attempt gave it back saying its spec seems wrong" + r.note()
 			out = append(out, Attention{Reason: NeedsSpecFix, Detail: detail, since: r.logged,
-				Fix: "Read its note, then draft and lock a fixed spec. The desk doesn't hand the task out until then."})
+				Fix: "Read its note, then draft and lock a fixed spec. The desk doesn't hand the task out until then. If the tests are right all the same, whoever gave it back takes that back, or an owner of the problem says so: flyerbase desk uphold -task " + ts.Task + " -why REASON"})
 		}
 	}
 	if a := b.notMeant[ts.SpecHash]; a != nil {
 		out = append(out, a.needsNewTests())
 	}
 	if len(out) == 0 && n < p.maxAttempts {
-		out = b.givenBack(ts, tries)
+		out = b.givenBack(ts, tries, now)
 	}
 	if n >= p.maxAttempts {
 		had := fmt.Sprintf("%d attempts", n)
@@ -1390,17 +1397,16 @@ func (r Release) note() string {
 // givenBack is what an open task needs from a person, when the desk keeps it
 // from whoever gave it back. Anyone else still gets it, but that person's
 // other agents don't, and often there is nobody else.
-func (b *board) givenBack(ts TaskStatus, tries []Release) []Attention {
-	merged := lastMerged(maps.Values(b.tasks))
+func (b *board) givenBack(ts TaskStatus, tries []Release, now time.Time) []Attention {
 	for _, r := range slices.Backward(tries) {
-		if r.SpecHash != ts.SpecHash || !r.withheld(merged) {
+		if r.SpecHash != ts.SpecHash || !r.withheld(b.tree, now) {
 			continue
 		}
 		if r.Why == WhyTooBig {
 			return []Attention{{Reason: NeedsSplit, Detail: "An attempt gave it back as too big" + r.note(),
 				Fix: "Split it into smaller tasks, or lock a spec that asks for less. Until then, the desk keeps it from whoever gave it back."}}
 		}
-		if !b.othersLeft(ts.Task) { // while one is left, its merge brings this one back
+		if !b.othersLeft(ts.Task) { // while one is left, a merge brings this one back
 			return []Attention{{Reason: NeedsOtherTask, Detail: "An attempt gave it back because it needs another task first, and no other is left to merge" + r.note(),
 				Fix: "Add the task it needs, or lock a spec that does without it."}}
 		}

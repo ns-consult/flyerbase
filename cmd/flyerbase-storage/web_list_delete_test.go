@@ -1026,7 +1026,7 @@ func TestWebListDeleteGuide(t *testing.T) {
 			}
 		}
 	}
-	if want := map[string]bool{"getMetadata": true, "list": true, "listAll": true, "deleteObject": true, "uploadBytes": true}; !maps.Equal(works, want) {
+	if want := map[string]bool{"getMetadata": true, "list": true, "listAll": true, "deleteObject": true, "uploadBytes": false}; !maps.Equal(works, want) {
 		t.Errorf("the storage guide's table of the SDK's calls says what works: %v, want %v", works, want)
 	}
 }

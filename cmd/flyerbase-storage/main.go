@@ -163,7 +163,7 @@ func run() error {
 	if len(sdkBuckets) > 0 {
 		api.FirebaseBuckets = sdkBuckets
 		pages.Methods = append(pages.Methods, "PATCH") // so that a page can read why it is refused
-		pages.Headers = append(pages.Headers, "Range", "X-Firebase-Storage-Version", "X-Firebase-GMPID", "X-Goog-Upload-Protocol")
+		pages.Headers = append(pages.Headers, "Range", "X-Firebase-Storage-Version", "X-Firebase-GMPID")
 	}
 	srv := &http.Server{Addr: *addr, Handler: pages.Handler(telemetry.WithMetrics(api.Handler())), ReadHeaderTimeout: 5 * time.Second}
 	slog.InfoContext(ctx, "listening", "addr", *addr, "bucket", *s3Bucket)
