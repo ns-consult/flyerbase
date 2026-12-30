@@ -215,7 +215,7 @@ func TestWhoAdmits(t *testing.T) {
 	}
 
 	w.write(olivia, update("problems/p1", map[string]any{"holdMembers": false}))
-	if _, err := w.admit(seenOf(is.Waiting...)...); err == nil || !strings.Contains(err.Error(), "its file doesn't set holdMembers") {
+	if _, err := w.admit(seenOf(is.Waiting...)...); err == nil || !strings.Contains(err.Error(), "doesn't wait for your yes") {
 		t.Fatalf("where nothing waits: %v", err)
 	}
 	if n := len(w.docs("admissions", "p1")); n != 1 {
