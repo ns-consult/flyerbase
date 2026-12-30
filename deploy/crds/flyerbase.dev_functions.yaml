@@ -65,6 +65,12 @@ spec:
                 items:
                   type: string
                 type: array
+              cloudIdentity:
+                description: |-
+                  CloudIdentity lets the function reach the cloud's metadata server, which
+                  gives it credentials of the cloud identity that its service account has
+                  there (on GKE, Workload Identity). An operator allows it for the cluster.
+                type: boolean
               delivery:
                 description: Delivery tunes the dispatcher for this function.
                 properties:

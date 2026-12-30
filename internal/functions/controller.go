@@ -37,6 +37,9 @@ const (
 	ProjectLabel  = "flyerbase.dev/project"
 	EnvLabel      = "flyerbase.dev/env"
 	FunctionLabel = "flyerbase.dev/function"
+	// CloudIdentityLabel is on the pods of functions with spec.cloudIdentity.
+	// The Environment controller's network policy goes by it.
+	CloudIdentityLabel = "flyerbase.dev/cloud-identity"
 	// RuntimeLabel names the RuntimeClass that the namespace's functions
 	// and builds run in, such as gvisor. The Environment controller sets it
 	// on clusters that several teams share.
@@ -370,7 +373,11 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, im
 		// a default of its own.
 		podSpec["timeoutSeconds"], podSpec["responseStartTimeoutSeconds"] = timeout, timeout
 	}
-	tmplMeta := map[string]any{"labels": map[string]any{FunctionLabel: fn.Name}}
+	labels := map[string]any{FunctionLabel: fn.Name}
+	if fn.Spec.CloudIdentity {
+		labels[CloudIdentityLabel] = "true"
+	}
+	tmplMeta := map[string]any{"labels": labels}
 	if len(annotations) > 0 {
 		tmplMeta["annotations"] = annotations
 	}

@@ -45,6 +45,7 @@ func main() {
 	from := flag.String("network-from", strings.Join(network.From, ","), "namespaces whose pods may connect to every environment")
 	functionsTo := flag.String("network-functions-to", strings.Join(network.FunctionsTo, ","), "namespaces that functions may connect to")
 	notInternet := flag.String("network-not-internet", strings.Join(network.NotInternet, ","), "address ranges that functions may not reach: the cluster's pods, services and nodes")
+	metadata := flag.String("network-metadata-server", "", "IP:PORT list of the cloud's metadata server, for functions with spec.cloudIdentity; only where it gives pods the credentials of their own service account, not the node's")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -52,6 +53,11 @@ func main() {
 	log := ctrl.Log.WithName("flyerbase-environments")
 
 	network.From, network.FunctionsTo, network.NotInternet = split(*from), split(*functionsTo), split(*notInternet)
+	var err error
+	if network.MetadataServer, err = environments.ParseMetadataServer(*metadata); err != nil {
+		log.Error(err, "-network-metadata-server")
+		os.Exit(2)
+	}
 	if err := environments.Validate(limits); err != nil {
 		log.Error(err, "limits")
 		os.Exit(2)

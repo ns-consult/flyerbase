@@ -48,6 +48,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - Several composite indexes serve a query together, as in Firestore, and
   `flyerbase indexes check` says which of an app's queries the declared ones don't serve
   ([docs/data-api.md](docs/data-api.md#queries)).
+- `flyerbase indexes list` and `wait` show whether each composite index is ready, so that
+  a pipeline can wait for it. A changed index file takes effect without a restart, and what
+  is taken out of the file is dropped from the database
+  ([docs/data-api.md](docs/data-api.md#queries)).
 - An environment on your own domains over HTTPS, set up from the chart's values
   ([docs/edge.md](docs/edge.md#your-own-domains)).
 - `timeout` of a `Function`: up to 10 minutes for an event or a request
@@ -57,10 +61,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([docs/auth-api.md](docs/auth-api.md#which-provider-somebody-came-through)).
 - `flyerbase providers` keeps one SAML or OIDC provider per customer in a Keycloak realm
   as a file says ([docs/auth-api.md](docs/auth-api.md#a-provider-for-each-customer)).
-- `flyerbase indexes list` and `wait` show whether each composite index is ready, so that
-  a pipeline can wait for it, and a changed index file takes effect without a restart. What is taken out of the file is
-  dropped from the database
-  ([docs/data-api.md](docs/data-api.md#queries)).
+- `cloudIdentity` of a `Function`: the cloud's credentials for its own service account,
+  where the operator allows it ([docs/functions.md](docs/functions.md#a-cloud-identity)).
 
 ### Fixed
 
