@@ -307,6 +307,9 @@ type RegisterOptions struct {
 	// TimeCreated is the object's original creation time, RFC 3339, kept
 	// in the event data.
 	TimeCreated string `json:"timeCreated,omitempty"`
+	// dryRun checks everything and changes nothing: Registered says then
+	// that the object would be.
+	dryRun bool
 }
 
 // Register makes an object that was copied into the store directly (by
@@ -366,6 +369,10 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 	obj := Object{Bucket: bucket, Name: name, Size: info.Size, ContentType: ctype, MD5Hash: info.MD5Hash,
 		Revision: dec.Revision, Generation: info.Generation}
 	if info.Generation != "" {
+		return obj, nil
+	}
+	if opts.dryRun {
+		obj.Registered = true
 		return obj, nil
 	}
 	ev, err := a.newObjectEvent(ctx, p, event.ObjectFinalized, bucket, name, dec.Revision)
@@ -794,7 +801,8 @@ func Status(err error) int {
 type ImportOptions struct {
 	// NoEvent registers without events, as RegisterOptions.NoEvent.
 	NoEvent bool
-	// DryRun reports what would be registered and changes nothing.
+	// DryRun reports what would be registered, and what would fail, and
+	// changes nothing.
 	DryRun bool
 	// StartAfter resumes after this object name.
 	StartAfter string
@@ -883,13 +891,7 @@ func (a *API) importOne(ctx context.Context, p caller.Principal, reg Registry, b
 	if info.Generation != "" {
 		return ImportResult{Name: name, Outcome: "known"}
 	}
-	if opts.DryRun {
-		if _, err := a.check(bucket, name); err != nil {
-			return ImportResult{Name: name, Outcome: "failed", Error: err.Error()}
-		}
-		return ImportResult{Name: name, Outcome: "would_register"}
-	}
-	ro := RegisterOptions{NoEvent: opts.NoEvent}
+	ro := RegisterOptions{NoEvent: opts.NoEvent, dryRun: opts.DryRun}
 	if !info.Modified.IsZero() {
 		ro.TimeCreated = info.Modified.Format(time.RFC3339Nano)
 	}
@@ -899,6 +901,9 @@ func (a *API) importOne(ctx context.Context, p caller.Principal, reg Registry, b
 	}
 	if !obj.Registered {
 		return ImportResult{Name: name, Outcome: "known"}
+	}
+	if opts.DryRun {
+		return ImportResult{Name: name, Outcome: "would_register"}
 	}
 	return ImportResult{Name: name, Outcome: "registered"}
 }
