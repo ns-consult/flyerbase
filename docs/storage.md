@@ -357,6 +357,8 @@ Firebase's rules give names to parts of a path, as in `match /tenants/{tenantId}
 flyerbase-storage -paths '/tenants/{tenantId}/members/{memberId}/{file},/public/{rest=**}'
 ```
 
+With the env chart the paths are the list `storage.paths`.
+
 For every question about a file, the rules find the parts in `context.params`:
 
 ```cedar

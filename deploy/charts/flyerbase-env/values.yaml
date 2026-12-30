@@ -69,6 +69,11 @@ auth:
   # (docs/erasure.md). Needs archive.erasure.enabled.
   selfErasure: false
 
+# Addresses of pages that may call the APIs of this environment from another
+# host, such as https://app.example.com: the Data, Realtime and Storage APIs, and
+# the Auth API with auth.deploy (docs/data-api.md#pages-at-another-address).
+corsOrigins: []
+
 # OTLP/HTTP endpoint for traces, such as an OpenTelemetry Collector
 # (deploy/observability). Empty creates spans but exports nothing.
 otlpEndpoint: ""
@@ -221,6 +226,9 @@ storage:
   # Top-level folders whose second segment is the owner's uid, so rules see
   # resource.owner. Empty means the service default, users.
   ownerFolders: []
+  # Paths that name parts of a file's path for the rules, such as
+  # /tenants/{tenantId}/{rest=**} (docs/storage.md#names-for-the-parts-of-a-path).
+  paths: []
 
 config:
   # The Config API (docs/config.md): flagd plus flyerbase-config, which feeds
