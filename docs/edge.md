@@ -171,7 +171,9 @@ kustomize component `deploy/gateway/firebase` adds a second provider to
 from Google). Envoy accepts a token that either provider verifies. Set the
 project id in the component, and run the Data API and realtime with
 `-firebase-project` to match, since they verify the token again (see
-[Auth API](auth-api.md#calling-services-with-firebase-id-tokens)).
+[Auth API](auth-api.md#calling-services-with-firebase-id-tokens)). Envoy doesn't look at
+the tenant of Google's Identity Platform. The services do, with
+[`-firebase-tenants`](auth-api.md#people-in-a-tenant).
 
 ### Why services verify again
 
