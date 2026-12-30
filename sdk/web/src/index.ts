@@ -31,6 +31,8 @@ export { Bytes, GeoPoint, Timestamp, type TypeMap } from "./types.js";
 /** Turns data and its type map (from a document event, say) into the value classes; ref makes a reference from its path. */
 export { decodeData } from "./types.js";
 
+export { refreshToken, type RefreshSession, type RefreshTokenOptions } from "./refresh-token.js";
+
 export {
   indexedDBCache,
   memoryCache,
@@ -64,7 +66,7 @@ export interface FlyerbaseOptions {
    * /v1/listen to the gateway.
    */
   realtimeUrl?: string;
-  /** The caller's bearer token, or a function that returns a fresh one. */
+  /** The caller's bearer token, or a function that returns a fresh one, such as refreshToken() gives. */
   token?: TokenSource;
   /** fetch to use; defaults to the global one. */
   fetch?: typeof fetch;
@@ -106,6 +108,30 @@ export interface GetOptions {
   /** A strong read never answers from the cache: if the server can't be reached, it fails. */
   consistency?: Consistency;
   source?: Source;
+}
+
+/** Task payload and optional scheduling for Flyerbase.enqueue(). */
+export interface TaskOptions {
+  /** Task payload as JSON (required; null is valid). */
+  data: unknown;
+  /** Optional task id for deduplication; reusing an id makes retries safe. */
+  id?: string;
+  /** Schedule the task to run at this time (at most 30 days ahead; cannot be combined with delaySeconds). */
+  at?: Date;
+  /** Delay the task by this many whole seconds (0 to 30 days; cannot be combined with at). */
+  delaySeconds?: number;
+}
+
+/** Answer returned by Flyerbase.enqueue(). */
+export interface TaskResult {
+  /** Task id (the caller's id or the one assigned by the API). */
+  id: string;
+  /** Scheduled time as a Date, or undefined when the API does not return one. */
+  at: Date | undefined;
+  /** True when a task with the same id already existed in the queue. */
+  duplicate: boolean;
+  /** True when a duplicate task is still pending execution. */
+  pending: boolean;
 }
 
 function retryAfter(res: Response): number | undefined {
@@ -573,11 +599,11 @@ export class Flyerbase {
 
   private async sendOrQueue(w: PendingWrite & { ifVersion?: number }): Promise<{ done: Promise<WriteResult> }> {
     w = { ...w, key: w.key ?? newKey() };
-    if ((await this.pendingWrites()).length > 0) return this.enqueue(w);
+    if ((await this.pendingWrites()).length > 0) return this.enqueueWrite(w);
     try {
       return { done: Promise.resolve(await this.writeNow(w)) };
     } catch (e) {
-      if (unreachable(e) || outcomeUnknown(e)) return this.enqueue(w);
+      if (unreachable(e) || outcomeUnknown(e)) return this.enqueueWrite(w);
       throw e;
     }
   }
@@ -589,7 +615,7 @@ export class Flyerbase {
   }
 
   /** Queues w and applies it to the cache; done settles when it is sent. */
-  private async enqueue(w: PendingWrite & { ifVersion?: number }): Promise<{ done: Promise<WriteResult> }> {
+  private async enqueueWrite(w: PendingWrite & { ifVersion?: number }): Promise<{ done: Promise<WriteResult> }> {
     const queued = await this.cached(async (c) => {
       const cur = await c.getDoc(w.path);
       let ifVersion: number | "previous" | undefined = w.ifVersion;
@@ -762,6 +788,70 @@ export class Flyerbase {
       },
       name,
     );
+  }
+
+  /**
+   * Enqueues a task on a task queue at {url}/v1/queues/{queue}/tasks, using
+   * this client's token and fetch. Sent once; never queued offline or retried
+   * automatically. Supplying an id makes retries by the app safe.
+   */
+  async enqueue(queue: string, task: TaskOptions): Promise<TaskResult> {
+    if (typeof queue !== "string" || queue === "" || queue === "." || queue === "..") {
+      throw new Error("enqueue: queue name must be a non-empty name other than . or ..");
+    }
+    if (!task || typeof task !== "object" || !("data" in task) || task.data === undefined) {
+      throw new Error("enqueue: task.data is required");
+    }
+    const hasAt = task.at !== undefined;
+    const hasDelay = task.delaySeconds !== undefined;
+    if (hasAt && hasDelay) {
+      throw new Error("enqueue: specify at or delaySeconds, not both");
+    }
+    const maxDelaySeconds = 30 * 24 * 60 * 60;
+    const body: Record<string, unknown> = { data: task.data };
+    if (task.id !== undefined) {
+      body.id = task.id;
+    }
+    if (hasAt) {
+      if (!(task.at instanceof Date) || Number.isNaN(task.at.getTime())) {
+        throw new Error("enqueue: at must be a valid Date");
+      }
+      if (task.at.getTime() - Date.now() > maxDelaySeconds * 1000) {
+        throw new Error("enqueue: at cannot be more than 30 days ahead");
+      }
+      body.scheduleTime = task.at.toISOString();
+    }
+    if (hasDelay) {
+      if (typeof task.delaySeconds !== "number" || !Number.isInteger(task.delaySeconds) || task.delaySeconds < 0 || task.delaySeconds > maxDelaySeconds) {
+        throw new Error("enqueue: delaySeconds must be a whole number from 0 to 2592000");
+      }
+      body.scheduleDelaySeconds = task.delaySeconds;
+    }
+    const res = await this.request<{ id?: unknown; at?: unknown; duplicate?: unknown; pending?: unknown }>(
+      "POST",
+      `/v1/queues/${encodeURIComponent(queue)}/tasks`,
+      body,
+    );
+    if (!res || typeof res !== "object" || typeof res.id !== "string" || res.id === "") {
+      throw new Error("enqueue: response did not include a task id");
+    }
+    let at: Date | undefined;
+    if (res.at !== undefined && res.at !== null) {
+      if (typeof res.at !== "string") {
+        throw new Error("enqueue: response contained an invalid schedule time");
+      }
+      const parsed = new Date(res.at);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new Error("enqueue: response contained an invalid schedule time");
+      }
+      at = parsed;
+    }
+    return {
+      id: res.id,
+      at,
+      duplicate: Boolean(res.duplicate),
+      pending: Boolean(res.pending),
+    };
   }
 
   /** @internal */

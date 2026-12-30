@@ -109,6 +109,18 @@ func run() error {
 		Config:   cfg,
 		Accounts: auth.NewAccountLimiter(*accountRate),
 	}
+	if cfg.Passwords != nil {
+		if svc.Passwords, err = auth.NewPasswords(cfg.Passwords); err != nil {
+			return err
+		}
+	}
+	if cfg.EmailLinks != nil {
+		if svc.EmailLinks, err = auth.NewEmailLinks(ctx, dir, *cfg.EmailLinks, *replicas); err != nil {
+			return err
+		}
+		// The mails that people were promised, once no more requests come.
+		defer svc.EmailLinks.Close(grace)
+	}
 	if *functionRevisions {
 		rc, err := rest.InClusterConfig()
 		if err != nil {

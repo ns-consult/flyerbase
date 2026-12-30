@@ -50,6 +50,9 @@ auth:
   replicas: 0
   # docs/auth-api.md#config as JSON: upstreams, agents, workloads, hooks.
   config: ""
+  # Secret whose keys the config can name as files in /secrets, such as a
+  # Keycloak client's secret or a mail server's password.
+  filesSecret: ""
   # Base URL agents exchange tokens at. Empty means the issuer.
   url: ""
   # Tokens one account may get in a minute from each Auth API replica, by

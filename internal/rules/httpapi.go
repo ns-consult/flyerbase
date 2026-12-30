@@ -7,6 +7,7 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -61,6 +62,8 @@ func Handler(e *Engine) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
+		req.Subject.restoreDoubles()
+		restoreDoubles(req.Context)
 		p, err := e.Plan(r.Context(), req)
 		if err != nil {
 			fail(w, err)
@@ -90,7 +93,7 @@ type authzenRequest struct {
 }
 
 func (a authzenRequest) toRequest() Request {
-	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities}
+	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities}.restoreDoubles()
 }
 
 type authzenResponse struct {
@@ -119,7 +122,7 @@ const maxBody = 1 << 20
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
-	if err := dec.Decode(v); err != nil {
+	if err := event.Decode(dec, v); err != nil {
 		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
 		return false
 	}

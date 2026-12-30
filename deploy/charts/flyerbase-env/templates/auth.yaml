@@ -80,7 +80,7 @@ spec:
           resources:
             {{- toYaml .Values.resources | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
-          {{- if or .Values.auth.keysSecret .Values.auth.config }}
+          {{- if or .Values.auth.keysSecret .Values.auth.config .Values.auth.filesSecret }}
           volumeMounts:
             {{- if .Values.auth.keysSecret }}
             - name: keys
@@ -92,8 +92,13 @@ spec:
               mountPath: /config
               readOnly: true
             {{- end }}
+            {{- if .Values.auth.filesSecret }}
+            - name: files
+              mountPath: /secrets
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if or .Values.auth.keysSecret .Values.auth.config }}
+      {{- if or .Values.auth.keysSecret .Values.auth.config .Values.auth.filesSecret }}
       volumes:
         {{- if .Values.auth.keysSecret }}
         - name: keys
@@ -104,6 +109,11 @@ spec:
         - name: config
           configMap:
             name: {{ .Release.Name }}-auth
+        {{- end }}
+        {{- if .Values.auth.filesSecret }}
+        - name: files
+          secret:
+            secretName: {{ .Values.auth.filesSecret }}
         {{- end }}
       {{- end }}
 {{- end }}

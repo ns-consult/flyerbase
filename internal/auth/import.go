@@ -33,6 +33,8 @@ type ImportUser struct {
 	// Accounts are the ways they signed in before, for a Realm.
 	Accounts  []ProviderAccount
 	CreatedAt time.Time
+	// Password is their Firebase password hash, for a Realm with Passwords.
+	Password *passwordHash
 	// Anonymous is true for a user with no email and no provider.
 	Anonymous bool
 }
@@ -50,12 +52,14 @@ type ImportReport struct {
 	// Access is whose access changes, of the users who are here already, in
 	// the order of the import.
 	Access []AccessChange `json:"access"`
-	// PasswordHashesSkipped counts users whose password hash was left out:
-	// Flyerbase has no email and password sign-in.
+	// PasswordHashesSkipped counts users whose password hash was left out.
+	// Only a realm can take them (Realm.Passwords).
 	PasswordHashesSkipped int `json:"passwordHashesSkipped"`
 	// ProvidersSkipped counts provider links with no OIDC issuer to link
 	// (phone, password, facebook.com and so on), by provider id.
 	ProvidersSkipped map[string]int `json:"providersSkipped"`
+	// PasswordHashesUnusable is whose hash no realm could use, by the reason.
+	PasswordHashesUnusable map[string][]string `json:"passwordHashesUnusable,omitempty"`
 	// Realm says how they get into the realm that signs them in from now on,
 	// if the import is told of one (Realm.Link).
 	Realm *RealmReport `json:"realm,omitempty"`
@@ -126,6 +130,7 @@ func ParseFirebaseExport(r io.Reader, project string) ([]ImportUser, *ImportRepo
 			Disabled         bool   `json:"disabled"`
 			CreatedAt        string `json:"createdAt"`
 			PasswordHash     string `json:"passwordHash"`
+			Salt             string `json:"salt"`
 			CustomAttributes string `json:"customAttributes"`
 			ProviderUserInfo []struct {
 				ProviderID string `json:"providerId"`
@@ -152,6 +157,14 @@ func ParseFirebaseExport(r io.Reader, project string) ([]ImportUser, *ImportRepo
 		}
 		if fu.PasswordHash != "" {
 			rep.PasswordHashesSkipped++
+			if h, err := exportedHash(fu.Salt, fu.PasswordHash); err != nil {
+				if rep.PasswordHashesUnusable == nil {
+					rep.PasswordHashesUnusable = map[string][]string{}
+				}
+				rep.PasswordHashesUnusable[err.Error()] = append(rep.PasswordHashesUnusable[err.Error()], fu.LocalID)
+			} else {
+				u.Password = &h
+			}
 		}
 		if fu.CustomAttributes != "" {
 			var attrs map[string]any

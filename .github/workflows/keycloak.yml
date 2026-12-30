@@ -1,0 +1,46 @@
+name: Keycloak
+
+# Signs people in with passwords, and moves Firebase's password hashes, against
+# a real Keycloak: the version that deploy/identity runs (docs/auth-api.md#email-and-password).
+
+on:
+  pull_request:
+    paths:
+      - internal/auth/**
+      - deploy/identity/keycloak.yaml
+      - .github/workflows/keycloak.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  passwords:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Start Keycloak
+        run: |
+          IMAGE=$(sed -n 's/^ *image: \(quay.io\/keycloak\/keycloak:.*\)$/\1/p' deploy/identity/keycloak.yaml)
+          docker run -d --name keycloak -p 127.0.0.1:18080:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin "$IMAGE" start-dev
+          for _ in $(seq 60); do
+            curl -sf -o /dev/null http://127.0.0.1:18080/realms/master && exit 0
+            sleep 2
+          done
+          docker logs keycloak; exit 1
+      - name: Test
+        env:
+          FLYERBASE_TEST_KEYCLOAK: http://127.0.0.1:18080
+        shell: bash # for pipefail
+        run: go test ./internal/auth -run Keycloak -v 2>&1 | grep -v '^{' | tee out.txt
+      - name: None of them was skipped
+        run: |
+          grep -q '^--- PASS: TestKeycloak' out.txt
+          if grep '^--- SKIP' out.txt; then exit 1; fi
+      - if: failure()
+        run: docker logs --tail 100 keycloak

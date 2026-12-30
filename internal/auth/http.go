@@ -32,11 +32,19 @@ const (
 //	GET  /.well-known/jwks.json
 //	POST /v1/accounts:signInAnonymously
 //	POST /v1/accounts:link          Authorization: Bearer <Flyerbase token>, {"idToken": "..."}
+//	POST /v1/accounts:lookup        Authorization: Bearer <admin workload token>: find people by id or address
 //	POST /v1/token                  OAuth token endpoint (form encoded), see docs/auth-api.md
 //	DELETE /v1/users/me             Authorization: Bearer <Flyerbase token>: ask to erase the caller
 //	GET /v1/users/me/agents         the same: where the caller's own agents are signed in
 //	DELETE /v1/users/me/agents/{id} the same: end one of those, or with ?client= a client's
 //	POST /v1/introspect             Authorization: Bearer <workload token>: whether a token is still good
+//	POST /v1/accounts:mintToken     Authorization: Bearer <workload token>, a MintRequest: a user's token
+//	POST /v1/accounts:signInWithPassword  an address and a password (passwords.go)
+//	POST /v1/accounts:changePassword      Authorization: Bearer <Flyerbase token>: a new password of the caller's
+//	POST /v1/accounts:setPassword         Authorization: Bearer <admin workload token>: a user's new password
+//	POST /v1/accounts:sendSignInLink      an address and a return URL: mail a sign-in link (links.go)
+//	POST /v1/accounts:createSignInLink    Authorization: Bearer <workload token>: a link to deliver oneself
+//	POST /v1/accounts:signInWithEmailLink an address and the link's code
 //	POST /v1/revoke                 a client agent's refresh token: end the sign-in it is of
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -49,6 +57,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/accounts:link", s.link)
 	mux.HandleFunc("POST /v1/token", s.token)
 	mux.HandleFunc("POST /v1/accounts:setClaims", s.setClaims)
+	mux.HandleFunc("POST /v1/accounts:lookup", s.lookup)
 	mux.HandleFunc("POST /v1/accounts:setDisabled", s.setDisabled)
 	mux.HandleFunc("POST /v1/accounts:signOut", s.signOut)
 	mux.HandleFunc("DELETE /v1/users/me", s.deleteMe)
@@ -57,6 +66,13 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/users/me/agents/{id}", s.endMyAgents)
 	mux.HandleFunc("POST /v1/revoke", s.revoke)
 	mux.HandleFunc("POST /v1/introspect", s.introspect)
+	mux.HandleFunc("POST /v1/accounts:mintToken", s.mintToken)
+	mux.HandleFunc("POST /v1/accounts:signInWithPassword", s.signInWithPassword)
+	mux.HandleFunc("POST /v1/accounts:changePassword", s.changePassword)
+	mux.HandleFunc("POST /v1/accounts:setPassword", s.setPasswordOf)
+	mux.HandleFunc("POST /v1/accounts:sendSignInLink", s.sendSignInLink)
+	mux.HandleFunc("POST /v1/accounts:createSignInLink", s.createSignInLink)
+	mux.HandleFunc("POST /v1/accounts:signInWithEmailLink", s.signInWithEmailLink)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "auth")
@@ -75,7 +91,7 @@ func (s *Service) discovery(w http.ResponseWriter, _ *http.Request) {
 		"subject_types_supported":               []string{"public"},
 		"response_types_supported":              []string{"id_token"},
 		"claims_supported": []string{"sub", "kind", "anonymous", "roles", "obo", "obo_roles",
-			"agent_revision", "scope", "auth_time", "hops", "act", "sid", "claims"},
+			"agent_revision", "scope", "auth_time", "hops", "act", "sid", "minted_by", "claims"},
 	})
 }
 
@@ -127,6 +143,10 @@ func (s *Service) deleteMe(w http.ResponseWriter, r *http.Request) {
 	}
 	if caller.Kind != KindUser || caller.Subject == "" || caller.OnBehalfOf != "" || caller.Actor != nil {
 		s.write(w, nil, ErrForbidden)
+		return
+	}
+	if err := caller.errByServer(); err != nil {
+		s.write(w, nil, err)
 		return
 	}
 	// Erasure can't be undone: ask for a fresh sign-in, as Firebase does,
@@ -346,6 +366,18 @@ func (s *Service) write(w http.ResponseWriter, t *Token, err error) {
 		status, code = http.StatusConflict, "credential_already_in_use"
 	case errors.Is(err, ErrUIDInUse):
 		status, code = http.StatusConflict, "uid_already_in_use"
+	case errors.Is(err, ErrPasswordRefused):
+		status, code = http.StatusBadRequest, "weak_password"
+	case errors.Is(err, ErrLinkInvalid):
+		status, code = http.StatusBadRequest, "link_invalid"
+	case errors.Is(err, ErrLinkExpired):
+		status, code = http.StatusBadRequest, "link_expired"
+	case errors.Is(err, ErrLinkUsed):
+		status, code = http.StatusBadRequest, "link_used"
+	case errors.Is(err, ErrUnlinked):
+		status, code = http.StatusForbidden, "credential_unlinked"
+	case errors.Is(err, ErrNotOffered):
+		status, code = http.StatusNotFound, "not_offered"
 	case errors.Is(err, ErrHookDenied), errors.Is(err, ErrForbidden):
 		status, code = http.StatusForbidden, "access_denied"
 	}

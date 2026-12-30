@@ -52,6 +52,7 @@ flags of list, get, put and delete:
   -recursive        get: save everything in a folder, or with / in the bucket.
                     What is here already with the same content is skipped, so
                     run it again to get what is missing
+  -new              put: only if no file has the name
   -type TYPE        put: the file's type, such as image/png (default: what the
                     ending of <name> stands for, or else that of <file>)
 
@@ -103,6 +104,7 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 	authURL := fs.String("auth-url", os.Getenv("FLYERBASE_AUTH_URL"), "Auth API")
 	typ := fs.String("type", "", "type of the uploaded file")
 	fs.BoolVar(&files.overwrite, "overwrite", false, "save in place of a file that is there")
+	fs.BoolVar(&files.onlyNew, "new", false, "only if no file has the name")
 	fs.BoolVar(&files.recursive, "recursive", false, "save all files of a folder")
 	var pos []string
 	for {

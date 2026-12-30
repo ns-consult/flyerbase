@@ -216,7 +216,7 @@ func (a *API) Get(ctx context.Context, p Principal, docPath string, minVersion u
 	if !found {
 		return Doc{}, ErrNotFound
 	}
-	if err := a.authorize(ctx, p, "get", docPath, d.Data, nil); err != nil {
+	if err := a.authorize(withDocTypes(ctx, d.Types, nil), p, "get", docPath, d.Data, nil); err != nil {
 		return Doc{}, err
 	}
 	return Doc{Path: docPath, Data: d.Data, Version: a.apiVersion(docPath, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime, Types: d.Types}, nil
@@ -519,9 +519,9 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 			next = maps.Clone(next)
 		}
 		masked := op.kind == event.DocumentUpdated || op.kind == opMerge
-		results, doubles = applyTransforms(next, func(segs []string) string {
+		results, doubles = applyTypedTransforms(next, func(segs []string) string {
 			return typeBefore(segs, masked, oldTypes, op.types, op.mask)
-		}, op.transforms, now)
+		}, op.types, op.transforms, now)
 	}
 	var types map[string]string
 	if next != nil {
@@ -549,6 +549,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		if err := checkTypes(next, types); err != nil {
 			return prepared{}, err
 		}
+		next = roundDoubles(next, types)
 	} else if len(op.types) > 0 {
 		return prepared{}, fmt.Errorf("%w: a %s takes no types", ErrBadInput, action)
 	}
@@ -599,11 +600,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		}
 	}
 	if op.dry {
-		return prepared{path: docPath, next: fsNext}, nil
+		return prepared{path: docPath, next: rules.WithDoubles(fsNext, types)}, nil
 	}
 	var dec rules.Decision
 	if action != "erase" { // Erase checked the caller; the rules have no say
-		if dec, err = a.decideDoc(ctx, p, action, docPath, subjectDoc, fsOld, fsNext, rctx); err != nil {
+		if dec, err = a.decideDoc(withDocTypes(ctx, oldTypes, types), p, action, docPath, subjectDoc, fsOld, fsNext, rctx); err != nil {
 			return prepared{}, err
 		}
 	}
@@ -705,7 +706,7 @@ func (a *API) mayList(ctx context.Context, p Principal, docs []projection.Doc, r
 	may := make([]bool, len(docs))
 	if a.Firestore != nil {
 		for i, d := range docs {
-			err := a.authorize(ctx, p, "list", d.Path, d.Data, rctx)
+			err := a.authorize(withDocTypes(ctx, d.Types, nil), p, "list", d.Path, d.Data, rctx)
 			if err != nil && !errors.Is(err, ErrDenied) {
 				return nil, err
 			}

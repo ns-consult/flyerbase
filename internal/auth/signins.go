@@ -321,7 +321,7 @@ func (s *Service) self(r *http.Request) (*Claims, error) {
 	if c.Kind != KindUser || c.Subject == "" || c.OnBehalfOf != "" || c.Actor != nil {
 		return nil, fmt.Errorf("%w: only a person's own token shows or removes their agents", ErrForbidden)
 	}
-	return c, nil
+	return c, c.errByServer()
 }
 
 // myAgents answers GET /v1/users/me/agents.

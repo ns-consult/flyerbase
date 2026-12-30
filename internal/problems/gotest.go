@@ -73,15 +73,36 @@ func (t *tail) String() string {
 	return begins + lastBytes(strings.Join(t.lines[after:], ""), keepBytes/2)
 }
 
-// why is the line that says why the program crashed, or "" if it doesn't say that it did.
+// why is the line that says why the program crashed, or "" if it doesn't say that it did. For
+// a map that two goroutines used at once it also says where, up to three calls deep.
 func (t *tail) why() string {
 	i := max(0, slices.IndexFunc(t.crash, func(s string) bool { return strings.HasPrefix(s, "fatal error: ") }))
 	if i >= len(t.crash) {
 		return ""
 	}
 	s := strings.TrimSpace(t.crash[i])
-	return s[:min(len(s), keepBytes/16)]
+	s = s[:min(len(s), keepBytes/16)]
+	if !strings.HasPrefix(s, "fatal error: concurrent ") {
+		return s
+	}
+	// Two goroutines had one map. The runtime prints first where the one was that noticed.
+	var at []string
+	for _, line := range t.crash[i+1:] {
+		if m := frame.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[1], "/usr/local/go/") && len(at) < 3 {
+			at = append(at, m[1][:min(len(m[1]), keepBytes/32)])
+		}
+		if len(at) > 0 && strings.TrimSpace(line) == "" {
+			break
+		}
+	}
+	if len(at) == 0 {
+		return s
+	}
+	return s + " at " + strings.Join(at, ", called from ")
 }
+
+// frame is the line of a goroutine's trace that says in which file it was.
+var frame = regexp.MustCompile(`^\t(/\S+\.go:\d+)`)
 
 // lastBytes cuts s to its last n bytes, if it has more.
 func lastBytes(s string, n int) string {

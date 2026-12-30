@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -85,7 +84,7 @@ func (a *API) storedResult(ctx context.Context, l *commitlog.Log, path string, s
 	var results []any
 	if len(ts) > 0 {
 		var dd event.DocumentData
-		_ = json.Unmarshal(ev.Data, &dd)
+		_ = event.Unmarshal(ev.Data, &dd)
 		results = make([]any, len(ts))
 		for i, t := range ts {
 			results[i], _ = lookupPath(dd.New, fieldSegs(t.Field))

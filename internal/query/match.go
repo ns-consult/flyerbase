@@ -1,11 +1,10 @@
 package query
 
 import (
-	stdcmp "cmp"
-	"encoding/json"
-	"math"
 	"slices"
 	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/event"
 )
 
 // Document is a document as Match and Compare read it.
@@ -40,7 +39,7 @@ func Match(q Query, d Document) bool {
 		}
 	}
 	for _, f := range q.Where {
-		if !matchFilter(f, d) {
+		if !matchFilter(q, f, d) {
 			return false
 		}
 	}
@@ -67,12 +66,12 @@ func Lookup(data map[string]any, field string) (any, bool) {
 	return cur, true
 }
 
-func matchFilter(f Filter, d Document) bool {
+func matchFilter(q Query, f Filter, d Document) bool {
 	switch {
 	case f.Or != nil:
-		return slices.ContainsFunc(f.Or, func(g Filter) bool { return matchFilter(g, d) })
+		return slices.ContainsFunc(f.Or, func(g Filter) bool { return matchFilter(q, g, d) })
 	case f.And != nil:
-		return !slices.ContainsFunc(f.And, func(g Filter) bool { return !matchFilter(g, d) })
+		return !slices.ContainsFunc(f.And, func(g Filter) bool { return !matchFilter(q, g, d) })
 	}
 	var v any = strings.Trim(d.Path, "/")
 	ok := true
@@ -89,7 +88,12 @@ func matchFilter(f Filter, d Document) bool {
 		if !ok || valueRank(v) != valueRank(f.Value) || isNaN(v) || isNaN(f.Value) {
 			return false
 		}
-		c := compareScalar(v, f.Value)
+		var c int
+		if f.Field == DocumentID {
+			c = q.ComparePaths(v.(string), f.Value.(string))
+		} else {
+			c = compareScalar(v, f.Value)
+		}
 		switch f.Op {
 		case OpLt:
 			return c < 0
@@ -158,23 +162,6 @@ func valueRank(v any) int {
 	return r
 }
 
-func number(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, true
-	case float32:
-		return float64(n), true
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case json.Number:
-		f, err := n.Float64()
-		return f, err == nil
-	}
-	return math.NaN(), false
-}
-
 // compareScalar orders two values of the same rank (null, boolean, number
 // or string). NaN equals itself and comes before every other number; strings
 // compare by bytes, which is code point order.
@@ -194,9 +181,8 @@ func compareScalar(a, b any) int {
 	case nil:
 		return 0
 	}
-	fa, _ := number(a)
-	fb, _ := number(b)
-	return stdcmp.Compare(fa, fb)
+	c, _ := event.CompareNumbers(a, b)
+	return c
 }
 
 // jsonEqual is jsonb equality: numbers compare by value, objects by keys.
@@ -256,7 +242,7 @@ func Compare(q Query, a, b Document) (c int, ok bool) {
 			return sign(c), true
 		}
 	}
-	c = strings.Compare(a.Path, b.Path)
+	c = q.ComparePaths(a.Path, b.Path)
 	if q.PathDesc() {
 		c = -c
 	}

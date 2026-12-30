@@ -102,7 +102,9 @@ copies it missed still go:
 |---|---|---|
 | `AGENTS` (sessions, model usage) | 30 days | Sessions on a user's behalf are also erased. Swarm budgets count in a key-value store, so they don't depend on it. |
 | `DLQ` | 14 days | Counted from the first failure. [Sending an event again](functions.md#dead-letters) makes no copy of it, and `flyerbase functions forget` overwrites it at once. |
+| `AUTHLINKS` ([email links](auth-api.md#email-links)) | A day after the link's end | Has the address, until the link is used. |
 | `MESSAGES` (sends, receipts) | 7 days | |
+| `TOPICS` (messages published to [topics](functions.md#topics)) | 7 days | |
 
 The commit log, `AUTH`, `STORAGE` and the messaging registry are scrubbed
 by the job instead. The erasure ledger keeps only `completed` records
@@ -294,7 +296,9 @@ whose issuer is the realm. It signs in with client credentials as
 `clientID` (default `flyerbase-erasure`), whose secret comes from the
 Secret named by `clientSecret` (key `client-secret`). Create that client
 in the realm as confidential, with a service account and only the
-`realm-management` role `manage-users`. If Keycloak fails, the links are
+`realm-management` role `manage-users`, and with the client scope
+`kc-admin-api`: since version 26.8.2 Keycloak refuses other clients' tokens
+with 401. If Keycloak fails, the links are
 left in place and the next attempt tries again. `completed.upstreamUsers`
 counts the users deleted. Without an issuer, `completed` lists the
 Keycloak user as a residual.

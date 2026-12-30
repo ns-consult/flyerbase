@@ -1033,7 +1033,8 @@ func TestListFilesPastManyHidden(t *testing.T) {
 }
 
 // TestListFilesAsksAsForADownload: about each file the rules get the questions that a download of it asks them,
-// for a person and for an agent that acts for one, and a no to either of them keeps the file out.
+// with context.listing true for a listing and false for a download, for a person and for an agent that acts for
+// one, and a no to either of them keeps the file out.
 func TestListFilesAsksAsForADownload(t *testing.T) {
 	w := newListFilesWorld(t)
 	in, uid, agent := "users/"+listFilesWord(), listFilesWord(), listFilesWord()
@@ -1041,8 +1042,23 @@ func TestListFilesAsksAsForADownload(t *testing.T) {
 	files := w.put(names...)
 	var mu sync.Mutex
 	var asked map[string][]string // by the file's name
-	no := map[string]string{}     // whom the rules keep a file from, by its name
+	var wantListing bool
+	no := map[string]string{} // whom the rules keep a file from, by its name
 	w.api.Rules = listFilesDecides(func(r rules.Request) (bool, error) {
+		mu.Lock()
+		want := wantListing
+		mu.Unlock()
+		gotListing, ok := r.Context["listing"].(bool)
+		if !ok || gotListing != want {
+			t.Errorf("about %s: context.listing = %#v, want %v", r.Resource.ID, r.Context["listing"], want)
+		}
+		if len(r.Context) > 0 {
+			r.Context = maps.Clone(r.Context)
+			delete(r.Context, "listing")
+			if len(r.Context) == 0 {
+				r.Context = nil
+			}
+		}
 		b, err := json.Marshal(r)
 		mu.Lock()
 		defer mu.Unlock()
@@ -1056,6 +1072,7 @@ func TestListFilesAsksAsForADownload(t *testing.T) {
 		{Sub: agent, Kind: "agent", AgentRev: "7", ActOnBehalf: uid, OboRoles: []string{"editor"}, Hops: 1, Scope: "storage"},
 	} {
 		asked = map[string][]string{}
+		wantListing = false
 		b, _ := json.Marshal(who)
 		for _, n := range names {
 			h := http.Header{caller.PayloadHeader: {base64.RawURLEncoding.EncodeToString(b)}}
@@ -1064,6 +1081,7 @@ func TestListFilesAsksAsForADownload(t *testing.T) {
 			}
 		}
 		downloads := asked
+		wantListing = true
 		for _, size := range []int{100, 1} {
 			asked = map[string][]string{}
 			if got := listFilesNames(w.pages(who, in, size, nil)); len(got) != 5 {

@@ -3,9 +3,12 @@ package firestore
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
 // Options tune a translation.
@@ -102,6 +105,10 @@ type entityType struct {
 	lookups map[string]bool
 	// Fields whose size() the rules read, from __sizes__.
 	sizes map[string]bool
+	// Fields whose toSet().size() the rules read, from __distinct__.
+	distinct map[string]bool
+	// Fields that the rules count in a document that get() finds.
+	counted map[string]bool
 	// Values the type's policies read, by name.
 	values map[string]bool
 }
@@ -113,6 +120,9 @@ type lookup struct {
 	// After is a getAfter() or existsAfter() target: the document as it
 	// will be once the request's writes are done.
 	After bool
+	// Fields whose size() and toSet().size() the rules read, from
+	// context.counts.
+	sizes, distinct map[string]bool
 }
 
 type translator struct {
@@ -141,6 +151,13 @@ type translator struct {
 	cur          *entityType
 	depth        int
 	untranslated int
+	usesMatches  bool
+	usesDiff     bool
+	// intoDoc tells whether the value that is translated looks into resource
+	// (resource.data or resource.id), however deep inside it.
+	intoDoc bool
+	// line is that of the allow statement that is translated.
+	line int
 }
 
 type bail struct{ msg string }
@@ -168,18 +185,11 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 	if len(t.rules) == 0 {
 		return nil, fmt.Errorf("no allow statements for cloud.firestore found")
 	}
-	// Types: one per match template, plus catch-alls for recursive ones. A
-	// recursive wildcard before the end (collection group rules) types the
-	// documents it matches with zero segments.
+	// Types: one per match template, including leading and trailing recursive
+	// wildcards so a rule such as /{path=**}/items/{item} covers every depth.
 	for _, r := range t.rules {
-		var tm Template
-		for i, s := range r.tmpl {
-			if !s.Recursive || i == len(r.tmpl)-1 {
-				tm = append(tm, s)
-			}
-		}
-		if len(tm) > 0 {
-			t.typeFor(tm)
+		if len(r.tmpl) > 0 {
+			t.typeFor(r.tmpl)
 		}
 	}
 
@@ -189,7 +199,12 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 		static[k] = v
 	}
 	t.infer = true
-	t.emitAll()
+	for known := 0; known < len(t.types); {
+		// A document that get() finds can be of a new type, whose fields the
+		// rules before it haven't seen.
+		known = len(t.types)
+		t.emitAll()
+	}
 	for _, et := range t.types {
 		et.Fields.settle()
 	}
@@ -206,6 +221,21 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 	for name := range t.token.Fields {
 		if !mentions(policies, attr("principal.token", name)) && !mentions(policies, has("principal.token", name)) {
 			delete(t.token.Fields, name)
+		}
+	}
+	// So do the fields of a document that get() finds if the rules only count
+	// them: a list with values of several types is no error then.
+	code := withoutComments(policies)
+	for _, et := range t.types {
+		uncounted := code
+		for name := range et.counted {
+			for _, rec := range []string{sizesAttr, distinctAttr} {
+				uncounted = strings.ReplaceAll(uncounted, attr(rec, name), rec)
+				uncounted = strings.ReplaceAll(uncounted, has(rec, name), rec)
+			}
+			if !mentions(uncounted, attr("", name)) && !mentions(uncounted, has("", name)) {
+				delete(et.Fields.Fields, name)
+			}
 		}
 	}
 
@@ -308,7 +338,7 @@ func (t *translator) typeFor(tmpl Template) *entityType {
 	for i := 2; t.types[name] != nil || reservedType[name]; i++ {
 		name = fmt.Sprintf("%s%d", typeName(tmpl), i)
 	}
-	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}, sizes: map[string]bool{}, values: map[string]bool{}}
+	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}, sizes: map[string]bool{}, distinct: map[string]bool{}, counted: map[string]bool{}, values: map[string]bool{}}
 	t.types[name] = et
 	t.byKey[tmpl.key()] = et
 	return et
@@ -362,12 +392,20 @@ func (t *translator) emitAll() string {
 			continue
 		}
 		before := t.untranslated
-		t.listing = acts["list"]
+		t.listing, t.line = acts["list"], a.Line
 		emitted, covered := 0, 0
 		for _, et := range t.sortedTypes() {
 			cs, ok := covers(r.tmpl, et.Tmpl)
+			needMatch := false
+			if ok && len(cs) > 0 && r.tmpl.recursives() > 1 {
+				// The constraints are of one way to split the path; there can be more.
+				cs, ok = nil, false
+			}
 			if !ok {
-				continue
+				if !overlaps(r.tmpl, et.Tmpl) {
+					continue
+				}
+				needMatch = true
 			}
 			covered++
 			t.cur = et
@@ -376,6 +414,10 @@ func (t *translator) emitAll() string {
 				cond = t.cond(a.Cond, &env{sc: r.sc}, false)
 			}
 			var guards []string
+			if needMatch {
+				t.usesMatches = true
+				guards = append(guards, "context has matches", "context.matches.contains("+cedarString(r.tmpl.key())+")")
+			}
 			for _, c := range cs {
 				t.params[c.Var] = true
 				p := attr("context.params", c.Var)
@@ -573,17 +615,43 @@ func (t *translator) atom(e Expr, en *env, neg bool) (out string) {
 	return whole(v, neg)
 }
 
+// resourceThere is true when the stored document is there. A list only
+// ever sees documents that are there, so a list does not ask __keys__:
+// query filters match stored documents, which have no such field.
+const resourceThere = `(action == Action::"list" || resource has __keys__)`
+
 // whole is a boolean value with its guards, negated if neg. A value with
 // its own negated form (neg) carries its guards inside both forms.
+// Looking into a missing resource is an error, so both sides are a no.
 func whole(v *val, neg bool) string {
+	var out string
 	if neg && v.neg != "" {
-		return paren(v.neg)
+		out = paren(v.neg)
+	} else {
+		body := v.cedar
+		if neg {
+			body = "!" + paren(body)
+		}
+		out = paren(and(append(append([]string{}, v.guards...), body)...))
 	}
-	body := v.cedar
-	if neg {
-		body = "!" + paren(body)
+	if v.needsDoc {
+		out = paren(and(resourceThere, out))
 	}
-	return paren(and(append(append([]string{}, v.guards...), body)...))
+	return out
+}
+
+// withNeeds marks v as looking into resource when any of xs does.
+func withNeeds(v *val, xs ...*val) *val {
+	if v == nil {
+		return v
+	}
+	for _, x := range xs {
+		if x != nil && x.needsDoc {
+			v.needsDoc = true
+			return v
+		}
+	}
+	return v
 }
 
 // boolPair is a boolean whose negation is not its plain opposite, as when
@@ -611,6 +679,7 @@ const (
 	kNS
 	kSize
 	kChoice
+	kSplit
 )
 
 // val is a translated value. A kExpr carries Cedar text, its type and the
@@ -635,6 +704,12 @@ type val struct {
 	authUID  bool
 	docField *LookupPart
 	claim    string
+	// inLook is the name of a top-level field of the document that look finds.
+	inLook string
+	// distinct marks a list that toSet() made a set.
+	distinct bool
+	// count is the size() of a kSize as a number, if there is one.
+	count *val
 	// deep is a field or claim below the top level, for values.
 	deep *LookupPart
 	str  *string
@@ -662,6 +737,29 @@ type val struct {
 	// keySet marks a keys() result: keys are unique and sorted, so set
 	// equality is list equality.
 	keySet bool
+	// lookField is a field of a get() document, for matches(), trim() and the
+	// numbers that the enforcement point works out.
+	lookField *LookupPart
+	// num is a number in the rules file, an int64 or a rules.Double.
+	num any
+	// calc is how the enforcement point works a number out, if it isn't a
+	// document field, a claim or num.
+	calc []CalcStep
+	// split is what split() of a text gives, as the step that reads a whole
+	// number from one part.
+	split *CalcStep
+	// form is Cedar text for a number that a map's get() reads.
+	form *numberForm
+	// trimmed is a trim() result, whose size() and matches() the
+	// enforcement point works out.
+	trimmed bool
+	formSrc *LookupPart
+	// trimSize is trim().size(), a Long the enforcement point counts.
+	trimSize bool
+	// needsDoc is set when the value looks into resource: resource.data,
+	// resource.id, or a field of them. A missing document makes that an
+	// error, so the condition is a no even under !.
+	needsDoc bool
 }
 
 func (v *val) describe() string {
@@ -688,6 +786,8 @@ func (v *val) describe() string {
 		return "size()"
 	case kChoice:
 		return "a conditional value"
+	case kSplit:
+		return "a part of split()"
 	}
 	return v.cedar
 }
@@ -716,6 +816,33 @@ func (v *val) source() *LookupPart {
 		return &LookupPart{Lit: *v.str}
 	}
 	return nil
+}
+
+// formSource is the text matches() and trim() read: a path part, a
+// document field, a get() field, a claim or request.auth.uid. A trim()
+// result keeps the same source; ranges and joined texts are refused.
+func (v *val) formSource() *LookupPart {
+	if v.trimmed && v.formSrc != nil {
+		p := *v.formSrc
+		p.Sub = append([]string{}, p.Sub...)
+		return &p
+	}
+	return v.textSource()
+}
+
+// textSource is where the enforcement point finds v: a path part, a document's
+// field, one of a get() document, a claim or request.auth.uid. It is nil for
+// anything else.
+func (v *val) textSource() *LookupPart {
+	if v.computed || v.recursive {
+		return nil
+	}
+	if v.lookField != nil {
+		p := *v.lookField
+		p.Sub = append([]string{}, p.Sub...)
+		return &p
+	}
+	return v.source()
 }
 
 // plain refuses values from context.values where something other than a
@@ -854,8 +981,9 @@ func (t *translator) value(vi ValueInfo) *val {
 		}
 	}
 	for _, p := range vi.Parts {
-		fmt.Fprintf(&key, "%q|%s|%s|%s|%s|%s|%q/", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Sub)
+		fmt.Fprintf(&key, "%q|%s|%s|%s|%s|%s|%s|%t|%q/", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Lookup, p.After, p.Sub)
 	}
+	fmt.Fprintf(&key, "%s|%t|%s", vi.Pat, vi.Trim, calcKey(vi.Calc))
 	d, ok := t.values[key.String()]
 	if !ok {
 		vi.Name = fmt.Sprintf("v%d", len(t.valued))
@@ -864,8 +992,27 @@ func (t *translator) value(vi ValueInfo) *val {
 		t.valued = append(t.valued, d)
 	}
 	t.cur.values[d.Name] = true
-	v := expr("context.values."+d.Name, tString(), []string{"context has values", "context.values has " + d.Name})
-	v.computed = true
+	typ := tString()
+	switch d.Kind {
+	case "match":
+		typ = tBool()
+	case "trimSize":
+		typ = tLong()
+	case "calc":
+		typ = tNumber()
+	case "date":
+		typ = tDatetime()
+	case "duration":
+		typ = tDuration()
+	}
+	v := expr("context.values."+d.Name, typ, []string{"context has values", "context.values has " + d.Name})
+	v.computed, v.calc = d.Calc == nil, d.Calc
+	if d.Kind == "trim" {
+		v.trimmed = true
+	}
+	if d.Kind == "trimSize" {
+		v.trimSize = true
+	}
 	return v
 }
 
@@ -891,7 +1038,27 @@ outer:
 	return out
 }
 
+// val translates an expression to a value, and marks it if working it out
+// looks into resource. A condition inside it asks for the document itself, so
+// that `c ? resource.data.a : null` stays a value where c is false.
 func (t *translator) val(e Expr, en *env) *val {
+	outside := t.intoDoc
+	t.intoDoc = false
+	v := t.valOf(e, en)
+	switch x := e.(type) {
+	case *Ternary:
+		t.intoDoc = false
+	case *Unary:
+		t.intoDoc = t.intoDoc && x.Op != "!"
+	case *Binary:
+		t.intoDoc = t.intoDoc && x.Op != "&&" && x.Op != "||"
+	}
+	v.needsDoc = v.needsDoc || t.intoDoc
+	t.intoDoc = t.intoDoc || outside
+	return v
+}
+
+func (t *translator) valOf(e Expr, en *env) *val {
 	switch x := e.(type) {
 	case *Lit:
 		switch v := x.Value.(type) {
@@ -899,12 +1066,9 @@ func (t *translator) val(e Expr, en *env) *val {
 			s := v
 			return &val{k: kExpr, cedar: cedarString(v), t: tString(), str: &s}
 		case int64:
-			return expr(strconv.FormatInt(v, 10), tLong())
+			return numLit(v)
 		case float64:
-			if v == float64(int64(v)) {
-				return expr(strconv.FormatInt(int64(v), 10), tLong())
-			}
-			fail("Cedar has no floating point numbers (%v)", v)
+			return numLit(rules.Double(v))
 		case bool:
 			return expr(strconv.FormatBool(v), tBool())
 		case nil:
@@ -926,6 +1090,12 @@ func (t *translator) val(e Expr, en *env) *val {
 				elem = v.t
 			} else if !unify(v.t, elem, t.infer) {
 				fail("list mixes %s and %s", elem, v.t)
+			}
+			if v.t.numeric() {
+				elem = tNumber()
+				f := formOf(v)
+				parts, guards = append(parts, f.parts), appendGuards(guards, f.guards...)
+				continue
 			}
 			parts = append(parts, v.cedar)
 			guards = appendGuards(guards, v.guards...)
@@ -955,6 +1125,9 @@ func (t *translator) val(e Expr, en *env) *val {
 		return t.member(t.val(x.X, en), x.Name)
 	case *Index:
 		i := t.val(x.Index, en)
+		if n, ok := i.num.(int64); ok {
+			return t.splitPart(t.val(x.X, en), n)
+		}
 		if i.str == nil {
 			fail("index with a computed key")
 		}
@@ -973,6 +1146,15 @@ func (t *translator) val(e Expr, en *env) *val {
 				d = "-" + d
 			}
 			return &val{k: kExpr, cedar: `duration("` + d + `")`, t: tDuration(), durLit: d}
+		}
+		switch n := v.num.(type) {
+		case int64:
+			return numLit(-n)
+		case rules.Double:
+			return numLit(-n)
+		}
+		if v.t.Kind != "Long" {
+			return t.calculate("neg", v)
 		}
 		return expr("-"+paren(v.cedar), tLong(), v.guards)
 	case *Binary:
@@ -1086,6 +1268,7 @@ func (t *translator) ident(x *Ident, en *env) *val {
 func (t *translator) docRoot(which string) *val {
 	switch which {
 	case "resource":
+		t.intoDoc = true
 		return &val{k: kExpr, cedar: "resource", t: t.cur.Fields, docRoot: which,
 			keys: "resource.__keys__", keysGuards: []string{"resource has __keys__"}}
 	case "next":
@@ -1139,18 +1322,19 @@ func (t *translator) member(x *val, name string) *val {
 			t.params["__id__"] = true
 			v := expr("context.params.__id__", tString(), []string{"context has params", "context.params has __id__"})
 			v.param = "__id__"
+			t.intoDoc = t.intoDoc || x.k == kResource
 			return v
 		}
 		fail("resource.%s is not translated", name)
 	case kGet:
 		if name == "data" && x.look.After {
 			c := "context.after." + x.look.Name
-			return &val{k: kExpr, cedar: c + ".data", t: x.look.Type.Fields, docRoot: "lookup",
+			return &val{k: kExpr, cedar: c + ".data", t: x.look.Type.Fields, docRoot: "lookup", look: x.look,
 				guards: []string{"context has after", "context.after has " + x.look.Name, c + " has data"}}
 		}
 		if name == "data" {
 			c := "context.lookups." + x.look.Name
-			return &val{k: kExpr, cedar: c, t: x.look.Type.Fields, docRoot: "lookup",
+			return &val{k: kExpr, cedar: c, t: x.look.Type.Fields, docRoot: "lookup", look: x.look,
 				guards: []string{"context has lookups", "context.lookups has " + x.look.Name}}
 		}
 		fail("get().%s is not translated", name)
@@ -1192,6 +1376,15 @@ func (t *translator) member(x *val, name string) *val {
 			}
 			v.docField = &LookupPart{Field: name, Doc: doc}
 		}
+		if x.lookField != nil {
+			d := *x.lookField
+			d.Sub = append(append([]string{}, x.lookField.Sub...), name)
+			v.lookField = &d
+			v.look = x.look
+		} else if x.docRoot == "lookup" && x.look != nil {
+			v.lookField = &LookupPart{Lookup: x.look.Name, Field: name, After: x.look.After}
+			v.look, v.inLook = x.look, name
+		}
 		return v
 	}
 	fail("%s.%s is not translated", x.describe(), name)
@@ -1199,6 +1392,10 @@ func (t *translator) member(x *val, name string) *val {
 }
 
 func (t *translator) compare(x, y *val, op string) *val {
+	return withNeeds(t.compareValue(x, y, op), x, y)
+}
+
+func (t *translator) compareValue(x, y *val, op string) *val {
 	if x.computed || y.computed {
 		o := y
 		if y.computed {
@@ -1212,6 +1409,9 @@ func (t *translator) compare(x, y *val, op string) *val {
 		}
 		if (x.joined || y.joined) && o.recursive {
 			fail("a joined text compared with the =** wildcard %s, which is a path", o.param)
+		}
+		if (x.trimmed || y.trimmed || x.trimSize || y.trimSize) && !x.joined && !y.joined {
+			return t.compareForm(x, y, op)
 		}
 	}
 	if x.k == kChoice || y.k == kChoice {
@@ -1245,6 +1445,13 @@ func (t *translator) compare(x, y *val, op string) *val {
 			return boolPair(nonNull, isNull)
 		}
 	}
+	if y.k == kNull && x.calc != nil && x.t.Kind != "Long" {
+		// What is worked out is never null, and nothing if that fails.
+		if op == "==" {
+			return boolPair("false", and(x.guards...))
+		}
+		return boolPair(and(x.guards...), "false")
+	}
 	if y.k == kNull {
 		var present string
 		var guards []string
@@ -1253,8 +1460,16 @@ func (t *translator) compare(x, y *val, op string) *val {
 			present = "false"
 		case x.k == kAuth:
 			present = "principal is User"
-		case x.k == kResource || x.docRoot == "resource":
-			present = `!(action == Action::"create")`
+		case x.k == kResource:
+			// On get of a missing document and on create, resource is null.
+			present = resourceThere
+		case x.docRoot == "resource":
+			// resource.data is a map when the document is there, never null.
+			// When it is missing, looking into resource is an error.
+			if op == "==" {
+				return boolPair("false", resourceThere)
+			}
+			return boolPair(resourceThere, "false")
 		case x.k == kReqResource || x.docRoot == "next":
 			present = "resource has __next__"
 		case x.k == kGet:
@@ -1283,7 +1498,22 @@ func (t *translator) compare(x, y *val, op string) *val {
 	if (x.t.Kind == "Set" && (!x.keySet || !y.keySet)) || x.t.Kind == "Record" {
 		fail("comparing whole lists or maps")
 	}
-	v := expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
+	var v *val
+	if fractional(x, y) {
+		v = compareNumbers(x, y, op)
+	} else {
+		v = expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
+	}
+	for _, p := range [][2]*val{{x, y}, {y, x}} {
+		if c, o := p[0], p[1]; isClaim(c) && !isClaim(o) && (o.docField == nil && o.deep == nil) {
+			if fractional(x, y) {
+				return t.compareClaim(c, o, compareNumbers(x, y, "=="), compareNumbers(x, y, "!="), op)
+			}
+			eq := expr("("+x.cedar+" == "+y.cedar+")", tBool(), x.guards, y.guards)
+			ne := expr("("+x.cedar+" != "+y.cedar+")", tBool(), x.guards, y.guards)
+			return t.compareClaim(c, o, eq, ne, op)
+		}
+	}
 	if (x.str != nil) != (y.str != nil) {
 		// A field or claim and a text: a null one is no text, so != holds
 		// for it, where a missing one fails.
@@ -1324,6 +1554,28 @@ func (t *translator) compare(x, y *val, op string) *val {
 	return boolPair(ne, eq)
 }
 
+// compareForm compares a trim() text or trim().size() with the other side.
+// A missing or non-text source leaves the value out, so both == and !=
+// (and both sides of an order) say no.
+func (t *translator) compareForm(x, y *val, op string) *val {
+	if x.k != kExpr || y.k != kExpr {
+		fail("comparing %s with %s", x.describe(), y.describe())
+	}
+	t.unifyPair(x, y)
+	if fractional(x, y) {
+		return compareNumbers(x, y, op)
+	}
+	g := and(append(append([]string{}, x.guards...), y.guards...)...)
+	pos := and(g, "("+x.cedar+" "+op+" "+y.cedar+")")
+	flip := map[string]string{"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
+	negOp, ok := flip[op]
+	if !ok {
+		fail("comparing trim() with %s", op)
+	}
+	neg := and(g, "("+x.cedar+" "+negOp+" "+y.cedar+")")
+	return boolPair(pos, neg)
+}
+
 // jsonOf asks the enforcement point to encode a top-level document field
 // or a top-level claim (context.values), so that its type and null can be
 // told: false for anything else.
@@ -1355,6 +1607,12 @@ func fieldPart(v *val) (LookupPart, bool) {
 
 // mentions tells whether text holds s as a whole name: principal.token.team
 // is not in principal.token.teamWord.
+// withoutComments is Cedar text without the lines that hold the rules file's
+// own words.
+func withoutComments(text string) string {
+	return strings.Join(slices.DeleteFunc(strings.Split(text, "\n"), func(l string) bool { return strings.HasPrefix(l, "//") }), "\n")
+}
+
 func mentions(text, s string) bool {
 	for i := 0; ; {
 		j := strings.Index(text[i:], s)
@@ -1417,7 +1675,7 @@ func (t *translator) unifyPair(x, y *val) {
 		}
 		return
 	}
-	if x.t.String() != y.t.String() {
+	if x.t.String() != y.t.String() && (!x.t.numeric() || !y.t.numeric()) {
 		fail("comparing %s with %s", x.t, y.t)
 	}
 }
@@ -1427,6 +1685,21 @@ func (t *translator) sizeCmp(x, y *val, op string) *val {
 	if y.k == kSize {
 		x, y = y, x
 		op = flip[op]
+	}
+	if x.count != nil && (y.k == kSize || !emptiness(y, op)) {
+		x = x.count
+		if y.count != nil {
+			y = y.count
+		}
+		if y.k != kSize {
+			if op == "==" || op == "!=" {
+				return t.compare(x, y, op)
+			}
+			return t.order(x, y, op)
+		}
+	}
+	if x.k != kSize {
+		fail("size() compared with a size() that Cedar cannot count")
 	}
 	n, err := strconv.ParseInt(y.cedar, 10, 64)
 	if err != nil || y.t.Kind != "Long" {
@@ -1443,9 +1716,20 @@ func (t *translator) sizeCmp(x, y *val, op string) *val {
 	return nil
 }
 
+// emptiness tells whether size() op n only asks if there is anything.
+func emptiness(n *val, op string) bool {
+	if n.k != kExpr {
+		return false
+	}
+	return n.cedar == "0" && op != "<" && op != ">=" || n.cedar == "1" && (op == "<" || op == ">=")
+}
+
 func (t *translator) order(x, y *val, op string) *val {
 	if x.k == kSize || y.k == kSize {
 		return t.sizeCmp(x, y, op)
+	}
+	if x.trimSize || y.trimSize {
+		return t.compareForm(x, y, op)
 	}
 	if x.k != kExpr || y.k != kExpr {
 		fail("ordering %s and %s", x.describe(), y.describe())
@@ -1455,6 +1739,9 @@ func (t *translator) order(x, y *val, op string) *val {
 		unify(x.t, tLong(), true)
 	}
 	t.unifyPair(x, y)
+	if fractional(x, y) {
+		return compareNumbers(x, y, op)
+	}
 	switch x.t.Kind {
 	case "Long", "datetime", "duration":
 	case "":
@@ -1473,6 +1760,9 @@ func (t *translator) in(x, y *val) *val {
 		return expr(y.keys+".contains("+x.cedar+")", tBool(), y.guards, y.keysGuards)
 	}
 	if y.t.Kind == "Record" && x.str != nil {
+		if m := t.member(y, *x.str); isClaim(m) {
+			return expr(paren(t.hasClaim(m)), tBool(), y.guards)
+		}
 		y.t.field(*x.str)
 		return expr(has(y.cedar, *x.str), tBool(), y.guards)
 	}
@@ -1482,14 +1772,25 @@ func (t *translator) in(x, y *val) *val {
 	if !unify(y.t, tSet(nil), t.infer) {
 		fail("in needs a list, got %s", y.t)
 	}
+	if t.infer && x.t.Kind == "" && y.t.Elem.numeric() {
+		unify(x.t, y.t.Elem, true)
+	}
 	if !unify(y.t.Elem, x.t, t.infer) && !unify(x.t, y.t.Elem, t.infer) {
 		fail("%s in a list of %s", x.t, y.t.Elem)
 	}
-	return expr(y.cedar+".contains("+x.cedar+")", tBool(), x.guards, y.guards)
+	v := expr(y.cedar+".contains("+x.cedar+")", tBool(), x.guards, y.guards)
+	if x.t.numeric() {
+		f := formOf(x)
+		v = expr(y.cedar+".contains("+f.parts+")", tBool(), f.guards, y.guards)
+	}
+	if isClaim(x) && !isClaim(y) {
+		return t.claimInList(x, y, v)
+	}
+	return v
 }
 
 var typeNames = map[string]func() *Type{
-	"string": tString, "int": tLong, "number": tLong, "bool": tBool,
+	"string": tString, "int": tNumber, "float": tNumber, "number": tNumber, "bool": tBool,
 	"timestamp": tDatetime, "duration": tDuration,
 	"list": func() *Type { return tSet(nil) }, "map": tRecord,
 }
@@ -1504,6 +1805,13 @@ func (t *translator) is(x *val, name string) *val {
 	}
 	plain("is", x)
 	want := mk()
+	if isClaim(x) {
+		unify(x.t, want, t.infer)
+		return t.claimIsType(x, name, want)
+	}
+	if want.Kind == "Number" {
+		return t.isNumeric(x, name)
+	}
 	if x.presence != "" {
 		// The enforcement point drops values that don't fit the schema, so
 		// a field of the declared type is present exactly when it is that type.
@@ -1524,6 +1832,9 @@ func (t *translator) arith(x, y *val, op string) *val {
 		fail("arithmetic on %s", x.describe())
 	}
 	plain("arithmetic", x, y)
+	if op == "+" && x.t.Kind == "duration" && y.t.Kind == "datetime" {
+		x, y = y, x
+	}
 	if x.t.Kind == "datetime" {
 		switch {
 		case y.t.Kind == "duration" && op == "+":
@@ -1534,6 +1845,9 @@ func (t *translator) arith(x, y *val, op string) *val {
 				d = "-" + d
 			}
 			return expr(x.cedar+`.offset(duration("`+d+`"))`, tDatetime(), x.guards, y.guards)
+		case y.t.Kind == "duration" && op == "-" && y.calc != nil:
+			y = t.computed("duration", "neg", y)
+			return expr(x.cedar+".offset("+y.cedar+")", tDatetime(), x.guards, y.guards)
 		case y.t.Kind == "datetime" && op == "-":
 			return expr(x.cedar+".durationSince("+y.cedar+")", tDuration(), x.guards, y.guards)
 		}
@@ -1545,7 +1859,12 @@ func (t *translator) arith(x, y *val, op string) *val {
 	if !unify(x.t, tLong(), t.infer) || !unify(y.t, tLong(), t.infer) {
 		fail("arithmetic on %s and %s", x.t, y.t)
 	}
-	return expr("("+x.cedar+" "+op+" "+y.cedar+")", tLong(), x.guards, y.guards)
+	if x.t.Kind != "Long" || y.t.Kind != "Long" {
+		return t.calculate(op, x, y)
+	}
+	v := expr("("+x.cedar+" "+op+" "+y.cedar+")", tLong(), x.guards, y.guards)
+	v.calc = steps(op, x, y)
+	return v
 }
 
 func (t *translator) path(p *PathLit, en *env) *val {
@@ -1600,7 +1919,7 @@ func (t *translator) lookupFor(parts []LookupPart, after bool) *lookup {
 	// The most specific non-recursive template that fits.
 	var best *entityType
 	for _, et := range t.sortedTypes() {
-		if et.Tmpl.recursive() || len(et.Tmpl) != len(parts) {
+		if et.Tmpl.hasRecursive() || len(et.Tmpl) != len(parts) {
 			continue
 		}
 		ok := true
@@ -1628,7 +1947,7 @@ func (t *translator) lookupFor(parts []LookupPart, after bool) *lookup {
 		}
 		best = t.typeFor(tmpl)
 	}
-	l := &lookup{Name: fmt.Sprintf("r%d", len(t.looked)), Type: best, Parts: parts, After: after}
+	l := &lookup{Name: fmt.Sprintf("r%d", len(t.looked)), Type: best, Parts: parts, After: after, sizes: map[string]bool{}, distinct: map[string]bool{}}
 	if after {
 		l.Name = fmt.Sprintf("a%d", len(t.looked))
 	}
@@ -1677,6 +1996,10 @@ func (t *translator) call(c *Call, en *env) *val {
 					return expr(paren(t.exists(l)), tBool())
 				}
 				return &val{k: kGet, look: l}
+			case "int":
+				if len(c.Args) == 1 {
+					return t.toInt(t.val(c.Args[0], en))
+				}
 			case "debug":
 				if len(c.Args) == 1 {
 					return t.val(c.Args[0], en)
@@ -1691,13 +2014,16 @@ func (t *translator) call(c *Call, en *env) *val {
 	}
 	recv := t.val(m.X, en)
 	if recv.k == kNS {
-		return t.nsCall(recv.ns+"."+m.Name, c)
+		return t.nsCall(recv.ns+"."+m.Name, c, en)
 	}
 	args := make([]*val, len(c.Args))
 	for i, a := range c.Args {
 		args[i] = t.val(a, en)
 	}
-	plain(m.Name+"()", append([]*val{recv}, args...)...)
+	form := m.Name == "trim" || m.Name == "matches" || (m.Name == "size" && recv.trimmed)
+	if !form {
+		plain(m.Name+"()", append([]*val{recv}, args...)...)
+	}
 	switch m.Name {
 	case "hasAny", "hasAll", "hasOnly":
 		if len(args) != 1 || recv.k != kExpr || args[0].k != kExpr {
@@ -1717,13 +2043,48 @@ func (t *translator) call(c *Call, en *env) *val {
 			return expr(recv.cedar+".containsAll("+a.cedar+")", tBool(), recv.guards, a.guards)
 		}
 		return expr(a.cedar+".containsAll("+recv.cedar+")", tBool(), recv.guards, a.guards)
+	case "trim":
+		if len(args) != 0 {
+			fail("trim() takes no arguments")
+		}
+		src := recv.formSource()
+		if src == nil {
+			fail("trim() of %s: only a path part, a document field, a get() field, a claim or request.auth.uid is translated", recv.describe())
+		}
+		if !unify(recv.t, tString(), t.infer) {
+			fail("trim() of %s", recv.t)
+		}
+		v := t.value(ValueInfo{Kind: "trim", Parts: []LookupPart{*src}})
+		v.formSrc = src
+		return v
+	case "split":
+		return t.splitOf(recv, args)
 	case "size":
+		if recv.trimmed {
+			src := recv.formSource()
+			if src == nil {
+				fail("size() of trim() of %s", recv.describe())
+			}
+			return t.value(ValueInfo{Kind: "trimSize", Parts: []LookupPart{*src}})
+		}
+		if recv.distinct && (recv.docField != nil || recv.inLook != "") {
+			return t.countOf(recv, distinctAttr)
+		}
 		if recv.docField != nil || recv.docRoot == "resource" || recv.docRoot == "next" {
-			return t.sizeOf(recv)
+			return t.countOf(recv, sizesAttr)
+		}
+		if recv.inLook != "" && !recv.look.After && !t.listing {
+			if recv.t.Kind != "Set" || recv.look.distinct[recv.inLook] {
+				return t.countOf(recv, sizesAttr)
+			}
+			// Whether it is empty, Cedar can tell by itself.
+			return &val{k: kSize, cedar: recv.cedar, guards: recv.guards, count: t.countOf(recv, sizesAttr)}
 		}
 		if recv.param != "" {
 			t.paramSizes[recv.param] = true
-			return expr(attr("context.paramSizes", recv.param), tLong(), []string{"context has paramSizes", has("context.paramSizes", recv.param)})
+			v := expr(attr("context.paramSizes", recv.param), tLong(), []string{"context has paramSizes", has("context.paramSizes", recv.param)})
+			v.calc = []CalcStep{{Op: "size", Part: &LookupPart{Param: recv.param}}}
+			return v
 		}
 		if recv.k == kExpr && recv.t.Kind == "Set" {
 			return &val{k: kSize, cedar: recv.cedar, guards: recv.guards}
@@ -1731,7 +2092,9 @@ func (t *translator) call(c *Call, en *env) *val {
 		fail("Cedar has no size() for %s", recv.t)
 	case "toSet":
 		if recv.k == kExpr && unify(recv.t, tSet(nil), t.infer) {
-			return recv
+			set := *recv
+			set.distinct = true
+			return &set
 		}
 	case "keys":
 		if recv.keys != "" {
@@ -1745,15 +2108,11 @@ func (t *translator) call(c *Call, en *env) *val {
 			return &val{k: kDiff}
 		}
 		fail("diff() other than request.resource.data.diff(resource.data)")
-	case "affectedKeys", "changedKeys":
-		if recv.k == kDiff {
-			if m.Name == "changedKeys" {
-				t.issue(c.L, SevApprox, "changedKeys() read as affectedKeys(): added and removed keys count as changed")
-			}
-			return expr("context.updateMask", tSet(tString()), []string{"context has updateMask"})
+	case "affectedKeys", "addedKeys", "removedKeys", "changedKeys", "unchangedKeys":
+		if recv.k == kDiff && len(args) == 0 {
+			t.usesDiff = true
+			return expr("context.diff."+m.Name, tSet(tString()), []string{"context has diff"})
 		}
-	case "addedKeys", "removedKeys", "unchangedKeys":
-		fail("%s() is not translated: the enforcement point only reports the affected keys", m.Name)
 	case "get":
 		if len(args) == 2 && args[0].str != nil && recv.k == kExpr {
 			f := t.member(recv, *args[0].str)
@@ -1764,43 +2123,99 @@ func (t *translator) call(c *Call, en *env) *val {
 			if !unify(f.t, d.t, t.infer) {
 				fail("get() default is %s, field is %s", d.t, f.t)
 			}
-			return expr("(if "+has(recv.cedar, *args[0].str)+" then "+f.cedar+" else "+d.cedar+")", f.t, recv.guards, d.guards)
+			there := has(recv.cedar, *args[0].str)
+			v := expr("(if "+there+" then "+f.cedar+" else "+d.cedar+")", f.t, recv.guards, d.guards)
+			if isClaim(f) {
+				// A claim of another form is there, and not the default.
+				v.guards = appendGuards(v.guards, "("+there+" || !("+t.hasClaim(f)+"))")
+			}
+			if f.t.numeric() {
+				v.form = either(there, f, d)
+				if f.docField != nil && f.deep == nil {
+					// A field that is null or no number is there, and not the default.
+					v.guards = appendGuards(appendGuards(v.guards, f.parentGuards...), "(!"+f.presence+" || "+there+")")
+				}
+				if of, or := stepsOf(f), stepsOf(d); len(of) == 1 && or != nil {
+					v.calc = []CalcStep{{Op: "value", Part: of[0].Part, Default: or}}
+				}
+			}
+			return v
 		}
 		fail("map.get() with a computed key")
 	case "matches":
-		if len(args) == 1 && args[0].str != nil && recv.k == kExpr && unify(recv.t, tString(), t.infer) {
-			pats, ok := regexToLike(*args[0].str)
-			if !ok {
-				fail("regular expression %q is beyond Cedar's like patterns", *args[0].str)
-			}
-			alts := make([]string, len(pats))
-			for i, p := range pats {
-				alts[i] = recv.cedar + " like " + p
-			}
-			return expr(paren(strings.Join(alts, " || ")), tBool(), recv.guards)
+		if len(args) != 1 {
+			fail("matches() takes one regular expression")
 		}
+		if args[0].str == nil {
+			fail("matches() needs a literal regular expression")
+		}
+		pat := *args[0].str
+		if _, err := compileWhole(pat); err != nil {
+			fail("regular expression %q is not a valid RE2 pattern", pat)
+		}
+		// Patterns Cedar's like already expressed keep that translation, so
+		// rules imported before this change keep the same answers.
+		if !recv.trimmed && !recv.computed && recv.k == kExpr && recv.lookField == nil {
+			if pats, ok := regexToLike(pat); ok && unify(recv.t, tString(), t.infer) {
+				alts := make([]string, len(pats))
+				for i, p := range pats {
+					alts[i] = recv.cedar + " like " + p
+				}
+				return expr(paren(strings.Join(alts, " || ")), tBool(), recv.guards)
+			}
+		}
+		src := recv.formSource()
+		if src == nil || recv.k != kExpr {
+			fail("matches() of %s: only a path part, a document field, a get() field, a claim or request.auth.uid is translated", recv.describe())
+		}
+		if !unify(recv.t, tString(), t.infer) {
+			fail("matches() of %s", recv.t)
+		}
+		mv := t.value(ValueInfo{Kind: "match", Parts: []LookupPart{*src}, Pat: pat, Trim: recv.trimmed})
+		g := and(mv.guards...)
+		return boolPair(and(g, mv.cedar), and(g, "!"+mv.cedar))
 	}
 	fail("method %s() is not translated", m.Name)
 	return nil
 }
 
-// sizeOf reads the size of a document field, or of the document, from
-// __sizes__, which the enforcement point fills in: Cedar cannot count.
-func (t *translator) sizeOf(v *val) *val {
-	doc, name := v.docRoot, "__doc__"
-	if v.docField != nil {
-		doc, name = v.docField.Doc, v.docField.Field
+// countOf reads a count of a document field, or of the document, from
+// __sizes__ or __distinct__, which the enforcement point fills in: Cedar
+// cannot count. Those of a document that get() finds are in context.counts.
+func (t *translator) countOf(v *val, record string) *val {
+	sizes, distinct, base, guards, name := t.cur.sizes, t.cur.distinct, "resource", []string{}, "__doc__"
+	switch {
+	case v.inLook != "":
+		if v.look.After {
+			fail("toSet().size() of a document that getAfter() reads is not translated")
+		}
+		if t.listing {
+			fail("toSet().size() of a document that get() reads is not translated for list")
+		}
+		sizes, distinct, base, name = v.look.sizes, v.look.distinct, "context.counts."+v.look.Name, v.inLook
+		guards = []string{"context has counts", "context.counts has " + v.look.Name}
+		v.look.Type.counted[name] = true
+	default:
+		doc := v.docRoot
+		if v.docField != nil {
+			doc, name = v.docField.Doc, v.docField.Field
+		}
+		if doc == "next" || doc == "request" {
+			base, guards = "resource.__next__", []string{"resource has __next__"}
+		}
 	}
-	base, guards := "resource", []string{}
-	if doc == "next" || doc == "request" {
-		base, guards = "resource.__next__", []string{"resource has __next__"}
+	if record == distinctAttr {
+		distinct[name] = true
+	} else {
+		sizes[name] = true
 	}
-	t.cur.sizes[name] = true
-	sz := base + ".__sizes__"
-	return expr(attr(sz, name), tLong(), guards, []string{base + " has __sizes__", has(sz, name)})
+	rec := base + "." + record
+	out := expr(attr(rec, name), tLong(), guards, []string{base + " has " + record, has(rec, name)})
+	out.calc = countSteps(v, record)
+	return out
 }
 
-func (t *translator) nsCall(name string, c *Call) *val {
+func (t *translator) nsCall(name string, c *Call, en *env) *val {
 	lits := make([]Expr, len(c.Args))
 	copy(lits, c.Args)
 	switch name {
@@ -1821,20 +2236,24 @@ func (t *translator) nsCall(name string, c *Call) *val {
 					}
 				}
 			}
+			return t.computedDuration(t.val(lits[0], en), t.val(lits[1], en))
 		}
 	case "timestamp.date":
 		if len(lits) == 3 {
 			var n [3]int64
+			var parts [3]*val
+			literal := true
 			for i, a := range lits {
-				l, ok := a.(*Lit)
-				if !ok {
-					fail("timestamp.date() with computed values")
-				}
-				v, ok := l.Value.(int64)
-				if !ok {
-					fail("timestamp.date() with non-integer values")
-				}
-				n[i] = v
+				parts[i] = t.val(a, en)
+				var ok bool
+				n[i], ok = parts[i].num.(int64)
+				literal = literal && ok
+			}
+			if !literal {
+				return t.computed("date", "date", parts[:]...)
+			}
+			if _, ok := dateOf(n[0], n[1], n[2]); !ok {
+				fail("timestamp.date(%d, %d, %d), a day that doesn't exist,", n[0], n[1], n[2])
 			}
 			return expr(fmt.Sprintf(`datetime("%04d-%02d-%02d")`, n[0], n[1], n[2]), tDatetime())
 		}

@@ -166,13 +166,13 @@ func compareRules(before, after *rulesAsker) (*rulesComparison, int) {
 	slices.SortFunc(c.Actions, func(a, b comparedAction) int { return strings.Compare(a.Action, b.Action) })
 
 	for _, q := range slices.SortedFunc(maps.Keys(questions), comparedQuestion.compare) {
-		is, err := after.ask(q.Who, q.Action, q.What, askedChange{})
+		is, err := after.ask(q.Who, q.Action, q.What, askedChange{}, askedFile{})
 		counts := added[q.Action]
 		var was rules.Decision
 		none := counts != nil // whether the old rules have no answer
 		if !none {
 			var failed error
-			was, failed = before.ask(q.Who, q.Action, q.What, askedChange{})
+			was, failed = before.ask(q.Who, q.Action, q.What, askedChange{}, askedFile{})
 			none = failed != nil
 		}
 		if err == nil && is.Allow && (none || !was.Allow) {

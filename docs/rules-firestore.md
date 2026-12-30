@@ -57,6 +57,14 @@ and leave the rest to the user. Now the user's plan is applied as well.
 The data service works these lookups out, so the ruleset need not be
 imported again: run a `flyerbase-data` built from this fix or later.
 
+**Import again if you use a leading recursive wildcard such as
+`match /{path=**}/items/{item}`.** Previously, importing such a rule
+created an entity type only for the top-level collection (`items/{item}`)
+and left deeper collections unmatched. Importing those rules again with a
+newer `flyerbase` covers that collection at every depth alongside any other
+matching rules, while rulesets imported before this change keep deciding as
+they did until they are imported again.
+
 ## How Firestore maps to Cedar
 
 | Firestore | Cedar |
@@ -70,15 +78,18 @@ imported again: run a `flyerbase-data` built from this fix or later.
 | `resource.data.x` | `resource.x` |
 | `request.resource.data.x` | `resource.__next__.x` |
 | `resource.id` | `context.params.__id__` |
+| `resource == null`, `resource != null` | `resource` is null on create and on get of a document that is not there (`resource has __keys__` is the stored document). A list only sees documents that are there. Looking into a null `resource` (`resource.data`, `resource.id`, fields, `in`, `keys()`, `size()`) is an error and a no, even under `!`; a true `\|\|` sibling still allows |
 | `data.keys().hasOnly([...])` | `[...].containsAll(resource.__next__.__keys__)` |
-| `diff(resource.data).affectedKeys()` | `context.updateMask` |
+| `diff(resource.data).affectedKeys()`, `addedKeys()`, `removedKeys()`, `changedKeys()`, `unchangedKeys()` | `context.diff.affectedKeys` (and `addedKeys`, `removedKeys`, `changedKeys`, `unchangedKeys`): top-level fields partitioned by comparing the stored and proposed documents' actual values after merges and transforms (map key order is ignored, list order matters, `1` equals `1.0`, integers past `2^53` stay exact, and a timestamp differs from a plain text). Native Cedar rules and previously imported rulesets still receive the write's named fields in `context.updateMask` |
 | `get(/databases/$(database)/documents/users/$(uid)).data.role` | `context.lookups.r0.role` |
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
 | `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
 | `list.size() == 0`, `> 0` | `isEmpty()` |
+| `tags.toSet().size()` of a document's field | `__distinct__.tags`: how many different values the list has, as Firestore tells them apart; the enforcement point counts them. For a field that `get()` finds, `size()` and `toSet().size()` are in `context.counts`: the Data API reads the document from the log to count |
 | `x is string` | the field is present (the enforcement point drops values of other types) |
 | `request.time`, `duration.value(1, 'd')`, `timestamp.date(2030, 1, 1)` | `context.now`, `duration("1d")`, `datetime("2030-01-01")` |
-| `s.matches('.*@example[.]com')`, `s.matches('https?://.*')` | `s like "*@example.com"`, `s like "https://*" \|\| s like "http://*"` |
+| `s.matches(pattern)` (any RE2 pattern Firestore accepts, including character classes, `{m,n}`, alternation, `\d`, `\w`, `\s`, `(?s)`, `(?i)` and `(?m)`), on a field of the new or stored document or of a `get()` document at any depth, a path part, a claim or `request.auth.uid` | `context.values.v0`: the enforcement point matches the whole text. A missing or non-text value is a no, even under `!` |
+| `s.trim()`, `s.trim().size()`, `s.trim() == 'ok'`, `s.trim().matches(...)` | `context.values.v0`: `trim()` removes blanks up to U+0020 (spaces, tabs, line ends) from both ends but no others, such as a non-breaking space, and `trim().size()` counts UTF-16 code units as Firestore does |
 | `request.resource.data.keys() == resource.data.keys()` | equality of the two `__keys__` sets |
 | `getAfter(...).data.order`, `existsAfter(...)` | `context.after.a0.data.order`, `context.after.a0.exists`: the Data API works out every write of the request (a single write, a batch or a transaction, masks and transforms done) before it asks about the first, and reads a document that the request doesn't write as `get` would |
 | `request.query.limit` | `context.limit` |
@@ -91,7 +102,13 @@ Names with two leading and trailing underscores are reserved in Firestore,
 so `__keys__`, `__next__` and `__id__` never clash with a document field.
 
 Firebase's server SDKs bypass Security Rules, so by default the ruleset
-permits Flyerbase workloads everything (`-no-workloads` turns that off). An
+permits Flyerbase workloads everything (`-no-workloads` turns that off). That
+includes documents that no match statement covers, such as a collection that
+only your server uses: a workload of the project can read, write, query and
+count them, and everybody else is refused. After `-no-workloads` they are
+closed to workloads too. The import writes which of the two it is into
+`paths.json`. A ruleset that was imported before Flyerbase did so still refuses
+workloads there: import your rules again to let your server in. An
 agent acting for a user gets that user's access (`-no-delegated-agents`
 turns that off); the Data API evaluates the user as well, so this never
 widens anything.
@@ -149,9 +166,35 @@ don't switch `paths.json` along with the policies yet.
 `firestore.Manifest.Request` builds the rules request for a document
 operation: the resource entity with the stored document's fields, the
 proposed document under `__next__`, `__keys__` for both, the bound
-wildcards and the lookup ids. It drops fields whose values don't fit the
+wildcards and the lookup ids. A missing document has no `__keys__`, so
+imported rules can tell `resource == null` as Firestore does. The Data
+API still answers 404 for a get of a missing document before it asks
+any rules. It drops fields whose values don't fit the
 schema, so a rule that reads one fails closed, as a type error does in
 Firestore. `Manifest.List` does the same for a query on a collection.
+
+A claim (`request.auth.token.x`) of another form than the rules expect, also one
+inside another claim, touches only the expressions that read it. The rest of the
+rules decide as usual:
+
+- In a list where the rules expect texts, `in`, `hasAny`, `hasAll`, `hasOnly` and
+  `size() > 0` see the other values too: `'a' in ['a', 7]` is yes, and
+  `['a', 7].hasOnly(['a'])` is no.
+- `x == 'a'` is no for a claim that isn't a text, and `x != 'a'` is yes. Both are no
+  if the claim is missing. Numbers and booleans are compared in the same way.
+- `x is string`, `x in ['a', 'b']`, `'x' in request.auth.token` and
+  `request.auth.token.get('x', false)` see what the claim is. A claim of another form is
+  there, so `get()` doesn't answer with the default.
+- Anything else that reads the claim says no, also under `!`: `in` with a claim that is no
+  list, `<` with a text, or a condition that is a number.
+
+Where Firestore would say yes and Flyerbase can't tell, the answer is no. That is so for
+`in` with a claim that is a map (`'a' in request.auth.token.roles`, where Firestore looks
+for a key), and for a list with values of several types where the rules expect numbers or
+booleans.
+
+If your rules were imported before Flyerbase did this, import them again. Until then a
+claim of another form still makes the Data API refuse the whole request.
 
 To enforce an imported ruleset, mount the same directory into both services:
 
@@ -166,6 +209,38 @@ To enforce an imported ruleset, mount the same directory into both services:
   plan with the bound wildcards, so `match /users/{uid}/notes/{n}` with
   `allow list: if request.auth.uid == uid` lists a user's own notes.
   Collection group queries are denied for now.
+
+Rules that ask for a list without repeats, such as `tags.size() ==
+tags.toSet().size()`, let lists with repeats through if they were imported before
+Flyerbase counted the different values: `toSet().size()` was taken for the list's
+plain size. If your rules use `toSet().size()`, import your rules file again. A list
+that holds NaN or another value that can't be told apart from others has no such
+count, so a rule that asks for it says no.
+
+## Try your app with them on your computer
+
+`flyerbase-emulator` runs an app under its own imported rules, with nothing
+else to set up:
+
+```sh
+flyerbase rules import -out rules firestore.rules
+flyerbase-emulator -firestore-ruleset rules \
+  -firestore 127.0.0.1:8080 -firestore-http 127.0.0.1:8081
+```
+
+Point the Firebase SDKs at it as at Firebase's Firestore emulator
+([firestore-api.md](firestore-api.md)). Documents, queries, listeners and
+transactions are decided as `flyerbase-data -firestore-ruleset` decides them.
+
+- An unsigned token, such as the web SDK's `mockUserToken`, is the user it
+  names, and `request.auth.token` is all that it says, custom claims included.
+- The Admin SDKs, which send `Bearer owner`, are your app's server: the rules
+  don't block them, unless you imported with `-no-workloads`.
+- The flag replaces `-rules` and `-types`. The emulator doesn't start with
+  either of them beside it, nor if the directory has no `paths.json` that it
+  can read.
+
+After a change to `firestore.rules`, import again and restart the emulator.
 
 ## Compare with what Firestore says
 
@@ -235,8 +310,7 @@ Empty lines and lines that begin with `#` are skipped in both files.
 | `can't ask` | a path isn't one of a document, or the case creates a document that is there or updates one that isn't |
 
 The rules are asked by the Data API's own code. So what the Data API refuses
-before the rules decide, such as a claim of another type than they want, is a no
-here too.
+before the rules decide is a no here too.
 
 With `-strict` the command fails, after the same report, unless each case agrees,
 or differs and has `known`. With `-json` it prints an object with `cases`, `agree`
@@ -263,10 +337,14 @@ checking that a batch writes two documents together.
 
 These become false and are listed in the report:
 
-- `size()` of values other than document fields, documents and wildcards
-  (those read `__sizes__` and `context.paramSizes`, which the enforcement
-  point fills in); string functions (`lower`, `split`; concatenation only to compare with a part of the path); regular expressions
-  beyond literal text, `.*` and a few optional characters (`https?`).
+- `size()` of values other than document fields, documents, wildcards and
+  `trim()` (those read `__sizes__`, `__distinct__`, `context.counts` and
+  `context.paramSizes`, which the enforcement point fills in), such as a nested
+  list, a claim, a field that `getAfter()` reads, or, in a rule for `list`, one
+  that `get()` reads; string functions (`lower`, `split`; concatenation only to
+  compare with a part of the path); a `matches()` pattern that is not a literal,
+  or that is not valid RE2 (lookarounds, backreferences); `matches()` or
+  `trim()` of a range.
 - Other uses of a range such as `x[1:3]`: a range of a list, a map, a
   range, a `get()` document or a `=**` wildcard; a bound that is computed, a
   fraction or no number; `in`, `is`, `size()`, `matches()`, `+` and `<` on a
@@ -280,8 +358,6 @@ These become false and are listed in the report:
   parts are joined.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
-- `addedKeys()`, `removedKeys()` and `unchangedKeys()`. `changedKeys()` is
-  read as `affectedKeys()` and reported as approximate.
 - `request.path`, `resource.__name__`, `request.query.orderBy`, map and list
   equality, math, hashing and `latlng` functions.
 - `service firebase.storage` (Storage rules are a separate ruleset).
@@ -290,3 +366,8 @@ Firestore rejects a query unless the rules hold for every document it could
 return. Flyerbase turns list rules into query filters instead
 ([plans](rules.md#plans-rules-as-query-filters)), so a query that Firestore
 would reject returns the allowed documents.
+
+A list query cannot read the stored document or the unknown document id, so
+a list query whose rules need `matches()` or `trim()` on the stored document
+(`resource.data`) or on `id` / `resource.id` is refused. List queries that
+only check claims, `request.auth.uid`, or parent path wildcards still work.

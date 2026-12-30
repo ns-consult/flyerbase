@@ -3,8 +3,10 @@ package firestore
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -75,13 +77,10 @@ entity Collection;
 	types := t.sortedTypes()
 	for _, et := range types {
 		extra := []string{`"__keys__"?: Set<String>`}
-		if len(et.sizes) > 0 {
-			sz := map[string]*Type{}
-			for n := range et.sizes {
-				sz[n] = tLong()
-			}
-			extra = append(extra, `"__sizes__"?: `+recordType(sz, nil, "  "))
+		for name, ct := range countTypes(et.sizes, et.distinct).Fields {
+			extra = append(extra, cedarString(name)+"?: "+ct.cedarType("  "))
 		}
+		sort.Strings(extra)
 		fmt.Fprintf(&b, "\n// /%s\n", et.Tmpl)
 		fmt.Fprintf(&b, "type %s__Data = %s;\n", et.Name, recordType(et.Fields.Fields, extra, ""))
 		fmt.Fprintf(&b, "entity %s in [Collection] = %s;\n", et.Name, recordType(et.Fields.Fields,
@@ -106,6 +105,15 @@ entity Collection;
 			pf[p] = tLong()
 		}
 		fmt.Fprintf(&b, "  \"paramSizes\"?: %s,\n", recordType(pf, nil, "  "))
+	}
+	countsOf := tRecord()
+	for _, l := range t.looked {
+		if ct := countTypes(l.sizes, l.distinct); len(ct.Fields) > 0 {
+			countsOf.Fields[l.Name] = ct
+		}
+	}
+	if len(countsOf.Fields) > 0 {
+		fmt.Fprintf(&b, "  \"counts\"?: %s,\n", countsOf.cedarType("  "))
 	}
 	var before, after []*lookup
 	for _, l := range t.looked {
@@ -132,9 +140,21 @@ entity Collection;
 	if len(t.valued) > 0 {
 		b.WriteString("  \"values\"?: {\n")
 		for _, v := range t.valued {
-			fmt.Fprintf(&b, "    %q?: String,\n", v.Name)
+			fmt.Fprintf(&b, "    %q?: %s,\n", v.Name, v.cedarType())
 		}
 		b.WriteString("  },\n")
+	}
+	if t.usesMatches {
+		b.WriteString("  \"matches\"?: Set<String>,\n")
+	}
+	if t.usesDiff {
+		b.WriteString("  \"diff\"?: {\n" +
+			"    \"affectedKeys\": Set<String>,\n" +
+			"    \"addedKeys\": Set<String>,\n" +
+			"    \"removedKeys\": Set<String>,\n" +
+			"    \"changedKeys\": Set<String>,\n" +
+			"    \"unchangedKeys\": Set<String>,\n" +
+			"  },\n")
 	}
 	b.WriteString("  \"updateMask\"?: Set<String>,\n  \"limit\"?: Long,\n  \"search\"?: Bool,\n};\n\n")
 	names := make([]string, len(types))
@@ -149,12 +169,21 @@ entity Collection;
 // translated rules: which entity type a document path is, the wildcards
 // to bind, and which documents to look up. It is paths.json in a ruleset.
 type Manifest struct {
-	Version int          `json:"version"`
-	Source  string       `json:"source"`
-	Types   []TypeInfo   `json:"types"`
-	Matches []string     `json:"matches"`
+	Version int        `json:"version"`
+	Source  string     `json:"source"`
+	Types   []TypeInfo `json:"types"`
+	Matches []string   `json:"matches"`
+	// Workloads says that the rules leave Flyerbase workloads everything, so also
+	// what no match statement covers. Manifests from before it don't have it.
+	Workloads bool `json:"workloads,omitempty"`
+	// Diff says that the rules read context.diff for request.resource.data.diff(resource.data).
+	// Manifests from before it read context.updateMask instead.
+	Diff    bool         `json:"diff,omitempty"`
 	Lookups []LookupInfo `json:"lookups,omitempty"`
 	Values  []ValueInfo  `json:"values,omitempty"`
+	// Token are the claims that the rules read from the principal, for ShapeToken.
+	// It is nil in manifests from before it, and empty if there are none.
+	Token map[string]*Type `json:"token"`
 }
 
 // TypeInfo is one entity type: its template and the field types the rules
@@ -168,22 +197,48 @@ type TypeInfo struct {
 	// Sizes are the fields whose size() the rules read; __doc__ is the
 	// document's own key count.
 	Sizes []string `json:"sizes,omitempty"`
+	// Distinct are the fields whose toSet().size() the rules read.
+	Distinct []string `json:"distinct,omitempty"`
 	// Values are the texts the enforcement point works out for the rules
 	// of this type, by name.
 	Values []string `json:"values,omitempty"`
 }
 
-// ValueInfo is a text that the rules need and Cedar cannot compute, so the
+// ValueInfo is a value that the rules need and Cedar cannot compute, so the
 // enforcement point works it out for each request: context.values.<Name>.
 // Kind "cut" is Parts[0][Start:End], counted in UTF-16 units as Firestore
-// counts; kind "join" is the parts joined. A part that is missing or not a
-// text leaves the value out, so rules that read it fail closed.
+// counts; kind "join" is the parts joined; kind "trim" is Parts[0] without the
+// blanks at its ends; kind "trimSize" is the UTF-16 length of that trimmed
+// text; kind "match" is whether Parts[0] (trimmed first when Trim is set)
+// matches the whole of Pat; kinds "calc", "date" and "duration" are the number,
+// time and duration that Calc works out. A part that is missing or not a text
+// leaves the value out, so rules that read it fail closed.
 type ValueInfo struct {
 	Name  string       `json:"name"`
 	Kind  string       `json:"kind"`
-	Parts []LookupPart `json:"parts"`
+	Parts []LookupPart `json:"parts,omitempty"`
 	Start *int         `json:"start,omitempty"`
 	End   *int         `json:"end,omitempty"`
+	Calc  []CalcStep   `json:"calc,omitempty"`
+	Pat   string       `json:"pat,omitempty"`
+	Trim  bool         `json:"trim,omitempty"`
+}
+
+func (v *ValueInfo) cedarType() string {
+	switch v.Kind {
+	case "calc":
+		return numberType
+	case "match":
+		return "Bool"
+	case "trimSize":
+		return "Long"
+	case "date":
+		return "datetime"
+	case "duration":
+		return "duration"
+	default:
+		return "String"
+	}
 }
 
 // LookupInfo is a get() or exists() target: context.lookups.<Name>. With
@@ -194,7 +249,13 @@ type LookupInfo struct {
 	Type  string       `json:"type"`
 	Path  []LookupPart `json:"path"`
 	After bool         `json:"after,omitempty"`
+	// Sizes and Distinct are the fields whose size() and toSet().size() the
+	// rules read: context.counts.<Name>.
+	Sizes    []string `json:"sizes,omitempty"`
+	Distinct []string `json:"distinct,omitempty"`
 }
+
+func (l *LookupInfo) counted() bool { return len(l.Sizes) > 0 || len(l.Distinct) > 0 }
 
 // UsesAfter tells whether the rules read documents as they will be after
 // the request's writes, so that the enforcement point must work out the
@@ -210,21 +271,39 @@ func (m *Manifest) UsesAfter() bool {
 
 // LookupPart is one segment of a lookup path, or one part of a value: a
 // literal, a bound wildcard, the caller's uid, one of the caller's claims,
-// or a string field of the current ("resource") or proposed ("request")
-// document.
+// a string field of the current ("resource") or proposed ("request")
+// document, or a string field of a document read by get() (Lookup).
 type LookupPart struct {
-	Lit   string `json:"lit,omitempty"`
-	Param string `json:"param,omitempty"`
-	Auth  string `json:"auth,omitempty"`
-	Claim string `json:"claim,omitempty"`
-	Field string `json:"field,omitempty"`
-	Doc   string `json:"doc,omitempty"`
+	Lit    string `json:"lit,omitempty"`
+	Param  string `json:"param,omitempty"`
+	Auth   string `json:"auth,omitempty"`
+	Claim  string `json:"claim,omitempty"`
+	Field  string `json:"field,omitempty"`
+	Doc    string `json:"doc,omitempty"`
+	Lookup string `json:"lookup,omitempty"`
+	After  bool   `json:"after,omitempty"`
 	// Sub are the keys below a field or claim, for a value of a nested one.
 	Sub []string `json:"sub,omitempty"`
 }
 
+// countTypes is the type of the counts of these fields.
+func countTypes(sizes, distinct map[string]bool) *Type {
+	out := tRecord()
+	for name, fields := range map[string]map[string]bool{sizesAttr: sizes, distinctAttr: distinct} {
+		if len(fields) == 0 {
+			continue
+		}
+		rec := tRecord()
+		for f := range fields {
+			rec.Fields[f] = tLong()
+		}
+		out.Fields[name] = rec
+	}
+	return out
+}
+
 func (t *translator) manifest() *Manifest {
-	m := &Manifest{Version: 1, Source: t.opts.Source}
+	m := &Manifest{Version: 1, Source: t.opts.Source, Workloads: t.opts.Workloads, Diff: t.usesDiff, Token: t.token.Fields}
 	for _, et := range t.sortedTypes() {
 		ti := TypeInfo{Name: et.Name, Template: et.Tmpl.String(), Fields: et.Fields.Fields}
 		if len(et.Tmpl) > 0 && et.Tmpl[0].Lit != "" {
@@ -238,6 +317,7 @@ func (t *translator) manifest() *Manifest {
 			ti.Sizes = append(ti.Sizes, n)
 		}
 		sort.Strings(ti.Sizes)
+		ti.Distinct = slices.Sorted(maps.Keys(et.distinct))
 		for n := range et.values {
 			ti.Values = append(ti.Values, n)
 		}
@@ -249,7 +329,8 @@ func (t *translator) manifest() *Manifest {
 	}
 	sort.Strings(m.Matches)
 	for _, l := range t.looked {
-		m.Lookups = append(m.Lookups, LookupInfo{Name: l.Name, Type: l.Type.Name, Path: l.Parts, After: l.After})
+		m.Lookups = append(m.Lookups, LookupInfo{Name: l.Name, Type: l.Type.Name, Path: l.Parts, After: l.After,
+			Sizes: slices.Sorted(maps.Keys(l.sizes)), Distinct: slices.Sorted(maps.Keys(l.distinct))})
 	}
 	for _, v := range t.valued {
 		m.Values = append(m.Values, *v)

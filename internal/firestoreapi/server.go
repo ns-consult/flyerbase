@@ -14,6 +14,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/ns-consult/flyerbase/internal/event"
 )
 
 // server implements google.firestore.v1.Firestore over Flyerbase.
@@ -459,11 +461,17 @@ func transform(fields map[string]*pb.Value, tr *pb.DocumentTransform_FieldTransf
 		// Firestore uses the commit time; the proxy's clock stands in.
 		next = &pb.Value{ValueType: &pb.Value_TimestampValue{TimestampValue: now}}
 	case *pb.DocumentTransform_FieldTransform_Increment:
-		next = numOp(cur, x.Increment, func(a, b float64) float64 { return a + b }, func(a, b int64) int64 { return a + b })
+		next = numOp(cur, x.Increment, func(a, b float64) float64 { return a + b }, event.AddWhole)
 	case *pb.DocumentTransform_FieldTransform_Maximum:
-		next = numOp(cur, x.Maximum, func(a, b float64) float64 { return max(a, b) }, func(a, b int64) int64 { return max(a, b) })
+		next = x.Maximum // what a field that holds no number becomes
+		if isNumber(cur) {
+			next = numOp(cur, x.Maximum, func(a, b float64) float64 { return max(a, b) }, func(a, b int64) int64 { return max(a, b) })
+		}
 	case *pb.DocumentTransform_FieldTransform_Minimum:
-		next = numOp(cur, x.Minimum, func(a, b float64) float64 { return min(a, b) }, func(a, b int64) int64 { return min(a, b) })
+		next = x.Minimum // what a field that holds no number becomes
+		if isNumber(cur) {
+			next = numOp(cur, x.Minimum, func(a, b float64) float64 { return min(a, b) }, func(a, b int64) int64 { return min(a, b) })
+		}
 	case *pb.DocumentTransform_FieldTransform_AppendMissingElements:
 		vals := append([]*pb.Value(nil), cur.GetArrayValue().GetValues()...)
 		for _, e := range x.AppendMissingElements.GetValues() {
@@ -495,11 +503,18 @@ func transform(fields map[string]*pb.Value, tr *pb.DocumentTransform_FieldTransf
 	return next, nil
 }
 
+func isNumber(v *pb.Value) bool {
+	switch v.GetValueType().(type) {
+	case *pb.Value_IntegerValue, *pb.Value_DoubleValue:
+		return true
+	}
+	return false
+}
+
 func numOp(cur, by *pb.Value, f func(a, b float64) float64, i func(a, b int64) int64) *pb.Value {
 	ci, cInt := cur.GetValueType().(*pb.Value_IntegerValue)
 	bi, bInt := by.GetValueType().(*pb.Value_IntegerValue)
-	_, cDbl := cur.GetValueType().(*pb.Value_DoubleValue)
-	if !cInt && !cDbl {
+	if !isNumber(cur) {
 		// Not a number yet: Firestore treats it as 0 for increment.
 		cInt, ci = true, &pb.Value_IntegerValue{IntegerValue: 0}
 	}

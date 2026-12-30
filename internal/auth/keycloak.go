@@ -14,7 +14,8 @@ import (
 // KeycloakAdmin deletes users from one Keycloak realm through the admin
 // REST API, for erasure (ADR-0014, section 3). It signs in as a client
 // with a service account that holds the realm-management manage-users
-// role.
+// role, and
+// since Keycloak 26.8.2 the client scope kc-admin-api.
 type KeycloakAdmin struct {
 	// Issuer is the realm's issuer, https://{host}/realms/{realm}: the
 	// issuer of the provider links it owns.
@@ -62,7 +63,16 @@ func (k *KeycloakAdmin) DeleteUser(ctx context.Context, sub string) error {
 	case http.StatusNoContent, http.StatusOK, http.StatusNotFound:
 		return nil
 	}
-	return fmt.Errorf("keycloak: delete user: %s", resp.Status)
+	return fmt.Errorf("keycloak: delete user: %s", refusedAs(resp))
+}
+
+// refusedAs is the status of an answer from the admin API, with what is most
+// likely missing.
+func refusedAs(resp *http.Response) string {
+	if resp.StatusCode == http.StatusUnauthorized {
+		return resp.Status + " (since Keycloak 26.8.2 the client needs the client scope kc-admin-api)"
+	}
+	return resp.Status
 }
 
 func (k *KeycloakAdmin) token(ctx context.Context) (string, error) {

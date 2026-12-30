@@ -22,6 +22,9 @@ type Realm struct {
 	// Aliases is the alias in the realm of each Firebase provider, by its id:
 	// "google.com": "google", "saml.acme": "acme".
 	Aliases map[string]string
+	// Passwords puts the users' Firebase password hashes into the file, for the
+	// Auth API to check at their first sign-in (PasswordConfig.FirebaseHash).
+	Passwords bool
 }
 
 // ProviderAccount is one way in which an imported user signs in, as Firebase
@@ -36,8 +39,11 @@ type RealmReport struct {
 	// Users counts those for the realm to load.
 	Users int `json:"users"`
 	// NewPassword counts those of them who signed in with a password or an
-	// email link. The realm has their address and no password.
+	// email link and whose password doesn't come along. The realm has their
+	// address and no password.
 	NewPassword int `json:"newPassword"`
+	// Passwords counts those whose Firebase password goes on working.
+	Passwords int `json:"passwords"`
 	// LeftOut is who had a provider that has no alias, by its id. They may
 	// have another way in.
 	LeftOut map[string][]string `json:"leftOut"`
@@ -48,15 +54,16 @@ type RealmReport struct {
 
 // realmUser is Keycloak's UserRepresentation.
 type realmUser struct {
-	ID            string          `json:"id"`
-	Username      string          `json:"username"`
-	Email         string          `json:"email,omitempty"`
-	EmailVerified bool            `json:"emailVerified"`
-	FirstName     string          `json:"firstName,omitempty"`
-	LastName      string          `json:"lastName,omitempty"`
-	Enabled       bool            `json:"enabled"`
-	Created       int64           `json:"createdTimestamp,omitempty"`
-	Identities    []realmIdentity `json:"federatedIdentities,omitempty"`
+	ID            string              `json:"id"`
+	Username      string              `json:"username"`
+	Email         string              `json:"email,omitempty"`
+	EmailVerified bool                `json:"emailVerified"`
+	FirstName     string              `json:"firstName,omitempty"`
+	LastName      string              `json:"lastName,omitempty"`
+	Enabled       bool                `json:"enabled"`
+	Created       int64               `json:"createdTimestamp,omitempty"`
+	Identities    []realmIdentity     `json:"federatedIdentities,omitempty"`
+	Attributes    map[string][]string `json:"attributes,omitempty"`
 }
 
 type realmIdentity struct {
@@ -94,6 +101,9 @@ func (r Realm) userID(uid string) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
+// carries says whether the user's Firebase password goes into the realm.
+func (r Realm) carries(u *ImportUser) bool { return r.Passwords && u.Password != nil && u.Email != "" }
+
 // Link adds to each user the link that finds them when they sign in through
 // the realm. Call it before the import. Users with no way in get none.
 func (r Realm) Link(users []ImportUser) *RealmReport {
@@ -118,7 +128,7 @@ func (r Realm) Link(users []ImportUser) *RealmReport {
 			continue
 		}
 		rep.Users++
-		if password {
+		if password && !r.carries(u) {
 			rep.NewPassword++
 		}
 		u.Providers = append(u.Providers, ProviderLink{Issuer: r.Issuer, Subject: r.userID(u.UID)})
@@ -139,6 +149,7 @@ func (r Realm) WriteUsers(w io.Writer, users []ImportUser, imported *ImportRepor
 	}
 	list := []realmUser{}
 	names := map[string]bool{}
+	carried := 0
 	for _, u := range users {
 		link := ProviderLink{Issuer: r.Issuer, Subject: r.userID(u.UID)}
 		if out[u.UID] || !slices.Contains(u.Providers, link) {
@@ -159,6 +170,10 @@ func (r Realm) WriteUsers(w io.Writer, users []ImportUser, imported *ImportRepor
 				ru.FirstName, ru.LastName = strings.Join(name[:last], " "), name[last]
 			}
 		}
+		if r.carries(&u) {
+			ru.Attributes = map[string][]string{hashAttribute: {u.Password.String()}}
+			carried++
+		}
 		for _, a := range u.Accounts {
 			if alias := r.Aliases[a.ProviderID]; alias != "" && a.RawID != "" {
 				name := u.Email
@@ -171,7 +186,8 @@ func (r Realm) WriteUsers(w io.Writer, users []ImportUser, imported *ImportRepor
 		list = append(list, ru)
 	}
 	if imported.Realm != nil {
-		imported.Realm.Users = len(list)
+		imported.Realm.Users, imported.Realm.Passwords = len(list), carried
+		imported.PasswordHashesSkipped = max(0, imported.PasswordHashesSkipped-carried)
 	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)

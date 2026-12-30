@@ -202,6 +202,8 @@ AR=$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true | awk '/^
 grep -qF 'prometheus.io/scrape: "true"' <<<"$AR" || { echo "Prometheus does not read the archiver's metrics" >&2; exit 1; }
 echo "-- erasure worker"
 grep -qF -- '- -self-erasure' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set auth.deploy=true --set auth.selfErasure=true --set archive.enabled=true --set archive.erasure.enabled=true)" || { echo "the Auth API lacks -self-erasure" >&2; exit 1; }
+FILES=$(render -f "$ROOT/hack/e2e/values.yaml" --set auth.deploy=true --set auth.filesSecret=auth-files -s templates/auth.yaml)
+grep -qF 'mountPath: /secrets' <<<"$FILES" && grep -qF 'secretName: auth-files' <<<"$FILES" || { echo "the Auth API lacks the files of auth.filesSecret" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" --set auth.deploy=true --set auth.selfErasure=true >/dev/null 2>&1; then echo "self-service erasure rendered without the worker" >&2; exit 1; fi
 grep -qF -- '- -erasure' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true)" || { echo "archiver lacks -erasure" >&2; exit 1; }
 grep -qF -- '- -erasure-storage-bucket=fb-demo-dev' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true --set storage.bucket=fb-demo-dev)" || { echo "the erasure worker lacks the storage bucket" >&2; exit 1; }
