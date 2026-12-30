@@ -22,6 +22,7 @@ data:
     events: Event
     approvals: Approval
   approvals: approvals
+  indexesConfigMap: e2e-indexes
 storage:
   replicas: 1
   bucket: e2e

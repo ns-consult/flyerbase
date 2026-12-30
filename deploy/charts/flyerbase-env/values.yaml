@@ -187,6 +187,9 @@ data:
   approvals: ""
   # Composite indexes file content (docs/data-api.md#indexes), optional.
   indexes: ""
+  # Without it, a ConfigMap you manage that has the file as indexes.json.
+  # `flyerbase deploy` changes it (docs/deploy.md).
+  indexesConfigMap: ""
   # Collection -> {sensitivity, purpose: [...]} stamped on the collection's
   # document events; `flyerbase contract render` writes it (docs/contracts.md).
   governance: {}

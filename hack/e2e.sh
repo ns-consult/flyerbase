@@ -46,6 +46,8 @@ kubectl create namespace $NS --dry-run=client -o yaml | kubectl apply -f - >/dev
 kubectl label namespace $NS flyerbase.dev/project=demo flyerbase.dev/env=dev --overwrite >/dev/null
 kubectl -n $NS create configmap e2e-rules --from-file="$ROOT/examples/flyer-triage/rules" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n $NS create configmap e2e-indexes --from-literal=indexes.json='{"indexes": []}' \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n $NS create secret generic e2e-s3 \
   --from-literal=S3_ACCESS_KEY_ID=fbtest --from-literal=S3_SECRET_ACCESS_KEY=fbtestsecret \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -298,6 +300,33 @@ for _ in $(seq 1 30); do [ "$(site $FROM_CI /)" = "200 $R3" ] && break; sleep 1;
 grep -q 'e2e from CI' <<<"$(body $FROM_CI /)" || fail "deployed from CI: $(site $FROM_CI /), want 200 $R3"
 if from_ci 18095 hosting release www live "$R3"; then fail "a credential for previews moved live"; fi
 [ "$(site $LIVE /)" = "200 $R1" ] || fail "live after CI's try: $(site $LIVE /)"
+
+log "an app with one command"
+# Rules, a composite index, two functions and a site, from outside the cluster.
+APP=$OUT/app
+rm -rf "$APP" && mkdir -p "$APP"
+cp -R "$ROOT/hack/e2e/app/." "$APP"
+cp -R "$ROOT/examples/flyer-triage/rules" "$APP/rules"
+echo "// deployed by flyerbase deploy" >>"$APP/rules/01-users.cedar"
+sed -i.bak "s#ECHO_IMAGE#$(kubectl -n $NS get function echo -o jsonpath='{.status.image}')#" "$APP/functions.yaml"
+deploy() { from_ci 18095 deploy "$APP/flyerbase.yaml" -project demo -env dev -namespace $NS -channel ci-app -timeout 5m -json; }
+states() { jq -r '[.live] + [.parts[] | "\(.kind) \(.name // "")=\(.state)"] | join(", ")'; }
+RAN=$(deploy | states) || { kubectl -n $NS get functions,pods || true; fail "flyerbase deploy: $RAN"; }
+echo "$RAN"
+[ "$RAN" = "true, indexes =changed, rules =changed, function app-nightly=changed, function app-on-note=changed, site www=changed" ] || fail "the first deploy: $RAN"
+RAN=$(deploy | states)
+[ "$RAN" = "true, indexes =unchanged, rules =unchanged, function app-nightly=unchanged, function app-on-note=unchanged, site www=unchanged" ] || fail "the second deploy: $RAN"
+curl -fsS http://127.0.0.1:18081/indexes | jq -e '.indexes[] | select(.state == "ready" and (.index | startswith("events")))' >/dev/null ||
+  fail "the index: $(curl -sS http://127.0.0.1:18081/indexes)"
+for _ in $(seq 1 30); do grep -q 'e2e app' <<<"$(body www--ci-app.sites.demo-dev.flyerbase.localhost /)" && break; sleep 1; done
+grep -q 'e2e app' <<<"$(body www--ci-app.sites.demo-dev.flyerbase.localhost /)" || fail "the app's site doesn't answer"
+# A function that can't start fails, and the site after it stays as it is.
+sed -i.bak "s#image: .*#image: kind-registry:5000/functions/none:none#" "$APP/functions.yaml"
+echo '<h1>e2e app, later</h1>' >"$APP/dist/index.html"
+if RAN=$(from_ci 18095 deploy "$APP/flyerbase.yaml" -project demo -env dev -namespace $NS -channel ci-app -timeout 20s -json); then fail "a deploy with a broken function: $RAN"; fi
+RAN=$(states <<<"$RAN")
+[ "$RAN" = "false, indexes =unchanged, rules =unchanged, function app-nightly=failed, function app-on-note=failed, site www=not started" ] || fail "the broken deploy: $RAN"
+kubectl -n $NS delete function app-nightly app-on-note >/dev/null
 
 from_ci 18099 config publish ci-flags "$OUT/flags.json"
 [ "$(from_ci 18099 config history ci-flags | awk 'END{print $4}')" = www-previews ] || fail "a flag set published from CI: $(from_ci 18099 config history ci-flags)"

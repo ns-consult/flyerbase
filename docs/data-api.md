@@ -302,6 +302,9 @@ flyerbase indexes list -pg "$FLYERBASE_PG_URL"
 # ready         tasks (owner ASCENDING, due ASCENDING)
 ```
 
+[`flyerbase deploy`](deploy.md) does the same for an app as a whole, with no connection to
+Postgres.
+
 - **While an index builds**, a query that needs it is accepted and reads the documents
   without it. The answer is the same, and slow on a large collection. Firestore refuses
   such a query instead. So wait before you roll out code that needs a new index.

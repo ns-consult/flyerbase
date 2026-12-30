@@ -29,6 +29,13 @@ render --set-file 'rules.files.schema\.cedarschema=examples/flyer-triage/rules/s
   --set storage.bucket=flyers --set data.types.events=Event --set data.approvals=approvals \
   --set archive.enabled=true --set realtime.autoscaling.enabled=true --set 'realtime.wsOrigins={app.flyer-base.com}' \
   --set-file data.indexes=<(echo '{"indexes": []}') | check
+# An index file that somebody else manages (docs/deploy.md); one in the values goes first.
+IX=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.indexesConfigMap=mine)
+[ "$(grep -cF 'name: mine' <<<"$IX")" = 2 ] && [ "$(grep -cF -- '-indexes=/etc/flyerbase/indexes/indexes.json' <<<"$IX")" = 2 ] ||
+  { echo "data.indexesConfigMap isn't mounted in the data service and the archiver" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" --set data.indexesConfigMap=mine --set-file data.indexes=<(echo '{"indexes": []}') | grep -qF 'name: mine'; then
+  echo "data.indexesConfigMap wins over data.indexes" >&2; exit 1
+fi
 echo "-- minimal profile"
 MIN=$(render -f "$CHART/values-minimal.yaml" --set rules.files.a=b --set auth.keysSecret=auth-keys)
 check <<<"$MIN"

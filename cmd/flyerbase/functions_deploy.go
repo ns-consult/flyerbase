@@ -41,6 +41,8 @@ type deployment struct {
 	prune, takeOver     bool
 	dryRun              bool
 	wait, poll          time.Duration
+	// note is told what becomes of each function, for a report.
+	note func(name, state, message string)
 }
 
 // functionsDeployCmd is flyerbase functions deploy.
@@ -159,9 +161,23 @@ func (d *deployment) read(paths []string) ([]*v1alpha1.Function, error) {
 // run asks the cluster about every change first, so that it makes none if one
 // of them would be refused.
 func (d *deployment) run(ctx context.Context, fns []*v1alpha1.Function) error {
+	p, err := d.plan(ctx, fns)
+	if err != nil {
+		return err
+	}
+	return d.carryOut(ctx, fns, p)
+}
+
+// deployPlan is what a deployment would do.
+type deployPlan struct {
+	change map[string]string // by the function's name
+	extra  []*v1alpha1.Function
+}
+
+func (d *deployment) plan(ctx context.Context, fns []*v1alpha1.Function) (*deployPlan, error) {
 	var there v1alpha1.FunctionList
 	if err := d.client.List(ctx, &there, client.InNamespace(d.namespace)); err != nil {
-		return err
+		return nil, err
 	}
 	now := map[string]*v1alpha1.Function{}
 	for i := range there.Items {
@@ -169,6 +185,10 @@ func (d *deployment) run(ctx context.Context, fns []*v1alpha1.Function) error {
 	}
 	change := map[string]string{}
 	var refused []error
+	refuse := func(fn *v1alpha1.Function, err error) {
+		refused = append(refused, fmt.Errorf("%s: %w", fn.Name, err))
+		d.tell(fn.Name, partFailed, err.Error())
+	}
 	for _, fn := range fns {
 		old := now[fn.Name]
 		if old != nil && old.Labels[codebaseLabel] != d.codebase && !d.takeOver {
@@ -176,17 +196,17 @@ func (d *deployment) run(ctx context.Context, fns []*v1alpha1.Function) error {
 			if other := old.Labels[codebaseLabel]; other != "" {
 				of = fmt.Sprintf("is of the codebase %q", other)
 			}
-			refused = append(refused, fmt.Errorf("%s is in the namespace already and %s: -take-over changes it all the same", fn.Name, of))
+			refuse(fn, fmt.Errorf("it is in the namespace already and %s: -take-over changes it all the same", of))
 			continue
 		}
 		what, err := d.apply(ctx, fn, true)
 		if err != nil {
-			refused = append(refused, fmt.Errorf("%s: %w", fn.Name, err))
+			refuse(fn, err)
 		}
 		change[fn.Name] = what
 	}
 	if len(refused) > 0 {
-		return fmt.Errorf("nothing is changed: %w", errors.Join(refused...))
+		return nil, fmt.Errorf("nothing is changed: %w", errors.Join(refused...))
 	}
 	inFiles := map[string]bool{}
 	for _, fn := range fns {
@@ -201,25 +221,32 @@ func (d *deployment) run(ctx context.Context, fns []*v1alpha1.Function) error {
 		}
 	}
 
+	return &deployPlan{change: change, extra: extra}, nil
+}
+
+func (d *deployment) carryOut(ctx context.Context, fns []*v1alpha1.Function, p *deployPlan) error {
 	would := ""
 	if d.dryRun {
 		would = "would be "
 	}
 	for _, fn := range fns {
-		what := change[fn.Name]
+		what := p.change[fn.Name]
 		if !d.dryRun {
 			var err error
 			if what, err = d.apply(ctx, fn, false); err != nil {
+				d.tell(fn.Name, partFailed, err.Error())
 				return fmt.Errorf("%s: %w", fn.Name, err)
 			}
 		}
 		if what == "unchanged" {
+			d.tell(fn.Name, partUnchanged, "")
 			d.say("%s: unchanged\n", fn.Name)
 		} else {
+			d.tell(fn.Name, partChanged, would+what)
 			d.say("%s: %s%s\n", fn.Name, would, what)
 		}
 	}
-	for _, fn := range extra {
+	for _, fn := range p.extra {
 		if !d.prune {
 			d.say("%s: not in the files, left as it is (-prune deletes it)\n", fn.Name)
 			continue
@@ -228,9 +255,11 @@ func (d *deployment) run(ctx context.Context, fns []*v1alpha1.Function) error {
 			// Only the one that was looked at, not one that somebody made since.
 			err := d.client.Delete(ctx, fn, client.Preconditions{UID: &fn.UID, ResourceVersion: &fn.ResourceVersion})
 			if client.IgnoreNotFound(err) != nil {
+				d.tell(fn.Name, partFailed, err.Error())
 				return fmt.Errorf("%s: %w", fn.Name, err)
 			}
 		}
+		d.tell(fn.Name, partChanged, would+"deleted")
 		d.say("%s: %sdeleted\n", fn.Name, would)
 	}
 	if d.dryRun || d.wait <= 0 {
@@ -307,6 +336,7 @@ func (d *deployment) ready(ctx context.Context, fns []*v1alpha1.Function) error 
 				break
 			}
 			if err != nil {
+				d.tell(name, partFailed, err.Error())
 				return fmt.Errorf("%s: %w", name, err)
 			}
 			cond := meta.FindStatusCondition(fn.Status.Conditions, "Ready")
@@ -326,11 +356,18 @@ func (d *deployment) ready(ctx context.Context, fns []*v1alpha1.Function) error 
 		case <-ctx.Done():
 			var why []string
 			for _, name := range slices.Sorted(maps.Keys(waiting)) {
+				d.tell(name, partFailed, fmt.Sprintf("deployed, but not ready after %s: %s", d.wait, onOneLine(waiting[name])))
 				why = append(why, fmt.Sprintf("\n  %s: %s", name, onOneLine(waiting[name])))
 			}
 			return fmt.Errorf("deployed, but not ready after %s:%s", d.wait, strings.Join(why, ""))
 		case <-time.After(d.poll):
 		}
+	}
+}
+
+func (d *deployment) tell(name, state, message string) {
+	if d.note != nil {
+		d.note(name, state, message)
 	}
 }
 

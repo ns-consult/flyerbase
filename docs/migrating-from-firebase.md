@@ -629,6 +629,23 @@ Dependencies decide the order across products:
 | Realtime Database | Open decision | Keep it, or model the tree as documents | Not planned yet |
 | Analytics, Crashlytics, Performance | Out of scope | Keep them, or export with OpenTelemetry | Stays |
 
+## Deploy from CI
+
+`firebase deploy` in a pipeline becomes [`flyerbase deploy`](deploy.md). One file names the
+rules, the index file, the functions and the sites. The command takes them to an environment,
+waits until each is live, and ends with a report that the pipeline can read.
+
+| In your Firebase project | In `flyerbase.yaml` |
+|---|---|
+| `firestore.rules` | `rules`: the directory that [`flyerbase rules import`](rules-firestore.md) writes |
+| `firestore.indexes.json` | `indexes`: the same file |
+| `functions/` | `functions`: the `Function` resources that [the kit makes of the codebase](../migrate/firebase-bridge/README.md#deploy-a-whole-codebase) |
+| `hosting` in `firebase.json` | `sites`: the built directory, with the same `firebase.json` as `config` |
+| A project of its own for staging | [An environment](projects.md#create), chosen with `-env` |
+
+While both sides run, one pipeline can deploy to both: `firebase deploy` and
+`flyerbase deploy`, one after the other, from the same commit.
+
 ## Split an HTTP function
 
 An address of your own can lead to the Cloud Function and to the public Flyerbase

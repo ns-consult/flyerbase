@@ -63,6 +63,9 @@ which is easier for a directory of policies:
 kubectl -n fb-demo-dev create configmap demo-rules --from-file=examples/flyer-triage/rules
 ```
 
+`data.indexesConfigMap` is the same for the composite indexes. With both,
+[`flyerbase deploy`](../../../docs/deploy.md) can change them without Helm.
+
 The namespace labels tell the Function controller which project env a
 Function belongs to. See [`values.yaml`](values.yaml) for every setting.
 

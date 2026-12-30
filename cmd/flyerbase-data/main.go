@@ -446,7 +446,11 @@ func run() error {
 	if gw != nil {
 		pages.Headers = append(pages.Headers, "Last-Event-ID")
 	}
-	srv := &http.Server{Addr: *addr, Handler: pages.Handler(dataMux(api, enqueue, gw)), ReadHeaderTimeout: 5 * time.Second}
+	mux := dataMux(api, enqueue, gw)
+	if indexes != nil {
+		mux.Handle("GET /indexes", indexesNow(indexes, store))
+	}
+	srv := &http.Server{Addr: *addr, Handler: pages.Handler(mux), ReadHeaderTimeout: 5 * time.Second}
 	if gw != nil {
 		srv.RegisterOnShutdown(gw.End)
 	}
