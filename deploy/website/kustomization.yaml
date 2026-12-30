@@ -13,4 +13,4 @@ resources:
 images:
   - name: website
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/website
-    digest: sha256:65c9f5f79b033e43bcf094815a861a52c34f54fabc0989595bc9c9a25b3f6a8e
+    digest: sha256:7016b5f700cfd13bcaad37011a19b6f5826cabc857cea82abcb6e1c6e4ed017a

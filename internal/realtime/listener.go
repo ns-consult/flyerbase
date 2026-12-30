@@ -291,7 +291,7 @@ func (l *listener) applyEvent(ctx context.Context, m logMsg) ([]Change, error) {
 		return nil, nil // a refill already read a newer version
 	}
 
-	in, changedRules, err := l.inView(ctx, path, data, types)
+	in, changedRules, err := l.inView(dataapi.WithKinds(ctx, types), path, data, types)
 	if err != nil {
 		return nil, err
 	}

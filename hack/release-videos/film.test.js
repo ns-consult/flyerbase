@@ -32,6 +32,11 @@ test("it says that somebody read the change only if nobody objects", () => {
   for (const r of [undefined, [], [{ objects: true }], [{}, { objects: true }]]) assert.ok(!end(r).includes("no objection"));
 });
 
+test("the longest closing sentence is there as a whole", () => {
+  const says = "é".repeat(299) + ".", f = filmOf(changed({ story }, { says }));
+  assert.ok(draw(f, "t1", partsOf(f)[1][1] - 0.1).includes(says));
+});
+
 test("a side without a look, and one with nothing to show, take their time too", () => {
   assert.ok(sideOf([{ line: "a" }]).takes >= 4);
   const f = filmOf(changed({ story: { problem: ["p"], after: [{ line: "a" }] } }));
