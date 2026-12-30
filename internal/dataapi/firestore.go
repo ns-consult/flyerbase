@@ -11,7 +11,6 @@ import (
 
 	cedar "github.com/cedar-policy/cedar-go/types"
 
-	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -82,22 +81,7 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 	if err := readErr(); err != nil { // the rules would take the document for one that isn't there
 		return rules.Decision{}, err
 	}
-	merged := maps.Clone(fctx)
-	if action == "list" {
-		merged["offset"] = 0
-	}
-	maps.Copy(merged, rctx)
-	d, err := caller.Decide(ctx, a.Rules, a.withShapedToken(p), rules.Request{Action: action, Resource: res, Context: merged, At: writeTimeFrom(ctx)})
-	if err != nil {
-		if rules.IsBadInput(err) {
-			return d, fmt.Errorf("%w: %w", ErrBadInput, err)
-		}
-		return d, err
-	}
-	if !d.Allow {
-		return d, ErrDenied
-	}
-	return d, nil
+	return a.decideWith(ctx, p, action, res, fctx, rctx)
 }
 
 // readsStored lets op read the documents that the rules look up. The function it
