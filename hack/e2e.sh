@@ -123,7 +123,7 @@ forward $NS flyerbase-data 18081 8080
 forward $NS flyerbase-realtime 18082 8080
 forward $NS flyerbase-config 18084 8080
 forward $NS flyerbase-hosting 18085 8080
-forward $NS flyerbase-hosting 18088 8081
+forward $NS flyerbase-hosting 18095 8081
 forward $NS flyerbase-messaging 18086 8080
 forward $NS pushsink 18087 8080
 forward storage seaweedfs-s3 18333 8333
@@ -280,7 +280,7 @@ hosting history www live
 kubectl -n $NS create serviceaccount ci --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 from_ci() {
   FLYERBASE_JOB_TOKEN=$(kubectl -n $NS create token ci --audience fb-demo-dev) "$OUT/flyerbase-cli" hosting "$@" \
-    -url http://127.0.0.1:18088 -auth-url http://127.0.0.1:18080
+    -url http://127.0.0.1:18095 -auth-url http://127.0.0.1:18080
 }
 echo '<h1>e2e from CI</h1>' >"$SITE/index.html"
 R3=$(from_ci deploy www "$SITE" -config "$OUT/firebase.json" -channel ci-1 -json | jq -r .release)
