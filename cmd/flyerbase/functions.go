@@ -36,6 +36,10 @@ const functionsHelp = `usage: flyerbase functions <command>
                                 sends the events of these functions to these addresses,
                                 to try them on your computer. PATH is a file with Function
                                 resources, or a directory with .yaml and .yml files
+  deploy -namespace NS -codebase NAME [flags] PATH...
+                                make the namespace's Functions of this codebase those of PATH:
+                                creates and changes them, all or none if the cluster refuses
+                                one, and waits until each is ready. PATH is as for triggers
   conformance [-outside ADDR [-event FILE]] <url>
                                 check an event function against the dispatcher's protocol,
                                 and with -outside that it posts to another service only once
@@ -45,6 +49,9 @@ thumbnails (docs/functions.md#dead-letters).
 Flags of status, reached, failed, resend and forget: -nats URL (or $FLYERBASE_NATS_URL) -project P -env E
 Flags of reached: -database D (default default) -shards N (how many the database has, default 1)
 Flags of triggers: -url NAME=URL (once for each function) -project P -env E
+Flags of deploy: -context NAME (of kubeconfig) -only A,B (just these) -dry-run (only say what would change)
+  -prune (delete the codebase's Functions that PATH doesn't have) -wait D (default 5m, 0 for not at all)
+  -take-over (change Functions that aren't of a codebase, or of another one)
 
 conformance sends binary-mode CloudEvents the way the dispatcher does and
 checks the answers (docs/functions.md#conformance):
@@ -89,6 +96,8 @@ func functionsCmd(args []string, stdout io.Writer) error {
 		return functionsReachedCmd(args[1:], usage, stdout)
 	case "triggers":
 		return functionsTriggersCmd(args[1:], usage, stdout)
+	case "deploy":
+		return functionsDeployCmd(args[1:], usage, stdout)
 	case "conformance":
 	default:
 		usage()
