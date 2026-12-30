@@ -21,7 +21,7 @@ func (s *server) UpdateDocument(ctx context.Context, r *pb.UpdateDocumentRequest
 		CurrentDocument: r.GetCurrentDocument(),
 	}
 	name := r.GetDocument().GetName()
-	if _, _, err := s.apply(ctx, dbName(name), []*pb.Write{w}, nil); err != nil {
+	if _, err := s.apply(ctx, dbName(name), []*pb.Write{w}, nil); err != nil {
 		return nil, err
 	}
 	return s.GetDocument(ctx, &pb.GetDocumentRequest{Name: name, Mask: r.GetMask()})
@@ -30,7 +30,7 @@ func (s *server) UpdateDocument(ctx context.Context, r *pb.UpdateDocumentRequest
 // DeleteDocument is a one-write commit.
 func (s *server) DeleteDocument(ctx context.Context, r *pb.DeleteDocumentRequest) (*emptypb.Empty, error) {
 	w := &pb.Write{Operation: &pb.Write_Delete{Delete: r.GetName()}, CurrentDocument: r.GetCurrentDocument()}
-	if _, _, err := s.apply(ctx, dbName(r.GetName()), []*pb.Write{w}, nil); err != nil {
+	if _, err := s.apply(ctx, dbName(r.GetName()), []*pb.Write{w}, nil); err != nil {
 		return nil, err
 	}
 	return &emptypb.Empty{}, nil
@@ -41,12 +41,12 @@ func (s *server) DeleteDocument(ctx context.Context, r *pb.DeleteDocumentRequest
 func (s *server) BatchWrite(ctx context.Context, r *pb.BatchWriteRequest) (*pb.BatchWriteResponse, error) {
 	res := &pb.BatchWriteResponse{}
 	for _, w := range r.GetWrites() {
-		results, _, err := s.apply(ctx, r.GetDatabase(), []*pb.Write{w}, nil)
+		c, err := s.apply(ctx, r.GetDatabase(), []*pb.Write{w}, nil)
 		st := grpcstatus.Convert(err)
 		res.Status = append(res.Status, &status.Status{Code: int32(st.Code()), Message: st.Message()})
 		wr := &pb.WriteResult{}
-		if err == nil && len(results) == 1 {
-			wr = results[0]
+		if err == nil && len(c.results) == 1 {
+			wr = c.results[0]
 		}
 		res.WriteResults = append(res.WriteResults, wr)
 	}
@@ -99,7 +99,7 @@ func (s *server) ListDocuments(ctx context.Context, r *pb.ListDocumentsRequest) 
 		return nil, err
 	}
 	res := &pb.ListDocumentsResponse{}
-	if _, err := s.run(ctx, db, p, t, func(d *pb.Document) error {
+	if err := s.run(ctx, db, p, t, func(d *pb.Document) error {
 		res.Documents = append(res.Documents, project(d, r.GetMask()))
 		return nil
 	}); err != nil {

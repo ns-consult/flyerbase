@@ -23,6 +23,9 @@ type rtChange struct {
 	Types   map[string]string `json:"types"`
 	Version uint64            `json:"version"`
 	More    bool              `json:"more"`
+
+	CreateTime *time.Time `json:"createTime"`
+	UpdateTime *time.Time `json:"updateTime"`
 }
 
 type rtSnapshot struct {
@@ -36,6 +39,8 @@ type listenStream struct {
 	s   *server
 	st  pb.Firestore_ListenServer
 	tok string
+	// server is set for a server SDK, which gets real times (see versionTime).
+	server bool
 
 	mu      sync.Mutex
 	readAt  uint64
@@ -73,6 +78,18 @@ func (l *listenStream) tokenOver(err error) bool {
 }
 
 func (l *listenStream) send(r *pb.ListenResponse) error {
+	if l.server {
+		switch x := r.GetResponseType().(type) {
+		case *pb.ListenResponse_TargetChange:
+			if x.TargetChange.GetReadTime() != nil {
+				x.TargetChange.ReadTime = readNow()
+			}
+		case *pb.ListenResponse_DocumentDelete:
+			x.DocumentDelete.ReadTime = readNow()
+		case *pb.ListenResponse_DocumentRemove:
+			x.DocumentRemove.ReadTime = readNow()
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.st.Send(r)
@@ -108,6 +125,15 @@ func (l *listenStream) consistent(id int32, seq uint64) error {
 	}}})
 }
 
+// toDoc is server.toDoc with the times for this stream's SDK.
+func (l *listenStream) toDoc(db string, d fbDoc) *pb.Document {
+	out := l.s.toDoc(db, d)
+	if !l.server {
+		out.CreateTime, out.UpdateTime = versionTime(d.Version), versionTime(d.Version)
+	}
+	return out
+}
+
 func targetChange(kind pb.TargetChange_TargetChangeType, id int32) *pb.ListenResponse {
 	return &pb.ListenResponse{ResponseType: &pb.ListenResponse_TargetChange{TargetChange: &pb.TargetChange{
 		TargetChangeType: kind, TargetIds: []int32{id},
@@ -116,7 +142,7 @@ func targetChange(kind pb.TargetChange_TargetChangeType, id int32) *pb.ListenRes
 
 func (s *server) Listen(st pb.Firestore_ListenServer) error {
 	ctx := st.Context()
-	l := &listenStream{s: s, st: st, tok: s.fb.token(ctx), targets: map[int32]context.CancelFunc{}, watches: map[int32]watched{}, at: map[int32]uint64{}, over: make(chan error, 1)}
+	l := &listenStream{s: s, st: st, tok: s.fb.token(ctx), server: isServerSDK(ctx), targets: map[int32]context.CancelFunc{}, watches: map[int32]watched{}, at: map[int32]uint64{}, over: make(chan error, 1)}
 	defer func() {
 		l.mu.Lock()
 		for _, c := range l.targets {
@@ -292,7 +318,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 				reset, current, token = true, true, ev.ID
 				end.clear()
 				for _, d := range snap.Documents {
-					pd := l.s.toDoc(db, d)
+					pd := l.toDoc(db, d)
 					if !end.keep(pd) {
 						continue
 					}
@@ -463,7 +489,7 @@ func (l *listenStream) sendChange(db string, id int32, docTarget bool, end *endC
 	name := db + "/documents/" + c.Path
 	switch c.Type {
 	case "added", "modified":
-		d := l.s.toDoc(db, fbDoc{Path: c.Path, Data: c.Data, Types: c.Types, Version: c.Version})
+		d := l.toDoc(db, fbDoc{Path: c.Path, Data: c.Data, Types: c.Types, Version: c.Version, CreateTime: c.CreateTime, UpdateTime: c.UpdateTime})
 		if !end.keep(d) {
 			if !end.in[name] {
 				return nil

@@ -3,6 +3,7 @@ package firestoreapi
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -25,30 +26,78 @@ type fbTransform struct {
 	Value any    `json:"value,omitempty"`
 }
 
+// committed is what a commit did.
+type committed struct {
+	results []*pb.WriteResult // with the real times
+	time    *timestamppb.Timestamp
+	// versions are the results' ones. version is the latest, or the latest that
+	// is known if nothing was written.
+	versions []uint64
+	version  uint64
+}
+
+// committedAs puts a commit's results together: for each write what the Data
+// API says of its document, and the transforms' results.
+func (s *server) committedAs(writes []*pb.Write, res fbCommitResult, transformed [][]*pb.Value) committed {
+	var c committed
+	versions, times := map[string]uint64{}, map[string]*timestamppb.Timestamp{}
+	for _, w := range res.Writes {
+		versions[w.Path], times[w.Path] = w.Version, timestamppb.New(res.at[w.Path])
+		c.version = max(c.version, w.Version)
+	}
+	if c.version == 0 {
+		c.version = s.fb.written.Load()
+	}
+	if c.time = latest(slices.Collect(maps.Values(times))...); c.time == nil {
+		c.time = readNow() // nothing was written
+	}
+	for i, w := range writes {
+		name := w.GetDelete()
+		if u := w.GetUpdate(); u != nil {
+			name = u.GetName()
+		}
+		at, version := c.time, c.version
+		if t, ok := times[relPath(name)]; ok {
+			at, version = t, versions[relPath(name)]
+		}
+		c.results = append(c.results, &pb.WriteResult{UpdateTime: at, TransformResults: transformed[i]})
+		c.versions = append(c.versions, version)
+	}
+	return c
+}
+
+// logged gives the results the times of a client SDK's cache (see versionTime).
+func (c committed) logged() ([]*pb.WriteResult, *timestamppb.Timestamp) {
+	for i, r := range c.results {
+		r.UpdateTime = versionTime(c.versions[i])
+	}
+	return c.results, versionTime(c.version)
+}
+
 // direct commits Firestore writes as one Data API batch that carries their
 // masks, transforms and preconditions, so Flyerbase applies Firestore's
 // semantics at commit: one call, rules see an update with its mask, and
 // server timestamps are the commit time (issue #316). ok is false when a
 // write needs what the Data API can't express; apply then falls back to
 // reading the documents and writing them whole.
-func (s *server) direct(ctx context.Context, db string, writes []*pb.Write, t *txn) (results []*pb.WriteResult, ct *timestamppb.Timestamp, ok bool, err error) {
+func (s *server) direct(ctx context.Context, db string, writes []*pb.Write, t *txn) (c committed, ok bool, err error) {
 	fbw := make([]fbWrite, 0, len(writes))
 	// kinds records each transform's result type: "timestamp", "double",
 	// "number" or "array".
 	kinds := make([][]string, len(writes))
 	seen := map[string]bool{}
 	if len(writes) == 0 {
-		return nil, nil, false, nil // nothing to send; apply checks the reads
+		return c, false, nil // nothing to send; apply checks the reads
 	}
 	for i, w := range writes {
 		fw, k, ok, err := directWrite(w, db)
 		if err != nil {
-			return nil, nil, true, err
+			return c, true, err
 		}
 		if !ok || seen[fw.Path] {
 			// Two writes to one document apply in order in Firestore; the
 			// Data API takes one write per document.
-			return nil, nil, false, nil
+			return c, false, nil
 		}
 		seen[fw.Path] = true
 		fbw = append(fbw, fw)
@@ -65,44 +114,39 @@ func (s *server) direct(ctx context.Context, db string, writes []*pb.Write, t *t
 	if status.Code(err) == codes.NotFound && len(optional) > 0 && len(missingDocs(err)) == 0 {
 		// A Data API from before it named them. Nothing was written: work it
 		// out in apply.
-		return nil, nil, false, nil
+		return c, false, nil
+	}
+	if status.Code(err) == codes.InvalidArgument && strings.Contains(status.Convert(err).Message(), "ifUpdateTime") {
+		return c, false, nil // from before it knew this precondition
 	}
 	if err != nil {
-		return nil, nil, true, preconditionStatus(err, writes)
+		return c, true, preconditionStatus(err, writes)
 	}
-	var maxVer uint64
-	for _, w := range res.Writes {
-		maxVer = max(maxVer, w.Version)
-	}
-	if maxVer == 0 {
-		maxVer = s.fb.written.Load()
-	}
-	ct = versionTime(maxVer)
-	results = make([]*pb.WriteResult, len(writes))
 	done := map[string]fbWriteResult{}
 	for _, w := range res.Writes {
 		done[w.Path] = w
 	}
+	transformed := make([][]*pb.Value, len(writes))
 	for i := range writes {
-		r := &pb.WriteResult{UpdateTime: ct}
-		if w, ok := done[fbw[i].Path]; ok {
-			r.UpdateTime = versionTime(w.Version)
-			for j, kind := range kinds[i] {
-				var v any
-				if j < len(w.TransformResults) {
-					v = w.TransformResults[j]
-				}
-				r.TransformResults = append(r.TransformResults, transformResult(kind, v))
-			}
+		w, ok := done[fbw[i].Path]
+		if !ok {
+			continue // a delete of nothing
 		}
-		results[i] = r
+		for j, kind := range kinds[i] {
+			var v any
+			if j < len(w.TransformResults) {
+				v = w.TransformResults[j]
+			}
+			transformed[i] = append(transformed[i], transformResult(kind, v))
+		}
 	}
-	return results, ct, true, nil
+	return s.committedAs(writes, res, transformed), true, nil
 }
 
 // directWrite maps one Firestore write to a Data API write.
 func directWrite(w *pb.Write, db string) (fw fbWrite, kinds []string, ok bool, err error) {
 	var ifVersion *uint64
+	var ifUpdateTime *time.Time
 	exists := 0 // -1 must not exist, 1 must exist
 	switch c := w.GetCurrentDocument().GetConditionType().(type) {
 	case *pb.Precondition_Exists:
@@ -111,6 +155,10 @@ func directWrite(w *pb.Write, db string) (fw fbWrite, kinds []string, ok bool, e
 			exists = 1
 		}
 	case *pb.Precondition_UpdateTime:
+		if at := c.UpdateTime.AsTime(); !at.Before(realTimes) {
+			ifUpdateTime = &at
+			break
+		}
 		v := timeVersion(c.UpdateTime)
 		if v == 0 {
 			return fw, nil, false, nil
@@ -124,9 +172,9 @@ func directWrite(w *pb.Write, db string) (fw fbWrite, kinds []string, ok bool, e
 		if exists < 0 || len(w.GetUpdateTransforms()) > 0 {
 			return fw, nil, false, nil
 		}
-		return fbWrite{Op: "delete", Path: relPath(op.Delete), IfVersion: ifVersion}, nil, true, nil
+		return fbWrite{Op: "delete", Path: relPath(op.Delete), IfVersion: ifVersion, IfUpdateTime: ifUpdateTime}, nil, true, nil
 	case *pb.Write_Update:
-		fw = fbWrite{Path: relPath(op.Update.GetName()), IfVersion: ifVersion}
+		fw = fbWrite{Path: relPath(op.Update.GetName()), IfVersion: ifVersion, IfUpdateTime: ifUpdateTime}
 		data, types, err := docToJSON(op.Update.GetFields(), db)
 		if err != nil {
 			return fw, nil, true, status.Error(codes.InvalidArgument, err.Error())
@@ -137,7 +185,7 @@ func directWrite(w *pb.Write, db string) (fw fbWrite, kinds []string, ok bool, e
 			fw.Op = "set"
 		case mask == nil && exists < 0:
 			fw.Op = "create"
-		case mask != nil && exists > 0, mask != nil && ifVersion != nil:
+		case mask != nil && exists > 0, mask != nil && (ifVersion != nil || ifUpdateTime != nil):
 			fw.Op = "update"
 		case mask != nil && exists == 0:
 			fw.Op = "merge"

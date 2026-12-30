@@ -219,11 +219,25 @@ so rules, queries and other clients see plain data. A masked write sends
 only the types its mask touches, and an increment by a double types its
 field. Reads, queries and realtime changes bring the map back. Timestamps are stored with six fraction digits so they
 order as strings. Field paths use Firestore's syntax, backticks included.
-Update times come from the commit log sequence. Queries map to
-`/v1/query`, listeners to `/v1/listen`. OR and nested AND filters become
+Queries map to `/v1/query`, listeners to `/v1/listen`. OR and nested AND filters become
 the Data API's `{"or": [...]}` and `{"and": [...]}` filters, and filters
 and orders on `__name__` (the SDKs' document ID) compare document paths,
 so Firestore's limits on disjunctions are checked there.
+
+**Times.** `createTime`, `updateTime` and a write's result are the times of the
+commits, to the microsecond, and equal what `serverTimestamp()` stored in the same
+write. A document's update time goes up with every write, also when two servers'
+clocks differ. `readTime` is the time of the read. An `updateTime` from a read,
+a listener or a write's result works as a precondition (`lastUpdateTime` in the Admin
+SDK). Some differences from Firestore:
+
+- Where the create time isn't known, `createTime` is the update time. That is so for a
+  document created before the projection's beginning, such as one rebuilt from a
+  compacted log.
+- The browser and mobile SDKs order what they keep by the times of their listeners and
+  writes, so those get times that follow the commit log: they lie in 2020 and say nothing
+  about the clock. These SDKs don't show them to an app.
+- A read at an earlier time (`readTime` in a request) isn't supported.
 
 ## RPCs
 

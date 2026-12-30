@@ -46,12 +46,15 @@ func dbName(name string) string {
 }
 
 func (s *server) toDoc(db string, d fbDoc) *pb.Document {
-	ut := versionTime(d.Version)
+	ut := d.updateTime()
+	ct := ut // stands in for one that isn't known
+	if d.CreateTime != nil && d.UpdateTime != nil {
+		ct = timestamppb.New(d.CreateTime.Truncate(time.Microsecond))
+	}
 	return &pb.Document{
-		Name:   db + "/documents/" + d.Path,
-		Fields: jsonToDoc(d.Data, d.Types, db),
-		// Flyerbase keeps no create time; the update time stands in.
-		CreateTime: ut,
+		Name:       db + "/documents/" + d.Path,
+		Fields:     jsonToDoc(d.Data, d.Types, db),
+		CreateTime: ct,
 		UpdateTime: ut,
 	}
 }
@@ -104,7 +107,6 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 			return err
 		}
 	}
-	readTime := versionTime(s.fb.written.Load())
 	// A transaction keeps its reads before the client gets them, many at once:
 	// each time it writes all that it has read so far.
 	var ready []*pb.BatchGetDocumentsResponse
@@ -135,7 +137,7 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 				return err
 			}
 		}
-		res := &pb.BatchGetDocumentsResponse{ReadTime: readTime}
+		res := &pb.BatchGetDocumentsResponse{ReadTime: readNow(d.updateTime())}
 		if i == 0 {
 			res.Transaction = newTxn
 		}
@@ -175,11 +177,11 @@ func (s *server) Commit(ctx context.Context, r *pb.CommitRequest) (*pb.CommitRes
 		return nil, err
 	}
 	defer s.end(context.WithoutCancel(ctx), r.GetTransaction())
-	results, ct, err := s.apply(ctx, r.GetDatabase(), r.GetWrites(), t)
+	c, err := s.apply(ctx, r.GetDatabase(), r.GetWrites(), t)
 	if err != nil {
 		return nil, inTxn(t, err)
 	}
-	return &pb.CommitResponse{WriteResults: results, CommitTime: ct}, nil
+	return &pb.CommitResponse{WriteResults: c.results, CommitTime: c.time}, nil
 }
 
 // Write is the client SDKs' streaming write: a handshake, then batches.
@@ -207,10 +209,11 @@ func (s *server) Write(st pb.Firestore_WriteServer) error {
 		if len(req.GetWrites()) == 0 {
 			continue
 		}
-		results, ct, err := s.apply(ctx, db, req.GetWrites(), nil)
+		c, err := s.apply(ctx, db, req.GetWrites(), nil)
 		if err != nil {
 			return err
 		}
+		results, ct := c.logged()
 		if err := st.Send(&pb.WriteResponse{StreamToken: next(), WriteResults: results, CommitTime: ct}); err != nil {
 			return err
 		}
@@ -223,6 +226,10 @@ type docState struct {
 	exists  bool
 	fields  map[string]*pb.Value
 	touched bool
+	// updatedAt is fbDoc.updatedAt.
+	updatedAt func(*timestamppb.Timestamp) bool
+	// stamps are the server timestamps that writes set.
+	stamps []stamp
 	// verified is set when a verify write names the document.
 	verified bool
 	// denied is why the caller may not read the document. It is then taken for
@@ -233,28 +240,48 @@ type docState struct {
 	blind bool
 }
 
+// stamp is a field that a write sets to the time of the commit, which only the
+// Data API knows. value is what stands for it until then.
+type stamp struct {
+	field string
+	value *pb.Value
+}
+
+// takeStamps takes the server timestamps that no later write replaced out of
+// the document, as transforms for the Data API.
+func (st *docState) takeStamps() []fbTransform {
+	var out []fbTransform
+	for _, x := range st.stamps {
+		if v, _ := lookup(st.fields, fieldSegs(x.field)); v == x.value {
+			deletePath(st.fields, fieldSegs(x.field))
+			out = append(out, fbTransform{Field: fieldPath(x.field), Op: "serverTimestamp"})
+		}
+	}
+	return out
+}
+
 // apply commits Firestore writes as one Flyerbase batch: directly when the
 // Data API can express them (direct), and otherwise by computing each
 // document's next state here (masks, transforms, preconditions) and
 // writing it whole with a version check, which has the same result. Plain batches retry on
 // a version conflict; a transaction's conflict goes back to the SDK, which
 // retries the transaction.
-func (s *server) apply(ctx context.Context, db string, writes []*pb.Write, t *txn) ([]*pb.WriteResult, *timestamppb.Timestamp, error) {
+func (s *server) apply(ctx context.Context, db string, writes []*pb.Write, t *txn) (committed, error) {
 	if err := s.checkWrites(db, writes); err != nil {
-		return nil, nil, err
+		return committed{}, err
 	}
 	for attempt := 0; ; attempt++ {
-		results, ct, err := s.applyOnce(ctx, db, writes, t)
+		c, err := s.applyOnce(ctx, db, writes, t)
 		if status.Code(err) == codes.Aborted && t == nil && attempt < 5 {
 			continue
 		}
-		return results, ct, err
+		return c, err
 	}
 }
 
-func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t *txn) ([]*pb.WriteResult, *timestamppb.Timestamp, error) {
-	if results, ct, ok, err := s.direct(ctx, db, writes, t); ok {
-		return results, ct, err
+func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t *txn) (committed, error) {
+	if c, ok, err := s.direct(ctx, db, writes, t); ok {
+		return c, err
 	}
 	now := timestamppb.Now()
 	states := map[string]*docState{}
@@ -273,7 +300,7 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		if err != nil {
 			return nil, err
 		}
-		st := &docState{denied: denied, version: d.Version, exists: found, fields: map[string]*pb.Value{}}
+		st := &docState{denied: denied, version: d.Version, updatedAt: d.updatedAt, exists: found, fields: map[string]*pb.Value{}}
 		if found {
 			st.fields = jsonToDoc(d.Data, d.Types, db)
 		}
@@ -300,21 +327,21 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 			name = op.Delete
 		case nil:
 			if name, verify = verifyName(w); !verify {
-				return nil, nil, status.Error(codes.InvalidArgument, "a write with no operation")
+				return committed{}, status.Error(codes.InvalidArgument, "a write with no operation")
 			}
 		default:
-			return nil, nil, status.Errorf(codes.Unimplemented, "write %T", op)
+			return committed{}, status.Errorf(codes.Unimplemented, "write %T", op)
 		}
 		path := relPath(name)
 		st, err := state(path)
 		if err != nil {
-			return nil, nil, err
+			return committed{}, err
 		}
 		if st.denied != nil && !st.touched && w.GetCurrentDocument() == nil && !verify {
 			st.blind = w.GetDelete() != "" || w.GetUpdateMask() == nil
 		}
 		if st.denied != nil && !st.touched && (verify || w.GetCurrentDocument().GetUpdateTime() != nil || w.GetCurrentDocument().GetExists()) {
-			return nil, nil, st.denied
+			return committed{}, st.denied
 		}
 		if pc := w.GetCurrentDocument(); pc != nil {
 			switch c := pc.GetConditionType().(type) {
@@ -322,17 +349,17 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 				if c.Exists && !st.exists && st.touched {
 					// Not a missing document but a commit that contradicts
 					// itself: an earlier write in it deleted the document.
-					return nil, nil, status.Errorf(codes.InvalidArgument, "cannot update a document deleted earlier in the same commit: %s", name)
+					return committed{}, status.Errorf(codes.InvalidArgument, "cannot update a document deleted earlier in the same commit: %s", name)
 				}
 				if c.Exists && !st.exists {
-					return nil, nil, status.Errorf(codes.NotFound, "no document to update: %s", name)
+					return committed{}, status.Errorf(codes.NotFound, "no document to update: %s", name)
 				}
 				if !c.Exists && st.exists {
-					return nil, nil, status.Errorf(codes.AlreadyExists, "document already exists: %s", name)
+					return committed{}, status.Errorf(codes.AlreadyExists, "document already exists: %s", name)
 				}
 			case *pb.Precondition_UpdateTime:
-				if !st.exists || timeVersion(c.UpdateTime) != st.version {
-					return nil, nil, status.Errorf(codes.FailedPrecondition, "%s was updated since %v", name, c.UpdateTime.AsTime())
+				if !st.exists || !st.updatedAt(c.UpdateTime) {
+					return committed{}, status.Errorf(codes.FailedPrecondition, "%s was updated since %v", name, c.UpdateTime.AsTime())
 				}
 			}
 		}
@@ -368,9 +395,12 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 			for _, tr := range w.GetUpdateTransforms() {
 				v, err := transform(st.fields, tr, now)
 				if err != nil {
-					return nil, nil, err
+					return committed{}, err
 				}
 				transformResults[i] = append(transformResults[i], v)
+				if tr.GetSetToServerValue() == pb.DocumentTransform_FieldTransform_REQUEST_TIME {
+					st.stamps = append(st.stamps, stamp{field: tr.GetFieldPath(), value: v})
+				}
 			}
 		}
 	}
@@ -392,11 +422,12 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		}
 		switch {
 		case st.exists:
+			stamps := st.takeStamps()
 			data, types, err := docToJSON(st.fields, db)
 			if err != nil {
-				return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+				return committed{}, status.Error(codes.InvalidArgument, err.Error())
 			}
-			fbw = append(fbw, fbWrite{Op: "set", Path: path, Data: data, Types: types, IfVersion: ifVersion})
+			fbw = append(fbw, fbWrite{Op: "set", Path: path, Data: data, Types: types, Transforms: stamps, IfVersion: ifVersion})
 		default:
 			// Also when it isn't there: the rules have to allow it.
 			fbw = append(fbw, fbWrite{Op: "delete", Path: path, IfVersion: ifVersion})
@@ -405,10 +436,10 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 			}
 		}
 	}
-	versions := map[string]uint64{}
-	var maxVer uint64
+	var res fbCommitResult
 	if len(fbw) > 0 {
-		res, err := s.commitOptional(ctx, reads, queries, fbw, optional)
+		var err error
+		res, err = s.commitOptional(ctx, reads, queries, fbw, optional)
 		if status.Code(err) == codes.NotFound && len(missingDocs(err)) == 0 {
 			// A Data API from before it named them.
 			fbw = slices.DeleteFunc(fbw, func(w fbWrite) bool { return w.Op == "delete" && optional[w.Path] })
@@ -417,39 +448,24 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		if status.Code(err) == codes.Aborted {
 			for _, st := range states {
 				if st.denied != nil && !st.blind {
-					return nil, nil, st.denied // it is there after all
+					return committed{}, st.denied // it is there after all
 				}
 			}
 		}
 		if err != nil {
-			return nil, nil, err
-		}
-		for _, w := range res.Writes {
-			versions[w.Path] = w.Version
-			if w.Version > maxVer {
-				maxVer = w.Version
-			}
+			return committed{}, err
 		}
 	} else if err := s.checkReads(ctx, reads, queries); err != nil {
-		return nil, nil, err
+		return committed{}, err
 	}
-	if maxVer == 0 {
-		maxVer = s.fb.written.Load()
-	}
-	ct := versionTime(maxVer)
-	results := make([]*pb.WriteResult, len(writes))
-	for i, w := range writes {
-		name := w.GetDelete()
-		if u := w.GetUpdate(); u != nil {
-			name = u.GetName()
+	for path, st := range states {
+		for _, x := range st.stamps {
+			if at, ok := res.at[path]; ok {
+				x.value.ValueType = &pb.Value_TimestampValue{TimestampValue: timestamppb.New(at)}
+			}
 		}
-		ut := ct
-		if v, ok := versions[relPath(name)]; ok {
-			ut = versionTime(v)
-		}
-		results[i] = &pb.WriteResult{UpdateTime: ut, TransformResults: transformResults[i]}
 	}
-	return results, ct, nil
+	return s.committedAs(writes, res, transformResults), nil
 }
 
 // checkReads is a commit with nothing to write: the transaction's reads
@@ -536,7 +552,7 @@ func transform(fields map[string]*pb.Value, tr *pb.DocumentTransform_FieldTransf
 	var next *pb.Value
 	switch x := tr.GetTransformType().(type) {
 	case *pb.DocumentTransform_FieldTransform_SetToServerValue:
-		// Firestore uses the commit time; the proxy's clock stands in.
+		// Until the Data API sets it to the commit's time.
 		next = &pb.Value{ValueType: &pb.Value_TimestampValue{TimestampValue: now}}
 	case *pb.DocumentTransform_FieldTransform_Increment:
 		next = numOp(cur, x.Increment, func(a, b float64) float64 { return a + b }, event.AddWhole)
