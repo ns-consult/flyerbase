@@ -1,7 +1,7 @@
 # The rollouts service (docs/rollouts.md, ADR-0011) for project "demo", env
 # "dev". State and release pointers live in the FB_DEMO_DEV_ROLLOUTS JetStream
-# KV bucket, so a restart resumes every rollout. The API is cluster-internal
-# only: it trusts its caller.
+# KV bucket, so a restart resumes every rollout. Operators reach the API
+# with kubectl port-forward deploy/rollouts 8282:8283, and nobody else does.
 #
 # .github/workflows/images.yml builds cmd/flyerbase-rollouts and pins the
 # digest below on main; Argo CD then rolls the Deployment.

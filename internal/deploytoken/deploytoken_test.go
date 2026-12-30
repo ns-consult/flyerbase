@@ -22,12 +22,35 @@ func TestGrants(t *testing.T) {
 	}
 	for g, ok := range map[string]bool{
 		"hosting:www": true, "hosting:www/live": true, "hosting:www/*": true, "hosting:www/pr-*": true,
+		"rollout:function/shop/checkout": true, "rollout:function/shop/*": true, "rollout:agent/*": true, "rollout:ruleset/default": true,
+		"rollout:release/x": false, "rollout:*": false, "rollout:function": false, "rollout:function/": false, "rollout:function/*/x": false, "rollout:function/../x": false,
 		"hosting:*": false, "hosting:w*": false, "hosting:www/*-x": false, "hosting:www/a/b": false, "hosting:www/": false,
 		"hosting:WWW": false, "www": false, "config:web": false, "": false, "hosting:www\n": false,
 	} {
 		if err := CheckGrant(g); (err == nil) != ok {
 			t.Errorf("%q: %v", g, err)
 		}
+	}
+}
+
+func TestRolloutGrants(t *testing.T) {
+	c := &Claims{Allow: []string{"rollout:function/shop/*", "rollout:ruleset/default", "hosting:agent", "rollout:site/www*", "rollout:config/../*"}}
+	for _, tc := range []struct {
+		kind, target string
+		want         bool
+	}{
+		{"function", "shop/checkout", true}, {"function", "shop/a/b", true}, {"function", "shop", false}, {"function", "shop/", false},
+		{"function", "shop2/checkout", false}, {"function", "shop/../bank/x", false}, {"function", "shop/a?b", false}, {"function", "shop/a%2fb", false}, {"function", "shop//a", false},
+		{"function", "httproute/shop/checkout", false}, {"function", "", false},
+		{"ruleset", "default", true}, {"ruleset", "default2", false}, {"agent", "default", false}, {"agent", "", false},
+		{"site", "www", true}, {"site", "www2", true}, {"site", "docs", false}, {"config", "web", false}, {"release", "x", false}, {"", "default", false},
+	} {
+		if got := c.Moves(tc.kind, tc.target); got != tc.want {
+			t.Errorf("%s %s: %v", tc.kind, tc.target, got)
+		}
+	}
+	if !c.Site("agent") || c.Site("shop") || c.Site("function") || (&Claims{Allow: []string{"hosting:function"}}).Moves("function", "x") {
+		t.Error("a grant of one kind counts for the other")
 	}
 }
 

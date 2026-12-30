@@ -33,17 +33,50 @@ type sites interface {
 	History(ctx context.Context, site, channel string) ([]hosting.Pointer, error)
 }
 
+// signInFlags are a command's flags for how a CI job gets a deploy token.
+type signInFlags struct {
+	authURL, jobTokenFile, audience *string
+}
+
+func addSignInFlags(fs *flag.FlagSet, authURL string) signInFlags {
+	return signInFlags{
+		authURL:      fs.String("auth-url", "", authURL),
+		jobTokenFile: fs.String("job-token-file", "", "the file with the CI job's identity token"),
+		audience:     fs.String("audience", "", "the audience to ask GitHub for (default fb-{project}-{env})"),
+	}
+}
+
+// open is the exchange of the job's token at authURL, over client.
+func (f signInFlags) open(client *http.Client, authURL, project, env string) (*deploySignIn, error) {
+	base, err := apiAddress("Auth API", authURL)
+	if err != nil {
+		return nil, err
+	}
+	audience := *f.audience
+	if audience == "" {
+		audience = fmt.Sprintf("fb-%s-%s", project, env)
+	}
+	d := &deploySignIn{auth: strings.TrimSuffix(base.String(), "/"), http: client}
+	d.job, err = jobToken(client, *f.jobTokenFile, audience)
+	return d, err
+}
+
+// deployClient sends requests that carry a token. The token is for the address it was
+// given for, not for where that points to.
+func deployClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
 // remoteFlags are the hosting command's flags for the deploy API.
 type remoteFlags struct {
-	url, authURL, jobTokenFile, audience *string
+	url *string
+	signInFlags
 }
 
 func addRemoteFlags(fs *flag.FlagSet) remoteFlags {
 	return remoteFlags{
-		url:          fs.String("url", "", "the environment's API, to go through it rather than to NATS and the bucket"),
-		authURL:      fs.String("auth-url", "", "the Auth API (default {-url}/auth)"),
-		jobTokenFile: fs.String("job-token-file", "", "the file with the CI job's identity token"),
-		audience:     fs.String("audience", "", "the audience to ask GitHub for (default fb-{project}-{env})"),
+		url:         fs.String("url", "", "the environment's API, to go through it rather than to NATS and the bucket"),
+		signInFlags: addSignInFlags(fs, "the Auth API (default {-url}/auth)"),
 	}
 }
 
@@ -71,22 +104,9 @@ func (f remoteFlags) open(fs *flag.FlagSet, project, env string) (sites, error) 
 	if authURL == "" {
 		authURL = strings.TrimSuffix(base.String(), "/") + "/auth"
 	}
-	authBase, err := apiAddress("Auth API", authURL)
+	client := deployClient(5 * time.Minute) // a file of 32 MiB on a slow line
+	d, err := f.signInFlags.open(client, authURL, project, env)
 	if err != nil {
-		return nil, err
-	}
-	audience := *f.audience
-	if audience == "" {
-		audience = fmt.Sprintf("fb-%s-%s", project, env)
-	}
-	client := &http.Client{
-		Timeout: 5 * time.Minute, // a file of 32 MiB on a slow line
-		// The tokens are for the addresses they were given for, not for where those
-		// point to.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	d := &deploySignIn{auth: strings.TrimSuffix(authBase.String(), "/"), http: client}
-	if d.job, err = jobToken(client, *f.jobTokenFile, audience); err != nil {
 		return nil, err
 	}
 	return hosting.Remote{URL: strings.TrimSuffix(base.String(), "/"), Token: d.token, HTTP: client}, nil
@@ -119,7 +139,7 @@ func jobToken(client *http.Client, file, audience string) (func(context.Context)
 		if os.Getenv("GITHUB_ACTIONS") == "true" {
 			return nil, errors.New("this job may not ask GitHub for its identity token: give it the permission id-token: write")
 		}
-		return nil, errors.New("-url needs the CI job's identity token: use -job-token-file or $FLYERBASE_JOB_TOKEN")
+		return nil, errors.New("this needs the CI job's identity token: use -job-token-file or $FLYERBASE_JOB_TOKEN")
 	}
 	return func(ctx context.Context) (string, error) {
 		u, err := url.Parse(from)

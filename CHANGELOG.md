@@ -73,6 +73,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - Alerts for a commit log without a leader, reads that fall behind, Postgres, services that
   answer with errors, failed events, waiting tasks, late schedules and certificates, each
   with a runbook ([docs/observability.md](docs/observability.md#alerts)).
+- The rollouts service takes requests at its Service only with a deploy token, which lets a CI
+  job move the targets it was given. Operators use port 8283 of the pod
+  ([docs/rollouts.md](docs/rollouts.md#who-may-start-a-rollout)).
 
 ### Fixed
 

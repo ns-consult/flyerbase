@@ -8,9 +8,14 @@ package deploytoken
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/authn"
 )
 
 // Kind is the kind claim of such a token. No API knows it as a principal's.
@@ -44,19 +49,98 @@ func Parse(payload json.RawMessage) (*Claims, error) {
 	return &c, nil
 }
 
+// Caller is who sent r, by the deploy token in it, which v verifies for Audience. If
+// there is none that is valid it has answered the request, and ok is false.
+func Caller(w http.ResponseWriter, r *http.Request, v *authn.Verifier) (c *Claims, ok bool) {
+	tok, ok := authn.BearerToken(r)
+	if !ok {
+		Answer(w, http.StatusUnauthorized, "unauthenticated", "a deploy token is needed")
+		return nil, false
+	}
+	raw, err := v.Verify(r.Context(), tok)
+	if err != nil && !errors.Is(err, authn.ErrInvalid) {
+		slog.Error("verify a deploy token", "err", err)
+		Answer(w, http.StatusServiceUnavailable, "unavailable", "the token can't be checked now")
+		return nil, false
+	}
+	if err == nil {
+		c, err = Parse(raw)
+	}
+	if err != nil {
+		Answer(w, http.StatusUnauthorized, "unauthenticated", "this is no valid deploy token of this environment")
+		return nil, false
+	}
+	return c, true
+}
+
+// Answer writes an error as the APIs for deploying give it.
+func Answer(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "message": msg})
+}
+
 // Hosting is the kind of a grant for sites: "hosting:www" is the site www with all
 // its channels, "hosting:www/staging" only that channel, and "hosting:www/preview-*"
 // those whose names start so.
 const Hosting = "hosting"
 
-var grantPattern = regexp.MustCompile(`^hosting:[a-z0-9]([a-z0-9-]*[a-z0-9])?(/([a-z0-9][a-z0-9-]*)?\*|/[a-z0-9]([a-z0-9-]*[a-z0-9])?)?$`)
+// Rollout is the kind of a grant for rollouts: "rollout:function/shop/checkout" is the
+// one target shop/checkout of the kind function, and "rollout:function/shop/*" those
+// whose names start so.
+const Rollout = "rollout"
+
+var hostingGrant = regexp.MustCompile(`^hosting:[a-z0-9]([a-z0-9-]*[a-z0-9])?(/([a-z0-9][a-z0-9-]*)?\*|/[a-z0-9]([a-z0-9-]*[a-z0-9])?)?$`)
+
+// A release has no grant of its own: who starts one needs those of its members.
+var rolloutGrant = regexp.MustCompile(`^rollout:(function|ruleset|agent|site|config)/([A-Za-z0-9][A-Za-z0-9._/-]*\*?|\*)$`)
 
 // CheckGrant says what is wrong with an entry of Allow.
 func CheckGrant(g string) error {
-	if !grantPattern.MatchString(g) {
-		return fmt.Errorf("%q is not hosting:{site} or hosting:{site}/{channel}, where a channel may end in *", g)
+	kind, _, _ := strings.Cut(g, ":")
+	switch kind {
+	case Hosting:
+		if !hostingGrant.MatchString(g) {
+			return fmt.Errorf("%q is not hosting:{site} or hosting:{site}/{channel}, where a channel may end in *", g)
+		}
+	case Rollout:
+		if !rolloutGrant.MatchString(g) {
+			return fmt.Errorf("%q is not rollout:{kind}/{target}, where the kind is function, ruleset, agent, site or config and a target may end in *", g)
+		}
+	default:
+		return fmt.Errorf("%q is neither for hosting nor for a rollout", g)
 	}
 	return nil
+}
+
+// target is what a rollout's target looks like. It becomes a part of an address in
+// Kubernetes' API, so a name that starts as a grant does must not lead out of it.
+var target = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
+
+// Moves reports whether the holder may move the traffic of a rollout's target.
+func (c *Claims) Moves(kind, name string) bool {
+	if !target.MatchString(name) {
+		return false
+	}
+	for _, g := range c.grants(Rollout) {
+		k, only, _ := strings.Cut(g, "/")
+		start, open := strings.CutSuffix(only, "*")
+		if k == kind && (only == name || open && strings.HasPrefix(name, start)) {
+			return true
+		}
+	}
+	return false
+}
+
+// grants are the valid entries of one kind, without it.
+func (c *Claims) grants(kind string) []string {
+	var out []string
+	for _, g := range c.Allow {
+		if rest, ok := strings.CutPrefix(g, kind+":"); ok && CheckGrant(g) == nil {
+			out = append(out, rest)
+		}
+	}
+	return out
 }
 
 // Channel reports whether the holder may change what a site's channel serves.
@@ -76,11 +160,8 @@ func (c *Claims) Site(site string) bool {
 }
 
 func (c *Claims) any(site string, ok func(channel string) bool) bool {
-	for _, g := range c.Allow {
-		if CheckGrant(g) != nil {
-			continue
-		}
-		name, channel, _ := strings.Cut(strings.TrimPrefix(g, Hosting+":"), "/")
+	for _, g := range c.grants(Hosting) {
+		name, channel, _ := strings.Cut(g, "/")
 		if name == site && ok(channel) {
 			return true
 		}

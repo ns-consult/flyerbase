@@ -29,6 +29,9 @@ spec:
         - name: rollouts
           image: flyerbase-rollouts
           args:
+            # For CI jobs with a deploy token once -issuer names the Auth API
+            # (docs/rollouts.md#who-may-start-a-rollout). Operators use port 8283, which
+            # only listens inside the pod.
             - -addr=:8282
             - -nats=nats://nats.nats.svc:4222
             - -project=demo

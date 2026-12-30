@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -23,7 +24,12 @@ const rolloutUsage = `usage: flyerbase rollout [-server URL] <command>
   resume <id>             continue a paused step
   abort <id> [reason]     roll back now
 
--server defaults to $FLYERBASE_ROLLOUTS_URL, then http://localhost:8282.`
+-server defaults to $FLYERBASE_ROLLOUTS_URL, then http://localhost:8282, where an
+operator gets with kubectl -n rollouts port-forward deploy/rollouts 8282:8283.
+
+A CI job adds -auth-url, the Auth API's address. It then signs in with its own identity
+token, from GitHub Actions, -job-token-file or $FLYERBASE_JOB_TOKEN, and may move what
+the Auth API's config allows it. -project and -env, or -audience, name the environment.`
 
 func rolloutCmd(args []string) error {
 	fs := flag.NewFlagSet("rollout", flag.ContinueOnError)
@@ -33,10 +39,23 @@ func rolloutCmd(args []string) error {
 		def = "http://localhost:8282"
 	}
 	server := fs.String("server", def, "rollouts API URL")
+	project := fs.String("project", "demo", "project")
+	env := fs.String("env", "dev", "environment")
+	signIn := addSignInFlags(fs, "the Auth API, for a CI job that signs in with its own identity token")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	c := &apiClient{base: strings.TrimSuffix(*server, "/"), http: &http.Client{Timeout: 30 * time.Second}}
+	if *signIn.authURL != "" {
+		c.http = deployClient(30 * time.Second)
+		d, err := signIn.open(c.http, *signIn.authURL, *project, *env)
+		if err != nil {
+			return err
+		}
+		c.token = d.token
+	} else if *signIn.jobTokenFile != "" || *signIn.audience != "" {
+		return errors.New("-job-token-file and -audience are for signing in, and there is no -auth-url")
+	}
 	rest := fs.Args()
 	if len(rest) == 0 {
 		fs.Usage()
@@ -125,6 +144,8 @@ type rolloutView struct {
 type apiClient struct {
 	base string
 	http *http.Client
+	// token, if any, is what each request carries.
+	token func(context.Context) (string, error)
 }
 
 type result struct {
@@ -138,6 +159,13 @@ func (c *apiClient) do(method, path string, body []byte) result {
 		return result{err: err}
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.token != nil {
+		tok, err := c.token(req.Context())
+		if err != nil {
+			return result{err: err}
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return result{err: err}
@@ -148,8 +176,11 @@ func (c *apiClient) do(method, path string, body []byte) result {
 		return result{err: err}
 	}
 	if resp.StatusCode/100 != 2 {
-		var e struct{ Error string }
+		var e struct{ Error, Message string }
 		if json.Unmarshal(b, &e) == nil && e.Error != "" {
+			if e.Message != "" {
+				e.Error = e.Message
+			}
 			return result{err: fmt.Errorf("%s: %s", resp.Status, e.Error)}
 		}
 		return result{err: fmt.Errorf("%s: %s", resp.Status, bytes.TrimSpace(b))}
