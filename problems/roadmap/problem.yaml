@@ -185,6 +185,7 @@ spec:
     - give-a-missing-value-a-default-in-imported-rules
     - check-what-is-inside-a-map-in-imported-rules
     - find-names-and-numbers-in-one-claim
+    - tell-a-time-from-a-text-in-imported-rules
   - name: whole-transactions
     title: Keep transactions whole while you move from Firebase
     description: >-
