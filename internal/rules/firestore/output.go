@@ -180,6 +180,8 @@ type Manifest struct {
 	Service string     `json:"service,omitempty"`
 	Types   []TypeInfo `json:"types"`
 	Matches []string   `json:"matches"`
+	// Conditions are those of a ruleset for files, as package rules/storage has them.
+	Conditions json.RawMessage `json:"conditions,omitempty"`
 	// Workloads says that the rules leave Flyerbase workloads everything, so also
 	// what no match statement covers. Manifests from before it don't have it.
 	Workloads bool `json:"workloads,omitempty"`
