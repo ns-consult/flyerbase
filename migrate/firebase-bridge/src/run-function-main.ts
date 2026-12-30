@@ -5,8 +5,8 @@
 // The first argument is the app's module, or the folder of its package, and the
 // second the name that it exports the function under. It listens on $PORT (Knative
 // sets it; default 8080) for the events that the dispatcher sends, or for the
-// calls of Firebase's client SDK if it is an onCall function. See README.md, "Run a
-// Firebase function as it is".
+// calls of Firebase's client SDK if it is an onCall function, or a task if it is
+// an onTaskDispatched function. See README.md, "Run a Firebase function as it is".
 
 import type { Server } from "node:http";
 import { createRequire } from "node:module";
