@@ -1,5 +1,5 @@
 // Schema for server.sh: every collection maps to Doc, and only the app's
-// server may do anything.
+// server and signed-in users may do anything.
 entity User = { roles: Set<String> };
 entity Guest;
 entity Workload = { roles: Set<String> };

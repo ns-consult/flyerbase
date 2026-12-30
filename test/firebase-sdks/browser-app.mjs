@@ -1,16 +1,16 @@
 // Runs in a real browser: the full firebase/firestore web SDK, whose
 // streams (Listen, Write) use WebChannel and whose one-shot calls use REST.
-import { initializeApp } from "firebase/app";
+import * as sdk from "firebase/firestore";
 import {
-  initializeFirestore, connectFirestoreEmulator, doc, collection, setDoc, getDoc, updateDoc, deleteDoc, query,
+  doc, collection, setDoc, getDoc, updateDoc, deleteDoc, query,
   where, orderBy, limit, getDocs, onSnapshot, runTransaction, writeBatch, increment, serverTimestamp,
   getCountFromServer, Timestamp,
 } from "firebase/firestore";
+import { clientFirestore, rest } from "./client-app.mjs";
 
 const params = new URLSearchParams(location.search);
-const app = initializeApp({ projectId: "demo", apiKey: "x" });
-const db = initializeFirestore(app, { experimentalForceLongPolling: params.has("longpoll") });
-connectFirestoreEmulator(db, "127.0.0.1", 8092, { mockUserToken: { user_id: "alice", sub: "alice" } });
+const emulator = "127.0.0.1:8092";
+const db = clientFirestore(sdk, "web", emulator, { experimentalForceLongPolling: params.has("longpoll") });
 const run = Date.now().toString(36) + (params.has("longpoll") ? "lp" : "st");
 const results = [];
 // repeat: the SDK sent a write again that was already saved (repeats.mjs).
@@ -19,10 +19,10 @@ const check = (name, ok, detail = "", repeat = false) => results.push({ name, ok
 // A plain fetch has none of the SDK's retries: with replicas.sh, one in
 // flight to the replica being killed fails. The write sets a value, so
 // sending it twice is harmless.
-async function fetchAgain(url, init) {
+async function fetchAgain(path, init) {
   for (let i = 0; ; i++) {
     try {
-      const res = await fetch(url, init);
+      const res = await rest(emulator, path, init);
       if (res.ok || i === 2) return res;
     } catch (e) {
       if (i === 2) throw e;
@@ -99,8 +99,8 @@ async function main() {
       remote.push(snap.get("n"));
       if (snap.get("n") === 99) { clearTimeout(t); unsub(); resolve(); }
     }, reject);
-    setTimeout(() => fetchAgain(`http://127.0.0.1:8092/v1/projects/demo/databases/(default)/documents:commit`, {
-      method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer owner" },
+    setTimeout(() => fetchAgain(`/v1/projects/demo/databases/(default)/documents:commit`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ writes: [{ update: { name: `projects/demo/databases/(default)/documents/notes/web-${run}`, fields: { n: { integerValue: "99" } } }, updateMask: { fieldPaths: ["n"] } }] }),
     }).catch(reject), 500);
   });
