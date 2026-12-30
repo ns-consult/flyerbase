@@ -103,6 +103,7 @@ func (c *Controller) Reconcile(ctx context.Context, r *Rollout) (time.Duration, 
 			slog.Warn("rollout: metrics", "rollout", r.Spec.ID, "err", err)
 		}
 		if breached {
+			r.By = nil // nobody's doing
 			return 0, c.rollback(ctx, rt, r, why, now)
 		}
 	}
@@ -339,9 +340,11 @@ func (c *Controller) emit(ctx context.Context, r *Rollout, typ string) {
 	if r.Status.Phase == Progressing || r.Status.Phase == Paused {
 		cohorts = r.Spec.cohortsAt(r.Status.Step)
 	}
-	ev, err := event.New(typ, r.Spec.ID, event.Origin{
-		Source: c.Source, AuthType: event.AuthSystem, Sensitivity: event.Internal,
-	}, eventData{
+	origin := event.Origin{Source: c.Source, AuthType: event.AuthSystem, Sensitivity: event.Internal}
+	if r.By != nil {
+		origin.AuthType, origin.AuthID, origin.Operator = event.AuthOperator, r.By.Name, r.By.Operator
+	}
+	ev, err := event.New(typ, r.Spec.ID, origin, eventData{
 		Kind: r.Spec.Kind, Target: r.Spec.Target, Stable: r.Spec.Stable, Candidate: r.Spec.Candidate,
 		Phase: r.Status.Phase, Step: r.Status.Step, Weight: r.Status.Weight, Mirror: r.Status.Mirror,
 		Message: r.Status.Message, Members: r.Spec.Members, Wave: r.Status.Wave, Cohorts: cohorts,

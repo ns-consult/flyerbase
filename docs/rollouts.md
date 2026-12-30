@@ -158,8 +158,8 @@ sum(rate(flyerbase_dispatch_deliveries_total{target="candidate",outcome!="delive
   / sum(rate(flyerbase_dispatch_deliveries_total{target="candidate"}[5m]))
 ```
 
-Reach the API from inside the cluster, for example with
-`kubectl -n rollouts port-forward svc/rollouts 8282:80`.
+An operator reaches the API with
+`kubectl -n rollouts port-forward deploy/rollouts 8282:8283`.
 
 ### API and CLI
 
@@ -187,8 +187,47 @@ The CLI talks to `POST/GET /v1/rollouts`, `GET /v1/rollouts/{id}` and
 }
 ```
 
-The API trusts its caller. Expose it only behind the gateway's operator
-check.
+### Who may start a rollout
+
+The service listens at two addresses:
+
+- `-operator-addr` (`127.0.0.1:8283`) trusts every caller. Only a process in the pod gets
+  to it, and `kubectl port-forward`, so the check is who may use that in the namespace
+  `rollouts`. Don't let it listen anywhere else.
+- `-addr` (`:8282`, the Service's port 80) wants a deploy token of the Auth API at
+  `-issuer` in each request. Without `-issuer` it refuses all of them.
+
+A CI job gets such a token for its own identity, with no key stored in CI. The Auth API's
+config [names the job and what it may do](auth-api.md#a-credential-that-can-only-deploy):
+
+| In `allow` | The job may move |
+|---|---|
+| `rollout:function/shop/checkout` | the Knative Service `checkout` in the namespace `shop` |
+| `rollout:function/shop/*` | each function in that namespace |
+| `rollout:function/httproute/shop/checkout` | the weights of that `HTTPRoute`, and `rollout:function/*` moves these too |
+| `rollout:ruleset/default` | the ruleset `default` |
+
+The other kinds are `agent`, `site` and `config`. A release needs the right to each of its
+members. The job sees, resumes and aborts the rollouts of its own targets, whoever started
+them, and others are `404 Not Found` to it.
+
+```yaml
+permissions:
+  id-token: write
+steps:
+  - run: >
+      flyerbase rollout -server https://rollouts.example.com -auth-url https://api.example.com/auth
+      -project acme -env prod start -f spec.json
+```
+
+Such a job needs a way to the service. Put a route to the Service's port 80 on your gateway,
+and never one to port 8283. A check's query runs in your Prometheus, and the message of a
+check that failed has the value in it. So a job that may start a rollout can learn numbers
+from there.
+
+Events of a rollout name the credential that started, resumed or aborted it last as
+`authid`, and the job's run as `operator`. An operator's have neither, and no
+one is named when a check rolls back.
 
 ## Routers
 

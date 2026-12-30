@@ -63,7 +63,8 @@ the CI run of the e2e workflow, whose cluster runs with TLS on NATS.
   allows less than everything in its environment yet.
 - The [console](console.md) shows without a sign-in unless you set one up. Then only the
   owners on your list can change anything.
-- The [rollouts API](rollouts.md) trusts every caller. Don't expose it.
+- The [rollouts API](rollouts.md#who-may-start-a-rollout) trusts who reaches port 8283 of its
+  pod, which is whoever may use `kubectl port-forward` there.
 
 **To show:** the cluster's role bindings, and your identity provider's log.
 

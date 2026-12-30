@@ -77,6 +77,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   answer with errors, failed events, waiting tasks, late schedules and certificates, each
   with a runbook ([docs/observability.md](docs/observability.md#alerts)). They can be sent
   to a webhook or Slack, and there is a Grafana dashboard.
+- The rollouts service takes requests at its Service only with a deploy token, which lets a CI
+  job move the targets it was given. Operators use port 8283 of the pod
+  ([docs/rollouts.md](docs/rollouts.md#who-may-start-a-rollout)).
 
 ### Fixed
 

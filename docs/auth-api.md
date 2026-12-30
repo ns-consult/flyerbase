@@ -772,7 +772,9 @@ you name, and does nothing else. Nothing secret is stored in CI. In the [config]
 - `audience` is what the job asks its CI service to put in the token. Take a name that no
   other environment has, so that a token for staging is no use for production.
 - `allow` lists sites: `hosting:www` with all its channels, `hosting:www/staging` for one,
-  `hosting:www/pr-*` for those whose names start so.
+  `hosting:www/pr-*` for those whose names start so. `rollout:function/shop/checkout` lets
+  it start, resume and abort rollouts of one target, and a target may end in `*` too
+  ([who may start a rollout](rollouts.md#who-may-start-a-rollout)).
 
 The deploy token lives 10 minutes at most. Its audience is `fb-{project}-{env}#deploy`, so the
 Data API, storage, realtime, the Auth API's own endpoints and every other environment refuse
@@ -783,7 +785,7 @@ entry and apply the chart: once the Auth API runs with the new config the job ge
 tokens, and the last one ends within 10 minutes.
 
 [`flyerbase hosting -url`](hosting.md#deploying-from-ci) gets such a token by itself and
-deploys sites with it.
+deploys sites with it, and `flyerbase rollout -auth-url` starts rollouts.
 
 ## Client agents
 

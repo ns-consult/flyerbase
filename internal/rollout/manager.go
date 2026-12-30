@@ -62,7 +62,7 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Rollout, error) {
 			}
 		}
 	}
-	r := &Rollout{Spec: spec}
+	r := &Rollout{Spec: spec, By: actorOf(ctx)}
 	if err := m.reconcileLocked(ctx, r); err != nil {
 		return Rollout{}, err
 	}
@@ -101,7 +101,14 @@ func (m *Manager) Abort(ctx context.Context, id, reason string) (Rollout, error)
 	if !ok {
 		return Rollout{}, ErrNotFound
 	}
+	was := r.By
+	if !r.Status.Phase.Terminal() {
+		r.By = actorOf(ctx)
+	}
 	err := m.C.Abort(ctx, r, reason)
+	if err != nil {
+		r.By = was
+	}
 	delete(m.due, id)
 	m.save(ctx, r)
 	return *r, err
@@ -114,6 +121,9 @@ func (m *Manager) Resume(ctx context.Context, id string) (Rollout, error) {
 	r, ok := m.all[id]
 	if !ok {
 		return Rollout{}, ErrNotFound
+	}
+	if !r.Status.Phase.Terminal() {
+		r.By = actorOf(ctx)
 	}
 	m.C.Resume(r)
 	err := m.reconcileLocked(ctx, r)
