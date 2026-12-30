@@ -11,7 +11,7 @@ func TestIndexesServeAQueryTogether(t *testing.T) {
 	  {"collectionGroup":"tasks","fields":[{"fieldPath":"a"},{"fieldPath":"t","order":"DESCENDING"}]},
 	  {"collectionGroup":"tasks","fields":[{"fieldPath":"b","order":"DESCENDING"},{"fieldPath":"t","order":"DESCENDING"}]},
 	  {"collectionGroup":"tasks","fields":[{"fieldPath":"c"},{"fieldPath":"t","order":"ASCENDING"}]},
-	  {"collectionGroup":"tasks","fields":[{"fieldPath":"d"},{"fieldPath":"e"},{"fieldPath":"t","order":"DESCENDING"}]},
+	  {"collectionGroup":"tasks","fields":[{"fieldPath":"e"},{"fieldPath":"d"},{"fieldPath":"t","order":"DESCENDING"}]},
 	  {"collectionGroup":"tasks","fields":[{"fieldPath":"f"},{"fieldPath":"u"}]},
 	  {"collectionGroup":"tasks","fields":[{"fieldPath":"a"},{"fieldPath":"t","order":"DESCENDING"},{"fieldPath":"u"}]},
 	  {"collectionGroup":"tasks","fields":[{"fieldPath":"b"},{"fieldPath":"t","order":"DESCENDING"},{"fieldPath":"u","order":"DESCENDING"}]},

@@ -221,55 +221,32 @@ func RequiredIndexes(q Query) []Need {
 	return out
 }
 
-// Covers reports whether ix serves need: same group, the equality prefix in
-// any order and direction, then the orders exactly, or all reversed.
-func (ix Index) Covers(need Index, eqCount int) bool {
-	if ix.Group != need.Group || ix.GroupScope != need.GroupScope || len(ix.Fields) != len(need.Fields) {
-		return false
-	}
-	var have, want []string
-	for _, f := range ix.Fields[:eqCount] {
-		have = append(have, f.Field)
-	}
-	for _, f := range need.Fields[:eqCount] {
-		want = append(want, f.Field)
-	}
-	slices.Sort(have)
-	if !slices.Equal(have, want) {
-		return false
-	}
-	same, reversed := true, true
-	for i := eqCount; i < len(ix.Fields); i++ {
-		a, b := ix.Fields[i], need.Fields[i]
-		if a.Field != b.Field {
-			return false
-		}
-		same = same && a.Desc() == b.Desc()
-		reversed = reversed && a.Desc() != b.Desc()
-	}
-	return same || reversed
-}
-
-// partOf returns the fields that ix serves by equality if it can serve need together
-// with others: its last fields are need's orders, or all of them reversed, and the ones
-// before are among need's equality fields.
+// partOf returns the fields that ix serves by equality if it can serve need, alone or
+// together with others: its last fields are need's orders, or all of them reversed, and
+// the ones before, in any order and direction, are among need's equality fields.
 func (ix Index) partOf(need Need) ([]string, bool) {
-	orders := len(need.Fields) - need.EqCount
-	n := len(ix.Fields) - orders
-	if n < 0 {
+	orders := need.Fields[need.EqCount:]
+	n := len(ix.Fields) - len(orders)
+	if n < 0 || ix.Group != need.Group || ix.GroupScope != need.GroupScope {
 		return nil, false
 	}
 	var eq []string
-	part := Index{Group: need.Group, GroupScope: need.GroupScope}
 	for _, f := range ix.Fields[:n] {
 		if !slices.ContainsFunc(need.Fields[:need.EqCount], func(o Order) bool { return o.Field == f.Field }) || slices.Contains(eq, f.Field) {
 			return nil, false
 		}
 		eq = append(eq, f.Field)
-		part.Fields = append(part.Fields, f)
 	}
-	part.Fields = append(part.Fields, need.Fields[need.EqCount:]...)
-	return eq, ix.Covers(part, n)
+	same, reversed := true, true
+	for i, a := range ix.Fields[n:] {
+		b := orders[i]
+		if a.Field != b.Field {
+			return nil, false
+		}
+		same = same && a.Desc() == b.Desc()
+		reversed = reversed && a.Desc() != b.Desc()
+	}
+	return eq, same || reversed
 }
 
 // serve reports whether the declared indexes have serve need. As in Firestore, several
