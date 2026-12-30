@@ -114,6 +114,13 @@ func run() error {
 			return err
 		}
 	}
+	if cfg.EmailLinks != nil {
+		if svc.EmailLinks, err = auth.NewEmailLinks(ctx, dir, *cfg.EmailLinks, *replicas); err != nil {
+			return err
+		}
+		// The mails that people were promised, once no more requests come.
+		defer svc.EmailLinks.Close(grace)
+	}
 	if *functionRevisions {
 		rc, err := rest.InClusterConfig()
 		if err != nil {

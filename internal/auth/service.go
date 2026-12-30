@@ -43,6 +43,8 @@ type Service struct {
 	Accounts *AccountLimiter
 	// Passwords, when set, lets people sign in with an address and a password.
 	Passwords *Passwords
+	// EmailLinks, when set, lets people sign in with a link sent by email.
+	EmailLinks *EmailLinks
 }
 
 // DefaultRecentSignIn is RecentSignIn's default.

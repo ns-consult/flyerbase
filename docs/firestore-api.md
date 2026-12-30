@@ -59,6 +59,9 @@ that replica is gone, the session went with it: the request gets `Unknown
 SID`, as for any session the replica doesn't know, and the SDK opens a new
 session and resumes its listens.
 
+A browser that is closed, or loses its network, often doesn't say that it goes. Its
+session ends a minute after its last request, and with it the listeners that it had.
+
 Point the SDKs at it as you would at the Firestore emulator:
 `FIRESTORE_EMULATOR_HOST=host:8091` for Admin and server SDKs,
 `connectFirestoreEmulator(db, host, 8092)` on the web, and `useEmulator` on
