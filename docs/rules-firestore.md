@@ -27,10 +27,13 @@ loads one, then prints a report. `-min-coverage 90` fails when fewer than
 ## Safety: never wider than the rules file
 
 Anything that does not translate becomes `false`, and the report names its
-line. Firestore denies on an error, and the translation keeps that: each
-comparison is guarded by `has` tests, so a missing field makes that
-comparison false, not the whole rule. Negations are pushed down to the
-comparisons, so `!(resource.data.x == 1)` is still false when `x` is
+line. If a translated policy still fails strict schema validation, that
+policy is dropped the same way: it becomes `false`, the report names its
+line, and the other rules are written. `flyerbase rules check` accepts
+whatever the import wrote. Firestore denies on an error, and the translation
+keeps that: each comparison is guarded by `has` tests, so a missing field
+makes that comparison false, not the whole rule. Negations are pushed down
+to the comparisons, so `!(resource.data.x == 1)` is still false when `x` is
 missing. An `allow` whose condition is entirely false is dropped.
 
 **Import again if you imported rules before 28 December 2026.** Until then
@@ -111,6 +114,10 @@ somebody in whom Firestore refuses.
 | `get(/databases/$(database)/documents/users/$(uid)).data.role` | `context.lookups.r0.role` |
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
 | `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
+| `x in []` | always no, once `x` evaluates; `!(x in [])` is yes only then, so a missing field, a guest `request.auth.uid` or a missing claim is a no |
+| `hasOnly([])`, `hasAll([])`, `hasAny([])` | yes only for an empty list; yes for every list; always no. The same for `keys()` and `affectedKeys()`. A missing, null or non-list value is a no, even under `!` |
+| `map.get(key, [])` | a missing field is an empty list. Null, a text, a map or a number is a no, including under `in`, `hasAny`/`hasAll`/`hasOnly` and `size()` |
+| `tags == []`, `tags != []` | a missing field makes both a no. Null, a text, a map, a number or a bool is not an empty list, so `!=` is yes |
 | `list.size() == 0`, `> 0` | `isEmpty()` |
 | `tags.toSet().size()` of a document's field | `__distinct__.tags`: how many different values the list has, as Firestore tells them apart; the enforcement point counts them. For a field that `get()` finds, `size()` and `toSet().size()` are in `context.counts`: the Data API reads the document from the log to count |
 | `x is string` | the field is present (the enforcement point drops values of other types) |
@@ -387,8 +394,9 @@ These become false and are listed in the report:
   (`path[0]`), in a list, and compared with a document's field.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
-- `request.path`, `resource.__name__`, `request.query.orderBy`, map and list
-  equality, math, hashing and `latlng` functions.
+- `request.path`, `resource.__name__`, `request.query.orderBy`, map
+  equality, list equality other than `== []` and `!= []`, math, hashing and
+  `latlng` functions.
 - `service firebase.storage` (Storage rules are a separate ruleset).
 
 Firestore rejects a query unless the rules hold for every document it could
@@ -400,3 +408,5 @@ A list query cannot read the stored document or the unknown document id, so
 a list query whose rules need `matches()` or `trim()` on the stored document
 (`resource.data`) or on `id` / `resource.id` is refused. List queries that
 only check claims, `request.auth.uid`, or parent path wildcards still work.
+A list query whose rule needs an empty-list answer from the stored document
+returns only documents the rule allows, or is refused.
