@@ -87,7 +87,7 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 		merged["offset"] = 0
 	}
 	maps.Copy(merged, rctx)
-	d, err := caller.Decide(ctx, a.Rules, a.withShapedToken(p), rules.Request{Action: action, Resource: res, Context: merged})
+	d, err := caller.Decide(ctx, a.Rules, a.withShapedToken(p), rules.Request{Action: action, Resource: res, Context: merged, At: writeTimeFrom(ctx)})
 	if err != nil {
 		if rules.IsBadInput(err) {
 			return d, fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -228,6 +228,20 @@ type FirestoreWrite struct {
 	// Data has the fields by their whole names. An update keeps the fields
 	// that aren't here, and a set doesn't.
 	Data map[string]any
+	// ServerTimestamps are whole names of fields that get the write's time.
+	ServerTimestamps []string
+}
+
+// at is the write with its server timestamps in the data.
+func (w FirestoreWrite) at(now time.Time) map[string]any {
+	if len(w.ServerTimestamps) == 0 {
+		return w.Data
+	}
+	data := maps.Clone(w.Data)
+	for _, f := range w.ServerTimestamps {
+		data[f] = now.UTC().Format(timestampLayout)
+	}
+	return data
 }
 
 // Check tells why the Data API can't be asked this, whatever the rules say.
@@ -288,6 +302,7 @@ func AskFirestoreRules(ctx context.Context, rs *rules.RuleSet, m *firestore.Mani
 	}
 	asks, after := make([]asked, len(c.Writes)), make(map[string]map[string]any, len(c.Writes))
 	for i, w := range c.Writes {
+		w.Data = w.at(now)
 		old, there := c.Documents[w.Path]
 		action, next, rctx := w.Op, w.Data, map[string]any(nil)
 		if action == "set" {
@@ -368,6 +383,21 @@ func withDocTypes(ctx context.Context, old, next map[string]string) context.Cont
 		return ctx
 	}
 	return context.WithValue(ctx, typesKey{}, typesOfDoc{old, next})
+}
+
+type writeTimeKey struct{}
+
+// withWriteTime carries the time that a write's server timestamps get to
+// imported rules, whose request.time it is.
+func withWriteTime(ctx context.Context, at time.Time) context.Context {
+	return context.WithValue(ctx, writeTimeKey{}, at)
+}
+
+func writeTimeFrom(ctx context.Context) *time.Time {
+	if at, ok := ctx.Value(writeTimeKey{}).(time.Time); ok {
+		return &at
+	}
+	return nil
 }
 
 type afterKey struct{}
