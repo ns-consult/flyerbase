@@ -370,7 +370,8 @@ service cloud.firestore {
 		t.Fatalf("owner query listen first event = %q, want snapshot", ev.kind)
 	}
 
-	// 4. Query listener: non-owner with map permissions {perm: 1} must NOT receive alice's doc.
+	// 4. Query listener: non-owner with map permissions {perm: 1} receives alice's doc too;
+	// map permissions without perm must NOT receive alice's doc.
 	mapTok := claimToken(t, bob, map[string]any{"permissions": map[string]any{perm: 1}})
 	mapQueryStream, status, body := claimOpenSSE(t, rtSrv.URL, `query=%7B%22collection%22%3A%22orders%22%7D`, mapTok)
 	if status != http.StatusOK {
@@ -378,6 +379,15 @@ service cloud.firestore {
 	}
 	if ev := mapQueryStream.next(t); ev.kind != "snapshot" {
 		t.Fatalf("bob query listen first event = %q, want snapshot", ev.kind)
+	}
+
+	mapOtherTok := claimToken(t, bob, map[string]any{"permissions": map[string]any{"other": 1}})
+	mapOtherStream, status, body := claimOpenSSE(t, rtSrv.URL, `query=%7B%22collection%22%3A%22orders%22%7D`, mapOtherTok)
+	if status != http.StatusOK {
+		t.Fatalf("bob query listen with other map permissions: got %d %s, want 200", status, body)
+	}
+	if ev := mapOtherStream.next(t); ev.kind != "snapshot" {
+		t.Fatalf("bob query listen with other map first event = %q, want snapshot", ev.kind)
 	}
 
 	// Write orders/d1 (owned by alice) then orders/d2 (owned by bob).
@@ -393,10 +403,13 @@ service cloud.firestore {
 	if ev := ownerQueryStream.next(t); ev.kind != "change" || ev.data["type"] != "added" || ev.data["path"] != "orders/d1" {
 		t.Fatalf("owner query stream got %+v, want change/added orders/d1", ev)
 	}
-	// Bob's map permissions {perm: 1} must fail closed on `in`, so Bob must NOT see orders/d1
-	// and must receive orders/d2 as his first event.
-	if ev := mapQueryStream.next(t); ev.kind != "change" || ev.data["type"] != "added" || ev.data["path"] != "orders/d2" {
-		t.Fatalf("bob map-permissions query stream got %+v, want change/added orders/d2 (must not see orders/d1)", ev)
+	// Bob's map permissions {perm: 1} match `perm in permissions`, so Bob sees orders/d1.
+	if ev := mapQueryStream.next(t); ev.kind != "change" || ev.data["type"] != "added" || ev.data["path"] != "orders/d1" {
+		t.Fatalf("bob map-permissions query stream got %+v, want change/added orders/d1", ev)
+	}
+	// Bob's map permissions {"other": 1} do not hold perm, so Bob only sees orders/d2.
+	if ev := mapOtherStream.next(t); ev.kind != "change" || ev.data["type"] != "added" || ev.data["path"] != "orders/d2" {
+		t.Fatalf("bob other-map-permissions query stream got %+v, want change/added orders/d2 (must not see orders/d1)", ev)
 	}
 
 	// 5. Query listener with claim != literal: numeric role allowed, missing role refused.
