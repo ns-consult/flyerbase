@@ -237,25 +237,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	select {
 	case <-s.ready:
 	case <-time.After(10 * time.Second):
-		http.Error(w, "starting", http.StatusServiceUnavailable)
+		unavailable(w, "starting", http.StatusServiceUnavailable)
 		return
 	case <-r.Context().Done():
 		return
 	}
 	t, ok := s.Resolve(r.Host)
 	if !ok {
-		http.Error(w, "no site is hosted here", http.StatusNotFound)
+		unavailable(w, "no site is hosted here", http.StatusNotFound)
 		return
 	}
 	rel, ok := s.release(t)
 	if !ok {
-		http.Error(w, "nothing released on this channel yet", http.StatusNotFound)
+		unavailable(w, "nothing released on this channel yet", http.StatusNotFound)
 		return
 	}
 	m, err := s.manifest(r.Context(), t.Site, rel.Release)
 	if err != nil {
 		slog.Error("hosting: manifest", "site", t.Site, "release", rel.Release, "err", err)
-		http.Error(w, "release unavailable", http.StatusBadGateway)
+		unavailable(w, "release unavailable", http.StatusBadGateway)
 		return
 	}
 	w.Header().Set("X-Flyerbase-Release", rel.Release)
@@ -304,6 +304,7 @@ func (m *loaded) answer(w http.ResponseWriter, r *http.Request, b backend) {
 		w.WriteHeader(http.StatusMovedPermanently)
 		return
 	}
+	instead := false // whether this is a page in place of a file of another kind
 	if !ok && !m.keepsReserved(r.URL.Path) {
 		if rw, matched := m.rules.rewrite(p); matched {
 			if rw.Function != "" {
@@ -311,6 +312,7 @@ func (m *loaded) answer(w http.ResponseWriter, r *http.Request, b backend) {
 				return
 			}
 			_, f, ok = m.Lookup(rw.Destination)
+			instead = ok && isHTML(f) && namesOtherKind(p)
 		}
 	}
 	if !readsOnly(w, r) {
@@ -320,18 +322,48 @@ func (m *loaded) answer(w http.ResponseWriter, r *http.Request, b backend) {
 	if !ok {
 		status = http.StatusNotFound
 		if f, ok = m.Files["/404.html"]; !ok {
+			setCache(w.Header(), "no-cache")
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
 	}
 	h := w.Header()
-	if strings.HasPrefix(f.ContentType, "text/html") {
+	if isHTML(f) {
 		h.Set("Cache-Control", "no-cache")
 	} else {
 		h.Set("Cache-Control", b.cache)
 	}
 	m.rules.header(p, h)
+	if status == http.StatusNotFound || instead {
+		// The config means the file that belongs here. A later release, or a
+		// rollback, can bring it, so nobody may keep this answer in its place.
+		setCache(h, "no-cache")
+	}
 	b.send(w, r, f, status)
+}
+
+func isHTML(f File) bool { return strings.HasPrefix(f.ContentType, "text/html") }
+
+// namesOtherKind says whether a path ends like a file that is no page, such as
+// /app.js. /orders/17 and /about.html don't.
+func namesOtherKind(p string) bool {
+	ext := path.Ext(p)
+	return len(ext) > 1 && !strings.EqualFold(ext, ".html")
+}
+
+// setCache makes value all that an answer says about how long to keep it.
+func setCache(h http.Header, value string) {
+	for _, k := range []string{"Expires", "CDN-Cache-Control", "Surrogate-Control"} {
+		h.Del(k)
+	}
+	h.Set("Cache-Control", value)
+}
+
+// unavailable is an error that says nothing about the site, and that can be over
+// a moment later.
+func unavailable(w http.ResponseWriter, msg string, code int) {
+	setCache(w.Header(), "no-store")
+	http.Error(w, msg, code)
 }
 
 // readsOnly answers a request that is neither a GET nor a HEAD, and says
@@ -382,7 +414,7 @@ func (b backend) send(w http.ResponseWriter, r *http.Request, f File, status int
 	if partly {
 		body, err := b.body(f)
 		if err != nil {
-			http.Error(w, "file unavailable", http.StatusBadGateway)
+			unavailable(w, "file unavailable", http.StatusBadGateway)
 			return
 		}
 		sendSpan(w, f, body, part)
@@ -413,7 +445,7 @@ func (b backend) send(w http.ResponseWriter, r *http.Request, f File, status int
 	}
 	h.Set("ETag", etag)
 	if err != nil {
-		http.Error(w, "file unavailable", http.StatusBadGateway)
+		unavailable(w, "file unavailable", http.StatusBadGateway)
 		return
 	}
 	h.Set("Content-Type", f.ContentType)
@@ -427,7 +459,7 @@ func (b backend) send(w http.ResponseWriter, r *http.Request, f File, status int
 // proxy sends a request to a Function, keeping its path and query.
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request, fn string) {
 	if s.FunctionURL == nil {
-		http.Error(w, "function rewrites are not configured", http.StatusBadGateway)
+		unavailable(w, "function rewrites are not configured", http.StatusBadGateway)
 		return
 	}
 	v, ok := s.proxies.Load(fn)
@@ -435,7 +467,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, fn string) {
 		target, err := url.Parse(s.FunctionURL(fn))
 		if err != nil {
 			slog.Error("hosting: function URL", "function", fn, "err", err)
-			http.Error(w, "function unavailable", http.StatusBadGateway)
+			unavailable(w, "function unavailable", http.StatusBadGateway)
 			return
 		}
 		rp := &httputil.ReverseProxy{
@@ -444,14 +476,29 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, fn string) {
 				pr.SetXForwarded()
 				pr.Out.Host = target.Host
 			},
+			ModifyResponse: func(res *http.Response) error {
+				keepApart(res.Header)
+				return nil
+			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 				slog.Warn("hosting: function", "function", fn, "err", err)
-				http.Error(w, "function unavailable", http.StatusBadGateway)
+				unavailable(w, "function unavailable", http.StatusBadGateway)
 			},
 		}
 		v, _ = s.proxies.LoadOrStore(fn, rp)
 	}
 	v.(*httputil.ReverseProxy).ServeHTTP(w, r)
+}
+
+// keepApart keeps a function's answer to one person from others, where the function
+// doesn't say itself how it may be kept, or gives the person a cookie.
+func keepApart(h http.Header) {
+	switch {
+	case len(h.Values("Set-Cookie")) > 0:
+		setCache(h, "private, no-cache")
+	case strings.Join(h.Values("Cache-Control"), "") == "":
+		h.Set("Cache-Control", "private")
+	}
 }
 
 // lru is a byte-bounded cache of file bodies by hash.
