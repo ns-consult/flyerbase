@@ -174,10 +174,8 @@ entity Collection;
 // translated rules: which entity type a document path is, the wildcards
 // to bind, and which documents to look up. It is paths.json in a ruleset.
 type Manifest struct {
-	Version int    `json:"version"`
-	Source  string `json:"source"`
-	// Service is StorageService in a ruleset for files, and else empty.
-	Service string     `json:"service,omitempty"`
+	Version int        `json:"version"`
+	Source  string     `json:"source"`
 	Types   []TypeInfo `json:"types"`
 	Matches []string   `json:"matches"`
 	// Workloads says that the rules leave Flyerbase workloads everything, so also
@@ -225,8 +223,10 @@ type TypeInfo struct {
 // time and duration that Calc works out; kind "equal" is whether the two Sides
 // are equal in Firestore, whatever they are, and kind "kind" is whether the one
 // in Sides is a "list", a "map" or "other"; kinds "text", "flag" and "number"
-// are the one in Sides if it is that. A part that is missing or not a text
-// leaves the value out, so rules that read it fail closed.
+// are the one in Sides if it is that; kind "size" is size() of Parts[0] (a text,
+// a list or a map); kind "keys" is the keys of the map in Parts[0]. A part that
+// is missing or of the wrong kind leaves the value out, so rules that read it
+// fail closed.
 type ValueInfo struct {
 	Name  string       `json:"name"`
 	Kind  string       `json:"kind"`
@@ -245,8 +245,10 @@ func (v *ValueInfo) cedarType() string {
 		return numberType
 	case "match", "equal", "flag":
 		return "Bool"
-	case "trimSize":
+	case "trimSize", "size":
 		return "Long"
+	case "keys":
+		return "Set<String>"
 	case "date":
 		return "datetime"
 	case "duration":

@@ -7,7 +7,8 @@
 #      backend Services exist.
 # The same for what the env chart renders with edge.enabled: HTTPS on hosts of
 # its own, one of them still without its certificate. With the example env go the
-# routes that the Function controller makes for two public Functions.
+# routes that the Function controller makes for two public Functions, and with both
+# the example that splits a function between Firebase and Flyerbase.
 # Needs curl, helm, openssl, python3 with PyYAML, and network access to github.com.
 set -euo pipefail
 
@@ -85,6 +86,21 @@ for f in yaml.safe_load(open(envdir / "kustomization.yaml"))["resources"]:
             d["metadata"]["namespace"] = envns
             docs.append(d)
 docs += [d for d in yaml.safe_load_all(open(root / "../../internal/functions/testdata/public/routes.yaml")) if d]
+# The split of one function, and what the controller makes for its public side.
+def split():
+    out = [d for d in yaml.safe_load_all(open(root / "function-split/split.yaml")) if d]
+    hello = next(d for d in docs if d["kind"] == "Backend" and d["metadata"]["name"] == "function-hello")
+    out.append({**hello, "metadata": {"name": "function-checkout"}})
+    for d in out:
+        d["metadata"]["namespace"] = envns
+    return out
+for d in split():
+    if d["kind"] == "HTTPRoute": # this env is on the Gateway itself
+        api = next(r for r in docs if r["kind"] == "HTTPRoute")["spec"]
+        d["spec"] |= {k: api[k] for k in ["parentRefs", "hostnames"]}
+        for ref in d["spec"]["rules"][0]["backendRefs"]: # a side with 0 isn't in the result
+            ref["weight"] = 50
+    docs.append(d)
 # The optional Firebase component's patches, applied to the example env so
 # its provider is translated too (they are JSON patches that only add).
 comp = yaml.safe_load(open(root / "firebase/kustomization.yaml"))
@@ -122,7 +138,7 @@ services.append({"apiVersion": "v1", "kind": "Service",
 yaml.safe_dump_all(docs + services, open("all.yaml", "w"))
 
 # The chart's, with a certificate for every host but one.
-chart = [d for d in yaml.safe_load_all(open("chart-edge.yaml")) if d]
+chart = [d for d in yaml.safe_load_all(open("chart-edge.yaml")) if d] + split()
 b64 = lambda f: base64.b64encode(open(f, "rb").read()).decode()
 for d in chart:
     d["metadata"].setdefault("namespace", envns)

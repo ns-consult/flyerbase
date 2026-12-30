@@ -77,9 +77,6 @@ type Allow struct {
 	Methods []string
 	Cond    Expr
 	Src     string
-	// CondLine and CondSrc are where the condition begins and its text.
-	CondLine int
-	CondSrc  string
 }
 
 // Expr is a rules expression.
@@ -149,12 +146,6 @@ type (
 		L       int
 		C, T, F Expr
 	}
-	// Unread is a condition or a function's value of a Storage rule that the
-	// parser can't read. Why is the parser's error.
-	Unread struct {
-		L   int
-		Why string
-	}
 	// PathLit is /databases/$(database)/documents/users/$(uid): each part
 	// is a literal segment (string) or an expression.
 	PathLit struct {
@@ -181,7 +172,6 @@ func (e *Unary) line() int   { return e.L }
 func (e *Binary) line() int  { return e.L }
 func (e *Ternary) line() int { return e.L }
 func (e *PathLit) line() int { return e.L }
-func (e *Unread) line() int  { return e.L }
 
 // SyntaxError is a parse failure with its line.
 type SyntaxError struct {
@@ -215,15 +205,9 @@ type parser struct {
 	pos  int
 	tok  token
 	peek *token
-	// lenient has a condition that can't be read be an Unread, not a failure.
-	lenient bool
 }
 
-// StorageService is the service that a storage.rules file is for.
-const StorageService = "firebase.storage"
-
-// Parse parses a firestore.rules or storage.rules source. A condition of a Storage rule
-// that it can't read is an Unread, since much of what those may say isn't known here.
+// Parse parses a firestore.rules source.
 func Parse(src string) (f *File, err error) {
 	p := &parser{src: src}
 	defer func() {
@@ -255,9 +239,7 @@ func Parse(src string) (f *File, err error) {
 			for p.accept(".") {
 				name += "." + p.ident()
 			}
-			p.lenient = name == StorageService
 			f.Services = append(f.Services, &Service{Name: name, Line: line, Body: p.block()})
-			p.lenient = false
 		default:
 			p.fail("unexpected %q", p.tok.text)
 		}
@@ -432,11 +414,7 @@ func (p *parser) block() *Block {
 		case p.isIdent("allow"):
 			b.Allows = append(b.Allows, p.allow())
 		case p.isIdent("function"):
-			if p.lenient {
-				b.Funcs = append(b.Funcs, p.functionOrUnread())
-			} else {
-				b.Funcs = append(b.Funcs, p.function())
-			}
+			b.Funcs = append(b.Funcs, p.function())
 		case p.accept(";"):
 		default:
 			p.fail("unexpected %q", p.tok.text)
@@ -502,18 +480,8 @@ func (p *parser) allow() *Allow {
 		if !p.isIdent("if") {
 			p.fail("want if, got %q", p.tok.text)
 		}
-		from := p.tok.pos + len("if")
-		p.pos = from
-		p.skipSpace()
-		a.CondLine = p.lineAt(p.pos)
-		p.pos = from
-		if p.lenient {
-			a.Cond = p.condOrUnread(from, a.CondLine)
-		} else {
-			p.next()
-			a.Cond = p.expr()
-		}
-		a.CondSrc = strings.Join(strings.Fields(p.src[from:p.tok.pos]), " ")
+		p.next()
+		a.Cond = p.expr()
 	}
 	end := p.tok.pos
 	p.accept(";")

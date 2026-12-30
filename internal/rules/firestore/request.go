@@ -439,6 +439,11 @@ func part(p LookupPart, params map[string]any, op Op, looks map[string]map[strin
 		return op.UID, true
 	case p.Claim != "":
 		v = op.Token[p.Claim]
+	case p.Auth == "token":
+		if op.Token == nil {
+			return "", false
+		}
+		v = op.Token
 	case p.Field != "" && p.Doc == "resource":
 		v = op.Old[p.Field]
 	case p.Field != "" && p.Doc == "request":
@@ -723,6 +728,32 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 			}
 			return re.MatchString(s), true
 		}
+	case "size":
+		if len(vi.Parts) != 1 {
+			return nil, false
+		}
+		v, found, _ := valueAt(vi.Parts[0], params, op, looks)
+		if !found {
+			return nil, false
+		}
+		n, ok := sizeOfValue(v)
+		if !ok {
+			return nil, false
+		}
+		return int64(n), true
+	case "keys":
+		if len(vi.Parts) != 1 {
+			return nil, false
+		}
+		v, found, _ := valueAt(vi.Parts[0], params, op, looks)
+		if !found {
+			return nil, false
+		}
+		keys, ok := keysOfValue(v)
+		if !ok {
+			return nil, false
+		}
+		return keys, true
 	}
 	return "", false
 }

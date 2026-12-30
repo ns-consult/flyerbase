@@ -781,6 +781,11 @@ type val struct {
 	// operand is v as the enforcement point compares it, where that doesn't
 	// follow from the rest.
 	operand *Operand
+	// counted is a size() whose count is always used, also for size() == 0:
+	// Cedar has no list to ask isEmpty() of.
+	counted bool
+	// tokenRoot is request.auth.token as a whole.
+	tokenRoot bool
 	// needsDoc is set when the value looks into resource: resource.data,
 	// resource.id, or a field of them. A missing document makes that an
 	// error, so the condition is a no even under !.
@@ -1027,8 +1032,10 @@ func (t *translator) value(vi ValueInfo) *val {
 	switch d.Kind {
 	case "match", "equal", "flag":
 		typ = tBool()
-	case "trimSize":
+	case "trimSize", "size":
 		typ = tLong()
+	case "keys":
+		typ = tSet(tString())
 	case "calc", "number":
 		typ = tNumber()
 	case "date":
@@ -1043,6 +1050,18 @@ func (t *translator) value(vi ValueInfo) *val {
 	}
 	if d.Kind == "trimSize" {
 		v.trimSize = true
+	}
+	if d.Kind == "size" || d.Kind == "keys" {
+		// These are a count and a set of names, not a worked-out text:
+		// size() is ordered and keys() is used with hasOnly and in.
+		v.computed = false
+		if d.Kind == "keys" {
+			v.keySet = true
+		}
+		if d.Kind == "size" && len(d.Parts) == 1 {
+			p := d.Parts[0]
+			v.calc = []CalcStep{{Op: "size", Part: &p}}
+		}
 	}
 	return v
 }
@@ -1373,7 +1392,9 @@ func (t *translator) member(x *val, name string) *val {
 			v.authUID = true
 			return v
 		case "token":
-			return expr("principal.token", t.token, g, []string{"principal has token"})
+			v := expr("principal.token", t.token, g, []string{"principal has token"})
+			v.tokenRoot = true
+			return v
 		}
 		fail("request.auth.%s is not translated", name)
 	case kQuery:
@@ -1774,7 +1795,7 @@ func (t *translator) sizeCmp(x, y *val, op string) *val {
 		x, y = y, x
 		op = flip[op]
 	}
-	if x.count != nil && (y.k == kSize || !emptiness(y, op)) {
+	if x.count != nil && (x.counted || y.k == kSize || !emptiness(y, op)) {
 		x = x.count
 		if y.count != nil {
 			y = y.count
@@ -2216,8 +2237,11 @@ func (t *translator) call(c *Call, en *env) *val {
 			}
 			return t.value(ValueInfo{Kind: "trimSize", Parts: []LookupPart{*src}})
 		}
-		if recv.distinct && (recv.docField != nil || recv.inLook != "") {
-			return t.countOf(recv, distinctAttr)
+		if recv.distinct {
+			if recv.docField != nil || recv.inLook != "" {
+				return t.countOf(recv, distinctAttr)
+			}
+			fail("toSet().size() of %s is not translated", recv.describe())
 		}
 		if recv.docField != nil || recv.docRoot == "resource" || recv.docRoot == "next" {
 			return t.countOf(recv, sizesAttr)
@@ -2234,6 +2258,20 @@ func (t *translator) call(c *Call, en *env) *val {
 			v := expr(attr("context.paramSizes", recv.param), tLong(), []string{"context has paramSizes", has("context.paramSizes", recv.param)})
 			v.calc = []CalcStep{{Op: "size", Part: &LookupPart{Param: recv.param}}}
 			return v
+		}
+		// A claim that other rules use as a list keeps the old emptiness
+		// check: a text or a map has nothing in it. Other comparisons of
+		// that claim, and size() of any other claim, nested field or get()
+		// value, count a text, a list or a map as Firestore does.
+		if recv.k == kExpr && recv.t.Kind == "Set" && isClaim(recv) {
+			out := &val{k: kSize, cedar: recv.cedar, guards: recv.guards}
+			if c := t.sizeValue(recv); c != nil {
+				out.count = c
+			}
+			return out
+		}
+		if v := t.sizeValue(recv); v != nil {
+			return &val{k: kSize, cedar: v.cedar, guards: v.guards, count: v, counted: true, needsDoc: recv.needsDoc}
 		}
 		if recv.k == kExpr && recv.t.Kind == "Set" {
 			return &val{k: kSize, cedar: recv.cedar, guards: recv.guards}
@@ -2252,6 +2290,9 @@ func (t *translator) call(c *Call, en *env) *val {
 		if recv.keys != "" && recv.docRoot != "lookup" {
 			v := expr(recv.keys, tSet(tString()), recv.guards, recv.keysGuards)
 			v.keySet = true
+			return v
+		}
+		if v := t.keysValue(recv); v != nil {
 			return v
 		}
 		fail("keys() of a nested map")
@@ -2375,6 +2416,60 @@ func (t *translator) countOf(v *val, record string) *val {
 	rec := base + "." + record
 	out := expr(attr(rec, name), tLong(), guards, []string{base + " has " + record, has(rec, name)})
 	out.calc = countSteps(v, record)
+	return out
+}
+
+// measurePart is where the enforcement point finds a value whose size() or
+// keys() it works out: a field or claim at any depth, a get() document or
+// one of its fields, or request.auth.token. Whole stored and proposed
+// documents keep __keys__ and __sizes__.
+func measurePart(v *val) (LookupPart, bool) {
+	if v == nil || v.k != kExpr || v.computed {
+		return LookupPart{}, false
+	}
+	if v.tokenRoot {
+		return LookupPart{Auth: "token"}, true
+	}
+	if v.lookField != nil {
+		if v.look != nil && v.look.After {
+			return LookupPart{}, false
+		}
+		p := *v.lookField
+		p.Sub = append([]string{}, p.Sub...)
+		return p, true
+	}
+	if v.docRoot == "lookup" && v.look != nil && !v.look.After {
+		return LookupPart{Lookup: v.look.Name}, true
+	}
+	if p, ok := fieldPart(v); ok {
+		return p, true
+	}
+	return LookupPart{}, false
+}
+
+// sizeValue asks the enforcement point for size() of v, nil when it cannot.
+func (t *translator) sizeValue(v *val) *val {
+	p, ok := measurePart(v)
+	if !ok {
+		return nil
+	}
+	out := t.value(ValueInfo{Kind: "size", Parts: []LookupPart{p}})
+	// The shaped document drops a value of another type than the schema,
+	// so size() must not ask whether that field is there.
+	out.needsDoc = v.needsDoc
+	return out
+}
+
+// keysValue asks the enforcement point for keys() of v, nil when it cannot.
+func (t *translator) keysValue(v *val) *val {
+	p, ok := measurePart(v)
+	if !ok {
+		return nil
+	}
+	out := t.value(ValueInfo{Kind: "keys", Parts: []LookupPart{p}})
+	// keys() reads the raw map: a field the schema dropped is still a map.
+	out.needsDoc = v.needsDoc
+	out.keySet = true
 	return out
 }
 
