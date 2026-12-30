@@ -294,11 +294,49 @@ func stringMap(m map[string]string) map[string]any {
 // checkRules loads the rules as the rules service will.
 func checkRules(files map[string]string) error {
 	sources := make(map[string][]byte, len(files))
+	total := 0
 	for name, text := range files {
+		if total += len(text); total > maxRules {
+			return fmt.Errorf("the rules have more than %d KiB", maxRules>>10)
+		}
+		if longestStatement(text) > maxStatement {
+			return fmt.Errorf("%s has a statement of more than %d KiB: split it into several", name, maxStatement>>10)
+		}
 		sources[name] = []byte(text)
 	}
 	_, err := rules.LoadFiles("spec.app.rules", sources)
 	return err
+}
+
+// One controller parses everybody's rules, and the parser's memory grows with how
+// deep an expression nests: 200 KB of brackets took 300 MB. How deep it can get is
+// bounded by how long a statement is.
+const (
+	maxRules     = 256 << 10
+	maxStatement = 32 << 10
+)
+
+// longestStatement is the length of the longest part between two semicolons, not
+// counting those in strings and comments.
+func longestStatement(text string) int {
+	longest, start := 0, 0
+	for i := 0; i < len(text); i++ {
+		switch {
+		case text[i] == ';':
+			longest, start = max(longest, i-start), i+1
+		case text[i] == '"':
+			for i++; i < len(text) && text[i] != '"'; i++ {
+				if text[i] == '\\' {
+					i++
+				}
+			}
+		case strings.HasPrefix(text[i:], "//"):
+			for i < len(text) && text[i] != '\n' && text[i] != '\r' {
+				i++
+			}
+		}
+	}
+	return max(longest, len(text)-start)
 }
 
 // EnsureSigningKey makes the key that signs an environment's tokens. It never

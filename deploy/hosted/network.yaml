@@ -1,0 +1,58 @@
+# Who may connect to what all apps share. Each app's own namespace is closed by
+# its Environment. None of the apps' pods run their owners' code, so these are the
+# second wall: they hold if one of our services has a hole.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+  namespace: flyerbase-system
+spec:
+  podSelector:
+    matchLabels: {cnpg.io/cluster: environments}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 5432}]
+      from:
+        - podSelector: {}
+        - namespaceSelector: {matchLabels: {app.kubernetes.io/managed-by: flyerbase-environments}}
+    # The operator asks how the server does.
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}
+    - ports: [{port: 9187}]
+      from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+---
+# The export gives out everything that is in an app, for the dashboard.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: export
+  namespace: flyerbase-system
+spec:
+  podSelector:
+    matchLabels: {app: flyerbase-environments}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: export}]
+      from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: flyerbase-cloud}}
+    - ports: [{port: metrics}]
+      from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+---
+# Without the monitoring port, which tells anybody the names of all accounts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nats
+  namespace: nats-apps
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {}}]
+    - ports: [{port: 4222}]
+      from:
+        - namespaceSelector: {matchLabels: {app.kubernetes.io/managed-by: flyerbase-environments}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: flyerbase-system}}
+          podSelector: {matchLabels: {app: flyerbase-environments}}
