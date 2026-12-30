@@ -1259,19 +1259,6 @@ func (t *translator) valOf(e Expr, en *env) *val {
 	return nil
 }
 
-// isNullLit tells whether e is the literal null, also through a let.
-func isNullLit(e Expr, en *env) bool {
-	switch x := e.(type) {
-	case *Lit:
-		return x.Value == nil
-	case *Ident:
-		if th, ok := en.lookup(x.Name); ok {
-			return isNullLit(th.e, th.env)
-		}
-	}
-	return false
-}
-
 var namespaces = map[string]bool{"duration": true, "timestamp": true, "math": true, "hashing": true, "latlng": true, "string": true, "int": true, "float": true, "bool": true, "path": true, "debug": true, "get": true, "exists": true, "getAfter": true, "existsAfter": true}
 
 func (t *translator) ident(x *Ident, en *env) *val {
