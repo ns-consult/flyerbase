@@ -55,6 +55,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - Hooks, tokens and imported rules know which SAML or OIDC provider somebody came through,
   and the attributes that you choose
   ([docs/auth-api.md](docs/auth-api.md#which-provider-somebody-came-through)).
+- `flyerbase providers` keeps one SAML or OIDC provider per customer in a Keycloak realm
+  as a file says ([docs/auth-api.md](docs/auth-api.md#a-provider-for-each-customer)).
 
 ### Not there yet
 

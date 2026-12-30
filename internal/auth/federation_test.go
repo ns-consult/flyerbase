@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -295,6 +296,17 @@ var (
 // code that the app gets at redirect.
 func browse(t *testing.T, start, redirect, name, password string) string {
 	t.Helper()
+	code, end := tryBrowse(t, start, redirect, name, password)
+	if code == "" {
+		t.Fatal(end)
+	}
+	return code
+}
+
+// tryBrowse is browse for a sign-in that may fail. It returns no code then, and where
+// it ended.
+func tryBrowse(t *testing.T, start, redirect, name, password string) (string, string) {
+	t.Helper()
 	jar, _ := cookiejar.New(nil)
 	code := ""
 	client := &http.Client{Jar: jar, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
@@ -312,12 +324,12 @@ func browse(t *testing.T, start, redirect, name, password string) string {
 		b, _ := io.ReadAll(res.Body)
 		_ = res.Body.Close()
 		if code != "" {
-			return code
+			return code, ""
 		}
 		page := string(b)
 		form := formTag.FindStringSubmatch(page)
 		if form == nil {
-			t.Fatalf("%s %s: no form in %s", res.Status, res.Request.URL, page)
+			return "", fmt.Sprintf("%s %s: no form in %s", res.Status, res.Request.URL, page)
 		}
 		fields := url.Values{}
 		for _, in := range inputTag.FindAllString(page, -1) {
@@ -335,20 +347,20 @@ func browse(t *testing.T, start, redirect, name, password string) string {
 		}
 		res, err = client.PostForm(html.UnescapeString(form[1]), fields)
 	}
-	t.Fatal("the sign-in doesn't end")
-	return ""
+	return "", "the sign-in doesn't end"
 }
 
-// TestKeycloakBrokeredProviders signs in through a real Keycloak realm at a SAML and
-// at an OIDC provider, which are clients of another realm, set up as the docs say.
-func TestKeycloakBrokeredProviders(t *testing.T) {
-	k := newKeycloak(t)
+// protocolMapper is a mapper of a client, for its representation.
+func protocolMapper(protocol, kind, name string, config map[string]string) map[string]any {
+	return map[string]any{"name": name, "protocol": protocol, "protocolMapper": kind, "config": config}
+}
+
+// newCompany is a realm of the same Keycloak that plays the customer's provider for k: a
+// SAML and an OIDC one, with ann in it.
+func newCompany(t *testing.T, k *keycloak, saml, oidc string) *keycloak {
+	t.Helper()
 	company := &keycloak{t: t, base: k.base, realm: "co-" + strings.ToLower(event.NewID())}
-	const app = "http://127.0.0.1:1/app"
 	broker := func(alias string) string { return k.issuer() + "/broker/" + alias + "/endpoint" }
-	mapper := func(protocol, kind, name string, config map[string]string) map[string]any {
-		return map[string]any{"name": name, "protocol": protocol, "protocolMapper": kind, "config": config}
-	}
 	company.call("POST", "", map[string]any{
 		"realm": company.realm, "enabled": true,
 		"components": map[string]any{"org.keycloak.userprofile.UserProfileProvider": []any{map[string]any{"providerId": "declarative-user-profile",
@@ -357,32 +369,50 @@ func TestKeycloakBrokeredProviders(t *testing.T) {
 			"attributes":  map[string]any{"department": []string{"Fireworks"}, "salary": []string{"sal-4711"}},
 			"credentials": []any{map[string]any{"type": "password", "value": "for-the-company"}}}},
 		"clients": []any{
-			map[string]any{"clientId": k.issuer(), "protocol": "saml", "enabled": true, "redirectUris": []string{broker("saml.acme")},
+			map[string]any{"clientId": k.issuer(), "protocol": "saml", "enabled": true, "redirectUris": []string{broker(saml)},
 				"attributes": map[string]string{"saml.client.signature": "false", "saml.server.signature": "true", "saml.assertion.signature": "true",
 					"saml.authnstatement": "true", "saml_name_id_format": "username", "saml_force_name_id_format": "true"},
 				"protocolMappers": []any{
-					mapper("saml", "saml-user-property-mapper", "email", map[string]string{"user.attribute": "email", "attribute.name": "email", "attribute.nameformat": "Basic"}),
-					mapper("saml", "saml-user-property-mapper", "first", map[string]string{"user.attribute": "firstName", "attribute.name": "first", "attribute.nameformat": "Basic"}),
-					mapper("saml", "saml-user-property-mapper", "last", map[string]string{"user.attribute": "lastName", "attribute.name": "last", "attribute.nameformat": "Basic"}),
-					mapper("saml", "saml-user-attribute-mapper", "department", map[string]string{"user.attribute": "department", "attribute.name": "department", "attribute.nameformat": "Basic"}),
-					mapper("saml", "saml-user-attribute-mapper", "salary", map[string]string{"user.attribute": "salary", "attribute.name": "salary", "attribute.nameformat": "Basic"}),
+					protocolMapper("saml", "saml-user-property-mapper", "email", map[string]string{"user.attribute": "email", "attribute.name": "email", "attribute.nameformat": "Basic"}),
+					protocolMapper("saml", "saml-user-property-mapper", "first", map[string]string{"user.attribute": "firstName", "attribute.name": "first", "attribute.nameformat": "Basic"}),
+					protocolMapper("saml", "saml-user-property-mapper", "last", map[string]string{"user.attribute": "lastName", "attribute.name": "last", "attribute.nameformat": "Basic"}),
+					protocolMapper("saml", "saml-user-attribute-mapper", "department", map[string]string{"user.attribute": "department", "attribute.name": "department", "attribute.nameformat": "Basic"}),
+					protocolMapper("saml", "saml-user-attribute-mapper", "salary", map[string]string{"user.attribute": "salary", "attribute.name": "salary", "attribute.nameformat": "Basic"}),
 				}},
-			map[string]any{"clientId": "broker", "secret": "s", "enabled": true, "redirectUris": []string{broker("oidc.bee")},
-				"protocolMappers": []any{mapper("openid-connect", "oidc-usermodel-attribute-mapper", "department",
+			map[string]any{"clientId": "broker", "secret": "s", "enabled": true, "redirectUris": []string{broker(oidc)},
+				"protocolMappers": []any{protocolMapper("openid-connect", "oidc-usermodel-attribute-mapper", "department",
 					map[string]string{"user.attribute": "department", "claim.name": "department", "jsonType.label": "String", "id.token.claim": "true"})}},
 		},
 	}, nil)
 	t.Cleanup(func() { company.call("DELETE", "/"+company.realm, nil, nil) })
+	return company
+}
+
+// signingCert is the certificate with which the realm signs now.
+func (k *keycloak) signingCert() string {
+	k.t.Helper()
 	var keys struct {
-		Keys []struct{ Algorithm, Use, Certificate string }
+		Active map[string]string
+		Keys   []struct{ Kid, Certificate string }
 	}
-	company.call("GET", "/"+company.realm+"/keys", nil, &keys)
-	cert := ""
+	k.call("GET", "/"+k.realm+"/keys", nil, &keys)
 	for _, key := range keys.Keys {
-		if key.Algorithm == "RS256" && key.Use == "SIG" {
-			cert = key.Certificate
+		if key.Kid == keys.Active["RS256"] {
+			return key.Certificate
 		}
 	}
+	k.t.Fatal("no signing key")
+	return ""
+}
+
+// TestKeycloakBrokeredProviders signs in through a real Keycloak realm at a SAML and
+// at an OIDC provider, which are clients of another realm, set up as the docs say.
+func TestKeycloakBrokeredProviders(t *testing.T) {
+	k := newKeycloak(t)
+	company := newCompany(t, k, "saml.acme", "oidc.bee")
+	cert := company.signingCert()
+	const app = "http://127.0.0.1:1/app"
+	mapper := protocolMapper
 
 	// The realm of the environment, as docs/auth-api.md says.
 	k.call("PUT", "/"+k.realm+"/users/profile", map[string]any{

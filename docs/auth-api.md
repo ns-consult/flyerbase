@@ -221,6 +221,83 @@ In the realm:
 `TestKeycloakBrokeredProviders` in `internal/auth` sets a realm up like this and signs in through
 a SAML and an OIDC provider.
 
+### A provider for each customer
+
+`flyerbase providers` keeps the SAML and OIDC providers of a Keycloak realm as a file
+says, so a script can add a customer without the admin console. Nothing restarts.
+
+```sh
+flyerbase providers apply providers.json -realm https://keycloak.example/realms/acme-dev \
+  -realm-client providers -realm-secret-file secret
+# created saml.acme
+# updated oidc.bee: displayName
+```
+
+```json
+[{"providerId": "saml.acme", "displayName": "Acme",
+  "idpEntityId": "https://idp.acme.example", "ssoURL": "https://idp.acme.example/sso",
+  "x509Certificates": ["-----BEGIN CERTIFICATE-----\n..."],
+  "profile": {"email": "mail", "firstName": "givenName", "lastName": "sn"},
+  "attributes": {"department": "acme_department"}},
+ {"providerId": "oidc.bee", "issuer": "https://login.bee.example",
+  "clientId": "flyerbase", "clientSecretFile": "bee-secret"}]
+```
+
+- The fields are those of Firebase's Admin SDK, so what `listProviderConfigs` returns for
+  `saml` and `oidc` can go into the file. Add a client secret to each OIDC provider: the
+  realm uses the code flow. `callbackURL` and `responseType` are read and not used.
+- **Running it again** changes nothing. A provider that isn't in the file stays, unless you
+  give `-prune`. `-dry-run` says what would change. Settings and mappers that you made by
+  hand in the realm stay too. An OIDC client secret is written each time, since the realm
+  doesn't show the one it has.
+- **The client** `-realm-client` needs a service account with the `realm-management` role
+  `manage-identity-providers`, and the client scope `kc-admin-api`. Use one of its own. Whoever has its secret can sign in as
+  anybody, by adding a provider.
+- **`profile`** has the provider's names of the person's address and names. A SAML
+  provider usually needs it. What is missing, the realm asks the person for at their first sign-in.
+- **`attributes`** are written to the user in the realm, by the name on the right. To pass
+  them on in tokens, add the claim to the realm's client and to `federation`, as
+  [above](#which-provider-somebody-came-through). The Auth API
+  reads its config when it starts, so this part does need a restart.
+- **`trustEmail`** is off: an address that a customer's provider names isn't verified. With
+  it on, that provider can vouch for any address, those of your other customers too.
+- **`"enabled": false`** switches a provider off. `flyerbase providers delete ID` also
+  deletes the realm's links of everybody who signed in through it.
+
+**What the customer's administrator enters.** `flyerbase providers list` prints it for each
+provider, and it stays the same:
+
+| | Value |
+|---|---|
+| Assertion consumer (ACS) URL, or redirect URI for OIDC | `https://keycloak.example/realms/acme-dev/broker/saml.acme/endpoint` |
+| Service provider's entity ID | the realm's issuer, `https://keycloak.example/realms/acme-dev`, or `rpEntityId` |
+
+Firebase's ACS URL is `https://PROJECT.firebaseapp.com/__/auth/handler`, so each customer
+has to change theirs, or add the new one next to it. With `rpEntityId` as in Firebase, the entity ID stays.
+The person's name at the provider, the NameID, must stay the same too.
+
+**A new signing certificate.** Put both into `x509Certificates` and apply. The realm takes
+answers signed with either. Once the customer has changed over, take the old one out and
+apply again. `list` prints when each ends.
+
+**Signing in.** The app names the provider in `kc_idp_hint`, and the realm goes straight there:
+
+```text
+https://keycloak.example/realms/acme-dev/protocol/openid-connect/auth
+  ?client_id=flyerbase-app&redirect_uri=https://app.example/signed-in
+  &response_type=code&scope=openid%20email%20profile
+  &state=...&code_challenge=...&code_challenge_method=S256
+  &kc_idp_hint=saml.acme
+```
+
+It exchanges the code for an ID token at the realm, and that one for a Flyerbase token at
+[`POST /v1/token`](#endpoints). The realm's own sign-in page lists none of these providers, and
+a wrong name shows that page. How the app knows which one to name is up to it: by the
+customer's own host name, say. The name isn't a secret, so don't rely on it.
+
+`TestKeycloakProviders` in `internal/auth` does all of this with a real Keycloak and 62 providers.
+It wasn't tried with a company's own provider.
+
 ### Tokens that a server mints
 
 A server that you trust can get a token of any user, to call the APIs as that user or to
