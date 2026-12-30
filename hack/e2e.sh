@@ -333,12 +333,14 @@ promq() { curl -fsS http://127.0.0.1:19090/api/v1/query --data-urlencode "query=
 for _ in $(seq 1 45); do
   UP=$(promq "count(up{namespace=\"$NS\", service=~\"flyerbase-.*\"} == 1)")
   DELIVERED=$(promq "sum(flyerbase_dispatch_deliveries_total{namespace=\"$NS\"})")
-  [ "${UP:-0}" -ge 8 ] && [ "${DELIVERED:-0}" != 0 ] && [ -n "$DELIVERED" ] && break
+  DOWN=$(curl -fsS http://127.0.0.1:19090/api/v1/query --data-urlencode "query=up{namespace=\"$NS\", service=~\"flyerbase-.*\"} == 0" | jq -r '.data.result[].metric.service' || true)
+  [ "${UP:-0}" -ge 8 ] && [ "${DELIVERED:-0}" != 0 ] && [ -n "$DELIVERED" ] && [ -z "$DOWN" ] && break
   sleep 2
 done
 echo "targets up: ${UP:-0}, deliveries: ${DELIVERED:-none}"
 curl -fsS http://127.0.0.1:19090/api/v1/query --data-urlencode "query=up{namespace=\"$NS\"}" |
   jq -r '.data.result[] | "  \(.metric.service) \(.value[1])"' || true
+[ -z "$DOWN" ] || fail "Prometheus gets no answer from $DOWN, so FlyerbaseServiceDown would fire"
 [ "${UP:-0}" -ge 8 ] || fail "only ${UP:-0} flyerbase targets up in Prometheus"
 [ -n "$DELIVERED" ] && [ "$DELIVERED" != 0 ] || fail "no dispatcher deliveries in Prometheus"
 
@@ -503,7 +505,8 @@ done
 
 log "an alert arrives"
 # A function that rejects its events: the dispatcher gives up on one, Prometheus
-# fires FlyerbaseEventsDeadLettered, and Alertmanager posts it to the webhook.
+# fires FlyerbaseEventsDeadLettered, and Alertmanager posts it to the webhook. Reading
+# the metrics, the rules and the wait for more of its group take up to a minute and a half.
 kubectl apply -f - >/dev/null <<YAML
 apiVersion: flyerbase.dev/v1alpha1
 kind: Function
@@ -522,9 +525,9 @@ spec:
 YAML
 kubectl -n $NS wait function/rejects --for=condition=Ready --timeout=4m || { kubectl -n $NS get function/rejects -o yaml; fail "the function rejects never became ready"; }
 ALERT=""
-for i in $(seq 1 40); do
+for i in $(seq 1 90); do
   # The dispatcher may see the trigger a moment later, so more than one event.
-  [ $(( i % 5 )) -ne 1 ] || curl -fsS -o /dev/null -X POST "http://127.0.0.1:18081/v1/documents/events/$ID-reject-$i" \
+  [ $(( i % 10 )) -ne 1 ] || curl -fsS -o /dev/null -X POST "http://127.0.0.1:18081/v1/documents/events/$ID-reject-$i" \
     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"Rejected\"}"
   ALERT=$(curl -fsS http://127.0.0.1:18087/alerts |
     jq -c --arg ns $NS '[.[].alerts[] | select(.labels.alertname == "FlyerbaseEventsDeadLettered" and .labels.trigger == "fn-rejects" and .labels.namespace == $ns)][0] // empty')
@@ -532,10 +535,10 @@ for i in $(seq 1 40); do
   sleep 3
 done
 echo "the webhook got: $ALERT"
-[ "$(jq -r '.annotations.runbook_url | split("#")[1]' <<<"${ALERT:-null}")" = events-or-tasks-dont-get-to-their-function ] || {
+[ "$(jq -r '.annotations.runbook_url | split("#")[1]' <<<"${ALERT:-null}" 2>/dev/null)" = events-or-tasks-dont-get-to-their-function ] || {
   curl -fsS http://127.0.0.1:19090/api/v1/alertmanagers || true
   curl -fsS http://127.0.0.1:19090/api/v1/alerts | jq -c '.data.alerts[]' || true
-  "$OUT/flyerbase-cli" functions failed -project demo -env dev -nats nats://127.0.0.1:14222 || true
+  "$OUT/flyerbase-cli" functions failed -project demo -env dev -nats nats://localhost:14222 || true
   kubectl -n observability logs deploy/alertmanager --tail=20 || true
   fail "no alert arrived about the event that was given up on"
 }
