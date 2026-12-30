@@ -110,6 +110,18 @@ func TestAppRender(t *testing.T) {
 	}
 }
 
+// Ours load too, before Argo CD gives them to the controller.
+func TestHostedValues(t *testing.T) {
+	values, err := os.ReadFile(filepath.Join("..", "..", "deploy", "hosted", "values.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Apps{Values: string(values)}
+	if err := a.load(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestApp(t *testing.T) {
 	ctx := context.Background()
 	d := &Databases{Admin: testenv.Postgres(t)}

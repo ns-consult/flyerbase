@@ -1,0 +1,51 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flyerbase-export
+rules:
+  - apiGroups: [flyerbase.dev]
+    resources: [environments/export]
+    verbs: [get]
+---
+# What the controller needs for it: the apps' signing keys, and to ask who calls.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flyerbase-environments-export
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [flyerbase-auth-keys]
+    verbs: [get]
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: flyerbase-environments-export
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flyerbase-environments-export
+subjects:
+  - kind: ServiceAccount
+    name: flyerbase-environments
+    namespace: flyerbase-system
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-export
+  namespace: flyerbase-system
+spec:
+  selector:
+    app: flyerbase-environments
+  ports:
+    - name: export
+      port: 8080
+      targetPort: export

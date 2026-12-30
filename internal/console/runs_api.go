@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 
@@ -17,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/siteauth"
 )
 
 // RunView is a SwarmRun as the console shows it.
@@ -77,21 +77,12 @@ func (s *Server) writable(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "launching is off in this console (console.runs.enabled)", http.StatusForbidden)
 	case r.Header.Get(ConsoleHeader) != "1":
 		http.Error(w, "missing "+ConsoleHeader+" header", http.StatusForbidden)
-	case !sameOrigin(r):
+	case !siteauth.SameOrigin(r):
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 	default:
 		return false
 	}
 	return true
-}
-
-func sameOrigin(r *http.Request) bool {
-	o := r.Header.Get("Origin")
-	if o == "" {
-		return true
-	}
-	u, err := url.Parse(o)
-	return err == nil && u.Host == r.Host
 }
 
 func (s *Server) launch(w http.ResponseWriter, r *http.Request) {

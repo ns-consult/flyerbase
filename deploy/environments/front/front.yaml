@@ -48,7 +48,7 @@ spec:
   ports:
     - name: http
       port: 8080
-      targetPort: http
+      targetPort: 8080 # by number, as Knative's gateway Kourier can't resolve a name
 ---
 apiVersion: apps/v1
 kind: Deployment

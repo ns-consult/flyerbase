@@ -40,9 +40,10 @@ jobs:
       matrix:
         include:
           # kustomization: an images: entry to pin; values: a Helm values
-          # file whose images.digests.<name> to pin (deploy/demo).
+          # files whose images.digests.<name> to pin (deploy/demo, deploy/hosted).
           - name: flyerbase-auth
             kustomization: deploy/identity/kustomization.yaml
+            values: deploy/hosted/values.yaml
           - name: flyerbase-rollouts
             kustomization: deploy/rollouts/kustomization.yaml
           - name: flyerbase-functions
@@ -55,9 +56,11 @@ jobs:
             kustomization: deploy/functions/env/kustomization.yaml
             values: deploy/demo/values.yaml
           - name: flyerbase-data
-            values: deploy/demo/values.yaml
+            values: deploy/demo/values.yaml deploy/hosted/values.yaml
           - name: flyerbase-rules
-            values: deploy/demo/values.yaml
+            values: deploy/demo/values.yaml deploy/hosted/values.yaml
+          - name: flyerbase-hosting
+            values: deploy/hosted/values.yaml
           - name: flyerbase-storage
             values: deploy/demo/values.yaml
           - name: flyerbase-modelgw
@@ -83,7 +86,7 @@ jobs:
         id: exists
         run: |
           target=false
-          for f in "${{ matrix.kustomization }}" "${{ matrix.values }}"; do
+          for f in ${{ matrix.kustomization }} ${{ matrix.values }}; do
             if [ -n "$f" ] && [ -f "$f" ]; then target=true; fi
           done
           if [ -d "cmd/${{ matrix.name }}" ] && [ "$target" = true ]; then
@@ -161,9 +164,9 @@ jobs:
               sed -i -E "/^  - name: ${NAME}\$/{n;s|^(    newName: ).*|\1${IMAGE}|;n;s#^    (digest|newTag): .*#    digest: ${DIGEST}#;}" "$FILE"
             fi
             # The chart's images.digests.<name> line (the repository is the chart's).
-            if [ -n "$VALUES" ] && [ -f "$VALUES" ]; then
-              sed -i -E "s#^(    ${NAME}: ).*#\1\"${DIGEST}\"#" "$VALUES"
-            fi
+            for values in $VALUES; do
+              sed -i -E "s#^(    ${NAME}: ).*#\1\"${DIGEST}\"#" "$values"
+            done
             if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
             git commit -am "${NAME}: roll out ${DIGEST:7:12} [skip ci]"
             if git push origin HEAD:main; then exit 0; fi

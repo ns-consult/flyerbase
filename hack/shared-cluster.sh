@@ -292,5 +292,19 @@ GOT="$(bread -H "Authorization: Bearer $TOKEN") $(front bakery http://127.0.0.1:
 [ "$GOT" = "200 403" ] || fail "a write by somebody signed in and a read by nobody: $GOT, want 200 403 from the app's rules"
 echo "ok   up after $(($(date +%s) - START)) s"
 
+log "the app leaves in a file, and runs again from it"
+"$OUT/cli/flyerbase" projects export bakery -env prod -o "$OUT/bakery.tar" || fail "projects export"
+"$OUT/cli/flyerbase" projects delete bakery -confirm bakery -timeout 5m >/dev/null || fail "projects delete bakery"
+"$OUT/cli/flyerbase" projects import "$OUT/bakery.tar" -timeout 5m || fail "projects import"
+for _ in $(seq 1 30); do
+  GOT=$(front bakery -H "Authorization: Bearer $TOKEN" http://127.0.0.1:19200/v1/documents/items/bread | jq -r .data.title 2>/dev/null || true)
+  [ "$GOT" = Bread ] && break
+  sleep 1
+done
+[ "$GOT" = Bread ] || fail "the document after the move, read with the sign-in from before: '$GOT'"
+GOT=$(bread -H "Authorization: Bearer $TOKEN")
+[ "$GOT" = 200 ] || fail "a write after the move: $GOT"
+echo "ok   with its data, and the old sign-in counts"
+
 echo
 echo "PASS: the rival could not reach the shop's data, network or share of the cluster"

@@ -1,0 +1,20 @@
+# Optional: the controller serves the file with which an app moves to another
+# cluster (docs/projects.md, "Take an app elsewhere"), for a dashboard with a
+# "take my app with me" button. Such a program gets the ClusterRole flyerbase-export.
+# Whoever has it can read everything in every app.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources: [export.yaml]
+patches:
+  - target:
+      kind: Deployment
+      name: flyerbase-environments
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: -export-addr=:8082
+      - op: add
+        path: /spec/template/spec/containers/0/ports/-
+        value:
+          name: export
+          containerPort: 8082

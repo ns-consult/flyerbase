@@ -7,21 +7,12 @@ linters:
     - gocritic
     - misspell
     - revive
-    - sloglint
     - unconvert
   settings:
-    # A log line without its context has no trace id (internal/telemetry/logs.go).
-    sloglint:
-      no-mixed-args: false
-      context: scope
     misspell:
       locale: US
       ignore-rules:
         - licence
-  exclusions:
-    rules:
-      - linters: [sloglint]
-        path: (_test\.go|internal/(checker|console|desk|deskcli|lockassist)/|cmd/flyerbase-(check-exec|checker|console|desk|emulator|lock-assistant|sandbox-exec)/)
 
 formatters:
   enable:

@@ -38,14 +38,18 @@ import (
 	"github.com/ns-consult/flyerbase/internal/auth"
 )
 
+// On https these names get hostPrefix (Site.cookie).
 const (
 	// SessionCookie holds a signed-in owner's session.
 	SessionCookie = "fb_site"
 	// tokenCookie holds the owner's Flyerbase refresh token (Config.AuthURL).
-	// It goes only to /auth/, and no page script can read it.
+	// No page script can read it.
 	tokenCookie = "fb_site_refresh"
-	flowCookie  = "fb_site_flow"
-	flowTTL     = 10 * time.Minute
+	// hostPrefix makes a browser take a cookie only from this very host, so
+	// that an app on another subdomain can't plant one of its own here.
+	hostPrefix = "__Host-"
+	flowCookie = "fb_site_flow"
+	flowTTL    = 10 * time.Minute
 )
 
 // Config is one page's sign-in.
@@ -148,6 +152,57 @@ func ReadOwners(path string) ([]string, error) {
 	return out, nil
 }
 
+// cookie is one of the page's cookies. On https its name has hostPrefix, for
+// which a browser wants Path=/. On http, as in development, a browser would
+// refuse that prefix, so path stays as it is.
+func (s *Site) cookie(name, value, path string, maxAge int, same http.SameSite) *http.Cookie {
+	if s.secure {
+		path = "/"
+	}
+	return &http.Cookie{Name: s.cookieName(name), Value: value, Path: path, MaxAge: maxAge, HttpOnly: true, Secure: s.secure, SameSite: same}
+}
+
+func (s *Site) cookieName(name string) string {
+	if s.secure {
+		return hostPrefix + name
+	}
+	return name
+}
+
+// SameOrigin reports whether r can have come from the page's own scripts. A
+// browser says so in Sec-Fetch-Site, where another subdomain is only
+// "same-site", and SameSite cookies don't keep that one out. An older browser
+// sends just Origin. A request with neither is not from a browser's page.
+func SameOrigin(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "none": // none: the person typed the address
+		return true
+	case "":
+	default:
+		return false
+	}
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return true
+	}
+	u, err := url.Parse(o)
+	return err == nil && u.Host == r.Host
+}
+
+// fromPage refuses a request that the page's own scripts did not send, and
+// reports whether it may go on.
+func fromPage(w http.ResponseWriter, r *http.Request) bool {
+	switch {
+	case r.Header.Get("X-Flyerbase-Console") != "1":
+		http.Error(w, "missing X-Flyerbase-Console header", http.StatusForbidden)
+	case !SameOrigin(r):
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+	default:
+		return true
+	}
+	return false
+}
+
 func (s *Site) now() time.Time {
 	if s.cfg.Now != nil {
 		return s.cfg.Now()
@@ -186,7 +241,7 @@ type session struct {
 }
 
 func (s *Site) owner(r *http.Request) (string, bool) {
-	c, err := r.Cookie(SessionCookie)
+	c, err := r.Cookie(s.cookieName(SessionCookie))
 	if err != nil {
 		return "", false
 	}
@@ -316,8 +371,7 @@ func (s *Site) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := flow{State: random(), Nonce: random(), Verifier: random(), Return: localPath(r.URL.Query().Get("return")), Exp: s.now().Add(flowTTL).Unix()}
-	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: s.seal("flow", f), Path: "/auth/", MaxAge: int(flowTTL / time.Second),
-		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, s.cookie(flowCookie, s.seal("flow", f), "/auth/", int(flowTTL/time.Second), http.SameSiteLaxMode))
 	sum := sha256.Sum256([]byte(f.Verifier))
 	q := url.Values{
 		"response_type":         {"code"},
@@ -333,8 +387,8 @@ func (s *Site) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Site) callback(w http.ResponseWriter, r *http.Request) {
-	done := &http.Cookie{Name: flowCookie, Value: "", Path: "/auth/", MaxAge: -1, HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode}
-	c, err := r.Cookie(flowCookie)
+	done := s.cookie(flowCookie, "", "/auth/", -1, http.SameSiteLaxMode)
+	c, err := r.Cookie(s.cookieName(flowCookie))
 	var f flow
 	if err != nil || !s.openAs("flow", c.Value, &f) || s.now().Unix() >= f.Exp {
 		s.page(w, http.StatusBadRequest, "That sign-in took too long or started elsewhere. Try again.")
@@ -362,8 +416,7 @@ func (s *Site) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	se := session{Email: strings.ToLower(email), Exp: s.now().Add(s.cfg.SessionTTL).Unix()}
-	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: s.seal("session", se), Path: "/", MaxAge: int(s.cfg.SessionTTL / time.Second),
-		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, s.cookie(SessionCookie, s.seal("session", se), "/", int(s.cfg.SessionTTL/time.Second), http.SameSiteLaxMode))
 	if s.cfg.AuthURL != "" {
 		tok, err := s.authToken(r.Context(), url.Values{"grant_type": {auth.GrantTokenExchange},
 			"subject_token": {idToken}, "subject_token_type": {auth.TokenTypeIDToken}})
@@ -382,8 +435,7 @@ func (s *Site) setToken(w http.ResponseWriter, rt string) {
 	if rt == "" {
 		age = -1
 	}
-	http.SetCookie(w, &http.Cookie{Name: tokenCookie, Value: rt, Path: "/auth/", MaxAge: age,
-		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, s.cookie(tokenCookie, rt, "/auth/", age, http.SameSiteStrictMode))
 }
 
 type flyerbaseToken struct {
@@ -419,16 +471,14 @@ func (s *Site) authToken(ctx context.Context, form url.Values) (*flyerbaseToken,
 }
 
 // token gives the page's scripts a fresh access token for the signed-in
-// owner, never the refresh token. 204 means nobody is signed in. The
-// header, which another site's page can't send without this one's leave,
-// keeps other sites out.
+// owner, never the refresh token. 204 means nobody is signed in. fromPage
+// keeps other sites and other subdomains out.
 func (s *Site) token(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Header.Get("X-Flyerbase-Console") != "1" {
-		http.Error(w, "missing X-Flyerbase-Console header", http.StatusForbidden)
+	if !fromPage(w, r) {
 		return
 	}
-	c, err := r.Cookie(tokenCookie)
+	c, err := r.Cookie(s.cookieName(tokenCookie))
 	if err != nil || s.cfg.AuthURL == "" || !s.Owner(r) {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -504,12 +554,11 @@ func (s *Site) exchange(ctx context.Context, code string, f flow) (email, idToke
 }
 
 func (s *Site) logout(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("X-Flyerbase-Console") != "1" {
-		http.Error(w, "missing X-Flyerbase-Console header", http.StatusForbidden)
+	if !fromPage(w, r) {
 		return
 	}
 	s.setToken(w, "")
-	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, s.cookie(SessionCookie, "", "/", -1, http.SameSiteLaxMode))
 	w.WriteHeader(http.StatusNoContent)
 }
 
