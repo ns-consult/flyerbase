@@ -6,5 +6,5 @@ import "embed"
 
 // FS is the chart's directory.
 //
-//go:embed Chart.yaml values.yaml values-minimal.yaml all:templates
+//go:embed Chart.yaml values.yaml values-minimal.yaml edge all:templates
 var FS embed.FS

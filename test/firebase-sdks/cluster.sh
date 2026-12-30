@@ -35,17 +35,15 @@ log "images"
 # shellcheck disable=SC2046 # each line is an image
 kind load docker-image --name "$CLUSTER" $(cat "$OUT/images") >/dev/null
 
-log "the edge, with TLS, for https://$HOST"
-[ -f "$OUT/tls.crt" ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 7 -subj "/CN=$HOST" \
-  -addext "subjectAltName=DNS:$HOST" -keyout "$OUT/tls.key" -out "$OUT/tls.crt" 2>/dev/null
-kubectl -n flyerbase-edge create secret tls edge-tls --cert="$OUT/tls.crt" --key="$OUT/tls.key" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-kubectl -n flyerbase-edge get gateway edge -o json | jq '.spec.listeners |= (map(select(.name != "https")) + [(.[0] + {
-  name: "https", protocol: "HTTPS", port: 443, tls: {mode: "Terminate", certificateRefs: [{name: "edge-tls"}]}})])' | kubectl apply -f - >/dev/null
+log "a certificate issuer, and the edge on a port of the nodes"
+kubectl apply -f test/firebase-sdks/issuer.yaml >/dev/null
+kubectl -n cert-manager wait certificate/test-ca --for=condition=Ready --timeout=2m
+kubectl -n cert-manager get secret test-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > "$OUT/ca.crt"
 # A port on the nodes, since a port-forward is one more thing that can break.
 kubectl -n envoy-gateway-system patch envoyproxy/dev --type merge -p '{"spec":{"provider":{"kubernetes":{"envoyService":{
   "type":"NodePort","externalTrafficPolicy":"Cluster"}}}}}' >/dev/null
-kubectl kustomize deploy/gateway/env |
-  sed "s#http://demo-dev.flyerbase.localhost#https://$HOST#; s#demo-dev.flyerbase.localhost#$HOST#" | kubectl apply -f - >/dev/null
+kubectl create namespace $NS --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl label namespace $NS flyerbase.dev/edge=enabled flyerbase.dev/project=demo flyerbase.dev/env=dev --overwrite >/dev/null
 
 log "project env $NS"
 [ -f "$OUT/signing.pem" ] || openssl ecparam -name prime256v1 -genkey -noout -out "$OUT/signing.pem"
@@ -62,7 +60,7 @@ jq -n --arg iss "$(kubectl get --raw /.well-known/openid-configuration | jq -r .
   workloads: [{name: "app-server", workload: "system:serviceaccount:shop:server"}]}' > "$OUT/auth.json"
 hack/operator-ready.sh $NS
 helm upgrade --install demo-dev deploy/charts/flyerbase-env -n $NS -f test/firebase-sdks/cluster-values.yaml \
-  --set auth.issuer="https://$HOST/auth" --set-file auth.config="$OUT/auth.json" --set-file data.indexes=test/firebase-sdks/indexes.json \
+  --set edge.apiHost=$HOST --set auth.issuer="https://$HOST/auth" --set-file auth.config="$OUT/auth.json" --set-file data.indexes=test/firebase-sdks/indexes.json \
   --wait --timeout 10m >/dev/null
 kubectl -n $NS get pods -o wide
 ! kubectl -n $NS get deploy -o json | grep -e '"-emulator' || fail "something runs with -emulator"
@@ -80,13 +78,16 @@ if ! grep -q "^$NODE $HOST\$" /etc/hosts; then
   sudo=; [ -w /etc/hosts ] || sudo=sudo
   echo "$NODE $HOST" | $sudo tee -a /etc/hosts >/dev/null
 fi
-export FLYERBASE_HOST=$HOST:$PORT NODE_EXTRA_CA_CERTS=$OUT/tls.crt GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=$OUT/tls.crt
+export FLYERBASE_HOST=$HOST:$PORT NODE_EXTRA_CA_CERTS=$OUT/ca.crt GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=$OUT/ca.crt
 for _ in $(seq 60); do
-  CODE=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$OUT/tls.crt" "https://$FLYERBASE_HOST/auth/.well-known/jwks.json" || true)
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$OUT/ca.crt" "https://$FLYERBASE_HOST/auth/.well-known/jwks.json" || true)
   [ "$CODE" != 200 ] || break
   sleep 2
 done
 [ "$CODE" = 200 ] || fail "https://$FLYERBASE_HOST/auth answers $CODE"
+HTTP=$(kubectl -n envoy-gateway-system get "$SVC" -o jsonpath='{.spec.ports[?(@.port==80)].nodePort}')
+TO=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H "Host: $HOST" "http://$HOST:$HTTP/v1/documents/a/b?c=d")
+[ "$TO" = "301 https://$HOST/v1/documents/a/b?c=d" ] || fail "plain HTTP leads to: $TO"
 
 # What docs/firestore-api.md gives a server that uses the Admin SDK.
 kubectl -n shop create token server --audience flyerbase-auth --duration 1h > "$OUT/token"
