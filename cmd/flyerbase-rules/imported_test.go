@@ -55,7 +55,7 @@ func TestImported(t *testing.T) {
 
 	dir := filepath.Join(t.TempDir(), "rules")
 	importRules(t, dir, `match /orgs/{org}/files/{f} { allow get: if get(/databases/$(database)/documents/orgs/$(org)/members/$(request.auth.uid)).data.role == 'editor'; }`)
-	l := &importedLookups{from: ruledata.Loader{Log: log}}
+	l := &ruledata.Imported{From: ruledata.Loader{Log: log}}
 	w := &watcher{lib: &library{sets: map[string]*rules.RuleSet{}}, dir: dir, lookups: l}
 	first, err := w.load(dir)
 	if err != nil {
@@ -106,7 +106,7 @@ func TestImported(t *testing.T) {
 		if w.reload(); w.live != second {
 			t.Fatalf("%s paths.json: the ruleset is live", name)
 		}
-		if err := (&importedLookups{}).add(dir); err == nil || !strings.Contains(err.Error(), firestore.ManifestFile) {
+		if err := (&ruledata.Imported{}).Add(dir); err == nil || !strings.Contains(err.Error(), firestore.ManifestFile) {
 			t.Fatalf("%s paths.json: %v", name, err)
 		}
 		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {

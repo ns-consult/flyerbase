@@ -374,7 +374,9 @@ transactions are decided as `flyerbase-data -firestore-ruleset` decides them.
   either of them beside it, nor if the directory has no `paths.json` that it
   can read.
 
-After a change to `firestore.rules`, import again and restart the emulator.
+After a change to `firestore.rules`, import again into the same directory. The
+emulator takes the new rules within about a second and says so in its log. If it can't read
+them, it keeps the old ones and logs why. It does the same with `-rules`.
 
 ## Compare with what Firestore says
 

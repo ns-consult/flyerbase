@@ -44,7 +44,6 @@ import (
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/ruledata"
-	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
@@ -209,26 +208,38 @@ func run() error {
 		}
 	}()
 
-	rs, err := rules.LoadDir(*rulesDir)
+	watched, err := loadRules(*rulesDir)
 	if err != nil {
 		return err
 	}
-	eng := rules.New(rs)
-	entityOf := map[string]string{}
-	for coll, typ := range types {
-		entityOf[typ] = coll
-	}
+	eng := watched.eng
 	var verifier caller.TokenVerifier = unsignedTokens{}
 	var manifest *firestore.Manifest
+	var manifests *dataapi.Manifests
 	ownerToken := ""
+	documents := ruledata.Loader{Log: log, Shards: sharded}
 	if imported != nil {
 		manifest, verifier, ownerToken = imported.manifest, imported, imported.owner
-		entityOf = imported.collections()
+		lookups := &ruledata.Imported{From: documents}
+		if err := lookups.Add(*rulesDir); err != nil {
+			return err
+		}
+		eng.Loader, watched.lookups = lookups, lookups
+		if manifests, err = dataapi.NewManifests(eng, *rulesDir); err != nil {
+			return err
+		}
+		go manifests.Follow(ctx, rulesEvery)
+	} else {
+		documents.Collections = map[string]string{}
+		for coll, typ := range types {
+			documents.Collections[typ] = coll
+		}
+		eng.Loader = documents
 	}
-	eng.Loader = ruledata.Loader{Log: log, Shards: sharded, Collections: entityOf}
+	go watched.follow(ctx, rulesEvery)
 
 	api := &dataapi.API{
-		Log: log, Shards: sharded, Store: store, Rules: eng, Types: types, Firestore: manifest,
+		Log: log, Shards: sharded, Store: store, Rules: eng, Types: types, Firestore: manifest, Manifests: manifests,
 		Source:         fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		Verifier:       verifier,
 		AllowUnindexed: true,
