@@ -1295,6 +1295,48 @@ func TestRejectionsByOpinion(t *testing.T) {
 	})
 }
 
+// Whoever made a change that passed takes it back, and nobody else does.
+func TestRejectionsTakenBack(t *testing.T) {
+	no := func(props map[string]any) rules.Ref {
+		r := rejection("", map[string]any{"problem": "ab", "task": "abt1", "handin": "abh1", "specHash": "hab1", "takenBack": true})
+		return but(but(r, map[string]any{"by": nil}), props)
+	}
+	mine := agentFor("helper", "larry", allScopes...)
+	run(t, []check{
+		{"an agent takes back its own change that passed", mine, create(no(nil)), true},
+		{"with the scope to hand in", agentFor("helper", "larry", "problems:handin"), create(no(nil)), true},
+		{"but not without", agentFor("helper", "larry", "problems:read"), create(no(nil)), false},
+		{"so does its person", larry, create(no(nil)), true},
+		{"also once it is on the branch", mine, create(no(map[string]any{"task": "abt2", "handin": "abh2", "specHash": "hab2"})), true},
+		{"but not once it is released", mine, create(no(map[string]any{"task": "abt3", "handin": "abh3", "specHash": "hab3"})), false},
+		{"nor for a task that is closed", mine, create(no(map[string]any{"task": "abt4", "handin": "abh4", "specHash": "hab4"})), false},
+		{"nor before it has passed", mine, create(no(map[string]any{"handin": "abh1x"})), false},
+		{"another agent of the same person can't", agentFor("second", "larry", allScopes...), create(no(nil)), false},
+		{"nor an agent of that name for somebody else", agentFor("helper", "bob", allScopes...), create(no(nil)), false},
+		{"nor the problem's owner", olivia, create(no(nil)), false},
+		{"nor another member", bob, create(no(nil)), false},
+		{"nor a house agent", houseAgent("house", 1), create(no(nil)), false},
+		{"nor somebody that no problem has in its house", houseAgent("helper", 1), create(no(nil)), false},
+		{"nor the desk", desk, create(no(nil)), false},
+		{"nor the checker", checker, create(no(nil)), false},
+		{"nor a visitor", guest, create(no(nil)), false},
+		{"a house agent takes back its own", houseAgent("house", 1), create(no(map[string]any{"problem": "held", "task": "ht1", "handin": "hh1", "specHash": "hh"})), true},
+		{"it says that it was taken back", mine, create(no(map[string]any{"takenBack": false})), false},
+		{"or it is a no, which is no agent's", mine, create(no(map[string]any{"takenBack": nil})), false},
+		{"it says why", mine, create(no(map[string]any{"reason": ""})), false},
+		{"it names its task", mine, create(no(map[string]any{"task": "abt2"})), false},
+		{"and its problem", mine, create(no(map[string]any{"problem": "auto"})), false},
+		{"and the version that it passed", mine, create(no(map[string]any{"specHash": "habb"})), false},
+		{"and nobody", larry, create(no(map[string]any{"by": "larry"})), false},
+		{"nor an opinion", mine, create(no(map[string]any{"opinion": "absb"})), false},
+		{"nor a commit", mine, create(no(map[string]any{"commit": commit})), false},
+		{"nor what it conflicts with", mine, create(no(map[string]any{"conflictsWith": commit})), false},
+		{"nor what it breaks", mine, create(no(map[string]any{"broke": []any{"ci"}})), false},
+		{"nobody edits it", mine, update(no(nil), "reason"), false},
+		{"nobody deletes it", larry, del(no(nil)), false},
+	})
+}
+
 func feed(problem string) rules.Ref {
 	return doc("Feed", problem, map[string]any{"problem": problem, "tasks": map[string]any{"t1": map[string]any{"state": "open"}}})
 }

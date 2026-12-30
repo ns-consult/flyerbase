@@ -455,7 +455,7 @@ func (s *Service) SignInWithEmailLink(ctx context.Context, email, code string) (
 		}
 	}
 	proof := &UpstreamClaims{Email: rec.Email, EmailVerified: true}
-	if u, err = s.Dir.Learn(ctx, u, proof, s.origin(event.AuthUser, u.UID)); err != nil {
+	if u, err = s.Dir.Learn(ctx, u, proof, nil, s.origin(event.AuthUser, u.UID)); err != nil {
 		return nil, err
 	}
 	return s.signedIn(ctx, u, &link, proof, providerPassword)
@@ -514,7 +514,7 @@ func (s *Service) ResetPassword(ctx context.Context, code, password string) (str
 		}
 		return "", err
 	}
-	_, err = s.Dir.Learn(ctx, u, &UpstreamClaims{Email: rec.Email, EmailVerified: true}, by)
+	_, err = s.Dir.Learn(ctx, u, &UpstreamClaims{Email: rec.Email, EmailVerified: true}, nil, by)
 	return rec.Email, err
 }
 

@@ -37,6 +37,11 @@ type ImportUser struct {
 	Password *passwordHash
 	// Anonymous is true for a user with no email and no provider.
 	Anonymous bool
+	// The rest is only in an export of our own (Directory.Export).
+	EmailFrom       *ProviderLink
+	DisplayNameFrom *ProviderLink
+	UpgradedAt      *time.Time
+	ValidSince      *time.Time
 }
 
 // ImportReport says what an import did, or would do in a dry run.
@@ -347,7 +352,7 @@ func (d *Directory) importRecord(ctx context.Context, iu ImportUser, opts Import
 	switch {
 	case cur == nil:
 		res.wrote, err = event.UserCreated, nil
-	case sameUser(cur, next):
+	case sameUser(cur, next) || sameRecord(stored, next):
 		return res, nil
 	case opts.KeepAccess:
 		res.wrote = event.UserUpdated
@@ -458,6 +463,14 @@ func merged(cur *User, iu ImportUser) *User {
 		}
 	}
 	u.Email, u.EmailVerified, u.DisplayName = iu.Email, iu.EmailVerified, iu.DisplayName
+	u.EmailFrom, u.DisplayNameFrom = iu.EmailFrom, iu.DisplayNameFrom
+	if u.UpgradedAt == nil {
+		u.UpgradedAt = iu.UpgradedAt
+	}
+	// Whoever was signed out stays so.
+	if iu.ValidSince != nil && (u.ValidSince == nil || iu.ValidSince.After(*u.ValidSince)) {
+		u.ValidSince = iu.ValidSince
+	}
 	u.Disabled, u.Roles, u.Custom = iu.Disabled, iu.Roles, iu.Custom
 	return u
 }
@@ -555,6 +568,21 @@ func sameJSON(a, b any) bool {
 		return errA == nil && errB == nil && x.Cmp(y) == 0
 	}
 	return a == b
+}
+
+// sameRecord is sameUser for a record as it is stored, in which large numbers
+// in the claims aren't rounded.
+func sameRecord(stored json.RawMessage, u *User) bool {
+	raw, err := json.Marshal(u)
+	if err != nil {
+		return false
+	}
+	was, err := exactClaims(stored)
+	if err != nil {
+		return false
+	}
+	is, err := exactClaims(raw)
+	return err == nil && sameJSON(was, is)
 }
 
 func sameUser(a, b *User) bool {

@@ -11,9 +11,10 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
+	"github.com/ns-consult/flyerbase/internal/rules/storage"
 )
 
-const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] firestore.rules
+const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] firestore.rules|storage.rules
        flyerbase rules check DIR
        flyerbase rules ask -entities FILE [-fields PATHS | -document JSON] DIR WHO ACTION WHAT
        flyerbase rules ask -entities FILE [-size BYTES] [-type TYPE] [-owner-folders FOLDERS] DIR WHO ACTION StorageObject::PATH
@@ -28,7 +29,9 @@ policies.cedar and paths.json, the manifest the Data API shapes requests
 with (docs/rules-firestore.md). It checks the ruleset as flyerbase-rules
 would load it and prints a report of what did not translate, by line.
 Anything that does not translate becomes false, so the ruleset is never
-wider than the rules file.
+wider than the rules file. A file that only has rules for Cloud Storage
+(service firebase.storage) becomes a ruleset for flyerbase-storage
+-firebase-ruleset (docs/rules-storage.md).
 
 check validates a ruleset directory against its schema, as flyerbase-rules
 does at load time.
@@ -149,7 +152,15 @@ func rulesCmd(args []string, stdout, stderr io.Writer) error {
 	opts.Source = filepath.Base(fs.Arg(0))
 	opts.Workloads = !*noWorkloads
 	opts.DelegatedAgents = !*noAgents
-	res, err := firestore.Translate(string(src), opts)
+	file, err := firestore.Parse(string(src))
+	if err != nil {
+		return err
+	}
+	translate := firestore.TranslateFile
+	if storage.IsFor(file) {
+		translate = storage.TranslateFile
+	}
+	res, err := translate(file, opts)
 	if err != nil {
 		return err
 	}

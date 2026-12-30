@@ -1364,8 +1364,8 @@ export class Transaction extends WriteBatch {
   private readonly reads = new Map<string, number>();
   /**
    * @internal The error that runs the transaction again when its function
-   * fails with it: a conflict from check(), or a read at a floor that the
-   * projection had not caught up with in time.
+   * fails with it: a conflict from check(), or a read that the
+   * projection had not caught up for in time.
    */
   retry?: FlyerbaseError;
 
@@ -1377,16 +1377,20 @@ export class Transaction extends WriteBatch {
     super(db);
   }
 
-  /** minVersion and consistency are as for DocumentReference.get. */
+  /**
+   * Reads a document, strongly unless consistency is "eventual": what a
+   * projection that is behind shows would lose at the commit. The options are
+   * as for DocumentReference.get.
+   */
   async get(ref: DocumentReference, opts: Pick<GetOptions, "minVersion" | "consistency"> = {}): Promise<DocumentSnapshot> {
     if (this.writes.length > 0) throw new Error("read every document before the first write");
     const floor = this.floors.get(ref.path);
     const minVersion = floor === undefined ? opts.minVersion : Math.max(floor, opts.minVersion ?? 0);
     let snap: DocumentSnapshot;
     try {
-      snap = await ref.get({ minVersion, consistency: opts.consistency, source: "server" });
+      snap = await ref.get({ minVersion, consistency: opts.consistency ?? "strong", source: "server" });
     } catch (e) {
-      if (floor !== undefined && e instanceof FlyerbaseError && e.status === 503) this.retry = e;
+      if (e instanceof FlyerbaseError && e.status === 503) this.retry = e;
       throw e;
     }
     this.reads.set(ref.path, snap.version);

@@ -25,18 +25,19 @@ import (
 // Rejected says why a hand-in that had passed doesn't count any more: a
 // person turned it down, or two agents did with a test that it fails, its work
 // merged and was reverted, its pull request no longer merges, or the problem's
-// branch fails its own checks with it.
+// branch fails its own checks with it, or whoever made it took it back.
 type Rejected struct {
 	// By is the person, Commit the commit that reverted it, ConflictsWith the
 	// commit of the branch that it conflicts with, Broke the tests or checks of
 	// the branch that fail with it, and Opinion the version of its task's tests
 	// that it fails, where two agents agree on those and the problem's rules turned
-	// it down. One of them is set.
+	// it down. TakenBack says that it was whoever handed it in. One of them is set.
 	By            string    `json:"by,omitempty"`
 	Commit        string    `json:"commit,omitempty"`
 	ConflictsWith string    `json:"conflictsWith,omitempty"`
 	Broke         []string  `json:"broke,omitempty"`
 	Opinion       string    `json:"opinion,omitempty"`
+	TakenBack     bool      `json:"takenBack,omitempty"`
 	Reason        string    `json:"reason"`
 	At            time.Time `json:"at,omitzero"`
 }
@@ -54,18 +55,22 @@ func (r *Rejected) Unfit() bool {
 func rejectedBy(rejections []dataapi.Doc) map[string]*Rejected {
 	out := map[string]*Rejected{}
 	for _, doc := range rejections {
+		takenBack, _ := doc.Data["takenBack"].(bool)
 		if id := str(doc.Data, "handin"); out[id] == nil || out[id].Unfit() {
 			out[id] = &Rejected{By: str(doc.Data, "by"), Commit: str(doc.Data, "commit"), ConflictsWith: str(doc.Data, "conflictsWith"),
-				Broke: strs(doc.Data, "broke"), Opinion: str(doc.Data, "opinion"), Reason: str(doc.Data, "reason"), At: bornAt(doc)}
+				Broke: strs(doc.Data, "broke"), Opinion: str(doc.Data, "opinion"), TakenBack: takenBack, Reason: str(doc.Data, "reason"), At: bornAt(doc)}
 		}
 	}
 	return out
 }
 
-// mover is who took the hand-in's task back to the desk. One that two agents turned
+// mover is who took the task of hand-in h back to the desk. One that two agents turned
 // down passed other tests than the ones that are locked since, so nobody asks.
-func (r *Rejected) mover() *Mover {
-	if r.By == "" {
+func (r *Rejected) mover(h dataapi.Doc) *Mover {
+	switch {
+	case r.TakenBack:
+		return mover(madeBy(h))
+	case r.By == "":
 		return &Mover{Holder: MovedByChecker}
 	}
 	return mover(r.By, "")
@@ -90,22 +95,56 @@ func (d *Desk) Reject(ctx context.Context, as Client, person, problemID, handin,
 	if person == "" {
 		return TurnedDown{}, fmt.Errorf("%w: turning a hand-in down is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 	}
-	reason = strings.TrimSpace(reason)
-	switch n := utf8.RuneCountInString(reason); {
-	case n == 0:
-		return TurnedDown{}, errors.New("say why you turn it down: whoever takes the task next reads it")
-	case n > maxWhy:
-		return TurnedDown{}, fmt.Errorf("the reason has %d characters, and at most %d fit", n, maxWhy)
+	reason, err := whyNot(reason, "say why you turn it down")
+	if err != nil {
+		return TurnedDown{}, err
 	}
 	h, err := as.Get(ctx, "handins/"+handin)
 	if err != nil {
 		return TurnedDown{}, fmt.Errorf("hand-in %s: %w", handin, err)
 	}
-	task := str(h.Data, "task")
-	switch verified, _ := h.Data["verified"].(bool); {
-	case str(h.Data, "problem") != problemID:
-		return TurnedDown{}, fmt.Errorf("hand-in %s is for problem %s, not %s", handin, str(h.Data, "problem"), problemID)
-	case !verified:
+	if p := str(h.Data, "problem"); p != problemID {
+		return TurnedDown{}, fmt.Errorf("hand-in %s is for problem %s, not %s", handin, p, problemID)
+	}
+	return d.turnDown(ctx, as, h, Rejected{By: person, Reason: reason}, fmt.Sprintf("only the owner of problem %s and its lockers turn a hand-in down", problemID))
+}
+
+// TakeBack takes back a hand-in that passed, as c, who made it and whose credentials as
+// carries: they found a fault in it that its tests don't show. It is possible for as long
+// as a person could turn it down, and does the same to its task.
+func (d *Desk) TakeBack(ctx context.Context, as Client, c Caller, handin, reason string) (TurnedDown, error) {
+	reason, err := whyNot(reason, "say why you take it back")
+	if err != nil {
+		return TurnedDown{}, err
+	}
+	h, err := as.Get(ctx, "handins/"+handin)
+	if err != nil {
+		return TurnedDown{}, fmt.Errorf("hand-in %s: %w", handin, err)
+	}
+	const only = "only whoever handed it in takes a change back"
+	if c.Agent != "" && str(h.Data, "agent") != c.Agent || str(h.Data, "author") != c.Person {
+		return TurnedDown{}, fmt.Errorf("%w: %s, and hand-in %s isn't yours", ErrNotAllowed, only, handin)
+	}
+	return d.turnDown(ctx, as, h, Rejected{TakenBack: true, Reason: reason}, only)
+}
+
+// whyNot is the reason for a no, which has to be there: otherwise ask says so.
+func whyNot(reason, ask string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	switch n := utf8.RuneCountInString(reason); {
+	case n == 0:
+		return "", errors.New(ask + ": whoever takes the task next reads it")
+	case n > maxWhy:
+		return "", fmt.Errorf("the reason has %d characters, and at most %d fit", n, maxWhy)
+	}
+	return reason, nil
+}
+
+// turnDown records that hand-in h, which has passed, doesn't count any more, and puts its
+// task back on the desk. only says who may, for whoever may not.
+func (d *Desk) turnDown(ctx context.Context, as Client, h dataapi.Doc, no Rejected, only string) (TurnedDown, error) {
+	handin, task, problemID := lastSegment(h.Path), str(h.Data, "task"), str(h.Data, "problem")
+	if verified, _ := h.Data["verified"].(bool); !verified {
 		return TurnedDown{}, fmt.Errorf("hand-in %s hasn't passed the checker, so there is nothing to turn down", handin)
 	}
 	t, err := as.Get(ctx, "tasks/"+task)
@@ -124,14 +163,14 @@ func (d *Desk) Reject(ctx context.Context, as Client, person, problemID, handin,
 	if s != "open" && !onBranch {
 		return TurnedDown{}, fmt.Errorf("task %s is %s, so its hand-ins stand: to take merged work back, revert its pull request, and the checker puts the task back", task, s)
 	}
-	no := Rejected{By: person, Reason: reason, At: d.now()}
+	no.At = d.now()
 	write := rejection(h, no)
 	_, err = as.Commit(ctx, write)
 	switch p, _ := conflict(err); {
 	case p == write.Path:
 		return TurnedDown{}, fmt.Errorf("hand-in %s has been turned down already", handin)
 	case status(err) == http.StatusForbidden:
-		return TurnedDown{}, fmt.Errorf("%w: only the owner of problem %s and its lockers turn a hand-in down: %w", ErrNotAllowed, problemID, err)
+		return TurnedDown{}, fmt.Errorf("%w: %s: %w", ErrNotAllowed, only, err)
 	case err != nil:
 		return TurnedDown{}, err
 	}
@@ -147,15 +186,18 @@ func turnedDown(h dataapi.Doc, r Rejected) TurnedDown {
 	return TurnedDown{Handin: lastSegment(h.Path), Task: str(h.Data, "task"), Patch: str(h.Data, "patch"), Rejected: r}
 }
 
-// rejection is what a person writes to turn a hand-in down, or the desk where two
-// agents do.
+// rejection is what a person writes to turn a hand-in down, whoever made it to take it
+// back, or the desk where two agents turn it down.
 func rejection(h dataapi.Doc, r Rejected) dataapi.BatchWrite {
 	id := lastSegment(h.Path)
 	data := map[string]any{"problem": str(h.Data, "problem"), "task": str(h.Data, "task"), "handin": id,
 		"specHash": str(h.Data, "specHash"), "reason": r.Reason, "createdAt": stamp(r.At)}
-	if r.Opinion != "" {
+	switch {
+	case r.Opinion != "":
 		data["opinion"] = r.Opinion
-	} else {
+	case r.TakenBack:
+		data["takenBack"] = true
+	default:
 		data["by"] = r.By
 	}
 	return dataapi.BatchWrite{Op: "create", Path: "rejections/" + id, Data: data}

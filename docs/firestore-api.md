@@ -174,7 +174,15 @@ document into a result, taken one out or changed one in it, the commit is
 hold on an order can't release it beside one that places a hold. Unlike
 Firestore, nothing is locked: the later commit loses, and a transaction that is
 open for long beside many writes to the same collection may run several times
-([data-api.md](data-api.md#batches-and-transactions)). A read-only transaction
+([data-api.md](data-api.md#batches-and-transactions)).
+
+Firestore's server SDKs lock what a transaction reads, so transactions on one
+document wait for each other there. Here they run again. With the Admin SDK's
+default of 5 attempts, 100 transactions started at once on one document all
+committed, after 4 attempts at most, and of 200 not all did
+([scaling.md](scaling.md#transactions-on-one-document)). For more than that, pass
+a higher `maxAttempts` to `runTransaction`, or use `increment` without a
+transaction. A read-only transaction
 isn't checked, and each of its reads is of the moment it is made.
 
 Each commit carries an idempotency key. If the Data API's answer is lost
@@ -262,6 +270,7 @@ Four suites run the Firebase SDKs, unchanged
 | `client` | `firebase/firestore` in Node, gRPC | yes | yes | yes | yes |
 | `lite` | `firebase/firestore/lite`, REST | yes | yes | yes | yes |
 | `browser` | `firebase/firestore` in Chromium, WebChannel (streaming and long polling) | yes | yes | yes | yes |
+| `contention` | `firebase-admin`, 50 transactions at once on one document | no | no | yes | no |
 | `server`, `tokens` | tokens that end during the run, or are missing or bad | no | no | yes | `tokens` |
 | `cluster` | `firebase-admin` while replicas go away | no | no | no | yes |
 | Conformance ([below](#compatibility)) | `firebase/firestore` in Node and Chromium, and lite | yes | no | no | no |
@@ -272,7 +281,7 @@ Four suites run the Firebase SDKs, unchanged
   emulator behind them, on every pull request
   ([`replicas.sh`](../test/firebase-sdks/replicas.sh)).
 - **Tokens**: the services without `-emulator`, over TLS, with tokens that the Auth API
-  issues, on every pull request ([`server.sh`](../test/firebase-sdks/server.sh)).
+  issues, and a commit log on three NATS servers, on every pull request ([`server.sh`](../test/firebase-sdks/server.sh)).
 - **Cluster**: an env from the chart, through the gateway, with verified tokens, three
   replicas of the endpoint and a replicated log
   ([`cluster.sh`](../test/firebase-sdks/cluster.sh)). It runs when the endpoint or its
