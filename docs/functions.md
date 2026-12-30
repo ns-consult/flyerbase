@@ -36,7 +36,7 @@ spec:
     maxScale: 10
     concurrency: 10
   trigger:
-    document:                   # or storage: {bucket: uploads, prefix: users}, schedule: {cron: "@daily"}, task: {}, or config: {set: web}
+    document:                   # or storage: {bucket: uploads, prefix: users}, schedule: {cron: "@daily"}, task: {}, config: {set: web}, or topic: {name: user-signed-up}
       path: events/{id}
       events: [created, updated]    # empty means every write
       fields: [status, address.city]    # only if one of these changes; empty means any
@@ -454,6 +454,54 @@ fn-sync-venues     every 15m    UTC               not yet, or no longer kept  no
 - `run` takes a schedule's name or its Function's. The function gets the same event as at
   its regular time, with retries as usual. Each start has an event id of its own,
   `schedule-{name}-run-{unique id}`, and the timetable goes on as it was.
+
+### Topics
+
+A topic hands a message to every function that subscribes to it, like Pub/Sub and Firebase's
+`onMessagePublished` ([`internal/topics`](../internal/topics)). A `Function` subscribes with
+`trigger.topic`:
+
+```yaml
+spec:
+  trigger:
+    topic:
+      name: user-signed-up
+```
+
+Services, agents and functions publish through the Data API, which the edge routes at `/v1/topics/`:
+
+```sh
+curl -X POST https://$HOST/v1/topics/user-signed-up/messages \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"json": {"uid": "alice"}, "attributes": {"plan": "free"}}'
+# 201 {"id":"01MB26GQJCNENHQVDYVQG6GBCH"}
+```
+
+A message has `json`, any JSON value, or `data`, bytes in base64, and up to 100 string `attributes`. Attributes
+alone will do. A request can have up to 1 MiB. The answer comes once the message is stored. The Go SDK has
+[`Publish`](sdk-go.md#topics). The rules decide each publish as action `publish` on `EventTopic::"{topic}"`
+([rules](rules.md#topics)), so a ruleset that doesn't declare them keeps every topic closed.
+
+The function gets a `dev.flyerbase.topic.v1.published` event with this data:
+
+```json
+{"topic": "user-signed-up",
+ "message": {"json": {"uid": "alice"}, "attributes": {"plan": "free"},
+   "messageId": "01MB26GQJCNENHQVDYVQG6GBCH", "publishTime": "2026-12-30T00:44:25.118Z"}}
+```
+
+- A topic needs no setup. It is there once somebody publishes or subscribes. Its name has the form that Pub/Sub
+  asks for: 3 to 255 letters, digits and `-_.~+%`, a letter first.
+- Every subscriber gets each message at least once, with its own retries, backoff and
+  [list of failed events](#dead-letters). One that fails holds up no other, and a message that is sent again goes
+  to that subscriber only. `messageId`, which is the event's id too, stays the same at every delivery.
+- Messages come in any order. With `delivery.ordered` a function gets the topic one message at a time, in the order
+  in which they were stored. There are no ordering keys: a publish with one is refused.
+- A subscriber gets what is published from the moment that its Function is ready. What came before, and what is
+  published to a topic without subscribers, isn't delivered. It is kept for 7 days in the stream, where
+  [`flyerbase replay`](rollouts.md#replaying-recorded-events) can read it for a dry run.
+- All topics of a project env share the stream `FB_{P}_{E}_TOPICS`, one subject per topic,
+  `fb.{p}.{e}.topic.{name}`. A subscriber that is more than 7 days behind misses what is older.
 
 ### Task queues
 

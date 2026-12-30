@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/topic.v1.published.schema.json",
+  "title": "dev.flyerbase.topic.v1.published data",
+  "description": "A message was published to a topic (internal/topics). It has json or data, or attributes alone.",
+  "type": "object",
+  "required": [
+    "topic",
+    "message"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "topic": {
+      "type": "string",
+      "minLength": 3
+    },
+    "message": {
+      "type": "object",
+      "required": [
+        "messageId",
+        "publishTime"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "json": {
+          "description": "The payload, if it is JSON: any value."
+        },
+        "data": {
+          "type": "string",
+          "contentEncoding": "base64",
+          "description": "The payload, if it is bytes."
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Strings beside the payload."
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The event's id, the same at every delivery."
+        },
+        "publishTime": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}
