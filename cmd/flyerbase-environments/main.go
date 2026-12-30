@@ -55,6 +55,7 @@ func main() {
 	metadata := flag.String("network-metadata-server", "", "IP:PORT list of the cloud's metadata server, for functions with spec.cloudIdentity; only where it gives pods the credentials of their own service account, not the node's")
 	sharedPostgres := flag.String("shared-postgres", "", "connection URI of one Postgres server that gives each environment a database, instead of a server of its own; for a superuser, with the password in $PGPASSWORD; $"+pgconnect.CAFileEnv+" names the server's CA")
 	appValues := flag.String("app-values", "", "file with the values of the flyerbase-env chart for environments with a spec.app; empty leaves them alone")
+	exportAddr := flag.String("export-addr", "", "address that serves the file with which an app moves to another cluster (deploy/environments/export); empty serves none")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -139,6 +140,12 @@ func main() {
 		if err := (&environments.Apps{Client: mgr.GetClient(), Values: string(values)}).SetupWithManager(mgr); err != nil {
 			log.Error(err, "app controller")
 			os.Exit(2)
+		}
+	}
+	if *exportAddr != "" {
+		if err := mgr.Add(&environments.Exporter{Mover: environments.Mover{Client: mgr.GetClient(), NATSURL: *natsURL}, Addr: *exportAddr}); err != nil {
+			log.Error(err, "export")
+			os.Exit(1)
 		}
 	}
 	_ = mgr.AddHealthzCheck("healthz", healthz.Ping)

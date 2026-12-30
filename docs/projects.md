@@ -235,6 +235,41 @@ counts within a few. Rules that don't load are refused, and those before stay: t
 `Installed` says why. Deploy its page [through the deploy API](hosting.md#deploying-from-ci) at the
 same address.
 
+## Take an app elsewhere
+
+An app [without Helm](#apps-without-helm) can leave the cluster in one file, and run on from it
+in any other cluster that is [set up](#set-up-the-cluster) with the same three components: from a
+service that hosts it to a cluster of your own, or the other way.
+
+```sh
+flyerbase projects export shop -env prod -o shop.tar
+flyerbase projects import shop.tar          # with the kubeconfig of the other cluster
+```
+
+The file has the rules, the types, the page, all documents with their history, the accounts and
+the key that signs people in. **Keep it like a password.** It doesn't have:
+
+- Uploaded files in a bucket, functions, and what an archive already moved out of the event log.
+- Passwords, which are in Keycloak. People who sign in by an email link or with Google need none.
+- Settings in the operator's `values.yaml`, such as who sends the mails. Those are the other cluster's.
+
+The app keeps running while it is exported. What people write after that isn't in the file, so
+pause them, or announce the move, before the last export. The import refuses a file that was cut short, and an
+app that runs there already. After a failure, run it again. At a new address people sign in once
+more, and find their account.
+
+A program that offers this to an app's owner, such as a dashboard, needs the component
+`deploy/environments/export`. The controller then serves the same file:
+
+```sh
+curl -fH "Authorization: Bearer $TOKEN" -o shop.tar \
+  http://flyerbase-export.flyerbase-system:8080/v1/environments/shop-prod/export
+```
+
+`$TOKEN` is the program's service account token for the audience `flyerbase-export`, and the
+account needs the ClusterRole `flyerbase-export`. That is the right to read everything in every
+app, so check in the program who may have which file.
+
 ## Create
 
 ```sh
