@@ -187,24 +187,58 @@ func (a *API) shaped(ctx context.Context, ask func(a *API) error) error {
 }
 
 // decideShaped is caller.Decide for a request that shape makes from the
-// manifest of the API it is given.
-func (a *API) decideShaped(ctx context.Context, p Principal, shape func(a *API) (rules.Request, error)) (rules.Decision, error) {
+// manifest of the API it is given. uncovered is the denial by a manifest that
+// covers no such path: the rules are asked only whether it is the right one.
+func (a *API) decideShaped(ctx context.Context, p Principal, action string, shape shapeRequest) (d rules.Decision, uncovered, err error) {
 	var last *firestore.Manifest
 	var r rules.Request
-	return caller.DecideEach(p, func(as caller.As) (d rules.Decision, err error) {
+	d, err = caller.DecideEach(p, func(as caller.As) (d rules.Decision, err error) {
 		err = a.shaped(ctx, func(a *API) error {
 			if last != a.Firestore {
-				if r, err = shape(a); err != nil {
+				uncovered = nil
+				r, err = shape(ctx, a)
+				if errors.As(err, new(errUncovered)) && a.manifestID != "" {
+					r, uncovered, err = rules.Request{Action: action}, err, nil
+				}
+				if err != nil {
 					return err
 				}
 				last = a.Firestore
 			}
 			r.Manifest = a.manifestID
-			d, err = a.Rules.Evaluate(ctx, as(a.withShapedToken(p), r))
+			q := as(a.withShapedToken(p), r)
+			q.Reshape = a.reshape(p, as, shape)
+			d, err = a.Rules.Evaluate(ctx, q)
 			return err
 		})
 		return d, err
 	})
+	return d, uncovered, err
+}
+
+// reshape makes the same question for the shadow ruleset of a rollout, if that
+// one has another manifest than the ruleset that decides.
+func (a *API) reshape(p Principal, as caller.As, shape shapeRequest) rules.Reshape {
+	if a.Manifests == nil {
+		return nil
+	}
+	return func(ctx context.Context, manifest string) (rules.Request, *bool, error) {
+		m, err := a.Manifests.get(ctx, manifest)
+		if err != nil {
+			return rules.Request{}, nil, err
+		}
+		a := a.with(m)
+		r, err := shape(ctx, a)
+		switch {
+		case errors.Is(err, errNoRuleNeeded):
+			return r, new(true), nil
+		case errors.Is(err, ErrDenied):
+			return r, new(false), nil
+		case err != nil:
+			return r, nil, err
+		}
+		return as(a.withShapedToken(p), r), nil, nil
+	}
 }
 
 // planShaped does plan, which makes the filter of one query, with the live

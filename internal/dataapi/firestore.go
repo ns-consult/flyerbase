@@ -60,7 +60,7 @@ func (a *API) needsNoRule(p Principal) bool {
 // decideFirestore asks the rules about a document under a ruleset imported
 // from Firestore Security Rules.
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
-	d, err := a.decideWith(ctx, p, action, rctx, a.shapeDoc(ctx, p, action, docPath, old, next))
+	d, err := a.decideWith(ctx, p, action, rctx, shapeDoc(ctx, p, action, docPath, old, next))
 	if errors.Is(err, errNoRuleNeeded) {
 		return rules.Decision{Allow: true}, nil
 	}
@@ -68,16 +68,16 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 }
 
 // shape makes the resource and the context of one question to the rules, with
-// the manifest of the API it is given.
-type shape func(a *API) (rules.Ref, map[string]any, error)
+// the manifest of the API it is given. It can be called more than once.
+type shape func(ctx context.Context, a *API) (rules.Ref, map[string]any, error)
 
 // errNoRuleNeeded is a shape's error for a document that p may use without
 // asking the rules (needsNoRule).
 var errNoRuleNeeded = errors.New("no rule needed")
 
-func (a *API) shapeDoc(ctx context.Context, p Principal, action, docPath string, old, next map[string]any) shape {
+func shapeDoc(ctx context.Context, p Principal, action, docPath string, old, next map[string]any) shape {
 	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
-	return func(a *API) (rules.Ref, map[string]any, error) {
+	return func(ctx context.Context, a *API) (rules.Ref, map[string]any, error) {
 		m := a.Firestore
 		op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next, NoToken: p.Delegated() || p.AuthType == event.AuthUnauthenticated}
 		readErr := a.readsStored(ctx, &op)
