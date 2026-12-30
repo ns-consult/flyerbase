@@ -259,7 +259,16 @@ To enforce an imported ruleset, mount the same directory into both services:
   type of its match statement; a path no match covers is denied. Queries
   plan with the bound wildcards, so `match /users/{uid}/notes/{n}` with
   `allow list: if request.auth.uid == uid` lists a user's own notes.
-  Collection group queries are denied for now.
+
+A query on a collection group, such as every session's `feedback`, needs a match
+that covers the whole group, as in Firestore: `match /{path=**}/feedback/{id}` or
+`match /{document=**}`. Its `allow list` decides alone, for queries, counts, sums and
+listeners. A match on one place, such as `match /sessions/{s}/feedback/{id}`, neither
+opens such a query nor adds documents to it, and `path` and `id` have no value in one.
+A workload gets every document of the group. It may also query a group that no match
+covers anywhere, but not one that only matches on one place cover. If a policy that
+you added yourself forbids documents of one of those places, the query on the group is
+refused.
 
 Rules that ask for a list without repeats, such as `tags.size() ==
 tags.toSet().size()`, let lists with repeats through if they were imported before
