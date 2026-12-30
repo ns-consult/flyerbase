@@ -671,6 +671,11 @@ func operandReadsLookup(o *Operand, name string) bool {
 	if operandReadsLookup(o.Default, name) || calcReadsLookup(o.Calc, name) {
 		return true
 	}
+	for i := range o.Get {
+		if operandReadsLookup(&o.Get[i].Default, name) {
+			return true
+		}
+	}
 	for i := range o.Items {
 		if operandReadsLookup(&o.Items[i], name) {
 			return true
@@ -684,7 +689,7 @@ func calcReadsLookup(steps []CalcStep, name string) bool {
 		if s.Part != nil && s.Part.Lookup == name {
 			return true
 		}
-		if calcReadsLookup(s.Default, name) {
+		if calcReadsLookup(s.Default, name) || operandReadsLookup(s.Get, name) {
 			return true
 		}
 	}
@@ -959,6 +964,9 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 		for _, vi := range m.Values {
 			if vi.Name != name {
 				continue
+			}
+			if vi.Kind == "keys" && len(vi.Parts) == 1 && typeAt(vi.Parts[0], op, looks) != "" {
+				continue // a geographical point is a map in JSON, but not in Firestore
 			}
 			if vi.Calc != nil {
 				if n, ok := calculated(vi.Calc, params, op, looks); ok {

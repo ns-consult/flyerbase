@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
@@ -233,8 +234,9 @@ type TypeInfo struct {
 // are the one in Sides if it is that; kind "size" is size() of Parts[0] (a text,
 // a list or a map); kind "keys" is the keys of the map in Parts[0]; kind "type" is
 // the type in Firestore of the one in Sides, and kinds "within", "hasAny", "hasAll"
-// and "hasOnly" are `in` and what a list says of the two. A part that is missing or
-// of the wrong kind leaves the value out, so rules that read it fail closed.
+// and "hasOnly" are `in` and what a list says of the two; "listSize" and "distinct"
+// are how many values, or different ones, the list in Sides has. A part that is
+// missing or of the wrong kind leaves the value out, so rules that read it fail closed.
 type ValueInfo struct {
 	Name       string       `json:"name"`
 	Kind       string       `json:"kind"`
@@ -258,7 +260,7 @@ func (v *ValueInfo) cedarType() string {
 		return numberType
 	case "match", "equal", "flag", "pickIn", "within", "hasAny", "hasAll", "hasOnly":
 		return "Bool"
-	case "trimSize", "size":
+	case "trimSize", "size", "listSize", "distinct":
 		return "Long"
 	case "keys":
 		return "Set<String>"
@@ -442,7 +444,7 @@ func LoadManifest(dir string) (*Manifest, error) {
 		return nil, err
 	}
 	var m Manifest
-	if err := json.Unmarshal(data, &m); err != nil {
+	if err := event.Unmarshal(data, &m); err != nil { // a default can be a whole number that a float64 rounds
 		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
 	}
 	return &m, nil

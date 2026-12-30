@@ -68,6 +68,11 @@ func unify(slot, want *Type, infer bool) bool {
 		if !infer {
 			return false
 		}
+		for e := want; e != nil; e = e.Elem {
+			if e == slot {
+				return false // a list can't be in itself: x in x
+			}
+		}
 		slot.Kind = want.Kind
 		if want.Kind == "Long" {
 			slot.Kind = "Number" // what the slot holds can have a fraction
