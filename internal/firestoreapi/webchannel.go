@@ -66,7 +66,7 @@ type wcSession struct {
 	// A browser that is closed or loses its network doesn't say so. gone ends
 	// its session, some time after the last request that holds it.
 	held int
-	gone  *time.Timer
+	gone *time.Timer
 }
 
 func (w *wcSession) push(body string) {
