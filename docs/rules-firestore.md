@@ -383,6 +383,23 @@ Point the Firebase SDKs at it as at Firebase's Firestore emulator
 ([firestore-api.md](firestore-api.md)). Documents, queries, listeners and
 transactions are decided as `flyerbase-data -firestore-ruleset` decides them.
 
+Tests written with `@firebase/rules-unit-testing` run against the same
+emulator. A project's test script needs these two lines:
+
+```sh
+export FIRESTORE_EMULATOR_HOST=127.0.0.1:8080
+npm test
+```
+
+The `-firestore` address answers gRPC and HTTP (REST, WebChannel, and the
+emulator routes that load rules and clear documents). `-firestore-http`
+still serves REST and WebChannel as before. `flyerbase-firestore` has
+neither emulator route.
+
+What still differs from Firestore: Firestore refuses a query that could
+return a document the rules refuse, and Flyerbase may answer it with the
+allowed documents only. Tests of Storage rules are not part of this.
+
 - An unsigned token, such as the web SDK's `mockUserToken`, is the user it
   names, and `request.auth.token` is all that it says, custom claims included.
 - The Admin SDKs, which send `Bearer owner`, are your app's server: the rules
