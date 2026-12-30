@@ -133,11 +133,19 @@ func (m *Manifest) matchingKeys(segs []string) []any {
 // A name bound to two different values is left out, so rules using it
 // fail closed.
 func (m *Manifest) Params(path string) map[string]any {
-	segs := strings.Split(strings.Trim(path, "/"), "/")
+	ts := make([]Template, len(m.Matches))
+	for i, s := range m.Matches {
+		ts[i] = ParseTemplate(s)
+	}
+	return bindAll(ts, strings.Split(strings.Trim(path, "/"), "/"))
+}
+
+// bindAll is Params for the match statements ts.
+func bindAll(ts []Template, segs []string) map[string]any {
 	out := map[string]any{}
 	clash := map[string]bool{}
-	for _, s := range m.Matches {
-		b, ok := ParseTemplate(s).bind(segs)
+	for _, t := range ts {
+		b, ok := t.bind(segs)
 		if !ok {
 			continue
 		}
@@ -176,9 +184,19 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	res := rules.Ref{Type: ti.Name, ID: strings.Join(segs[1:], "/"), Properties: props,
 		Parents: []rules.Ref{{Type: "Collection", ID: segs[0]}}}
 	params := m.Params(op.Path)
+	ctx := m.context(ti, params, m.matchingKeys(segs), op)
+	if m.Diff && op.Old != nil && op.Next != nil {
+		ctx["diff"] = diffKeys(op.Old, op.Next, op.OldTypes, op.NextTypes)
+	}
+	return res, ctx, nil
+}
+
+// context is what the rules for ti read besides the document and the caller:
+// params, the keys of the match statements that count, and what op looks up.
+func (m *Manifest) context(ti *TypeInfo, params map[string]any, matches []any, op Op) map[string]any {
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
 	if m.usesMatches() {
-		ctx["matches"] = m.matchingKeys(segs)
+		ctx["matches"] = matches
 	}
 	looks, after := m.lookups(ti, params, op)
 	if len(looks) > 0 {
@@ -193,10 +211,7 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	if vals := m.values(ti, params, op); len(vals) > 0 {
 		ctx["values"] = vals
 	}
-	if m.Diff && op.Old != nil && op.Next != nil {
-		ctx["diff"] = diffKeys(op.Old, op.Next, op.OldTypes, op.NextTypes)
-	}
-	return res, ctx, nil
+	return ctx
 }
 
 // lookupDocs loads the documents the type's get() and getAfter() values
