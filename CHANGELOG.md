@@ -77,6 +77,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 
 ### Fixed
 
+- Services notice within 30 seconds that a NATS or Postgres server is gone without a word, as
+  when its machine or zone fails. They waited up to 6 minutes for NATS and 15 for Postgres.
 - A new `auth.config` in the chart's values restarts the Auth API. Before, it kept the old
   one until something else restarted it, so whoever was taken out of it kept their access.
 - With more than one replica that materializes, as in the chart, a composite or

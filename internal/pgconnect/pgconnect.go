@@ -12,7 +12,9 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -35,7 +37,20 @@ func New(ctx context.Context, url string) (*pgxpool.Pool, error) {
 			return nil, err
 		}
 	}
+	cfg.ConnConfig.DialFunc = dial
 	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+// silence is how long a server may leave what it was sent without an
+// acknowledgement. A server whose machine or zone is gone sends none, and Linux
+// tries again for a quarter of an hour before it ends the connection. A query that
+// takes long isn't silence: the server's kernel acknowledges it at once.
+const silence = 30 * time.Second
+
+// dial connects so that a server that is gone without a word is noticed.
+func dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := net.Dialer{Control: endWhenSilent, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 10 * time.Second, Interval: 5 * time.Second, Count: 4}}
+	return d.DialContext(ctx, network, addr)
 }
 
 // verify makes cfg, and every copy of it, connect over verified TLS only,
