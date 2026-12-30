@@ -479,6 +479,10 @@ for _ in $(seq 1 30); do
   [ "$(edge -o /dev/null -w '%{http_code}' http://127.0.0.1:18089/functions/publicfn 2>/dev/null || true)" = 200 ] && break
   sleep 2
 done
+# A browser app's query goes this way too.
+FOUND=$(edge -w ' %{http_code}' -X POST http://127.0.0.1:18089/v1/query -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"collection\": \"events\", \"where\": [{\"field\": \"owner\", \"op\": \"==\", \"value\": \"$UID_\"}], \"limit\": 5}")
+{ [ "${FOUND##* }" = 200 ] && grep -qF "$UID_" <<<"$FOUND"; } || fail "a query at the edge: $(head -c 400 <<<"$FOUND")"
 # Longer than the minute that an edge route or a proxy often gives, beside the rest.
 ( START=$(date +%s); edge -o /dev/null -w '%{http_code} ' "http://127.0.0.1:18089/functions/publicfn?wait=65s"; echo $(( $(date +%s) - START )) ) >"$OUT/slow.txt" &
 SLOW=$!

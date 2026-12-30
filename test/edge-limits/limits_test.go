@@ -305,6 +305,42 @@ func edgeWith(t *testing.T, handler http.HandlerFunc, s setup) func(ip, path, su
 	}
 }
 
+// What a browser app asks for is there: every call of the web SDK, and nothing of
+// the Data API that is only for the environment itself.
+func TestDataAPIRoutes(t *testing.T) {
+	var got string
+	from := edge(t, func(_ http.ResponseWriter, r *http.Request) { got = r.URL.Path })
+	for path, want := range map[string]int{
+		"/v1/documents/posts/p":    200,
+		"/v1/query":                200,
+		"/v1/aggregate":            200,
+		"/v1/search":               200,
+		"/v1/batch":                200,
+		"/v1/transactions/commit":  200,
+		"/v1/queues/mail/tasks":    200,
+		"/v1/topics/news/messages": 200,
+		"/v1/listen":               200,
+		"/v1/buckets/b/objects/o":  200,
+		"/v1/transactions":         404,
+		"/v1/collections":          404,
+		"/v1/missing":              404,
+		"/metrics":                 404,
+	} {
+		got = ""
+		if res := from("127.0.0.9", path, "somebody").get(t); res.StatusCode != want || want == 200 && got != path {
+			t.Errorf("%s: %d as %q, want %d", path, res.StatusCode, got, want)
+		}
+		// The token is checked here too.
+		if want == http.StatusOK {
+			bad := from("127.0.0.9", path, "")
+			bad.header.Set("Authorization", "Bearer not.a.token")
+			if res := bad.get(t); res.StatusCode != http.StatusUnauthorized {
+				t.Errorf("%s with a bad token: %d", path, res.StatusCode)
+			}
+		}
+	}
+}
+
 func TestOneClientCannotUseUpARoute(t *testing.T) {
 	from := edge(t, func(http.ResponseWriter, *http.Request) {})
 
