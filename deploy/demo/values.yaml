@@ -10,7 +10,7 @@ images:
   # .github/workflows/images.yml pins each service's digest here on main.
   digests:
     flyerbase-data: "sha256:e000b19b8c9ed545411aef92450e95174f6077cdf2bcec410bf47463cdc020ca"
-    flyerbase-dispatcher: "sha256:ad0f895d113382ceb4b7b3bfebfd0bf35995becc01a73d0cd8115748096be05c"
+    flyerbase-dispatcher: "sha256:5782b95472bce9efaca71b09860bb8a2101bc6c91b37e83ba2a27ab667aad0ec"
     flyerbase-modelgw: "sha256:0dbcb20a771ae357fa964f07324689b0d7c5bef5969cb4c00d9ae5dfe8cda0aa"
     flyerbase-rules: "sha256:0cdb6e16aa203354acf2ae6ff3a35a7ffb1152af88c57f7288645cfc932d9fed"
     flyerbase-storage: "sha256:d510503b33dd6be7afe7b5bc4e0a86f79708e28447a73619c4b7cb38114a5f06"
