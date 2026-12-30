@@ -130,6 +130,7 @@ type CalcStep struct {
 	Double  bool        `json:"double,omitempty"`
 	Part    *LookupPart `json:"part,omitempty"`
 	Default []CalcStep  `json:"default,omitempty"`
+	Side    *Operand    `json:"side,omitempty"`
 	Sep     *string     `json:"sep,omitempty"`
 	At      int64       `json:"at,omitempty"`
 	Unit    string      `json:"unit,omitempty"`
@@ -156,6 +157,9 @@ func stepsOf(v *val) []CalcStep {
 	}
 	if v.calc != nil {
 		return v.calc
+	}
+	if got(v) {
+		return []CalcStep{{Op: "got", Side: v.operand}}
 	}
 	if v.lookField != nil {
 		p := *v.lookField
@@ -241,6 +245,15 @@ func calculated(steps []CalcStep, params map[string]any, op Op, looks map[string
 			} else if n, ok = rules.NumberOf(v); !found {
 				ok = false
 			}
+		case "got":
+			if s.Side == nil {
+				ok = false
+				break
+			}
+			v, found := s.Side.value(params, op, lookedUp{docs: looks})
+			var num bool
+			n, num = rules.NumberOf(v)
+			ok = found && num
 		case "size", "distinct":
 			v, found, _ := valueAt(*s.Part, params, op, looks)
 			size, sized := sizeOfValue(v)

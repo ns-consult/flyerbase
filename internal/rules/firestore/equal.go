@@ -21,8 +21,9 @@ import (
 
 // Operand is one side of such a comparison, or a value inside it: a "part" of a
 // document, a claim or the like (Default is there for what map.get() falls back
-// to), a "calc" (numbers in the rules too), a "text", a "bool", "null", a "list"
-// or a "map" with the Items by their Keys.
+// to), a "get" of Walk names in Part or in Recv (Soft is a list of names), a
+// "calc" (numbers in the rules too), a "text", a "bool", "null", a "list" or a
+// "map" with the Items by their Keys.
 type Operand struct {
 	Kind    string      `json:"kind"`
 	Part    *LookupPart `json:"part,omitempty"`
@@ -32,12 +33,15 @@ type Operand struct {
 	Bool    bool        `json:"bool,omitempty"`
 	Keys    []string    `json:"keys,omitempty"`
 	Items   []Operand   `json:"items,omitempty"`
+	Walk    []string    `json:"walk,omitempty"`
+	Soft    bool        `json:"soft,omitempty"`
+	Recv    *Operand    `json:"recv,omitempty"`
 }
 
 // fixed tells whether nothing in o depends on the request.
 func (o *Operand) fixed() bool {
 	switch o.Kind {
-	case "part":
+	case "part", "get":
 		return false
 	case "calc":
 		return len(o.Calc) == 1 && o.Calc[0].Op == "number"
@@ -66,7 +70,10 @@ func (o *Operand) ofDocument(t *translator) bool {
 		return p.Doc == "resource" || t.namesDocument(p.Param)
 	}
 	return o.Part != nil && reads(o.Part) || o.Default != nil && o.Default.ofDocument(t) ||
-		slices.ContainsFunc(o.Calc, func(s CalcStep) bool { return s.Part != nil && reads(s.Part) }) ||
+		o.Recv != nil && o.Recv.ofDocument(t) ||
+		slices.ContainsFunc(o.Calc, func(s CalcStep) bool {
+			return s.Part != nil && reads(s.Part) || s.Side != nil && s.Side.ofDocument(t)
+		}) ||
 		slices.ContainsFunc(o.Items, func(e Operand) bool { return e.ofDocument(t) })
 }
 
@@ -107,6 +114,8 @@ func (t *translator) operandOf(v *val) *Operand {
 		return part(LookupPart{Param: v.param})
 	case v.authUID:
 		return part(LookupPart{Auth: "uid"})
+	case v.tokenRoot:
+		return part(LookupPart{Auth: "token"})
 	case v.calc != nil && (v.t.numeric() || v.t.Kind == "datetime"):
 		return &Operand{Kind: "calc", Calc: v.calc}
 	}
@@ -139,7 +148,7 @@ func (t *translator) emptyOperand(e Expr, v *val, en *env) *Operand {
 // anyKind tells whether v is a value of a document or a claim, which can be of any kind.
 func anyKind(v *val) bool {
 	_, field := fieldPart(v)
-	return field || v.k == kExpr && (v.lookField != nil || withDefault(v))
+	return field || got(v) || v.k == kExpr && (v.lookField != nil || withDefault(v))
 }
 
 // withDefault tells whether v is what map.get() reads.
@@ -260,7 +269,7 @@ func (t *translator) equalSides(x, y *val, op string) *val {
 		t.unifyPair(x, y)
 	}
 	typed := func(v *val) bool { return v.t != nil && (v.t.Kind == "Set" || v.t.Kind == "Record") }
-	if t.listing && (wholes || typed(x) || typed(y)) && !ox.isEmpty() && !oy.isEmpty() && (ox.ofDocument(t) || oy.ofDocument(t)) {
+	if t.listing && (wholes || typed(x) || typed(y)) && !ox.isEmpty() && !oy.isEmpty() && (ox.ofDocument(t) || oy.ofDocument(t)) && ox.Kind != "get" && oy.Kind != "get" {
 		t.issue(t.line, SevApprox, "Cedar can't compare these two values of the stored document: a query that needs the answer is refused, since it has no document yet")
 	}
 	return t.equal(ox, oy, op, nil)
@@ -451,6 +460,8 @@ func (o *Operand) value(params map[string]any, op Op, looks lookedUp) (any, bool
 			}
 		}
 		return out, true
+	case "get":
+		return o.gotValue(params, op, looks)
 	case "part":
 		p := *o.Part
 		if p.Auth == "uid" {
@@ -532,6 +543,14 @@ func (vi *ValueInfo) compared(params map[string]any, op Op, looks lookedUp) (any
 			return "map", true
 		}
 		return "other", true
+	case vi.Kind == "type" && len(vals) == 1:
+		return firestoreType(vals[0]), true
+	case vi.Kind == "in" && len(vals) == 2:
+		yes, ok := inListOrMap(vals[0], vals[1])
+		return yes, ok
+	case vi.Kind == "has" && len(vals) == 2:
+		yes, ok := hasLists(vi.Pat, vals[0], vals[1])
+		return yes, ok
 	}
 	return nil, false
 }

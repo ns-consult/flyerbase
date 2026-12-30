@@ -77,6 +77,20 @@ a document that is missing or empty, so such a rule could let in somebody whom
 Firestore keeps out. Import the rules again with a newer `flyerbase`, and deploy the
 new ruleset.
 
+**Import again if your rules give a missing value a default with `get()`.**
+Until this change, `flyerbase rules import` dropped a rule that used `null` as
+the default, `{}` when another `get()` followed, or a list of names as the key,
+such as `request.auth.token.get('tenantId', null) != null`,
+`resource.data.get('options', {}).get('mode', '') == 'dark'` or
+`resource.data.get(['profile', 'plan'], 'free')`. Those rules now translate.
+A missing key and a key whose value is `null` are the same for a `null`
+default. `{}` as the default is a map only when the key is missing; if the key
+is there and is not a map, the rule says no. A list of names walks one name at
+a time and takes the default when a name is missing or a value on the way is
+not a map; a leaf that is there, `null` included, is the value. A missing
+receiver is a no, even under `!`. Import the rules again with a newer
+`flyerbase`, and deploy the new ruleset.
+
 **Import again if your rules choose between two values with `condition ? a : b`.**
 Until this change, `flyerbase rules import` dropped every rule that chose between
 two texts, lists, maps or documents, such as a helper that returns a caller's
@@ -125,6 +139,7 @@ before this change still drops those rules until you import the file again.
 | `data.keys().hasOnly([...])` | `[...].containsAll(resource.__next__.__keys__)` |
 | `address.keys()`, `address.street.size()`, `keys()` and `size()` of a map or a value at any depth of the stored or incoming document, of a claim, or of a document that `get()` reads, and `keys()` of such a whole document | `context.values.v0`: the enforcement point reads the raw value. `size()` is a text's length, counted as for a top-level field, or a list's or map's number of entries. A map's field whose value is `null` is still one of its keys. A missing field, a parent that isn't a map, `size()` of a number, a boolean or `null`, and `keys()` of anything but a map are a no, even under `!`; a true `\|\|` sibling still allows. The kind of a field is known only when the request comes, so another rule that uses the same field as a text, a list, a number or a map does not turn the request into an error |
 | `diff(resource.data).affectedKeys()`, `addedKeys()`, `removedKeys()`, `changedKeys()`, `unchangedKeys()` | `context.diff.affectedKeys` (and `addedKeys`, `removedKeys`, `changedKeys`, `unchangedKeys`): top-level fields partitioned by comparing the stored and proposed documents' actual values after merges and transforms (map key order is ignored, list order matters, `1` equals `1.0`, integers past `2^53` stay exact, and a timestamp differs from a plain text). Native Cedar rules and previously imported rulesets still receive the write's named fields in `context.updateMask` |
+| `request.auth.token.get('tenantId', null) != null`, `resource.data.get('options', {}).get('mode', '') == 'dark'`, `resource.data.get(['profile', 'plan'], 'free')`: `get()` with `null` as the default (`==`, `!=`, `is`, `in`), with `{}` when another `get()` follows, or with a list of literal names as the key, on a claim, the stored or proposed document, or a document that `get()` reads | `context.values.v0`: the enforcement point reads the value. A missing key and a key whose value is `null` are the same for a `null` default. If the key of a `{}` default is missing, the next `get()` uses its own default; if that key is there and is not a map, the rule says no. A list of names takes the default when a name is missing or a value on the way is not a map, and returns a leaf that is there, `null` included. Two such `get()` calls can be compared with `==` or `!=`. A missing receiver is a no, even under `!`. A map with something in it as the default, and a name that is known only when the request comes in a list of names or after a `{}` default, stay untranslated |
 | `get(/databases/$(database)/documents/users/$(uid)).data.role` | `context.lookups.r0.role` |
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
 | `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
@@ -454,6 +469,9 @@ These become false and are listed in the report:
   range, a joined text, a duration, `request.time` or what `getAfter()` reads.
   A list query is refused if it needs to know whether a whole list or map of the
   stored document equals another value.
+- `get()` with a map that has something in it as the default, or with a name
+  that is known only when the request comes in a list of names or after a `{}`
+  default.
 - `service firebase.storage` (Storage rules are a separate ruleset).
 
 Firestore rejects a query unless the rules hold for every document it could
