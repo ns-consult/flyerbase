@@ -262,6 +262,48 @@ spec:
                   - name
                   type: object
                 type: array
+              http:
+                description: |-
+                  HTTP says who may call the function over HTTP. Without it only what runs
+                  in the cluster may.
+                properties:
+                  limits:
+                    description: |-
+                      Limits are the route's own requests per second. What isn't set comes
+                      from the environment.
+                    properties:
+                      address:
+                        description: Address is for each address without a token.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      caller:
+                        description: Caller is for each caller with a token.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      callers:
+                        description: Callers is for all callers with a token together.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      guests:
+                        description: Guests is for everyone without a token together.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
+                  public:
+                    default: false
+                    description: |-
+                      Public gives the function a route at the environment's edge,
+                      {host}/functions/{name}, that anyone on the internet can call
+                      (docs/functions.md#public-functions).
+                    type: boolean
+                type: object
+                x-kubernetes-validations:
+                - message: 'limits are those of the public route: set public too'
+                  rule: '!has(self.limits) || self.public'
               image:
                 description: Image is a built image, ideally pinned by digest.
                 type: string
@@ -549,6 +591,9 @@ spec:
             x-kubernetes-validations:
             - message: set exactly one of image or source
               rule: has(self.image) != has(self.source)
+            - message: 'a function with a trigger can''t be public: anyone could send
+                it made-up events'
+              rule: '!(has(self.trigger) && has(self.http) && self.http.public)'
           status:
             description: FunctionStatus reports what the controller made.
             properties:
@@ -636,6 +681,10 @@ spec:
               observedGeneration:
                 format: int64
                 type: integer
+              publicURL:
+                description: PublicURL is the address of a public function's route
+                  at the edge.
+                type: string
               trigger:
                 description: Trigger is the compiled trigger the dispatcher runs.
                 properties:

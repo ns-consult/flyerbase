@@ -29,7 +29,11 @@ Envoy Gateway and applies them, and `hack/check-edge.sh` validates them in CI.
 | `firestore-web` | `/v1/projects/...`, `/google.firestore.v1.Firestore/{Listen,Write}/channel` | `flyerbase-firestore:8092` | verified when present |
 | `hosting` | every path on the site hosts and `*.sites.{env host}` | `flyerbase-hosting:8080` | none, sites are public |
 
-Functions are routed here once issue #18 lands.
+| `function-{name}` | `/functions/{name}`, `/functions/{name}/...`, served as `/...` | the Function's Knative Service | verified when present |
+
+The last one is there for each [public Function](functions.md#public-functions). The
+Function controller makes it, with the function's own timeout and limits, from what
+the ConfigMap `flyerbase-edge` says about the environment. The chart writes that too.
 
 ## Your own domains
 
@@ -80,9 +84,16 @@ By hand:
 
 ```sh
 helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.1 \
-  -n envoy-gateway-system --create-namespace --wait
+  -n envoy-gateway-system --create-namespace --wait \
+  --set config.envoyGateway.extensionApis.enableBackend=true
 kubectl apply -k deploy/edge
 ```
+
+`enableBackend` is for [public Functions](functions.md#public-functions). Knative gives a
+function an address by name only, and a route leads there through Envoy Gateway's
+`Backend`. Whoever may create a `Backend` in an environment's namespace can have the
+gateway send requests to any address that it reaches, so give that right to no one who
+shouldn't have it. Leave the setting out if no function is public.
 
 A cloud may install resource kinds of the Gateway API of its own, as GKE does when
 its Gateway controller is on. They must have `ListenerSet` (Gateway API 1.5 or
@@ -194,6 +205,9 @@ runs.
 - `BackendTrafficPolicy hosting-limits`: up to 10 minutes for a request, which is
   the longest that a [function behind a site](functions.md#timeouts) may take
   (`edge.functionTimeout` in the chart's values), and the same retry rule.
+- `BackendTrafficPolicy function-{name}`: the timeout of that
+  [public Function](functions.md#public-functions) and 5 seconds more, so that the
+  function's own limit ends a request, and the same retry rule.
 
 ### Requests per client
 
@@ -209,6 +223,7 @@ second for each Envoy replica
 | `storage` | 30 | 20 | 100 | 50 |
 | `realtime` (new listeners) | 20 | 20 | 200 | 100 |
 | `messaging` | 20 | 20 | 200 | 100 |
+| each public Function | 100 | 100 | 1000 | 500 |
 | `auth` | | 20 | | 500 |
 | `hosting` | | 300 | | 1000 |
 
@@ -238,7 +253,8 @@ second for each Envoy replica
 
 To change a number for one environment, set it in its values. The names go with
 the columns of the table: `caller`, `address`, `callers` and `guests`. `auth` and
-`hosting` have only the second and the last.
+`hosting` have only the second and the last. `functions` is for every public Function
+that doesn't say otherwise in its own `spec.http.limits`.
 
 ```yaml
 edge:
@@ -277,8 +293,8 @@ patches:
 
 ## Local cluster
 
-Kourier still owns `localhost:8080` in the kind cluster. Until functions move
-behind the edge, reach it with a port-forward; `make dev-up` prints the
+Kourier owns `localhost:8080` in the kind cluster, so reach the edge with a
+port-forward; `make dev-up` prints the
 command. Requests need the host header:
 
 ```sh
@@ -296,7 +312,8 @@ curl -H 'Host: demo-dev.flyerbase.localhost' \
    rejecting unknown fields;
 2. runs `egctl x translate` on the base plus the example env. That validates
    the CRD rules, requires every route and policy to be accepted, and
-   translates to xDS. The offline translator ignores namespace labels, so the
+   translates to xDS. It includes the routes that the Function controller makes
+   for two public Functions. The offline translator ignores namespace labels, so the
    check widens the listener's namespace selector, and it does not check that
    backend Services exist;
 3. does the same for what the chart renders with `edge.enabled`, with one host
@@ -304,7 +321,7 @@ curl -H 'Host: demo-dev.flyerbase.localhost' \
 
 `hack/edge-limits.sh` then starts the Envoy of that release with the translated
 configuration and floods it: the client over its limit gets 429 while others on the
-same route are served.
+same route are served. It also checks what a public Function gets of a request.
 
 `test/firebase-sdks/cluster.sh` installs an environment with `edge.enabled` on a
 kind cluster, with a certificate from cert-manager, and runs the Firebase SDKs

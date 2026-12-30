@@ -8,3 +8,4 @@ resources:
   - routes.yaml
   - security.yaml
   - traffic.yaml
+  - functions.yaml

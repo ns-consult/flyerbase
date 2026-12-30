@@ -217,8 +217,9 @@ func (m *Manifest) context(ti *TypeInfo, params map[string]any, matches []any, o
 // lookupDocs loads the documents the type's get() and getAfter() values
 // read. A missing document is left out, so a check on one of its fields
 // fails closed.
-func (m *Manifest) lookupDocs(ti *TypeInfo, params map[string]any, op Op) map[string]map[string]any {
-	out := map[string]map[string]any{}
+func (m *Manifest) lookupDocs(ti *TypeInfo, params map[string]any, op Op) lookedUp {
+	found := lookedUp{docs: map[string]map[string]any{}, types: map[string]map[string]string{}}
+	out := found.docs
 	for _, name := range ti.Lookups {
 		var l *LookupInfo
 		for i := range m.Lookups {
@@ -244,7 +245,7 @@ func (m *Manifest) lookupDocs(ti *TypeInfo, params map[string]any, op Op) map[st
 			continue
 		}
 		if path == strings.Trim(op.Path, "/") && op.Old != nil {
-			out[name] = op.Old
+			out[name], found.types[name] = op.Old, op.OldTypes
 			continue
 		}
 		if op.Read == nil {
@@ -255,8 +256,11 @@ func (m *Manifest) lookupDocs(ti *TypeInfo, params map[string]any, op Op) map[st
 			continue
 		}
 		out[name] = doc
+		if op.ReadTypes != nil {
+			found.types[name] = op.ReadTypes(path)
+		}
 	}
-	return out
+	return found
 }
 
 // afterDoc is the raw document at path once the request's writes are done.
@@ -652,12 +656,18 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 				continue
 			}
 			if vi.Calc != nil {
-				if n, ok := calculated(vi.Calc, params, op, looks); ok {
+				if n, ok := calculated(vi.Calc, params, op, looks.docs); ok {
 					out[name] = cedarInput(n)
 				}
 				continue
 			}
-			if s, ok := vi.compute(params, op, looks); ok {
+			if vi.Sides != nil {
+				if v, ok := vi.compared(params, op, looks); ok {
+					out[name] = v
+				}
+				continue
+			}
+			if s, ok := vi.compute(params, op, looks.docs); ok {
 				out[name] = s
 			}
 		}
@@ -809,7 +819,7 @@ func paramSizes(params map[string]any) map[string]any {
 // and adds __keys__ and the counts the rules read. A value of another type is left out, so a rule that
 // reads it fails closed, as a type error does in Firestore.
 func shapeDoc(doc map[string]any, types map[string]string, ti *TypeInfo) map[string]any {
-	out := shapeRecord(doc, ti.Fields)
+	out := shapeRecord(noTexts(doc, types, ti.Texts), ti.Fields)
 	keys := make([]any, 0, len(doc))
 	names := make([]string, 0, len(doc))
 	for k := range doc {

@@ -135,6 +135,14 @@ parts work. To report a problem yourself, see [SECURITY.md](SECURITY.md).
 Go module `github.com/ns-consult/flyerbase`, licensed under [Apache 2.0](LICENSE).
 Work gets in through a swarm of agents: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Help
+
+One person maintains Flyerbase and does their best, with no promised times.
+[Who maintains Flyerbase, and how to get help](docs/support.md) says where to ask, which
+bugs come first, how a fix from outside gets in, and what you can do yourself.
+[What stays compatible](docs/compatibility.md) and [SECURITY.md](SECURITY.md) say what
+to expect of a release.
+
 ## Sponsors
 
 <a href="https://nickstoddart.com"><img src="website/static/images/sponsors/nickstoddart.png" alt="Nick Stoddart Consulting" width="96" align="left"></a>

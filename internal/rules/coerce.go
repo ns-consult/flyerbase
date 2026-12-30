@@ -129,41 +129,60 @@ func toRecord(shape resolved.RecordType, m map[string]any, refs *[]types.EntityU
 	return types.NewRecord(out), nil
 }
 
-// toRecordLoaded is toRecord for a document the engine looked up. The
-// stored value can be of another type than the rules expect: that field is
-// left out, so a rule that reads it fails closed instead of refusing the
-// request.
-func toRecordLoaded(shape resolved.RecordType, m map[string]any, refs *[]types.EntityUID) (types.Record, error) {
-	out := types.RecordMap{}
-	for name, attr := range shape {
-		v, ok := m[string(name)]
-		if !ok || v == nil {
-			if !attr.Optional {
-				return types.Record{}, fmt.Errorf("missing required attribute %q", name)
-			}
-			continue
-		}
-		cv, err := toValueLoaded(attr.Type, v, refs)
-		if err != nil {
-			if attr.Optional {
-				continue
-			}
-			return types.Record{}, fmt.Errorf("%s: %w", name, err)
-		}
-		out[name] = cv
+// FittedAttr in the schema of an entity type says that its documents have no
+// schema, as with rules imported from Firestore: a loaded value of another type
+// than the policies expect is no error. No entity has the attribute.
+const FittedAttr = "__fitted__"
+
+// fitted is attrs without the values that don't fit shape, if it has
+// FittedAttr. __keys__ then has the names of them all, so that the policies can
+// tell a value that is left out from one that isn't there.
+func fitted(shape resolved.RecordType, attrs map[string]any) map[string]any {
+	if _, ok := shape[FittedAttr]; !ok {
+		return attrs
 	}
-	return types.NewRecord(out), nil
+	out := make(map[string]any, len(attrs)+1)
+	keys := make([]any, 0, len(attrs))
+	for name, v := range attrs {
+		keys = append(keys, name)
+		if attr, ok := shape[types.String(name)]; ok && v != nil {
+			if fv, ok := fitAttr(attr.Type, v); ok {
+				out[name] = fv
+			}
+		}
+	}
+	out["__keys__"] = keys
+	return out
 }
 
-func toValueLoaded(t resolved.IsType, v any, refs *[]types.EntityUID) (types.Value, error) {
+// fitAttr is v if it fits t. A map keeps the fields that fit and leaves out
+// the others, so one nested value of another type does not hide the rest.
+func fitAttr(t resolved.IsType, v any) (any, bool) {
 	if rec, ok := t.(resolved.RecordType); ok && !isNumber(rec) && !isParts(rec) {
 		m, ok := v.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("want object, got %T", v)
+			return nil, false
 		}
-		return toRecordLoaded(rec, m, refs)
+		out := make(map[string]any, len(m))
+		for name, e := range m {
+			if e == nil {
+				continue
+			}
+			attr, ok := rec[types.String(name)]
+			if !ok {
+				continue
+			}
+			if fv, ok := fitAttr(attr.Type, e); ok {
+				out[name] = fv
+			}
+		}
+		return out, true
 	}
-	return toValue(t, v, refs)
+	var refs []types.EntityUID
+	if _, err := toValue(t, v, &refs); err != nil {
+		return nil, false
+	}
+	return v, true
 }
 
 // toUID accepts "id", {"type": T, "id": "id"} or {"id": "id"}.
@@ -194,29 +213,6 @@ func entityFromAttrs(s *resolved.Schema, uid types.EntityUID, attrs map[string]a
 		return types.Entity{}, fmt.Errorf("%w: unknown entity type %s", ErrBadInput, uid.Type)
 	}
 	rec, err := toRecord(def.Shape, attrs, refs)
-	if err != nil {
-		return types.Entity{}, fmt.Errorf("%w: %s: %w", ErrBadInput, uid, err)
-	}
-	*refs = append(*refs, parents...)
-	return types.Entity{UID: uid, Parents: types.NewEntityUIDSet(parents...), Attributes: rec}, nil
-}
-
-func entityFromLoaded(s *resolved.Schema, uid types.EntityUID, attrs map[string]any, parents []types.EntityUID, refs *[]types.EntityUID) (types.Entity, error) {
-	def, ok := s.Entities[uid.Type]
-	if !ok {
-		if _, isEnum := s.Enums[uid.Type]; isEnum {
-			return types.Entity{UID: uid}, nil
-		}
-		return types.Entity{}, fmt.Errorf("%w: unknown entity type %s", ErrBadInput, uid.Type)
-	}
-	convert := toRecord
-	if _, imported := def.Shape["__keys__"]; imported {
-		// Imported Firestore documents are stored without a schema. A field
-		// of another type than the rules expect is left out, so a rule that
-		// reads it fails closed instead of refusing the request.
-		convert = toRecordLoaded
-	}
-	rec, err := convert(def.Shape, attrs, refs)
 	if err != nil {
 		return types.Entity{}, fmt.Errorf("%w: %s: %w", ErrBadInput, uid, err)
 	}

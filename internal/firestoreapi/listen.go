@@ -40,6 +40,7 @@ type listenStream struct {
 	mu      sync.Mutex
 	readAt  uint64
 	targets map[int32]context.CancelFunc
+	watches map[int32]watched // what each target asks for
 	// at is how far each current target is consistent with the log.
 	at map[int32]uint64
 	// accepted is set once a target was served with the stream's token.
@@ -115,7 +116,7 @@ func targetChange(kind pb.TargetChange_TargetChangeType, id int32) *pb.ListenRes
 
 func (s *server) Listen(st pb.Firestore_ListenServer) error {
 	ctx := st.Context()
-	l := &listenStream{s: s, st: st, tok: s.fb.token(ctx), targets: map[int32]context.CancelFunc{}, at: map[int32]uint64{}, over: make(chan error, 1)}
+	l := &listenStream{s: s, st: st, tok: s.fb.token(ctx), targets: map[int32]context.CancelFunc{}, watches: map[int32]watched{}, at: map[int32]uint64{}, over: make(chan error, 1)}
 	defer func() {
 		l.mu.Lock()
 		for _, c := range l.targets {
@@ -137,16 +138,15 @@ func (l *listenStream) receive(ctx context.Context) error {
 		db := req.GetDatabase()
 		switch x := req.GetTargetChange().(type) {
 		case *pb.ListenRequest_AddTarget:
-			if err := l.add(ctx, db, x.AddTarget); err != nil {
+			if err := l.add(ctx, db, x.AddTarget, req.GetLabels()[listenTags] == limboTag); err != nil {
 				return err
 			}
 		case *pb.ListenRequest_RemoveTarget:
 			l.mu.Lock()
 			if c, ok := l.targets[x.RemoveTarget]; ok {
 				c()
-				delete(l.targets, x.RemoveTarget)
 			}
-			delete(l.at, x.RemoveTarget)
+			l.forget(x.RemoveTarget)
 			l.mu.Unlock()
 			if err := l.send(targetChange(pb.TargetChange_REMOVE, x.RemoveTarget)); err != nil {
 				return err
@@ -155,7 +155,7 @@ func (l *listenStream) receive(ctx context.Context) error {
 	}
 }
 
-func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
+func (l *listenStream) add(ctx context.Context, db string, t *pb.Target, limbo bool) error {
 	id := t.GetTargetId()
 	names := t.GetDocuments().GetDocuments()
 	if parent := t.GetQuery().GetParent(); parent != "" {
@@ -194,7 +194,7 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 	}
 	tctx, cancel := context.WithCancel(ctx)
 	l.mu.Lock()
-	l.targets[id] = cancel
+	l.targets[id], l.watches[id] = cancel, watched{doc: doc, q: q, limbo: limbo}
 	l.mu.Unlock()
 	if err := l.send(targetChange(pb.TargetChange_ADD, id)); err != nil {
 		return err
@@ -203,7 +203,7 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 	if p.end != nil {
 		end = &endCut{end: p.end, orders: p.orders, q: p.q, in: map[string]bool{}}
 	}
-	go l.follow(tctx, db, id, doc, q, end, string(t.GetResumeToken()))
+	go l.follow(tctx, db, id, doc, q, limbo, end, string(t.GetResumeToken()))
 	return nil
 }
 
@@ -241,8 +241,13 @@ func (l *listenStream) tokenFor(id int32, token string) error {
 // another server, say) starts over with a snapshot, as Firestore does.
 // Rounds that end soon after they began are spaced out, so that whatever
 // ends them can't keep the SDK and the servers busy.
-func (l *listenStream) follow(ctx context.Context, db string, id int32, doc string, q *fbQuery, end *endCut, token string) {
+func (l *listenStream) follow(ctx context.Context, db string, id int32, doc string, q *fbQuery, limbo bool, end *endCut, token string) {
 	reset := token != "" // the SDK holds documents: a snapshot replaces them
+	if doc != "" {
+		// The SDK keeps the token also when it has dropped the document, as
+		// after errHidden. Resuming would then say that there is none.
+		token = ""
+	}
 	all := q != nil && wholeQuery(*q)
 	if all {
 		// A token without the prefix is from when such a target held only
@@ -273,6 +278,11 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 				var snap rtSnapshot
 				if err := event.Unmarshal(ev.Data, &snap); err != nil {
 					return err
+				}
+				if limbo && len(snap.Documents) == 1 {
+					if err := l.resolveLimbo(ctx, snap.Documents[0]); err != nil {
+						return err
+					}
 				}
 				if reset {
 					if err := l.send(targetChange(pb.TargetChange_RESET, id)); err != nil {
@@ -368,6 +378,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 		}
 		l.mu.Lock()
 		delete(l.at, id)
+		delete(l.watches, id)
 		l.mu.Unlock()
 		_ = l.reject(id, err)
 		return

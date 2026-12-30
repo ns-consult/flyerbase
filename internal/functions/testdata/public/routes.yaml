@@ -1,0 +1,267 @@
+# Made by go test ./internal/functions -run TestPublicObjects -update
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  labels:
+    flyerbase.dev/edge-token: verified
+    flyerbase.dev/function: hello
+  name: function-hello
+  namespace: fb-demo-dev
+spec:
+  endpoints:
+  - fqdn:
+      hostname: hello.fb-demo-dev.svc.cluster.local
+      port: 80
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  labels:
+    flyerbase.dev/edge-token: verified
+    flyerbase.dev/function: hello
+  name: function-hello
+  namespace: fb-demo-dev
+spec:
+  rateLimit:
+    local:
+      rules:
+      - clientSelectors:
+        - headers:
+          - name: x-flyerbase-caller
+            type: Distinct
+        limit:
+          requests: 100
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - invert: true
+            name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+          sourceCIDR:
+            type: Distinct
+            value: 0.0.0.0/0
+        limit:
+          requests: 100
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - invert: true
+            name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+          sourceCIDR:
+            invert: true
+            value: 0.0.0.0/0
+        limit:
+          requests: 100
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+        limit:
+          requests: 1000
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - invert: true
+            name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+        limit:
+          requests: 500
+          unit: Second
+    type: Local
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers:
+      - connect-failure
+      - refused-stream
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: function-hello
+  timeout:
+    http:
+      requestTimeout: 5m5s
+      streamIdleTimeout: 5m5s
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  labels:
+    flyerbase.dev/edge-token: verified
+    flyerbase.dev/function: hello
+  name: function-hello
+  namespace: fb-demo-dev
+spec:
+  hostnames:
+  - demo-dev.flyerbase.localhost
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: edge
+    namespace: flyerbase-edge
+  rules:
+  - backendRefs:
+    - group: gateway.envoyproxy.io
+      kind: Backend
+      name: function-hello
+      port: 80
+    filters:
+    - type: URLRewrite
+      urlRewrite:
+        hostname: hello.fb-demo-dev.svc.cluster.local
+        path:
+          replacePrefixMatch: /
+          type: ReplacePrefixMatch
+    - requestHeaderModifier:
+        remove:
+        - X-Jwt-Payload
+        set:
+        - name: X-Forwarded-Host
+          value: demo-dev.flyerbase.localhost
+        - name: X-Forwarded-Prefix
+          value: /functions/hello
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /functions/hello
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  labels:
+    flyerbase.dev/edge-token: verified
+    flyerbase.dev/function: export
+  name: function-export
+  namespace: fb-demo-dev
+spec:
+  endpoints:
+  - fqdn:
+      hostname: export.fb-demo-dev.svc.cluster.local
+      port: 80
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  labels:
+    flyerbase.dev/edge-token: verified
+    flyerbase.dev/function: export
+  name: function-export
+  namespace: fb-demo-dev
+spec:
+  rateLimit:
+    local:
+      rules:
+      - clientSelectors:
+        - headers:
+          - name: x-flyerbase-caller
+            type: Distinct
+        limit:
+          requests: 100
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - invert: true
+            name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+          sourceCIDR:
+            type: Distinct
+            value: 0.0.0.0/0
+        limit:
+          requests: 5
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - invert: true
+            name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+          sourceCIDR:
+            invert: true
+            value: 0.0.0.0/0
+        limit:
+          requests: 5
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+        limit:
+          requests: 1000
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - invert: true
+            name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+        limit:
+          requests: 50
+          unit: Second
+    type: Local
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers:
+      - connect-failure
+      - refused-stream
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: function-export
+  timeout:
+    http:
+      requestTimeout: 9m5s
+      streamIdleTimeout: 9m5s
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  labels:
+    flyerbase.dev/edge-token: verified
+    flyerbase.dev/function: export
+  name: function-export
+  namespace: fb-demo-dev
+spec:
+  hostnames:
+  - demo-dev.flyerbase.localhost
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: edge
+    namespace: flyerbase-edge
+  rules:
+  - backendRefs:
+    - group: gateway.envoyproxy.io
+      kind: Backend
+      name: function-export
+      port: 80
+    filters:
+    - type: URLRewrite
+      urlRewrite:
+        hostname: export.fb-demo-dev.svc.cluster.local
+        path:
+          replacePrefixMatch: /
+          type: ReplacePrefixMatch
+    - requestHeaderModifier:
+        remove:
+        - X-Jwt-Payload
+        set:
+        - name: X-Forwarded-Host
+          value: demo-dev.flyerbase.localhost
+        - name: X-Forwarded-Prefix
+          value: /functions/export
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /functions/export

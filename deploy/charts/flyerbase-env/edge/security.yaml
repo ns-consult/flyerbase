@@ -1,5 +1,5 @@
 # Token checks at the edge for the Data API, Storage API, realtime, config,
-# messaging and Firestore routes.
+# messaging and Firestore routes, and those of public Functions.
 #
 # A request with no token passes through as unauthenticated, because the
 # rules decide what unauthenticated callers may do (as Firebase security
@@ -37,6 +37,11 @@ spec:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
       name: firestore-web
+  targetSelectors: # what the Function controller makes for each public Function
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      matchLabels:
+        flyerbase.dev/edge-token: verified
   jwt:
     optional: true
     providers:
