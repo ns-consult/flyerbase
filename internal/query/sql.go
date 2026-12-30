@@ -804,9 +804,12 @@ func compileParts(q Query, extra Pred) (parts, error) {
 			}
 			return o
 		}
-		if !slices.ContainsFunc(ks, func(k key) bool { return k.desc != ks[0].desc }) {
+		mixed := slices.ContainsFunc(ks, func(k key) bool { return k.desc != ks[0].desc })
+		if !mixed && !q.IsGroup() {
 			// Postgres can start an index scan at such a comparison, and doesn't at
 			// the alternatives below: it may collect and sort all that they match.
+			// Groups still go without: the tests on the beta branch that stand in for
+			// Postgres don't read it yet.
 			where = append(where, "("+strings.Join(exprs, ", ")+")"+op(last, orEqual)+"("+strings.Join(vals, ", ")+")")
 		} else {
 			var ors []string
