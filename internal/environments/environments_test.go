@@ -95,13 +95,13 @@ func setup(t *testing.T, shared ...*Databases) (client.Client, string) {
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = mgr.Start(ctx) })
 	t.Cleanup(func() { cancel(); wg.Wait() })
-	runNATS(ctx, t, &wg, c, port)
+	runNATS(t, c, port)
 	return c, url
 }
 
 // runNATS plays the NATS pod: the server starts once the accounts file
 // exists, and reloads when it changes.
-func runNATS(ctx context.Context, t *testing.T, wg *sync.WaitGroup, c client.Client, port int) {
+func runNATS(t *testing.T, c client.Client, port int) {
 	t.Helper()
 	dir := t.TempDir()
 	include := filepath.Join(dir, "accounts.conf")
@@ -135,7 +135,10 @@ func runNATS(ctx context.Context, t *testing.T, wg *sync.WaitGroup, c client.Cli
 	if !s.ReadyForConnections(10 * time.Second) {
 		t.Fatal("NATS did not start")
 	}
-	t.Cleanup(func() { s.Shutdown(); s.WaitForShutdown() })
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	// It ends before dir goes, which the test removes next.
+	t.Cleanup(func() { cancel(); wg.Wait(); s.Shutdown(); s.WaitForShutdown() })
 	wg.Go(func() {
 		for {
 			select {
