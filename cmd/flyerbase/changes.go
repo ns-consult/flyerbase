@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/user"
 	"slices"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
+	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
@@ -224,7 +226,11 @@ func changesIn(ctx context.Context, js jetstream.JetStream, stream string, from 
 		}
 		var ev event.Event
 		// What isn't an event was not written by one of these commands.
-		if json.Unmarshal(m.Data(), &ev) == nil && changedBy(&ev) != "" {
+		err = json.Unmarshal(m.Data(), &ev)
+		if by, uerr := url.PathUnescape(m.Headers().Get(schedule.OperatorHeader)); uerr == nil && by != "" {
+			ev.Operator = by
+		}
+		if err == nil && changedBy(&ev) != "" {
 			ev.Sequence = strconv.FormatUint(md.Sequence.Stream, 10)
 			out = append(out, &ev)
 		}

@@ -70,14 +70,15 @@ the CI run of the e2e workflow, whose cluster runs with TLS on NATS.
 ## Record of administrative actions
 
 These commands work with an environment's own keys. Each change is an event in the log, and
-the event's `operator` says who ran the command:
+the event's `operator` says who ran the command (for `schedules run`, a header of its
+message):
 
 | Command | Event |
 |---|---|
 | `flyerbase users disable`, `enable`, `roles`, `import` | `auth.v1.userUpdated`, `userCreated` |
 | `flyerbase config publish`, `rollback` | `config.v1.updated` |
 | `flyerbase hosting deploy`, `release`, `rollback`, `remove` | `hosting.v1.released`, `removed` |
-| `flyerbase storage import` | `object.v1.finalized` |
+| `flyerbase storage import` | `object.v1.finalized`, none with `-no-event` |
 | `flyerbase schedules run` | `schedule.v1.fired` |
 | `flyerbase erase` | `erasure.v1.requested`, with `-by` as its `authid` |
 
@@ -88,7 +89,7 @@ flyerbase changes -project acme -env prod -by ann -json
 
 ```text
 2026-12-30T09:12:44Z  ann@laptop                                auth.v1.userUpdated  users/u1
-2026-12-30T10:03:10Z  github:ben@acme/app/actions/runs/5211     hosting.v1.released  hosting/www/live
+2026-12-30T10:03:10Z  github:ben@acme/app/actions/runs/5211     hosting.v1.released  sites/www/channels/live
 ```
 
 **Who that is.** The command takes `FLYERBASE_OPERATOR` if you set it. In a GitHub Actions
