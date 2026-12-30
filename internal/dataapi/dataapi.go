@@ -263,8 +263,15 @@ func (a *API) Erase(ctx context.Context, p Principal, docPath string, ifVersion 
 	return a.write(ctx, p, docPath, writeOp{kind: event.DocumentErased, expect: ifVersion})
 }
 
-// writeTime is the time of a write made now, in microseconds.
-func writeTime() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+// writeTime is the time of a write made now, in microseconds. Imported rules
+// that this process asks itself share their clock with it.
+func (a *API) writeTime() time.Time {
+	now := time.Now
+	if eng, ok := a.Rules.(*rules.Engine); ok && a.Firestore != nil {
+		now = eng.Now
+	}
+	return now().UTC().Truncate(time.Microsecond)
+}
 
 type writeOp struct {
 	// at is the write's time; zero means now.
@@ -533,7 +540,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	// A batch has one time for all its writes.
 	now := op.at
 	if now.IsZero() {
-		now = writeTime()
+		now = a.writeTime()
 	}
 	var results []any
 	var doubles []string
@@ -630,7 +637,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	}
 	var dec rules.Decision
 	if action != "erase" { // Erase checked the caller; the rules have no say
-		if dec, err = a.decideDoc(withDocTypes(ctx, oldTypes, types), p, action, docPath, subjectDoc, fsOld, fsNext, rctx); err != nil {
+		if dec, err = a.decideDoc(withWriteTime(withDocTypes(ctx, oldTypes, types), now), p, action, docPath, subjectDoc, fsOld, fsNext, rctx); err != nil {
 			return prepared{}, err
 		}
 	}
