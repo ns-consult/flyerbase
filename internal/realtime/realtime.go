@@ -232,6 +232,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l.progressSync = qs.Get("sync") == "progress"
+	// Firestore document listeners ask imported rules about a missing
+	// document, as GET ?missing=rules does. Data API listeners omit it.
+	l.askMissing = l.docPath != "" && qs.Get("missing") == "rules"
 	switch qs.Get("consistency") {
 	case "", "eventual":
 	case dataapi.ConsistencyStrong:
@@ -565,6 +568,10 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos positio
 			changes, err := l.resync(ctx, pos.num())
 			if err != nil {
 				if ctx.Err() == nil {
+					if errors.Is(err, dataapi.ErrDenied) {
+						out.send("error", pos, map[string]any{"error": err.Error(), "status": dataapi.Status(err)})
+						return
+					}
 					log.WarnContext(ctx, "realtime: resetting listener after token refresh", "err", err)
 					out.send("reset", pos, map[string]any{"reason": err.Error()})
 				}
@@ -584,6 +591,12 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos positio
 			if err != nil {
 				if ctx.Err() != nil {
 					continue
+				}
+				if errors.Is(err, dataapi.ErrDenied) {
+					// The rules refuse this document listener: end it,
+					// rather than asking the client to start over.
+					out.send("error", pos, map[string]any{"error": err.Error(), "status": dataapi.Status(err)})
+					return
 				}
 				// The view can no longer be kept: the client starts over.
 				log.WarnContext(ctx, "realtime: resetting listener", "seq", s.pos, "err", err)
@@ -613,6 +626,16 @@ func (g *Gateway) docSnapshot(ctx context.Context, l *listener, minVersion uint6
 	readAt = max(readAt, minVersion)
 	switch {
 	case errors.Is(err, dataapi.ErrNotFound):
+		if l.asksMissing() {
+			// As in Firestore, the rules say who may know that nothing is there.
+			_, ok, aerr := g.API.Allowed(ctx, p, "get", docPath, nil, nil)
+			if aerr != nil {
+				return Snapshot{}, aerr
+			}
+			if !ok {
+				return Snapshot{}, dataapi.ErrDenied
+			}
+		}
 		return Snapshot{Documents: []dataapi.Doc{}, ReadAt: readAt}, nil
 	case err != nil:
 		return Snapshot{}, err
