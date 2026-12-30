@@ -94,6 +94,10 @@ spec:
             {{- with .Values.desk.publicURL }}
             - -public-url={{ . }}
             {{- end }}
+            {{- if .Values.desk.push.secret }}
+            - -push-key-file=/etc/flyerbase/push/vapid-key
+            - -push-subject={{ required "desk.push.subject is required with a VAPID key" .Values.desk.push.subject }}
+            {{- end }}
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-desk") .) | trim | nindent 12 }}
             {{- with .Values.desk.goMemLimit }}
@@ -114,6 +118,11 @@ spec:
             - name: flyerbase-token
               mountPath: /var/run/secrets/flyerbase
               readOnly: true
+            {{- if .Values.desk.push.secret }}
+            - name: push
+              mountPath: /etc/flyerbase/push
+              readOnly: true
+            {{- end }}
       volumes:
         # The token the Auth API exchanges for the desk's own token.
         - name: flyerbase-token
@@ -123,4 +132,11 @@ spec:
                   audience: flyerbase-auth
                   expirationSeconds: 3600
                   path: token
+        {{- with .Values.desk.push.secret }}
+        # Optional: the desk runs without it, and sends no alerts until it is there.
+        - name: push
+          secret:
+            secretName: {{ . }}
+            optional: true
+        {{- end }}
 {{- end }}

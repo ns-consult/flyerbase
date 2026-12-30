@@ -103,7 +103,7 @@ var forwarded = []string{"Authorization", caller.PayloadHeader,
 // token on 401 (Claude Code's headersHelper does) retries with it. A
 // request with no token is a guest's. Only a person signed in as
 // themselves is offered desk_confirm, desk_reject, desk_approve, desk_close,
-// desk_members, desk_devices, desk_open, and the tools to have, back, discuss and decide about
+// desk_members, desk_devices, desk_alerts, desk_open, and the tools to have, back, discuss and decide about
 // ideas: agents never lock, turn a hand-in down, approve a release, close a task, name members,
 // remove an agent, open a problem or have an idea, so their tools don't list them. People
 // aren't offered the lock assistant's tools, or desk_summary, which is a
@@ -187,6 +187,8 @@ const (
 	ToolMembers = "desk_members"
 	// The tool that shows a person where their agents are signed in.
 	ToolDevices = "desk_devices"
+	// The tool that says where a person gets alerts.
+	ToolAlerts = "desk_alerts"
 	// The tool that hands out any kind of work: an objection or an item's parts to
 	// judge, tests to attack, a change to read or to make, or tests to write.
 	ToolWorkNext = "desk_work_next"
@@ -1048,6 +1050,19 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			Description: "Show where your own agents are signed in, as yourself: each with its machine, when it was last used and what it does on the desk now. With remove, end one of those sign-ins: that machine's agent gets nothing from the desk any more, and if it was the last one by that client's name, it loses at once the tasks it has. With removeClient, end all of one client's. Signing in again brings an agent back. With limitClient, set how many tokens one client's agent may take in 24 hours: at its limit it gets no new work."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in DevicesIn) (*mcp.CallToolResult, DevicesOut, error) {
 				out, err := s.devices(ctx, req, in)
+				return nil, out, err
+			})
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolAlerts,
+			Description: "Show which of your own browsers get alerts from a problem, as yourself, and when you want none. With on, send them to one more browser; with off, no more to one of them; with quiet, none in that time of day; with test, one to all of them now. An alert tells you of a proven fault that nobody has weighed for an hour, of tests that wait an hour for an attack while no agent that may attack them is awake, or of a release that is ready, each once."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in AlertsIn) (*mcp.CallToolResult, AlertsOut, error) {
+				p, err := s.principal(ctx, req)
+				if err != nil {
+					return nil, AlertsOut{}, err
+				}
+				if p.AuthType != event.AuthUser {
+					return nil, AlertsOut{}, fmt.Errorf("%w: only a person gets alerts; sign in as yourself, not as an agent", ErrNotAllowed)
+				}
+				out, err := s.Desk.Alerts(ctx, s.as(req), p.ID, in)
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolOpen,

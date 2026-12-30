@@ -329,7 +329,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
 		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence", "Note": "notes", "Reading": "readings",
-		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Admission": "admissions", "DemoAnswer": "demoAnswers", "Idea": "ideas", "IdeaSay": "ideaSays", "Split": "splits", "AgentLimit": "limits",
+		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Admission": "admissions", "DemoAnswer": "demoAnswers", "Idea": "ideas", "IdeaSay": "ideaSays", "Split": "splits", "AgentLimit": "limits", "PersonAlerts": "alerts",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -1558,6 +1558,26 @@ func TestLimit(t *testing.T) {
 		{"another person cannot read it", bob, get(limit(1000)), false},
 		{"nor a problem's owner", olivia, get(limit(1000)), false},
 		{"nor a visitor", guest, get(limit(1000)), false},
+	})
+}
+
+func TestAlerts(t *testing.T) {
+	alerts := doc("PersonAlerts", "k", map[string]any{"problem": "p1", "holder": "alice"})
+	run(t, []check{
+		{"the desk writes what a person said", desk, create(alerts), true},
+		{"and changes it", desk, update(alerts, "devices", "quiet", "sent"), true},
+		{"but not whose it is", desk, update(alerts, "holder"), false},
+		{"nor of which problem", desk, update(alerts, "problem", "sent"), false},
+		{"the desk reads it", desk, get(alerts), true},
+		{"the checker has no use for it", checker, get(alerts), false},
+		{"nobody deletes one", desk, del(alerts), false},
+		{"its person asks the desk instead", alice, update(alerts, "devices"), false},
+		{"and doesn't read it past the desk", alice, get(alerts), false},
+		{"nor does their agent", agentFor("cc", "alice", allScopes...), get(alerts), false},
+		{"another person cannot read it", bob, get(alerts), false},
+		{"nor the problem's owner", olivia, get(alerts), false},
+		{"nor write one for somebody", olivia, create(alerts), false},
+		{"nor a visitor", guest, get(alerts), false},
 	})
 }
 

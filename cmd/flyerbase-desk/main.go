@@ -22,6 +22,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // people's quiet hours are in their own zone, and the image has none
 
 	"github.com/ns-consult/flyerbase/internal/agent"
 	"github.com/ns-consult/flyerbase/internal/authn"
@@ -52,6 +53,7 @@ type config struct {
 	// publicURL is the desk's own public URL, and join join.txt, made from
 	// it and pageAuth.
 	publicURL, join string
+	push            *pusher
 }
 
 func parse(args []string) (config, error) {
@@ -75,6 +77,9 @@ func parse(args []string) (config, error) {
 	fs.StringVar(&c.pageGoogle, "page-google-client-id", "", "Google OAuth client ID for the lock queue page's sign-in button (needs -page-auth)")
 	fs.StringVar(&c.pageSiteAuth, "page-site-auth", "", "path of the sign-in of the site that serves the pages, such as /auth on a public flyerbase-console; the pages then sign people in there")
 	fs.StringVar(&c.publicURL, "public-url", "", "the desk's own public URL: with -page-auth, the desk serves /join.txt, which tells an agent how to join and names both URLs (empty: no join.txt)")
+	c.push = &pusher{}
+	fs.StringVar(&c.push.file, "push-key-file", "", "file with the VAPID private key that people's alerts are sent with; the desk waits for it if it isn't there yet (empty: no alerts)")
+	fs.StringVar(&c.push.subject, "push-subject", "", "contact for push services, https: or mailto: (needed with -push-key-file)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -91,6 +96,8 @@ func parse(args []string) (config, error) {
 		return c, fmt.Errorf("-page-site-auth %q is not a path", c.pageSiteAuth)
 	case c.sweep < 0:
 		return c, fmt.Errorf("-sweep %s is negative", c.sweep)
+	case c.push.file != "" && !strings.HasPrefix(c.push.subject, "https://") && !strings.HasPrefix(c.push.subject, "mailto:"):
+		return c, errors.New("-push-key-file needs -push-subject, an https: or mailto: address where push services find who sends")
 	case c.publicURL != "" && c.pageAuth == "":
 		return c, errors.New("-public-url is for join.txt, which needs -page-auth too")
 	}
@@ -167,7 +174,9 @@ func handler(closing context.Context, c config, d *desk.Desk) http.Handler {
 	mux.Handle("/mcp", srv.Handler())
 	mux.Handle("GET "+desk.ListenPath, srv.Listen(closing))
 	mux.Handle(desk.AllowedPath, srv.Allowed())
-	pages := deskui.Handler(deskui.Config{AuthURL: c.pageAuth, GoogleClientID: c.pageGoogle, SiteAuth: c.pageSiteAuth})
+	pages := c.push.byKey(func(key string) http.Handler {
+		return deskui.Handler(deskui.Config{AuthURL: c.pageAuth, GoogleClientID: c.pageGoogle, SiteAuth: c.pageSiteAuth, PushKey: key})
+	})
 	for _, p := range deskui.Paths {
 		mux.Handle("GET "+p, pages)
 	}
@@ -228,12 +237,33 @@ func background(ctx context.Context, c config, d *desk.Desk) {
 	go desk.NewTracker(d).Run(ctx)
 	if c.sweep > 0 {
 		go sweep(ctx, d, c.sweep)
+		if c.push.file != "" {
+			go alerts(ctx, d, c.sweep)
+		}
+	}
+}
+
+// alerts tells people what waits for them, every interval until ctx ends. It runs beside
+// the sweep: a push service that doesn't answer holds up no lock.
+func alerts(ctx context.Context, d *desk.Desk, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := d.AlertAll(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("tell people what waits for them", "err", err)
+			}
+		}
 	}
 }
 
 // newDesk is the desk that c describes.
 func newDesk(c config) *desk.Desk {
-	d := &desk.Desk{Data: desk.Client{URL: c.dataURL, Auth: deskAuth(c), Kept: &desk.Kept{}}, Lease: c.lease, MaxHold: c.maxHold}
+	d := &desk.Desk{Data: desk.Client{URL: c.dataURL, Auth: deskAuth(c), Kept: &desk.Kept{}}, Lease: c.lease, MaxHold: c.maxHold,
+		Push: c.push.sender, PagesURL: strings.TrimRight(c.publicURL, "/")}
 	if c.join != "" {
 		d.JoinURL = strings.TrimRight(c.publicURL, "/") + "/join.txt"
 	}

@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "holder",
+    "devices",
+    "sent"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "holder": {
+      "type": "string"
+    },
+    "devices": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "subscription"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "subscription": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        }
+      }
+    },
+    "quiet": {
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "zone"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "to": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "zone": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "sent": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "at"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}
