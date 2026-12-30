@@ -94,3 +94,19 @@ body.fb-has-rail .td-navbar .td-navbar-nav-scroll .nav-item:not(:has(a[href*="gi
 }
 #reel, #two, #film, #same, #why, #one-write, #demo, #rules, #canary, #storage, #agents, #replay, #security, #console, #stack { scroll-margin-top: 4.5rem; }
 .fb-hero__title { text-wrap: balance; }
+
+// Home page: the swarm runs on the plans a team already has.
+.fb-plans {
+  display: flex; gap: 1.25rem; align-items: flex-start;
+  margin-top: 1.5rem; padding: 1.5rem 1.75rem;
+  border-radius: 1rem; color: #e6ecff;
+  background: linear-gradient(135deg, #0b1328 0%, #1b1f5e 100%);
+  h3 { font-size: 1.35rem; font-weight: 700; margin: 0 0 .4rem; color: #fff; }
+  p { margin: 0; color: #c5cdea; max-width: 62rem; }
+}
+.fb-plans__icon {
+  flex: 0 0 auto; width: 3rem; height: 3rem; border-radius: .8rem;
+  display: grid; place-items: center; font-size: 1.3rem; color: #fff;
+  background: linear-gradient(135deg, #00c2ff, #5b3df5);
+}
+@media (max-width: 575.98px) { .fb-plans { flex-direction: column; padding: 1.25rem; } }
