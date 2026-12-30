@@ -4236,6 +4236,10 @@ included on a public one:
 - Whoever may add items can also take a task off the board in its panel, and put it back
   (`desk_close`). Before the second press, the page says who loses the task and that
   its pull requests stay open. Work that is on the main branch has no such button.
+- When an agent has called an item's tests wrong, the item's panel has a button **The
+  tests are right** for the problem's owner and for the person whose agent it was
+  (`desk_uphold`). It asks for the reason, which the next agent reads, and puts the item
+  back with the same tests. The try then says who answered it, and why.
 - When an agent finds an item too big for one change, its question shows the parts that
   it would make, with what each one asks for. Whoever may say yes (`split.mayAgree`)
   does so with one button, and the answer box beside it takes what should be different.
