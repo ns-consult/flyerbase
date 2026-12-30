@@ -9,11 +9,11 @@ env: dev
 images:
   # .github/workflows/images.yml pins each service's digest here on main.
   digests:
-    flyerbase-data: "sha256:215c8f73371e1e105ed3ad7daced7ed0e409260f4023589d7d4c25a166abdd7c"
+    flyerbase-data: "sha256:402d20a0bd94ae4708539ac66ba726f686551271d0cc5657a4f9a4e095c260ee"
     flyerbase-dispatcher: "sha256:5782b95472bce9efaca71b09860bb8a2101bc6c91b37e83ba2a27ab667aad0ec"
     flyerbase-modelgw: "sha256:2db0a876bdf4d0ec7d017aecb5e12433763929dd03a89595aeab6ac20e8aaf78"
     flyerbase-rules: "sha256:5b93e327ca00c7e406c278c01c72151d173fb885971d9964ea602cbfefcd9155"
-    flyerbase-storage: "sha256:139ad69ef02c50927b72d6b8d87ed5b788352ea266b4f151035836088c7de264"
+    flyerbase-storage: "sha256:fc559818b8adfc0e7ea8fad20f8ec9e07817ddfa5236ee10efdb37011daec573"
 
 auth:
   # Agents exchange tokens in cluster; tokens still carry the public issuer.
