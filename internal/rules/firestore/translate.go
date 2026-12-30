@@ -1205,21 +1205,16 @@ func (t *translator) valOf(e Expr, en *env) *val {
 			}
 			tagMixed = true
 		}
-		if tagMixed || hasNum {
+		if tagMixed {
 			for _, v := range vals {
 				needle, g, ok := t.listNeedle(v)
 				if !ok {
-					if tagMixed {
-						fail("list mixes %s and %s", tString(), tNumber())
-					}
-					fail("list element is %s", v.describe())
+					fail("list mixes %s and %s", tString(), tNumber())
 				}
 				parts, guards = append(parts, needle), appendGuards(guards, g...)
 			}
 			out := tTagged()
-			if tagMixed {
-				out.Mixed = true
-			}
+			out.Mixed = true
 			if hasFrac {
 				out.Frac = true
 			}
@@ -1229,6 +1224,12 @@ func (t *translator) valOf(e Expr, en *env) *val {
 			return v
 		}
 		for _, v := range vals {
+			if v.t.numeric() {
+				elem = tNumber()
+				f := formOf(v)
+				parts, guards = append(parts, f.parts), appendGuards(guards, f.guards...)
+				continue
+			}
 			parts = append(parts, v.cedar)
 			guards = appendGuards(guards, v.guards...)
 		}
@@ -1965,9 +1966,13 @@ func (t *translator) inValue(x, y *val) *val {
 	if fractionalLit(x) && (y.t.Mixed || y.t.Elem != nil && y.t.Elem.Kind == "String" && !y.t.tagged()) {
 		fail("%s in a list of %s", x.t, y.t.Elem)
 	}
-	if t.infer && (y.t.tagged() || x.t.numeric() || y.t.Elem != nil && y.t.Elem.numeric() || x.t.Kind == "String" && y.t.Elem != nil && y.t.Elem.numeric() || x.t.numeric() && y.t.Elem != nil && y.t.Elem.Kind == "String" && !y.t.tagged()) {
-		stringList := x.t.Kind == "String" || y.t.Mixed || y.t.Elem != nil && y.t.Elem.Kind == "String" && !y.t.tagged()
-		if stringList {
+	numberList := y.t.Elem != nil && y.t.Elem.numeric()
+	stringAndNumber := y.t.Mixed || x.t.Kind == "String" && numberList || x.t.numeric() && y.t.Elem != nil && y.t.Elem.Kind == "String" && !y.t.tagged()
+	if t.infer && x.t.Kind == "" && numberList && !y.t.Mixed {
+		unify(x.t, tNumber(), true)
+	}
+	if t.infer && (y.t.tagged() || x.t.numeric() || numberList || stringAndNumber) {
+		if stringAndNumber || x.t.Kind == "String" || y.t.Mixed {
 			if y.t.Frac || fractionalLit(x) {
 				fail("%s in a list of %s", x.t, y.t.Elem)
 			}
@@ -2294,12 +2299,15 @@ func (t *translator) call(c *Call, en *env) *val {
 		if a.t.Frac || recv.t.Frac {
 			recv.t.Frac, a.t.Frac = true, true
 		}
-		if (recv.t.Frac || a.t.Frac) && (recv.t.Mixed || a.t.Mixed || recv.t.Elem != nil && recv.t.Elem.Kind == "String" && !recv.t.tagged() || a.t.Elem != nil && a.t.Elem.Kind == "String" && !a.t.tagged()) {
+		recvText := recv.t.Elem != nil && recv.t.Elem.Kind == "String" && !recv.t.tagged()
+		argText := a.t.Elem != nil && a.t.Elem.Kind == "String" && !a.t.tagged()
+		if (recv.t.Frac || a.t.Frac) && (recv.t.Mixed || a.t.Mixed || recvText || argText) {
 			fail("%s mixes %s and %s", m.Name, recv.t.Elem, a.t.Elem)
 		}
-		if t.infer && (recv.t.tagged() || a.t.tagged() || recv.t.Elem != nil && recv.t.Elem.numeric() || a.t.Elem != nil && a.t.Elem.numeric() || recv.t.Elem != nil && a.t.Elem != nil && ((recv.t.Elem.Kind == "String" && a.t.Elem.numeric()) || (recv.t.Elem.numeric() && a.t.Elem.Kind == "String"))) {
-			stringList := recv.t.Mixed || a.t.Mixed || recv.t.Elem != nil && recv.t.Elem.Kind == "String" && !recv.t.tagged() || a.t.Elem != nil && a.t.Elem.Kind == "String" && !a.t.tagged()
-			if stringList {
+		cross := recv.t.Elem != nil && a.t.Elem != nil && ((recvText && a.t.Elem.numeric()) || (recv.t.Elem.numeric() && argText))
+		numberSide := recv.t.Elem != nil && recv.t.Elem.numeric() || a.t.Elem != nil && a.t.Elem.numeric()
+		if t.infer && (recv.t.tagged() || a.t.tagged() || recv.t.Mixed || a.t.Mixed || cross || numberSide) {
+			if recv.t.Mixed || a.t.Mixed || cross || recvText || argText {
 				recv.t.markMixed()
 				a.t.markMixed()
 			} else {
