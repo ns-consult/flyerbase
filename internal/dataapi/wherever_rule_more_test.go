@@ -83,8 +83,8 @@ func TestWhereverRuleDataAPIAnyDepth(t *testing.T) {
 					t.Errorf("query %s/d1/notes: %q (HTTP %d), want 403", in, got, status)
 				}
 			}
-			if got, status := d.planned(bo, "/v1/query", map[string]any{"collectionGroup": coll, "limit": 5}); got != "" || status != http.StatusForbidden {
-				t.Errorf("a query over all %s: %q (HTTP %d), want 403 as today", coll, got, status)
+			if got, status := d.planned(bo, "/v1/query", map[string]any{"collectionGroup": coll, "limit": 5}); got != rules.PlanConditional {
+				t.Errorf("a query over all %s: %q (HTTP %d), want only the open ones", coll, got, status)
 			}
 		})
 	}
