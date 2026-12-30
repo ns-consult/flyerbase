@@ -2134,7 +2134,18 @@ func (t *translator) existsVal(l *lookup, guards []string) *val {
 	}
 	ready, found := t.existsParts(l)
 	v := expr(paren(and(ready, found)), tBool(), guards)
-	v.neg = and(ready, "!("+found+")")
+	// whole() uses neg as the full negated form. A guest has no uid, so
+	// !exists() of request.auth.uid needs those guards. Claim and field
+	// guards stay out: a missing one already leaves the lookup out, and
+	// naming the claim would pin its type and refuse a number that
+	// Firestore writes as a name.
+	var who []string
+	for _, g := range guards {
+		if g == "principal is User" || g == "principal has uid" {
+			who = append(who, g)
+		}
+	}
+	v.neg = and(append([]string{ready, "!(" + found + ")"}, who...)...)
 	return v
 }
 
