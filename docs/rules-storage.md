@@ -3,7 +3,8 @@
 `flyerbase rules import` takes a `storage.rules` file of a Firebase project as it is. The
 [Storage API](storage.md) then decides by it who may read, list, upload and delete a file.
 It knows paths, methods, and [conditions](#conditions) on the caller, the names in the path, the time,
-the size and type of files, and `matches()`, `split()`, `size()`, `lower()` and `upper()` of a text.
+the size and type of files, `matches()`, `split()`, `size()`, `lower()` and `upper()` of a text,
+`*`, `+`, `-` and `%` of numbers, a minus sign before a number, and `+` of two texts.
 **What it doesn't know yet, such as a file's own metadata, counts as no**, so the ruleset never lets in
 anybody whom Firebase keeps out.
 
@@ -91,7 +92,9 @@ service firebase.storage {
   match /b/{bucket}/o {
     match /pictures/{file} {
       allow get: if resource.contentType != 'image/svg+xml';
-      allow create: if resource == null && isSmallPicture(request.resource);
+      allow create: if resource == null && isSmallPicture(request.resource)
+                    && request.resource.size < 5 * 1024 * 1024
+                    && request.resource.name == 'pictures/' + file;
     }
     match /notes/{file} {
       allow write: if request.resource == null
@@ -114,6 +117,9 @@ service firebase.storage {
 | `resource.contentType` | its type as it was sent, with parameters and letter case. Without one, `application/octet-stream` |
 | `resource.name` | its whole path in the bucket, such as `pictures/a.png` |
 | `'a'`, `5`, `4.5`, `true`, `null`, `['a', 'b']` | themselves |
+| `*`, `+`, `-`, `%` | of two numbers. Whole ones stay whole, and a fraction makes a fraction. `*` and `%` come before `+` and `-`, equal ones go from left to right, and brackets go first. `%` is the remainder toward zero, so `-7 % 3` is `-1`. A whole number that doesn't fit into 64 bits, and `%` by zero, are an error |
+| `-` before a number | its negative. `-` of the smallest 64-bit whole number is an error |
+| `+` of two texts | the two joined, such as `'images/' + file` or `'u_' + request.auth.uid`. A name of the path, the file's name or type, and a claim can be the text |
 | `==`, `!=` | for any two values. Those of two kinds differ, such as `5` and `'5'` |
 | `<`, `<=`, `>`, `>=` | for two numbers, two texts or two times |
 | `in` | whether a list has the value, or a map the key |
@@ -126,6 +132,9 @@ service firebase.storage {
 - Something that is missing, such as a claim that the caller doesn't have, is an error where it is used, and so are
   `<` for two kinds and a day that doesn't exist. An error is a no, also in `!(x)`, `x != 'a'` and
   `x == null`. Only `false && x` and `true || x`, in either order, have their answer without it.
+- A text with a number, `+` of `{name=**}`, a value that is missing or `null`, yes or no, a list, a map, a file
+  or a time, `-` of something that isn't a number, `%` by zero, and a whole number that doesn't fit into 64 bits
+  are an error too. `/` isn't translated: the report names its line, and the condition lets nobody in.
 - `matches()`, `split()[i]`, `size()`, `lower()` and `upper()` of something that isn't there or is no text
   are a no too, also under `!`. `{rest=**}` is a path and no text. The content type is the one of the upload
   as it was sent, so `text/plain; charset=utf-8` isn't `text/plain`.
@@ -171,6 +180,7 @@ them as for anybody else.
 
 - After another import, restart `flyerbase-storage`: it reads the paths and conditions of `files/` when it starts,
   while the rules engine looks for changes by itself. Until then a statement whose path or condition is new lets nobody in.
+  A ruleset imported before `*`, `+`, `-` and `%` were translated keeps its earlier conditions until it is imported again.
 - `flyerbase-storage` works the conditions out, and the ruleset asks for each by a digest of its text. So
   `request.time` goes by the clock of `flyerbase-storage`.
 - `flyerbase-storage` doesn't start if `files/` has no ruleset for files, such as one of Firestore's rules.

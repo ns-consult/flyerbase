@@ -153,6 +153,12 @@ func (e *evaluation) value(n *node, f *frame) (any, error) {
 	case "!":
 		b, err := e.truth(n.X[0], f)
 		return !b, err
+	case "neg":
+		v, err := e.value(n.X[0], f)
+		if err != nil {
+			return nil, err
+		}
+		return negate(v)
 	case "&&", "||":
 		return e.either(n, f)
 	}
@@ -196,6 +202,8 @@ func (e *evaluation) value(n *node, f *frame) (any, error) {
 		return ordered(n.Op, xs[0], xs[1])
 	case "in":
 		return contained(xs[0], xs[1])
+	case "+", "-", "*", "%":
+		return arithmetic(n.Op, xs[0], xs[1])
 	}
 	return nil, errNoValue // also "missing", and what a newer version may have
 }
