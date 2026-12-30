@@ -24,12 +24,21 @@ type Authorizer interface {
 // The agent's evaluation sees context.onBehalfOf and context.hops, so rules
 // can also limit agents by chain depth or by who they act for.
 func Decide(ctx context.Context, az Authorizer, p Principal, r rules.Request) (rules.Decision, error) {
-	r = asCaller(p, r)
-	d, err := az.Evaluate(ctx, r)
+	return DecideEach(p, func(as As) (rules.Decision, error) { return az.Evaluate(ctx, as(p, r)) })
+}
+
+// As fills in p, or the user that p acts for, as the subject of r.
+type As func(p Principal, r rules.Request) rules.Request
+
+// DecideEach is Decide for a caller that asks each question itself: during a
+// canary, an agent and its user can be decided by two rulesets that want the
+// request in different shapes.
+func DecideEach(p Principal, ask func(As) (rules.Decision, error)) (rules.Decision, error) {
+	d, err := ask(asCaller)
 	if err != nil || !d.Allow || !p.Delegated() {
 		return d, err
 	}
-	ud, err := az.Evaluate(ctx, asUser(p, r))
+	ud, err := ask(func(p Principal, r rules.Request) rules.Request { return asUser(p, asCaller(p, r)) })
 	if err != nil {
 		return ud, err
 	}

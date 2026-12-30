@@ -17,6 +17,7 @@ import (
 //	POST /access/v1/evaluation    one AuthZEN evaluation
 //	POST /access/v1/evaluations   a batch, answered in order
 //	POST /access/v1/plan          Flyerbase extension: partial evaluation for queries
+//	GET  /access/v1/manifest      Flyerbase extension: how to shape a request to an imported ruleset (?id=, else the live one's)
 //	GET  /healthz                 liveness, with the live and any candidate ruleset revision
 //
 // Request and response bodies follow the OpenID AuthZEN Authorization API
@@ -72,6 +73,16 @@ func Handler(e *Engine) http.Handler {
 		}
 		reply(w, p)
 	})
+	mux.HandleFunc("GET /access/v1/manifest", func(w http.ResponseWriter, r *http.Request) {
+		b, id, err := e.Manifest(r.Context(), r.URL.Query().Get("id"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(manifestHeader, id)
+		_, _ = w.Write(b)
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		out := map[string]any{"status": "ok", "rulesetRevision": e.RuleSet().Revision}
 		if rs, t := e.Candidate(); rs != nil {
@@ -92,10 +103,15 @@ type authzenRequest struct {
 	Context  map[string]any        `json:"context,omitempty"`
 	Entities []Ref                 `json:"entities,omitempty"`
 	At       *time.Time            `json:"at,omitempty"`
+	Manifest string                `json:"manifest,omitempty"`
 }
 
+// manifestHeader has the id of the manifest in the answer or, with status 409,
+// of the one that the request should have been shaped with.
+const manifestHeader = "Flyerbase-Rules-Manifest"
+
 func (a authzenRequest) toRequest() Request {
-	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities, At: a.At}.restoreDoubles()
+	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities, At: a.At, Manifest: a.Manifest}.restoreDoubles()
 }
 
 type authzenResponse struct {
@@ -141,6 +157,11 @@ func reply(w http.ResponseWriter, v any) {
 func fail(w http.ResponseWriter, err error) {
 	if errors.Is(err, ErrBadInput) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if me := (*ManifestError)(nil); errors.As(err, &me) {
+		w.Header().Set(manifestHeader, me.Want)
+		http.Error(w, me.Error(), http.StatusConflict)
 		return
 	}
 	if errors.Is(err, ErrUnavailable) {

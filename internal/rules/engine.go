@@ -51,6 +51,11 @@ type Request struct {
 	// time of a write under rules imported from Firestore. The enforcement
 	// point sets it, and never takes it from a client.
 	At *time.Time `json:"at,omitempty"`
+	// Manifest is the id of the manifest of an imported ruleset that the
+	// request was shaped with. A ruleset with another one doesn't decide it:
+	// the error is a *ManifestError. With no Resource, the request only asks
+	// whether the manifest is the right one, and is denied if it is.
+	Manifest string `json:"manifest,omitempty"`
 }
 
 // Decision is the answer, with enough detail to explain it later.
@@ -148,6 +153,12 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 			shadow = c.rs
 		}
 	}
+	if !enforce.fits(r.Manifest) {
+		return Decision{}, enforce.refuse(ctx)
+	}
+	if r.Manifest != "" && r.Resource.Type == "" {
+		return Decision{ID: event.NewID(), Revision: enforce.Revision}, nil
+	}
 	now := e.Now()
 	if r.At != nil {
 		now = *r.At
@@ -160,6 +171,10 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 		attribute.StringSlice("flyerbase.reasons", d.Reasons))
 	if e.Sink != nil {
 		e.Sink.Record(ctx, r, d)
+	}
+	if shadow != nil && !shadow.fits(r.Manifest) {
+		shadowSkipped.Add(ctx, 1, metric.WithAttributes(attribute.String("candidate", candidateOf(e.candidate.Load()))))
+		shadow = nil
 	}
 	if shadow != nil {
 		e.shadow(ctx, shadow, e.candidate.Load(), r, d, now)
@@ -179,11 +194,7 @@ func (e *Engine) shadow(ctx context.Context, rs *RuleSet, c *staged, r Request, 
 	}
 	sd.ID = d.ID
 	div := sd.Allow != d.Allow
-	cand := ""
-	if c != nil {
-		cand = c.rs.Revision
-	}
-	shadowEvaluations.Add(ctx, 1, metric.WithAttributes(attribute.String("candidate", cand),
+	shadowEvaluations.Add(ctx, 1, metric.WithAttributes(attribute.String("candidate", candidateOf(c)),
 		attribute.Bool("diverged", div)))
 	if !div {
 		return

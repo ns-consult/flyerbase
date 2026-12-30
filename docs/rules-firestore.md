@@ -229,13 +229,24 @@ rules:
 The engine pulls it itself. The other two get it from an init container that checks
 the same signature, so their pods need to reach the registry as well.
 
-New `rules.files` or a new bundle restart the Data API and the gateway. The engine takes
-new files from the ConfigMap by itself, up to about a minute later. In between, the
-services shape requests for the new rules while the old ones decide, so a
-request can be refused that both would allow. If you keep the ruleset in a
-ConfigMap of your own (`rules.existingConfigMap`), restart `flyerbase-data` and
-`flyerbase-realtime` after each change. Rule canaries (`rules.rolloutsBucket`)
-don't switch `paths.json` along with the policies yet.
+### Changing the rules
+
+The engine takes new files from the ConfigMap by itself, up to about a minute later,
+and the policies and `paths.json` always change together. Each request to the engine says which
+`paths.json` it was shaped with. If the ruleset that decides it has another one, the
+engine evaluates nothing and names the one it wants (status 409). The service fetches
+that one from the engine, shapes the request again and asks again. So a change, a
+rollback and a canary (`rules.rolloutsBucket`) need no restart, and each request is
+decided wholly by the old rules or wholly by the new ones. `flyerbase_rules_manifest_mismatches_total`
+counts the requests that were asked again: a few with each change, and in a
+canary one for each request that the candidate decides.
+
+Still to come: in a shadow or a canary, the ruleset that doesn't decide isn't evaluated if its
+`paths.json` differs. `flyerbase_rules_shadow_skipped_total{candidate}` counts those, so look
+at it before you take "no divergence" for an answer.
+
+`paths.json` counts into the ruleset's revision. It didn't in earlier versions, so an
+imported ruleset gets a new revision once. Bundles and rollouts that name the earlier one still work.
 
 ## What the enforcement point does
 

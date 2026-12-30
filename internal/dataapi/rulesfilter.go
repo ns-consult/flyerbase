@@ -57,7 +57,9 @@ func (a *API) planFilter(ctx context.Context, pl Planner, p Principal, coll stri
 
 // planCollection is planFilter with all that the rules see of the query.
 func (a *API) planCollection(ctx context.Context, pl Planner, p Principal, coll string, asked ruleQuery) (rulesFilter, error) {
-	return a.planTop(ctx, pl, p, strings.SplitN(coll, "/", 2)[0], coll, asked)
+	return a.planShaped(ctx, pl, func(a *API, pl Planner) (rulesFilter, error) {
+		return a.planTop(ctx, pl, p, strings.SplitN(coll, "/", 2)[0], coll, asked)
+	})
 }
 
 // planGroupFilter is planFilter for a collection group query. A document's
@@ -72,6 +74,12 @@ func (a *API) planCollection(ctx context.Context, pl Planner, p Principal, coll 
 // under imported rules, which may use documents that no rule covers too. With
 // rules imported from Firestore, planFirestoreGroup plans one of a group.
 func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, group string, asked ruleQuery) (rulesFilter, error) {
+	return a.planShaped(ctx, pl, func(a *API, pl Planner) (rulesFilter, error) {
+		return a.planGroup(ctx, pl, p, group, asked)
+	})
+}
+
+func (a *API) planGroup(ctx context.Context, pl Planner, p Principal, group string, asked ruleQuery) (rulesFilter, error) {
 	if group == "" && a.Firestore != nil && a.needsNoRule(p) {
 		return rulesFilter{}, a.mayListAll(ctx, pl, p, asked)
 	}

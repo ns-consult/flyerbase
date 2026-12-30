@@ -2,7 +2,7 @@
 // against a schema, evaluated against entities that the engine loads itself.
 //
 // A RuleSet is a directory with one *.cedarschema file and any number of
-// *.cedar policy files. Its revision is a hash of their contents, so the same
+// *.cedar policy files, and the paths.json of an import. Its revision is a hash of their contents, so the same
 // rules always have the same revision. See docs/rules.md.
 package rules
 
@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"os"
 	"path/filepath"
 	"sort"
@@ -31,7 +32,12 @@ type RuleSet struct {
 	Revision string
 	Policies *cedar.PolicySet
 	Schema   *resolved.Schema
-	checker  *validate.Validator
+	// Manifest is the paths.json of a ruleset imported from Firestore Security
+	// Rules, and ManifestID names it. Others have none.
+	Manifest   []byte
+	ManifestID string
+	checker    *validate.Validator
+	former     string // see Is
 }
 
 // LoadDir reads a ruleset directory and validates every policy against the
@@ -129,10 +135,24 @@ func LoadDir(dir string, opts ...LoadOption) (*RuleSet, error) {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidRuleSet, strings.Join(errs, "; "))
 	}
 
-	return &RuleSet{
-		Revision: "rs-" + hex.EncodeToString(h.Sum(nil))[:12],
+	out := &RuleSet{
+		Revision: revision(h),
 		Policies: ps,
 		Schema:   rs,
 		checker:  validate.New(rs),
-	}, nil
+	}
+	switch manifest, err := os.ReadFile(filepath.Join(dir, manifestFile)); {
+	case err == nil:
+		// It decides as much as the policies do: x[0:3] and x[0:4] differ only here.
+		_, _ = fmt.Fprintf(h, "%s\x00%s\x00", manifestFile, manifest)
+		out.former, out.Revision = out.Revision, revision(h)
+		out.Manifest, out.ManifestID = manifest, ManifestID(manifest)
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, err
+	}
+	return out, nil
+}
+
+func revision(h hash.Hash) string {
+	return "rs-" + hex.EncodeToString(h.Sum(nil))[:12]
 }

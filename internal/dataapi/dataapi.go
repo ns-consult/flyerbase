@@ -75,6 +75,13 @@ type API struct {
 	// each document path maps to the entity type of its match statement,
 	// and requests carry both the stored and the proposed document.
 	Firestore *firestore.Manifest
+	// Manifests, if set, are those of the rulesets that Rules decides with
+	// now, for rules that change while the API runs. Until the first is known,
+	// Firestore stands in for the live ruleset's.
+	Manifests *Manifests
+	// manifestID names Firestore in a copy of the API that shapes one question
+	// to the rules (shaped). Without Manifests there is none.
+	manifestID string
 	// Source is the CloudEvents source of events this API writes.
 	Source string
 	// Domain gives creates in a collection a domain event type instead of
@@ -962,7 +969,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
 		return QueryResult{}, err
 	}
-	if err := a.groupGate(q.CollectionGroup); err != nil {
+	if err := a.current().groupGate(q.CollectionGroup); err != nil {
 		return QueryResult{}, err
 	}
 	if !a.AllowUnindexed {
@@ -1090,7 +1097,7 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
 		return AggregateResult{}, err
 	}
-	if err := a.groupGate(q.CollectionGroup); err != nil {
+	if err := a.current().groupGate(q.CollectionGroup); err != nil {
 		return AggregateResult{}, err
 	}
 	if !a.AllowUnindexed {

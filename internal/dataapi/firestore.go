@@ -56,32 +56,40 @@ func (a *API) needsNoRule(p Principal) bool {
 // from Firestore Security Rules.
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
 	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
-	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next, NoToken: p.Delegated() || p.AuthType == event.AuthUnauthenticated}
-	readErr := a.readsStored(ctx, &op)
-	if a.Firestore.UsesAfter() {
-		op.After = maps.Clone(afterFrom(ctx))
-		if op.After == nil {
-			op.After = map[string]map[string]any{}
+	free := false
+	d, err := a.decideWith(ctx, p, action, rctx, func(a *API) (rules.Ref, map[string]any, error) {
+		m := a.Firestore
+		op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next, NoToken: p.Delegated() || p.AuthType == event.AuthUnauthenticated}
+		readErr := a.readsStored(ctx, &op)
+		if m.UsesAfter() {
+			if whole, inBatch := ctx.Value(wholeBatchKey{}).(bool); inBatch && !whole {
+				return rules.Ref{}, nil, errNeedsBatch
+			}
+			op.After = maps.Clone(afterFrom(ctx))
+			if op.After == nil {
+				op.After = map[string]map[string]any{}
+			}
+			switch action {
+			case "create", "update", "delete", "erase":
+				op.After[docPath] = rules.WithDoubles(next, types.next) // nil on a delete
+			}
 		}
-		switch action {
-		case "create", "update", "delete", "erase":
-			op.After[docPath] = rules.WithDoubles(next, types.next) // nil on a delete
+		res, fctx, err := m.Request(op)
+		if errors.Is(err, firestore.ErrNoMatch) {
+			if free = a.needsNoRule(p); free {
+				return rules.Ref{}, nil, err
+			}
+			return rules.Ref{}, nil, errUncovered{fmt.Errorf("%w: no match statement covers %s", ErrDenied, docPath)}
 		}
-	}
-	res, fctx, err := a.Firestore.Request(op)
-	if errors.Is(err, firestore.ErrNoMatch) {
-		if a.needsNoRule(p) {
-			return rules.Decision{Allow: true}, nil
+		if err != nil {
+			return rules.Ref{}, nil, err
 		}
-		return rules.Decision{}, fmt.Errorf("%w: no match statement covers %s", ErrDenied, docPath)
+		return res, fctx, readErr() // else the rules would take the document for one that isn't there
+	})
+	if free {
+		return rules.Decision{Allow: true}, nil
 	}
-	if err != nil {
-		return rules.Decision{}, err
-	}
-	if err := readErr(); err != nil { // the rules would take the document for one that isn't there
-		return rules.Decision{}, err
-	}
-	return a.decideWith(ctx, p, action, res, fctx, rctx)
+	return d, err
 }
 
 // readsStored lets op read the documents that the rules look up. The function it
