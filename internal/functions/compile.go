@@ -15,6 +15,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
+	"github.com/ns-consult/flyerbase/internal/topics"
 )
 
 var docTypes = map[v1alpha1.DocumentOp]string{
@@ -31,15 +32,21 @@ func Compile(project, env, name string, t *v1alpha1.FunctionTrigger) (*v1alpha1.
 		return nil, nil
 	}
 	set := 0
-	for _, ok := range []bool{t.Document != nil, t.Storage != nil, t.Schedule != nil, t.Task != nil, t.Config != nil} {
+	for _, ok := range []bool{t.Document != nil, t.Storage != nil, t.Schedule != nil, t.Task != nil, t.Config != nil, t.Topic != nil} {
 		if ok {
 			set++
 		}
 	}
 	if set != 1 {
-		return nil, errors.New("set exactly one of document, storage, schedule, task or config")
+		return nil, errors.New("set exactly one of document, storage, schedule, task, config or topic")
 	}
 	switch {
+	case t.Topic != nil:
+		if err := topics.ValidName(t.Topic.Name); err != nil {
+			return nil, err
+		}
+		te := topics.Env{Project: project, Env: env}
+		return &v1alpha1.CompiledTrigger{Stream: te.Stream(), Filter: te.Subject(t.Topic.Name), Types: []string{event.TopicPublished}}, nil
 	case t.Config != nil:
 		ce := config.Env{Project: project, Env: env}
 		filter := ce.Subject("*")

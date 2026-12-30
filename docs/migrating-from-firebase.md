@@ -553,6 +553,7 @@ Dependencies decide the order across products:
 | Cloud Functions, events | Function with a trigger | Dry run from mirrored events, then switch the live side | Runs today |
 | Cloud Functions, HTTP and callable | Function on Knative | Weighted route at the edge | Runs today |
 | Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other | Runs today |
+| Pub/Sub | [Topics](functions.md#topics) | Subscribers first, then publishers ([below](#move-a-pubsub-topic)) | Runs today, without ordering keys and message schemas |
 | Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`, the bridge's Storage triggers and download URL rewrite. |
 | Remote Config | Config API, flagd, OpenFeature | Import the template as a flag set | Runs today |
 | Hosting | Hosting server | Point DNS at the edge when it exists | On the roadmap |
@@ -560,6 +561,28 @@ Dependencies decide the order across products:
 | App Check | App attestation service | Verify both tokens at the edge during the overlap | On the roadmap |
 | Realtime Database | Open decision | Keep it, or model the tree as documents | Not planned yet |
 | Analytics, Crashlytics, Performance | Out of scope | Keep them, or export with OpenTelemetry | Stays |
+
+## Move a Pub/Sub topic
+
+1. Give each `onMessagePublished` function a Function with `trigger.topic` and the topic's name. In Firebase and in
+   Flyerbase, `event.data.message` has `json`, `attributes`, `messageId` and `publishTime`, so a handler that reads
+   those stays as it is. Two differences: a payload that was published as JSON has no `data`, and `messageId` has
+   another form.
+2. Declare the topic in the rules and permit its publishers ([rules](rules.md#topics)).
+3. Point the publishers at Flyerbase. `topic.publishMessage({json, attributes})` becomes a request with the same
+   two fields:
+
+   ```ts
+   await fetch(`${flyerbase}/v1/topics/user-signed-up/messages`, {
+     method: 'POST',
+     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+     body: JSON.stringify({ json: { uid }, attributes: { plan: 'free' } }),
+   });
+   ```
+
+Publish to one side at a time, or each message is handled twice. Leave the Firebase functions in place until they have
+no message left. Messages that Google's own products publish, such as budget alerts, go on arriving in Pub/Sub:
+let a small function there pass them on.
 
 ## Keep the Firebase SDKs
 

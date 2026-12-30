@@ -1,0 +1,20 @@
+// Rules for the publish tests: who may publish to which topic.
+entity User = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Guest;
+entity Workload = {
+  roles: Set<String>,
+};
+entity EventTopic;
+
+type RequestContext = {
+  now: datetime,
+};
+
+action publish appliesTo {
+  principal: [User, Workload, Guest],
+  resource: [EventTopic],
+  context: RequestContext,
+};

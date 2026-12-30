@@ -309,6 +309,7 @@ footprint:
       - {id: fnEvent, label: Event-triggered functions, "on": true}
       - {id: fnHttp, label: HTTP or callable functions}
       - {id: fnSchedule, label: Scheduled functions or task queues}
+      - {id: pubsub, label: Pub/Sub topics}
   - group: Everything else
     items:
       - {id: config, label: Remote Config}
@@ -331,6 +332,7 @@ plan:
   - {stage: 4, needs: [fnEvent], state: today, text: "Deploy each event function to Knative, compare dry runs, then switch the live side."}
   - {stage: 4, needs: [fnHttp], state: today, text: "Put function hostnames on the edge and move route weight with a rollout."}
   - {stage: 4, needs: [fnSchedule], state: today, text: "Move schedules and task queues by disabling one side and enabling the other."}
+  - {stage: 4, needs: [pubsub], state: today, text: "Subscribe functions to topics of the same names, then point the publishers at the Data API."}
   - {stage: 5, needs: [firestore], state: today, text: "Flip reads per slice: staff, then 1, 10, 50 and 100 percent."}
   - {stage: 5, needs: [rules], state: today, text: "Ship every rule change from here on as shadow, then canary."}
   - {stage: 6, needs: [firestore], state: today, text: "Deploy the reverse bridge, then flip writes per slice, least connected first."}

@@ -79,6 +79,7 @@ like, and the copy is what brings it back.
 | `STORAGE` | Files' metadata and history. The files are in the storage bucket | Backed up |
 | `SCHEDULES` | Schedules and what they fired | Backed up; the dispatcher also makes schedules again from its configuration |
 | `TASKS`, `TASKIDS` | Tasks waiting and planned, and the IDs taken | Backed up; a task finished since the copy runs again |
+| `TOPICS` | Messages published to topics (7 days) | Backed up |
 | `MESSAGING`, `MESSAGES` | Devices, topics, push messages and receipts | Backed up |
 | `ERASURE` | Requests for erasure | Backed up |
 | `AGENTS` | Agents' sessions and model usage (30 days) | Backed up |
