@@ -35,7 +35,7 @@ Each service of the platform writes one JSON object per line to standard error, 
 cluster picks it up:
 
 ```json
-{"time":"2026-12-30T16:40:12.031Z","severity":"WARNING","message":"rules filter let a denied document through","service":"flyerbase-data","path":"posts/p1","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7"}
+{"time":"2026-12-30T16:40:12.031Z","severity":"WARNING","message":"query: rules filter returned a denied document","service":"flyerbase-data","path":"posts/p1","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7"}
 ```
 
 | Field | Meaning |
