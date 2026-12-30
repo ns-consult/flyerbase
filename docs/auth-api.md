@@ -1117,6 +1117,41 @@ in it, so encrypt it, and keep it for
 5. People whose sessions the old signing keys made go on with them if the Auth API has the
    same keys. Otherwise they sign in again, with the same uid.
 
+### Exporting users for Firebase
+
+With `-firebase-project`, the export is a file for `firebase auth:import`: the users who are
+new to that Firebase project, or differ there. The migration guide has
+[the whole way back](migrating-from-firebase.md#going-back-to-firebase-authentication).
+
+```sh
+firebase auth:export now.json --format=json --project acme-prod
+flyerbase users export back.json -firebase-project acme-prod -firebase-users now.json \
+  -project acme -env prod -realm https://id.example.com/realms/acme \
+  -realm-provider google.com=google -realm-client flyerbase-auth -realm-secret-file secret
+```
+
+- **What is in it.** The uid, address, name, phone number, whether they are blocked, claims,
+  with the roles as the claim `roles`, and accounts at the providers that `auth:import` knows:
+  Google, Apple, Facebook, GitHub, Microsoft, Twitter, LinkedIn, Yahoo and two for games.
+- **`-firebase-users`** is the project's own export of now, and has to be there. Firebase's
+  import replaces a user as a whole. So what only Firebase has is taken from this file:
+  the password's hash, the photo, second factors, and accounts that Flyerbase doesn't know of.
+  Who is the same in both stays out of the new file.
+- **Whoever was signed out everywhere** here comes without their old password and without
+  accounts that only Firebase knows. [Changing a password](#email-and-password) signs people
+  out, and the old one must not work again. A password changed on one of Keycloak's own pages
+  isn't seen. If your realm offers those, remove `passwordHash` from `now.json` for the people
+  concerned.
+- **`-realm`** asks the realm which accounts people sign in with there, such as Google.
+  The client needs what [passwords](#email-and-password) need. Without it, whoever
+  signed up through the realm comes with their address only.
+- **It says what doesn't come along**: who needs a new password or a link by email, whose
+  accounts were left out, who has no way in, and who was deleted here and is still in Firebase.
+  Users whom Firebase wouldn't take aren't in the file, with the reason: more
+  than 1000 bytes of claims, a claim with a reserved name such as `sub`, or an address that
+  two have. The command then ends with an error, and the file is there for the others. `-json`
+  prints the report as an object.
+
 ## Function revisions
 
 With `-function-revisions`, the Auth API puts the revision of the calling pod
