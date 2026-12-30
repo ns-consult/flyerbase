@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
@@ -72,8 +74,12 @@ func (a *API) decideList(ctx context.Context, p Principal, group, docPath string
 	if err := a.sharedGate(p, "list", docPath); err != nil {
 		return rules.Decision{}, err
 	}
+	return a.decideWith(ctx, p, "list", rctx, a.shapeGroupDoc(ctx, p, group, docPath, doc))
+}
+
+func (a *API) shapeGroupDoc(ctx context.Context, p Principal, group, docPath string, doc map[string]any) shape {
 	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
-	return a.decideWith(ctx, p, "list", rctx, func(a *API) (rules.Ref, map[string]any, error) {
+	return func(a *API) (rules.Ref, map[string]any, error) {
 		if err := a.groupGate(group); err != nil {
 			return rules.Ref{}, nil, errUncovered{err}
 		}
@@ -84,7 +90,7 @@ func (a *API) decideList(ctx context.Context, p Principal, group, docPath string
 			return rules.Ref{}, nil, err
 		}
 		return res, fctx, readErr()
-	})
+	}
 }
 
 // errUncovered is the denial of a request that no match statement covers, which
@@ -95,11 +101,11 @@ func (e errUncovered) Unwrap() error { return e.error }
 
 // decideWith asks the rules about what shape makes of the request, in the
 // context that the imported rules need and the request's own.
-func (a *API) decideWith(ctx context.Context, p Principal, action string, rctx map[string]any, shape func(a *API) (rules.Ref, map[string]any, error)) (rules.Decision, error) {
+func (a *API) decideWith(ctx context.Context, p Principal, action string, rctx map[string]any, ask shape) (rules.Decision, error) {
 	var uncovered error
 	d, err := a.decideShaped(ctx, p, func(a *API) (rules.Request, error) {
 		uncovered = nil
-		res, fctx, err := shape(a)
+		res, fctx, err := ask(a)
 		if errors.As(err, new(errUncovered)) && a.manifestID != "" {
 			// Unless the ruleset that decides has another manifest, that's it.
 			uncovered = err
@@ -108,12 +114,7 @@ func (a *API) decideWith(ctx context.Context, p Principal, action string, rctx m
 		if err != nil {
 			return rules.Request{}, err
 		}
-		merged := maps.Clone(fctx)
-		if action == "list" {
-			merged["offset"] = 0
-		}
-		maps.Copy(merged, rctx)
-		return rules.Request{Action: action, Resource: res, Context: merged, At: writeTimeFrom(ctx)}, nil
+		return question(ctx, action, res, fctx, rctx), nil
 	})
 	if uncovered != nil && (err == nil || rules.IsBadInput(err)) {
 		return d, uncovered
@@ -128,4 +129,92 @@ func (a *API) decideWith(ctx context.Context, p Principal, action string, rctx m
 		return d, ErrDenied
 	}
 	return d, nil
+}
+
+func question(ctx context.Context, action string, res rules.Ref, fctx, rctx map[string]any) rules.Request {
+	merged := maps.Clone(fctx)
+	if action == "list" {
+		merged["offset"] = 0
+	}
+	maps.Copy(merged, rctx)
+	return rules.Request{Action: action, Resource: res, Context: merged, At: writeTimeFrom(ctx)}
+}
+
+// mayListImported is mayList under rules imported from Firestore: one batch of
+// questions for the page. What a batch can't settle is asked on its own.
+func (a *API) mayListImported(ctx context.Context, p Principal, group string, docs []projection.Doc, rctx map[string]any) ([]bool, error) {
+	may := make([]bool, len(docs))
+	alone, err := a.mayListAtOnce(ctx, p, group, docs, rctx, may)
+	if err != nil {
+		return nil, err
+	}
+	for _, i := range alone {
+		d := docs[i]
+		_, err := a.decideList(withDocTypes(ctx, d.Types, nil), p, group, d.Path, d.Data, rctx)
+		if err != nil && !errors.Is(err, ErrDenied) {
+			return nil, err
+		}
+		may[i] = err == nil
+	}
+	return may, nil
+}
+
+// mayListAtOnce fills in may, and returns the places of the documents that it
+// didn't decide: those that no match statement of this manifest covers and,
+// while a canary decides one caller's questions with two rulesets, all of them.
+func (a *API) mayListAtOnce(ctx context.Context, p Principal, group string, docs []projection.Doc, rctx map[string]any, may []bool) ([]int, error) {
+	var alone []int
+	err := a.shaped(ctx, func(a *API) error {
+		ctx := withSharedReads(ctx)
+		alone = nil
+		var asked []int
+		var rs []rules.Request
+		for i, d := range docs {
+			may[i] = false
+			if err := a.sharedGate(p, "list", d.Path); err != nil {
+				if errors.Is(err, ErrDenied) {
+					continue
+				}
+				return err
+			}
+			ctx := withDocTypes(ctx, d.Types, nil)
+			ask := a.shapeDoc(ctx, p, "list", d.Path, d.Data, nil)
+			if group != "" {
+				ask = a.shapeGroupDoc(ctx, p, group, d.Path, d.Data)
+			}
+			res, fctx, err := ask(a)
+			switch {
+			case errors.Is(err, errNoRuleNeeded):
+				may[i] = true
+			case errors.As(err, new(errUncovered)):
+				alone = append(alone, i)
+			case errors.Is(err, ErrDenied):
+			case err != nil:
+				return err
+			default:
+				r := question(ctx, "list", res, fctx, rctx)
+				r.Manifest = a.manifestID
+				asked, rs = append(asked, i), append(rs, r)
+			}
+		}
+		ds, err := caller.DecideAll(ctx, a.Rules, a.withShapedToken(p), rs)
+		if rules.IsBadInput(err) {
+			return fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		if err != nil {
+			return err
+		}
+		for n, i := range asked {
+			may[i] = ds[n].Allow
+		}
+		return nil
+	})
+	if errors.Is(err, errKeepsChanging) {
+		alone = nil
+		for i := range docs {
+			alone = append(alone, i)
+		}
+		return alone, nil
+	}
+	return alone, err
 }

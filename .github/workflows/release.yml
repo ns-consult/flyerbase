@@ -50,7 +50,7 @@ jobs:
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_SHA isn't on main"; exit 1; }
           gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" --jq '.check_runs[] | [.name, .status, .conclusion] | @tsv' > checks
-          for name in "Go build and lint" "Go tests (the others)" "Helm chart"; do
+          for name in "Go build and lint" "Go tests (the others)" "Go tests (the Data API)" "Helm chart"; do
             grep -qF "$name"$'\t'completed$'\t'success checks || { echo "::error::\"$name\" hasn't passed on $GITHUB_SHA"; exit 1; }
           done
           if grep -E $'\t(failure|timed_out)$' checks; then echo "::error::these checks failed"; exit 1; fi

@@ -60,9 +60,24 @@ func (a *API) needsNoRule(p Principal) bool {
 // decideFirestore asks the rules about a document under a ruleset imported
 // from Firestore Security Rules.
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
+	d, err := a.decideWith(ctx, p, action, rctx, a.shapeDoc(ctx, p, action, docPath, old, next))
+	if errors.Is(err, errNoRuleNeeded) {
+		return rules.Decision{Allow: true}, nil
+	}
+	return d, err
+}
+
+// shape makes the resource and the context of one question to the rules, with
+// the manifest of the API it is given.
+type shape func(a *API) (rules.Ref, map[string]any, error)
+
+// errNoRuleNeeded is a shape's error for a document that p may use without
+// asking the rules (needsNoRule).
+var errNoRuleNeeded = errors.New("no rule needed")
+
+func (a *API) shapeDoc(ctx context.Context, p Principal, action, docPath string, old, next map[string]any) shape {
 	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
-	free := false
-	d, err := a.decideWith(ctx, p, action, rctx, func(a *API) (rules.Ref, map[string]any, error) {
+	return func(a *API) (rules.Ref, map[string]any, error) {
 		m := a.Firestore
 		op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next, NoToken: p.Delegated() || p.AuthType == event.AuthUnauthenticated}
 		readErr := a.readsStored(ctx, &op)
@@ -81,8 +96,8 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 		}
 		res, fctx, err := m.Request(op)
 		if errors.Is(err, firestore.ErrNoMatch) {
-			if free = a.needsNoRule(p); free {
-				return rules.Ref{}, nil, err
+			if a.needsNoRule(p) {
+				return rules.Ref{}, nil, errNoRuleNeeded
 			}
 			return rules.Ref{}, nil, errUncovered{fmt.Errorf("%w: no match statement covers %s", ErrDenied, docPath)}
 		}
@@ -90,11 +105,7 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 			return rules.Ref{}, nil, err
 		}
 		return res, fctx, readErr() // else the rules would take the document for one that isn't there
-	})
-	if free {
-		return rules.Decision{Allow: true}, nil
 	}
-	return d, err
 }
 
 // readsStored lets op read the documents that the rules look up. The function it
@@ -104,22 +115,45 @@ func (a *API) readsStored(ctx context.Context, op *firestore.Op) func() error {
 	docs := map[string]map[string]any{}
 	errs := map[string]error{}
 	var failed error
+	if shared, ok := ctx.Value(sharedReadsKey{}).(*sharedReads); ok {
+		readTypes, docs, errs = shared.types, shared.docs, shared.errs
+	}
 	op.Read = func(path string) (map[string]any, error) {
 		if stored, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
 			return stored[path], nil
 		}
 		if doc, ok := docs[path]; ok {
+			if failed == nil && errs[path] != nil {
+				failed = errs[path]
+			}
 			return doc, errs[path]
 		}
 		dd, err := a.storedDoc(ctx, path)
-		if err != nil && failed == nil {
-			failed = fmt.Errorf("%w: read %s for the rules: %w", rules.ErrUnavailable, path, err)
+		if err != nil {
+			err = fmt.Errorf("%w: read %s for the rules: %w", rules.ErrUnavailable, path, err)
+			if failed == nil {
+				failed = err
+			}
 		}
 		docs[path], errs[path], readTypes[path] = dd.New, err, dd.Types
 		return dd.New, err
 	}
 	op.ReadTypes = func(path string) map[string]string { return readTypes[path] }
 	return func() error { return failed }
+}
+
+type sharedReadsKey struct{}
+
+// sharedReads are the documents that readsStored has read for one page of a
+// query, whose documents often look up the same ones. One after the other.
+type sharedReads struct {
+	types map[string]map[string]string
+	docs  map[string]map[string]any
+	errs  map[string]error
+}
+
+func withSharedReads(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sharedReadsKey{}, &sharedReads{map[string]map[string]string{}, map[string]map[string]any{}, map[string]error{}})
 }
 
 // queryOp is op for the plan of a query by p, with readsStored's error.
