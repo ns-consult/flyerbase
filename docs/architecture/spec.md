@@ -269,7 +269,7 @@ Seven planes, each replaceable behind its interface:
 | Cloud Storage | Storage API | S3-compatible store: Rook Ceph (Graduated) in cluster, or SeaweedFS, Garage, or a cloud bucket | Resumable uploads, signed URLs, metadata, rules through the PDP. The Storage API emits object events itself so behaviour does not depend on the store's notification features. |
 | Cloud Functions | Function controller | Knative Serving and Functions (Graduated), Buildpacks (Graduated Aug 2026), KEDA (Graduated) | Section 10. |
 | Triggers and Eventarc | Brokers and triggers | Knative Eventing, CloudEvents | Section 6. |
-| Pub/Sub | Topics | NATS subjects exposed through the gateway | |
+| Pub/Sub | Topics | One JetStream stream, a subject per topic and a consumer per subscriber, published to through the Data API | |
 | Cloud Scheduler | Schedules | JetStream message schedules, which gained cron and interval support in NATS 2.14. Knative PingSource as fallback. | |
 | Cloud Tasks | Queues | JetStream work-queue streams with rate limits, backoff and max deliveries | |
 | Security Rules | Rules engine (PDP) | Cedar (Sandbox), OpenFGA (Incubating), decision API shaped like OpenID AuthZEN Authorization API 1.0 | Section 8. |

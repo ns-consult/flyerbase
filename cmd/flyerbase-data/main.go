@@ -38,6 +38,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
+	"github.com/ns-consult/flyerbase/internal/topics"
 )
 
 // grace is how long requests in flight have to finish at shutdown.
@@ -414,8 +415,15 @@ func run() error {
 	if err := queues.Ensure(ctx); err != nil {
 		return fmt.Errorf("tasks stream: %w", err)
 	}
-	enqueue := &tasks.API{Env: queues, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
-		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env)}
+	// Topics: POST /v1/topics/{topic}/messages.
+	published := topics.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
+	if err := published.Ensure(ctx); err != nil {
+		return fmt.Errorf("topics stream: %w", err)
+	}
+	enqueue := routes{&tasks.API{Env: queues, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
+		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env)},
+		&topics.API{Env: published, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
+			Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/topics", *project, *env)}}
 	var gw *realtime.Gateway
 	if *embedRealtime {
 		gw = realtimeGateway(api, js, scope, users, realtimeOptions{heartbeat: *rtHeartbeat, maxDuration: *rtMaxDuration,

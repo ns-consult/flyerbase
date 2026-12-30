@@ -350,6 +350,29 @@ permit (principal is User, action == Action::"enqueue", resource == TaskQueue::"
 when { principal.emailVerified };
 ```
 
+## Topics
+
+The Data API asks before each publish (`POST /v1/topics/{topic}/messages`,
+[functions](functions.md#topics)) with action `publish` on `EventTopic::"{topic}"`. (`Topic` is a topic for
+[push messages](messaging.md).) A ruleset that leaves them out of its schema denies every publish (403). To open
+topics, declare them and permit callers:
+
+```cedar
+// schema
+entity EventTopic;
+action publish appliesTo {
+  principal: [User, Workload],
+  resource: [EventTopic],
+  context: RequestContext,
+};
+
+// policy: services publish anywhere, users only to "feedback"
+permit (principal is Workload, action == Action::"publish", resource);
+permit (principal is User, action == Action::"publish", resource == EventTopic::"feedback");
+```
+
+Subscribing isn't a matter of the rules: whoever may deploy a Function chooses its trigger.
+
 ## Agents
 
 The Data and Storage APIs fill in the principal from the verified token
