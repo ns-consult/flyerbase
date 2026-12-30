@@ -67,6 +67,14 @@ sums=$(for c in '{}' '{"maxHops":2}'; do
     --set-file auth.config=<(echo "$c") -s templates/auth.yaml | grep 'checksum/config: '
 done | sort -u | wc -l)
 [ "$sums" = 2 ] || { echo "the Auth API keeps running with an old config" >&2; exit 1; }
+echo "-- pages at another address, and names for the parts of a file's path"
+PAGES=$(render --set storage.bucket=b --set rules.files.a=b --set auth.deploy=true --set auth.issuer=https://auth.example \
+  --set 'corsOrigins={https://app.example.com,http://localhost:5173}' --set-json 'storage.paths=["/tenants/{tenantId}/{rest=**}","/users/{uid}/{name}"]')
+check <<<"$PAGES"
+[ "$(grep -cF -- '- -cors-origins=https://app.example.com,http://localhost:5173' <<<"$PAGES")" = 4 ] ||
+  { echo "corsOrigins must reach data, realtime, storage and auth" >&2; exit 1; }
+grep -qF -- '- "-paths=/tenants/{tenantId}/{rest=**},/users/{uid}/{name}"' <<<"$PAGES" || { echo "storage.paths did not render" >&2; exit 1; }
+if render --set storage.bucket=b --set rules.files.a=b | grep -qE -- '-cors-origins|-paths='; then echo "-cors-origins or -paths rendered with none set" >&2; exit 1; fi
 echo "-- rules lookups"
 LOOK=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 -s templates/rules.yaml)
 for want in '- -project=demo' '- -env=dev' '- -database=default' '- -shards=4'; do

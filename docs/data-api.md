@@ -975,6 +975,7 @@ flyerbase-data -cors-origins=https://app.example.com,http://localhost:5173
 [`flyerbase-realtime`](realtime.md#pages-at-another-address),
 [`flyerbase-storage`](storage.md#pages-at-another-address) and the
 [Auth API](auth-api.md) have the same flag, and an app needs it on each one that it calls.
+The env chart's `corsOrigins` sets it on all of them that the release runs.
 
 - A page at one of these addresses can send every request that the web SDK sends, and
   read each answer, refusals and errors too, with the headers `ETag` and `Retry-After`.
