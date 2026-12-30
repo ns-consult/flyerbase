@@ -6,7 +6,8 @@
 #      accepted, and the result must translate to xDS. It does not check that
 #      backend Services exist.
 # The same for what the env chart renders with edge.enabled: HTTPS on hosts of
-# its own, one of them still without its certificate.
+# its own, one of them still without its certificate. With the example env go the
+# routes that the Function controller makes for two public Functions.
 # Needs curl, helm, openssl, python3 with PyYAML, and network access to github.com.
 set -euo pipefail
 
@@ -57,7 +58,8 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
 PY
 
 helm template demo-dev "$ROOT/deploy/charts/flyerbase-env" -n fb-demo-dev -f "$ROOT/hack/edge-values.yaml" -s templates/edge.yaml > chart-edge.yaml
-mapfile -t files < <(find "$ROOT/deploy/gateway" "$ROOT/deploy/charts/flyerbase-env/edge" chart-edge.yaml "$ROOT/deploy/dev/envoyproxy.yaml" "$ROOT/deploy/dev/seaweedfs.yaml" -name '*.yaml' ! -name kustomization.yaml | sort)
+mapfile -t files < <(find "$ROOT/deploy/gateway" "$ROOT/deploy/charts/flyerbase-env/edge" chart-edge.yaml "$ROOT/deploy/dev/envoyproxy.yaml" "$ROOT/deploy/dev/seaweedfs.yaml" \
+  "$ROOT/internal/functions/testdata/public/routes.yaml" -name '*.yaml' ! -name kustomization.yaml | sort)
 conform "$kubeconform" -strict -summary -skip Certificate -cache cache \
   -schema-location 'schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -schema-location default \
   "${files[@]}"
@@ -82,6 +84,7 @@ for f in yaml.safe_load(open(envdir / "kustomization.yaml"))["resources"]:
         if d:
             d["metadata"]["namespace"] = envns
             docs.append(d)
+docs += [d for d in yaml.safe_load_all(open(root / "../../internal/functions/testdata/public/routes.yaml")) if d]
 # The optional Firebase component's patches, applied to the example env so
 # its provider is translated too (they are JSON patches that only add).
 comp = yaml.safe_load(open(root / "firebase/kustomization.yaml"))
@@ -94,6 +97,13 @@ for p in comp["patches"]:
                 for key in op["path"].strip("/").split("/")[:-1]:
                     node = node[key]
                 node.append(op["value"])
+# Nor does it see a route's labels, so what a policy selects by them is named.
+for p in docs:
+    for sel in p.get("spec", {}).pop("targetSelectors", []) if p["kind"] == "SecurityPolicy" else []:
+        found = [d["metadata"]["name"] for d in docs if d["kind"] == sel["kind"]
+                 and sel["matchLabels"].items() <= d["metadata"].get("labels", {}).items()]
+        assert found, f"nothing has the labels {sel['matchLabels']}"
+        p["spec"]["targetRefs"] += [{"group": sel["group"], "kind": sel["kind"], "name": n} for n in found]
 for d in base:
     if d["kind"] == "Gateway":
         d["spec"]["allowedListeners"]["namespaces"] = {"from": "All"}

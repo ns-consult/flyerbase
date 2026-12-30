@@ -285,7 +285,8 @@ edge:
   functionTimeout: 10m
   # Requests per second for each Envoy replica, where they differ from
   # docs/edge.md: route -> {caller, address, callers, guests}. auth and
-  # hosting have only address and guests, which is everybody together.
+  # hosting have only address and guests, which is everybody together. functions
+  # is for each public Function that sets no limits itself.
   limits: {}
   #  data: {caller: 600, callers: 2000}
 

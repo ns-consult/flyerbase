@@ -278,10 +278,10 @@ function can move before its data does.
 - **Where its writes go.** While Firebase is the system of record for a
   collection, a moved function still writes to Firestore with the Admin SDK.
   It switches to the Data API when that collection flips in stage 6.
-- **HTTP and callable functions.** Put the function's public hostname on the
-  edge. An `HTTPRoute` splits traffic between the Cloud Functions URL (an Envoy
-  Gateway `Backend`) and the Knative revision. Move the weight with a
-  [rollout](rollouts.md) and its error-rate check.
+- **HTTP and callable functions.** Make each one a
+  [public function](functions.md#public-functions). It gets an address, a timeout
+  and request limits of its own. Then have its callers use the new address, or split
+  the traffic of an address of yours [between both sides](#split-an-http-function).
 - **Scheduled functions and task queues.** [Schedules](functions.md#schedules)
   and [task queues](functions.md#task-queues) have direct counterparts. Move a
   schedule by disabling it on one side and enabling it on the other.
@@ -557,7 +557,7 @@ Dependencies decide the order across products:
 | Firestore indexes | Composite indexes | The Data API reads `firestore.indexes.json` as is ([queries](data-api.md#queries)) | Runs today |
 | Security Rules | Cedar rules, OpenFGA | Translate by hand, replay recorded requests, shadow, canary | Runs today |
 | Cloud Functions, events | Function with a trigger | Dry run from mirrored events, then switch the live side | Runs today |
-| Cloud Functions, HTTP and callable | Function on Knative | Weighted route at the edge | Runs today |
+| Cloud Functions, HTTP and callable | [Public function](functions.md#public-functions) on Knative | A new address for its callers, or a [weighted route](#split-an-http-function) at the edge | Runs today, on a cluster with the edge installed |
 | Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other | Runs today |
 | Pub/Sub | [Topics](functions.md#topics) | Subscribers first, then publishers ([below](#move-a-pubsub-topic)) | Runs today, without ordering keys and message schemas |
 | Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`, the bridge's Storage triggers and download URL rewrite. |
@@ -567,6 +567,71 @@ Dependencies decide the order across products:
 | App Check | App attestation service | Verify both tokens at the edge during the overlap | On the roadmap |
 | Realtime Database | Open decision | Keep it, or model the tree as documents | Not planned yet |
 | Analytics, Crashlytics, Performance | Out of scope | Keep them, or export with OpenTelemetry | Stays |
+
+## Split an HTTP function
+
+An address of your own can lead to the Cloud Function and to the public Flyerbase
+function `checkout` at once, by weight. Add this to the environment's namespace. It
+needs the edge with [`enableBackend`](edge.md#install-the-edge), and
+`checkout-abc123-ue.a.run.app` stands for the host of the function's Cloud Run service:
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  name: checkout-on-firebase
+spec:
+  endpoints:
+    - fqdn: {hostname: checkout-abc123-ue.a.run.app, port: 443}
+  tls:
+    wellKnownCACertificates: System
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata:
+  name: host-of-the-backend
+spec:
+  urlRewrite:
+    hostname: {type: Backend}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: checkout
+  labels:
+    flyerbase.dev/edge-token: verified # tokens are checked as for a public Function
+spec:
+  parentRefs:
+    - {group: gateway.networking.k8s.io, kind: ListenerSet, name: flyerbase-edge}
+  hostnames: [api.example.com]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /checkout}
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path: {type: ReplacePrefixMatch, replacePrefixMatch: /}
+        - type: ExtensionRef
+          extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: host-of-the-backend}
+      backendRefs:
+        - {group: gateway.envoyproxy.io, kind: Backend, name: checkout-on-firebase, port: 443, weight: 90}
+        - {group: gateway.envoyproxy.io, kind: Backend, name: function-checkout, port: 80, weight: 10}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: checkout
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: checkout}
+  timeout:
+    http: {requestTimeout: 5m, streamIdleTimeout: 5m}
+```
+
+`https://api.example.com/checkout/orders` then reaches either side as `/orders`. Move
+the weight in steps, and watch the error rate of each side before the next one. Both
+sides get the same token, so both have to accept it. The route has no request limits
+until you give its `BackendTrafficPolicy` some.
 
 ## Move a Pub/Sub topic
 
