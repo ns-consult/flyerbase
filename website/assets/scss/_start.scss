@@ -1,0 +1,21 @@
+// The /start/ page (layouts/start/list.html).
+.fb-start {
+  max-width: 48rem;
+  &__prompt {
+    white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 1.25rem; padding: 1.25rem 1.5rem;
+    border: 1px solid rgba(255, 255, 255, .22); border-radius: .9rem;
+    background: rgba(5, 10, 26, .72); color: #eef2ff; font-size: .95rem; line-height: 1.6;
+  }
+  &__shot {
+    max-width: 60rem; margin: 2rem auto 3rem;
+    img { width: 100%; height: auto; border: 1px solid #dfe5f2; border-radius: .9rem; }
+    figcaption { color: #4a5875; text-align: center; margin-top: .75rem; }
+  }
+  &__steps {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1.5rem 2rem; padding-left: 1.25rem;
+    h3 { font-size: 1.15rem; font-weight: 800; color: $fb-navy; }
+    li::marker { color: $fb-indigo; font-weight: 700; }
+    p { color: #4a5875; margin: 0; }
+  }
+  &__needs { max-width: 46rem; li { margin-bottom: .5rem; } }
+}

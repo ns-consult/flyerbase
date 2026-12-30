@@ -31,6 +31,7 @@ make site         # build into website/public
 | `layouts/sponsors/list.html` | The sponsors page |
 | `layouts/migrate/list.html`, `data/migrate.yaml`, `assets/js/fb-migrate.js` | The interactive Firebase migration page at `/migrate/`. The long form is `docs/migrating-from-firebase.md` |
 | `layouts/contribute/list.html`, `data/contribute.yaml`, `static/images/contribute/` | How contributions work, at `/contribute/`, with screenshots of the live board. Take them again when its pages change |
+| `layouts/start/list.html`, `data/start.yaml`, `static/images/start/` | The one prompt to try Flyerbase, at `/start/`. The steps a coding tool follows are in `examples/start/GUIDE.md` |
 | `content/docs/` | Getting started, the docs index, and the adapter for `docs/` |
 | `assets/scss/` | Brand colours and landing styles |
 

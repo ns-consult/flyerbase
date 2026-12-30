@@ -67,6 +67,7 @@ outputs:
 
 menus:
   main:
+    - { name: Try it out, pageRef: /start/, weight: 5 }
     - { name: Docs, pageRef: /docs/, weight: 10 }
     - { name: Framework, pageRef: /framework/, weight: 15 }
     - { name: Architecture, pageRef: /docs/architecture/spec/, weight: 20 }

@@ -313,6 +313,8 @@ jobs:
       # The package as npm would publish it: pack, install into an empty
       # project, import it and type-check against it.
       - run: npm run pack:check
+      # What the prompt on flyer-base.com/start leads a coding tool through.
+      - run: node ../../examples/start/check.mjs
 
   firebase-bridge:
     name: Firebase bridge

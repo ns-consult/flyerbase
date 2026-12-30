@@ -1,0 +1,48 @@
+{{ define "main" }}
+{{/* One prompt to paste. Its text and the steps are in data/start.yaml, and what
+     the coding tool then does is in examples/start/GUIDE.md. */}}
+{{ $d := hugo.Data.start }}
+<section class="fb-hero fb-hero--short">
+  <div class="fb-hero__grid" aria-hidden="true"></div>
+  <div class="container position-relative">
+    <h1 class="fb-hero__title">Paste one prompt. <span class="fb-grad">Get a live app.</span></h1>
+    <p class="fb-hero__lead">Give this to the coding tool you already use. You end with your own app on your screen, and your AI working in it beside you, under rules that can tell it no.</p>
+    <div class="fb-start">
+      <pre class="fb-start__prompt" id="start-prompt" tabindex="0" aria-label="The prompt">{{ $d.prompt }}</pre>
+      <button type="button" class="btn btn-lg fb-btn-primary" id="start-copy" hidden><i class="fa-solid fa-copy me-1" aria-hidden="true"></i> <span>Copy the prompt</span></button>
+      <span class="visually-hidden" id="start-said" role="status"></span>
+    </div>
+  </div>
+</section>
+
+<section class="fb-section" id="what-happens">
+  <div class="container">
+    <h2 class="fb-section__title">What you'll see</h2>
+    <figure class="fb-start__shot">
+      {{ $src := "images/start/two-windows.webp" }}
+      {{ $size := imageConfig (printf "static/%s" $src) }}
+      <img src="{{ $src | relURL }}" width="{{ $size.Width }}" height="{{ $size.Height }}" loading="lazy" alt="The same birthday planner open in two windows, one for you and one for a friend. Both show a card on which the AI assistant asks whether it may delete an item, with the buttons Yes, delete it and No, keep it.">
+      <figcaption>A birthday planner made from the prompt's starter. The assistant was refused a delete, so it asks.</figcaption>
+    </figure>
+    <ol class="fb-start__steps">
+      {{ range $d.steps }}
+      <li><h3>{{ .title }}</h3><p>{{ .text }}</p></li>
+      {{ end }}
+    </ol>
+  </div>
+</section>
+
+<section class="fb-section fb-section--alt" id="needs">
+  <div class="container fb-start__needs">
+    <h2 class="fb-section__title">What you need</h2>
+    <ul>
+      {{ range $d.needs }}<li>{{ . }}</li>{{ end }}
+    </ul>
+    <p>Would you rather type the commands yourself? <a href="{{ relref . "/docs/guides/quickstart" }}">The quickstart</a> does that. You can also <a href="{{ site.Params.github_repo }}/blob/main/examples/start/GUIDE.md">read what your tool will be told</a> first.</p>
+  </div>
+</section>
+{{ with resources.Get "js/fb-start.js" }}
+  {{ $js := . | js.Build (dict "minify" true "target" "es2019") | fingerprint }}
+  <script src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}" defer></script>
+{{ end }}
+{{ end }}
