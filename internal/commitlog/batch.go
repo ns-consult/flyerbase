@@ -315,6 +315,11 @@ func (l *Log) batchMsgs(batchID string, writes []Write, reads []Read) ([]*nats.M
 		if i == len(msgs)-1 {
 			m.Header.Set("Nats-Batch-Commit", "1")
 		}
+		if i >= len(reads) {
+			if err := l.checkSize(writes[i-len(reads)].Path, m); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return msgs, nil
 }

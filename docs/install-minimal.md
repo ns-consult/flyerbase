@@ -32,7 +32,8 @@ JetStream and CloudNativePG. With one NATS server, the profile's
 
 ```sh
 helm upgrade --install nats nats --repo https://nats-io.github.io/k8s/helm/charts/ \
-  -n nats --create-namespace --set config.jetstream.enabled=true
+  -n nats --create-namespace --set config.jetstream.enabled=true \
+  --set config.merge.max_payload=8388608 # documents up to 1 MiB, see data-api.md
 helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts \
   -n cnpg-system --create-namespace --wait
 ```

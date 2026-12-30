@@ -641,6 +641,9 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		return prepared{path: docPath, ev: cur, same: true, version: seq, revision: dec.Revision, results: results}, nil
 	}
 
+	if err := checkDocumentSize(docPath, next, types); err != nil {
+		return prepared{}, err
+	}
 	ev, err := event.New(typ, "documents/"+docPath, event.Origin{
 		Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: op.traceparent,
 		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, FunctionRevision: p.FunctionRev, Sensitivity: event.Internal,
@@ -854,6 +857,8 @@ func Status(err error) int {
 		// After the unknown-outcome case: an earlier attempt that went
 		// unanswered may still have committed.
 		return http.StatusInsufficientStorage
+	case errors.Is(err, commitlog.ErrTooLarge):
+		return http.StatusBadRequest
 	case errors.Is(err, event.ErrTooDeep):
 		return http.StatusUnprocessableEntity
 	}

@@ -14,7 +14,6 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
-	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -159,8 +158,8 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body map[string]any
-	if err := event.Decode(json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)), &body); err != nil {
-		fail(w, ErrBadInput)
+	if err := decodeBody(w, r, maxBody, false, &body); err != nil {
+		fail(w, err)
 		return
 	}
 	switch r.Method {
@@ -189,10 +188,8 @@ func (a *API) serveQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req QueryRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	dec.DisallowUnknownFields()
-	if err := event.Decode(dec, &req); err != nil {
-		fail(w, fmt.Errorf("%w: %w", ErrBadInput, err))
+	if err := decodeBody(w, r, 1<<20, true, &req); err != nil {
+		fail(w, err)
 		return
 	}
 	res, err := a.Query(r.Context(), p, req)
@@ -211,10 +208,8 @@ func (a *API) serveAggregate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req AggregateRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	dec.DisallowUnknownFields()
-	if err := event.Decode(dec, &req); err != nil {
-		fail(w, fmt.Errorf("%w: %w", ErrBadInput, err))
+	if err := decodeBody(w, r, 1<<20, true, &req); err != nil {
+		fail(w, err)
 		return
 	}
 	res, err := a.Aggregate(r.Context(), p, req)
@@ -233,10 +228,8 @@ func (a *API) serveCommit(withReads bool) http.HandlerFunc {
 			return
 		}
 		var req CommitRequest
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 10<<20))
-		dec.DisallowUnknownFields()
-		if err := event.Decode(dec, &req); err != nil {
-			fail(w, fmt.Errorf("%w: %w", ErrBadInput, err))
+		if err := decodeBody(w, r, maxBody, true, &req); err != nil {
+			fail(w, err)
 			return
 		}
 		if !withReads && len(req.Reads)+len(req.Queries) > 0 {

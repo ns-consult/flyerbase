@@ -6,6 +6,7 @@
 #   make -j2 dev-up e2e-images && SKIP_BUILD=1 make e2e && SKIP_BUILD=1 make demo
 #
 # Usage: hack/e2e-images.sh [platform] [demo]   (both, if it names none)
+#        hack/e2e-images.sh firebase            (for test/firebase-sdks/cluster.sh)
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -53,6 +54,13 @@ demo() {
   # dev.local: Knative runs it as tagged, without asking a registry for a digest.
   docker build -q -t dev.local/flyer-triage:demo -f "$ROOT/hack/demo/Dockerfile" "$agents" >/dev/null
   printf '%s\n' flyerbase-e2e/flyerbase-modelgw:e2e dev.local/flyer-triage:demo > "$DEMO/images"
+}
+
+firebase() {
+  local out=$ROOT/.dev/firebase programs=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-firestore)
+  build "$out" "${programs[@]/#/./cmd/}"
+  printf '%s\n' "${programs[@]}" | xargs -P 4 -I{} bash -c 'pack "$0" "$1"' "$out" {}
+  printf 'flyerbase-e2e/%s:e2e\n' "${programs[@]}" > "$out/images"
 }
 
 for part; do "$part"; done

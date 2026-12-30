@@ -14,6 +14,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
@@ -62,8 +63,8 @@ func (ix *Indexer) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	in := make(chan jetstream.Msg, 2*ix.MaxBatch)
-	cc, err := cons.Consume(func(m jetstream.Msg) { in <- m }, jetstream.PullMaxMessages(ix.MaxBatch))
+	in := commitlog.NewQueue(2 * ix.MaxBatch)
+	cc, err := cons.Consume(func(m jetstream.Msg) { in.Put(ctx, m) }, commitlog.PullAtMost(ix.JS, ix.MaxBatch))
 	if err != nil {
 		return fmt.Errorf("vectors: consume: %w", err)
 	}
@@ -71,17 +72,18 @@ func (ix *Indexer) Run(ctx context.Context) error {
 	backoff := time.Second
 	for {
 		var msgs []jetstream.Msg
+		held := 0
 		select {
-		case m := <-in:
-			msgs = append(msgs, m)
+		case m := <-in.C():
+			msgs, held = append(msgs, m), in.Took(m)
 		case <-ctx.Done():
 			return nil
 		}
 	drain:
-		for len(msgs) < ix.MaxBatch {
+		for len(msgs) < ix.MaxBatch && held < commitlog.MaxHeld {
 			select {
-			case m := <-in:
-				msgs = append(msgs, m)
+			case m := <-in.C():
+				msgs, held = append(msgs, m), held+in.Took(m)
 			default:
 				break drain
 			}

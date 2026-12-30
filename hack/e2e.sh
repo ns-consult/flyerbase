@@ -168,6 +168,46 @@ for _ in $(seq 1 60); do
 done
 [ "${FIRED:-}" = 1 ] || { kubectl -n $NS logs deploy/flyerbase-dispatcher --tail=50 || true; fail "function never saw events/$ID"; }
 
+log "a document of the largest size"
+# 1 MiB, as Firestore counts it, is created, changed to as much again, and
+# deleted. The change's event has both, which NATS only takes since its
+# max_payload is above the default. The listener and the function get it.
+BIG=$OUT/big.json
+big() { # letter, characters
+  jq -cn --arg owner "$UID_" --arg c "$1" --argjson n "$2" '{owner: $owner, status: "pending", title: ($c * $n)}' >"$BIG"
+}
+doc() { # method, what to do with the answer...
+  local method=$1; shift
+  curl -sS -X "$method" "http://127.0.0.1:18081/v1/documents/events/$ID-big" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@"
+}
+big a 1048000
+doc POST -f -d @"$BIG" >/dev/null || fail "a document of 1 MiB wasn't created"
+curl -fsSN "http://127.0.0.1:18082/v1/listen?doc=events/$ID-big" -H "Authorization: Bearer $TOKEN" >"$LISTEN.big" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 1 30); do grep -c '^event: snapshot' "$LISTEN.big" >/dev/null && break; sleep 1; done
+big b 1048000
+VERSION=$(doc PUT -f -d @"$BIG" | jq -r .version) || fail "a document of 1 MiB wasn't changed"
+curl -fsS "http://127.0.0.1:18081/v1/documents/events/$ID-big?minVersion=$VERSION" -H "Authorization: Bearer $TOKEN" |
+  jq -e '.data.title | length == 1048000 and startswith("b")' >/dev/null || fail "the changed document isn't what was written"
+for _ in $(seq 1 30); do grep -c 'bbbbbbbb' "$LISTEN.big" >/dev/null && break; sleep 1; done
+grep -c 'bbbbbbbb' "$LISTEN.big" >/dev/null || fail "the listener never got the changed document"
+FIRED=
+for _ in $(seq 1 60); do
+  # Not grep -q, which would end kubectl early and so fail the pipe.
+  if kubectl -n $NS logs -l serving.knative.dev/service=echo -c function --tail=-1 2>/dev/null | cut -c1-1000 | grep -c "document.v1.updated.*events/$ID-big" >/dev/null; then
+    FIRED=1; break
+  fi
+  sleep 2
+done
+[ "$FIRED" = 1 ] || { kubectl -n $NS logs deploy/flyerbase-dispatcher --tail=50 | cut -c1-500 || true; fail "the function never got the changed document"; }
+big c 1049000
+CODE=$(doc PUT -o "$OUT/big-answer.json" -w '%{http_code}' -d @"$BIG")
+if [ "$CODE" != 400 ] || ! grep -c 'maximum allowed size of 1048576 bytes' "$OUT/big-answer.json" >/dev/null; then
+  fail "above 1 MiB: $CODE $(head -c 500 "$OUT/big-answer.json")"
+fi
+doc DELETE -f >/dev/null || fail "a document of 1 MiB wasn't deleted"
+echo "created, changed, delivered and deleted"
+
 log "feature flags"
 # Publish a flag set targeted at this user, then evaluate it over OFREP: the
 # signed-in caller gets "on"; a guest claiming the same uid gets "off".

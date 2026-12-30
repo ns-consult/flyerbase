@@ -28,6 +28,10 @@ spec:
             memoryStore:
               enabled: true
               maxSize: 256Mi
+          merge:
+            # An update's event has the document before and after it, each up to 1 MiB,
+            # as JSON. NATS starts out with 1 MiB, and advises no more than 8.
+            max_payload: 8388608
         natsBox:
           enabled: true
   destination:
