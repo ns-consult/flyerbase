@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
@@ -90,10 +91,11 @@ type authzenRequest struct {
 	Resource Ref                   `json:"resource"`
 	Context  map[string]any        `json:"context,omitempty"`
 	Entities []Ref                 `json:"entities,omitempty"`
+	At       *time.Time            `json:"at,omitempty"`
 }
 
 func (a authzenRequest) toRequest() Request {
-	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities}.restoreDoubles()
+	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities, At: a.At}.restoreDoubles()
 }
 
 type authzenResponse struct {

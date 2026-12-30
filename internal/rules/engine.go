@@ -47,6 +47,10 @@ type Request struct {
 	// Entities are extra entities the enforcement point already has, such as
 	// a parent document it just read. They take precedence over loaded ones.
 	Entities []Ref `json:"entities,omitempty"`
+	// At is context.now for this request in place of the engine's clock: the
+	// time of a write under rules imported from Firestore. The enforcement
+	// point sets it, and never takes it from a client.
+	At *time.Time `json:"at,omitempty"`
 }
 
 // Decision is the answer, with enough detail to explain it later.
@@ -145,6 +149,9 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 		}
 	}
 	now := e.Now()
+	if r.At != nil {
+		now = *r.At
+	}
 	d, err := e.evaluate(ctx, enforce, r, now)
 	if err != nil {
 		return d, err
