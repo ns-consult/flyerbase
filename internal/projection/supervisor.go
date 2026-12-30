@@ -23,6 +23,8 @@ type Supervisor struct {
 	Scope   subject.Scope
 	Store   *Store
 	Indexes []query.Index
+	// Exempt says which single-field indexes not to build (query.IndexConfig).
+	Exempt func(query.Index) bool
 	// Poll is how often the generations table is read. Default 2 s.
 	Poll   time.Duration
 	Logger *slog.Logger
@@ -83,7 +85,30 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			}
 		}
 	}
+	// The indexes that queries want are built beside all this: one can take minutes.
+	building, retry := make(chan error, 1), time.Time{}
+	idle := true
+	defer func() {
+		if !idle {
+			if err := <-building; err != nil {
+				log.Debug("projection supervisor: single-field indexes", "err", err)
+			}
+		}
+	}()
 	for {
+		select {
+		case err := <-building:
+			idle = true
+			if err != nil && ctx.Err() == nil {
+				log.Warn("projection supervisor: single-field indexes", "err", err)
+				retry = time.Now().Add(30 * time.Second)
+			}
+		default:
+		}
+		if idle && time.Now().After(retry) {
+			idle = false
+			go func() { building <- s.Store.BuildSingleIndexes(ctx, s.Exempt, log) }()
+		}
 		gens, err := s.Store.Generations(ctx)
 		if err != nil && ctx.Err() == nil {
 			log.Warn("projection supervisor: list generations", "err", err)

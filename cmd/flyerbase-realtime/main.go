@@ -142,7 +142,7 @@ func run() error {
 		}
 	}
 	api := &dataapi.API{
-		Log: &commitlog.Log{JS: js, Scope: scope}, Shards: sharded, Store: &projection.Store{Pool: pool},
+		Log: &commitlog.Log{JS: js, Scope: scope}, Shards: sharded, Store: &projection.Store{Pool: pool, Singles: &projection.SingleIndexes{}},
 		Rules: &rules.Client{BaseURL: *rulesURL}, Types: types, Firestore: manifest, TrustPayloadHeader: *trustHeader,
 		// Listeners take whatever query they are given; indexes only matter
 		// for the snapshot, which is one page.

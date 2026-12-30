@@ -42,6 +42,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   them back ([docs/auth-api.md](docs/auth-api.md#exporting-users-and-restoring-them)).
 - `flyerbase bench transactions` measures what transactions on one document cost
   ([docs/scaling.md](docs/scaling.md#transactions-on-one-document)).
+- A query that orders or filters by one field gets its index by itself on a large
+  collection, and `fieldOverrides` in the index file are read
+  ([docs/data-api.md](docs/data-api.md#queries)).
 - Several composite indexes serve a query together, as in Firestore, and
   `flyerbase indexes check` says which of an app's queries the declared ones don't serve
   ([docs/data-api.md](docs/data-api.md#queries)).

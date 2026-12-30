@@ -134,7 +134,7 @@ func TestGroupColumnMigration(t *testing.T) {
 	if err := st.EnsureIndexes(ctx, 1, []query.Index{ix}, true); err != nil {
 		t.Fatal(err)
 	}
-	rows, err = st.Pool.Query(ctx, `SELECT indexname FROM pg_indexes WHERE tablename = 'docs_g1' AND indexname LIKE 'docs_g1_ix%' ORDER BY 1`)
+	rows, err = st.Pool.Query(ctx, `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'docs_g1' AND indexname LIKE 'docs_g1_ix%' ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
 	}

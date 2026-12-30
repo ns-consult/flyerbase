@@ -43,6 +43,8 @@ type Store struct {
 	// Sharded says that the database has more than one shard: Query and
 	// Aggregate then also tell where each shard was.
 	Sharded bool
+	// Singles, if set, has the single-field indexes built that queries want.
+	Singles *SingleIndexes
 }
 
 // ErrNotCaughtUp is returned by WaitFor when the projection does not reach
@@ -111,7 +113,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			shard   int NOT NULL,
 			applied bigint NOT NULL DEFAULT 0,
 			PRIMARY KEY (gen, shard)
-		);`); err != nil {
+		);`+singleTable); err != nil {
 		return err
 	}
 	if _, err := s.Pool.Exec(ctx, query.SQLFunctions); err != nil {

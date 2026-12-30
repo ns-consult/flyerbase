@@ -86,6 +86,9 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 		}
 		return nil
 	})
+	if err == nil {
+		s.Singles.want(s, q)
+	}
 	return res, err
 }
 
@@ -147,6 +150,9 @@ func (s *Store) Aggregate(ctx context.Context, q query.Query, aggs []query.Aggre
 		}
 		return nil
 	})
+	if err == nil {
+		s.Singles.want(s, q)
+	}
 	return res, err
 }
 

@@ -48,6 +48,48 @@ type IndexFile struct {
 			VectorConfig json.RawMessage `json:"vectorConfig,omitempty"`
 		} `json:"fields"`
 	} `json:"indexes"`
+	// FieldOverrides replace the automatic indexes of single fields.
+	FieldOverrides []struct {
+		CollectionGroup string `json:"collectionGroup"`
+		FieldPath       string `json:"fieldPath"`
+		TTL             bool   `json:"ttl,omitempty"`
+		Indexes         []struct {
+			Order        string          `json:"order,omitempty"`
+			ArrayConfig  string          `json:"arrayConfig,omitempty"`
+			VectorConfig json.RawMessage `json:"vectorConfig,omitempty"`
+			QueryScope   string          `json:"queryScope,omitempty"`
+		} `json:"indexes"`
+	} `json:"fieldOverrides"`
+}
+
+// IndexConfig is what an index file says.
+type IndexConfig struct {
+	Indexes []Index
+	// Warnings name what the file has that has no effect here.
+	Warnings []string
+	// overrides has, by group and field ("*" for all other fields), the scopes for which
+	// the file keeps an ordered index.
+	overrides map[[2]string]keptScopes
+}
+
+type keptScopes struct{ collection, group bool }
+
+// Exempt reports whether the file's fieldOverrides leave out the ordered index of a
+// single field.
+func (c IndexConfig) Exempt(ix Index) bool {
+	if len(ix.Fields) != 1 {
+		return false
+	}
+	kept, ok := c.overrides[[2]string{ix.Group, ix.Fields[0].Field}]
+	if !ok {
+		if kept, ok = c.overrides[[2]string{ix.Group, "*"}]; !ok {
+			return false
+		}
+	}
+	if ix.GroupScope {
+		return !kept.group
+	}
+	return !kept.collection
 }
 
 // ParseIndexes reads a firestore.indexes.json document. Fields with an
@@ -55,10 +97,76 @@ type IndexFile struct {
 // index with a vectorConfig is skipped whole: only findNearest reads it, and
 // no query here does.
 func ParseIndexes(r io.Reader) ([]Index, error) {
+	c, err := ParseIndexConfig(r)
+	return c.Indexes, err
+}
+
+// ParseIndexConfig reads a firestore.indexes.json document with its fieldOverrides.
+func ParseIndexConfig(r io.Reader) (IndexConfig, error) {
 	var f IndexFile
 	if err := json.NewDecoder(r).Decode(&f); err != nil {
-		return nil, fmt.Errorf("%w: index file: %w", ErrInvalid, err)
+		return IndexConfig{}, fmt.Errorf("%w: index file: %w", ErrInvalid, err)
 	}
+	ixs, err := f.indexes()
+	if err != nil {
+		return IndexConfig{}, err
+	}
+	c := IndexConfig{Indexes: ixs}
+	c.readOverrides(f)
+	return c, nil
+}
+
+func (c *IndexConfig) readOverrides(f IndexFile) {
+	c.overrides = map[[2]string]keptScopes{}
+	for _, o := range f.FieldOverrides {
+		warn := func(format string, a ...any) {
+			c.Warnings = append(c.Warnings, fmt.Sprintf("fieldOverrides of %s in %s: ", o.FieldPath, o.CollectionGroup)+fmt.Sprintf(format, a...))
+		}
+		field := o.FieldPath
+		if field != "*" {
+			var err error
+			if field, err = canonicalField(field); err != nil {
+				warn("%v", err)
+				continue
+			}
+		}
+		if !segment.MatchString(o.CollectionGroup) {
+			warn("not a collection group's name")
+			continue
+		}
+		if o.TTL {
+			warn("ttl isn't supported: documents aren't deleted by themselves")
+		}
+		var kept keptScopes
+		for _, ix := range o.Indexes {
+			if len(ix.VectorConfig) > 0 && string(ix.VectorConfig) != "null" {
+				warn("a vector index isn't supported")
+				continue
+			}
+			if ix.ArrayConfig != "" { // every generation's GIN index has all arrays
+				if ix.ArrayConfig != "CONTAINS" {
+					warn("arrayConfig %q isn't supported", ix.ArrayConfig)
+				}
+				continue
+			}
+			if ix.Order != "ASCENDING" && ix.Order != "DESCENDING" {
+				warn("order %q isn't supported", ix.Order)
+				continue
+			}
+			switch ix.QueryScope { // an index is read either way
+			case "", ScopeCollection:
+				kept.collection = true
+			case ScopeCollectionGroup:
+				kept.group = true
+			default:
+				warn("queryScope %q isn't supported", ix.QueryScope)
+			}
+		}
+		c.overrides[[2]string{o.CollectionGroup, field}] = kept
+	}
+}
+
+func (f IndexFile) indexes() ([]Index, error) {
 	var out []Index
 	for _, d := range f.Indexes {
 		if !segment.MatchString(d.CollectionGroup) {
@@ -219,6 +327,22 @@ func RequiredIndexes(q Query) []Need {
 		}
 	}
 	return out
+}
+
+// SingleFieldIndexes returns the indexes of one field that a normalized query could read
+// in order: one for a disjunction that has a single order and no equality filter.
+// CheckIndexes doesn't ask for them, as Firestore has them for every field.
+func SingleFieldIndexes(q Query) []Index {
+	orders := q.FieldOrders()
+	if len(orders) != 1 || groupLiteral(q.Group()) == "" {
+		return nil
+	}
+	for _, conj := range q.Disjuncts() {
+		if len(eqFields(conj)) == 0 {
+			return []Index{{Group: q.Group(), GroupScope: q.IsGroup(), Fields: []Order{{Field: orders[0].Field, Direction: "asc"}}}}
+		}
+	}
+	return nil
 }
 
 // partOf returns the fields that ix serves by equality if it can serve need, alone or

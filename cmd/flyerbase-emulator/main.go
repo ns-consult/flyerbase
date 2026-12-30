@@ -193,7 +193,7 @@ func run() error {
 	} else if err := log.Ensure(ctx, 1); err != nil {
 		return err
 	}
-	store := &projection.Store{Pool: pool}
+	store := &projection.Store{Pool: pool, Singles: &projection.SingleIndexes{}}
 	if err := store.Migrate(ctx); err != nil {
 		return err
 	}

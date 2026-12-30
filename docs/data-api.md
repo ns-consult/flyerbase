@@ -233,6 +233,32 @@ A query that needs an index that is not declared fails with 400 and names the
 index to add, for example `cities (state ASCENDING, pop DESCENDING)`. One index
 also serves the fully reversed order. Equality fields may come in any order.
 
+**One field needs no declared index**, as in Firestore. A query that orders by one
+field, or filters it by range, with no equality filter is always accepted. On a
+collection group of 1,000 documents or more, the first such query has an index of that
+field built in the background, and those after it read about as many documents as they
+return, on every page. Firestore indexes every field at once instead, which every write
+pays for. Until the index is there, the query reads the whole collection. On a million
+small documents (Postgres 16, 4 cores), four pages of 50 took 2.7 s without the index and
+5 ms with it, and 8.4 s and 5 ms over a collection group. An index took 3 to 5 seconds
+to build.
+
+- An index is kept: later generations get it too, and a restart doesn't lose it. The
+  table `projection_single_indexes` lists them.
+- A collection group has at most 50. A warning in the log names a query that wanted one
+  more. It is served without an index.
+- `fieldOverrides` in the index file leave fields out: a field whose entry has no
+  `ASCENDING` or `DESCENDING` for a `queryScope` gets no index for it, and one that it
+  has is dropped at the next start. `"fieldPath": "*"` is for all other fields of the
+  group. What has no effect here, such as `ttl`, is named in a warning at the start and
+  by `flyerbase indexes check`.
+- An index can't hold a document whose path and value come to more than about 2,600
+  bytes together. Such a document is stored, and the index is dropped for good.
+
+A batch of 100 writes of documents with 100 fields took 15 ms without such an index, 16
+with one, 17 with 5 and 34 with 50. With 5 maps of 20 KiB in each document it took 219
+ms, and 243 with an index on each map (`BenchmarkWriteSingleFieldIndexes`).
+
 **Several indexes serve a query together**, as in Firestore, so a list with many
 optional filters doesn't need an index for each combination. The declared indexes
 serve a query if some of them, all of its collection group and scope,

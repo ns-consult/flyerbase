@@ -196,20 +196,25 @@ func run() error {
 		}
 		go func() { _ = w.Run(ctx) }()
 	}
-	store := &projection.Store{Pool: pool}
+	store := &projection.Store{Pool: pool, Singles: &projection.SingleIndexes{}}
 	var archStore archive.Store // the log archive, with -archive
 	var archTable erasure.Table // its Iceberg table, with -iceberg
 	var indexes []query.Index
+	var exempt func(query.Index) bool
 	if *indexFile != "" {
 		f, err := os.Open(*indexFile)
 		if err != nil {
 			return err
 		}
-		indexes, err = query.ParseIndexes(f)
+		conf, err := query.ParseIndexConfig(f)
 		_ = f.Close()
 		if err != nil {
 			return err
 		}
+		for _, w := range conf.Warnings {
+			slog.Warn("index file", "file", *indexFile, "ignored", w)
+		}
+		indexes, exempt = conf.Indexes, conf.Exempt
 	}
 	var governance map[string]dataapi.Governance
 	if *governanceJSON != "" {
@@ -226,7 +231,7 @@ func run() error {
 			// One materializer per active generation, so a rebuild started with
 			// `flyerbase projection rebuild` is picked up here, and the previous
 			// generation keeps running for rollback until it is dropped.
-			sup := &projection.Supervisor{JS: js, Scope: scope, Store: store, Indexes: indexes, Shards: *shards}
+			sup := &projection.Supervisor{JS: js, Scope: scope, Store: store, Indexes: indexes, Exempt: exempt, Shards: *shards}
 			if *archiveOn {
 				bucket := *s3Bucket
 				if bucket == "" {

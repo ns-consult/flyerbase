@@ -488,7 +488,8 @@ func (c cmp) sql(b *builder) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		cond := fmt.Sprintf("%s = %d AND %s %s %s", f.rank, r, f.val, op, k.val)
+		// Only a string has a key. Stating it lets an index scan start at the value.
+		cond := fmt.Sprintf(`%s = %d AND %s = ''::text COLLATE "C" AND %s %s %s`, f.rank, r, f.key, f.val, op, k.val)
 		if r == 2 && (c.op == OpLt || c.op == OpLe) {
 			cond += " AND " + f.val + " <> 'null'::jsonb" // NaN, which no range holds
 		}
@@ -789,25 +790,36 @@ func compileParts(q Query, extra Pred) (parts, error) {
 			exprs[len(ks)-1] = pathKeySQL // of one collection too: the cursor is none of its paths
 			vals = append(vals, b.arg(k)+`::text COLLATE "C"`)
 		}
-		var ors []string
-		for i := range ks {
-			var ands []string
-			for j := range i {
-				ands = append(ands, exprs[j]+" = "+vals[j])
-			}
-			op := ">"
+		// A key between two paths is that of the later one's: paths up from it are
+		// after the cursor, and paths below it are before.
+		last := len(ks) - 1
+		orEqual := q.StartAt != "" && !between || between && !ks[last].desc
+		op := func(i int, orEqual bool) string {
+			o := " > "
 			if ks[i].desc {
-				op = "<"
+				o = " < "
 			}
-			// A key between two paths is that of the later one's: paths up from
-			// it are after the cursor, and paths below it are before.
-			if i == len(ks)-1 && (q.StartAt != "" && !between || between && !ks[i].desc) {
-				op += "="
+			if orEqual {
+				o = o[:2] + "= "
 			}
-			ands = append(ands, exprs[i]+" "+op+" "+vals[i])
-			ors = append(ors, "("+strings.Join(ands, " AND ")+")")
+			return o
 		}
-		where = append(where, "("+strings.Join(ors, " OR ")+")")
+		if !slices.ContainsFunc(ks, func(k key) bool { return k.desc != ks[0].desc }) {
+			// Postgres can start an index scan at such a comparison, and doesn't at
+			// the alternatives below: it may collect and sort all that they match.
+			where = append(where, "("+strings.Join(exprs, ", ")+")"+op(last, orEqual)+"("+strings.Join(vals, ", ")+")")
+		} else {
+			var ors []string
+			for i := range ks {
+				var ands []string
+				for j := range i {
+					ands = append(ands, exprs[j]+" = "+vals[j])
+				}
+				ands = append(ands, exprs[i]+op(i, i == last && orEqual)+vals[i])
+				ors = append(ors, "("+strings.Join(ands, " AND ")+")")
+			}
+			where = append(where, "("+strings.Join(ors, " OR ")+")")
+		}
 	}
 
 	order := make([]string, len(ks))
