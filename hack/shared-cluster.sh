@@ -40,7 +40,7 @@ fail() {
 }
 mkdir -p "$OUT"
 
-SERVICES=(flyerbase-auth flyerbase-data flyerbase-rules flyerbase-environments flyerbase-functions)
+SERVICES=(flyerbase-front flyerbase-auth flyerbase-data flyerbase-rules flyerbase-environments flyerbase-functions)
 IMAGES=()
 for svc in "${SERVICES[@]}" isolationprobe; do IMAGES+=("flyerbase-e2e/$svc:$TAG"); done
 if [ "${SKIP_BUILD:-}" != 1 ]; then
