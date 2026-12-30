@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cedar-policy/cedar-go/types"
 )
 
 func plan(t *testing.T, subject string, ctx map[string]any) Plan {
@@ -138,5 +142,71 @@ func TestPlanOverHTTP(t *testing.T) {
 	}
 	if p.Outcome != PlanConditional || len(p.Permits) != 2 || p.Permits[0].Filter == nil {
 		t.Fatalf("%+v", p)
+	}
+}
+
+// What the context names is loaded for a plan too, and what the caller doesn't
+// know yet never turns into a filter, not even where a policy denies it.
+func TestPlanLooksUpWhatContextNames(t *testing.T) {
+	const schema = `entity Collection;
+entity User;
+entity Ban in [Collection] = { "until"?: String };
+entity Post in [Collection] = { "open"?: Bool };
+action list appliesTo { principal: [User], resource: [Post], context: { "now": datetime, "lookups"?: { "r0"?: Ban } } };
+`
+	const there = `(context has lookups && context.lookups has r0 && context.lookups.r0 in Collection::"bans")`
+	for _, tc := range []struct {
+		name, policy string
+		ann, ben     PlanOutcome // ben has a ban
+		unknown      bool        // whether a filter can come of it if the ban isn't known
+	}{
+		{"there", `permit (principal, action, resource) when { ` + there + ` };`, PlanDenyAll, PlanAllowAll, false},
+		{"not there", `permit (principal, action, resource) when { !` + there + ` };`, PlanAllowAll, PlanDenyAll, false},
+		{"a default", `permit (principal, action, resource) when { context has lookups && context.lookups has r0 && (if context.lookups.r0 has until then context.lookups.r0.until else "no") == "no" };`, PlanAllowAll, PlanDenyAll, false},
+		{"forbidden", `permit (principal, action, resource); @id("bans") forbid (principal, action, resource) when { ` + there + ` };`, PlanAllowAll, PlanDenyAll, false},
+		{"something else", `permit (principal, action, resource) when { resource has open && resource.open };`, PlanConditional, PlanConditional, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, text := range map[string]string{"schema.cedarschema": schema, "policies.cedar": tc.policy} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rs, err := LoadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := New(rs)
+			e.Loader = MapLoader{types.NewEntityUID("Ban", "ben"): {
+				Attrs: map[string]any{"until": "may"}, Parents: []types.EntityUID{types.NewEntityUID("Collection", "bans")},
+			}}
+			srv := httptest.NewServer(Handler(e))
+			defer srv.Close()
+			c := &Client{BaseURL: srv.URL}
+			for who, want := range map[string]PlanOutcome{"ann": tc.ann, "ben": tc.ben} {
+				r := PlanRequest{Subject: Ref{Type: "User", ID: who}, Action: "list", ResourceType: "Post",
+					Context: map[string]any{"lookups": map[string]any{"r0": who}}}
+				p, err := c.Plan(t.Context(), r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.Outcome != want {
+					t.Errorf("the plan for %s is %s, want %s: %+v", who, p.Outcome, want, p)
+				}
+			}
+			p, err := c.Plan(t.Context(), PlanRequest{Subject: Ref{Type: "User", ID: "ann"}, Action: "list", ResourceType: "Post", Unknown: []string{"lookups.r0"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Outcome != PlanConditional {
+				t.Fatalf("the plan with an unknown ban is %+v, want conditions", p)
+			}
+			for _, r := range append(p.Permits, p.Forbids...) {
+				if (r.Filter != nil) != tc.unknown {
+					t.Errorf("a filter for what isn't known: %+v", r)
+				}
+			}
+		})
 	}
 }

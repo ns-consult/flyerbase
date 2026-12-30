@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -393,11 +394,11 @@ func TestSendSignInLink(t *testing.T) {
 
 func TestEmailLinksAreOffWithoutConfig(t *testing.T) {
 	e := setup(t)
-	for _, path := range []string{"sendSignInLink", "createSignInLink", "signInWithEmailLink"} {
-		b := body("email", "ann@example.com", "returnUrl", appPage)
-		if path == "signInWithEmailLink" {
-			b = body("email", "ann@example.com", "code", "x")
-		}
+	page := body("email", "ann@example.com", "returnUrl", appPage)
+	for path, b := range map[string]string{
+		"sendSignInLink": page, "createSignInLink": page, "signInWithEmailLink": body("email", "ann@example.com", "code", "x"),
+		"sendPasswordResetLink": page, "createPasswordResetLink": page, "resetPassword": body("code", "x", "newPassword", "long-enough"),
+	} {
 		if status, out, _ := e.post("/v1/accounts:"+path, e.workload(sa4), b); status != 404 || out["error"] != "not_offered" {
 			t.Errorf("%s: %d %v", path, status, out)
 		}
@@ -565,24 +566,126 @@ func TestMailOverSMTP(t *testing.T) {
 	}
 }
 
+// withPasswordsAndLinks has a mail hook too.
+func withPasswordsAndLinks(t *testing.T) (*env, *keycloak, chan auth.LinkMail) {
+	e, k := withPasswords(t, 100)
+	mails := make(chan auth.LinkMail, 10)
+	hook := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var m auth.LinkMail
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		mails <- m
+	}))
+	t.Cleanup(hook.Close)
+	var err error
+	if e.svc.EmailLinks, err = auth.NewEmailLinks(t.Context(), e.svc.Dir, auth.EmailLinkConfig{
+		ReturnURLs: []string{appPage}, Mail: &auth.MailConfig{Hook: hook.URL}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.svc.EmailLinks.Close(time.Second) })
+	return e, k, mails
+}
+
+// trap is an account that somebody made in the realm with an address of
+// somebody else.
+func (e *env) trap(k *keycloak, email, password string) *auth.User {
+	e.t.Helper()
+	u := e.user(auth.User{Email: email})
+	k.call("POST", "/"+k.realm+"/users", map[string]any{"username": email, "email": email, "enabled": true,
+		"credentials": []map[string]any{{"type": "password", "value": password}}}, nil)
+	if _, err := e.svc.Dir.Link(e.t.Context(), u.UID, auth.ProviderLink{Issuer: k.issuer(), Subject: k.user(email)["id"].(string)},
+		"", event.Origin{AuthType: event.AuthSystem, AuthID: "test"}); err != nil {
+		e.t.Fatal(err)
+	}
+	return u
+}
+
+func TestKeycloakResetPassword(t *testing.T) {
+	e, k, mails := withPasswordsAndLinks(t)
+	old := e.password(200, "ann@example.com", knownPassword)
+	send := func(email string) {
+		t.Helper()
+		if status, out, _ := e.post("/v1/accounts:sendPasswordResetLink", "", body("email", email, "returnUrl", appPage)); status != 202 {
+			t.Fatalf("%s: %d %v", email, status, out)
+		}
+	}
+	reset := func(code, password string) string {
+		t.Helper()
+		status, out, _ := e.post("/v1/accounts:resetPassword", "", body("code", code, "newPassword", password))
+		if status == 200 {
+			return fmt.Sprint(status, " ", out["email"])
+		}
+		return fmt.Sprint(status, " ", out["error"])
+	}
+	e.user(auth.User{Email: "google-only@example.com", EmailVerified: true})
+	send("nobody@example.com")
+	send("google-only@example.com")
+	send("ann@example.com")
+	m := <-mails
+	u, _ := url.Parse(m.Link)
+	c := u.Query().Get("oobCode")
+	if m.Email != "ann@example.com" || m.Kind != "resetPassword" || u.Query().Get("mode") != "resetPassword" || c == "" {
+		t.Fatalf("mail %+v", m)
+	}
+	if got, _, _ := e.post("/v1/accounts:signInWithEmailLink", "", body("email", "ann@example.com", "code", c)); got != 400 {
+		t.Errorf("signing in with a link for a new password: %d", got)
+	}
+	// Refused here, and by the realm's own rules: the link stays good.
+	k.call("PUT", "/"+k.realm, map[string]any{"passwordPolicy": "length(10)"}, nil)
+	for _, short := range []string{"short", "8letters"} {
+		if got := reset(c, short); got != "400 weak_password" {
+			t.Errorf("%s: %s", short, got)
+		}
+	}
+	if got := reset(c, "a-long-new-one"); got != "200 ann@example.com" {
+		t.Fatalf("reset: %s", got)
+	}
+	if got := reset(c, "another-new-one"); got != "400 link_used" {
+		t.Errorf("a second time: %s", got)
+	}
+	e.password(401, "ann@example.com", knownPassword)
+	e.call("/v1/token", 401, url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {old.RefreshToken}}, "", "")
+	if tok := e.password(200, "ann@example.com", "a-long-new-one"); tok.UID != old.UID {
+		t.Errorf("signed in as %s, want %s", tok.UID, old.UID)
+	}
+
+	// A server's link, and an account that wasn't verified.
+	eve := e.trap(k, "eve@example.com", "the-long-trap")
+	other := auth.ProviderLink{Issuer: "https://other.example.com", Subject: "trap"}
+	if _, err := e.svc.Dir.Link(t.Context(), eve.UID, other, "", event.Origin{AuthType: event.AuthSystem, AuthID: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	first := e.password(200, "eve@example.com", "the-long-trap")
+	status, out, _ := e.post("/v1/accounts:createPasswordResetLink", e.workload(sa4), body("email", "eve@example.com", "returnUrl", appPage))
+	u, _ = url.Parse(fmt.Sprint(out["link"]))
+	if got := reset(u.Query().Get("oobCode"), "a-long-new-one"); status != 200 || got != "200 eve@example.com" {
+		t.Fatalf("%d %v: %s", status, out, got)
+	}
+	e.password(401, "eve@example.com", "the-long-trap")
+	e.call("/v1/token", 401, url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {first.RefreshToken}}, "", "")
+	if tok := e.password(200, "eve@example.com", "a-long-new-one"); tok.UID != eve.UID {
+		t.Errorf("signed in as %s, want %s", tok.UID, eve.UID)
+	}
+	if got, err := e.svc.Dir.Get(t.Context(), eve.UID); err != nil || !got.EmailVerified || slices.Contains(got.Providers, other) {
+		t.Errorf("the address isn't verified, or the other way in still works: %+v, %v", got, err)
+	}
+	for email, want := range map[string]string{"nobody@example.com": "404 not_found", "google-only@example.com": "400 invalid_request"} {
+		status, out, _ := e.post("/v1/accounts:createPasswordResetLink", e.workload(sa4), body("email", email, "returnUrl", appPage))
+		if got := fmt.Sprint(status, " ", out["error"]); got != want {
+			t.Errorf("a server's link for %s: %s, want %s", email, got, want)
+		}
+	}
+	e.svc.EmailLinks.Close(time.Second)
+	if len(mails) != 0 {
+		t.Errorf("a mail to somebody without a password: %+v", <-mails)
+	}
+}
+
 // Whoever made an account in the realm with somebody else's address loses the
 // password once the address's owner opens a link. The account stays, for a new
 // password.
 func TestKeycloakEmailLinkEndsPassword(t *testing.T) {
-	e, k := withPasswords(t, 100)
-	links, err := auth.NewEmailLinks(t.Context(), e.svc.Dir, auth.EmailLinkConfig{ReturnURLs: []string{appPage}}, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { links.Close(time.Second) })
-	e.svc.EmailLinks = links
-	eve := e.user(auth.User{Email: "eve@example.com"})
-	k.call("POST", "/"+k.realm+"/users", map[string]any{"username": "eve@example.com", "email": "eve@example.com", "enabled": true,
-		"credentials": []map[string]any{{"type": "password", "value": "the-trap"}}}, nil)
-	if _, err := e.svc.Dir.Link(t.Context(), eve.UID, auth.ProviderLink{Issuer: k.issuer(), Subject: k.user("eve@example.com")["id"].(string)},
-		"", event.Origin{AuthType: event.AuthSystem, AuthID: "test"}); err != nil {
-		t.Fatal(err)
-	}
+	e, k, _ := withPasswordsAndLinks(t)
+	eve := e.trap(k, "eve@example.com", "the-trap")
 	if tok := e.password(200, "eve@example.com", "the-trap"); tok.UID != eve.UID {
 		t.Fatalf("signed in as %s", tok.UID)
 	}

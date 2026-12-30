@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/ns-consult/flyerbase/internal/event"
 )
 
 // PasswordConfig switches on sign-in with an email address and a password.
@@ -158,7 +160,7 @@ func (s *Service) ChangePassword(ctx context.Context, caller *Claims, current, p
 	if _, err := s.Passwords.signIn(ctx, ku.name(), current); err != nil {
 		return nil, err
 	}
-	if err := s.setPassword(ctx, caller, u.UID, id, password); err != nil {
+	if err := s.setPassword(ctx, s.origin(caller.AuthType(), caller.Subject), u.UID, id, password); err != nil {
 		return nil, err
 	}
 	if u, err = s.Dir.Get(ctx, u.UID); err != nil {
@@ -188,17 +190,17 @@ func (s *Service) SetUserPassword(ctx context.Context, caller *Claims, uid, pass
 	if err != nil {
 		return err
 	}
-	return s.setPassword(ctx, caller, u.UID, id, password)
+	return s.setPassword(ctx, s.origin(caller.AuthType(), caller.Subject), u.UID, id, password)
 }
 
 // setPassword stores the password and ends the sign-ins from before it, here
 // and in the realm.
-func (s *Service) setPassword(ctx context.Context, caller *Claims, uid, id, password string) error {
+func (s *Service) setPassword(ctx context.Context, by event.Origin, uid, id, password string) error {
 	if err := s.Passwords.kc.setPassword(ctx, id, password); err != nil {
 		return err
 	}
 	s.Passwords.forgetHash(ctx, id)
-	if _, err := s.Dir.SignOut(ctx, uid, s.Issuer.now, s.origin(caller.AuthType(), caller.Subject)); err != nil {
+	if _, err := s.Dir.SignOut(ctx, uid, s.Issuer.now, by); err != nil {
 		return fmt.Errorf("the password is changed, but earlier sign-ins aren't ended: %w", err)
 	}
 	if err := s.Passwords.kc.logout(ctx, id); err != nil {

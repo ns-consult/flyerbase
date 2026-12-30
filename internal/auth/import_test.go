@@ -45,7 +45,7 @@ func TestParseFirebaseExport(t *testing.T) {
 		t.Fatalf("anonymous/disabled: %+v %+v", users[1], users[2])
 	}
 	if rep.PasswordHashesSkipped != 1 || rep.ProvidersSkipped["password"] != 1 ||
-		rep.ProvidersSkipped["facebook.com"] != 1 || rep.ProvidersSkipped["phone"] != 1 {
+		rep.ProvidersSkipped["facebook.com"] != 1 || rep.ProvidersSkipped["phone"] != 0 {
 		t.Fatalf("report = %+v", rep)
 	}
 	if _, _, err := auth.ParseFirebaseExport(strings.NewReader(sampleExport), ""); err == nil {

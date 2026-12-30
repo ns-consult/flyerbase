@@ -87,6 +87,7 @@ func rows(t *testing.T, tb *lakehouse.Table) (int64, int64) {
 // set up, and never registers one twice.
 func TestArchiveSegmentsBecomeAnIcebergTable(t *testing.T) {
 	endpoint, key, secret := testenv.S3(t)
+	endpoint, _ = testenv.GoogleFrontEnd(t, endpoint) // Iceberg's own client gets through it too
 	pool := testenv.Postgres(t)
 	_, js := testenv.NATS(t)
 	ctx := context.Background()

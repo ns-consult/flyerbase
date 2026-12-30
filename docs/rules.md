@@ -188,6 +188,7 @@ yes: "public-files" allows it
 - `-owner-folders` names the top-level folders whose second part is the owner's uid,
   separated by commas, as the storage service's flag does. Without it, that is `users`.
 - A path that the Storage API refuses is an error, such as one with `..` in it.
+- `readObject` asks about the file itself, so `context.listing` is false.
 - If the data file describes the file itself, that description counts, and `-size` and
   `-type` are errors.
 
@@ -483,7 +484,11 @@ reason instead:
   is a cross-document lookup;
 - comparisons on `datetime`, `decimal` and other extension types, which documents
   store as strings whose order is not the value's order;
-- scopes on specific resources, and expressions that are not attribute tests.
+- scopes on specific resources, and expressions that are not attribute tests;
+- reading a context entry that the request names in `unknown`, such as
+  `lookups.r0`, because its value depends on the resource.
+
+Entities named in the context are loaded for a plan, as they are for a decision.
 
 The Data API leaves out a `permit` it cannot translate (that only narrows the
 results) and lists it in the reply's `omittedRules`. A `forbid` it cannot
