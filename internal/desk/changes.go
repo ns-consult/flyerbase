@@ -170,8 +170,9 @@ type Changes struct {
 	ReadAt time.Time `json:"readAt,omitzero"`
 	// Changes are in the order in which they passed, one for each task.
 	Changes []Change `json:"changes"`
-	// Waiting are members' changes that passed and stay off the branch until the
-	// problem's owner has looked at them, where the problem has holdMembers. Changes
+	// Waiting are changes that passed and stay off the branch until the problem's
+	// owner has looked at them: members' ones where the problem has holdMembers, and
+	// any that an agent has shown to let something through. Changes
 	// doesn't have them. CanAdmit says that whoever asks is that owner, signed in as
 	// themselves.
 	Waiting  []Change `json:"waiting,omitempty"`
@@ -234,8 +235,8 @@ type Change struct {
 	Base     string    `json:"base,omitempty"`
 	PassedAt time.Time `json:"passedAt,omitzero"`
 	By       Maker     `json:"by"`
-	// Hold is whose work it is, while it waits for the owner's yes to go on the
-	// problem's branch, and Admitted that yes.
+	// Hold is whose work it is, or what it lets through, while it waits for the owner's
+	// yes to go on the problem's branch, and Admitted that yes.
 	Hold     *Hold     `json:"hold,omitempty"`
 	Admitted *Approved `json:"admitted,omitempty"`
 	// OnBranch says that it is on the problem's branch, so that the next
@@ -334,7 +335,7 @@ func (d *Desk) changes(ctx context.Context, as Client, c Caller, problemID strin
 		out.Commit, out.ReadAt, out.Releases = b.branch.Commit, b.branch.At, b.branch.Releases
 	}
 	owns := c.Agent == "" && p.owns(c.Person)
-	out.CanApprove, out.CanAdmit, out.CanAnswer = out.Releases && owns, p.holdMembers && owns, p.branch != "" && owns
+	out.CanApprove, out.CanAdmit, out.CanAnswer = out.Releases && owns, p.branch != "" && owns, p.branch != "" && owns
 	for _, ts := range p.unreleased(tasks) {
 		if ts.Hold != nil {
 			out.Waiting = append(out.Waiting, b.change(ts))

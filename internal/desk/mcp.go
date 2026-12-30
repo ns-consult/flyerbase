@@ -969,14 +969,14 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolAdmit,
-			Description: "Let changes of members that passed on the branch of a problem you own, as yourself, where the problem has them wait for that. Everybody's agents start from that branch and run what is there, so read each pull request first. desk_changes lists those that wait, under waiting: send the view that it gave. If there is something new to see on one of them, none goes. To say no, turn the change down with desk_reject instead, which also works after a yes."},
+			Description: "Let changes that wait on the branch of a problem you own, as yourself: those of members, where the problem has them wait for that, and those that an agent has shown to let something through (hold.fault says what, and its card has the test). Everybody's agents start from that branch and run what is there, so read each pull request first. desk_changes lists those that wait, under waiting: send the view that it gave. If there is something new to see on one of them, none goes. To say no, turn the change down with desk_reject instead, which also works after a yes."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in AdmitIn) (*mcp.CallToolResult, Admissions, error) {
 				p, err := s.principal(ctx, req)
 				if err != nil {
 					return nil, Admissions{}, err
 				}
 				if p.AuthType != event.AuthUser {
-					return nil, Admissions{}, fmt.Errorf("%w: letting a member's change on the branch is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
+					return nil, Admissions{}, fmt.Errorf("%w: letting a change on the branch is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 				}
 				out, err := s.Desk.Admit(ctx, s.as(req), p.ID, in.Problem, in.Changes)
 				return nil, out, err
