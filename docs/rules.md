@@ -188,6 +188,7 @@ yes: "public-files" allows it
 - `-owner-folders` names the top-level folders whose second part is the owner's uid,
   separated by commas, as the storage service's flag does. Without it, that is `users`.
 - A path that the Storage API refuses is an error, such as one with `..` in it.
+- `readObject` asks about the file itself, so `context.listing` is false.
 - If the data file describes the file itself, that description counts, and `-size` and
   `-type` are errors.
 

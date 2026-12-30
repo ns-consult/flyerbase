@@ -70,6 +70,12 @@ func (f *askedFile) addTo(req *rules.Request, owners []string) error {
 		props["owner"] = segs[1]
 	}
 	req.Resource.Properties, req.Resource.Parents = props, folder
+	if req.Action == "readObject" {
+		if req.Context == nil {
+			req.Context = map[string]any{}
+		}
+		req.Context["listing"] = false // the file itself is asked for, not its entry in a list
+	}
 	return nil
 }
 
