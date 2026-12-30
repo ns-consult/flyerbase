@@ -58,6 +58,12 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - `flyerbase providers` keeps one SAML or OIDC provider per customer in a Keycloak realm
   as a file says ([docs/auth-api.md](docs/auth-api.md#a-provider-for-each-customer)).
 
+### Fixed
+
+- With more than one replica that materializes, as in the chart, a composite or
+  single-field index on a database in use was never built, and Postgres couldn't clean up
+  old rows while the replicas ran. Both work now, without a step by hand.
+
 ### Not there yet
 
 - Manifests for the rollouts service and identity that don't name this project's hosts,
