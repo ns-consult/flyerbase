@@ -36,6 +36,9 @@ type Op struct {
 	// Token is request.auth.token, the caller's claims, for the values the
 	// rules need worked out (ranges and joins of claims).
 	Token map[string]any
+	// NoToken is set when request.auth.token cannot be read: a guest, or an
+	// agent acting for a user, who does not get the agent's claims.
+	NoToken bool
 	// After is the finished state of every document the request writes,
 	// by path (nil: deleted), for getAfter() and existsAfter(). A write's
 	// own document counts as Next when After leaves it out.
@@ -60,6 +63,39 @@ func (op Op) withDoubles() Op {
 				return nil, err
 			}
 			return rules.WithDoubles(doc, types(path)), nil
+		}
+	}
+	return op.cachedReads()
+}
+
+// cachedReads is op with each stored document read at most once.
+func (op Op) cachedReads() Op {
+	if op.Read == nil {
+		return op
+	}
+	type hit struct {
+		doc map[string]any
+		err error
+	}
+	docs := map[string]hit{}
+	read := op.Read
+	op.Read = func(path string) (map[string]any, error) {
+		if h, ok := docs[path]; ok {
+			return h.doc, h.err
+		}
+		doc, err := read(path)
+		docs[path] = hit{doc, err}
+		return doc, err
+	}
+	if types := op.ReadTypes; types != nil {
+		seen := map[string]map[string]string{}
+		op.ReadTypes = func(path string) map[string]string {
+			if t, ok := seen[path]; ok {
+				return t
+			}
+			t := types(path)
+			seen[path] = t
+			return t
 		}
 	}
 	return op
@@ -234,6 +270,9 @@ func (m *Manifest) lookupDocs(ti *TypeInfo, params map[string]any, op Op) looked
 		if !ok {
 			continue
 		}
+		if !l.After && !m.lookupDataNeeded(ti, name) {
+			continue
+		}
 		if l.After {
 			if doc, ok := m.afterDoc(path, op); ok && doc != nil {
 				out[name] = doc
@@ -326,19 +365,21 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) (map[stri
 			}
 			continue
 		}
-		segs := make([]string, 0, len(l.Path))
-		for _, p := range l.Path {
-			s, _ := part(p, params, op, nil)
-			if s == "" || strings.Contains(s, "/") {
-				segs = nil
-				break
+		state, segs := lookupSegs(l, params, op)
+		switch state {
+		case lookupError:
+			continue
+		case lookupNone:
+			// Present, but not a document name: there is no such document.
+			out[name] = lookupNoneID
+		default:
+			id := strings.Join(segs[1:], "/")
+			// The document being created doesn't exist yet. Its resource is
+			// in the request, so a lookup of it would find it: name none.
+			if op.Old == nil && strings.Join(segs, "/") == strings.Trim(op.Path, "/") {
+				id = lookupNoneID
 			}
-			segs = append(segs, s)
-		}
-		// The document being created doesn't exist yet. Its resource is in
-		// the request, so a lookup of it would find it: leave it out.
-		if len(segs) == len(l.Path) && (op.Old != nil || strings.Join(segs, "/") != strings.Trim(op.Path, "/")) {
-			out[name] = strings.Join(segs[1:], "/")
+			out[name] = id
 		}
 	}
 	return out, after
@@ -378,18 +419,203 @@ func (m *Manifest) lookupCounts(looks, params map[string]any, op Op) map[string]
 	return out
 }
 
+// lookupNoneID is the entity id of a lookup whose path is there but names
+// no document: a value that can't be a document id, or the document that a
+// create is making. It is not loaded, so exists() is false.
+const lookupNoneID = "\x00"
+
+const (
+	lookupOK = iota
+	lookupNone
+	lookupError
+)
+
 // lookupPath is the path of a lookup's document, false when a part of it
 // is missing or not a single segment.
 func lookupPath(l *LookupInfo, params map[string]any, op Op) (string, bool) {
-	segs := make([]string, 0, len(l.Path))
-	for _, p := range l.Path {
-		s, _ := part(p, params, op, nil)
-		if s == "" || strings.Contains(s, "/") {
-			return "", false
-		}
-		segs = append(segs, s)
+	state, segs := lookupSegs(l, params, op)
+	if state != lookupOK {
+		return "", false
 	}
 	return strings.Join(segs, "/"), true
+}
+
+// lookupSegs works out a lookup path. A missing part is an error. A part
+// that is there but can't be a document name means there is no document.
+// A missing part wins over an invalid one.
+func lookupSegs(l *LookupInfo, params map[string]any, op Op) (int, []string) {
+	segs := make([]string, 0, len(l.Path))
+	none := false
+	for _, p := range l.Path {
+		s, present := lookupValue(p, params, op)
+		if !present {
+			return lookupError, nil
+		}
+		name, ok := s.(string)
+		if !ok || !docName(name) {
+			none = true
+			continue
+		}
+		segs = append(segs, name)
+	}
+	if none {
+		return lookupNone, nil
+	}
+	return lookupOK, segs
+}
+
+func docName(s string) bool {
+	return s != "" && !strings.Contains(s, "/")
+}
+
+// lookupValue is the value of one path part, false when it is missing or
+// the parent map is not there.
+func lookupValue(p LookupPart, params map[string]any, op Op) (any, bool) {
+	switch {
+	case p.Lit != "":
+		return p.Lit, true
+	case p.Param != "":
+		v, ok := params[p.Param]
+		return v, ok
+	case p.Auth == "uid":
+		if op.UID == "" {
+			return nil, false
+		}
+		return op.UID, true
+	}
+	var v any
+	var ok bool
+	switch {
+	case p.Auth == "token" || p.Claim != "":
+		if op.NoToken || op.UID == "" {
+			return nil, false
+		}
+		tok := op.Token
+		if tok == nil {
+			tok = map[string]any{}
+		}
+		if p.Auth == "token" {
+			v, ok = tok, true
+		} else {
+			v, ok = tok[p.Claim]
+		}
+	case p.Doc == "resource":
+		if op.Old == nil {
+			return nil, false
+		}
+		if p.Field == "" {
+			v, ok = op.Old, true
+		} else {
+			v, ok = op.Old[p.Field]
+		}
+	case p.Doc == "request":
+		if op.Next == nil {
+			return nil, false
+		}
+		if p.Field == "" {
+			v, ok = op.Next, true
+		} else {
+			v, ok = op.Next[p.Field]
+		}
+	default:
+		s, got := part(p, params, op, nil)
+		return s, got
+	}
+	if !ok {
+		return nil, false
+	}
+	for _, k := range p.Sub {
+		m, isMap := v.(map[string]any)
+		if !isMap {
+			return nil, false
+		}
+		v, ok = m[k]
+		if !ok {
+			return nil, false
+		}
+	}
+	if p.Get != "" {
+		m, isMap := v.(map[string]any)
+		if !isMap {
+			return nil, false
+		}
+		if got, has := m[p.Get]; has {
+			return got, true
+		}
+		if p.Default != nil {
+			return *p.Default, true
+		}
+		return nil, false
+	}
+	return v, true
+}
+
+// lookupDataNeeded reports whether values or counts of this type read the
+// looked-up document itself, so that it must be read here as well as loaded.
+func (m *Manifest) lookupDataNeeded(ti *TypeInfo, name string) bool {
+	for i := range m.Lookups {
+		if m.Lookups[i].Name == name && m.Lookups[i].counted() {
+			return true
+		}
+	}
+	for _, vn := range ti.Values {
+		for i := range m.Values {
+			if m.Values[i].Name == vn && valueReadsLookup(&m.Values[i], name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func valueReadsLookup(vi *ValueInfo, name string) bool {
+	for _, p := range vi.Parts {
+		if p.Lookup == name {
+			return true
+		}
+	}
+	if calcReadsLookup(vi.Calc, name) {
+		return true
+	}
+	for i := range vi.Sides {
+		if operandReadsLookup(&vi.Sides[i], name) {
+			return true
+		}
+	}
+	return false
+}
+
+func operandReadsLookup(o *Operand, name string) bool {
+	if o == nil {
+		return false
+	}
+	if o.Part != nil && o.Part.Lookup == name {
+		return true
+	}
+	if o.Default != nil && operandReadsLookup(o.Default, name) {
+		return true
+	}
+	if calcReadsLookup(o.Calc, name) {
+		return true
+	}
+	for i := range o.Items {
+		if operandReadsLookup(&o.Items[i], name) {
+			return true
+		}
+	}
+	return false
+}
+
+func calcReadsLookup(steps []CalcStep, name string) bool {
+	for _, s := range steps {
+		if s.Part != nil && s.Part.Lookup == name {
+			return true
+		}
+		if calcReadsLookup(s.Default, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // afterState is {exists, data} of the document at path once the
@@ -438,6 +664,9 @@ func part(p LookupPart, params map[string]any, op Op, looks map[string]map[strin
 		}
 		return op.UID, true
 	case p.Claim != "":
+		if op.Token == nil {
+			return "", false
+		}
 		v = op.Token[p.Claim]
 	case p.Field != "" && p.Doc == "resource":
 		v = op.Old[p.Field]
@@ -621,6 +850,9 @@ func present(p LookupPart, op Op) (any, bool) {
 	var name string
 	switch {
 	case p.Claim != "":
+		if op.Token == nil {
+			return nil, false
+		}
 		m, name = op.Token, p.Claim
 	case p.Field != "" && p.Doc == "resource":
 		m, name = op.Old, p.Field

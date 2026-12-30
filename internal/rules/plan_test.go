@@ -195,7 +195,7 @@ action list appliesTo { principal: [User], resource: [Post], context: { "now": d
 					t.Errorf("the plan for %s is %s, want %s: %+v", who, p.Outcome, want, p)
 				}
 			}
-			p, err := c.Plan(t.Context(), PlanRequest{Subject: Ref{Type: "User", ID: "ann"}, Action: "list", ResourceType: "Post", Unknown: []Unknown{{Name: "lookups.r0"}}})
+			p, err := c.Plan(t.Context(), PlanRequest{Subject: Ref{Type: "User", ID: "ann"}, Action: "list", ResourceType: "Post", Unknown: []string{"lookups.r0"}})
 			if err != nil {
 				t.Fatal(err)
 			}

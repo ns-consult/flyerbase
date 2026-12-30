@@ -736,10 +736,12 @@ type val struct {
 	joined    bool
 	joinParts []LookupPart
 
-	look   *lookup
-	parts  []LookupPart
-	ns     string
-	durLit string
+	look  *lookup
+	parts []LookupPart
+	// pathPart is a map.get() that can stand in a get() or exists() path.
+	pathPart *LookupPart
+	ns       string
+	durLit   string
 	// keySet marks a keys() result: keys are unique and sorted, so set
 	// equality is list equality.
 	keySet bool
@@ -1541,7 +1543,15 @@ func (t *translator) compareValue(x, y *val, op string) *val {
 		case x.k == kReqResource || x.docRoot == "next":
 			present = "resource has __next__"
 		case x.k == kGet:
-			present, guards = t.exists(x.look), x.guards
+			if x.look.After {
+				present, guards = t.exists(x.look), x.guards
+			} else {
+				ready, found := t.existsParts(x.look)
+				if op == "==" {
+					return boolPair(and(ready, "!("+found+")"), and(ready, found))
+				}
+				return boolPair(and(ready, found), and(ready, "!("+found+")"))
+			}
 		case x.k == kExpr && x.presence != "":
 			present, guards = x.presence, x.parentGuards
 		case x.k == kExpr && len(x.guards) > 0:
@@ -1969,14 +1979,54 @@ func (t *translator) path(p *PathLit, en *env) *val {
 		case v.authUID:
 			out = append(out, LookupPart{Auth: "uid"})
 			guards = appendGuards(guards, v.guards...)
-		case v.docField != nil:
-			out = append(out, *v.docField)
+		case v.pathPart != nil:
+			out = append(out, *v.pathPart)
 			guards = appendGuards(guards, v.guards...)
+		case v.lookField != nil:
+			fail("path segment %s is not a wildcard, request.auth.uid, a claim, a document field or a string", v.describe())
 		default:
-			fail("path segment %s is not a wildcard, request.auth.uid, a document field or a string", v.describe())
+			if p, ok := fieldPart(v); ok && p.Lookup == "" {
+				out = append(out, p)
+				guards = appendGuards(guards, v.guards...)
+				break
+			}
+			fail("path segment %s is not a wildcard, request.auth.uid, a claim, a document field or a string", v.describe())
 		}
 	}
 	return &val{k: kPath, parts: out, guards: guards}
+}
+
+// mapGetPath is map.get('key', 'default') as a path segment, when the map is
+// the claims, a nested claim, the document, or a nested document map.
+func mapGetPath(recv *val, key, def string) (*LookupPart, bool) {
+	if recv == nil || recv.lookField != nil || recv.docRoot == "lookup" {
+		return nil, false
+	}
+	d := def
+	p := LookupPart{Get: key, Default: &d}
+	switch {
+	case recv.cedar == "principal.token":
+		p.Auth = "token"
+		return &p, true
+	case recv.deep != nil && recv.deep.Lookup == "":
+		p = *recv.deep
+		p.Sub = append([]string{}, recv.deep.Sub...)
+		p.Get, p.Default = key, &d
+		return &p, true
+	case recv.claim != "":
+		p.Claim = recv.claim
+		return &p, true
+	case recv.docField != nil:
+		p.Field, p.Doc = recv.docField.Field, recv.docField.Doc
+		return &p, true
+	case recv.docRoot == "resource":
+		p.Doc = "resource"
+		return &p, true
+	case recv.docRoot == "next":
+		p.Doc = "request"
+		return &p, true
+	}
+	return nil, false
 }
 
 func (t *translator) lookupFor(parts []LookupPart, after bool) *lookup {
@@ -1988,7 +2038,8 @@ func (t *translator) lookupFor(parts []LookupPart, after bool) *lookup {
 		key.WriteString("after:")
 	}
 	for _, p := range parts {
-		fmt.Fprintf(&key, "%s|%s|%s|%s|%s/", p.Lit, p.Param, p.Auth, p.Field, p.Doc)
+		key.WriteString(p.key())
+		key.WriteByte('/')
 	}
 	if l, ok := t.lookups[key.String()]; ok {
 		t.cur.lookups[l.Name] = true
@@ -2041,9 +2092,29 @@ func (t *translator) exists(l *lookup) string {
 	if l.After {
 		return and("context has after", "context.after has "+l.Name, "context.after."+l.Name+".exists")
 	}
+	ready, found := t.existsParts(l)
+	return and(ready, found)
+}
+
+// existsParts is whether the lookup was worked out, and whether that
+// document is there. A missing claim or field leaves the lookup out, so
+// both exists() and !exists() are a no.
+func (t *translator) existsParts(l *lookup) (ready, found string) {
 	c := "context.lookups." + l.Name
 	coll := l.Type.Tmpl[0].Lit
-	return and("context has lookups", "context.lookups has "+l.Name, c+" in Collection::"+cedarString(coll))
+	return and("context has lookups", "context.lookups has "+l.Name), c + " in Collection::" + cedarString(coll)
+}
+
+// existsVal is exists() with a negated form that stays a no when the path
+// could not be worked out.
+func (t *translator) existsVal(l *lookup, guards []string) *val {
+	if l.After {
+		return expr(paren(t.exists(l)), tBool(), guards)
+	}
+	ready, found := t.existsParts(l)
+	v := expr(paren(and(ready, found)), tBool(), guards)
+	v.neg = and(ready, "!("+found+")")
+	return v
 }
 
 var durUnits = map[string]string{"w": "", "d": "d", "h": "h", "m": "m", "s": "s", "ms": "ms"}
@@ -2069,9 +2140,17 @@ func (t *translator) call(c *Call, en *env) *val {
 				if p.k != kPath {
 					fail("%s of a computed path", id.Name)
 				}
-				l := t.lookupFor(p.parts, strings.HasSuffix(id.Name, "After"))
+				after := strings.HasSuffix(id.Name, "After")
+				if after {
+					for _, part := range p.parts {
+						if part.afterUnsupported() {
+							fail("%s with a claim, a nested field or map.get() in the path is not translated", id.Name)
+						}
+					}
+				}
+				l := t.lookupFor(p.parts, after)
 				if strings.HasPrefix(id.Name, "exists") {
-					return expr(paren(t.exists(l)), tBool(), p.guards)
+					return t.existsVal(l, p.guards)
 				}
 				return &val{k: kGet, look: l, guards: p.guards}
 			case "int":
@@ -2227,6 +2306,11 @@ func (t *translator) call(c *Call, en *env) *val {
 			}
 			if fo != nil && do != nil && fo.Kind == "part" {
 				v.operand = &Operand{Kind: "part", Part: fo.Part, Default: do}
+			}
+			if d.str != nil {
+				if p, ok := mapGetPath(recv, *args[0].str, *d.str); ok {
+					v.pathPart = p
+				}
 			}
 			return v
 		}

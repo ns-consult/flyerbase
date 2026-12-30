@@ -26,9 +26,9 @@ type PlanRequest struct {
 	// of, such as Collection::"posts" for a query on that collection. With
 	// them, `resource in X` scopes are decided now instead of left residual.
 	Parents []Ref `json:"parents,omitempty"`
-	// Unknown are the values that Context would have if the document were
-	// known.
-	Unknown []Unknown `json:"unknown,omitempty"`
+	// Unknown names context entries, such as "lookups.r0", whose value
+	// depends on the resource. A policy that reads one stays residual.
+	Unknown []string `json:"unknown,omitempty"`
 	// Fitted says that the rules see no field whose value has another type
 	// than the schema's, as an imported ruleset wants it. Else such a
 	// document is an error.
@@ -95,7 +95,8 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 	for k, v := range r.Context {
 		ctxMap[k] = v
 	}
-	for _, u := range r.Unknown {
+	unknowns := unknownValues(r)
+	for _, u := range unknowns {
 		// A policy asks for the part before it asks for what is in it.
 		if part, _, ok := strings.Cut(u.Name, "."); ok && ctxMap[part] == nil {
 			ctxMap[part] = map[string]any{}
@@ -128,7 +129,7 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 	if def, ok := rs.Schema.Entities[types.EntityType(r.ResourceType)]; ok {
 		shape = def.Shape
 	}
-	doc := shapeOf(shape, r.Unknown, r.Fitted)
+	doc := shapeOf(shape, unknowns, r.Fitted)
 	unconditionalPermit, unconditionalForbid := false, false
 	for id, pol := range rs.Policies.All() {
 		residual, keep := eval.PartialPolicy(env, doc.withUnknowns((*xast.Policy)(pol.AST())))
@@ -326,6 +327,23 @@ func boolOf(n xast.IsNode) (bool, bool) {
 		}
 	}
 	return false, false
+}
+
+// unknownValues is r.Unknown as the planner's values. A name is enough,
+// and a field path for a stored value can sit in Context.
+func unknownValues(r PlanRequest) []Unknown {
+	fields, _ := r.Context["unknownFields"].(map[string]any)
+	out := make([]Unknown, 0, len(r.Unknown))
+	for _, name := range r.Unknown {
+		u := Unknown{Name: name}
+		if fields != nil {
+			if f, ok := fields[name].(string); ok {
+				u.Field = f
+			}
+		}
+		out = append(out, u)
+	}
+	return out
 }
 
 func isResourceVar(n xast.IsNode) bool {

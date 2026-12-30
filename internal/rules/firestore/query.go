@@ -71,7 +71,7 @@ func (m *Manifest) planRequest(ti *TypeInfo, params map[string]any, unbound map[
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
 	r := rules.PlanRequest{Action: "list", ResourceType: ti.Name, Context: ctx, Fitted: true}
 	unknown := func(name, why string) {
-		r.Unknown = append(r.Unknown, rules.Unknown{Name: name, Why: why})
+		r.Unknown = append(r.Unknown, name)
 	}
 	for name := range unbound {
 		unknown("params."+name, "it reads the document's id")
@@ -103,19 +103,25 @@ func (m *Manifest) planRequest(ti *TypeInfo, params map[string]any, unbound map[
 		}
 		delete(vals, vi.Name)
 		if p := vi.Parts; vi.Kind == "json" && len(p) == 1 && p[0].Doc == "resource" && p[0].Field != "" {
-			r.Unknown = append(r.Unknown, rules.Unknown{Name: "values." + vi.Name,
-				Field: rules.FieldPath(append([]string{p[0].Field}, p[0].Sub...)...)})
+			name := "values." + vi.Name
+			r.Unknown = append(r.Unknown, name)
+			fields, _ := ctx["unknownFields"].(map[string]any)
+			if fields == nil {
+				fields = map[string]any{}
+				ctx["unknownFields"] = fields
+			}
+			fields[name] = rules.FieldPath(append([]string{p[0].Field}, p[0].Sub...)...)
 			continue
 		}
 		unknown("values."+vi.Name, "it works something out from the document")
 	}
 	for name, part := range map[string]map[string]any{"lookups": looks, "counts": counted, "after": after, "values": vals} {
 		// The rules ask for the part before they ask for what is in it.
-		if len(part) > 0 || slices.ContainsFunc(r.Unknown, func(u rules.Unknown) bool { return strings.HasPrefix(u.Name, name+".") }) {
+		if len(part) > 0 || slices.ContainsFunc(r.Unknown, func(u string) bool { return strings.HasPrefix(u, name+".") }) {
 			ctx[name] = part
 		}
 	}
-	slices.SortFunc(r.Unknown, func(a, b rules.Unknown) int { return strings.Compare(a.Name, b.Name) })
+	slices.Sort(r.Unknown)
 	return r
 }
 
@@ -123,6 +129,46 @@ func (m *Manifest) planRequest(ti *TypeInfo, params map[string]any, unbound map[
 // look up.
 func IsLookup(name string) bool {
 	return strings.HasPrefix(name, "lookups.") || strings.HasPrefix(name, "counts.") || strings.HasPrefix(name, "after.")
+}
+
+// UnknownLookups are the lookups of resourceType whose path follows from the
+// document, so a list plan cannot decide them up front.
+func (m *Manifest) UnknownLookups(resourceType string, ctx map[string]any) []string {
+	var ti *TypeInfo
+	for i := range m.Types {
+		if m.Types[i].Name == resourceType {
+			ti = &m.Types[i]
+			break
+		}
+	}
+	if ti == nil {
+		return nil
+	}
+	params, _ := ctx["params"].(map[string]any)
+	unbound := map[string]bool{}
+	for k, v := range params {
+		if s, _ := v.(string); strings.Contains(s, "\x00") {
+			unbound[k] = true
+		}
+	}
+	d := fromDocument{unbound: unbound, lookups: map[string]bool{}}
+	var out []string
+	for i := range m.Lookups {
+		l := &m.Lookups[i]
+		if !slices.Contains(ti.Lookups, l.Name) || !slices.ContainsFunc(l.Path, d.part) {
+			continue
+		}
+		d.lookups[l.Name] = true
+		if l.After {
+			out = append(out, "after."+l.Name)
+			continue
+		}
+		out = append(out, "lookups."+l.Name)
+		if l.counted() {
+			out = append(out, "counts."+l.Name)
+		}
+	}
+	return out
 }
 
 // fromDocument tells what follows from a document that isn't known.
