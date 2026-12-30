@@ -28,8 +28,11 @@ func (t *translator) mapGet(recv *val, args []*val) *val {
 	if !need {
 		return nil
 	}
-	if !keyOK {
-		fail("map.get() with a computed key")
+	if recv.dyn != nil || !keyOK {
+		// A key known at request time is look-up-somebodys-role's, including
+		// roles.get(request.auth.uid, ''). A list of names with such a key
+		// stays untranslated later.
+		return nil
 	}
 	if recv.k != kExpr && !got(recv) {
 		fail("get() of %s", recv.describe())
