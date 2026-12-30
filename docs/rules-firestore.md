@@ -80,11 +80,13 @@ new ruleset.
 **Import again if your rules look a document up at a path with a claim, a nested
 claim such as `request.auth.token.job.id`, a nested map field of the document, or
 `get('key', 'default')` on the claims or a document map.** A part of the path that
-isn't there is an error, so the rule says no, also with `!exists()`. A part that is
-there but can't be a document's name, such as a number, `null`, an empty text or a
-text with a `/`, names no document: `exists()` is false, `!exists()` is true, and a
-rule that reads a field of `get()` says no. A `/` never leads to a document further
-down. Several rules that ask for the same document read it once for each request.
+isn't there is an error, so the rule says no, also with `!exists()`. A list, a map
+or bytes is an error in the same way. An empty text, `.`, `..` or a text with a
+`/` names no document: `exists()` is false, `!exists()` is true, and a rule that
+reads a field of `get()` says no. A `/` never leads to a document further down.
+Firestore writes a number, `null`, `true` and `false` out as a name, so `42` is
+the document `42`. Several rules that ask for the same document read it once for
+each request.
 
 **Import again if you use a leading recursive wildcard such as
 `match /{path=**}/items/{item}`.** Previously, importing such a rule

@@ -2,7 +2,6 @@ package rules
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -27,54 +26,13 @@ type PlanRequest struct {
 	// of, such as Collection::"posts" for a query on that collection. With
 	// them, `resource in X` scopes are decided now instead of left residual.
 	Parents []Ref `json:"parents,omitempty"`
-	// Unknown names context entries, such as "lookups.r0", whose value
-	// depends on the resource. A policy that reads one stays residual.
-	Unknown []string `json:"unknown,omitempty"`
+	// Unknown are the values that Context would have if the document were
+	// known.
+	Unknown []Unknown `json:"unknown,omitempty"`
 	// Fitted says that the rules see no field whose value has another type
 	// than the schema's, as an imported ruleset wants it. Else such a
 	// document is an error.
 	Fitted bool `json:"fitted,omitempty"`
-}
-
-// UnmarshalJSON takes unknown as names or as the values the planner used
-// before, so a caller that still sends {"name":"lookups.r0"} is understood.
-func (r *PlanRequest) UnmarshalJSON(b []byte) error {
-	type plain PlanRequest
-	var raw struct {
-		plain
-		Unknown json.RawMessage `json:"unknown,omitempty"`
-	}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return err
-	}
-	*r = PlanRequest(raw.plain)
-	if len(raw.Unknown) == 0 || string(raw.Unknown) == "null" {
-		return nil
-	}
-	var names []string
-	if err := json.Unmarshal(raw.Unknown, &names); err == nil {
-		r.Unknown = names
-		return nil
-	}
-	var vals []Unknown
-	if err := json.Unmarshal(raw.Unknown, &vals); err != nil {
-		return err
-	}
-	r.Unknown = make([]string, len(vals))
-	fields := map[string]any{}
-	for i, u := range vals {
-		r.Unknown[i] = u.Name
-		if u.Field != "" {
-			fields[u.Name] = u.Field
-		}
-	}
-	if len(fields) > 0 {
-		if r.Context == nil {
-			r.Context = map[string]any{}
-		}
-		r.Context["unknownFields"] = fields
-	}
-	return nil
 }
 
 // PlanOutcome is the overall answer of a plan.
@@ -137,8 +95,7 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 	for k, v := range r.Context {
 		ctxMap[k] = v
 	}
-	unknowns := unknownValues(r)
-	for _, u := range unknowns {
+	for _, u := range r.Unknown {
 		// A policy asks for the part before it asks for what is in it.
 		if part, _, ok := strings.Cut(u.Name, "."); ok && ctxMap[part] == nil {
 			ctxMap[part] = map[string]any{}
@@ -171,7 +128,7 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 	if def, ok := rs.Schema.Entities[types.EntityType(r.ResourceType)]; ok {
 		shape = def.Shape
 	}
-	doc := shapeOf(shape, unknowns, r.Fitted)
+	doc := shapeOf(shape, r.Unknown, r.Fitted)
 	unconditionalPermit, unconditionalForbid := false, false
 	for id, pol := range rs.Policies.All() {
 		residual, keep := eval.PartialPolicy(env, doc.withUnknowns((*xast.Policy)(pol.AST())))
@@ -369,23 +326,6 @@ func boolOf(n xast.IsNode) (bool, bool) {
 		}
 	}
 	return false, false
-}
-
-// unknownValues is r.Unknown as the planner's values. A name is enough,
-// and a field path for a stored value can sit in Context.
-func unknownValues(r PlanRequest) []Unknown {
-	fields, _ := r.Context["unknownFields"].(map[string]any)
-	out := make([]Unknown, 0, len(r.Unknown))
-	for _, name := range r.Unknown {
-		u := Unknown{Name: name}
-		if fields != nil {
-			if f, ok := fields[name].(string); ok {
-				u.Field = f
-			}
-		}
-		out = append(out, u)
-	}
-	return out
 }
 
 func isResourceVar(n xast.IsNode) bool {

@@ -225,7 +225,7 @@ func planned(ctx context.Context, pl Planner, req rules.PlanRequest, coll string
 		return out, err
 	}
 	missing := req
-	missing.Unknown = slices.DeleteFunc(slices.Clone(req.Unknown), firestore.IsLookup)
+	missing.Unknown = slices.DeleteFunc(slices.Clone(req.Unknown), func(u rules.Unknown) bool { return firestore.IsLookup(u.Name) })
 	if len(missing.Unknown) == len(req.Unknown) {
 		return out, err
 	}

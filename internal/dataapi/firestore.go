@@ -141,14 +141,6 @@ func (a *API) firestorePlan(ctx context.Context, p Principal, top, coll string, 
 	return req, false, nil
 }
 
-// unknownLookups are the list-plan lookups that follow from the document.
-func (a *API) unknownLookups(ctx context.Context, typ string, fctx map[string]any) []string {
-	if a.Firestore == nil {
-		return nil
-	}
-	return a.Firestore.UnknownLookups(typ, fctx)
-}
-
 type checkedKey struct{}
 
 // withEachChecked says that each document that a plan lets through is held

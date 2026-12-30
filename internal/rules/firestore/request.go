@@ -451,12 +451,15 @@ func lookupSegs(l *LookupInfo, params map[string]any, op Op) (int, []string) {
 		if !present {
 			return lookupError, nil
 		}
-		name, ok := s.(string)
-		if !ok || !docName(name) {
+		name, kind := pathName(s)
+		switch kind {
+		case lookupError:
+			return lookupError, nil
+		case lookupNone:
 			none = true
-			continue
+		default:
+			segs = append(segs, name)
 		}
-		segs = append(segs, name)
 	}
 	if none {
 		return lookupNone, nil
@@ -465,7 +468,45 @@ func lookupSegs(l *LookupInfo, params map[string]any, op Op) (int, []string) {
 }
 
 func docName(s string) bool {
-	return s != "" && !strings.Contains(s, "/")
+	return s != "" && s != "." && s != ".." && !strings.Contains(s, "/")
+}
+
+// pathName is the document name Firestore writes for a path part. A list, a
+// map or bytes is an error. A number, null, true or false is written out as
+// a name. An empty text, ".", ".." or a text with a "/" names no document.
+func pathName(v any) (string, int) {
+	switch x := v.(type) {
+	case string:
+		if !docName(x) {
+			return "", lookupNone
+		}
+		return x, lookupOK
+	case nil:
+		return "null", lookupOK
+	case bool:
+		if x {
+			return "true", lookupOK
+		}
+		return "false", lookupOK
+	case int:
+		return strconv.Itoa(x), lookupOK
+	case int64:
+		return strconv.FormatInt(x, 10), lookupOK
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return "", lookupError
+		}
+		if x == math.Trunc(x) {
+			return strconv.FormatInt(int64(x), 10), lookupOK
+		}
+		return strconv.FormatFloat(x, 'f', -1, 64), lookupOK
+	case json.Number:
+		return pathName(x.String())
+	case rules.Double:
+		return pathName(float64(x))
+	default:
+		return "", lookupError
+	}
 }
 
 // lookupValue is the value of one path part, false when it is missing or
@@ -540,6 +581,9 @@ func lookupValue(p LookupPart, params map[string]any, op Op) (any, bool) {
 			return nil, false
 		}
 		if got, has := m[p.Get]; has {
+			if partIsBytes(p, op, true) {
+				return nil, false
+			}
 			return got, true
 		}
 		if p.Default != nil {
@@ -547,7 +591,39 @@ func lookupValue(p LookupPart, params map[string]any, op Op) (any, bool) {
 		}
 		return nil, false
 	}
+	if partIsBytes(p, op, false) {
+		return nil, false
+	}
 	return v, true
+}
+
+// partIsBytes reports whether a document field used as a path part is bytes.
+// Claims have no type map. The key is the field path, such as "meta.t".
+func partIsBytes(p LookupPart, op Op, getKey bool) bool {
+	var types map[string]string
+	switch p.Doc {
+	case "resource":
+		types = op.OldTypes
+	case "request":
+		types = op.NextTypes
+	default:
+		return false
+	}
+	if len(types) == 0 {
+		return false
+	}
+	var segs []string
+	if p.Field != "" {
+		segs = append(segs, p.Field)
+	}
+	segs = append(segs, p.Sub...)
+	if getKey {
+		segs = append(segs, p.Get)
+	}
+	if len(segs) == 0 {
+		return false
+	}
+	return types[strings.Join(segs, ".")] == "bytes"
 }
 
 // lookupDataNeeded reports whether values or counts of this type read the
@@ -574,7 +650,33 @@ func valueReadsLookup(vi *ValueInfo, name string) bool {
 			return true
 		}
 	}
-	return calcReadsLookup(vi.Calc, name)
+	if calcReadsLookup(vi.Calc, name) {
+		return true
+	}
+	for i := range vi.Sides {
+		if operandReadsLookup(&vi.Sides[i], name) {
+			return true
+		}
+	}
+	return false
+}
+
+func operandReadsLookup(o *Operand, name string) bool {
+	if o == nil {
+		return false
+	}
+	if o.Part != nil && o.Part.Lookup == name {
+		return true
+	}
+	if operandReadsLookup(o.Default, name) || calcReadsLookup(o.Calc, name) {
+		return true
+	}
+	for i := range o.Items {
+		if operandReadsLookup(&o.Items[i], name) {
+			return true
+		}
+	}
+	return false
 }
 
 func calcReadsLookup(steps []CalcStep, name string) bool {
