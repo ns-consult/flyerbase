@@ -115,7 +115,7 @@ func TestMCPToolList(t *testing.T) {
 	for _, tl := range list.Tools {
 		got[tl.Name] = tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 	}
-	want := map[string]bool{"desk_problems": true, "desk_brief": true, "desk_next": false, "desk_heartbeat": false, "desk_handin": false, "desk_release": false,
+	want := map[string]bool{"desk_problems": true, "desk_brief": true, "desk_next": false, "desk_heartbeat": false, "desk_handin": false, "desk_release": false, "desk_take_back": false,
 		"desk_locks": true, "desk_card": true, "desk_diff": true, "desk_history": true, "desk_review_next": true, "desk_attack": false, "desk_status": true, "desk_changes": true, "desk_summary": false, "desk_publish": false, "desk_add": false,
 		"desk_write_next": false, "desk_work_next": false, "desk_say": false, "desk_read_next": true, "desk_read": false,
 		"desk_judge_next": true, "desk_judge": false, "desk_split": false, "desk_ideas": true, "desk_idea_draft": false}

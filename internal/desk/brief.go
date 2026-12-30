@@ -355,6 +355,7 @@ func (b Brief) text() string {
 		{"Turned down in review, though each passed every check:\n", func(r TurnedDown) bool { return r.By != "" }},
 		{"Turned down by two agents, with a test that it fails and that you have to pass, though it had passed every check before:\n",
 			func(r TurnedDown) bool { return r.Opinion != "" }},
+		{"Taken back by whoever made it, though it had passed every check:\n", func(r TurnedDown) bool { return r.TakenBack }},
 		{"Merged after passing every check, and then reverted:\n", func(r TurnedDown) bool { return r.Commit != "" }},
 	} {
 		head := k.head
