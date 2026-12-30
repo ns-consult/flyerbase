@@ -42,6 +42,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([docs/scaling.md](docs/scaling.md#transactions-on-one-document)).
 - An environment on your own domains over HTTPS, set up from the chart's values
   ([docs/edge.md](docs/edge.md#your-own-domains)).
+- `timeout` of a `Function`: up to 10 minutes for an event or a request
+  ([docs/functions.md](docs/functions.md#timeouts)).
 
 ### Not there yet
 
