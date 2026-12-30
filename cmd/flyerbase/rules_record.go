@@ -231,7 +231,7 @@ func (e *firestoreEmulator) ask(ctx context.Context, c firestoreCase) (recordedA
 	} else {
 		writes := make([]any, len(c.Writes))
 		for i, w := range c.Writes {
-			writes[i] = e.write(w.Op, w.Path, w.Data)
+			writes[i] = e.write(w.Op, w.Path, w.Data, w.ServerTimestamps)
 		}
 		r, err = e.commit(ctx, token, writes)
 	}
@@ -254,16 +254,23 @@ func (e *firestoreEmulator) commit(ctx context.Context, token string, writes []a
 }
 
 // write is a case's write as Firestore's REST API has it.
-func (e *firestoreEmulator) write(op, path string, data map[string]any) map[string]any {
+func (e *firestoreEmulator) write(op, path string, data map[string]any, times []string) map[string]any {
 	if op == "delete" {
 		return map[string]any{"delete": e.name(path)}
 	}
 	w := map[string]any{"update": e.document(path, data)}
+	var transforms []any
+	for _, name := range times {
+		transforms = append(transforms, map[string]any{"fieldPath": quotedField(name), "setToServerValue": "REQUEST_TIME"})
+	}
+	if len(transforms) > 0 {
+		w["updateTransforms"] = transforms
+	}
 	switch op {
 	case "create":
 		w["currentDocument"] = map[string]any{"exists": false}
 	case "update":
-		var fields []string
+		fields := []string{}
 		for _, name := range slices.Sorted(maps.Keys(data)) {
 			fields = append(fields, quotedField(name))
 		}

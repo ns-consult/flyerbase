@@ -200,6 +200,13 @@ any rules. It drops fields whose values don't fit the
 schema, so a rule that reads one fails closed, as a type error does in
 Firestore. `Manifest.List` does the same for a query on a collection.
 
+In a write, `request.time` is the time that the write's server timestamps get, to
+the millisecond, also if the rules service runs elsewhere with a clock of its own.
+So `request.resource.data.createdAt == request.time` lets only a
+`serverTimestamp()` through. All writes of a batch or a transaction have one time.
+The Data API sends it to the rules service, so update both. In a read it is the
+time of the request.
+
 A claim (`request.auth.token.x`) of another form than the rules expect, also one
 inside another claim, touches only the expressions that read it. The rest of the
 rules decide as usual:
@@ -304,6 +311,10 @@ to it (here on several lines, to read it more easily):
   batch, so one that is refused refuses them all, and `get()` and `exists()` find
   what was there before it.
 - A whole number is an integer, and one with a point or an exponent a double.
+- A write can name fields that get the server's time, as `serverTimestamp()` gives
+  it: `{"create": "posts/p1", "data": {"title": "Hi"}, "serverTimestamps": ["createdAt"]}`.
+  They are whole names of top-level fields that aren't in `data`, and a `delete` has
+  none. The time is that of the answer, `at`, which is `request.time` too.
 
 Firestore's own answers come from its emulator, which runs on your machine
 (`firebase emulators:start --only firestore`):
