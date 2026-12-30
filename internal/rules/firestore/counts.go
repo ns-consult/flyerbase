@@ -2,6 +2,7 @@ package firestore
 
 import (
 	"encoding/base64"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -58,6 +59,25 @@ func sizeOfValue(v any) (int, bool) {
 		return len(v), true
 	}
 	return 0, false
+}
+
+// keysOfValue is the keys of a map, sorted, including those whose value is
+// null. It is false for anything that isn't a map.
+func keysOfValue(v any) ([]any, bool) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	names := make([]string, 0, len(m))
+	for k := range m {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	out := make([]any, len(names))
+	for i, k := range names {
+		out[i] = k
+	}
+	return out, true
 }
 
 // fieldTypes are a document's types by top-level field, and then by the path
