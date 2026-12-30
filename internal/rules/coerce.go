@@ -209,7 +209,14 @@ func entityFromLoaded(s *resolved.Schema, uid types.EntityUID, attrs map[string]
 		}
 		return types.Entity{}, fmt.Errorf("%w: unknown entity type %s", ErrBadInput, uid.Type)
 	}
-	rec, err := toRecordLoaded(def.Shape, attrs, refs)
+	convert := toRecord
+	if _, imported := def.Shape["__keys__"]; imported {
+		// Imported Firestore documents are stored without a schema. A field
+		// of another type than the rules expect is left out, so a rule that
+		// reads it fails closed instead of refusing the request.
+		convert = toRecordLoaded
+	}
+	rec, err := convert(def.Shape, attrs, refs)
 	if err != nil {
 		return types.Entity{}, fmt.Errorf("%w: %s: %w", ErrBadInput, uid, err)
 	}
