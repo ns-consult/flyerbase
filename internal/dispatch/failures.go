@@ -80,6 +80,8 @@ type Failure struct {
 	Resent time.Time
 
 	seq          uint64 // of its message
+	sourceStream string // where the event itself is, or was
+	sourceSeq    uint64
 	lastRequest  uint64 // the sequence of the newest request or mark, 0 for none
 	forgotten    bool   // somebody has let go of it, and it isn't deleted yet
 	lastAnswered uint64 // the request that At, Reason, Status and Attempts answer
@@ -131,6 +133,8 @@ func (f Failures) List(ctx context.Context, trigger string) ([]Failure, error) {
 		if len(tok) == 1 {
 			x := &Failure{ID: failureID(md.Sequence.Stream, md.Timestamp), Trigger: tok[0], seq: md.Sequence.Stream}
 			x.outcome(m.Headers(), md.Timestamp)
+			x.sourceStream = m.Headers().Get(headerSourceStream)
+			x.sourceSeq, _ = strconv.ParseUint(m.Headers().Get(headerSourceSequence), 10, 64)
 			bySeq[x.seq] = x
 			return
 		}

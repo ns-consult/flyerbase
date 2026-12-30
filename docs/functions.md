@@ -374,6 +374,42 @@ $ flyerbase functions status -fail-over 100     # an error if more than 100 even
   `dispatcher`, `waiting`, `oldestWaiting`, `working`, `retried`, `lastFinished`,
   `failed`, `timeLimit`, `attempts` and `atOnce`. A time that there isn't is left out.
 
+### How far one change got
+
+An order was paid and the mail never came. `flyerbase functions reached` takes the
+newest change of a document, or with `-version` another one of its
+[history](data-api.md#what-happened-to-a-document), and says how far each function is
+that listens to it:
+
+```console
+$ flyerbase functions reached orders/o1 -project demo -env dev
+orders/o1  version 4712  updated  2027-01-03T08:00:00Z
+fn-mail    failed    4713-9c1e  retries-exhausted  status 503  5 attempts
+fn-search  waiting
+fn-stock   finished
+```
+
+| Word | The function |
+| --- | --- |
+| `waiting` | hasn't been given the change yet |
+| `given` | has it, and may still be working on it. NATS only says up to where all is done, so this is also the word for a change that is done while an earlier one isn't |
+| `finished` | is done with it, or had nothing to do because its `events` or `fields` leave the change out |
+| `failed` | failed on it: the change is on the [list of failed events](#dead-letters), under this id |
+| `sent again` | failed on it, and it was sent once more |
+| `newer` | began to listen only after the change, so it never gets it |
+
+- Functions that listen to other documents, files, schedules or queues aren't in the
+  list. If none listens, it says so.
+- A document that was deleted or erased works too. One that the log doesn't have, or a
+  version of it, is an error.
+- `-database` and `-shards` say which log it is, as for `flyerbase data history`.
+- `-json` prints one object with `path`, `version`, `change` (`created`, `updated`,
+  `deleted` or `erased`), `time` and `functions`, each with `name` and `state`, and with
+  `id`, `reason`, `status` and `attempts` if it failed. A `status` of 0 means that the
+  function gave no answer.
+- It only reads. No event is taken, delayed or sent by it, and what is in the document is
+  never printed.
+
 ## Triggers
 
 Each trigger is a durable JetStream consumer on the commit log (or another
