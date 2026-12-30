@@ -69,6 +69,63 @@ written from that point on, at their latest version. Query its table directly
 to see what changed. It can never go live. Drop it when done. A new active generation replays events the
 stream no longer holds from the [log archive](archive.md).
 
+## A copy of an earlier time
+
+After a bad deploy or a mistaken bulk write, build a copy of the database as it was
+before, look at what is different, and copy documents back:
+
+```sh
+flyerbase projection copy -at 2026-12-30T09:00:00Z -from-archive
+# generation 3 is the copy: 9120 documents out of 48211 events, in 2.6s
+#   the last event in it is 48211, of 2026-12-30T08:59:58.120Z; the next one is 48212, of 2026-12-30T09:00:03.4Z
+
+flyerbase projection diff 3 posts            # changed, gone or new since then
+flyerbase projection copy-back 3 posts -dry-run
+FLYERBASE_TOKEN=$TOKEN flyerbase projection copy-back 3 posts -url https://data.example.com
+flyerbase projection drop 3
+```
+
+**What a copy is.** A generation of its own beside the live one, in the table
+`docs_g3`. The command builds it from the [archive](archive.md) and the log.
+Nothing about the live database, its projection or its consumers changes, except that
+Postgres has the work and needs the room for one more table. The copy doesn't follow the
+log and can never go live. For questions that `diff` doesn't answer, query the table with
+SQL (`WHERE NOT deleted`).
+
+**Where it is cut.** Before the first event in the log that is younger than the time. Events
+have the clocks of the pods that wrote them, so around the time itself a few
+milliseconds can go either way. The command prints the two events beside the cut. If it has to be exact,
+give the sequence of the last event instead, with `-at-seq` (on a database with one
+shard). An atomic batch that began in time is in the copy as a whole. On a sharded
+database (`-shards N`) each shard is cut by itself.
+
+**Copying back.** Paths are collections (`posts`), documents (`posts/p1`), and with
+`-below` all that is under them. Each document that is different is written through the
+Data API with your token. So the rules have to let you, triggers and listeners see ordinary
+writes, and `flyerbase data history` shows who did it. A document that somebody changes
+between the comparison and the write stays as it is and is reported, and the command
+ends with an error. What is new since the copy stays, unless you add `-delete-new`. Documents are written
+one by one: copying back isn't one atomic change.
+
+**How far back.**
+
+- With the archive on, to the first event that it holds. Nothing in Flyerbase deletes
+  archived events but an erasure. Without `-from-archive`, a log that was
+  [compacted](archive.md#compaction) is refused, since old versions are missing.
+- Without an archive, to the first event of the log. If documents were
+  erased, the log has gaps. The command stops there until you confirm with `-erased-ok`
+  that this is the reason.
+- What was [erased](erasure.md) is in no copy. An erasure also takes the documents out of
+  the copies that there are.
+- A database that lives only in a Postgres backup can be
+  [restored to a time](operations.md#restore-postgres-from-a-backup), too. That gives a
+  second Postgres cluster to query with SQL. Don't point the environment at it to go
+  back in time: the projection then catches up to the present state.
+
+**How long it takes.** Every event up to the time is read once. On a machine with 4 cores,
+300,000 events of 50,000 documents with about 500 bytes each took 15 seconds, from the
+log as well as from an archive in memory, and the table took 225 MB. A real archive adds the time to download it.
+
 ## Hibernation
 
 An idle env doesn't need its projection database running. With

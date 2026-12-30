@@ -107,7 +107,8 @@ func (s *Store) migrate(ctx context.Context) error {
 		ALTER TABLE projection_generations
 			ADD COLUMN IF NOT EXISTS state      text NOT NULL DEFAULT 'active',
 			ADD COLUMN IF NOT EXISTS start_seq  bigint NOT NULL DEFAULT 0,
-			ADD COLUMN IF NOT EXISTS start_time timestamptz;
+			ADD COLUMN IF NOT EXISTS start_time timestamptz,
+			ADD COLUMN IF NOT EXISTS as_of      timestamptz;
 		CREATE TABLE IF NOT EXISTS projection_shard_applied (
 			gen     int NOT NULL,
 			shard   int NOT NULL,
@@ -269,14 +270,15 @@ func addGroupColumn(table string) string {
 
 // CreateGeneration creates an empty generation table.
 func (s *Store) CreateGeneration(ctx context.Context, gen int) error {
-	return s.createGeneration(ctx, gen, StateActive, 0, nil)
+	_, err := s.createGeneration(ctx, gen, StateActive, 0, nil)
+	return err
 }
 
 // createGeneration creates gen's table, then its row with its state and
 // start: the row is what the Supervisor starts a materializer for, so it
 // must never be seen without its start (a scratch replay would read the
-// whole log).
-func (s *Store) createGeneration(ctx context.Context, gen int, state string, startSeq uint64, startTime *time.Time) error {
+// whole log). It says whether the row is a new one.
+func (s *Store) createGeneration(ctx context.Context, gen int, state string, startSeq uint64, startTime *time.Time) (bool, error) {
 	t := Table(gen)
 	if _, err := s.Pool.Exec(ctx, fmt.Sprintf(`
 		CREATE TABLE IF NOT EXISTS %[1]s (
@@ -295,11 +297,11 @@ func (s *Store) createGeneration(ctx context.Context, gen int, state string, sta
 		CREATE INDEX IF NOT EXISTS %[1]s_group ON %[1]s %[3]s;
 		CREATE INDEX IF NOT EXISTS %[1]s_data ON %[1]s USING gin (data jsonb_path_ops) WHERE NOT deleted;
 		%[4]s;`, t, query.GroupColumnDDL, groupIndexCols, strings.Join(placeIndexes(t, ""), ";\n"))); err != nil {
-		return err
+		return false, err
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO projection_generations (gen, durable, state, start_seq, start_time) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+	tag, err := s.Pool.Exec(ctx, `INSERT INTO projection_generations (gen, durable, state, start_seq, start_time) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
 		gen, Durable(gen), state, int64(startSeq), startTime)
-	return err
+	return err == nil && tag.RowsAffected() > 0, err
 }
 
 // EnsureIndexes creates the automatic GIN index and the declared composite
@@ -475,6 +477,26 @@ func fields(raw []byte) (map[string]any, error) {
 		data = map[string]any{}
 	}
 	return data, nil
+}
+
+// LivePaths lists every live document path, in byte order. Documents under
+// a missing parent are included: whoever walks collections from the root
+// would miss them.
+func (s *Store) LivePaths(ctx context.Context) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT path FROM documents WHERE NOT deleted ORDER BY path COLLATE "C"`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // CollectionIDs lists, in order, the ids of the collections directly

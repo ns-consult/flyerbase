@@ -80,6 +80,58 @@ type Gateway struct {
 
 	hubMu sync.Mutex
 	hubs  map[int]*hub // by shard; 0 for an unsharded database
+
+	liveMu sync.Mutex
+	live   map[*listener]struct{}
+}
+
+// RulesChanged re-reads every open listener under the rules that decide
+// now, and waits until each has done so. A listener the new rules refuse
+// ends with permission denied. Restoring access later does not revive it.
+func (g *Gateway) RulesChanged() {
+	g.liveMu.Lock()
+	ls := make([]*listener, 0, len(g.live))
+	for l := range g.live {
+		ls = append(ls, l)
+	}
+	g.liveMu.Unlock()
+	var wg sync.WaitGroup
+	for _, l := range ls {
+		done := make(chan struct{})
+		select {
+		case l.rules <- done:
+			wg.Add(1)
+			go func(l *listener, done chan struct{}) {
+				defer wg.Done()
+				select {
+				case <-done:
+				case <-l.gone:
+				}
+			}(l, done)
+		case <-l.gone:
+		}
+	}
+	wg.Wait()
+}
+
+func (g *Gateway) watchRules(l *listener) {
+	g.liveMu.Lock()
+	defer g.liveMu.Unlock()
+	if g.live == nil {
+		g.live = map[*listener]struct{}{}
+	}
+	g.live[l] = struct{}{}
+}
+
+func (g *Gateway) unwatchRules(l *listener) {
+	g.liveMu.Lock()
+	delete(g.live, l)
+	g.liveMu.Unlock()
+	select {
+	case <-l.gone:
+	default:
+		close(l.gone)
+	}
 }
 
 // UserChanges reports changes to users in the identity stream.
@@ -235,6 +287,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	// Firestore document listeners ask imported rules about a missing
 	// document, as GET ?missing=rules does. Data API listeners omit it.
 	l.askMissing = l.docPath != "" && qs.Get("missing") == "rules"
+	g.watchRules(l)
+	defer g.unwatchRules(l)
 	switch qs.Get("consistency") {
 	case "", "eventual":
 	case dataapi.ConsistencyStrong:
@@ -559,6 +613,12 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos positio
 				return
 			}
 			out.send("sync", pos, pos.sync())
+		case done := <-l.rules:
+			if err := l.reconsider(ctx, out, pos); err != nil {
+				close(done)
+				return
+			}
+			close(done)
 		case u := <-updates:
 			if u.err != nil {
 				out.send("error", pos, map[string]any{"error": u.err.Error(), "status": dataapi.Status(u.err)})

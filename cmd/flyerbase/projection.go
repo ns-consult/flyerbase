@@ -6,9 +6,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"slices"
 	"strconv"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -19,6 +22,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/pgconnect"
 	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
@@ -34,10 +38,30 @@ const projectionUsage = `usage: flyerbase projection [flags] <command>
   replay -from-seq N | -from-time T
                                  build a scratch generation from part of the log, for debugging
 
-The flyerbase-data service materializes every active generation; these
-commands only change the generations table and wait. Flags:
+  copy -at T                     build a copy of the database as it was at a time, such as
+                                 2026-12-30T09:00:00Z, beside the live one, which stays as it is
+                                 (docs/projections.md#a-copy-of-an-earlier-time)
+  diff <copy> [PATH...]          list the documents that are different now: changed, gone or new.
+                                 PATH is a collection (posts) or a document (posts/p1), and with
+                                 -below everything under it too
+  copy-back <copy> PATH...       write these documents as they are in the copy through the Data
+                                 API, as whoever has the token. One that changes meanwhile stays
+
+The flyerbase-data service materializes every active generation; the first six
+commands only change the generations table and wait. copy builds its own. Flags:
   -nats URL -pg URL -project P -env E -database D -timeout 10m -json
-  -shards N, the database's commit log shards, for rebuild and switch with -force`
+  -shards N, the database's commit log shards; not for status, compare and replay
+Flags of copy:
+  -at-seq N      instead of -at: the last event, on a database with one shard
+  -from-archive  read the older events from the log archive, needed if the log is
+                 compacted (-s3-endpoint, -s3-bucket, -s3-region, -archive-prefix
+                 as for flyerbase log restore)
+  -erased-ok     the environment has no archive: what the log lacks was erased
+Flags of copy-back:
+  -url URL       the Data API, default $FLYERBASE_DATA_URL
+  -token-file F  your token, default $FLYERBASE_TOKEN
+  -delete-new    also delete what is new since the copy
+  -dry-run       only say what would be written`
 
 type projectionCLI struct {
 	store  *projection.Store
@@ -47,9 +71,13 @@ type projectionCLI struct {
 	scope  subject.Scope
 	wait   time.Duration
 	asJSON bool
+	out    io.Writer
 }
 
-func projectionCmd(args []string) error {
+func projectionCmd(args []string) error { return projectionTo(args, os.Stdout) }
+
+// projectionTo is projectionCmd with what copies print going to out.
+func projectionTo(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("projection", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, projectionUsage) }
 	natsURL := fs.String("nats", envOr("FLYERBASE_NATS_URL", nats.DefaultURL), "NATS URL")
@@ -64,6 +92,19 @@ func projectionCmd(args []string) error {
 	shards := fs.Int("shards", 1, "commit log shards of the database")
 	fromSeq := fs.Uint64("from-seq", 0, "replay: first log sequence")
 	fromTime := fs.String("from-time", "", "replay: first event time, RFC 3339")
+	at := fs.String("at", "", "copy: the time, RFC 3339")
+	atSeq := fs.Uint64("at-seq", 0, "copy: the last event")
+	erasedOK := fs.Bool("erased-ok", false, "copy: events that the log lacks were erased")
+	fromArchive := fs.Bool("from-archive", false, "copy: read the older events from the log archive")
+	s3Endpoint := fs.String("s3-endpoint", "http://seaweedfs-s3:8333", "S3-compatible endpoint of the log archive")
+	s3Bucket := fs.String("s3-bucket", "", "archive bucket (default fb-{project}-{env}-log)")
+	s3Region := fs.String("s3-region", "us-east-1", "S3 region")
+	archivePrefix := fs.String("archive-prefix", "log", "key prefix of the archive in the bucket")
+	below := fs.Bool("below", false, "diff, copy-back: everything under the paths too")
+	dataURL := fs.String("url", os.Getenv("FLYERBASE_DATA_URL"), "copy-back: the Data API")
+	tokenFile := fs.String("token-file", "", "copy-back: a file with your token")
+	deleteNew := fs.Bool("delete-new", false, "copy-back: delete what is new since the copy")
+	dryRun := fs.Bool("dry-run", false, "copy-back: only say what would be written")
 	// Flags may come before or after the command and its arguments.
 	var pos []string
 	for {
@@ -99,7 +140,7 @@ func projectionCmd(args []string) error {
 	}
 	scope := subject.Scope{Project: *project, Env: *env, Database: *db}
 	c := &projectionCLI{store: &projection.Store{Pool: pool}, log: &commitlog.Log{JS: js, Scope: scope}, shards: *shards,
-		js: js, scope: scope, wait: *timeout, asJSON: *asJSON}
+		js: js, scope: scope, wait: *timeout, asJSON: *asJSON, out: out}
 	if err := c.store.Migrate(ctx); err != nil {
 		return err
 	}
@@ -110,8 +151,8 @@ func projectionCmd(args []string) error {
 		}
 		return strconv.Atoi(rest[i])
 	}
-	if *shards > 1 && cmd != "drop" && (!*force || (cmd != "rebuild" && cmd != "switch")) {
-		return fmt.Errorf("%s doesn't work with -shards; rebuild -force, switch -force and drop do", cmd)
+	if *shards > 1 && !slices.Contains([]string{"drop", "copy", "diff", "copy-back"}, cmd) && (!*force || (cmd != "rebuild" && cmd != "switch")) {
+		return fmt.Errorf("%s doesn't work with -shards; rebuild -force, switch -force, drop, copy, diff and copy-back do", cmd)
 	}
 	switch cmd {
 	case "status":
@@ -148,6 +189,42 @@ func projectionCmd(args []string) error {
 			return err
 		}
 		return c.drop(ctx, g)
+	case "copy":
+		f := copyFlags{at: *at, atSeq: *atSeq, erasedOK: *erasedOK, prefix: *archivePrefix}
+		if *fromArchive {
+			bucket := *s3Bucket
+			if bucket == "" {
+				bucket = fmt.Sprintf("fb-%s-%s-log", *project, *env)
+			}
+			f.archive = storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: bucket,
+				AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})
+		}
+		// Ctrl-C drops what there is of the copy.
+		sctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return c.copy(sctx, f)
+	case "diff", "copy-back":
+		g, err := gen(0)
+		if err != nil {
+			return err
+		}
+		sel, err := selections(rest[1:], *below)
+		if err != nil {
+			return err
+		}
+		if cmd == "diff" {
+			return c.diff(ctx, g, sel)
+		}
+		if len(sel) == 0 {
+			return errors.New("copy-back needs the collections or documents to copy back")
+		}
+		b := copyBack{gen: g, sel: sel, deleteNew: *deleteNew, dryRun: *dryRun}
+		if !*dryRun {
+			if b.data, err = newCopyBackClient(*dataURL, *tokenFile); err != nil {
+				return err
+			}
+		}
+		return c.back(ctx, b)
 	case "replay":
 		var start *time.Time
 		if *fromTime != "" {
@@ -197,7 +274,11 @@ func (c *projectionCLI) status(ctx context.Context) error {
 		if g.Live {
 			live = "*"
 		}
-		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%d\t%s\n", g.Gen, live, g.State, g.Applied, head-min(head, g.Applied), g.Created.Format(time.RFC3339))
+		lag := strconv.FormatUint(head-min(head, g.Applied), 10)
+		if g.State == projection.StateCopy {
+			lag = "-" // it doesn't follow the log
+		}
+		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%s\t%s\n", g.Gen, live, asOf(g), g.Applied, lag, g.Created.Format(time.RFC3339))
 	}
 	_, _ = fmt.Fprintf(tw, "\nlog head: %d\n", head)
 	return tw.Flush()
