@@ -12,10 +12,11 @@
 //	nats-has:URL=S      it sees one that does
 //	gvisor              the pod runs under gVisor
 //
-// With no argument it serves HTTP on $PORT, as a function.
+// With no argument it serves HTTP on $PORT, as a function, or on $ADDR.
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,7 +35,7 @@ import (
 
 func main() {
 	if len(os.Args) == 1 {
-		srv := &http.Server{Addr: ":" + os.Getenv("PORT"), ReadHeaderTimeout: 5 * time.Second,
+		srv := &http.Server{Addr: cmp.Or(os.Getenv("ADDR"), ":"+os.Getenv("PORT")), ReadHeaderTimeout: 5 * time.Second,
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintln(w, "ok") })}
 		fmt.Fprintln(os.Stderr, srv.ListenAndServe())
 		os.Exit(1)

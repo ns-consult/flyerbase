@@ -74,6 +74,9 @@ cluster:
 - `-network-not-internet` holds the address ranges of your pods, Services,
   nodes and Kubernetes API. The default is every private range. Add yours if
   one of them is public, or functions can reach it.
+- `-network-metadata-server` lets functions that ask for a
+  [cloud identity](functions.md#a-cloud-identity) reach the cloud's metadata server. It is
+  empty by default. Set it only where every node pool has Workload Identity.
 - `-network-from` lists the namespaces that may connect to every environment:
   the gateway, Knative, the Postgres operator and monitoring.
 - `-function-runtime` is the `RuntimeClass`.

@@ -28,6 +28,7 @@ spec:
       value: flyer-base.com
   args: ["-verbose"]            # passed to the image's entrypoint
   serviceAccountName: publisher # the identity it gets workload tokens for
+  # cloudIdentity: true         # and the cloud's credentials for it, see "A cloud identity"
   resources:                    # per instance, see "Memory and CPU"
     requests: {memory: 256Mi, cpu: 100m}
     limits: {memory: 1Gi}
@@ -137,6 +138,50 @@ To raise the maximum, an operator changes it in each of these:
 2. `-max-timeout` of `flyerbase-functions`, such as `-max-timeout=30m`.
 3. For functions behind a site, `edge.functionTimeout` in the environment's
    chart values.
+
+### A cloud identity
+
+On Google Cloud, `cloudIdentity: true` lets a function call Google's APIs as its service
+account, with the credentials that client libraries find by themselves (Workload Identity).
+There is no key to store. A function without it can't reach the metadata server that gives them out, in a
+namespace that an [`Environment`](projects.md) made.
+
+To let one function read one bucket:
+
+1. Give the function a service account of its own, and the role to that account:
+
+   ```sh
+   kubectl -n fb-demo-dev create serviceaccount exporter
+   gcloud storage buckets add-iam-policy-binding gs://acme-exports --role roles/storage.objectViewer \
+     --member "principal://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/PROJECT_ID.svc.id.goog/subject/ns/fb-demo-dev/sa/exporter"
+   ```
+
+   Or annotate it with `iam.gke.io/gcp-service-account`, to act as a Google service
+   account. The migration's
+   [reverse bridge](../migrate/firebase-bridge/deploy/reverse-function.yaml) does so, since
+   Firestore records who wrote. That one needs `roles/iam.workloadIdentityUser` for
+   `serviceAccount:PROJECT_ID.svc.id.goog[fb-demo-dev/exporter]`.
+2. In the Function, set `serviceAccountName: exporter` and `cloudIdentity: true`.
+
+**Operators allow it for the cluster**, with a flag of `flyerbase-environments`:
+
+| Cluster | Flag |
+|---|---|
+| GKE with Dataplane V2, Autopilot too | `-network-metadata-server=169.254.169.254:80,169.254.169.254:8080` |
+| GKE without it | `-network-metadata-server=169.254.169.252:988,169.254.169.252:987` |
+
+Set it only where pods get the credentials of their own service account: every node pool
+needs Workload Identity. Without that, the metadata server gives out the node's credentials,
+to every function that asks. By default the flag is empty, and `cloudIdentity` changes
+nothing: calls for credentials time out.
+
+Every function that runs as a service account gets that account's roles, so don't share one.
+Whoever can create Functions in the namespace can use each account in it.
+
+**On another cluster**, federate instead of opening a metadata server: the cloud trusts the
+cluster's own service account tokens, and the function swaps its token for credentials over the
+internet. Google Cloud, AWS and Azure can each do this. A Function has such a token, for the audience
+`flyerbase-auth`, in the file that `FLYERBASE_SA_TOKEN_FILE` names: let the cloud accept that audience.
 
 ### Public functions
 

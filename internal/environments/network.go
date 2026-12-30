@@ -2,6 +2,9 @@ package environments
 
 import (
 	"context"
+	"fmt"
+	"net/netip"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -26,6 +29,28 @@ type Network struct {
 	// NotInternet are the address ranges a function may not reach as "the
 	// internet": the cluster's own, and the cloud's metadata server.
 	NotInternet []string
+	// MetadataServer are the addresses, as IP:PORT, where the cloud's metadata
+	// server gives a pod its service account's credentials. Only functions
+	// with spec.cloudIdentity reach them. Empty means that none does: a
+	// metadata server that knows no service accounts gives out the node's
+	// credentials.
+	MetadataServer []netip.AddrPort
+}
+
+// ParseMetadataServer reads such addresses, separated by commas.
+func ParseMetadataServer(s string) ([]netip.AddrPort, error) {
+	var out []netip.AddrPort
+	for a := range strings.SplitSeq(s, ",") {
+		if a = strings.TrimSpace(a); a == "" {
+			continue
+		}
+		p, err := netip.ParseAddrPort(a)
+		if err != nil || !p.Addr().IsLinkLocalUnicast() || p.Port() == 0 {
+			return nil, fmt.Errorf("%q isn't the IP:PORT of a metadata server, such as 169.254.169.254:80", a)
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 // DefaultNetwork fits deploy/argocd on a cluster with private addresses.
@@ -68,6 +93,14 @@ func networkPolicies(n Network) map[string]networkingv1.NetworkPolicySpec {
 		IPBlock: &networkingv1.IPBlock{CIDR: "0.0.0.0/0", Except: n.NotInternet},
 	}}}
 	egress := []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
+	var metadata []networkingv1.NetworkPolicyEgressRule
+	for _, a := range n.MetadataServer {
+		port := intstr.FromInt32(int32(a.Port()))
+		metadata = append(metadata, networkingv1.NetworkPolicyEgressRule{
+			To:    []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: netip.PrefixFrom(a.Addr(), a.Addr().BitLen()).String()}}},
+			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}},
+		})
+	}
 	return map[string]networkingv1.NetworkPolicySpec{
 		// Every pod: connections only from its own namespace and the
 		// cluster's services, never from another environment.
@@ -86,6 +119,16 @@ func networkPolicies(n Network) map[string]networkingv1.NetworkPolicySpec {
 			PodSelector: userCode(functions.BuildLabel),
 			PolicyTypes: egress,
 			Egress:      []networkingv1.NetworkPolicyEgressRule{resolve, internet, {To: []networkingv1.NetworkPolicyPeer{sameNamespace}}},
+		},
+		// Functions with spec.cloudIdentity. It is there without a metadata
+		// server too, and allows nothing then.
+		"flyerbase-cloud-identity": {
+			PodSelector: metav1.LabelSelector{
+				MatchLabels:      map[string]string{functions.CloudIdentityLabel: "true"},
+				MatchExpressions: userCode(functions.FunctionLabel).MatchExpressions,
+			},
+			PolicyTypes: egress,
+			Egress:      metadata,
 		},
 	}
 }

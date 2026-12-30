@@ -57,6 +57,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([docs/auth-api.md](docs/auth-api.md#which-provider-somebody-came-through)).
 - `flyerbase providers` keeps one SAML or OIDC provider per customer in a Keycloak realm
   as a file says ([docs/auth-api.md](docs/auth-api.md#a-provider-for-each-customer)).
+- `cloudIdentity` of a `Function`: the cloud's credentials for its own service account,
+  where the operator allows it ([docs/functions.md](docs/functions.md#a-cloud-identity)).
 
 ### Not there yet
 

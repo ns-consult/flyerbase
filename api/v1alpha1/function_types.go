@@ -60,6 +60,12 @@ type FunctionSpec struct {
 	// +optional
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
 
+	// CloudIdentity lets the function reach the cloud's metadata server, which
+	// gives it credentials of the cloud identity that its service account has
+	// there (on GKE, Workload Identity). An operator allows it for the cluster.
+	// +optional
+	CloudIdentity bool `json:"cloudIdentity,omitempty"`
+
 	// Resources is the memory and CPU of each instance. What it doesn't set
 	// comes from the namespace's defaults, if it has any.
 	// +optional
