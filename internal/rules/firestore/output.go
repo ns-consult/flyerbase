@@ -300,6 +300,8 @@ func (m *Manifest) UsesAfter() bool {
 // literal, a bound wildcard, the caller's uid, one of the caller's claims,
 // a string field of the current ("resource") or proposed ("request")
 // document, or a string field of a document read by get() (Lookup).
+// Auth "token" is the claims map itself. Get is map.get's key, and Default
+// is its fallback when that key is missing from a map that is there.
 type LookupPart struct {
 	Lit    string `json:"lit,omitempty"`
 	Param  string `json:"param,omitempty"`
@@ -311,6 +313,23 @@ type LookupPart struct {
 	After  bool   `json:"after,omitempty"`
 	// Sub are the keys below a field or claim, for a value of a nested one.
 	Sub []string `json:"sub,omitempty"`
+	Get string   `json:"get,omitempty"`
+	// Default is map.get's fallback. It is a pointer so that "" is a default.
+	Default *string `json:"default,omitempty"`
+}
+
+// afterUnsupported is a path part that getAfter() and existsAfter() do not
+// take: a claim, a nested field, or map.get() with a default.
+func (p LookupPart) afterUnsupported() bool {
+	return p.Claim != "" || p.Auth == "token" || len(p.Sub) > 0 || p.Get != "" || p.Default != nil
+}
+
+func (p LookupPart) key() string {
+	def := ""
+	if p.Default != nil {
+		def = *p.Default
+	}
+	return fmt.Sprintf("%q|%s|%s|%s|%s|%s|%s|%t|%q|%s|%t|%q", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Lookup, p.After, p.Sub, p.Get, p.Default != nil, def)
 }
 
 // countTypes is the type of the counts of these fields.

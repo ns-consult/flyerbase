@@ -77,6 +77,17 @@ a document that is missing or empty, so such a rule could let in somebody whom
 Firestore keeps out. Import the rules again with a newer `flyerbase`, and deploy the
 new ruleset.
 
+**Import again if your rules look a document up at a path with a claim, a nested
+claim such as `request.auth.token.job.id`, a nested map field of the document, or
+`get('key', 'default')` on the claims or a document map.** A part of the path that
+isn't there is an error, so the rule says no, also with `!exists()`. A list, a map
+or bytes is an error in the same way. An empty text, `.`, `..` or a text with a
+`/` names no document: `exists()` is false, `!exists()` is true, and a rule that
+reads a field of `get()` says no. A `/` never leads to a document further down.
+Firestore writes a number, `null`, `true` and `false` out as a name, so `42` is
+the document `42`. Several rules that ask for the same document read it once for
+each request.
+
 **Import again if your rules choose between two values with `condition ? a : b`.**
 Until this change, `flyerbase rules import` dropped every rule that chose between
 two texts, lists, maps or documents, such as a helper that returns a caller's
@@ -132,6 +143,7 @@ before this change still drops those rules until you import the file again.
 | `diff(resource.data).affectedKeys()`, `addedKeys()`, `removedKeys()`, `changedKeys()`, `unchangedKeys()` | `context.diff.affectedKeys` (and `addedKeys`, `removedKeys`, `changedKeys`, `unchangedKeys`): top-level fields partitioned by comparing the stored and proposed documents' actual values after merges and transforms (map key order is ignored, list order matters, `1` equals `1.0`, integers past `2^53` stay exact, and a timestamp differs from a plain text). Native Cedar rules and previously imported rulesets still receive the write's named fields in `context.updateMask` |
 | `get(/databases/$(database)/documents/users/$(uid)).data.role` | `context.lookups.r0.role` |
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
+| `exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId))`, a nested claim, a nested document field, or `request.auth.token.get('tenantId', 'none')` | the same lookup, with the path worked out for each request. A missing claim or field leaves the lookup out, so the rule says no even under `!`. A value that can't be a document name names none |
 | `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
 | `scope == get(...).data.scope`, `tags != ['a', 1, null]`, `roles == request.auth.token.roles`, `meta == {'kind': 'team'}`: `==` or `!=` of any two values, of which one is a field at any depth of a document or of what `get()` finds, a claim, or a list or map of the rules, also passed to a function | `context.values.v0`: the enforcement point compares them. Lists are equal with the same elements in the same order, maps with the same keys and equal values in any order, at any depth. `1` equals `1.0`, `NaN` equals nothing, `null` equals `null`, and values of two kinds differ: `5` and `'5'`, `[]` and `null`, a timestamp, bytes or a reference and the same text. A missing side makes both a no, even under `!`. `count != 5` is a yes too for a field that isn't a number. Two numbers that `get()` finds are still read as numbers, so one of another kind is a no there. Import your rules again to get it |
 | `list.size() == 0`, `> 0` | `isEmpty()` |
@@ -473,7 +485,8 @@ For queries, listeners and counts:
 - **What is the same for all documents is decided first:** claims,
   `request.auth.uid`, the wildcards of the collection's path, the query's limit, and
   each `get()`, `exists()`, `getAfter()` or `existsAfter()` whose path has only such
-  parts. A query under a rule that looks up the caller's membership is so allowed or
+  parts, including a claim, a nested claim, or `get()` with a default on the claims.
+  A query under a rule that looks up the caller's membership is so allowed or
   refused as a whole.
 - **A stored field becomes a filter** where a rule compares it with a claim, a
   looked up field or a constant (`==`, `!=`, and `<`, `<=`, `>`, `>=` with a
