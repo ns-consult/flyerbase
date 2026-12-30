@@ -178,9 +178,13 @@ type Manifest struct {
 	Workloads bool `json:"workloads,omitempty"`
 	// Diff says that the rules read context.diff for request.resource.data.diff(resource.data).
 	// Manifests from before it read context.updateMask instead.
-	Diff    bool         `json:"diff,omitempty"`
-	Lookups []LookupInfo `json:"lookups,omitempty"`
-	Values  []ValueInfo  `json:"values,omitempty"`
+	Diff bool `json:"diff,omitempty"`
+	// UsesMatches says that a request carries context.matches, because a
+	// recursive match covers a type in part or a rule of another template
+	// applies only where that match covers the document.
+	UsesMatches bool         `json:"usesMatches,omitempty"`
+	Lookups     []LookupInfo `json:"lookups,omitempty"`
+	Values      []ValueInfo  `json:"values,omitempty"`
 	// Token are the claims that the rules read from the principal, for ShapeToken.
 	// It is nil in manifests from before it, and empty if there are none.
 	Token map[string]*Type `json:"token"`
@@ -303,7 +307,7 @@ func countTypes(sizes, distinct map[string]bool) *Type {
 }
 
 func (t *translator) manifest() *Manifest {
-	m := &Manifest{Version: 1, Source: t.opts.Source, Workloads: t.opts.Workloads, Diff: t.usesDiff, Token: t.token.Fields}
+	m := &Manifest{Version: 1, Source: t.opts.Source, Workloads: t.opts.Workloads, Diff: t.usesDiff, UsesMatches: t.usesMatches, Token: t.token.Fields}
 	for _, et := range t.sortedTypes() {
 		ti := TypeInfo{Name: et.Name, Template: et.Tmpl.String(), Fields: et.Fields.Fields}
 		if len(et.Tmpl) > 0 && et.Tmpl[0].Lit != "" {

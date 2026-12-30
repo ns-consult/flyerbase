@@ -242,7 +242,14 @@ To enforce an imported ruleset, mount the same directory into both services:
   type of its match statement; a path no match covers is denied. Queries
   plan with the bound wildcards, so `match /users/{uid}/notes/{n}` with
   `allow list: if request.auth.uid == uid` lists a user's own notes.
-  Collection group queries are denied for now.
+  A collection group query, its counts, sums and averages, and its
+  listeners work when a match with a leading recursive wildcard covers
+  that collection, such as `match /{path=**}/feedback/{id}`, a catch-all
+  `match /{document=**}`, or `match /{path=**}/{coll}/{id}`. Each caller
+  gets only the documents those list rules allow, including after a
+  listener reconnects with a resume token. A match for one place, such as
+  `match /sessions/{s}/feedback/{id}`, does not open a collection group
+  query and does not widen one.
 
 Rules that ask for a list without repeats, such as `tags.size() ==
 tags.toSet().size()`, let lists with repeats through if they were imported before
