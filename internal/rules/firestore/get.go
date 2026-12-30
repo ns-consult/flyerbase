@@ -185,7 +185,7 @@ func recvFrom(v *val) (GetRecv, bool) {
 	return GetRecv{}, false
 }
 
-func needsNewGet(recv *val, keys []string, list bool, def getDefault) bool {
+func needsNewGet(recv *val, list bool, def getDefault) bool {
 	if recv.k == kGetVal || list || def.kind == "null" || def.kind == "empty" {
 		return true
 	}
@@ -205,7 +205,7 @@ func (t *translator) mapGet(recv *val, c *Call, en *env) *val {
 	if !ok {
 		fail("get() default is not translated")
 	}
-	if !needsNewGet(recv, keys, list, def) && recv.k == kExpr && len(keys) == 1 {
+	if !needsNewGet(recv, list, def) && recv.k == kExpr && len(keys) == 1 {
 		return t.simpleGet(recv, keys[0], c.Args[1], en)
 	}
 	op := GetOp{Keys: keys, List: list, DefKind: def.kind, Default: def.val}
@@ -254,7 +254,7 @@ func cloneGet(g *GetSpec) GetSpec {
 }
 
 func typeOfDefault(v any) *Type {
-	switch v.(type) {
+	switch x := v.(type) {
 	case string:
 		return tString()
 	case bool:
@@ -263,7 +263,7 @@ func typeOfDefault(v any) *Type {
 		return tNumber()
 	case []any:
 		elem := &Type{}
-		for _, e := range v.([]any) {
+		for _, e := range x {
 			et := typeOfDefault(e)
 			if elem.Kind == "" {
 				elem = et
@@ -347,9 +347,6 @@ func (t *translator) getList(v *val) *val {
 		case v.t.Elem.Kind == "Bool":
 			want = "bool"
 		}
-	}
-	if t.infer && (v.t == nil || v.t.Kind == "") {
-		// The first use of the list fixes its element type later.
 	}
 	ls := t.getComputed("getlist", v.get, v.guards, ValueInfo{Want: want})
 	ls.needsDoc = v.needsDoc
@@ -563,19 +560,6 @@ func listLits(v *val) ([]string, bool) {
 		return nil, false
 	}
 	return out, true
-}
-
-func (t *translator) hasGet(recv *val, name string, arg *val) *val {
-	lits, ok := listLits(arg)
-	if !ok {
-		fail("%s of a list that is not a literal", name)
-	}
-	if lits == nil {
-		lits = []string{}
-	}
-	b := t.getComputed("gethas", recv.get, appendGuards(recv.guards, arg.guards...), ValueInfo{HasOp: name, HasLits: lits})
-	g := and(b.guards...)
-	return withNeeds(boolPair(and(g, b.cedar), and(g, "!"+b.cedar)), recv, arg)
 }
 
 // computeGet works out a get() value. An error, such as a missing receiver
