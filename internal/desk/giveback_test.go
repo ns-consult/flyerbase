@@ -225,6 +225,72 @@ func TestNothingReady(t *testing.T) {
 	w.nothing(bob, "it has no open tasks")
 }
 
+// A task that was given back for another one that the note names comes back once that
+// one is done, not with any merge before.
+func TestNextWaitsForTheTaskNamed(t *testing.T) {
+	w := newWorld(t)
+	if l, err := w.desk.NextOf(context.Background(), alice, "p1", "t3"); err != nil || l.Task != "t3" {
+		t.Fatalf("alice asked for t3 and got %+v, %v", l, err)
+	}
+	if _, err := w.desk.Release(context.Background(), alice, "t3", WhyNeedsOtherTask, "needs t2, which has the parser that t1 calls", 0); err != nil {
+		t.Fatal(err)
+	}
+	w.advance(time.Second)
+	w.done("t1")
+	w.track()
+	only := func(want string) {
+		t.Helper()
+		l, err := w.desk.NextOf(context.Background(), alice, "p1", "t3")
+		if got := l.Task; got != want || (want == "") == (err == nil) {
+			t.Fatalf("alice asked for t3 and got %q, %v; want %q", got, err, want)
+		}
+	}
+	only("")
+	w.done("t2")
+	w.track()
+	only("t3")
+}
+
+func TestWithheldForAName(t *testing.T) {
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	at := func(hours int) time.Time { return start.Add(time.Duration(hours) * time.Hour) }
+	task := func(id, status string, hours int, more ...any) dataapi.Doc {
+		up, data := at(hours), map[string]any{"status": status}
+		for i := 0; i < len(more); i += 2 {
+			data[more[i].(string)] = more[i+1]
+		}
+		return dataapi.Doc{Path: "tasks/" + id, Data: data, UpdateTime: &up}
+	}
+	tasks := treeOf([]dataapi.Doc{
+		task("this-one", "open", 0, "partOf", "the-item"), task("the-item", "open", 0),
+		task("after-it", "open", 0, "partOf", "the-item", "after", []any{"this-one"}),
+		task("still-open", "open", 0), task("done-since", "done", 2), task("closed-one", "closed", 2), task("login", "open", 0),
+	})
+	for note, want := range map[string]bool{
+		"needs still-open on beta, like done-since":   true,
+		"(still-open's parser)":                       true,
+		"needs done-since, and still-open after that": false,
+		"needs closed-one":                            false,
+		"needs a parser":                              false,
+		"":                                            false,
+		"needs login first":                           false, // a plain word
+		"the-item needs after-it, not this-one":       false, // what can't be there before it
+		"the-item needs still-open":                   true,
+		"needs not-still-open":                        false,
+	} {
+		r := Release{Task: "this-one", Why: WhyNeedsOtherTask, Note: note, StartedAt: at(1), At: at(1), logged: at(1)}
+		if got := r.withheld(tasks, at(3)); got != want {
+			t.Errorf("%q: withheld %v, want %v", note, got, want)
+		}
+		if r.withheld(tasks, at(26)) {
+			t.Errorf("%q: withheld for more than a day", note)
+		}
+		if r.StartedAt, r.At, r.logged = at(3), at(3), at(3); !r.withheld(tasks, at(4)) {
+			t.Errorf("%q: offered again before anything merged", note)
+		}
+	}
+}
+
 func TestLastMerged(t *testing.T) {
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	task := func(status string, minutes int) dataapi.Doc {
