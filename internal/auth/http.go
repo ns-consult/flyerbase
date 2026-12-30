@@ -41,6 +41,9 @@ const (
 //	POST /v1/accounts:signInWithPassword  an address and a password (passwords.go)
 //	POST /v1/accounts:changePassword      Authorization: Bearer <Flyerbase token>: a new password of the caller's
 //	POST /v1/accounts:setPassword         Authorization: Bearer <admin workload token>: a user's new password
+//	POST /v1/accounts:sendSignInLink      an address and a return URL: mail a sign-in link (links.go)
+//	POST /v1/accounts:createSignInLink    Authorization: Bearer <workload token>: a link to deliver oneself
+//	POST /v1/accounts:signInWithEmailLink an address and the link's code
 //	POST /v1/revoke                 a client agent's refresh token: end the sign-in it is of
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -65,6 +68,9 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/accounts:signInWithPassword", s.signInWithPassword)
 	mux.HandleFunc("POST /v1/accounts:changePassword", s.changePassword)
 	mux.HandleFunc("POST /v1/accounts:setPassword", s.setPasswordOf)
+	mux.HandleFunc("POST /v1/accounts:sendSignInLink", s.sendSignInLink)
+	mux.HandleFunc("POST /v1/accounts:createSignInLink", s.createSignInLink)
+	mux.HandleFunc("POST /v1/accounts:signInWithEmailLink", s.signInWithEmailLink)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "auth")
@@ -360,6 +366,14 @@ func (s *Service) write(w http.ResponseWriter, t *Token, err error) {
 		status, code = http.StatusConflict, "uid_already_in_use"
 	case errors.Is(err, ErrPasswordRefused):
 		status, code = http.StatusBadRequest, "weak_password"
+	case errors.Is(err, ErrLinkInvalid):
+		status, code = http.StatusBadRequest, "link_invalid"
+	case errors.Is(err, ErrLinkExpired):
+		status, code = http.StatusBadRequest, "link_expired"
+	case errors.Is(err, ErrLinkUsed):
+		status, code = http.StatusBadRequest, "link_used"
+	case errors.Is(err, ErrUnlinked):
+		status, code = http.StatusForbidden, "credential_unlinked"
 	case errors.Is(err, ErrNotOffered):
 		status, code = http.StatusNotFound, "not_offered"
 	case errors.Is(err, ErrHookDenied), errors.Is(err, ErrForbidden):

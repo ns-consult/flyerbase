@@ -3,7 +3,6 @@ package console
 import (
 	"context"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
@@ -14,6 +13,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/ns-consult/flyerbase/internal/clientaddr"
 	"github.com/ns-consult/flyerbase/internal/deskui"
 )
 
@@ -178,31 +178,5 @@ func (l *streamLimit) enter(r *http.Request) (leave func(), ok bool) {
 	}, true
 }
 
-// clientAddr is the caller's public address: the last one in
-// X-Forwarded-For, which the ingress in front adds, since anything before
-// it is the caller's own claim. A private address is a node or proxy that
-// many callers share, so it names nobody, and only the total limit applies.
-// An IPv6 caller counts as its /64.
-func clientAddr(r *http.Request) (netip.Addr, bool) {
-	raw := r.RemoteAddr
-	if h, _, err := net.SplitHostPort(raw); err == nil {
-		raw = h
-	}
-	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
-		parts := strings.Split(xff[len(xff)-1], ",")
-		raw = strings.TrimSpace(parts[len(parts)-1])
-	}
-	a, err := netip.ParseAddr(raw)
-	if err != nil {
-		return a, false
-	}
-	a = a.Unmap().WithZone("")
-	if a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() {
-		return a, false
-	}
-	if a.Is6() {
-		p, _ := a.Prefix(64)
-		a = p.Addr()
-	}
-	return a, true
-}
+// clientAddr is the caller's public address, if it names one.
+func clientAddr(r *http.Request) (netip.Addr, bool) { return clientaddr.Of(r) }
