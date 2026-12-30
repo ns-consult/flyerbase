@@ -247,49 +247,37 @@ func TestWhereverRuleTwoMatches(t *testing.T) {
 	})
 }
 
+// The document's name and a fixed part of the path are texts; what =** stands
+// for is a path, so comparing it with a text allows nothing.
 func TestWhereverRulePathAndNames(t *testing.T) {
 	res, eng := whereverTranslate(t,
 		`match /{path=**}/items/{item} {`,
-		`  allow get: if path == '' && item == 'top-ok';`,
-		`  allow get: if path == 'partners/gold' && item == 'two-ok';`,
-		`  allow get: if path == 'orgs/o1/partners/gold' && item == 'three-ok';`,
-		`  allow get: if path == 'items/a' && item == 'nested-ok';`,
-		`  allow get: if path == 'partners/a-b.c' && item == 'odd_id';`,
-		`  allow get: if path == 'partners/gold' && resource.id == 'by-res-id';`,
+		`  allow get: if path == '' && item == 'top';`,
+		`  allow get: if path == 'partners/gold' && item == 'two';`,
+		`  allow get: if path != 'partners/gold' && item == 'any';`,
+		`  allow get: if resource.id == 'by-res-id';`,
 		`  allow list: if path == '' || path == 'partners/gold';`,
 		`}`,
 		`match /partners/{p}/items/{item} {`,
 		`  allow get: if p == 'gold' && item == 'partner-ok';`,
 		`}`,
-		`match /{prefix=**}/auditLogs/{logID} {`,
-		`  allow get: if prefix == 'teams/red' && logID == 'l1';`,
-		`}`,
 	)
 
-	getCases := []struct {
+	for _, tc := range []struct {
 		path string
 		want bool
 	}{
-		{"items/top-ok", true},
-		{"items/two-ok", false},
-		{"partners/gold/items/two-ok", true},
-		{"partners/gold/items/top-ok", false},
-		{"partners/silver/items/two-ok", false},
-		{"orgs/o1/partners/gold/items/three-ok", true},
-		{"orgs/o2/partners/gold/items/three-ok", false},
-		{"partners/gold/items/three-ok", false},
-		{"items/a/items/nested-ok", true},
-		{"items/b/items/nested-ok", false},
-		{"partners/a-b.c/items/odd_id", true},
-		{"partners/a-b.d/items/odd_id", false},
+		{"items/top", false},
+		{"partners/gold/items/two", false},
+		{"items/any", true},
+		{"partners/gold/items/any", true},
+		{"orgs/o1/partners/gold/items/any", true},
 		{"partners/gold/items/by-res-id", true},
-		{"partners/silver/items/by-res-id", false},
+		{"partners/gold/items/by-res", false},
 		{"partners/gold/items/partner-ok", true},
 		{"partners/silver/items/partner-ok", false},
-		{"teams/red/auditLogs/l1", true},
-		{"teams/blue/auditLogs/l1", false},
-	}
-	for _, tc := range getCases {
+		{"orgs/o1/partners/gold/items/partner-ok", false},
+	} {
 		allow, err := whereverEval(t, res, eng, guest, "get", Op{Path: tc.path, Old: map[string]any{}}, nil)
 		if err != nil {
 			t.Fatalf("get %s: %v", tc.path, err)
@@ -299,22 +287,13 @@ func TestWhereverRulePathAndNames(t *testing.T) {
 		}
 	}
 
-	listCases := []struct {
-		coll string
-		want rules.PlanOutcome
-	}{
-		{"items", rules.PlanAllowAll},
-		{"partners/gold/items", rules.PlanAllowAll},
-		{"partners/silver/items", rules.PlanDenyAll},
-		{"orgs/o1/partners/gold/items", rules.PlanDenyAll},
-	}
-	for _, tc := range listCases {
-		plan, err := whereverPlanList(t, res, eng, guest, tc.coll, Op{})
+	for _, coll := range []string{"items", "partners/gold/items", "orgs/o1/partners/gold/items"} {
+		plan, err := whereverPlanList(t, res, eng, guest, coll, Op{})
 		if err != nil {
-			t.Fatalf("list %s: %v", tc.coll, err)
+			t.Fatalf("list %s: %v", coll, err)
 		}
-		if plan.Outcome != tc.want {
-			t.Errorf("list %s: outcome=%q, want %q", tc.coll, plan.Outcome, tc.want)
+		if plan.Outcome != rules.PlanDenyAll {
+			t.Errorf("list %s: outcome=%q, want a refusal", coll, plan.Outcome)
 		}
 	}
 }

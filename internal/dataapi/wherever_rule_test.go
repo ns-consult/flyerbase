@@ -254,7 +254,7 @@ func TestWhereverRuleDataAPIWritesAndReads(t *testing.T) {
 		}
 	}
 
-	// Reads via AskFirestoreRules check both matches and path binding.
+	// Reads via AskFirestoreRules check both matches, and that =** is no text.
 	if !d.askGet("", "partners/gold/items/acme", map[string]any{"open": true}) {
 		t.Errorf("get partners/gold/items/acme (open=true): denied, want allowed")
 	}
@@ -264,11 +264,8 @@ func TestWhereverRuleDataAPIWritesAndReads(t *testing.T) {
 	if d.askGet("", "partners/gold/items/acme", map[string]any{"open": false, "partnerOnly": false}) {
 		t.Errorf("get partners/gold/items/acme (both false): allowed, want denied")
 	}
-	if !d.askGet("", "orgs/o1/partners/gold/items/acme", map[string]any{"open": false}) {
-		t.Errorf("get orgs/o1/partners/gold/items/acme (path match): denied, want allowed")
-	}
-	if d.askGet("", "orgs/o2/partners/gold/items/acme", map[string]any{"open": false}) {
-		t.Errorf("get orgs/o2/partners/gold/items/acme (path mismatch): allowed, want denied")
+	if d.askGet("", "orgs/o1/partners/gold/items/acme", map[string]any{"open": false}) {
+		t.Errorf("get orgs/o1/partners/gold/items/acme: allowed, though what =** stands for is a path and never equals a text")
 	}
 	if d.askGet("", "partners/gold/items/acme/notes/n1", map[string]any{"open": true}) {
 		t.Errorf("get partners/gold/items/acme/notes/n1: allowed, want denied")
