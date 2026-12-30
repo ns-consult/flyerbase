@@ -197,24 +197,13 @@ func run() error {
 		go func() { _ = w.Run(ctx) }()
 	}
 	store := &projection.Store{Pool: pool, Singles: &projection.SingleIndexes{}}
-	var archStore archive.Store // the log archive, with -archive
-	var archTable erasure.Table // its Iceberg table, with -iceberg
-	var indexes []query.Index
-	var exempt func(query.Index) bool
+	var archStore archive.Store           // the log archive, with -archive
+	var archTable erasure.Table           // its Iceberg table, with -iceberg
+	var indexes func() *query.IndexConfig // the -indexes file as it is now
 	if *indexFile != "" {
-		f, err := os.Open(*indexFile)
-		if err != nil {
+		if indexes, err = watchIndexes(ctx, *indexFile, 5*time.Second); err != nil {
 			return err
 		}
-		conf, err := query.ParseIndexConfig(f)
-		_ = f.Close()
-		if err != nil {
-			return err
-		}
-		for _, w := range conf.Warnings {
-			slog.Warn("index file", "file", *indexFile, "ignored", w)
-		}
-		indexes, exempt = conf.Indexes, conf.Exempt
 	}
 	var governance map[string]dataapi.Governance
 	if *governanceJSON != "" {
@@ -231,7 +220,7 @@ func run() error {
 			// One materializer per active generation, so a rebuild started with
 			// `flyerbase projection rebuild` is picked up here, and the previous
 			// generation keeps running for rollback until it is dropped.
-			sup := &projection.Supervisor{JS: js, Scope: scope, Store: store, Indexes: indexes, Exempt: exempt, Shards: *shards}
+			sup := &projection.Supervisor{JS: js, Scope: scope, Store: store, Indexes: indexes, Shards: *shards}
 			if *archiveOn {
 				bucket := *s3Bucket
 				if bucket == "" {
@@ -280,9 +269,10 @@ func run() error {
 			if err != nil {
 				return err
 			}
-			if err := store.EnsureIndexes(ctx, gen, indexes, true); err != nil {
+			if err := store.EnsureLayout(ctx, gen); err != nil {
 				slog.Error("indexes", "err", err)
 			}
+			go (&projection.IndexBuilder{Store: store, Indexes: indexes}).Run(ctx)
 		}
 		return nil
 	}
@@ -346,7 +336,7 @@ func run() error {
 		Log: log, Shards: sharded, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types, Firestore: manifest,
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		TrustPayloadHeader: *trustHeader,
-		Indexes:            indexes, AllowUnindexed: *allowUnindexed,
+		IndexesNow:         declaredIndexes(indexes), AllowUnindexed: *allowUnindexed,
 		Vectors: search, Governance: governance,
 	}
 	if *approvals != "" {
