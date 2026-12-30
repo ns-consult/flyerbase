@@ -34,7 +34,7 @@ other database is `not-found`, so an app that uses two never sees one's
 documents in the other. Give each database its own environment.
 
 At the edge, the `firestore` GRPCRoute and `firestore-web` HTTPRoute in
-[`deploy/gateway/env`](../deploy/gateway/env/routes.yaml) send the gRPC
+[`edge/routes.yaml`](../deploy/charts/flyerbase-env/edge/routes.yaml) send the gRPC
 methods to port 8091 and the REST and WebChannel paths to port 8092, on the
 env's host, so an SDK points at that host on port 443. Tokens are checked
 there as on the data route ([Edge](edge.md#tokens)): a Flyerbase token, or a

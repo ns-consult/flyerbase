@@ -13,6 +13,11 @@ auth:
   deploy: true
   jwks: http://flyerbase-auth:8080/.well-known/jwks.json
   keysSecret: auth-keys
+edge:
+  enabled: true
+  tls:
+    issuer:
+      name: test-ca
 postgres:
   instances: 1
   storage: 1Gi

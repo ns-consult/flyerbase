@@ -1,0 +1,10 @@
+# The routes, token policy and limits of one environment, shown for project
+# "demo", env "dev". The chart reads these files too: templates/edge.yaml fills
+# in the hosts, the issuer and the certificates from the values.
+# deploy/gateway/env uses them as they are, for a cluster without TLS.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - routes.yaml
+  - security.yaml
+  - traffic.yaml

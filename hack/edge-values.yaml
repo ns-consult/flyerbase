@@ -1,0 +1,30 @@
+# What hack/check-edge.sh and hack/check-chart.sh render the chart's edge with.
+edge:
+  enabled: true
+  apiHost: api.example.com
+  tls:
+    issuer:
+      name: letsencrypt
+    wildcardIssuer:
+      name: letsencrypt-dns
+auth:
+  deploy: true
+  issuer: https://api.example.com/auth
+  jwks: http://flyerbase-auth:8080/.well-known/jwks.json
+hosting:
+  enabled: true
+  hosts:
+    www.example.com: www/live
+    late.example.com: www/live
+  previewDomain: sites.example.com
+messaging:
+  enabled: true
+  webPush:
+    secret: vapid
+    subject: mailto:push@example.com
+firestore:
+  enabled: true
+storage:
+  bucket: fb-demo-dev
+rules:
+  existingConfigMap: rules

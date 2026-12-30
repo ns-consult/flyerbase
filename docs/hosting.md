@@ -426,6 +426,38 @@ flyerbase-hosting -project demo -env dev \
 `-function-url` is where function rewrites go, with `{name}` replaced by the
 Function's name; without it, function rewrites answer 502.
 
+## A CDN or cache in front
+
+Point the CDN at the site's host on [your edge](edge.md#your-own-domains), and
+the domain that people use at the CDN.
+
+- **The host.** Name the domain in `hosting.hosts` too and let the CDN send it on
+  as the `Host` header, since the host picks the site and its channel.
+- **Keep to `Cache-Control`.** Turn off settings that make the CDN keep files for a
+  time of its own. HTML is `no-cache`: the CDN may store it but has to ask each
+  time, and gets a short 304 when nothing changed. So a promotion or a rollback
+  shows on the next load.
+- **Files that aren't HTML** may be kept for an hour. With a hash in the name, as
+  bundlers make them, that is right: a new release has other names. A file that
+  keeps its name can be an hour old after a move, at the CDN and in browsers. Give
+  such files `no-cache` in the config's [`headers`](#redirects-rewrites-and-headers):
+
+  ```json
+  {"headers": [{"source": "/sw.js", "headers": [{"key": "Cache-Control", "value": "no-cache"}]}]}
+  ```
+
+- **The CDN must keep the compressed and the plain form apart**, by `Vary:
+  Accept-Encoding`.
+- **Limits by address.** Every request then comes from the CDN's addresses, which
+  share one limit. Tell the edge where the real address is
+  ([requests per client](edge.md#requests-per-client)).
+- **The certificate** of the host at your edge is still renewed there. Let's
+  Encrypt's check asks for `/.well-known/acme-challenge/...` over plain HTTP, so
+  the CDN has to pass that path on.
+
+To see what is served, look at `X-Flyerbase-Release`: after a rollback it
+names the old release on every HTML page, through the CDN too.
+
 ## In the env chart
 
 ```yaml
@@ -439,6 +471,8 @@ hosting:
 Files come from the env bucket (`storage.bucket` unless `hosting.bucket` is
 set) with the Storage API's S3 settings. Function rewrites go to
 `http://{name}.<namespace>.svc.cluster.local` unless `hosting.functionURL` is
-set. The end-to-end test (`hack/e2e.sh`) deploys a site with the CLI,
+set. With `edge.enabled` the hosts are served over HTTPS, with certificates that
+renew by themselves ([your own domains](edge.md#your-own-domains)). The
+end-to-end test (`hack/e2e.sh`) deploys a site with the CLI,
 previews a second release on `pr-1`, follows a function rewrite to a Function,
 promotes and rolls back.

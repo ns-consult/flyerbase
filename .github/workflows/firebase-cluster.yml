@@ -12,6 +12,8 @@ on:
       - internal/firestoreapi/**
       - test/firebase-sdks/**
       - deploy/gateway/**
+      - deploy/charts/flyerbase-env/edge/**
+      - deploy/charts/flyerbase-env/templates/edge.yaml
       - deploy/charts/flyerbase-env/templates/firestore.yaml
       - deploy/dev/versions.env
       - hack/dev-up.sh
@@ -34,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      WITHOUT: knative seaweedfs gvisor agent_sandbox registry cert_manager
+      WITHOUT: knative seaweedfs gvisor agent_sandbox registry
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/disk
@@ -61,8 +63,9 @@ jobs:
           export KUBECONFIG=$PWD/.dev/kubeconfig PATH=$PWD/.dev/bin:$PATH
           kubectl get pods -A -o wide || true
           kubectl -n flyerbase-edge get gateway edge -o yaml || true
-          kubectl -n fb-demo-dev get grpcroute,httproute,securitypolicy,backendtrafficpolicy -o json |
+          kubectl -n fb-demo-dev get listenerset,grpcroute,httproute,securitypolicy,backendtrafficpolicy -o json |
             jq -r '.items[] | "\(.kind)/\(.metadata.name) \([.status | .. | .conditions? // empty | .[] | select(.status == "False") | "\(.reason): \(.message)"] | unique | join("; "))"' || true
+          kubectl -n fb-demo-dev get certificate,certificaterequest -o wide || true
           for d in auth data realtime firestore rules; do
             echo "--- $d"; kubectl -n fb-demo-dev logs -l app.kubernetes.io/name=flyerbase-$d --prefix --tail=80 || true
           done
