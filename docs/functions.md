@@ -101,6 +101,41 @@ all, counting `minScale` instances, isn't ready: `Ready=False` has the reason
 function that fits the quota alone, but not beside what else runs in the
 namespace, gets Knative's reason for it.
 
+### Timeouts
+
+`spec.timeout` is how long a function may take for one event or one request.
+It is the only setting, and each layer takes its limit from it:
+
+| Layer | With `timeout` | Without one |
+|---|---|---|
+| Dispatcher, for each attempt to deliver an event | that time, starting an instance included | 30 s |
+| The function's Knative revision (`timeoutSeconds`, `responseStartTimeoutSeconds`), for each request | that time | what Knative's `config-defaults` says, 5 minutes as shipped |
+| The edge route of a [Hosting](hosting.md) site, for a rewrite to a function | the same: it lets a request take up to 10 minutes, so the function's own limit ends it | the same |
+
+- **The maximum is 10 minutes**, for events and for requests. A longer `timeout` sets
+  `Ready` to false with the reason `InvalidTimeout` and names the maximum. A
+  revision that runs already still answers requests, but the dispatcher sends
+  events only to a function that is ready.
+- An attempt that takes longer is cut off and counts as failed. It is tried
+  again as `maxDeliver` and `backoff` say, and the
+  [list of failed events](#dead-letters) says that it timed out. The function
+  may have done part of its work by then, so key what it does on `ce-id`.
+- A dispatcher that stops, as in an upgrade, cuts off what it is delivering, and
+  the next one delivers those events again. The longer a function takes, the
+  more often that happens to it.
+- `delivery.timeout` is the older setting, for the dispatcher alone. It still
+  works in a function without `timeout`. If both are there they have to be the
+  same. When it is over 5 minutes the revision gets that time as well, but no
+  more than the maximum.
+
+To raise the maximum, an operator changes it in each of these:
+
+1. `max-revision-timeout-seconds` in Knative's ConfigMap `config-defaults`, and
+   the `terminationGracePeriodSeconds` of Knative's activator to the same.
+2. `-max-timeout` of `flyerbase-functions`, such as `-max-timeout=30m`.
+3. For functions behind a site, `edge.functionTimeout` in the environment's
+   chart values.
+
 Manifests: [`deploy/crds`](../deploy/crds) and
 [`deploy/functions`](../deploy/functions) (controller and RBAC, cluster-wide),
 and [`deploy/functions/env`](../deploy/functions/env) (the dispatcher, one
@@ -236,41 +271,6 @@ flyerbase functions conformance http://localhost:8081/
 ```
 
 CI runs it against the three templates (`hack/function-conformance.sh`).
-
-## Timeouts
-
-`spec.timeout` is how long a function may take for one event or one request.
-It is the only setting, and each layer takes its limit from it:
-
-| Layer | With `timeout` | Without one |
-|---|---|---|
-| Dispatcher, for each attempt to deliver an event | that time, starting an instance included | 30 s |
-| The function's Knative revision (`timeoutSeconds`, `responseStartTimeoutSeconds`), for each request | that time | what Knative's `config-defaults` says, 5 minutes as shipped |
-| The edge route of a [Hosting](hosting.md) site, for a rewrite to a function | the same: it lets a request take up to 10 minutes, so the function's own limit ends it | the same |
-
-- **The maximum is 10 minutes**, for events and for requests. A longer `timeout` sets
-  `Ready` to false with the reason `InvalidTimeout` and names the maximum. A
-  revision that runs already still answers requests, but the dispatcher sends
-  events only to a function that is ready.
-- An attempt that takes longer is cut off and counts as failed. It is tried
-  again as `maxDeliver` and `backoff` say, and the
-  [list of failed events](#dead-letters) says that it timed out. The function
-  may have done part of its work by then, so key what it does on `ce-id`.
-- A dispatcher that stops, as in an upgrade, cuts off what it is delivering, and
-  the next one delivers those events again. The longer a function takes, the
-  more often that happens to it.
-- `delivery.timeout` is the older setting, for the dispatcher alone. It still
-  works in a function without `timeout`. If both are there they have to be the
-  same. When it is over 5 minutes the revision gets that time as well, but no
-  more than the maximum.
-
-To raise the maximum, an operator changes it in each of these:
-
-1. `max-revision-timeout-seconds` in Knative's ConfigMap `config-defaults`, and
-   the `terminationGracePeriodSeconds` of Knative's activator to the same.
-2. `-max-timeout` of `flyerbase-functions`, such as `-max-timeout=30m`.
-3. For functions behind a site, `edge.functionTimeout` in the environment's
-   chart values.
 
 ## Dead letters
 

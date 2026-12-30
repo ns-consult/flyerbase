@@ -141,9 +141,7 @@ func failureLines(list []dispatch.Failure) string {
 	var width [5]int
 	for i, x := range list {
 		status, attempts := "no status", "1 attempt"
-		if x.Timeout > 0 {
-			status = "timed out after " + x.Timeout.String()
-		} else if x.Status != 0 {
+		if x.Status != 0 {
 			status = "status " + strconv.Itoa(x.Status)
 		}
 		if x.Attempts != 1 {
@@ -152,6 +150,9 @@ func failureLines(list []dispatch.Failure) string {
 		rows[i] = []string{x.ID, spelled(x.Trigger, ""), x.At.UTC().Format(time.RFC3339), spelled(x.Reason, ""), status, attempts}
 		if !x.Resent.IsZero() {
 			rows[i] = append(rows[i], "sent again")
+		}
+		if x.Timeout > 0 {
+			rows[i][4] = "timed out after " + x.Timeout.String()
 		}
 		for c := range width {
 			width[c] = max(width[c], len(rows[i][c]))
