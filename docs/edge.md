@@ -189,6 +189,10 @@ runs.
   routes (Listen and Write streams stay open), a 5 minute idle timeout, and the
   same retry rule.
 
+- `BackendTrafficPolicy hosting-limits`: up to 10 minutes for a request, which is
+  the longest that a [function behind a site](functions.md#timeouts) may take
+  (`edge.functionTimeout` in the chart's values), and the same retry rule.
+
 ### Requests per client
 
 One client can't use up a route. Each route has these limits, in requests per

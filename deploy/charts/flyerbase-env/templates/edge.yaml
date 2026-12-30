@@ -141,6 +141,9 @@ spec:
 {{- $places := dict "caller" (list 0) "address" (list 1 2) "callers" (list 3) "guests" (list 4) }}
 {{- if eq (len $rules) 3 }}{{ $places = dict "address" (list 0 1) "guests" (list 2) }}{{ end }}
 {{- $route := trimSuffix "-limits" $name }}
+{{- if eq $route "hosting" }}
+{{- $_ := set $d.spec.timeout "http" (dict "requestTimeout" $e.functionTimeout "streamIdleTimeout" $e.functionTimeout) }}
+{{- end }}
 {{- range $who, $n := index $e.limits $route }}
 {{- if not (hasKey $places $who) }}{{ fail (printf "edge.limits.%s.%s: expected one of %s" $route $who (keys $places | sortAlpha | join ", ")) }}{{ end }}
 {{- range index $places $who }}{{ $_ := set (index $rules .).limit "requests" (int $n) }}{{ end }}
