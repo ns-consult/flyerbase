@@ -90,7 +90,8 @@ func (s *Service) MintToken(ctx context.Context, caller *Claims, r MintRequest) 
 	}
 	maps.Copy(c.Custom, u.Custom)
 	maps.Copy(c.Custom, r.Claims)
-	c.Custom["firebase"] = map[string]any{"sign_in_provider": "custom"}
+	c.Custom["firebase"] = map[string]any{"sign_in_provider": providerCustom}
+	c.profile(u, providerCustom)
 	c.signedInAt(now)
 	tok, exp, err := s.Issuer.Mint(c)
 	if err != nil {

@@ -180,7 +180,7 @@ func (s *Service) clientToken(u *User, cl *Client, model, scope, signIn string, 
 	sub := ClientSubject(cl.Name, u.UID)
 	c := Claims{
 		Claims: jwt.Claims{Subject: sub}, Kind: KindAgent, Roles: cl.Roles,
-		OnBehalfOf: u.UID, OnBehalfRoles: u.Roles, AgentRevision: cmp.Or(model, UndeclaredModel), Scope: scope, Hops: 1, SignIn: signIn,
+		OnBehalfOf: u.UID, OnBehalfRoles: u.Roles, OnBehalfVerified: &u.EmailVerified, AgentRevision: cmp.Or(model, UndeclaredModel), Scope: scope, Hops: 1, SignIn: signIn,
 	}
 	c.signedInAt(authTime)
 	tok, exp, err := s.Issuer.Mint(c)

@@ -23,9 +23,12 @@ token signed with it has expired.
 | `anonymous` | True for anonymous users. |
 | `roles` | Roles of the subject, set by blocking hooks for users and by config for agents and workloads. |
 | `minted_by` | User tokens that a server asked for: that [workload's name](#tokens-that-a-server-mints). |
+| `email`, `email_verified`, `name`, `phone_number` | Users: what the [user record](#identity-events) says. `email_verified` is always there. |
+| `sign_in_provider` | Users: how they [signed in](#facts-about-the-user). |
 | `claims` | Custom claims from blocking hooks. Rules may read them. |
 | `obo` | On-behalf-of tokens: the user the agent acts for. Stays the original user along a chain. |
 | `obo_roles` | That user's roles, for the rules engine's second evaluation as the user. |
+| `obo_email_verified` | `email_verified` of that user. |
 | `agent_revision` | The agent revision acting. |
 | `function_revision` | Workload tokens with `-function-revisions`: the Knative revision of the pod the service account token was issued to. The APIs stamp it on every event the workload writes as `functionrevision`. |
 | `scope` | Agent tokens: the delegated scopes, space separated. |
@@ -119,6 +122,39 @@ Services that don't follow the stream, such as the tool gateway, the shared
 problems desk and your own, take a token until it expires, at most 15 minutes
 after it was issued, unless they ask whether it is still good.
 
+### Facts about the user
+
+Rules and servers written for Firebase read facts from the ID token. A Flyerbase token
+has them too, in other places:
+
+| Firebase ID token | Flyerbase token | Imported Firestore rules |
+|---|---|---|
+| `email`, `email_verified`, `name`, `phone_number` | the same | `request.auth.token.email` and so on |
+| `firebase.sign_in_provider` | `sign_in_provider` | `request.auth.token.firebase.sign_in_provider` |
+| `auth_time`, `sub` | the same | the same, and `user_id`, which is `sub` |
+| A custom claim, at the top: `plan` | in `claims`: `claims.plan` | `request.auth.token.plan` |
+
+So an imported rule decides the same for both tokens. In your own Cedar policies,
+`principal.token` has the names of the third column and `principal.emailVerified` is
+`email_verified`. A server that reads custom claims from the token itself has to look in
+`claims`. A custom claim named like one of the facts doesn't hide the fact.
+
+`sign_in_provider` is `anonymous`, `password` (also for an email link, as in Firebase),
+`phone`, `custom` for a [token that a server mints](#tokens-that-a-server-mints),
+`google.com` or `apple.com` for Google or Apple as an upstream, and what a Firebase token
+said when it was exchanged. Any other upstream is called by its issuer's URL, unless its
+`signInProvider` in the [config](#config) gives it a name such as `oidc.acme`. That goes
+for a Keycloak realm too, whichever provider is behind it. The value stays the same when
+the token is refreshed. It is missing for somebody who signed in before tokens had it,
+until they sign in again.
+
+`emailVerified` is false when the provider didn't say that the address is verified. Before
+these facts were in the token it was true for everybody who isn't anonymous.
+
+A token stays small: a name over 256 bytes or an address over 320 is left out. Everything
+else, such as the other providers of the account, is only in the user record
+(`accounts:lookup`).
+
 ### Tokens that a server mints
 
 A server that you trust can get a token of any user, to call the APIs as that user or to
@@ -142,9 +178,7 @@ The answer is that of any sign-in, without a refresh token.
 - **What rules see.** The caller is the user, with their roles. The claims are in
   `principal.token`, along with the mark `principal.token.firebase.sign_in_provider ==
   "custom"`, so an imported Firestore rule that checks
-  `request.auth.token.firebase.sign_in_provider == 'custom'` works as it is. The token of
-  somebody who signed in to Flyerbase has no `sign_in_provider`, so a rule that wants it to
-  be anything *but* `custom` refuses them. The mark for your own servers is the claim
+  `request.auth.token.firebase.sign_in_provider == 'custom'` works as it is. The mark for your own servers is the claim
   `minted_by`, the name of the workload, which [introspection](#checking-a-token-in-your-own-server)
   gives too.
 - **What events say.** An event that the token causes has the user as its author
@@ -710,7 +744,7 @@ The caller is the same principal a Flyerbase token for that user gives:
   sees it, and `token`, the whole verified payload (`email`, `email_verified`,
   `firebase`, custom claims), which is what Firestore Security Rules call
   `request.auth.uid` and `request.auth.token`. For a Flyerbase token, `uid` is
-  the sub and `token` its custom claims. Rulesets that don't declare them never
+  the sub and `token` has [the same facts](#facts-about-the-user). Rulesets that don't declare them never
   see them.
 
 `-firebase-jwks` replaces Google's key URL, for tests. Realtime accepts the

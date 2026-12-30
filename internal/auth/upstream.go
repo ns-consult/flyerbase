@@ -40,6 +40,34 @@ type Upstream struct {
 	// create the user under the token's sub instead of a new uid, so users
 	// migrating from Firebase Auth keep their uid. Only for kind "user".
 	PreserveSubject bool `json:"preserveSubject,omitempty"`
+	// SignInProvider is what a user's token calls a sign-in through this upstream,
+	// such as "oidc.acme". Only for kind "user"; see provider for the default.
+	SignInProvider string `json:"signInProvider,omitempty"`
+}
+
+// How a user signed in, in Firebase's words. An email link counts as a password
+// there too.
+const (
+	providerAnonymous = "anonymous"
+	providerPassword  = "password"
+	providerPhone     = "phone"
+	providerCustom    = "custom"
+)
+
+// provider is how somebody with this token signed in: what the config says, what
+// Firebase said, Firebase's name of a well-known issuer, or the issuer itself.
+func (u *Upstream) provider(c *UpstreamClaims) string {
+	switch {
+	case u.SignInProvider != "":
+		return u.SignInProvider
+	case c.Firebase != nil && c.Firebase.SignInProvider != "":
+		return c.Firebase.SignInProvider
+	case u.Issuer == "https://accounts.google.com":
+		return "google.com"
+	case u.Issuer == "https://appleid.apple.com":
+		return "apple.com"
+	}
+	return u.Issuer
 }
 
 // UpstreamClaims is what the Auth API reads from upstream tokens.
