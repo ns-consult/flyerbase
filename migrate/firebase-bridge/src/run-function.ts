@@ -15,6 +15,7 @@ import { normTime } from "./mirror.js";
 const documentEvent = "dev.flyerbase.document.v1.";
 const scheduleFired = "dev.flyerbase.schedule.v1.fired";
 const objectEvent = "dev.flyerbase.object.v1.";
+const taskDispatched = "dev.flyerbase.task.v1.dispatched";
 const firestoreEvent = "google.cloud.firestore.document.v1.";
 const storageEvent = "google.cloud.storage.object.v1.";
 
@@ -41,15 +42,20 @@ interface CloudEvent {
   source: string;
   subject: string;
   time: string;
+  specversion: string;
   /** The trace of the write that caused it. */
   traceparent?: string;
-  data: Record<string, unknown>;
+  /** Flyerbase-Delivery-Attempt, as the dispatcher sent it. */
+  deliveryAttempt: string;
+  data: unknown;
 }
 
 /** A function that the server can run. */
 export interface Runnable {
   /** What it is, for the log: "onDocumentCreated orders/{orderId}". */
   what: string;
+  /** Reads the POST as a CloudEvent. Throws BadEvent if it isn't one. */
+  read?(h: IncomingHttpHeaders, body: string): CloudEvent;
   /** Checks that the event is one for the function, and returns the call with it. Throws BadEvent if it isn't. */
   prepare(e: CloudEvent): () => Promise<void>;
 }
@@ -58,9 +64,11 @@ type AnyFunction = ((...args: unknown[]) => unknown) & {
   __endpoint?: {
     platform?: string;
     scheduleTrigger?: unknown;
+    taskQueueTrigger?: unknown;
     eventTrigger?: { eventType?: string; eventFilters?: Record<string, unknown>; eventFilterPathPatterns?: Record<string, unknown> };
     [trigger: string]: unknown;
   };
+  run?: (request: unknown) => unknown;
 };
 
 /** What an app's module exports under name, ready to run. Throws an error that names what is wrong with it. */
@@ -69,6 +77,7 @@ export function runnable(name: string, exported: unknown, decodes = false): Runn
   const endpoint = typeof exported === "function" ? fn.__endpoint : undefined;
   if (endpoint?.platform === "gcfv2") {
     if (endpoint.scheduleTrigger) return schedule(fn);
+    if (endpoint.taskQueueTrigger) return onTask(fn);
     const type = endpoint.eventTrigger?.eventType ?? "";
     const kind = type.startsWith(firestoreEvent) ? type.slice(firestoreEvent.length) : "";
     if (Object.hasOwn(documentKinds, kind)) return onDocument(fn, kind, decodes);
@@ -80,7 +89,7 @@ export function runnable(name: string, exported: unknown, decodes = false): Runn
   }
   throw new Error(
     `${name} is ${describe(exported)}, which is not supported: it has to be made with ` +
-      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with ${Object.values(objectKinds).join(" or ")} of firebase-functions/v2/storage, with onSchedule of firebase-functions/v2/scheduler, or with onCall of firebase-functions/v2/https`,
+      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with ${Object.values(objectKinds).join(" or ")} of firebase-functions/v2/storage, with onSchedule of firebase-functions/v2/scheduler, with onTaskDispatched of firebase-functions/v2/tasks, or with onCall of firebase-functions/v2/https`,
   );
 }
 
@@ -149,7 +158,8 @@ function toFirebase(e: CloudEvent, kind: string, change: string, path: string, d
   const [second, fraction] = normTime(e.time).split(/[.Z]/);
   const time = new Timestamp(Date.parse(`${second}Z`) / 1000, Number(fraction));
   const image = (key: "old" | "new"): EventDocument => {
-    const { [key]: data = {}, types = {} } = e.data; // an empty document is left out
+    const body = isMap(e.data) ? e.data : {};
+    const { [key]: data = {}, types = {} } = body; // an empty document is left out
     if (!isMap(data)) throw new BadEvent(`the event's ${key} is not a document`);
     if (!isMap(types)) throw new BadEvent("the event's types is not a map");
     // Flyerbase's events don't have the times of the documents, only their own.
@@ -234,8 +244,9 @@ function onObject(fn: AnyFunction, kind: string): Runnable {
 
 /** The event that Firebase sends for a file. What Flyerbase doesn't know of the file is left out. */
 function toStorageEvent(e: CloudEvent, kind: string): Record<string, unknown> {
+  const payload = isMap(e.data) ? e.data : {};
   const text = (key: string): string | undefined => {
-    const v = e.data[key];
+    const v = payload[key];
     if (v !== undefined && v !== null && typeof v !== "string") throw new BadEvent(`the event's ${key} is not a text`);
     return v || undefined;
   };
@@ -246,7 +257,7 @@ function toStorageEvent(e: CloudEvent, kind: string): Record<string, unknown> {
   if (e.subject.replace(spaces, "") !== `buckets/${bucket}/objects/${name}`.replace(spaces, "")) {
     throw new BadEvent(`the subject ${JSON.stringify(e.subject)} is not that of the file ${name} in the bucket ${bucket}: buckets/{bucket}/objects/{name}`);
   }
-  const { size } = e.data;
+  const { size } = payload;
   if (typeof size !== "number" || size < 0) throw new BadEvent("the event's size is not a number of bytes");
   const [contentType, md5Hash, generation] = [text("contentType"), text("md5Hash"), text("generation")];
   return {
@@ -328,7 +339,126 @@ function readEvent(h: IncomingHttpHeaders, body: string): CloudEvent {
     throw new BadEvent(`the event's data is not JSON: ${(err as Error).message}`);
   }
   if (!isMap(data)) throw new BadEvent("the event's data is not a JSON object");
-  return { ...e, traceparent: header(h, "traceparent") || undefined, data };
+  return { ...e, specversion: header(h, "ce-specversion"), deliveryAttempt: header(h, "flyerbase-delivery-attempt"), traceparent: header(h, "traceparent") || undefined, data };
+}
+
+/**
+ * A task event: CloudEvent 1.0 with ce-source, and any JSON as the body, or
+ * none. Empty is a task without data.
+ */
+function readTaskEvent(h: IncomingHttpHeaders, body: string): CloudEvent {
+  const specversion = header(h, "ce-specversion");
+  if (!specversion) throw new BadEvent("not a CloudEvent in binary mode: no ce-specversion");
+  if (specversion !== "1.0") throw new BadEvent(`ce-specversion ${JSON.stringify(specversion)} is not 1.0`);
+  const e = { id: header(h, "ce-id"), type: header(h, "ce-type"), source: header(h, "ce-source"), subject: header(h, "ce-subject"), time: header(h, "ce-time") };
+  const missing = (["id", "type", "source", "subject", "time"] as const).filter((k) => !e[k]);
+  if (missing.length) throw new BadEvent(`not a CloudEvent in binary mode: no ${missing.map((k) => `ce-${k}`).join(", ")}`);
+  if (header(h, "ce-flyerbasedryrun") === "true") throw new BadEvent("a function that runs as it is can't make a dry run");
+  if (Number.isNaN(Date.parse(e.time)) || !/^\d{4}-\d\d-\d\dT/.test(e.time)) throw new BadEvent(`ce-time ${JSON.stringify(e.time)} is not a time`);
+  let data: unknown = null;
+  try {
+    if (body.trim()) data = JSON.parse(body);
+  } catch (err) {
+    throw new BadEvent(`the event's data is not JSON: ${(err as Error).message}`);
+  }
+  return { ...e, specversion, deliveryAttempt: header(h, "flyerbase-delivery-attempt"), traceparent: header(h, "traceparent") || undefined, data };
+}
+
+/** The queue of a task subject tasks/{queue}, with one segment and a name. */
+function taskQueue(subject: string): string {
+  const m = /^tasks\/([^/]+)$/.exec(subject);
+  if (!m) throw new BadEvent(`the subject ${JSON.stringify(subject)} is not a task's: tasks/{queue}`);
+  return m[1];
+}
+
+/** retryCount is 0 on the first delivery, from Flyerbase-Delivery-Attempt, and 0 without it. */
+function retryCountOf(attempt: string): number {
+  if (!attempt) return 0;
+  const n = Number(attempt);
+  if (!Number.isInteger(n) || n < 1) return 0;
+  return n - 1;
+}
+
+/**
+ * A function made with onTaskDispatched. retryConfig and rateLimits of its
+ * options do nothing: the Function file has the rate and the tries, and
+ * deliveries are not queued or throttled here.
+ */
+function onTask(fn: AnyFunction): Runnable {
+  let started: Promise<void> | undefined;
+  const start = () => {
+    if (!started) {
+      started = initTaskFunction(fn).catch((err) => {
+        started = undefined;
+        throw err;
+      });
+    }
+    return started;
+  };
+  return {
+    what: "onTaskDispatched",
+    read: readTaskEvent,
+    prepare(e) {
+      if (e.type !== taskDispatched) throw new BadEvent(`onTaskDispatched doesn't take an event of type ${e.type}`);
+      const queueName = taskQueue(e.subject);
+      const retryCount = retryCountOf(e.deliveryAttempt);
+      const headers: Record<string, string> = {
+        "x-cloudtasks-queuename": queueName,
+        "x-cloudtasks-taskname": e.id,
+        "x-cloudtasks-taskretrycount": String(retryCount),
+        "x-cloudtasks-tasketa": e.time,
+      };
+      const request = {
+        data: e.data,
+        queueName,
+        id: e.id,
+        scheduledTime: e.time,
+        retryCount,
+        headers,
+      };
+      return async () => {
+        await start();
+        const run = typeof fn.run === "function" ? fn.run : fn;
+        await run(request);
+      };
+    },
+  };
+}
+
+/**
+ * firebase-functions runs onInit from the exported function, not from .run.
+ * A request that isn't a task still runs that callback, and doesn't call the
+ * handler. The same promise is kept so that later tasks wait for it and don't
+ * start it again.
+ */
+async function initTaskFunction(fn: AnyFunction): Promise<void> {
+  const headers: Record<string, string> = {};
+  const req = {
+    method: "GET",
+    url: "/",
+    headers,
+    body: undefined as unknown,
+    header(name: string) {
+      return headers[name.toLowerCase()];
+    },
+  };
+  const res = {
+    statusCode: 200,
+    status(code: number) {
+      this.statusCode = code;
+      return this;
+    },
+    send() {
+      return this;
+    },
+    end() {
+      return this;
+    },
+    setHeader() {
+      return this;
+    },
+  };
+  await fn(req, res);
 }
 
 /**
@@ -351,7 +481,7 @@ export function functionServer(name: string, run: Runnable): Server {
     req.on("end", async () => {
       let id = "";
       try {
-        const e = readEvent(req.headers, Buffer.concat(chunks).toString());
+        const e = (run.read ?? readEvent)(req.headers, Buffer.concat(chunks).toString());
         id = e.id;
         const call = run.prepare(e);
         await call();
