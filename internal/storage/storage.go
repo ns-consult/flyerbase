@@ -79,6 +79,9 @@ type API struct {
 	// how far List got, which may be a file that the caller can't know of. All
 	// instances need the same one. Default a random key of this process.
 	PageKey []byte
+	// FirebaseBuckets are the buckets that Firebase's own SDK may read, by the names
+	// that the SDK has for them. Without any there are no routes for it.
+	FirebaseBuckets map[string]string
 }
 
 // Object describes a stored object.
