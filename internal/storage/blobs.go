@@ -19,11 +19,14 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/middleware"
+
+	"github.com/ns-consult/flyerbase/internal/privateca"
 )
 
 // Blobs stores object bytes. Keys are opaque to it; the API decides them.
@@ -110,13 +113,16 @@ type S3 struct {
 	bucket string
 }
 
-// NewS3 builds the client. It does not touch the network.
+// NewS3 builds the client. It does not touch the network. The store's certificate
+// may come from an authority that privateca.Trust was told of before.
 func NewS3(c S3Config) *S3 {
 	if c.Region == "" {
 		c.Region = "us-east-1"
 	}
+	client := awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { privateca.Use(t, privateca.Roots()) })
 	opts := func(endpoint string) s3.Options {
 		return s3.Options{
+			HTTPClient:   client,
 			Region:       c.Region,
 			BaseEndpoint: aws.String(endpoint),
 			UsePathStyle: true,

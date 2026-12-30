@@ -372,6 +372,8 @@ jobs:
         run: npm ci && npm run build
       - run: npm ci
       - run: npm test
+      - name: The packed kit installs into a functions codebase
+        run: npm run pack:check
       - name: Build the backfill image
         working-directory: .
         run: docker build -f migrate/firebase-bridge/Dockerfile -t firebase-backfill .

@@ -80,10 +80,6 @@ type Decision struct {
 type Loaded struct {
 	Attrs   map[string]any
 	Parents []types.EntityUID
-	// Types is the document's type map (ADR-0016), nil if it has none.
-	// Imported Firestore rules use it to tell a timestamp, bytes or a
-	// reference from the text that JSON holds.
-	Types map[string]string
 }
 
 // Loader fetches an entity, for example a document from the projection at a
@@ -357,7 +353,7 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 				missing[uid] = true
 				continue // missing: rules touching it fail closed
 			}
-			if err := add(uid, fittedTyped(rs.Schema.Entities[uid.Type].Shape, l.Attrs, l.Types), l.Parents); err != nil {
+			if err := add(uid, fitted(rs.Schema.Entities[uid.Type].Shape, l.Attrs), l.Parents); err != nil {
 				return nil, err
 			}
 		}

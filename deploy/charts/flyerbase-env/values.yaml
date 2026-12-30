@@ -21,6 +21,13 @@ zones:
   # them. values-zones.yaml has this and the numbers that go with it.
   spread: false
 
+tls:
+  # ConfigMap with the certificate of a CA of your own, under key "ca.crt", for
+  # an object store, an identity provider or another HTTPS server with a
+  # certificate that no public CA signed (docs/encryption.md). Every service
+  # trusts it beside the public ones. A change needs a restart.
+  caConfigMap: ""
+
 nats:
   url: nats://nats.nats.svc:4222
   # Secret with the nkey seed, under key "seed", that signs this env in to its

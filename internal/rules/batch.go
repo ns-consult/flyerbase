@@ -53,7 +53,7 @@ func (e *Engine) load(ctx context.Context, uid types.EntityUID) (*Loaded, error)
 	}
 	if l != nil {
 		// The callers append to it.
-		l = &Loaded{Attrs: l.Attrs, Parents: slices.Clip(l.Parents), Types: l.Types}
+		l = &Loaded{Attrs: l.Attrs, Parents: slices.Clip(l.Parents)}
 	}
 	b.loaded[uid] = l
 	return l, nil
