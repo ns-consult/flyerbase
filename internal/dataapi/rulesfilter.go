@@ -229,6 +229,21 @@ func planned(ctx context.Context, pl Planner, req rules.PlanRequest, coll string
 	if len(missing.Unknown) == len(req.Unknown) {
 		return out, err
 	}
+	missing.Context = maps.Clone(req.Context)
+	if missing.Context == nil {
+		missing.Context = map[string]any{}
+	}
+	looks, _ := missing.Context["lookups"].(map[string]any)
+	looks = maps.Clone(looks)
+	if looks == nil {
+		looks = map[string]any{}
+	}
+	for _, u := range req.Unknown {
+		if name, ok := strings.CutPrefix(u.Name, "lookups."); ok {
+			looks[name] = "\x00" // names no document, so !exists can hold
+		}
+	}
+	missing.Context["lookups"] = looks
 	wide, werr := plannedAlone(ctx, pl, missing, coll)
 	if errors.Is(werr, ErrDenied) {
 		return out, err

@@ -2002,13 +2002,13 @@ func (t *translator) path(p *PathLit, en *env) *val {
 			guards = appendGuards(guards, v.guards...)
 		case v.pathPart != nil:
 			out = append(out, *v.pathPart)
-			guards = appendGuards(guards, v.guards...)
+			// The enforcement point works the name out, including a number
+			// or null that the shaped document or token leaves out.
 		case v.lookField != nil:
 			fail("path segment %s is not a wildcard, request.auth.uid, a claim, a document field or a string", v.describe())
 		default:
 			if p, ok := fieldPart(v); ok && p.Lookup == "" {
 				out = append(out, p)
-				guards = appendGuards(guards, v.guards...)
 				break
 			}
 			fail("path segment %s is not a wildcard, request.auth.uid, a claim, a document field or a string", v.describe())
@@ -2134,7 +2134,9 @@ func (t *translator) existsVal(l *lookup, guards []string) *val {
 	}
 	ready, found := t.existsParts(l)
 	v := expr(paren(and(ready, found)), tBool(), guards)
-	v.neg = and(ready, "!("+found+")")
+	// whole() uses neg as the whole negated condition, so the path guards
+	// belong here too: a guest has no uid, and that is a no under !.
+	v.neg = and(append(append([]string{}, guards...), ready, "!("+found+")")...)
 	return v
 }
 
