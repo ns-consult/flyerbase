@@ -20,9 +20,11 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/front"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
 func main() {
+	telemetry.Logs("flyerbase-front")
 	limits := front.DefaultLimits()
 	addr := flag.String("addr", ":8080", "address to serve the environments on; put a gateway in front that sets X-Forwarded-For")
 	probeAddr := flag.String("probe-addr", ":8081", "health probe address")
