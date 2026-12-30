@@ -13,6 +13,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/projection"
 )
 
 func ledger(f fixture) Ledger { return Ledger{JS: f.js, Project: scope.Project, Env: scope.Env} }
@@ -199,4 +200,49 @@ func types(evs []event.Event) []string {
 		out[i] = e.Type
 	}
 	return out
+}
+
+// A copy of the database as it was before the erasure loses the document too.
+func TestWorkerErasesFromCopies(t *testing.T) {
+	f := setup(t, 1)
+	ctx := context.Background()
+	for _, p := range []string{"posts/a", "posts/b"} {
+		if _, err := f.api.Create(ctx, alice, p, post(p), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cp := &projection.Copy{JS: f.js, Scope: scope, Store: f.store, At: time.Now()}
+	old, err := cp.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := ledger(f)
+	if err := l.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id, err := l.RequestPaths(ctx, "ops", []string{"posts/a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Worker{Ledger: l, Eraser: f.er, Projection: f.store}).Process(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	// One of the same time that is made now can't have it either. The log lacks its events, and says so.
+	if _, err := cp.Run(ctx); !errors.Is(err, projection.ErrEventsMissing) {
+		t.Errorf("a copy of a log with a gap: %v", err)
+	}
+	cp.ErasedOK = true
+	again, err := cp.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gen := range []int{old.Gen, again.Gen} {
+		var paths []string
+		if err := f.store.Pool.QueryRow(ctx, `SELECT array_agg(path) FROM `+projection.Table(gen)).Scan(&paths); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(paths, []string{"posts/b"}) {
+			t.Errorf("generation %d has %v", gen, paths)
+		}
+	}
 }

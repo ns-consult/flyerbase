@@ -166,7 +166,16 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 		}
 		done.Archived = n
 	}
-	if done.Documents > 0 && w.Projection != nil {
+	copied := 0
+	if len(errs) == 0 && w.Projection != nil {
+		// Copies don't follow the log. Only now can no new one have the documents.
+		n, err := w.Projection.EraseFromCopies(ctx, p.Documents)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("copies: %w", err))
+		}
+		copied = n
+	}
+	if (done.Documents > 0 || copied > 0) && w.Projection != nil {
 		if _, err := w.Projection.Vacuum(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("vacuum: %w", err))
 		}

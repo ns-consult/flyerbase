@@ -54,6 +54,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([docs/data-api.md](docs/data-api.md#queries)).
 - A Function with a `storage` trigger can run when a file is deleted, with
   `events: [deleted]` ([docs/functions.md](docs/functions.md#files)).
+- `flyerbase projection copy` builds a copy of the database as it was at a chosen time beside
+  the live one, `diff` lists what is different now, and `copy-back` writes chosen documents
+  back as ordinary changes ([docs/projections.md](docs/projections.md#a-copy-of-an-earlier-time)).
 - `values-zones.yaml` keeps the copies of each service, of Postgres and of NATS in different
   zones, and draining a node takes one copy of a service at a time
   ([docs/operations.md](docs/operations.md#a-lost-zone)).

@@ -197,6 +197,22 @@ a read with `minVersion` runs into its deadline.
 5. If what the projection holds is wrong and not just old, build a new one beside it
    ([projections](projections.md)).
 
+## A bad deploy or bulk write changed documents
+
+The log has every earlier version, so nothing is lost.
+
+1. Stop what writes the wrong data: roll the function or the app back.
+2. If it was one function revision, [`flyerbase repair`](repair.md) finds and corrects just
+   its writes.
+3. Otherwise build a [copy of the time before](projections.md#a-copy-of-an-earlier-time):
+   `flyerbase projection copy -at 2026-12-30T09:00:00Z -from-archive`. The live database
+   goes on meanwhile.
+4. `flyerbase projection diff <copy> <collection>` lists what is different now. That has
+   everybody's changes since then, the good ones too: choose the collections or documents.
+5. `flyerbase projection copy-back <copy> <paths> -dry-run`, then without `-dry-run`. Each
+   write is an ordinary one, so functions with a trigger on these documents run.
+6. `flyerbase projection drop <copy>`.
+
 ## All NATS volumes lost
 
 Replicas don't help when two of three servers lose their volumes at once: a
