@@ -222,13 +222,26 @@ type ValueInfo struct {
 	Calc  []CalcStep   `json:"calc,omitempty"`
 	Pat   string       `json:"pat,omitempty"`
 	Trim  bool         `json:"trim,omitempty"`
+	// Get is a map.get() the enforcement point works out, for kinds that
+	// start with "get".
+	Get *GetSpec `json:"get,omitempty"`
+	// Want is the list element type of a getlist value: string, number or bool.
+	Want string `json:"want,omitempty"`
+	// Hay is the list a getin value looks in, when it is a field or claim.
+	Hay *LookupPart `json:"hay,omitempty"`
+	// HayLits are the encoded values of a literal list a getin looks in.
+	HayLits []string `json:"hayLits,omitempty"`
+	// HasOp and HasLits are hasAny, hasAll or hasOnly of a getlist, and the
+	// encoded values of the literal list it is asked about.
+	HasOp   string   `json:"hasOp,omitempty"`
+	HasLits []string `json:"hasLits,omitempty"`
 }
 
 func (v *ValueInfo) cedarType() string {
 	switch v.Kind {
-	case "calc":
+	case "calc", "getnum":
 		return numberType
-	case "match":
+	case "match", "getbool", "getin", "gethas":
 		return "Bool"
 	case "trimSize":
 		return "Long"
@@ -236,6 +249,15 @@ func (v *ValueInfo) cedarType() string {
 		return "datetime"
 	case "duration":
 		return "duration"
+	case "getlist":
+		switch v.Want {
+		case "number":
+			return "Set<" + partsType + ">"
+		case "bool":
+			return "Set<Bool>"
+		default:
+			return "Set<String>"
+		}
 	default:
 		return "String"
 	}

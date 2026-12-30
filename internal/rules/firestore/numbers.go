@@ -133,6 +133,8 @@ type CalcStep struct {
 	Sep     *string     `json:"sep,omitempty"`
 	At      int64       `json:"at,omitempty"`
 	Unit    string      `json:"unit,omitempty"`
+	// Get is the map.get() a "getnum" step reads.
+	Get *GetSpec `json:"get,omitempty"`
 }
 
 func calcKey(steps []CalcStep) string {
@@ -156,6 +158,9 @@ func stepsOf(v *val) []CalcStep {
 	}
 	if v.calc != nil {
 		return v.calc
+	}
+	if v.get != nil {
+		return []CalcStep{{Op: "getnum", Get: v.get}}
 	}
 	if v.lookField != nil {
 		p := *v.lookField
@@ -227,6 +232,15 @@ func calculated(steps []CalcStep, params map[string]any, op Op, looks map[string
 			} else {
 				i, err := strconv.ParseInt(s.Num, 10, 64)
 				n, ok = i, err == nil
+			}
+		case "getnum":
+			if s.Get == nil {
+				return nil, false
+			}
+			v, found := evalGet(*s.Get, op, looks)
+			n, ok = rules.NumberOf(v)
+			if !found || !ok {
+				return nil, false
 			}
 		case "value":
 			v, found, inside := valueAt(*s.Part, params, op, looks)

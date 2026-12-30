@@ -123,6 +123,10 @@ somebody in whom Firestore refuses.
 | `request.resource.data.team == (request.auth != null ? request.auth.token.team : null)`, also in a function, and `c ? null : value` | only the side that `c` picks counts. A field compared with a claim, or either with `null`, at any depth, is compared by the enforcement point's encoding of both (`context.values`), so a missing field or claim is a no for `==` and `!=`, a null one equals `null` and differs from any text, and a claim of any type is no error |
 | `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a document field or claim at any depth, or `request.auth.uid`, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, a given start is not before its end, the end is 0 or before the start), so the rule says no |
 | `id == request.auth.uid + '-' + request.resource.data.code` (a part of the path compared by `==` or `!=` with up to eight texts, `request.auth.uid`, claims, parts of the path and fields of the new document, at any depth, joined by `+`) | `context.params.id == context.values.v0`: the enforcement point joins the texts for each request. A part that is missing or not a text leaves the value out, so the rule says no |
+| `map.get('tenantId', null)`, `map.get('k', null) is null`, `map.get('k', null) in ['a']` | `context.values.v0`: the enforcement point reads the original map. A missing key and a key stored as `null` are the same `null`. `is string` is false for both. A missing receiver is an error and a no, even under `!` |
+| `map.get('options', {}).get('mode', 'light')` | if `options` is missing, the inner `get()` sees `{}` and gives its default. If `options` is there and is not a map, the rule says no. A lone `get('options', {})` is a map only when the value is missing or is a map |
+| `map.get(['profile', 'plan'], 'free')` | names are walked one at a time, including four or more names. A name that holds a dot is one key. A list is not indexed, even when a name looks like a number. The default is used when a name is missing or a step is not a map. A present leaf, including `null`, is kept |
+| `resource.data.get('org', null) == request.resource.data.get('org', null)` | both sides are encoded by the enforcement point. Two missing or null leaves are equal. A missing parent map on either side is an error and a no |
 | functions and `let` | inlined at each call |
 
 Names with two leading and trailing underscores are reserved in Firestore,
@@ -235,7 +239,8 @@ rules decide as usual:
   if the claim is missing. Numbers and booleans are compared in the same way.
 - `x is string`, `x in ['a', 'b']`, `'x' in request.auth.token` and
   `request.auth.token.get('x', false)` see what the claim is. A claim of another form is
-  there, so `get()` doesn't answer with the default.
+  there, so `get()` doesn't answer with the default. The same holds for
+  `get('x', null)`, for `get(['a', 'b'], 'free')` and for `get('options', {})`.
 - Anything else that reads the claim says no, also under `!`: `in` with a claim that is no
   list, `<` with a text, or a condition that is a number.
 
@@ -426,6 +431,9 @@ These become false and are listed in the report:
   fraction is dropped, so rules reading it fail closed.
 - `request.path`, `resource.__name__`, `request.query.orderBy`, map and list
   equality, math, hashing and `latlng` functions.
+- `map.get()` with a key that is only known when the request comes, a list
+  of names that holds such a key, or a default that is a map with something
+  in it.
 - `service firebase.storage` (Storage rules are a separate ruleset).
 
 Firestore rejects a query unless the rules hold for every document it could

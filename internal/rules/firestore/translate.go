@@ -237,6 +237,14 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 				delete(et.Fields.Fields, name)
 			}
 		}
+		// Fields that only a map.get() reads stay out of the schema: the
+		// enforcement point reads the original data, and a value of another
+		// form is then no error.
+		for name := range et.Fields.Fields {
+			if !mentions(code, attr("", name)) && !mentions(code, has("", name)) {
+				delete(et.Fields.Fields, name)
+			}
+		}
 	}
 
 	res := &Result{Policies: policies, Schema: t.schema(), Manifest: t.manifest(), Report: t.report}
@@ -606,6 +614,9 @@ func (t *translator) atom(e Expr, en *env, neg bool) (out string) {
 		}
 	}()
 	v := t.val(e, en)
+	if v.k == kGetVal {
+		v = t.getBool(v)
+	}
 	if v.k != kExpr {
 		fail("not a boolean: %s", v.describe())
 	}
@@ -680,7 +691,8 @@ const (
 	kSize
 	kChoice
 	kSplit
-	kWild // a =** wildcard, which is a path and no text
+	kWild   // a =** wildcard, which is a path and no text
+	kGetVal // map.get() whose result the enforcement point works out
 )
 
 // val is a translated value. A kExpr carries Cedar text, its type and the
@@ -759,6 +771,10 @@ type val struct {
 	// resource.id, or a field of them. A missing document makes that an
 	// error, so the condition is a no even under !.
 	needsDoc bool
+	// get is the map.get() the enforcement point works out, for kGetVal.
+	get *GetSpec
+	// listEnc are the encoded values of a literal list, for in and hasAny.
+	listEnc []string
 }
 
 func (v *val) describe() string {
@@ -789,6 +805,8 @@ func (v *val) describe() string {
 		return "a part of split()"
 	case kWild:
 		return "the =** wildcard " + v.param + ", which is a path"
+	case kGetVal:
+		return "a map.get() result"
 	}
 	return v.cedar
 }
@@ -984,7 +1002,11 @@ func (t *translator) value(vi ValueInfo) *val {
 	for _, p := range vi.Parts {
 		fmt.Fprintf(&key, "%q|%s|%s|%s|%s|%s|%s|%t|%q/", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Lookup, p.After, p.Sub)
 	}
-	fmt.Fprintf(&key, "%s|%t|%s", vi.Pat, vi.Trim, calcKey(vi.Calc))
+	fmt.Fprintf(&key, "%s|%t|%s|%s|%s|%s|%q|%q", vi.Pat, vi.Trim, calcKey(vi.Calc), getKey(vi.Get), vi.Want, vi.HasOp, vi.HayLits, vi.HasLits)
+	if vi.Hay != nil {
+		p := vi.Hay
+		fmt.Fprintf(&key, "|hay:%q|%s|%s|%s|%s|%s|%s|%t|%q", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Lookup, p.After, p.Sub)
+	}
 	d, ok := t.values[key.String()]
 	if !ok {
 		vi.Name = fmt.Sprintf("v%d", len(t.valued))
@@ -995,19 +1017,28 @@ func (t *translator) value(vi ValueInfo) *val {
 	t.cur.values[d.Name] = true
 	typ := tString()
 	switch d.Kind {
-	case "match":
+	case "match", "getbool", "getin", "gethas":
 		typ = tBool()
 	case "trimSize":
 		typ = tLong()
-	case "calc":
+	case "calc", "getnum":
 		typ = tNumber()
 	case "date":
 		typ = tDatetime()
 	case "duration":
 		typ = tDuration()
+	case "getlist":
+		switch d.Want {
+		case "number":
+			typ = tSet(tNumber())
+		case "bool":
+			typ = tSet(tBool())
+		default:
+			typ = tSet(tString())
+		}
 	}
 	v := expr("context.values."+d.Name, typ, []string{"context has values", "context.values has " + d.Name})
-	v.computed, v.calc = d.Calc == nil, d.Calc
+	v.computed, v.calc = d.Calc == nil && !strings.HasPrefix(d.Kind, "get"), d.Calc
 	if d.Kind == "trim" {
 		v.trimmed = true
 	}
@@ -1081,6 +1112,7 @@ func (t *translator) valOf(e Expr, en *env) *val {
 		elem := &Type{}
 		var parts []string
 		var guards []string
+		var encs []string
 		for _, el := range x.Elems {
 			v := t.val(el, en)
 			if v.k != kExpr {
@@ -1092,6 +1124,19 @@ func (t *translator) valOf(e Expr, en *env) *val {
 			} else if !unify(v.t, elem, t.infer) {
 				fail("list mixes %s and %s", elem, v.t)
 			}
+			switch {
+			case v.str != nil:
+				if s, ok := encode(*v.str); ok {
+					encs = append(encs, s)
+				}
+			case v.num != nil:
+				if s, ok := encode(v.num); ok {
+					encs = append(encs, s)
+				}
+			case v.t.Kind == "Bool" && (v.cedar == "true" || v.cedar == "false"):
+				s, _ := encode(v.cedar == "true")
+				encs = append(encs, s)
+			}
 			if v.t.numeric() {
 				elem = tNumber()
 				f := formOf(v)
@@ -1101,7 +1146,11 @@ func (t *translator) valOf(e Expr, en *env) *val {
 			parts = append(parts, v.cedar)
 			guards = appendGuards(guards, v.guards...)
 		}
-		return expr("["+strings.Join(parts, ", ")+"]", tSet(elem), guards)
+		out := expr("["+strings.Join(parts, ", ")+"]", tSet(elem), guards)
+		if len(encs) == len(x.Elems) {
+			out.listEnc = encs
+		}
+		return out
 	case *Slice:
 		base := t.val(x.X, en)
 		src := base.source()
@@ -1182,6 +1231,9 @@ func (t *translator) valOf(e Expr, en *env) *val {
 		case "in":
 			return t.in(t.val(x.X, en), t.val(x.Y, en))
 		case "is":
+			if isNullLit(x.Y, en) {
+				return t.is(t.val(x.X, en), "null")
+			}
 			id, ok := x.Y.(*Ident)
 			if !ok {
 				fail("is needs a type name")
@@ -1438,6 +1490,9 @@ func (t *translator) compareValue(x, y *val, op string) *val {
 	}
 	if x.k == kChoice || y.k == kChoice {
 		return t.compareChoice(x, y, op)
+	}
+	if x.k == kGetVal || y.k == kGetVal {
+		return t.compareGet(x, y, op)
 	}
 	if x.k == kNull {
 		x, y = y, x
@@ -1747,6 +1802,12 @@ func emptiness(n *val, op string) bool {
 }
 
 func (t *translator) order(x, y *val, op string) *val {
+	if x.k == kGetVal {
+		x = t.getNum(x)
+	}
+	if y.k == kGetVal {
+		y = t.getNum(y)
+	}
 	if x.k == kSize || y.k == kSize {
 		return t.sizeCmp(x, y, op)
 	}
@@ -1774,6 +1835,9 @@ func (t *translator) order(x, y *val, op string) *val {
 }
 
 func (t *translator) in(x, y *val) *val {
+	if x.k == kGetVal || y.k == kGetVal {
+		return t.inGet(x, y)
+	}
 	plain("in", x, y)
 	if y.k != kExpr {
 		fail("in %s", y.describe())
@@ -1818,6 +1882,9 @@ var typeNames = map[string]func() *Type{
 }
 
 func (t *translator) is(x *val, name string) *val {
+	if x.k == kGetVal {
+		return t.isGet(x, name)
+	}
 	if x.k == kWild {
 		return expr(strconv.FormatBool(name == "path"), tBool())
 	}
@@ -1853,6 +1920,12 @@ func (t *translator) is(x *val, name string) *val {
 }
 
 func (t *translator) arith(x, y *val, op string) *val {
+	if x.k == kGetVal {
+		x = t.getNum(x)
+	}
+	if y.k == kGetVal {
+		y = t.getNum(y)
+	}
 	if x.k != kExpr || y.k != kExpr {
 		fail("arithmetic on %s", x.describe())
 	}
@@ -2046,6 +2119,12 @@ func (t *translator) call(c *Call, en *env) *val {
 	if recv.k == kNS {
 		return t.nsCall(recv.ns+"."+m.Name, c, en)
 	}
+	if m.Name == "get" {
+		return t.mapGet(recv, c, en)
+	}
+	if recv.k == kGetVal {
+		recv = t.getList(recv)
+	}
 	args := make([]*val, len(c.Args))
 	for i, a := range c.Args {
 		args[i] = t.val(a, en)
@@ -2056,6 +2135,9 @@ func (t *translator) call(c *Call, en *env) *val {
 	}
 	switch m.Name {
 	case "hasAny", "hasAll", "hasOnly":
+		if recv.k == kGetVal {
+			recv = t.getList(recv)
+		}
 		if len(args) != 1 || recv.k != kExpr || args[0].k != kExpr {
 			fail("%s needs a list", m.Name)
 		}
