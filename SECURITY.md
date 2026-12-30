@@ -26,6 +26,12 @@ on release to review the rules and add any gap it can demonstrate; as of
 maintainers' own cases in the meantime. Confirmed gaps are published as
 issues labeled `redteam` as soon as a verifier reproduces them.
 
+## What you have to do yourself
+
+[Security controls](docs/security-controls.md) says what Flyerbase does about encryption,
+access, logging, backups and changes, what the operator must add, and that no independent
+assessment has been done.
+
 ## Supported versions
 
 Flyerbase is in early development. The latest release gets security fixes, as a patch

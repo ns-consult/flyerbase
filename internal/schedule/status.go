@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -177,6 +178,9 @@ func (e Env) Run(ctx context.Context, name string) (string, error) {
 	m := nats.NewMsg(e.FiredSubject(name))
 	m.Data = body
 	m.Header.Set(nats.MsgIdHdr, id)
+	if e.Operator != "" {
+		m.Header.Set(OperatorHeader, url.PathEscape(e.Operator)) // a header takes no line breaks
+	}
 	if _, err := e.JS.PublishMsg(ctx, m, jetstream.WithExpectStream(e.Stream())); err != nil {
 		return "", err
 	}

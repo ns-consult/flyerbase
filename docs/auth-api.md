@@ -1080,6 +1080,8 @@ since    2026-03-01T09:30:00Z
   `accounts:setDisabled`, so it takes effect
   [within seconds](#live-roles-and-disabled-users). If the person is as you want
   them already, there is none.
+- The event's `operator` says who ran the command, and `flyerbase changes` lists all
+  such changes ([who made a change](security-controls.md#record-of-administrative-actions)).
 - If somebody else changes the person at the same time, the command does its
   change on top of theirs.
 - Like the import, the commands talk to the environment's `FB_{P}_{E}_AUTH` stream

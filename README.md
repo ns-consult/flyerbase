@@ -121,6 +121,9 @@ the review that fits within it. When a review produces a result, its model and
 date will be listed here. See [docs/redteam.md](docs/redteam.md) for how both
 parts work. To report a problem yourself, see [SECURITY.md](SECURITY.md).
 
+If you are audited, [Security controls](docs/security-controls.md) says for each common
+control what Flyerbase does, what you have to add, and what you can show.
+
 ## Repository layout
 
 | Path | What lives there |

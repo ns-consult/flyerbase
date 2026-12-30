@@ -105,7 +105,7 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		return fmt.Errorf("config stream: %w", err)
 	}
 	origin := event.Origin{Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", *project, *env),
-		AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal}
+		AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal, Operator: operatorName()}
 	set := pos[1]
 
 	printRev := func(r *config.Revision, what string) error {

@@ -172,7 +172,7 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 		}
 	}
 	origin := event.Origin{Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", *project, *env),
-		AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal}
+		AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal, Operator: operatorName()}
 	site := pos[1]
 
 	// end is the one that a deploy gave the channel, for when that moved nothing.

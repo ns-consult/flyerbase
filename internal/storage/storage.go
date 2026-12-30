@@ -63,6 +63,8 @@ type API struct {
 	Env     string
 	// Source is the CloudEvents source of events this API writes.
 	Source string
+	// Operator runs a command that uses this API, for the events it writes.
+	Operator string
 	// MaxSize is a hard cap before rules run. Default 32 MiB.
 	MaxSize int64
 	// OwnerFolders are top-level folders whose second segment is the owning
@@ -206,6 +208,7 @@ func (a *API) newObjectEvent(ctx context.Context, p caller.Principal, typ, bucke
 	ev, err := event.New(typ, "buckets/"+bucket+"/objects/"+name, event.Origin{
 		Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: telemetry.TraceParent(ctx),
 		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, FunctionRevision: p.FunctionRev, Sensitivity: event.Internal,
+		Operator: a.Operator,
 	}, nil)
 	if err != nil {
 		return nil, err

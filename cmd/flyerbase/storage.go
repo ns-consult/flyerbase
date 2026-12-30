@@ -178,6 +178,7 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 			return fmt.Errorf("storage stream: %w", err)
 		}
 	}
+	api.Operator = operatorName()
 	p := caller.Principal{AuthType: event.AuthOperator, ID: "flyerbase-cli"}
 	enc := json.NewEncoder(stdout)
 	rep, err := api.Import(ctx, p, bucket, prefix, storage.ImportOptions{
