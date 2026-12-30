@@ -829,8 +829,8 @@ func TestCheckFileNameAndKindSplit(t *testing.T) {
 		t.Errorf("PUT edge/x.%s (non-empty part 0): got %d, want 403", ext, got)
 	}
 	s.putBlob("edge/a.", "abc", "text/plain")
-	if got := s.get(who, "edge/a."); got != 307 {
-		t.Errorf("GET edge/a. (trailing empty part 1): got %d, want 307", got)
+	if got := s.get(who, "edge/a."); got != 403 {
+		t.Errorf("GET edge/a. (an empty part at the end is none): got %d, want 403", got)
 	}
 	s.putBlob("edge/a", "abc", "text/plain")
 	if got := s.get(who, "edge/a"); got != 403 {
@@ -995,7 +995,7 @@ func TestCheckFileNameAndKindSizeCase(t *testing.T) {
                     && request.auth.uid.lower() == '%s'
                     && request.auth.uid.size() == %d
                     && norm(request.auth.token.role) == 'editor'
-                    && request.auth.token.org.code.upper() == 'ÜBER'
+                    && request.auth.token.org.code.upper() == 'üBER'
                     && request.auth.token.empty.lower() == ''
                     && request.auth.token.empty.upper() == '';
       allow get: if resource.contentType.upper() == 'IMAGE/PNG'
@@ -1004,17 +1004,17 @@ func TestCheckFileNameAndKindSizeCase(t *testing.T) {
       allow list: if dir.upper() == '%s' && dir.size() == %d;
     }
     match /unicode/{file} {
-      allow create: if file.lower() == 'café.txt' && file.upper() == 'CAFÉ.TXT';
+      allow create: if file.lower() == 'café.txt' && file.upper() == 'CAFé.TXT';
     }
     match /cyrillic/{file} {
-      allow create: if file.lower() == 'привет.txt';
-      allow get: if file.upper() == 'ПРИВЕТ.TXT';
-      allow delete: if file.lower() == 'привет-%s.txt' && file.upper() == 'ПРИВЕТ-%s.TXT';
+      allow create: if file.lower() == 'Привет.txt';
+      allow get: if file.upper() == 'привет.TXT';
+      allow delete: if file.lower() == 'ПриВет-%s.txt' && file.upper() == 'ПриВет-%s.TXT';
     }
     match /greek/{file} {
-      allow create: if request.auth.token.greek.lower() == 'αβγδ'
-                    && request.auth.token.greek.upper() == 'ΑΒΓΔ'
-                    && file.lower() == '雪_привет.txt'
+      allow create: if request.auth.token.greek.lower() == 'ΑβΓδ'
+                    && request.auth.token.greek.upper() == 'ΑβΓδ'
+                    && file.lower() == '雪_ПРИВЕТ.txt'
                     && file.upper() == '雪_ПРИВЕТ.TXT';
     }
     match /zwj/{file} {
@@ -1103,15 +1103,15 @@ func TestCheckFileNameAndKindSizeCase(t *testing.T) {
 		t.Errorf("LIST %s: want listed when dir.upper() and dir.size() hold", casePath)
 	}
 
-	// 1-to-1 Unicode case mapping: Latin-1, Cyrillic, and Greek (both lower() and upper()).
+	// lower() and upper() change A to Z alone, as Google's rules runtime does: no Latin-1, Cyrillic or Greek letter.
 	if got := s.upload(who, "unicode/Café.TXT", "hi", "text/plain"); got != 201 {
 		t.Errorf("PUT unicode/Café.TXT: got %d, want 201", got)
 	}
 	if got := s.upload(who, "unicode/cafe.txt", "hi", "text/plain"); got != 403 {
 		t.Errorf("PUT unicode/cafe.txt: got %d, want 403", got)
 	}
-	if got := s.upload(who, "cyrillic/ПРИВЕТ.txt", "hi", "text/plain"); got != 201 {
-		t.Errorf("PUT cyrillic/ПРИВЕТ.txt (lower): got %d, want 201", got)
+	if got := s.upload(who, "cyrillic/ПРИВЕТ.txt", "hi", "text/plain"); got != 403 {
+		t.Errorf("PUT cyrillic/ПРИВЕТ.txt (lower keeps Cyrillic): got %d, want 403", got)
 	}
 	if got := s.upload(who, "cyrillic/Привет.TXT", "hi", "text/plain"); got != 201 {
 		t.Errorf("PUT cyrillic/Привет.TXT (lower): got %d, want 201", got)
@@ -1124,8 +1124,8 @@ func TestCheckFileNameAndKindSizeCase(t *testing.T) {
 		t.Errorf("GET cyrillic/привет.txt (upper): got %d, want 307", got)
 	}
 	s.putBlob("cyrillic/Привет.txt", "hi", "text/plain")
-	if got := s.get(who, "cyrillic/Привет.txt"); got != 307 {
-		t.Errorf("GET cyrillic/Привет.txt (upper mixed): got %d, want 307", got)
+	if got := s.get(who, "cyrillic/Привет.txt"); got != 403 {
+		t.Errorf("GET cyrillic/Привет.txt (upper keeps Cyrillic): got %d, want 403", got)
 	}
 	s.putBlob("cyrillic/пока.txt", "hi", "text/plain")
 	if got := s.get(who, "cyrillic/пока.txt"); got != 403 {
