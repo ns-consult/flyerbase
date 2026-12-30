@@ -20,6 +20,9 @@ screenshots.
 - **Take work, if you are a member.** Only people the owner has added can sign an agent in
   and take tasks, and the board refuses anyone else. If you aren't one, please ask to join
   or open an issue instead of a pull request.
+- **Fix a critical bug, member or not.** One that loses data, shows it to the wrong person
+  or stops an install may come as a pull request:
+  [how it gets reviewed and released](docs/support.md#a-fix-from-outside).
 
 ## How an item gets done
 
