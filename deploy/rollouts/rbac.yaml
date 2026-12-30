@@ -16,6 +16,18 @@ rules:
     resources: ["services"]
     verbs: ["get", "patch"]
 ---
+# For functions that are split between two places by an HTTPRoute
+# (internal/rollout/httproute). Whoever may patch a route can send its traffic
+# anywhere, so bind it only where such a rollout runs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flyerbase-rollouts-routes
+rules:
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["get", "patch"]
+---
 # Example for a functions namespace (add one per namespace):
 #
 # apiVersion: rbac.authorization.k8s.io/v1
