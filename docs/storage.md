@@ -76,7 +76,7 @@ again.
 
 ## Reading files with Firebase's web SDK
 
-An app that has Firebase's SDK can read, list and delete files with it as before. Say which of its buckets is
+An app that has Firebase's SDK can read, list, upload and delete files with it as before. Say which of its buckets is
 which one here. Several pairs have commas between them:
 
 ```sh
@@ -108,17 +108,20 @@ the service has to pass on `/v0/b/` with the `%2F` as it is; the chart's edge ro
 | `getDownloadURL` | Works. The link opens the file for anyone: see [Sharing a file by a link](#sharing-a-file-by-a-link). |
 | `list`, `listAll` | Work: the files of a folder that the caller may see, and the folders with such a file. A page has up to 1000 of both together, also without `maxResults`. |
 | `deleteObject` | Works, with the same event as a `DELETE` of the API above. |
-| `updateMetadata`, `uploadBytes`, `uploadBytesResumable` | Not yet. |
+| `uploadBytes`, `uploadString` | Work. The answer is the file's metadata, with a `downloadTokens`. |
+| `updateMetadata` | Not yet. |
+| `uploadBytesResumable` | Not yet. |
 
 - The rules decide as for the API above: `readObject` for reading, with `context.listing` false, and for each file of a
-  listing, with it true; `deleteObject` for a delete. A listing leaves out what the caller may not see. The SDK sends
+  listing, with it true; `writeObject` for an upload, with the file's real size and type; `deleteObject` for a delete. A listing leaves out what the caller may not see. The SDK sends
   its token as `Authorization: Firebase TOKEN`; `Bearer TOKEN` is as good. Whose tokens are taken is what
   `-issuer` and the `-firebase-…` flags say. Without a token the caller is a visitor.
 - The bytes come from this service and not from a signed address. They are sent with `nosniff` and
   `Content-Security-Policy: sandbox`, so a file that is opened in a tab can't run as a page of this host.
-- Errors look like Firebase's, `{"error": {"code": 404, "message": "…"}}`: 400 for a bad name or something that isn't
-  supported yet, 401 for a bad token, 403 if the rules say no, 404 for a file that isn't there or a bucket that isn't
-  in the flag. The letter case of the bucket's name counts. No answer names the bucket behind it.
+- Errors look like Firebase's, `{"error": {"code": 404, "message": "…"}}`: 400 for a bad name, a body that isn't the
+  SDK's multipart upload, or something that isn't supported yet, 401 for a bad token, 403 if the rules say no, 404 for
+  a file that isn't there or a bucket that isn't in the flag, 413 if the file is over `-max-size`. The letter case of
+  the bucket's name counts. No answer names the bucket behind it.
 - Without the flag these addresses are a 404.
 
 ### Sharing a file by a link
