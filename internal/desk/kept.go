@@ -18,7 +18,7 @@ import (
 // Hand-ins are among them, although the checker marks one as verified: it does so in the
 // commit that brings its verdict, and whoever reads that mark here goes by the verdict too.
 var neverChange = []string{"specs", "attacks", "cards", "verdicts", "handins", "locks", "releases", "readings", "opinions",
-	"rejections", "admissions", "splits", "releaseApprovals", "demoAnswers", "ideaSays"}
+	"rejections", "admissions", "upheld", "splits", "releaseApprovals", "demoAnswers", "ideaSays"}
 
 // maxKept is how many of a problem's collections a process keeps: those of eight problems.
 var maxKept = 8 * len(neverChange)

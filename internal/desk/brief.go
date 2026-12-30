@@ -342,6 +342,9 @@ func (b Brief) text() string {
 			if a.Note != "" {
 				fmt.Fprintf(&w, ": %s", indent(a.Note))
 			}
+			if a.Upheld != nil {
+				fmt.Fprintf(&w, "\n  The tests are right all the same: %s", indent(a.Upheld.Reason))
+			}
 			w.WriteString("\n")
 			if r, ok := b.refused[a.id]; ok {
 				w.WriteString(r.text())

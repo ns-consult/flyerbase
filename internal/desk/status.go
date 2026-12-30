@@ -377,6 +377,8 @@ type Attempt struct {
 	// Question is the note on the board that asks what the task means, if the
 	// holder gave it back as unclear.
 	Question string `json:"question,omitempty"`
+	// Upheld is who said since that the tests are right, if it called them wrong.
+	Upheld *Upheld `json:"upheld,omitempty"`
 	// Tokens is what the attempt spent, by its holder's own count.
 	Tokens int64 `json:"tokens,omitempty"`
 	// Handin is the hand-in's document id and Patch its pull request.
@@ -601,9 +603,15 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	}
 	// How it went for those who made a task's change, and for those who wrote
 	// its tests.
+	ended := make([]Release, len(docs[1]))
+	for i, doc := range docs[1] {
+		ended[i] = releaseOf(doc)
+	}
+	if err := d.uphold(ctx, p.id, ended); err != nil {
+		return nil, nil, err
+	}
 	releases, writes := map[string][]Release{}, map[string][]Release{}
-	for _, doc := range docs[1] {
-		r := releaseOf(doc)
+	for _, r := range ended {
 		if len(r.Parts) > 0 && b.decided == nil {
 			if b.decided, err = d.decisions(ctx, p.id); err != nil {
 				return nil, nil, err
@@ -1232,7 +1240,7 @@ func attempts(rs []Release, hs []dataapi.Doc, verdicts map[string]verdict, c Cal
 	var out []Attempt
 	for _, r := range rs {
 		a := Attempt{Holder: r.Holder, Agent: r.Agent, Model: r.Model, Seat: seatOf(r.Holder, r.Agent), SpecHash: r.SpecHash,
-			Started: r.StartedAt, Ended: r.At, Outcome: r.Reason, Why: r.Why, Note: r.Note, Question: r.Question, Tokens: r.Tokens}
+			Started: r.StartedAt, Ended: r.At, Outcome: r.Reason, Why: r.Why, Note: r.Note, Question: r.Question, Upheld: r.Upheld, Tokens: r.Tokens}
 		if h, ok := byID[r.id]; ok {
 			delete(byID, r.id)
 			a.handIn(r.id, h, verdicts[r.id], c)
@@ -1347,10 +1355,10 @@ func (b *board) attention(ts TaskStatus, tries []Release, p problem, now time.Ti
 			continue
 		}
 		n, last = n+1, latest(last, r.logged)
-		if r.Why == WhySpecSeemsWrong {
+		if r.callsWrong() {
 			detail := "An attempt gave it back saying its spec seems wrong" + r.note()
 			out = append(out, Attention{Reason: NeedsSpecFix, Detail: detail, since: r.logged,
-				Fix: "Read its note, then draft and lock a fixed spec. The desk doesn't hand the task out until then."})
+				Fix: "Read its note, then draft and lock a fixed spec. The desk doesn't hand the task out until then. If the tests are right all the same, whoever gave it back takes that back, or an owner of the problem says so: flyerbase desk uphold -task " + ts.Task + " -why REASON"})
 		}
 	}
 	if a := b.notMeant[ts.SpecHash]; a != nil {
