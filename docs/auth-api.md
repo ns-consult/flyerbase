@@ -64,6 +64,8 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:sendSignInLink` | Send a sign-in link to an address, where that is [switched on](#email-links): `{"email", "returnUrl"}`. Answers 202, whether or not anybody has the address. |
 | `POST /v1/accounts:createSignInLink` | The same link for a server that delivers it itself, like Firebase's `generateSignInWithEmailLink`. `Authorization: Bearer <token of a workload with role link-minter or admin>`. Answers `{"link", "expiresAt"}`. |
 | `POST /v1/accounts:signInWithEmailLink` | Sign in with a link: `{"email", "code"}`. |
+| `POST /v1/accounts:sendPasswordResetLink`, `:createPasswordResetLink` | The same two for a [new password](#a-forgotten-password). |
+| `POST /v1/accounts:resetPassword` | Set a new password with such a link: `{"code", "newPassword"}`. Answers `{"email"}`. The user is signed out everywhere. |
 | `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, and within seconds in services that follow the identity stream (see [Live roles](#live-roles-and-disabled-users)). 404 for an unknown uid. |
 | `DELETE /v1/users/me` | Erase the caller's own account and personal data ([erasure](erasure.md#self-service-deletion)). `Authorization: Bearer <the user's own token>`; workload and agent tokens, and disabled users, get 403. Needs a sign-in in the last five minutes (`auth_time`, flag `-recent-sign-in`); otherwise 401 `login_required`. Answers 202 `{"request": "<id>"}`. Only with `-self-erasure` (chart `auth.selfErasure`); 404 otherwise. |
 | `GET /v1/users/me/agents` | Where the caller's own agents are signed in; see [below](#where-your-agents-are-signed-in). `Authorization: Bearer <the user's own token>`; agent and workload tokens get 403. |
@@ -228,10 +230,29 @@ Keycloak's own log names the Auth API as the caller of these sign-ins.
 get 400 `weak_password`. Changing one asks for the current one. Tokens and refresh tokens
 from before stop working, as in Firebase.
 
-**Not here yet:** resetting a forgotten password through the Auth API, and signing up.
-Until then a server can create the user in the realm or set the password, and
-Keycloak's own page has *Forgot password*, which doesn't end the sign-ins that are
-there. Somebody with a second factor signs in on Keycloak's page.
+**Not here yet:** signing up with a password. A server can create the user in the realm,
+or people sign up with an [email link](#email-links). Somebody with a second factor signs in on Keycloak's page.
+
+#### A forgotten password
+
+With [`emailLinks`](#email-links) on too, people get a link by email with which they set a
+new password, as with Firebase's `sendPasswordResetEmail`. `accounts:sendPasswordResetLink`
+takes the same `{"email", "returnUrl"}` as the one for signing in, and counts for the same
+limits. The link has `mode=resetPassword`. The page there asks for the new password:
+
+```sh
+curl https://auth.example.com/v1/accounts:resetPassword -d '{"code": "...", "newPassword": "..."}'
+```
+
+The answer has the address, and the person then signs in with it. Every sign-in from
+before ends, and the address is verified from then on. A password that the rules refuse (400
+`weak_password`) doesn't use the link up. The other errors are those of
+[email links](#email-links). Whoever has no account in the realm, such as somebody who only
+ever used Google, gets no mail. `resetSubject` and `resetText` beside `subject` and `text`
+are what the mail says; a hook gets `"kind": "resetPassword"`.
+
+Prefer this to *Forgot password* on Keycloak's own page, which doesn't end the sign-ins that
+are there.
 
 ### Email links
 
@@ -815,8 +836,9 @@ kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json
   it lacked the permission `firebaseauth.configs.getHashConfig`, or the hash isn't
   Firebase's own, because it was brought there from another system. The others have
   no password there, so
-  they need the realm's "Forgot password", or confirm by email that a provider
-  account with their address is theirs. The realm must be able to send email for that.
+  they set one with [a link sent by email](#a-forgotten-password), or confirm by
+  email, on Keycloak's own page, that a provider account with their address is theirs.
+  The realm must be able to send email for the second.
 - The report names, by provider, who had one without an alias, and who has no
   way into the realm at all: no email address and no provider it has, such as
   people who only used a phone number. Anonymous users aren't loaded. They go on
