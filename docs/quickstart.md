@@ -7,6 +7,10 @@ emulators. To run the whole platform on Kubernetes instead, see
 [Getting started](https://flyer-base.com/docs/getting-started/) and the
 [development cluster](dev.md).
 
+**Using a coding tool?** Paste [one prompt](https://flyer-base.com/start/) into it
+instead, and it builds you a small live app from
+[`examples/start`](../examples/start/GUIDE.md).
+
 You need Go (any version from 1.21; it fetches the version the repository
 pins) and, for the JavaScript parts, Node 22.
 

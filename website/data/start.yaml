@@ -1,0 +1,24 @@
+# The /start/ page (layouts/start/list.html). `prompt` is what people paste into
+# their coding tool. It points at examples/start/GUIDE.md, which holds the steps, so
+# most changes belong there: a prompt somebody copied last month still gets them.
+prompt: |-
+  Build me a small live app on Flyerbase, running on my computer, that you and I both work in.
+
+  1. Ask me what the app should keep track of, and wait for my answer.
+  2. Check that git, Go and Node 22 or newer are installed. If one is missing, tell me and ask before you install it.
+  3. In a new folder, run: git clone --depth 1 https://github.com/ns-consult/flyerbase
+  4. Read flyerbase/examples/start/GUIDE.md and follow it to the end. You're done when the app is open in two windows, you have helped me in it, and its rules have refused you something.
+steps:
+  - title: You name an app
+    text: Your tool asks one question, what the app should keep track of. A birthday, a house move, a reading group.
+  - title: It opens in two windows
+    text: Add something in one and it is in the other at once. Your tool changes the app's look and fields to suit your idea.
+  - title: Your AI works in it with you
+    text: It sees what you add and helps, as a teammate with its own name on what it writes.
+  - title: Then the rules stop it
+    text: It tries to delete something and is refused. So it asks, and you press yes or no.
+needs:
+  - A coding tool that can run commands on your computer, such as Claude Code, Cursor, Codex or Antigravity.
+  - macOS or Linux, or WSL on Windows, with git, Go and Node 22. Your tool checks, and asks before it installs anything.
+  - A few minutes. The first start builds Flyerbase, which took a little over a minute on the machine we timed.
+  - No account, no API key, no Docker and no Kubernetes.
