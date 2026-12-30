@@ -4302,8 +4302,8 @@ one tap everybody's; a guest sees everybody's. It has four parts:
   at once. Items with something open come first. A wrong fix that gets past isn't a fault
   in the item's change: it means that no test would notice that fault.
 
-What attacks found comes from `desk_history`, one call for each item. The desk builds its
-whole board for each call, so the page reads only what is open or moved in the last day, two
+What attacks found comes from `desk_attacks`, one call for the whole problem. A desk without
+it is asked for `desk_history`, one call for each item, and builds its whole board each time, so the page reads only what is open or moved in the last day, two
 at a time, keeps it in the tab, and reads older items when asked to.
 
 ### The progress page
@@ -4318,12 +4318,17 @@ tests can tell:
   parts.
 - How far each of the problem's [epics](#epics) is, where it has any.
 - Finished items that wait for a release, with a link to the release page.
+- What is new (`desk_changes`): what is finished and not released yet, each with a sentence
+  and a way to [watch it](#the-demo-page), and what the last
+  release brought.
+- How many items were finished on each of the last seven days, in the reader's own time.
 - What was finished and what was released over time. The gap between the two
   lines is work that nobody can use yet.
 - Which step takes the longest, from tests to release, and how long the items of
   each release took. Each figure is the middle one of its items.
 - Changes that were handed in, failed or were sent back, how many wrong fixes got
-  past the tests, and how many of those the tests catch now.
+  past the tests, and how many of those the tests catch now. Below, the finished changes with a fault that a
+  reader proved with a failing test and that nobody has judged.
 - The tokens that were counted, and how much work didn't say what it took.
 
 The problem's owner has a second view there, **People**: each person who works on the
@@ -4359,6 +4364,11 @@ anyone. The pages link to it where the desk has that tool.
   and then lets it on the branch (`desk_admit`) or turns it down (`desk_reject`), one at a
   time. The page asks once more first, and again if something new came in on the change
   meanwhile. Everybody else sees who the change waits for.
+- **Proven faults that nobody has judged** stand above the changes: what the reader found,
+  in its words, and the test that fails. Approve names them again for what is picked. A
+  change whose fault lets something through that should be refused, and is held for it
+  (`hold.fault`), waits with those for the owner's look instead, who lets it on in spite
+  of the fault or turns it down.
 - **A card for each change** says what it does and what it makes true, in the words
   of its spec, who made it, whether it is on the problem's branch, and which
   other changes it can't go out without.

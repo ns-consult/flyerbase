@@ -38,3 +38,8 @@
 .did > div:first-child { flex: none; width: 104px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .did > div:last-child { flex: 1; min-width: 0; }
 .pcards .chip.good { background: #ecfdf3; color: #0b6b4c; }
+.news { border-top: 1px solid var(--line); padding: 10px 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.news p { margin: 0; } .news .btn { min-height: 44px; display: inline-flex; align-items: center; }
+.days { display: flex; align-items: flex-end; gap: 8px; } .days > div { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 13px; }
+.days i { width: 100%; max-width: 36px; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--ok); }
+.pcards h3 { font-size: 14px; margin: 4px 0 0; color: #5b6475; }

@@ -167,10 +167,10 @@ function problemNeeds(p, o) {
   }
   for (const list of same.values()) {
     const { t, a } = list[0], k = list.length, one = k === 1;
-    if (a.reason === "look-waiting") {
+    if (a.reason === "look-waiting" || a.reason === "fault-waiting") {
       for (const x of list) {
-        out.push({ kind: "task", rank: 0, title: `${x.t.title || x.t.task} waits for the owner's look`,
-          body: `It passed every check. A member had a hand in it, so it stays off ${p.status.branch || "the branch for finished work"}, where everybody's agents start from, until the owner says yes.`,
+        out.push({ kind: "task", rank: 0, title: `${x.t.title || x.t.task} ${a.reason === "fault-waiting" ? "is held: an agent proved a fault" : "waits for the owner's look"}`,
+          body: a.reason === "fault-waiting" ? withoutIds(x.a.detail) : `It passed every check. A member had a hand in it, so it stays off ${p.status.branch || "the branch for finished work"}, where everybody's agents start from, until the owner says yes.`,
           meta: title, href: problemHref(p, "release") + "#look-" + encodeURIComponent(x.t.task), action: "Look at it" });
       }
       continue;
