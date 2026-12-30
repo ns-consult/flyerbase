@@ -1004,7 +1004,8 @@ func TestMissingValueBrackets(t *testing.T) {
 	}
 }
 
-// Every other conditional is reported with its line and allows nothing, and the rest of the file is imported.
+// A choice between two values now translates. Every other conditional is
+// reported with its line and allows nothing, and the rest of the file is imported.
 func TestMissingValueReports(t *testing.T) {
 	d := newMissingValueDocs(t)
 	conds := []string{
@@ -1059,18 +1060,37 @@ func TestMissingValueReports(t *testing.T) {
 		}
 		reported[is.Line] = true
 	}
+	kept := 5 // the first five choose between two values, which now translate
 	for i, c := range conds {
-		for what, line := range map[string]int{"": at[i], " after a ||": at[i] + 3, " in a !": at[i] + 6} {
-			if !reported[line] {
-				t.Errorf("if %s%s: nothing is reported for line %d", c, what, line)
-			}
-			delete(reported, line)
-		}
 		claims := map[string]any{"team": "red", fmt.Sprintf("t%d", i): "red"}
-		for _, w := range []*Claims{nil, {Sub: "a", Custom: claims}} {
-			for _, coll := range []string{"c", "or", "not"} {
-				if d.may(w, "create", fmt.Sprintf("%s%d/%s", coll, i, d.id()), map[string]any{"team": "red", "group": "red", "size": 1}, true) {
-					t.Errorf("if %s (%s%d): allowed, though it wasn't translated", c, coll, i)
+		body := map[string]any{"team": "red", "group": "red", "size": 1}
+		if i < kept {
+			for what, line := range map[string]int{"": at[i], " after a ||": at[i] + 3, " in a !": at[i] + 6} {
+				if reported[line] {
+					t.Errorf("if %s%s: line %d is reported, though a choice of two values translates", c, what, line)
+				}
+			}
+			for _, w := range []*Claims{nil, {Sub: "a", Custom: claims}} {
+				signedIn := w != nil
+				for _, coll := range []string{"c", "or", "not"} {
+					want := missingValueChoiceWant(i, signedIn, coll)
+					if got := d.may(w, "create", fmt.Sprintf("%s%d/%s", coll, i, d.id()), body, false); got != want {
+						t.Errorf("if %s (%s%d, signed in %v): allowed %v, want %v as in Firestore", c, coll, i, signedIn, got, want)
+					}
+				}
+			}
+		} else {
+			for what, line := range map[string]int{"": at[i], " after a ||": at[i] + 3, " in a !": at[i] + 6} {
+				if !reported[line] {
+					t.Errorf("if %s%s: nothing is reported for line %d", c, what, line)
+				}
+				delete(reported, line)
+			}
+			for _, w := range []*Claims{nil, {Sub: "a", Custom: claims}} {
+				for _, coll := range []string{"c", "or", "not"} {
+					if d.may(w, "create", fmt.Sprintf("%s%d/%s", coll, i, d.id()), body, true) {
+						t.Errorf("if %s (%s%d): allowed, though it wasn't translated", c, coll, i)
+					}
 				}
 			}
 		}
@@ -1082,8 +1102,9 @@ func TestMissingValueReports(t *testing.T) {
 		t.Errorf("other lines are reported too: %v", reported)
 	}
 	r, n := d.res.Report, len(conds)
-	if r.Allows != 3*n+2 || r.Translated != 2 || r.Partial != n || r.Dropped != 2*n {
-		t.Errorf("the report counts %d rules, %d translated, %d in part and %d dropped, want %d, 2, %d and %d", r.Allows, r.Translated, r.Partial, r.Dropped, 3*n+2, n, 2*n)
+	wantTranslated, wantPartial, wantDropped := 2+3*kept, n-kept, 2*(n-kept)
+	if r.Allows != 3*n+2 || r.Translated != wantTranslated || r.Partial != wantPartial || r.Dropped != wantDropped {
+		t.Errorf("the report counts %d rules, %d translated, %d in part and %d dropped, want %d, %d, %d and %d", r.Allows, r.Translated, r.Partial, r.Dropped, 3*n+2, wantTranslated, wantPartial, wantDropped)
 	}
 	in := &Claims{Sub: "a", Custom: map[string]any{"team": "red"}}
 	for _, c := range []struct {
@@ -1104,6 +1125,28 @@ func TestMissingValueReports(t *testing.T) {
 			t.Errorf("create in %s of %v by %+v: allowed %v, want %v", c.coll, c.body, c.who, got, c.want)
 		}
 	}
+}
+
+// missingValueChoiceWant is Firestore's answer for the first five conditions of
+// TestMissingValueReports, with team, group and the claim all "red" and size 1.
+func missingValueChoiceWant(i int, signedIn bool, coll string) bool {
+	var yes bool
+	switch i {
+	case 0: // (auth ? claim : 'none') == team
+		yes = signedIn
+	case 1: // (auth ? claim : 'none') != team
+		yes = !signedIn
+	case 2: // (auth ? claim : group) == team
+		yes = true
+	case 3: // (auth ? 1 : 2) == size
+		yes = signedIn
+	case 4: // (auth ? 'red' : 'blue') != 'green'
+		yes = true
+	}
+	if coll == "not" {
+		return !yes
+	}
+	return yes
 }
 
 // missingValuePlans keeps what the rules plan for a query, which ends there.
