@@ -294,7 +294,9 @@ whose issuer is the realm. It signs in with client credentials as
 `clientID` (default `flyerbase-erasure`), whose secret comes from the
 Secret named by `clientSecret` (key `client-secret`). Create that client
 in the realm as confidential, with a service account and only the
-`realm-management` role `manage-users`. If Keycloak fails, the links are
+`realm-management` role `manage-users`, and with the client scope
+`kc-admin-api`: since version 26.8.2 Keycloak refuses other clients' tokens
+with 401. If Keycloak fails, the links are
 left in place and the next attempt tries again. `completed.upstreamUsers`
 counts the users deleted. Without an issuer, `completed` lists the
 Keycloak user as a residual.

@@ -58,6 +58,9 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:link` | Upgrade. `Authorization: Bearer <Flyerbase token>`, body `{"idToken": "<provider ID token>"}`. The uid stays the same. 409 if the provider account already belongs to another user. |
 | `POST /v1/token` | OAuth token endpoint, form encoded; see below. |
 | `POST /v1/accounts:mintToken` | A short-lived token of a user that a server names, like Firebase's `createCustomToken`; see [below](#tokens-that-a-server-mints). |
+| `POST /v1/accounts:signInWithPassword` | Sign in with `{"email", "password"}`, where that is [switched on](#email-and-password). |
+| `POST /v1/accounts:changePassword` | A new password for the caller: `{"currentPassword", "newPassword"}` with the user's own token. Answers new tokens; every other sign-in of theirs ends. |
+| `POST /v1/accounts:setPassword` | A server gives a user a new password, like Firebase's `updateUser({password})`: `{"uid", "password"}`, same `Authorization` as `setClaims`. The user is signed out everywhere. |
 | `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, and within seconds in services that follow the identity stream (see [Live roles](#live-roles-and-disabled-users)). 404 for an unknown uid. |
 | `DELETE /v1/users/me` | Erase the caller's own account and personal data ([erasure](erasure.md#self-service-deletion)). `Authorization: Bearer <the user's own token>`; workload and agent tokens, and disabled users, get 403. Needs a sign-in in the last five minutes (`auth_time`, flag `-recent-sign-in`); otherwise 401 `login_required`. Answers 202 `{"request": "<id>"}`. Only with `-self-erasure` (chart `auth.selfErasure`); 404 otherwise. |
 | `GET /v1/users/me/agents` | Where the caller's own agents are signed in; see [below](#where-your-agents-are-signed-in). `Authorization: Bearer <the user's own token>`; agent and workload tokens get 403. |
@@ -148,6 +151,84 @@ The answer is that of any sign-in, without a refresh token.
   delete the account, connect an agent or hand the token to one to act for the user
   (403). An agent that [events start](#event-delegation) still acts for the user whose
   event it was, with its own grant and without the token's claims.
+
+### Email and password
+
+Off by default. With `passwords` in the [config](#config), an app keeps its own
+form for an address and a password, as with Firebase's
+`signInWithEmailAndPassword`:
+
+```sh
+curl https://auth.example.com/v1/accounts:signInWithPassword -d '{"email": "ann@example.com", "password": "..."}'
+```
+
+The answer is that of any sign-in, and [blocking hooks](#blocking-hooks) run. The
+passwords are in a Keycloak realm, which hashes them with its own algorithm. The
+Auth API passes them on and never stores or logs one.
+
+```json
+{
+  "upstreams": [
+    {"issuer": "https://id.example.com/realms/acme", "audience": "flyerbase-auth", "kind": "user"}
+  ],
+  "passwords": {
+    "issuer": "https://id.example.com/realms/acme",
+    "clientId": "flyerbase-auth",
+    "clientSecretFile": "/etc/flyerbase/keycloak/client-secret",
+    "attemptsPerMinute": 10,
+    "firebaseHash": {
+      "signerKeyFile": "/etc/flyerbase/firebase/signer-key",
+      "saltSeparator": "Bw==", "rounds": 8, "memCost": 14
+    }
+  }
+}
+```
+
+**The realm** needs these settings. [The one that the tests
+load](../internal/auth/testdata/password-realm.json) into a real Keycloak has them all:
+
+- A confidential client with *Direct access grants* and a service account. The
+  service account has the `realm-management` role `manage-users`, and the client has
+  the client scope `kc-admin-api`, without which Keycloak refuses it since version
+  26.8.2. List the client as an upstream, as above.
+- *Brute force detection*, which is off in a new realm.
+- `firstName` and `lastName` not required in the user profile. Otherwise Keycloak
+  lets nobody in who has no name, which is most people from Firebase.
+- Unmanaged attributes *Only administrators can view and edit* them, if you carry
+  Firebase's hashes over.
+- A password policy that takes the passwords people have. Firebase's own minimum is
+  6 characters. Whoever's password the policy refuses gets 400 `weak_password` and
+  needs a new one.
+
+**Passwords from Firebase** go on working. The import puts the hashes into the realm
+([how](#into-a-keycloak-realm)), as an attribute that only administrators can read.
+At somebody's first sign-in the Auth API checks the password against it, gives the
+password to the realm, and removes the attribute. A hash counts only as long as the
+user has no password in the realm, so a new password always wins. `firebaseHash` has
+the four parameters of your project: in the Firebase console under Authentication,
+Users, *Password hash parameters*. The signer key is a secret.
+
+**Wrong passwords.** A wrong password, an address that nobody has, a user without a
+password and one who is blocked or locked all get the same 401 `invalid_grant`, after
+half a second at least. Two things slow guessing down:
+
+- An address has 10 tries a minute (`attemptsPerMinute`) from each replica, whether
+  somebody has it or not. More get 429 with `Retry-After`.
+- Keycloak counts the wrong ones and locks the account for a while, longer each time.
+  The right password is refused meanwhile. How many and how long are the realm's
+  settings. It counts for Firebase's hashes too.
+
+[Edge](edge.md#sign-in) has the limits for each caller. The Auth API calls Keycloak, so
+Keycloak's own log names the Auth API as the caller of these sign-ins.
+
+**New passwords** have at least 6 characters, or as many as the realm asks for; others
+get 400 `weak_password`. Changing one asks for the current one. Tokens and refresh tokens
+from before stop working, as in Firebase.
+
+**Not here yet:** resetting a forgotten password through the Auth API, and signing up.
+Until then a server can create the user in the realm or set the password, and
+Keycloak's own page has *Forgot password*, which doesn't end the sign-ins that are
+there. Somebody with a second factor signs in on Keycloak's page.
 
 ### Checking a token in your own server
 
@@ -601,10 +682,9 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
   them, it reads them again and decides anew.
 - With `-realm`, the users keep their uids when a Keycloak realm signs them in
   from now on ([below](#into-a-keycloak-realm)).
-- **Password hashes are not imported.** Flyerbase has no email and password
-  sign-in, so the report only counts them. Those users keep signing in through
-  Firebase until the identity cutover moves passwords (see the
-  [migration guide](migrating-from-firebase.md#7-cut-over-identity)).
+- Password hashes are left out and counted. Those users keep signing in through
+  Firebase until the identity cutover, which can carry the passwords over
+  ([below](#into-a-keycloak-realm)).
 
 It writes to the environment's `FB_{P}_{E}_AUTH` stream over NATS, which the
 Auth API must already have created.
@@ -634,7 +714,13 @@ kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json
 - **The import goes first.** Whoever signs in through a realm that knows them
   before the import has run is a new user.
 - Users with an email address are loaded too if they had only a password, an
-  email link or a provider without an alias. They have no password there, so
+  email link or a provider without an alias. With `-realm-passwords` the file has
+  their Firebase password hashes too, and they keep their passwords if the
+  Auth API is [set up for it](#email-and-password). The report says how many do, and
+  names whose hash can't be used and why: the export has none, because whoever made
+  it lacked the permission `firebaseauth.configs.getHashConfig`, or the hash isn't
+  Firebase's own, because it was brought there from another system. The others have
+  no password there, so
   they need the realm's "Forgot password", or confirm by email that a provider
   account with their address is theirs. The realm must be able to send email for that.
 - The report names, by provider, who had one without an alias, and who has no
@@ -655,7 +741,11 @@ kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json
   ```
 
   Delete them in the realm and load the file again.
-- The file has names and addresses in it. Delete it afterwards.
+- A password that somebody changes in Firebase after the export isn't carried over
+  by a second one, since Keycloak skips users that it has. So export for the last
+  time once nobody signs in through Firebase any more, or set these passwords anew.
+- The file has names and addresses in it, and perhaps password hashes. Delete it
+  afterwards.
 
 ## Function revisions
 

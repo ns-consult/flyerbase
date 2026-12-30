@@ -38,6 +38,9 @@ const (
 //	DELETE /v1/users/me/agents/{id} the same: end one of those, or with ?client= a client's
 //	POST /v1/introspect             Authorization: Bearer <workload token>: whether a token is still good
 //	POST /v1/accounts:mintToken     Authorization: Bearer <workload token>, a MintRequest: a user's token
+//	POST /v1/accounts:signInWithPassword  an address and a password (passwords.go)
+//	POST /v1/accounts:changePassword      Authorization: Bearer <Flyerbase token>: a new password of the caller's
+//	POST /v1/accounts:setPassword         Authorization: Bearer <admin workload token>: a user's new password
 //	POST /v1/revoke                 a client agent's refresh token: end the sign-in it is of
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -59,6 +62,9 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/revoke", s.revoke)
 	mux.HandleFunc("POST /v1/introspect", s.introspect)
 	mux.HandleFunc("POST /v1/accounts:mintToken", s.mintToken)
+	mux.HandleFunc("POST /v1/accounts:signInWithPassword", s.signInWithPassword)
+	mux.HandleFunc("POST /v1/accounts:changePassword", s.changePassword)
+	mux.HandleFunc("POST /v1/accounts:setPassword", s.setPasswordOf)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "auth")
@@ -352,6 +358,10 @@ func (s *Service) write(w http.ResponseWriter, t *Token, err error) {
 		status, code = http.StatusConflict, "credential_already_in_use"
 	case errors.Is(err, ErrUIDInUse):
 		status, code = http.StatusConflict, "uid_already_in_use"
+	case errors.Is(err, ErrPasswordRefused):
+		status, code = http.StatusBadRequest, "weak_password"
+	case errors.Is(err, ErrNotOffered):
+		status, code = http.StatusNotFound, "not_offered"
 	case errors.Is(err, ErrHookDenied), errors.Is(err, ErrForbidden):
 		status, code = http.StatusForbidden, "access_denied"
 	}

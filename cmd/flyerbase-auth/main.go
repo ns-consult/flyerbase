@@ -109,6 +109,11 @@ func run() error {
 		Config:   cfg,
 		Accounts: auth.NewAccountLimiter(*accountRate),
 	}
+	if cfg.Passwords != nil {
+		if svc.Passwords, err = auth.NewPasswords(cfg.Passwords); err != nil {
+			return err
+		}
+	}
 	if *functionRevisions {
 		rc, err := rest.InClusterConfig()
 		if err != nil {
