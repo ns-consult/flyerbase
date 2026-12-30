@@ -623,6 +623,7 @@ second the name that it exports the function under. The program listens on
 | `onObjectFinalized` | `object.v1.finalized` |
 | `onObjectDeleted` | `object.v1.deleted` |
 | `onSchedule` | `schedule.v1.fired` |
+| `onTaskDispatched` | `task.v1.dispatched` |
 | `onCall` | calls of the Firebase client SDK |
 
 These are the ones of `firebase-functions/v2`. With any other export the program
@@ -678,6 +679,67 @@ What the function gets, and what it doesn't:
   with its [Firestore endpoint](../../docs/firestore-api.md), else to Firebase.
 - It can't make a [dry run](../../docs/functions.md#dry-run), since the code would
   do what it always does. Such a delivery gets a 400, and the function isn't called.
+
+### Run it when a task is dispatched
+
+A function made with `onTaskDispatched` of `firebase-functions/v2/tasks` runs as it
+is, with or without options, on Flyerbase `task.v1.dispatched` events. The program
+does not need `FIREBASE_CONFIG`. ES modules and CommonJS both work.
+
+```ts
+import { onTaskDispatched } from "firebase-functions/v2/tasks";
+
+export const resizePhoto = onTaskDispatched((req) => {
+  // req.data, req.queueName, req.id, req.scheduledTime, req.retryCount, req.headers
+});
+```
+
+The app adds a task with `db.enqueue` in place of `getFunctions().taskQueue()`:
+
+```ts
+await db.enqueue("thumbnails", { id: "photo-42", data: { photo: "photos/42.jpg" } });
+```
+
+On a `Function`, `trigger.task` names the queue. The rate and the number of tries
+are Flyerbase's, in `delivery`:
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: resize-photo
+spec:
+  image: ghcr.io/acme/functions@sha256:...
+  args: ["dist/src/run-function-main.js", "/app", "resizePhoto"]
+  trigger:
+    task:
+      queue: thumbnails
+  delivery:
+    rateLimit: 5/s
+    maxDeliver: 5
+```
+
+The function gets a request for each event:
+
+| Field | What it is |
+|---|---|
+| `req.data` | The task's data, any JSON: an object, a list, a text, a number, a boolean, or `null`. A task without data has `null`. |
+| `req.queueName` | The queue's name in Flyerbase. |
+| `req.id` | The task's id, the event's `ce-id`. |
+| `req.scheduledTime` | The event's time, which is when the task was added. |
+| `req.retryCount` | 0 the first time, and one more each time after that. It comes from `Flyerbase-Delivery-Attempt`, and is 0 without it. |
+| `req.headers` | The same things under Cloud Tasks' names: `x-cloudtasks-queuename`, `x-cloudtasks-taskname`, `x-cloudtasks-taskretrycount`, `x-cloudtasks-tasketa`. |
+
+- `retryConfig` and `rateLimits` in the function's options do nothing here. The
+  `Function` file has the rate and the tries, so concurrent deliveries are not
+  queued or throttled by those options.
+- Nobody is signed in for a task, so a function must not go by `req.auth`.
+- What the app gave to `onInit` runs once, before the first task.
+- The answer is 2xx once the function is done, and 500 if it throws or its promise
+  fails, also with an `HttpsError`, so that the task is tried again. An event of
+  another kind, a subject that is not `tasks/{queue}` with one segment, or a
+  CloudEvent that can't be read, gets a 400 that says why, and the function isn't
+  called.
 
 ### Run it when a file changes
 
