@@ -158,7 +158,7 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 		return Object{}, err
 	}
 
-	if taken && isOnlyNew(ctx) {
+	if taken && IsOnlyNew(ctx) {
 		return Object{}, ErrTaken
 	}
 
@@ -189,7 +189,7 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 		if dec, err = a.authorizeWrite(ctx, p, bucket, name, size, contentType, true); err != nil {
 			return Object{}, err
 		}
-		if isOnlyNew(ctx) {
+		if IsOnlyNew(ctx) {
 			return Object{}, ErrTaken
 		}
 		ev.RulesetRevision, taken = dec.Revision, true
@@ -501,7 +501,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 		}
 	}
 
-	if taken && isOnlyNew(ctx) {
+	if taken && IsOnlyNew(ctx) {
 		return Object{}, ErrTaken
 	}
 
@@ -516,7 +516,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 		if writeDec, err = a.authorizeWrite(ctx, p, bucket, dstName, info.Size, ctype, true); err != nil {
 			return Object{}, err
 		}
-		if isOnlyNew(ctx) {
+		if IsOnlyNew(ctx) {
 			return Object{}, ErrTaken
 		}
 		finEv.RulesetRevision, taken = writeDec.Revision, true
@@ -707,7 +707,7 @@ func (a *API) authorizeNew(ctx context.Context, p caller.Principal, bucket, name
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		// A write that only makes a new file is asked about as one: whoever may
 		// not do that hears so, whatever the store says.
-		if isOnlyNew(ctx) {
+		if IsOnlyNew(ctx) {
 			if _, denied := a.authorizeWrite(ctx, p, bucket, name, size, ctype, false); denied != nil {
 				return dec, false, denied
 			}

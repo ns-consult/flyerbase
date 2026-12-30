@@ -70,6 +70,9 @@ const LastActiveAnnotation = "flyerbase.dev/last-active"
 // not, why.
 const ConditionAwake = "Awake"
 
+// ConditionInstalled says whether spec.app runs as it says, and if not, why.
+const ConditionInstalled = "Installed"
+
 // The reasons of ConditionAwake. Only an idle environment wakes up when it is
 // used again.
 const (
@@ -125,6 +128,29 @@ type EnvironmentSpec struct {
 	// stays.
 	// +optional
 	Paused bool `json:"paused,omitempty"`
+
+	// App has the controller run Flyerbase in the environment, with the
+	// values that the cluster's operator set for all of them. Without it,
+	// somebody installs the chart: flyerbase projects create, or Argo CD.
+	// +optional
+	App *EnvironmentApp `json:"app,omitempty"`
+}
+
+// EnvironmentApp is what an app says about itself.
+type EnvironmentApp struct {
+	// Rules are its Cedar files by name: policies in *.cedar, and one
+	// *.cedarschema. A ruleset that doesn't load is refused, and the one
+	// before stays.
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:MaxProperties=20
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k.matches('^[a-zA-Z0-9][a-zA-Z0-9_-]*[.](cedar|cedarschema)$') && size(k) <= 100 && size(self[k]) <= 100000)",message="rules are .cedar and .cedarschema files of at most 100,000 characters"
+	Rules map[string]string `json:"rules"`
+
+	// Types say which entity type the documents of a collection have, such as
+	// items: Item.
+	// +kubebuilder:validation:MaxProperties=100
+	// +optional
+	Types map[string]string `json:"types,omitempty"`
 }
 
 // EnvironmentUsage is what an environment used in a calendar month.
@@ -162,6 +188,9 @@ type EnvironmentStatus struct {
 	// PostgresCASecret is the chart's postgres.tls.caSecret for that server.
 	// +optional
 	PostgresCASecret string `json:"postgresCASecret,omitempty"`
+	// App says which app runs, for spec.app.
+	// +optional
+	App string `json:"app,omitempty"`
 	// +optional
 	Usage EnvironmentUsage `json:"usage,omitempty"`
 	// +listType=map

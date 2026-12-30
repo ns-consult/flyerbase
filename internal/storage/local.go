@@ -245,7 +245,7 @@ func (s *LocalStore) put(h localHead, body io.Reader, may func(old localHead, th
 // free is what a write asks: whether the name has to be free, and is.
 func free(ctx context.Context) func(localHead, bool) error {
 	return func(_ localHead, there bool) error {
-		if there && isOnlyNew(ctx) {
+		if there && IsOnlyNew(ctx) {
 			return ErrTaken
 		}
 		return nil

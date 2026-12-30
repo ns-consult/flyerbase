@@ -54,6 +54,7 @@ func main() {
 	notInternet := flag.String("network-not-internet", strings.Join(network.NotInternet, ","), "address ranges that functions may not reach: the cluster's pods, services and nodes")
 	metadata := flag.String("network-metadata-server", "", "IP:PORT list of the cloud's metadata server, for functions with spec.cloudIdentity; only where it gives pods the credentials of their own service account, not the node's")
 	sharedPostgres := flag.String("shared-postgres", "", "connection URI of one Postgres server that gives each environment a database, instead of a server of its own; for a superuser, with the password in $PGPASSWORD; $"+pgconnect.CAFileEnv+" names the server's CA")
+	appValues := flag.String("app-values", "", "file with the values of the flyerbase-env chart for environments with a spec.app; empty leaves them alone")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -90,7 +91,7 @@ func main() {
 		HealthProbeBindAddress: *probeAddr,
 		LeaderElection:         *leaderElect,
 		// Reading through the cache would list every Secret in the cluster.
-		Client:           client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &appsv1.Deployment{}}}},
+		Client:           client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &appsv1.Deployment{}, &corev1.Pod{}}}},
 		LeaderElectionID: "environments.flyerbase.dev",
 	})
 	if err != nil {
@@ -128,6 +129,17 @@ func main() {
 	if err := (&environments.Sleeper{Client: mgr.GetClient(), Defaults: sleep, MaxAwake: *maxAwake, Retry: 10 * time.Second}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "sleep controller")
 		os.Exit(1)
+	}
+	if *appValues != "" {
+		values, err := os.ReadFile(*appValues)
+		if err != nil {
+			log.Error(err, "-app-values")
+			os.Exit(2)
+		}
+		if err := (&environments.Apps{Client: mgr.GetClient(), Values: string(values)}).SetupWithManager(mgr); err != nil {
+			log.Error(err, "app controller")
+			os.Exit(2)
+		}
 	}
 	_ = mgr.AddHealthzCheck("healthz", healthz.Ping)
 	_ = mgr.AddReadyzCheck("readyz", healthz.Ping)
