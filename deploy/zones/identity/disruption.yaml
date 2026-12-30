@@ -1,0 +1,19 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: keycloak
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      serving.knative.dev/service: keycloak
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: auth-api
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      serving.knative.dev/service: auth-api

@@ -78,6 +78,71 @@ log when Postgres returns.
 replaces the pod. The projection's position is in Postgres, so a new
 materializer resumes from where the last one stopped.
 
+## A lost zone
+
+A zone is one of the data centers of a cloud region. An environment survives the loss of one
+only if you set it up for that before. The chart's defaults have several copies of most
+things, but nothing keeps them out of the same zone.
+
+**Set it up.** You need nodes in three zones of one region:
+
+| What | How | Then |
+|---|---|---|
+| NATS | [`deploy/zones/nats-values.yaml`](../deploy/zones/nats-values.yaml) for the NATS chart, before anything is stored | One of three servers in each zone |
+| The Postgres operator | [`deploy/zones/cnpg-values.yaml`](../deploy/zones/cnpg-values.yaml) for its chart | Two, in different zones |
+| An environment | [`values-zones.yaml`](../deploy/charts/flyerbase-env/values-zones.yaml) and `auth.keysSecret` | Two copies of each service and of Postgres, in different zones |
+| The identity provider | [`deploy/zones/identity`](../deploy/zones/identity/kustomization.yaml) in place of `deploy/identity`, and one setting of Knative that it names | Two instances of Keycloak, of its database and of the Auth API, in different zones |
+
+This has a price: the nodes, and traffic between zones. A pod that finds no node in the zone
+it needs stays `Pending`, so each zone needs room. On a running environment, the first and
+last of these restart NATS and Postgres.
+
+**What to expect.** The target is that of the [objectives](observability.md#objectives): 99.9%
+of requests in 30 days, a lost zone included. It rests on these steps, none of which needs
+you:
+
+- Kubernetes takes a node that went silent for lost after 40 to 50 seconds, depending on its version. Until then some
+  requests go to pods that are gone, and time out.
+- NATS elects new leaders within seconds. Two of three servers go on taking writes.
+- If the zone had Postgres' primary, CloudNativePG promotes the other instance once the node
+  counts as lost. Until then reads and writes get `503`. The new primary may lack the last
+  moments, and catches up from the log. No acknowledged write is lost.
+- After five more minutes Kubernetes starts the lost pods in the zones that are left.
+
+So count on up to two minutes in which writes fail. That is what the parts are set to do.
+[Nobody has measured it](https://github.com/ns-consult/flyerbase/issues/1252) by taking a
+zone away yet.
+
+**What gets worse.** There is no third NATS server until the zone is back, since its volume is
+there. Losing another one stops writes. Services with one copy are away for about six minutes:
+the archiver, the console, the vector indexer, and the tool proxy, model gateway and sandbox
+unless you raise their `replicas`. A function that had its only instance in the zone starts
+anew with the next event or request. Sign-ins through Keycloak go on with the instance that is
+left, also those that began at the other one. With `deploy/identity` as it is, a single
+instance, new sign-ins wait. Who is signed in stays so.
+
+**What to do.**
+
+1. Check that writes work: the `503`s end. If they don't, look at
+   `kubectl get cluster.postgresql.cnpg.io -A` for a primary and at
+   `kubectl -n nats get pods -o wide` for two servers that are ready.
+2. Take nothing else down. Don't drain nodes, upgrade or deploy until three NATS servers are
+   back.
+3. If pods stay `Pending`, `kubectl describe` says why. Mostly the zones that are left
+   lack room: add nodes.
+4. If a node's machine is gone for good but its `Node` object is still there, delete the object. Volumes
+   move only within their zone.
+5. When the zone is back, NATS and Postgres catch up by themselves. Pods stay where they are.
+   `kubectl -n fb-{project}-{env} rollout restart deploy` spreads them again.
+
+If the zone never comes back, delete the `PersistentVolumeClaim` and the pod of the NATS server
+that was there, one server only. With new nodes in a third zone it starts there with an empty
+volume and copies the log from the other two.
+
+**Drains.** Each service with two copies or more has a `PodDisruptionBudget`, and so have NATS
+and Postgres. `kubectl drain` takes one copy at a time and waits until the next one is ready.
+That holds without the profile too.
+
 ## NATS servers are down
 
 **How you notice.** `FlyerbaseStreamCopyMissing`: a stream has fewer copies up to

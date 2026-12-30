@@ -57,6 +57,28 @@ securityContext:
     type: RuntimeDefault
 {{- end -}}
 
+{{- define "fb.zoneSpread" -}}
+{{- /* Only pods of one revision count, so that a rollout can place its new ones.
+  The nodes of a lost zone are tainted, and Honor leaves them out: otherwise
+  the empty zone would keep the replacements from the zones that are left. */}}
+{{- if .root.Values.zones.spread -}}
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+    nodeTaintsPolicy: Honor
+    labelSelector:
+      matchLabels:
+        {{- include "fb.selector" . | nindent 8 }}
+    matchLabelKeys: [pod-template-hash]
+{{- end -}}
+{{- end -}}
+
+{{- define "fb.authReplicas" -}}
+{{- /* Without a keys Secret each replica would sign with its own key. */}}
+{{- if .Values.auth.replicas }}{{ .Values.auth.replicas }}{{ else if .Values.auth.keysSecret }}2{{ else }}1{{ end }}
+{{- end -}}
+
 {{- define "fb.containerSecurity" -}}
 securityContext:
   allowPrivilegeEscalation: false

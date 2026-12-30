@@ -42,6 +42,23 @@ if render -f "$ROOT/hack/e2e/values.yaml" --set rules.files.a=b | grep -q -- '- 
   echo "default profile embeds realtime in flyerbase-data" >&2; exit 1
 fi
 if grep -qE '^  replicas: [^1]|^  instances: [^1]' <<<"$MIN"; then echo "minimal profile has more than one replica" >&2; exit 1; fi
+echo "-- the profile for three zones"
+ZONES=$(render -f "$ROOT/hack/edge-values.yaml" -f "$CHART/values-zones.yaml" --set auth.keysSecret=auth-keys --set edge.enabled=false --set realtime.autoscaling.enabled=true \
+  --set archive.enabled=true)
+check <<<"$ZONES"
+# shellcheck source=deploy/dev/versions.env
+source "$ROOT/deploy/dev/versions.env"
+helm template nats nats --repo https://nats-io.github.io/k8s/helm/charts/ --version "$NATS_CHART_VERSION" -n nats \
+  -f "$ROOT/deploy/dev/nats-values.yaml" -f "$ROOT/deploy/zones/nats-values.yaml" >"$WORK/zones-nats.yaml"
+helm template cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version "$CNPG_CHART_VERSION" -n cnpg-system \
+  -f "$ROOT/deploy/zones/cnpg-values.yaml" >"$WORK/zones-cnpg.yaml"
+cat >"$WORK/zones-env.yaml" <<<"$ZONES"
+kustomize build "$ROOT/deploy/zones/identity" >"$WORK/zones-identity.yaml"
+python3 -I "$ROOT/hack/check-zones.py" "$WORK"/zones-{env,nats,cnpg,identity}.yaml
+if render -f "$ROOT/hack/edge-values.yaml" -f "$CHART/values-zones.yaml" --set postgres.instances=1 >/dev/null 2>&1; then
+  echo "one Postgres instance passed for several zones" >&2; exit 1
+fi
+if grep -qF 'topology.kubernetes.io/zone' <<<"$(render -f "$ROOT/hack/edge-values.yaml")"; then echo "the default needs nodes with a zone" >&2; exit 1; fi
 echo "-- a new auth config restarts the Auth API"
 sums=$(for c in '{}' '{"maxHops":2}'; do
   render --set storage.bucket=b --set rules.files.a=b --set auth.deploy=true --set auth.issuer=https://auth.example \
@@ -178,7 +195,7 @@ check <<<"$FS3"
 for want in 'replicas: 3' '- -self=$(POD_IP):8092' '- -peers=flyerbase-firestore-peers' '- -nats=' 'kind: PodDisruptionBudget' 'clusterIP: None'; do
   grep -qF -- "$want" <<<"$FS3" || { echo "firestore with 3 replicas lacks: $want" >&2; exit 1; }
 done
-if grep -qE -- '-peers=|-self=|PodDisruptionBudget' <<<"$FS"; then echo "one firestore replica rendered peers or a PDB" >&2; exit 1; fi
+if grep -qE -- '-peers=|-self=' <<<"$FS" || grep -A3 'kind: PodDisruptionBudget' <<<"$FS" | grep -F 'name: flyerbase-firestore' >/dev/null; then echo "one firestore replica rendered peers or a PDB" >&2; exit 1; fi
 echo "-- edge"
 EV=(-f "$ROOT/hack/edge-values.yaml")
 ED=$(render "${EV[@]}" -s templates/edge.yaml)

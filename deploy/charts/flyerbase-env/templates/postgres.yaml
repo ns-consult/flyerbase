@@ -15,6 +15,15 @@ metadata:
   {{- end }}
 spec:
   instances: {{ .Values.postgres.instances }}
+  {{- if .Values.zones.spread }}
+  {{- if lt (int .Values.postgres.instances) 2 }}
+  {{- fail "zones.spread needs postgres.instances of 2 or more: one instance is in one zone" }}
+  {{- end }}
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: topology.kubernetes.io/zone
+  {{- end }}
   {{- with .Values.postgres.imageName }}
   imageName: {{ . }}
   {{- end }}

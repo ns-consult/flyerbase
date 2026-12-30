@@ -38,6 +38,9 @@ spec:
     spec:
       terminationGracePeriodSeconds: {{ add (int64 .Values.tools.graceSeconds) 30 }}
       {{- include "fb.podSecurity" . | nindent 6 }}
+      {{- with include "fb.zoneSpread" $ctx }}
+      {{- . | nindent 6 }}
+      {{- end }}
       containers:
         - name: tools
           image: {{ include "fb.image" $ctx }}

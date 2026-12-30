@@ -43,6 +43,9 @@ spec:
         {{- include "fb.importedChecksum" . | trim | nindent 8 }}
     spec:
       {{- include "fb.podSecurity" . | nindent 6 }}
+      {{- with include "fb.zoneSpread" $ctx }}
+      {{- . | nindent 6 }}
+      {{- end }}
       # Listeners reconnect and resume from their last version, so a pod
       # going away costs a reconnect. Give open streams time to drain.
       terminationGracePeriodSeconds: 30

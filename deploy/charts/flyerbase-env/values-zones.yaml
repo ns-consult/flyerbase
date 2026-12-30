@@ -1,0 +1,36 @@
+# An environment that goes on when one of three zones is lost
+# (docs/operations.md#a-lost-zone). NATS and the Postgres operator are shared by the
+# whole cluster and have files of their own in deploy/zones.
+#
+#   helm upgrade --install acme-prod oci://ghcr.io/ns-consult/charts/flyerbase-env \
+#     -n fb-acme-prod -f values-zones.yaml -f my-values.yaml
+#
+# Most of these numbers are the chart's defaults. They are here because a lost zone
+# takes the only replica of a service, or the only instance of Postgres, with it.
+zones:
+  spread: true
+nats:
+  replicas: 3
+postgres:
+  instances: 2
+auth:
+  # Two replicas need auth.keysSecret: they sign with the same keys.
+  replicas: 2
+data:
+  replicas: 2
+rules:
+  replicas: 2
+realtime:
+  replicas: 2
+dispatcher:
+  replicas: 2
+config:
+  replicas: 2
+storage:
+  replicas: 2
+hosting:
+  replicas: 2
+messaging:
+  replicas: 2
+firestore:
+  replicas: 2

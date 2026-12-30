@@ -62,6 +62,9 @@ spec:
       serviceAccountName: {{ .Values.modelgw.serviceAccount }}
       terminationGracePeriodSeconds: {{ add (int64 .Values.modelgw.graceSeconds) 30 }}
       {{- include "fb.podSecurity" . | nindent 6 }}
+      {{- with include "fb.zoneSpread" $ctx }}
+      {{- . | nindent 6 }}
+      {{- end }}
       containers:
         - name: modelgw
           image: {{ include "fb.image" $ctx }}

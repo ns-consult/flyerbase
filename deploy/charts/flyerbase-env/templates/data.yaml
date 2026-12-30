@@ -53,6 +53,9 @@ spec:
       serviceAccountName: {{ .Values.vectors.serviceAccount }}
       {{- end }}
       {{- include "fb.podSecurity" . | nindent 6 }}
+      {{- with include "fb.zoneSpread" $ctx }}
+      {{- . | nindent 6 }}
+      {{- end }}
       {{- if and .Values.realtime.enabled .Values.realtime.embedded }}
       # Realtime listeners are served here too: give open streams time to
       # drain, as the realtime pods do.
