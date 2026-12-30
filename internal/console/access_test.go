@@ -244,3 +244,38 @@ func TestOnlyOwnerAddsTasks(t *testing.T) {
 		t.Fatalf("added task on the board %d times", n)
 	}
 }
+
+// A page on another subdomain has the owner's cookie sent along, and still
+// can't read or change anything.
+func TestOtherSubdomainsStayOut(t *testing.T) {
+	f, iss, url := publicFixture(t)
+	iss.As("owner@example.com", true)
+	owner, _ := siteauthtest.SignIn(t, url)
+	send := func(method, path, site string) int {
+		req, _ := http.NewRequest(method, url+path, strings.NewReader(`{"goal":"Check the weekend","role":"check"}`))
+		req.Header.Set(ConsoleHeader, "1")
+		req.Header.Set("Sec-Fetch-Site", site)
+		res, err := owner.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	for _, site := range []string{"same-site", "cross-site"} {
+		for path, method := range map[string]string{"/api/overview": "GET", "/api/swarms/triage/live": "GET", "/api/swarms/triage/runs": "POST"} {
+			if code := send(method, path, site); code != http.StatusForbidden {
+				t.Errorf("%s %s from %s: %d", method, path, site, code)
+			}
+		}
+		if code := send("GET", "/", site); code != http.StatusOK { // a link to the console
+			t.Errorf("the page itself from %s: %d", site, code)
+		}
+	}
+	if runs, _ := f.s.runs(httptest.NewRequest(http.MethodGet, "/", nil), "triage"); len(runs) != 0 {
+		t.Fatalf("runs = %d", len(runs))
+	}
+	if code := send("POST", "/api/swarms/triage/runs", "same-origin"); code != http.StatusCreated {
+		t.Fatalf("the owner's own page: %d", code)
+	}
+}

@@ -108,13 +108,26 @@ func (s *Server) Handler() http.Handler {
 		s.Site.Handle(mux)
 	}
 	if s.Desk == nil {
-		return securityHeaders(mux)
+		return securityHeaders(ownPages(mux))
 	}
 	// Outside the console's headers: the desk's pages set their own.
 	all := http.NewServeMux()
 	all.Handle("/desk/", s.deskHandler(s.Desk))
-	all.Handle("/", securityHeaders(mux))
+	all.Handle("/", securityHeaders(ownPages(mux)))
 	return all
+}
+
+// ownPages keeps the pages of other sites and other subdomains away from
+// /api/, reads too: a browser sends the owner's session cookie along from a
+// subdomain, and a live feed costs a NATS consumer.
+func ownPages(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") && !siteauth.SameOrigin(r) {
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 func securityHeaders(h http.Handler) http.Handler {
