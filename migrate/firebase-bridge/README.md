@@ -50,17 +50,54 @@ const { outcome, version } = await mirror.apply({
 The bridge workload needs a narrow policy on the mirrored collections and on
 `_mirror` and `_mirror_conflicts`; [test/rules](test/rules) has one.
 
+## Install the kit
+
+The kit isn't on npm yet. From a checkout of this repository, pack it and the web SDK
+into two files in your functions codebase:
+
+```sh
+(cd sdk/web && npm ci) && (cd migrate/firebase-bridge && npm ci)
+node migrate/firebase-bridge/scripts/pack.mjs ~/acme/functions/vendor
+```
+
+Name both in the codebase's `package.json`, next to `firebase-admin` and
+`firebase-functions`, and commit them. `firebase deploy` uploads them with the code:
+
+```json
+"dependencies": {
+  "@flyerbase/web": "file:vendor/flyerbase-web-0.1.0.tgz",
+  "@flyerbase/firebase-bridge": "file:vendor/flyerbase-firebase-bridge-0.1.0.tgz"
+}
+```
+
+CI installs both into an empty codebase, compiles
+[examples/index.ts](examples/index.ts) there and loads its triggers
+(`npm run pack:check`).
+
 ## Cloud Functions
 
 `@flyerbase/firebase-bridge/functions` has the forward bridge as 2nd gen
-triggers. [examples/index.ts](examples/index.ts) is the shape to deploy, one
-export per collection group:
+triggers. [examples/index.ts](examples/index.ts) is the shape to deploy, with a list
+of collections:
 
 ```ts
-export const mirrorPosts = mirrorDocuments("posts/{id}", { mirror });
+const collections = ["posts", "posts/{post}/comments" /* and hundreds more */];
+export const mirror = mirrorCollections(collections, { mirror: newMirror });
 ```
 
-- `mirrorDocuments(pattern, {mirror, trigger})` runs on
+- `mirrorCollections` makes one trigger for each, here `mirror-posts` and
+  `mirror-posts_comments`. You can deploy, watch and scale each by itself. A path
+  names one collection, so list subcollections too. It refuses two paths whose
+  functions would have the same name.
+- `mirrorDatabase({ mirror })` makes one trigger for the whole database, at any depth.
+  A new collection is mirrored without a deployment. Every write of the database
+  starts it, and all of them share its instances. Its pattern `{document=**}` follows
+  [Eventarc's rules](https://docs.cloud.google.com/eventarc/docs/path-patterns), but we
+  haven't deployed it to Firebase, so try it on a test project first.
+- `exclude: ["sessions", "users/{id}/drafts"]` leaves collections out, with
+  everything below them. The bridge's own collections always are.
+- `mirrorDocuments(pattern, {mirror, trigger})` is one trigger with a name of your
+  own. It runs on
   `onDocumentWrittenWithAuthContext` with retries on. A failed apply throws,
   so Functions delivers the event again, which the rule makes safe.
 - `changeFromEvent` uses the new snapshot's `updateTime` to the nanosecond as
@@ -82,6 +119,42 @@ export const mirrorPosts = mirrorDocuments("posts/{id}", { mirror });
 
 Storage triggers (`onObjectFinalized`, `onObjectDeleted`) are in
 [Cloud Storage](#cloud-storage).
+
+### What it adds to the Firebase bill
+
+| For each source write | Function invocations | Firestore reads | Firestore writes |
+|---|---|---|---|
+| A document, without `groups` | 1 | 0 | 0 |
+| A document alone, with `groups` | 1 | 1 | 0 |
+| A transaction of N documents with a manifest, with `groups` | N | about N × N | 1, and 1 delete by the TTL policy |
+
+- The event carries the document, so nothing is read to mirror it alone. With
+  `groups`, each trigger looks for a manifest, which costs a read even if there is
+  none, and reads the other N − 1 documents. A transaction of 5 costs about 25 reads,
+  one of 100 about 10,000: leave large ones out with `include`, or without a manifest.
+- With `mirrorDatabase`, the manifest and its deletion start the function too, and so
+  does each write in a collection that `exclude` names.
+- `strictGroups` reads more, as [described](#transaction-groups). A delivery that is
+  repeated costs the same again.
+- On Flyerbase each document costs two reads, its own and its ledger entry's, and one
+  transaction that writes both.
+
+These numbers follow from the code. They aren't measured on a Firebase project.
+
+### Watch that it keeps up
+
+Each mirrored change logs a line `mirrored` with `path`, `outcome` and `lagSeconds`,
+the time since its commit in Firestore.
+
+- **Lag:** make a log-based distribution metric of `jsonPayload.lagSeconds` with the
+  filter `jsonPayload.message="mirrored"`, and alert on its 99th percentile. Add
+  `jsonPayload.outcome="applied"`, so that a second delivery doesn't count as late.
+- **Backlog:** events that wait are in a Pub/Sub subscription for each trigger, whose name
+  starts with `eventarc-`. Alert on its `subscription/oldest_unacked_message_age`.
+- **Losses:** Firebase delivers an event again for
+  [up to 24 hours](https://firebase.google.com/docs/functions/retries), then drops it.
+  After a longer outage run the [backfill](#backfill) again. It copies only what is
+  newer. A delete that was dropped is found by [parity](#parity).
 
 ## Where a change came from
 
