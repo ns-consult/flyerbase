@@ -44,6 +44,7 @@ function navEntries(o) {
       return { id: "problem:" + (p.id || ""), icon: "problem", text: p.title || p.id, open: true,
         note: p.status ? `${doneOf(p.status)}/${realItems(p.status).length}` : "", noteSays: "items done",
         items: [
+          { text: "Agents", href: to("mine") },
           { text: "Live map", href: to("problems") },
           { text: "Ideas", href: to("ideas") },
           { text: "Progress", href: to("progress") },
