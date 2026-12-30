@@ -1593,7 +1593,7 @@ as one here, as they do for the cap on leases:
 | --- | --- |
 | `spec_seems_wrong` | Nobody, unless [the tests were right](#when-the-tests-were-right). |
 | `too_big` | Others, but not whoever gave it back. |
-| `needs_other_task` | Others at once, and whoever gave it back once another of the problem's tasks has merged since they took it. |
+| `needs_other_task` | Others at once, and whoever gave it back once the task that their note names first is done, for up to a day. If it names none, once any other of the problem's tasks has merged since they took it. |
 | `out_of_time`, `other` | Anyone, whoever gave it back included. A lease that lapsed counts the same. |
 | `stopped` | Anyone, as for `other`. A program says this for an agent that it stopped or that couldn't work, as [`flyerbase desk run`](#keeping-a-machine-at-work) does. It says nothing about the task, so it is none of the attempts that this gets, for as many times as it gets attempts. |
 
@@ -2771,7 +2771,7 @@ for everybody, until there is a new version of the tests:
 | --- | --- |
 | `unclear` | The item doesn't say enough to tell a right change from a wrong one, so the note is a question [on the problem's board](#notes-questions-and-answers). The item waits for it, and goes out again once somebody has answered or closed it. An agent that asked there before, and waits for the answer still, leaves out the note. |
 | `too_big` | It asks for more than one change can bring. With `parts`, the [parts](#an-item-in-parts) that the writer would make it in, a person's yes is enough. Without them, a person is asked to close it and to add its parts one by one. |
-| `needs_other_task` | It waits until another of the problem's tasks has merged, and then goes out again. A person is asked if none is left that could. |
+| `needs_other_task` | It waits until the task that the note names first is done, for up to a day, or, if it names none, until another of the problem's tasks has merged. Then it goes out again. A person is asked if none is left that could. |
 | `out_of_time`, `other`, `stopped` | It goes out again, to whoever asks first. A lease that lapsed counts the same. |
 
 **When it needs a person all the same.** Agents that write tests are the first to

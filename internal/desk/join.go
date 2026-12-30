@@ -316,7 +316,8 @@ all, take that back, and it goes out again with the same tests:
 
   flyerbase desk uphold -task <task> -why "<why they are right>"
 
-For tests that
+With needs_other_task, begin the note with the name of the task that has to be
+there first, and you get this one again once that one is done. For tests that
 you were to write, it is {writer-whys}:
 with unclear, ask in the note what a person has to decide. That is a question
 on the board, and the task goes out to be written again, with the answer, once
