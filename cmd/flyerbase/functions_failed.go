@@ -135,18 +135,23 @@ func failureJSON(x dispatch.Failure) failedJSON {
 	return out
 }
 
+func outcomeWords(x dispatch.Failure) (status, attempts string) {
+	status, attempts = "no status", "1 attempt"
+	if x.Status != 0 {
+		status = "status " + strconv.Itoa(x.Status)
+	}
+	if x.Attempts != 1 {
+		attempts = strconv.Itoa(x.Attempts) + " attempts"
+	}
+	return status, attempts
+}
+
 // failureLines is a line for each failure, in columns.
 func failureLines(list []dispatch.Failure) string {
 	rows := make([][]string, len(list))
 	var width [5]int
 	for i, x := range list {
-		status, attempts := "no status", "1 attempt"
-		if x.Status != 0 {
-			status = "status " + strconv.Itoa(x.Status)
-		}
-		if x.Attempts != 1 {
-			attempts = strconv.Itoa(x.Attempts) + " attempts"
-		}
+		status, attempts := outcomeWords(x)
 		rows[i] = []string{x.ID, spelled(x.Trigger, ""), x.At.UTC().Format(time.RFC3339), spelled(x.Reason, ""), status, attempts}
 		if !x.Resent.IsZero() {
 			rows[i] = append(rows[i], "sent again")
