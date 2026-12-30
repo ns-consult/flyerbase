@@ -3,9 +3,11 @@ package dataapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -60,5 +62,24 @@ func TestCollectionIDs(t *testing.T) {
 	}
 	if st, _ := list(admin, "rooms"); st != http.StatusBadRequest {
 		t.Errorf("a collection as parent: %d, want 400", st)
+	}
+}
+
+// Firestore's rules can't say who may list collections, so an imported ruleset
+// changes nothing about it: a workload may, also after -no-workloads.
+func TestCollectionIDsUnderImportedRules(t *testing.T) {
+	f := setupFirestore(t)
+	if st, out := f.do(t, call{who: "alice", method: "POST", path: "users/alice", body: map[string]any{"name": "Alice"}}); st != http.StatusCreated {
+		t.Fatalf("create: %d %v", st, out)
+	}
+	for _, workloads := range []bool{true, false} {
+		f.api.Firestore.Workloads = workloads
+		ids, err := f.api.CollectionIDs(t.Context(), Principal{ID: "server", AuthType: event.AuthWorkload}, "")
+		if err != nil || !slices.Equal(ids, []string{"users"}) {
+			t.Errorf("a workload, workloads=%v: %v, %v", workloads, ids, err)
+		}
+		if _, err := f.api.CollectionIDs(t.Context(), Principal{ID: "alice", AuthType: event.AuthUser}, ""); !errors.Is(err, ErrDenied) {
+			t.Errorf("a user, workloads=%v: %v, want denied", workloads, err)
+		}
 	}
 }
