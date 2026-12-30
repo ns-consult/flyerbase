@@ -38,6 +38,12 @@ type node struct {
 	X []*node `json:"x,omitempty"`
 }
 
+// The files that a condition can ask about, by the names that they have in the rules.
+const (
+	opStored   = "resource"
+	opIncoming = "request.resource"
+)
+
 // key names the condition in the policies and in context.matches. Another version of the
 // rules has another one, so it is never taken for this. No path begins like it.
 func (c *condition) key() string {
@@ -140,7 +146,83 @@ func compile(match string, e firestore.Expr, s *scope) (*condition, error) {
 		return nil, err
 	}
 	c.cond.If = n
+	if err := c.fields(); err != nil {
+		return nil, err
+	}
 	return c.cond, nil
+}
+
+// fields finds what the condition asks of a file that isn't known here, such as its
+// metadata, also where an argument, a let or a function's answer is the file.
+func (c *compiler) fields() error {
+	type body struct {
+		n  *node
+		in int // the function, or -1
+	}
+	bodies := []body{{c.cond.If, -1}}
+	for i, f := range c.cond.Funcs {
+		bodies = append(bodies, body{f.Return, i})
+		for _, l := range f.Lets {
+			bodies = append(bodies, body{l, i})
+		}
+	}
+	// given are the arguments that are a file in some call.
+	type arg struct{ in, n int }
+	given := map[arg]bool{}
+	var isFile func(n *node, in int) bool
+	isFile = func(n *node, in int) bool {
+		switch n.Op {
+		case opStored, opIncoming:
+			return true
+		case "arg":
+			return given[arg{in, n.N}]
+		case "let":
+			return isFile(c.cond.Funcs[in].Lets[n.N], in)
+		case "call":
+			return isFile(c.cond.Funcs[n.N].Return, n.N)
+		}
+		return false
+	}
+	var walk func(n *node, in int, visit func(*node, int))
+	walk = func(n *node, in int, visit func(*node, int)) {
+		visit(n, in)
+		for _, x := range n.X {
+			walk(x, in, visit)
+		}
+	}
+	for more := true; more; {
+		more = false
+		for _, b := range bodies {
+			walk(b.n, b.in, func(n *node, in int) {
+				if n.Op != "call" {
+					return
+				}
+				for i, x := range n.X {
+					if to := (arg{n.N, i}); !given[to] && isFile(x, in) {
+						given[to], more = true, true
+					}
+				}
+			})
+		}
+	}
+	var err error
+	for _, b := range bodies {
+		walk(b.n, b.in, func(n *node, in int) {
+			if err != nil || n.Op != "member" || !isFile(n.X[0], in) {
+				return
+			}
+			if _, ok := new(File).field(n.Text); ok {
+				return
+			}
+			err = fmt.Errorf("%s of a file", n.Text)
+			for f, i := range c.at {
+				if i == in {
+					err = within(f, err)
+				}
+			}
+		})
+	}
+	return err
 }
 
 // globals are names that the rules have by themselves and that aren't translated.
@@ -169,6 +251,17 @@ func (e env) isGlobal(x firestore.Expr, name string) bool {
 	return ok && id.Name == name && e.name(name) == nil
 }
 
+// file says which file x is by itself, or "" for anything else.
+func (e env) file(x firestore.Expr) string {
+	if e.isGlobal(x, "resource") {
+		return opStored
+	}
+	if m, ok := x.(*firestore.Member); ok && m.Name == "resource" && e.isGlobal(m.X, "request") {
+		return opIncoming
+	}
+	return ""
+}
+
 func (c *compiler) all(es []firestore.Expr, in env) ([]*node, error) {
 	var out []*node
 	for _, e := range es {
@@ -182,6 +275,9 @@ func (c *compiler) all(es []firestore.Expr, in env) ([]*node, error) {
 }
 
 func (c *compiler) expr(e firestore.Expr, in env) (*node, error) {
+	if f := in.file(e); f != "" {
+		return &node{Op: f}, nil
+	}
 	switch x := e.(type) {
 	case *firestore.Lit:
 		return literal(x.Value, false)
@@ -203,8 +299,13 @@ func (c *compiler) expr(e firestore.Expr, in env) (*node, error) {
 			}
 			return nil, fmt.Errorf("request.%s", x.Name)
 		}
+		if f := in.file(x.X); f != "" {
+			if _, ok := new(File).field(x.Name); !ok {
+				return nil, fmt.Errorf("%s.%s", f, x.Name)
+			}
+		}
 		for _, g := range globals {
-			if in.isGlobal(x.X, g) {
+			if g != "resource" && in.isGlobal(x.X, g) {
 				return nil, fmt.Errorf("%s.%s", g, x.Name)
 			}
 		}
