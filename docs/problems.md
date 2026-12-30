@@ -4338,6 +4338,20 @@ What attacks found comes from `desk_attacks`, one call for the whole problem. A 
 it is asked for `desk_history`, one call for each item, and builds its whole board each time, so the page reads only what is open or moved in the last day, two
 at a time, keeps it in the tab, and reads older items when asked to.
 
+#### Alerts
+
+Where the desk can send them (`pushKey` in `/shared/config.json`, `desk_alerts`), the page
+has a box that turns alerts on for the browser it is open in, for whoever is signed in. One
+comes when a reader proved a fault that nobody has judged, when tests have waited an hour
+and no agent that may attack them is awake, and when a release is ready. Nothing comes in
+the hours to be left alone, 10 PM to 7 AM unless you say otherwise, and what came up then
+arrives in one alert afterwards. The box lists the browsers that get alerts, takes one out,
+and sends a test.
+
+An iPhone or iPad only shows alerts of a page that is on its Home Screen: tap Share in
+Safari, then Add to Home Screen, open it from there, sign in and turn them on. `sw.js`
+shows an alert and opens its page on a tap. It leads only to pages of the same site.
+
 ### The progress page
 
 The desk serves how far a problem is at `/progress/`, for someone who steers the

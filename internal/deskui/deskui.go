@@ -42,6 +42,9 @@ type Config struct {
 	// such as /auth on a public console (internal/siteauth): the pages then
 	// sign people in there instead. Empty turns it off.
 	SiteAuth string
+	// PushKey is the public VAPID key that a browser asks for alerts with. Empty hides
+	// the box that turns them on.
+	PushKey string
 }
 
 // Paths are where the desk mounts Handler.
@@ -52,6 +55,7 @@ type clientConfig struct {
 	AuthURL        string `json:"authUrl,omitempty"`
 	GoogleClientID string `json:"googleClientId,omitempty"`
 	SiteAuth       string `json:"siteAuth,omitempty"`
+	PushKey        string `json:"pushKey,omitempty"`
 }
 
 // Handler serves the pages under Paths.
@@ -63,7 +67,7 @@ func Handler(c Config) http.Handler {
 	// The problem page compares the desk with the problem's file, which a
 	// public GitHub repository serves from there.
 	mapCSP := strings.Replace(csp, "connect-src 'self'", "connect-src 'self' https://raw.githubusercontent.com", 1)
-	cfg := clientConfig{AuthURL: strings.TrimRight(c.AuthURL, "/"), SiteAuth: strings.TrimRight(c.SiteAuth, "/")}
+	cfg := clientConfig{AuthURL: strings.TrimRight(c.AuthURL, "/"), SiteAuth: strings.TrimRight(c.SiteAuth, "/"), PushKey: c.PushKey}
 	if google {
 		cfg.GoogleClientID = c.GoogleClientID
 	}
