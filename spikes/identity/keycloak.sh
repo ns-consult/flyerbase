@@ -5,7 +5,7 @@
 # for an ID token, the JWKS algorithms, the built-in event listeners, and the
 # time to create 50 realms.
 set -euo pipefail
-KC_VERSION=${KC_VERSION:-26.8.3}
+KC_VERSION=${KC_VERSION:-26.8.4}
 KC=http://localhost:8180
 docker run -d --name kc-spike --network host \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
