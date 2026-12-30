@@ -152,6 +152,31 @@ func TestProjectsCreateSharedPostgres(t *testing.T) {
 	}
 }
 
+func TestProjectsCreateAsleep(t *testing.T) {
+	ready := metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue}
+	asleep := func(reason string) func(*v1alpha1.EnvironmentStatus) {
+		return func(s *v1alpha1.EnvironmentStatus) {
+			s.Conditions = append(s.Conditions, metav1.Condition{Type: v1alpha1.ConditionAwake, Status: metav1.ConditionFalse, Reason: reason, Message: "zzz"})
+		}
+	}
+	// An idle one is woken up, so that helm sees its services start.
+	p, _, helm := fakeProjects(t, ready, asleep(v1alpha1.ReasonIdle))
+	if err := p.create(context.Background(), createOptions{project: "shop", env: "dev", install: true}); err != nil || len(*helm) != 1 {
+		t.Fatalf("%v, helm ran %d times", err, len(*helm))
+	}
+	var env v1alpha1.Environment
+	if err := p.client.Get(context.Background(), client.ObjectKey{Name: "shop-dev"}, &env); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := time.Parse(time.RFC3339, env.Annotations[v1alpha1.LastActiveAnnotation]); err != nil || time.Since(at) > time.Minute {
+		t.Errorf("last active %v, %v", at, err)
+	}
+	p, _, helm = fakeProjects(t, ready, asleep(v1alpha1.ReasonPaused))
+	if err := p.create(context.Background(), createOptions{project: "shop", env: "dev", install: true}); err == nil || !strings.Contains(err.Error(), "zzz") || len(*helm) != 0 {
+		t.Errorf("a paused one: %v, helm ran %d times", err, len(*helm))
+	}
+}
+
 func TestProjectsCreateNotReady(t *testing.T) {
 	p, _, helm := fakeProjects(t, metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: "NoCapacity", Message: "full"})
 	err := p.create(context.Background(), createOptions{project: "shop", env: "dev", install: true})

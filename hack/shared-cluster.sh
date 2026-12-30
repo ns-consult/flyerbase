@@ -46,7 +46,7 @@ for svc in "${SERVICES[@]}" isolationprobe; do IMAGES+=("flyerbase-e2e/$svc:$TAG
 if [ "${SKIP_BUILD:-}" != 1 ]; then
   log "build images"
   cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
-  (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/" ./cmd/flyerbase-{auth,data,rules,environments,functions} ./hack/e2e/isolationprobe)
+  (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/" ./cmd/flyerbase-{auth,data,rules,environments,front,functions} ./hack/e2e/isolationprobe)
   # Without cgo, as the others are, it needs nothing compiled twice.
   (cd "$ROOT" && CGO_ENABLED=0 go build -trimpath -o "$OUT/cli/flyerbase" ./cmd/flyerbase)
   for svc in "${SERVICES[@]}" isolationprobe; do
@@ -56,13 +56,13 @@ if [ "${SKIP_BUILD:-}" != 1 ]; then
 fi
 
 log "the Environment controller, then NATS"
-# With one Postgres server for all environments.
+# With one Postgres server for all environments, and one address for each.
 mkdir -p "$ROOT/.dev/environments"
 cat >"$ROOT/.dev/environments/kustomization.yaml" <<YAML
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources: [../../deploy/environments]
-components: [../../deploy/environments/postgres]
+components: [../../deploy/environments/postgres, ../../deploy/environments/front]
 YAML
 kubectl apply --server-side --force-conflicts -k "$ROOT/.dev/environments" >/dev/null
 PRIVATE=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16${NODE_RANGE:+,$NODE_RANGE}
@@ -73,6 +73,7 @@ kubectl -n flyerbase-system patch deploy/flyerbase-environments --type=json -p '
   {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "-function-runtime='$RUNTIME'"},
   {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "-network-not-internet='$PRIVATE'"},
   {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "-network-metadata-server=169.254.169.254:80"}]' >/dev/null
+kubectl -n flyerbase-system set image deploy/flyerbase-front front="flyerbase-e2e/flyerbase-front:$TAG" >/dev/null
 helm upgrade --install nats nats --repo https://nats-io.github.io/k8s/helm/charts/ --version "$NATS_CHART_VERSION" \
   -n nats -f "$ROOT/deploy/environments/nats-values.yaml" --wait --timeout 5m >/dev/null
 kubectl -n flyerbase-system wait cluster.postgresql.cnpg.io/environments --for=condition=Ready --timeout=4m
@@ -257,6 +258,21 @@ databases | grep -q rival && fail "the rival's database is still there"
 expect_note 19181 "$SHOP_TOKEN" "the shop's secret"
 write 19181 "$SHOP" "still writing"
 expect_note 19181 "$SHOP_TOKEN" "still writing"
+
+log "the shop sleeps while nobody uses it, and wakes on a request"
+kubectl patch environment shop-dev --type=merge -p '{"spec":{"limits":{"sleepAfter":"30s"}}}' >/dev/null
+kubectl -n fb-shop-dev wait pods -l app.kubernetes.io/name=flyerbase-data --for=delete --timeout=2m || fail "the shop doesn't sleep"
+kubectl wait environment/shop-dev --for=condition=Awake=False --timeout=1m >/dev/null
+kubectl -n flyerbase-system rollout status deploy/flyerbase-front --timeout=2m
+kubectl -n flyerbase-system port-forward svc/flyerbase-front 19200:8080 >/dev/null 2>&1 & PIDS+=($!)
+front() { curl -sS --retry 5 --retry-connrefused --max-time 60 -H "Host: $1.apps.example.com" "${@:2}"; }
+front shop--dev -H 'Accept: text/html' http://127.0.0.1:19200/ | grep -q 'Nothing here' || fail "the page of an app without a site"
+START=$(date +%s)
+SHOP_TOKEN=$(front shop--dev -X POST http://127.0.0.1:19200/auth/v1/accounts:signInAnonymously | jq -re .access_token) || fail "no sign-in at the shop's address"
+GOT=$(front shop--dev -H "Authorization: Bearer $SHOP_TOKEN" "http://127.0.0.1:19200/v1/documents/notes/$NOTE")
+[ "$(jq -r .data.text <<<"$GOT")" = "still writing" ] || fail "the shop's note after it woke up: $GOT"
+echo "ok   awake after $(($(date +%s) - START)) s"
+[ "$(front rival--dev -o /dev/null -w '%{http_code}' http://127.0.0.1:19200/)" = 404 ] || fail "the deleted rival still has an address"
 
 echo
 echo "PASS: the rival could not reach the shop's data, network or share of the cluster"

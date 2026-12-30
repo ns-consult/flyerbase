@@ -58,6 +58,15 @@ spec:
                 description: Limits apply to each environment that doesn't set its
                   own.
                 properties:
+                  awakeHours:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      AwakeHours is how many hours the services may run in a calendar month,
+                      in UTC. After that the environment sleeps until the next month.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
                   cpu:
                     anyOf:
                     - type: integer
@@ -88,6 +97,11 @@ spec:
                     description: Pods is how many pods may exist at once.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
+                  sleepAfter:
+                    description: |-
+                      SleepAfter stops the environment's services when nobody has used them
+                      for that long. The next request starts them again. 0s never does.
+                    type: string
                   storage:
                     anyOf:
                     - type: integer

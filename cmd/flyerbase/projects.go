@@ -54,6 +54,9 @@ create:
   -name TEXT          display name of a new project
   -cpu, -memory, -storage, -pods, -event-log QUANTITY
                       limits of a new environment (default: the project's)
+  -sleep-after DURATION, -awake-hours N
+                      when a new environment that nobody uses goes to sleep,
+                      and how many hours a month it may be awake
   -rules DIR          Cedar policies and schema (default: the quickstart's
                       notes rules)
   -f FILE, -set K=V   chart values over the minimal profile, as in helm;
@@ -91,13 +94,18 @@ func projectsCmd(args []string, stdout io.Writer) error {
 	fl.Var(&o.files, "f", "")
 	fl.Var(&o.sets, "set", "")
 	for flagName, dst := range map[string]**resource.Quantity{"cpu": &o.limits.CPU, "memory": &o.limits.Memory,
-		"storage": &o.limits.Storage, "pods": &o.limits.Pods, "event-log": &o.limits.EventLog} {
+		"storage": &o.limits.Storage, "pods": &o.limits.Pods, "event-log": &o.limits.EventLog, "awake-hours": &o.limits.AwakeHours} {
 		fl.Func(flagName, "", func(v string) error {
 			q, err := resource.ParseQuantity(v)
 			*dst = &q
 			return err
 		})
 	}
+	fl.Func("sleep-after", "", func(v string) error {
+		d, err := time.ParseDuration(v)
+		o.limits.SleepAfter = &metav1.Duration{Duration: d}
+		return err
+	})
 	var pos []string
 	for {
 		if err := fl.Parse(args); err != nil {
@@ -163,6 +171,18 @@ type createOptions struct {
 	install                          bool
 }
 
+// wake marks the environment as in use, so that it isn't asleep while its
+// services start.
+func (p *projects) wake(ctx context.Context, env *v1alpha1.Environment) error {
+	if c := meta.FindStatusCondition(env.Status.Conditions, v1alpha1.ConditionAwake); c != nil && c.Status == metav1.ConditionFalse &&
+		(c.Reason == v1alpha1.ReasonPaused || c.Reason == v1alpha1.ReasonAwakeHoursUsed) {
+		return fmt.Errorf("environment %s is asleep: %s", env.Name, c.Message)
+	}
+	before := client.MergeFrom(env.DeepCopy())
+	metav1.SetMetaDataAnnotation(&env.ObjectMeta, v1alpha1.LastActiveAnnotation, time.Now().UTC().Format(time.RFC3339))
+	return p.client.Patch(ctx, env, before)
+}
+
 func (p *projects) create(ctx context.Context, o createOptions) error {
 	if o.install {
 		if _, err := exec.LookPath("helm"); err != nil {
@@ -224,6 +244,9 @@ func (p *projects) create(ctx context.Context, o createOptions) error {
 		return nil
 	}
 
+	if err := p.wake(ctx, env); err != nil {
+		return err
+	}
 	if err := p.ensureSigningKey(ctx, ns); err != nil {
 		return err
 	}

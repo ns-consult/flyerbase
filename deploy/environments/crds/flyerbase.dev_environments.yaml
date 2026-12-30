@@ -26,6 +26,9 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
       type: string
+    - jsonPath: .status.conditions[?(@.type=="Awake")].status
+      name: Awake
+      type: string
     - jsonPath: .status.namespace
       name: Namespace
       type: string
@@ -75,6 +78,15 @@ spec:
                   EnvironmentLimits caps what one environment can take from the cluster. An
                   unset limit takes the project's, then the controller's default.
                 properties:
+                  awakeHours:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      AwakeHours is how many hours the services may run in a calendar month,
+                      in UTC. After that the environment sleeps until the next month.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
                   cpu:
                     anyOf:
                     - type: integer
@@ -105,6 +117,11 @@ spec:
                     description: Pods is how many pods may exist at once.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
+                  sleepAfter:
+                    description: |-
+                      SleepAfter stops the environment's services when nobody has used them
+                      for that long. The next request starts them again. 0s never does.
+                    type: string
                   storage:
                     anyOf:
                     - type: integer
@@ -113,6 +130,11 @@ spec:
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                 type: object
+              paused:
+                description: |-
+                  Paused stops the environment's services until it is unset. Its data
+                  stays.
+                type: boolean
               project:
                 description: Project is the name of a Project.
                 maxLength: 30
@@ -212,6 +234,24 @@ spec:
                   cluster's shared Postgres server: the chart's postgres.existingSecret,
                   with postgres.create off. Empty means that the chart runs its own.
                 type: string
+              usage:
+                description: EnvironmentUsage is what an environment used in a calendar
+                  month.
+                properties:
+                  awakeSeconds:
+                    description: |-
+                      AwakeSeconds is how long the services were awake in it, before
+                      AwakeSince.
+                    format: int64
+                    type: integer
+                  awakeSince:
+                    description: AwakeSince is set while they are.
+                    format: date-time
+                    type: string
+                  month:
+                    description: Month is the month, such as 2027-01, in UTC.
+                    type: string
+                type: object
             type: object
         required:
         - spec
