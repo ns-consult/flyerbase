@@ -35,6 +35,11 @@ func fsToken(p Principal) map[string]any {
 	if p.Delegated() {
 		return nil
 	}
+	if p.Token == nil && (p.AuthType == event.AuthUser || p.AuthType == event.AuthAnonymous) {
+		// Somebody who is signed in without a claim has none, which isn't the same
+		// as claims that nobody knows: a default stands in for one that is missing.
+		return map[string]any{}
+	}
 	return p.Token
 }
 

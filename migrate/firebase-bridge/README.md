@@ -608,8 +608,9 @@ What the function gets, and what it doesn't:
 
 ### Run it when a file changes
 
-Functions made with `onObjectFinalized` and `onObjectDeleted` of
-`firebase-functions/v2/storage` run after an upload and a delete. This one gets the
+Functions made with `onObjectFinalized` of `firebase-functions/v2/storage` run after an
+upload. The program runs those made with `onObjectDeleted` too, but no trigger sends them a
+delete yet ([issue 1344](https://github.com/ns-consult/flyerbase/issues/1344)). This one gets the
 files in the folder `users` of the bucket `uploads`, also those further below:
 
 ```yaml
