@@ -76,6 +76,32 @@ projection is Postgres `jsonb`, which can't store one. So is a path that isn't
 UTF-8, such as `posts/%FF`. In an event logged before the API refused it, the
 projection has U+FFFD in its place.
 
+## Sizes
+
+| What | Limit |
+|---|---|
+| A document | 1 MiB (1,048,576 bytes), [counted as Firestore does](https://firebase.google.com/docs/firestore/storage-size): UTF-8 text without its JSON escapes, 8 bytes for a number |
+| The body of a write | 10 MiB of JSON |
+| The body of a query | 1 MiB of JSON |
+| An event in the commit log | the NATS server's `max_payload`: 8 MiB in the values that come with Flyerbase |
+
+What is larger gets a 400 at once that names the limit, and nothing is written.
+
+An update's event holds the document before and after it. NATS starts out with
+a `max_payload` of 1 MiB, with which a document above half of that can be
+created but not updated. So if you run NATS with values of your own, set it to
+8 MiB, the most that NATS advises:
+
+```yaml
+config:
+  merge:
+    max_payload: 8388608
+```
+
+NATS takes the new value without a restart. Two documents of 1 MiB fit in 8 MiB
+of JSON, unless most of their characters are ones that JSON spells with
+six, such as `<` and `&`.
+
 ## Large whole numbers
 
 Whole numbers from -9223372036854775808 to 9223372036854775807 stay exact: in

@@ -14,6 +14,9 @@ config:
       enabled: true
       maxSize: 256Mi
   merge:
+    # An update's event has the document before and after it, each up to 1 MiB,
+    # as JSON. NATS starts out with 1 MiB, and advises no more than 8.
+    max_payload: 8388608
     # Relative to /etc/nats-config. The chart mounts it in the reloader too,
     # which reloads NATS when it changes.
     00$include: ../flyerbase-accounts/accounts.conf

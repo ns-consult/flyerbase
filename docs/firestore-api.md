@@ -208,6 +208,10 @@ One difference is here to stay: a string can't hold a NUL character (`\u0000`),
 which Postgres can't store. Such a write or query gets `invalid-argument`. One
 of the suite's tests writes random characters and fails when it draws a NUL.
 
+A document may have 1 MiB, as in Firestore and counted the same way, and a
+larger one gets `invalid-argument`. The NATS server must take messages of 8 MiB
+for that ([data-api.md](data-api.md#sizes)).
+
 More differences stay. The four tests that fail are about the first three:
 
 - An endpoint has one database (above), so documents can't be kept apart

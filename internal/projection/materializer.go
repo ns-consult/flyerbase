@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/ns-consult/flyerbase/internal/archive"
+	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/nulchar"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -181,16 +182,11 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 		metric.WithExplicitBucketBoundaries(.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10))
 	genAttr := metric.WithAttributes(attribute.String("stream", m.stream()), attribute.Int("generation", m.Gen))
 
-	done := make(chan struct{})
-	defer close(done)
-	in := make(chan jetstream.Msg, 2*m.MaxBatch)
-	cc, err := cons.Consume(func(msg jetstream.Msg) {
-		select {
-		case in <- msg:
-		case <-done:
-		}
-	},
-		jetstream.PullMaxMessages(m.MaxBatch),
+	turn, done := context.WithCancel(ctx)
+	defer done()
+	in := commitlog.NewQueue(2 * m.MaxBatch)
+	cc, err := cons.Consume(func(msg jetstream.Msg) { in.Put(turn, msg) },
+		commitlog.PullAtMost(m.JS, m.MaxBatch),
 		// A pull request lost with its consumer leader (a step-down, a
 		// killed server) is noticed only after two missed heartbeats, and
 		// the client then asks again. The default heartbeat is 15 seconds,
@@ -207,17 +203,18 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 
 	for {
 		var msgs []jetstream.Msg
+		held := 0
 		select {
-		case msg := <-in:
-			msgs = append(msgs, msg)
+		case msg := <-in.C():
+			msgs, held = append(msgs, msg), in.Took(msg)
 		case <-ctx.Done():
 			return nil
 		}
 	drain:
-		for len(msgs) < m.MaxBatch {
+		for len(msgs) < m.MaxBatch && held < commitlog.MaxHeld {
 			select {
-			case msg := <-in:
-				msgs = append(msgs, msg)
+			case msg := <-in.C():
+				msgs, held = append(msgs, msg), held+in.Took(msg)
 			default:
 				break drain
 			}
@@ -231,7 +228,8 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 		// overwrote, so a remainder that does not arrive soon is not coming.
 		for txRemaining(msgs) > 0 {
 			select {
-			case msg := <-in:
+			case msg := <-in.C():
+				in.Took(msg)
 				msgs = append(msgs, msg)
 				continue
 			case <-time.After(m.txWait()):

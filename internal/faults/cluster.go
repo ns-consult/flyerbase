@@ -117,7 +117,7 @@ func (c *Cluster) options(n *node) *server.Options {
 	}
 	o := &server.Options{
 		ServerName: n.name, Host: "127.0.0.1", Port: n.clientPort,
-		JetStream: true, StoreDir: n.dir, NoLog: true, NoSigs: true,
+		JetStream: true, MaxPayload: 8 << 20, StoreDir: n.dir, NoLog: true, NoSigs: true,
 	}
 	if len(c.nodes) == 1 {
 		return o
