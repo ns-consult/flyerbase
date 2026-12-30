@@ -1577,6 +1577,11 @@
           "ifVersion": {
             "$ref": "#/components/schemas/Version"
           },
+          "ifUpdateTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Write only if this is the document's updateTime. No two versions of a document have the same one."
+          },
           "transforms": {
             "type": "array",
             "items": {

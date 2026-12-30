@@ -239,10 +239,13 @@ func relPath(name string) string {
 	return name
 }
 
-// Versions are Flyerbase log sequences, which order every write in a
-// database. Firestore SDKs want timestamps for update and read times, so a
-// version is shown as epoch + version microseconds; the mapping is
-// monotonic and reversible.
+// The browser and mobile SDKs order their cache by the times in a Listen
+// stream and in a Write stream's answers, and never show them to the app. Real
+// times can be in another order than the log: the clocks of two replicas
+// differ, and so do the moments at which two writes at once took theirs. An SDK
+// would then keep an older document. So these two get times that are made from
+// log sequences, as epoch + version microseconds, and everybody else gets the
+// real ones.
 var epoch = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 
 func versionTime(v uint64) *timestamppb.Timestamp {
@@ -255,6 +258,44 @@ func timeVersion(t *timestamppb.Timestamp) uint64 {
 		return 0
 	}
 	return uint64(d / time.Microsecond)
+}
+
+// realTimes is where real times begin. This service is younger, and no log
+// has so many writes that a version's time would be as late.
+var realTimes = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// updateTime is the time of d's last change.
+func (d fbDoc) updateTime() *timestamppb.Timestamp {
+	if d.UpdateTime == nil {
+		return versionTime(d.Version) // of a projection from before it kept times
+	}
+	return timestamppb.New(d.UpdateTime.Truncate(time.Microsecond))
+}
+
+// updatedAt reports whether t, from a write's precondition, is the time of d's
+// last change: a real one, or one made from its version.
+func (d fbDoc) updatedAt(t *timestamppb.Timestamp) bool {
+	if t.AsTime().Before(realTimes) {
+		return timeVersion(t) == d.Version
+	}
+	return d.updateTime().AsTime().Equal(t.AsTime().Truncate(time.Microsecond))
+}
+
+// readNow is the read time of an answer with documents that changed last at
+// these times. None of them is later, whatever the clocks say.
+func readNow(updated ...*timestamppb.Timestamp) *timestamppb.Timestamp {
+	return latest(append(updated, timestamppb.New(time.Now().Truncate(time.Microsecond)))...)
+}
+
+// latest is the latest of times, nil if there are none.
+func latest(times ...*timestamppb.Timestamp) *timestamppb.Timestamp {
+	var out *timestamppb.Timestamp
+	for _, t := range times {
+		if out == nil || t.AsTime().After(out.AsTime()) {
+			out = t
+		}
+	}
+	return out
 }
 
 // fieldPath is a Firestore field path as the Data API takes it.

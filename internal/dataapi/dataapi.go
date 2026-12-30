@@ -294,9 +294,11 @@ type writeOp struct {
 	mask       []string
 	transforms []Transform
 	// types is the write's type map (ADR-0016).
-	types       map[string]string
-	expect      uint64
-	traceparent string
+	types  map[string]string
+	expect uint64
+	// ifUpdateTime is BatchWrite.IfUpdateTime.
+	ifUpdateTime *time.Time
+	traceparent  string
 	// dry stops before the rules: prepared.next is then the document as
 	// the write leaves it, for rules that look at the finished batch.
 	dry bool
@@ -455,7 +457,10 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	// Version 0 means "does not exist", which a deleted document satisfies
 	// too: its version is the delete's, which readers never see.
 	missingOK := op.expect == 0 && !exists
-	if op.expect != commitlog.Any && op.expect != version && !missingOK && !op.latest {
+	otherTime := func() bool {
+		return op.ifUpdateTime != nil && (!exists || !cur.Time.Truncate(time.Microsecond).Equal(op.ifUpdateTime.Truncate(time.Microsecond)))
+	}
+	if (op.expect != commitlog.Any && op.expect != version && !missingOK || otherTime()) && !op.latest {
 		// Current may come from a follower that has not seen the write the
 		// client took ifVersion from. Ask the leader before refusing.
 		if cur, seq, exists, err = l.Latest(ctx, docPath); err != nil {
@@ -479,6 +484,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	}
 	if op.expect != commitlog.Any && op.expect != version && !missingOK {
 		if err := refuse(versionConflict(docPath, version, "%s is at version %d, not %d", docPath, version, op.expect)); err != nil {
+			return prepared{}, err
+		}
+	}
+	if otherTime() {
+		if err := refuse(versionConflict(docPath, version, "%s wasn't updated last at %s", docPath, op.ifUpdateTime.Format(time.RFC3339Nano))); err != nil {
 			return prepared{}, err
 		}
 	}
@@ -548,6 +558,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	now := op.at
 	if now.IsZero() {
 		now = a.writeTime()
+	}
+	// A document's times go up with its versions, also if the replica that wrote
+	// it last has a clock that is ahead of this one's.
+	if cur != nil && !now.After(cur.Time) {
+		now = cur.Time.Truncate(time.Microsecond).Add(time.Microsecond)
 	}
 	var results []any
 	var doubles []string
