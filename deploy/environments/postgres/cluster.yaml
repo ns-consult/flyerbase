@@ -1,0 +1,24 @@
+# The databases of all environments, one each. They are projections of the
+# environments' event logs, so what is lost here is built again from there.
+# In flyerbase-system, which no function can reach.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: environments
+  namespace: flyerbase-system
+spec:
+  instances: 1
+  # The controller makes databases and roles as the superuser.
+  enableSuperuserAccess: true
+  storage:
+    size: 20Gi
+  postgresql:
+    parameters:
+      # 12 for each environment that is awake.
+      max_connections: "400"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi

@@ -22,7 +22,7 @@ import (
 
 // fakeProjects answers as a cluster whose controller gives each new
 // Environment this condition at once, and records helm's arguments.
-func fakeProjects(t *testing.T, cond metav1.Condition) (*projects, *strings.Builder, *[][]string) {
+func fakeProjects(t *testing.T, cond metav1.Condition, status ...func(*v1alpha1.EnvironmentStatus)) (*projects, *strings.Builder, *[][]string) {
 	t.Helper()
 	bin := t.TempDir() // create looks for helm on the PATH
 	if err := os.WriteFile(filepath.Join(bin, "helm"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
@@ -36,6 +36,9 @@ func fakeProjects(t *testing.T, cond metav1.Condition) (*projects, *strings.Buil
 		Create: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.CreateOption) error {
 			if e, ok := o.(*v1alpha1.Environment); ok {
 				e.Status = v1alpha1.EnvironmentStatus{Namespace: "fb-" + e.Name, NATSReplicas: 3, Conditions: []metav1.Condition{cond}}
+				for _, f := range status {
+					f(&e.Status)
+				}
 			}
 			return c.Create(ctx, o, opts...)
 		},
@@ -131,6 +134,21 @@ func TestProjectsCreate(t *testing.T) {
 	}
 	if err := p.create(ctx, createOptions{project: "a", env: "b-c"}); err == nil || !strings.Contains(err.Error(), "project a-b") {
 		t.Errorf("a/b-c over a-b/c: %v", err)
+	}
+}
+
+// With one Postgres server for all, the chart uses the environment's database
+// there and starts none, whatever the values say.
+func TestProjectsCreateSharedPostgres(t *testing.T) {
+	p, _, helm := fakeProjects(t, isReady, func(s *v1alpha1.EnvironmentStatus) { s.PostgresSecret, s.PostgresCASecret = "pg", "pg-ca" })
+	if err := p.create(context.Background(), createOptions{project: "shop", env: "dev", install: true, sets: repeated{"postgres.create=true"}}); err != nil {
+		t.Fatal(err)
+	}
+	args := (*helm)[0]
+	for _, want := range []string{"postgres.create=false", "postgres.existingSecret=pg", "postgres.tls.caSecret=pg-ca"} {
+		if slices.Index(args, want) < slices.Index(args, "postgres.create=true") {
+			t.Errorf("helm arguments lack %s, or a value overrides it: %v", want, args)
+		}
 	}
 }
 

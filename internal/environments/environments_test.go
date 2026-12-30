@@ -39,7 +39,7 @@ import (
 
 // setup runs the controller against an API server (envtest) and a real NATS
 // server. It needs KUBEBUILDER_ASSETS (make envtest).
-func setup(t *testing.T) (client.Client, string) {
+func setup(t *testing.T, shared ...*Databases) (client.Client, string) {
 	t.Helper()
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS not set")
@@ -75,11 +75,15 @@ func setup(t *testing.T) (client.Client, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var databases *Databases
+	if len(shared) > 0 {
+		databases = shared[0]
+	}
 	accounts := &Accounts{Client: mgr.GetClient(), Namespace: "nats", URL: url, Replicas: 1, Servers: 1, Capacity: 3 << 30}
 	if err := mgr.Add(manager.RunnableFunc(accounts.Init)); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&Reconciler{Client: mgr.GetClient(), NATS: accounts, NATSReplicas: 1, Defaults: DefaultLimits(), Network: DefaultNetwork(), FunctionRuntime: "gvisor",
+	if err := (&Reconciler{Client: mgr.GetClient(), NATS: accounts, Databases: databases, NATSReplicas: 1, Defaults: DefaultLimits(), Network: DefaultNetwork(), FunctionRuntime: "gvisor",
 		Retry: 100 * time.Millisecond}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}

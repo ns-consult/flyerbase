@@ -44,6 +44,15 @@ rules:
   verbs:
   - get
 - apiGroups:
+  - ""
+  resourceNames:
+  - flyerbase-postgres
+  resources:
+  - secrets
+  verbs:
+  - get
+  - update
+- apiGroups:
   - flyerbase.dev
   resources:
   - environments
