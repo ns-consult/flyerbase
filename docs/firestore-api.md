@@ -246,13 +246,22 @@ past it. `limitToLast` comes as such a query, reversed by the SDK.
 A listener has every document that its query matches, up to 10,000 (see
 [Compatibility](#compatibility)).
 
+A query that Firestore's rules would refuse, since it could find a document that
+the caller may not list, finds here the documents that they may. The SDK may hold
+one that the rules hide from the query and let it `get`, and then asks for it by
+itself, with the label `goog-listen-tags: limbo-document`. The service refuses it
+that document, so that the SDK drops it from its cache and the query ends as in a
+fresh client. If the app listens to the same document by itself, or another of its
+queries shows it, the query is refused instead with `permission-denied`, as on Firestore.
+
 A `Listen` target's resume token is its realtime listener's event id. The
-service sends it with `CURRENT` and after every change, and a target added
+service sends it with `CURRENT` and after every change, and a query added
 with one (an SDK reconnecting) resumes the gateway listener from it: with
 nothing missed the target is current at once and no documents are resent,
 and missed changes arrive as changes unless the gateway has to send a new
 snapshot, which resets the target. A token the gateway can't read starts the
-target over. A stream's read time is one point in the log for all its
+target over. So does every token of a single document, since the SDKs keep it when
+they drop the document. A stream's read time is one point in the log for all its
 current targets: the lowest of their positions, and only ever forward. The
 service listens with `sync=progress`, so a target with nothing to report
 still moves with the log, and a write to one document reaches the read time

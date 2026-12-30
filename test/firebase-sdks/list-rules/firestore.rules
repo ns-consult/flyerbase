@@ -15,6 +15,15 @@ service cloud.firestore {
       allow read: if !exists(/databases/$(database)/documents/blocked/$(request.auth.uid));
     }
     match /all/{id} { allow read: if request.query.limit == null; }
+    match /{path=**}/feedback/{id} {
+      allow list: if resource.data.userId == request.auth.uid;
+      allow get: if true;
+      allow write: if true;
+    }
+    match /votes/{id} {
+      allow list: if resource.data.userId == request.auth.uid;
+      allow get, write: if true;
+    }
     match /pages/{id} { allow read: if request.query.limit <= 1500 && request.query.offset == 0; }
   }
 }

@@ -9,6 +9,7 @@ The Firebase SDKs, unchanged, against the Firestore-compatible endpoint
 | `admin.test.mjs` | `firebase-admin` | gRPC |
 | `contention.test.mjs` | `firebase-admin`, many transactions on one document | gRPC |
 | `list-rules.test.mjs` | `firebase/firestore`, under an imported ruleset | gRPC |
+| `hidden.test.mjs` | the same, holding documents that the rules hide from a query | gRPC |
 | `server.test.mjs` | `firebase-admin`, without emulator mode | gRPC |
 | `client.test.mjs` | `firebase/firestore` in Node | gRPC |
 | `lite.test.mjs` | `firebase/firestore/lite` | REST |
@@ -35,7 +36,7 @@ Node suites; the browser suite uses 127.0.0.1:8092.
 
 ## Queries under imported rules
 
-`list-rules.sh` imports `list-rules/firestore.rules` and runs `list-rules.test.mjs`
+`list-rules.sh` imports `list-rules/firestore.rules` and runs `list-rules.test.mjs` and `hidden.test.mjs`
 under it: `getDocs`, a count and a listener for each kind of list rule. The test file
 passes against Firebase's own emulator too, with the same rules, so it expects what
 Firestore does. Run it there with `FIRESTORE_EMULATOR_HOST` and `PROJECT` set after
