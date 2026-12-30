@@ -52,7 +52,33 @@ type EnvironmentLimits struct {
 	// replication.
 	// +optional
 	EventLog *resource.Quantity `json:"eventLog,omitempty"`
+	// SleepAfter stops the environment's services when nobody has used them
+	// for that long. The next request starts them again. 0s never does.
+	// +optional
+	SleepAfter *metav1.Duration `json:"sleepAfter,omitempty"`
+	// AwakeHours is how many hours the services may run in a calendar month,
+	// in UTC. After that the environment sleeps until the next month.
+	// +optional
+	AwakeHours *resource.Quantity `json:"awakeHours,omitempty"`
 }
+
+// LastActiveAnnotation says when an Environment was last used, as an RFC 3339
+// time. Whatever forwards requests to the environment sets it.
+const LastActiveAnnotation = "flyerbase.dev/last-active"
+
+// ConditionAwake says whether an Environment's services should run, and if
+// not, why.
+const ConditionAwake = "Awake"
+
+// The reasons of ConditionAwake. Only an idle environment wakes up when it is
+// used again.
+const (
+	ReasonInUse          = "InUse"
+	ReasonIdle           = "Idle"
+	ReasonPaused         = "Paused"
+	ReasonAwakeHoursUsed = "AwakeHoursUsed"
+	ReasonClusterBusy    = "ClusterBusy"
+)
 
 // Environment is one isolated copy of a project, such as dev or prod. The
 // controller makes its boundary: the namespace fb-{project}-{environment}, a
@@ -66,6 +92,7 @@ type EnvironmentLimits struct {
 // +kubebuilder:printcolumn:name="Project",type=string,JSONPath=`.spec.project`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
+// +kubebuilder:printcolumn:name="Awake",type=string,JSONPath=`.status.conditions[?(@.type=="Awake")].status`
 // +kubebuilder:printcolumn:name="Namespace",type=string,JSONPath=`.status.namespace`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule="self.metadata.name == self.spec.project + '-' + self.spec.environment",message="metadata.name must be {project}-{environment}"
@@ -93,6 +120,25 @@ type EnvironmentSpec struct {
 
 	// +optional
 	Limits EnvironmentLimits `json:"limits,omitempty"`
+
+	// Paused stops the environment's services until it is unset. Its data
+	// stays.
+	// +optional
+	Paused bool `json:"paused,omitempty"`
+}
+
+// EnvironmentUsage is what an environment used in a calendar month.
+type EnvironmentUsage struct {
+	// Month is the month, such as 2027-01, in UTC.
+	// +optional
+	Month string `json:"month,omitempty"`
+	// AwakeSeconds is how long the services were awake in it, before
+	// AwakeSince.
+	// +optional
+	AwakeSeconds int64 `json:"awakeSeconds,omitempty"`
+	// AwakeSince is set while they are.
+	// +optional
+	AwakeSince *metav1.Time `json:"awakeSince,omitempty"`
 }
 
 // EnvironmentStatus is what the controller made.
@@ -116,6 +162,8 @@ type EnvironmentStatus struct {
 	// PostgresCASecret is the chart's postgres.tls.caSecret for that server.
 	// +optional
 	PostgresCASecret string `json:"postgresCASecret,omitempty"`
+	// +optional
+	Usage EnvironmentUsage `json:"usage,omitempty"`
 	// +listType=map
 	// +listMapKey=type
 	// +optional

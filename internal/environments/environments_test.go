@@ -15,6 +15,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -56,7 +57,7 @@ func setup(t *testing.T, shared ...*Databases) (client.Client, string) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
-	uncached := client.Options{Scheme: scheme, Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}}}}
+	uncached := client.Options{Scheme: scheme, Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &appsv1.Deployment{}}}}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme, Client: uncached, Metrics: metricsserver.Options{BindAddress: "0"},
 		Controller: config.Controller{SkipNameValidation: ptr.To(true)}})
 	if err != nil {
@@ -85,6 +86,9 @@ func setup(t *testing.T, shared ...*Databases) (client.Client, string) {
 	}
 	if err := (&Reconciler{Client: mgr.GetClient(), NATS: accounts, Databases: databases, NATSReplicas: 1, Defaults: DefaultLimits(), Network: DefaultNetwork(), FunctionRuntime: "gvisor",
 		Retry: 100 * time.Millisecond}).SetupWithManager(mgr); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Sleeper{Client: mgr.GetClient(), MaxAwake: 1, Retry: 100 * time.Millisecond}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

@@ -18,9 +18,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/functions"
@@ -58,7 +60,8 @@ type Reconciler struct {
 // SetupWithManager registers the controller.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&v1alpha1.Environment{}).
+		// Not for each time that the environment is used, nor for its status.
+		For(&v1alpha1.Environment{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Owns(&corev1.Namespace{}).
 		Owns(&networkingv1.NetworkPolicy{}).
 		Owns(&corev1.ResourceQuota{}).
@@ -310,12 +313,15 @@ func merge(ls ...v1alpha1.EnvironmentLimits) v1alpha1.EnvironmentLimits {
 	var out v1alpha1.EnvironmentLimits
 	for _, l := range ls {
 		for _, f := range []struct{ dst, src **resource.Quantity }{
-			{&out.CPU, &l.CPU}, {&out.Memory, &l.Memory}, {&out.Storage, &l.Storage}, {&out.Pods, &l.Pods}, {&out.EventLog, &l.EventLog},
+			{&out.CPU, &l.CPU}, {&out.Memory, &l.Memory}, {&out.Storage, &l.Storage}, {&out.Pods, &l.Pods}, {&out.EventLog, &l.EventLog}, {&out.AwakeHours, &l.AwakeHours},
 		} {
 			if *f.dst == nil && *f.src != nil {
 				q := (*f.src).DeepCopy()
 				*f.dst = &q
 			}
+		}
+		if out.SleepAfter == nil && l.SleepAfter != nil {
+			out.SleepAfter = &metav1.Duration{Duration: l.SleepAfter.Duration}
 		}
 	}
 	return out

@@ -11,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -43,6 +45,9 @@ func main() {
 	limits.Storage = resourceFlag("default-storage", limits.Storage.String(), "default sum of an environment's volumes")
 	limits.Pods = resourceFlag("default-pods", limits.Pods.String(), "default number of an environment's pods")
 	limits.EventLog = resourceFlag("default-event-log", limits.EventLog.String(), "default size of an environment's event log")
+	sleepAfter := flag.Duration("default-sleep-after", 0, "default time without a request after which an environment's services stop, until the next request; 0 never stops them. Needs something in front that marks and wakes environments")
+	awakeHours := resourceFlag("default-awake-hours", "0", "default hours that an environment may be awake in a calendar month; 0 is no limit")
+	maxAwake := flag.Int("max-awake", 0, "how many environments may be awake at once; 0 is no limit")
 	network := environments.DefaultNetwork()
 	from := flag.String("network-from", strings.Join(network.From, ","), "namespaces whose pods may connect to every environment")
 	functionsTo := flag.String("network-functions-to", strings.Join(network.FunctionsTo, ","), "namespaces that functions may connect to")
@@ -85,7 +90,7 @@ func main() {
 		HealthProbeBindAddress: *probeAddr,
 		LeaderElection:         *leaderElect,
 		// Reading through the cache would list every Secret in the cluster.
-		Client:           client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}}}},
+		Client:           client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &appsv1.Deployment{}}}},
 		LeaderElectionID: "environments.flyerbase.dev",
 	})
 	if err != nil {
@@ -114,6 +119,14 @@ func main() {
 	if err := (&environments.Reconciler{Client: mgr.GetClient(), NATS: accounts, Databases: databases, NATSReplicas: *natsReplicas, Defaults: limits,
 		Network: network, FunctionRuntime: *functionRuntime, Retry: 5 * time.Second}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "controller")
+		os.Exit(1)
+	}
+	sleep := v1alpha1.EnvironmentLimits{SleepAfter: &metav1.Duration{Duration: *sleepAfter}}
+	if !awakeHours.IsZero() {
+		sleep.AwakeHours = awakeHours
+	}
+	if err := (&environments.Sleeper{Client: mgr.GetClient(), Defaults: sleep, MaxAwake: *maxAwake, Retry: 10 * time.Second}).SetupWithManager(mgr); err != nil {
+		log.Error(err, "sleep controller")
 		os.Exit(1)
 	}
 	_ = mgr.AddHealthzCheck("healthz", healthz.Ping)
