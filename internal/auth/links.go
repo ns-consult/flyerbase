@@ -458,7 +458,7 @@ func (s *Service) SignInWithEmailLink(ctx context.Context, email, code string) (
 	if u, err = s.Dir.Learn(ctx, u, proof, s.origin(event.AuthUser, u.UID)); err != nil {
 		return nil, err
 	}
-	return s.signedIn(ctx, u, &link, proof)
+	return s.signedIn(ctx, u, &link, proof, providerPassword)
 }
 
 // nobodyHere is err for somebody who opened a link, for whom ErrNotFound

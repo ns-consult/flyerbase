@@ -437,7 +437,7 @@ func (s *Service) SignInWithPhone(ctx context.Context, session, code string) (*T
 			return nil, err
 		}
 	}
-	return s.signedIn(ctx, u, &link, &UpstreamClaims{})
+	return s.signedIn(ctx, u, &link, &UpstreamClaims{}, providerPhone)
 }
 
 // sendPhoneCode: {phone}.

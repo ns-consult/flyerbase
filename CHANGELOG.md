@@ -18,7 +18,9 @@ The first numbered release. Flyerbase is pre-alpha.
 
 Nothing: there is no release before it. If you ran a commit of `main`, the images and
 the chart now come from `ghcr.io/ns-consult`, and `image.repository` in the chart's
-values names them.
+values names them. `principal.emailVerified` is now what the identity provider said. It
+was true for everybody who isn't anonymous. Who signed in before the Auth API kept that
+gets it at their next sign-in.
 
 ### Steps by hand
 
