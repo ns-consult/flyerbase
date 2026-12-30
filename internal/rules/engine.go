@@ -295,16 +295,21 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 		}
 	}
 
+	missing := map[types.EntityUID]bool{}
 	for depth := 0; depth <= e.MaxDepth && len(frontier) > 0; depth++ {
 		next := frontier
 		frontier = nil
 		for _, uid := range next {
-			if _, done := out[uid]; done || uid.Type == "Action" {
+			if _, done := out[uid]; done || uid.Type == "Action" || missing[uid] {
 				continue
 			}
 			if _, isEnum := rs.Schema.Enums[uid.Type]; isEnum {
 				out[uid] = types.Entity{UID: uid}
 				continue
+			}
+			if strings.Contains(string(uid.ID), "\x00") {
+				missing[uid] = true
+				continue // a path that names no document is not read
 			}
 			if e.Loader == nil {
 				continue
@@ -314,6 +319,7 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 				return nil, fmt.Errorf("load %s: %w", uid, err)
 			}
 			if l == nil {
+				missing[uid] = true
 				continue // missing: rules touching it fail closed
 			}
 			if err := add(uid, fitted(rs.Schema.Entities[uid.Type].Shape, l.Attrs), l.Parents); err != nil {
