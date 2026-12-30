@@ -151,6 +151,7 @@ spec:
     - check-a-files-name-and-kind-in-imported-rules
     - look-up-a-document-in-storage-rules
     - use-rules-for-documents-and-files-together
+    - multiply-and-add-in-imported-storage-rules
     - open-files-with-firebases-own-sdk
     - upload-files-with-firebases-own-sdk
     - go-on-with-a-large-upload-from-firebases-sdk
