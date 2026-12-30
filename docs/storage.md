@@ -366,7 +366,7 @@ delete.
 The rules get the bucket's name in `context.bucket`. A rule that doesn't look at it applies to
 every bucket alike.
 
-The import can also take a `storage.rules` file as it is, for paths and methods so far:
+The import can also take a `storage.rules` file as it is, with its conditions on the caller, the time, and the size and type of files:
 [Importing Firebase's Storage rules](rules-storage.md).
 
 ### Names for the parts of a path

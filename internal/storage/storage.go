@@ -10,6 +10,7 @@ package storage
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/md5" //nolint:gosec // GCS-style md5Hash for integrity, not security
 	"encoding/base64"
@@ -183,24 +184,10 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 		}
 		return a.Blobs.Put(ctx, key(bucket, name), bytes.NewReader(whole), size, contentType)
 	}
-	if !taken {
-		err = put(onlyNew(ctx))
+	if dec, err = a.write(ctx, p, bucket, name, size, contentType, dec, taken, put); err != nil {
+		return Object{}, err
 	}
-	if errors.Is(err, ErrTaken) {
-		if dec, err = a.authorizeWrite(ctx, p, bucket, name, size, contentType, true); err != nil {
-			return Object{}, err
-		}
-		if isOnlyNew(ctx) {
-			return Object{}, ErrTaken
-		}
-		ev.RulesetRevision, taken = dec.Revision, true
-	}
-	if taken {
-		err = put(ctx)
-	}
-	if err != nil {
-		return Object{}, fmt.Errorf("store: %w", err)
-	}
+	ev.RulesetRevision = dec.Revision
 	h := md5.Sum(whole) //nolint:gosec // see import
 
 	obj := Object{Bucket: bucket, Name: name, Size: size, ContentType: contentType,
@@ -282,7 +269,7 @@ func (a *API) Delete(ctx context.Context, p caller.Principal, bucket, name strin
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorize(ctx, p, bucket, "deleteObject", name, 0, guess); derr != nil {
+		if _, derr := a.authorizeDelete(ctx, p, bucket, name, 0, guess, false); derr != nil {
 			return Object{}, derr
 		}
 		return Object{}, ErrNotFound
@@ -294,7 +281,7 @@ func (a *API) Delete(ctx context.Context, p caller.Principal, bucket, name strin
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	dec, err := a.authorize(ctx, p, bucket, "deleteObject", name, info.Size, ctype)
+	dec, err := a.authorizeDelete(ctx, p, bucket, name, info.Size, ctype, true)
 	if err != nil {
 		return Object{}, err
 	}
@@ -368,7 +355,7 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorizeWrite(ctx, p, bucket, name, 0, guess, false); derr != nil {
+		if _, derr := a.authorizeWrite(ctx, p, bucket, name, 0, guess, nil); derr != nil {
 			return Object{}, derr
 		}
 		return Object{}, ErrNotFound
@@ -380,7 +367,11 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	dec, err := a.authorizeWrite(ctx, p, bucket, name, info.Size, ctype, info.Generation != "")
+	var stored *storagerules.File // for the rules it is there once it is registered
+	if info.Generation != "" {
+		stored = fileFor(name, info.Size, ctype)
+	}
+	dec, err := a.authorizeWrite(ctx, p, bucket, name, info.Size, ctype, stored)
 	if err != nil {
 		return Object{}, err
 	}
@@ -466,14 +457,14 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorizeRead(ctx, p, bucket, false, srcName, 0, guess); derr != nil {
+		if _, derr := a.authorizeRead(ctx, p, bucket, false, srcName, 0, guess, false); derr != nil {
 			return Object{}, derr
 		}
 		if _, _, derr := a.authorizeNew(ctx, p, bucket, dstName, 0, guess); derr != nil {
 			return Object{}, derr
 		}
 		if move {
-			if _, derr := a.authorize(ctx, p, bucket, "deleteObject", srcName, 0, guess); derr != nil {
+			if _, derr := a.authorizeDelete(ctx, p, bucket, srcName, 0, guess, false); derr != nil {
 				return Object{}, derr
 			}
 		}
@@ -487,7 +478,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	if _, err := a.authorizeRead(ctx, p, bucket, false, srcName, info.Size, ctype); err != nil {
+	if _, err := a.authorizeRead(ctx, p, bucket, false, srcName, info.Size, ctype, true); err != nil {
 		return Object{}, err
 	}
 	writeDec, taken, err := a.authorizeNew(ctx, p, bucket, dstName, info.Size, ctype)
@@ -496,7 +487,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 	}
 	var delDec rules.Decision
 	if move {
-		delDec, err = a.authorize(ctx, p, bucket, "deleteObject", srcName, info.Size, ctype)
+		delDec, err = a.authorizeDelete(ctx, p, bucket, srcName, info.Size, ctype, true)
 		if err != nil {
 			return Object{}, err
 		}
@@ -510,24 +501,13 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 	if err != nil {
 		return Object{}, err
 	}
-	if !taken {
-		err = copier.Copy(onlyNew(ctx), key(bucket, srcName), key(bucket, dstName), ctype, finEv.ID)
-	}
-	if errors.Is(err, ErrTaken) {
-		if writeDec, err = a.authorizeWrite(ctx, p, bucket, dstName, info.Size, ctype, true); err != nil {
-			return Object{}, err
-		}
-		if isOnlyNew(ctx) {
-			return Object{}, ErrTaken
-		}
-		finEv.RulesetRevision, taken = writeDec.Revision, true
-	}
-	if taken {
-		err = copier.Copy(ctx, key(bucket, srcName), key(bucket, dstName), ctype, finEv.ID)
-	}
+	writeDec, err = a.write(ctx, p, bucket, dstName, info.Size, ctype, writeDec, taken, func(ctx context.Context) error {
+		return copier.Copy(ctx, key(bucket, srcName), key(bucket, dstName), ctype, finEv.ID)
+	})
 	if err != nil {
-		return Object{}, fmt.Errorf("store: %w", err)
+		return Object{}, err
 	}
+	finEv.RulesetRevision = writeDec.Revision
 
 	obj := Object{
 		Bucket:      bucket,
@@ -605,7 +585,7 @@ func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, d
 	size, ctype, err := a.Blobs.Head(ctx, key(bucket, name))
 	if errors.Is(err, ErrNotFound) {
 		// Answer as a denial would for callers who may not read it.
-		if _, derr := a.authorizeRead(ctx, p, bucket, false, name, 0, "application/octet-stream"); derr != nil {
+		if _, derr := a.authorizeRead(ctx, p, bucket, false, name, 0, "application/octet-stream", false); derr != nil {
 			return "", time.Time{}, derr
 		}
 		return "", time.Time{}, ErrNotFound
@@ -613,7 +593,7 @@ func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, d
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if _, err := a.authorizeRead(ctx, p, bucket, false, name, size, ctype); err != nil {
+	if _, err := a.authorizeRead(ctx, p, bucket, false, name, size, ctype, true); err != nil {
 		return "", time.Time{}, err
 	}
 	ttl := a.URLTTL
@@ -692,49 +672,118 @@ func isRFC5987AttrChar(c byte) bool {
 	return false
 }
 
-func (a *API) authorize(ctx context.Context, p caller.Principal, bucket, action, name string, size int64, ctype string) (rules.Decision, error) {
-	return a.decide(ctx, p, bucket, action, name, size, ctype, map[string]any{})
+// authorizeDelete asks for deleteObject, and says whether there is such a file.
+func (a *API) authorizeDelete(ctx context.Context, p caller.Principal, bucket, name string, size int64, ctype string, there bool) (rules.Decision, error) {
+	return a.decide(ctx, p, bucket, "deleteObject", name, size, ctype, storedFile(name, size, ctype, there), map[string]any{})
 }
 
-// authorizeWrite asks for writeObject, and says whether a file has the name already.
-func (a *API) authorizeWrite(ctx context.Context, p caller.Principal, bucket, name string, size int64, ctype string, replaces bool) (rules.Decision, error) {
-	return a.decide(ctx, p, bucket, "writeObject", name, size, ctype, map[string]any{"replaces": replaces})
+// authorizeWrite asks for writeObject, with the file that has the name already, or nil.
+func (a *API) authorizeWrite(ctx context.Context, p caller.Principal, bucket, name string, size int64, ctype string, stored *storagerules.File) (rules.Decision, error) {
+	return a.decide(ctx, p, bucket, "writeObject", name, size, ctype, stored, map[string]any{"replaces": stored != nil})
 }
 
 // authorizeNew looks whether a file has the name, asks for writeObject with
 // that, and says whether it is taken. If the store can't tell, the write fails.
 func (a *API) authorizeNew(ctx context.Context, p caller.Principal, bucket, name string, size int64, ctype string) (dec rules.Decision, taken bool, err error) {
-	_, _, err = a.Blobs.Head(ctx, key(bucket, name))
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	stored, err := a.stored(ctx, bucket, name)
+	if err != nil {
 		// A write that only makes a new file is asked about as one: whoever may
 		// not do that hears so, whatever the store says.
 		if isOnlyNew(ctx) {
-			if _, denied := a.authorizeWrite(ctx, p, bucket, name, size, ctype, false); denied != nil {
+			if _, denied := a.authorizeWrite(ctx, p, bucket, name, size, ctype, nil); denied != nil {
 				return dec, false, denied
 			}
 		}
-		return dec, false, fmt.Errorf("store: %w", err)
+		return dec, false, err
 	}
-	taken = err == nil
-	dec, err = a.authorizeWrite(ctx, p, bucket, name, size, ctype, taken)
-	return dec, taken, err
+	dec, err = a.authorizeWrite(ctx, p, bucket, name, size, ctype, stored)
+	return dec, stored != nil, err
 }
 
-// authorizeRead asks for readObject, and says whether the file is wanted for a listing.
-func (a *API) authorizeRead(ctx context.Context, p caller.Principal, bucket string, listing bool, name string, size int64, ctype string) (rules.Decision, error) {
-	return a.decide(ctx, p, bucket, "readObject", name, size, ctype, map[string]any{"listing": listing})
+// write has put store a file that dec allows. If somebody else takes a free name
+// meanwhile, the rules are asked again, about the file that is there now.
+func (a *API) write(ctx context.Context, p caller.Principal, bucket, name string, size int64, ctype string, dec rules.Decision, taken bool, put func(context.Context) error) (rules.Decision, error) {
+	for try := 0; !taken; try++ {
+		err := put(onlyNew(ctx))
+		if err == nil {
+			return dec, nil
+		}
+		if !errors.Is(err, ErrTaken) {
+			return dec, fmt.Errorf("store: %w", err)
+		}
+		stored := &storagerules.File{} // only imported rules ask what it is
+		if a.Firebase != nil {
+			if stored, err = a.stored(ctx, bucket, name); err != nil {
+				return dec, err
+			}
+		}
+		if stored == nil { // it is gone again
+			if try == 3 {
+				return dec, ErrTaken
+			}
+			continue
+		}
+		if dec, err = a.authorizeWrite(ctx, p, bucket, name, size, ctype, stored); err != nil {
+			return dec, err
+		}
+		if isOnlyNew(ctx) {
+			return dec, ErrTaken
+		}
+		taken = true
+	}
+	if err := put(ctx); err != nil {
+		return dec, fmt.Errorf("store: %w", err)
+	}
+	return dec, nil
 }
 
-func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, name string, size int64, ctype string, with map[string]any) (rules.Decision, error) {
+// stored is the file that has the name now, for the rules, or nil if none does.
+func (a *API) stored(ctx context.Context, bucket, name string) (*storagerules.File, error) {
+	size, ctype, err := a.Blobs.Head(ctx, key(bucket, name))
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil //nolint:nilnil // nil is what the rules call null
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: %w", err)
+	}
+	return fileFor(name, size, ctype), nil
+}
+
+// fileFor is a file as imported rules see it.
+func fileFor(name string, size int64, ctype string) *storagerules.File {
+	return &storagerules.File{Size: size, ContentType: cmp.Or(ctype, "application/octet-stream"), Name: name}
+}
+
+func storedFile(name string, size int64, ctype string, there bool) *storagerules.File {
+	if !there {
+		return nil
+	}
+	return fileFor(name, size, ctype)
+}
+
+// authorizeRead asks for readObject, and says whether the file is wanted for a listing and
+// whether it is there.
+func (a *API) authorizeRead(ctx context.Context, p caller.Principal, bucket string, listing bool, name string, size int64, ctype string, there bool) (rules.Decision, error) {
+	return a.decide(ctx, p, bucket, "readObject", name, size, ctype, storedFile(name, size, ctype, there), map[string]any{"listing": listing})
+}
+
+// decide asks the rules about a file of this size and type. stored is the file that has
+// the name, or nil.
+func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, name string, size int64, ctype string, stored *storagerules.File, with map[string]any) (rules.Decision, error) {
 	res, folders := a.entities(name, size, ctype)
 	with["bucket"] = bucket
 	with["params"] = pathParams(a.Paths, name)
 	if a.Firebase != nil {
 		listing, _ := with["listing"].(bool)
 		action = firebaseMethod(action, listing)
-		with["matches"] = a.Firebase.Matches(storagerules.Request{
-			Bucket: bucket, Name: name, Listing: listing, Auth: firebaseAuth(p), Time: a.now(ctx),
-		})
+		ask := storagerules.Request{Bucket: bucket, Name: name, Listing: listing, Auth: firebaseAuth(p), Time: a.now(ctx)}
+		if !listing { // Firebase lists a folder, not its files one by one
+			ask.Stored = stored
+		}
+		if action == "create" {
+			ask.Incoming = fileFor(name, size, ctype)
+		}
+		with["matches"] = a.Firebase.Matches(ask)
 	}
 	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders, Context: with})
 	if err != nil {
