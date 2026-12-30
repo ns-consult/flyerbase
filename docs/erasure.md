@@ -40,6 +40,11 @@ versioning for either, add a lifecycle rule that deletes noncurrent
 versions within 7 days, or old versions keep the erased bytes past the
 window.
 
+Then the worker deletes the documents from every
+[copy of an earlier time](projections.md#a-copy-of-an-earlier-time), since copies don't follow
+the log. While one is being built, which can have read a document before it was erased, the
+request waits and is tried again a minute later.
+
 When the worker has erased documents it also runs a plain `VACUUM` on
 every projection generation table (`docs_g{n}`), so the old row versions
 that still held the erased data are freed for reuse. It takes no exclusive

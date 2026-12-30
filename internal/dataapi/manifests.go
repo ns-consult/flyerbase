@@ -62,6 +62,11 @@ func (ms *Manifests) Live() *firestore.Manifest {
 // maxManifests bounds the manifests that are kept: more than are in use at once.
 const maxManifests = 8
 
+// Refresh takes the live ruleset's manifest now, without waiting for Follow.
+func (ms *Manifests) Refresh(ctx context.Context) error {
+	return ms.refresh(ctx)
+}
+
 // Follow keeps up with the live ruleset until ctx ends. A question that is
 // shaped with an old manifest is asked again anyway. This is for what never
 // gets to a question: a path that the old rules didn't cover.

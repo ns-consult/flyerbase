@@ -706,7 +706,7 @@ func (b *batch) add(subj string, raw []byte, seq uint64) error {
 	}
 	deleted := event.Removes(ev.Type)
 	// As with a NUL below: bytes that aren't UTF-8 would stop the projection, too.
-	docPath = strings.ToValidUTF8(nulchar.Clean(docPath), "\uFFFD")
+	docPath = projectedPath(docPath)
 	var doc, types *string
 	if !deleted {
 		if bytes.Contains(ev.Data, []byte(`\u0000`)) {
