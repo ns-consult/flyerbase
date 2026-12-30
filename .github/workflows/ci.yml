@@ -159,6 +159,12 @@ jobs:
         run: |
           echo "FLYERBASE_FAULTS_OUT=$RUNNER_TEMP/faults-out" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/faults-out"
+      # Some tests of the services build these two commands and give them half a minute,
+      # which is short when all the other tests compile at the same time. With their
+      # packages in Go's cache, only the linking is left.
+      - name: Compile the commands that tests build
+        if: matrix.part == 'the others'
+        run: go build -o /dev/null ./cmd/flyerbase && go build -o /dev/null ./cmd/flyerbase-rules
       - name: go test -race
         shell: bash # which fails when any command of a pipe does
         run: go list ./... | grep -vE "$SHARED_PROBLEMS" | grep ${{ matrix.grep }} | xargs hack/go-test-part.sh ${{ matrix.of }}
