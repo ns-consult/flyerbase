@@ -12,12 +12,12 @@
     <div class="row align-items-center g-5">
       <div class="col-lg-6">
         {{ $p := hugo.Data.progress }}
-        <a class="fb-pill" href="{{ "roadmap/" | relURL }}"><i class="fa-solid fa-flask"></i> Pre-alpha · {{ len $p.items }} updates this week · <span class="fb-pill__go">See the roadmap <i class="fa-solid fa-arrow-right"></i></span></a>
-        <h1 class="fb-hero__title">Load a roadmap. <span class="fb-grad">Let a swarm build it.</span></h1>
-        <p class="fb-hero__tagline" aria-label="A development OS for people and agents. Open source. Kubernetes native.">
-          <span class="fb-tw">A development OS for people and agents.</span>
-          <span class="fb-tw">Open source.</span>
-          <span class="fb-tw">Kubernetes native.</span>
+        <p class="fb-pill"><i class="fa-solid fa-flask"></i> Pre-alpha · open source</p>
+        <h1 class="fb-hero__title">The roadmap is a human problem. <span class="fb-grad">Let AI build it.</span></h1>
+        <p class="fb-hero__tagline" aria-label="You decide what matters. Agents build it, test it and wait for your yes.">
+          <span class="fb-tw">You decide what matters.</span>
+          <span class="fb-tw">Agents build it, test it</span>
+          <span class="fb-tw">and wait for your yes.</span>
         </p>
         <p class="fb-hero__lead">
           Flyerbase is a backend framework for your own Kubernetes: documents,
@@ -25,10 +25,10 @@
           where a team loads its roadmap, people and agents take the items,
           locked tests decide what passes, and a person approves each release.
         </p>
+        {{/* One call to action (Nick, 2026-12-30): try it out. Everything else a
+             visitor might do is further down the page or in the nav. */}}
         <div class="fb-hero__actions">
-          <a class="btn btn-lg fb-btn-primary" href="https://console.flyer-base.com/desk/problems/?problem=roadmap">Watch our roadmap being built <i class="fa-solid fa-arrow-right ms-1"></i></a>
-          <a class="btn btn-lg fb-btn-ghost" href="{{ relref . "/docs/getting-started" }}">Get started</a>
-          <a class="btn btn-lg fb-btn-ghost" href="{{ site.Params.github_repo }}" target="_blank" rel="noopener"><i class="fa-brands fa-github me-1"></i> GitHub</a>
+          <a class="btn btn-lg fb-btn-primary" href="{{ relref . "/docs/guides/quickstart" }}">Try it out <i class="fa-solid fa-arrow-right ms-1"></i></a>
         </div>
       </div>
       <div class="col-lg-6">
