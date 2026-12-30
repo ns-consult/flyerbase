@@ -298,3 +298,18 @@ flyerbase storage import -project acme -env prod uploads users/
 Keys come from `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. Locally they are
 `fbtest` / `fbtestsecret` (`deploy/dev/seaweedfs.yaml`); CI runs the same
 SeaweedFS version and sets `FLYERBASE_TEST_S3` so the S3 test runs against it.
+
+On **Google Cloud Storage** they are the two halves of an [HMAC
+key](https://docs.cloud.google.com/storage/docs/authentication/managing-hmackeys) of a service account
+that has the role `roles/storage.objectUser` on the bucket, and nothing else. An organization policy
+`storage.restrictAuthTypes` that forbids such keys must leave this project out:
+
+```sh
+gcloud storage hmac create fb-storage@PROJECT.iam.gserviceaccount.com
+kubectl create secret generic flyerbase-storage-s3 \
+  --from-literal=S3_ACCESS_KEY_ID=GOOG1E... --from-literal=S3_SECRET_ACCESS_KEY=...
+```
+
+Set `-s3-endpoint https://storage.googleapis.com` and `-s3-region auto`, as the chart does by default.
+The tests send every kind of request through a stand-in for Google's front end, which changes headers
+on the way. They haven't run against a real bucket yet.

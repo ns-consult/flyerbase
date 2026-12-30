@@ -23,6 +23,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+	"github.com/aws/smithy-go/middleware"
 )
 
 // Blobs stores object bytes. Keys are opaque to it; the API decides them.
@@ -119,6 +120,7 @@ func NewS3(c S3Config) *S3 {
 			// Only checksums every S3-compatible store understands.
 			RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
 			ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+			APIOptions:                 []func(*middleware.Stack) error{signForGoogle},
 		}
 	}
 	pub := c.PublicEndpoint

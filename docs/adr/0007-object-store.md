@@ -44,7 +44,11 @@ people who run Flyerbase.
   from the store's own notifications, so they look the same on every backend.
 - GCS-only features such as object generations are not used; the event id
   stands in as `generation`.
-- The GCS path is untested until a GCP project exists. Check streaming
+- Google's front end changes `Accept-Encoding` before Cloud Storage checks a
+  signature, and the AWS SDK signs that header. So the clients leave it out
+  ([`google.go`](../../internal/storage/google.go), and `s3.compat-mode` for Iceberg), and
+  tests run them through a stand-in that changes it as Google does (#1207).
+- The GCS path hasn't run against a real bucket yet. Check streaming
   `UNSIGNED-PAYLOAD` uploads and presigned URLs against GCS first.
 
 ## Reopen condition
