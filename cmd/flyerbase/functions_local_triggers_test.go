@@ -61,9 +61,10 @@ func localTriggersBin(t *testing.T) string {
 
 func runLocalTriggers(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
+	bin := localTriggersBin(t) // before the clock starts: a build can take longer
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, localTriggersBin(t), append([]string{"functions", "triggers"}, args...)...)
+	cmd := exec.CommandContext(ctx, bin, append([]string{"functions", "triggers"}, args...)...)
 	var out, errBuf bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf
