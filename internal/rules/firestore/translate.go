@@ -621,6 +621,9 @@ func (t *translator) atom(e Expr, en *env, neg bool) (out string) {
 	if v.k == kPick || v.k == kError {
 		return whole(t.pickAsBool(v), neg)
 	}
+	if got(v) {
+		v = t.asGotBool(v)
+	}
 	if v.k != kExpr {
 		fail("not a boolean: %s", v.describe())
 	}
@@ -1035,7 +1038,7 @@ func (t *translator) value(vi ValueInfo) *val {
 	t.cur.values[d.Name] = true
 	typ := tString()
 	switch d.Kind {
-	case "match", "equal", "flag":
+	case "match", "equal", "flag", "in", "has":
 		typ = tBool()
 	case "trimSize", "size":
 		typ = tLong()
@@ -1302,6 +1305,9 @@ func (t *translator) valOf(e Expr, en *env) *val {
 		case "in":
 			return t.in(t.val(x.X, en), t.val(x.Y, en))
 		case "is":
+			if lit, ok := x.Y.(*Lit); ok && lit.Value == nil {
+				return t.is(t.val(x.X, en), "null")
+			}
 			id, ok := x.Y.(*Ident)
 			if !ok {
 				fail("is needs a type name")
@@ -1576,6 +1582,12 @@ func (t *translator) compareValue(x, y *val, op string) *val {
 	}
 	if x.k == kNull {
 		x, y = y, x
+	}
+	if got(x) || got(y) {
+		if v := t.equalSides(x, y, op); v != nil {
+			return v
+		}
+		fail("comparing %s with %s", x.describe(), y.describe())
 	}
 	if v := t.equalSides(x, y, op); v != nil {
 		return v
@@ -1883,6 +1895,9 @@ func (t *translator) order(x, y *val, op string) *val {
 }
 
 func (t *translator) orderValue(x, y *val, op string) *val {
+	if got(x) || got(y) {
+		x, y = t.asGotNumber(x), t.asGotNumber(y)
+	}
 	if x.k == kSize || y.k == kSize {
 		return t.sizeCmp(x, y, op)
 	}
@@ -1915,6 +1930,9 @@ func (t *translator) orderValue(x, y *val, op string) *val {
 func (t *translator) in(x, y *val) *val {
 	if isPick(x) || isPick(y) || y.k == kChoice || y.k == kNull || emptyList(y) || t.pickDepth > 0 {
 		return withNeeds(t.inPick(x, y), x, y)
+	}
+	if got(x) || got(y) {
+		return withNeeds(t.gotIn(x, y), x, y)
 	}
 	return t.inValue(x, y)
 }
@@ -1972,6 +1990,12 @@ func (t *translator) is(x *val, name string) *val {
 	}
 	if x.k == kWild {
 		return expr(strconv.FormatBool(name == "path"), tBool())
+	}
+	if got(x) {
+		return t.gotIs(x, name)
+	}
+	if name == "null" {
+		fail("%s is null", x.describe())
 	}
 	mk, ok := typeNames[name]
 	if !ok {
@@ -2032,6 +2056,9 @@ func (t *translator) arith(x, y *val, op string) *val {
 }
 
 func (t *translator) arithValue(x, y *val, op string) *val {
+	if got(x) || got(y) {
+		x, y = t.asGotNumber(x), t.asGotNumber(y)
+	}
 	if x.k != kExpr || y.k != kExpr {
 		fail("arithmetic on %s", x.describe())
 	}
@@ -2241,6 +2268,9 @@ func (t *translator) call(c *Call, en *env) *val {
 		if isPick(recv) || isPick(args[0]) || recv.k == kChoice || args[0].k == kChoice || recv.k == kNull || args[0].k == kNull || emptyList(recv) || emptyList(args[0]) || t.pickDepth > 0 {
 			return t.hasPick(recv, m.Name, args[0])
 		}
+		if got(recv) || got(args[0]) {
+			return t.gotHas(recv, m.Name, args[0])
+		}
 		if recv.k != kExpr || args[0].k != kExpr {
 			fail("%s needs a list", m.Name)
 		}
@@ -2352,6 +2382,9 @@ func (t *translator) call(c *Call, en *env) *val {
 			return expr("context.diff."+m.Name, tSet(tString()), []string{"context has diff"})
 		}
 	case "get":
+		if v := t.mapGet(recv, args); v != nil {
+			return v
+		}
 		if len(args) == 2 && recv.dyn == nil && args[0].str != nil && recv.k == kExpr && (recv.t == nil || recv.t.Kind != "DynMap") {
 			f := t.member(recv, *args[0].str)
 			d := args[1]
