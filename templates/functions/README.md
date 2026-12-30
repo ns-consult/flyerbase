@@ -30,8 +30,9 @@ service account token (or a fixed `FLYERBASE_TOKEN` for local runs).
 
 In a [dry run](../../docs/functions.md#dry-run) (a rollout mirroring events
 to a candidate revision), `db` records writes instead of sending them, and the
-wrapper answers with the list. Skip any other side effect yourself when
-`db` says it is a dry run.
+wrapper answers with the list. Before a call that changes something in another
+service, ask `db.Outside` (Go) or `db.outside` (TypeScript, Python): in a dry run it
+records the call and says that you must skip it. The rollout then compares it too.
 
 ## Deploy
 

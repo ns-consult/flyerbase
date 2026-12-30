@@ -98,6 +98,25 @@ class DryRunTest(unittest.TestCase):
                          [("PATCH", "summaries/e1", "seen,title")])
         self.assertEqual([c[0] for c in FakeData.calls], ["GET"])
 
+    def test_dry_run_records_calls_outside(self):
+        calls = []
+
+        def pay(_event, db):
+            if not db.outside("POST", "https://ledger.example/entries", {"cents": 1250}):
+                calls.append(1)
+
+        fn = main.serve(0, api=None, handler=pay)
+        threading.Thread(target=fn.serve_forever, daemon=True).start()
+        self.addCleanup(fn.server_close)
+        self.addCleanup(fn.shutdown)
+        self.url = f"http://127.0.0.1:{fn.server_address[1]}/"
+        _, _, body = self.post({"ce-flyerbasedryrun": "true"})
+        self.assertEqual(json.loads(body), {"writes": [], "calls": [
+            {"method": "POST", "address": "https://ledger.example/entries", "body": {"cents": 1250}}]})
+        self.assertEqual(calls, [])
+        status, _, _ = self.post({})
+        self.assertEqual((status, calls), (204, [1]))
+
     def test_live_run_writes_with_cause(self):
         status, _, _ = self.post({"ce-correlationid": "corr1", "ce-hops": "2"})
         self.assertEqual(status, 204)

@@ -342,10 +342,25 @@ their cause. In a dry run:
 A failure is answered as usual (400 or 500). Shadow deliveries are never
 retried or dead-lettered.
 
-What a function must do itself: skip every other side effect when
-`db.DryRun()` (Go), `db.dryRun` (TypeScript) or `db.dry_run` (Python) is
-true. That covers third-party APIs, webhooks, email, payments, and writes to
-anything that is not the Data API. Reads from elsewhere are fine. The flyer
+What a function must do itself: skip every other side effect in a dry run.
+That covers third-party APIs, webhooks, email, payments, and writes to
+anything that is not the Data API. Reads from elsewhere are fine.
+
+Ask `db.Outside` (Go) or `db.outside` (TypeScript, Python) before such a call.
+In a dry run it records the call and returns true, and you skip it:
+
+```ts
+const entry = { account: "customers", cents: 1250 };
+if (!db.outside("POST", ledgerURL, entry)) {
+  await post(ledgerURL, entry, { "idempotency-key": `${event.id}-debit` });
+}
+```
+
+The answer then has, beside `writes`, `"calls": [{"method": "POST", "address": "https://…",
+"body": {…}}]`, so a candidate that would post another amount shows up as different.
+What you record is compared and shown to operators: put in what matters and leave
+out secrets. A call that you only skip, with `db.DryRun()`, `db.dryRun` or
+`db.dry_run`, is compared by nobody. The flyer
 [publisher](../examples/flyer-triage/functions/publisher) records its update
 and skips its webhook this way.
 
@@ -411,6 +426,53 @@ sending.
 If your function does nothing with the usual event, give it one with `-event FILE`: an
 [event](events.md) in CloudEvents' JSON. All checks send that one. These two give it new
 ids, so that a function that remembers what it has seen takes it for a new one.
+
+#### Who remembers what, and for how long
+
+Flyerbase promises that each event reaches your function at least once, always with the
+same `ce-id`. It can't promise once: when a function dies, nobody but the service
+it called knows whether the call went through. These bring an event again:
+
+| What | How long after the event |
+|---|---|
+| No answer, a timeout, or 5xx, 408 or 429 | Until the attempts run out (5 by default, longer with `Retry-After`) |
+| The dispatcher stops before it has noted the answer | As soon as it, or another replica, is back |
+| [`functions resend`](#dead-letters) on a dead letter | Up to 14 days after it was dead-lettered |
+| A trigger with a new name and a start in the past | As long as the log keeps the event |
+
+The dispatcher remembers which events are done as the position of the trigger's consumer
+in the log. It is stored with the log, so it outlives a restart, but it belongs to the
+trigger's name. A trigger with a new name knows nothing of what the old one did.
+[`flyerbase replay`](rollouts.md#replaying-recorded-events) isn't in the table: it only
+makes dry runs.
+
+So the memory that keeps a posting from being entered twice is the other service's. Ask
+its documentation how long it keeps an `Idempotency-Key`. **It has to be longer than the
+longest way in the table that you use**, so 14 days and more with `resend`. Many services
+keep keys for only a day. The Data API is no substitute: it recognizes a repeated
+write for 2 minutes only.
+
+#### If the key is forgotten, or the service takes none
+
+Keep your own record, one document per posting, named after the key:
+
+1. Before the call, create it with the state `started` and all that identifies the
+   posting: the amount, the account, and a reference that you also send to the service.
+2. After the call, set it to `done` with the service's own number for it.
+3. If the event comes and the record is `done`, answer 200 and post nothing.
+4. If it is `started`, the outcome is unknown. Look the posting up at the service by your
+   reference. If it is there, go on with step 2. If it certainly isn't, post it.
+5. If the service can't say, don't guess. Set the record to `unclear`, answer 200, and let
+   a person compare it with the service's statement.
+
+The document `started` shows only that a delivery began. Two deliveries can be under way at
+the same time if the first one took longer than its timeout, so wait at least
+that long before step 4.
+
+Flyerbase tests this with a function whose process is killed just after a ledger has
+entered a posting, again and again, while the dispatcher restarts too, and then delivers
+everything a second time (`TestPostsOnceThroughCrashesAndReplays`): each posting is entered
+once. The same function with random keys posts twice.
 
 ## Dead letters
 

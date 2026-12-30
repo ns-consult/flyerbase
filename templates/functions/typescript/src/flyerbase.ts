@@ -30,6 +30,13 @@ export interface Write {
   body?: unknown;
 }
 
+/** A call to another service that a dry run recorded. See Data.outside. */
+export interface Call {
+  method: string;
+  address: string;
+  body?: Record<string, unknown>;
+}
+
 /** An error response from a Flyerbase API. */
 export class HTTPError extends Error {
   constructor(readonly status: number, message: string) {
@@ -117,6 +124,7 @@ export class DataAPI {
  */
 export class Data {
   readonly writes: Write[] = [];
+  readonly calls: Call[] = [];
 
   constructor(readonly api: DataAPI | undefined, readonly cause: Record<string, string>, readonly dryRun: boolean) {}
 
@@ -140,6 +148,18 @@ export class Data {
   /** Deletes the document at path. */
   delete(path: string): Promise<void> {
     return this.write({ method: "DELETE", path });
+  }
+
+  /**
+   * For a call that changes something in another service, such as a payment. In
+   * a dry run it records the call and returns true: skip it then. Otherwise it
+   * does nothing and returns false. A rollout and a replay compare what was
+   * recorded, so put in body all that matters, such as the amount, and leave
+   * secrets out of both.
+   */
+  outside(method: string, address: string, body?: Record<string, unknown>): boolean {
+    if (this.dryRun) this.calls.push({ method, address, body });
+    return this.dryRun;
   }
 
   private async write(w: Write): Promise<void> {

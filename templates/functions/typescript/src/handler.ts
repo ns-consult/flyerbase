@@ -26,8 +26,8 @@ export function log(fields: Record<string, unknown>): void {
  *
  * Write back through db: its writes carry the event as their cause, and
  * when the event is a dry run (a rollout mirroring events to a candidate)
- * they are recorded, not sent. Anything else with side effects, such as a
- * third-party API, must check db.dryRun itself and skip the call.
+ * they are recorded, not sent. Before a call that changes something elsewhere,
+ * such as a payment, ask db.outside and skip the call if it says true.
  */
 export async function handle(event: CloudEvent<DocumentData>, db: Data): Promise<void> {
   if (typeof event.data !== "object" || event.data === null) {

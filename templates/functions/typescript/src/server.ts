@@ -39,7 +39,7 @@ export function server(api: DataAPI | undefined = DataAPI.fromEnv(), handle: Han
         "ce-specversion": "1.0", "ce-id": event.id, "ce-source": event.source, "ce-type": DRY_RUN_TYPE,
         ...(event.subject ? { "ce-subject": event.subject } : {}),
         "content-type": "application/json",
-      }).end(JSON.stringify({ writes: db.writes }));
+      }).end(JSON.stringify({ writes: db.writes, ...(db.calls.length ? { calls: db.calls } : {}) }));
     });
   });
 }
