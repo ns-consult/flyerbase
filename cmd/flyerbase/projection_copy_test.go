@@ -225,6 +225,10 @@ changed  flyers/typed
 	if out, err = run("diff", gen); err != nil || out != "0 changed, 0 gone, 0 new since the copy\n" {
 		t.Errorf("diff at the end: %v\n%s", err, out)
 	}
+	gens, err := st.Generations(ctx)
+	if err != nil || len(gens) != 2 || asOf(gens[0]) != projection.StateActive || asOf(gens[1]) != "copy of "+before.UTC().Format(time.RFC3339) {
+		t.Fatalf("the generations are %+v, %v", gens, err)
+	}
 	if out, err = run("drop", gen); err != nil {
 		t.Errorf("drop: %v\n%s", err, out)
 	}
