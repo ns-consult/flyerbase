@@ -1028,11 +1028,12 @@ rules:
       )
       when { principal.scopes.contains("boards:write") };
     admissions.cedar: |
-      // Admissions: the yes of a problem's owner, or of one of its owners, to a member's change on the branch that the
-      // problem's work collects on (issue #337). A problem with holdMembers has such a
-      // change wait for it, since agents start from that branch and run what is there. A yes
-      // is for one hand-in, so the next one needs another, and it is for good: an owner who
-      // thinks better of it turns the change down.
+      // Admissions: the yes of a problem's owner, or of one of its owners, to a change that waits on the branch that
+      // the problem's work collects on (issue #337). A problem with holdMembers has a member's
+      // change wait for it, since agents start from that branch and run what is there. Every
+      // problem has one wait that an agent has shown to let something through that should be
+      // refused. A yes is for one hand-in, or for what was shown of it, so the next one needs
+      // another, and it is for good: an owner who thinks better of it turns the change down.
 
       @id("admission-read")
       permit (

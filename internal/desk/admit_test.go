@@ -207,7 +207,7 @@ func TestWhoAdmits(t *testing.T) {
 	if res, err := connect(t, at, &mine).CallTool(context.Background(), &mcp.CallToolParams{Name: ToolAdmit, Arguments: yes}); err == nil && !res.IsError {
 		t.Fatal("an agent called desk_admit")
 	}
-	refused(t, connect(t, at, &asBob), ToolAdmit, yes, "only the owner of problem p1 lets members' changes on its branch")
+	refused(t, connect(t, at, &asBob), ToolAdmit, yes, "only the owner of problem p1 lets changes that wait on its branch")
 	var got Admissions
 	must(t, connect(t, at, &asOlivia), ToolAdmit, yes, &got)
 	if len(got.Changes) != 1 || got.Changes[0].Task != "t1" {
