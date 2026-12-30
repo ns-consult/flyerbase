@@ -309,7 +309,7 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 			after[w.Path] = pw.next
 			afterTypes[w.Path] = pw.nextTypes
 		}
-		ctx = withAfter(ctx, after, afterTypes)
+		ctx = withAfterTypes(withAfter(ctx, after), afterTypes)
 	}
 	pws := make([]prepared, len(req.Writes))
 	seqs := make([]uint64, len(req.Writes)) // API versions

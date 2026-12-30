@@ -369,7 +369,7 @@ func AskFirestoreRules(ctx context.Context, rs *rules.RuleSet, m *firestore.Mani
 		}
 		asks[i], after[w.Path] = asked{action, w.Path, old, next, rctx}, next
 	}
-	ctx = withAfter(ctx, after, nil)
+	ctx = withAfter(ctx, after)
 	for _, w := range asks {
 		if !allowed(w.action, w.path, w.old, w.next, w.rctx) {
 			return false
@@ -444,14 +444,14 @@ func writeTimeFrom(ctx context.Context) *time.Time {
 type afterKey struct{}
 
 // withAfter carries the finished state of a batch's documents, by path
-// (nil: deleted), to the rules of each of its writes. types are their
-// type maps (ADR-0016).
-func withAfter(ctx context.Context, after map[string]map[string]any, types map[string]map[string]string) context.Context {
-	ctx = context.WithValue(ctx, afterKey{}, after)
-	if types != nil {
-		ctx = context.WithValue(ctx, afterTypesKey{}, types)
-	}
-	return ctx
+// (nil: deleted), to the rules of each of its writes.
+func withAfter(ctx context.Context, after map[string]map[string]any) context.Context {
+	return context.WithValue(ctx, afterKey{}, after)
+}
+
+// withAfterTypes carries the type maps (ADR-0016) of those documents.
+func withAfterTypes(ctx context.Context, types map[string]map[string]string) context.Context {
+	return context.WithValue(ctx, afterTypesKey{}, types)
 }
 
 func afterFrom(ctx context.Context) map[string]map[string]any {
