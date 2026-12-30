@@ -83,7 +83,11 @@ export function refreshToken(opts: RefreshTokenOptions): RefreshSession {
     if (refresh === undefined) throw signedOut(); // by signOut(), in the meantime
     if (status === 400 || status === 401 || status === 403) {
       forget();
-      opts.onSignedOut?.();
+      try {
+        opts.onSignedOut?.();
+      } catch {
+        // The app's own fault. What the request gets is that nobody is signed in.
+      }
       throw signedOut();
     }
     if (typeof answer?.access_token !== "string" || !answer.access_token) {

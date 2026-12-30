@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 GO    ?= go
 BIN   := bin
 
-.PHONY: shared-cluster drills identity-drill help build test lint fmt tidy clean generate envtest dev-up dev-down e2e e2e-images upgrade minimal demo preview site site-serve
+.PHONY: shared-cluster drills identity-drill imported-rules help build test lint fmt tidy clean generate envtest dev-up dev-down e2e e2e-images upgrade minimal demo preview site site-serve
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -55,6 +55,9 @@ e2e-images: ## Build the images of e2e and demo, for SKIP_BUILD=1 (needs no clus
 
 minimal: ## Install the minimal chart profile (core data, auth, realtime) and check it serves (after dev-up)
 	hack/minimal.sh
+
+imported-rules: ## Enforce imported Firestore rules in the minimal profile and check them (after minimal)
+	hack/imported-rules.sh
 
 shared-cluster: ## Attack one project from another on a cluster that they share (after SHARED=1 make dev-up)
 	hack/shared-cluster.sh
