@@ -49,6 +49,11 @@
       "type": "string",
       "description": "The opinion of a second agent that agrees with tests which it fails, on whose word the problem's rules turned it down."
     },
+    "takenBack": {
+      "const": true,
+      "type": "boolean",
+      "description": "Whoever handed it in took it back."
+    },
     "reason": {
       "type": "string",
       "minLength": 1,

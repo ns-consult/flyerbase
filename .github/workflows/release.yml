@@ -14,6 +14,8 @@ on:
     paths:
       - .github/workflows/release.yml
       - hack/release.sh
+      - hack/release-notes.sh
+      - CHANGELOG.md
       - deploy/Dockerfile.release
       - deploy/sandbox/Dockerfile
 
@@ -52,6 +54,12 @@ jobs:
             grep -qF "$name"$'\t'completed$'\t'success checks || { echo "::error::\"$name\" hasn't passed on $GITHUB_SHA"; exit 1; }
           done
           if grep -E $'\t(failure|timed_out)$' checks; then echo "::error::these checks failed"; exit 1; fi
+      - name: The changelog has a section for it
+        run: |
+          version=$VERSION
+          # A pull request has no version of its own: try the newest section.
+          [ "$GITHUB_EVENT_NAME" = push ] || version=v$(sed -n 's/^## \([0-9].*\)$/\1/p' CHANGELOG.md | sed -n 1p)
+          hack/release-notes.sh "$version"
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -70,8 +78,17 @@ jobs:
           path: out
           retention-days: 5
 
+  # An install of the release before must survive the upgrade to this one.
+  upgrade:
+    name: Upgrade from the release before
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/upgrade.yml
+
   images:
     name: Images
+    needs: [files, upgrade]
+    # A pull request publishes nothing, so it skips the upgrade.
+    if: ${{ !cancelled() && needs.files.result == 'success' && (needs.upgrade.result == 'success' || (github.event_name == 'pull_request' && needs.upgrade.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -129,7 +146,7 @@ jobs:
   publish:
     name: Chart and draft release
     if: github.event_name == 'push'
-    needs: [images, sign]
+    needs: [files, images, sign]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -163,7 +180,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          flags=(--draft --verify-tag --generate-notes --title "$VERSION")
+          hack/release-notes.sh "$VERSION" > notes.md
+          flags=(--draft --verify-tag --notes-file notes.md --title "$VERSION")
           case $VERSION in *-*) flags+=(--prerelease) ;; esac
           gh release create "$VERSION" "${flags[@]}" out/*
           echo "Drafted $VERSION. Read its notes, then publish it: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"

@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"context"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -132,5 +133,49 @@ func TestImportMergesPreservedSignInAndSkipsConflicts(t *testing.T) {
 	// The merged user still signs in to the same uid.
 	if tok := e.signIn(200, e.fb.token(t, "early", "acme-firebase", nil)); tok.UID != "early" {
 		t.Fatalf("sign-in after import: %q", tok.UID)
+	}
+}
+
+// `firebase auth:export` 16.0.1 writes a phone number and a password's hash, and
+// names neither as a provider.
+func TestImportFromTheFirebaseCLI(t *testing.T) {
+	const export = `{"users": [
+	  {"localId": "tel", "emailVerified": false, "phoneNumber": "+15550100", "disabled": false, "providerUserInfo": []},
+	  {"localId": "both", "email": "ann@example.com", "phoneNumber": "+15550101", "providerUserInfo": [{"providerId": "google.com", "rawId": "g1"}]},
+	  {"localId": "pwd", "email": "bo@example.com", "passwordHash": "aA==", "salt": "cw==", "providerUserInfo": []},
+	  {"localId": "link", "email": "cy@example.com", "providerUserInfo": []},
+	  {"localId": "twin1", "phoneNumber": "+15550102"}, {"localId": "twin2", "phoneNumber": "+15550102"},
+	  {"localId": "odd", "phoneNumber": "5550103"},
+	  {"localId": "ano", "providerUserInfo": []}]}`
+	users, rep, err := auth.ParseFirebaseExport(strings.NewReader(export), "acme-prod")
+	if err != nil || len(rep.ProvidersSkipped) != 0 {
+		t.Fatal(rep, err)
+	}
+	phone := map[string]string{"tel": "+15550100", "both": "+15550101"}
+	password := map[string]bool{"pwd": true, "link": true}
+	for _, u := range users {
+		var number string
+		for _, l := range u.Providers {
+			if l.Issuer == "phone" {
+				number += l.Subject
+			}
+		}
+		if number != phone[u.UID] {
+			t.Errorf("%s has the number %q, want %q", u.UID, number, phone[u.UID])
+		}
+		if has := slices.Contains(u.Accounts, auth.ProviderAccount{ProviderID: "password", RawID: u.Email}); has != password[u.UID] {
+			t.Errorf("%s signs in with a password: %v", u.UID, has)
+		}
+		if u.Anonymous != (u.UID == "ano") {
+			t.Errorf("%s is anonymous: %v", u.UID, u.Anonymous)
+		}
+	}
+	realm := auth.Realm{Issuer: "https://id.example.com/realms/acme", Aliases: map[string]string{"google.com": "google"}, Passwords: true}
+	rep.Realm = realm.Link(users)
+	if err := realm.WriteUsers(io.Discard, users, rep); err != nil {
+		t.Fatal(err)
+	}
+	if r := rep.Realm; r.Users != 3 || r.Passwords != 1 || r.NewPassword != 1 || len(r.LeftOut["phone"]) != 2 {
+		t.Errorf("the realm's report: %+v", r)
 	}
 }

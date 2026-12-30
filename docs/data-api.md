@@ -15,7 +15,7 @@ listeners use the [realtime gateway](realtime.md), not this API.
 
 | Method | Path | Meaning |
 |---|---|---|
-| `GET` | `/v1/documents/{path}?minVersion=N` | Read. With `minVersion`, the read waits until the projection has reached that version, which gives read-your-writes. With `consistency=strong`, it waits until the projection has applied every write committed before the read, through any replica. |
+| `GET` | `/v1/documents/{path}?minVersion=N` | Read. With `minVersion`, the read waits until the projection has reached that version, which gives read-your-writes. With `consistency=strong`, it waits until the projection has applied every write committed before the read, through any replica. With `missing=rules` and imported Firestore rules, a missing document is a 403 for a caller whom the rules don't let read it. |
 | `POST` | `/v1/documents/{collection}/{id}` | Create. Returns 409 if the document already exists. |
 | `PUT` | `/v1/documents/{path}` | Set: replace the document, or create it. |
 | `PATCH` | `/v1/documents/{path}?updateMask=a,b` | Update the listed fields. A field that is in the mask but missing from the body is removed. |
@@ -37,7 +37,7 @@ nothing, and the answer has the document's current `version` and `eventId`.
 | 400 | The path is not a document path, the body is not JSON, or the document does not fit its collection's schema |
 | 401 | The bearer token is invalid: bad signature, wrong issuer or audience, or expired |
 | 403 | The rules deny the request, or no rules cover the collection |
-| 404 | The document does not exist |
+| 404 | The document does not exist. For a batch that deletes documents that aren't there, `missing` lists them |
 | 409 | Version conflict: a document isn't at the version that the request asked for, with `If-Match`, `ifVersion`, a create or a transaction's `reads`. The body names it: `{"error", "path", "version"}`, with the document's version in the log. If the server can't tell which document moved, which is rare, only `error` is there |
 | 503 | `minVersion`, or the log head for `consistency=strong`, was not reached in time |
 | 503 + `Retry-After` | The projection database is unavailable, for example hibernated and waking ([#184](https://github.com/ns-consult/flyerbase/issues/184)); retry after the given seconds |
@@ -83,6 +83,7 @@ projection has U+FFFD in its place.
 | A document | 1 MiB (1,048,576 bytes), [counted as Firestore does](https://firebase.google.com/docs/firestore/storage-size): UTF-8 text without its JSON escapes, 8 bytes for a number |
 | The body of a write to one document | 10 MiB of JSON |
 | The body of a batch or transaction | 64 MiB of JSON, with up to 500 writes |
+| What a transaction reads | 10,000 documents and 100 queries |
 | The body of a query | 1 MiB of JSON |
 | An event in the commit log | the NATS server's `max_payload`: 8 MiB in the values that come with Flyerbase |
 
@@ -231,7 +232,8 @@ with an order (including the implicit order of a range filter), needs a
 A query that needs an index that is not declared fails with 400 and names the
 index to add, for example `cities (state ASCENDING, pop DESCENDING)`. One index
 also serves the fully reversed order. Equality fields may come in any order.
-`arrayConfig` entries are accepted and skipped. On startup the Data API builds
+`arrayConfig` entries are accepted and skipped, and so is a whole index with a
+`vectorConfig` entry, as there is no `findNearest`. On startup the Data API builds
 missing indexes on the live generation with `CREATE INDEX CONCURRENTLY`, so
 writes are not blocked. Indexes are only added that way; removing one or
 changing a layout is a new generation ([projections](projections.md)). `-allow-unindexed` turns the check off
@@ -722,6 +724,12 @@ order.
   contention. Read checks stay in the log as a record of what each transaction
   relied on; the projection, listeners and archive replay skip them. `/v1/batch`
   rejects `reads` and `queries`.
+
+  A batch has room for 500 read checks, and a transaction may read 10,000
+  documents. The rest are checked in the log just before the batch, which is then
+  appended on the condition that nothing was written since, as for a query (next
+  point). A commit after 2,000 reads takes about 50 ms on one machine with a single
+  NATS server.
 - **Queries in transactions.** Reads name documents, so they can't speak for
   what a query did *not* return: that no hold exists for an order, or that these
   three are all of them. For that, `/v1/transactions/commit` takes `queries`. Each

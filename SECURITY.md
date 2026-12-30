@@ -28,8 +28,22 @@ issues labeled `redteam` as soon as a verifier reproduces them.
 
 ## Supported versions
 
-Flyerbase is in early development and has no stable release yet. Fixes land on
-`main` only.
+Flyerbase is in early development. The latest release gets security fixes, as a patch
+release that holds the fix and nothing that breaks an install
+([docs/compatibility.md](docs/compatibility.md)). Older releases get none. Until the
+first release is out, fixes land on `main` only.
+
+[One person](docs/support.md) maintains Flyerbase, so we promise no time to a fix. The worst come first:
+what lets somebody read or change another's data, or take over an account, goes before
+everything else.
+
+## How a fix is announced
+
+Each fixed vulnerability in a release gets a
+[security advisory](https://github.com/ns-consult/flyerbase/security/advisories) with
+the affected versions, the fixed version and its severity (CVSS), and a line in the
+[changelog](CHANGELOG.md). To hear of them, choose **Watch**, **Custom**, then
+**Releases** and **Security alerts** on the repository's page.
 
 ## Scope
 

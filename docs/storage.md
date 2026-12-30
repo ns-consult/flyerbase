@@ -74,6 +74,49 @@ store was slow, but not which: the token is encrypted. The key comes from the st
 secret key, so when that changes, a listing under way gets a 400 and has to begin
 again.
 
+## Reading files with Firebase's web SDK
+
+An app that has Firebase's SDK can read files with it as before. Say which of its buckets is
+which one here. Several pairs have commas between them:
+
+```sh
+flyerbase-storage -firebase-buckets shop.appspot.com=uploads -cors-origins https://app.example.com
+```
+
+In the app only the host changes, once, before the first call:
+
+```js
+import { getStorage, ref, getMetadata, getBytes } from "firebase/storage";
+
+const storage = getStorage(app); // its storageBucket is still shop.appspot.com
+storage.host = "files.example.com"; // in TypeScript: (storage as any).host
+
+const file = ref(storage, "flyers/jazz.png");
+const { size, contentType } = await getMetadata(file);
+const bytes = await getBytes(file);
+```
+
+The SDK then calls `https://files.example.com/v0/b/shop.appspot.com/o/flyers%2Fjazz.png`. For a server without
+TLS on your computer, use `connectStorageEmulator(storage, "localhost", 8080)`. A proxy in front of
+the service has to pass on `/v0/b/` with the `%2F` as it is; the chart's edge routes only
+`/v1/buckets/` so far.
+
+| The SDK's call | Here |
+|---|---|
+| `getMetadata` | Works. `generation` is the id of the upload's event, and `timeCreated` is the same as `updated`. |
+| `getBytes`, `getBlob`, `getStream` | Work, also with a limit. Others can ask for one `Range` of bytes. |
+| `getDownloadURL`, `list`, `listAll`, `deleteObject`, `updateMetadata`, `uploadBytes`, `uploadBytesResumable` | Not yet. |
+
+- The rules decide as for a `GET` of the API above: `readObject`, with `context.listing` false. The SDK sends
+  its token as `Authorization: Firebase TOKEN`; `Bearer TOKEN` is as good. Whose tokens are taken is what
+  `-issuer` and the `-firebase-…` flags say. Without a token the caller is a visitor.
+- The bytes come from this service and not from a signed address. They are sent with `nosniff` and
+  `Content-Security-Policy: sandbox`, so a file that is opened in a tab can't run as a page of this host.
+- Errors look like Firebase's, `{"error": {"code": 404, "message": "…"}}`: 400 for a bad name or something that isn't
+  supported yet, 401 for a bad token, 403 if the rules say no, 404 for a file that isn't there or a bucket that isn't
+  in the flag. The letter case of the bucket's name counts. No answer names the bucket behind it.
+- Without the flag these addresses are a 404.
+
 ## Only if the name is free
 
 `If-None-Match: *` on an upload, a copy or a rename makes only a new file: 412 if one has
@@ -299,7 +342,46 @@ in Cedar the delete is its own action, so translate such a rule into both
 (`action in [Action::"writeObject", Action::"deleteObject"]`) or allow the
 delete separately. A schema without the `deleteObject` action denies every
 delete.
-Rules apply to every bucket alike for now.
+The rules get the bucket's name in `context.bucket`. A rule that doesn't look at it applies to
+every bucket alike.
+
+### Names for the parts of a path
+
+Firebase's rules give names to parts of a path, as in `match /tenants/{tenantId}/{file}`.
+`-paths` does that here, with one or more paths and commas between them:
+
+```sh
+flyerbase-storage -paths '/tenants/{tenantId}/members/{memberId}/{file},/public/{rest=**}'
+```
+
+For every question about a file, the rules find the parts in `context.params`:
+
+```cedar
+permit (principal is User, action == Action::"readObject", resource in Folder::"tenants")
+when {
+  context has params && context.params has tenantId &&
+  principal has token && principal.token has tenantId &&
+  context.params.tenantId == principal.token.tenantId
+};
+```
+
+- A path has to fit from its beginning to its end, to the letter. The first one above doesn't fit
+  `tenants/t1/members/m1/x/a.pdf`, so that file has none of its names.
+- `{rest=**}` can only be the last part. It is all that is left, with its slashes, and an empty
+  text if nothing is.
+- If several paths fit, all their names are there. A name that would have two values is left out,
+  so a rule that needs it says no.
+- Where no path fits, and without the flag, `context.params` is empty.
+
+A path that isn't one stops the program at its start. So does a name that is twice in one path, or
+`**` before the end. The schema says which names there can be, all of them optional:
+
+```text
+bucket?: String,
+params?: { tenantId?: String, memberId?: String, file?: String, rest?: String },
+```
+
+A ruleset whose schema has neither decides as before.
 
 ### A file that isn't in a listing
 
@@ -387,7 +469,8 @@ flyerbase storage import -project acme -env prod uploads users/
 
 - It talks to the store and NATS directly, like `flyerbase hosting`, as the
   operator `flyerbase-cli`. Whoever runs it holds the store's keys already, so
-  it checks no rules unless `-rules` names the rules engine.
+  it checks no rules unless `-rules` names the rules engine. Give it the same `-paths` as
+  the service then, so that the rules find the [names](#names-for-the-parts-of-a-path).
 - Each object's `timeCreated` is rclone's `mtime` metadata when the copy kept
   it, otherwise when the store wrote the object. Registering keeps the other
   metadata.
@@ -397,6 +480,9 @@ flyerbase storage import -project acme -env prod uploads users/
   an object name.
 - `-no-event` registers without events, and `-json` prints one line per
   object and then the counts.
+- `-dry-run` prints for each object what the run would do and changes nothing.
+  With `-rules` it asks the rules as well, so those that they refuse are
+  `failed`, and the command exits non-zero.
 
 ## Configuration
 
@@ -406,6 +492,7 @@ flyerbase storage import -project acme -env prod uploads users/
 | `-s3-public-endpoint` | the endpoint | host used in signed URLs, when callers reach the store elsewhere |
 | `-s3-bucket` | `fb-{project}-{env}` | physical bucket; logical buckets are prefixes |
 | `-create-bucket` | false | create it on start (local only) |
+| `-paths` | none | names for parts of a file's path, see [above](#names-for-the-parts-of-a-path) |
 | `-cors-origins` | none | pages that may call the service from a browser, see [below](#pages-at-another-address) |
 | `-issuer`, `-audience`, `-jwks`, `-trust-payload-header` | | as for the [Data API](data-api.md#configuration) |
 

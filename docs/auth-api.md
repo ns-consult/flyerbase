@@ -23,9 +23,12 @@ token signed with it has expired.
 | `anonymous` | True for anonymous users. |
 | `roles` | Roles of the subject, set by blocking hooks for users and by config for agents and workloads. |
 | `minted_by` | User tokens that a server asked for: that [workload's name](#tokens-that-a-server-mints). |
+| `email`, `email_verified`, `name`, `phone_number` | Users: what the [user record](#identity-events) says. `email_verified` is always there. |
+| `sign_in_provider` | Users: how they [signed in](#facts-about-the-user). |
 | `claims` | Custom claims from blocking hooks. Rules may read them. |
 | `obo` | On-behalf-of tokens: the user the agent acts for. Stays the original user along a chain. |
 | `obo_roles` | That user's roles, for the rules engine's second evaluation as the user. |
+| `obo_email_verified` | `email_verified` of that user. |
 | `agent_revision` | The agent revision acting. |
 | `function_revision` | Workload tokens with `-function-revisions`: the Knative revision of the pod the service account token was issued to. The APIs stamp it on every event the workload writes as `functionrevision`. |
 | `scope` | Agent tokens: the delegated scopes, space separated. |
@@ -70,6 +73,7 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:signInWithPhone` | Sign in with such a code: `{"session", "code"}`. |
 | `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, and within seconds in services that follow the identity stream (see [Live roles](#live-roles-and-disabled-users)). 404 for an unknown uid. |
 | `POST /v1/accounts:lookup` | Find people by id, by address, or by up to 100 ids, like Firebase's `getUser` and `getUserByEmail`. Same `Authorization` as `setClaims`. Body is exactly one of `{"uid": "..."}`, `{"email": "..."}` or `{"uids": ["..."]}`. Answers `{"users": [...]}` with each person's `uid`, `email`, `emailVerified`, `displayName`, `providers` (`issuer` and `sub` only), `roles`, `claims`, `disabled`, `anonymous` and `createdAt`. Addresses match without regard to case; several people with the same address are all returned, sorted by uid. Unknown, deleted and erased people are left out, so no match is an empty list. A uid is only that id, never an address or a pattern. 400 if the body is not one valid selector. 401 without a usable token, 403 for a caller that is not an admin workload, the same whether or not the person exists. A directory that cannot be read is a 5xx, never an empty list. The directory is not changed. |
+| `POST /v1/accounts:create`, `:update`, `:unlink`, `:delete`, `:updateClaims`, `:list` | What a server does with [other people's accounts](#managing-users-from-a-server), like Firebase's `createUser`, `updateUser`, `deleteUser` and `listUsers`. Same `Authorization` as `setClaims`. |
 | `DELETE /v1/users/me` | Erase the caller's own account and personal data ([erasure](erasure.md#self-service-deletion)). `Authorization: Bearer <the user's own token>`; workload and agent tokens, and disabled users, get 403. Needs a sign-in in the last five minutes (`auth_time`, flag `-recent-sign-in`); otherwise 401 `login_required`. Answers 202 `{"request": "<id>"}`. Only with `-self-erasure` (chart `auth.selfErasure`); 404 otherwise. |
 | `GET /v1/users/me/agents` | Where the caller's own agents are signed in; see [below](#where-your-agents-are-signed-in). `Authorization: Bearer <the user's own token>`; agent and workload tokens get 403. |
 | `DELETE /v1/users/me/agents/{id}`, `DELETE /v1/users/me/agents?client={name}` | End one of those sign-ins, or all of a client's. Same `Authorization`. 404 for an id that the caller doesn't have. |
@@ -119,6 +123,42 @@ Services that don't follow the stream, such as the tool gateway, the shared
 problems desk and your own, take a token until it expires, at most 15 minutes
 after it was issued, unless they ask whether it is still good.
 
+### Facts about the user
+
+Rules and servers written for Firebase read facts from the ID token. A Flyerbase token
+has them too, in other places:
+
+| Firebase ID token | Flyerbase token | Imported Firestore rules |
+|---|---|---|
+| `email`, `email_verified`, `name`, `phone_number` | the same | `request.auth.token.email` and so on |
+| `firebase.sign_in_provider` | `sign_in_provider` | `request.auth.token.firebase.sign_in_provider` |
+| `auth_time`, `sub` | the same | the same, and `user_id`, which is `sub` |
+| A custom claim, at the top: `plan` | in `claims`: `claims.plan` | `request.auth.token.plan` |
+
+So an imported rule decides the same for both tokens. In your own Cedar policies,
+`principal.token` has the names of the third column and `principal.emailVerified` is
+`email_verified`. A server that reads custom claims from the token itself has to look in
+`claims`. A custom claim named like one of the facts doesn't hide the fact.
+
+`sign_in_provider` is `anonymous`, `password` (also for an email link, as in Firebase),
+`phone`, `custom` for a [token that a server mints](#tokens-that-a-server-mints),
+`google.com` or `apple.com` for Google or Apple as an upstream, and what a Firebase token
+said when it was exchanged. Any other upstream is called by its issuer's URL, unless its
+`signInProvider` in the [config](#config) gives it a name such as `oidc.acme`. That goes
+for a Keycloak realm too, whichever provider is behind it. The value stays the same when
+the token is refreshed. It is missing for somebody who signed in before tokens had it,
+until they sign in again.
+
+`emailVerified` is false when the provider didn't say that the address is verified. Before
+these facts were in the token it was true for everybody who isn't anonymous.
+
+A new address or name at the provider is in the tokens from the next sign-in on
+([where they come from](#identity-events)).
+
+A token stays small: a name over 256 bytes or an address over 320 is left out. Everything
+else, such as the other providers of the account, is only in the user record
+(`accounts:lookup`).
+
 ### Tokens that a server mints
 
 A server that you trust can get a token of any user, to call the APIs as that user or to
@@ -142,9 +182,7 @@ The answer is that of any sign-in, without a refresh token.
 - **What rules see.** The caller is the user, with their roles. The claims are in
   `principal.token`, along with the mark `principal.token.firebase.sign_in_provider ==
   "custom"`, so an imported Firestore rule that checks
-  `request.auth.token.firebase.sign_in_provider == 'custom'` works as it is. The token of
-  somebody who signed in to Flyerbase has no `sign_in_provider`, so a rule that wants it to
-  be anything *but* `custom` refuses them. The mark for your own servers is the claim
+  `request.auth.token.firebase.sign_in_provider == 'custom'` works as it is. The mark for your own servers is the claim
   `minted_by`, the name of the workload, which [introspection](#checking-a-token-in-your-own-server)
   gives too.
 - **What events say.** An event that the token causes has the user as its author
@@ -159,6 +197,82 @@ The answer is that of any sign-in, without a refresh token.
   delete the account, connect an agent or hand the token to one to act for the user
   (403). An agent that [events start](#event-delegation) still acts for the user whose
   event it was, with its own grant and without the token's claims.
+
+### Managing users from a server
+
+A workload with the role `admin` does what an app's server does with the Firebase Admin
+SDK. Every call is a POST with a JSON body, and an unknown field is a 400.
+
+```sh
+curl https://auth.example.com/v1/accounts:create -H "Authorization: Bearer $ADMIN" \
+  -d '{"email": "ann@example.com", "emailVerified": true, "displayName": "Ann Lee", "claims": {"team": "red"}}'
+# {"uid":"01J...","email":"ann@example.com", ...}
+```
+
+| Call | Body | Does |
+|---|---|---|
+| `accounts:create` | `uid`, `email`, `emailVerified`, `displayName`, `password`, `roles`, `claims`, `disabled`, all optional | Makes a user before they ever sign in. Without `uid` the server makes one. |
+| `accounts:update` | `uid`, and any of `email`, `emailVerified`, `displayName`, `password` | Changes those and leaves the rest. All of one call is one identity event. `""` removes the name. |
+| `accounts:unlink` | `uid`, `provider`: `{"issuer", "sub"}` as `accounts:lookup` shows it | Takes a provider account off the user. It signs nobody in any more. The one of the realm that keeps passwords takes the password with it. |
+| `accounts:delete` | `uid` | Ends the account; see below. |
+| `accounts:updateClaims` | `uid`, `set`: an object, `remove`: a list of names, `if`: an object | Sets and removes single claims. Answers all claims. |
+| `accounts:list` | `pageSize` (100, at most 1000), `pageToken` | Users in the order in which they were created, and `nextPageToken` if there are more. |
+
+`create`, `update` and `unlink` answer the user with the fields of `accounts:lookup`, and
+each of `list`'s `users` has them too.
+
+| Error | |
+|---|---|
+| 404 `not_found`, `not_linked` | There is no such user, or they don't have this provider account. |
+| 404 `not_offered` | A password, where [passwords](#email-and-password) are off. |
+| 409 `uid_already_in_use` | Somebody has the uid, or had it: a deleted user's uid isn't given out again. |
+| 409 `email_already_in_use` | A user has the address, whatever the case of its letters, or the realm that keeps passwords has it. |
+| 409 `stale_claims` | A claim isn't what `if` says. |
+| 400 `weak_password` | The realm's rules refuse the password. |
+| 502 `password_pending` | The user is there, but the realm failed at the last step. Give the password again with `accounts:update`. |
+
+**How the user signs in.** With the password, with an [email link](#email-links), or through
+any provider that vouches for the address (`email_verified`). At the first such sign-in the
+provider account is linked, and the uid is the one from `accounts:create`. The same goes for
+somebody whose address `accounts:update` set, and for somebody who signed up with an email
+link. Users from an import or from a provider aren't found by their address, and an upstream
+with [`preserveSubject`](#keeping-upstream-uids) always gives its own uid. So list only
+providers as upstreams whose `email_verified` you trust.
+
+If you don't say `emailVerified`, the address is only claimed. Whoever then proves that it is
+theirs, with a link or through a provider, gets the account, and the password and the
+provider accounts from before end, as in Firebase. A new address is unverified too unless the
+call says otherwise. [Blocking hooks](#blocking-hooks) don't run for `accounts:create`;
+`beforeUserSignedIn` runs at the sign-in.
+
+**Claims.** `accounts:setClaims` replaces the roles and all claims. `accounts:updateClaims`
+leaves alone what it doesn't name. To write something that depends on what you read, say what
+that was, with `null` for a claim that wasn't there:
+
+```json
+{"uid": "u1", "set": {"teams": ["red", "blue"]}, "remove": ["trial"], "if": {"teams": ["red"]}}
+```
+
+If somebody changed `teams` meanwhile, nothing is written: read it again. All claims together
+have at most 64 KiB. They are in every token, so keep them far smaller.
+
+**Deleting.** `accounts:delete` ends the account at once: nobody signs in to it, tokens that
+are out are refused [within seconds](#live-roles-and-disabled-users), and its account in the
+realm that keeps passwords is deleted. The address and the provider accounts are free, so
+that a sign-up that failed later on can be taken back and tried again. It is not
+[erasure](erasure.md): the user's documents and files stay, and so do the earlier events in the
+identity stream, with their address and name. To remove those, ask for erasure, before or
+after. If a call fails halfway, the same call again finishes it.
+
+**Both stores.** The user is in the identity stream, and a password in the realm. A create
+that fails leaves nothing in either. Until the user's record is written, the account in the
+realm is switched off. If the Auth API itself dies halfway, the address can be had again
+after five minutes. The realm has to let the client change a username
+(*Edit username*), since a user who came [with an import](#into-a-keycloak-realm) is called
+as their address there.
+
+**Pages.** A user who is there all the while is on one page exactly, also if they change
+meanwhile.
 
 ### Email and password
 
@@ -202,6 +316,7 @@ load](../internal/auth/testdata/password-realm.json) into a real Keycloak has th
 - *Brute force detection*, which is off in a new realm.
 - `firstName` and `lastName` not required in the user profile. Otherwise Keycloak
   lets nobody in who has no name, which is most people from Firebase.
+- *Edit username*, if a server changes the address of somebody who came with an import.
 - Unmanaged attributes *Only administrators can view and edit* them, if you carry
   Firebase's hashes over.
 - A password policy that takes the passwords people have. Firebase's own minimum is
@@ -233,8 +348,9 @@ Keycloak's own log names the Auth API as the caller of these sign-ins.
 get 400 `weak_password`. Changing one asks for the current one. Tokens and refresh tokens
 from before stop working, as in Firebase.
 
-**Not here yet:** signing up with a password. A server can create the user in the realm,
-or people sign up with an [email link](#email-links). Somebody with a second factor signs in on Keycloak's page.
+**Not here yet:** signing up with a password. A server can [create the
+user](#managing-users-from-a-server), or people sign up with an [email
+link](#email-links). Somebody with a second factor signs in on Keycloak's page.
 
 #### A forgotten password
 
@@ -602,16 +718,19 @@ log is the record: a user is the data of the latest event on its subject.
 
 `email`, `emailVerified` and `displayName` come from the identity provider's token
 (`email`, `email_verified`, `name`) at a sign-in or a link, or from an
-[import](#importing-users). An address and a name that are there stay.
-`emailVerified` becomes true once a provider confirms that same address, and a later
-token doesn't take it back. A user from before this was kept gets it at their next
-sign-in.
+[import](#importing-users). When the address or the name has changed at the provider, the
+next sign-in with that account changes it here too, and `emailVerified` is what the
+provider says of the new address. `emailFrom` and `displayNameFrom` name the account that
+each came from. Another account of the same person doesn't change them, and what an import
+brought stays until a provider has said the same once. `emailVerified` becomes true once a
+provider confirms the address that is there, and a later token doesn't take that back. A
+user from before this was kept gets it at their next sign-in.
 
 | Subject | Events |
 |---|---|
 | `fb.{p}.{e}.auth.user.{uid}` | `auth.v1.userCreated`, `.userLinked`, `.userUpdated`, `.userDeleted` |
 | `fb.{p}.{e}.auth.agents.{uid}` | `auth.v1.agentsUpdated`: where the user's agents are signed in. Only the newest event is kept. |
-| `fb.{p}.{e}.auth.link.{issuer}.{sub}` | `auth.v1.identityLinked`, written once with an expected sequence of 0. With `unlinked`, the account was [taken off its user](#email-links). |
+| `fb.{p}.{e}.auth.link.{issuer}.{sub}` | `auth.v1.identityLinked`, written once with an expected sequence of 0. With `unlinked`, the account was [taken off its user](#email-links). The issuer `email` stands for the address of somebody whom a server created or who signed up with a link; its `sub` is a hash. |
 
 The link subject makes one provider account map to one user, even under
 concurrent first sign-ins, without a lock or a table.
@@ -679,6 +798,8 @@ Firebase uid keep working:
 - A Firebase token whose `firebase.sign_in_provider` is `anonymous` creates an
   anonymous user. When a later token for the same `sub` is not anonymous (the
   user linked a provider in Firebase), the user is marked upgraded.
+- A token of somebody in an Identity Platform tenant is refused with 401, with or
+  without `preserveSubject`: a tenant's people aren't the project's own.
 - Other upstreams are unchanged: their first sign-in mints a new uid.
 
 ### Calling services with Firebase ID tokens
@@ -693,8 +814,9 @@ Flyerbase tokens keep working). The service then verifies the token the way
 Firebase documents for verifying ID tokens without the Admin SDK: RS256 with
 one of Google's securetoken keys, `aud` the project id, `iss`
 `https://securetoken.google.com/<project id>`, `exp` in the future, `iat` and
-`auth_time` in the past, and a `sub` of 1 to 128 characters. Multi-tenant
-(Identity Platform) tokens are refused for now.
+`auth_time` in the past, and a `sub` of 1 to 128 characters. A token of somebody
+in an Identity Platform tenant is refused, unless you [let that tenant
+in](#people-in-a-tenant).
 
 The caller is the same principal a Flyerbase token for that user gives:
 
@@ -710,7 +832,7 @@ The caller is the same principal a Flyerbase token for that user gives:
   sees it, and `token`, the whole verified payload (`email`, `email_verified`,
   `firebase`, custom claims), which is what Firestore Security Rules call
   `request.auth.uid` and `request.auth.token`. For a Flyerbase token, `uid` is
-  the sub and `token` its custom claims. Rulesets that don't declare them never
+  the sub and `token` has [the same facts](#facts-about-the-user). Rulesets that don't declare them never
   see them.
 
 `-firebase-jwks` replaces Google's key URL, for tests. Realtime accepts the
@@ -718,6 +840,44 @@ token in the WebSocket auth message too.
 
 To let these tokens through the edge as well, add the `deploy/gateway/firebase`
 component ([edge](edge.md#tokens)).
+
+#### People in a tenant
+
+If people sign in to tenants of Google's Identity Platform, name the tenants whose
+people may come in, on each of the services above:
+
+```sh
+flyerbase-data -issuer https://auth.example.com -firebase-project acme-prod \
+  -firebase-tenants shop-a1b2c,depot-d3e4f
+```
+
+- The tenant is the one that Google signed, `firebase.tenant` in the token. Somebody
+  from another tenant is refused. People who sign in to the project itself still come
+  in, unless you add `-require-firebase-tenant`.
+- Two tenants can each have somebody with the same uid, and so can the project. To
+  Flyerbase they are different people: `UID` of the tenant `shop-a1b2c` is
+  `shop-a1b2c.UID` in events, in live roles, and where somebody is disabled or signed
+  out. Use that id with the Auth API too. Links that the Auth API keeps are of the
+  project's own people and never count for somebody of a tenant.
+- Somebody of the project whose own id begins like that of a listed tenant's people,
+  such as `shop-a1b2c.ana`, is refused.
+- A service doesn't start if a name in the list is empty, is there twice or has other
+  characters than letters, digits and hyphens (so no spaces next to a comma), or if a
+  flag lacks what it needs: `-firebase-tenants` needs `-firebase-project`, and
+  `-require-firebase-tenant` needs `-firebase-tenants`.
+
+**Your rules have to check the tenant themselves**, as with Firestore. They see
+`request.auth.uid` as Firebase has it, without the tenant, so a rule that only
+compares the uid lets in the namesake from another tenant:
+
+```text
+match /tenants/{tenant}/profiles/{uid} {
+  allow read, write: if request.auth.token.firebase.tenant == tenant
+    && request.auth.uid == uid;
+}
+```
+
+In Cedar the uid is `principal.uid` and the tenant `principal.token.firebase.tenant`.
 
 #### App Check
 
@@ -821,6 +981,14 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
   `https://appleid.apple.com` with the provider's `rawId`, and a phone number under
   `phone`, for [signing in with it](#phone-numbers). Other providers
   (password, facebook.com and so on) are counted and left out.
+- The CLI's file names no provider for a phone number or a password. The import
+  takes the number from `phoneNumber`, and somebody with a password hash, or with an address
+  and no provider, as a user with a password. A number that the file has twice, which Firebase
+  doesn't allow, is linked to nobody.
+- **OIDC and SAML accounts aren't in the CLI's file at all.** If you have such people, let
+  [the bridge write the file](../migrate/firebase-bridge/README.md#export-the-users), which
+  reads them through the Admin SDK. Otherwise the import can't link them, and they are
+  somebody new when they [sign in through a realm](#into-a-keycloak-realm).
 - `customAttributes` become `claims`, except a `roles` array of strings, which
   becomes `roles`. `email`, `emailVerified`, `displayName`, `disabled` and
   `createdAt` are kept. A user with no email, phone or provider is anonymous.
@@ -932,6 +1100,61 @@ kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json
   time once nobody signs in through Firebase any more, or set these passwords anew.
 - The file has names and addresses in it, and perhaps password hashes. Delete it
   afterwards.
+
+### Exporting users, and restoring them
+
+`flyerbase users export` writes every user to a file, and `flyerbase users import`
+brings them back, also into an empty environment:
+
+```sh
+flyerbase users export users-2026-12-30.jsonl -project acme -env prod
+flyerbase users import users-2026-12-30.jsonl -project acme -env prod -dry-run
+flyerbase users import users-2026-12-30.jsonl -project acme -env prod
+```
+
+With the archive on, the accounts are already in its
+[copies of the streams](archive.md#everything-else-in-nats), and
+[restoring those](operations.md#all-nats-volumes-lost) is the way back after a loss of
+NATS. The export is a second copy that needs neither the bucket nor JetStream to be
+read, and that can go into another environment.
+
+- **What is in it.** A line of JSON for each user with their whole record: uid, address,
+  whether it is verified, name, provider links, roles, custom claims, whether they are
+  blocked, when they were made and when they were last signed out everywhere. Anonymous
+  users are there too. Whoever was deleted isn't. Passwords aren't: the identity provider
+  has them. Neither are the devices where people's agents are signed in, nor ways to sign
+  in that were [taken off](#email-links) an account.
+- **While people sign in.** The export reads the newest event about each user and blocks
+  nobody. Somebody who changes meanwhile has a second line, and the last one counts.
+- **A whole file or none.** The file appears when it is complete, and only its owner can
+  read it. `-` writes to the standard output. Its last line says how many there are, and
+  the import refuses a file without it or with a line missing.
+- **Into an environment with users**, the import does what it does with a
+  [Firebase export](#importing-users): the file wins, `-keep-access` leaves blocks, roles and
+  claims as they are, and somebody who was deleted there doesn't come back. A user who
+  was signed out everywhere stays so.
+
+To run it on a schedule, use whatever runs your other backups, from where NATS can be
+reached. The command ends with an error if anything is missing. The file has addresses
+in it, so encrypt it, and keep it for
+[less than 30 days](erasure.md#after-restoring-a-backup).
+
+**Restoring, in this order:**
+
+1. Restore the identity provider's own backup, for Keycloak
+   [as here](operations.md#the-identity-providers-database-lost). A user is found by the
+   provider's id for them, so without it people come back as somebody new. Take
+   both backups close together: whoever signed up between them is only in one, and becomes
+   a new user.
+2. Start the Auth API once, so that it makes the stream. Keep people out until the
+   import is done, for example with the edge's route off. Whoever signs in before it
+   gets a new uid, and is then a conflict in the import.
+3. Run the import, first with `-dry-run`.
+4. Erase again whoever was erased since the export
+   ([erasure](erasure.md#after-restoring-a-backup)): the file still has them. If the
+   requests were lost with NATS too, take the list from your own records.
+5. People whose sessions the old signing keys made go on with them if the Auth API has the
+   same keys. Otherwise they sign in again, with the same uid.
 
 ## Function revisions
 

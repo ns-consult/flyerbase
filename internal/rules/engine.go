@@ -319,6 +319,8 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 			attrs := l.Attrs
 			if rs.shape != nil {
 				attrs = rs.shape(string(uid.Type), attrs)
+			} else {
+				attrs = fitted(rs.Schema.Entities[uid.Type].Shape, attrs)
 			}
 			if err := add(uid, attrs, l.Parents); err != nil {
 				return nil, err

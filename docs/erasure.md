@@ -130,8 +130,8 @@ without the erased data, and the older ones are deleted after
 ### After restoring a backup
 
 A backup taken before an erasure brings the erased data back. After
-restoring Postgres, a JetStream volume or Keycloak from a backup taken at
-time T, ask again for every request made since then:
+restoring Postgres, a JetStream volume, Keycloak or an
+[export of the users](auth-api.md#exporting-users-and-restoring-them) from time T, ask again for every request made since then:
 
 ```sh
 flyerbase erase reapply -project acme -env prod -by ops@example.com 2026-12-01T00:00:00Z

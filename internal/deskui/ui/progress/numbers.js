@@ -55,6 +55,7 @@ function backOf(a) {
   if (r.commit) return "Taken back after it was merged";
   if (r.conflictsWith) return "Clashed with another change";
   if ((r.broke || []).length) return "Broke the repository's own checks";
+  if (r.takenBack) return "Taken back by whoever made it";
   if (r.opinion) return "A second agent agreed with an objection";
   return "Turned down";
 }

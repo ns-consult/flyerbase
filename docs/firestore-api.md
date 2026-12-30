@@ -34,7 +34,7 @@ other database is `not-found`, so an app that uses two never sees one's
 documents in the other. Give each database its own environment.
 
 At the edge, the `firestore` GRPCRoute and `firestore-web` HTTPRoute in
-[`deploy/gateway/env`](../deploy/gateway/env/routes.yaml) send the gRPC
+[`edge/routes.yaml`](../deploy/charts/flyerbase-env/edge/routes.yaml) send the gRPC
 methods to port 8091 and the REST and WebChannel paths to port 8092, on the
 env's host, so an SDK points at that host on port 443. Tokens are checked
 there as on the data route ([Edge](edge.md#tokens)): a Flyerbase token, or a
@@ -147,7 +147,8 @@ Measured with everything on one 4-core machine, 100 calls each, one at a time:
 The service forwards the caller's `Authorization` and `X-Firebase-AppCheck`
 headers to Flyerbase as they are (gRPC metadata, REST headers, or
 WebChannel's `$httpHeaders`). The Data API and realtime gateway verify
-Flyerbase tokens and Firebase ID tokens (`-firebase-project`), and App Check
+Flyerbase tokens and Firebase ID tokens (`-firebase-project`, and
+[`-firebase-tenants`](auth-api.md#people-in-a-tenant) for people in a tenant), and App Check
 tokens with `-firebase-app-check`. `-emulator` adds the Firebase emulators'
 convention: `Bearer owner`, which the Admin SDKs send to an emulator,
 becomes an admin. Use it only locally, behind `flyerbase-emulator`. With
@@ -173,7 +174,15 @@ document into a result, taken one out or changed one in it, the commit is
 hold on an order can't release it beside one that places a hold. Unlike
 Firestore, nothing is locked: the later commit loses, and a transaction that is
 open for long beside many writes to the same collection may run several times
-([data-api.md](data-api.md#batches-and-transactions)). A read-only transaction
+([data-api.md](data-api.md#batches-and-transactions)).
+
+Firestore's server SDKs lock what a transaction reads, so transactions on one
+document wait for each other there. Here they run again. With the Admin SDK's
+default of 5 attempts, 100 transactions started at once on one document all
+committed, after 4 attempts at most, and of 200 not all did
+([scaling.md](scaling.md#transactions-on-one-document)). For more than that, pass
+a higher `maxAttempts` to `runTransaction`, or use `increment` without a
+transaction. A read-only transaction
 isn't checked, and each of its reads is of the moment it is made.
 
 Each commit carries an idempotency key. If the Data API's answer is lost
@@ -238,13 +247,22 @@ past it. `limitToLast` comes as such a query, reversed by the SDK.
 A listener has every document that its query matches, up to 10,000 (see
 [Compatibility](#compatibility)).
 
+A query that Firestore's rules would refuse, since it could find a document that
+the caller may not list, finds here the documents that they may. The SDK may hold
+one that the rules hide from the query and let it `get`, and then asks for it by
+itself, with the label `goog-listen-tags: limbo-document`. The service refuses it
+that document, so that the SDK drops it from its cache and the query ends as in a
+fresh client. If the app listens to the same document by itself, or another of its
+queries shows it, the query is refused instead with `permission-denied`, as on Firestore.
+
 A `Listen` target's resume token is its realtime listener's event id. The
-service sends it with `CURRENT` and after every change, and a target added
+service sends it with `CURRENT` and after every change, and a query added
 with one (an SDK reconnecting) resumes the gateway listener from it: with
 nothing missed the target is current at once and no documents are resent,
 and missed changes arrive as changes unless the gateway has to send a new
 snapshot, which resets the target. A token the gateway can't read starts the
-target over. A stream's read time is one point in the log for all its
+target over. So does every token of a single document, since the SDKs keep it when
+they drop the document. A stream's read time is one point in the log for all its
 current targets: the lowest of their positions, and only ever forward. The
 service listens with `sync=progress`, so a target with nothing to report
 still moves with the log, and a write to one document reaches the read time
@@ -261,6 +279,7 @@ Four suites run the Firebase SDKs, unchanged
 | `client` | `firebase/firestore` in Node, gRPC | yes | yes | yes | yes |
 | `lite` | `firebase/firestore/lite`, REST | yes | yes | yes | yes |
 | `browser` | `firebase/firestore` in Chromium, WebChannel (streaming and long polling) | yes | yes | yes | yes |
+| `contention` | `firebase-admin`, 50 transactions at once on one document | no | no | yes | no |
 | `server`, `tokens` | tokens that end during the run, or are missing or bad | no | no | yes | `tokens` |
 | `cluster` | `firebase-admin` while replicas go away | no | no | no | yes |
 | Conformance ([below](#compatibility)) | `firebase/firestore` in Node and Chromium, and lite | yes | no | no | no |
@@ -271,7 +290,7 @@ Four suites run the Firebase SDKs, unchanged
   emulator behind them, on every pull request
   ([`replicas.sh`](../test/firebase-sdks/replicas.sh)).
 - **Tokens**: the services without `-emulator`, over TLS, with tokens that the Auth API
-  issues, on every pull request ([`server.sh`](../test/firebase-sdks/server.sh)).
+  issues, and a commit log on three NATS servers, on every pull request ([`server.sh`](../test/firebase-sdks/server.sh)).
 - **Cluster**: an env from the chart, through the gateway, with verified tokens, three
   replicas of the endpoint and a replicated log
   ([`cluster.sh`](../test/firebase-sdks/cluster.sh)). It runs when the endpoint or its
@@ -308,6 +327,11 @@ One difference is here to stay: a string can't hold a NUL character (`\u0000`),
 which Postgres can't store. Such a write or query gets `invalid-argument`. One
 of the suite's tests writes random characters and fails when it draws a NUL.
 
+These get `unimplemented`, so that an app doesn't take another answer for the one it
+asked for: `findNearest` (vector search), reads at a past time (`readTime`, also of a
+read-only transaction) and query explain. A vector index in `firestore.indexes.json` is
+skipped.
+
 A document may have 1 MiB, as in Firestore and counted the same way, and a
 larger one gets `invalid-argument`. The NATS server must take messages of 8 MiB
 for that ([data-api.md](data-api.md#sizes)).
@@ -328,10 +352,14 @@ More differences stay. The four tests that fail are about the first three:
   gets `invalid-argument`. An index holds only the start of such a value, so it
   couldn't answer the range. `==`, `in` and `orderBy` work on them, and vectors
   order as in Firestore.
-- A commit has at most 500 writes, and a transaction reads at most 500
-  documents. Firestore used to have the first limit and took it away. What is
-  above gets `invalid-argument`. The Admin SDKs' `BulkWriter` and
+- A commit has at most 500 writes, a limit that Firestore used to have and took
+  away. A commit above it gets `invalid-argument`. The Admin SDKs' `BulkWriter` and
   `recursiveDelete` send smaller ones by themselves.
+- A transaction reads at most 10,000 documents, with their paths and versions in
+  one NATS message (`max_payload`, 8 MiB in the values that come with Flyerbase),
+  and 100 queries. The read that goes over the first two gets `invalid-argument`,
+  which says so; more queries fail at the commit. Firestore has no such number,
+  only its limits on size and time.
 - A listener holds at most 10,000 documents (`-max-documents` of the realtime
   gateway, `realtime.maxDocuments` in the chart) and, when it is read, 64 MiB of
   them. Firestore has no such cap. A query that matches more never gives fewer

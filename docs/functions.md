@@ -31,6 +31,8 @@ spec:
   resources:                    # per instance, see "Memory and CPU"
     requests: {memory: 256Mi, cpu: 100m}
     limits: {memory: 1Gi}
+  timeout: 2m                   # per request or event, see "Timeouts"
+  # http: {public: true}        # instead of a trigger, see "Public functions"
   scaling:
     minScale: 0
     maxScale: 10
@@ -41,7 +43,6 @@ spec:
       events: [created, updated]    # empty means every write
       fields: [status, address.city]    # only if one of these changes; empty means any
   delivery:
-    timeout: 15s
     ordered: false
     rateLimit: 30/m             # per dispatcher replica; also 5/s or 100/h
 ```
@@ -52,7 +53,8 @@ The controller:
    `flyerbase.dev/env` labels;
 2. server-side applies a Knative Service of the same name, owned by the
    Function, with `networking.knative.dev/visibility: cluster-local` (event
-   functions are reached by the dispatcher, not the internet), the scaling
+   functions are reached by the dispatcher, not the internet, and
+   [public ones](#public-functions) only through the edge), the scaling
    annotations, `args`, and `FLYERBASE_PROJECT`, `FLYERBASE_ENV` and
    `FLYERBASE_FUNCTION` in the environment (a Function's own `env` can't
    override these or `FLYERBASE_SA_TOKEN_FILE`), and a service account token
@@ -73,7 +75,7 @@ The controller:
 
 `kubectl get fn` shows readiness, the compiled filter and the URL. Reasons
 for `Ready=False` include `NoProject`, `Building` and `BuildFailed` (first
-build from source), `InvalidTrigger`, `InvalidResources`, `QuotaExceeded`, `ServiceFailed`, and Knative's own reasons while the
+build from source), `InvalidTrigger`, `InvalidResources`, `InvalidTimeout`, `QuotaExceeded`, `ServiceFailed`, and Knative's own reasons while the
 revision rolls out. The API server rejects a Function with both `image` and
 `source`, or two triggers.
 
@@ -100,6 +102,93 @@ all, counting `minScale` instances, isn't ready: `Ready=False` has the reason
 `InvalidResources`. Either way, a revision that already runs goes on. A
 function that fits the quota alone, but not beside what else runs in the
 namespace, gets Knative's reason for it.
+
+### Timeouts
+
+`spec.timeout` is how long a function may take for one event or one request.
+It is the only setting, and each layer takes its limit from it:
+
+| Layer | With `timeout` | Without one |
+|---|---|---|
+| Dispatcher, for each attempt to deliver an event | that time, starting an instance included | 30 s |
+| The function's Knative revision (`timeoutSeconds`, `responseStartTimeoutSeconds`), for each request | that time | what Knative's `config-defaults` says, 5 minutes as shipped |
+| The edge route of a [Hosting](hosting.md) site, for a rewrite to a function | the same: it lets a request take up to 10 minutes, so the function's own limit ends it | the same |
+
+- **The maximum is 10 minutes**, for events and for requests. A longer `timeout` sets
+  `Ready` to false with the reason `InvalidTimeout` and names the maximum. A
+  revision that runs already still answers requests, but the dispatcher sends
+  events only to a function that is ready.
+- An attempt that takes longer is cut off and counts as failed. It is tried
+  again as `maxDeliver` and `backoff` say, and the
+  [list of failed events](#dead-letters) says that it timed out. The function
+  may have done part of its work by then, so key what it does on `ce-id`.
+- A dispatcher that stops, as in an upgrade, cuts off what it is delivering, and
+  the next one delivers those events again. The longer a function takes, the
+  more often that happens to it.
+- `delivery.timeout` is the older setting, for the dispatcher alone. It still
+  works in a function without `timeout`. If both are there they have to be the
+  same. When it is over 5 minutes the revision gets that time as well, but no
+  more than the maximum.
+
+To raise the maximum, an operator changes it in each of these:
+
+1. `max-revision-timeout-seconds` in Knative's ConfigMap `config-defaults`, and
+   the `terminationGracePeriodSeconds` of Knative's activator to the same.
+2. `-max-timeout` of `flyerbase-functions`, such as `-max-timeout=30m`.
+3. For functions behind a site, `edge.functionTimeout` in the environment's
+   chart values.
+
+### Public functions
+
+A function that browsers, webhooks or API clients call from the internet says so:
+
+```yaml
+spec:
+  image: ghcr.io/acme/checkout@sha256:...
+  timeout: 5m
+  http:
+    public: true
+    limits: {address: 20}       # requests per second, as in docs/edge.md; optional
+```
+
+It is then served at `https://{edge.apiHost}/functions/{name}`, and
+`status.publicURL` has the address:
+
+```sh
+kubectl get fn checkout -o jsonpath='{.status.publicURL}'
+```
+
+- **The request** arrives with its method, query, headers and body as they were
+  sent. The path loses `/functions/{name}`, as on Cloud Functions: a request for
+  `/functions/checkout/orders?id=1` reaches the function as `/orders?id=1`. `Host`
+  is the function's address in the cluster. `X-Forwarded-Host` has the public
+  host, and `X-Forwarded-Prefix` has `/functions/{name}`.
+- **Tokens** are checked as on the [other routes](edge.md#tokens). A bad one gets
+  401, a request without one passes, and the function gets the `Authorization`
+  header. Who may do what is for the function to decide. A caller that sends
+  a bearer token of its own kind, as some webhooks do, is refused here: use a
+  [Hosting rewrite](hosting.md#redirects-rewrites-and-headers), which checks no token.
+- **Its own timeout.** The route waits as long as the function's
+  [`timeout`](#timeouts), or 5 minutes without one. The gateway gives a client 30 s
+  to send the whole request, on every route.
+- **Its own limits.** `limits` has `caller`, `address`, `callers` and `guests`, as
+  in [the table of the edge](edge.md#requests-per-client). What isn't set comes from
+  the environment's `edge.limits.functions`. One function's requests never count
+  for another.
+- **CORS** is for the function to answer. `OPTIONS` requests reach it.
+- **Callable functions.** Firebase's SDK takes the address in place of a region:
+  `getFunctions(app, "https://api.example.com/functions")`. It sends Firebase ID
+  tokens, so the edge [has to accept them](edge.md#tokens).
+
+A function with a trigger can't be public, since anyone could send it made-up events.
+Without `http.public` there is no route, and once it is off again the route goes.
+
+The condition `Public` says if the route is there. It is apart from `Ready`, since the
+function serves the cluster without it. `NoEdge` means that the environment isn't
+[served at the edge](edge.md#your-own-domains), or that Envoy Gateway was installed after
+the Function controller started, which then needs a restart. Other reasons are the
+gateway's own. `Backend is disabled` means that Envoy Gateway runs without
+[`enableBackend`](edge.md#install-the-edge).
 
 Manifests: [`deploy/crds`](../deploy/crds) and
 [`deploy/functions`](../deploy/functions) (controller and RBAC, cluster-wide),
@@ -237,6 +326,47 @@ flyerbase functions conformance http://localhost:8081/
 
 CI runs it against the three templates (`hack/function-conformance.sh`).
 
+### Posting only once
+
+An event can come again after your function has done its work, for example when it
+stopped before it had answered. If it posts a payment to a ledger, the payment is then
+posted twice. Services prevent that with an `Idempotency-Key` header: they enter a
+second posting with the same key only once. So each time the event comes, your function
+has to send the same key for the same posting.
+
+**Make the key of the event's id (`ce-id`) and of which posting of that event it is**,
+such as `01J8...-debit` and `01J8...-credit`. A random key, or one with the time in it,
+is another one at each delivery. The id alone isn't enough once an event leads to two
+postings.
+
+`-outside` plays such a ledger and checks it. Start your function with that address as
+the one that it posts to:
+
+```sh
+PORT=8081 LEDGER_URL=http://127.0.0.1:9099 go run . &
+flyerbase functions conformance -outside 127.0.0.1:9099 http://localhost:8081/
+```
+
+The ledger answers each `POST`, `PUT`, `PATCH` and `DELETE` with 201 and `{}`. Those are
+postings. Any other method gets 200 and `{}` and doesn't count. After the checks above
+come two more:
+
+- `posts-once` delivers an event and breaks the delivery off at the first posting, as a
+  crash would. Then it delivers the same event twice more, each time to the end. It
+  fails, and says at which posting and why, if a posting had no `Idempotency-Key`, if a
+  key came again with another method, address or body, if the same posting came under
+  more keys than within a single delivery, or if the last delivery brought a new key.
+  Sending nothing the second time is fine. If nothing was posted at all, it fails too.
+- `dry-run-posts-nothing` delivers another event as a [dry run](#dry-run) and fails if
+  the function posted.
+
+Bodies are compared byte for byte, so leave out what changes, such as the time of
+sending.
+
+If your function does nothing with the usual event, give it one with `-event FILE`: an
+[event](events.md) in CloudEvents' JSON. All checks send that one. These two give it new
+ids, so that a function that remembers what it has seen takes it for a new one.
+
 ## Dead letters
 
 An event is dead-lettered when the function rejects it, when retries run out
@@ -246,6 +376,7 @@ response would be over the limit. Dead letters go to the stream
 `FB_{P}_{E}_DLQ` on `fb.{project}.{env}.dlq.{trigger}`, kept 14 days, with
 headers `Flyerbase-Reason` (`rejected`, `retries-exhausted`, `unparseable`,
 `too-many-hops`), `Flyerbase-Status`, `Flyerbase-Attempts`,
+`Flyerbase-Timeout` (if the last attempt ran past it),
 `Flyerbase-Source-Stream` and `Flyerbase-Source-Sequence`.
 
 `flyerbase functions failed` lists them, the newest first, whether they came
@@ -265,7 +396,9 @@ $ flyerbase functions forget -function fn-mail  # the same for all that fn-mail 
 - Each line starts with the failure's id. `-function` takes the whole name of
   a trigger (`fn-{name}` for a `Function`), and `-json` prints an array of
   `id`, `function`, `failedAt`, `reason`, `status`, `attempts` and
-  `sentAgain`. `status` is missing if the function gave no answer.
+  `sentAgain`. `status` is missing if the function gave no answer. If it took
+  longer than its [timeout](#timeouts), the line says `timed out after 2m0s`
+  instead of a status, and the JSON has that time as `timedOut`.
 - An event can hold personal data, so only `failed <id>` prints one. With
   `-json` it is the field `event`, a string if it isn't JSON.
 - `resend` has the dispatcher deliver the event to the function that failed,
@@ -333,6 +466,42 @@ $ flyerbase functions status -fail-over 100     # an error if more than 100 even
   `dispatcher`, `waiting`, `oldestWaiting`, `working`, `retried`, `lastFinished`,
   `failed`, `timeLimit`, `attempts` and `atOnce`. A time that there isn't is left out.
 
+### How far one change got
+
+An order was paid and the mail never came. `flyerbase functions reached` takes the
+newest change of a document, or with `-version` another one of its
+[history](data-api.md#what-happened-to-a-document), and says how far each function is
+that listens to it:
+
+```console
+$ flyerbase functions reached orders/o1 -project demo -env dev
+orders/o1  version 4712  updated  2027-01-03T08:00:00Z
+fn-mail    failed    4713-9c1e  retries-exhausted  status 503  5 attempts
+fn-search  waiting
+fn-stock   finished
+```
+
+| Word | The function |
+| --- | --- |
+| `waiting` | hasn't been given the change yet |
+| `given` | has it, and may still be working on it. NATS only says up to where all is done, so this is also the word for a change that is done while an earlier one isn't |
+| `finished` | is done with it, or had nothing to do because its `events` or `fields` leave the change out |
+| `failed` | failed on it: the change is on the [list of failed events](#dead-letters), under this id |
+| `sent again` | failed on it, and it was sent once more |
+| `newer` | began to listen only after the change, so it never gets it |
+
+- Functions that listen to other documents, files, schedules or queues aren't in the
+  list. If none listens, it says so.
+- A document that was deleted or erased works too. One that the log doesn't have, or a
+  version of it, is an error.
+- `-database` and `-shards` say which log it is, as for `flyerbase data history`.
+- `-json` prints one object with `path`, `version`, `change` (`created`, `updated`,
+  `deleted` or `erased`), `time` and `functions`, each with `name` and `state`, and with
+  `id`, `reason`, `status` and `attempts` if it failed. A `status` of 0 means that the
+  function gave no answer.
+- It only reads. No event is taken, delayed or sent by it, and what is in the document is
+  never printed.
+
 ## Triggers
 
 Each trigger is a durable JetStream consumer on the commit log (or another
@@ -344,7 +513,7 @@ sees `posts/p1/comments/c1`. A trigger can also list event types.
 |---|---|---|
 | `maxDeliver` | 5 | attempts before dead-lettering |
 | `backoff` | 1s, 5s, 30s | delay before retry n; the last repeats |
-| `timeout` | 30s | per attempt |
+| `timeout` | 30s | per attempt; from a `Function` it is its [`spec.timeout`](#timeouts) |
 | `concurrency` | 20 | in flight per dispatcher replica |
 | `maxAckPending` | `concurrency` | in flight across all replicas: the function's total budget |
 | `ordered` | false | one event at a time, in log order, retries included |

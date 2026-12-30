@@ -68,6 +68,8 @@ type API struct {
 	// OwnerFolders are top-level folders whose second segment is the owning
 	// user's id. Default ["users"].
 	OwnerFolders []string
+	// Paths name parts of a file's path for the rules, in context.params.
+	Paths []Path
 	// URLTTL is how long signed URLs live. Default 15 minutes.
 	URLTTL time.Duration
 	// ListTime is how long List looks for files before it ends its page with
@@ -77,6 +79,9 @@ type API struct {
 	// how far List got, which may be a file that the caller can't know of. All
 	// instances need the same one. Default a random key of this process.
 	PageKey []byte
+	// FirebaseBuckets are the buckets that Firebase's own SDK may read, by the names
+	// that the SDK has for them. Without any there are no routes for it.
+	FirebaseBuckets map[string]string
 }
 
 // Object describes a stored object.
@@ -173,7 +178,7 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 		err = put(onlyNew(ctx))
 	}
 	if errors.Is(err, ErrTaken) {
-		if dec, err = a.authorizeWrite(ctx, p, name, size, contentType, true); err != nil {
+		if dec, err = a.authorizeWrite(ctx, p, bucket, name, size, contentType, true); err != nil {
 			return Object{}, err
 		}
 		if isOnlyNew(ctx) {
@@ -267,7 +272,7 @@ func (a *API) Delete(ctx context.Context, p caller.Principal, bucket, name strin
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorize(ctx, p, "deleteObject", name, 0, guess); derr != nil {
+		if _, derr := a.authorize(ctx, p, bucket, "deleteObject", name, 0, guess); derr != nil {
 			return Object{}, derr
 		}
 		return Object{}, ErrNotFound
@@ -279,7 +284,7 @@ func (a *API) Delete(ctx context.Context, p caller.Principal, bucket, name strin
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	dec, err := a.authorize(ctx, p, "deleteObject", name, info.Size, ctype)
+	dec, err := a.authorize(ctx, p, bucket, "deleteObject", name, info.Size, ctype)
 	if err != nil {
 		return Object{}, err
 	}
@@ -307,6 +312,9 @@ type RegisterOptions struct {
 	// TimeCreated is the object's original creation time, RFC 3339, kept
 	// in the event data.
 	TimeCreated string `json:"timeCreated,omitempty"`
+	// dryRun checks everything and changes nothing: Registered says then
+	// that the object would be.
+	dryRun bool
 }
 
 // Register makes an object that was copied into the store directly (by
@@ -350,7 +358,7 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorizeWrite(ctx, p, name, 0, guess, false); derr != nil {
+		if _, derr := a.authorizeWrite(ctx, p, bucket, name, 0, guess, false); derr != nil {
 			return Object{}, derr
 		}
 		return Object{}, ErrNotFound
@@ -362,13 +370,17 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	dec, err := a.authorizeWrite(ctx, p, name, info.Size, ctype, info.Generation != "")
+	dec, err := a.authorizeWrite(ctx, p, bucket, name, info.Size, ctype, info.Generation != "")
 	if err != nil {
 		return Object{}, err
 	}
 	obj := Object{Bucket: bucket, Name: name, Size: info.Size, ContentType: ctype, MD5Hash: info.MD5Hash,
 		Revision: dec.Revision, Generation: info.Generation}
 	if info.Generation != "" {
+		return obj, nil
+	}
+	if opts.dryRun {
+		obj.Registered = true
 		return obj, nil
 	}
 	ev, err := a.newObjectEvent(ctx, p, event.ObjectFinalized, bucket, name, dec.Revision)
@@ -444,14 +456,14 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorizeRead(ctx, p, false, srcName, 0, guess); derr != nil {
+		if _, derr := a.authorizeRead(ctx, p, bucket, false, srcName, 0, guess); derr != nil {
 			return Object{}, derr
 		}
 		if _, _, derr := a.authorizeNew(ctx, p, bucket, dstName, 0, guess); derr != nil {
 			return Object{}, derr
 		}
 		if move {
-			if _, derr := a.authorize(ctx, p, "deleteObject", srcName, 0, guess); derr != nil {
+			if _, derr := a.authorize(ctx, p, bucket, "deleteObject", srcName, 0, guess); derr != nil {
 				return Object{}, derr
 			}
 		}
@@ -465,7 +477,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	if _, err := a.authorizeRead(ctx, p, false, srcName, info.Size, ctype); err != nil {
+	if _, err := a.authorizeRead(ctx, p, bucket, false, srcName, info.Size, ctype); err != nil {
 		return Object{}, err
 	}
 	writeDec, taken, err := a.authorizeNew(ctx, p, bucket, dstName, info.Size, ctype)
@@ -474,7 +486,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 	}
 	var delDec rules.Decision
 	if move {
-		delDec, err = a.authorize(ctx, p, "deleteObject", srcName, info.Size, ctype)
+		delDec, err = a.authorize(ctx, p, bucket, "deleteObject", srcName, info.Size, ctype)
 		if err != nil {
 			return Object{}, err
 		}
@@ -492,7 +504,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 		err = copier.Copy(onlyNew(ctx), key(bucket, srcName), key(bucket, dstName), ctype, finEv.ID)
 	}
 	if errors.Is(err, ErrTaken) {
-		if writeDec, err = a.authorizeWrite(ctx, p, dstName, info.Size, ctype, true); err != nil {
+		if writeDec, err = a.authorizeWrite(ctx, p, bucket, dstName, info.Size, ctype, true); err != nil {
 			return Object{}, err
 		}
 		if isOnlyNew(ctx) {
@@ -583,7 +595,7 @@ func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, d
 	size, ctype, err := a.Blobs.Head(ctx, key(bucket, name))
 	if errors.Is(err, ErrNotFound) {
 		// Answer as a denial would for callers who may not read it.
-		if _, derr := a.authorizeRead(ctx, p, false, name, 0, "application/octet-stream"); derr != nil {
+		if _, derr := a.authorizeRead(ctx, p, bucket, false, name, 0, "application/octet-stream"); derr != nil {
 			return "", time.Time{}, derr
 		}
 		return "", time.Time{}, ErrNotFound
@@ -591,7 +603,7 @@ func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, d
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if _, err := a.authorizeRead(ctx, p, false, name, size, ctype); err != nil {
+	if _, err := a.authorizeRead(ctx, p, bucket, false, name, size, ctype); err != nil {
 		return "", time.Time{}, err
 	}
 	ttl := a.URLTTL
@@ -670,13 +682,13 @@ func isRFC5987AttrChar(c byte) bool {
 	return false
 }
 
-func (a *API) authorize(ctx context.Context, p caller.Principal, action, name string, size int64, ctype string) (rules.Decision, error) {
-	return a.decide(ctx, p, action, name, size, ctype, nil)
+func (a *API) authorize(ctx context.Context, p caller.Principal, bucket, action, name string, size int64, ctype string) (rules.Decision, error) {
+	return a.decide(ctx, p, bucket, action, name, size, ctype, map[string]any{})
 }
 
 // authorizeWrite asks for writeObject, and says whether a file has the name already.
-func (a *API) authorizeWrite(ctx context.Context, p caller.Principal, name string, size int64, ctype string, replaces bool) (rules.Decision, error) {
-	return a.decide(ctx, p, "writeObject", name, size, ctype, map[string]any{"replaces": replaces})
+func (a *API) authorizeWrite(ctx context.Context, p caller.Principal, bucket, name string, size int64, ctype string, replaces bool) (rules.Decision, error) {
+	return a.decide(ctx, p, bucket, "writeObject", name, size, ctype, map[string]any{"replaces": replaces})
 }
 
 // authorizeNew looks whether a file has the name, asks for writeObject with
@@ -687,24 +699,26 @@ func (a *API) authorizeNew(ctx context.Context, p caller.Principal, bucket, name
 		// A write that only makes a new file is asked about as one: whoever may
 		// not do that hears so, whatever the store says.
 		if isOnlyNew(ctx) {
-			if _, denied := a.authorizeWrite(ctx, p, name, size, ctype, false); denied != nil {
+			if _, denied := a.authorizeWrite(ctx, p, bucket, name, size, ctype, false); denied != nil {
 				return dec, false, denied
 			}
 		}
 		return dec, false, fmt.Errorf("store: %w", err)
 	}
 	taken = err == nil
-	dec, err = a.authorizeWrite(ctx, p, name, size, ctype, taken)
+	dec, err = a.authorizeWrite(ctx, p, bucket, name, size, ctype, taken)
 	return dec, taken, err
 }
 
 // authorizeRead asks for readObject, and says whether the file is wanted for a listing.
-func (a *API) authorizeRead(ctx context.Context, p caller.Principal, listing bool, name string, size int64, ctype string) (rules.Decision, error) {
-	return a.decide(ctx, p, "readObject", name, size, ctype, map[string]any{"listing": listing})
+func (a *API) authorizeRead(ctx context.Context, p caller.Principal, bucket string, listing bool, name string, size int64, ctype string) (rules.Decision, error) {
+	return a.decide(ctx, p, bucket, "readObject", name, size, ctype, map[string]any{"listing": listing})
 }
 
-func (a *API) decide(ctx context.Context, p caller.Principal, action, name string, size int64, ctype string, with map[string]any) (rules.Decision, error) {
+func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, name string, size int64, ctype string, with map[string]any) (rules.Decision, error) {
 	res, folders := a.entities(name, size, ctype)
+	with["bucket"] = bucket
+	with["params"] = pathParams(a.Paths, name)
 	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders, Context: with})
 	if err != nil {
 		if rules.IsBadInput(err) {
@@ -797,7 +811,8 @@ func Status(err error) int {
 type ImportOptions struct {
 	// NoEvent registers without events, as RegisterOptions.NoEvent.
 	NoEvent bool
-	// DryRun reports what would be registered and changes nothing.
+	// DryRun reports what would be registered, and what would fail, and
+	// changes nothing.
 	DryRun bool
 	// StartAfter resumes after this object name.
 	StartAfter string
@@ -886,13 +901,7 @@ func (a *API) importOne(ctx context.Context, p caller.Principal, reg Registry, b
 	if info.Generation != "" {
 		return ImportResult{Name: name, Outcome: "known"}
 	}
-	if opts.DryRun {
-		if _, err := a.check(bucket, name); err != nil {
-			return ImportResult{Name: name, Outcome: "failed", Error: err.Error()}
-		}
-		return ImportResult{Name: name, Outcome: "would_register"}
-	}
-	ro := RegisterOptions{NoEvent: opts.NoEvent}
+	ro := RegisterOptions{NoEvent: opts.NoEvent, dryRun: opts.DryRun}
 	if !info.Modified.IsZero() {
 		ro.TimeCreated = info.Modified.Format(time.RFC3339Nano)
 	}
@@ -902,6 +911,9 @@ func (a *API) importOne(ctx context.Context, p caller.Principal, reg Registry, b
 	}
 	if !obj.Registered {
 		return ImportResult{Name: name, Outcome: "known"}
+	}
+	if opts.DryRun {
+		return ImportResult{Name: name, Outcome: "would_register"}
 	}
 	return ImportResult{Name: name, Outcome: "registered"}
 }

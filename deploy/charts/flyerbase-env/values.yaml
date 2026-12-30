@@ -250,6 +250,46 @@ hosting:
     region: ""
     credentialsSecret: ""
 
+edge:
+  # Serve the environment on its own hosts through the shared Gateway of
+  # deploy/gateway (docs/edge.md#your-own-domains): routes, token checks,
+  # request limits, HTTPS and a redirect from HTTP. The sites are the hosts of
+  # hosting.hosts and hosting.previewDomain. The namespace needs the label
+  # flyerbase.dev/edge=enabled.
+  enabled: false
+  # The host of every API, e.g. api.example.com. With auth.deploy, set
+  # auth.issuer to https://{apiHost}/auth.
+  apiHost: ""
+  gateway:
+    name: edge
+    namespace: flyerbase-edge
+    # The Gateway's listener for plain HTTP.
+    httpListener: http
+  tls:
+    # false serves plain HTTP: local clusters only.
+    enabled: true
+    # The cert-manager issuer of each host's certificate.
+    issuer:
+      kind: ClusterIssuer
+      name: ""
+    # The issuer of the preview domain's wildcard certificate. Let's Encrypt
+    # gives those only to an issuer that checks over DNS.
+    wildcardIssuer:
+      kind: ClusterIssuer
+      name: ""
+    # Host -> TLS Secret of your own, instead of a certificate from the
+    # issuer. The preview domain's host is "*.{previewDomain}".
+    secrets: {}
+  # The longest that a Function behind a site may take
+  # (docs/functions.md#timeouts).
+  functionTimeout: 10m
+  # Requests per second for each Envoy replica, where they differ from
+  # docs/edge.md: route -> {caller, address, callers, guests}. auth and
+  # hosting have only address and guests, which is everybody together. functions
+  # is for each public Function that sets no limits itself.
+  limits: {}
+  #  data: {caller: 600, callers: 2000}
+
 messaging:
   # Messaging (docs/messaging.md): push to browsers and phones. Needs at
   # least one provider.
@@ -682,6 +722,10 @@ rollouts:
   # Let the rollouts service (deploy/rollouts) shift traffic between
   # function revisions in this namespace.
   bindRole: true
+  # Also let it move the weights of this namespace's HTTPRoutes, for a function
+  # that is split between Cloud Functions and Flyerbase
+  # (docs/migrating-from-firebase.md#split-an-http-function).
+  bindRoutes: false
   serviceAccount: rollouts
   namespace: rollouts
 

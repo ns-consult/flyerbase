@@ -45,7 +45,7 @@ func TestRejectSendsTheTaskBack(t *testing.T) {
 
 	w.advance(time.Minute)
 	got, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "p1", id, " "+why+"\n")
-	if want := (TurnedDown{Handin: id, Task: "t1", Patch: "https://github.com/o/r/pull/7", Rejected: Rejected{By: "olivia", Reason: why, At: w.now()}}); err != nil || !reflect.DeepEqual(got, want) {
+	if want := (TurnedDown{Handin: id, Problem: l.Problem, Task: "t1", Patch: "https://github.com/o/r/pull/7", Rejected: Rejected{By: "olivia", Reason: why, At: w.now()}}); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("turned down %+v, %v; want %+v", got, err, want)
 	}
 	doc := w.written("rejections/" + id)
@@ -409,4 +409,111 @@ func TestMCPReject(t *testing.T) {
 		t.Fatalf("turned down %+v", got)
 	}
 	refused(t, person, ToolReject, no, "turned down already")
+}
+
+// Whoever made a change that passed takes it back, as nobody else can: its task goes back on
+// the desk with the reason, also from the problem's branch, and it counts in nobody's record.
+func TestTakeBack(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.collects()
+	const why = "the linter refuses its docs"
+	opus := Caller{Person: "alice", Agent: alicesOpus.assistant().Agent, Model: alicesOpus.model}
+	asOpus := caller.Claims{Sub: opus.Agent, Kind: "agent", AgentRev: opus.Model, ActOnBehalf: "alice", Scope: "desk", Hops: 1}
+	l := w.next(opus)
+	id := w.handIn(asOpus, opus, l, "https://github.com/o/r/pull/7")
+	back := func(claims caller.Claims, c Caller, handin, reason string) (TurnedDown, error) {
+		return w.desk.TakeBack(ctx, as(w.url, claims), c, handin, reason)
+	}
+	if _, err := back(asOpus, opus, id, why); err == nil || !strings.Contains(err.Error(), "hasn't passed the checker") {
+		t.Fatalf("one that waits for the checker: %v", err)
+	}
+	w.advance(time.Minute)
+	w.verdict(l, id, "pass")
+	w.onBeta(commitOf("b1"), []BranchChange{{Task: l.Task, Handin: id, Head: passedHead}}, merged(l.Task))
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", stateIs(l.Task, StateMerged))
+	w.track()
+
+	other := caller.Claims{Sub: "client:other:alice", Kind: "agent", AgentRev: "claude-opus-5-6", ActOnBehalf: "alice", Scope: "desk", Hops: 1}
+	for _, c := range []struct {
+		name   string
+		claims caller.Claims
+		who    Caller
+		reason string
+		want   string
+	}{
+		{"somebody else", asBob, bob, why, "isn't yours"},
+		{"the problem's owner", asOlivia, Caller{Person: "olivia"}, why, "isn't yours"},
+		{"another agent of alice's", other, Caller{Person: "alice", Agent: other.Sub}, why, "isn't yours"},
+		{"no reason", asOpus, opus, " \n", "say why you take it back"},
+		{"a long reason", asOpus, opus, strings.Repeat("é", maxWhy+1), "1001 characters, and at most 1000 fit"},
+	} {
+		if _, err := back(c.claims, c.who, id, c.reason); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+	}
+	// The rules hold it too, whatever the desk lets through.
+	no := rejection(w.written("handins/"+id), Rejected{TakenBack: true, Reason: why, At: w.now()})
+	for _, c := range []caller.Claims{other, asBob, asOlivia, house} {
+		if _, err := as(w.url, c).Commit(ctx, no); err == nil {
+			t.Errorf("%s took it back", c.Sub)
+		}
+	}
+
+	w.advance(time.Minute)
+	got, err := back(asOpus, opus, id, " "+why+"\n")
+	if want := (TurnedDown{Handin: id, Problem: l.Problem, Task: l.Task, Patch: "https://github.com/o/r/pull/7", Rejected: Rejected{TakenBack: true, Reason: why, At: w.now()}}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("took back %+v, %v; want %+v", got, err, want)
+	}
+	doc := w.written("rejections/" + id)
+	checkSchema(t, "rejections", doc.Data)
+	st := w.feed(&asBob, bob, "p1", stateIs(l.Task, StateOpen))
+	if a := taskIn(t, st, l.Task).Attempts; len(a) != 1 || a[0].Rejected == nil || !a[0].Rejected.TakenBack || a[0].Rejected.Reason != why {
+		t.Fatalf("the board's attempts %+v", a)
+	}
+	if by := taskIn(t, st, l.Task).by; !reflect.DeepEqual(by, mover("alice", opus.Agent)) {
+		t.Fatalf("it was moved by %+v", by)
+	}
+	b, err := w.desk.Brief(ctx, as(w.url, asBob), "p1", l.Task)
+	if want := "Taken back by whoever made it, though it had passed every check:\n- https://github.com/o/r/pull/7: " + why; err != nil || !strings.Contains(b.Render(), want) {
+		t.Fatalf("the brief: %v\n%s", err, b.Render())
+	}
+	if _, err := back(asOpus, opus, id, why); err == nil {
+		t.Error("it was taken back twice")
+	}
+}
+
+// One that whoever made it took back says nothing about who locked its tests.
+func TestTakenBackIsInNoRecord(t *testing.T) {
+	w, _ := recordWorld(t)
+	was := *w.queue(asOlivia, "olivia").YourLocks
+	w.write(checkerClaims, update("handins/h4", map[string]any{"verified": true}))
+	h := w.written("handins/h4")
+	who := caller.Claims{Sub: str(h.Data, "author")}
+	if _, err := w.desk.TakeBack(context.Background(), as(w.url, who), Caller{Person: who.Sub}, "h4", "its docs are wrong"); err != nil {
+		t.Fatal(err)
+	}
+	w.written("rejections/h4")
+	if got := w.queue(asOlivia, "olivia").YourLocks; *got != was {
+		t.Errorf("olivia's locks were %+v and are %+v", was, *got)
+	}
+}
+
+// An agent takes its change back at the desk's endpoint.
+func TestMCPTakeBack(t *testing.T) {
+	w := newWorld(t)
+	bobs := Caller{Person: "bob", Agent: bobsClaude.Sub, Model: bobsClaude.AgentRev}
+	l := w.next(bobs)
+	id := w.handIn(bobsClaude, bobs, l, "https://github.com/o/r/pull/7")
+	w.advance(time.Minute)
+	w.verdict(l, id, "pass")
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", stateIs(l.Task, StateVerified))
+	url := w.mcpURL()
+	in := TakeBackIn{Handin: id, Reason: "it breaks the web SDK"}
+	refused(t, connect(t, url, &caller.Claims{Sub: "alice"}), ToolTakeBack, in, "isn't yours")
+	var got TurnedDown
+	must(t, connect(t, url, &bobsClaude), ToolTakeBack, in, &got)
+	if got.Handin != id || got.Task != l.Task || !got.TakenBack || got.Reason != in.Reason || got.By != "" {
+		t.Fatalf("took back %+v", got)
+	}
 }

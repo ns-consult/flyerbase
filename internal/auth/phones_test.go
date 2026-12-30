@@ -98,11 +98,12 @@ func TestPhoneSignsInImportedUser(t *testing.T) {
 	users, rep, err := auth.ParseFirebaseExport(strings.NewReader(`{"users": [
 		{"localId": "ann", "phoneNumber": "`+annsPhone+`", "providerUserInfo": [{"providerId": "phone", "rawId": "`+annsPhone+`", "phoneNumber": "`+annsPhone+`"}]},
 		{"localId": "bob", "email": "bob@example.com", "providerUserInfo": [{"providerId": "phone", "rawId": "+15550100"}, {"providerId": "password", "rawId": "bob@example.com"}]},
+		{"localId": "cat", "phoneNumber": "+15550102", "providerUserInfo": []},
 		{"localId": "off", "disabled": true, "providerUserInfo": [{"providerId": "phone", "rawId": "+15550101"}]}]}`), "acme-prod")
 	if err != nil || rep.ProvidersSkipped["phone"] != 0 {
 		t.Fatal(rep, err)
 	}
-	if rep, err := p.svc.Dir.Import(t.Context(), users, false, rep, importer); err != nil || len(rep.Created) != 3 {
+	if rep, err := p.svc.Dir.Import(t.Context(), users, false, rep, importer); err != nil || len(rep.Created) != 4 {
 		t.Fatal(rep, err)
 	}
 	session := p.ask("+49 (151) 1234-5678")
@@ -124,9 +125,11 @@ func TestPhoneSignsInImportedUser(t *testing.T) {
 	if got := p.refused(session, m.Code); got != "400 code_invalid" {
 		t.Errorf("a second time: %s", got)
 	}
-	session = p.ask("+15550100")
-	if tok := p.enter(200, session, p.text().Code); tok.UID != "bob" {
-		t.Errorf("signed in as %s", tok.UID)
+	for phone, uid := range map[string]string{"+15550100": "bob", "+15550102": "cat"} { // cat as the Firebase CLI has them
+		session = p.ask(phone)
+		if tok := p.enter(200, session, p.text().Code); tok.UID != uid {
+			t.Errorf("%s signed in as %s", uid, tok.UID)
+		}
 	}
 
 	// Nobody has the first number, and the second one's user is disabled. The

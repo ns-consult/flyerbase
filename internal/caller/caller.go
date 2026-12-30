@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -86,8 +87,13 @@ type Principal struct {
 	UID string
 	// Token is the verified token's claims as Firestore Security Rules see
 	// them (request.auth.token): the whole payload of a Firebase ID token,
-	// or the custom claims of a Flyerbase token. Nil when there are none.
+	// or for a Flyerbase token the custom claims with the same facts by the same
+	// names (firebaseToken). Nil when there are none.
 	Token map[string]any
+	// EmailVerified says whether the user, or the one that an agent acts for, was
+	// shown to have their email address. Nil for a token that doesn't say, from
+	// before tokens did, which counts as yes for a user who isn't anonymous.
+	EmailVerified *bool
 	// App is the Firebase app id an App Check token proved, or "".
 	App        string
 	Roles      []string
@@ -143,12 +149,14 @@ func SamePerson(a, b Principal) bool {
 // User is the principal the agent acts for, as a rules engine entity. It is
 // only meaningful when Delegated is true.
 func (p Principal) User() rules.Ref {
-	r := userRef(p.OnBehalfOf, p.OnBehalfRoles, true)
+	r := userRef(p.OnBehalfOf, p.OnBehalfRoles, p.verified())
 	// request.auth.uid of translated Firestore rules is the user's. The
 	// agent's claims are not the user's, so the user gets no token.
 	r.Properties["uid"] = p.OnBehalfOf
 	return r
 }
+
+func (p Principal) verified() bool { return p.EmailVerified == nil || *p.EmailVerified }
 
 func userRef(id string, roles []string, verified bool) rules.Ref {
 	return rules.Ref{Type: "User", ID: id, Properties: map[string]any{
@@ -194,7 +202,7 @@ func (p Principal) Ref() rules.Ref {
 	}
 	switch p.AuthType {
 	case event.AuthUser, event.AuthAnonymous:
-		return p.withAuth(userRef(p.ID, p.Roles, p.AuthType == event.AuthUser))
+		return p.withAuth(userRef(p.ID, p.Roles, p.AuthType == event.AuthUser && p.verified()))
 	case event.AuthAgent:
 		// Rulesets that know agents declare the attributes they use; the
 		// engine drops the rest. See docs/rules.md, "Agents".
@@ -234,6 +242,13 @@ type Claims struct {
 	IssuedAt    float64 `json:"iat,omitempty"`
 	Kind        string  `json:"kind,omitempty"` // "user" (default), "agent" or "workload"
 	FunctionRev string  `json:"function_revision,omitempty"`
+	// What a Flyerbase token says of its user, or of the one an agent acts for.
+	Email          string `json:"email,omitempty"`
+	EmailVerified  *bool  `json:"email_verified,omitempty"`
+	Name           string `json:"name,omitempty"`
+	PhoneNumber    string `json:"phone_number,omitempty"`
+	SignInProvider string `json:"sign_in_provider,omitempty"`
+	OboVerified    *bool  `json:"obo_email_verified,omitempty"`
 	// Custom claims of a Flyerbase token; Token and FirebaseUID are set
 	// by authn.FirebaseVerifier.
 	Custom      map[string]any `json:"claims,omitempty"`
@@ -447,6 +462,35 @@ func (c *Claims) authTime() time.Time {
 	return time.Time{}
 }
 
+// firebaseToken is what a Firebase ID token would hold for the user of this
+// Flyerbase token: the custom claims at the top, and beside them what Firebase puts
+// there. A custom claim doesn't hide what the user record says. A token from before
+// the record was in it has only the custom claims.
+func (c *Claims) firebaseToken() map[string]any {
+	if c.EmailVerified == nil {
+		return c.Custom
+	}
+	t := make(map[string]any, len(c.Custom)+8)
+	maps.Copy(t, c.Custom)
+	t["sub"], t["user_id"] = c.Sub, c.Sub
+	if c.Email != "" {
+		t["email"], t["email_verified"] = c.Email, *c.EmailVerified
+	}
+	if c.Name != "" {
+		t["name"] = c.Name
+	}
+	if c.PhoneNumber != "" {
+		t["phone_number"] = c.PhoneNumber
+	}
+	if c.AuthTime > 0 {
+		t["auth_time"] = int64(c.AuthTime)
+	}
+	if c.SignInProvider != "" {
+		t["firebase"] = map[string]any{"sign_in_provider": c.SignInProvider}
+	}
+	return t
+}
+
 func principalFromClaims(raw []byte) (Principal, error) {
 	var c Claims
 	if err := event.Unmarshal(raw, &c); err != nil || c.Sub == "" {
@@ -454,11 +498,15 @@ func principalFromClaims(raw []byte) (Principal, error) {
 	}
 	p := Principal{ID: c.Sub, Roles: c.Roles, AuthTime: c.authTime()}
 	switch {
-	case c.Kind == "agent" || c.Kind == "workload":
+	case c.Kind == "agent":
+		p.EmailVerified = c.OboVerified
+	case c.Kind == "workload":
 	case c.Token != nil:
 		p.UID, p.Token = c.FirebaseUID, c.Token
+		verified, _ := c.Token["email_verified"].(bool)
+		p.EmailVerified = &verified
 	default:
-		p.Token = c.Custom
+		p.Token, p.EmailVerified = c.firebaseToken(), c.EmailVerified
 	}
 	switch {
 	case c.Kind == "agent":

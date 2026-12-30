@@ -1206,7 +1206,8 @@ func (c *handinCheck) knowAccepted(ctx context.Context, card string, patches []a
 // knowRejected adds the changes of the hand-ins that passed the spec, or one that
 // it adds to, and that a person turned down or the branch reverted. Nothing was
 // wrong with one that only stopped fitting in with the rest of the branch: once
-// that has changed, the same change may be right.
+// that has changed, the same change may be right. Nor does it add one that whoever
+// made it took back, which nobody else has judged.
 func (c *handinCheck) knowRejected(ctx context.Context, spec dataapi.Doc) error {
 	rejections, err := c.w.byTask(ctx, "rejections", c.task)
 	if err != nil || len(rejections) == 0 {
@@ -1217,7 +1218,7 @@ func (c *handinCheck) knowRejected(ctx context.Context, spec dataapi.Doc) error 
 		return fmt.Errorf("the versions that spec %.12s adds to: %w", c.specHash, err)
 	}
 	for _, r := range rejections {
-		if !slices.Contains(passed, str(r.Data, "specHash")) || str(r.Data, "conflictsWith") != "" || r.Data["broke"] != nil {
+		if !slices.Contains(passed, str(r.Data, "specHash")) || str(r.Data, "conflictsWith") != "" || r.Data["broke"] != nil || r.Data["takenBack"] != nil {
 			continue
 		}
 		id := str(r.Data, "handin")

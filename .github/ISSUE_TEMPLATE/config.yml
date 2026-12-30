@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: How to get help
+    url: https://github.com/ns-consult/flyerbase/blob/main/docs/support.md
+    about: Where to ask a question, which bugs come first, and what to expect.
   - name: Security vulnerability
     url: https://github.com/ns-consult/flyerbase/security/advisories/new
     about: Report security problems privately, not as a public issue.

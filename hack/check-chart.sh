@@ -173,6 +173,25 @@ for want in 'replicas: 3' '- -self=$(POD_IP):8092' '- -peers=flyerbase-firestore
   grep -qF -- "$want" <<<"$FS3" || { echo "firestore with 3 replicas lacks: $want" >&2; exit 1; }
 done
 if grep -qE -- '-peers=|-self=|PodDisruptionBudget' <<<"$FS"; then echo "one firestore replica rendered peers or a PDB" >&2; exit 1; fi
+echo "-- edge"
+EV=(-f "$ROOT/hack/edge-values.yaml")
+ED=$(render "${EV[@]}" -s templates/edge.yaml)
+[ "$(grep -c '^kind: Certificate' <<<"$ED")" = 4 ] || { echo "the edge should ask for four certificates" >&2; exit 1; }
+[ "$(grep -cF 'kind: ListenerSet' <<<"$ED")" = 11 ] || { echo "the listeners, all nine routes and those of public Functions should be on the ListenerSet" >&2; exit 1; }
+for want in 'issuer: https://api.example.com/auth' 'name: letsencrypt-dns' 'statusCode: 301' '- fb-demo-dev'; do
+  grep -qF -- "$want" <<<"$ED" || { echo "the edge lacks: $want" >&2; exit 1; }
+done
+if grep -qF 'flyerbase.localhost' <<<"$ED"; then echo "the edge rendered the example's host" >&2; exit 1; fi
+if render -f "$ROOT/hack/e2e/values.yaml" | grep -qE 'kind: (ListenerSet|HTTPRoute)'; then echo "the edge rendered while off" >&2; exit 1; fi
+ED=$(render "${EV[@]}" --set messaging.enabled=false,edge.limits.data.caller=600 --set 'edge.tls.secrets.www\.example\.com=mine' -s templates/edge.yaml)
+if grep -qE 'name: (flyerbase-)?messaging' <<<"$ED"; then echo "the edge routes to a service that is off" >&2; exit 1; fi
+render "${EV[@]}" --set edge.limits.functions.address=7 -s templates/edge.yaml | grep -c 'address: 7$' >/dev/null || { echo "edge.limits.functions changed nothing" >&2; exit 1; }
+grep -qF 'requests: 600' <<<"$ED" || { echo "edge.limits changed nothing" >&2; exit 1; }
+[ "$(grep -c '^kind: Certificate' <<<"$ED")" = 3 ] || { echo "a host with a Secret of its own should need no certificate" >&2; exit 1; }
+for bad in edge.apiHost= auth.issuer=https://auth.example.com edge.tls.issuer.name= edge.tls.wildcardIssuer.name= edge.apiHost=www.example.com \
+  edge.limits.data.nobody=1 edge.limits.nothing.caller=1 edge.limits.functions.nobody=1 auth.trustPayloadHeader=true; do
+  if render "${EV[@]}" --set "$bad" -s templates/edge.yaml >/dev/null 2>&1; then echo "the edge rendered with $bad" >&2; exit 1; fi
+done
 echo "-- postgres backups"
 BK="$(render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://fb-backups/demo-dev)"
 check <<<"$BK"

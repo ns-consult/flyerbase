@@ -49,6 +49,44 @@
     "displayName": {
       "type": "string"
     },
+    "emailFrom": {
+      "type": "object",
+      "required": [
+        "issuer",
+        "sub"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sub": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "The account at an identity provider that email came from. A sign-in with it changes email."
+    },
+    "displayNameFrom": {
+      "type": "object",
+      "required": [
+        "issuer",
+        "sub"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sub": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "The account at an identity provider that displayName came from. A sign-in with it changes displayName."
+    },
     "roles": {
       "type": "array",
       "items": {
