@@ -2,6 +2,10 @@ package storage
 
 import (
 	"context"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
@@ -62,6 +65,7 @@ type firebaseFile struct {
 	Updated        string `json:"updated,omitempty"`
 	Size           string `json:"size"`
 	MD5Hash        string `json:"md5Hash,omitempty"`
+	DownloadTokens string `json:"downloadTokens"`
 }
 
 // firebase answers Firebase's own SDK:
@@ -69,6 +73,7 @@ type firebaseFile struct {
 //	GET /v0/b/{SDK bucket}/o/{name}             the file's metadata
 //	GET /v0/b/{SDK bucket}/o/{name}?alt=media   the file, or the part of it that Range asks for
 //
+// With &token= and the downloadTokens of the metadata, the second is for anybody.
 // The name is one part of the path, with %2F for its slashes.
 func (a *API) firebase(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -94,23 +99,24 @@ func (a *API) firebase(w http.ResponseWriter, r *http.Request) {
 		failFirebase(w, http.StatusBadRequest, "The file's name isn't valid.")
 		return
 	}
-	p, err := a.Auth.Principal(asBearer(r))
-	if err != nil {
-		firebaseError(w, err)
-		return
-	}
-	info, err := a.mayRead(r.Context(), p, bucket, name)
-	if err != nil {
-		firebaseError(w, err)
-		return
-	}
 	if media {
-		a.firebaseMedia(w, r, p, bucket, name, info)
+		a.firebaseMedia(w, r, bucket, name)
+		return
+	}
+	info, err := a.mayRead(r, bucket, name)
+	if err != nil {
+		firebaseError(w, err)
+		return
+	}
+	token, err := a.linkToken(bucket, name, info)
+	if err != nil {
+		firebaseError(w, err)
 		return
 	}
 	out := firebaseFile{
 		Name: name, Bucket: sdkBucket, ContentType: info.ContentType, MD5Hash: info.MD5Hash, Size: strconv.FormatInt(info.Size, 10),
 		Generation: info.Generation, Metageneration: "1", // metadata alone never changes
+		DownloadTokens: token,
 	}
 	if out.Generation == "" { // copied into the store and not registered
 		out.Generation = strconv.FormatInt(info.Modified.UnixMicro(), 10)
@@ -134,8 +140,58 @@ func asBearer(r *http.Request) *http.Request {
 	return r
 }
 
+// linkToken is the token of a link to the file that info is of. All instances work out
+// the same one from their common key, so none is kept, and it is over as soon as
+// something else has the name.
+func (a *API) linkToken(bucket, name string, info Info) (string, error) {
+	from := a.PageKey
+	if len(from) == 0 {
+		from = processPageKey()
+	}
+	k, err := hkdf.Key(sha256.New, from, nil, "flyerbase storage download link", 32)
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, k)
+	_, _ = fmt.Fprintf(mac, "%q %q %q %q %q %d", bucket, name, info.Generation, info.ETag, info.MD5Hash, info.Written.UnixNano())
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+}
+
+// linked is what the store holds about a file that the request has the token of. ok is
+// false for any other token, which counts as none.
+func (a *API) linked(r *http.Request, bucket, name string) (info Info, ok bool) {
+	token := r.URL.Query().Get("token")
+	store, isRegistry := a.Blobs.(Registry)
+	if token == "" || !isRegistry {
+		return Info{}, false
+	}
+	if _, err := a.check(bucket, name); err != nil {
+		return Info{}, false
+	}
+	info, err := store.Stat(r.Context(), key(bucket, name))
+	if err != nil {
+		return Info{}, false
+	}
+	want, err := a.linkToken(bucket, name, info)
+	return info, err == nil && hmac.Equal([]byte(token), []byte(want))
+}
+
+// mayOpen is what the store holds about a file whose bytes the caller may have: by the
+// token of a link, or else by the rules.
+func (a *API) mayOpen(r *http.Request, bucket, name string) (Info, error) {
+	if info, ok := a.linked(r, bucket, name); ok {
+		return info, nil
+	}
+	return a.mayRead(r, bucket, name)
+}
+
 // mayRead is what the store holds about a file that the caller may read.
-func (a *API) mayRead(ctx context.Context, p caller.Principal, bucket, name string) (Info, error) {
+func (a *API) mayRead(r *http.Request, bucket, name string) (Info, error) {
+	ctx := r.Context()
+	p, err := a.Auth.Principal(asBearer(r))
+	if err != nil {
+		return Info{}, err
+	}
 	if _, err := a.check(bucket, name); err != nil {
 		return Info{}, err
 	}
@@ -158,7 +214,12 @@ func (a *API) mayRead(ctx context.Context, p caller.Principal, bucket, name stri
 	return info, err
 }
 
-func (a *API) firebaseMedia(w http.ResponseWriter, r *http.Request, p caller.Principal, bucket, name string, info Info) {
+func (a *API) firebaseMedia(w http.ResponseWriter, r *http.Request, bucket, name string) {
+	info, err := a.mayOpen(r, bucket, name)
+	if err != nil {
+		firebaseError(w, err)
+		return
+	}
 	store, ok := a.Blobs.(Opener)
 	if !ok {
 		firebaseError(w, errors.New("this store can't read a part of a file"))
@@ -183,9 +244,9 @@ func (a *API) firebaseMedia(w http.ResponseWriter, r *http.Request, p caller.Pri
 			defer func() { _ = body.Close() }()
 			break
 		}
-		// The rules decided about the file that was there. Another one is another question.
+		// It was decided about the file that was there. Another one is another question.
 		if (errors.Is(err, errChanged) || errors.Is(err, ErrNotFound)) && try < 3 {
-			if info, err = a.mayRead(r.Context(), p, bucket, name); err == nil {
+			if info, err = a.mayOpen(r, bucket, name); err == nil {
 				continue
 			}
 		}
