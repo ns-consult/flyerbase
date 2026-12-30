@@ -209,6 +209,63 @@ bucket. You get what you may read; if that is nothing, it says so.
 
 Each file takes its name only once it is whole, so you can stop the command at any time.
 
+## Files on your computer
+
+`flyerbase-emulator` serves this API too, at its own address and with nothing else to start.
+Your ruleset decides, so it needs the actions for files. This one gives each user the folder
+`users/{uid}`:
+
+```sh
+mkdir -p files-rules
+cat > files-rules/schema.cedarschema <<'EOF'
+entity User = { roles: Set<String>, emailVerified: Bool };
+entity Guest;
+entity Agent = { roles: Set<String> };
+entity Workload = { roles: Set<String> };
+entity Folder in [Folder];
+entity StorageObject in [Folder] = { path: String, owner?: User, size: Long, contentType: String };
+action readObject, writeObject, deleteObject appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [StorageObject],
+  context: {},
+};
+EOF
+cat > files-rules/files.cedar <<'EOF'
+permit (principal is User, action, resource is StorageObject)
+when { resource has owner && resource.owner == principal };
+EOF
+go run ./cmd/flyerbase-emulator -rules files-rules
+```
+
+In another shell, put a file, list it and get it back. The emulator takes a token without a
+signature:
+
+```sh
+export FLYERBASE_STORAGE_URL=http://127.0.0.1:8090
+export FLYERBASE_TOKEN=$(printf '{"sub":"alice"}' | base64 | tr -d '=' | tr '/+' '_-')
+go build -o flyerbase ./cmd/flyerbase
+echo hello > hello.txt
+./flyerbase storage put uploads users/alice/hello.txt hello.txt
+./flyerbase storage list uploads users/alice
+./flyerbase storage get uploads users/alice/hello.txt again.txt
+```
+
+Or open it at its signed address, which needs no token:
+
+```sh
+curl -L -H "Authorization: Bearer $FLYERBASE_TOKEN" \
+  "$FLYERBASE_STORAGE_URL/v1/buckets/uploads/objects/users/alice/hello.txt"
+```
+
+- A signed address begins with the emulator's own and is good for 15 minutes, or for as long
+  as `-url-ttl` says, such as `-url-ttl 10s` to see what your app does after that.
+- With `-data DIR` the files are in `DIR/files` and are there after a restart. Without it they
+  are gone when the emulator stops. Their names on the disk aren't those that you gave them.
+- A ruleset without the actions for files allows nobody anything with them. That is so for
+  [`examples/quickstart/rules`](../examples/quickstart/rules) and for imported Firestore rules.
+- Uploads and deletes wake functions, with a dispatcher beside the emulator:
+  [Try your functions on your computer](functions.md#try-your-functions-on-your-computer).
+
 ## Rules
 
 Each object is a `StorageObject` whose id is its path, with `path`, `size` and
@@ -368,3 +425,34 @@ such as the CORS configuration of an S3 bucket.
 Keys come from `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. Locally they are
 `fbtest` / `fbtestsecret` (`deploy/dev/seaweedfs.yaml`); CI runs the same
 SeaweedFS version and sets `FLYERBASE_TEST_S3` so the S3 test runs against it.
+
+On **Google Cloud Storage** they are the two halves of an [HMAC
+key](https://docs.cloud.google.com/storage/docs/authentication/managing-hmackeys) of a service account
+that has the role `roles/storage.objectUser` on the bucket, and nothing else. An organization policy
+`storage.restrictAuthTypes` that forbids such keys must leave this project out:
+
+```sh
+gcloud storage hmac create fb-storage@PROJECT.iam.gserviceaccount.com
+kubectl create secret generic flyerbase-storage-s3 \
+  --from-literal=S3_ACCESS_KEY_ID=GOOG1E... --from-literal=S3_SECRET_ACCESS_KEY=...
+```
+
+Set `-s3-endpoint https://storage.googleapis.com` and `-s3-region auto`, as the chart does by default.
+The tests send every kind of request through a stand-in for Google's front end, which changes headers
+on the way. The workflow
+[`cloud-storage`](../.github/workflows/cloud-storage.yml) runs Storage, import and hosting against a real
+bucket every week, once it has one. Give it a bucket and an account of its own, since whoever can change
+a workflow in the repository can use the key:
+
+```sh
+gcloud storage buckets create gs://BUCKET --location=us-central1 --uniform-bucket-level-access
+echo '{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 1}}]}' > one-day.json
+gcloud storage buckets update gs://BUCKET --lifecycle-file=one-day.json
+gcloud iam service-accounts create fb-storage-test
+gcloud storage buckets add-iam-policy-binding gs://BUCKET \
+  --member=serviceAccount:fb-storage-test@PROJECT.iam.gserviceaccount.com --role=roles/storage.objectUser
+gcloud storage hmac create fb-storage-test@PROJECT.iam.gserviceaccount.com
+gh variable set GCS_TEST_BUCKET --body BUCKET
+gh secret set GCS_TEST_KEY_ID
+gh secret set GCS_TEST_SECRET
+```

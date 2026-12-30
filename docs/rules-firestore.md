@@ -57,6 +57,26 @@ and leave the rest to the user. Now the user's plan is applied as well.
 The data service works these lookups out, so the ruleset need not be
 imported again: run a `flyerbase-data` built from this fix or later.
 
+**Update the data service and the rules service if your list rules look
+documents up.** Until 30 December 2026 an aggregation query didn't load what
+a list rule reads with `exists()` or `get()`, and took it for missing. So a
+rule that asks whether a document is not there, or takes a default for a field
+of it, could count documents that the user may not list. Now such a document is
+loaded once for the query. Where its path depends on the document that is
+listed, as in `exists(/databases/$(database)/documents/members/$(id))`, the
+aggregation is refused. Queries for documents were not affected: they check each
+document. An aggregation also goes by the type that a list rule asks for, as in
+`resource.data.name is string`. The ruleset need not be imported again.
+
+**Import again if your rules look a document up at a path with
+`request.auth.uid` or a field of a document in it, or take a default for a field
+of a document that `get()` finds.** In Firestore, a part of the path that isn't
+there is an error, and so is the data of a document that isn't there, and an error
+refuses the request. Rules that were imported before 30 December 2026 took both for
+a document that is missing or empty, so such a rule could let in somebody whom
+Firestore keeps out. Import the rules again with a newer `flyerbase`, and deploy the
+new ruleset.
+
 **Import again if you use a leading recursive wildcard such as
 `match /{path=**}/items/{item}`.** Previously, importing such a rule
 created an entity type only for the top-level collection (`items/{item}`)
@@ -64,6 +84,12 @@ and left deeper collections unmatched. Importing those rules again with a
 newer `flyerbase` covers that collection at every depth alongside any other
 matching rules, while rulesets imported before this change keep deciding as
 they did until they are imported again.
+
+**Import again if a rule compares a `=**` wildcard**, such as `path ==
+'teams/red'` in `match /{path=**}/logs/{id}`. The wildcard stands for a path,
+and to Firestore a path never equals a text, so `==` is a no and `!=` a yes.
+Imports before this fix compared the text of the path, which could let
+somebody in whom Firestore refuses.
 
 ## How Firestore maps to Cedar
 
@@ -75,6 +101,7 @@ they did until they are imported again.
 | `request.auth != null` | `principal is User` |
 | `request.auth.uid`, `request.auth.token.x` | `principal.uid`, `principal.token.x` |
 | a wildcard such as `uid` | `context.params.uid` |
+| a `=**` wildcard such as `path` | a path, not a text: `path is path` is a yes, and `==` with a text, a part of the path or `request.auth.uid` a no (`!=` a yes) |
 | `resource.data.x` | `resource.x` |
 | `request.resource.data.x` | `resource.__next__.x` |
 | `resource.id` | `context.params.__id__` |
@@ -113,6 +140,54 @@ agent acting for a user gets that user's access (`-no-delegated-agents`
 turns that off); the Data API evaluates the user as well, so this never
 widens anything.
 
+## Install it with the chart
+
+`flyerbase-env` enforces an imported ruleset with one value, `rules.imported`.
+Import, then give the chart all three files:
+
+```sh
+flyerbase rules import -out rules firestore.rules
+helm upgrade --install shop-prod deploy/charts/flyerbase-env -n fb-shop-prod -f values.yaml \
+  --set rules.imported=true \
+  --set-file rules.files.schema\\.cedarschema=rules/schema.cedarschema \
+  --set-file rules.files.policies\\.cedar=rules/policies.cedar \
+  --set-file rules.files.paths\\.json=rules/paths.json
+```
+
+Leave `data.types` empty: `paths.json` says which type each path has. Three
+services load the ruleset, and none of them starts without a `paths.json` that it
+can read:
+
+| Service | What it does with it |
+| --- | --- |
+| `flyerbase-rules` | Decides, and reads the documents that `get()` and `exists()` name. |
+| `flyerbase-data` | Shapes the requests for documents, queries and batches. |
+| `flyerbase-realtime` | The same for listeners. With `realtime.embedded`, `flyerbase-data` does this too. |
+
+The Firestore-compatible endpoint asks these two, so it needs nothing of its own.
+
+Kubernetes keeps at most 1 MiB in a ConfigMap, and Helm about as much in a whole
+release. Publish larger rulesets as a [signed bundle](rules.md#bundles), up to 8 MiB:
+
+```yaml
+rules:
+  imported: true
+  bundle:
+    ref: ghcr.io/acme/shop-rules@sha256:...
+    identity: ^https://github\.com/acme/shop/\.github/workflows/rules\.yml@refs/heads/main$
+```
+
+The engine pulls it itself. The other two get it from an init container that checks
+the same signature, so their pods need to reach the registry as well.
+
+New `rules.files` or a new bundle restart the Data API and the gateway. The engine takes
+new files from the ConfigMap by itself, up to about a minute later. In between, the
+services shape requests for the new rules while the old ones decide, so a
+request can be refused that both would allow. If you keep the ruleset in a
+ConfigMap of your own (`rules.existingConfigMap`), restart `flyerbase-data` and
+`flyerbase-realtime` after each change. Rule canaries (`rules.rolloutsBucket`)
+don't switch `paths.json` along with the policies yet.
+
 ## What the enforcement point does
 
 `firestore.Manifest.Request` builds the rules request for a document
@@ -150,11 +225,12 @@ claim of another form still makes the Data API refuse the whole request.
 
 To enforce an imported ruleset, mount the same directory into both services:
 
-- `flyerbase-rules -rules DIR -nats URL -project P -env E -entities ...`, with the
-  `-entities` value the import prints, so `get()` and `exists()` read documents. As in
+- `flyerbase-rules -rules DIR -imported -nats URL -project P -env E`, which takes from
+  `paths.json` which documents the rules look up, for `get()` and `exists()`. As in
   Firestore, they see every write that was committed before the request
   ([Entities](rules.md#entities)).
-- `flyerbase-data -firestore-ruleset DIR`, which reads `paths.json` and
+- `flyerbase-data -firestore-ruleset DIR` (and `flyerbase-realtime`, with the same
+  flag), which reads `paths.json` and
   replaces `-types`. Every document path, subcollections included, gets the
   type of its match statement; a path no match covers is denied. Queries
   plan with the bound wildcards, so `match /users/{uid}/notes/{n}` with
@@ -313,6 +389,8 @@ These become false and are listed in the report:
   a call such as `lower()`, the whole document, a `=**` wildcard), and a
   joined text compared with anything but a part of the path. At most eight
   parts are joined.
+- Other uses of a `=**` wildcard: `size()`, `matches()`, one part of it
+  (`path[0]`), in a list, and compared with a document's field.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
 - `request.path`, `resource.__name__`, `request.query.orderBy`, map and list

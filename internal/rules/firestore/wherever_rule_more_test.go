@@ -118,32 +118,44 @@ func TestWhereverRuleAnyNameAnyDepth(t *testing.T) {
 	}
 }
 
-// The wildcard's value is the whole path above the collection, however long.
-func TestWhereverRulePathIsWhole(t *testing.T) {
+// The wildcard's value is a path, and Firestore never takes a path for the text
+// that looks like it, however long it is.
+func TestWhereverRulePathIsNoText(t *testing.T) {
 	coll := whereverName("%s")
-	for _, n := range []int{0, 1, 3, 4, 7, 20} {
+	for _, n := range []int{0, 1, 3, 20} {
 		in, above := whereverUnder(n, coll)
-		res, eng := whereverTranslate(t, fmt.Sprintf(
-			"match /{above=**}/%s/{id} { allow read, write: if above == '%s' && id != 'no'; }\nmatch /{upTo=**}/%sB/{id} { allow get: if upTo != '%s'; }",
-			coll, above, coll, above))
-		for _, action := range whereverActions {
-			if !whereverMay(t, res, eng, "", action, in+"/yes", map[string]any{}) {
-				t.Errorf("%s of %s/yes is refused, though the wildcard is %q", action, in, above)
-			}
-			if whereverMay(t, res, eng, "", action, in+"/no", map[string]any{}) {
-				t.Errorf("%s of %s/no is allowed", action, in)
-			}
-			for _, other := range []string{"zz/1/" + in, "zz/1/" + coll, in + "/yes/" + coll} {
-				if whereverMay(t, res, eng, "", action, other+"/yes", map[string]any{}) {
-					t.Errorf("%s of %s/yes is allowed, though the wildcard isn't %q", action, other, above)
-				}
+		res, eng := whereverTranslate(t, fmt.Sprintf(`
+			match /{above=**}/%[1]s/{id} { allow read, write: if above == '%[2]s' || id == 'other' && '%[2]s' == above; }
+			match /{above=**}/%[1]sNot/{id} { allow read, write: if above != '%[2]s' && id != 'no'; }
+			match /{above=**}/%[1]sIs/{id} { allow get: if above is path && !(above is string); allow delete: if above is string; }
+			match /{above=**}/%[1]sMe/{id} { allow get: if above == request.auth.uid || above == null; allow delete: if above != request.auth.uid; }
+			match /{above=**}/%[1]sSelf/{id} { allow get: if above == above; allow delete: if above != above; }`, coll, above))
+		for _, tc := range []struct {
+			uid, action, path string
+			want              bool
+		}{
+			{"", "get", in + "/yes", false},
+			{"", "create", in + "/yes", false},
+			{"", "update", in + "/other", false},
+			{"", "delete", in + "/other", false},
+			{"", "get", in + "Not/yes", true},
+			{"", "create", in + "Not/yes", true},
+			{"", "delete", in + "Not/yes", true},
+			{"", "get", in + "Not/no", false},
+			{"", "get", in + "Is/x", true},
+			{"", "delete", in + "Is/x", false},
+			{above, "get", in + "Me/x", false},
+			{"al", "delete", in + "Me/x", true},
+			{"", "delete", in + "Me/x", false}, // nobody is signed in: an error in Firestore
+			{"", "get", in + "Self/x", true},
+			{"", "delete", in + "Self/x", false},
+		} {
+			if got := whereverMay(t, res, eng, tc.uid, tc.action, tc.path, map[string]any{}); got != tc.want {
+				t.Errorf("%s of %s as %q: allowed is %v, want %v", tc.action, tc.path, tc.uid, got, tc.want)
 			}
 		}
-		if whereverMay(t, res, eng, "", "get", in+"B/x", map[string]any{}) || !whereverMay(t, res, eng, "", "get", "zz/1/"+in+"B/x", map[string]any{}) {
-			t.Errorf("below %q the other rule's wildcard has another value", above)
-		}
-		if got := whereverMayList(t, res, eng, "", "zz/1/"+in); got != rules.PlanDenyAll {
-			t.Errorf("list zz/1/%s: %q, want a refusal", in, got)
+		if got := whereverMayList(t, res, eng, "", in); got != rules.PlanDenyAll {
+			t.Errorf("list %s: %q, want a refusal", in, got)
 		}
 	}
 }

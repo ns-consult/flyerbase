@@ -1,0 +1,53 @@
+name: cloud-storage
+
+# Storage, storage import and hosting against a real Google Cloud Storage
+# bucket (#1207). Everything else runs them against SeaweedFS.
+#
+# It needs a bucket of its own and an HMAC key that can use that bucket and
+# nothing else: the Actions variable GCS_TEST_BUCKET and the secrets
+# GCS_TEST_KEY_ID and GCS_TEST_SECRET. docs/storage.md has the commands that
+# make them. Without them the job says so and passes.
+
+on:
+  schedule:
+    - cron: "41 5 * * 2" # Tuesdays, 05:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-storage
+
+jobs:
+  bucket:
+    name: Google Cloud Storage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FLYERBASE_TEST_S3: https://storage.googleapis.com
+      FLYERBASE_TEST_S3_BUCKET: ${{ vars.GCS_TEST_BUCKET }}
+      FLYERBASE_TEST_S3_KEY: ${{ secrets.GCS_TEST_KEY_ID }}
+      FLYERBASE_TEST_S3_SECRET: ${{ secrets.GCS_TEST_SECRET }}
+    steps:
+      - name: Is there a bucket
+        id: bucket
+        run: |
+          if [ -n "$FLYERBASE_TEST_S3_BUCKET" ] && [ -n "$FLYERBASE_TEST_S3_KEY" ] && [ -n "$FLYERBASE_TEST_S3_SECRET" ]; then
+            echo "there=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "No bucket to test with: set GCS_TEST_BUCKET, GCS_TEST_KEY_ID and GCS_TEST_SECRET (docs/storage.md)." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.bucket.outputs.there
+      - uses: actions/setup-go@v7
+        if: steps.bucket.outputs.there
+        with:
+          go-version-file: go.mod
+      - name: Storage, import and hosting
+        if: steps.bucket.outputs.there
+        run: |
+          set -o pipefail
+          go test -count=1 -v -run '^(TestCloudStorage|TestCloudStorageSite|TestStorageImport)$' \
+            ./internal/storage ./internal/hosting ./cmd/flyerbase 2>&1 | tee run.log
+          [ "$(grep -c -- '^--- PASS' run.log)" = 3 ]

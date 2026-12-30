@@ -45,6 +45,10 @@ const (
 //	POST /v1/accounts:sendSignInLink      an address and a return URL: mail a sign-in link (links.go)
 //	POST /v1/accounts:createSignInLink    Authorization: Bearer <workload token>: a link to deliver oneself
 //	POST /v1/accounts:signInWithEmailLink an address and the link's code
+//	POST /v1/accounts:sendPasswordResetLink, :createPasswordResetLink  the same for a new password
+//	POST /v1/accounts:resetPassword       that link's code and a new password
+//	POST /v1/accounts:sendPhoneCode       a number: a session, and a code by text message
+//	POST /v1/accounts:signInWithPhone     that session and code
 //	POST /v1/revoke                 a client agent's refresh token: end the sign-in it is of
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -70,9 +74,14 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/accounts:signInWithPassword", s.signInWithPassword)
 	mux.HandleFunc("POST /v1/accounts:changePassword", s.changePassword)
 	mux.HandleFunc("POST /v1/accounts:setPassword", s.setPasswordOf)
-	mux.HandleFunc("POST /v1/accounts:sendSignInLink", s.sendSignInLink)
-	mux.HandleFunc("POST /v1/accounts:createSignInLink", s.createSignInLink)
+	for path, kind := range map[string]string{"SignInLink": kindSignIn, "PasswordResetLink": kindReset} {
+		mux.HandleFunc("POST /v1/accounts:send"+path, func(w http.ResponseWriter, r *http.Request) { s.sendLink(kind, w, r) })
+		mux.HandleFunc("POST /v1/accounts:create"+path, func(w http.ResponseWriter, r *http.Request) { s.createLink(kind, w, r) })
+	}
+	mux.HandleFunc("POST /v1/accounts:resetPassword", s.resetPassword)
 	mux.HandleFunc("POST /v1/accounts:signInWithEmailLink", s.signInWithEmailLink)
+	mux.HandleFunc("POST /v1/accounts:sendPhoneCode", s.sendPhoneCode)
+	mux.HandleFunc("POST /v1/accounts:signInWithPhone", s.signInWithPhone)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "auth")
@@ -374,6 +383,10 @@ func (s *Service) write(w http.ResponseWriter, t *Token, err error) {
 		status, code = http.StatusBadRequest, "link_expired"
 	case errors.Is(err, ErrLinkUsed):
 		status, code = http.StatusBadRequest, "link_used"
+	case errors.Is(err, ErrCodeInvalid):
+		status, code = http.StatusBadRequest, "code_invalid"
+	case errors.Is(err, ErrCodeExpired):
+		status, code = http.StatusBadRequest, "code_expired"
 	case errors.Is(err, ErrUnlinked):
 		status, code = http.StatusForbidden, "credential_unlinked"
 	case errors.Is(err, ErrNotOffered):

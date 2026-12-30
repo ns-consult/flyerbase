@@ -64,6 +64,10 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:sendSignInLink` | Send a sign-in link to an address, where that is [switched on](#email-links): `{"email", "returnUrl"}`. Answers 202, whether or not anybody has the address. |
 | `POST /v1/accounts:createSignInLink` | The same link for a server that delivers it itself, like Firebase's `generateSignInWithEmailLink`. `Authorization: Bearer <token of a workload with role link-minter or admin>`. Answers `{"link", "expiresAt"}`. |
 | `POST /v1/accounts:signInWithEmailLink` | Sign in with a link: `{"email", "code"}`. |
+| `POST /v1/accounts:sendPasswordResetLink`, `:createPasswordResetLink` | The same two for a [new password](#a-forgotten-password). |
+| `POST /v1/accounts:resetPassword` | Set a new password with such a link: `{"code", "newPassword"}`. Answers `{"email"}`. The user is signed out everywhere. |
+| `POST /v1/accounts:sendPhoneCode` | Send a code to a phone, where that is [switched on](#phone-numbers): `{"phone"}`. Answers 202 `{"session", "expiresAt"}`, whether or not anybody has the number. |
+| `POST /v1/accounts:signInWithPhone` | Sign in with such a code: `{"session", "code"}`. |
 | `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, and within seconds in services that follow the identity stream (see [Live roles](#live-roles-and-disabled-users)). 404 for an unknown uid. |
 | `POST /v1/accounts:lookup` | Find people by id, by address, or by up to 100 ids, like Firebase's `getUser` and `getUserByEmail`. Same `Authorization` as `setClaims`. Body is exactly one of `{"uid": "..."}`, `{"email": "..."}` or `{"uids": ["..."]}`. Answers `{"users": [...]}` with each person's `uid`, `email`, `emailVerified`, `displayName`, `providers` (`issuer` and `sub` only), `roles`, `claims`, `disabled`, `anonymous` and `createdAt`. Addresses match without regard to case; several people with the same address are all returned, sorted by uid. Unknown, deleted and erased people are left out, so no match is an empty list. A uid is only that id, never an address or a pattern. 400 if the body is not one valid selector. 401 without a usable token, 403 for a caller that is not an admin workload, the same whether or not the person exists. A directory that cannot be read is a 5xx, never an empty list. The directory is not changed. |
 | `DELETE /v1/users/me` | Erase the caller's own account and personal data ([erasure](erasure.md#self-service-deletion)). `Authorization: Bearer <the user's own token>`; workload and agent tokens, and disabled users, get 403. Needs a sign-in in the last five minutes (`auth_time`, flag `-recent-sign-in`); otherwise 401 `login_required`. Answers 202 `{"request": "<id>"}`. Only with `-self-erasure` (chart `auth.selfErasure`); 404 otherwise. |
@@ -229,10 +233,29 @@ Keycloak's own log names the Auth API as the caller of these sign-ins.
 get 400 `weak_password`. Changing one asks for the current one. Tokens and refresh tokens
 from before stop working, as in Firebase.
 
-**Not here yet:** resetting a forgotten password through the Auth API, and signing up.
-Until then a server can create the user in the realm or set the password, and
-Keycloak's own page has *Forgot password*, which doesn't end the sign-ins that are
-there. Somebody with a second factor signs in on Keycloak's page.
+**Not here yet:** signing up with a password. A server can create the user in the realm,
+or people sign up with an [email link](#email-links). Somebody with a second factor signs in on Keycloak's page.
+
+#### A forgotten password
+
+With [`emailLinks`](#email-links) on too, people get a link by email with which they set a
+new password, as with Firebase's `sendPasswordResetEmail`. `accounts:sendPasswordResetLink`
+takes the same `{"email", "returnUrl"}` as the one for signing in, and counts for the same
+limits. The link has `mode=resetPassword`. The page there asks for the new password:
+
+```sh
+curl https://auth.example.com/v1/accounts:resetPassword -d '{"code": "...", "newPassword": "..."}'
+```
+
+The answer has the address, and the person then signs in with it. Every sign-in from
+before ends, and the address is verified from then on. A password that the rules refuse (400
+`weak_password`) doesn't use the link up. The other errors are those of
+[email links](#email-links). Whoever has no account in the realm, such as somebody who only
+ever used Google, gets no mail. `resetSubject` and `resetText` beside `subject` and `text`
+are what the mail says; a hook gets `"kind": "resetPassword"`.
+
+Prefer this to *Forgot password* on Keycloak's own page, which doesn't end the sign-ins that
+are there.
 
 ### Email links
 
@@ -321,6 +344,72 @@ so, and the person has to ask again.
 The Auth API keeps each link's hash, not the link, in the stream `FB_{P}_{E}_AUTHLINKS`,
 with the address until the link is used, and for a day after its end at most. It also keeps
 everybody's address in memory, to find them without reading the whole stream.
+
+### Phone numbers
+
+Off by default. With `phones` in the [config](#config), people sign in with a code that
+they get by text message, as with Firebase's `signInWithPhoneNumber`:
+
+```sh
+curl https://auth.example.com/v1/accounts:sendPhoneCode -d '{"phone": "+49 151 12345678"}'
+# {"session":"...","expiresAt":"..."}
+curl https://auth.example.com/v1/accounts:signInWithPhone -d '{"session": "...", "code": "123456"}'
+```
+
+The second answers tokens as any sign-in does. Keep the session in the app and out of the
+message: a code is good only together with it.
+
+| Error | |
+|---|---|
+| 400 `code_invalid` | A wrong code. After five of them, or once the code was used, the session is over and the person asks for a new one. |
+| 400 `code_expired` | It was good for `lifetimeMinutes`, 5 by default. |
+| 400 `invalid_request` | Not a number with its country's code, or its country isn't in `countries`. |
+| 403 `access_denied` | A hook refused, or the user was disabled since the code was sent. |
+| 429 `too_many_requests` | One of the limits below, with `Retry-After`. |
+
+```json
+{
+  "phones": {
+    "countries": ["+49", "+1"],
+    "hook": "http://send-text.acme-prod.svc.cluster.local",
+    "text": "{code} is your code for Acme. It is good for {minutes} minutes.",
+    "lifetimeMinutes": 5,
+    "signUp": false,
+    "perNumberAnHour": 5,
+    "perCallerAnHour": 20,
+    "perDay": 1000
+  }
+}
+```
+
+**Sending the message** is up to `hook`, a URL of yours that passes it to a provider of text
+messages. It gets `{"phone", "code", "text", "expiresAt"}` as a POST and answers 2xx once it has the
+message. The code lets in whoever has it, so don't log it, and let only the Auth API reach the
+hook. A message that isn't taken isn't tried again, since it may have been sent and charged;
+the person asks for another. On your own computer, `"log": true` in place of `hook` writes
+the codes to the log.
+
+**What it can cost.** Fraudsters have messages sent to numbers that they earn from. Four things
+bound that:
+
+- `countries` must name the beginnings of the numbers that you serve. Others get nothing.
+  `+1` is also the Caribbean; name area codes, such as `+1212`, to leave parts out.
+- `perDay` is the most messages of a day (UTC), of all replicas together. It bounds the bill,
+  and once it is reached nobody can sign in by phone until midnight. Set it well above a busy day.
+- `perNumberAnHour` and `perCallerAnHour` count for one number and one network address, as for
+  [email links](#email-links), each replica for itself.
+- Without `signUp`, only numbers that somebody has get a message.
+
+**Whose account it is.** The user with the provider `{"issuer": "phone", "subject": "+4915112345678"}`,
+which an [import from Firebase](#importing-users) brings along. With `signUp` a number that nobody has gets
+a new user. [Blocking hooks](#blocking-hooks) run as for any sign-in, with `"issuer": "phone"`. A number that
+was unlinked from its user gets no message until a user has it again.
+
+**Not here yet:** adding a number to an account that exists, a number as a second factor, and the claim
+`phone_number` in tokens, which some imported rules read.
+
+The stream `FB_{P}_{E}_AUTHCODES` keeps the number and a hash of the code until ten minutes after
+the code's end. The number goes earlier if the code is used.
 
 ### Checking a token in your own server
 
@@ -729,8 +818,9 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
 - Each user is linked to `https://securetoken.google.com/{firebase-project}`
   under their uid, so a `preserveSubject` sign-in finds them. `google.com` and
   `apple.com` providers are linked under `https://accounts.google.com` and
-  `https://appleid.apple.com` with the provider's `rawId`. Other providers
-  (password, phone, facebook.com and so on) are counted and left out.
+  `https://appleid.apple.com` with the provider's `rawId`, and a phone number under
+  `phone`, for [signing in with it](#phone-numbers). Other providers
+  (password, facebook.com and so on) are counted and left out.
 - `customAttributes` become `claims`, except a `roles` array of strings, which
   becomes `roles`. `email`, `emailVerified`, `displayName`, `disabled` and
   `createdAt` are kept. A user with no email, phone or provider is anonymous.
@@ -816,11 +906,12 @@ kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json
   it lacked the permission `firebaseauth.configs.getHashConfig`, or the hash isn't
   Firebase's own, because it was brought there from another system. The others have
   no password there, so
-  they need the realm's "Forgot password", or confirm by email that a provider
-  account with their address is theirs. The realm must be able to send email for that.
+  they set one with [a link sent by email](#a-forgotten-password), or confirm by
+  email, on Keycloak's own page, that a provider account with their address is theirs.
+  The realm must be able to send email for the second.
 - The report names, by provider, who had one without an alias, and who has no
   way into the realm at all: no email address and no provider it has, such as
-  people who only used a phone number. Anonymous users aren't loaded. They go on
+  people who only used a phone number. Those sign in with [their number](#phone-numbers) at the Auth API. Anonymous users aren't loaded. They go on
   with the session that they have.
 - Nobody is found by their address here. Somebody else with the same one gets
   a user of their own. In the realm, leave Keycloak's "first broker login" flow

@@ -17,7 +17,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -27,7 +26,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
-// LinkMinterRole lets a workload make sign-in links (CreateSignInLink) and
+// LinkMinterRole lets a workload make links (CreateLink) and
 // nothing else of what AdminRole does. AdminRole includes it.
 const LinkMinterRole = "link-minter"
 
@@ -113,12 +112,10 @@ func (c *EmailLinkConfig) allows(raw string) (*url.URL, error) {
 
 const (
 	kindSignIn = "signIn"
+	kindReset  = "resetPassword"
 	// linkMemory is how long after a link's end its code is still known, to
 	// tell a used link and an expired one from a wrong one.
 	linkMemory = 24 * time.Hour
-	// linkQueue is how many mails can wait, and linkSenders how many are sent
-	// at a time.
-	linkQueue, linkSenders = 1000, 4
 )
 
 // Why a link doesn't work.
@@ -150,12 +147,7 @@ type EmailLinks struct {
 	dir        *Directory
 	perAddress *AccountLimiter
 	perCaller  *AccountLimiter
-	queue      chan func(context.Context)
-	senders    sync.WaitGroup
-	stop       context.CancelFunc
-	mu         sync.RWMutex // over closing queue
-	closed     bool
-	retry      time.Duration
+	*sendQueue
 }
 
 // NewEmailLinks makes the stream of links and starts to follow the users'
@@ -168,7 +160,6 @@ func NewEmailLinks(ctx context.Context, d *Directory, c EmailLinkConfig, replica
 		Config: c, Addresses: NewAddresses(d), Replicas: replicas, dir: d,
 		perAddress: newLimiter(cmp.Or(c.PerAddressAnHour, 5), time.Hour, "mails to this address"),
 		perCaller:  newLimiter(cmp.Or(c.PerCallerAnHour, 30), time.Hour, "mails asked for from here"),
-		queue:      make(chan func(context.Context), linkQueue), retry: 2 * time.Second,
 	}
 	if c.Mail != nil {
 		var err error
@@ -186,44 +177,9 @@ func NewEmailLinks(ctx context.Context, d *Directory, c EmailLinkConfig, replica
 	}); err != nil {
 		return nil, fmt.Errorf("stream %s: %w", l.stream(), err)
 	}
-	run, stop := context.WithCancel(context.WithoutCancel(ctx))
-	l.stop = stop
-	go l.Addresses.Run(run)
-	for range linkSenders {
-		l.senders.Go(func() {
-			for job := range l.queue {
-				job(run)
-			}
-		})
-	}
+	l.sendQueue = newSendQueue(ctx, "mails")
+	go l.Addresses.Run(l.run)
 	return l, nil
-}
-
-// Close sends what is waiting, for wait at most.
-func (l *EmailLinks) Close(wait time.Duration) {
-	l.mu.Lock()
-	if !l.closed {
-		l.closed = true
-		close(l.queue)
-	}
-	l.mu.Unlock()
-	t := time.AfterFunc(wait, l.stop)
-	l.senders.Wait()
-	t.Stop()
-	l.stop()
-}
-
-func (l *EmailLinks) enqueue(job func(context.Context)) error {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	if !l.closed {
-		select {
-		case l.queue <- job:
-			return nil
-		default:
-		}
-	}
-	return &TooManyError{RetryAfter: 30 * time.Second, What: "mails waiting"}
 }
 
 func (l *EmailLinks) lifetime() time.Duration {
@@ -252,7 +208,7 @@ func (l *EmailLinks) make(ctx context.Context, kind, email string, to *url.URL, 
 	}
 	code := base64.RawURLEncoding.EncodeToString(raw)
 	rec := linkRecord{Kind: kind, Email: email, ExpiresAt: now.Add(l.lifetime()).UTC().Truncate(time.Second)}
-	if err := l.write(ctx, code, &rec); err != nil {
+	if _, err := l.write(ctx, code, &rec); err != nil {
 		return "", time.Time{}, err
 	}
 	u := *to
@@ -263,13 +219,16 @@ func (l *EmailLinks) make(ctx context.Context, kind, email string, to *url.URL, 
 	return u.String(), rec.ExpiresAt, nil
 }
 
-func (l *EmailLinks) write(ctx context.Context, code string, rec *linkRecord) error {
+func (l *EmailLinks) write(ctx context.Context, code string, rec *linkRecord) (uint64, error) {
 	b, err := json.Marshal(rec)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	_, err = l.dir.JS.Publish(ctx, l.subject(code), b, jetstream.WithExpectLastSequencePerSubject(rec.seq))
-	return err
+	ack, err := l.dir.JS.Publish(ctx, l.subject(code), b, jetstream.WithExpectLastSequencePerSubject(rec.seq))
+	if err != nil {
+		return 0, err
+	}
+	return ack.Sequence, nil
 }
 
 // read finds a link that is still good.
@@ -301,13 +260,18 @@ func (l *EmailLinks) read(ctx context.Context, kind, code string, now time.Time)
 }
 
 // use marks the link that rec was read from as used. Of two that come at
-// once, one gets ErrLinkUsed.
-func (l *EmailLinks) use(ctx context.Context, code string, rec *linkRecord) error {
-	err := l.write(ctx, code, &linkRecord{Kind: rec.Kind, ExpiresAt: rec.ExpiresAt, Used: true, seq: rec.seq})
+// once, one gets ErrLinkUsed. giveBack makes it good again.
+func (l *EmailLinks) use(ctx context.Context, code string, rec *linkRecord) (giveBack func(context.Context) error, err error) {
+	seq, err := l.write(ctx, code, &linkRecord{Kind: rec.Kind, ExpiresAt: rec.ExpiresAt, Used: true, seq: rec.seq})
 	if isWrongSeq(err) {
-		return ErrLinkUsed
+		return nil, ErrLinkUsed
 	}
-	return err
+	return func(ctx context.Context) error {
+		again := *rec
+		again.seq = seq
+		_, err := l.write(ctx, code, &again)
+		return err
+	}, err
 }
 
 // owner is whose account an address opens: that of the one user who is known
@@ -329,7 +293,7 @@ func (l *EmailLinks) owner(ctx context.Context, email string) (*User, error) {
 	return nil, errSeveral
 }
 
-var errNoLinks = fmt.Errorf("%w: sign-in with an email link is off", ErrNotOffered)
+var errNoLinks = fmt.Errorf("%w: email links are off", ErrNotOffered)
 
 // oneAddress is email if it is one plain address.
 func oneAddress(email string) (string, error) {
@@ -341,12 +305,43 @@ func oneAddress(email string) (string, error) {
 	return email, nil
 }
 
-// SendSignInLink sends a link to an address. from says who asks, and is empty
+// linkFor finds whom a link of this kind to an address is for. It is nil for
+// somebody new, who may sign up. The error says why there can't be a link.
+func (s *Service) linkFor(ctx context.Context, kind, email string) (*User, error) {
+	u, err := s.EmailLinks.owner(ctx, email)
+	switch {
+	case err != nil:
+		return nil, err
+	case u == nil && (kind != kindSignIn || !s.EmailLinks.Config.SignUp):
+		return nil, ErrNotFound
+	case u != nil && u.Disabled:
+		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
+	case kind == kindReset:
+		_, err = s.Passwords.account(u)
+	}
+	return u, err
+}
+
+// offersLinks returns an error if there are no links of this kind here.
+func (s *Service) offersLinks(kind string) error {
+	switch {
+	case s.EmailLinks == nil:
+		return errNoLinks
+	case kind == kindReset && s.Passwords == nil:
+		return errNoPasswords
+	}
+	return nil
+}
+
+// SendLink sends a link to an address. from says who asks, and is empty
 // if that can't be told. It answers before it looks for a user, so that its
 // answer doesn't say whether there is one.
-func (s *Service) SendSignInLink(_ context.Context, from, email, returnURL string) error {
+func (s *Service) SendLink(_ context.Context, kind, from, email, returnURL string) error {
+	if err := s.offersLinks(kind); err != nil {
+		return err
+	}
 	l := s.EmailLinks
-	if l == nil || l.Mailer == nil {
+	if l.Mailer == nil {
 		return errNoLinks
 	}
 	email, err := oneAddress(email)
@@ -366,52 +361,41 @@ func (s *Service) SendSignInLink(_ context.Context, from, email, returnURL strin
 		return err
 	}
 	return l.enqueue(func(ctx context.Context) {
-		if err := s.mailSignInLink(ctx, email, to); err != nil {
-			slog.Error("auth: send a sign-in link", "err", err)
+		if err := s.mailLink(ctx, kind, email, to); err != nil {
+			slog.Error("auth: send a link", "kind", kind, "err", err)
 		}
 	})
 }
 
-func (s *Service) mailSignInLink(ctx context.Context, email string, to *url.URL) error {
+func (s *Service) mailLink(ctx context.Context, kind, email string, to *url.URL) error {
 	l := s.EmailLinks
-	u, err := l.owner(ctx, email)
-	switch {
-	case errors.Is(err, errSeveral):
-		slog.Warn("auth: no sign-in link for an address that several accounts have")
-		return nil
-	case err != nil:
-		return err
-	case u == nil && !l.Config.SignUp, u != nil && u.Disabled:
+	_, err := s.linkFor(ctx, kind, email)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) || errors.Is(err, errNoAccount) {
+		slog.Info("auth: somebody asked for a link that can't be sent", "kind", kind, "why", err)
 		return nil
 	}
-	link, exp, err := l.make(ctx, kindSignIn, email, to, s.Issuer.now())
 	if err != nil {
 		return err
 	}
-	m := LinkMail{Kind: kindSignIn, Email: email, Link: link, ExpiresAt: exp}
-	for try := 1; ; try++ {
-		if err = l.Mailer.Send(ctx, m); err == nil || try == 3 {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(time.Duration(try) * l.retry):
-		}
+	link, exp, err := l.make(ctx, kind, email, to, s.Issuer.now())
+	if err != nil {
+		return err
 	}
+	m := LinkMail{Kind: kind, Email: email, Link: link, ExpiresAt: exp}
+	return l.thrice(ctx, func(ctx context.Context) error { return l.Mailer.Send(ctx, m) })
 }
 
-// CreateSignInLink gives a workload a link to deliver itself, like Firebase's
-// generateSignInWithEmailLink.
-func (s *Service) CreateSignInLink(ctx context.Context, caller *Claims, email, returnURL string) (string, time.Time, error) {
+// CreateLink gives a workload a link to deliver itself, like Firebase's
+// generateSignInWithEmailLink and generatePasswordResetLink.
+func (s *Service) CreateLink(ctx context.Context, kind string, caller *Claims, email, returnURL string) (string, time.Time, error) {
 	if caller.Kind != KindWorkload || caller.OnBehalfOf != "" ||
 		!slices.Contains(caller.Roles, LinkMinterRole) && !slices.Contains(caller.Roles, AdminRole) {
-		return "", time.Time{}, fmt.Errorf("%w: making sign-in links needs a workload with the %s role", ErrForbidden, LinkMinterRole)
+		return "", time.Time{}, fmt.Errorf("%w: making links needs a workload with the %s role", ErrForbidden, LinkMinterRole)
+	}
+	if err := s.offersLinks(kind); err != nil {
+		return "", time.Time{}, err
 	}
 	l := s.EmailLinks
-	if l == nil {
-		return "", time.Time{}, errNoLinks
-	}
 	email, err := oneAddress(email)
 	if err != nil {
 		return "", time.Time{}, err
@@ -420,18 +404,12 @@ func (s *Service) CreateSignInLink(ctx context.Context, caller *Claims, email, r
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	u, err := l.owner(ctx, email)
-	switch {
-	case err != nil:
+	if _, err := s.linkFor(ctx, kind, email); err != nil {
 		return "", time.Time{}, err
-	case u == nil && !l.Config.SignUp:
-		return "", time.Time{}, ErrNotFound
-	case u != nil && u.Disabled:
-		return "", time.Time{}, fmt.Errorf("%w: user disabled", ErrForbidden)
 	}
-	link, exp, err := l.make(ctx, kindSignIn, email, to, s.Issuer.now())
+	link, exp, err := l.make(ctx, kind, email, to, s.Issuer.now())
 	if err == nil {
-		slog.Info("auth: a server made a sign-in link", "by", caller.Subject, "expires", exp)
+		slog.Info("auth: a server made a link", "kind", kind, "by", caller.Subject, "expires", exp)
 	}
 	return link, exp, err
 }
@@ -458,21 +436,16 @@ func (s *Service) SignInWithEmailLink(ctx context.Context, email, code string) (
 	if !strings.EqualFold(rec.Email, email) {
 		return nil, ErrLinkInvalid
 	}
-	u, err := l.owner(ctx, rec.Email)
-	switch {
-	case err != nil:
-		return nil, err
-	case u == nil && !l.Config.SignUp:
-		return nil, fmt.Errorf("%w: nobody has this address here", ErrForbidden)
-	case u != nil && u.Disabled:
-		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
+	u, err := s.linkFor(ctx, kindSignIn, rec.Email)
+	if err != nil {
+		return nil, nobodyHere(err)
 	}
-	if err := l.use(ctx, code, rec); err != nil {
+	if _, err := l.use(ctx, code, rec); err != nil {
 		return nil, err
 	}
 	link := addressLink(rec.Email)
 	if u == nil {
-		if u, err = s.signUpByAddress(ctx, rec.Email, link); err != nil {
+		if u, err = s.signUp(ctx, &User{Providers: []ProviderLink{link}, Email: rec.Email, EmailVerified: true}); err != nil {
 			return nil, err
 		}
 	}
@@ -488,6 +461,63 @@ func (s *Service) SignInWithEmailLink(ctx context.Context, email, code string) (
 	return s.signedIn(ctx, u, &link, proof)
 }
 
+// nobodyHere is err for somebody who opened a link, for whom ErrNotFound
+// would look like a bad token.
+func nobodyHere(err error) error {
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("%w: nobody has this address here", ErrForbidden)
+	}
+	return err
+}
+
+// ResetPassword gives whoever opened a link for that a new password, and
+// returns their address. They are signed out everywhere, and not signed in,
+// as in Firebase. A password that the rules refuse leaves the link good.
+func (s *Service) ResetPassword(ctx context.Context, code, password string) (string, error) {
+	if err := s.offersLinks(kindReset); err != nil {
+		return "", err
+	}
+	if code == "" || len(code) > 200 {
+		return "", ErrBadRequest
+	}
+	if err := checkPassword(password); err != nil {
+		return "", err
+	}
+	l := s.EmailLinks
+	rec, err := l.read(ctx, kindReset, code, s.Issuer.now())
+	if err != nil {
+		return "", err
+	}
+	u, err := s.linkFor(ctx, kindReset, rec.Email)
+	if err != nil {
+		return "", nobodyHere(err)
+	}
+	id, err := s.Passwords.account(u)
+	if err != nil {
+		return "", err
+	}
+	giveBack, err := l.use(ctx, code, rec)
+	if err != nil {
+		return "", err
+	}
+	if !u.EmailVerified {
+		if err := s.takeOver(ctx, u); err != nil {
+			return "", err
+		}
+	}
+	by := s.origin(event.AuthUser, u.UID)
+	if err := s.setPassword(ctx, by, u.UID, id, password); err != nil {
+		if errors.Is(err, ErrPasswordRefused) {
+			if berr := giveBack(ctx); berr != nil {
+				slog.Warn("auth: a link whose new password was refused stays used", "err", berr)
+			}
+		}
+		return "", err
+	}
+	_, err = s.Dir.Learn(ctx, u, &UpstreamClaims{Email: rec.Email, EmailVerified: true}, by)
+	return rec.Email, err
+}
+
 // addressLink stands for an address in place of an identity provider's
 // account. It has a hash, since link subjects outlast a change of address.
 func addressLink(email string) ProviderLink {
@@ -495,10 +525,12 @@ func addressLink(email string) ProviderLink {
 	return ProviderLink{Issuer: "email", Subject: hex.EncodeToString(h[:])}
 }
 
-// signUpByAddress makes a user. Two links for one address that are opened at
-// once make one: the address's link is claimed first.
-func (s *Service) signUpByAddress(ctx context.Context, email string, link ProviderLink) (*User, error) {
-	u := &User{UID: event.NewID(), Providers: []ProviderLink{link}, Email: email, EmailVerified: true, CreatedAt: time.Now().UTC()}
+// signUp makes a user who has only proved to have the first of their
+// providers. Two that come at once for one make one user: the link is claimed
+// first.
+func (s *Service) signUp(ctx context.Context, u *User) (*User, error) {
+	u.UID, u.CreatedAt = event.NewID(), time.Now().UTC()
+	link := u.Providers[0]
 	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
 	if err != nil {
 		return nil, err
@@ -509,7 +541,7 @@ func (s *Service) signUpByAddress(ctx context.Context, email string, link Provid
 	err = s.Dir.Create(ctx, u, s.origin(event.AuthUser, u.UID))
 	if errors.Is(err, ErrAlreadyInUse) {
 		w, werr := s.Dir.ByProvider(ctx, link)
-		if werr == nil && !strings.EqualFold(w.Email, email) {
+		if werr == nil && !strings.EqualFold(w.Email, u.Email) {
 			werr = ErrAlreadyInUse
 		}
 		return w, werr
@@ -575,8 +607,8 @@ func (k *KeycloakAdmin) strip(ctx context.Context, id string) error {
 	return k.logout(ctx, id)
 }
 
-// sendSignInLink: {email, returnUrl}, from anybody.
-func (s *Service) sendSignInLink(w http.ResponseWriter, r *http.Request) {
+// sendLink: {email, returnUrl}, from anybody.
+func (s *Service) sendLink(kind string, w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email     string `json:"email"`
 		ReturnURL string `json:"returnUrl"`
@@ -589,15 +621,15 @@ func (s *Service) sendSignInLink(w http.ResponseWriter, r *http.Request) {
 	if a, ok := clientaddr.Of(r); ok {
 		from = a.String()
 	}
-	if err := s.SendSignInLink(r.Context(), from, body.Email, body.ReturnURL); err != nil {
+	if err := s.SendLink(r.Context(), kind, from, body.Email, body.ReturnURL); err != nil {
 		s.write(w, nil, err)
 		return
 	}
 	reply(w, http.StatusAccepted, struct{}{})
 }
 
-// createSignInLink: {email, returnUrl}, from a workload.
-func (s *Service) createSignInLink(w http.ResponseWriter, r *http.Request) {
+// createLink: {email, returnUrl}, from a workload.
+func (s *Service) createLink(kind string, w http.ResponseWriter, r *http.Request) {
 	caller, err := s.bearer(r)
 	if err != nil {
 		s.write(w, nil, err)
@@ -611,7 +643,7 @@ func (s *Service) createSignInLink(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, ErrBadRequest)
 		return
 	}
-	switch link, exp, err := s.CreateSignInLink(r.Context(), caller, body.Email, body.ReturnURL); {
+	switch link, exp, err := s.CreateLink(r.Context(), kind, caller, body.Email, body.ReturnURL); {
 	case errors.Is(err, ErrNotFound):
 		reply(w, http.StatusNotFound, map[string]string{"error": "not_found", "error_description": err.Error()})
 	case err != nil:
@@ -634,4 +666,22 @@ func (s *Service) signInWithEmailLink(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := s.SignInWithEmailLink(r.Context(), body.Email, body.Code)
 	s.write(w, t, err)
+}
+
+// resetPassword: {code, newPassword}.
+func (s *Service) resetPassword(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Code string `json:"code"`
+		New  string `json:"newPassword"`
+	}
+	if !readBody(w, r, &body) {
+		s.write(w, nil, ErrBadRequest)
+		return
+	}
+	email, err := s.ResetPassword(r.Context(), body.Code, body.New)
+	if err != nil {
+		s.write(w, nil, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]string{"email": email})
 }

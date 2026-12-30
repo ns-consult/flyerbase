@@ -221,7 +221,7 @@ func (a *API) planFirestoreGroupType(ctx context.Context, pl Planner, p Principa
 func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll string, limit int) (rulesFilter, error) {
 	var req rules.PlanRequest
 	if a.Firestore != nil {
-		r, free, err := a.firestorePlan(p, top, coll, limit)
+		r, free, err := a.firestorePlan(ctx, p, top, coll, limit)
 		if err != nil {
 			if errors.Is(err, firestore.ErrNoMatch) && a.needsNoRule(p) {
 				return a.planCoveredSiblings(ctx, pl, p, top, coll, limit)
@@ -353,6 +353,10 @@ func filterPred(f rules.Filter) (query.Pred, error) {
 	}
 	if f.Op == "has" {
 		return query.Has(f.Field), nil
+	}
+	if f.Op == "type" {
+		name, _ := f.Value.(string)
+		return query.Type(f.Field, name)
 	}
 	return query.Cmp(f.Field, f.Op, f.Value), nil
 }

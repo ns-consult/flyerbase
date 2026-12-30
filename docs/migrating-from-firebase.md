@@ -480,9 +480,9 @@ so moving the identity provider does not sign anyone out.
 | Sign-in method | How it moves |
 |---|---|
 | Google, Apple, OIDC, SAML | Configure the same provider in Keycloak, and import with `-realm` (below), so the same person gets the same uid. |
-| Email and password | People keep their passwords. Import with `-realm-passwords` (below), and give the Auth API your project's [hash parameters](auth-api.md#email-and-password). It checks the Firebase hash at the first sign-in, and from then on Keycloak has the password with its own algorithm. The client posts to `accounts:signInWithPassword` instead of calling `signInWithEmailAndPassword`. |
+| Email and password | People keep their passwords. Import with `-realm-passwords` (below), and give the Auth API your project's [hash parameters](auth-api.md#email-and-password). It checks the Firebase hash at the first sign-in, and from then on Keycloak has the password with its own algorithm. The client posts to `accounts:signInWithPassword` instead of calling `signInWithEmailAndPassword`, and to [`accounts:sendPasswordResetLink`](auth-api.md#a-forgotten-password) instead of `sendPasswordResetEmail`. |
 | Email link | The Auth API [sends such links](auth-api.md#email-links) over your mail server or a hook of yours. The client calls `accounts:sendSignInLink` and `accounts:signInWithEmailLink` instead of `sendSignInLinkToEmail` and `signInWithEmailLink`, and a server `accounts:createSignInLink` instead of `generateSignInWithEmailLink`. The links have the same parameters, `mode` and `oobCode`. |
-| Phone | Keycloak needs an extension. Decide whether to keep it. |
+| Phone | The import brings the numbers, and the Auth API [sends the codes](auth-api.md#phone-numbers) through a hook of yours, which calls your provider of text messages. The client calls `accounts:sendPhoneCode` and `accounts:signInWithPhone` instead of `signInWithPhoneNumber` and `confirm`. There is no reCAPTCHA: the limits on countries, numbers and callers take its place. Linking a number to an account that exists, and a number as second factor, aren't there yet. |
 | Anonymous | Nothing to import. The uid already exists on the Flyerbase side. |
 | Custom tokens | The Auth API [mints a user's token](auth-api.md#tokens-that-a-server-mints) for a server that names the uid, with claims for that token only. Change the server code that calls `createCustomToken`. What it gets is the token itself, so the client sends it as it is, instead of calling `signInWithCustomToken`, and asks your server for the next one: there is no refresh token. Rules that check for the provider `custom` stay as they are. |
 | Blocking functions | Become [blocking hooks](auth-api.md#blocking-hooks). |
@@ -494,7 +494,8 @@ the user they were. In this order:
    used, and email sending. Nobody signs in through it yet.
 2. `firebase auth:export users.json --format=json --project acme-prod`.
 3. Import with the realm, first with `-dry-run`. The report names who has no
-   way in, such as people with only a phone number, and who used a provider
+   way into the realm, such as people with only a phone number, who
+   [sign in at the Auth API](auth-api.md#phone-numbers), and who used a provider
    that you gave no alias:
 
    ```sh
@@ -604,9 +605,9 @@ for a while, because the Data API also verifies Firebase ID tokens
 
 Check what your app uses against the endpoint's
 [compatibility table](firestore-api.md#compatibility) first. The Firebase JS
-SDK's own integration tests run against it every week. They pass about 97% of
-the lite SDK's tests and 85% of the full SDK's. The failures are listed by
-issue, and an app that avoids those features works unchanged.
+SDK's own integration tests run against it every week. All of
+the lite SDK's tests pass, and 99% of the full SDK's, in Node and in a browser. The
+section names what the others need, and an app that avoids that works unchanged.
 
 ## What you can do after that you could not do before
 
@@ -622,8 +623,8 @@ The migration is also the first use of what Firebase lacks
 
 The bridge kit is complete. Stage 7 still asks for setup in Keycloak that
 Flyerbase does not script: configuring the same sign-in providers, and the
-realm's [settings for passwords](auth-api.md#email-and-password). Resetting a
-forgotten password and signing up with one aren't in the Auth API yet.
+realm's [settings for passwords](auth-api.md#email-and-password). Signing up with
+a password isn't in the Auth API yet.
 
 ## Rehearse it locally
 
