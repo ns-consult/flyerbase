@@ -29,6 +29,8 @@ import (
 // channel), which is cut after each chunk when the client long-polls.
 type webChannel struct {
 	s *server
+	// idle is how long a session stays without a back channel.
+	idle time.Duration
 	// self is this replica's address for the other replicas (peers.go);
 	// empty with one replica.
 	self     string
@@ -37,8 +39,12 @@ type webChannel struct {
 	sessions map[string]*wcSession
 }
 
+// sessionIdle is far longer than the client waits before it opens a lost back
+// channel again.
+const sessionIdle = time.Minute
+
 func newWebChannel(s *server, self string, peers Peers) *webChannel {
-	return &webChannel{s: s, self: self, peers: peers, sessions: map[string]*wcSession{}}
+	return &webChannel{s: s, idle: sessionIdle, self: self, peers: peers, sessions: map[string]*wcSession{}}
 }
 
 type wcArray struct {
@@ -56,6 +62,11 @@ type wcSession struct {
 	nextID int
 	notify chan struct{}
 	done   bool
+
+	// A browser that is closed or loses its network doesn't say so. gone ends
+	// its session, some time after the last request that holds it.
+	held int
+	gone  *time.Timer
 }
 
 func (w *wcSession) push(body string) {
@@ -93,6 +104,7 @@ func (wc *webChannel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Unknown SID", http.StatusBadRequest)
 			return
 		}
+		defer sess.hold(wc.idle)()
 		form, _ := readForm(r)
 		for _, m := range formMessages(form) {
 			select {
@@ -110,10 +122,25 @@ func (wc *webChannel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Unknown SID", http.StatusBadRequest)
 			return
 		}
+		defer sess.hold(wc.idle)()
 		aid, _ := strconv.Atoi(q.Get("AID"))
 		wc.backChannel(w, r, sess, aid, q.Get("CI") == "1")
 	default:
 		http.Error(w, "bad WebChannel request", http.StatusBadRequest)
+	}
+}
+
+// hold keeps the session until the func it returns is called, and for idle
+// after that.
+func (w *wcSession) hold(idle time.Duration) func() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.held++
+	return func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.held--
+		w.gone.Reset(idle)
 	}
 }
 
@@ -144,12 +171,17 @@ func (wc *webChannel) open(w http.ResponseWriter, r *http.Request, rpc string) {
 	sid := wc.sessionID(hex.EncodeToString(b))
 	ctx, cancel := context.WithCancel(metadata.NewIncomingContext(context.Background(), callerMD(r, form.Get("headers"))))
 	sess := &wcSession{ctx: ctx, cancel: cancel, in: make(chan []byte, 64), notify: make(chan struct{})}
+	sess.gone = time.AfterFunc(wc.idle, func() {
+		sess.mu.Lock()
+		held := sess.held
+		sess.mu.Unlock()
+		if held == 0 {
+			wc.drop(sid)
+		}
+	})
 	wc.mu.Lock()
 	wc.sessions[sid] = sess
 	wc.mu.Unlock()
-	for _, m := range formMessages(form) {
-		sess.in <- m
-	}
 	go func() {
 		var err error
 		switch rpc {
@@ -167,6 +199,12 @@ func (wc *webChannel) open(w http.ResponseWriter, r *http.Request, rpc string) {
 		sess.done = true
 		sess.mu.Unlock()
 	}()
+	for _, m := range formMessages(form) {
+		select {
+		case sess.in <- m:
+		case <-ctx.Done():
+		}
+	}
 	// The handshake: session id, host prefix, wire version 8, server
 	// version 14, keep-alive interval.
 	writeChunk(w, fmt.Sprintf(`[[0,["c",%q,"",8,14,30000]]]`, sid))
