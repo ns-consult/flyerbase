@@ -629,9 +629,11 @@ spec:
 - The trigger says which files count. `event.bucket` and `event.data.bucket` are the name of
   Flyerbase's bucket. A bucket in the function's options isn't compared with it, and the
   function needs none.
-- A trigger for a bucket sends uploads and deletes. The function answers those of the other
-  kind with a 400: they don't start it and aren't sent again, but each is on the
+- A trigger for a bucket sends uploads alone. For a function made with `onObjectDeleted`, add
+  `events: [deleted]` below `prefix`. An event of the other kind would get a 400: it doesn't
+  start the function and isn't sent again, but is on the
   [list of failed events](../../docs/functions.md#dead-letters).
+- A file that is renamed sends a delete for the old name and an upload for the new one.
 - `event.data` has `bucket`, `name`, `size` as a number, `contentType`, `md5Hash`,
   `generation` and `timeCreated`. `generation` is Flyerbase's own, a text that isn't a number.
   `timeCreated` is the time of the event if the event names no other. What Flyerbase doesn't

@@ -543,12 +543,25 @@ spec:
                     - message: set exactly one of cron or every
                       rule: has(self.cron) != has(self.every)
                   storage:
-                    description: StorageTrigger fires when an object under Prefix
-                      is finalized.
+                    description: |-
+                      StorageTrigger fires when an object under Prefix is uploaded, or on what
+                      events names.
                     properties:
                       bucket:
                         minLength: 1
                         type: string
+                      events:
+                        description: |-
+                          On lists what to deliver; empty means finalized, an upload that is
+                          complete. A rename is a deleted of the old name and a finalized of the
+                          new one. The field is "events" in YAML, as for documents.
+                        items:
+                          description: ObjectOp is what happens to an object.
+                          enum:
+                          - finalized
+                          - deleted
+                          type: string
+                        type: array
                       prefix:
                         description: |-
                           Prefix is a folder, such as users or users/alice/flyers; empty means
