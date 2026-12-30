@@ -33,6 +33,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	storagerules "github.com/ns-consult/flyerbase/internal/rules/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -82,6 +83,9 @@ type API struct {
 	// FirebaseBuckets are the buckets that Firebase's own SDK may read, by the names
 	// that the SDK has for them. Without any there are no routes for it.
 	FirebaseBuckets map[string]string
+	// Firebase is an imported Storage ruleset. When it is set, each request
+	// is asked as a Firebase method (get, list, create, delete).
+	Firebase *storagerules.Ruleset
 }
 
 // Object describes a stored object.
@@ -719,6 +723,15 @@ func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, na
 	res, folders := a.entities(name, size, ctype)
 	with["bucket"] = bucket
 	with["params"] = pathParams(a.Paths, name)
+	if a.Firebase != nil {
+		action = firebaseAction(action, with)
+		ids := a.Firebase.Matching(bucket, name, action)
+		matches := make([]any, len(ids))
+		for i, id := range ids {
+			matches[i] = id
+		}
+		with["matches"] = matches
+	}
 	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders, Context: with})
 	if err != nil {
 		if rules.IsBadInput(err) {
@@ -730,6 +743,21 @@ func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, na
 		return d, ErrDenied
 	}
 	return d, nil
+}
+
+func firebaseAction(action string, with map[string]any) string {
+	switch action {
+	case "readObject":
+		if listing, _ := with["listing"].(bool); listing {
+			return "list"
+		}
+		return "get"
+	case "writeObject":
+		return "create"
+	case "deleteObject":
+		return "delete"
+	}
+	return action
 }
 
 // entities returns the StorageObject and its Folder chain:

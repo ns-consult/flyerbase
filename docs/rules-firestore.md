@@ -2,7 +2,8 @@
 
 `flyerbase rules import` translates a `firestore.rules` file into a Flyerbase
 ruleset ([rules engine](rules.md)), so an app moving from Firestore keeps its
-access rules. Code lives in
+access rules. A file with only `service firebase.storage` is imported as a
+ruleset for files; see [Storage rules](#storage-rules). Code lives in
 [`internal/rules/firestore`](../internal/rules/firestore). Issue #326, epic #327.
 
 ```sh
@@ -454,7 +455,19 @@ These become false and are listed in the report:
   range, a joined text, a duration, `request.time` or what `getAfter()` reads.
   A list query is refused if it needs to know whether a whole list or map of the
   stored document equals another value.
-- `service firebase.storage` (Storage rules are a separate ruleset).
+- `service firebase.storage` in a file that also has Firestore rules: the import keeps the Firestore rules and reports Storage as skipped.
+
+## Storage rules
+
+A file with only `service firebase.storage` is imported as a ruleset for files:
+
+```sh
+flyerbase rules import -out files/ storage.rules
+flyerbase-rules -rules files/ -imported -nats "$NATS_URL" -project demo -env dev
+flyerbase-storage -firebase-ruleset files/ ...
+```
+
+This first part translates `match` paths under `/b/{bucket}/o` (`{name}`, `{name=**}`, nested paths, a fixed bucket), the methods get, list, create, update, delete, read and write, and the conditions `true` and `false`. Any other condition counts as `false` and is named in the report. A match outside of `/b/{bucket}/o` lets nobody in. Without `rules_version = '2'`, every listing is refused, as on Firebase.
 
 Firestore rejects a query unless the rules hold for every document it could
 return. Flyerbase turns list rules into query filters instead
