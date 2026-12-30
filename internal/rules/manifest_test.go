@@ -1,10 +1,13 @@
 package rules_test
 
 import (
+	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/rollout"
@@ -118,5 +121,87 @@ func TestRequestForImportedRulesBeforeTheyAreThere(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Errorf("a plan with manifest %q, %s: %v, want %v", tc.manifest, tc.resource, err, tc.want)
 		}
+	}
+}
+
+type divergedSink struct{ n int }
+
+func (*divergedSink) Record(context.Context, rules.Request, rules.Decision)              {}
+func (s *divergedSink) Diverged(_ context.Context, _ rules.Request, _, _ rules.Decision) { s.n++ }
+
+// A shadow with another manifest is asked if the caller can shape the request
+// for it, and whatever becomes of that, the decision stands.
+func TestShadowWithAnotherManifest(t *testing.T) {
+	one, two := rulesetWith(t, `{"a":1}`), rulesetWith(t, `{"a":2}`)
+	eng := rules.New(one)
+	eng.Stage("r", two, rollout.Traffic{Stable: one.Revision, Mirror: true})
+	h, broken := rules.Handler(eng), false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if broken && r.URL.Path == "/access/v1/shadow" {
+			http.Error(w, "no", http.StatusInternalServerError)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	req := rules.Request{Subject: rules.Ref{Type: "User", ID: "u"}, Action: "get", Resource: rules.Ref{Type: "Doc", ID: "d", Properties: map[string]any{}}, Manifest: one.ManifestID}
+	for name, az := range map[string]interface {
+		Evaluate(context.Context, rules.Request) (rules.Decision, error)
+		EvaluateAll(context.Context, []rules.Request) ([]rules.Decision, error)
+	}{"engine": eng, "client": &rules.Client{BaseURL: srv.URL}} {
+		for _, tc := range []struct {
+			what    string
+			settled *bool
+			err     error
+			broken  bool
+			unknown bool // to the shadow, which is a divergence
+			want    int
+		}{
+			{what: "the same answer"},
+			{what: "settled the same way", settled: new(true)},
+			{what: "settled otherwise", settled: new(false), want: 1},
+			{what: "an action that the shadow doesn't know", unknown: true, want: 1},
+			{what: "can't be shaped", err: errors.New("no")},
+			{what: "the service fails", settled: new(false), broken: true},
+		} {
+			if tc.broken && name == "engine" {
+				continue
+			}
+			sink := &divergedSink{}
+			eng.Sink, broken = sink, tc.broken
+			asked := ""
+			r := req
+			r.Reshape = func(_ context.Context, manifest string) (rules.Request, *bool, error) {
+				asked = manifest
+				again := req
+				if tc.unknown {
+					again.Action = "nothing"
+				}
+				return again, tc.settled, tc.err
+			}
+			if d, err := az.Evaluate(t.Context(), r); err != nil || !d.Allow || d.Revision != one.Revision || d.Shadow != nil {
+				t.Errorf("%s, %s: %+v, %v", name, tc.what, d, err)
+			}
+			if asked != two.ManifestID || sink.n != tc.want {
+				t.Errorf("%s, %s: shaped for %q, %d divergences", name, tc.what, asked, sink.n)
+			}
+			sink.n = 0
+			ds, err := az.EvaluateAll(t.Context(), []rules.Request{req, r, r})
+			if err != nil || len(ds) != 3 || slices.ContainsFunc(ds, func(d rules.Decision) bool { return !d.Allow || d.Shadow != nil }) {
+				t.Errorf("%s, %s, three at once: %+v, %v", name, tc.what, ds, err)
+			}
+			if sink.n != 2*tc.want {
+				t.Errorf("%s, %s, three at once: %d divergences", name, tc.what, sink.n)
+			}
+		}
+	}
+
+	// The rollout ends before the question comes.
+	sink := &divergedSink{}
+	eng.Sink = sink
+	eng.Stage("r", nil, rollout.Traffic{})
+	eng.Shadow(t.Context(), []rules.ShadowQuestion{{Request: req, Revision: two.Revision, Settled: new(false), Enforced: rules.Decision{Allow: true}}})
+	if sink.n != 0 {
+		t.Error("compared with a ruleset that isn't in use any more")
 	}
 }

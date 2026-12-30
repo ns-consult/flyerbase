@@ -59,6 +59,20 @@ func Handler(e *Engine) http.Handler {
 		}
 		reply(w, map[string]any{"evaluations": out})
 	})
+	mux.HandleFunc("POST /access/v1/shadow", func(w http.ResponseWriter, r *http.Request) {
+		var batch struct {
+			Evaluations []shadowWire `json:"evaluations"`
+		}
+		if !decode(w, r, &batch) {
+			return
+		}
+		qs := make([]ShadowQuestion, len(batch.Evaluations))
+		for i, q := range batch.Evaluations {
+			qs[i] = q.toQuestion()
+		}
+		e.Shadow(r.Context(), qs)
+		reply(w, struct{}{})
+	})
 	mux.HandleFunc("POST /access/v1/plan", func(w http.ResponseWriter, r *http.Request) {
 		var req PlanRequest
 		if !decode(w, r, &req) {
@@ -104,6 +118,7 @@ type authzenRequest struct {
 	Entities []Ref                 `json:"entities,omitempty"`
 	At       *time.Time            `json:"at,omitempty"`
 	Manifest string                `json:"manifest,omitempty"`
+	Shadows  bool                  `json:"shadows,omitempty"`
 }
 
 // manifestHeader has the id of the manifest in the answer or, with status 409,
@@ -111,17 +126,18 @@ type authzenRequest struct {
 const manifestHeader = "Flyerbase-Rules-Manifest"
 
 func (a authzenRequest) toRequest() Request {
-	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities, At: a.At, Manifest: a.Manifest}.restoreDoubles()
+	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities, At: a.At, Manifest: a.Manifest, Shadows: a.Shadows}.restoreDoubles()
 }
 
 type authzenResponse struct {
 	Decision bool `json:"decision"`
 	Context  struct {
-		ID       string   `json:"id"`
-		Revision string   `json:"rulesetRevision"`
-		Reasons  []string `json:"reasons,omitempty"`
-		Errors   []string `json:"errors,omitempty"`
-		TookUS   int64    `json:"tookMicros"`
+		ID       string       `json:"id"`
+		Revision string       `json:"rulesetRevision"`
+		Reasons  []string     `json:"reasons,omitempty"`
+		Errors   []string     `json:"errors,omitempty"`
+		TookUS   int64        `json:"tookMicros"`
+		Shadow   *ShadowOffer `json:"shadow,omitempty"`
 	} `json:"context"`
 }
 
@@ -133,6 +149,7 @@ func toResponse(d Decision) authzenResponse {
 	r.Context.Reasons = d.Reasons
 	r.Context.Errors = d.Errors
 	r.Context.TookUS = d.Took.Microseconds()
+	r.Context.Shadow = d.Shadow
 	return r
 }
 

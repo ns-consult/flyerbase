@@ -56,6 +56,11 @@ type Request struct {
 	// the error is a *ManifestError. With no Resource, the request only asks
 	// whether the manifest is the right one, and is denied if it is.
 	Manifest string `json:"manifest,omitempty"`
+	// Reshape is there if the enforcement point can shape the request for
+	// another manifest, so that a shadow ruleset that has one is asked too.
+	Reshape Reshape `json:"-"`
+	// Shadows says so of an enforcement point elsewhere: it answers Decision.Shadow.
+	Shadows bool `json:"shadows,omitempty"`
 }
 
 // Decision is the answer, with enough detail to explain it later.
@@ -66,6 +71,8 @@ type Decision struct {
 	Reasons  []string      `json:"reasons,omitempty"`
 	Errors   []string      `json:"errors,omitempty"`
 	Took     time.Duration `json:"-"`
+	// Shadow asks a caller that set Request.Shadows for a ShadowQuestion.
+	Shadow *ShadowOffer `json:"-"`
 }
 
 // Loaded is what a loader returns for one entity: raw attributes, shaped by
@@ -146,7 +153,8 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 	}()
 	live := e.current.Load()
 	enforce, shadow := live, (*RuleSet)(nil)
-	if c := e.candidate.Load(); c != nil {
+	c := e.candidate.Load()
+	if c != nil {
 		if c.traffic.PickFor(c.rollout, r.Subject.Type+"::"+r.Subject.ID, r.cohortAttr) == c.rs.Revision {
 			enforce, shadow = c.rs, live
 		} else if !c.traffic.Idle() {
@@ -156,15 +164,19 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 	if !enforce.fits(r.Manifest) {
 		return Decision{}, enforce.refuse(ctx)
 	}
-	if r.Manifest != "" && r.Resource.Type == "" {
-		return Decision{ID: event.NewID(), Revision: enforce.Revision}, nil
-	}
-	if err := enforce.knows(ctx, r.Manifest, r.Resource.Type); err != nil {
-		return Decision{}, err
-	}
 	now := e.Now()
 	if r.At != nil {
 		now = *r.At
+	}
+	if r.Manifest != "" && r.Resource.Type == "" {
+		d := Decision{ID: event.NewID(), Revision: enforce.Revision}
+		if shadow != nil && !shadow.fits(r.Manifest) {
+			e.shadowElsewhere(ctx, shadow, c, r, &d, now)
+		}
+		return d, nil
+	}
+	if err := enforce.knows(ctx, r.Manifest, r.Resource.Type); err != nil {
+		return Decision{}, err
 	}
 	d, err := e.evaluate(ctx, enforce, r, now)
 	if err != nil {
@@ -175,12 +187,12 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 	if e.Sink != nil {
 		e.Sink.Record(ctx, r, d)
 	}
-	if shadow != nil && !shadow.fits(r.Manifest) {
-		shadowSkipped.Add(ctx, 1, metric.WithAttributes(attribute.String("candidate", candidateOf(e.candidate.Load()))))
-		shadow = nil
-	}
-	if shadow != nil {
-		e.shadow(ctx, shadow, e.candidate.Load(), r, d, now)
+	switch {
+	case shadow == nil:
+	case shadow.fits(r.Manifest):
+		e.shadow(ctx, shadow, c, r, d, now)
+	default:
+		e.shadowElsewhere(ctx, shadow, c, r, &d, now)
 	}
 	return d, nil
 }
@@ -195,6 +207,11 @@ func (e *Engine) shadow(ctx context.Context, rs *RuleSet, c *staged, r Request, 
 		// schema dropped an action. That is a divergence too.
 		sd = Decision{Revision: rs.Revision, Errors: []string{err.Error()}}
 	}
+	e.compare(ctx, c, r, d, sd)
+}
+
+// compare counts the shadow decision sd and reports it if d says otherwise.
+func (e *Engine) compare(ctx context.Context, c *staged, r Request, d, sd Decision) {
 	sd.ID = d.ID
 	div := sd.Allow != d.Allow
 	shadowEvaluations.Add(ctx, 1, metric.WithAttributes(attribute.String("candidate", candidateOf(c)),

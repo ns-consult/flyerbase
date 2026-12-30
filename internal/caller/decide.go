@@ -38,7 +38,7 @@ func DecideEach(p Principal, ask func(As) (rules.Decision, error)) (rules.Decisi
 	if err != nil || !d.Allow || !p.Delegated() {
 		return d, err
 	}
-	ud, err := ask(func(p Principal, r rules.Request) rules.Request { return asUser(p, asCaller(p, r)) })
+	ud, err := ask(asBehind)
 	if err != nil {
 		return ud, err
 	}
@@ -55,20 +55,27 @@ type BatchAuthorizer interface {
 // DecideAll is Decide for several requests of one principal, answered in
 // order. With a BatchAuthorizer it asks once rather than once per request.
 func DecideAll(ctx context.Context, az Authorizer, p Principal, rs []rules.Request) ([]rules.Decision, error) {
+	return DecideAllEach(ctx, az, p, len(rs), func(i int, as As) rules.Request { return as(p, rs[i]) })
+}
+
+// DecideAllEach is DecideAll for a caller that makes each of the n requests
+// itself, with as.
+func DecideAllEach(ctx context.Context, az Authorizer, p Principal, n int, request func(i int, as As) rules.Request) ([]rules.Decision, error) {
 	ba, ok := az.(BatchAuthorizer)
 	if !ok {
-		out := make([]rules.Decision, len(rs))
-		for i, r := range rs {
+		out := make([]rules.Decision, n)
+		for i := range out {
 			var err error
-			if out[i], err = Decide(ctx, az, p, r); err != nil {
+			out[i], err = DecideEach(p, func(as As) (rules.Decision, error) { return az.Evaluate(ctx, request(i, as)) })
+			if err != nil {
 				return nil, err
 			}
 		}
 		return out, nil
 	}
-	own := make([]rules.Request, len(rs))
-	for i, r := range rs {
-		own[i] = asCaller(p, r)
+	own := make([]rules.Request, n)
+	for i := range own {
+		own[i] = request(i, asCaller)
 	}
 	out, err := evaluateAll(ctx, ba, own)
 	if err != nil || !p.Delegated() {
@@ -80,7 +87,7 @@ func DecideAll(ctx context.Context, az Authorizer, p Principal, rs []rules.Reque
 	for i, d := range out {
 		if d.Allow {
 			allowed = append(allowed, i)
-			users = append(users, asUser(p, own[i]))
+			users = append(users, request(i, asBehind))
 		}
 	}
 	uds, err := evaluateAll(ctx, ba, users)
@@ -124,6 +131,9 @@ func asCaller(p Principal, r rules.Request) rules.Request {
 	}
 	return r
 }
+
+// asBehind is r with the user behind the agent p as its subject.
+func asBehind(p Principal, r rules.Request) rules.Request { return asUser(p, asCaller(p, r)) }
 
 // asUser is asCaller's r with the user behind the agent p as its subject.
 func asUser(p Principal, r rules.Request) rules.Request {

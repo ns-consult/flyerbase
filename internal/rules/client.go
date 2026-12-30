@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -28,7 +29,11 @@ func (c *Client) Evaluate(ctx context.Context, r Request) (Decision, error) {
 	if err := c.post(ctx, "/access/v1/evaluation", toWire(r), &out); err != nil {
 		return Decision{}, err
 	}
-	return out.toDecision(), nil
+	ds := []Decision{out.toDecision()}
+	if ds[0].Shadow != nil {
+		c.shadowAll(ctx, []Request{r}, ds)
+	}
+	return ds[0], nil
 }
 
 // A batch stays well below the service's body limit, also of a service from
@@ -88,13 +93,16 @@ func (c *Client) EvaluateAll(ctx context.Context, rs []Request) ([]Decision, err
 	if err := send(); err != nil {
 		return nil, err
 	}
+	if slices.ContainsFunc(out, func(d Decision) bool { return d.Shadow != nil }) {
+		c.shadowAll(ctx, rs, out)
+	}
 	return out, nil
 }
 
 func toWire(r Request) authzenRequest {
 	return authzenRequest{
 		Subject: r.Subject, Action: struct{ Name string }{r.Action},
-		Resource: r.Resource, Context: r.Context, Entities: r.Entities, At: r.At, Manifest: r.Manifest,
+		Resource: r.Resource, Context: r.Context, Entities: r.Entities, At: r.At, Manifest: r.Manifest, Shadows: r.Shadows || r.Reshape != nil,
 	}
 }
 
@@ -102,7 +110,8 @@ func (r authzenResponse) toDecision() Decision {
 	return Decision{
 		Allow: r.Decision, ID: r.Context.ID, Revision: r.Context.Revision,
 		Reasons: r.Context.Reasons, Errors: r.Context.Errors,
-		Took: time.Duration(r.Context.TookUS) * time.Microsecond,
+		Took:   time.Duration(r.Context.TookUS) * time.Microsecond,
+		Shadow: r.Context.Shadow,
 	}
 }
 

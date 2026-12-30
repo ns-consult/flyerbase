@@ -74,12 +74,12 @@ func (a *API) decideList(ctx context.Context, p Principal, group, docPath string
 	if err := a.sharedGate(p, "list", docPath); err != nil {
 		return rules.Decision{}, err
 	}
-	return a.decideWith(ctx, p, "list", rctx, a.shapeGroupDoc(ctx, p, group, docPath, doc))
+	return a.decideWith(ctx, p, "list", rctx, shapeGroupDoc(ctx, p, group, docPath, doc))
 }
 
-func (a *API) shapeGroupDoc(ctx context.Context, p Principal, group, docPath string, doc map[string]any) shape {
+func shapeGroupDoc(ctx context.Context, p Principal, group, docPath string, doc map[string]any) shape {
 	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
-	return func(a *API) (rules.Ref, map[string]any, error) {
+	return func(ctx context.Context, a *API) (rules.Ref, map[string]any, error) {
 		if err := a.groupGate(group); err != nil {
 			return rules.Ref{}, nil, errUncovered{err}
 		}
@@ -102,20 +102,7 @@ func (e errUncovered) Unwrap() error { return e.error }
 // decideWith asks the rules about what shape makes of the request, in the
 // context that the imported rules need and the request's own.
 func (a *API) decideWith(ctx context.Context, p Principal, action string, rctx map[string]any, ask shape) (rules.Decision, error) {
-	var uncovered error
-	d, err := a.decideShaped(ctx, p, func(a *API) (rules.Request, error) {
-		uncovered = nil
-		res, fctx, err := ask(a)
-		if errors.As(err, new(errUncovered)) && a.manifestID != "" {
-			// Unless the ruleset that decides has another manifest, that's it.
-			uncovered = err
-			return rules.Request{Action: action}, nil
-		}
-		if err != nil {
-			return rules.Request{}, err
-		}
-		return question(ctx, action, res, fctx, rctx), nil
-	})
+	d, uncovered, err := a.decideShaped(ctx, p, action, asking(ctx, action, rctx, ask))
 	if uncovered != nil && (err == nil || rules.IsBadInput(err)) {
 		return d, uncovered
 	}
@@ -131,13 +118,23 @@ func (a *API) decideWith(ctx context.Context, p Principal, action string, rctx m
 	return d, nil
 }
 
-func question(ctx context.Context, action string, res rules.Ref, fctx, rctx map[string]any) rules.Request {
-	merged := maps.Clone(fctx)
-	if action == "list" {
-		merged["offset"] = 0
+// shapeRequest makes a whole question to the rules, as a shape does its parts.
+type shapeRequest func(ctx context.Context, a *API) (rules.Request, error)
+
+func asking(ctx context.Context, action string, rctx map[string]any, ask shape) shapeRequest {
+	at := writeTimeFrom(ctx)
+	return func(ctx context.Context, a *API) (rules.Request, error) {
+		res, fctx, err := ask(ctx, a)
+		if err != nil {
+			return rules.Request{}, err
+		}
+		merged := maps.Clone(fctx)
+		if action == "list" {
+			merged["offset"] = 0
+		}
+		maps.Copy(merged, rctx)
+		return rules.Request{Action: action, Resource: res, Context: merged, At: at}, nil
 	}
-	maps.Copy(merged, rctx)
-	return rules.Request{Action: action, Resource: res, Context: merged, At: writeTimeFrom(ctx)}
 }
 
 // mayListImported is mayList under rules imported from Firestore: one batch of
@@ -169,6 +166,7 @@ func (a *API) mayListAtOnce(ctx context.Context, p Principal, group string, docs
 		alone = nil
 		var asked []int
 		var rs []rules.Request
+		var asks []shapeRequest
 		for i, d := range docs {
 			may[i] = false
 			if err := a.sharedGate(p, "list", d.Path); err != nil {
@@ -178,11 +176,12 @@ func (a *API) mayListAtOnce(ctx context.Context, p Principal, group string, docs
 				return err
 			}
 			ctx := withDocTypes(ctx, d.Types, nil)
-			ask := a.shapeDoc(ctx, p, "list", d.Path, d.Data, nil)
+			ask := shapeDoc(ctx, p, "list", d.Path, d.Data, nil)
 			if group != "" {
-				ask = a.shapeGroupDoc(ctx, p, group, d.Path, d.Data)
+				ask = shapeGroupDoc(ctx, p, group, d.Path, d.Data)
 			}
-			res, fctx, err := ask(a)
+			whole := asking(ctx, "list", rctx, ask)
+			r, err := whole(ctx, a)
 			switch {
 			case errors.Is(err, errNoRuleNeeded):
 				may[i] = true
@@ -192,12 +191,16 @@ func (a *API) mayListAtOnce(ctx context.Context, p Principal, group string, docs
 			case err != nil:
 				return err
 			default:
-				r := question(ctx, "list", res, fctx, rctx)
 				r.Manifest = a.manifestID
-				asked, rs = append(asked, i), append(rs, r)
+				asked, rs, asks = append(asked, i), append(rs, r), append(asks, whole)
 			}
 		}
-		ds, err := caller.DecideAll(ctx, a.Rules, a.withShapedToken(p), rs)
+		shaped := a.withShapedToken(p)
+		ds, err := caller.DecideAllEach(ctx, a.Rules, p, len(rs), func(n int, as caller.As) rules.Request {
+			r := as(shaped, rs[n])
+			r.Reshape = a.reshape(p, as, asks[n])
+			return r
+		})
 		if rules.IsBadInput(err) {
 			return fmt.Errorf("%w: %w", ErrBadInput, err)
 		}
