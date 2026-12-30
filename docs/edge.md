@@ -21,7 +21,7 @@ Envoy Gateway and applies them, and `hack/check-edge.sh` validates them in CI.
 | Route | Path | Backend | Token |
 |---|---|---|---|
 | `auth` | `/auth/...`, served as `/...` | `flyerbase-auth:8080` | none, it issues them |
-| `data` | `/v1/documents/...`, `/v1/queues/...`, `/v1/topics/...` | `flyerbase-data:8080` | verified when present |
+| `data` | `/v1/documents/...`, `/v1/query`, `/v1/aggregate`, `/v1/search`, `/v1/batch`, `/v1/transactions/commit`, `/v1/queues/...`, `/v1/topics/...` | `flyerbase-data:8080` | verified when present |
 | `storage` | `/v1/buckets/...` | `flyerbase-storage:8080` | verified when present |
 | `config` | `/ofrep/...` | `flyerbase-config:8080` | verified when present |
 | `messaging` | `/v1/messaging/...` | `flyerbase-messaging:8080` | verified when present |
@@ -31,6 +31,9 @@ Envoy Gateway and applies them, and `hack/check-edge.sh` validates them in CI.
 | `deploy` | `/v1/sites/...`, with `hosting.deployApi` | `flyerbase-hosting:8081` | the service checks it: a [deploy token](hosting.md#deploying-from-ci) |
 | `flags` | `/v1/flags/...`, with `config.deployApi` | `flyerbase-config:8081` | the service checks it: a [deploy token](config.md#publishing-from-ci) |
 | `function-{name}` | `/functions/{name}`, `/functions/{name}/...`, served as `/...` | the Function's Knative Service | verified when present |
+
+The Data API's `/v1/collections`, `/v1/missing` and `GET /v1/transactions` have no route:
+only the Firestore endpoint asks for them, inside the environment.
 
 The last one is there for each [public Function](functions.md#public-functions). The
 Function controller makes it, with the function's own timeout and limits, from what
