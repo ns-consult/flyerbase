@@ -46,6 +46,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([docs/edge.md](docs/edge.md#your-own-domains)).
 - `timeout` of a `Function`: up to 10 minutes for an event or a request
   ([docs/functions.md](docs/functions.md#timeouts)).
+- Hooks, tokens and imported rules know which SAML or OIDC provider somebody came through,
+  and the attributes that you choose
+  ([docs/auth-api.md](docs/auth-api.md#which-provider-somebody-came-through)).
 
 ### Not there yet
 

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -40,6 +41,12 @@ type Claims struct {
 	// password (an email link too), phone, custom (MintToken), google.com, or the
 	// upstream's signInProvider. Refreshes keep it.
 	SignInProvider string `json:"sign_in_provider,omitempty"`
+
+	// SignInSubject and SignInAttributes are the rest of SignIn, which refreshes keep
+	// too. SignInAttributesLeftOut says that they were too long for a token.
+	SignInSubject           string                     `json:"sign_in_sub,omitempty"`
+	SignInAttributes        map[string]json.RawMessage `json:"sign_in_attributes,omitempty"`
+	SignInAttributesLeftOut bool                       `json:"sign_in_attributes_left_out,omitempty"`
 
 	// AuthTime is when the user last signed in (OpenID Connect auth_time).
 	// Refreshes keep it, so it says how fresh the sign-in is, not the
@@ -112,9 +119,12 @@ type refreshClaims struct {
 	// each ID token it mints. AuthTimeNS carries sub-second precision.
 	AuthTime   *jwt.NumericDate `json:"auth_time,omitempty"`
 	AuthTimeNS int64            `json:"auth_time_ns,omitempty"`
-	// SignInProvider is passed on like AuthTime. A refresh token from before it was
-	// kept has none.
-	SignInProvider string `json:"sign_in_provider,omitempty"`
+	// What Claims has of the sign-in is passed on like AuthTime. A refresh token from
+	// before it was kept has none.
+	SignInProvider          string                     `json:"sign_in_provider,omitempty"`
+	SignInSubject           string                     `json:"sign_in_sub,omitempty"`
+	SignInAttributes        map[string]json.RawMessage `json:"sign_in_attributes,omitempty"`
+	SignInAttributesLeftOut bool                       `json:"sign_in_attributes_left_out,omitempty"`
 }
 
 // The longest name and address that go into a token, in bytes. A longer one is in
@@ -183,11 +193,11 @@ func (is *Issuer) Mint(c Claims) (string, time.Time, error) {
 
 // MintRefresh signs a refresh token for a user who signs in now.
 func (is *Issuer) MintRefresh(uid string) (string, error) {
-	return is.mintRefresh(uid, is.now(), "")
+	return is.mintRefresh(uid, is.now(), SignIn{})
 }
 
-// mintRefresh signs a refresh token for a user who signed in at authTime by provider.
-func (is *Issuer) mintRefresh(uid string, authTime time.Time, provider string) (string, error) {
+// mintRefresh signs a refresh token for a user who signed in at authTime.
+func (is *Issuer) mintRefresh(uid string, authTime time.Time, in SignIn) (string, error) {
 	now := is.now().Truncate(time.Second)
 	s, err := is.Keys.Signer()
 	if err != nil {
@@ -197,7 +207,8 @@ func (is *Issuer) mintRefresh(uid string, authTime time.Time, provider string) (
 		Issuer: is.URL, Audience: jwt.Audience{is.refreshAudience()}, Subject: uid,
 		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(is.RefreshTTL)),
 		ID: event.NewID(),
-	}, Typ: "refresh", SignInProvider: provider}
+	}, Typ: "refresh", SignInProvider: in.Provider, SignInSubject: in.Subject,
+		SignInAttributes: in.Attributes, SignInAttributesLeftOut: in.leftOut}
 	if !authTime.IsZero() {
 		rc.AuthTime = jwt.NewNumericDate(authTime.Truncate(time.Second))
 		rc.AuthTimeNS = authTime.UnixNano()
@@ -231,15 +242,15 @@ func (is *Issuer) VerifyRefresh(raw string) (string, error) {
 }
 
 // verifyRefresh checks a refresh token and returns its user id, sign-in
-// time and sign-in provider. A refresh token from before auth_time was kept has a zero time,
+// time and the rest of the sign-in. A refresh token from before auth_time was kept has a zero time,
 // which reads as a sign-in long ago.
-func (is *Issuer) verifyRefresh(raw string) (uid string, authTime time.Time, provider string, err error) {
+func (is *Issuer) verifyRefresh(raw string) (uid string, authTime time.Time, in SignIn, err error) {
 	var c refreshClaims
 	if err := is.verify(raw, is.refreshAudience(), &c, &c.Claims); err != nil {
-		return "", time.Time{}, "", err
+		return "", time.Time{}, SignIn{}, err
 	}
 	if c.Typ != "refresh" || c.Subject == "" {
-		return "", time.Time{}, "", ErrInvalidToken
+		return "", time.Time{}, SignIn{}, ErrInvalidToken
 	}
 	var at time.Time
 	switch {
@@ -248,7 +259,7 @@ func (is *Issuer) verifyRefresh(raw string) (uid string, authTime time.Time, pro
 	case c.AuthTime != nil:
 		at = c.AuthTime.Time().UTC()
 	}
-	return c.Subject, at, c.SignInProvider, nil
+	return c.Subject, at, SignIn{c.SignInProvider, c.SignInSubject, c.SignInAttributes, c.SignInAttributesLeftOut}, nil
 }
 
 func (is *Issuer) verify(raw, aud string, out any, std *jwt.Claims) error {

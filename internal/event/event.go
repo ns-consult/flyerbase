@@ -57,6 +57,8 @@ const (
 	// AgentsUpdated: where a user's own agents are signed in changed, or one is still in
 	// use. It holds all of them.
 	AgentsUpdated = TypePrefix + "auth.v1.agentsUpdated"
+	// UserSignedIn: a user signed in, and through which provider. A user's newest are kept.
+	UserSignedIn = TypePrefix + "auth.v1.userSignedIn"
 	// IdentityLinked is the uniqueness record for one upstream identity.
 	IdentityLinked = TypePrefix + "auth.v1.identityLinked"
 
