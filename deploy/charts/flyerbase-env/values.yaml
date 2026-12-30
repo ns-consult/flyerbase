@@ -265,6 +265,10 @@ hosting:
   # edge.apiHost: `flyerbase hosting -url` deploys through it with the tokens
   # that auth.config's deployers get (docs/hosting.md#deploying-from-ci).
   deployApi: false
+  # Where the files of a site are: s3, or nats for an object store in the
+  # environment's NATS account, which needs no bucket. It suits small sites:
+  # they count for the event log's size. Deploy with deployApi then.
+  store: s3
   # Empty means storage.bucket.
   bucket: ""
   # Each empty field falls back to storage.s3.

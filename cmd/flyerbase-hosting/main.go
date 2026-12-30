@@ -47,6 +47,7 @@ func run() error {
 	previewDomain := flag.String("preview-domain", "", "also serve {site}--{channel}.{domain}")
 	functionURL := flag.String("function-url", "", "URL of a Function for rewrites, with {name}, e.g. http://{name}.fb-demo-dev.svc.cluster.local")
 	cacheBytes := flag.Int64("cache-bytes", 256<<20, "in-memory file cache size")
+	store := flag.String("store", "s3", "where release files are: s3, or nats for an object store in the environment's NATS account")
 	s3Endpoint := flag.String("s3-endpoint", "http://seaweedfs-s3:8333", "S3-compatible endpoint")
 	s3Bucket := flag.String("s3-bucket", "", "physical bucket (default fb-{project}-{env})")
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
@@ -76,7 +77,10 @@ func run() error {
 		*s3Bucket = fmt.Sprintf("fb-%s-%s", *project, *env)
 	}
 	key, secret := os.Getenv("S3_ACCESS_KEY_ID"), os.Getenv("S3_SECRET_ACCESS_KEY")
-	if key == "" || secret == "" {
+	if *store != "s3" && *store != "nats" {
+		return fmt.Errorf("-store is s3 or nats, not %q", *store)
+	}
+	if *store == "s3" && (key == "" || secret == "") {
 		return errors.New("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set")
 	}
 
@@ -100,8 +104,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	blobs := storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: *s3Bucket,
+	var blobs hosting.Blobs = storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: *s3Bucket,
 		AccessKey: key, SecretKey: secret})
+	if *store == "nats" {
+		if blobs, err = hosting.NewNATSBlobs(ctx, js, *project, *env, *replicas); err != nil {
+			return fmt.Errorf("hosting store: %w", err)
+		}
+	}
 	he := hosting.Env{JS: js, Blobs: blobs, Project: *project, Env: *env, Replicas: *replicas}
 	if err := he.Ensure(ctx); err != nil {
 		return fmt.Errorf("hosting stream: %w", err)

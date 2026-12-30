@@ -180,10 +180,11 @@ func onlyNew(ctx context.Context) context.Context { return context.WithValue(ctx
 // an object already.
 func OnlyNew(ctx context.Context) context.Context { return onlyNew(ctx) }
 
-func isOnlyNew(ctx context.Context) bool { v, _ := ctx.Value(onlyNewKey{}).(bool); return v }
+// IsOnlyNew says whether OnlyNew made the context.
+func IsOnlyNew(ctx context.Context) bool { v, _ := ctx.Value(onlyNewKey{}).(bool); return v }
 
 func ifNoneMatch(ctx context.Context) *string {
-	if isOnlyNew(ctx) {
+	if IsOnlyNew(ctx) {
 		return aws.String("*")
 	}
 	return nil
@@ -197,7 +198,7 @@ func refusedAsTaken(err error) bool {
 // ours settles a write that the store refused: it may be the one that it took before,
 // when its answer got lost.
 func (s *S3) ours(ctx context.Context, key, generation string, err error) error {
-	if !isOnlyNew(ctx) || !refusedAsTaken(err) {
+	if !IsOnlyNew(ctx) || !refusedAsTaken(err) {
 		return err
 	}
 	info, serr := s.Stat(ctx, key)

@@ -60,9 +60,7 @@ type Server struct {
 	// Domain is the wildcard host's: environments are at
 	// {label}.{Domain}.
 	Domain string
-	// DefaultEnv is the environment that has its project's name as its label.
-	DefaultEnv string
-	Limits     Limits
+	Limits Limits
 	// Touch is how often an environment in use is marked as such. It must be
 	// well under the shortest SleepAfter.
 	Touch time.Duration
@@ -86,22 +84,25 @@ type app struct {
 	touched time.Time
 }
 
+// DefaultEnv is the environment that has its project's name as its label.
+const DefaultEnv = "prod"
+
 // Label is the first part of an environment's host name: the project's name
 // for the default environment, else {project}--{environment}. No two
 // environments share one.
-func Label(project, env, defaultEnv string) string {
-	if env == defaultEnv && !strings.Contains(project, "--") {
+func Label(project, env string) string {
+	if env == DefaultEnv && !strings.Contains(project, "--") {
 		return project
 	}
 	return project + "--" + env
 }
 
 // split is the other way round.
-func split(label, defaultEnv string) (project, env string) {
+func split(label string) (project, env string) {
 	if i := strings.LastIndex(label, "--"); i >= 0 {
 		return label[:i], label[i+2:]
 	}
-	return label, defaultEnv
+	return label, DefaultEnv
 }
 
 // service is where a path goes inside an environment, and the path there: as in
@@ -270,7 +271,7 @@ func (s *Server) find(r *http.Request) *v1alpha1.Environment {
 	if !ok || label == "" || strings.Contains(label, ".") {
 		return nil
 	}
-	project, name := split(label, s.DefaultEnv)
+	project, name := split(label)
 	var env v1alpha1.Environment
 	if err := s.Client.Get(r.Context(), client.ObjectKey{Name: project + "-" + name}, &env); err != nil {
 		if client.IgnoreNotFound(err) != nil {
@@ -279,7 +280,7 @@ func (s *Server) find(r *http.Request) *v1alpha1.Environment {
 		return nil
 	}
 	// a-b/c and a/b-c have the same object name, and one label each.
-	if env.Spec.Project != project || env.Spec.Environment != name || Label(project, name, s.DefaultEnv) != label || !env.DeletionTimestamp.IsZero() {
+	if env.Spec.Project != project || env.Spec.Environment != name || Label(project, name) != label || !env.DeletionTimestamp.IsZero() {
 		return nil
 	}
 	return &env
