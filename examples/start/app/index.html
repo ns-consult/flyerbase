@@ -6,13 +6,20 @@
 <link rel="stylesheet" href="style.css">
 <header>
   <h1 id="name"></h1>
-  <p>You are <strong id="me"></strong> <span id="live" role="status">connecting</span></p>
 </header>
+<form id="signin" hidden>
+  <input name="email" type="email" required autocomplete="email" placeholder="you@example.com" aria-label="Your email address">
+  <button>Send me a sign-in link</button>
+  <p id="sent" role="status"></p>
+</form>
+<div id="app">
+<p>You are <strong id="me"></strong> <span id="live" role="status">connecting</span> <button id="signout" class="quiet" hidden>Sign out</button></p>
 <form id="add">
   <input name="title" required maxlength="200" autocomplete="off" aria-label="New item">
   <button>Add</button>
 </form>
-<p id="error" role="alert"></p>
 <main id="board"></main>
+</div>
+<p id="error" role="alert"></p>
 <script type="module" src="app.js"></script>
 </html>
