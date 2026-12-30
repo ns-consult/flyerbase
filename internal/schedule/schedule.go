@@ -92,6 +92,8 @@ type Env struct {
 	JS           jetstream.JetStream
 	Project, Env string
 	Replicas     int
+	// Operator starts a schedule by hand (Run), for the event that does it.
+	Operator string
 }
 
 func (e Env) prefix() string {
@@ -224,7 +226,7 @@ func Stamp(h nats.Header, raw []byte, seq uint64, at time.Time) []byte {
 	if err := json.Unmarshal(raw, &def); err != nil {
 		return raw
 	}
-	out, err := restamp(raw, def.ID+"-"+strconv.FormatUint(seq, 10), at)
+	out, err := restamp(raw, def.ID+"-"+strconv.FormatUint(seq, 10), at, "")
 	if err != nil {
 		return raw
 	}
@@ -232,8 +234,8 @@ func Stamp(h nats.Header, raw []byte, seq uint64, at time.Time) []byte {
 }
 
 // restamp makes an event of a definition's body: with its own id and time,
-// and at the start of its own chain.
-func restamp(def []byte, id string, at time.Time) ([]byte, error) {
+// and at the start of its own chain. operator started it by hand, if anybody did.
+func restamp(def []byte, id string, at time.Time, operator string) ([]byte, error) {
 	var ev map[string]json.RawMessage
 	if err := json.Unmarshal(def, &ev); err != nil {
 		return nil, err
@@ -241,5 +243,8 @@ func restamp(def []byte, id string, at time.Time) ([]byte, error) {
 	ev["id"], _ = json.Marshal(id)
 	ev["correlationid"] = ev["id"]
 	ev["time"], _ = json.Marshal(at.UTC().Format(time.RFC3339Nano))
+	if operator != "" {
+		ev["operator"], _ = json.Marshal(operator)
+	}
 	return json.Marshal(ev)
 }

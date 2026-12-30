@@ -50,9 +50,9 @@ func peopleCmd(dir *auth.Directory, command, who string, roles []string, stdout 
 	case "show":
 		u, err = dir.Find(ctx, who)
 	case "roles":
-		u, changed, err = dir.ReplaceRoles(ctx, who, roles, usersOrigin)
+		u, changed, err = dir.ReplaceRoles(ctx, who, roles, usersOrigin())
 	default:
-		u, changed, err = dir.Block(ctx, who, command == "disable", usersOrigin)
+		u, changed, err = dir.Block(ctx, who, command == "disable", usersOrigin())
 	}
 	var several *auth.SeveralError
 	switch {

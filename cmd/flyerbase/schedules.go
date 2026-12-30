@@ -66,7 +66,7 @@ func schedulesCmd(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	e := schedule.Env{JS: js, Project: *project, Env: *env}
+	e := schedule.Env{JS: js, Project: *project, Env: *env, Operator: operatorName()}
 	if list {
 		err = listSchedules(ctx, e, stdout)
 	} else {

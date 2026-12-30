@@ -172,7 +172,7 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 		az = &rules.Client{BaseURL: *rulesURL}
 	}
 	api := &storage.API{Blobs: blobs, Rules: az, JS: js, Project: *project, Env: *env,
-		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", *project, *env)}
+		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", *project, *env), Operator: operatorName()}
 	if !*dryRun {
 		if err := api.Ensure(ctx, *replicas); err != nil {
 			return fmt.Errorf("storage stream: %w", err)

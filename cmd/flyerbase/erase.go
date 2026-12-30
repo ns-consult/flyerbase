@@ -40,7 +40,7 @@ func eraseCmd(args []string, stdout io.Writer) error {
 	project := fs.String("project", "demo", "project")
 	env := fs.String("env", "dev", "environment")
 	replicas := fs.Int("replicas", 1, "ledger stream replicas, if this creates the stream")
-	by := fs.String("by", envOr("USER", "operator"), "who asked, recorded in the ledger")
+	by := fs.String("by", envOr("FLYERBASE_OPERATOR", envOr("USER", "operator")), "who asked, recorded in the ledger")
 	wait := fs.Duration("wait", 0, "with paths, wait this long for the request to complete")
 	var pos []string
 	for {

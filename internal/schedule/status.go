@@ -169,7 +169,7 @@ func (e Env) Run(ctx context.Context, name string) (string, error) {
 		return "", err
 	}
 	id := "schedule-" + name + "-run-" + event.NewID()
-	body, err := restamp(def.Data, id, time.Now())
+	body, err := restamp(def.Data, id, time.Now(), e.Operator)
 	if err != nil {
 		return "", fmt.Errorf("schedule %s: %w", name, err)
 	}
