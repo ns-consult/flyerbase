@@ -446,10 +446,10 @@ type afterKey struct{}
 // withAfter carries the finished state of a batch's documents, by path
 // (nil: deleted), to the rules of each of its writes. types are their
 // type maps (ADR-0016).
-func withAfter(ctx context.Context, after map[string]map[string]any, types map[string]map[string]string) context.Context {
+func withAfter(ctx context.Context, after map[string]map[string]any, types ...map[string]map[string]string) context.Context {
 	ctx = context.WithValue(ctx, afterKey{}, after)
-	if types != nil {
-		ctx = context.WithValue(ctx, afterTypesKey{}, types)
+	if len(types) > 0 && types[0] != nil {
+		ctx = context.WithValue(ctx, afterTypesKey{}, types[0])
 	}
 	return ctx
 }

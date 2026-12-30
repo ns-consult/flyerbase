@@ -260,7 +260,7 @@ func TestNextDocDataAPIBatchesAndQueries(t *testing.T) {
 	if _, err := api.decideFirestore(ctx, agent, "get", "join_docs/j1", baseDocs["join_docs/j1"], nil, nil); !errors.Is(err, ErrDenied) {
 		t.Errorf("delegated agent with own team claim on join_docs: err = %v, want ErrDenied", err)
 	}
-	afterCtx := withAfter(ctx, map[string]map[string]any{"orgs/" + oOpen: {"ready": true}}, nil)
+	afterCtx := withAfter(ctx, map[string]map[string]any{"orgs/" + oOpen: {"ready": true}})
 	if _, err := api.decideFirestore(afterCtx, agent, "create", "batch_create/i1", nil, map[string]any{"v": 1}, nil); !errors.Is(err, ErrDenied) {
 		t.Errorf("delegated agent with own org claim on batch_create: err = %v, want ErrDenied", err)
 	}
