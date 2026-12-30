@@ -1228,8 +1228,13 @@ func TestFractionsComparisons(t *testing.T) {
 					}
 				}
 			}
-			// Non-number and missing fail closed.
-			for _, bad := range []string{`{"mode":"lr","x":"5"}`, `{"mode":"lr","x":true}`, `{"mode":"lr"}`} {
+			// Non-number and missing fail closed. Only != of a value of another kind isn't
+			// asked: Firestore says yes to "5" != 5, and an import may refuse it or do the same.
+			bads := []string{`{"mode":"lr"}`}
+			if op.op != "!=" {
+				bads = append(bads, `{"mode":"lr","x":"5"}`, `{"mode":"lr","x":true}`)
+			}
+			for _, bad := range bads {
 				bid := h.nextID("b")
 				h.seedStore(coll+"/"+bid, bad, nil)
 				if st, _ := h.doRaw("", http.MethodGet, "/v1/documents/"+coll+"/"+bid, ""); st == http.StatusOK {
