@@ -316,7 +316,7 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 			if l == nil {
 				continue // missing: rules touching it fail closed
 			}
-			if err := add(uid, l.Attrs, l.Parents); err != nil {
+			if err := add(uid, fitted(rs.Schema.Entities[uid.Type].Shape, l.Attrs), l.Parents); err != nil {
 				return nil, err
 			}
 		}
