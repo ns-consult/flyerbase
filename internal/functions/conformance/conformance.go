@@ -7,10 +7,10 @@ package conformance
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +44,10 @@ type Kit struct {
 	Client *http.Client
 	// Event is the trigger the checks send; Trigger builds the default.
 	Event *event.Event
+	// Ledger is where the function posts to. With it, Run runs OutsideChecks too.
+	Ledger *Ledger
+
+	raw []byte // Event as ReadEvent found it
 }
 
 // Trigger is the event the checks send by default: a document created by a
@@ -122,7 +126,7 @@ var Checks = []Check{
 		}},
 }
 
-// Run runs every check against the function and returns their results.
+// Run runs every check, with a Ledger also those of OutsideChecks, against the function and returns their results.
 func (k *Kit) Run(ctx context.Context) ([]Result, error) {
 	if k.Client == nil {
 		k.Client = &http.Client{Timeout: 30 * time.Second}
@@ -134,8 +138,12 @@ func (k *Kit) Run(ctx context.Context) ([]Result, error) {
 		}
 		k.Event = e
 	}
-	out := make([]Result, 0, len(Checks))
-	for _, c := range Checks {
+	checks := Checks
+	if k.Ledger != nil {
+		checks = slices.Concat(Checks, OutsideChecks)
+	}
+	out := make([]Result, 0, len(checks))
+	for _, c := range checks {
 		r := Result{Name: c.Name, OK: true}
 		if err := c.Run(ctx, k); err != nil {
 			r.OK, r.Detail = false, err.Error()
@@ -168,11 +176,7 @@ func trim(b []byte) string {
 // send posts e in binary mode with the dispatcher's own request builder.
 // body, when set, replaces the data.
 func (k *Kit) send(ctx context.Context, e *event.Event, extra map[string]string, body ...[]byte) (response, error) {
-	raw, err := json.Marshal(e)
-	if err != nil {
-		return response{}, err
-	}
-	req, err := dispatch.BinaryRequest(ctx, k.URL, raw)
+	req, err := k.request(ctx, e)
 	if err != nil {
 		return response{}, err
 	}
