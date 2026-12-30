@@ -4,7 +4,9 @@
 // app's own firebase-functions makes the snapshots out of it, so their values
 // are of the classes that the app imports.
 
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import { join } from "node:path";
 import { decodeData, Timestamp, type Data } from "@flyerbase/web";
 import { documentEventData, type EventDocument } from "./firestore-event.js";
 import { RefPath } from "./firestore.js";
@@ -12,7 +14,9 @@ import { normTime } from "./mirror.js";
 
 const documentEvent = "dev.flyerbase.document.v1.";
 const scheduleFired = "dev.flyerbase.schedule.v1.fired";
+const objectEvent = "dev.flyerbase.object.v1.";
 const firestoreEvent = "google.cloud.firestore.document.v1.";
+const storageEvent = "google.cloud.storage.object.v1.";
 
 /** The kinds of document functions, and the Flyerbase events that each takes. An erasure is a delete to every consumer (ADR-0014). */
 const documentKinds: Record<string, { name: string; takes: string[] }> = {
@@ -21,6 +25,12 @@ const documentKinds: Record<string, { name: string; takes: string[] }> = {
   deleted: { name: "onDocumentDeleted", takes: ["deleted", "erased"] },
   written: { name: "onDocumentWritten", takes: ["created", "updated", "deleted", "erased"] },
 };
+
+/** The kinds of file functions. Flyerbase's events have the same names as Firebase's. */
+const objectKinds: Record<string, string> = { finalized: "onObjectFinalized", deleted: "onObjectDeleted" };
+
+/** Those that Flyerbase has no events for. */
+const noObjectKinds: Record<string, string> = { archived: "onObjectArchived", metadataUpdated: "onObjectMetadataUpdated" };
 
 /** An event that the function isn't for, or that can't be read. Delivering it again can't help. */
 class BadEvent extends Error {}
@@ -62,10 +72,15 @@ export function runnable(name: string, exported: unknown, decodes = false): Runn
     const type = endpoint.eventTrigger?.eventType ?? "";
     const kind = type.startsWith(firestoreEvent) ? type.slice(firestoreEvent.length) : "";
     if (Object.hasOwn(documentKinds, kind)) return onDocument(fn, kind, decodes);
+    const change = type.startsWith(storageEvent) ? type.slice(storageEvent.length) : "";
+    if (Object.hasOwn(objectKinds, change)) return onObject(fn, change);
+    if (Object.hasOwn(noObjectKinds, change)) {
+      throw new Error(`${name} is made with ${noObjectKinds[change]}, which is not supported: Flyerbase has no such event, only those for ${Object.values(objectKinds).join(" and ")}`);
+    }
   }
   throw new Error(
     `${name} is ${describe(exported)}, which is not supported: it has to be made with ` +
-      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with onSchedule of firebase-functions/v2/scheduler, or with onCall of firebase-functions/v2/https`,
+      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with ${Object.values(objectKinds).join(" or ")} of firebase-functions/v2/storage, with onSchedule of firebase-functions/v2/scheduler, or with onCall of firebase-functions/v2/https`,
   );
 }
 
@@ -178,6 +193,79 @@ function typed(data: Data, types: Data): Data {
     }
   }
   return out;
+}
+
+/**
+ * What FIREBASE_CONFIG has to be while the app is loaded, if not what it is.
+ * A file function that names no bucket throws while it is made if
+ * firebase-functions finds no default one, though none is ever compared.
+ */
+export function configWithBucket(env: NodeJS.ProcessEnv): string | undefined {
+  let config: Record<string, unknown> = {};
+  let given = env.FIREBASE_CONFIG;
+  if (given) {
+    try {
+      if (!given.startsWith("{")) given = readFileSync(join(env.PWD ?? "", given), "utf8"); // as firebase-functions does
+      config = JSON.parse(given) as Record<string, unknown>;
+    } catch {
+      return undefined; // firebase-functions says what is wrong with it
+    }
+  } else if (env.GCLOUD_PROJECT) {
+    return undefined; // it takes the project's then
+  }
+  return config.storageBucket ? undefined : JSON.stringify({ ...config, storageBucket: "no-default-bucket" });
+}
+
+/** A file function, which gets the files that the trigger of its Function names, whatever bucket is in its options. */
+function onObject(fn: AnyFunction, kind: string): Runnable {
+  const name = objectKinds[kind];
+  return {
+    what: name,
+    prepare(e) {
+      if (e.type !== objectEvent + kind) throw new BadEvent(`${name} doesn't take an event of type ${e.type}`);
+      const event = toStorageEvent(e, kind);
+      return async () => void (await fn(event));
+    },
+  };
+}
+
+/** The event that Firebase sends for a file. What Flyerbase doesn't know of the file is left out. */
+function toStorageEvent(e: CloudEvent, kind: string): Record<string, unknown> {
+  const text = (key: string): string | undefined => {
+    const v = e.data[key];
+    if (v !== undefined && v !== null && typeof v !== "string") throw new BadEvent(`the event's ${key} is not a text`);
+    return v || undefined;
+  };
+  const [bucket, name] = [text("bucket"), text("name")];
+  if (!bucket || !name) throw new BadEvent(`the event's data has no ${bucket ? "name" : "bucket"}`);
+  // A header loses the spaces at its end.
+  const spaces = /[ \t]+$/;
+  if (e.subject.replace(spaces, "") !== `buckets/${bucket}/objects/${name}`.replace(spaces, "")) {
+    throw new BadEvent(`the subject ${JSON.stringify(e.subject)} is not that of the file ${name} in the bucket ${bucket}: buckets/{bucket}/objects/{name}`);
+  }
+  const { size } = e.data;
+  if (typeof size !== "number" || size < 0) throw new BadEvent("the event's size is not a number of bytes");
+  const [contentType, md5Hash, generation] = [text("contentType"), text("md5Hash"), text("generation")];
+  return {
+    specversion: "1.0",
+    id: e.id,
+    source: `//storage.googleapis.com/projects/_/buckets/${bucket}`,
+    type: storageEvent + kind,
+    subject: `objects/${name}`,
+    time: e.time,
+    ...(e.traceparent && { traceparent: e.traceparent }),
+    datacontenttype: "application/json",
+    bucket,
+    data: {
+      bucket,
+      name,
+      size,
+      ...(contentType && { contentType }),
+      ...(md5Hash && { md5Hash }),
+      ...(generation && { generation }),
+      timeCreated: text("timeCreated") ?? e.time,
+    },
+  };
 }
 
 /** Cloud Scheduler calls a schedule function by HTTP, and so does this. */
