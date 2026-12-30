@@ -33,6 +33,7 @@ child of the write.
 | Metric | Meaning |
 |---|---|
 | `flyerbase_projection_applied_sequence` | Highest log sequence applied, per stream and generation |
+| `flyerbase_projection_index` | 1 for each declared composite index of the live generation, with its `state` ([data API](data-api.md#queries)) |
 | `flyerbase_projection_lag_seconds` | Time from an event's creation to being readable in the projection |
 | `flyerbase_commitlog_stream_size_bytes`, `flyerbase_commitlog_stream_messages` | Size of each commit log stream |
 | `flyerbase_jetstream_storage_used_bytes`, `flyerbase_jetstream_storage_limit_bytes` | JetStream file storage in use and available ([compaction](archive.md#compaction)) |

@@ -113,7 +113,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			shard   int NOT NULL,
 			applied bigint NOT NULL DEFAULT 0,
 			PRIMARY KEY (gen, shard)
-		);`+singleTable); err != nil {
+		);`+singleTable+indexTables); err != nil {
 		return err
 	}
 	if _, err := s.Pool.Exec(ctx, query.SQLFunctions); err != nil {
@@ -305,24 +305,20 @@ func (s *Store) createGeneration(ctx context.Context, gen int, state string, sta
 // EnsureIndexes creates the automatic GIN index and the declared composite
 // indexes on a generation. On the live generation pass concurrently, so
 // writes from the materializer are not blocked while an index builds.
-// Declared indexes are only ever added here; dropping one is a new
-// generation. The one exception is composite indexes in an older layout
-// (query.LegacyIndexPrefixes): they are dropped once their replacements
-// exist, since every write maintains them.
+// Declared indexes are only ever added here, except that composite indexes in
+// an older layout (query.LegacyIndexPrefixes) are dropped once their
+// replacements exist, since every write maintains them. The Supervisor keeps
+// to what DeclareIndexes says instead (indexes.go).
 func (s *Store) EnsureIndexes(ctx context.Context, gen int, ixs []query.Index, concurrently bool) error {
 	t := Table(gen)
+	stmts, err := s.layout(ctx, t, concurrently)
+	if err != nil {
+		return err
+	}
 	conc := ""
 	if concurrently {
 		conc = "CONCURRENTLY "
 	}
-	if _, err := s.Pool.Exec(ctx, addGroupColumn(t)); err != nil {
-		return fmt.Errorf("%s: %w", t, err)
-	}
-	stmts := []string{
-		fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_data ON %s USING gin (data jsonb_path_ops) WHERE NOT deleted`, conc, t, t),
-		fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_group ON %s %s`, conc, t, t, groupIndexCols),
-	}
-	stmts = append(stmts, placeIndexes(t, conc)...)
 	for _, ix := range ixs {
 		ddl, err := query.IndexDDL(t, ix, concurrently)
 		if err != nil {
@@ -348,6 +344,35 @@ func (s *Store) EnsureIndexes(ctx context.Context, gen int, ixs []query.Index, c
 			stmts = append(stmts, fmt.Sprintf(`DROP INDEX %sIF EXISTS %s_%s`, conc, t, name))
 		}
 	}
+	return s.execAll(ctx, stmts)
+}
+
+// EnsureLayout is EnsureIndexes without the composite indexes.
+func (s *Store) EnsureLayout(ctx context.Context, gen int) error {
+	stmts, err := s.layout(ctx, Table(gen), true)
+	if err != nil {
+		return err
+	}
+	return s.execAll(ctx, stmts)
+}
+
+// layout adds the group column to a generation that lacks it, and returns what makes the
+// indexes that every generation has.
+func (s *Store) layout(ctx context.Context, t string, concurrently bool) ([]string, error) {
+	conc := ""
+	if concurrently {
+		conc = "CONCURRENTLY "
+	}
+	if _, err := s.Pool.Exec(ctx, addGroupColumn(t)); err != nil {
+		return nil, fmt.Errorf("%s: %w", t, err)
+	}
+	return append([]string{
+		fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_data ON %s USING gin (data jsonb_path_ops) WHERE NOT deleted`, conc, t, t),
+		fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_group ON %s %s`, conc, t, t, groupIndexCols),
+	}, placeIndexes(t, conc)...), nil
+}
+
+func (s *Store) execAll(ctx context.Context, stmts []string) error {
 	for _, st := range stmts {
 		if _, err := s.Pool.Exec(ctx, st); err != nil {
 			return fmt.Errorf("%s: %w", st, err)

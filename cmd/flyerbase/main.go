@@ -28,7 +28,7 @@ const usage = `usage: flyerbase <command>
   users       look people up, block them, set their roles, import them from Firebase, back them up (flyerbase users -h)
   providers   keep one SAML or OIDC provider per customer in a Keycloak realm (flyerbase providers -h)
   desk        sign your own agent in to a shared problems desk, and work its tasks (flyerbase desk -h)
-  indexes     check which queries the declared composite indexes don't serve (flyerbase indexes -h)
+  indexes     check queries against the declared composite indexes, and see or wait for their state (flyerbase indexes -h)
   bench       measure a database's writes and transactions over the Data API (flyerbase bench writes -h)
   storage     list, save, upload and delete files; register copied ones (flyerbase storage -h)
   messages    send a push message, and see which devices got it (flyerbase messages -h)

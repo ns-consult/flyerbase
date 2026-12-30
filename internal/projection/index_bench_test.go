@@ -133,3 +133,84 @@ func BenchmarkWriteSingleFieldIndexes(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkWriteCompositesOnOneGroup measures what composite indexes on the collection
+// group itself cost a write: a batch of 100 documents, half new and half updates. Every
+// document has all 40 fields, so every write is in every index.
+//
+//	FLYERBASE_TEST_PG=... go test -run x -bench CompositesOnOneGroup ./internal/projection
+func BenchmarkWriteCompositesOnOneGroup(b *testing.B) {
+	const fields = 40
+	for _, count := range []int{0, 100, 200, 400} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			ctx := context.Background()
+			st := &Store{Pool: testenv.Postgres(b)}
+			if err := st.Migrate(ctx); err != nil {
+				b.Fatal(err)
+			}
+			if err := st.EnsureIndexes(ctx, 1, benchComposites(count, fields), false); err != nil {
+				b.Fatal(err)
+			}
+			times, types := make([]time.Time, 100), make([]*string, 100)
+			b.ResetTimer()
+			for n := range b.N {
+				b.StopTimer()
+				var ps, cs, ds []string
+				var seqs []int64
+				for i := range 100 {
+					id := n*50 + i // half of each batch overwrites the previous one
+					ps, cs = append(ps, fmt.Sprintf("g/d%d", id)), append(cs, "g")
+					ds, seqs = append(ds, benchDoc(id, n, fields)), append(seqs, int64(n*100+i+1))
+				}
+				b.StartTimer()
+				if _, err := st.Pool.Exec(ctx, upsertSQL(1), ps, cs, ds, seqs, make([]bool, 100), times, times, types); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// benchComposites are count different indexes of one filter and one order.
+func benchComposites(count, fields int) (out []query.Index) {
+	for i := range fields {
+		for j := range fields {
+			if i != j && len(out) < count {
+				out = append(out, composite("g", fmt.Sprintf("f%d", i), fmt.Sprintf("f%d", j)))
+			}
+		}
+	}
+	return out
+}
+
+func benchDoc(id, version, fields int) string {
+	var s strings.Builder
+	for f := range fields {
+		fmt.Fprintf(&s, `,"f%d":%d`, f, (id*7919+version*31+f*104729)%100_003)
+	}
+	return "{" + s.String()[1:] + "}"
+}
+
+// BenchmarkBuildComposites measures the build of declared indexes on a collection group
+// of a million documents.
+//
+//	FLYERBASE_TEST_PG=... go test -run x -bench BuildComposites -benchtime 1x ./internal/projection
+func BenchmarkBuildComposites(b *testing.B) {
+	ctx := context.Background()
+	st := &Store{Pool: testenv.Postgres(b)}
+	if err := st.Migrate(ctx); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO `+Table(1)+` (path, collection, data, seq)
+		SELECT 'g/d' || i, 'g', jsonb_build_object('f0', i::bigint * 7919 % 100003, 'f1', i % 1000, 'f2', 'text ' || i, 'f3', i), i FROM generate_series(1, 1000000) i`); err != nil {
+		b.Fatal(err)
+	}
+	ixs := benchComposites(4, 4)
+	b.ResetTimer()
+	for range b.N {
+		if err := st.EnsureIndexes(ctx, 1, ixs, true); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(b.Elapsed().Seconds()/float64(b.N*len(ixs)), "s/index")
+}

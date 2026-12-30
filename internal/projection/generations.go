@@ -92,6 +92,9 @@ func (s *Store) DropGeneration(ctx context.Context, gen int) error {
 		if _, err := tx.Exec(ctx, `DROP TABLE IF EXISTS `+Table(gen)); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM projection_index_errors WHERE gen = $1`, gen); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `DELETE FROM projection_generations WHERE gen = $1`, gen)
 		return err
 	})

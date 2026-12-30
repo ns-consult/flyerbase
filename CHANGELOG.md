@@ -57,6 +57,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([docs/auth-api.md](docs/auth-api.md#which-provider-somebody-came-through)).
 - `flyerbase providers` keeps one SAML or OIDC provider per customer in a Keycloak realm
   as a file says ([docs/auth-api.md](docs/auth-api.md#a-provider-for-each-customer)).
+- `flyerbase indexes list` and `wait` show whether each composite index is ready, so that
+  a pipeline can wait for it, and a changed index file takes effect without a restart. What is taken out of the file is
+  dropped from the database
+  ([docs/data-api.md](docs/data-api.md#queries)).
 
 ### Fixed
 

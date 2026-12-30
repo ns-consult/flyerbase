@@ -296,6 +296,11 @@ func (c *projectionCLI) switchTo(ctx context.Context, g int, force bool) error {
 		if !cmp.Equal() {
 			return fmt.Errorf("generation %d differs from live generation %d; not switching (use -force to switch anyway)", g, live)
 		}
+		wctx, cancel := context.WithTimeout(ctx, c.wait)
+		defer cancel()
+		if err := c.store.WaitForIndexes(wctx, g, nil, nil); err != nil {
+			return fmt.Errorf("generation %d: %w; not switching (use -force to switch anyway)", g, err)
+		}
 	}
 	if err := c.store.Switch(ctx, g); err != nil {
 		return err
