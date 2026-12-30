@@ -19,6 +19,8 @@ type Introspection struct {
 	Scope      string `json:"scope,omitempty"`
 	IssuedAt   int64  `json:"iat,omitempty"`
 	Expiry     int64  `json:"exp,omitempty"`
+	// MintedBy is the workload that asked for a user's token (MintToken).
+	MintedBy string `json:"minted_by,omitempty"`
 	// AuthTime is when the user signed in, or the one that an agent acts for.
 	AuthTime int64 `json:"auth_time,omitempty"`
 }
@@ -60,7 +62,7 @@ func (s *Service) Introspect(ctx context.Context, token string) (*Introspection,
 			return &Introspection{}, nil
 		}
 	}
-	out := &Introspection{Active: true, Issuer: c.Issuer, Subject: c.Subject, Kind: c.Kind, OnBehalfOf: c.OnBehalfOf, Scope: c.Scope}
+	out := &Introspection{Active: true, Issuer: c.Issuer, Subject: c.Subject, Kind: c.Kind, OnBehalfOf: c.OnBehalfOf, Scope: c.Scope, MintedBy: c.MintedBy}
 	if c.IssuedAt != nil {
 		out.IssuedAt = c.IssuedAt.Time().Unix()
 	}

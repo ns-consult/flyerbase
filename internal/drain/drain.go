@@ -92,6 +92,7 @@ func ServeListener(ctx context.Context, srv *http.Server, l net.Listener, grace 
 func serve(ctx context.Context, srv *http.Server, l net.Listener, linger, grace time.Duration, beside ...func()) error {
 	var leaving atomic.Bool
 	srv.Handler = sendAway(srv.Handler, &leaving)
+	unused := trackUnused(srv)
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(l) }()
 	var running sync.WaitGroup
@@ -119,10 +120,63 @@ func serve(ctx context.Context, srv *http.Server, l net.Listener, linger, grace 
 	<-lingered
 	// srv.Serve returns as soon as Shutdown is called, and the requests in
 	// flight are answered only when Shutdown returns.
+	stopClosing := unused.close()
+	defer stopClosing()
 	if err := srv.Shutdown(late); err != nil {
 		errs = append(errs, fmt.Errorf("requests were still in flight %s after the program was told to stop: %w", linger+grace, err))
 	}
 	return errors.Join(errs...)
+}
+
+// unusedConns are the connections of a server on which no request has come
+// yet. Clients open some that they never use. http.Server's Shutdown waits
+// more than 5 seconds for each, though a request that comes on one meanwhile
+// isn't answered.
+type unusedConns struct {
+	mu    sync.Mutex
+	conns map[net.Conn]struct{}
+}
+
+func trackUnused(srv *http.Server) *unusedConns {
+	u := &unusedConns{conns: map[net.Conn]struct{}{}}
+	then := srv.ConnState
+	srv.ConnState = func(c net.Conn, st http.ConnState) {
+		u.mu.Lock()
+		if st == http.StateNew {
+			u.conns[c] = struct{}{}
+		} else {
+			delete(u.conns, c)
+		}
+		u.mu.Unlock()
+		if then != nil {
+			then(c, st)
+		}
+	}
+	return u
+}
+
+// close closes them, those that a listener has just taken too, until stop is
+// called.
+func (u *unusedConns) close() (stop func()) {
+	ctx, stop := context.WithCancel(context.Background())
+	go func() {
+		t := time.NewTicker(50 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C: // Shutdown has begun by now
+			case <-ctx.Done():
+				return
+			}
+			u.mu.Lock()
+			for c := range u.conns {
+				_ = c.Close()
+			}
+			clear(u.conns)
+			u.mu.Unlock()
+		}
+	}()
+	return stop
 }
 
 // ServeAll is Serve for several servers. When one of them can't listen, the

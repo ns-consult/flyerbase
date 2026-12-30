@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ns-consult/flyerbase/internal/event"
 )
 
 // Flip is one request the two rulesets decide differently.
@@ -134,10 +136,10 @@ func ReadRequests(r io.Reader) ([]Request, error) {
 			raw = probe.Data
 		}
 		var req Request
-		if err := json.Unmarshal(raw, &req); err != nil {
+		if err := event.Unmarshal(raw, &req); err != nil {
 			return nil, fmt.Errorf("line %d: %w", n, err)
 		}
-		out = append(out, req)
+		out = append(out, req.restoreDoubles())
 	}
 	return out, sc.Err()
 }

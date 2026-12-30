@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +27,10 @@ type Op struct {
 	// Old is the stored document, nil when it does not exist. Next is the
 	// proposed document on a create or update.
 	Old, Next map[string]any
+	// OldTypes and NextTypes are their type maps (ADR-0016), nil if they
+	// have none or it isn't known. They tell a double from a whole number,
+	// and for toSet().size() a time from its text.
+	OldTypes, NextTypes map[string]string
 	// UID is request.auth.uid, for get() paths that use it.
 	UID string
 	// Token is request.auth.token, the caller's claims, for the values the
@@ -35,10 +41,28 @@ type Op struct {
 	// own document counts as Next when After leaves it out.
 	After map[string]map[string]any
 	// Read reads a stored document (nil: none) for getAfter() and
-	// existsAfter() of a document the request doesn't write. Without it
-	// only Old, for the request's own document, is known; other such
-	// rules say no.
+	// existsAfter() of a document the request doesn't write, and for size()
+	// and toSet().size() of what get() finds. Without it only Old, for the
+	// request's own document, is known; other such rules say no.
 	Read func(path string) (map[string]any, error)
+	// ReadTypes is the type map of a document that Read has read. It may be
+	// nil.
+	ReadTypes func(path string) map[string]string
+}
+
+// withDoubles is op with the numbers that a type map says are doubles as such.
+func (op Op) withDoubles() Op {
+	op.Old, op.Next = rules.WithDoubles(op.Old, op.OldTypes), rules.WithDoubles(op.Next, op.NextTypes)
+	if read, types := op.Read, op.ReadTypes; read != nil && types != nil {
+		op.Read = func(path string) (map[string]any, error) {
+			doc, err := read(path)
+			if err != nil {
+				return nil, err
+			}
+			return rules.WithDoubles(doc, types(path)), nil
+		}
+	}
+	return op
 }
 
 // Resolve picks the entity type for a document path: the most specific
@@ -61,13 +85,48 @@ func (m *Manifest) Resolve(path string) (*TypeInfo, bool) {
 }
 
 func moreSpecific(a, b Template) bool {
-	if a.recursive() != b.recursive() {
-		return !a.recursive()
+	if a.hasRecursive() != b.hasRecursive() {
+		return !a.hasRecursive()
 	}
 	if a.literals() != b.literals() {
 		return a.literals() > b.literals()
 	}
 	return len(a) > len(b)
+}
+
+// usesMatches tells whether rules can ask which match statements cover a document
+// (context.matches): only a recursive one covers a type in part.
+func (m *Manifest) usesMatches() bool {
+	for _, s := range m.Matches {
+		if ParseTemplate(s).hasRecursive() {
+			return true
+		}
+	}
+	return false
+}
+
+// matchingKeys returns the sorted, deduplicated template keys of every match
+// statement in m.Matches that binds segs, as []any for Cedar's Set<String>.
+func (m *Manifest) matchingKeys(segs []string) []any {
+	seen := map[string]bool{}
+	var keys []string
+	for _, s := range m.Matches {
+		tm := ParseTemplate(s)
+		if _, ok := tm.bind(segs); !ok {
+			continue
+		}
+		k := tm.key()
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	out := make([]any, len(keys))
+	for i, k := range keys {
+		out[i] = k
+	}
+	return out
 }
 
 // Params binds the wildcards of every match statement that covers path.
@@ -101,6 +160,7 @@ func (m *Manifest) Params(path string) map[string]any {
 // holds params and lookups; the caller adds its own entries, such as
 // updateMask.
 func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
+	op = op.withDoubles()
 	ti, ok := m.Resolve(op.Path)
 	if !ok {
 		return rules.Ref{}, nil, fmt.Errorf("%w: %s", ErrNoMatch, op.Path)
@@ -108,18 +168,24 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	segs := strings.Split(strings.Trim(op.Path, "/"), "/")
 	props := map[string]any{}
 	if op.Old != nil {
-		props = shapeDoc(op.Old, ti)
+		props = shapeDoc(op.Old, op.OldTypes, ti)
 	}
 	if op.Next != nil {
-		props["__next__"] = shapeDoc(op.Next, ti)
+		props["__next__"] = shapeDoc(op.Next, op.NextTypes, ti)
 	}
 	res := rules.Ref{Type: ti.Name, ID: strings.Join(segs[1:], "/"), Properties: props,
 		Parents: []rules.Ref{{Type: "Collection", ID: segs[0]}}}
 	params := m.Params(op.Path)
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
+	if m.usesMatches() {
+		ctx["matches"] = m.matchingKeys(segs)
+	}
 	looks, after := m.lookups(ti, params, op)
 	if len(looks) > 0 {
 		ctx["lookups"] = looks
+	}
+	if cs := m.lookupCounts(looks, params, op); len(cs) > 0 {
+		ctx["counts"] = cs
 	}
 	if len(after) > 0 {
 		ctx["after"] = after
@@ -127,7 +193,77 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	if vals := m.values(ti, params, op); len(vals) > 0 {
 		ctx["values"] = vals
 	}
+	if m.Diff && op.Old != nil && op.Next != nil {
+		ctx["diff"] = diffKeys(op.Old, op.Next, op.OldTypes, op.NextTypes)
+	}
 	return res, ctx, nil
+}
+
+// lookupDocs loads the documents the type's get() and getAfter() values
+// read. A missing document is left out, so a check on one of its fields
+// fails closed.
+func (m *Manifest) lookupDocs(ti *TypeInfo, params map[string]any, op Op) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for _, name := range ti.Lookups {
+		var l *LookupInfo
+		for i := range m.Lookups {
+			if m.Lookups[i].Name == name {
+				l = &m.Lookups[i]
+			}
+		}
+		if l == nil {
+			continue
+		}
+		path, ok := lookupPath(l, params, op)
+		if !ok {
+			continue
+		}
+		if l.After {
+			if doc, ok := m.afterDoc(path, op); ok && doc != nil {
+				out[name] = doc
+			}
+			continue
+		}
+		// The document being created doesn't exist yet.
+		if op.Old == nil && path == strings.Trim(op.Path, "/") {
+			continue
+		}
+		if path == strings.Trim(op.Path, "/") && op.Old != nil {
+			out[name] = op.Old
+			continue
+		}
+		if op.Read == nil {
+			continue
+		}
+		doc, err := op.Read(path)
+		if err != nil || doc == nil {
+			continue
+		}
+		out[name] = doc
+	}
+	return out
+}
+
+// afterDoc is the raw document at path once the request's writes are done.
+func (m *Manifest) afterDoc(path string, op Op) (map[string]any, bool) {
+	doc, ok := op.After[path]
+	if !ok && path == strings.Trim(op.Path, "/") {
+		doc, ok = op.Next, op.Next != nil
+		if !ok && op.Read == nil {
+			doc, ok = op.Old, true
+		}
+	}
+	if !ok {
+		if op.Read == nil {
+			return nil, false
+		}
+		d, err := op.Read(path)
+		if err != nil {
+			return nil, false
+		}
+		doc = d
+	}
+	return doc, true
 }
 
 // List returns the entity type and context for a query on a collection,
@@ -151,6 +287,51 @@ func (m *Manifest) ListAs(collection string, op Op) (string, map[string]any, err
 			delete(params, k)
 		}
 	}
+	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
+	if m.usesMatches() {
+		ctx["matches"] = m.matchingKeys(strings.Split(probe, "/"))
+	}
+	op.Path, op.Old, op.Next = "", nil, nil
+	op.After, op.Read = nil, nil
+	if looks, _ := m.lookups(ti, params, op); len(looks) > 0 {
+		ctx["lookups"] = looks
+	}
+	if vals := m.values(ti, params, op); len(vals) > 0 {
+		ctx["values"] = vals
+	}
+	return ti.Name, ctx, nil
+}
+
+// CoveredDocuments is the paths of the documents in collection that a match
+// statement names one by one, such as posts/special for /posts/special and
+// for /{path=**}/special. Where no match covers any document of the
+// collection, these are all that are covered.
+func (m *Manifest) CoveredDocuments(collection string) []string {
+	coll := strings.Trim(collection, "/")
+	var out []string
+	for i := range m.Types {
+		tm := ParseTemplate(m.Types[i].Template)
+		if len(tm) == 0 || tm[len(tm)-1].Lit == "" {
+			continue
+		}
+		path := coll + "/" + tm[len(tm)-1].Lit
+		if _, ok := tm.bind(strings.Split(path, "/")); ok {
+			out = append(out, path)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// ListDoc is ListAs for one document that a match statement covers: the
+// entity type and context for a list of that document.
+func (m *Manifest) ListDoc(docPath string, op Op) (string, map[string]any, error) {
+	path := strings.Trim(docPath, "/")
+	ti, ok := m.Resolve(path)
+	if !ok {
+		return "", nil, fmt.Errorf("%w: %s", ErrNoMatch, path)
+	}
+	params := m.Params(path)
 	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
 	op.Path, op.Old, op.Next = "", nil, nil
 	op.After, op.Read = nil, nil
@@ -185,7 +366,7 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) (map[stri
 		}
 		segs := make([]string, 0, len(l.Path))
 		for _, p := range l.Path {
-			s, _ := part(p, params, op)
+			s, _ := part(p, params, op, nil)
 			if s == "" || strings.Contains(s, "/") {
 				segs = nil
 				break
@@ -201,12 +382,46 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) (map[stri
 	return out, after
 }
 
+// lookupCounts are the counts that the rules read of the documents that get()
+// finds. One that can't be read has none, so rules that read them say no.
+func (m *Manifest) lookupCounts(looks, params map[string]any, op Op) map[string]any {
+	out := map[string]any{}
+	for i := range m.Lookups {
+		l := &m.Lookups[i]
+		if _, ok := looks[l.Name]; !ok || !l.counted() {
+			continue
+		}
+		path, ok := lookupPath(l, params, op)
+		if !ok {
+			continue
+		}
+		doc, types := op.Old, op.OldTypes
+		if path != strings.Trim(op.Path, "/") {
+			if op.Read == nil {
+				continue
+			}
+			var err error
+			if doc, err = op.Read(path); err != nil {
+				continue
+			}
+			types = nil
+			if op.ReadTypes != nil {
+				types = op.ReadTypes(path)
+			}
+		}
+		if doc != nil {
+			out[l.Name] = counts(doc, types, l.Sizes, l.Distinct)
+		}
+	}
+	return out
+}
+
 // lookupPath is the path of a lookup's document, false when a part of it
 // is missing or not a single segment.
 func lookupPath(l *LookupInfo, params map[string]any, op Op) (string, bool) {
 	segs := make([]string, 0, len(l.Path))
 	for _, p := range l.Path {
-		s, _ := part(p, params, op)
+		s, _ := part(p, params, op, nil)
 		if s == "" || strings.Contains(s, "/") {
 			return "", false
 		}
@@ -240,7 +455,7 @@ func (m *Manifest) afterState(path, typ string, op Op) (map[string]any, bool) {
 	}
 	for i := range m.Types {
 		if m.Types[i].Name == typ {
-			return map[string]any{"exists": true, "data": shapeDoc(doc, &m.Types[i])}, true
+			return map[string]any{"exists": true, "data": shapeDoc(doc, nil, &m.Types[i])}, true
 		}
 	}
 	return nil, false
@@ -248,7 +463,7 @@ func (m *Manifest) afterState(path, typ string, op Op) (map[string]any, bool) {
 
 // part finds the text of a lookup or value part, false when it is missing
 // or not a text.
-func part(p LookupPart, params map[string]any, op Op) (string, bool) {
+func part(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (string, bool) {
 	var v any
 	switch {
 	case p.Lit != "":
@@ -266,6 +481,12 @@ func part(p LookupPart, params map[string]any, op Op) (string, bool) {
 		v = op.Old[p.Field]
 	case p.Field != "" && p.Doc == "request":
 		v = op.Next[p.Field]
+	case p.Lookup != "":
+		doc := looks[p.Lookup]
+		if doc == nil || p.Field == "" {
+			return "", false
+		}
+		v = doc[p.Field]
 	default:
 		return "", true // the empty literal
 	}
@@ -278,6 +499,68 @@ func part(p LookupPart, params map[string]any, op Op) (string, bool) {
 	}
 	s, ok := v.(string)
 	return s, ok
+}
+
+// diffKeys partitions the top-level fields of old and next into the five sets
+// of Firestore's request.resource.data.diff(resource.data): affectedKeys,
+// addedKeys, removedKeys, changedKeys, and unchangedKeys.
+func diffKeys(old, next map[string]any, oldTypes, nextTypes map[string]string) map[string]any {
+	oldT, nextT := typesByField(oldTypes), typesByField(nextTypes)
+	var affected, added, removed, changed, unchanged []string
+	for k, nv := range next {
+		ov, existed := old[k]
+		if !existed {
+			added = append(added, k)
+			affected = append(affected, k)
+			continue
+		}
+		if diffFieldEqual(ov, nv, oldT[k], nextT[k]) {
+			unchanged = append(unchanged, k)
+		} else {
+			changed = append(changed, k)
+			affected = append(affected, k)
+		}
+	}
+	for k := range old {
+		if _, exists := next[k]; !exists {
+			removed = append(removed, k)
+			affected = append(affected, k)
+		}
+	}
+	return map[string]any{
+		"affectedKeys":  stringSet(affected),
+		"addedKeys":     stringSet(added),
+		"removedKeys":   stringSet(removed),
+		"changedKeys":   stringSet(changed),
+		"unchangedKeys": stringSet(unchanged),
+	}
+}
+
+func diffFieldEqual(ov, nv any, ot, nt map[string]string) bool {
+	if len(ot) > 0 {
+		var ok bool
+		if ov, ok = withTypes(ov, "", ot); !ok {
+			return false
+		}
+	}
+	if len(nt) > 0 {
+		var ok bool
+		if nv, ok = withTypes(nv, "", nt); !ok {
+			return false
+		}
+	}
+	os, ok1 := encode(ov)
+	ns, ok2 := encode(nv)
+	return ok1 && ok2 && os == ns
+}
+
+func stringSet(keys []string) []any {
+	sort.Strings(keys)
+	out := make([]any, len(keys))
+	for i, k := range keys {
+		out[i] = k
+	}
+	return out
 }
 
 // encode writes a value so that two encodings are equal exactly when
@@ -293,6 +576,10 @@ func encode(v any) (string, bool) {
 		return "b:" + strconv.FormatBool(x), true
 	case time.Time:
 		return "t:" + x.UTC().Format(time.RFC3339Nano), true
+	case []byte:
+		return "y:" + string(x), true
+	case typedText:
+		return x.kind + ":" + x.text, true
 	case []any:
 		parts := make([]string, len(x))
 		for i, e := range x {
@@ -334,7 +621,7 @@ func encode(v any) (string, bool) {
 	if f, ok := number(v); ok {
 		// A whole float is written as the integer it equals, so 7 == 7.0
 		// as in Firestore, and integers past 2^53 stay exact.
-		if f == math.Trunc(f) && math.Abs(f) < 1<<63 {
+		if f == math.Trunc(f) && f >= math.MinInt64 && f < 1<<63 {
 			return "n:" + strconv.FormatInt(int64(f), 10), true
 		}
 		if math.IsNaN(f) {
@@ -349,6 +636,8 @@ func number(v any) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
 		return n, true
+	case rules.Double:
+		return float64(n), true
 	case float32:
 		return float64(n), true
 	case int:
@@ -393,12 +682,19 @@ func present(p LookupPart, op Op) (any, bool) {
 // missing or not a text, or a range that Firestore refuses, is left out.
 func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string]any {
 	out := map[string]any{}
+	looks := m.lookupDocs(ti, params, op)
 	for _, name := range ti.Values {
 		for _, vi := range m.Values {
 			if vi.Name != name {
 				continue
 			}
-			if s, ok := vi.compute(params, op); ok {
+			if vi.Calc != nil {
+				if n, ok := calculated(vi.Calc, params, op, looks); ok {
+					out[name] = cedarInput(n)
+				}
+				continue
+			}
+			if s, ok := vi.compute(params, op, looks); ok {
 				out[name] = s
 			}
 		}
@@ -406,13 +702,13 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 	return out
 }
 
-func (vi *ValueInfo) compute(params map[string]any, op Op) (string, bool) {
+func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
 	switch vi.Kind {
 	case "cut":
 		if len(vi.Parts) != 1 {
 			return "", false
 		}
-		s, ok := part(vi.Parts[0], params, op)
+		s, ok := part(vi.Parts[0], params, op, looks)
 		if !ok {
 			return "", false
 		}
@@ -429,13 +725,36 @@ func (vi *ValueInfo) compute(params map[string]any, op Op) (string, bool) {
 	case "join":
 		var b strings.Builder
 		for _, p := range vi.Parts {
-			s, ok := part(p, params, op)
+			s, ok := part(p, params, op, looks)
 			if !ok {
 				return "", false
 			}
 			b.WriteString(s)
 		}
 		return b.String(), true
+	case "trim", "trimSize", "match":
+		if len(vi.Parts) != 1 {
+			return nil, false
+		}
+		s, ok := part(vi.Parts[0], params, op, looks)
+		if !ok {
+			return nil, false
+		}
+		if vi.Trim || vi.Kind == "trim" || vi.Kind == "trimSize" {
+			s = trimText(s)
+		}
+		switch vi.Kind {
+		case "trim":
+			return s, true
+		case "trimSize":
+			return int64(utf16Size(s)), true
+		case "match":
+			re, err := compileWhole(vi.Pat)
+			if err != nil {
+				return nil, false
+			}
+			return re.MatchString(s), true
+		}
 	}
 	return "", false
 }
@@ -498,9 +817,9 @@ func paramSizes(params map[string]any) map[string]any {
 }
 
 // shapeDoc keeps the fields whose values fit the types the rules expect,
-// and adds __keys__. A value of another type is left out, so a rule that
+// and adds __keys__ and the counts the rules read. A value of another type is left out, so a rule that
 // reads it fails closed, as a type error does in Firestore.
-func shapeDoc(doc map[string]any, ti *TypeInfo) map[string]any {
+func shapeDoc(doc map[string]any, types map[string]string, ti *TypeInfo) map[string]any {
 	out := shapeRecord(doc, ti.Fields)
 	keys := make([]any, 0, len(doc))
 	names := make([]string, 0, len(doc))
@@ -512,24 +831,7 @@ func shapeDoc(doc map[string]any, ti *TypeInfo) map[string]any {
 		keys = append(keys, k)
 	}
 	out["__keys__"] = keys
-	if len(ti.Sizes) > 0 {
-		sizes := map[string]any{}
-		for _, n := range ti.Sizes {
-			if n == "__doc__" {
-				sizes[n] = len(keys)
-				continue
-			}
-			switch v := doc[n].(type) {
-			case string:
-				sizes[n] = utf8.RuneCountInString(v)
-			case []any:
-				sizes[n] = len(v)
-			case map[string]any:
-				sizes[n] = len(v)
-			}
-		}
-		out["__sizes__"] = sizes
-	}
+	maps.Copy(out, counts(doc, types, ti.Sizes, ti.Distinct))
 	return out
 }
 
@@ -562,6 +864,8 @@ func shape(v any, t *Type) (any, bool) {
 			return n, true
 		}
 		return nil, false
+	case "Number":
+		return rules.NumberOf(v)
 	case "Bool":
 		b, ok := v.(bool)
 		return b, ok

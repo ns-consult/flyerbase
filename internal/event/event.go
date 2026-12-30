@@ -95,6 +95,8 @@ const (
 	ScheduleFired = TypePrefix + "schedule.v1.fired"
 	// TaskDispatched: a task enqueued on a queue (internal/tasks).
 	TaskDispatched = TypePrefix + "task.v1.dispatched"
+	// TopicPublished: a message published to a topic (internal/topics).
+	TopicPublished = TypePrefix + "topic.v1.published"
 	// ConfigUpdated: a new revision of a flag set (internal/config).
 	ConfigUpdated = TypePrefix + "config.v1.updated"
 	// HostingReleased: a hosting channel now serves a release, for good or until
@@ -402,7 +404,7 @@ type DocumentData struct {
 func (e Event) Document() (DocumentData, error) {
 	var d DocumentData
 	if len(e.Data) > 0 {
-		if err := json.Unmarshal(e.Data, &d); err != nil {
+		if err := Unmarshal(e.Data, &d); err != nil {
 			return DocumentData{}, err
 		}
 	}

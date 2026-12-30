@@ -22,6 +22,7 @@ token signed with it has expired.
 | `kind` | `user`, `agent` or `workload`. |
 | `anonymous` | True for anonymous users. |
 | `roles` | Roles of the subject, set by blocking hooks for users and by config for agents and workloads. |
+| `minted_by` | User tokens that a server asked for: that [workload's name](#tokens-that-a-server-mints). |
 | `claims` | Custom claims from blocking hooks. Rules may read them. |
 | `obo` | On-behalf-of tokens: the user the agent acts for. Stays the original user along a chain. |
 | `obo_roles` | That user's roles, for the rules engine's second evaluation as the user. |
@@ -56,7 +57,15 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:signInAnonymously` | New anonymous user. Returns a token and a refresh token. |
 | `POST /v1/accounts:link` | Upgrade. `Authorization: Bearer <Flyerbase token>`, body `{"idToken": "<provider ID token>"}`. The uid stays the same. 409 if the provider account already belongs to another user. |
 | `POST /v1/token` | OAuth token endpoint, form encoded; see below. |
+| `POST /v1/accounts:mintToken` | A short-lived token of a user that a server names, like Firebase's `createCustomToken`; see [below](#tokens-that-a-server-mints). |
+| `POST /v1/accounts:signInWithPassword` | Sign in with `{"email", "password"}`, where that is [switched on](#email-and-password). |
+| `POST /v1/accounts:changePassword` | A new password for the caller: `{"currentPassword", "newPassword"}` with the user's own token. Answers new tokens; every other sign-in of theirs ends. |
+| `POST /v1/accounts:setPassword` | A server gives a user a new password, like Firebase's `updateUser({password})`: `{"uid", "password"}`, same `Authorization` as `setClaims`. The user is signed out everywhere. |
+| `POST /v1/accounts:sendSignInLink` | Send a sign-in link to an address, where that is [switched on](#email-links): `{"email", "returnUrl"}`. Answers 202, whether or not anybody has the address. |
+| `POST /v1/accounts:createSignInLink` | The same link for a server that delivers it itself, like Firebase's `generateSignInWithEmailLink`. `Authorization: Bearer <token of a workload with role link-minter or admin>`. Answers `{"link", "expiresAt"}`. |
+| `POST /v1/accounts:signInWithEmailLink` | Sign in with a link: `{"email", "code"}`. |
 | `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, and within seconds in services that follow the identity stream (see [Live roles](#live-roles-and-disabled-users)). 404 for an unknown uid. |
+| `POST /v1/accounts:lookup` | Find people by id, by address, or by up to 100 ids, like Firebase's `getUser` and `getUserByEmail`. Same `Authorization` as `setClaims`. Body is exactly one of `{"uid": "..."}`, `{"email": "..."}` or `{"uids": ["..."]}`. Answers `{"users": [...]}` with each person's `uid`, `email`, `emailVerified`, `displayName`, `providers` (`issuer` and `sub` only), `roles`, `claims`, `disabled`, `anonymous` and `createdAt`. Addresses match without regard to case; several people with the same address are all returned, sorted by uid. Unknown, deleted and erased people are left out, so no match is an empty list. A uid is only that id, never an address or a pattern. 400 if the body is not one valid selector. 401 without a usable token, 403 for a caller that is not an admin workload, the same whether or not the person exists. A directory that cannot be read is a 5xx, never an empty list. The directory is not changed. |
 | `DELETE /v1/users/me` | Erase the caller's own account and personal data ([erasure](erasure.md#self-service-deletion)). `Authorization: Bearer <the user's own token>`; workload and agent tokens, and disabled users, get 403. Needs a sign-in in the last five minutes (`auth_time`, flag `-recent-sign-in`); otherwise 401 `login_required`. Answers 202 `{"request": "<id>"}`. Only with `-self-erasure` (chart `auth.selfErasure`); 404 otherwise. |
 | `GET /v1/users/me/agents` | Where the caller's own agents are signed in; see [below](#where-your-agents-are-signed-in). `Authorization: Bearer <the user's own token>`; agent and workload tokens get 403. |
 | `DELETE /v1/users/me/agents/{id}`, `DELETE /v1/users/me/agents?client={name}` | End one of those sign-ins, or all of a client's. Same `Authorization`. 404 for an id that the caller doesn't have. |
@@ -105,6 +114,213 @@ their token's claims. Memory is one small entry per user in the environment.
 Services that don't follow the stream, such as the tool gateway, the shared
 problems desk and your own, take a token until it expires, at most 15 minutes
 after it was issued, unless they ask whether it is still good.
+
+### Tokens that a server mints
+
+A server that you trust can get a token of any user, to call the APIs as that user or to
+hand to a job: `POST /v1/accounts:mintToken` with the token of a workload that has the
+role `token-minter` (or `admin`, which includes it). A workload without the role, a user
+and an agent get 403.
+
+```json
+{"uid": "u1", "claims": {"reason": "export", "runId": "r1"}, "expiresIn": 300}
+```
+
+The answer is that of any sign-in, without a refresh token.
+
+- **Lifetime.** `expiresIn` is in seconds. At most, and if you leave it out, it is 15
+  minutes, like every access token (`-ttl`). Ask for another token when it ends.
+- **Claims.** `claims` are in this token only, over the user's own custom claims of the
+  same name. They don't change what is stored, and the user's next token doesn't have
+  them. They may be 1,000 bytes of JSON. These names are refused, as on Firebase: `acr`,
+  `amr`, `at_hash`, `aud`, `auth_time`, `azp`, `cnf`, `c_hash`, `exp`, `firebase`, `iat`,
+  `iss`, `jti`, `nbf`, `nonce` and `sub`.
+- **What rules see.** The caller is the user, with their roles. The claims are in
+  `principal.token`, along with the mark `principal.token.firebase.sign_in_provider ==
+  "custom"`, so an imported Firestore rule that checks
+  `request.auth.token.firebase.sign_in_provider == 'custom'` works as it is. The token of
+  somebody who signed in to Flyerbase has no `sign_in_provider`, so a rule that wants it to
+  be anything *but* `custom` refuses them. The mark for your own servers is the claim
+  `minted_by`, the name of the workload, which [introspection](#checking-a-token-in-your-own-server)
+  gives too.
+- **What events say.** An event that the token causes has the user as its author
+  (`authtype` `user`, `authid` the uid), as if they had signed in. The Auth API logs each
+  minted token, with the workload's name.
+- **Users.** A uid without a user record gets 404. With `"create": true`, the record is
+  made, as Firebase does when somebody first signs in with a custom token; blocking hooks
+  don't run. A disabled user gets 403, and a deleted user's uid 404, also with `create`.
+  Disabling, deleting or signing out the user ends the tokens already out
+  [within seconds](#live-roles-and-disabled-users).
+- **What it can't do.** It isn't a sign-in: with it, nobody can link an account, sign out,
+  delete the account, connect an agent or hand the token to one to act for the user
+  (403). An agent that [events start](#event-delegation) still acts for the user whose
+  event it was, with its own grant and without the token's claims.
+
+### Email and password
+
+Off by default. With `passwords` in the [config](#config), an app keeps its own
+form for an address and a password, as with Firebase's
+`signInWithEmailAndPassword`:
+
+```sh
+curl https://auth.example.com/v1/accounts:signInWithPassword -d '{"email": "ann@example.com", "password": "..."}'
+```
+
+The answer is that of any sign-in, and [blocking hooks](#blocking-hooks) run. The
+passwords are in a Keycloak realm, which hashes them with its own algorithm. The
+Auth API passes them on and never stores or logs one.
+
+```json
+{
+  "upstreams": [
+    {"issuer": "https://id.example.com/realms/acme", "audience": "flyerbase-auth", "kind": "user"}
+  ],
+  "passwords": {
+    "issuer": "https://id.example.com/realms/acme",
+    "clientId": "flyerbase-auth",
+    "clientSecretFile": "/secrets/keycloak-client-secret",
+    "attemptsPerMinute": 10,
+    "firebaseHash": {
+      "signerKeyFile": "/secrets/firebase-signer-key",
+      "saltSeparator": "Bw==", "rounds": 8, "memCost": 14
+    }
+  }
+}
+```
+
+**The realm** needs these settings. [The one that the tests
+load](../internal/auth/testdata/password-realm.json) into a real Keycloak has them all:
+
+- A confidential client with *Direct access grants* and a service account. The
+  service account has the `realm-management` role `manage-users`, and the client has
+  the client scope `kc-admin-api`, without which Keycloak refuses it since version
+  26.8.2. List the client as an upstream, as above.
+- *Brute force detection*, which is off in a new realm.
+- `firstName` and `lastName` not required in the user profile. Otherwise Keycloak
+  lets nobody in who has no name, which is most people from Firebase.
+- Unmanaged attributes *Only administrators can view and edit* them, if you carry
+  Firebase's hashes over.
+- A password policy that takes the passwords people have. Firebase's own minimum is
+  6 characters. Whoever's password the policy refuses gets 400 `weak_password` and
+  needs a new one.
+
+**Passwords from Firebase** go on working. The import puts the hashes into the realm
+([how](#into-a-keycloak-realm)), as an attribute that only administrators can read.
+At somebody's first sign-in the Auth API checks the password against it, gives the
+password to the realm, and removes the attribute. A hash counts only as long as the
+user has no password in the realm, so a new password always wins. `firebaseHash` has
+the four parameters of your project: in the Firebase console under Authentication,
+Users, *Password hash parameters*. The signer key is a secret.
+
+**Wrong passwords.** A wrong password, an address that nobody has, a user without a
+password and one who is blocked or locked all get the same 401 `invalid_grant`, after
+half a second at least. Two things slow guessing down:
+
+- An address has 10 tries a minute (`attemptsPerMinute`) from each replica, whether
+  somebody has it or not. More get 429 with `Retry-After`.
+- Keycloak counts the wrong ones and locks the account for a while, longer each time.
+  The right password is refused meanwhile. How many and how long are the realm's
+  settings. It counts for Firebase's hashes too.
+
+[Edge](edge.md#sign-in) has the limits for each caller. The Auth API calls Keycloak, so
+Keycloak's own log names the Auth API as the caller of these sign-ins.
+
+**New passwords** have at least 6 characters, or as many as the realm asks for; others
+get 400 `weak_password`. Changing one asks for the current one. Tokens and refresh tokens
+from before stop working, as in Firebase.
+
+**Not here yet:** resetting a forgotten password through the Auth API, and signing up.
+Until then a server can create the user in the realm or set the password, and
+Keycloak's own page has *Forgot password*, which doesn't end the sign-ins that are
+there. Somebody with a second factor signs in on Keycloak's page.
+
+### Email links
+
+Off by default. With `emailLinks` in the [config](#config), people sign in with a
+link that they get by email, as with Firebase's `sendSignInLinkToEmail`:
+
+```sh
+curl https://auth.example.com/v1/accounts:sendSignInLink \
+  -d '{"email": "ann@example.com", "returnUrl": "https://app.example.com/finish"}'
+```
+
+The mail's link is the return URL with `mode=signIn` and a code in `oobCode`, the names
+that Firebase uses. The page there sends the code and the address, and gets tokens as
+from any sign-in:
+
+```sh
+curl https://auth.example.com/v1/accounts:signInWithEmailLink -d '{"email": "ann@example.com", "code": "..."}'
+```
+
+Keep the address on the device when you ask for the link, and ask the person for it if they
+open the link on another one. Don't put it into the link: it is what keeps somebody from
+passing off a link to their own account as yours. Mail scanners open links too. They do no
+harm as long as the page sends the code from a script or a button, and not by a redirect.
+
+| Error | |
+|---|---|
+| 400 `link_expired` | It was good for `lifetimeMinutes`, an hour by default. |
+| 400 `link_used` | A link works once. |
+| 400 `link_invalid` | A wrong code, or the link is for another address. A link is also forgotten a day after its end. |
+| 403 `access_denied` | The user is disabled, a hook refused, several accounts have the address, or nobody has it and `signUp` is off. |
+
+```json
+{
+  "emailLinks": {
+    "returnUrls": ["https://app.example.com/finish"],
+    "lifetimeMinutes": 60,
+    "signUp": false,
+    "perAddressAnHour": 5,
+    "perCallerAnHour": 30,
+    "mail": {
+      "smtp": {
+        "addr": "smtp.example.com:587", "tls": "starttls",
+        "username": "acme", "passwordFile": "/secrets/smtp-password",
+        "from": "Acme <noreply@example.com>"
+      },
+      "subject": "Sign in to Acme",
+      "text": "Open this link within {minutes} minutes:\n\n{link}\n"
+    }
+  }
+}
+```
+
+**Whose account it is.** The link signs in the user who has the address and keeps their
+uid. The address is verified from then on. With `signUp` somebody new gets an account;
+without it they get no mail. [Blocking hooks](#blocking-hooks) run as for any sign-in, with
+`"issuer": "email"` as the provider.
+
+If the address wasn't verified before, somebody else may have made that account with it, to
+be in it once its owner comes. So all other ways in end, as in Firebase: earlier sign-ins, the password,
+and accounts of identity providers. Such a provider account gets 403 `credential_unlinked` until the user
+links it again with `accounts:link`. Of several users with one address, the one whose address
+is verified gets in.
+
+**Return URLs** are pages of your app. An entry allows its page and everything below it, on
+that host and port only. They need https, except on `localhost`.
+
+**Limits.** An address gets 5 mails an hour (`perAddressAnHour`), whoever asks, and a network
+address can ask for 30 (`perCallerAnHour`). More get 429 with `Retry-After`. Each replica
+counts for itself. The caller's address is the last one in `X-Forwarded-For`, which the
+[edge](edge.md) sets; private addresses don't count, since they are proxies. What a server
+makes with `createSignInLink` isn't limited.
+
+**Sending the mail.** One of these two; with neither, only servers get links:
+
+- `smtp`: a mail server of yours. `tls` is `starttls` (the default), `tls` for port 465, or
+  `none` for a relay inside the cluster that needs no sign-in. `subject` and `text` are the mail, in plain
+  text.
+- `hook`: a URL of yours that sends the mail itself, for a layout or a provider of your own. It
+  gets `{"kind": "signIn", "email", "link", "expiresAt"}` as a POST and answers 2xx once it
+  has the mail. The link lets in whoever has it, so send it to that address only, don't log it, and
+  let only the Auth API reach the hook.
+
+A mail that isn't taken is tried three times within a few seconds. After that the log says
+so, and the person has to ask again.
+
+The Auth API keeps each link's hash, not the link, in the stream `FB_{P}_{E}_AUTHLINKS`,
+with the address until the link is used, and for a day after its end at most. It also keeps
+everybody's address in memory, to find them without reading the whole stream.
 
 ### Checking a token in your own server
 
@@ -287,7 +503,7 @@ timeout (2 s by default) or a bad body blocks with 403.
 
 | Hook | Runs |
 |---|---|
-| `beforeUserCreated` | First sign-in with a provider, and upgrade of an anonymous user (`upgrading: true`). Not for anonymous sign-in, as in Firebase. |
+| `beforeUserCreated` | First sign-in with a provider or an email link, and upgrade of an anonymous user (`upgrading: true`). Not for anonymous sign-in, as in Firebase. |
 | `beforeUserSignedIn` | Every sign-in and link. Not on refresh. |
 
 ## Identity events
@@ -306,7 +522,7 @@ sign-in.
 |---|---|
 | `fb.{p}.{e}.auth.user.{uid}` | `auth.v1.userCreated`, `.userLinked`, `.userUpdated`, `.userDeleted` |
 | `fb.{p}.{e}.auth.agents.{uid}` | `auth.v1.agentsUpdated`: where the user's agents are signed in. Only the newest event is kept. |
-| `fb.{p}.{e}.auth.link.{issuer}.{sub}` | `auth.v1.identityLinked`, written once with an expected sequence of 0 |
+| `fb.{p}.{e}.auth.link.{issuer}.{sub}` | `auth.v1.identityLinked`, written once with an expected sequence of 0. With `unlinked`, the account was [taken off its user](#email-links). |
 
 The link subject makes one provider account map to one user, even under
 concurrent first sign-ins, without a lock or a table.
@@ -345,6 +561,9 @@ by default) over the API server's own CA: `caFile` is the CA bundle to trust and
 `tokenFile` a bearer token, read again on each fetch. Both are optional, for
 issuers whose keys are public. Agents are listed here until the
 `Agent` resource and its controller exist.
+
+The chart puts the files of the Secret `auth.filesSecret` into `/secrets`, for
+settings that name a file, such as `clientSecretFile` and `passwordFile`.
 
 Flags: `-addr`, `-nats`, `-project`, `-env`, `-issuer`, `-keys` (a directory of
 P-256 PEM keys; without it an in-memory key is generated, for development only),
@@ -558,10 +777,9 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
   them, it reads them again and decides anew.
 - With `-realm`, the users keep their uids when a Keycloak realm signs them in
   from now on ([below](#into-a-keycloak-realm)).
-- **Password hashes are not imported.** Flyerbase has no email and password
-  sign-in, so the report only counts them. Those users keep signing in through
-  Firebase until the identity cutover moves passwords (see the
-  [migration guide](migrating-from-firebase.md#7-cut-over-identity)).
+- Password hashes are left out and counted. Those users keep signing in through
+  Firebase until the identity cutover, which can carry the passwords over
+  ([below](#into-a-keycloak-realm)).
 
 It writes to the environment's `FB_{P}_{E}_AUTH` stream over NATS, which the
 Auth API must already have created.
@@ -591,7 +809,13 @@ kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json
 - **The import goes first.** Whoever signs in through a realm that knows them
   before the import has run is a new user.
 - Users with an email address are loaded too if they had only a password, an
-  email link or a provider without an alias. They have no password there, so
+  email link or a provider without an alias. With `-realm-passwords` the file has
+  their Firebase password hashes too, and they keep their passwords if the
+  Auth API is [set up for it](#email-and-password). The report says how many do, and
+  names whose hash can't be used and why: the export has none, because whoever made
+  it lacked the permission `firebaseauth.configs.getHashConfig`, or the hash isn't
+  Firebase's own, because it was brought there from another system. The others have
+  no password there, so
   they need the realm's "Forgot password", or confirm by email that a provider
   account with their address is theirs. The realm must be able to send email for that.
 - The report names, by provider, who had one without an alias, and who has no
@@ -612,7 +836,11 @@ kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json
   ```
 
   Delete them in the realm and load the file again.
-- The file has names and addresses in it. Delete it afterwards.
+- A password that somebody changes in Firebase after the export isn't carried over
+  by a second one, since Keycloak skips users that it has. So export for the last
+  time once nobody signs in through Firebase any more, or set these passwords anew.
+- The file has names and addresses in it, and perhaps password hashes. Delete it
+  afterwards.
 
 ## Function revisions
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 )
 
 // Planner partially evaluates the rules for a query. *rules.Engine and
@@ -44,7 +45,13 @@ func (a *API) planFilter(ctx context.Context, pl Planner, p Principal, coll stri
 // are ORed, each limited to documents under that collection. A top-level
 // collection whose rules allow nothing, or cannot be turned into a filter,
 // is left out, which only narrows the results.
+//
+// A query of all collections (group is "") goes the same way, but for a server
+// under imported rules, which may use documents that no rule covers too.
 func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, group string, limit int) (rulesFilter, error) {
+	if group == "" && a.Firestore != nil && a.needsNoRule(p) {
+		return rulesFilter{}, a.mayListAll(ctx, pl, p, limit)
+	}
 	var out rulesFilter
 	var parts []query.Pred
 	var denied error
@@ -89,10 +96,14 @@ func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, grou
 		return out, nil
 	}
 	if len(parts) == 0 {
-		if denied != nil {
-			return rulesFilter{}, fmt.Errorf("collection group %s: %w", group, denied)
+		what := "collection group " + group
+		if group == "" {
+			what = "a query of all collections"
 		}
-		return rulesFilter{}, fmt.Errorf("%w: no rules cover collection group %s", ErrDenied, group)
+		if denied != nil {
+			return rulesFilter{}, fmt.Errorf("%s: %w", what, denied)
+		}
+		return rulesFilter{}, fmt.Errorf("%w: no rules cover %s", ErrDenied, what)
 	}
 	// Even when every top-level collection allows everything, documents
 	// under a collection without a type stay out, as get and list deny them.
@@ -100,14 +111,43 @@ func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, grou
 	return out, nil
 }
 
+// mayListAll returns an error unless p may list every document under the
+// imported rules. The import permits workloads everything, so this only fails if
+// a policy beside the imported ones forbids some of it.
+func (a *API) mayListAll(ctx context.Context, pl Planner, p Principal, limit int) error {
+	for _, t := range a.Firestore.Types {
+		req := rules.PlanRequest{Subject: p.Ref(), Action: "list", ResourceType: t.Name, Context: map[string]any{}}
+		if limit > 0 {
+			req.Context["limit"] = limit
+		}
+		if t.Collection != "" {
+			req.Parents = []rules.Ref{{Type: "Collection", ID: t.Collection}}
+		}
+		plan, err := pl.Plan(ctx, req)
+		if err != nil {
+			return err
+		}
+		if plan.Outcome != rules.PlanAllowAll {
+			return fmt.Errorf("%w: the rules hold back some of a query of all collections", ErrDenied)
+		}
+	}
+	return nil
+}
+
 // planTop plans the rules of top-level collection top; coll names what is
 // queried, for errors.
 func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll string, limit int) (rulesFilter, error) {
 	var req rules.PlanRequest
 	if a.Firestore != nil {
-		r, err := a.firestorePlan(p, top, coll, limit)
+		r, free, err := a.firestorePlan(p, top, coll, limit)
 		if err != nil {
+			if errors.Is(err, firestore.ErrNoMatch) && a.needsNoRule(p) {
+				return a.planCoveredSiblings(ctx, pl, p, top, coll, limit)
+			}
 			return rulesFilter{}, err
+		}
+		if free {
+			return rulesFilter{}, nil
 		}
 		req = r
 	} else {
@@ -204,6 +244,8 @@ func filterPred(f rules.Filter) (query.Pred, error) {
 	switch {
 	case f.Const != nil:
 		return query.Const(*f.Const), nil
+	case f.Op == "number", f.Op == "int":
+		return numberPred(f)
 	case f.Not != nil:
 		p, err := filterPred(*f.Not)
 		if err != nil {
@@ -231,4 +273,15 @@ func filterPred(f rules.Filter) (query.Pred, error) {
 		return query.Has(f.Field), nil
 	}
 	return query.Cmp(f.Field, f.Op, f.Value), nil
+}
+
+// numberPred is what an imported rule asks of a number before it reads it.
+func numberPred(f rules.Filter) (query.Pred, error) {
+	if _, err := query.FieldPath(f.Field); err != nil {
+		return nil, err
+	}
+	if f.Op == "int" {
+		return query.Int(f.Field), nil
+	}
+	return query.Number(f.Field), nil
 }

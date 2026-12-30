@@ -60,6 +60,9 @@ that replica is gone, the session went with it: the request gets `Unknown
 SID`, as for any session the replica doesn't know, and the SDK opens a new
 session and resumes its listens.
 
+A browser that is closed, or loses its network, often doesn't say that it goes. Its
+session ends a minute after its last request, and with it the listeners that it had.
+
 Point the SDKs at it as you would at the Firestore emulator:
 `FIRESTORE_EMULATOR_HOST=host:8091` for Admin and server SDKs,
 `connectFirestoreEmulator(db, host, 8092)` on the web, and `useEmulator` on
@@ -147,7 +150,10 @@ WebChannel's `$httpHeaders`). The Data API and realtime gateway verify
 Flyerbase tokens and Firebase ID tokens (`-firebase-project`), and App Check
 tokens with `-firebase-app-check`. `-emulator` adds the Firebase emulators'
 convention: `Bearer owner`, which the Admin SDKs send to an emulator,
-becomes an admin. Use it only locally, behind `flyerbase-emulator`.
+becomes an admin. Use it only locally, behind `flyerbase-emulator`. With
+`flyerbase-emulator -firestore-ruleset`, `Bearer owner` is the app's server
+instead, which imported rules don't block
+([rules-firestore.md](rules-firestore.md#try-your-app-with-them-on-your-computer)).
 
 ## How it maps
 

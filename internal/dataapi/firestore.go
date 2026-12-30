@@ -13,6 +13,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 )
@@ -38,10 +39,35 @@ func fsToken(p Principal) map[string]any {
 	return p.Token
 }
 
+// withShapedToken is p as the rules are asked about it: with the claims that they
+// expect, in the forms that they expect.
+func (a *API) withShapedToken(p Principal) Principal {
+	p.Token = a.Firestore.ShapeToken(p.Token)
+	return p
+}
+
+// needsNoRule reports whether p may use the documents that no match statement
+// covers, as Firebase's server SDKs do: a workload of this project, unless the
+// rules were imported with -no-workloads or before the manifest said so.
+func (a *API) needsNoRule(p Principal) bool {
+	return a.Firestore.Workloads && p.AuthType == event.AuthWorkload && p.Shared == nil
+}
+
 // decideFirestore asks the rules about a document under a ruleset imported
 // from Firestore Security Rules.
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
-	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p)}
+	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
+	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next}
+	readTypes := map[string]map[string]string{}
+	op.Read = func(path string) (map[string]any, error) {
+		if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
+			return docs[path], nil
+		}
+		dd, err := a.storedDoc(ctx, path)
+		readTypes[path] = dd.Types
+		return dd.New, err
+	}
+	op.ReadTypes = func(path string) map[string]string { return readTypes[path] }
 	if a.Firestore.UsesAfter() {
 		op.After = maps.Clone(afterFrom(ctx))
 		if op.After == nil {
@@ -49,17 +75,14 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 		}
 		switch action {
 		case "create", "update", "delete", "erase":
-			op.After[docPath] = next // nil on a delete
-		}
-		op.Read = func(path string) (map[string]any, error) {
-			if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
-				return docs[path], nil
-			}
-			return a.storedDoc(ctx, path)
+			op.After[docPath] = rules.WithDoubles(next, types.next) // nil on a delete
 		}
 	}
 	res, fctx, err := a.Firestore.Request(op)
 	if errors.Is(err, firestore.ErrNoMatch) {
+		if a.needsNoRule(p) {
+			return rules.Decision{Allow: true}, nil
+		}
 		return rules.Decision{}, fmt.Errorf("%w: no match statement covers %s", ErrDenied, docPath)
 	}
 	if err != nil {
@@ -67,7 +90,7 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 	}
 	merged := maps.Clone(fctx)
 	maps.Copy(merged, rctx)
-	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Context: merged})
+	d, err := caller.Decide(ctx, a.Rules, a.withShapedToken(p), rules.Request{Action: action, Resource: res, Context: merged})
 	if err != nil {
 		if rules.IsBadInput(err) {
 			return d, fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -80,19 +103,75 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 	return d, nil
 }
 
-// firestorePlan is the plan request for a query on collection coll.
-func (a *API) firestorePlan(p Principal, top, coll string, limit int) (rules.PlanRequest, error) {
+// firestorePlan is the plan request for a query on collection coll. If it is
+// free, no match statement covers the collection and p needs none, so there is
+// nothing to ask.
+func (a *API) firestorePlan(p Principal, top, coll string, limit int) (req rules.PlanRequest, free bool, err error) {
 	typ, fctx, err := a.Firestore.ListAs(coll, firestore.Op{UID: fsUID(p), Token: fsToken(p)})
+	if errors.Is(err, firestore.ErrNoMatch) && a.needsNoRule(p) {
+		if len(a.Firestore.CoveredDocuments(coll)) == 0 {
+			return rules.PlanRequest{}, true, nil
+		}
+		return rules.PlanRequest{}, false, err
+	}
 	if err != nil {
-		return rules.PlanRequest{}, fmt.Errorf("%w: no match statement covers %s", ErrDenied, coll)
+		return rules.PlanRequest{}, false, fmt.Errorf("%w: no match statement covers %s", ErrDenied, coll)
 	}
 	if limit > 0 { // an aggregation without a limit has none, as request.query.limit
 		fctx["limit"] = limit
 	}
 	return rules.PlanRequest{
-		Subject: p.Ref(), Action: "list", ResourceType: typ, Context: fctx,
+		Subject: a.withShapedToken(p).Ref(), Action: "list", ResourceType: typ, Context: fctx,
 		Parents: []rules.Ref{{Type: "Collection", ID: top}},
-	}, nil
+	}, false, nil
+}
+
+// planCoveredSiblings plans a query on a collection that a workload may use
+// where no match covers a document, while some documents of the collection
+// are covered. Unmatched documents stay open; covered ones keep their rules.
+func (a *API) planCoveredSiblings(ctx context.Context, pl Planner, p Principal, top, coll string, limit int) (rulesFilter, error) {
+	paths := a.Firestore.CoveredDocuments(coll)
+	var out rulesFilter
+	var covered, allowed []query.Pred
+	open := 0
+	for _, path := range paths {
+		id := query.Cmp(query.DocumentID, query.OpEq, path)
+		covered = append(covered, id)
+		typ, fctx, err := a.Firestore.ListDoc(path, firestore.Op{UID: fsUID(p), Token: fsToken(p)})
+		if err != nil {
+			continue
+		}
+		if limit > 0 {
+			fctx["limit"] = limit
+		}
+		rf, err := planned(ctx, pl, rules.PlanRequest{
+			Subject: a.withShapedToken(p).Ref(), Action: "list", ResourceType: typ, Context: fctx,
+			Parents: []rules.Ref{{Type: "Collection", ID: top}},
+		}, coll)
+		if err != nil {
+			if errors.Is(err, ErrDenied) {
+				continue
+			}
+			return rulesFilter{}, err
+		}
+		out.omitted = append(out.omitted, rf.omitted...)
+		if rf.pred == nil {
+			allowed = append(allowed, id)
+			open++
+			continue
+		}
+		allowed = append(allowed, query.And(id, rf.pred))
+	}
+	if open == len(paths) && len(out.omitted) == 0 {
+		return rulesFilter{}, nil
+	}
+	unmatched := query.Not(query.Or(covered...))
+	if len(allowed) == 0 {
+		out.pred = unmatched
+		return out, nil
+	}
+	out.pred = query.Or(append([]query.Pred{unmatched}, allowed...)...)
+	return out, nil
 }
 
 // FirestoreCase is a request as an app made it to Firestore, with all that
@@ -159,8 +238,7 @@ func AskFirestoreRules(ctx context.Context, rs *rules.RuleSet, m *firestore.Mani
 	}
 	// There is no log to read getAfter()'s documents from: they are the case's.
 	ctx = context.WithValue(ctx, storedKey{}, c.Documents)
-	// Whatever keeps the rules from deciding, such as a claim of a type that
-	// they don't take, keeps the Data API from doing it too.
+	// Whatever keeps the rules from deciding keeps the Data API from doing it too.
 	allowed := func(action, path string, old, next, rctx map[string]any) bool {
 		_, err := a.decideFirestore(ctx, p, action, path, old, next, rctx)
 		return err == nil
@@ -238,8 +316,23 @@ func (l caseLoader) Load(_ context.Context, uid cedar.EntityUID) (*rules.Loaded,
 	return &rules.Loaded{Attrs: doc, Parents: []cedar.EntityUID{cedar.NewEntityUID("Collection", cedar.String(coll))}}, nil
 }
 
-// storedKey is for the documents that getAfter() reads in place of the log's.
+// storedKey is for the documents that getAfter() and the counts read in place of the log's.
 type storedKey struct{}
+
+type typesKey struct{}
+
+// typesOfDoc are the type maps of the stored and the proposed document.
+type typesOfDoc struct{ old, next map[string]string }
+
+// withDocTypes carries the type maps of the document that the rules are asked
+// about, so that they can tell a time from its text, and a double from a whole
+// number.
+func withDocTypes(ctx context.Context, old, next map[string]string) context.Context {
+	if len(old) == 0 && len(next) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, typesKey{}, typesOfDoc{old, next})
+}
 
 type afterKey struct{}
 
@@ -254,23 +347,20 @@ func afterFrom(ctx context.Context) map[string]map[string]any {
 	return m
 }
 
-// storedDoc reads a document as the log has it now, nil when there is none,
-// for getAfter() of a document that the request doesn't write.
-func (a *API) storedDoc(ctx context.Context, path string) (map[string]any, error) {
+// storedDoc reads a document as the log has it now, with no New if there is none,
+// for getAfter() of a document that the request doesn't write, and for the
+// counts of one that get() finds.
+func (a *API) storedDoc(ctx context.Context, path string) (event.DocumentData, error) {
 	if err := checkDocPath(path); err != nil {
-		return nil, nil //nolint:nilerr // a path that can't be a document names none
+		return event.DocumentData{}, nil //nolint:nilerr // a path that can't be a document names none
 	}
 	l, err := a.log(path)
 	if err != nil {
-		return nil, err
+		return event.DocumentData{}, err
 	}
 	cur, _, exists, err := l.Current(ctx, path)
 	if err != nil || !exists {
-		return nil, err
+		return event.DocumentData{}, err
 	}
-	dd, err := cur.Document()
-	if err != nil {
-		return nil, err
-	}
-	return dd.New, nil
+	return cur.Document()
 }

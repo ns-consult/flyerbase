@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
@@ -74,7 +75,7 @@ func checkTransforms(ts []Transform, mask []string) error {
 		switch t.Op {
 		case TransformServerTimestamp:
 		case TransformIncrement, TransformMaximum, TransformMinimum:
-			if _, ok := t.Value.(float64); !ok {
+			if _, ok := event.CompareNumbers(t.Value, t.Value); !ok {
 				return fmt.Errorf("%w: %s of %s needs a number", ErrBadInput, t.Op, t.Field)
 			}
 		case TransformArrayUnion, TransformArrayRemove:
@@ -94,7 +95,14 @@ func checkTransforms(ts []Transform, mask []string) error {
 // typeOf is a field's type before the transforms: a value of type double may
 // be a NaN or an infinity (ADR-0016). A numeric result that is one is
 // spelled as documents spell them; doubles lists those fields' type map keys.
+// Whole numbers stay exact, but for a result of type double.
 func applyTransforms(doc map[string]any, typeOf func(segs []string) string, ts []Transform, now time.Time) (results []any, doubles []string) {
+	return applyTypedTransforms(doc, typeOf, nil, ts, now)
+}
+
+// applyTypedTransforms is applyTransforms for a write that gives types, which
+// may say that a result is a double.
+func applyTypedTransforms(doc map[string]any, typeOf func(segs []string) string, given map[string]string, ts []Transform, now time.Time) (results []any, doubles []string) {
 	out := make([]any, len(ts))
 	for i, t := range ts {
 		segs := fieldSegs(t.Field)
@@ -109,11 +117,23 @@ func applyTransforms(doc map[string]any, typeOf func(segs []string) string, ts [
 		case TransformServerTimestamp:
 			next = now.UTC().Format(timestampLayout)
 		case TransformIncrement:
-			c, _ := cur.(float64)
-			num, numeric = c+t.Value.(float64), true
+			double := typeOf(segs) == TypeDouble || givesDouble(given, segs)
+			if n, ok := addWhole(cur, t.Value); ok && !double {
+				next = n
+				break
+			}
+			c, _ := float(cur)
+			v, _ := float(t.Value)
+			num, numeric = c+v, true
 		case TransformMaximum, TransformMinimum:
-			num, numeric = t.Value.(float64), true
-			if c, ok := cur.(float64); ok {
+			double := typeOf(segs) == TypeDouble || givesDouble(given, segs)
+			if n, ok := pickWhole(t.Op, cur, t.Value); ok && !double {
+				next = n
+				break
+			}
+			num, _ = float(t.Value)
+			numeric = true
+			if c, ok := float(cur); ok {
 				// With a NaN on either side both give NaN, as Firestore does.
 				if t.Op == TransformMaximum {
 					num = max(c, num)
@@ -151,6 +171,54 @@ func applyTransforms(doc map[string]any, typeOf func(segs []string) string, ts [
 		}
 	}
 	return out, doubles
+}
+
+// float is a number as a float64, rounded if it has to be.
+func float(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int64:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+// addWhole is cur + by if both are whole numbers, or by if cur is no number.
+// A sum past the largest or smallest int64 is that one, as in Firestore.
+func addWhole(cur, by any) (any, bool) {
+	b, ok := event.Whole(by)
+	if !ok {
+		return nil, false
+	}
+	var c int64
+	if _, isNumber := float(cur); isNumber {
+		if c, ok = event.Whole(cur); !ok {
+			return nil, false
+		}
+	}
+	return event.FromWhole(event.AddWhole(c, b)), true
+}
+
+// pickWhole is the larger or smaller of cur and v if both are whole numbers,
+// or v if cur is no number.
+func pickWhole(op string, cur, v any) (any, bool) {
+	n, ok := event.Whole(v)
+	if !ok {
+		return nil, false
+	}
+	if _, isNumber := float(cur); isNumber {
+		c, ok := event.Whole(cur)
+		if !ok {
+			return nil, false
+		}
+		if op == TransformMaximum {
+			n = max(c, n)
+		} else {
+			n = min(c, n)
+		}
+	}
+	return event.FromWhole(n), true
 }
 
 func nonNil(a []any) []any {

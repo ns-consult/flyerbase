@@ -182,6 +182,21 @@ describe("a storage slice comes back", { skip: pg ? false : "set FLYERBASE_TEST_
     assert.ok(w.reads("keep"));
   });
 
+  test("records that plain reads don't show yet don't spoil the baseline", async () => {
+    const w = await start("lag", false);
+    // The projection lags for as long as nobody asks for a version.
+    const late = new Flyerbase({
+      url: emu.url,
+      token: token({ sub: "firebase-bridge", kind: "workload", roles: ["firebase-bridge"] }),
+      fetch: async (input, init) => {
+        const read = (init?.method ?? "GET") === "GET" && !String(input).includes("minVersion=");
+        return read ? new Response('{"error":"not found"}', { status: 404 }) : fetch(input, init);
+      },
+    });
+    const { baseline, report } = await startStorageSwitch({ ...w.opts, db: late });
+    assert.deepEqual([baseline.equal, report.matched, report.counts], [true, 5, {}]);
+  });
+
   test("references in documents still open", async () => {
     const w = await start("refs");
     w.change();

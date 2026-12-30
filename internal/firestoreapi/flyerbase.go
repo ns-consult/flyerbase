@@ -16,6 +16,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // fbClient calls the Flyerbase Data API and realtime gateway over HTTP.
@@ -31,7 +33,8 @@ type fbClient struct {
 	written atomic.Uint64
 	// emulator maps the Firebase emulators' credentials: "Bearer owner"
 	// from Admin SDKs becomes an admin. Off, a token passes through as is.
-	emulator bool
+	emulator   bool
+	ownerToken string // sent for "Bearer owner"; empty: an admin's
 }
 
 type fbDoc struct {
@@ -91,12 +94,19 @@ type fbOrder struct {
 type fbQuery struct {
 	Collection      string    `json:"collection,omitempty"`
 	CollectionGroup string    `json:"collectionGroup,omitempty"`
+	AllDescendants  bool      `json:"allDescendants,omitempty"`
+	Parent          string    `json:"parent,omitempty"`
 	Where           []any     `json:"where,omitempty"`
 	OrderBy         []fbOrder `json:"orderBy,omitempty"`
 	Limit           int       `json:"limit,omitempty"`
 	StartAt         string    `json:"startAt,omitempty"`
 	StartAfter      string    `json:"startAfter,omitempty"`
 	Consistency     string    `json:"consistency,omitempty"`
+}
+
+// comparePaths orders document paths as the Data API orders q's documents.
+func (q fbQuery) comparePaths(a, b string) int {
+	return query.Query{Collection: q.Collection, CollectionGroup: q.CollectionGroup, AllDescendants: q.AllDescendants}.ComparePaths(a, b)
 }
 
 // fbAggregation is one Data API aggregation (count, sum or avg).
@@ -140,13 +150,16 @@ func (c fbCursor) encode() string {
 // token is the caller's bearer token, forwarded to Flyerbase as it is: the
 // Data API and realtime gateway verify Flyerbase and Firebase ID tokens
 // (#323). With emulator set, the Firebase emulators' convention applies:
-// "Bearer owner" (Admin SDKs) becomes an admin, and an unsigned JWT (client
+// "Bearer owner" (Admin SDKs) becomes an admin (or Config.OwnerToken), and an unsigned JWT (client
 // SDKs' mockUserToken) passes through for Flyerbase's emulator to trust.
 func (c *fbClient) token(ctx context.Context) string {
 	md, _ := metadata.FromIncomingContext(ctx)
 	var auth string
 	if v := md.Get("authorization"); len(v) > 0 {
 		auth = v[0]
+	}
+	if c.emulator && c.ownerToken != "" && auth == "Bearer owner" {
+		return c.ownerToken
 	}
 	return mapToken(auth, c.emulator)
 }

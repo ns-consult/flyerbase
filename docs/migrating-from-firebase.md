@@ -269,6 +269,12 @@ function can move before its data does.
   Firebase function did, disable the Firebase function and make the Flyerbase
   one live. One function has one live side at any time, so no side effect
   happens twice.
+- **Without a rewrite.** The bridge kit
+  [runs a function as it is](../migrate/firebase-bridge/README.md#run-a-firebase-function-as-it-is)
+  if it is made with `onDocumentCreated`, `onDocumentUpdated`,
+  `onDocumentDeleted`, `onDocumentWritten` or `onSchedule` of
+  `firebase-functions/v2`. It can't make a dry run: switch such a function from
+  one side to the other.
 - **Where its writes go.** While Firebase is the system of record for a
   collection, a moved function still writes to Firestore with the Admin SDK.
   It switches to the Data API when that collection flips in stage 6.
@@ -474,10 +480,11 @@ so moving the identity provider does not sign anyone out.
 | Sign-in method | How it moves |
 |---|---|
 | Google, Apple, OIDC, SAML | Configure the same provider in Keycloak, and import with `-realm` (below), so the same person gets the same uid. |
-| Email and password | Firebase hashes with a modified scrypt. Either add a Keycloak password hash provider for it and import the hashes, or migrate on first sign-in: check the password against Firebase once, then store it in Keycloak. Without either, people set a new password by email, and keep their uid. |
-| Email link, phone | Keycloak needs an extension for each. Decide whether to keep them. |
+| Email and password | People keep their passwords. Import with `-realm-passwords` (below), and give the Auth API your project's [hash parameters](auth-api.md#email-and-password). It checks the Firebase hash at the first sign-in, and from then on Keycloak has the password with its own algorithm. The client posts to `accounts:signInWithPassword` instead of calling `signInWithEmailAndPassword`. |
+| Email link | The Auth API [sends such links](auth-api.md#email-links) over your mail server or a hook of yours. The client calls `accounts:sendSignInLink` and `accounts:signInWithEmailLink` instead of `sendSignInLinkToEmail` and `signInWithEmailLink`, and a server `accounts:createSignInLink` instead of `generateSignInWithEmailLink`. The links have the same parameters, `mode` and `oobCode`. |
+| Phone | Keycloak needs an extension. Decide whether to keep it. |
 | Anonymous | Nothing to import. The uid already exists on the Flyerbase side. |
-| Custom tokens | The Auth API mints them. Change the server code that issues them. |
+| Custom tokens | The Auth API [mints a user's token](auth-api.md#tokens-that-a-server-mints) for a server that names the uid, with claims for that token only. Change the server code that calls `createCustomToken`. What it gets is the token itself, so the client sends it as it is, instead of calling `signInWithCustomToken`, and asks your server for the next one: there is no refresh token. Rules that check for the provider `custom` stay as they are. |
 | Blocking functions | Become [blocking hooks](auth-api.md#blocking-hooks). |
 
 Whoever signs in through Keycloak without a session from before must still be
@@ -493,14 +500,15 @@ the user they were. In this order:
    ```sh
    flyerbase users import users.json -firebase-project acme-prod -project acme -env prod \
      -realm https://id.example.com/realms/acme -realm-provider google.com=google \
-     -realm-users realm-users.json
+     -realm-users realm-users.json -realm-passwords
    ```
 
 4. Load the users into the realm, with the ids that the import has just linked:
    `kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json`,
    and check that it skipped nobody who isn't in the file
    ([how](auth-api.md#into-a-keycloak-realm)).
-5. Add the realm to the Auth API's upstreams, without `preserveSubject`.
+5. Add the realm to the Auth API's upstreams, without `preserveSubject`, and
+   [`passwords`](auth-api.md#email-and-password) if people have some.
 6. Sign in as one person of each kind on a new device, and compare the uid.
 7. Ship the build that signs in through Keycloak. Until old builds are gone,
    people still sign up in Firebase: repeat steps 2 to 4 now and then, and once more
@@ -511,9 +519,8 @@ Flyerbase, add `-keep-access`, which leaves
 [their access](auth-api.md#importing-users) as it is. People you deleted in
 Flyerbase stay deleted, also if the export still has them.
 
-`flyerbase users import` does not import password hashes, so the password
-choice above is still open. Run it with `-dry-run` first; re-running it later
-only applies what changed.
+A password that somebody changes in Firebase after you loaded them into the realm
+isn't carried over by the next import. Those people need a new one.
 
 Keep Firebase as an upstream until old builds are below the floor, then remove
 it.
@@ -551,6 +558,7 @@ Dependencies decide the order across products:
 | Cloud Functions, events | Function with a trigger | Dry run from mirrored events, then switch the live side | Runs today |
 | Cloud Functions, HTTP and callable | Function on Knative | Weighted route at the edge | Runs today |
 | Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other | Runs today |
+| Pub/Sub | [Topics](functions.md#topics) | Subscribers first, then publishers ([below](#move-a-pubsub-topic)) | Runs today, without ordering keys and message schemas |
 | Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`, the bridge's Storage triggers and download URL rewrite. |
 | Remote Config | Config API, flagd, OpenFeature | Import the template as a flag set | Runs today |
 | Hosting | Hosting server | Point DNS at the edge when it exists | On the roadmap |
@@ -558,6 +566,28 @@ Dependencies decide the order across products:
 | App Check | App attestation service | Verify both tokens at the edge during the overlap | On the roadmap |
 | Realtime Database | Open decision | Keep it, or model the tree as documents | Not planned yet |
 | Analytics, Crashlytics, Performance | Out of scope | Keep them, or export with OpenTelemetry | Stays |
+
+## Move a Pub/Sub topic
+
+1. Give each `onMessagePublished` function a Function with `trigger.topic` and the topic's name. In Firebase and in
+   Flyerbase, `event.data.message` has `json`, `attributes`, `messageId` and `publishTime`, so a handler that reads
+   those stays as it is. Two differences: a payload that was published as JSON has no `data`, and `messageId` has
+   another form.
+2. Declare the topic in the rules and permit its publishers ([rules](rules.md#topics)).
+3. Point the publishers at Flyerbase. `topic.publishMessage({json, attributes})` becomes a request with the same
+   two fields:
+
+   ```ts
+   await fetch(`${flyerbase}/v1/topics/user-signed-up/messages`, {
+     method: 'POST',
+     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+     body: JSON.stringify({ json: { uid }, attributes: { plan: 'free' } }),
+   });
+   ```
+
+Publish to one side at a time, or each message is handled twice. Leave the Firebase functions in place until they have
+no message left. Messages that Google's own products publish, such as budget alerts, go on arriving in Pub/Sub:
+let a small function there pass them on.
 
 ## Keep the Firebase SDKs
 
@@ -591,9 +621,9 @@ The migration is also the first use of what Firebase lacks
 ## What still has to be built
 
 The bridge kit is complete. Stage 7 still asks for setup in Keycloak that
-Flyerbase does not script: configuring the same sign-in providers and
-deciding what to do about Firebase password hashes, which `flyerbase users
-import` does not import ([Auth API](auth-api.md)).
+Flyerbase does not script: configuring the same sign-in providers, and the
+realm's [settings for passwords](auth-api.md#email-and-password). Resetting a
+forgotten password and signing up with one aren't in the Auth API yet.
 
 ## Rehearse it locally
 

@@ -343,7 +343,7 @@ func (c Checker) checkoutAgain(ctx context.Context, spec Loaded, repo, base stri
 // second run, so each of tests had to get to its last step without a failure, and
 // without a skip unless skipped, from the first run, names it. When go ran no
 // package, or no longer builds one of theirs, that is an error: the hand-in is the
-// same that built the first time.
+// same that built the first time. A test that the binary crashed in comes first.
 func (o outcome) differs(tests map[string][]string, skipped []PackageTests, newly []TestResult) (wrong []TestResult, detail string, err error) {
 	if len(o.run.pkgs) == 0 {
 		return nil, "", fmt.Errorf("%s ran no package the second time: %s", o.runner(), strings.TrimSpace(o.stderr))
@@ -355,12 +355,19 @@ func (o outcome) differs(tests map[string][]string, skipped []PackageTests, newl
 		}
 	}
 	named := map[string][]string{} // by result
+	var crashed []TestResult
+	var crash string
 	add := func(r TestResult, t *testRun) {
 		if t != nil && r.Result != resultForged {
 			r.Elapsed, r.Output = t.elapsed, t.output.String()
 		}
-		wrong = append(wrong, r)
 		named[r.Result] = append(named[r.Result], r.Package+" "+r.Test)
+		if r.Result == "missing" && t != nil && t.output.why() != "" {
+			// Whoever reads the first few has to see this one: the others only waited.
+			crashed = append(crashed, r)
+			return
+		}
+		wrong = append(wrong, r)
 	}
 	for _, r := range newly {
 		// Whatever it does this time, it skipped the first time.
@@ -374,6 +381,9 @@ func (o outcome) differs(tests map[string][]string, skipped []PackageTests, newl
 		}
 		for _, name := range tests[ip] {
 			result, t := o.result(p, name)
+			if result == "missing" && p != nil {
+				crash = firstOf(crash, p.crash())
+			}
 			if result != "pass" && (result != "skip" || !before[rel+" "+name]) && !slices.Contains(said, rel+" "+name) {
 				add(TestResult{Package: rel, Test: name, Result: result}, t)
 			}
@@ -392,8 +402,11 @@ func (o outcome) differs(tests map[string][]string, skipped []PackageTests, newl
 			why = append(why, x.text+": "+listSome(named[x.result], maxNoted))
 		}
 	}
+	if crash != "" {
+		why = append(why, o.program()+" crashed: "+crash)
+	}
 	if o.killedAfter > 0 {
 		why = append(why, fmt.Sprintf("%s didn't finish within %s when run again, and was stopped", o.runner(), o.killedAfter))
 	}
-	return wrong, strings.Join(why, "; "), nil
+	return append(crashed, wrong...), strings.Join(why, "; "), nil
 }

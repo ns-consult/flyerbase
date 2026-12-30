@@ -26,11 +26,17 @@ const functionsHelp = `usage: flyerbase functions <command>
   forget <id>                   take one off that list and delete its event, so that
                                 nobody can send it again
   forget -function F            the same for all that F failed on
+  triggers -url NAME=URL... PATH...
+                                print the triggers.json with which flyerbase-dispatcher
+                                sends the events of these functions to these addresses,
+                                to try them on your computer. PATH is a file with Function
+                                resources, or a directory with .yaml and .yml files
   conformance <url>             check an event function against the dispatcher's protocol
 
 F is the whole name of the function's trigger: fn-thumbnails for the Function
 thumbnails (docs/functions.md#dead-letters).
 Flags of status, failed, resend and forget: -nats URL (or $FLYERBASE_NATS_URL) -project P -env E
+Flags of triggers: -url NAME=URL (once for each function) -project P -env E
 
 conformance sends binary-mode CloudEvents the way the dispatcher does and
 checks the answers (docs/functions.md#conformance):
@@ -59,6 +65,8 @@ func functionsCmd(args []string, stdout io.Writer) error {
 		return failuresCmd(args[0], args[1:], usage, stdout)
 	case "status":
 		return functionsStatusCmd(args[1:], usage, stdout)
+	case "triggers":
+		return functionsTriggersCmd(args[1:], usage, stdout)
 	case "conformance":
 	default:
 		usage()
