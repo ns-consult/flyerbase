@@ -104,8 +104,8 @@ func split(label, defaultEnv string) (project, env string) {
 	return label, defaultEnv
 }
 
-// service is where a path goes inside an environment, as in the chart's
-// edge/routes.yaml, and the path there.
+// service is where a path goes inside an environment, and the path there: as in
+// the chart's edge/routes.yaml, with the queries and batches of the Data API.
 func service(path string) (host, rest string) {
 	for _, r := range []struct{ prefix, host string }{
 		{"/v1/documents/", "flyerbase-data:8080"},
@@ -122,6 +122,8 @@ func service(path string) (host, rest string) {
 		}
 	}
 	switch {
+	case path == "/v1/query" || path == "/v1/aggregate" || path == "/v1/search" || path == "/v1/batch" || path == "/v1/transactions/commit":
+		return "flyerbase-data:8080", path
 	case path == "/v1/listen" || path == "/v1/connect":
 		return "flyerbase-realtime:8080", path
 	case strings.HasPrefix(path, "/auth/"):
