@@ -210,3 +210,33 @@ func TestApp(t *testing.T) {
 		}
 	}
 }
+
+// One app's rules must not use up the memory of the controller of all apps.
+func TestRulesSize(t *testing.T) {
+	rules := func(when string) map[string]string {
+		return map[string]string{"schema.cedarschema": "entity User;\nentity Item;\naction read appliesTo { principal: User, resource: Item };\n",
+			"a.cedar": "permit(principal, action, resource) when { " + when + " };"}
+	}
+	deep := func(before, after string) string {
+		return strings.Repeat(before, 40_000) + "true" + strings.Repeat(after, 40_000)
+	}
+	for name, when := range map[string]string{
+		"brackets":            deep("(", ")"),
+		"semicolon in string": deep(`(";" == ";" && `, ")"),
+		"escaped quote":       deep(`("\";" == "\";" && `, ")"),
+		"semicolon in note":   deep("( // ;\n", ")"),
+		"slashes in a string": deep(`("//" == "//" && `, ")"),
+	} {
+		if err := checkRules(rules(when)); err == nil || !strings.Contains(err.Error(), "KiB") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := checkRules(rules("((true))")); err != nil {
+		t.Error(err)
+	}
+	many := rules("true")
+	many["b.cedar"] = strings.Repeat("permit(principal, action, resource);\n", 10_000)
+	if err := checkRules(many); err == nil {
+		t.Error("360 KB of rules were taken")
+	}
+}

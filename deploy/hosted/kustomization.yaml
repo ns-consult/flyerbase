@@ -8,6 +8,7 @@ kind: Kustomization
 resources:
   - ../environments
   - gateway.yaml
+  - network.yaml
 components:
   - ../environments/postgres
   - ../environments/front
