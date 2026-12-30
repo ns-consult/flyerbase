@@ -293,7 +293,7 @@ func (s *LocalStore) Stat(_ context.Context, key string) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	return Info{Size: h.Size, ContentType: h.ContentType, MD5Hash: h.MD5Hash, Generation: h.Generation, Modified: h.Modified}, nil
+	return Info{Size: h.Size, ContentType: h.ContentType, MD5Hash: h.MD5Hash, Generation: h.Generation, Modified: h.Modified, Written: h.Modified}, nil
 }
 
 // Open implements Opener.
