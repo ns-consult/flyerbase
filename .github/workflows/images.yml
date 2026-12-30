@@ -217,6 +217,10 @@ jobs:
         id: code
         env:
           IMAGE: ${{ vars.GCP_IMAGE_REPOSITORY }}/flyerbase-checker
+          # The new checker starts once the old one is through with what it has
+          # begun, which can take most of an hour, and nothing else is checked
+          # until then. It has these only for the types of the Data API's client, or not at all.
+          LATER: docs/schemas internal/archive internal/beta/job internal/commitlog internal/dataapi internal/projection internal/query internal/rollout internal/rules internal/vectors
         run: |
           state=changed
           if [ "$GITHUB_EVENT_NAME" = push ]; then
