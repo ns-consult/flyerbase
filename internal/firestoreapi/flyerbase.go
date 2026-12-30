@@ -390,6 +390,8 @@ func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, resu
 	v := url.Values{}
 	if doc != "" {
 		v.Set("doc", doc)
+		// Ask imported rules about a missing document, as Firestore does.
+		v.Set("missing", "rules")
 	} else {
 		b, _ := json.Marshal(q)
 		v.Set("query", string(b))
