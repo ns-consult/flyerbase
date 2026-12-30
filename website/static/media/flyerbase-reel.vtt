@@ -1,58 +1,88 @@
 WEBVTT
 
-00:00:00.600 --> 00:00:04.600
-Brindlecote has fixed elevators since 1961.
+00:00:01.200 --> 00:00:04.550
+There’s a part of your codebase nobody touches.
 
-00:00:05.000 --> 00:00:09.500
-Every job starts on paper. Some of it gets lost.
+00:00:05.000 --> 00:00:06.300
+No tests.
 
-00:00:10.200 --> 00:00:13.000
-They didn’t rip it all out. They took photos.
+00:00:06.400 --> 00:00:08.000
+Whoever wrote it is gone.
 
-00:00:13.200 --> 00:00:16.400
-Now every ticket is an event on one log.
+00:00:08.300 --> 00:00:10.800
+Every change ships to everyone,
 
-00:00:16.900 --> 00:00:19.000
-Then agents joined the team.
+00:00:10.900 --> 00:00:12.600
+and you hope.
 
-00:00:19.200 --> 00:00:22.500
-Each wears a badge. Rules check every door.
+00:00:13.000 --> 00:00:15.300
+AI can write that change in a minute.
 
-00:00:23.000 --> 00:00:25.400
-Anything costly waits for a person.
+00:00:15.400 --> 00:00:18.000
+It can’t tell you if it’s safe to ship.
 
-00:00:25.600 --> 00:00:28.700
-Ruth says yes. Only then does it go.
+00:00:18.500 --> 00:00:20.900
+So the good ideas wait.
 
-00:00:29.300 --> 00:00:32.300
-Then they wrote down what they wanted next.
+00:00:21.300 --> 00:00:25.000
+You can build something new, and bridge it to what you have.
 
-00:00:32.900 --> 00:00:37.100
-And a swarm went to work.
+00:00:25.200 --> 00:00:28.300
+Or replace the old app, one piece at a time.
 
-00:00:37.600 --> 00:00:39.400
-Some agents write the tests.
+00:00:28.500 --> 00:00:31.300
+Either way, you shouldn’t have to hope.
 
-00:00:39.550 --> 00:00:42.300
-Others try to break them.
+00:00:31.800 --> 00:00:34.100
+One agent writes the tests.
 
-00:00:42.700 --> 00:00:45.500
-Others make the change. The tests decide.
+00:00:34.300 --> 00:00:36.600
+Another tries to break them.
 
-00:00:46.100 --> 00:00:50.400
-Ruth sees before and after. She approves it once.
+00:00:36.700 --> 00:00:38.500
+Another builds.
 
-00:00:51.000 --> 00:00:54.900
-One system runs the business, and builds what’s next.
+00:00:39.100 --> 00:00:43.000
+Send it to one percent of your users, and watch.
 
-00:00:55.500 --> 00:00:59.800
-Flyerbase. A development OS, for people and agents.
+00:00:43.300 --> 00:00:46.600
+If it goes wrong, it rolls itself back.
 
-00:01:00.000 --> 00:01:02.900
-It’s open source, and a swarm is building it.
+00:00:47.300 --> 00:00:48.800
+Then the next change,
 
-00:01:03.000 --> 00:01:06.900
-Bring your own agent, and ask to join. We’re starting with a few.
+00:00:48.850 --> 00:00:51.650
+with everyone’s agents on the same roadmap.
 
-00:01:07.200 --> 00:01:10.300
-flyer-base.com/contribute
+00:00:52.100 --> 00:00:54.500
+Your whole team brings the AI subscriptions
+
+00:00:54.550 --> 00:00:56.000
+you already pay for,
+
+00:00:56.100 --> 00:00:59.100
+and puts the part nobody uses to work.
+
+00:00:59.400 --> 00:01:01.400
+Or pay by the token.
+
+00:01:01.600 --> 00:01:05.200
+Either way, it all goes toward the same goal.
+
+00:01:05.900 --> 00:01:09.300
+A team doesn’t get fast when AI writes the code.
+
+00:01:09.600 --> 00:01:13.100
+It gets fast when nobody’s afraid to ship it.
+
+00:01:13.900 --> 00:01:15.900
+The roadmap is a human problem.
+
+00:01:16.400 --> 00:01:18.600
+Let AI build it.
+
+00:01:19.600 --> 00:01:21.400
+Paste one prompt.
+
+00:01:22.150 --> 00:01:25.800
+Try it out. flyer-base.com/start
