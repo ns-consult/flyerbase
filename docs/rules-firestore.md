@@ -148,6 +148,7 @@ before this change still drops those rules until you import the file again.
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
 | `exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId))`, a nested claim, a nested document field, or `request.auth.token.get('tenantId', 'none')` | the same lookup, with the path worked out for each request. A missing claim or field leaves the lookup out, so the rule says no even under `!`. A value that can't be a document name names none |
 | `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
+| `'editor' in request.auth.token.roles`, or `hasAny(['editor', 7])`, on a claim, a field or a field that `get()` finds | the enforcement point looks in the value as it is, also where it has texts and numbers in one list, and puts the answer in `context.values`. In a map `in` looks among the keys. See "Names and numbers in one list" below |
 | `x in []` | always no, once `x` evaluates; `!(x in [])` is yes only then, so a missing field, a guest `request.auth.uid` or a missing claim is a no |
 | `hasOnly([])`, `hasAll([])`, `hasAny([])` | yes only for an empty list; yes for every list; always no. The same for `keys()` and `affectedKeys()`. A missing, null or non-list value is a no, even under `!` |
 | `map.get(key, [])` | a missing field is an empty list. Null, a text, a map or a number is a no, including under `in`, `hasAny`/`hasAll`/`hasOnly` and `size()` |
@@ -296,18 +297,34 @@ rules decide as usual:
   `request.auth.token.get('x', false)` see what the claim is. A claim of another form is
   there, so `get()` doesn't answer with the default.
 - Anything else that reads the claim says no, also under `!`: `in` with a claim that is no
-  list, `<` with a text, or a condition that is a number.
+  list and no map, `<` with a text, or a condition that is a number.
 
 Where Firestore would say yes and Flyerbase can't tell, the answer is no. That is so for
-`in` with a claim that is a map (`'a' in request.auth.token.roles`, where Firestore looks
-for a key), and for a list with values of several types where the rules expect numbers or
-booleans.
+a list with values of several types where the rules look for booleans, fractions or
+values of the document.
 
 If your rules were imported before Flyerbase did this, import them again. Until then a
 claim of another form still makes the Data API refuse the whole request.
 
 The same goes for the fields of a document that `get()` finds: `get(…).data.n == 5` is
 false while `n` is a text, and the other side of an `||` still decides.
+
+**Names and numbers in one list.** One claim or field can be a list for one user and a
+map for another, and a list can have texts and numbers in it. Rules that look for a
+text, `request.auth.uid`, a wildcard of the path or a whole number see each of these as
+Firestore does:
+
+- `'editor' in request.auth.token.roles` is yes for `['editor', 7]` and for
+  `{editor: true}`, where it looks among the map's keys. It is a no, also under `!`,
+  if the value is neither a list nor a map, or is missing.
+- `hasAny`, `hasAll` and `hasOnly` see all the values of the list: `['a', 7]` has any
+  of `['b', 7]`, and not only `['a']`. On a map they are a no, also under `!`.
+- `7` and `'7'` are never the same, and `7` is the same as `7.0`.
+- Rules can look for a text in one place and for a number in another, in the same list.
+
+A rule that looks for a boolean, `null` or, beside texts, a fraction in such a list is
+still reported and left out. If your rules were imported before Flyerbase did this,
+import them again with a newer `flyerbase`, and deploy the new ruleset.
 
 To enforce an imported ruleset, mount the same directory into both services:
 
