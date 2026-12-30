@@ -132,7 +132,7 @@ before this change still drops those rules until you import the file again.
 | `diff(resource.data).affectedKeys()`, `addedKeys()`, `removedKeys()`, `changedKeys()`, `unchangedKeys()` | `context.diff.affectedKeys` (and `addedKeys`, `removedKeys`, `changedKeys`, `unchangedKeys`): top-level fields partitioned by comparing the stored and proposed documents' actual values after merges and transforms (map key order is ignored, list order matters, `1` equals `1.0`, integers past `2^53` stay exact, and a timestamp differs from a plain text). Native Cedar rules and previously imported rulesets still receive the write's named fields in `context.updateMask` |
 | `get(/databases/$(database)/documents/users/$(uid)).data.role` | `context.lookups.r0.role` |
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
-| `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
+| `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll`. A list the rules look in for texts and whole numbers together is a set of tagged values, so `7` and `'7'` stay apart. `in` also finds a name among a map's keys |
 | `scope == get(...).data.scope`, `tags != ['a', 1, null]`, `roles == request.auth.token.roles`, `meta == {'kind': 'team'}`: `==` or `!=` of any two values, of which one is a field at any depth of a document or of what `get()` finds, a claim, or a list or map of the rules, also passed to a function | `context.values.v0`: the enforcement point compares them. Lists are equal with the same elements in the same order, maps with the same keys and equal values in any order, at any depth. `1` equals `1.0`, `NaN` equals nothing, `null` equals `null`, and values of two kinds differ: `5` and `'5'`, `[]` and `null`, a timestamp, bytes or a reference and the same text. A missing side makes both a no, even under `!`. `count != 5` is a yes too for a field that isn't a number. Two numbers that `get()` finds are still read as numbers, so one of another kind is a no there. Import your rules again to get it |
 | `list.size() == 0`, `> 0` | `isEmpty()` |
 | `tags.toSet().size()` of a document's field | `__distinct__.tags`: how many different values the list has, as Firestore tells them apart; the enforcement point counts them. For a field that `get()` finds, `size()` and `toSet().size()` are in `context.counts`: the Data API reads the document from the log to count |
@@ -253,21 +253,23 @@ A claim (`request.auth.token.x`) of another form than the rules expect, also one
 inside another claim, touches only the expressions that read it. The rest of the
 rules decide as usual:
 
-- In a list where the rules expect texts, `in`, `hasAny`, `hasAll`, `hasOnly` and
-  `size() > 0` see the other values too: `'a' in ['a', 7]` is yes, and
-  `['a', 7].hasOnly(['a'])` is no.
+- In a list, `in`, `hasAny`, `hasAll`, `hasOnly` and `size() > 0` see every
+  value, including texts and whole numbers together: `'a' in ['a', 7]` is yes,
+  `7 in ['a', 7]` is yes, `'7' in [7]` is no, and `['a', 7].hasOnly(['a'])` is
+  no. `7` and `7.0` are the same number.
 - `x == 'a'` is no for a claim that isn't a text, and `x != 'a'` is yes. Both are no
   if the claim is missing. Numbers and booleans are compared in the same way.
 - `x is string`, `x in ['a', 'b']`, `'x' in request.auth.token` and
   `request.auth.token.get('x', false)` see what the claim is. A claim of another form is
   there, so `get()` doesn't answer with the default.
-- Anything else that reads the claim says no, also under `!`: `in` with a claim that is no
-  list, `<` with a text, or a condition that is a number.
+- `'a' in claim` finds `'a'` in a list and also among the keys of a map, as
+  Firestore does. A whole number does not match a map key. `hasAny`, `hasAll`
+  and `hasOnly` on a map say no, also under `!`.
+- Anything else that reads the claim says no, also under `!`: `in` with a claim
+  that is no list and no map, `<` with a text, or a condition that is a number.
 
-Where Firestore would say yes and Flyerbase can't tell, the answer is no. That is so for
-`in` with a claim that is a map (`'a' in request.auth.token.roles`, where Firestore looks
-for a key), and for a list with values of several types where the rules expect numbers or
-booleans.
+Where Firestore would say yes and Flyerbase can't tell, the answer is no. That
+is so for a list of booleans that also holds other kinds of value.
 
 If your rules were imported before Flyerbase did this, import them again. Until then a
 claim of another form still makes the Data API refuse the whole request.

@@ -145,6 +145,9 @@ func filterNode(n xast.IsNode, shape docShape) (Filter, error) {
 		return notFilter(a), nil
 	case xast.NodeTypeHas:
 		if u, ok := shape.readsUnknown(xast.NodeTypeAccess(x)); ok {
+			if u.Key != "" || u.MapKeys {
+				return constFilter(true), nil
+			}
 			if u.Field != "" {
 				return Filter{Field: u.Field, Op: "has"}, nil
 			}
@@ -184,6 +187,9 @@ func filterNode(n xast.IsNode, shape docShape) (Filter, error) {
 		}
 		return Filter{Field: field, Op: "has"}, nil
 	case xast.NodeTypeAccess:
+		if u, ok := shape.readsUnknown(x); ok {
+			return mapKeyUnknown(u)
+		}
 		field, t, err := fieldPath(x, shape)
 		if err != nil {
 			return Filter{}, err
@@ -435,6 +441,9 @@ func jsonValue(v types.Value) (any, error) {
 	case types.Record:
 		if n, ok := numberFrom(x); ok {
 			return n, nil
+		}
+		if v, ok := taggedFilterValue(x); ok {
+			return v, nil
 		}
 	case types.EntityUID:
 		if isResourceVar(xast.NodeValue{Value: x}) {

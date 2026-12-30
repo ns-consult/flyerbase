@@ -107,6 +107,14 @@ func (m *Manifest) planRequest(ti *TypeInfo, params map[string]any, unbound map[
 				Field: rules.FieldPath(append([]string{p[0].Field}, p[0].Sub...)...)})
 			continue
 		}
+		if u, decided, ok := m.mapKeyUnknown(vi, d, params, op, lookupMaps(looks)); ok {
+			if decided {
+				vals[vi.Name] = false
+				continue
+			}
+			r.Unknown = append(r.Unknown, u)
+			continue
+		}
 		unknown("values."+vi.Name, "it works something out from the document")
 	}
 	for name, part := range map[string]map[string]any{"lookups": looks, "counts": counted, "after": after, "values": vals} {
@@ -149,4 +157,72 @@ func (d fromDocument) steps(steps []CalcStep) bool {
 	return slices.ContainsFunc(steps, func(s CalcStep) bool {
 		return s.Part != nil && d.part(*s.Part) || d.steps(s.Default)
 	})
+}
+
+// mapKeyUnknown plans a map membership that reads the document. decided is
+// true when the membership is false for every document, so the plan can say so.
+func (m *Manifest) mapKeyUnknown(vi *ValueInfo, d fromDocument, params map[string]any, op Op, looks map[string]map[string]any) (rules.Unknown, bool, bool) {
+	if vi.Kind != "mapKey" || len(vi.Parts) != 2 {
+		return rules.Unknown{}, false, false
+	}
+	needle, hay := vi.Parts[0], vi.Parts[1]
+	name := "values." + vi.Name
+	if d.part(hay) && !d.part(needle) {
+		key, ok := partValue(needle, params, op, looks)
+		s, isStr := key.(string)
+		if !ok || !isStr {
+			return rules.Unknown{}, true, true
+		}
+		field, ok := resourceField(hay)
+		if !ok {
+			return rules.Unknown{}, false, false
+		}
+		return rules.Unknown{Name: name, Field: field, Key: s}, false, true
+	}
+	if d.part(needle) && !d.part(hay) {
+		v, ok := partValue(hay, params, op, looks)
+		if !ok {
+			return rules.Unknown{}, true, true
+		}
+		keys, isMap := mapKeys(v)
+		if !isMap {
+			return rules.Unknown{}, true, true
+		}
+		field, ok := resourceField(needle)
+		if !ok {
+			return rules.Unknown{}, false, false
+		}
+		return rules.Unknown{Name: name, Field: field, MapKeys: true, Keys: keys}, false, true
+	}
+	return rules.Unknown{}, false, false
+}
+
+func resourceField(p LookupPart) (string, bool) {
+	if p.Doc != "resource" || p.Field == "" {
+		return "", false
+	}
+	return rules.FieldPath(append([]string{p.Field}, p.Sub...)...), true
+}
+
+func lookupMaps(looks map[string]any) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for name, v := range looks {
+		if m, ok := v.(map[string]any); ok {
+			out[name] = m
+		}
+	}
+	return out
+}
+
+func mapKeys(v any) ([]string, bool) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys, true
 }

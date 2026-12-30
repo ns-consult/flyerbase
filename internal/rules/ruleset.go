@@ -32,7 +32,12 @@ type RuleSet struct {
 	Policies *cedar.PolicySet
 	Schema   *resolved.Schema
 	checker  *validate.Validator
+	shape    func(typ string, attrs map[string]any) map[string]any
 }
+
+// LoadImported reads an imported ruleset's paths.json and returns a shaper
+// for documents that get() finds. The Firestore translator sets it.
+var LoadImported func(dir string) (func(typ string, attrs map[string]any) map[string]any, error)
 
 // LoadDir reads a ruleset directory and validates every policy against the
 // schema. A ruleset that fails validation is never returned, so a rule that
@@ -129,10 +134,16 @@ func LoadDir(dir string, opts ...LoadOption) (*RuleSet, error) {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidRuleSet, strings.Join(errs, "; "))
 	}
 
-	return &RuleSet{
+	out := &RuleSet{
 		Revision: "rs-" + hex.EncodeToString(h.Sum(nil))[:12],
 		Policies: ps,
 		Schema:   rs,
 		checker:  validate.New(rs),
-	}, nil
+	}
+	if LoadImported != nil {
+		if shape, err := LoadImported(dir); err == nil {
+			out.shape = shape
+		}
+	}
+	return out, nil
 }

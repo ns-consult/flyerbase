@@ -253,7 +253,7 @@ func (v *ValueInfo) cedarType() string {
 	switch v.Kind {
 	case "calc", "number", "pickNum":
 		return numberType
-	case "match", "equal", "flag", "pickIn":
+	case "match", "equal", "flag", "pickIn", "mapKey", "isList":
 		return "Bool"
 	case "trimSize", "size":
 		return "Long"

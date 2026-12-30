@@ -21,6 +21,12 @@ type Unknown struct {
 	// Field is set if the value is this field of the document, encoded as
 	// the import of Firestore rules does it.
 	Field string `json:"field,omitempty"`
+	// Key is set if the value is whether Field is a map that has this key.
+	Key string `json:"key,omitempty"`
+	// MapKeys is set if the value is whether Field is one of Keys.
+	MapKeys bool `json:"mapKeys,omitempty"`
+	// Keys are the map keys, when MapKeys is set.
+	Keys []string `json:"keys,omitempty"`
 	// Why says, for any other value, what it takes to know it.
 	Why string `json:"why,omitempty"`
 }
@@ -196,6 +202,27 @@ func typeOf(t resolved.IsType) string {
 		return "map"
 	}
 	return ""
+}
+
+// mapKeyUnknown is the filter for an unknown map membership.
+func mapKeyUnknown(u Unknown) (Filter, error) {
+	if u.Key != "" && u.Field != "" {
+		return Filter{Field: u.Field + "." + FieldPath(u.Key), Op: "has"}, nil
+	}
+	if u.MapKeys && u.Field != "" {
+		if len(u.Keys) == 0 {
+			return constFilter(false), nil
+		}
+		vals := make([]any, len(u.Keys))
+		for i, k := range u.Keys {
+			vals[i] = k
+		}
+		return Filter{And: []Filter{
+			{Field: u.Field, Op: "type", Value: "string"},
+			{Field: u.Field, Op: "in", Value: vals},
+		}}, nil
+	}
+	return Filter{}, u.cannot()
 }
 
 // compareUnknown is the filter for `u op r`.

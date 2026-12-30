@@ -2,7 +2,6 @@ package firestore
 
 import (
 	"crypto/rand"
-	"slices"
 )
 
 // A claim can have any form, whatever the rules expect. The enforcement point
@@ -111,21 +110,16 @@ func shapeClaim(v any, t *Type) (any, bool) {
 		return nil, false // a claim is never a timestamp, also if its text looks like one
 	case "Set":
 		list, ok := v.([]any)
-		if !ok || t.Elem.Kind != "String" {
+		if !ok {
+			return nil, false
+		}
+		if t.tagged() {
+			return taggedList(list)
+		}
+		if t.Elem.Kind != "String" {
 			return shape(v, t)
 		}
-		out := slices.Clone(list)
-		for i, e := range out {
-			if _, ok := e.(string); ok {
-				continue
-			}
-			s, ok := encode(e)
-			if !ok {
-				return nil, false
-			}
-			out[i] = otherListValue + s
-		}
-		return out, true
+		return stringListKeepExtras(list)
 	}
 	return shape(v, t)
 }
