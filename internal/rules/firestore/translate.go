@@ -240,6 +240,7 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 	}
 
 	res := &Result{Policies: policies, Schema: t.schema(), Manifest: t.manifest(), Report: t.report}
+	t.isolateInvalid(res)
 	for _, is := range t.issues {
 		res.Report.Issues = append(res.Report.Issues, is)
 	}
@@ -760,6 +761,12 @@ type val struct {
 	// resource.id, or a field of them. A missing document makes that an
 	// error, so the condition is a no even under !.
 	needsDoc bool
+	// empty is the empty list literal []. Cedar rejects empty set literals,
+	// so operations on it are rewritten rather than emitted as [].
+	empty bool
+	// missingEmpty is map.get(key, []): a missing field is an empty list,
+	// and a field of another form is an error.
+	missingEmpty bool
 }
 
 func (v *val) describe() string {
@@ -1077,6 +1084,11 @@ func (t *translator) valOf(e Expr, en *env) *val {
 	case *Ident:
 		return t.ident(x, en)
 	case *ListLit:
+		if len(x.Elems) == 0 {
+			v := expr("", tSet(&Type{}))
+			v.empty = true
+			return v
+		}
 		elem := &Type{}
 		var parts []string
 		var guards []string
@@ -1491,6 +1503,9 @@ func (t *translator) compareValue(x, y *val, op string) *val {
 	if x.k == kSize || y.k == kSize {
 		return t.sizeCmp(x, y, op)
 	}
+	if x.empty || y.empty || x.missingEmpty || y.missingEmpty {
+		return t.compareEmptyList(x, y, op)
+	}
 	if x.k != kExpr || y.k != kExpr {
 		fail("comparing %s with %s", x.describe(), y.describe())
 	}
@@ -1584,6 +1599,11 @@ func (t *translator) jsonOf(v *val) (*val, bool) {
 	if !ok {
 		return nil, false
 	}
+	// A list is planned before any document is read, so json of a stored
+	// field is not available then.
+	if t.listing && p.Claim == "" && p.Lookup == "" {
+		return nil, false
+	}
 	return t.value(ValueInfo{Kind: "json", Parts: []LookupPart{p}}), true
 }
 
@@ -1595,6 +1615,10 @@ func fieldPart(v *val) (LookupPart, bool) {
 		return LookupPart{}, false
 	case v.deep != nil:
 		p := *v.deep
+		p.Sub = append([]string{}, p.Sub...)
+		return p, true
+	case v.lookField != nil:
+		p := *v.lookField
 		p.Sub = append([]string{}, p.Sub...)
 		return p, true
 	case v.docField != nil:
@@ -1753,6 +1777,9 @@ func (t *translator) order(x, y *val, op string) *val {
 
 func (t *translator) in(x, y *val) *val {
 	plain("in", x, y)
+	if y.empty || y.missingEmpty {
+		return t.inEmptyList(x, y)
+	}
 	if y.k != kExpr {
 		fail("in %s", y.describe())
 	}
@@ -2026,10 +2053,16 @@ func (t *translator) call(c *Call, en *env) *val {
 	}
 	switch m.Name {
 	case "hasAny", "hasAll", "hasOnly":
-		if len(args) != 1 || recv.k != kExpr || args[0].k != kExpr {
+		if len(args) != 1 {
 			fail("%s needs a list", m.Name)
 		}
 		a := args[0]
+		if recv.missingEmpty || recv.empty || a.empty {
+			return t.hasEmpty(m.Name, recv, a)
+		}
+		if recv.k != kExpr || a.k != kExpr {
+			fail("%s needs a list", m.Name)
+		}
 		if !unify(recv.t, tSet(nil), t.infer) || !unify(a.t, tSet(nil), t.infer) {
 			fail("%s on %s", m.Name, recv.t)
 		}
@@ -2060,6 +2093,9 @@ func (t *translator) call(c *Call, en *env) *val {
 	case "split":
 		return t.splitOf(recv, args)
 	case "size":
+		if recv.missingEmpty || recv.empty {
+			return t.sizeEmptyList(recv)
+		}
 		if recv.trimmed {
 			src := recv.formSource()
 			if src == nil {
@@ -2119,6 +2155,23 @@ func (t *translator) call(c *Call, en *env) *val {
 			d := args[1]
 			if d.k != kExpr {
 				fail("get() default is %s", d.describe())
+			}
+			if d.empty {
+				if !unify(f.t, tSet(nil), t.infer) {
+					fail("get() default is an empty list, field is %s", f.t)
+				}
+				v := *f
+				v.missingEmpty = true
+				v.t = f.t
+				if v.t.Kind != "Set" {
+					v.t = tSet(nil)
+					unify(f.t, v.t, t.infer)
+				}
+				v.guards = append([]string{}, recv.guards...)
+				if f.look != nil {
+					v.guards = appendGuards(v.guards, t.exists(f.look))
+				}
+				return &v
 			}
 			if !unify(f.t, d.t, t.infer) {
 				fail("get() default is %s, field is %s", d.t, f.t)

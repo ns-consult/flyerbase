@@ -653,8 +653,9 @@ func number(v any) (float64, bool) {
 	return 0, false
 }
 
-// present finds a top-level field or claim, false when it is missing.
-func present(p LookupPart, op Op) (any, bool) {
+// present finds a field, a claim or a looked-up document's field, false
+// when it is missing.
+func present(p LookupPart, op Op, looks map[string]map[string]any) (any, bool) {
 	var m map[string]any
 	var name string
 	switch {
@@ -664,6 +665,8 @@ func present(p LookupPart, op Op) (any, bool) {
 		m, name = op.Old, p.Field
 	case p.Field != "" && p.Doc == "request":
 		m, name = op.Next, p.Field
+	case p.Lookup != "" && p.Field != "":
+		m, name = looks[p.Lookup], p.Field
 	default:
 		return nil, false
 	}
@@ -717,7 +720,7 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 		if len(vi.Parts) != 1 {
 			return "", false
 		}
-		v, ok := present(vi.Parts[0], op)
+		v, ok := present(vi.Parts[0], op, looks)
 		if !ok {
 			return "", false
 		}
