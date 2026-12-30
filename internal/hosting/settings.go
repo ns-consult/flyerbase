@@ -71,10 +71,8 @@ func (m *loaded) sendSettings(w http.ResponseWriter, r *http.Request, b backend,
 	}
 	h := w.Header()
 	m.rules.header(path.Clean("/"+r.URL.Path), h)
-	for _, k := range []string{"Expires", "Content-Encoding", "CDN-Cache-Control", "Surrogate-Control"} {
-		h.Del(k)
-	}
-	h.Set("Cache-Control", "no-cache")
+	h.Del("Content-Encoding")
+	setCache(h, "no-cache")
 	b.body = func(File) ([]byte, error) { return body, nil }
 	b.send(w, r, f, http.StatusOK)
 }
