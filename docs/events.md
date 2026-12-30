@@ -177,7 +177,7 @@ next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
 |---|---|
 | Documents | `document.v1.created`, `.updated`, `.deleted`, `.erased` |
 | Storage | `object.v1.finalized`, `.deleted` |
-| Identity | `auth.v1.userCreated`, `.userLinked`, `.userUpdated`, `.userDeleted`, `.identityLinked`, `.agentsUpdated` |
+| Identity | `auth.v1.userCreated`, `.userLinked`, `.userUpdated`, `.userDeleted`, `.userSignedIn`, `.identityLinked`, `.agentsUpdated` |
 | Relationships | `relationship.v1.written`, `.deleted` |
 | Rules | `decision.v1.diverged` |
 | Agents | `agent.v1.step`, `.shadowStep`, `.sessionEnded`, `tool.v1.called`, `.returned` |

@@ -27,6 +27,7 @@ const usage = `usage: flyerbase <command>
   hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)
   users       look people up, block them, set their roles, import them from Firebase, back them up (flyerbase users -h)
   desk        sign your own agent in to a shared problems desk, and work its tasks (flyerbase desk -h)
+  indexes     check which queries the declared composite indexes don't serve (flyerbase indexes -h)
   bench       measure a database's writes and transactions over the Data API (flyerbase bench writes -h)
   storage     list, save, upload and delete files; register copied ones (flyerbase storage -h)
   messages    send a push message, and see which devices got it (flyerbase messages -h)
@@ -99,6 +100,14 @@ func main() {
 		if err := repairCmd(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase repair:", err)
 			if errors.Is(err, errNeedsHuman) {
+				os.Exit(3)
+			}
+			os.Exit(1)
+		}
+	case "indexes":
+		if err := indexesCmd(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase indexes:", err)
+			if errors.Is(err, errNotServed) {
 				os.Exit(3)
 			}
 			os.Exit(1)

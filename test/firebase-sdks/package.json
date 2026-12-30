@@ -4,7 +4,7 @@
   "description": "Unchanged Firebase SDKs against flyerbase-firestore (docs/firestore-api.md)",
   "type": "module",
   "scripts": {
-    "test": "node --test --test-concurrency=1 admin.test.mjs client.test.mjs lite.test.mjs browser.test.mjs"
+    "test": "node --test --test-timeout=300000 --test-concurrency=1 admin.test.mjs client.test.mjs lite.test.mjs browser.test.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
