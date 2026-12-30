@@ -168,7 +168,7 @@ type EventRead struct {
 
 // FunctionTrigger is one kind of event source. Set exactly one member.
 //
-// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage), has(self.schedule), has(self.task), has(self.config)].exists_one(x, x)",message="set exactly one of document, storage, schedule, task or config"
+// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage), has(self.schedule), has(self.task), has(self.config), has(self.topic)].exists_one(x, x)",message="set exactly one of document, storage, schedule, task, config or topic"
 type FunctionTrigger struct {
 	// +optional
 	Document *DocumentTrigger `json:"document,omitempty"`
@@ -180,6 +180,20 @@ type FunctionTrigger struct {
 	Task *TaskTrigger `json:"task,omitempty"`
 	// +optional
 	Config *ConfigTrigger `json:"config,omitempty"`
+	// +optional
+	Topic *TopicTrigger `json:"topic,omitempty"`
+}
+
+// TopicTrigger delivers the messages of a topic (issue #1231), like
+// Firebase's onMessagePublished. Any number of Functions can have the same
+// topic, and each gets every message. Messages are published with the Data
+// API's POST /v1/topics/{topic}/messages.
+type TopicTrigger struct {
+	// Name is the topic's name.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9._~+%-]*$`
+	// +kubebuilder:validation:MinLength=3
+	// +kubebuilder:validation:MaxLength=255
+	Name string `json:"name"`
 }
 
 // ConfigTrigger fires on each new revision of a flag set (issue #143), like
