@@ -83,14 +83,14 @@ at the same moment can still both go through.
 ## Rules for new files and for overwrites
 
 When the rules are asked for `writeObject`, `context.replaces` says whether a file has the name
-already: `false` for a new file, `true` for an overwrite. That is how the three methods of
-Firebase's rules are written:
+already: `false` for a new file, `true` for an overwrite. This is how Firebase's rules are written:
 
 | Firebase | Cedar |
 | --- | --- |
-| `allow create` | `when { context has replaces && !context.replaces }` |
-| `allow update` | `when { context has replaces && context.replaces }` |
-| `allow write` | no condition: `create` and `update`, and `deleteObject` for `delete` |
+| `allow create` | no condition: on Firebase an upload is a `create`, also over a file that is there |
+| `allow create: if resource == null` | `when { context has replaces && !context.replaces }` |
+| `allow update` | nothing: it is about a file's metadata alone, which can't be changed here yet |
+| `allow write` | no condition, and `deleteObject` for `delete` |
 
 ```cedar
 @id("new-files-only")
