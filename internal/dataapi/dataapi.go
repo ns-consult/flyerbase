@@ -706,6 +706,42 @@ func (a *API) ruleRequest(action, docPath string, doc, rctx map[string]any) (rul
 	}, nil
 }
 
+// refuseUncoveredGroup rejects a collection group query under imported
+// rules when no leading-wildcard match opens that group, even if the query
+// would find nothing.
+func (a *API) refuseUncoveredGroup(q query.Query) error {
+	if a.Firestore == nil || q.CollectionGroup == "" {
+		return nil
+	}
+	if a.Firestore.CoversGroup(q.CollectionGroup) {
+		return nil
+	}
+	return fmt.Errorf("%w: no rules cover collection group %s", ErrDenied, q.CollectionGroup)
+}
+
+// mayListQuery is mayList for a query: a collection group under imported
+// rules is held against the matches that open the group.
+func (a *API) mayListQuery(ctx context.Context, p Principal, q query.Query, docs []projection.Doc, rctx map[string]any) ([]bool, error) {
+	if a.Firestore != nil && q.CollectionGroup != "" {
+		return a.mayListGroup(ctx, p, q.CollectionGroup, docs, rctx)
+	}
+	return a.mayList(ctx, p, docs, rctx)
+}
+
+// mayListGroup says for each of docs whether p may list it in a collection
+// group query under imported rules.
+func (a *API) mayListGroup(ctx context.Context, p Principal, group string, docs []projection.Doc, rctx map[string]any) ([]bool, error) {
+	may := make([]bool, len(docs))
+	for i, d := range docs {
+		_, err := a.decideFirestoreGroup(withDocTypes(ctx, d.Types, nil), p, group, d.Path, d.Data, rctx)
+		if err != nil && !errors.Is(err, ErrDenied) {
+			return nil, err
+		}
+		may[i] = err == nil
+	}
+	return may, nil
+}
+
 // mayList says for each of docs whether p may list it, as authorize does
 // for one, but asks the rules about all of them at once. Its error is one
 // that ends the query, never ErrDenied.
@@ -899,6 +935,9 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
 		return QueryResult{}, err
 	}
+	if err := a.refuseUncoveredGroup(q); err != nil {
+		return QueryResult{}, err
+	}
 	if !a.AllowUnindexed {
 		if err := query.CheckIndexes(q, a.Indexes); err != nil {
 			return QueryResult{}, err
@@ -936,7 +975,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	trusted := filtered && a.TrustQueryFilters
 	var may []bool
 	if !trusted {
-		if may, err = a.mayList(ctx, p, res.Docs, rctx); err != nil {
+		if may, err = a.mayListQuery(ctx, p, q, res.Docs, rctx); err != nil {
 			return QueryResult{}, err
 		}
 	}
@@ -1022,6 +1061,9 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
 		return AggregateResult{}, err
 	}
+	if err := a.refuseUncoveredGroup(q); err != nil {
+		return AggregateResult{}, err
+	}
 	if !a.AllowUnindexed {
 		if err := query.CheckIndexes(q, a.Indexes); err != nil {
 			return AggregateResult{}, err
@@ -1061,6 +1103,22 @@ func (a *API) readWait() time.Duration {
 // realtime gateway uses it to filter changes. A denial is not an error.
 func (a *API) Allowed(ctx context.Context, p Principal, action, docPath string, data map[string]any, rctx map[string]any) (revision string, ok bool, err error) {
 	d, err := a.decide(ctx, p, action, docPath, data, rctx)
+	if errors.Is(err, ErrDenied) {
+		return d.Revision, false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return d.Revision, true, nil
+}
+
+// AllowedInGroup is Allowed for a collection group listener: under imported
+// rules the document is held against the matches that open the group.
+func (a *API) AllowedInGroup(ctx context.Context, p Principal, group, docPath string, data map[string]any, rctx map[string]any) (revision string, ok bool, err error) {
+	if a.Firestore == nil || group == "" {
+		return a.Allowed(ctx, p, "list", docPath, data, rctx)
+	}
+	d, err := a.decideFirestoreGroup(ctx, p, group, docPath, data, rctx)
 	if errors.Is(err, ErrDenied) {
 		return d.Revision, false, nil
 	}
