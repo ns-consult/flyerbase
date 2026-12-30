@@ -1,13 +1,19 @@
 // Summarizes vitest JSON reports of the Firebase JS SDK's Firestore tests
 // as a Markdown table: the pass rate of each suite, and the failing tests.
 //
-//   node summarize.mjs lite=lite.json node=node.json > summary.md
-import { readFileSync } from 'node:fs';
+//   node summarize.mjs lite=lite.json node=node.json browser=browser.json > summary.md
+import { existsSync, readFileSync } from 'node:fs';
 
 const rows = [];
 const failing = [];
 for (const arg of process.argv.slice(2)) {
   const [name, file] = arg.split('=');
+  if (!existsSync(file)) {
+    // vitest writes its report at the end, so a run that was cut has none.
+    rows.push(`| ${name} | | | | didn't finish |`);
+    failing.push(`- ${name}: no report`);
+    continue;
+  }
   const r = JSON.parse(readFileSync(file, 'utf8'));
   const passed = r.numPassedTests;
   const failed = r.numFailedTests;
