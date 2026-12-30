@@ -345,6 +345,9 @@ delete.
 The rules get the bucket's name in `context.bucket`. A rule that doesn't look at it applies to
 every bucket alike.
 
+The import can also take a `storage.rules` file as it is, for paths and methods so far:
+[Importing Firebase's Storage rules](rules-storage.md).
+
 ### Names for the parts of a path
 
 Firebase's rules give names to parts of a path, as in `match /tenants/{tenantId}/{file}`.
@@ -480,6 +483,9 @@ flyerbase storage import -project acme -env prod uploads users/
   an object name.
 - `-no-event` registers without events, and `-json` prints one line per
   object and then the counts.
+- `-dry-run` prints for each object what the run would do and changes nothing.
+  With `-rules` it asks the rules as well, so those that they refuse are
+  `failed`, and the command exits non-zero.
 
 ## Configuration
 

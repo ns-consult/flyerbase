@@ -285,7 +285,8 @@ edge:
   functionTimeout: 10m
   # Requests per second for each Envoy replica, where they differ from
   # docs/edge.md: route -> {caller, address, callers, guests}. auth and
-  # hosting have only address and guests, which is everybody together.
+  # hosting have only address and guests, which is everybody together. functions
+  # is for each public Function that sets no limits itself.
   limits: {}
   #  data: {caller: 600, callers: 2000}
 
@@ -721,6 +722,10 @@ rollouts:
   # Let the rollouts service (deploy/rollouts) shift traffic between
   # function revisions in this namespace.
   bindRole: true
+  # Also let it move the weights of this namespace's HTTPRoutes, for a function
+  # that is split between Cloud Functions and Flyerbase
+  # (docs/migrating-from-firebase.md#split-an-http-function).
+  bindRoutes: false
   serviceAccount: rollouts
   namespace: rollouts
 

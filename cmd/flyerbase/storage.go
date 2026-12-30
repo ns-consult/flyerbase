@@ -69,7 +69,7 @@ flags of import:
   -rules URL      check each object against the rules engine (default: no check)
   -paths PATHS    name parts of a file's path for the rules, as flyerbase-storage does
   -no-event       register without events, for buckets whose triggers must not run
-  -dry-run        report what would be registered and change nothing
+  -dry-run        report what would be registered or fail, and change nothing
   -start-after N  resume after the object name N (the last line of a stopped run)
   -json           one JSON line per object, then the report`
 

@@ -124,7 +124,8 @@ deliveries through the dispatcher follow the cohorts.
   `ptr.{kind}.{target}`. Every replica that serves the target watches the
   pointer (`rollout.WatchPointers`) and applies it with its local router, so a
   release or a rollback is one KV write that all replicas see at once.
-- With `-knative` it also patches Knative Service traffic for kind `function`.
+- With `-knative` it also patches Knative Service traffic for kind `function`, or
+  the weights of an [HTTPRoute](#functions-in-two-places) if the target names one.
 - With `-prometheus URL` it evaluates checks.
 - Events go to `fb.{project}.{env}.deploy.{rollout}` on the
   `FB_{PROJECT}_{ENV}_DEPLOY` stream.
@@ -227,6 +228,32 @@ cannot mirror requests, so a mirrored step only keeps the preview tag; event
 functions get mirrored deliveries from the dispatcher (below). Knative's
 request metrics are moving from OpenCensus to OpenTelemetry names, so check
 the metric and label names of your Knative version when writing checks.
+
+### Functions in two places
+
+`httproute.Router` moves an HTTP function between two backends of a Gateway API
+`HTTPRoute`, such as Cloud Functions and Flyerbase. The target is
+`httproute/{namespace}/{name}`, and the revisions are the names of the two
+`backendRefs`. Each rule that has both gets their weights. The router changes nothing
+else, and a mirrored step sends the candidate nothing.
+[Split an HTTP function](migrating-from-firebase.md#split-an-http-function) has a
+route, a rollout and its error check, which are tested together in a real Envoy.
+
+- The service needs the `flyerbase-rollouts-routes` ClusterRole in the route's
+  namespace: `rollouts.bindRoutes` in the env chart. It is off by default, because
+  whoever may change a route can send its traffic anywhere.
+- Envoy counts requests for each side only if each `backendRef` has a filter of its own.
+  The clusters are then `httproute/{namespace}/{name}/rule/{n}/backend/{0 or 1}`.
+- If Argo CD syncs the route, let it ignore the weights, or it puts the old ones back:
+
+  ```yaml
+  ignoreDifferences:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      jqPathExpressions: [".spec.rules[].backendRefs[].weight"]
+  syncPolicy:
+    syncOptions: [RespectIgnoreDifferences=true]
+  ```
 
 ### Event functions in the dispatcher
 

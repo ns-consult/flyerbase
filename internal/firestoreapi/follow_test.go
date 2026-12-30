@@ -36,7 +36,7 @@ func TestFollowPausesBetweenShortRounds(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			l.follow(ctx, "projects/p/databases/(default)", 1, "notes/a", nil, nil, "7")
+			l.follow(ctx, "projects/p/databases/(default)", 1, "notes/a", nil, false, nil, "7")
 			// At most at 0, 50, 150, 350 and 750 ms.
 			if n := rounds.Load(); n < 2 || n > 5 {
 				t.Errorf("%d rounds in a second, want 2 to 5", n)

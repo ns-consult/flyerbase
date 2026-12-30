@@ -518,11 +518,14 @@ func (s *Service) ResetPassword(ctx context.Context, code, password string) (str
 	return rec.Email, err
 }
 
+// addressIssuer is the issuer of an address's link.
+const addressIssuer = "email"
+
 // addressLink stands for an address in place of an identity provider's
 // account. It has a hash, since link subjects outlast a change of address.
 func addressLink(email string) ProviderLink {
 	h := sha256.Sum256([]byte(strings.ToLower(email)))
-	return ProviderLink{Issuer: "email", Subject: hex.EncodeToString(h[:])}
+	return ProviderLink{Issuer: addressIssuer, Subject: hex.EncodeToString(h[:])}
 }
 
 // signUp makes a user who has only proved to have the first of their
@@ -555,6 +558,9 @@ func (s *Service) signUp(ctx context.Context, u *User) (*User, error) {
 func (s *Service) takeOver(ctx context.Context, u *User) error {
 	by := s.origin(event.AuthUser, u.UID)
 	for _, p := range u.Providers {
+		if p == addressLink(u.Email) {
+			continue // what they have just proved
+		}
 		if s.Passwords != nil && s.Passwords.kc.Owns(p) {
 			// The account in the realm is needed for a new password.
 			if err := s.Passwords.kc.strip(ctx, p.Subject); err != nil {

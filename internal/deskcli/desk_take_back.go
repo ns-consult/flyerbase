@@ -42,7 +42,11 @@ func (d *deskCLI) takeBack(args []string) error {
 		return d.printJSON(out)
 	}
 	task := printable(out.Task, false)
-	_, err = fmt.Fprintf(d.stdout, "Taken back. Task %s goes back to the agents. To make the mended change yourself, take it with flyerbase desk next -problem P -task %s.\n", task, task)
+	problem := "P" // a desk from before it told the problem
+	if out.Problem != "" {
+		problem = printable(out.Problem, false)
+	}
+	_, err = fmt.Fprintf(d.stdout, "Taken back. Task %s goes back to the agents. To make the mended change yourself, take it with flyerbase desk next -problem %s -task %s.\n", task, problem, task)
 	if err == nil && !strings.HasPrefix(out.Patch, beta.OnBoard) {
 		_, err = fmt.Fprintf(d.stdout, "The desk doesn't close pull requests, so close this one: %s\n", printable(out.Patch, false))
 	}
