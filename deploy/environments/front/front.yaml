@@ -1,0 +1,110 @@
+# In flyerbase-system, whose pods may connect to every environment.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flyerbase-front
+  namespace: flyerbase-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flyerbase-front
+rules:
+  # patch marks an environment as in use.
+  - apiGroups: [flyerbase.dev]
+    resources: [environments]
+    verbs: [get, list, watch, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: flyerbase-front
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flyerbase-front
+subjects:
+  - kind: ServiceAccount
+    name: flyerbase-front
+    namespace: flyerbase-system
+---
+# The domain, for the flag below.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flyerbase-front
+  namespace: flyerbase-system
+data:
+  domain: apps.example.com
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-front
+  namespace: flyerbase-system
+spec:
+  selector:
+    app: flyerbase-front
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-front
+  namespace: flyerbase-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: flyerbase-front
+  template:
+    metadata:
+      labels:
+        app: flyerbase-front
+    spec:
+      enableServiceLinks: false # see fb.podSecurity in the chart
+      serviceAccountName: flyerbase-front
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: front
+          image: flyerbase-front
+          args:
+            - -domain=$(DOMAIN)
+          env:
+            - name: DOMAIN
+              valueFrom:
+                configMapKeyRef:
+                  name: flyerbase-front
+                  key: domain
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: probes
+              containerPort: 8081
+            - name: metrics
+              containerPort: 9090
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: probes
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

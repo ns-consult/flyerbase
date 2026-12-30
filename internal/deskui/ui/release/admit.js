@@ -46,7 +46,7 @@ async function sayAdmit(c) {
 // holdLine says whose work a change is.
 function holdLine(c) {
   const h = c.hold, who = (h.writers || []).map(personName);
-  return [h.maker ? `${begin(personName(h.maker))}, a member, made this change.` : "", who.length ? `It brings tests that ${who.join(" and ")} wrote.` : ""].filter(Boolean).join(" ");
+  return [h.fault ? `${begin(agentName(h.fault.agent))} read it and proved that it lets something through that should be refused: ${faultIn(h.fault.says)}` : "", h.maker ? `${begin(personName(h.maker))}, a member, made this change.` : "", who.length ? `It brings tests that ${who.join(" and ")} wrote.` : ""].filter(Boolean).join(" ");
 }
 
 // admitBox is what the owner does about a change that waits for them.
@@ -61,6 +61,12 @@ function admitBox(c) {
   if (!d) {
     return el("div", { class: "chips" }, files, el("button", { class: "btn pri", type: "button", disabled: busy, "data-keep": "admit-" + c.handin, text: `Let it on ${branchName()}…`, onclick: () => ask(false) }),
       el("button", { class: "btn", type: "button", disabled: busy, text: "Turn it down…", onclick: () => ask(true) }));
+  }
+  if (!d.no && c.hold.fault && !c.hold.maker) {
+    return el("div", { class: "refuse" },
+      el("p", {}, el("b", { text: "Let it on in spite of the fault? " }), `An agent's test shows that it lets something through that should be refused. Everybody's agents then start from ${branchName()} with it, and the next release can bring it.`),
+      failed,
+      el("div", { class: "chips" }, files, el("button", { class: "btn bad", type: "button", disabled: d.busy, "data-keep": "admit-yes", text: d.busy ? "Letting it on…" : "Yes, let it on with this fault", onclick: () => sayAdmit(c) }), cancel));
   }
   if (!d.no) {
     return el("div", { class: "refuse" },
@@ -84,7 +90,8 @@ function waitingPart() {
   const said = decided && el("div", { class: "banner " + (decided.news ? "info" : "ok"), role: "status", id: "decided" }, decided.news || decided.text, stillOpen(decided.pull));
   if (!n) return said ? [said] : [];
   return [el("section", { class: "waitinghead" }, el("h2", { text: got.canAdmit ? `Look at ${n === 1 ? "this one" : `these ${n}`} before ${n === 1 ? "it goes" : "they go"} on ${branchName()}` : `${n === 1 ? "One change waits" : n + " changes wait"} for the owner's look` }),
-    el("p", { class: "muted", text: `Members' changes passed every check. Nobody's agent gets them from ${branchName()} before the owner says yes.` })),
+    el("p", { class: "muted", text: (list.some((c) => !c.hold.fault || c.hold.maker) ? `Members' changes passed every check. Nobody's agent gets them from ${branchName()} before the owner says yes. ` : "") +
+      (list.some((c) => c.hold.fault) ? "A change with a proven fault that lets something through waits until a second agent judges it, or the owner decides." : "") })),
     said, ...list.map(changeCard), got.changes.length ? el("h2", { text: "What a release would bring now" }) : null];
 }
 

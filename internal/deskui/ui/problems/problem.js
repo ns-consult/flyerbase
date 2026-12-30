@@ -30,7 +30,7 @@ const stateName = Object.fromEntries(states);
 const reasonText = {
   "no-spec": "It waits for an agent to write its tests", "attack-waiting": "Tests wait for an attack", "lock-waiting": "Tests wait for a lock",
   "spec-seems-wrong": "The spec seems wrong", "too-big": "Too big for one task", "needs-other-task": "Needs another task first",
-  "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge", "look-waiting": "A member's change waits for the owner's look",
+  "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge", "look-waiting": "A member's change waits for the owner's look", "fault-waiting": "Held: an agent proved that it lets something through",
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
   question: "An agent asks", unclear: "It isn't clear what is meant",
   "release-waiting": "Finished work waits for a release", "branch-late": "The branch for finished work isn't keeping up",
@@ -258,6 +258,8 @@ function bar(s) {
 }
 
 // calmNeed: the work passed, and only a person's yes is left.
+// byOwner says that the owner decides about the change on the release page.
+const byOwner = (a) => a.reason === "look-waiting" || a.reason === "fault-waiting";
 const calmNeed = (a) => a.reason === "merge-waiting" || a.reason === "look-waiting";
 
 function needsBox(s) {
@@ -283,8 +285,8 @@ function needsBox(s) {
       el("div", {}, el("b", { text: `${row.length > 1 ? row.length + " tasks" : t.title || t.task}: ${reasonText[a.reason] || a.reason}` }),
         row.length > 1 ? el("ul", {}, row.map((r) => el("li", {}, el("button", { type: "button", class: "link", text: r.t.title || r.t.task, onclick: () => open(r.t) }))))
           : el("div", { text: named(withoutIds(a.detail)) }),
-        a.reason === "look-waiting" ? null : a.pull ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), changeId(a.pull) ? "Read the change in its panel" : ["Review and merge ", safeLink(a.pull, pullName(a.pull))], startWith(a)) : a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), fixText(a)) : null),
-      a.reason === "look-waiting" && row.length === 1 && tools.has("desk_changes") ? el("a", { class: "btn", href: lookHref(s, t), text: "Look at it" })
+        byOwner(a) ? null : a.pull ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), changeId(a.pull) ? "Read the change in its panel" : ["Review and merge ", safeLink(a.pull, pullName(a.pull))], startWith(a)) : a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), fixText(a)) : null),
+      byOwner(a) && row.length === 1 && tools.has("desk_changes") ? el("a", { class: "btn", href: lookHref(s, t), text: "Look at it" })
         : a.reason === "lock-waiting" ? el("a", { class: "btn", href: "../locks/?problem=" + encodeURIComponent(s.problem), text: "Lock tests" })
         : row.length > 1 ? el("span", {}) : el("button", { class: "btn", type: "button", text: "Open", onclick: () => open(t) }))));
 }
@@ -619,7 +621,7 @@ function panel(s) {
       t.approved && !t.released ? el("span", { class: "chip ok", text: "approved for release" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
     waitsToGoOut(t) && !inParts(t) && tools.has("desk_changes") ? el("div", {}, el("a", { class: "btn", href: "../demo/?" + new URLSearchParams({ problem: s.problem, task: t.task }), text: "See what it does now" })) : null,
-    (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (agentsTurn(a) ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), asked(s, a) && t.split ? "An agent asks whether to make it in parts." : withoutIds(a.detail), a.fix && !(asked(s, a) && t.split) ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null, asked(s, a) ? el("div", {}, el("a", { href: "#q-" + a.note, text: "Go to the question" })) : null)),
+    (t.attention || []).map((a) => a.reason === "fault-waiting" ? el("div", { class: "banner err" }, el("b", { text: reasonText[a.reason] + ". " }), named(withoutIds(a.detail)), el("div", {}, el("a", { href: lookHref(s, t), text: "Look at it on the release page" }))) : a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (agentsTurn(a) ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), asked(s, a) && t.split ? "An agent asks whether to make it in parts." : withoutIds(a.detail), a.fix && !(asked(s, a) && t.split) ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null, asked(s, a) ? el("div", {}, el("a", { href: "#q-" + a.note, text: "Go to the question" })) : null)),
     refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down.", stillOpen(refused.patch)) : null,
     t.held && t.approved ? el("div", { class: "banner info" }, el("b", { text: "Approved, but it can't go out yet. " }), String(t.held)) : null,
     wantsNote(t),

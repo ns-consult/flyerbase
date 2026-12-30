@@ -96,8 +96,9 @@ function approveBar() {
   const wrong = approving.error ? el("div", { class: "banner err", role: "alert", text: approving.error }) : null;
   const news = approving.news ? el("div", { class: "banner info", role: "status", text: approving.news }) : null;
   if (!open.length) return msg || wrong || news ? el("div", {}, wrong, news, msg) : null;
-  const n = pickedViews.size, clear = open.filter((c) => ![...withNeeds(c)].some((x) => objected(x) || x.takenBack || touches(x))), left = clear.filter((c) => !pickedViews.has(c.handin)).length;
+  const n = pickedViews.size, faulty = open.filter((c) => pickedViews.has(c.handin) && proven(c.readings).length), clear = open.filter((c) => ![...withNeeds(c)].some((x) => objected(x) || x.takenBack || touches(x))), left = clear.filter((c) => !pickedViews.has(c.handin)).length;
   return el("section", { class: "card approvebar", "aria-label": "Approve a release" }, wrong, news, msg,
+    faulty.length ? el("div", { class: "banner err" }, el("b", { text: `Picked with a proven fault: ${faulty.map((c) => `"${c.title || c.task}"`).join(" and ")}.` })) : null,
     el("div", { class: "chips" },
       el("button", { class: "btn pri", type: "button", disabled: !n || approving.busy, text: approving.busy ? "Sending…" : n ? `Approve ${n === 1 ? "one change" : n + " changes"}` : "Pick changes to approve",
         onclick: () => sayApprove([...pickedViews].map(([handin, view]) => ({ handin, view }))) }),

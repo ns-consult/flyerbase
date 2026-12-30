@@ -8,6 +8,7 @@ on:
     paths: &paths
       - api/v1alpha1/environment_types.go
       - cmd/flyerbase-environments/**
+      - cmd/flyerbase-front/**
       - cmd/flyerbase-functions/**
       - cmd/flyerbase/projects.go
       - deploy/charts/**
@@ -18,6 +19,7 @@ on:
       - hack/e2e/isolationprobe/**
       - hack/shared-cluster.sh
       - internal/environments/**
+      - internal/front/**
       - internal/functions/**
       - internal/natsconn/**
       - .github/workflows/shared-cluster.yml

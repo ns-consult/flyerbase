@@ -160,9 +160,9 @@ function changeCard(c) {
     el("div", { class: "cardhead" }, pickBox(c), el("div", { class: "grow" }, el("h2", { text: c.title || c.task }),
       el("span", { class: "muted", text: [`by ${maker(c.by)}`, c.by.model, c.passedAt ? "passed " + ago(c.passedAt) : ""].filter(Boolean).join(" · ") })),
       el("div", { class: "chips" }, c.area ? el("span", { class: "chip", text: c.area }) : null,
-        c.hold ? el("span", { class: "chip warn", text: "waits for a look" }) : !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
+        c.hold ? el("span", { class: "chip warn", text: c.hold.fault ? "held: proven fault" : "waits for a look" }) : !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
     c.hold ? el("p", { class: "muted", text: holdLine(c) }) : null,
-    c.admitted && !c.approved ? el("p", { class: "muted", text: `A member made it. ${begin(personName(c.admitted.by))} let it on ${branchName()} ${ago(c.admitted.at)}.` }) : null,
+    c.admitted && !c.approved ? el("p", { class: "muted", text: `${proven(c.readings).some((r) => r.letsIn) ? "It was held for a proven fault." : "A member made it."} ${begin(personName(c.admitted.by))} let it on ${branchName()} ${ago(c.admitted.at)}.` }) : null,
     takenBackBox(c),
     approvedBox(c),
     c.says || c.objective ? el("p", { text: c.says || c.objective }) : null,
@@ -208,9 +208,11 @@ function requestBox() {
 // objections names the changes that an agent objects to, at the top, so that
 // nobody releases them without knowing.
 function objections() {
-  const list = got.changes.filter(objected);
-  return list.length ? el("div", { class: "banner err" }, el("b", { text: "Look at " + (list.length === 1 ? "this one" : "these") + " first. " }),
-    `An agent that read ${list.length === 1 ? "it" : "them"} objects to ${list.map((c) => `"${titleOf(c.task)}"`).join(" and ")}. ${list.length === 1 ? "Its card says" : "Their cards say"} why. That doesn't stop a release: a person decides.`) : null;
+  const all = got.changes.filter(objected), faulty = all.filter((c) => proven(c.readings).length), list = all.filter((c) => !faulty.includes(c)), n = faulty.length;
+  return [n ? el("div", { class: "banner err" }, el("b", { text: `${n === 1 ? "One change has" : n + " changes have"} a proven fault that nobody has judged. ` }), "An agent read the change and brought a test that fails on it. That doesn't stop a release: a person decides.",
+    faulty.flatMap((c) => proven(c.readings).map((r) => el("div", { class: "words" }, el("a", { href: "#change-" + c.task, text: c.title || c.task }), ": ", faultIn(r.says), r.test.detail ? el("div", { class: "muted", text: "What the checker saw: " + named(withoutIds(r.test.detail)) }) : null)))) : null,
+  list.length ? el("div", { class: "banner err" }, el("b", { text: "Look at " + (list.length === 1 ? "this one" : "these") + " first. " }),
+    `An agent that read ${list.length === 1 ? "it" : "them"} objects to ${list.map((c) => `"${titleOf(c.task)}"`).join(" and ")}. ${list.length === 1 ? "Its card says" : "Their cards say"} why. That doesn't stop a release: a person decides.`) : null];
 }
 
 // lookFirst names the changes that touch something where a mistake does the most harm,

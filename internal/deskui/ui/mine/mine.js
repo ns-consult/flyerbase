@@ -57,29 +57,13 @@ function needsYou(waits) {
       copy: own.length ? `flyerbase desk review -problem ${problem}` : "" });
   }
   for (const t of got.tasks) {
-    if (!t.released) for (const r of unanswered(t)) out.push({ bad: true, title: "A proven fault that nobody has judged", t, text: `"${titled(t)}". ${begin(nameOf(r.agent))} read the change, and its test shows this: ${faultIn(r.says)}` });
+    if (!t.released) for (const r of unanswered(t)) out.push({ bad: true, title: t.hold && t.hold.fault ? "Held: a proven fault that lets something through" : "A proven fault that nobody has judged", t, ...(t.hold && t.hold.fault ? { href: "../release/?" + new URLSearchParams({ problem }) + "#look-" + t.task, go: "Decide" } : {}), text: `"${titled(t)}". ${begin(nameOf(r.agent))} read the change, and its test shows this: ${faultIn(r.says)}` });
   }
   for (const a of got.agents || []) {
     if (viewer() && !isMine(a) && !owns()) continue;
-    for (const n of askedBy(a)) out.push({ title: spent(n) ? `${begin(nameOf(a.agent))} used the tokens it was allowed` : `${begin(nameOf(a.agent))} asks something`, text: `${begin(ago(n.at))}, it wrote: "${first(n.text.replace(/^At \d{4}-\d\d-\d\d \d\d:\d\dZ /, ""))}"`, href: "../problems/?" + new URLSearchParams({ problem }) + "#q-" + n.id, go: "Answer it" });
+    for (const n of askedBy(a)) out.push({ title: spent(n) ? `${begin(nameOf(a.agent))} used the tokens it was allowed` : `${begin(nameOf(a.agent))} asks something`, text: `${begin(ago(n.at))}, it wrote: "${startOf(n.text.replace(/^At \d{4}-\d\d-\d\d \d\d:\d\dZ /, ""))}"`, href: "../problems/?" + new URLSearchParams({ problem }) + "#q-" + n.id, go: "Answer it" });
   }
   return out;
-}
-
-// first is the start of a long text, whole sentences where they are short enough.
-function first(text) {
-  const s = withoutIds(text).replace(/\s+/g, " ").trim();
-  if (s.length <= 420) return s;
-  const cut = s.slice(0, 420), end = Math.max(-1, ...[...cut.matchAll(/\.(?=\s[A-Z])/g)].map((m) => m.index));
-  return end > 90 ? cut.slice(0, end + 1) : cut.slice(0, cut.lastIndexOf(" ")) + " …";
-}
-
-// faultIn is the part of a reader's note that tells of the fault: many start with what they
-// read and how.
-function faultIn(says) {
-  const s = withoutIds(says).replace(/\s+/g, " ").trim(), turn = s.search(/\b(However, |One (bug|fault|problem)\b)/);
-  const rest = turn > 0 ? s.slice(turn).replace(/^However, /, "") : s.replace(/^((I )?(read|checked|reviewed)\b.*?\. )+(?=[A-Z])/i, "");
-  return first(rest[0].toUpperCase() + rest.slice(1));
 }
 
 function needBox(n) {
@@ -152,7 +136,7 @@ const marks = [["open", "still gets past"], ["unknown", "nobody knows"], ["close
 
 // gapSays is an item's standing in a sentence, and how good that is.
 function gapSays(g) {
-  if (g.proven.length) return ["open", `${g.open ? `${counted(g.open, "wrong fix", "wrong fixes")} still ${g.open === 1 ? "gets" : "get"} past. ` : ""}A reader proved a fault, and nobody judged it.`];
+  if (g.faults.length) return ["open", `${g.open ? `${counted(g.open, "wrong fix", "wrong fixes")} still ${g.open === 1 ? "gets" : "get"} past. ` : ""}A reader proved a fault, and nobody judged it.`];
   if (g.open) return ["open", `${counted(g.open, "wrong fix", "wrong fixes")} still ${g.open === 1 ? "gets" : "get"} past.`];
   if (g.wait) return ["unknown", `No attacker yet, for ${lasts(g.wait.for)}.`];
   if (g.unknown) return ["unknown", `For ${counted(g.unknown, "wrong fix", "wrong fixes")} nobody knows whether the tests catch ${g.unknown === 1 ? "it" : "them"} now.`];
@@ -167,7 +151,7 @@ function gapRow(g) {
       el("b", { text: titled(g.t) }), el("span", { class: "says m-" + how, text: says }),
       el("span", { class: "marks" }, g.story.map((v, i) => [v, i]).filter(([v]) => v.attacks.some((a) => a.fakes.some((f) => f.mark))).map(([v, i]) => el("span", {}, `v${i + 1} `, v.attacks.flatMap((a) => a.fakes).filter((f) => f.mark).map((f) => el("i", { class: "mark-" + f.mark })))))),
     open ? el("div", { class: "mpanel" },
-      g.proven.map((r) => el("p", {}, el("b", { text: `${begin(nameOf(r.agent))} proved ${ago(r.at)}: ` }), faultIn(r.says), g.t.released ? el("span", { class: "muted", text: " It went out in a release. The board doesn't know whether it was mended since." }) : null)),
+      g.faults.map((r) => el("p", {}, el("b", { text: `${begin(nameOf(r.agent))} proved ${ago(r.at)}: ` }), faultIn(r.says), g.t.released ? el("span", { class: "muted", text: " It went out in a release. The board doesn't know whether it was mended since." }) : null)),
       tried.length ? el("b", { text: "What attackers tried" }) : null,
       tried.length ? el("ul", { class: "tried" }, tried.slice(0, 6).map((f) => el("li", {}, el("i", { class: "mark-" + f.mark }), el("span", {}, f.wrong, " ", el("span", { class: "muted", text: nameOf(f.agent) }))))) : null,
       tried.length > 6 ? el("span", { class: "muted", text: `And ${tried.length - 6} more on the map.` }) : null,
@@ -231,9 +215,21 @@ const older = () => got.tasks.filter((t) => hasStory(t) && !recent(t) && !storie
 
 let readingStories = false;
 async function readStories() {
-  if (readingStories || !got || !tools.has("desk_history")) return;
+  if (readingStories || !got || !(tools.has("desk_history") || tools.has("desk_attacks"))) return;
   readingStories = true;
   const asked = problem;
+  // One call tells of every item, where the desk knows it.
+  if (tools.has("desk_attacks")) {
+    allStories = true;
+    let r = null;
+    try { r = await call("desk_attacks", { problem: asked }); } catch { /* said below */ }
+    readingStories = false;
+    if (asked !== problem) { readStories(); return; }
+    if (r) stories = new Map((r.tasks || []).map((t) => [t.task, shortStory(t.versions || [])]));
+    storiesMissed = !r;
+    render();
+    return;
+  }
   if (!stories.size) for (const [task, was, story] of kept(asked)) { stories.set(task, story); storyWas.set(task, was); }
   const cards = new Map((got.cards || []).map((c) => [c.task, c.attacks || 0]));
   const was = (t) => JSON.stringify([t.state, t.spec, (t.writes || []).length, (t.attempts || []).length, cards.get(t.task)]);

@@ -336,6 +336,26 @@ function readingRow(r, nameOf, more) {
       el("span", { class: "muted", text: [o.maker ? "made this change" : "", o.model, o.at ? ago(o.at) : ""].filter(Boolean).join(" · ") })), o.says) : null, more);
 }
 
+// startOf is the start of a long text, whole sentences where they are short enough.
+function startOf(text) {
+  const s = withoutIds(text).replace(/\s+/g, " ").trim();
+  if (s.length <= 420) return s;
+  const cut = s.slice(0, 420), end = Math.max(-1, ...[...cut.matchAll(/\.(?=\s[A-Z])/g)].map((m) => m.index));
+  return end > 90 ? cut.slice(0, end + 1) : cut.slice(0, cut.lastIndexOf(" ")) + " …";
+}
+
+// proven is the objections among what readers said of a change that a failing test
+// proved and that no second agent judged.
+const proven = (readings) => (readings || []).filter((r) => r.objects && r.test && r.test.result === "shown" && !r.test.opinion);
+
+// faultIn is the part of a reader's note that tells of the fault: many start with what they
+// read and how.
+function faultIn(says) {
+  const s = withoutIds(says).replace(/\s+/g, " ").trim(), turn = s.search(/\b(However, |One (bug|fault|problem)\b)/);
+  const rest = turn > 0 ? s.slice(turn).replace(/^However, /, "") : s.replace(/^((I )?(read|checked|reviewed)\b.*?\. )+(?=[A-Z])/i, "");
+  return startOf(rest[0].toUpperCase() + rest.slice(1));
+}
+
 // wantsNote shows what a person asked for, in their words.
 function wantsNote(t) {
   return t.wants ? el("div", { class: "fact" }, el("b", { text: "What was asked for" }), el("div", { class: "words", text: t.wants })) : null;

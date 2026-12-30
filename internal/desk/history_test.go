@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
@@ -71,6 +72,32 @@ func TestHistory(t *testing.T) {
 	if !reflect.DeepEqual(by, want) {
 		t.Errorf("the wrong fixes: %+v; want %+v", by, want)
 	}
+
+	// The log of all of the problem's attacks says the same, and has only t2.
+	log, err := w.desk.Attacks(context.Background(), as(w.url, deskClaims), "p1")
+	if err != nil || len(log.Tasks) != 1 || log.Tasks[0].Task != "t2" || log.Tasks[0].Title != h.Title || len(log.Tasks[0].Versions) != 2 {
+		t.Fatalf("the log is %s, %v", mustJSON(t, log), err)
+	}
+	for i, v := range log.Tasks[0].Versions {
+		was := h.Versions[i]
+		if v.Spec != was.Spec || !v.At.Equal(was.At) || v.Agent != was.Agent || len(v.Attacks) != 1 || !reflect.DeepEqual(v.Attacks[0], was.Attacks[0].short()) {
+			t.Errorf("in the log version %d is %s", i, mustJSON(t, v))
+		}
+	}
+	if f := log.Tasks[0].Versions[1].Attacks[0].Fakes[0]; f != (ShortFake{Name: "new", Wrong: "It loses the sign.", Then: EarlierPasses}) {
+		t.Errorf("the newest wrong fix is %+v", f)
+	}
+	if got, err := w.desk.Attacks(context.Background(), as(w.url, caller.Claims{Sub: "mallory"}), "p1"); err == nil {
+		t.Errorf("mallory reads %s", mustJSON(t, got))
+	}
+	if _, err := w.desk.Attacks(context.Background(), as(w.url, deskClaims), "nope"); err == nil {
+		t.Error("a problem that isn't there has a log")
+	}
+	w.write(olivia, update("problems/p1", map[string]any{"visibility": "public"}))
+	if got, err := w.desk.Attacks(context.Background(), Client{URL: w.url}, "p1"); err != nil || len(got.Tasks) != 1 {
+		t.Errorf("a guest of a public problem reads %s, %v", mustJSON(t, got), err)
+	}
+	w.write(olivia, update("problems/p1", map[string]any{"visibility": "private"}))
 
 	// Whoever may not read the attacks learns nothing of them here either.
 	c := as(w.url, deskClaims)

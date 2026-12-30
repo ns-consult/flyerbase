@@ -128,7 +128,64 @@ components:
 - **A server of your own** needs no component: give the controller `-shared-postgres` with
   the URI of a superuser, and the password in `PGPASSWORD`.
 
-**An existing NATS does not switch in place. After a restart, streams made
+### Addresses, and apps that sleep
+
+With the component `deploy/environments/front`, every environment has an address without
+a certificate or a route of its own, and stops while nobody uses it. Use it together with the one
+database server above: an environment's own Postgres doesn't stop.
+
+```yaml
+resources:
+  - deploy/environments
+components:
+  - deploy/environments/postgres
+  - deploy/environments/front
+patches:
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: flyerbase-front, namespace: flyerbase-system}
+      data: {domain: apps.example.com}
+```
+
+Point the DNS name `*.apps.example.com` at your gateway, give it a wildcard certificate, and
+route that host to the Service `flyerbase-front`, port 8080, in `flyerbase-system`. The
+gateway must set `X-Forwarded-For`. Use a domain that serves nothing but these apps, since
+a page of one can set cookies for the others.
+
+| Address | Goes to |
+|---|---|
+| `shop.apps.example.com` | The environment `prod` of the project `shop` |
+| `shop--dev.apps.example.com` | The environment `dev` |
+| `/auth/` there | Sign-in: `/auth/v1/accounts:signInAnonymously` |
+| `/v1/`, `/ofrep/` | The other APIs, as at [the edge](edge.md) |
+| Every other path | [Hosting](hosting.md), if the environment has it |
+
+After 15 minutes without a request or an open connection, an environment goes to sleep: its
+services stop. Its data stays. The next request starts them again and waits for that, 5 to 8
+seconds. Someone who opens a page sees "Waking up" for as long. While an environment sleeps,
+its schedules and triggers wait too, so give one that needs them `sleepAfter: 0s`.
+
+These limits are in `spec.limits` of an Environment, or of a Project for all of its
+environments:
+
+| Limit | | Default |
+|---|---|---|
+| `sleepAfter` | How long without use before it sleeps. `0s` never does. At least a few minutes | `-default-sleep-after`: `15m` with this component |
+| `awakeHours` | Hours that it may be awake in a calendar month, in UTC. After that it sleeps until the next | `-default-awake-hours`: no limit |
+
+`kubectl get environments` shows which are awake, and `status.usage` for how long in this
+month. To stop one, for example for abuse:
+
+```sh
+kubectl patch environment shop-dev --type merge -p '{"spec":{"paused":true}}'
+```
+
+`-max-awake` of the controller limits how many are awake at once. The front has limits for each
+environment too: `-rate` and `-burst` for requests per second, `-open` for open connections,
+`-body` for the size of a request, and `-bytes-per-day`. Each replica counts for itself.
+
+**An existing NATS does not switch in place.** After a restart, streams made
 without accounts disappear from view. Start with accounts, or back the streams
 up and restore them into the new accounts.
 

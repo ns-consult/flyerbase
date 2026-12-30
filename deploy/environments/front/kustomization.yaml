@@ -1,0 +1,19 @@
+# Optional: one wildcard host for all environments, which sleep while nobody
+# uses them (docs/projects.md, "Addresses, and apps that sleep"). Set your
+# domain in a kustomization of your own, as shown there.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - front.yaml
+patches:
+  - target:
+      kind: Deployment
+      name: flyerbase-environments
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: -default-sleep-after=15m
+images:
+  - name: flyerbase-front
+    newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-front
+    digest: sha256:fcd62f36089c3beb9e1933b4058df4ba324913ea64ab69f8283d59d996c933e1
