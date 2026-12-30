@@ -67,6 +67,7 @@ flags of import:
   -project P -env E -nats URL -replicas N
   -s3-endpoint URL -s3-bucket B -s3-region R
   -rules URL      check each object against the rules engine (default: no check)
+  -paths PATHS    name parts of a file's path for the rules, as flyerbase-storage does
   -no-event       register without events, for buckets whose triggers must not run
   -dry-run        report what would be registered and change nothing
   -start-after N  resume after the object name N (the last line of a stopped run)
@@ -93,6 +94,7 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 	s3Bucket := fs.String("s3-bucket", "", "physical bucket (default fb-{project}-{env})")
 	s3Region := fs.String("s3-region", "us-east-1", "S3 region")
 	rulesURL := fs.String("rules", "", "rules engine URL; default no check")
+	pathList := fs.String("paths", "", "paths that name parts of a file's path for the rules")
 	noEvent := fs.Bool("no-event", false, "register without events")
 	dryRun := fs.Bool("dry-run", false, "change nothing")
 	startAfter := fs.String("start-after", "", "resume after this object name")
@@ -139,6 +141,10 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 		}
 		return storageFiles(files, stdout)
 	}
+	paths, err := storage.ParsePaths(*pathList)
+	if err != nil {
+		return fmt.Errorf("-paths: %w", err)
+	}
 	bucket, prefix := pos[1], ""
 	if len(pos) == 3 {
 		prefix = pos[2]
@@ -171,7 +177,7 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 	if *rulesURL != "" {
 		az = &rules.Client{BaseURL: *rulesURL}
 	}
-	api := &storage.API{Blobs: blobs, Rules: az, JS: js, Project: *project, Env: *env,
+	api := &storage.API{Blobs: blobs, Rules: az, JS: js, Project: *project, Env: *env, Paths: paths,
 		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", *project, *env)}
 	if !*dryRun {
 		if err := api.Ensure(ctx, *replicas); err != nil {
