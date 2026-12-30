@@ -1,0 +1,10 @@
+# The backup plugin of Postgres' operator starts elsewhere 10 seconds after its node
+# counts as lost, in place of 5 minutes (docs/operations.md#a-lost-zone). There can only
+# be one of it, and the operator asks it about each database with backups before it does
+# anything, making a standby the primary included.
+#
+#   helm upgrade barman-cloud plugin-barman-cloud --repo https://cloudnative-pg.github.io/charts \
+#     -n cnpg-system --reuse-values -f deploy/zones/barman-values.yaml
+tolerations:
+  - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+  - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 10}

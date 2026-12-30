@@ -153,10 +153,22 @@ install_nats() {
     kubectl -n nats wait certificate/nats-tls --for=condition=Ready --timeout="$TIMEOUT"
     tls=(-f "$ROOT/deploy/nats-tls/values.yaml")
   fi
+  # Each worker stands for a zone, with one NATS server in it (docs/operations.md#a-lost-zone).
+  # Only on a new cluster: volumes that are there can't move to another node.
+  local workers zones=()
+  mapfile -t workers < <(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o name)
+  if [ ${#workers[@]} -ge 3 ] && ! helm -n nats status nats >/dev/null 2>&1; then
+    for i in "${!workers[@]}"; do
+      kubectl label --overwrite "${workers[$i]}" "topology.kubernetes.io/zone=local-$((i % 3 + 1))" >/dev/null
+    done
+  fi
+  if [ "$(kubectl get nodes -l topology.kubernetes.io/zone -o name | wc -l)" -ge 3 ]; then
+    zones=(-f "$ROOT/deploy/zones/nats-values.yaml")
+  fi
   log "NATS chart $NATS_CHART_VERSION (JetStream on)"
   helm upgrade --install nats nats --repo https://nats-io.github.io/k8s/helm/charts/ \
     --version "$NATS_CHART_VERSION" --namespace nats --create-namespace \
-    -f "$ROOT/deploy/dev/nats-values.yaml" ${tls[@]+"${tls[@]}"} --wait --timeout "$TIMEOUT"
+    -f "$ROOT/deploy/dev/nats-values.yaml" ${zones[@]+"${zones[@]}"} ${tls[@]+"${tls[@]}"} --wait --timeout "$TIMEOUT"
 }
 
 install_cnpg() {
