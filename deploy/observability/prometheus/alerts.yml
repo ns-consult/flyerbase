@@ -1,5 +1,6 @@
 # Alerting rules (docs/observability.md#alerts). Prometheus evaluates them;
-# route them with an Alertmanager of your choice.
+# route them with an Alertmanager of your choice. hack/check-alerts.sh runs
+# their tests, and wants a runbook in docs/operations.md for each.
 groups:
   - name: flyerbase-commit-log
     rules:
@@ -13,6 +14,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-full-commit-log
           summary: JetStream storage is {{ $value | humanizePercentage }} full
           description: >-
             Turn on commit log compaction or grow the NATS volume
@@ -25,6 +27,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-full-commit-log
           summary: JetStream storage is {{ $value | humanizePercentage }} full; writes stop at 100%
       # The archiver is the compactor's floor: if it stalls, the stream
       # stops shrinking.
@@ -37,6 +40,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
           summary: The commit log archive of {{ $labels.stream }} has not moved for 30 minutes while the stream changed
       # A durable consumer that stopped acknowledging holds compaction back;
       # the compactor logs its name ("pinnedBy").
@@ -49,6 +53,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-full-commit-log
           summary: Compaction of {{ $labels.stream }} has not advanced for 6 hours although the archive has
           description: >-
             A durable consumer is probably stuck or abandoned. The
@@ -78,6 +83,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
           summary: The archive of {{ $labels.stream }} is {{ $value | humanizeDuration }} behind
           description: >-
             If every NATS volume were lost now, the writes since then would be
@@ -90,6 +96,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
           summary: The copy of {{ $labels.stream }} is {{ $value | humanizeDuration }} old and the stream has changed
           description: See docs/operations.md, "A backup is late or fails".
       # The process that makes the copies is gone, and its numbers with it.
@@ -102,6 +109,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
           summary: Nothing reports on the copies of {{ $labels.stream }} any more
           description: See docs/operations.md, "A backup is late or fails".
       - alert: FlyerbasePostgresBackupFailed
@@ -112,6 +120,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
           summary: The last base backup of {{ $labels.postgres }} failed
           description: See docs/operations.md, "A backup is late or fails".
       # 0 stands for "never". The first backup starts with the database.
@@ -123,6 +132,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
           summary: "{{ $labels.postgres }} has had no base backup within the limit"
           description: See docs/operations.md, "A backup is late or fails".
       # Without WAL a restore ends at the last base backup.
@@ -134,7 +144,183 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
           summary: "{{ $labels.postgres }} can't archive its WAL"
           description: >-
             Postgres keeps the WAL until it is archived, so its volume fills
             up too (docs/operations.md, "A backup is late or fails").
+
+  # The log, the projection and the database that it is in.
+  - name: flyerbase-data
+    rules:
+      - alert: FlyerbaseStreamWithoutLeader
+        expr: |
+          max by (namespace, stream) (flyerbase_stream_leader) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#nats-servers-are-down
+          summary: "{{ $labels.stream }} has no leader, so it takes no writes"
+          description: >-
+            Most of its NATS servers are down or cut off from each other.
+      - alert: FlyerbaseStreamCopyMissing
+        expr: |
+          max by (namespace, stream) (flyerbase_stream_replicas_current)
+            < max by (namespace, stream) (flyerbase_stream_replicas)
+            and max by (namespace, stream) (flyerbase_stream_leader) == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#nats-servers-are-down
+          summary: "{{ $labels.stream }} has {{ $value }} copies up to date, fewer than it should"
+          description: >-
+            A NATS server is down or behind. Nothing is lost, but one failure more may stop writes.
+      - alert: FlyerbaseProjectionStuck
+        expr: |
+          max by (namespace, stream) (flyerbase_projection_pending) > 0
+            unless max by (namespace, stream) (changes(flyerbase_projection_applied_sequence[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#the-projection-is-behind
+          summary: "The projection of {{ $labels.stream }} has stopped with {{ $value }} events to go"
+          description: >-
+            Reads and queries show the state from before those events.
+      - alert: FlyerbaseProjectionLag
+        expr: |
+          histogram_quantile(0.99, sum by (namespace, stream, le) (rate(flyerbase_projection_lag_seconds_bucket[5m]))) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#the-projection-is-behind
+          summary: "Writes to {{ $labels.stream }} take over 5 seconds to show in reads"
+          description: >-
+            That is for the slowest 1%. Usually it is well under 0.1 seconds.
+      # A database that sleeps (postgres.hibernate) has no pod, and none is no alert.
+      - alert: FlyerbasePostgresDown
+        expr: |
+          max by (namespace, postgres, pod) (cnpg_collector_up == 0)
+            or max by (namespace, postgres, pod) (up{job="pods", postgres!=""} == 0)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#postgres-failed-over-or-its-replica-is-behind
+          summary: "{{ $labels.pod }} of {{ $labels.postgres }} runs, but Postgres in it doesn't answer"
+          description: >-
+            If it is the primary, there are no reads and no writes until it is back.
+      - alert: FlyerbasePostgresFailover
+        expr: |
+          cnpg_pg_replication_in_recovery == 0
+            and cnpg_pg_replication_in_recovery offset 10m == 1
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#postgres-failed-over-or-its-replica-is-behind
+          summary: "{{ $labels.pod }} became the primary of {{ $labels.postgres }}"
+          description: >-
+            The old one failed, or somebody switched over. Look at why.
+      - alert: FlyerbasePostgresReplicaBehind
+        expr: |
+          max by (namespace, postgres, pod) (cnpg_pg_replication_lag) > 60
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#postgres-failed-over-or-its-replica-is-behind
+          summary: "{{ $labels.pod }} is {{ $value | humanizeDuration }} behind its primary"
+          description: >-
+            A failover to it would take that much longer.
+
+  # What users and functions see.
+  - name: flyerbase-services
+    rules:
+      - alert: FlyerbaseServiceErrors
+        expr: |
+          sum by (namespace, service) (rate(http_server_request_duration_seconds_count{job="pods", http_response_status_code=~"5.."}[5m]))
+            / sum by (namespace, service) (rate(http_server_request_duration_seconds_count{job="pods"}[5m])) > 0.05
+            and sum by (namespace, service) (increase(http_server_request_duration_seconds_count{job="pods", http_response_status_code=~"5.."}[5m])) > 10
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-service-answers-with-errors
+          summary: "{{ $labels.service }} answers {{ $value | humanizePercentage }} of requests with a server error"
+          description: >-
+            The log of the service says why.
+      - alert: FlyerbaseServiceDown
+        expr: |
+          up{job="pods", service=~"flyerbase-.+"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-service-answers-with-errors
+          summary: "{{ $labels.pod }} runs but gives no answer to Prometheus"
+          description: >-
+            It hangs, or a network policy is in the way.
+      # A counter starts with its first event, which increase() alone doesn't see.
+      - alert: FlyerbaseEventsDeadLettered
+        expr: |
+          sum by (namespace, trigger, reason) (
+            (flyerbase_dispatch_dead_letters_total unless flyerbase_dispatch_dead_letters_total offset 15m)
+              or increase(flyerbase_dispatch_dead_letters_total[15m])
+          ) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#events-or-tasks-dont-get-to-their-function
+          summary: "Trigger {{ $labels.trigger }} gave up on events ({{ $labels.reason }})"
+          description: >-
+            They are kept, and can be delivered again once the function works.
+      - alert: FlyerbaseTasksWaiting
+        expr: |
+          min by (namespace, queue) (flyerbase_tasks_waiting_age_seconds) > 1800
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#events-or-tasks-dont-get-to-their-function
+          summary: "The oldest task in {{ $labels.queue }} has waited for {{ $value | humanizeDuration }}"
+          description: >-
+            Its function is down, too slow, or held back by the limits of its trigger.
+      - alert: FlyerbaseScheduleLate
+        expr: |
+          min by (namespace, schedule) (flyerbase_schedule_overdue_seconds) > 180
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-schedule-didnt-fire
+          summary: "Schedule {{ $labels.schedule }} should have fired {{ $value | humanizeDuration }} ago"
+          description: >-
+            NATS fires schedules, so it is mostly NATS that has a problem.
+      - alert: FlyerbaseCertificateNotRenewed
+        expr: |
+          time() - max by (exported_namespace, name) (certmanager_certificate_renewal_timestamp_seconds > 0) > 6 * 3600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-certificate-isnt-renewed
+          summary: "The certificate {{ $labels.exported_namespace }}/{{ $labels.name }} should have been renewed by now"
+          description: >-
+            cert-manager keeps trying. The old one still works until it ends.
+      - alert: FlyerbaseCertificateExpiring
+        expr: |
+          max by (exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds > 0) - time() < 3 * 86400
+            and on (exported_namespace, name) time() - max by (exported_namespace, name) (certmanager_certificate_renewal_timestamp_seconds > 0) > 6 * 3600
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-certificate-isnt-renewed
+          summary: "The certificate {{ $labels.exported_namespace }}/{{ $labels.name }} ends in {{ $value | humanizeDuration }}"
+          description: >-
+            Browsers and apps refuse the hosts that it is for once it has ended.

@@ -45,6 +45,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, namespace: fb-a, stream: FB_A}
             exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
               summary: The archive of FB_A is 40m 0s behind
               description: If every NATS volume were lost now, the writes since then would be too (docs/operations.md, "A backup is late or fails").
       - eval_time: 10m
@@ -52,6 +53,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, namespace: fb-a, stream: FB_A_AUTH}
             exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
               summary: The copy of FB_A_AUTH is 2h 8m 20s old and the stream has changed
               description: See docs/operations.md, "A backup is late or fails".
 
@@ -72,6 +74,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, namespace: fb-a, stream: FB_A}
             exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
               summary: Nothing reports on the copies of FB_A any more
               description: See docs/operations.md, "A backup is late or fails".
       - {eval_time: 25h, alertname: FlyerbaseBackupUnreported}
@@ -96,6 +99,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, namespace: fb-a, postgres: a-pg}
             exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
               summary: The last base backup of a-pg failed
               description: See docs/operations.md, "A backup is late or fails".
       - {eval_time: 20m, alertname: FlyerbasePostgresWALArchiveFailing}
@@ -104,6 +108,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, namespace: fb-a, postgres: a-pg}
             exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
               summary: a-pg can't archive its WAL
               description: Postgres keeps the WAL until it is archived, so its volume fills up too (docs/operations.md, "A backup is late or fails").
       - {eval_time: 26h, alertname: FlyerbasePostgresBackupStale}
@@ -112,5 +117,6 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, namespace: fb-a, postgres: a-pg}
             exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-backup-is-late-or-fails
               summary: a-pg has had no base backup within the limit
               description: See docs/operations.md, "A backup is late or fails".

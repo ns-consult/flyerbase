@@ -1,0 +1,254 @@
+# Tests of the alerts about the log, the projection, Postgres, services, functions
+# and certificates: hack/check-alerts.sh.
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+
+tests:
+  - name: all is well
+    interval: 1m
+    input_series:
+      - {series: 'flyerbase_stream_leader{namespace="fb-a", stream="FB_A", pod="one"}', values: 1x60}
+      # A replica that can't reach NATS for a while has another view.
+      - {series: 'flyerbase_stream_leader{namespace="fb-a", stream="FB_A", pod="two"}', values: 1x20 0x40}
+      - {series: 'flyerbase_stream_replicas{namespace="fb-a", stream="FB_A", pod="one"}', values: 3x60}
+      - {series: 'flyerbase_stream_replicas_current{namespace="fb-a", stream="FB_A", pod="one"}', values: 3x20 2x5 3x35}
+      # Always some events on their way, and the projection moves.
+      - {series: 'flyerbase_projection_pending{namespace="fb-a", stream="FB_A", pod="one"}', values: 40x60}
+      - {series: 'flyerbase_projection_applied_sequence{namespace="fb-a", stream="FB_A", pod="one", generation="1"}', values: 100+50x60}
+      # The one that stood by reports an old number.
+      - {series: 'flyerbase_projection_applied_sequence{namespace="fb-a", stream="FB_A", pod="two", generation="1"}', values: 90x60}
+      - {series: 'flyerbase_projection_lag_seconds_bucket{namespace="fb-a", stream="FB_A", le="0.05"}', values: 0+100x60}
+      - {series: 'flyerbase_projection_lag_seconds_bucket{namespace="fb-a", stream="FB_A", le="+Inf"}', values: 0+100x60}
+      - {series: 'cnpg_pg_replication_in_recovery{namespace="fb-a", postgres="a-pg", pod="a-pg-1"}', values: 0x60}
+      - {series: 'cnpg_pg_replication_in_recovery{namespace="fb-a", postgres="a-pg", pod="a-pg-2"}', values: 1x60}
+      - {series: 'cnpg_pg_replication_lag{namespace="fb-a", postgres="a-pg", pod="a-pg-2"}', values: 0.1x60}
+      - {series: 'cnpg_collector_up{namespace="fb-a", postgres="a-pg", pod="a-pg-1", cluster="a-pg"}', values: 1x60}
+      - {series: 'http_server_request_duration_seconds_count{job="pods", namespace="fb-a", service="flyerbase-data", http_response_status_code="200"}', values: 0+600x60}
+      - {series: 'http_server_request_duration_seconds_count{job="pods", namespace="fb-a", service="flyerbase-data", http_response_status_code="503"}', values: 0+6x60}
+      # One failed request of two isn't worth a call at night.
+      - {series: 'http_server_request_duration_seconds_count{job="pods", namespace="fb-a", service="flyerbase-auth", http_response_status_code="500"}', values: 0x10 1x50}
+      - {series: 'up{job="pods", namespace="fb-a", service="flyerbase-data", pod="one"}', values: 1x60}
+      - {series: 'flyerbase_dispatch_dead_letters_total{namespace="fb-a", trigger="fn-a", reason="attempts", pod="one"}', values: 7x60}
+      - {series: 'flyerbase_tasks_waiting_age_seconds{namespace="fb-a", queue="mail", pod="one"}', values: 5x60}
+      - {series: 'flyerbase_schedule_overdue_seconds{namespace="fb-a", schedule="nightly", pod="one"}', values: 0x60}
+      - {series: 'flyerbase_schedule_overdue_seconds{namespace="fb-a", schedule="nightly", pod="two"}', values: 0+60x60}
+      # Ends in 20 days, and is to be renewed in 5. The second was never issued.
+      - {series: 'certmanager_certificate_expiration_timestamp_seconds{exported_namespace="fb-a", name="www"}', values: 1728000x60}
+      - {series: 'certmanager_certificate_renewal_timestamp_seconds{exported_namespace="fb-a", name="www"}', values: 432000x60}
+      - {series: 'certmanager_certificate_renewal_timestamp_seconds{exported_namespace="fb-a", name="new"}', values: 0x60}
+    alert_rule_test:
+      - {eval_time: 50m, alertname: FlyerbaseStreamWithoutLeader}
+      - {eval_time: 50m, alertname: FlyerbaseStreamCopyMissing}
+      - {eval_time: 50m, alertname: FlyerbaseProjectionStuck}
+      - {eval_time: 50m, alertname: FlyerbaseProjectionLag}
+      - {eval_time: 50m, alertname: FlyerbasePostgresDown}
+      - {eval_time: 50m, alertname: FlyerbasePostgresFailover}
+      - {eval_time: 50m, alertname: FlyerbasePostgresReplicaBehind}
+      - {eval_time: 50m, alertname: FlyerbaseServiceErrors}
+      - {eval_time: 50m, alertname: FlyerbaseServiceDown}
+      - {eval_time: 50m, alertname: FlyerbaseEventsDeadLettered}
+      - {eval_time: 50m, alertname: FlyerbaseTasksWaiting}
+      - {eval_time: 50m, alertname: FlyerbaseScheduleLate}
+      - {eval_time: 50m, alertname: FlyerbaseCertificateNotRenewed}
+      - {eval_time: 50m, alertname: FlyerbaseCertificateExpiring}
+
+  - name: the log and the projection
+    interval: 1m
+    input_series:
+      - {series: 'flyerbase_stream_leader{namespace="fb-a", stream="FB_A"}', values: 1x10 0x50}
+      - {series: 'flyerbase_stream_replicas{namespace="fb-a", stream="FB_A"}', values: 3x60}
+      - {series: 'flyerbase_stream_replicas_current{namespace="fb-a", stream="FB_A"}', values: 3x10 0x50}
+      - {series: 'flyerbase_stream_leader{namespace="fb-b", stream="FB_B"}', values: 1x60}
+      - {series: 'flyerbase_stream_replicas{namespace="fb-b", stream="FB_B"}', values: 3x60}
+      - {series: 'flyerbase_stream_replicas_current{namespace="fb-b", stream="FB_B"}', values: 3x10 2x50}
+      - {series: 'flyerbase_projection_pending{namespace="fb-a", stream="FB_A"}', values: 0x10 0+10x50}
+      - {series: 'flyerbase_projection_applied_sequence{namespace="fb-a", stream="FB_A"}', values: 0+10x10 100x50}
+      # Started again, and hasn't applied anything since.
+      - {series: 'flyerbase_projection_pending{namespace="fb-b", stream="FB_B"}', values: 0x10 3x50}
+      - {series: 'flyerbase_projection_lag_seconds_bucket{namespace="fb-c", stream="FB_C", le="5"}', values: 0+90x60}
+      - {series: 'flyerbase_projection_lag_seconds_bucket{namespace="fb-c", stream="FB_C", le="10"}', values: 0+100x60}
+      - {series: 'flyerbase_projection_lag_seconds_bucket{namespace="fb-c", stream="FB_C", le="+Inf"}', values: 0+100x60}
+    alert_rule_test:
+      - {eval_time: 11m, alertname: FlyerbaseStreamWithoutLeader}
+      - eval_time: 15m
+        alertname: FlyerbaseStreamWithoutLeader
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: fb-a, stream: FB_A}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#nats-servers-are-down
+              summary: "FB_A has no leader, so it takes no writes"
+              description: "Most of its NATS servers are down or cut off from each other."
+      - {eval_time: 15m, alertname: FlyerbaseStreamCopyMissing}
+      - eval_time: 25m
+        alertname: FlyerbaseStreamCopyMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: fb-b, stream: FB_B}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#nats-servers-are-down
+              summary: "FB_B has 2 copies up to date, fewer than it should"
+              description: "A NATS server is down or behind. Nothing is lost, but one failure more may stop writes."
+      - {eval_time: 12m, alertname: FlyerbaseProjectionStuck}
+      - eval_time: 30m
+        alertname: FlyerbaseProjectionStuck
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: fb-a, stream: FB_A}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#the-projection-is-behind
+              summary: "The projection of FB_A has stopped with 190 events to go"
+              description: "Reads and queries show the state from before those events."
+          - exp_labels: {severity: critical, namespace: fb-b, stream: FB_B}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#the-projection-is-behind
+              summary: "The projection of FB_B has stopped with 3 events to go"
+              description: "Reads and queries show the state from before those events."
+      - eval_time: 30m
+        alertname: FlyerbaseProjectionLag
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: fb-c, stream: FB_C}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#the-projection-is-behind
+              summary: "Writes to FB_C take over 5 seconds to show in reads"
+              description: "That is for the slowest 1%. Usually it is well under 0.1 seconds."
+
+  - name: Postgres
+    interval: 1m
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{namespace="fb-a", postgres="a-pg", pod="a-pg-1"}', values: 0x10 1x50}
+      - {series: 'cnpg_pg_replication_in_recovery{namespace="fb-a", postgres="a-pg", pod="a-pg-2"}', values: 1x10 0x50}
+      - {series: 'cnpg_pg_replication_lag{namespace="fb-a", postgres="a-pg", pod="a-pg-1"}', values: 0x20 90x40}
+      - {series: 'cnpg_collector_up{namespace="fb-a", postgres="a-pg", pod="a-pg-1", cluster="a-pg"}', values: 1x10 0x10 1x40}
+      - {series: 'up{job="pods", namespace="fb-a", postgres="a-pg", pod="a-pg-2"}', values: 1x40 0x20}
+    alert_rule_test:
+      - {eval_time: 14m, alertname: FlyerbasePostgresDown}
+      - eval_time: 18m
+        alertname: FlyerbasePostgresDown
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: fb-a, postgres: a-pg, pod: a-pg-1}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#postgres-failed-over-or-its-replica-is-behind
+              summary: "a-pg-1 of a-pg runs, but Postgres in it doesn't answer"
+              description: "If it is the primary, there are no reads and no writes until it is back."
+      - eval_time: 50m
+        alertname: FlyerbasePostgresDown
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: fb-a, postgres: a-pg, pod: a-pg-2}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#postgres-failed-over-or-its-replica-is-behind
+              summary: "a-pg-2 of a-pg runs, but Postgres in it doesn't answer"
+              description: "If it is the primary, there are no reads and no writes until it is back."
+      - eval_time: 15m
+        alertname: FlyerbasePostgresFailover
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: fb-a, postgres: a-pg, pod: a-pg-2}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#postgres-failed-over-or-its-replica-is-behind
+              summary: "a-pg-2 became the primary of a-pg"
+              description: "The old one failed, or somebody switched over. Look at why."
+      - {eval_time: 25m, alertname: FlyerbasePostgresFailover}
+      - {eval_time: 22m, alertname: FlyerbasePostgresReplicaBehind}
+      - eval_time: 30m
+        alertname: FlyerbasePostgresReplicaBehind
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: fb-a, postgres: a-pg, pod: a-pg-1}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#postgres-failed-over-or-its-replica-is-behind
+              summary: "a-pg-1 is 1m 30s behind its primary"
+              description: "A failover to it would take that much longer."
+
+  - name: services and functions
+    interval: 1m
+    input_series:
+      - {series: 'http_server_request_duration_seconds_count{job="pods", namespace="fb-a", service="flyerbase-data", http_response_status_code="200"}', values: 0+90x60}
+      - {series: 'http_server_request_duration_seconds_count{job="pods", namespace="fb-a", service="flyerbase-data", http_response_status_code="503"}', values: 0+10x60}
+      - {series: 'up{job="pods", namespace="fb-a", service="flyerbase-data", pod="one"}', values: 1x10 0x50}
+      # Its first event ever, and then no more.
+      - {series: 'flyerbase_dispatch_dead_letters_total{namespace="fb-a", trigger="fn-a", reason="attempts", pod="one"}', values: _x20 1x40}
+      # Counts on, by two pods.
+      - {series: 'flyerbase_dispatch_dead_letters_total{namespace="fb-a", trigger="fn-b", reason="attempts", pod="one"}', values: 5x40 6x20}
+      - {series: 'flyerbase_dispatch_dead_letters_total{namespace="fb-a", trigger="fn-b", reason="attempts", pod="two"}', values: 5x60}
+      - {series: 'flyerbase_tasks_waiting_age_seconds{namespace="fb-a", queue="mail", pod="one"}', values: 0+60x60}
+      - {series: 'flyerbase_schedule_overdue_seconds{namespace="fb-a", schedule="nightly", pod="one"}', values: 0x10 0+60x50}
+    alert_rule_test:
+      - {eval_time: 4m, alertname: FlyerbaseServiceErrors}
+      - eval_time: 20m
+        alertname: FlyerbaseServiceErrors
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: fb-a, service: flyerbase-data}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-service-answers-with-errors
+              summary: "flyerbase-data answers 10% of requests with a server error"
+              description: "The log of the service says why."
+      - eval_time: 20m
+        alertname: FlyerbaseServiceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: pods, namespace: fb-a, service: flyerbase-data, pod: one}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-service-answers-with-errors
+              summary: "one runs but gives no answer to Prometheus"
+              description: "It hangs, or a network policy is in the way."
+      - {eval_time: 19m, alertname: FlyerbaseEventsDeadLettered}
+      - eval_time: 25m
+        alertname: FlyerbaseEventsDeadLettered
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: fb-a, trigger: fn-a, reason: attempts}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#events-or-tasks-dont-get-to-their-function
+              summary: "Trigger fn-a gave up on events (attempts)"
+              description: "They are kept, and can be delivered again once the function works."
+      - eval_time: 45m
+        alertname: FlyerbaseEventsDeadLettered
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: fb-a, trigger: fn-b, reason: attempts}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#events-or-tasks-dont-get-to-their-function
+              summary: "Trigger fn-b gave up on events (attempts)"
+              description: "They are kept, and can be delivered again once the function works."
+      - {eval_time: 60m, alertname: FlyerbaseEventsDeadLettered}
+      - {eval_time: 30m, alertname: FlyerbaseTasksWaiting}
+      - eval_time: 40m
+        alertname: FlyerbaseTasksWaiting
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: fb-a, queue: mail}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#events-or-tasks-dont-get-to-their-function
+              summary: "The oldest task in mail has waited for 40m 0s"
+              description: "Its function is down, too slow, or held back by the limits of its trigger."
+      - {eval_time: 14m, alertname: FlyerbaseScheduleLate}
+      - eval_time: 20m
+        alertname: FlyerbaseScheduleLate
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: fb-a, schedule: nightly}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-schedule-didnt-fire
+              summary: "Schedule nightly should have fired 9m 0s ago"
+              description: "NATS fires schedules, so it is mostly NATS that has a problem."
+
+  - name: a certificate
+    interval: 5m
+    input_series:
+      # To be renewed after 2 days, ends after 8.
+      - {series: 'certmanager_certificate_renewal_timestamp_seconds{exported_namespace="fb-a", name="www"}', values: 172800x2000}
+      - {series: 'certmanager_certificate_expiration_timestamp_seconds{exported_namespace="fb-a", name="www"}', values: 691200x2000}
+      # Always ends soon, and is renewed in time.
+      - {series: 'certmanager_certificate_renewal_timestamp_seconds{exported_namespace="fb-a", name="short"}', values: 57600+300x2000}
+      - {series: 'certmanager_certificate_expiration_timestamp_seconds{exported_namespace="fb-a", name="short"}', values: 86400+300x2000}
+    alert_rule_test:
+      - {eval_time: 50h, alertname: FlyerbaseCertificateNotRenewed}
+      - eval_time: 56h
+        alertname: FlyerbaseCertificateNotRenewed
+        exp_alerts:
+          - exp_labels: {severity: warning, exported_namespace: fb-a, name: www}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-certificate-isnt-renewed
+              summary: "The certificate fb-a/www should have been renewed by now"
+              description: "cert-manager keeps trying. The old one still works until it ends."
+      - {eval_time: 100h, alertname: FlyerbaseCertificateExpiring}
+      - eval_time: 144h
+        alertname: FlyerbaseCertificateExpiring
+        exp_alerts:
+          - exp_labels: {severity: critical, exported_namespace: fb-a, name: www}
+            exp_annotations:
+              runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/operations.md#a-certificate-isnt-renewed
+              summary: "The certificate fb-a/www ends in 2d 0h 0m 0s"
+              description: "Browsers and apps refuse the hosts that it is for once it has ended."

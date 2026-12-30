@@ -707,7 +707,8 @@ type metrics struct {
 
 func newMetrics() *metrics {
 	d, _ := meter.Int64Counter("flyerbase.dispatch.deliveries", metric.WithDescription("delivery attempts by outcome"))
-	l, _ := meter.Float64Histogram("flyerbase.dispatch.latency", metric.WithUnit("s"), metric.WithDescription("delivery attempt duration"))
+	l, _ := meter.Float64Histogram("flyerbase.dispatch.latency", metric.WithUnit("s"), metric.WithDescription("delivery attempt duration"),
+		metric.WithExplicitBucketBoundaries(.01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60, 300, 600))
 	dl, _ := meter.Int64Counter("flyerbase.dispatch.dead_letters", metric.WithDescription("events dead-lettered by reason"))
 	c, _ := meter.Int64Counter("flyerbase.dispatch.shadow_comparisons",
 		metric.WithDescription("dry-run comparisons of stable and candidate by result"))

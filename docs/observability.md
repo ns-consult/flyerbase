@@ -35,6 +35,13 @@ child of the write.
 | `flyerbase_projection_applied_sequence` | Highest log sequence applied, per stream and generation |
 | `flyerbase_projection_index` | 1 for each declared composite index of the live generation, with its `state` ([data API](data-api.md#queries)) |
 | `flyerbase_projection_lag_seconds` | Time from an event's creation to being readable in the projection |
+| `flyerbase_projection_pending` | Events that the live projection hasn't applied yet, per stream |
+| `flyerbase_stream_leader` | 1 if the stream has a leader, and 0 if it takes no writes |
+| `flyerbase_stream_replicas`, `flyerbase_stream_replicas_current` | Copies that a stream should have, and those that are up to date |
+| `flyerbase_commitlog_last_sequence` | The newest event's sequence, per stream |
+| `flyerbase_dispatch_deliveries_total`, `flyerbase_dispatch_latency_seconds`, `flyerbase_dispatch_dead_letters_total` | Events given to functions, how long they took, and those given up on, by `trigger` ([functions](functions.md#metrics)) |
+| `flyerbase_tasks_waiting`, `flyerbase_tasks_in_progress`, `flyerbase_tasks_waiting_age_seconds` | Tasks of each `queue`, and for how long the oldest one has waited |
+| `flyerbase_schedule_overdue_seconds`, `flyerbase_schedule_last_fired_timestamp_seconds` | How late each `schedule` is, and when it last fired |
 | `flyerbase_commitlog_stream_size_bytes`, `flyerbase_commitlog_stream_messages` | Size of each commit log stream |
 | `flyerbase_jetstream_storage_used_bytes`, `flyerbase_jetstream_storage_limit_bytes` | JetStream file storage in use and available ([compaction](archive.md#compaction)) |
 | `flyerbase_commitlog_compacted_sequence`, `flyerbase_commitlog_compacted_events_total` | Compaction floor and events removed, per stream |
@@ -48,14 +55,14 @@ child of the write.
 | `flyerbase_model_tokens_total` | Tokens of the model calls the [model gateway](agents.md#model-gateway) got an answer to, by `agent`, `model` (the Model resource), `provider_model` and `type` (`input` or `output`) |
 | `http_server_*` | Request duration and size from `otelhttp`, per service |
 
-Projection lag above about 50 ms p99 is the line set in the commit-path spike.
-Alert on it.
+Projection lag of about 50 ms p99 is the line set in the commit-path spike.
 
 ## Alerts
 
 [`deploy/observability/prometheus/alerts.yml`](../deploy/observability/prometheus/alerts.yml)
-holds the alerting rules Prometheus loads. Route them with an Alertmanager. What to do when one fires is in
-[operations](operations.md).
+holds the alerting rules Prometheus loads. Route them with an Alertmanager. Each names
+its runbook in [operations](operations.md) as `runbook_url`. `critical` is for what
+users notice now or soon, `warning` for what can wait until morning.
 
 | Alert | Fires when |
 |---|---|
@@ -69,6 +76,24 @@ holds the alerting rules Prometheus loads. Route them with an Alertmanager. What
 | `FlyerbasePostgresBackupFailed` | The last base backup failed |
 | `FlyerbasePostgresBackupStale` | There has been no base backup for 26 hours, or never one |
 | `FlyerbasePostgresWALArchiveFailing` | Postgres has failed to archive its WAL for 15 minutes |
+| `FlyerbaseStreamWithoutLeader` | A stream has had no leader for 2 minutes, so it takes no writes |
+| `FlyerbaseStreamCopyMissing` | A stream has had too few copies up to date for 10 minutes, mostly because a NATS server is down |
+| `FlyerbaseProjectionStuck` | There are events to apply, and none was for 10 minutes |
+| `FlyerbaseProjectionLag` | 1% of writes take over 5 seconds to show in reads, for 10 minutes |
+| `FlyerbasePostgresDown` | Postgres in a running instance hasn't answered for 5 minutes |
+| `FlyerbasePostgresFailover` | Another instance became the primary in the last 10 minutes |
+| `FlyerbasePostgresReplicaBehind` | A replica has been over a minute behind for 5 minutes |
+| `FlyerbaseServiceErrors` | Over 5% of a service's answers, and more than 10, are 5xx for 5 minutes |
+| `FlyerbaseServiceDown` | A running pod hasn't answered Prometheus for 5 minutes |
+| `FlyerbaseEventsDeadLettered` | A trigger gave up on an event in the last 15 minutes |
+| `FlyerbaseTasksWaiting` | The oldest task of a queue has waited for over 30 minutes |
+| `FlyerbaseScheduleLate` | A schedule should have fired over 3 minutes ago |
+| `FlyerbaseCertificateNotRenewed` | A certificate should have been renewed over 6 hours ago |
+| `FlyerbaseCertificateExpiring` | Such a certificate ends in less than 3 days |
+
+The ones about Postgres need `cnpg` metrics, and the ones about certificates need
+cert-manager's. Prometheus finds both by their pods' annotations. A pod that
+crashes at start has no metrics, so nothing here tells of it yet.
 
 The limits for the age of a backup are the numbers in the first three rules
 of the group `flyerbase-backups`. Set the one for Postgres to a little more

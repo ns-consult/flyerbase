@@ -66,6 +66,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   as a file says ([docs/auth-api.md](docs/auth-api.md#a-provider-for-each-customer)).
 - `cloudIdentity` of a `Function`: the cloud's credentials for its own service account,
   where the operator allows it ([docs/functions.md](docs/functions.md#a-cloud-identity)).
+- Alerts for a commit log without a leader, reads that fall behind, Postgres, services that
+  answer with errors, failed events, waiting tasks, late schedules and certificates, each
+  with a runbook ([docs/observability.md](docs/observability.md#alerts)).
 
 ### Fixed
 

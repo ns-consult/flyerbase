@@ -283,7 +283,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("-jetstream-storage: %w", err)
 	}
-	usage := &commitlog.Usage{JS: js, Limit: storageLimit}
+	usage := &commitlog.Usage{JS: js, Limit: storageLimit, Env: subject.EnvStreams(*project, *env)}
 	for _, sh := range shardList(scope, *shards) {
 		if sh.N > 1 {
 			usage.Streams = append(usage.Streams, sh.Stream())
