@@ -941,6 +941,12 @@ func intLit(e Expr) (*int, bool) {
 	return nil, false
 }
 
+// isText tells whether v is a text whatever the request is, such as a part of the
+// path, a text in the rules or request.auth.uid.
+func isText(v *val) bool {
+	return v.k == kExpr && (v.param != "" || v.str != nil || v.authUID)
+}
+
 // maxJoin is how many parts a joined text may have.
 const maxJoin = 8
 
@@ -1302,17 +1308,17 @@ func (t *translator) valOf(e Expr, en *env) *val {
 			}
 			return expr(paren(t.cond(x, en, false)), tBool())
 		case "==", "!=":
-			// A part of the path compared with a + b joins texts, also when
-			// the parts' types aren't known yet.
+			// A text compared with a + b joins texts, also when the parts' types
+			// aren't known yet.
 			if b, ben, ok := t.plusOf(x.X, en); ok {
-				if yv := t.val(x.Y, en); yv.param != "" {
+				if yv := t.val(x.Y, en); isText(yv) {
 					if v := t.join(b, ben, true); v != nil {
 						return t.compare(v, yv, x.Op)
 					}
 				}
 			}
 			if b, ben, ok := t.plusOf(x.Y, en); ok {
-				if xv := t.val(x.X, en); xv.param != "" {
+				if xv := t.val(x.X, en); isText(xv) {
 					if v := t.join(b, ben, true); v != nil {
 						return t.compare(xv, v, x.Op)
 					}
