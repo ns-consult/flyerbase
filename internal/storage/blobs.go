@@ -164,6 +164,44 @@ func (s *S3) EnsureBucket(ctx context.Context) error {
 // 5xx or drop a connection under load); a stream can only be sent once.
 const retryableSize = 16 << 20
 
+// ErrTaken says that an object has the name already.
+var ErrTaken = errors.New("a file has this name already")
+
+type onlyNewKey struct{}
+
+// onlyNew marks a write that only makes an object where there is none.
+func onlyNew(ctx context.Context) context.Context { return context.WithValue(ctx, onlyNewKey{}, true) }
+
+func isOnlyNew(ctx context.Context) bool { v, _ := ctx.Value(onlyNewKey{}).(bool); return v }
+
+func ifNoneMatch(ctx context.Context) *string {
+	if isOnlyNew(ctx) {
+		return aws.String("*")
+	}
+	return nil
+}
+
+func refusedAsTaken(err error) bool {
+	var re interface{ HTTPStatusCode() int }
+	return errors.As(err, &re) && re.HTTPStatusCode() == http.StatusPreconditionFailed
+}
+
+// ours settles a write that the store refused: it may be the one that it took before,
+// when its answer got lost.
+func (s *S3) ours(ctx context.Context, key, generation string, err error) error {
+	if !isOnlyNew(ctx) || !refusedAsTaken(err) {
+		return err
+	}
+	info, serr := s.Stat(ctx, key)
+	if serr != nil && !errors.Is(serr, ErrNotFound) {
+		return serr
+	}
+	if serr == nil && generation != "" && info.Generation == generation {
+		return nil
+	}
+	return ErrTaken
+}
+
 // Put implements Blobs.
 func (s *S3) Put(ctx context.Context, key string, body io.Reader, size int64, contentType string) error {
 	return s.PutGeneration(ctx, key, body, size, contentType, "")
@@ -185,9 +223,10 @@ func (s *S3) PutGeneration(ctx context.Context, key string, body io.Reader, size
 	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: &s.bucket, Key: &key, Body: body,
 		ContentLength: aws.Int64(size), ContentType: aws.String(contentType), Metadata: meta(generation),
+		IfNoneMatch: ifNoneMatch(ctx),
 	}, // The body is a stream; sign it as UNSIGNED-PAYLOAD instead of hashing it first.
 		s3.WithAPIOptions(v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware))
-	return err
+	return s.ours(ctx, key, generation, err)
 }
 
 // Head implements Blobs.
@@ -273,11 +312,12 @@ func (s *S3) Copy(ctx context.Context, srcKey, dstKey, contentType, generation s
 		Bucket: &s.bucket, Key: &dstKey, CopySource: &src,
 		MetadataDirective: s3types.MetadataDirectiveReplace,
 		ContentType:       aws.String(contentType), Metadata: meta(generation),
+		IfNoneMatch: ifNoneMatch(ctx),
 	})
 	if err != nil && notFound(err) {
 		return ErrNotFound
 	}
-	return err
+	return s.ours(ctx, dstKey, generation, err)
 }
 
 // etagMD5 turns a single-part ETag (the hex MD5 in quotes) into base64.

@@ -9,6 +9,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5" //nolint:gosec // GCS-style md5Hash for integrity, not security
 	"encoding/base64"
@@ -139,9 +140,13 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	dec, err := a.authorize(ctx, p, "writeObject", name, size, contentType)
+	dec, taken, err := a.authorizeNew(ctx, p, bucket, name, size, contentType)
 	if err != nil {
 		return Object{}, err
+	}
+
+	if taken && isOnlyNew(ctx) {
+		return Object{}, ErrTaken
 	}
 
 	// The event is made first so its id, the object's generation, can be
@@ -150,22 +155,42 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 	if err != nil {
 		return Object{}, err
 	}
-	h := md5.New() //nolint:gosec // see import
-	counted := &countingReader{r: io.TeeReader(io.LimitReader(body, size), h)}
-	if reg, ok := a.Blobs.(Registry); ok {
-		err = reg.PutGeneration(ctx, key(bucket, name), counted, size, contentType, ev.ID)
-	} else {
-		err = a.Blobs.Put(ctx, key(bucket, name), counted, size, contentType)
+	// All of it first: if somebody else takes the name meanwhile, it goes out once more.
+	whole, err := io.ReadAll(io.LimitReader(body, size))
+	if err != nil {
+		return Object{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	if int64(len(whole)) != size {
+		return Object{}, fmt.Errorf("%w: body was %d bytes, Content-Length %d", ErrBadInput, len(whole), size)
+	}
+	put := func(ctx context.Context) error {
+		if reg, ok := a.Blobs.(Registry); ok {
+			return reg.PutGeneration(ctx, key(bucket, name), bytes.NewReader(whole), size, contentType, ev.ID)
+		}
+		return a.Blobs.Put(ctx, key(bucket, name), bytes.NewReader(whole), size, contentType)
+	}
+	if !taken {
+		err = put(onlyNew(ctx))
+	}
+	if errors.Is(err, ErrTaken) {
+		if dec, err = a.authorizeWrite(ctx, p, name, size, contentType, true); err != nil {
+			return Object{}, err
+		}
+		if isOnlyNew(ctx) {
+			return Object{}, ErrTaken
+		}
+		ev.RulesetRevision, taken = dec.Revision, true
+	}
+	if taken {
+		err = put(ctx)
 	}
 	if err != nil {
 		return Object{}, fmt.Errorf("store: %w", err)
 	}
-	if counted.n != size {
-		return Object{}, fmt.Errorf("%w: body was %d bytes, Content-Length %d", ErrBadInput, counted.n, size)
-	}
+	h := md5.Sum(whole) //nolint:gosec // see import
 
 	obj := Object{Bucket: bucket, Name: name, Size: size, ContentType: contentType,
-		MD5Hash: base64.StdEncoding.EncodeToString(h.Sum(nil)), Revision: dec.Revision}
+		MD5Hash: base64.StdEncoding.EncodeToString(h[:]), Revision: dec.Revision}
 	seq, err := a.publish(ctx, natsSubj, ev, event.ObjectData{Bucket: bucket, Name: name, Size: size,
 		ContentType: contentType, MD5Hash: obj.MD5Hash, Generation: ev.ID})
 	if err != nil {
@@ -322,7 +347,7 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorize(ctx, p, "writeObject", name, 0, guess); derr != nil {
+		if _, derr := a.authorizeWrite(ctx, p, name, 0, guess, false); derr != nil {
 			return Object{}, derr
 		}
 		return Object{}, ErrNotFound
@@ -334,7 +359,7 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	dec, err := a.authorize(ctx, p, "writeObject", name, info.Size, ctype)
+	dec, err := a.authorizeWrite(ctx, p, name, info.Size, ctype, info.Generation != "")
 	if err != nil {
 		return Object{}, err
 	}
@@ -416,10 +441,10 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorize(ctx, p, "readObject", srcName, 0, guess); derr != nil {
+		if _, derr := a.authorizeRead(ctx, p, false, srcName, 0, guess); derr != nil {
 			return Object{}, derr
 		}
-		if _, derr := a.authorize(ctx, p, "writeObject", dstName, 0, guess); derr != nil {
+		if _, _, derr := a.authorizeNew(ctx, p, bucket, dstName, 0, guess); derr != nil {
 			return Object{}, derr
 		}
 		if move {
@@ -437,10 +462,10 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	if _, err := a.authorize(ctx, p, "readObject", srcName, info.Size, ctype); err != nil {
+	if _, err := a.authorizeRead(ctx, p, false, srcName, info.Size, ctype); err != nil {
 		return Object{}, err
 	}
-	writeDec, err := a.authorize(ctx, p, "writeObject", dstName, info.Size, ctype)
+	writeDec, taken, err := a.authorizeNew(ctx, p, bucket, dstName, info.Size, ctype)
 	if err != nil {
 		return Object{}, err
 	}
@@ -452,11 +477,30 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 		}
 	}
 
+	if taken && isOnlyNew(ctx) {
+		return Object{}, ErrTaken
+	}
+
 	finEv, err := a.newObjectEvent(ctx, p, event.ObjectFinalized, bucket, dstName, writeDec.Revision)
 	if err != nil {
 		return Object{}, err
 	}
-	if err := copier.Copy(ctx, key(bucket, srcName), key(bucket, dstName), ctype, finEv.ID); err != nil {
+	if !taken {
+		err = copier.Copy(onlyNew(ctx), key(bucket, srcName), key(bucket, dstName), ctype, finEv.ID)
+	}
+	if errors.Is(err, ErrTaken) {
+		if writeDec, err = a.authorizeWrite(ctx, p, dstName, info.Size, ctype, true); err != nil {
+			return Object{}, err
+		}
+		if isOnlyNew(ctx) {
+			return Object{}, ErrTaken
+		}
+		finEv.RulesetRevision, taken = writeDec.Revision, true
+	}
+	if taken {
+		err = copier.Copy(ctx, key(bucket, srcName), key(bucket, dstName), ctype, finEv.ID)
+	}
+	if err != nil {
 		return Object{}, fmt.Errorf("store: %w", err)
 	}
 
@@ -536,7 +580,7 @@ func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, d
 	size, ctype, err := a.Blobs.Head(ctx, key(bucket, name))
 	if errors.Is(err, ErrNotFound) {
 		// Answer as a denial would for callers who may not read it.
-		if _, derr := a.authorize(ctx, p, "readObject", name, 0, "application/octet-stream"); derr != nil {
+		if _, derr := a.authorizeRead(ctx, p, false, name, 0, "application/octet-stream"); derr != nil {
 			return "", time.Time{}, derr
 		}
 		return "", time.Time{}, ErrNotFound
@@ -544,7 +588,7 @@ func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, d
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if _, err := a.authorize(ctx, p, "readObject", name, size, ctype); err != nil {
+	if _, err := a.authorizeRead(ctx, p, false, name, size, ctype); err != nil {
 		return "", time.Time{}, err
 	}
 	ttl := a.URLTTL
@@ -624,8 +668,41 @@ func isRFC5987AttrChar(c byte) bool {
 }
 
 func (a *API) authorize(ctx context.Context, p caller.Principal, action, name string, size int64, ctype string) (rules.Decision, error) {
+	return a.decide(ctx, p, action, name, size, ctype, nil)
+}
+
+// authorizeWrite asks for writeObject, and says whether a file has the name already.
+func (a *API) authorizeWrite(ctx context.Context, p caller.Principal, name string, size int64, ctype string, replaces bool) (rules.Decision, error) {
+	return a.decide(ctx, p, "writeObject", name, size, ctype, map[string]any{"replaces": replaces})
+}
+
+// authorizeNew looks whether a file has the name, asks for writeObject with
+// that, and says whether it is taken. If the store can't tell, the write fails.
+func (a *API) authorizeNew(ctx context.Context, p caller.Principal, bucket, name string, size int64, ctype string) (dec rules.Decision, taken bool, err error) {
+	_, _, err = a.Blobs.Head(ctx, key(bucket, name))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		// A write that only makes a new file is asked about as one: whoever may
+		// not do that hears so, whatever the store says.
+		if isOnlyNew(ctx) {
+			if _, denied := a.authorizeWrite(ctx, p, name, size, ctype, false); denied != nil {
+				return dec, false, denied
+			}
+		}
+		return dec, false, fmt.Errorf("store: %w", err)
+	}
+	taken = err == nil
+	dec, err = a.authorizeWrite(ctx, p, name, size, ctype, taken)
+	return dec, taken, err
+}
+
+// authorizeRead asks for readObject, and says whether the file is wanted for a listing.
+func (a *API) authorizeRead(ctx context.Context, p caller.Principal, listing bool, name string, size int64, ctype string) (rules.Decision, error) {
+	return a.decide(ctx, p, "readObject", name, size, ctype, map[string]any{"listing": listing})
+}
+
+func (a *API) decide(ctx context.Context, p caller.Principal, action, name string, size int64, ctype string, with map[string]any) (rules.Decision, error) {
 	res, folders := a.entities(name, size, ctype)
-	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders})
+	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders, Context: with})
 	if err != nil {
 		if rules.IsBadInput(err) {
 			return d, fmt.Errorf("%w: %w", ErrDenied, err)
@@ -692,17 +769,6 @@ func (a *API) maxSize() int64 {
 // key is where an object lives in the physical bucket.
 func key(bucket, name string) string { return bucket + "/" + name }
 
-type countingReader struct {
-	r io.Reader
-	n int64
-}
-
-func (c *countingReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n += int64(n)
-	return n, err
-}
-
 // Status maps an error to an HTTP status.
 func Status(err error) int {
 	switch {
@@ -714,6 +780,8 @@ func Status(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, ErrNotFound):
 		return http.StatusNotFound
+	case errors.Is(err, ErrTaken):
+		return http.StatusPreconditionFailed
 	case errors.Is(err, ErrTooLarge):
 		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, rules.ErrUnavailable):

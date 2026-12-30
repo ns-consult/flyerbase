@@ -121,10 +121,31 @@ const IndexPrefix = "ixt_"
 // failed the write, and ixk_ held NaN and the infinities as strings.
 var LegacyIndexPrefixes = []string{"ix_", "ixp_", "ixk_"}
 
+// groupIndexPrefix is IndexPrefix for the indexes of a collection group, which
+// hold the paths in the order of such a query (pathKeySQL).
+const groupIndexPrefix = "ixu_"
+
 // Name is a stable SQL identifier suffix for the index.
 func (ix Index) Name() string {
+	if ix.GroupScope {
+		return groupIndexPrefix + ix.hash()
+	}
+	return IndexPrefix + ix.hash()
+}
+
+// LegacyName is the name of ix when the indexes of a collection group held the
+// paths as they are, or "" if no query has stopped using it. EnsureIndexes
+// drops that index once the new one is built.
+func (ix Index) LegacyName() string {
+	if ix.GroupScope {
+		return IndexPrefix + ix.hash()
+	}
+	return ""
+}
+
+func (ix Index) hash() string {
 	h := sha256.Sum256([]byte(ix.String()))
-	return IndexPrefix + hex.EncodeToString(h[:6])
+	return hex.EncodeToString(h[:6])
 }
 
 // eqFields are the fields with filters in conj that the index serves by
@@ -264,7 +285,11 @@ func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
 	if ix.Fields[len(ix.Fields)-1].Desc() {
 		last = " DESC"
 	}
-	cols = append(cols, `(path COLLATE "C")`+last)
+	place := `path COLLATE "C"`
+	if ix.GroupScope {
+		place = pathKeySQL
+	}
+	cols = append(cols, "("+place+")"+last)
 	conc := ""
 	if concurrently {
 		conc = "CONCURRENTLY "
@@ -294,7 +319,9 @@ func CheckEntries(ixs []Index, docPath string, data map[string]any) error {
 			continue
 		}
 		size := 4 + len(docPath)
-		if !ix.GroupScope {
+		if ix.GroupScope {
+			size = 4 + len(pathKey(docPath))
+		} else {
 			size += 4 + len(parent)
 		}
 		for _, f := range ix.Fields {

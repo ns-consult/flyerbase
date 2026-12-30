@@ -292,6 +292,20 @@ func (f *forgetting) gone(xs ...lost) {
 	}
 }
 
+// settles waits until NATS has carried out what a killed command had asked of it:
+// the list of failures is the same for a while.
+func (f *forgetting) settles() {
+	f.Helper()
+	was, same := "", 0
+	f.until("the same for a while", func() bool {
+		is := f.must("failed", "-json")
+		if same++; is != was {
+			was, same = is, 0
+		}
+		return same >= 5
+	})
+}
+
 // stays checks that a failure is on the list as it was, with its event.
 func (f *forgetting) stays(xs ...lost) {
 	f.Helper()
@@ -1048,6 +1062,7 @@ func TestForgetFailedBrokenOff(t *testing.T) {
 			close(started)
 			_ = cmd.Wait()
 			close(ended)
+			f.settles()
 			if strings.Contains(how, "sent again") {
 				// It goes, or it is refused, since it is all but forgotten. Then nobody has sent it again.
 				out, err := f.run("resend", xs[0].ID)

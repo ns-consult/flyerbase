@@ -53,6 +53,10 @@ type Config struct {
 	// MaxEventAge bounds how old a triggering event may be, as a Go
 	// duration. Default 168h, so replays of the last week still work.
 	MaxEventAge string `json:"maxEventAge,omitempty"`
+	// Passwords, if set, lets people sign in with an address and a password.
+	Passwords *PasswordConfig `json:"passwords,omitempty"`
+	// EmailLinks, if set, lets people sign in with a link sent by email.
+	EmailLinks *EmailLinkConfig `json:"emailLinks,omitempty"`
 }
 
 // LoadConfig reads a config file.
@@ -68,6 +72,16 @@ func LoadConfig(path string) (*Config, error) {
 	for _, u := range c.Upstreams {
 		if u.PreserveSubject && u.Kind != KindUser {
 			return nil, fmt.Errorf("%s: upstream %q: preserveSubject is only for kind %q", path, u.Issuer, KindUser)
+		}
+	}
+	if c.Passwords != nil {
+		if err := c.Passwords.check(c.Upstreams); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if c.EmailLinks != nil {
+		if err := c.EmailLinks.check(); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
 	seen := map[string]bool{}

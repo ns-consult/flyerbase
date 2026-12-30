@@ -49,13 +49,14 @@ and -after ID goes on behind this id. -count prints only how many there are, and
 
 For import: -firebase-project ID -dry-run -json -keep-access. Re-running updates users
 instead of duplicating them, and merges users who already signed in through a
-preserveSubject upstream. Password hashes are not imported.
+preserveSubject upstream. Password hashes are left out, but for -realm-passwords.
 Whoever was deleted here is left out, whatever the export says: an import never
 brings anybody back. It names them and goes on with the rest.
 With -realm https://HOST/realms/REALM the users keep their uids when that Keycloak
 realm signs them in: -realm-provider google.com=google names a provider's alias
 there (repeat it), and -realm-users FILE is written for the realm to load after
-the import. It says who can't get in there.
+the import. It says who can't get in there. With -realm-passwords the file also has
+their Firebase password hashes, so that they keep their passwords.
 It says whose access it changes: who gets blocked or let back in, and whose
 roles or other claims become different. With -keep-access, people who are here
 already keep theirs as it is.
@@ -67,7 +68,7 @@ FB_{P}_{E}_AUTH, which the Auth API must have created.`
 // them.
 var usersFlagsOf = map[string][]string{
 	"firebase-project": {"import"}, "dry-run": {"import"}, "keep-access": {"import"}, "json": {"import", "list"},
-	"realm": {"import"}, "realm-provider": {"import"}, "realm-users": {"import"},
+	"realm": {"import"}, "realm-provider": {"import"}, "realm-users": {"import"}, "realm-passwords": {"import"},
 	"role": {"list"}, "blocked": {"list"}, "limit": {"list"}, "after": {"list"}, "count": {"list"},
 }
 
@@ -92,6 +93,7 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		return nil
 	})
 	realmUsers := fs.String("realm-users", "", "with -realm: write the users to this file, for Keycloak's partial import")
+	fs.BoolVar(&realm.Passwords, "realm-passwords", false, "with -realm: put the Firebase password hashes into that file, for the Auth API to check at the first sign-in")
 	none := fs.Bool("none", false, "with roles: take all roles away")
 	var list peopleList
 	fs.StringVar(&list.role, "role", "", "with list: show only people with this role")
@@ -159,8 +161,8 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		if *realmUsers == "" && !*dryRun {
 			return errors.New("-realm needs -realm-users: without these users in the realm, whoever signs in there is somebody new")
 		}
-	} else if *realmUsers != "" || len(realm.Aliases) > 0 {
-		return errors.New("-realm-users and -realm-provider go with -realm only")
+	} else if *realmUsers != "" || len(realm.Aliases) > 0 || realm.Passwords {
+		return errors.New("-realm-users, -realm-provider and -realm-passwords go with -realm only")
 	}
 	in := stdin
 	if pos[1] != "-" {
@@ -177,6 +179,9 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	if realm.Issuer != "" {
 		rep.Realm = realm.Link(users)
+	}
+	if !realm.Passwords {
+		rep.PasswordHashesUnusable = nil // of no interest
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
@@ -292,8 +297,20 @@ func printImport(w io.Writer, rep *auth.ImportReport, asJSON bool) error {
 	}
 	if r := rep.Realm; r != nil {
 		_, _ = fmt.Fprintf(w, "for the realm to load: %d\n", r.Users)
-		if r.NewPassword > 0 {
+		if r.Passwords > 0 {
+			_, _ = fmt.Fprintf(w, "of them keep their Firebase password: %d\n", r.Passwords)
+		}
+		if r.NewPassword > 0 && r.Passwords == 0 {
 			_, _ = fmt.Fprintf(w, "of them need a new password: %d (the realm gets no password hashes)\n", r.NewPassword)
+		} else if r.NewPassword > 0 {
+			_, _ = fmt.Fprintf(w, "of them need a new password: %d\n", r.NewPassword)
+		}
+		for _, why := range slices.Sorted(maps.Keys(rep.PasswordHashesUnusable)) {
+			uids := rep.PasswordHashesUnusable[why]
+			_, _ = fmt.Fprintf(w, "password hashes that can't be used: %d (%s)\n", len(uids), why)
+			for _, uid := range uids {
+				_, _ = fmt.Fprintf(w, "  %s\n", plain(uid))
+			}
 		}
 		for _, id := range slices.Sorted(maps.Keys(r.LeftOut)) {
 			_, _ = fmt.Fprintf(w, "can't use %s in the realm: %d\n", plain(id), len(r.LeftOut[id]))

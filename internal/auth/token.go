@@ -50,6 +50,10 @@ type Claims struct {
 	// Knative revision of the pod the service account token was issued to.
 	FunctionRevision string `json:"function_revision,omitempty"`
 
+	// MintedBy is, on a user's token that a server asked for, the workload
+	// that did (MintToken). Nobody signed in for it.
+	MintedBy string `json:"minted_by,omitempty"`
+
 	// Custom claims set by blocking hooks. Never trusted for authority by
 	// the platform itself; rules may read them.
 	Custom map[string]any `json:"claims,omitempty"`

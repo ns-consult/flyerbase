@@ -105,6 +105,9 @@ func (s *Service) SignInClient(ctx context.Context, subjectToken, client, model,
 	if err != nil {
 		return nil, err
 	}
+	if err := parent.errByServer(); err != nil {
+		return nil, err
+	}
 	if parent.Kind != KindUser {
 		return nil, fmt.Errorf("%w: only a person's own token can sign in a client agent", ErrForbidden)
 	}

@@ -574,6 +574,27 @@
         }
       },
       "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_TASKS"
+    },
+    "topics": {
+      "address": "fb.{project}.{env}.topic.{topic}",
+      "description": "Messages published to a topic; each subscribed Function gets every one.",
+      "messages": {
+        "topic.v1.published": {
+          "$ref": "#/components/messages/topic.v1.published"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "topic": {
+          "description": "Topic name. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_TOPICS"
     }
   },
   "components": {
@@ -977,6 +998,14 @@
           "$ref": "#/components/schemas/tool.v1.returned"
         },
         "title": "tool.v1.returned"
+      },
+      "topic.v1.published": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.topic.v1.published",
+        "payload": {
+          "$ref": "#/components/schemas/topic.v1.published"
+        },
+        "title": "topic.v1.published"
       }
     },
     "schemas": {
@@ -2229,6 +2258,31 @@
             "type": "object"
           }
         ]
+      },
+      "topic.v1.published": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/topic.v1.published.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/topic.v1.published.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.topic.v1.published"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
       }
     }
   },
@@ -2571,6 +2625,17 @@
       "messages": [
         {
           "$ref": "#/channels/taskQueues/messages/task.v1.dispatched"
+        }
+      ]
+    },
+    "receiveTopics": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/topics"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/topics/messages/topic.v1.published"
         }
       ]
     }

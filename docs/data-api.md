@@ -76,6 +76,20 @@ projection is Postgres `jsonb`, which can't store one. So is a path that isn't
 UTF-8, such as `posts/%FF`. In an event logged before the API refused it, the
 projection has U+FFFD in its place.
 
+## Large whole numbers
+
+Whole numbers from -9223372036854775808 to 9223372036854775807 stay exact: in
+documents, their events, transforms, queries, rules and listeners. `5.0` and
+`1e3` come back as `5` and `1000`. A whole number beyond those limits, or one
+with a fraction, is a double, and so is a value [typed](#batches-and-transactions)
+`double`: it is rounded to about 16 digits. A number no double can hold, such as
+`1e400`, is a 400. A document written before numbers stayed exact keeps the
+rounded number it has.
+
+JavaScript rounds whole numbers above 2^53 (9007199254740992) when it reads
+JSON, and so the web SDK does too. An app in a browser that needs such a number
+exactly, like an id from another system, should keep it as a string.
+
 ## Queries
 
 `POST /v1/query` takes a Firestore-style structured query and reads it from the
@@ -441,8 +455,10 @@ It says how many documents it wrote and how many it left alone: `1197 written, 0
 - **Many at a time.** Up to 500 documents go to the API in [one
   request](#batches-and-transactions), while the file is read, so it can be larger than your computer's
   memory. If a document is in the file twice, the later line counts, or the first one with
-  `-only-new`. On a database with several shards, the API refuses a request whose documents
-  are on more than one of them, so `load` stops there.
+  `-only-new`. On a database with several shards, give `-shards N` with how many
+  [shards](scaling.md) it has: each request then has documents of one shard only, as many as
+  fit. Without it, `N` is 1, and the API refuses a request whose documents are on more than
+  one shard. `N` is a power of two from 1 to 1024.
 - **What is there already** is replaced. With `-only-new` it stays as it is and counts as
   skipped, also if somebody else makes it meanwhile. A document that was deleted isn't there.
 - **To look first.** `-dry-run` writes nothing and asks nobody, so it needs neither an
@@ -456,7 +472,10 @@ It says how many documents it wrote and how many it left alone: `1197 written, 0
   `load` begins there. If a line isn't a document, that is the line. If the rules don't
   allow one of the documents in a request, none of them is written, and the line is that of
   the first. If the connection breaks off before an answer, some documents from there on
-  `may be written`. Loading them again does no harm.
+  `may be written`. Loading them again does no harm. With several shards, some later lines
+  may already be written, and the error says so. If `-shards` isn't the database's number,
+  the API refuses a request whose documents are on several shards, and the error names
+  `-shards`.
 
 ### Watching from a terminal
 
@@ -620,7 +639,9 @@ order.
   batch, as UTC RFC 3339 with six fraction digits, so timestamps order as
   strings),
   `increment`, `maximum`, `minimum` (a field that is not a number counts as
-  absent), `arrayUnion` or `arrayRemove`. A field takes one transform. One that
+  absent), `arrayUnion` or `arrayRemove`. Whole numbers are added exactly, and a
+  sum past the [largest or smallest](#large-whole-numbers) becomes that one, as in
+  Firestore. A field takes one transform. One that
   is in the mask too is written first, or removed if `data` has no value for
   it, and then transformed. Each write's result carries `transformResults`: the new value,
   or `null` for the array transforms. The rules see the transformed document,
@@ -776,3 +797,31 @@ entity type. A collection with no type is closed, unless `*` names a type
 for all of them (`-types '*=Doc'`, for a test ruleset open to everything). In production the rules engine
 runs as a separate service (`-rules http://flyerbase-rules:8181`). Tests use it
 in process.
+
+### Pages at another address
+
+A browser lets a page call only its own address, unless the server at the other one
+agrees. If your app is at `https://app.example.com` and the Data API elsewhere, start
+`flyerbase-data` with the addresses of your pages:
+
+```sh
+flyerbase-data -cors-origins=https://app.example.com,http://localhost:5173
+```
+
+[`flyerbase-realtime`](realtime.md#pages-at-another-address),
+[`flyerbase-storage`](storage.md#pages-at-another-address) and the
+[Auth API](auth-api.md) have the same flag, and an app needs it on each one that it calls.
+
+- A page at one of these addresses can send every request that the web SDK sends, and
+  read each answer, refusals and errors too, with the headers `ETag` and `Retry-After`.
+- The browser's question before a request (`OPTIONS`) is answered without a token and
+  never reaches the rules or the store. All other requests need their token and pass the
+  rules as before.
+- An address has to match exactly, with its scheme and port, and there are no wildcards.
+  Write it as browsers send it: in small letters, with no `/` at the end and without `:443`
+  or `:80` where that is the usual port. The service doesn't start with anything else, and
+  the error names the entry.
+- Cookies are never allowed, and every answer has `Vary: Origin`, so that a cache doesn't
+  give one page the answer for another.
+
+Without the flag no page at another address can use the service.

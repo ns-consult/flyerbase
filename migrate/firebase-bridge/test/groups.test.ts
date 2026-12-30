@@ -9,7 +9,6 @@ import {
   GroupTooLargeError,
   Mirror,
   applyGroup,
-  conflictCollection,
   firestoreGroupSource,
   groupCollection,
   groupManifest,
@@ -18,6 +17,7 @@ import {
   ledgerPath,
   maxGroupMembers,
   normTime,
+  readCurrent,
   replayGroup,
   timestampString,
   type Change,
@@ -198,12 +198,12 @@ describe("groups against the emulator", { skip: pg ? false : "set FLYERBASE_TEST
     }
     await assert.rejects(mirror.applyAll(g.paths.map((_, i) => g.trigger(i))), GroupTooLargeError);
     assert.equal(await countItems("big"), 1, "nothing of the group was written");
-    const rec = (await db.doc(groupRecordPath("m-big")).get()).data() as unknown as GroupRecord;
+    const rec = (await readCurrent(db, groupRecordPath("m-big"))).data() as unknown as GroupRecord;
     assert.deepEqual([rec.reason, rec.members, rec.limit, rec.paths.length, rec.deletes], ["too_large", 250, 249, 250, [g.paths[7]]]);
 
     // Replayed as it is, it still doesn't fit, and it stays on record.
     await assert.rejects(replayGroup(g.source, mirror, "m-big"), GroupTooLargeError);
-    assert.equal((await db.doc(groupRecordPath("m-big")).get()).exists, true);
+    assert.equal((await readCurrent(db, groupRecordPath("m-big"))).exists, true);
     // A member that was written again since is left to its own trigger.
     g.members[20].updateTime = at(45);
     const results = await replayGroup(g.source, mirror, "m-big", { split: true });
@@ -211,7 +211,7 @@ describe("groups against the emulator", { skip: pg ? false : "set FLYERBASE_TEST
     assert.ok(results.every((r) => r.outcome === "applied" || r.outcome === "duplicate"));
     await db.doc(g.paths[249]).get({ minVersion: Math.max(...results.map((r) => r.version)) });
     assert.equal(await countItems("big"), 248);
-    assert.equal((await db.collection(conflictCollection).get({ source: "server" })).docs.some((d) => d.id === "group-m-big"), false, "the record is gone");
+    assert.equal((await readCurrent(db, groupRecordPath("m-big"))).exists, false, "the record is gone");
     await assert.rejects(replayGroup(g.source, mirror, "m-big"), /no record/);
   });
 

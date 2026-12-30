@@ -168,6 +168,29 @@ with 1: for somebody, a document, a type or an action that the file or the
 ruleset doesn't know, for data that doesn't fit the schema, for a change that a
 flag can't describe, and for an action that needs more context than this.
 
+### Ask about a file
+
+A question about a file needs only its path. The command describes the file and every
+folder above it as the [Storage API](storage.md) does, so neither has to be in the data file:
+
+```sh
+flyerbase rules ask -entities data.json -size 2048 -type image/png rules/ User::alice writeObject StorageObject::users/alice/a.png
+yes: "owner-files" allows it
+flyerbase rules ask -entities data.json -size 2048 -type image/png rules/ User::bob writeObject StorageObject::users/alice/a.png
+no: no policy allows it
+flyerbase rules ask -entities data.json rules/ Guest::anon readObject StorageObject::public/logo.png
+yes: "public-files" allows it
+```
+
+- `-size` is the size in bytes and `-type` the content type. Without one of them, the
+  question is an error if a policy whose scope takes in the question looks at it; the
+  error names the flag and the policy.
+- `-owner-folders` names the top-level folders whose second part is the owner's uid,
+  separated by commas, as the storage service's flag does. Without it, that is `users`.
+- A path that the Storage API refuses is an error, such as one with `..` in it.
+- If the data file describes the file itself, that description counts, and `-size` and
+  `-type` are errors.
+
 ### Test your rules from a file
 
 `flyerbase rules test` asks a whole file of such questions, for example before
@@ -214,6 +237,13 @@ After `update` come the fields that change, as in `-fields`. The list is one wor
 with a space or a double quote in it, it goes in double quotes. After `create` comes
 the new document, as in `-document`: one JSON object on the same line, as it is and
 not in double quotes. The answer is that of `rules ask` with that flag.
+
+A question about a [file](#ask-about-a-file) can end with `with`, its size and its type:
+
+```text
+yes User::alice writeObject StorageObject::users/alice/a.png with 2048 image/png
+no  User::bob   writeObject StorageObject::users/alice/a.png with 2048 image/png
+```
 
 #### See which rules your questions miss
 
@@ -349,6 +379,29 @@ permit (principal is Workload, action == Action::"enqueue", resource);
 permit (principal is User, action == Action::"enqueue", resource == TaskQueue::"emails")
 when { principal.emailVerified };
 ```
+
+## Topics
+
+The Data API asks before each publish (`POST /v1/topics/{topic}/messages`,
+[functions](functions.md#topics)) with action `publish` on `EventTopic::"{topic}"`. (`Topic` is a topic for
+[push messages](messaging.md).) A ruleset that leaves them out of its schema denies every publish (403). To open
+topics, declare them and permit callers:
+
+```cedar
+// schema
+entity EventTopic;
+action publish appliesTo {
+  principal: [User, Workload],
+  resource: [EventTopic],
+  context: RequestContext,
+};
+
+// policy: services publish anywhere, users only to "feedback"
+permit (principal is Workload, action == Action::"publish", resource);
+permit (principal is User, action == Action::"publish", resource == EventTopic::"feedback");
+```
+
+Subscribing isn't a matter of the rules: whoever may deploy a Function chooses its trigger.
 
 ## Agents
 

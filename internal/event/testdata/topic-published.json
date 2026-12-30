@@ -1,0 +1,28 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB8C2R4T6V8X0Z2B4D6F8HB",
+  "type": "dev.flyerbase.topic.v1.published",
+  "source": "//flyerbase/projects/acme/envs/prod/topics",
+  "subject": "topics/user-signed-up",
+  "time": "2026-12-17T11:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "workload",
+  "correlationid": "01JFB8C2R4T6V8X0Z2B4D6F8HB",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/topic.v1.published.schema.json",
+  "authid": "signup",
+  "data": {
+    "topic": "user-signed-up",
+    "message": {
+      "json": {
+        "uid": "alice"
+      },
+      "attributes": {
+        "plan": "free"
+      },
+      "messageId": "01JFB8C2R4T6V8X0Z2B4D6F8HB",
+      "publishTime": "2026-12-17T11:40:02.118Z"
+    }
+  }
+}

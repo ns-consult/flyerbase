@@ -20,6 +20,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/cors"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/erasure"
@@ -38,6 +39,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
+	"github.com/ns-consult/flyerbase/internal/topics"
 )
 
 // grace is how long requests in flight have to finish at shutdown.
@@ -108,10 +110,15 @@ func run() error {
 	rtMaxDocuments := flag.Int("max-documents", 10000, "with -realtime: documents a listener with documents=all may hold in memory; past it the listener ends with an error")
 	rtMaxTargets := flag.Int("ws-max-listeners", 100, "with -realtime: listeners per WebSocket connection")
 	rtBuffer := flag.Int("buffer", 10000, "with -realtime: recent document events kept in memory for listeners")
+	corsList := flag.String("cors-origins", "", cors.Usage)
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	corsOrigins, err := cors.Parse(*corsList)
+	if err != nil {
+		return err
 	}
 	if err := firebase.Check(*issuer); err != nil {
 		return err
@@ -414,16 +421,30 @@ func run() error {
 	if err := queues.Ensure(ctx); err != nil {
 		return fmt.Errorf("tasks stream: %w", err)
 	}
-	enqueue := &tasks.API{Env: queues, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
-		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env)}
+	// Topics: POST /v1/topics/{topic}/messages.
+	published := topics.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
+	if err := published.Ensure(ctx); err != nil {
+		return fmt.Errorf("topics stream: %w", err)
+	}
+	enqueue := routes{&tasks.API{Env: queues, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
+		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env)},
+		&topics.API{Env: published, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
+			Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/topics", *project, *env)}}
 	var gw *realtime.Gateway
 	if *embedRealtime {
 		gw = realtimeGateway(api, js, scope, users, realtimeOptions{heartbeat: *rtHeartbeat, maxDuration: *rtMaxDuration,
 			origins: *rtOrigins, maxTargets: *rtMaxTargets, buffer: *rtBuffer, maxDocuments: *rtMaxDocuments})
 		defer gw.Close()
 	}
-	mux := dataMux(api, enqueue, gw)
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	pages := cors.Rule{
+		Origins: corsOrigins,
+		Methods: []string{"GET", "POST", "PUT", "PATCH", "DELETE"},
+		Headers: []string{"Authorization", "Content-Type", "If-Match", dataapi.HeaderIdempotencyKey, authn.AppCheckHeader},
+	}
+	if gw != nil {
+		pages.Headers = append(pages.Headers, "Last-Event-ID")
+	}
+	srv := &http.Server{Addr: *addr, Handler: pages.Handler(dataMux(api, enqueue, gw)), ReadHeaderTimeout: 5 * time.Second}
 	if gw != nil {
 		srv.RegisterOnShutdown(gw.End)
 	}

@@ -12,6 +12,10 @@
     "uid": {
       "type": "string",
       "minLength": 1
+    },
+    "unlinked": {
+      "description": "The identity was taken off the user and signs nobody in. Only this user can link it again.",
+      "type": "boolean"
     }
   }
 }

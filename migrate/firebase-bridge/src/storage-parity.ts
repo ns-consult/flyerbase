@@ -2,7 +2,7 @@
 // which objects are there, their bytes, content types and selected metadata.
 
 import type { Flyerbase } from "@flyerbase/web";
-import { canonicalJSON, normTime } from "./mirror.js";
+import { canonicalJSON, normTime, readCurrent } from "./mirror.js";
 import { pool } from "./pool.js";
 import {
   checkMetadataKeys,
@@ -117,7 +117,8 @@ export async function storageParity(opts: StorageParityOptions): Promise<Storage
 
   /** What differs, or undefined. */
   const compare = async (name: string, meta: GcsMetadata, o: StoredObject): Promise<ObjectDifference | undefined> => {
-    const rec = (await db.doc(objectRecordPath(bucket, o.name)).get({ source: "server" })).data() as ObjectRecord | undefined;
+    // Of the last write: a record that isn't in the projection yet would read as "unproven".
+    const rec = (await readCurrent(db, objectRecordPath(bucket, o.name))).data() as ObjectRecord | undefined;
     const same = rec !== undefined && rec.source.generation === String(meta.generation ?? "");
     // An object stored as gzip arrived unpacked: its own size and hash are of other bytes.
     const packed = meta.contentEncoding !== undefined && meta.contentEncoding !== "";

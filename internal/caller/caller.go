@@ -449,7 +449,7 @@ func (c *Claims) authTime() time.Time {
 
 func principalFromClaims(raw []byte) (Principal, error) {
 	var c Claims
-	if err := json.Unmarshal(raw, &c); err != nil || c.Sub == "" {
+	if err := event.Unmarshal(raw, &c); err != nil || c.Sub == "" {
 		return Principal{}, ErrBadClaims
 	}
 	p := Principal{ID: c.Sub, Roles: c.Roles, AuthTime: c.authTime()}
