@@ -56,6 +56,11 @@ func (o *Operand) whole() bool {
 // isEmpty tells whether o is [] in the rules.
 func (o *Operand) isEmpty() bool { return o.Kind == "list" && len(o.Items) == 0 }
 
+// isList tells whether o is a list, or what map.get() reads with a list as the default.
+func (o *Operand) isList() bool {
+	return o.Kind == "list" || o.Default != nil && o.Default.Kind == "list"
+}
+
 // ofDocument tells whether o reads the stored document, which a query doesn't
 // have yet, or something that is found through it.
 func (o *Operand) ofDocument(t *translator) bool {
@@ -117,26 +122,6 @@ func (t *translator) operandOf(v *val) *Operand {
 	}
 	if p, ok := fieldPart(v); ok {
 		return part(p)
-	}
-	return nil
-}
-
-// emptyOperand is the operand of v where e is [] or map.get(key, []), nil elsewhere.
-func (t *translator) emptyOperand(e Expr, v *val, en *env) *Operand {
-	switch x := e.(type) {
-	case *ListLit:
-		if len(x.Elems) == 0 {
-			return &Operand{Kind: "list"}
-		}
-	case *Call:
-		m, ok := x.Fn.(*Member)
-		if !ok || m.Name != "get" || len(x.Args) != 2 || v.k != kExpr {
-			return nil
-		}
-		d := t.operandOf(t.val(x.Args[1], en))
-		if o := t.operandOf(v); d != nil && d.isEmpty() && o != nil && o.Kind == "part" {
-			return &Operand{Kind: "part", Part: o.Part, Default: d}
-		}
 	}
 	return nil
 }
@@ -345,8 +330,8 @@ func replaceText(doc map[string]any, path []string, prefix string) map[string]an
 	return doc
 }
 
-// tryPlain is the comparison that Cedar does, nil if there is none.
-func (t *translator) tryPlain(x, y *val, op string) (v *val) {
+// attempt is what f translates, nil if it can't.
+func (t *translator) attempt(f func() *val) (v *val) {
 	defer func() {
 		if r := recover(); r != nil {
 			if _, ok := r.(bail); !ok {
@@ -355,17 +340,24 @@ func (t *translator) tryPlain(x, y *val, op string) (v *val) {
 			v = nil
 		}
 	}()
-	t.unifyPair(x, y)
-	if x.t.Kind == "Set" || x.t.Kind == "Record" {
-		return nil
-	}
-	if !t.infer {
-		x, y = t.found(x), t.found(y)
-	}
-	if fractional(x, y) {
-		return compareNumbers(x, y, op)
-	}
-	return expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
+	return f()
+}
+
+// tryPlain is the comparison that Cedar does, nil if there is none.
+func (t *translator) tryPlain(x, y *val, op string) *val {
+	return t.attempt(func() *val {
+		t.unifyPair(x, y)
+		if x.t.Kind == "Set" || x.t.Kind == "Record" {
+			return nil
+		}
+		if !t.infer {
+			x, y = t.found(x), t.found(y)
+		}
+		if fractional(x, y) {
+			return compareNumbers(x, y, op)
+		}
+		return expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
+	})
 }
 
 // foundKinds are the kinds of ValueInfo that are what get() finds, if it is of
@@ -469,7 +461,11 @@ func (o *Operand) value(params map[string]any, op Op, looks lookedUp) (any, bool
 		}
 		v, found, inside := valueAt(p, params, op, looks.docs)
 		if !found {
-			if inside && o.Default != nil {
+			in := p
+			if len(p.Sub) > 0 {
+				in.Sub = p.Sub[:len(p.Sub)-1]
+			}
+			if inside && o.Default != nil && (len(p.Sub) == 0 || typeAt(in, op, looks) == "") {
 				return o.Default.value(params, op, looks)
 			}
 			return nil, false
@@ -494,6 +490,15 @@ func typesAt(p LookupPart, op Op, looks lookedUp) map[string]string {
 		return typesByPath(op.NextTypes)
 	}
 	return nil
+}
+
+// typeAt is the type of what is at p, "" if JSON tells it.
+func typeAt(p LookupPart, op Op, looks lookedUp) string {
+	at := p.Sub
+	if p.Field != "" {
+		at = append([]string{p.Field}, p.Sub...)
+	}
+	return typesAt(p, op, looks)[valuePath(at...)]
 }
 
 // typesByPath are a document's types by valuePath.
@@ -534,6 +539,8 @@ func (vi *ValueInfo) compared(params map[string]any, op Op, looks lookedUp) (any
 		}
 	}
 	switch {
+	case vi.Kind == "listSize" || vi.Kind == "distinct":
+		return sizeOf(vi.Kind, vals[0])
 	case vi.Kind == "equal" && len(vals) == 2:
 		return sameValue(vals[0], vals[1], true), true
 	case vi.Kind == "kind" && len(vals) == 1:
@@ -551,6 +558,10 @@ func (vi *ValueInfo) compared(params map[string]any, op Op, looks lookedUp) (any
 			if s.Part != nil && (s.Part.Claim != "" || s.Part.Auth != "") {
 				vals[i] = wholeNumbers(vals[i])
 			}
+		}
+		if _, isMap := vals[1].(map[string]any); isMap && vi.Sides[1].isList() {
+			// The rules take it for a list.
+			return nil, false
 		}
 		return listAnswer(vi.Kind, vals[0], vals[1])
 	}

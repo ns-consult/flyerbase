@@ -100,7 +100,7 @@ func (t *translator) isNumeric(x *val, name string) *val {
 	}
 	switch {
 	case !x.t.numeric():
-		return expr("false", tBool())
+		return boolPair("false", and(x.guards...)) // it may be a number, and left out
 	case name == "number":
 		return expr("true", tBool(), x.guards)
 	case x.num != nil:

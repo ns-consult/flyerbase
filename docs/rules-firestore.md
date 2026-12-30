@@ -27,10 +27,13 @@ loads one, then prints a report. `-min-coverage 90` fails when fewer than
 ## Safety: never wider than the rules file
 
 Anything that does not translate becomes `false`, and the report names its
-line. Firestore denies on an error, and the translation keeps that: each
-comparison is guarded by `has` tests, so a missing field makes that
-comparison false, not the whole rule. Negations are pushed down to the
-comparisons, so `!(resource.data.x == 1)` is still false when `x` is
+line. If a translated policy still fails strict schema validation, that
+policy is dropped the same way: it becomes `false`, the report names its
+line, and the other rules are written. `flyerbase rules check` accepts
+whatever the import wrote. Firestore denies on an error, and the translation
+keeps that: each comparison is guarded by `has` tests, so a missing field
+makes that comparison false, not the whole rule. Negations are pushed down
+to the comparisons, so `!(resource.data.x == 1)` is still false when `x` is
 missing. An `allow` whose condition is entirely false is dropped.
 
 **Import again if you imported rules before 28 December 2026.** Until then
@@ -145,6 +148,10 @@ before this change still drops those rules until you import the file again.
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
 | `exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId))`, a nested claim, a nested document field, or `request.auth.token.get('tenantId', 'none')` | the same lookup, with the path worked out for each request. A missing claim or field leaves the lookup out, so the rule says no even under `!`. A value that can't be a document name names none |
 | `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
+| `x in []` | always no, once `x` evaluates; `!(x in [])` is yes only then, so a missing field, a guest `request.auth.uid` or a missing claim is a no |
+| `hasOnly([])`, `hasAll([])`, `hasAny([])` | yes only for an empty list; yes for every list; always no. The same for `keys()` and `affectedKeys()`. A missing, null or non-list value is a no, even under `!` |
+| `map.get(key, [])` | a missing field is an empty list. Null, a text, a map or a number is a no, including under `in`, `hasAny`/`hasAll`/`hasOnly` and `size()` |
+| `tags == []`, `tags != []` | a missing field makes both a no. Null, a text, a map, a number or a bool is not an empty list, so `!=` is yes |
 | `scope == get(...).data.scope`, `tags != ['a', 1, null]`, `roles == request.auth.token.roles`, `meta == {'kind': 'team'}`: `==` or `!=` of any two values, of which one is a field at any depth of a document or of what `get()` finds, a claim, or a list or map of the rules, also passed to a function | `context.values.v0`: the enforcement point compares them. Lists are equal with the same elements in the same order, maps with the same keys and equal values in any order, at any depth. `1` equals `1.0`, `NaN` equals nothing, `null` equals `null`, and values of two kinds differ: `5` and `'5'`, `[]` and `null`, a timestamp, bytes or a reference and the same text. A missing side makes both a no, even under `!`. `count != 5` is a yes too for a field that isn't a number. Two numbers that `get()` finds are still read as numbers, so one of another kind is a no there. Import your rules again to get it |
 | `list.size() == 0`, `> 0` | `isEmpty()` |
 | `tags.toSet().size()` of a document's field | `__distinct__.tags`: how many different values the list has, as Firestore tells them apart; the enforcement point counts them. For a field that `get()` finds, `size()` and `toSet().size()` are in `context.counts`: the Data API reads the document from the log to count |
@@ -477,7 +484,8 @@ These become false and are listed in the report:
   point can't work out: `keys()` and the like beside a list of the rules, a
   range, a joined text, a duration, `request.time` or what `getAfter()` reads.
   A list query is refused if it needs to know whether a whole list or map of the
-  stored document equals another value.
+  stored document equals another value. One whose rule asks a stored list and an
+  empty one something returns only documents that the rule allows, or is refused.
 - `service firebase.storage` in the same file. The report names it as skipped: put it
   in a file of its own and [import that](rules-storage.md) for the Storage API.
 
