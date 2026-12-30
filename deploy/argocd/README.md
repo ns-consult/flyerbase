@@ -18,6 +18,7 @@ Application at this folder; Argo CD then syncs every Application here.
 | `functions` | [`deploy/functions`](../functions) | The Function CRD and controller ([docs](../../docs/functions.md)) |
 | `demo` | [`deploy/demo`](../demo) | The hosted flyer triage demo at demo.flyer-base.com: a `flyerbase-env` release plus the demo's functions and host |
 | `hosted` | [`deploy/hosted`](../hosted) | The hosted Flyerbase: the Environment controller, one Postgres server and the wildcard address of people's apps |
+| `flyerbase-cloud` | `deploy/live` in ns-consult/flyerbase-cloud (private) | The dashboard where teams make those apps, at built.flyer-base.com |
 | `nats-apps` | NATS Helm chart | The event logs of those apps, an account for each ([ADR-0022](../../docs/adr/0022-shared-cluster-isolation.md)) |
 | `envs` (ApplicationSet) | [`deploy/envs`](../envs) | One `flyerbase-env` release per folder, in `fb-{project}-{env}` |
 | `website` | [`deploy/website`](../website) | The project website as a Knative Service, mapped to flyer-base.com |
@@ -26,7 +27,20 @@ Application at this folder; Argo CD then syncs every Application here.
 
 Sync waves order them: cert-manager, NATS and CloudNativePG (0), Knative, Prometheus, the Barman Cloud plugin,
 the image policy and Agent Sandbox (1),
-identity, rollouts, functions and the website (2), the demo, the hosted apps and the envs (3).
+identity, rollouts, functions and the website (2), the demo, the hosted apps and the envs (3),
+their dashboard (4).
 
 Versions match `deploy/dev/versions.env`, so the local cluster and GKE run the same
 Knative and cert-manager.
+
+A private repository needs a read-only deploy key of its own (a key works for one
+repository). Made by hand, never committed:
+
+```sh
+ssh-keygen -t ed25519 -N "" -C argocd -f key
+gh repo deploy-key add key.pub --repo ns-consult/flyerbase-cloud --title argocd
+kubectl -n argocd create secret generic repo-flyerbase-cloud --from-literal=type=git \
+  --from-literal=url=git@github.com:ns-consult/flyerbase-cloud.git --from-file=sshPrivateKey=key
+kubectl -n argocd label secret repo-flyerbase-cloud argocd.argoproj.io/secret-type=repository
+rm key key.pub
+```
