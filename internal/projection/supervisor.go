@@ -19,12 +19,12 @@ import (
 // `flyerbase projection` CLI); every Supervisor picks the change up on its
 // next poll.
 type Supervisor struct {
-	JS      jetstream.JetStream
-	Scope   subject.Scope
-	Store   *Store
-	Indexes []query.Index
-	// Exempt says which single-field indexes not to build (query.IndexConfig).
-	Exempt func(query.Index) bool
+	JS    jetstream.JetStream
+	Scope subject.Scope
+	Store *Store
+	// Indexes is the index file as it is now, looked at on every poll. nil means that
+	// there is none: the indexes that others declared are built all the same.
+	Indexes func() *query.IndexConfig
 	// Poll is how often the generations table is read. Default 2 s.
 	Poll   time.Duration
 	Logger *slog.Logger
@@ -85,30 +85,15 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			}
 		}
 	}
-	// The indexes that queries want are built beside all this: one can take minutes.
-	building, retry := make(chan error, 1), time.Time{}
-	idle := true
-	defer func() {
-		if !idle {
-			if err := <-building; err != nil {
-				log.Debug("projection supervisor: single-field indexes", "err", err)
-			}
-		}
+	// Indexes are built beside all this: one can take minutes.
+	ib := &IndexBuilder{Store: s.Store, Indexes: s.Indexes, Poll: poll, Logger: log}
+	building := make(chan struct{})
+	go func() {
+		defer close(building)
+		ib.Run(ctx)
 	}()
+	defer func() { <-building }()
 	for {
-		select {
-		case err := <-building:
-			idle = true
-			if err != nil && ctx.Err() == nil {
-				log.Warn("projection supervisor: single-field indexes", "err", err)
-				retry = time.Now().Add(30 * time.Second)
-			}
-		default:
-		}
-		if idle && time.Now().After(retry) {
-			idle = false
-			go func() { building <- s.Store.BuildSingleIndexes(ctx, s.Exempt, log) }()
-		}
 		gens, err := s.Store.Generations(ctx)
 		if err != nil && ctx.Err() == nil {
 			log.Warn("projection supervisor: list generations", "err", err)
@@ -138,7 +123,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 					}
 					if !indexed {
 						indexed = true
-						if err := s.Store.EnsureIndexes(ctx, g.Gen, s.Indexes, true); err != nil && ctx.Err() == nil {
+						if err := s.Store.EnsureLayout(ctx, g.Gen); err != nil && ctx.Err() == nil {
 							log.Warn("projection supervisor: indexes", "generation", g.Gen, "err", err)
 						}
 					}

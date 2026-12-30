@@ -242,6 +242,11 @@ const IndexPrefix = "ixt_"
 // failed the write, and ixk_ held NaN and the infinities as strings.
 var LegacyIndexPrefixes = []string{"ix_", "ixp_", "ixk_"}
 
+// IndexPrefixes are the prefixes of all composite indexes, of today's and older layouts.
+func IndexPrefixes() []string {
+	return append([]string{IndexPrefix, groupIndexPrefix}, LegacyIndexPrefixes...)
+}
+
 // groupIndexPrefix is IndexPrefix for the indexes of a collection group, which
 // hold the paths in the order of such a query (pathKeySQL).
 const groupIndexPrefix = "ixu_"

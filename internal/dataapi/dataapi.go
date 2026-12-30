@@ -88,6 +88,8 @@ type API struct {
 	// that is missing is rejected, unless AllowUnindexed is set.
 	Indexes        []query.Index
 	AllowUnindexed bool
+	// IndexesNow, if set, takes the place of Indexes: the file can change.
+	IndexesNow func() []query.Index
 	// TrustQueryFilters skips the per-document list check on query results
 	// when the rules filter was applied. Off by default: the check is
 	// defense in depth against a translation that is wider than the rule.
@@ -558,7 +560,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		if op.kind == "set" || op.kind == event.DocumentCreated {
 			tk = "create"
 		}
-		if err := query.CheckEntries(a.Indexes, docPath, next); err != nil {
+		if err := query.CheckEntries(a.indexes(), docPath, next); err != nil {
 			return prepared{}, err
 		}
 		if types, err = nextTypes(tk, oldTypes, op.types, op.mask, op.transforms); err != nil {
@@ -953,7 +955,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 		return QueryResult{}, err
 	}
 	if !a.AllowUnindexed {
-		if err := query.CheckIndexes(q, a.Indexes); err != nil {
+		if err := query.CheckIndexes(q, a.indexes()); err != nil {
 			return QueryResult{}, err
 		}
 	}
@@ -1078,7 +1080,7 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 		return AggregateResult{}, err
 	}
 	if !a.AllowUnindexed {
-		if err := query.CheckIndexes(q, a.Indexes); err != nil {
+		if err := query.CheckIndexes(q, a.indexes()); err != nil {
 			return AggregateResult{}, err
 		}
 	}

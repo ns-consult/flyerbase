@@ -249,7 +249,7 @@ to build.
   more. It is served without an index.
 - `fieldOverrides` in the index file leave fields out: a field whose entry has no
   `ASCENDING` or `DESCENDING` for a `queryScope` gets no index for it, and one that it
-  has is dropped at the next start. `"fieldPath": "*"` is for all other fields of the
+  has is dropped once the file is read. `"fieldPath": "*"` is for all other fields of the
   group. What has no effect here, such as `ttl`, is named in a warning at the start and
   by `flyerbase indexes check`.
 - An index can't hold a document whose path and value come to more than about 2,600
@@ -284,17 +284,52 @@ needs. `queries.json` has them as this API takes them, and values can be left ou
 ```
 
 `arrayConfig` entries are accepted and skipped, and so is a whole index with a
-`vectorConfig` entry, as there is no `findNearest`. On startup the Data API builds
-missing indexes on the live generation with `CREATE INDEX CONCURRENTLY`, so
-writes are not blocked. Indexes are only added that way; removing one or
-changing a layout is a new generation ([projections](projections.md)). `-allow-unindexed` turns the check off
+`vectorConfig` entry, as there is no `findNearest`. `-allow-unindexed` turns the check off
 for local development.
+
+**Changing the file** needs no restart. The Data API reads it again within seconds, or
+about a minute after the chart's ConfigMap changed, and then builds what is new on every
+generation, one index after the other, with `CREATE INDEX CONCURRENTLY`. Writes and reads
+go on.
+
+```sh
+helm upgrade ... --set-file data.indexes=firestore.indexes.json
+flyerbase indexes wait -pg "$FLYERBASE_PG_URL" -indexes firestore.indexes.json -timeout 1h
+# now roll out the code that needs them
+
+flyerbase indexes list -pg "$FLYERBASE_PG_URL"
+# building 40%  tasks (team ASCENDING, due ASCENDING)
+# ready         tasks (owner ASCENDING, due ASCENDING)
+```
+
+- **While an index builds**, a query that needs it is accepted and reads the documents
+  without it. The answer is the same, and slow on a large collection. Firestore refuses
+  such a query instead. So wait before you roll out code that needs a new index.
+- **`wait`** ends with success once every index of the file is ready, and with an error as
+  soon as one has failed or when the time is up.
+- **An index that can't be built** doesn't hold up the others. `list` says why it failed,
+  and what is left of it is dropped. It is built again after a minute, then after two,
+  four and so on, up to an hour. Reasons are a document whose values are too long for it,
+  more than 10 fields (Postgres has at most 32 columns in an index), or a full disk.
+- **An index that you take out of the file** is dropped after five minutes, on every
+  generation and without a rebuild. Queries that need it are refused as soon as the file
+  is read. To drop them all, leave a file with `{"indexes": []}`: without `-indexes`
+  nothing is dropped.
+- **Metric**: `flyerbase_projection_index` is 1 for each declared index of the live
+  generation, with the labels `index` and `state` (`ready`, `building`, `failed`, or
+  `removed` for one that is about to be dropped).
+- `flyerbase projection switch` and `rebuild` wait for the indexes of the new generation
+  before reads go to it, unless you give `-force`.
 
 Each composite index is partial on its collection group (a generated
 `collection_group` column, the last segment of the collection path), so a write
 only maintains the indexes of its own group. With 300 indexes over 100 groups,
 a batch of 100 writes to one collection took 9.5 ms instead of 420 ms
-(`BenchmarkWriteManyIndexes`, Postgres 16, 4 cores). Generations made before
+(`BenchmarkWriteManyIndexes`, Postgres 16, 4 cores). Indexes on one group all cost its
+writes: a batch of 100 documents that are in every index took 5 ms without composite
+indexes, 111 ms with 100, 203 with 200 and 565 with 400
+(`BenchmarkWriteCompositesOnOneGroup`). On a group of a million documents an index took
+6 seconds to build (`BenchmarkBuildComposites`). Generations made before
 this get the column on startup (a one-time table rewrite under an exclusive
 lock), and their older indexes over every collection are dropped once the
 partial ones are built.

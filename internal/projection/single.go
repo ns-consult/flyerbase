@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ns-consult/flyerbase/internal/query"
 )
@@ -146,62 +148,42 @@ func (s *Store) BuildSingleIndexes(ctx context.Context, exempt func(query.Index)
 	if err != nil || len(todo) == 0 {
 		return err
 	}
-	conn, err := s.Pool.Acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	const lock = `(hashtextextended(current_schema() || ':projection.single_indexes', 0))`
-	var mine bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock`+lock).Scan(&mine); err != nil || !mine {
-		return err
-	}
-	defer func() {
-		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if _, err := conn.Exec(uctx, `SELECT pg_advisory_unlock`+lock); err != nil {
-			_ = conn.Conn().Close(uctx) // it goes with the session
-		}
-	}()
-	if todo, err = s.singleWork(ctx, exempt); err != nil { // another process may have been at it
-		return err
-	}
-	built := map[int]bool{}
-	for _, w := range todo {
-		start := time.Now()
-		if w.drop {
-			if _, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+w.name); err != nil {
-				return fmt.Errorf("drop %s: %w", w.name, err)
-			}
-		}
-		if !w.build {
-			continue
-		}
-		ddl, err := query.IndexDDL(Table(w.gen), w.ix, true)
+	return s.withIndexLock(ctx, func(conn *pgxpool.Conn) error {
+		todo, err := s.singleWork(ctx, exempt) // another process may have been at it
 		if err != nil {
 			return err
 		}
-		if _, err := conn.Exec(ctx, ddl); err != nil {
-			if tooLong(err) {
-				// The next round drops what is left of it.
-				if err := s.refuseSingle(ctx, w.ix, refusedTooLong); err != nil {
-					return err
+		built := map[int]bool{}
+		for _, w := range todo {
+			start := time.Now()
+			if w.drop {
+				if _, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+w.name); err != nil {
+					return fmt.Errorf("drop %s: %w", w.name, err)
 				}
-				log.Warn("no index for a field: a document's path and value are too long for one", "index", w.ix.String())
+			}
+			if !w.build {
 				continue
 			}
-			return fmt.Errorf("index %s: %w", w.ix, err)
+			ddl, err := query.IndexDDL(Table(w.gen), w.ix, true)
+			if err != nil {
+				return err
+			}
+			if _, err := conn.Exec(ctx, ddl); err != nil {
+				if tooLong(err) {
+					// The next round drops what is left of it.
+					if err := s.refuseSingle(ctx, w.ix, refusedTooLong); err != nil {
+						return err
+					}
+					log.Warn("no index for a field: a document's path and value are too long for one", "index", w.ix.String())
+					continue
+				}
+				return fmt.Errorf("index %s: %w", w.ix, err)
+			}
+			built[w.gen] = true
+			log.Info("built an index that queries wanted", "index", w.ix.String(), "generation", w.gen, "seconds", time.Since(start).Seconds())
 		}
-		built[w.gen] = true
-		log.Info("built an index that queries wanted", "index", w.ix.String(), "generation", w.gen, "seconds", time.Since(start).Seconds())
-	}
-	for gen := range built {
-		// Without statistics on the new index's values the planner guesses.
-		if _, err := conn.Exec(ctx, `ANALYZE `+Table(gen)); err != nil {
-			return err
-		}
-	}
-	return nil
+		return analyze(ctx, conn, built)
+	})
 }
 
 type singleTask struct {
@@ -288,33 +270,62 @@ func tooLong(err error) bool {
 	return errors.As(err, &pe) && pe.Code == "54000"
 }
 
-// dropTooLong drops the single-field index of generation gen that can't hold a document
-// that the log has: nobody declared it, so it must not stop the projection. It reports
-// whether err was about one.
+// dropTooLong drops the index of generation gen that can't hold a document that the log
+// has, so that it doesn't stop the projection. A declared one has failed then, which only
+// happens if the document was written before the index was declared or by somebody who
+// didn't know of it. It reports whether err was about such an index.
 func (s *Store) dropTooLong(ctx context.Context, gen int, err error) (bool, error) {
 	var pe *pgconn.PgError
 	if !tooLong(err) || !errors.As(err, &pe) || pe.ConstraintName == "" {
 		return false, nil
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT coll_group, field, group_scope FROM projection_single_indexes`)
+	short, ok := strings.CutPrefix(pe.ConstraintName, Table(gen)+"_")
+	if !ok {
+		return false, nil
+	}
+	singles, err := s.singleIndexes(ctx)
 	if err != nil {
 		return false, err
 	}
-	ixs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (query.Index, error) {
-		ix := query.Index{Fields: []query.Order{{Direction: "asc"}}}
-		return ix, r.Scan(&ix.Group, &ix.Fields[0].Field, &ix.GroupScope)
-	})
-	if err != nil {
-		return false, err
+	drop := func() (bool, error) {
+		_, err := s.Pool.Exec(ctx, `DROP INDEX IF EXISTS `+pgx.Identifier{pe.ConstraintName}.Sanitize())
+		return err == nil, err
 	}
-	for _, ix := range ixs {
-		if name := Table(gen) + "_" + ix.Name(); name == pe.ConstraintName {
+	for _, ix := range singles {
+		if ix.Name() == short {
 			if err := s.refuseSingle(ctx, ix, refusedTooLong); err != nil {
 				return false, err
 			}
-			_, err := s.Pool.Exec(ctx, `DROP INDEX IF EXISTS `+name)
-			return err == nil, err
+			return drop()
 		}
 	}
-	return false, nil
+	var declared bool
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM projection_indexes WHERE name = $1)`, short).Scan(&declared); err != nil || !declared {
+		return false, err
+	}
+	if err := s.failIndex(ctx, gen, short, pe); err != nil {
+		return false, err
+	}
+	return drop()
+}
+
+// singleIndexes are the single-field indexes that queries wanted, refused ones too.
+func (s *Store) singleIndexes(ctx context.Context) ([]query.Index, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT coll_group, field, group_scope FROM projection_single_indexes`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (query.Index, error) {
+		ix := query.Index{Fields: []query.Order{{Direction: "asc"}}}
+		return ix, r.Scan(&ix.Group, &ix.Fields[0].Field, &ix.GroupScope)
+	})
+}
+
+func (s *Store) singleNames(ctx context.Context) (map[string]bool, error) {
+	ixs, err := s.singleIndexes(ctx)
+	names := map[string]bool{}
+	for _, ix := range ixs {
+		names[ix.Name()] = true
+	}
+	return names, err
 }

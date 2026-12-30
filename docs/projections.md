@@ -8,7 +8,8 @@ by its own durable JetStream consumer, `projection-gN`. The view `documents`
 points at the live generation, so switching is one transaction and readers never
 see a half-built projection. This is blue-green deployment for data.
 
-Use a new generation to change index layouts, recover from a projection bug, or
+Composite indexes need none: they [follow the index file](data-api.md#queries). Use a new
+generation to recover from a projection bug, or
 check that the projection still matches the log.
 
 ## Who does what
