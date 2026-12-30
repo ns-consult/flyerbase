@@ -17,18 +17,21 @@ func TestStorageImport(t *testing.T) {
 	endpoint, key, secret := testenv.S3(t)
 	_, js := testenv.NATS(t)
 	ctx := context.Background()
-	s := storage.NewS3(storage.S3Config{Endpoint: endpoint, Bucket: fmt.Sprintf("fb-cli-%d", time.Now().UnixNano()), AccessKey: key, SecretKey: secret})
-	if err := s.EnsureBucket(ctx); err != nil {
-		t.Fatal(err)
-	}
+	uploads := fmt.Sprintf("uploads-%d", time.Now().UnixNano())
+	config := storage.S3Config{Endpoint: endpoint, AccessKey: key, SecretKey: secret}
+	config.Bucket = testenv.S3Bucket(t, "fb-cli-"+uploads, func(b string) error {
+		config.Bucket = b
+		return storage.NewS3(config).EnsureBucket(ctx)
+	})
+	s := storage.NewS3(config)
 	for _, n := range []string{"flyers/a.png", "flyers/b.png", "other/c.png"} {
-		if err := s.Put(ctx, "uploads/"+n, strings.NewReader("png"), 3, "image/png"); err != nil {
+		if err := s.Put(ctx, uploads+"/"+n, strings.NewReader("png"), 3, "image/png"); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	var out bytes.Buffer
-	if err := storageCmd([]string{"import", "-dry-run", "uploads", "flyers/"}, &out, s, js); err != nil {
+	if err := storageCmd([]string{"import", "-dry-run", uploads, "flyers/"}, &out, s, js); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "would_register flyers/a.png") || !strings.Contains(out.String(), "would register 2") {
@@ -36,7 +39,7 @@ func TestStorageImport(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := storageCmd([]string{"-json", "import", "uploads", "flyers/"}, &out, s, js); err != nil {
+	if err := storageCmd([]string{"-json", "import", uploads, "flyers/"}, &out, s, js); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -54,7 +57,7 @@ func TestStorageImport(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := storageCmd([]string{"import", "-no-event", "uploads"}, &out, s, js); err != nil {
+	if err := storageCmd([]string{"import", "-no-event", uploads}, &out, s, js); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "registered 1, known 2, failed 0") {

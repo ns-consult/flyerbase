@@ -480,7 +480,7 @@ so moving the identity provider does not sign anyone out.
 | Sign-in method | How it moves |
 |---|---|
 | Google, Apple, OIDC, SAML | Configure the same provider in Keycloak, and import with `-realm` (below), so the same person gets the same uid. |
-| Email and password | People keep their passwords. Import with `-realm-passwords` (below), and give the Auth API your project's [hash parameters](auth-api.md#email-and-password). It checks the Firebase hash at the first sign-in, and from then on Keycloak has the password with its own algorithm. The client posts to `accounts:signInWithPassword` instead of calling `signInWithEmailAndPassword`. |
+| Email and password | People keep their passwords. Import with `-realm-passwords` (below), and give the Auth API your project's [hash parameters](auth-api.md#email-and-password). It checks the Firebase hash at the first sign-in, and from then on Keycloak has the password with its own algorithm. The client posts to `accounts:signInWithPassword` instead of calling `signInWithEmailAndPassword`, and to [`accounts:sendPasswordResetLink`](auth-api.md#a-forgotten-password) instead of `sendPasswordResetEmail`. |
 | Email link | The Auth API [sends such links](auth-api.md#email-links) over your mail server or a hook of yours. The client calls `accounts:sendSignInLink` and `accounts:signInWithEmailLink` instead of `sendSignInLinkToEmail` and `signInWithEmailLink`, and a server `accounts:createSignInLink` instead of `generateSignInWithEmailLink`. The links have the same parameters, `mode` and `oobCode`. |
 | Phone | Keycloak needs an extension. Decide whether to keep it. |
 | Anonymous | Nothing to import. The uid already exists on the Flyerbase side. |
@@ -604,9 +604,9 @@ for a while, because the Data API also verifies Firebase ID tokens
 
 Check what your app uses against the endpoint's
 [compatibility table](firestore-api.md#compatibility) first. The Firebase JS
-SDK's own integration tests run against it every week. They pass about 97% of
-the lite SDK's tests and 85% of the full SDK's. The failures are listed by
-issue, and an app that avoids those features works unchanged.
+SDK's own integration tests run against it every week. All of
+the lite SDK's tests pass, and 99% of the full SDK's, in Node and in a browser. The
+section names what the others need, and an app that avoids that works unchanged.
 
 ## What you can do after that you could not do before
 
@@ -622,8 +622,8 @@ The migration is also the first use of what Firebase lacks
 
 The bridge kit is complete. Stage 7 still asks for setup in Keycloak that
 Flyerbase does not script: configuring the same sign-in providers, and the
-realm's [settings for passwords](auth-api.md#email-and-password). Resetting a
-forgotten password and signing up with one aren't in the Auth API yet.
+realm's [settings for passwords](auth-api.md#email-and-password). Signing up with
+a password isn't in the Auth API yet.
 
 ## Rehearse it locally
 

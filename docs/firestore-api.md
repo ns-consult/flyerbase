@@ -200,15 +200,19 @@ The Firebase JS SDK's own Firestore integration tests run weekly against
 ([`firestore-conformance.yml`](../.github/workflows/firestore-conformance.yml),
 [test/firestore-conformance](../test/firestore-conformance/README.md)). Each
 run's summary gives the pass rate and every failing test. The last numbers,
-for `firebase@13.5.1` (2026-12-26):
+for `firebase@13.5.1` (2026-12-30):
 
 | Suite | Protocol | Passed | Failed | Pass rate |
 |---|---|---|---|---|
 | `firestore/lite` | REST | 198 | 0 | 100% |
 | `firestore` in Node | gRPC | 549 | 4 | 99.3% |
+| `firestore` in Chromium | WebChannel | 1177 | 8 | 99.3% |
 
 Tests the suite itself skips against an emulator (pipelines, and features
-the Firestore emulator lacks) aren't counted.
+the Firestore emulator lacks) aren't counted. In Chromium each test runs twice, with the
+cache in memory and in IndexedDB, and the failures are the same four as in Node. Two of
+them end by a timeout and would hold up the tests after them, so the workflow leaves
+them out there and its summary counts four failures.
 
 One difference is here to stay: a string can't hold a NUL character (`\u0000`),
 which Postgres can't store. Such a write or query gets `invalid-argument`. One
@@ -239,7 +243,7 @@ More differences stay. The four tests that fail are about the first three:
 Everything else the suites cover works: documents, every value type,
 batches, transactions, queries with filters, ordering, limits, cursors, OR and
 document ID filters, collection groups, aggregations, listeners and
-metadata changes, offline persistence in memory, and field transforms.
+metadata changes, offline persistence in memory and in IndexedDB, and field transforms.
 
 One behaviour comes from the SDK, and Google's emulator shows it too: a `null`
 in the list of `in` or `array-contains-any` matches nothing on the server, but
