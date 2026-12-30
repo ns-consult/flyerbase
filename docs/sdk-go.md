@@ -130,7 +130,8 @@ _, err := db.RunTransaction(ctx, func(ctx context.Context, tx *flyerbase.Tx) err
 Read every document first (`tx.Get`), then add writes as on a batch. The
 writes commit only if no document read has changed since; on a conflict
 `fn` runs again (5 attempts by default, `MaxAttempts(n)`), with random
-backoff. The retry reads each conflicting document at least at the version
+backoff. `tx.Get` is a strong read: it sees every write committed before it.
+The retry reads each conflicting document at least at the version
 the conflict reported, so it does not read a view that has not caught up
 and lose again. If the view does not catch up in time, that attempt is over
 and `fn` runs again. Any other error from `fn` ends the transaction with

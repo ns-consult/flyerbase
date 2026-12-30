@@ -18,13 +18,20 @@ import (
 	"time"
 )
 
-const benchUsage = `usage: flyerbase bench writes [flags]
+const benchUsage = `usage: flyerbase bench writes|transactions [flags]
 
-Creates -n documents in -collection over the Data API with -c concurrent
+writes creates -n documents in -collection over the Data API with -c concurrent
 writers, then reads the last one with minVersion to time how far the
 projection trails the last write. The single stream per database caps write
 throughput; this measures where (docs/scaling.md).
-Flags: -url U -token T -collection C -doc JSON -n N -c C -size BYTES -json`
+Flags: -url U -token T -collection C -doc JSON -n N -c C -size BYTES -json
+
+transactions runs -n transactions, -c at a time, that each read -reads
+documents and one shared document, and add one to the shared one. The later of
+two commits loses and runs again, -attempts times at most, so this measures
+what a contended document costs. It ends with an error if the shared document
+doesn't count every transaction that committed.
+Flags: -url U -token T -collection C -doc JSON -n N -c C -reads N -attempts N -json`
 
 // benchReport is what bench writes prints.
 type benchReport struct {
@@ -42,6 +49,9 @@ type benchReport struct {
 }
 
 func benchCmd(args []string, stdout io.Writer, hc *http.Client) error {
+	if len(args) > 0 && args[0] == "transactions" {
+		return benchTxCmd(args[1:], stdout, hc)
+	}
 	if len(args) == 0 || args[0] != "writes" {
 		fmt.Fprintln(os.Stderr, benchUsage)
 		return errors.New("missing or wrong arguments")
@@ -198,11 +208,16 @@ func benchWrites(ctx context.Context, hc *http.Client, o benchOpts) (*benchRepor
 	return rep, nil
 }
 
-// pct is the p-th percentile of sorted latencies, in milliseconds
-// (nearest rank).
+// pct is the p-th percentile of sorted latencies, in milliseconds.
 func pct(sorted []time.Duration, p float64) float64 {
-	i := int(math.Ceil(p/100*float64(len(sorted)))) - 1
-	return ms(sorted[max(0, min(i, len(sorted)-1))])
+	return ms(sorted[rank(len(sorted), p)])
+}
+
+// rank is the index of the p-th percentile among n sorted values (nearest
+// rank).
+func rank(n int, p float64) int {
+	i := int(math.Ceil(p/100*float64(n))) - 1
+	return max(0, min(i, n-1))
 }
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
