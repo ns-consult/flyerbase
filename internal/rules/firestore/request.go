@@ -961,7 +961,7 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 				continue
 			}
 			if vi.Calc != nil {
-				if n, ok := calculated(vi.Calc, params, op, looks.docs); ok {
+				if n, ok := calculated(vi.Calc, params, op, looks); ok {
 					out[name] = cedarInput(n)
 				}
 				continue

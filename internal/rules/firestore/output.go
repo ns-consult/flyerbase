@@ -229,9 +229,10 @@ type TypeInfo struct {
 // are equal in Firestore, whatever they are, and kind "kind" is whether the one
 // in Sides is a "list", a "map" or "other"; kinds "text", "flag" and "number"
 // are the one in Sides if it is that; kind "size" is size() of Parts[0] (a text,
-// a list or a map); kind "keys" is the keys of the map in Parts[0]. A part that
-// is missing or of the wrong kind leaves the value out, so rules that read it
-// fail closed.
+// a list or a map); kind "keys" is the keys of the map in Parts[0]; kind "type" is
+// the type in Firestore of the one in Sides, and kinds "within", "hasAny", "hasAll"
+// and "hasOnly" are `in` and what a list says of the two. A part that is missing or
+// of the wrong kind leaves the value out, so rules that read it fail closed.
 type ValueInfo struct {
 	Name       string       `json:"name"`
 	Kind       string       `json:"kind"`
@@ -253,7 +254,7 @@ func (v *ValueInfo) cedarType() string {
 	switch v.Kind {
 	case "calc", "number", "pickNum":
 		return numberType
-	case "match", "equal", "flag", "pickIn":
+	case "match", "equal", "flag", "pickIn", "within", "hasAny", "hasAll", "hasOnly":
 		return "Bool"
 	case "trimSize", "size":
 		return "Long"

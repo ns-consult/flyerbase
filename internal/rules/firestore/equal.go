@@ -22,7 +22,8 @@ import (
 // Operand is one side of such a comparison, or a value inside it: a "part" of a
 // document, a claim or the like (Default is there for what map.get() falls back
 // to), a "calc" (numbers in the rules too), a "text", a "bool", "null", a "list"
-// or a "map" with the Items by their Keys.
+// or a "map" with the Items by their Keys, or a "get": what the map.get()s in Get
+// give, the first one on the map in Part.
 type Operand struct {
 	Kind    string      `json:"kind"`
 	Part    *LookupPart `json:"part,omitempty"`
@@ -32,12 +33,13 @@ type Operand struct {
 	Bool    bool        `json:"bool,omitempty"`
 	Keys    []string    `json:"keys,omitempty"`
 	Items   []Operand   `json:"items,omitempty"`
+	Get     []GetOp     `json:"get,omitempty"`
 }
 
 // fixed tells whether nothing in o depends on the request.
 func (o *Operand) fixed() bool {
 	switch o.Kind {
-	case "part":
+	case "part", "get":
 		return false
 	case "calc":
 		return len(o.Calc) == 1 && o.Calc[0].Op == "number"
@@ -48,7 +50,7 @@ func (o *Operand) fixed() bool {
 // whole tells whether o is a list or map of the rules file, or a whole document.
 func (o *Operand) whole() bool {
 	p := o.Part
-	return o.Kind == "list" || o.Kind == "map" || p != nil && (p.Doc != "" || p.Lookup != "") && p.Field == ""
+	return o.Kind == "list" || o.Kind == "map" || o.Kind == "part" && (p.Doc != "" || p.Lookup != "") && p.Field == ""
 }
 
 // isEmpty tells whether o is [] in the rules.
@@ -67,7 +69,8 @@ func (o *Operand) ofDocument(t *translator) bool {
 	}
 	return o.Part != nil && reads(o.Part) || o.Default != nil && o.Default.ofDocument(t) ||
 		slices.ContainsFunc(o.Calc, func(s CalcStep) bool { return s.Part != nil && reads(s.Part) }) ||
-		slices.ContainsFunc(o.Items, func(e Operand) bool { return e.ofDocument(t) })
+		slices.ContainsFunc(o.Items, func(e Operand) bool { return e.ofDocument(t) }) ||
+		slices.ContainsFunc(o.Get, func(g GetOp) bool { return g.Default.ofDocument(t) })
 }
 
 // namesDocument tells whether a wildcard is the document's own ID.
@@ -84,6 +87,8 @@ func (t *translator) operandOf(v *val) *Operand {
 	switch {
 	case v.k == kNull:
 		return &Operand{Kind: "null"}
+	case v.k == kGetVal:
+		return v.operand
 	case v.k != kExpr && v.k != kLiteral || v.computed || v.distinct || v.keySet || v.look != nil && v.look.After:
 		return nil
 	case v.operand != nil:
@@ -432,7 +437,7 @@ func (o *Operand) value(params map[string]any, op Op, looks lookedUp) (any, bool
 	case "bool":
 		return o.Bool, true
 	case "calc":
-		return calculated(o.Calc, params, op, looks.docs)
+		return calculated(o.Calc, params, op, looks)
 	case "list":
 		out := make([]any, len(o.Items))
 		for i := range o.Items {
@@ -451,6 +456,12 @@ func (o *Operand) value(params map[string]any, op Op, looks lookedUp) (any, bool
 			}
 		}
 		return out, true
+	case "get":
+		v, at, ok := o.got(params, op, looks)
+		if !ok || at == nil {
+			return v, ok
+		}
+		return withTypes(v, valuePath(at...), typesAt(*o.Part, op, looks))
 	case "part":
 		p := *o.Part
 		if p.Auth == "uid" {
@@ -463,25 +474,26 @@ func (o *Operand) value(params map[string]any, op Op, looks lookedUp) (any, bool
 			}
 			return nil, false
 		}
-		var types map[string]string
-		switch {
-		case p.Lookup != "":
-			types = looks.types[p.Lookup]
-		case p.Doc == "resource":
-			types = op.OldTypes
-		case p.Doc == "request":
-			types = op.NextTypes
-		}
-		if len(types) == 0 {
-			return v, true
-		}
 		at := p.Sub
 		if p.Field != "" {
 			at = append([]string{p.Field}, p.Sub...)
 		}
-		return withTypes(v, valuePath(at...), typesByPath(types))
+		return withTypes(v, valuePath(at...), typesAt(p, op, looks))
 	}
 	return nil, false
+}
+
+// typesAt are the types, by valuePath, of the document that p is in.
+func typesAt(p LookupPart, op Op, looks lookedUp) map[string]string {
+	switch {
+	case p.Lookup != "":
+		return typesByPath(looks.types[p.Lookup])
+	case p.Doc == "resource":
+		return typesByPath(op.OldTypes)
+	case p.Doc == "request":
+		return typesByPath(op.NextTypes)
+	}
+	return nil
 }
 
 // typesByPath are a document's types by valuePath.
@@ -532,6 +544,15 @@ func (vi *ValueInfo) compared(params map[string]any, op Op, looks lookedUp) (any
 			return "map", true
 		}
 		return "other", true
+	case vi.Kind == "type" && len(vals) == 1:
+		return typeOf(vals[0]), true
+	case len(vals) == 2:
+		for i, s := range vi.Sides {
+			if s.Part != nil && (s.Part.Claim != "" || s.Part.Auth != "") {
+				vals[i] = wholeNumbers(vals[i])
+			}
+		}
+		return listAnswer(vi.Kind, vals[0], vals[1])
 	}
 	return nil, false
 }
@@ -611,7 +632,9 @@ func sidesKey(sides []Operand) string {
 
 // pruneValues leaves out the values that no policy reads.
 func (t *translator) pruneValues(policies string) {
-	unread := func(name string) bool { return !mentions(policies, "context.values."+name) }
+	unread := func(name string) bool {
+		return !mentions(policies, "context.values."+name) && !mentions(policies, has("context.values", name))
+	}
 	t.valued = slices.DeleteFunc(t.valued, func(v *ValueInfo) bool { return unread(v.Name) })
 	for _, et := range t.types {
 		for name := range et.values {
