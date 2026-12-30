@@ -312,4 +312,20 @@ kubectl create secret generic flyerbase-storage-s3 \
 
 Set `-s3-endpoint https://storage.googleapis.com` and `-s3-region auto`, as the chart does by default.
 The tests send every kind of request through a stand-in for Google's front end, which changes headers
-on the way. They haven't run against a real bucket yet.
+on the way. The workflow
+[`cloud-storage`](../.github/workflows/cloud-storage.yml) runs Storage, import and hosting against a real
+bucket every week, once it has one. Give it a bucket and an account of its own, since whoever can change
+a workflow in the repository can use the key:
+
+```sh
+gcloud storage buckets create gs://BUCKET --location=us-central1 --uniform-bucket-level-access
+echo '{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 1}}]}' > one-day.json
+gcloud storage buckets update gs://BUCKET --lifecycle-file=one-day.json
+gcloud iam service-accounts create fb-storage-test
+gcloud storage buckets add-iam-policy-binding gs://BUCKET \
+  --member=serviceAccount:fb-storage-test@PROJECT.iam.gserviceaccount.com --role=roles/storage.objectUser
+gcloud storage hmac create fb-storage-test@PROJECT.iam.gserviceaccount.com
+gh variable set GCS_TEST_BUCKET --body BUCKET
+gh secret set GCS_TEST_KEY_ID
+gh secret set GCS_TEST_SECRET
+```

@@ -48,8 +48,10 @@ people who run Flyerbase.
   signature, and the AWS SDK signs that header. So the clients leave it out
   ([`google.go`](../../internal/storage/google.go), and `s3.compat-mode` for Iceberg), and
   tests run them through a stand-in that changes it as Google does (#1207).
-- The GCS path hasn't run against a real bucket yet. Check streaming
-  `UNSIGNED-PAYLOAD` uploads and presigned URLs against GCS first.
+- The workflow `cloud-storage` runs uploads, copies, listings, signed URLs,
+  import and hosting against a real bucket every week, once the repository has
+  one ([storage](../storage.md#configuration)). Until its first run the GCS path is
+  proven only against the stand-in.
 
 ## Reopen condition
 

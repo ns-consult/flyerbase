@@ -163,6 +163,21 @@ func S3(t testing.TB) (endpoint, key, secret string) {
 	return endpoint, key, secret
 }
 
+// S3Bucket returns the bucket that a test uses. FLYERBASE_TEST_S3_BUCKET names
+// one that exists, for a cloud's store where the key may not make buckets;
+// ensure makes one with the test's own name otherwise. Other tests, and other
+// runs, use the same, so a test puts its keys below a name of its own.
+func S3Bucket(t testing.TB, own string, ensure func(bucket string) error) string {
+	t.Helper()
+	if b := os.Getenv("FLYERBASE_TEST_S3_BUCKET"); b != "" {
+		return b
+	}
+	if err := ensure(own); err != nil {
+		t.Fatal(err)
+	}
+	return own
+}
+
 // GoogleFrontEnd puts what Google has in front of Cloud Storage before an S3
 // store: it changes Accept-Encoding, and the store then checks the signature
 // of what it got. So a client that signs that header is refused, and here also
