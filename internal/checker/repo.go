@@ -151,6 +151,33 @@ func (r *Repo) bring(ctx context.Context, id string) (bool, error) {
 	return err == nil, err
 }
 
+// bringAll brings those of the commits that the mirror lacks, all in one go: a new
+// checker's mirror is empty, and one fetch each takes many minutes. It leaves out what the
+// repository doesn't have any more, which bring says of each.
+func (r *Repo) bringAll(ctx context.Context, ids []string) error {
+	var want []string
+	for _, id := range ids {
+		if id == "" || slices.Contains(want, id) {
+			continue
+		}
+		if _, err := r.commit(ctx, id); err != nil {
+			want = append(want, id)
+		}
+	}
+	for len(want) > 0 {
+		_, err := r.git(ctx, append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote()}, want...)...)
+		if err == nil || !strings.Contains(err.Error(), "not our ref") {
+			return err
+		}
+		// Git names the first one that is gone, and brings none.
+		had := len(want)
+		if want = slices.DeleteFunc(want, func(id string) bool { return strings.Contains(err.Error(), "not our ref "+id) }); len(want) == had {
+			return nil // each is asked for by itself, then
+		}
+	}
+	return nil
+}
+
 // passed is a change as the checker passed it, named by its hand-in's id, and the
 // commit that it passed on top of.
 func (r *Repo) passed(ctx context.Context, a desk.Against) (base string, change *problems.Fake, err error) {

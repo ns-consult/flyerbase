@@ -174,7 +174,9 @@ It is text under `metadata.labels`, and not a field beside `demo`, so that progr
 than stories can still read the spec. It is locked with the rest all the same.
 
 - `problem` is one or two sentences, of at most 120 characters each, about what went wrong
-  for somebody.
+  for somebody. Say it as they would, without names from the code: "She opens a file that
+  isn't hers", not "the endpoint reveals that `resource` is null". The same goes for `look`
+  and for what the spec `says`.
 - `before` and `after` are up to five lines each, in the order that they were printed. A
   `line` is a piece of a printed one, copied as it is, of at most 100 characters. A command
   is a line like any other, so have the test print it after a dollar sign and a space.

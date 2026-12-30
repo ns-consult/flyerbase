@@ -1,0 +1,3 @@
+FLYERBASE_ISSUER=https://id.example.com
+FLYERBASE_AUDIENCE=shop
+MIN_INSTANCES=0

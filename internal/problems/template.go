@@ -15,8 +15,9 @@ metadata:
   name: {{task}}
   # If the spec has a demo (see the end): the same as a short film for somebody who doesn't
   # know the item, before the change and with it. A line is a piece of one that the test
-  # prints, copied as it is, and "look" says what it means. Leave out "before" if the test
-  # doesn't build without the change.
+  # prints, copied as it is, and "look" says what it means, in words that somebody would use
+  # who has never seen the code. Leave out "before" if the test doesn't build without the
+  # change.
   # labels:
   #   story: |
   #     problem: [WHAT HAPPENED TO SOMEBODY, WHAT THEY COULD NOT DO]

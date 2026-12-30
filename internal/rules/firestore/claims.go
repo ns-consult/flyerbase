@@ -3,6 +3,8 @@ package firestore
 import (
 	"crypto/rand"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // A claim can have any form, whatever the rules expect. The enforcement point
@@ -128,6 +130,44 @@ func shapeClaim(v any, t *Type) (any, bool) {
 		return out, true
 	}
 	return shape(v, t)
+}
+
+// DecodeListElem is a list value as ShapeToken wrote it: a text, or a value
+// of another kind that a list of texts keeps as a text of its own.
+func DecodeListElem(v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return v
+	}
+	enc, ok := strings.CutPrefix(s, otherListValue)
+	if !ok {
+		return s
+	}
+	if d, ok := decode(enc); ok {
+		return d
+	}
+	return s
+}
+
+func decode(s string) (any, bool) {
+	switch {
+	case s == "null":
+		return nil, true
+	case strings.HasPrefix(s, "s:"):
+		return s[2:], true
+	case s == "b:true":
+		return true, true
+	case s == "b:false":
+		return false, true
+	case strings.HasPrefix(s, "n:"):
+		n := s[2:]
+		if i, err := strconv.ParseInt(n, 10, 64); err == nil {
+			return i, true
+		}
+		f, err := strconv.ParseFloat(n, 64)
+		return f, err == nil
+	}
+	return nil, false
 }
 
 // hasClaim says in Cedar that claim c is there, whatever it is.
