@@ -28,6 +28,7 @@ type Function struct {
 // FunctionSpec declares the code, how it scales and what triggers it.
 //
 // +kubebuilder:validation:XValidation:rule="has(self.image) != has(self.source)",message="set exactly one of image or source"
+// +kubebuilder:validation:XValidation:rule="!(has(self.trigger) && has(self.http) && self.http.public)",message="a function with a trigger can't be public: anyone could send it made-up events"
 type FunctionSpec struct {
 	// Runtime runs the function. Only knative for now; wasm runtimes can be
 	// added without changing triggers.
@@ -71,6 +72,11 @@ type FunctionSpec struct {
 	// raises it.
 	// +optional
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
+
+	// HTTP says who may call the function over HTTP. Without it only what runs
+	// in the cluster may.
+	// +optional
+	HTTP *FunctionHTTP `json:"http,omitempty"`
 
 	// +optional
 	Scaling Scaling `json:"scaling,omitempty"`
@@ -135,6 +141,43 @@ type FunctionResources struct {
 	// a memory request is the limit too.
 	// +optional
 	Limits *ResourceAmounts `json:"limits,omitempty"`
+}
+
+// FunctionHTTP is how a function is reached over HTTP.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.limits) || self.public",message="limits are those of the public route: set public too"
+type FunctionHTTP struct {
+	// Public gives the function a route at the environment's edge,
+	// {host}/functions/{name}, that anyone on the internet can call
+	// (docs/functions.md#public-functions).
+	// +kubebuilder:default=false
+	// +optional
+	Public bool `json:"public"`
+	// Limits are the route's own requests per second. What isn't set comes
+	// from the environment.
+	// +optional
+	Limits *RequestLimits `json:"limits,omitempty"`
+}
+
+// RequestLimits are requests per second for each replica of the gateway
+// (docs/edge.md#requests-per-client).
+type RequestLimits struct {
+	// Caller is for each caller with a token.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Caller *int32 `json:"caller,omitempty"`
+	// Address is for each address without a token.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Address *int32 `json:"address,omitempty"`
+	// Callers is for all callers with a token together.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Callers *int32 `json:"callers,omitempty"`
+	// Guests is for everyone without a token together.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Guests *int32 `json:"guests,omitempty"`
 }
 
 // ResourceAmounts is an amount of memory and of CPU.
@@ -315,6 +358,9 @@ type FunctionStatus struct {
 	// URL is the function's in-cluster address.
 	// +optional
 	URL string `json:"url,omitempty"`
+	// PublicURL is the address of a public function's route at the edge.
+	// +optional
+	PublicURL string `json:"publicURL,omitempty"`
 	// LatestReadyRevision is the Knative revision serving traffic.
 	// +optional
 	LatestReadyRevision string `json:"latestReadyRevision,omitempty"`

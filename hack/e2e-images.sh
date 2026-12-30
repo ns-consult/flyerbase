@@ -29,10 +29,10 @@ platform() {
     flyerbase-hibernate flyerbase-tools flyerbase-sandbox flyerbase-console)
   rm -f "$E2E/images"
   # pushsink is a fake Web Push service for flyerbase-messaging to deliver to.
-  build "$E2E" "${programs[@]/#/./cmd/}" ./hack/e2e/pushsink
+  build "$E2E" "${programs[@]/#/./cmd/}" ./hack/e2e/pushsink ./hack/e2e/publicfn
   # The CLI runs on this host, to publish flag sets and deploy a site.
   (cd "$ROOT" && CGO_ENABLED=0 go build -trimpath -o "$E2E/flyerbase-cli" ./cmd/flyerbase)
-  programs+=(pushsink)
+  programs+=(pushsink publicfn)
   # The sandbox runtime: the executor plus python3, node and bash (ADR-0012).
   # The executor is built here, in place of the Dockerfile's first stage, which
   # would download every module again.
@@ -42,6 +42,9 @@ platform() {
   printf '%s\n' "${programs[@]}" | xargs -P 4 -I{} bash -c 'pack "$0" "$1"' "$E2E" {}
   wait $!
   printf 'flyerbase-e2e/%s:e2e\n' "${programs[@]}" flyerbase-sandbox-runtime > "$E2E/images"
+  # dev.local, as for the demo's agents below: publicfn runs on Knative.
+  docker tag flyerbase-e2e/publicfn:e2e dev.local/publicfn:e2e
+  echo dev.local/publicfn:e2e >> "$E2E/images"
 }
 
 demo() {

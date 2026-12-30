@@ -410,6 +410,65 @@ DENIED=$(curl -sS -w ' %{http_code}' -X POST http://127.0.0.1:18088/v1/tools/cal
 echo "through the tool proxy without a rule: $DENIED"
 { [ "${DENIED##* }" = 403 ] && grep -qF '"error":"permission denied"' <<<"$DENIED"; } || fail "tool proxy: want a rules denial, got $DENIED"
 
+log "a public function"
+# The edge of the example env, with the issuer that this env has.
+kubectl apply -k "$ROOT/deploy/gateway/env" >/dev/null
+kubectl -n $NS patch securitypolicy/api-jwt --type=json -p '[
+  {"op": "replace", "path": "/spec/jwt/providers/0/issuer", "value": "http://flyerbase-auth.fb-demo-dev.svc:8080"}]' >/dev/null
+kubectl apply -f - >/dev/null <<YAML
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publicfn
+  namespace: $NS
+spec:
+  image: dev.local/publicfn:e2e
+  timeout: 2m
+  http:
+    public: true
+YAML
+if ! kubectl -n $NS wait function/publicfn --for=condition=Public --timeout=4m; then
+  kubectl -n $NS get function/publicfn httproute/function-publicfn backendtrafficpolicy/function-publicfn -o yaml || true
+  fail "publicfn never became public"
+fi
+EDGE_SVC=$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=edge -o name)
+forward envoy-gateway-system "${EDGE_SVC#*/}" 18089 80
+edge() { curl -sS -H 'Host: demo-dev.flyerbase.localhost' "$@"; }
+for _ in $(seq 1 30); do
+  [ "$(edge -o /dev/null -w '%{http_code}' http://127.0.0.1:18089/functions/publicfn 2>/dev/null || true)" = 200 ] && break
+  sleep 2
+done
+# Longer than the minute that an edge route or a proxy often gives, beside the rest.
+( START=$(date +%s); edge -o /dev/null -w '%{http_code} ' "http://127.0.0.1:18089/functions/publicfn?wait=65s"; echo $(( $(date +%s) - START )) ) >"$OUT/slow.txt" &
+SLOW=$!
+head -c 30000000 /dev/urandom >"$OUT/upload.bin"
+SAW=$(edge -X PUT --data-binary @"$OUT/upload.bin" -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:18089/functions/publicfn/a%20b?c=d%2Fe')
+jq -c 'del(.authorization)' <<<"$SAW"
+jq -e --arg sum "$(sha256sum "$OUT/upload.bin" | cut -d' ' -f1)" --arg auth "Bearer $TOKEN" '.method == "PUT" and .uri == "/a%20b?c=d%2Fe"
+  and .bytes == 30000000 and .sha256 == $sum and .authorization == $auth and .host == "demo-dev.flyerbase.localhost"' <<<"$SAW" >/dev/null ||
+  fail "the function didn't get the request as it was sent"
+CODE=$(edge -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer not.a.token' http://127.0.0.1:18089/functions/publicfn)
+[ "$CODE" = 401 ] || fail "a bad token at a public function got $CODE, want 401"
+CODE=$(edge -o /dev/null -w '%{http_code}' http://127.0.0.1:18089/functions/echo)
+[ "$CODE" = 404 ] || fail "a function that isn't public got $CODE at the edge, want 404"
+# Knative's own way in from the outside doesn't lead to it.
+forward kourier-system kourier 18097 80
+sleep 2
+CODE=$(curl -sS -o /dev/null -w '%{http_code}' -H "Host: publicfn.$NS.svc.cluster.local" http://127.0.0.1:18097/)
+[ "$CODE" = 404 ] || fail "publicfn answers $CODE around the edge, want 404"
+wait $SLOW
+read -r CODE TOOK <"$OUT/slow.txt"
+[ "$CODE" = 200 ] && [ "$TOOK" -ge 65 ] || fail "a request of 65 s got $CODE after $TOOK s"
+echo "a request of $TOOK s was answered"
+# Closed again, it is gone from the edge.
+kubectl -n $NS patch function/publicfn --type merge -p '{"spec":{"http":{"public":false}}}' >/dev/null
+for _ in $(seq 1 30); do
+  CODE=$(edge -o /dev/null -w '%{http_code}' http://127.0.0.1:18089/functions/publicfn)
+  [ "$CODE" = 404 ] && break
+  sleep 2
+done
+[ "$CODE" = 404 ] || fail "a function that is closed again still answers $CODE"
+
 log "hibernation"
 # Turn hibernation on with a short idle time: the projection database stops,
 # a write still lands in the log while it sleeps, and the read that follows

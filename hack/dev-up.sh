@@ -176,6 +176,7 @@ install_envoy_gateway() {
   log "Envoy Gateway $ENVOY_GATEWAY_VERSION (Gateway API CRDs included)"
   helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
     --version "$ENVOY_GATEWAY_VERSION" --namespace envoy-gateway-system --create-namespace \
+    --set config.envoyGateway.extensionApis.enableBackend=true \
     --wait --timeout "$TIMEOUT"
   kubectl apply -k "$ROOT/deploy/gateway" >/dev/null
   # Locally the edge is a ClusterIP service reached by port-forward.

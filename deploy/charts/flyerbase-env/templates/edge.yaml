@@ -105,10 +105,28 @@ spec:
 {{- /* Only routes to services that this release runs. */}}
 {{- $on := dict "data" true "auth" .Values.auth.deploy "realtime" .Values.realtime.enabled "config" .Values.config.enabled
   "messaging" .Values.messaging.enabled "storage" .Values.storage.enabled "hosting" .Values.hosting.enabled
-  "firestore" .Values.firestore.enabled "firestore-web" .Values.firestore.enabled }}
+  "firestore" .Values.firestore.enabled "firestore-web" .Values.firestore.enabled "functions" true }}
 {{- range $route, $_ := $e.limits }}
 {{- if not (hasKey $on $route) }}{{ fail (printf "edge.limits.%s: there is no such route" $route) }}{{ end }}
 {{- end }}
+{{- $f := fromYaml ($.Files.Get "edge/functions.yaml") }}
+{{- $c := fromYaml (index $f.data "edge.yaml") }}
+{{- $_ := set $c "url" (printf "%s://%s" $scheme $api) }}
+{{- $_ := set $c "parentRef" $parent }}
+{{- range $who, $n := $e.limits.functions }}
+{{- if not (hasKey $c.limits $who) }}{{ fail (printf "edge.limits.functions.%s: expected one of %s" $who (keys $c.limits | sortAlpha | join ", ")) }}{{ end }}
+{{- $_ := set $c.limits $who (int $n) }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $f.metadata.name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+data:
+  edge.yaml: |
+    {{- toYaml $c | nindent 4 }}
 {{- range $file := list "routes" "security" "traffic" }}
 {{- range $text := splitList "\n---\n" ($.Files.Get (printf "edge/%s.yaml" $file)) }}
 {{- $d := fromYaml $text }}
