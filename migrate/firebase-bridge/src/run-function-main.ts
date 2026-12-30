@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { callable, callServer, hideTokens, readCheckedTokens } from "./run-callable.js";
-import { decodesParams, functionServer, runnable } from "./run-function.js";
+import { configWithBucket, decodesParams, functionServer, runnable } from "./run-function.js";
 
 function stop(message: string, err?: unknown): never {
   console.error(`run-function: ${message}`, ...(err === undefined ? [] : [err]));
@@ -31,15 +31,21 @@ if (!process.env.GCLOUD_PROJECT) delete process.env.GCLOUD_PROJECT;
 process.env.FUNCTION_TARGET ||= name;
 
 const takeBack = readCheckedTokens();
+const configBefore = process.env.FIREBASE_CONFIG;
+const configToLoad = configWithBucket(process.env);
 let app: Record<string, unknown>;
 let decodes: boolean;
 try {
   const file = createRequire(import.meta.url).resolve(resolve(modulePath));
   decodes = await decodesParams(createRequire(file));
+  if (configToLoad) process.env.FIREBASE_CONFIG = configToLoad;
   app = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
 } catch (err) {
   stop(`can't load the module ${modulePath}:`, err);
 }
+
+if (configBefore !== undefined) process.env.FIREBASE_CONFIG = configBefore;
+else delete process.env.FIREBASE_CONFIG;
 
 // Node finds only some of a CommonJS module's names; all are on its default.
 const commonJS = app.default as Record<string, unknown> | null | undefined;
