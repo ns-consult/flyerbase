@@ -355,7 +355,7 @@ func (a *API) changes(ctx context.Context, p Principal, r *queryRead, c commitlo
 		ruleQuery{limit: w.Limit, offset: w.Offset}.into(asked[0])
 	}
 	for _, rctx := range asked {
-		may, err := a.mayList(ctx, p, docs, rctx)
+		may, err := a.mayList(ctx, p, r.q.CollectionGroup, docs, rctx)
 		if err != nil {
 			return false, err
 		}

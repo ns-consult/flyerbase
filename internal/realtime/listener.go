@@ -384,21 +384,23 @@ func (l *listener) place(ctx context.Context, idx int, in bool, d dataapi.Doc, e
 // inView decides whether a version of a document belongs in the view, and
 // reports whether the rules' revision changed since the last decision.
 func (l *listener) inView(ctx context.Context, path string, data map[string]any, types map[string]string) (in, changedRules bool, err error) {
-	action, rctx := "get", map[string]any(nil)
+	var rev string
+	var ok bool
 	if l.docPath != "" {
 		if path != l.docPath || data == nil {
 			return false, false, nil
 		}
+		rev, ok, err = l.g.API.Allowed(ctx, l.p, "get", path, data, nil)
 	} else {
 		if !l.q.Scope(path) || !query.Match(l.q, query.Document{Path: path, Data: data, Types: types}) {
 			return false, false, nil
 		}
-		action = "list"
+		var rctx map[string]any
 		if !l.all {
 			rctx = map[string]any{"limit": l.q.Limit}
 		}
+		rev, ok, err = l.g.API.AllowedInQuery(ctx, l.p, l.q, path, data, types, rctx)
 	}
-	rev, ok, err := l.g.API.Allowed(ctx, l.p, action, path, data, rctx)
 	if err != nil {
 		return false, false, err
 	}
