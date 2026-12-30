@@ -73,9 +73,11 @@ type API struct {
 	OwnerFolders []string
 	// Paths name parts of a file's path for the rules, in context.params.
 	Paths []Path
-	// Firebase are the match paths of an imported storage.rules file. With
+	// Firebase are the match paths and conditions of an imported storage.rules file. With
 	// them the rules are asked about get, list, create and delete.
 	Firebase *storagerules.Matcher
+	// Now is the clock for request.time in those rules. Default time.Now.
+	Now func() time.Time
 	// URLTTL is how long signed URLs live. Default 15 minutes.
 	URLTTL time.Duration
 	// ListTime is how long List looks for files before it ends its page with
@@ -729,7 +731,9 @@ func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, na
 	if a.Firebase != nil {
 		listing, _ := with["listing"].(bool)
 		action = firebaseMethod(action, listing)
-		with["matches"] = a.Firebase.Matches(bucket, name)
+		with["matches"] = a.Firebase.Matches(storagerules.Request{
+			Bucket: bucket, Name: name, Listing: listing, Auth: firebaseAuth(p), Time: a.now(ctx),
+		})
 	}
 	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders, Context: with})
 	if err != nil {
@@ -742,6 +746,44 @@ func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, na
 		return d, ErrDenied
 	}
 	return d, nil
+}
+
+// firebaseAuth is request.auth of Firebase's rules: null for a visitor. An agent that acts
+// for a user has the user's uid and no claims, since its own aren't the user's.
+func firebaseAuth(p caller.Principal) any {
+	who := p.Ref()
+	switch {
+	case who.Type == "Guest":
+		return nil
+	case p.Delegated():
+		who = p.User()
+	}
+	auth := map[string]any{"token": map[string]any{}}
+	for _, k := range []string{"uid", "token"} {
+		if v, ok := who.Properties[k]; ok {
+			auth[k] = v
+		}
+	}
+	return auth
+}
+
+type requestTime struct{}
+
+// atOneTime gives a request the time at which it came, for all that the rules are asked.
+func (a *API) atOneTime(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestTime{}, a.now(r.Context()))))
+	})
+}
+
+func (a *API) now(ctx context.Context) time.Time {
+	if t, ok := ctx.Value(requestTime{}).(time.Time); ok {
+		return t
+	}
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
 }
 
 // firebaseMethod is the method that Firebase's rules know an action by. An upload

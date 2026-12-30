@@ -2,8 +2,9 @@
 
 `flyerbase rules import` takes a `storage.rules` file of a Firebase project as it is. The
 [Storage API](storage.md) then decides by it who may read, list, upload and delete a file.
-**So far it knows paths, methods and the conditions `true` and `false`. Every other condition
-counts as no**, so the ruleset never lets in anybody whom Firebase keeps out.
+It knows paths, methods, and [conditions](#conditions) on the caller, the names in the path and the time.
+**What it doesn't know yet, such as a file's size or type, counts as no**, so the ruleset never lets in
+anybody whom Firebase keeps out.
 
 ```sh
 flyerbase rules import -out files/ storage.rules
@@ -41,11 +42,12 @@ $ flyerbase rules import -out files/ storage.rules
 
 | Line | Kind | Detail |
 |---|---|---|
-| 5 | untranslated | the condition counts as false, since only true and false are translated: request.auth != null |
+| 5 | untranslated | the condition counts as false, since request.resource isn't translated: request.resource.size < 1000 |
 ```
 
 What isn't translated makes the whole condition a no, whatever stands around it: `!(x)` and
-`true || x` are no's too. If another statement covers the file, that one still counts.
+`true || x` are no's too. That goes for a condition that calls a function with such a part as well, and the
+report names the function. If another statement covers the file, that one still counts.
 
 ## Paths
 
@@ -56,6 +58,46 @@ What isn't translated makes the whole condition a no, whatever stands around it:
   `rules_version = '2'` it is one part at least, as on Firebase.
 - The whole path has to fit. The rules of an outer statement don't hold for what only an inner one covers.
 - If several statements cover a file, one that allows is enough. If none does, the answer is no.
+
+## Conditions
+
+```text
+rules_version = '2';
+service firebase.storage {
+  function isMember(team) {
+    let teams = request.auth.token.teams;
+    return request.auth != null && team in teams;
+  }
+  match /b/{bucket}/o {
+    match /users/{owner}/{rest=**} { allow read, write: if request.auth.uid == owner; }
+    match /teams/{team}/{file} { allow read: if isMember(team); }
+    match /reports/{file} { allow get: if request.auth.token.role in ['editor', 'owner']; }
+    match /contest/{file} { allow create: if request.time < timestamp.date(2031, 1, 1); }
+  }
+}
+```
+
+| In a condition | Is |
+| --- | --- |
+| a name of the path, `bucket` too | the text of that part. `{rest=**}` is a path and equals no text, not even with one part |
+| `request.auth` | `null` for a visitor who isn't signed in |
+| `request.auth.uid` | the Firebase uid if there is one, else the account's id |
+| `request.auth.token` | the claims, also nested ones such as `request.auth.token.org.name` |
+| `request.time` | when the request came. `timestamp.date(2031, 1, 1)` is midnight UTC |
+| `'a'`, `5`, `4.5`, `true`, `null`, `['a', 'b']` | themselves |
+| `==`, `!=` | for any two values. Those of two kinds differ, such as `5` and `'5'` |
+| `<`, `<=`, `>`, `>=` | for two numbers, two texts or two times |
+| `in` | whether a list has the value, or a map the key |
+| `&&`, `\|\|`, `!`, brackets, functions and `let` | what they are on Firebase |
+
+- Something that is missing, such as a claim that the caller doesn't have, is an error where it is used, and so are
+  `<` for two kinds and a day that doesn't exist. An error is a no, also in `!(x)`, `x != 'a'` and
+  `x == null`. Only `false && x` and `true || x`, in either order, have their answer without it.
+- In a listing, the file's own name isn't known, as on Firebase: a condition that needs what `{file}` or `{rest=**}`
+  at the end of the path stands for is a no for `list`. The names of the folders are there.
+- A function sees its arguments, its `let`s, and the names and functions of the `match` statements around it, the nearest
+  first. It doesn't see those of whoever calls it. A function that calls itself isn't translated.
+- An agent that acts for a user has the user's uid and no claims.
 
 ## Methods
 
@@ -79,8 +121,10 @@ them as for anybody else.
 
 ## Good to know
 
-- After another import, restart `flyerbase-storage`: it reads the paths of `files/` when it starts, while
-  the rules engine looks for changes by itself. Until then a statement whose path is new lets nobody in.
+- After another import, restart `flyerbase-storage`: it reads the paths and conditions of `files/` when it starts,
+  while the rules engine looks for changes by itself. Until then a statement whose path or condition is new lets nobody in.
+- `flyerbase-storage` works the conditions out, and the ruleset asks for each by a digest of its text. So
+  `request.time` goes by the clock of `flyerbase-storage`.
 - `flyerbase-storage` doesn't start if `files/` has no ruleset for files, such as one of Firestore's rules.
 - A file with both services is imported for Firestore, and the report names `firebase.storage` as skipped.
   Put the rules for files into a file of their own.

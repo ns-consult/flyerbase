@@ -41,7 +41,7 @@ func (a *API) Handler() http.Handler {
 	if len(a.FirebaseBuckets) > 0 {
 		mux.HandleFunc(firebasePrefix, a.firebase)
 	}
-	return otelhttp.NewHandler(mux, "storage")
+	return otelhttp.NewHandler(a.atOneTime(mux), "storage")
 }
 
 // condition reads If-None-Match, which only may ask for a new file.

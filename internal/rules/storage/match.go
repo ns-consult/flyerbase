@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -17,6 +18,14 @@ const (
 type Matcher struct {
 	patterns []string
 	parts    [][]string // of each pattern
+	// conditions are those of the allow statements that have one.
+	conditions []matched
+}
+
+type matched struct {
+	*condition
+	parts []string // of its pattern
+	key   string
 }
 
 // Load reads the match statements of the ruleset in dir. A directory without a
@@ -33,20 +42,48 @@ func Load(dir string) (*Matcher, error) {
 	for _, p := range m.Matches {
 		out.parts = append(out.parts, strings.Split(p, "/"))
 	}
+	if len(m.Conditions) > 0 {
+		var cs []*condition
+		if err := json.Unmarshal(m.Conditions, &cs); err != nil {
+			return nil, fmt.Errorf("the conditions of the ruleset in %s: %w", dir, err)
+		}
+		for _, c := range cs {
+			parts := strings.Split(c.Match, "/")
+			if err := c.check(len(parts)); err != nil {
+				return nil, fmt.Errorf("the conditions of the ruleset in %s: %w", dir, err)
+			}
+			out.conditions = append(out.conditions, matched{c, parts, c.key()})
+		}
+	}
 	return out, nil
 }
 
-// Matches are the patterns that cover a file, for context.matches. The policies name
-// a pattern by its whole text, so one of another version of the rules fits none of them.
-func (m *Matcher) Matches(bucket, name string) []any {
-	path := append([]string{"b", bucket, "o"}, strings.Split(name, "/")...)
+// Matches are the patterns that cover a file, for context.matches, and of those that have
+// a condition the ones where it holds. The policies name a pattern by its whole text and a
+// condition by its digest, so one of another version of the rules fits none of them.
+func (m *Matcher) Matches(r Request) []any {
+	path := append([]string{"b", r.Bucket, "o"}, strings.Split(r.Name, "/")...)
 	out := []any{}
 	for i, p := range m.parts {
 		if fits(p, path) {
 			out = append(out, m.patterns[i])
 		}
 	}
+	for _, c := range m.conditions {
+		if fits(c.parts, path) && c.holds(c.parts, path, r) {
+			out = append(out, c.key)
+		}
+	}
 	return out
+}
+
+func isWild(part string) bool {
+	return strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}")
+}
+
+// isMany says whether a part of a pattern can be several parts of a path.
+func isMany(part string) bool {
+	return isWild(part) && (strings.HasSuffix(part, anyParts) || strings.HasSuffix(part, someParts))
 }
 
 // fits says whether the pattern covers the whole path. Its time is at most the product of the
@@ -56,7 +93,7 @@ func fits(pattern, path []string) bool {
 	at := make([]bool, len(path)+1)
 	at[0] = true
 	for _, p := range pattern {
-		wild := strings.HasPrefix(p, "{") && strings.HasSuffix(p, "}")
+		wild := isWild(p)
 		if wild && strings.HasSuffix(p, anyParts) {
 			for i := range path {
 				at[i+1] = at[i+1] || at[i]
