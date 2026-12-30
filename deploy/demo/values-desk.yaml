@@ -3,4 +3,4 @@
 # to another service's. The demo app layers it over values.yaml.
 images:
   digests:
-    flyerbase-desk: "sha256:6e4c7cdabe7735f9175caec64b6300a2bf40452ec0d5ce21b336b944959ac133"
+    flyerbase-desk: "sha256:8a5874077dbdfb2d730d9870a0d422a88535e19aefe674513bc03f75917d88d3"
