@@ -126,6 +126,18 @@ as `request.resource.data.address.keys().hasOnly(['street', 'city'])` or
 import dropped such a rule, so nobody could write there. A ruleset imported
 before this change still drops those rules until you import the file again.
 
+**Import again if a rule tells a timestamp, bytes or a reference from a
+text**, such as `resource.data.at is string`, `raw is bytes`, `ref is path`,
+`at == '2026-07-01T00:00:00Z'`, `at in ['…']`, `hasAny`/`hasAll`/`hasOnly`,
+`matches()`, or `size()` of bytes. JSON holds each of those kinds as a text;
+the type map beside the document ([ADR-0016](adr/0016-firestore-value-types.md))
+says which is which. Until this change a timestamp opened a rule that asked
+for a text. A document written without kinds has only texts: where a rule
+needs a time, a text in the usual form still counts as one, and where it
+needs a text, it is a text. A timestamp or bytes as a part of the path of
+`exists()` or `get()` is an error. Rules imported before this change keep
+the old answers until you import the file again.
+
 ## How Firestore maps to Cedar
 
 | Firestore | Cedar |
@@ -142,12 +154,12 @@ before this change still drops those rules until you import the file again.
 | `resource.id` | `context.params.__id__` |
 | `resource == null`, `resource != null` | `resource` is null on create and on get of a document that is not there (`resource has __keys__` is the stored document). A list only sees documents that are there. Looking into a null `resource` (`resource.data`, `resource.id`, fields, `in`, `keys()`, `size()`) is an error and a no, even under `!`; a true `\|\|` sibling still allows |
 | `data.keys().hasOnly([...])` | `[...].containsAll(resource.__next__.__keys__)` |
-| `address.keys()`, `address.street.size()`, `keys()` and `size()` of a map or a value at any depth of the stored or incoming document, of a claim, or of a document that `get()` reads, and `keys()` of such a whole document | `context.values.v0`: the enforcement point reads the raw value. `size()` is a text's length, counted as for a top-level field, or a list's or map's number of entries. A map's field whose value is `null` is still one of its keys. A missing field, a parent that isn't a map, `size()` of a number, a boolean or `null`, and `keys()` of anything but a map are a no, even under `!`; a true `\|\|` sibling still allows. The kind of a field is known only when the request comes, so another rule that uses the same field as a text, a list, a number or a map does not turn the request into an error |
+| `address.keys()`, `address.street.size()`, `keys()` and `size()` of a map or a value at any depth of the stored or incoming document, of a claim, or of a document that `get()` reads, and `keys()` of such a whole document | `context.values.v0`: the enforcement point reads the raw value. `size()` is a text's length, counted as for a top-level field, the bytes of a bytes value, or a list's or map's number of entries. A timestamp or a reference has no size. A map's field whose value is `null` is still one of its keys. A missing field, a parent that isn't a map, `size()` of a number, a boolean or `null`, and `keys()` of anything but a map are a no, even under `!`; a true `\|\|` sibling still allows. The kind of a field is known only when the request comes, so another rule that uses the same field as a text, a list, a number or a map does not turn the request into an error |
 | `diff(resource.data).affectedKeys()`, `addedKeys()`, `removedKeys()`, `changedKeys()`, `unchangedKeys()` | `context.diff.affectedKeys` (and `addedKeys`, `removedKeys`, `changedKeys`, `unchangedKeys`): top-level fields partitioned by comparing the stored and proposed documents' actual values after merges and transforms (map key order is ignored, list order matters, `1` equals `1.0`, integers past `2^53` stay exact, and a timestamp differs from a plain text). Native Cedar rules and previously imported rulesets still receive the write's named fields in `context.updateMask` |
 | `get(/databases/$(database)/documents/users/$(uid)).data.role` | `context.lookups.r0.role` |
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
 | `exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId))`, a nested claim, a nested document field, or `request.auth.token.get('tenantId', 'none')` | the same lookup, with the path worked out for each request. A missing claim or field leaves the lookup out, so the rule says no even under `!`. A value that can't be a document name names none |
-| `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
+| `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll`. Where a side is a field of a document, the enforcement point looks in the value and its kind: a timestamp is not in a list of the text that JSON holds |
 | `'editor' in request.auth.token.roles`, or `hasAny(['editor', 7])`, on a claim, a field or a field that `get()` finds | the enforcement point looks in the value as it is, also where it has texts and numbers in one list, and puts the answer in `context.values`. In a map `in` looks among the keys. See "Names and numbers in one list" below |
 | `x in []` | always no, once `x` evaluates; `!(x in [])` is yes only then, so a missing field, a guest `request.auth.uid` or a missing claim is a no |
 | `hasOnly([])`, `hasAll([])`, `hasAny([])` | yes only for an empty list; yes for every list; always no. The same for `keys()` and `affectedKeys()`. A missing, null or non-list value is a no, even under `!` |
@@ -156,7 +168,7 @@ before this change still drops those rules until you import the file again.
 | `scope == get(...).data.scope`, `tags != ['a', 1, null]`, `roles == request.auth.token.roles`, `meta == {'kind': 'team'}`: `==` or `!=` of any two values, of which one is a field at any depth of a document or of what `get()` finds, a claim, or a list or map of the rules, also passed to a function | `context.values.v0`: the enforcement point compares them. Lists are equal with the same elements in the same order, maps with the same keys and equal values in any order, at any depth. `1` equals `1.0`, `NaN` equals nothing, `null` equals `null`, and values of two kinds differ: `5` and `'5'`, `[]` and `null`, a timestamp, bytes or a reference and the same text. A missing side makes both a no, even under `!`. `count != 5` is a yes too for a field that isn't a number. Two numbers that `get()` finds are still read as numbers, so one of another kind is a no there. Import your rules again to get it |
 | `list.size() == 0`, `> 0` | `isEmpty()` |
 | `tags.toSet().size()` of a document's field | `__distinct__.tags`: how many different values the list has, as Firestore tells them apart; the enforcement point counts them. For a field that `get()` finds, `size()` and `toSet().size()` are in `context.counts`: the Data API reads the document from the log to count |
-| `x is string` | the field is present (the enforcement point drops values of other types) |
+| `x is string`, `x is timestamp`, `x is bytes`, `x is path` | `context.values.v0`: the enforcement point reads the value and its kind (ADR-0016). A timestamp, bytes or a reference is no text, so `is string` is no and `!(x is string)` is yes. `is bytes` and `is path` are yes for those kinds. A missing field is a no, even under `!`. A document without kinds has only texts. A claim is never a timestamp |
 | `request.time`, `duration.value(1, 'd')`, `timestamp.date(2030, 1, 1)` | `context.now`, `duration("1d")`, `datetime("2030-01-01")` |
 | `s.matches(pattern)` (any RE2 pattern Firestore accepts, including character classes, `{m,n}`, alternation, `\d`, `\w`, `\s`, `(?s)`, `(?i)` and `(?m)`), on a field of the new or stored document or of a `get()` document at any depth, a path part, a claim or `request.auth.uid` | `context.values.v0`: the enforcement point matches the whole text. A missing or non-text value is a no, even under `!` |
 | `s.trim()`, `s.trim().size()`, `s.trim() == 'ok'`, `s.trim().matches(...)` | `context.values.v0`: `trim()` removes blanks up to U+0020 (spaces, tabs, line ends) from both ends but no others, such as a non-breaking space, and `trim().size()` counts UTF-16 code units as Firestore does |

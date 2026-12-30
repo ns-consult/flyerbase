@@ -245,13 +245,19 @@ func calculated(steps []CalcStep, params map[string]any, op Op, looks lookedUp) 
 			}
 		case "size", "distinct":
 			v, found, _ := valueAt(*s.Part, params, op, looks.docs)
+			if typed, ok := typedAt(*s.Part, params, op, looks); ok {
+				v = typed
+			}
 			size, sized := sizeOfValue(v)
 			if s.Op == "distinct" {
 				types := op.OldTypes
 				if s.Part.Doc == "request" {
 					types = op.NextTypes
+				} else if s.Part.Lookup != "" {
+					types = looks.types[s.Part.Lookup]
 				}
-				size, sized = distinctValues(s.Part.Field, v, typesByField(types))
+				raw, _, _ := valueAt(*s.Part, params, op, looks.docs)
+				size, sized = distinctValues(s.Part.Field, raw, typesByField(types))
 			}
 			n, ok = int64(size), found && sized
 			if s.Op == "size" && s.Part.Field == "" && len(s.Part.Sub) == 0 && (s.Part.Doc != "" || s.Part.Lookup != "" || s.Part.Auth == "token") {
