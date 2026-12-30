@@ -235,9 +235,11 @@ finds documents that only one of them has, below deleted parents too. A report t
 not `complete` could not list everything and proves nothing about the rest. Do not go
 further until it has reported zero, and complete, for several days of real traffic.
 
-**Rules.** Translate Security Rules to Cedar by hand, collection by
-collection ([rules](rules.md), with a worked Storage example in
-[storage](storage.md#rules)). The bridge gets its own narrow policy:
+**Rules.** Translate Firestore Security Rules with `flyerbase rules import`
+([rules](rules-firestore.md)), collection by collection. A file with only
+Storage rules is imported the same way:
+`flyerbase rules import -out files/ storage.rules`
+([Storage rules](rules-firestore.md#storage-rules)). The bridge gets its own narrow policy:
 
 ```cedar
 @id("bridge-mirror")
@@ -558,7 +560,7 @@ Dependencies decide the order across products:
 | Authentication | Auth API, Keycloak | Federate (stage 2), then import (stage 7) | Runs today, with uid preservation and user import. |
 | Firestore | Data API, event log, Postgres projections | Mirror, flip reads, flip writes, or keep the Firebase SDKs ([below](#keep-the-firebase-sdks)) | Runs today, the bridge included. |
 | Firestore indexes | Composite indexes | The Data API reads `firestore.indexes.json` as is ([queries](data-api.md#queries)) | Runs today |
-| Security Rules | Cedar rules, OpenFGA | Translate by hand, replay recorded requests, shadow, canary | Runs today |
+| Security Rules | Cedar rules, OpenFGA | Import Firestore and Storage rules, replay recorded requests, shadow, canary | Runs today |
 | Cloud Functions, events | Function with a trigger | Dry run from mirrored events, then switch the live side | Runs today |
 | Cloud Functions, HTTP and callable | [Public function](functions.md#public-functions) on Knative | A new address for its callers, or a [weighted route](#split-an-http-function) at the edge | Runs today, on a cluster with the edge installed |
 | Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other | Runs today |

@@ -24,6 +24,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	storagerules "github.com/ns-consult/flyerbase/internal/rules/storage"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -59,6 +60,7 @@ func run() error {
 	createBucket := flag.Bool("create-bucket", false, "create the physical bucket if it is missing (local development)")
 	ownerFolders := flag.String("owner-folders", "users", "comma-separated top-level folders whose second segment is the owner's uid, e.g. users,flyers")
 	pathList := flag.String("paths", "", "comma-separated paths that name parts of a file's path for the rules, e.g. /tenants/{tenantId}/{rest=**}")
+	firebaseRuleset := flag.String("firebase-ruleset", "", "directory of a ruleset made by `flyerbase rules import` from storage.rules")
 	listTime := flag.Duration("list-time", 5*time.Second, "how long a listing looks for files that the caller may read before it ends its page early (0 is no limit)")
 	corsList := flag.String("cors-origins", "", cors.Usage)
 	firebaseBuckets := flag.String("firebase-buckets", "", "comma-separated pairs of the bucket that Firebase's own SDK asks for and the one that it gets, e.g. shop.appspot.com=uploads (docs/storage.md); empty leaves that SDK out")
@@ -140,6 +142,13 @@ func run() error {
 		Paths:        paths,
 		ListTime:     *listTime,
 		PageKey:      []byte(secret), // what all instances have
+	}
+	if *firebaseRuleset != "" {
+		fb, err := storagerules.Load(*firebaseRuleset)
+		if err != nil {
+			return err
+		}
+		api.Firebase = fb
 	}
 	if err := api.Ensure(ctx, *replicas); err != nil {
 		return fmt.Errorf("stream: %w", err)

@@ -311,6 +311,16 @@ curl -L -H "Authorization: Bearer $FLYERBASE_TOKEN" \
 
 ## Rules
 
+A Firebase project's `storage.rules` can be imported and served as they are:
+
+```sh
+flyerbase rules import -out files/ storage.rules
+flyerbase-rules -rules files/ -imported -nats "$NATS_URL" -project demo -env dev
+flyerbase-storage -firebase-ruleset files/ ...
+```
+
+The import translates `match` paths under `/b/{bucket}/o`, the methods get, list, create, update, delete, read and write, and the conditions `true` and `false`. Every other condition counts as no and is named in the report. A match outside of `/b/{bucket}/o` lets nobody in. See [Storage rules](rules-firestore.md#storage-rules). Without `-firebase-ruleset`, a ruleset written by hand decides as before.
+
 Each object is a `StorageObject` whose id is its path, with `path`, `size` and
 `contentType` attributes, inside a chain of `Folder` entities, one per prefix:
 `users/alice/flyers/jazz.png` is in `Folder::"users/alice/flyers"`, which is in

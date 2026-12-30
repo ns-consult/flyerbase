@@ -110,7 +110,8 @@ The API follows the OpenID AuthZEN Authorization API 1.0.
 
 Moving from Firestore? `flyerbase rules import firestore.rules` writes a
 ruleset from Firestore Security Rules: see [Importing Firestore Security
-Rules](rules-firestore.md).
+Rules](rules-firestore.md). A file with only Storage rules is imported with
+`flyerbase rules import -out files/ storage.rules` ([Storage rules](rules-firestore.md#storage-rules)).
 
 ## Asking on your own computer
 

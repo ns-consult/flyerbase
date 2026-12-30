@@ -11,9 +11,10 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
+	storagerules "github.com/ns-consult/flyerbase/internal/rules/storage"
 )
 
-const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] firestore.rules
+const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] firestore.rules|storage.rules
        flyerbase rules check DIR
        flyerbase rules ask -entities FILE [-fields PATHS | -document JSON] DIR WHO ACTION WHAT
        flyerbase rules ask -entities FILE [-size BYTES] [-type TYPE] [-owner-folders FOLDERS] DIR WHO ACTION StorageObject::PATH
@@ -23,12 +24,12 @@ const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] f
        flyerbase rules compare -entities FILE [-json] [-fail-on-yes] OLD NEW
        flyerbase rules watch [-env ENV] [-project P] [-nats URL] [-no] [-who WHO] [-action A] [-on WHAT] [-limit N] [-for DUR] [-json]
 
-import translates Firestore Security Rules into a ruleset: schema.cedarschema,
-policies.cedar and paths.json, the manifest the Data API shapes requests
-with (docs/rules-firestore.md). It checks the ruleset as flyerbase-rules
-would load it and prints a report of what did not translate, by line.
-Anything that does not translate becomes false, so the ruleset is never
-wider than the rules file.
+import translates Firestore Security Rules, or a file with only Storage
+rules, into a ruleset: schema.cedarschema, policies.cedar and paths.json
+(docs/rules-firestore.md). It checks the ruleset as flyerbase-rules would
+load it and prints a report of what did not translate, by line. Anything
+that does not translate becomes false, so the ruleset is never wider than
+the rules file.
 
 check validates a ruleset directory against its schema, as flyerbase-rules
 does at load time.
@@ -149,12 +150,31 @@ func rulesCmd(args []string, stdout, stderr io.Writer) error {
 	opts.Source = filepath.Base(fs.Arg(0))
 	opts.Workloads = !*noWorkloads
 	opts.DelegatedAgents = !*noAgents
-	res, err := firestore.Translate(string(src), opts)
+	parsed, err := storagerules.Parse(string(src))
 	if err != nil {
 		return err
 	}
-	if err := res.WriteDir(*out); err != nil {
-		return err
+	var report *firestore.Report
+	var entities string
+	if storagerules.StorageOnly(parsed) {
+		sres, err := storagerules.TranslateFile(parsed, storagerules.Options{Source: opts.Source, Workloads: opts.Workloads})
+		if err != nil {
+			return err
+		}
+		if err := sres.WriteDir(*out); err != nil {
+			return err
+		}
+		report = sres.Report
+	} else {
+		res, err := firestore.TranslateFile(parsed, opts)
+		if err != nil {
+			return err
+		}
+		if err := res.WriteDir(*out); err != nil {
+			return err
+		}
+		report = res.Report
+		entities = res.Manifest.EntitiesFlag()
 	}
 	rs, err := rules.LoadDir(*out)
 	if err != nil {
@@ -163,17 +183,17 @@ func rulesCmd(args []string, stdout, stderr io.Writer) error {
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(res.Report); err != nil {
+		if err := enc.Encode(report); err != nil {
 			return err
 		}
 	} else {
-		_, _ = fmt.Fprint(stdout, res.Report.Markdown())
+		_, _ = fmt.Fprint(stdout, report.Markdown())
 		_, _ = fmt.Fprintf(stdout, "\nWrote %s (revision %s).\n", *out, rs.Revision)
-		if e := res.Manifest.EntitiesFlag(); e != "" {
-			_, _ = fmt.Fprintf(stdout, "get() and exists() read documents: run flyerbase-rules with -pg and -entities %s\n", e)
+		if entities != "" {
+			_, _ = fmt.Fprintf(stdout, "get() and exists() read documents: run flyerbase-rules with -pg and -entities %s\n", entities)
 		}
 	}
-	if cov := 100 * res.Report.Coverage(); cov < *minCov {
+	if cov := 100 * report.Coverage(); cov < *minCov {
 		return fmt.Errorf("%w: %.0f%% < %.0f%%", errCoverage, cov, *minCov)
 	}
 	return nil
