@@ -85,7 +85,8 @@ type API struct {
 	ListTime time.Duration
 	// PageKey seals the tokens of pages that ended so, since such a token says
 	// how far List got, which may be a file that the caller can't know of. All
-	// instances need the same one. Default a random key of this process.
+	// instances need the same one. The tokens of download links come from it too.
+	// Default a random key of this process.
 	PageKey []byte
 	// FirebaseBuckets are the buckets that Firebase's own SDK may read, by the names
 	// that the SDK has for them. Without any there are no routes for it.
