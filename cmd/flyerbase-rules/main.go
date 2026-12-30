@@ -127,7 +127,7 @@ func run() error {
 	// What the requests need goes on until the last of them is answered.
 	ctx, cancel := drain.Context(told, drain.Linger+grace)
 	defer cancel()
-	var lookups *importedLookups
+	var lookups *ruledata.Imported
 	if *imported {
 		if js == nil || *project == "" || *env == "" {
 			return errors.New("-imported needs -nats, -project and -env: the commit log that get() and exists() read documents from")
@@ -136,8 +136,8 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		lookups = &importedLookups{from: l}
-		if err := lookups.add(*dir); err != nil {
+		lookups = &ruledata.Imported{From: l}
+		if err := lookups.Add(*dir); err != nil {
 			return fmt.Errorf("-imported: %w", err)
 		}
 		eng.Loader = lookups
@@ -299,8 +299,8 @@ type watcher struct {
 	shares  string // -shares file, read again on every reload
 	live    string // revision last loaded from dir
 	cand    *rules.RuleSet
-	lookups *importedLookups // with -imported
-	pointer func()           // re-applies the release pointer, if there is one
+	lookups *ruledata.Imported // with -imported
+	pointer func()             // re-applies the release pointer, if there is one
 }
 
 func (w *watcher) router() rules.Router { return rules.Router{Engine: w.eng, Lookup: w.lib.lookup} }
@@ -309,7 +309,7 @@ func (w *watcher) router() rules.Router { return rules.Router{Engine: w.eng, Loo
 // looks up are known before the engine can enforce it.
 func (w *watcher) load(dir string) (*rules.RuleSet, error) {
 	if w.lookups != nil {
-		if err := w.lookups.add(dir); err != nil {
+		if err := w.lookups.Add(dir); err != nil {
 			return nil, err
 		}
 	}
