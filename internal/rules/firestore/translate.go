@@ -1599,11 +1599,6 @@ func (t *translator) jsonOf(v *val) (*val, bool) {
 	if !ok {
 		return nil, false
 	}
-	// A list is planned before any document is read, so json of a stored
-	// field is not available then.
-	if t.listing && p.Claim == "" && p.Lookup == "" {
-		return nil, false
-	}
 	return t.value(ValueInfo{Kind: "json", Parts: []LookupPart{p}}), true
 }
 
@@ -1615,10 +1610,6 @@ func fieldPart(v *val) (LookupPart, bool) {
 		return LookupPart{}, false
 	case v.deep != nil:
 		p := *v.deep
-		p.Sub = append([]string{}, p.Sub...)
-		return p, true
-	case v.lookField != nil:
-		p := *v.lookField
 		p.Sub = append([]string{}, p.Sub...)
 		return p, true
 	case v.docField != nil:

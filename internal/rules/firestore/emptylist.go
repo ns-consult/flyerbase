@@ -100,7 +100,7 @@ func (t *translator) hasEmpty(op string, recv, a *val) *val {
 		fail("%s needs a list", op)
 	}
 	if a.empty {
-		if j, ok := t.jsonOf(recv); ok {
+		if j, ok := t.jsonOfList(recv); ok && !t.listing {
 			g := and(j.guards...)
 			isList := and(g, j.cedar+` like "l:*"`)
 			switch op {
@@ -174,18 +174,18 @@ func (t *translator) compareEmptyList(x, y *val, op string) *val {
 		}
 		return boolPair(ne, eq)
 	}
-	j, ok := t.jsonOf(x)
-	if !ok {
-		if t.listing && x.k == kExpr {
-			unify(x.t, tSet(nil), t.infer)
-			safe := and(append(append([]string{}, x.parentGuards...), hasField(x))...)
-			eq := and(safe, x.cedar+".isEmpty()")
-			ne := and(safe, "!"+x.cedar+".isEmpty()")
-			if op == "==" {
-				return boolPair(eq, ne)
-			}
-			return boolPair(ne, eq)
+	if t.listing && x.k == kExpr && x.claim == "" && x.lookField == nil {
+		unify(x.t, tSet(nil), t.infer)
+		safe := and(append(append([]string{}, x.parentGuards...), hasField(x))...)
+		eq := and(safe, x.cedar+".isEmpty()")
+		ne := and(safe, "!"+x.cedar+".isEmpty()")
+		if op == "==" {
+			return boolPair(eq, ne)
 		}
+		return boolPair(ne, eq)
+	}
+	j, ok := t.jsonOfList(x)
+	if !ok {
 		fail("comparing %s with an empty list", x.describe())
 	}
 	g := and(j.guards...)
@@ -290,8 +290,22 @@ func hasField(v *val) string {
 	return "true"
 }
 
+// jsonOfList encodes a field, claim or looked-up field so empty-list checks
+// can tell a missing value from one of another form.
+func (t *translator) jsonOfList(v *val) (*val, bool) {
+	if j, ok := t.jsonOf(v); ok {
+		return j, true
+	}
+	if v.k != kExpr || v.lookField == nil {
+		return nil, false
+	}
+	p := *v.lookField
+	p.Sub = append([]string{}, v.lookField.Sub...)
+	return t.value(ValueInfo{Kind: "json", Parts: []LookupPart{p}}), true
+}
+
 func (t *translator) emptyDefault(v *val) (present, isList string, list *val) {
-	j, ok := t.jsonOf(v)
+	j, ok := t.jsonOfList(v)
 	if !ok {
 		fail("get() with an empty list default of %s", v.describe())
 	}
