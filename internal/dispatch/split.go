@@ -140,20 +140,21 @@ func compareDryRuns(sRes outcome, sOut []byte, cRes outcome, cOut []byte) (resul
 	return comparisonMatch, stable, candidate
 }
 
-// canonicalWrites parses {"writes": [...]} into sorted canonical JSON, one
-// string per write. Re-encoding a decoded value sorts object keys.
+// canonicalWrites parses {"writes": [...], "calls": [...]} into sorted canonical
+// JSON, one string per write or call to another service. Re-encoding a decoded value sorts object keys.
 func canonicalWrites(b []byte) ([]string, bool) {
 	if len(b) == 0 || len(b) > maxDryRunAnswer {
 		return nil, false
 	}
 	var body struct {
 		Writes []any `json:"writes"`
+		Calls  []any `json:"calls"`
 	}
 	if err := json.Unmarshal(b, &body); err != nil || body.Writes == nil {
 		return nil, false
 	}
-	out := make([]string, 0, len(body.Writes))
-	for _, w := range body.Writes {
+	out := make([]string, 0, len(body.Writes)+len(body.Calls))
+	for _, w := range append(body.Writes, body.Calls...) {
 		c, err := json.Marshal(w)
 		if err != nil {
 			return nil, false

@@ -26,8 +26,8 @@ type documentData struct {
 //
 // Write back through db: its writes carry e as their cause, and when e is a
 // dry run (a rollout mirroring events to a candidate) they are recorded,
-// not sent. Anything else with side effects, such as a third-party API,
-// must check db.DryRun() itself and skip the call.
+// not sent. Before a call that changes something elsewhere, such as a
+// payment, ask db.Outside and skip the call if it says true.
 func handle(ctx context.Context, e cloudevents.Event, db *Data) cloudevents.Result {
 	var data documentData
 	if err := e.DataAs(&data); err != nil {

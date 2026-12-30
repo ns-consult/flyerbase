@@ -34,8 +34,9 @@ def handle(event, db):
 
     Write back through db: its writes carry the event as their cause, and
     when the event is a dry run (a rollout mirroring events to a candidate)
-    they are recorded, not sent. Anything else with side effects, such as a
-    third-party API, must check db.dry_run itself and skip the call."""
+    they are recorded, not sent. Before a call that changes something
+    elsewhere, such as a payment, ask db.outside and skip the call if it says
+    True."""
     data = event.get_data()
     if not isinstance(data, dict):
         raise Rejected("expected JSON object data")
@@ -75,8 +76,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        # A dry run that succeeded answers with the writes handle would have made.
-        body = json.dumps({"writes": db.writes}).encode()
+        # A dry run that succeeded answers with the writes and the calls to other
+        # services that handle would have made.
+        answer = {"writes": db.writes}
+        if db.calls:
+            answer["calls"] = db.calls
+        body = json.dumps(answer).encode()
         self.send_response(200)
         for k, v in (("ce-specversion", "1.0"), ("ce-id", event.get_id()), ("ce-source", event.get_source()),
                      ("ce-type", DRY_RUN_TYPE), ("ce-subject", event.get_subject())):

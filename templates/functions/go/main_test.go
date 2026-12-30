@@ -127,6 +127,24 @@ func TestDryRunRecordsWrites(t *testing.T) {
 	}
 }
 
+func TestDryRunRecordsCallsOutside(t *testing.T) {
+	calls := 0
+	pay := func(_ context.Context, _ cloudevents.Event, db *Data) cloudevents.Result {
+		if !db.Outside(http.MethodPost, "https://ledger.example/entries", map[string]any{"cents": 1250}) {
+			calls++
+		}
+		return cloudevents.ResultACK
+	}
+	srv := serve(t, nil, pay)
+	b, _ := io.ReadAll(post(t, srv, `{}`, map[string]string{"ce-flyerbasedryrun": "true"}).Body)
+	if want := `{"calls":[{"method":"POST","address":"https://ledger.example/entries","body":{"cents":1250}}],"writes":[]}`; strings.TrimSpace(string(b)) != want || calls != 0 {
+		t.Fatalf("%d calls, answer %s, want %s", calls, b, want)
+	}
+	if resp := post(t, srv, `{}`, nil); resp.StatusCode/100 != 2 || resp.Header.Get("ce-type") != "" || calls != 1 {
+		t.Fatalf("status %d type %q and %d calls, want one call", resp.StatusCode, resp.Header.Get("ce-type"), calls)
+	}
+}
+
 func TestLiveRunWritesWithCause(t *testing.T) {
 	fake := &fakeData{}
 	api := httptest.NewServer(fake)
