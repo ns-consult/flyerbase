@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
@@ -175,12 +174,12 @@ func TestUnchangedInBatch(t *testing.T) {
 	}
 }
 
-// A transaction may read as many documents as before beside writes that
-// change nothing, and no more.
+// A transaction may read as many documents beside writes that change nothing
+// as beside others, and no more.
 func TestUnchangedWithManyReads(t *testing.T) {
 	f, va, _ := unchangedFixture(t)
 	req := CommitRequest{Writes: []BatchWrite{retitle("posts/a", "t"), retitle("posts/b", "new")}}
-	for i := range commitlog.MaxBatch {
+	for i := range MaxReads {
 		req.Reads = append(req.Reads, ReadVersion{Path: fmt.Sprintf("posts/missing%d", i)})
 	}
 	if res, err := f.api.Commit(t.Context(), alice, req); err != nil || res.Writes[0].Version != va {

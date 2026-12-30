@@ -378,7 +378,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 // version read, by the log's leader. As versions only grow, they all were
 // at once, when the first was asked about.
 func (a *API) unmoved(ctx context.Context, reads []commitlog.Read) error {
-	for _, r := range reads {
+	return each(ctx, reads, func(ctx context.Context, _ int, r commitlog.Read) error {
 		l, err := a.log(r.Path)
 		if err != nil {
 			return err
@@ -390,8 +390,8 @@ func (a *API) unmoved(ctx context.Context, reads []commitlog.Read) error {
 		if seq != r.Version {
 			return versionConflict(r.Path, a.apiVersion(r.Path, seq), "%s changed during the write", r.Path)
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // prepared is an authorized write, ready to append.

@@ -152,16 +152,20 @@ func (a *API) queriesHold(ctx context.Context, p Principal, rs []*queryRead) err
 	return nil
 }
 
-// appendAfterQueries is appendBatch for a transaction that read queries. All of
-// them, too, must be in the batch's shard.
-func (a *API) appendAfterQueries(ctx context.Context, p Principal, txID string, writes []commitlog.Write, reads []commitlog.Read, rs []*queryRead) ([]uint64, error) {
+// appendAfterChecks is appendBatch for a transaction that read queries, or more
+// documents than the batch has room to check. All of them, too, must be in the
+// batch's shard.
+func (a *API) appendAfterChecks(ctx context.Context, p Principal, txID string, writes []commitlog.Write, reads, more []commitlog.Read, rs []*queryRead) ([]uint64, error) {
 	k := 0
 	if a.Shards != nil {
-		paths := make([]string, 0, len(writes)+len(reads))
+		paths := make([]string, 0, len(writes)+len(reads)+len(more))
 		for _, w := range writes {
 			paths = append(paths, w.Path)
 		}
 		for _, r := range reads {
+			paths = append(paths, r.Path)
+		}
+		for _, r := range more {
 			paths = append(paths, r.Path)
 		}
 		var err error
@@ -175,6 +179,7 @@ func (a *API) appendAfterQueries(ctx context.Context, p Principal, txID string, 
 		}
 	}
 	l, left := a.shardLog(k), maxQueryChanges
+	docs := &docReads{reads: more}
 	var hold time.Duration // the last one asked for
 	var held time.Time
 	defer func() {
@@ -190,6 +195,9 @@ func (a *API) appendAfterQueries(ctx context.Context, p Principal, txID string, 
 		}
 		end, err := l.LastFromLeader(ctx)
 		if err != nil {
+			return nil, err
+		}
+		if err := a.docsHoldUpTo(ctx, l, docs, end, &left); err != nil {
 			return nil, err
 		}
 		if err := a.holdUpTo(ctx, p, rs, k, end, &left); err != nil {
@@ -208,6 +216,68 @@ func (a *API) appendAfterQueries(ctx context.Context, p Principal, txID string, 
 		return seqs, nil
 	}
 	return nil, resultChanged{fmt.Errorf("%w: other writes kept coming between; run the transaction again", ErrConflict)}
+}
+
+// docReads are the documents of a transaction that are checked before its batch.
+type docReads struct {
+	reads []commitlog.Read
+	paths map[string]bool
+	seen  uint64 // how far in the log they are known to hold
+}
+
+// docsHoldUpTo fails with a conflict if one of the documents was written after
+// it was read, and up to sequence end. The first time it asks for each document,
+// and then only for what else was written since: end moves with each try.
+func (a *API) docsHoldUpTo(ctx context.Context, l *commitlog.Log, d *docReads, end uint64, left *int) error {
+	if len(d.reads) == 0 {
+		return nil
+	}
+	conflict := func(ctx context.Context, path string, seq uint64) error {
+		// It may have changed again since. The client's next try reads it at
+		// this version or later.
+		if _, last, _, err := l.Latest(ctx, path); err == nil {
+			seq = last
+		}
+		return resultChanged{versionConflict(path, a.apiVersion(path, seq), "%s changed since the transaction read it", path)}
+	}
+	if d.paths == nil {
+		paths := make(map[string]bool, len(d.reads))
+		for _, r := range d.reads {
+			paths[r.Path] = true
+		}
+		err := each(ctx, d.reads, func(ctx context.Context, _ int, r commitlog.Read) error {
+			if r.Version > end {
+				return resultChanged{fmt.Errorf("%w: %s was read at a version that the log doesn't have", ErrConflict, r.Path)}
+			}
+			seq, err := l.ChangedSince(ctx, r.Path, r.Version, end)
+			if err == nil && seq > 0 {
+				err = conflict(ctx, r.Path, seq)
+			}
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		d.paths, d.seen = paths, end
+	}
+	for d.seen < end {
+		c, found, err := l.NextChange(ctx, commitlog.Documents{}, d.seen, end)
+		if err != nil {
+			return err
+		}
+		if !found {
+			d.seen = end
+			break
+		}
+		if d.paths[c.Path] {
+			return conflict(ctx, c.Path, c.Seq)
+		}
+		if *left--; *left < 0 {
+			return resultChanged{fmt.Errorf("%w: too much was written since the transaction's documents were checked; run it again", ErrConflict)}
+		}
+		d.seen = c.Seq
+	}
+	return nil
 }
 
 // holdUpTo fails with a conflict if a write to shard k after what is known, and

@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -70,7 +71,8 @@ type CommitResult struct {
 // Reads make it a transaction: the commit fails with ErrConflict if any of
 // them has changed. Reads of documents that are also written become those
 // writes' version preconditions. The log checks every other read inside the
-// batch, against its document's last sequence. Reads with no writes are only
+// batch, against its document's last sequence. It has room for so many, and the
+// rest are checked as queries are. Reads with no writes are only
 // checked; see check. Queries are reads too; see QueryRead.
 //
 // A document that is written without a precondition makes no conflict: if it
@@ -167,6 +169,30 @@ func notCommitted(ctx context.Context, what string) error {
 	return fmt.Errorf("%w: %s", ErrNotCommitted, what)
 }
 
+// MaxReads is the most documents that a transaction may read. Firestore has no
+// such number, only a limit on size and time.
+const MaxReads = 10_000
+
+// checksAtOnce is how many of a transaction's reads are checked side by side.
+const checksAtOnce = 16
+
+// each calls fn for every item, some at once, and returns the error of one of
+// the first that failed. After an error it doesn't start more.
+func each[T any](parent context.Context, items []T, fn func(ctx context.Context, i int, item T) error) error {
+	g, ctx := errgroup.WithContext(parent)
+	g.SetLimit(checksAtOnce)
+	for i, item := range items {
+		if ctx.Err() != nil {
+			break
+		}
+		g.Go(func() error { return fn(ctx, i, item) })
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	return parent.Err() // it may have stopped before the last item
+}
+
 // movedMeanwhile is an ErrConflict from the log: a document moved after the
 // batch had read it, and before it committed. The log doesn't say which.
 type movedMeanwhile struct{ error }
@@ -179,8 +205,8 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	if len(req.Writes) == 0 || len(req.Writes) > commitlog.MaxBatch {
 		return CommitResult{}, fmt.Errorf("%w: a batch holds 1 to %d writes", ErrBadInput, commitlog.MaxBatch)
 	}
-	if len(req.Reads) > commitlog.MaxBatch {
-		return CommitResult{}, fmt.Errorf("%w: a transaction reads at most %d documents", ErrBadInput, commitlog.MaxBatch)
+	if len(req.Reads) > MaxReads {
+		return CommitResult{}, fmt.Errorf("%w: a transaction reads at most %d documents", ErrBadInput, MaxReads)
 	}
 	queries, err := a.queryReads(req.Queries)
 	if err != nil {
@@ -221,27 +247,36 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 		expect[i] = r.Version
 	}
 	reads := make([]commitlog.Read, len(others))
-	for i, r := range others {
+	err = each(ctx, others, func(ctx context.Context, i int, r ReadVersion) error {
 		v, ok := a.logSeq(r.Path, r.Version)
 		if !ok {
-			return CommitResult{}, fmt.Errorf("%w: %s changed since it was read at version %d", errCrossShardRead, r.Path, r.Version)
+			return fmt.Errorf("%w: %s changed since it was read at version %d", errCrossShardRead, r.Path, r.Version)
 		}
 		if v == 0 {
 			// Read as missing: a deleted document is missing too, at the
 			// delete's version, so check against that.
 			l, err := a.log(r.Path)
 			if err != nil {
-				return CommitResult{}, err
+				return err
 			}
 			_, cur, exists, err := l.Latest(ctx, r.Path)
 			if err != nil {
-				return CommitResult{}, err
+				return err
 			}
 			if !exists {
 				v = cur
 			}
 		}
 		reads[i] = commitlog.Read{Path: r.Path, Version: v}
+		return nil
+	})
+	if err != nil {
+		return CommitResult{}, err
+	}
+	// The batch has room for some of them. The others are checked before it.
+	var more []commitlog.Read
+	if n := commitlog.MaxBatch; len(reads) > n {
+		reads, more = reads[:n:n], reads[n:]
 	}
 
 	txID, at := event.NewID(), writeTime()
@@ -307,15 +342,15 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	}
 	if len(writes) == 0 {
 		txID = "" // the log has no trace of it
-		if err = a.unchanged(ctx, reads); err == nil {
+		if err = a.unchanged(ctx, append(reads, more...)); err == nil {
 			err = a.queriesHold(ctx, p, queries)
 		}
 	} else {
 		var vs []uint64
-		if len(queries) == 0 {
+		if len(queries)+len(more) == 0 {
 			vs, err = a.appendBatch(ctx, txID, writes, reads)
 		} else {
-			vs, err = a.appendAfterQueries(ctx, p, txID, writes, reads, queries)
+			vs, err = a.appendAfterChecks(ctx, p, txID, writes, reads, more, queries)
 		}
 		for k, v := range vs {
 			seqs[logged[k]] = v
@@ -386,9 +421,9 @@ func (a *API) unchanged(ctx context.Context, reads []commitlog.Read) error {
 // projection. A read-only transaction thus sees the latest state, as a
 // writing one does, rather than a consistent but possibly old one.
 //
-// Each read is checked on its own, but versions only grow: when the last
-// check passes, every document was still at its read version at the time
-// of the first check, which is when the transaction took effect. A read of
+// Each read is checked on its own, but versions only grow: when all have
+// passed, every document was still at its read version when the checks
+// began, which is when the transaction took effect. A read of
 // an existing document must be allowed by the get rule, as the read was.
 //
 // Each query's result must also hold up to the end of the log, as it is once
@@ -398,8 +433,8 @@ func (a *API) check(ctx context.Context, p Principal, reads []ReadVersion, queri
 	if err != nil {
 		return CommitResult{}, err
 	}
-	if len(reads) > commitlog.MaxBatch {
-		return CommitResult{}, fmt.Errorf("%w: a transaction reads at most %d documents", ErrBadInput, commitlog.MaxBatch)
+	if len(reads) > MaxReads {
+		return CommitResult{}, fmt.Errorf("%w: a transaction reads at most %d documents", ErrBadInput, MaxReads)
 	}
 	for _, r := range reads {
 		if err := checkDocPath(r.Path); err != nil {
@@ -412,32 +447,38 @@ func (a *API) check(ctx context.Context, p Principal, reads []ReadVersion, queri
 			return CommitResult{}, fmt.Errorf("%w: %s is read twice", ErrBadInput, r.Path)
 		}
 		seen[r.Path] = true
+	}
+	err = each(ctx, reads, func(ctx context.Context, _ int, r ReadVersion) error {
 		l, err := a.log(r.Path)
 		if err != nil {
-			return CommitResult{}, err
+			return err
 		}
 		// From the leader: a follower's answer can trail a write the client
 		// already saw acknowledged, and confirming a version that was
 		// overwritten would make the transaction lie.
 		cur, seq, exists, err := l.Latest(ctx, r.Path)
 		if err != nil {
-			return CommitResult{}, err
+			return err
 		}
 		version := a.apiVersion(r.Path, seq)
 		if exists {
 			dd, err := cur.Document()
 			if err != nil {
-				return CommitResult{}, err
+				return err
 			}
 			if err := a.authorize(withDocTypes(ctx, dd.Types, nil), p, "get", r.Path, dd.New, nil); err != nil {
-				return CommitResult{}, err
+				return err
 			}
 		}
 		// A read of a missing document saw version 0; a deleted one is
 		// missing too, at the delete's version.
 		if (r.Version == 0 && exists) || (r.Version != 0 && (!exists || version != r.Version)) {
-			return CommitResult{}, versionConflict(r.Path, version, "%s changed since it was read at version %d", r.Path, r.Version)
+			return versionConflict(r.Path, version, "%s changed since it was read at version %d", r.Path, r.Version)
 		}
+		return nil
+	})
+	if err != nil {
+		return CommitResult{}, err
 	}
 	if err := a.queriesHold(ctx, p, qs); err != nil {
 		return CommitResult{}, err
@@ -481,19 +522,23 @@ func batchOp(w BatchWrite, expect uint64) (writeOp, error) {
 // movedRead finds a transaction read whose document is no longer at the
 // version read, for a conflict the log reported without naming it.
 func (a *API) movedRead(ctx context.Context, reads []ReadVersion) error {
-	for _, r := range reads {
+	err := each(ctx, reads, func(ctx context.Context, _ int, r ReadVersion) error {
 		l, err := a.log(r.Path)
 		if err != nil {
-			return nil
+			return err
 		}
 		_, seq, exists, err := l.Latest(ctx, r.Path)
 		if err != nil {
-			return nil
+			return err
 		}
 		version := a.apiVersion(r.Path, seq)
 		if (r.Version == 0 && exists) || (r.Version != 0 && (!exists || version != r.Version)) {
 			return versionConflict(r.Path, version, "%s changed since it was read at version %d", r.Path, r.Version)
 		}
+		return nil
+	})
+	if errors.Is(err, ErrConflict) {
+		return err
 	}
 	return nil
 }

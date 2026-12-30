@@ -13,6 +13,7 @@ import (
 	"time"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -226,6 +227,9 @@ func (n *NATSTxns) Saw(ctx context.Context, id string, reads TxnReads) error {
 		if errors.As(err, &apiErr) && apiErr.ErrorCode == jetstream.JSErrCodeStreamWrongLastSequence {
 			continue
 		}
+		if errors.Is(err, nats.ErrMaxPayload) {
+			return status.Errorf(codes.InvalidArgument, "the transaction read too much: the paths and versions of its %d documents and its queries are above the largest message that NATS takes here (max_payload)", len(cur.Docs))
+		}
 		return err
 	}
 }
@@ -249,13 +253,22 @@ type txn struct {
 	added    TxnReads
 }
 
-func (t *txn) saw(path string, version uint64) {
+// maxTxnReads is the most documents that a transaction may read, the Data API's
+// limit (dataapi.MaxReads). The read that goes over it fails, rather than the
+// commit after all the work.
+const maxTxnReads = 10_000
+
+func (t *txn) saw(path string, version uint64) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if _, ok := t.reads.Docs[path]; !ok && len(t.reads.Docs) >= maxTxnReads {
+		return status.Errorf(codes.InvalidArgument, "a transaction reads at most %d documents", maxTxnReads)
+	}
 	one := TxnReads{Docs: map[string]uint64{path: version}}
 	if t.reads.add(one) {
 		t.added.add(one)
 	}
+	return nil
 }
 
 // queried remembers one of the Data API's query results. A read-only transaction
