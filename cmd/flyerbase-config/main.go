@@ -5,7 +5,9 @@
 //     each set from the config stream, which flagd polls as an http source;
 //   - on -addr, the OFREP endpoints (/ofrep/v1/evaluate/flags...), with the
 //     caller verified and the evaluation context's targetingKey and
-//     flyerbase attributes set from the token, proxied to flagd.
+//     flyerbase attributes set from the token, proxied to flagd;
+//   - on -deploy-addr, if set, the deploy API (/v1/flags/...), which publishes flag
+//     sets for the holders of deploy tokens.
 package main
 
 import (
@@ -26,6 +28,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/config"
+	"github.com/ns-consult/flyerbase/internal/deploytoken"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
@@ -45,6 +48,7 @@ func main() {
 func run() error {
 	addr := flag.String("addr", ":8080", "OFREP listen address")
 	syncAddr := flag.String("sync-addr", "127.0.0.1:8090", "listen address of the sync source flagd polls")
+	deployAddr := flag.String("deploy-addr", "", "listen address for the deploy API, e.g. :8081 (default none); needs -issuer")
 	flagdURL := flag.String("flagd", "http://127.0.0.1:8016", "flagd's OFREP address")
 	natsURL := flag.String("nats", nats.DefaultURL, "NATS URL")
 	liveRoles := flag.Bool("live-roles", true, "follow the identity stream so role changes and disabled users take effect within seconds, not at token expiry (internal/liveauth)")
@@ -60,6 +64,9 @@ func run() error {
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	if *deployAddr != "" && *issuer == "" {
+		return errors.New("-deploy-addr needs -issuer")
 	}
 	if err := firebase.Check(*issuer); err != nil {
 		return err
@@ -124,7 +131,11 @@ func run() error {
 		{Addr: *addr, Handler: public, ReadHeaderTimeout: 5 * time.Second},
 		{Addr: *syncAddr, Handler: cache.SyncHandler(), ReadHeaderTimeout: 5 * time.Second},
 	}
-	slog.Info("listening", "ofrep", *addr, "sync", *syncAddr, "flagd", *flagdURL)
+	if *deployAddr != "" {
+		api := &config.DeployAPI{Env: ce, Verifier: &authn.Verifier{Issuer: *issuer, Audience: deploytoken.Audience(*audience), JWKSURL: *jwksURL}}
+		servers = append(servers, &http.Server{Addr: *deployAddr, Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: time.Minute})
+	}
+	slog.Info("listening", "ofrep", *addr, "deploy", *deployAddr, "sync", *syncAddr, "flagd", *flagdURL)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.ServeAll(told, grace, servers...)
 }

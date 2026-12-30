@@ -232,6 +232,10 @@ config:
   sets: [web]
   # Seconds between flagd's polls of each set.
   pollInterval: 5
+  # Serve the deploy API on port 8081, and at the edge under /v1/flags/ of
+  # edge.apiHost: `flyerbase config -url` publishes through it with the tokens
+  # that auth.config's deployers get (docs/config.md#publishing-from-ci).
+  deployApi: false
   flagd:
     image: ghcr.io/open-feature/flagd:v0.19.0
 

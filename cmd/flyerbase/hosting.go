@@ -149,11 +149,14 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	he, err := remote.open(fs, *project, *env)
+	api, err := remote.open(fs, *project, *env)
 	if err != nil {
 		return err
 	}
-	if he == nil {
+	var he sites
+	if api != nil {
+		he = hosting.Remote{Client: *api}
+	} else {
 		store := storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: *s3Bucket}
 		if store.Bucket == "" {
 			store.Bucket = fmt.Sprintf("fb-%s-%s", *project, *env)

@@ -774,18 +774,28 @@ you name, and does nothing else. Nothing secret is stored in CI. In the [config]
 - `allow` lists sites: `hosting:www` with all its channels, `hosting:www/staging` for one,
   `hosting:www/pr-*` for those whose names start so. `rollout:function/shop/checkout` lets
   it start, resume and abort rollouts of one target, and a target may end in `*` too
-  ([who may start a rollout](rollouts.md#who-may-start-a-rollout)).
+  ([who may start a rollout](rollouts.md#who-may-start-a-rollout)). `config:web` lets it
+  [publish a flag set](config.md#publishing-from-ci). [What each of them
+  reaches](projects.md#deploy-from-ci) is in one table.
 
 The deploy token lives 10 minutes at most. Its audience is `fb-{project}-{env}#deploy`, so the
 Data API, storage, realtime, the Auth API's own endpoints and every other environment refuse
 it. Its claim `by` names the job's run.
 
-To see who can deploy, read `deployers` in the config. To take it away from one, delete the
+To see who can deploy, ask the config that the environment runs with:
+
+```sh
+kubectl -n fb-acme-prod get configmap acme-prod-auth \
+  -o jsonpath='{.data.auth-config\.json}' | flyerbase deployers -
+```
+
+It prints each credential, who holds it and what it may do. To take it away from one, delete the
 entry and apply the chart: once the Auth API runs with the new config the job gets no more
 tokens, and the last one ends within 10 minutes.
 
 [`flyerbase hosting -url`](hosting.md#deploying-from-ci) gets such a token by itself and
-deploys sites with it, and `flyerbase rollout -auth-url` starts rollouts.
+deploys sites with it, [`flyerbase config -url`](config.md#publishing-from-ci) publishes flag
+sets, and `flyerbase rollout -auth-url` starts rollouts.
 
 ## Client agents
 

@@ -130,7 +130,7 @@ for name in ["flyerbase-data", "flyerbase-realtime", "flyerbase-storage", "flyer
     services.append({"apiVersion": "v1", "kind": "Service",
                  "metadata": {"name": name, "namespace": envns},
                  "spec": {"clusterIP": "10.0.0.10", "ports": [{"name": "http", "port": 8080}] + (
-                     [{"name": "deploy", "port": 8081}] if name == "flyerbase-hosting" else [])}})
+                     [{"name": "deploy", "port": 8081}] if name in ("flyerbase-hosting", "flyerbase-config") else [])}})
 services.append({"apiVersion": "v1", "kind": "Service",
              "metadata": {"name": "flyerbase-firestore", "namespace": envns},
              "spec": {"clusterIP": "10.0.0.11", "ports": [

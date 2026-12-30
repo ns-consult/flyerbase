@@ -18,6 +18,8 @@ hosting:
     late.example.com: www/live
   previewDomain: sites.example.com
   deployApi: true
+config:
+  deployApi: true
 messaging:
   enabled: true
   webPush:

@@ -34,7 +34,22 @@ const configUsage = `usage: flyerbase config [flags] <command>
                              to look at and publish; it needs no NATS
 
 Each revision is a dev.flyerbase.config.v1.updated event on FB_{P}_{E}_CONFIG.
-Flags: -nats URL -project P -env E -replicas N -json -dry-run`
+Flags: -nats URL -project P -env E -replicas N -json -dry-run
+
+A CI job without a key for NATS goes through the environment's API with its own
+identity token (docs/config.md, "Publishing from CI"):
+  -url https://API-HOST [-auth-url URL] [-job-token-file FILE] [-audience A]`
+
+// flagSets is what the config commands need: config.Env does it with NATS,
+// config.Remote over the deploy API.
+type flagSets interface {
+	Current(ctx context.Context, set string) (*config.Revision, error)
+	History(ctx context.Context, set string) ([]config.Revision, error)
+	Diff(ctx context.Context, set string, revisions ...string) (*config.RevisionDiff, error)
+	DryRun(ctx context.Context, set string, raw []byte) (string, error)
+	Publish(ctx context.Context, set string, raw []byte, o event.Origin) (*config.Revision, error)
+	Rollback(ctx context.Context, set, revision string, o event.Origin) (*config.Revision, error)
+}
 
 func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("config", flag.ContinueOnError)
@@ -45,6 +60,7 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	replicas := fs.Int("replicas", 1, "config stream replicas, if this creates the stream")
 	asJSON := fs.Bool("json", false, "print JSON")
 	dryRun := fs.Bool("dry-run", false, "publish: print what would change, publish nothing")
+	remote := addRemoteFlags(fs)
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -76,16 +92,27 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	nc, err := natsconn.Connect(*natsURL)
-	if err != nil {
-		return fmt.Errorf("nats: %w", err)
-	}
-	defer nc.Close()
-	js, err := jetstream.New(nc)
+	api, err := remote.open(fs, *project, *env)
 	if err != nil {
 		return err
 	}
-	ce := config.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
+	var ce flagSets
+	create := func(context.Context) error { return nil } // the service has made the stream
+	if api != nil {
+		ce = config.Remote{Client: *api}
+	} else {
+		nc, err := natsconn.Connect(*natsURL)
+		if err != nil {
+			return fmt.Errorf("nats: %w", err)
+		}
+		defer nc.Close()
+		js, err := jetstream.New(nc)
+		if err != nil {
+			return err
+		}
+		direct := config.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
+		ce, create = direct, direct.Create
+	}
 	if *dryRun {
 		raw, err := fileOrStdin(pos[2], stdin)
 		if err != nil {
@@ -101,7 +128,7 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if pos[0] == "diff" {
 		return diffConfig(ctx, stdout, ce, pos[1], pos[2:], *asJSON)
 	}
-	if err := ce.Create(ctx); err != nil {
+	if err := create(ctx); err != nil {
 		return fmt.Errorf("config stream: %w", err)
 	}
 	origin := event.Origin{Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", *project, *env),
@@ -185,7 +212,7 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 
 // diffConfig prints what changes from one of these revisions to the other, or
 // from the one published now to the only one of them.
-func diffConfig(ctx context.Context, w io.Writer, e config.Env, set string, revisions []string, asJSON bool) error {
+func diffConfig(ctx context.Context, w io.Writer, e flagSets, set string, revisions []string, asJSON bool) error {
 	d, err := e.Diff(ctx, set, revisions...)
 	if err != nil {
 		return err

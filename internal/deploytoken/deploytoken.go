@@ -90,10 +90,16 @@ const Hosting = "hosting"
 // whose names start so.
 const Rollout = "rollout"
 
+// Config is the kind of a grant for flag sets: "config:web" is the set web, and
+// "config:web-*" those whose names start so.
+const Config = "config"
+
 var hostingGrant = regexp.MustCompile(`^hosting:[a-z0-9]([a-z0-9-]*[a-z0-9])?(/([a-z0-9][a-z0-9-]*)?\*|/[a-z0-9]([a-z0-9-]*[a-z0-9])?)?$`)
 
 // A release has no grant of its own: who starts one needs those of its members.
 var rolloutGrant = regexp.MustCompile(`^rollout:(function|ruleset|agent|site|config)/([A-Za-z0-9][A-Za-z0-9._/-]*\*?|\*)$`)
+
+var configGrant = regexp.MustCompile(`^config:([a-z0-9]([a-z0-9_-]*[a-z0-9])?|([a-z0-9][a-z0-9_-]*)?\*)$`)
 
 // CheckGrant says what is wrong with an entry of Allow.
 func CheckGrant(g string) error {
@@ -107,8 +113,12 @@ func CheckGrant(g string) error {
 		if !rolloutGrant.MatchString(g) {
 			return fmt.Errorf("%q is not rollout:{kind}/{target}, where the kind is function, ruleset, agent, site or config and a target may end in *", g)
 		}
+	case Config:
+		if !configGrant.MatchString(g) {
+			return fmt.Errorf("%q is not config:{set}, where a set may end in *", g)
+		}
 	default:
-		return fmt.Errorf("%q is neither for hosting nor for a rollout", g)
+		return fmt.Errorf("%q is not for hosting, a rollout or config", g)
 	}
 	return nil
 }
@@ -126,6 +136,17 @@ func (c *Claims) Moves(kind, name string) bool {
 		k, only, _ := strings.Cut(g, "/")
 		start, open := strings.CutSuffix(only, "*")
 		if k == kind && (only == name || open && strings.HasPrefix(name, start)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Flags reports whether the holder may read and publish a flag set.
+func (c *Claims) Flags(set string) bool {
+	for _, only := range c.grants(Config) {
+		start, open := strings.CutSuffix(only, "*")
+		if only == set || open && strings.HasPrefix(set, start) {
 			return true
 		}
 	}

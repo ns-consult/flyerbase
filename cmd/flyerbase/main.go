@@ -26,6 +26,7 @@ const usage = `usage: flyerbase <command>
   config      publish, inspect and roll back flag sets (flyerbase config -h)
   hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)
   changes     list what was changed with an environment's own keys, and who ran it (flyerbase changes -h)
+  deployers   list the credentials that can only deploy, and what each may do (flyerbase deployers -h)
   users       look people up, block them, set their roles, import them from Firebase, back them up (flyerbase users -h)
   providers   keep one SAML or OIDC provider per customer in a Keycloak realm (flyerbase providers -h)
   desk        sign your own agent in to a shared problems desk, and work its tasks (flyerbase desk -h)
@@ -186,6 +187,11 @@ func main() {
 	case "changes":
 		if err := changesCmd(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase changes:", err)
+			os.Exit(1)
+		}
+	case "deployers":
+		if err := deployersCmd(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase deployers:", err)
 			os.Exit(1)
 		}
 	case "users":

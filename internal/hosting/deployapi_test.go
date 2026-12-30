@@ -92,7 +92,7 @@ func (d *deployServer) token(aud, kind string, allow ...string) string {
 // remote is the client of somebody who may deploy what allow says.
 func (d *deployServer) remote(allow ...string) Remote {
 	tok := d.token(deployAud, deploytoken.Kind, allow...)
-	return Remote{URL: d.url, HTTP: http.DefaultClient, Wait: time.Millisecond, Token: func(context.Context) (string, error) { return tok, nil }}
+	return Remote{Client: deploytoken.Client{URL: d.url, HTTP: http.DefaultClient, Wait: time.Millisecond, Token: func(context.Context) (string, error) { return tok, nil }}}
 }
 
 func (d *deployServer) do(tok, method, path, body string) (int, string) {

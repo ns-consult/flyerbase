@@ -82,3 +82,5 @@ resources:
     memory: 32Mi
   limits:
     memory: 256Mi
+config:
+  deployApi: true
