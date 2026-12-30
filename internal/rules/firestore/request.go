@@ -713,11 +713,12 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 		}
 		v, found, _ := valueAt(vi.Parts[0], params, op, looks)
 		if !found {
-			if vi.Parts[0].Lit != "" {
+			switch {
+			case vi.Parts[0].Lit != "":
 				v, found = vi.Parts[0].Lit, true
-			} else if vi.Parts[0].Auth == "uid" && op.UID != "" {
+			case vi.Parts[0].Auth == "uid" && op.UID != "":
 				v, found = op.UID, true
-			} else if vi.Parts[0].Param != "" {
+			case vi.Parts[0].Param != "":
 				v, found = params[vi.Parts[0].Param]
 			}
 		}
@@ -751,11 +752,11 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 		if !found {
 			return false, false
 		}
-		switch hay.(type) {
+		switch hay := hay.(type) {
 		case []any:
 			return false, true
 		case map[string]any:
-			_, has := hay.(map[string]any)[name]
+			_, has := hay[name]
 			return has, true
 		}
 		return false, false

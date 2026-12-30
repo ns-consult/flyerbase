@@ -150,15 +150,6 @@ func stringListKeepExtras(list []any) ([]any, bool) {
 	return out, true
 }
 
-func taggedNeedleValue(v any, numeric bool) (string, bool) {
-	if numeric {
-		if _, ok := encodeNumberOnly(v); !ok {
-			return "", false
-		}
-	}
-	return encode(v)
-}
-
 func encodeNumberOnly(v any) (any, bool) {
 	switch v.(type) {
 	case string, bool, []any, map[string]any, nil:
@@ -220,6 +211,6 @@ func (t *translator) withMapKeys(x, y, v *val) *val {
 	return boolPair(pos, neg)
 }
 
-func (t *translator) listCall(recv, out *val) *val {
+func (t *translator) listCall(out *val) *val {
 	return out
 }

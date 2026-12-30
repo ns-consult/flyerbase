@@ -1103,15 +1103,16 @@ func (t *translator) valOf(e Expr, en *env) *val {
 			if fractionalLit(v) {
 				hasFrac = true
 			}
-			if elem.Kind == "" && v.t.Kind != "" {
+			switch {
+			case elem.Kind == "" && v.t.Kind != "":
 				elem = v.t
-			} else if v.t.Kind != "" && elem.Kind != "" && v.t.Kind != elem.Kind && !(v.t.numeric() && elem.numeric()) {
+			case v.t.Kind != "" && elem.Kind != "" && v.t.Kind != elem.Kind && (!v.t.numeric() || !elem.numeric()):
 				if (v.t.Kind == "String" && elem.numeric()) || (v.t.numeric() && elem.Kind == "String") {
 					mixed = true
 				} else if !unify(v.t, elem, t.infer) {
 					fail("list mixes %s and %s", elem, v.t)
 				}
-			} else if !unify(v.t, elem, t.infer) && !(v.t.numeric() && elem.numeric()) && !(elem.Kind == "" || v.t.Kind == "") {
+			case !unify(v.t, elem, t.infer) && (!v.t.numeric() || !elem.numeric()) && elem.Kind != "" && v.t.Kind != "":
 				fail("list mixes %s and %s", elem, v.t)
 			}
 		}
@@ -2202,7 +2203,7 @@ func (t *translator) call(c *Call, en *env) *val {
 		default:
 			out = expr(argCedar+".containsAll("+recvCedar+")", tBool(), recvGuards, argGuards)
 		}
-		return t.listCall(recv, out)
+		return t.listCall(out)
 	case "trim":
 		if len(args) != 0 {
 			fail("trim() takes no arguments")

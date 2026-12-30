@@ -35,8 +35,8 @@ type RuleSet struct {
 	shape    func(typ string, attrs map[string]any) map[string]any
 }
 
-// LoadImported, if set, reads an imported ruleset's paths.json and returns
-// a shaper for documents that get() finds. The Firestore translator sets it.
+// LoadImported reads an imported ruleset's paths.json and returns a shaper
+// for documents that get() finds. The Firestore translator sets it.
 var LoadImported func(dir string) (func(typ string, attrs map[string]any) map[string]any, error)
 
 // LoadDir reads a ruleset directory and validates every policy against the
