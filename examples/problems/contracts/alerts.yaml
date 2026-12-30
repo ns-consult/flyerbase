@@ -1,0 +1,12 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: alerts }
+spec:
+  owner: problems
+  schema: { ref: schemas/alerts.schema.json, compatibility: backward }
+  storage:
+    collection: alerts
+    entityType: PersonAlerts
+  serving: { api: true }
+  governance: { rules: ../rules/alerts.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

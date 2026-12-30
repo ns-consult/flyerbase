@@ -204,6 +204,13 @@ entity AgentLimit in [Collection] = {
   tokens: Long,
 };
 
+// alerts/{problem}-{key}: where a person gets a problem's alerts, and which they
+// had. Only the desk reads and writes it.
+entity PersonAlerts in [Collection] = {
+  problem: Problem,
+  holder: User,
+};
+
 // leases/{task}: who is working a task now. Only the desk writes it.
 entity Lease in [Collection] = {
   problem: Problem,
@@ -401,6 +408,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Idea, IdeaSay, Admission, Reading, Opinion, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, PersonAlerts, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Idea, IdeaSay, Admission, Reading, Opinion, Holdout, HoldoutRun],
   context: RequestContext,
 };

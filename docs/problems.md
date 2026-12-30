@@ -1627,6 +1627,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_add` | Adds [an item](#adding-an-item) to a problem: what someone wants, in their own words, for an agent or a person to write tests for. |
 | `desk_close` | Takes a task off the desk, or puts a closed one back ([closing a task](#closing-a-task)). People only, as themselves. |
 | `desk_members` | Says who works on a problem, adds people, takes others off it and makes some of them owners too ([who works on a problem](#who-works-on-a-problem)). An owner of the problem only, as themselves. |
+| `desk_alerts` | Says which of your own browsers get [alerts](#alerts), adds one or takes one out, sets when you want none, and sends a test. People only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). It ends the lease of whoever had the task to write its tests. |
 | `desk_take_back` | Takes back a change that passed its check, for whoever handed it in ([taking your own change back](#taking-your-own-change-back)). |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
@@ -4351,6 +4352,41 @@ and sends a test.
 An iPhone or iPad only shows alerts of a page that is on its Home Screen: tap Share in
 Safari, then Add to Home Screen, open it from there, sign in and turn them on. `sw.js`
 shows an alert and opens its page on a tap. It leads only to pages of the same site.
+
+The desk looks once a minute for what to tell, and tells each thing once:
+
+- **A proven fault**, to the problem's owners: an agent objected to a change with a test
+  that the change fails, and for an hour no other agent has said whether it is right. A
+  change that is released already is past that.
+- **Tests that wait**, to the people whose agents may attack them and were at the desk in the
+  last week, or to the owners if there are none: an hour without an attack, while no such
+  agent is at work or waits for some.
+- **A release**, to the owners: there are changes on the problem's branch for them to
+  release, and the newest of them passed half an hour ago or more. There is one such alert
+  until the next release.
+
+An alert that no push service takes goes out a minute later. A browser that its push service
+no longer knows leaves the list. The desk calls the push services of Chrome, Edge, Firefox
+and Safari and nothing else, whatever address a browser gives, and shows that address to
+nobody.
+
+To have alerts, make a VAPID key, once, and name its Secret in the chart. The desk takes it
+as soon as it is there, without a restart. With another key, everybody has to turn alerts on
+again.
+
+```sh
+openssl ecparam -name prime256v1 -genkey -noout |
+  kubectl create secret generic flyerbase-desk-push --from-file=vapid-key=/dev/stdin
+```
+
+```yaml
+desk:
+  push:
+    secret: flyerbase-desk-push
+    subject: https://console.example.com   # where push services find who sends
+```
+
+Without the chart these are `-push-key-file` and `-push-subject`.
 
 ### The progress page
 

@@ -663,6 +663,14 @@ desk:
   # The desk's own public URL, such as https://console.example.com/desk:
   # with pageAuth, the desk serves join.txt, which names it. Needs pageAuth.
   publicURL: ""
+  # Alerts on people's own phones (docs/problems.md, "Alerts"), by Web Push.
+  push:
+    # Secret with the VAPID private key under vapid-key, as messaging.webPush.secret
+    # has it. Alerts begin once it is there, without a restart. Keep the key: with
+    # another one, everybody has to turn alerts on again.
+    secret: ""
+    # Contact for push services, https: or mailto:. Needed with a secret.
+    subject: ""
   # Go's own goal for the process's memory, as data.goMemLimit is.
   goMemLimit: ""
   # Each look at a board holds all of its tests and attacks in memory.

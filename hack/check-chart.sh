@@ -398,6 +398,12 @@ CDP=$(render "${DSK[@]}" --set console.enabled=true --set console.desk=true --se
 grep -qF 'prometheus.io/port: "9090"' <<<"$CDK" || { echo "the console's metrics must stay off its page port" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" --set console.enabled=true --set console.desk=true >/dev/null 2>&1; then echo "console.desk rendered without desk.enabled" >&2; exit 1; fi
 if grep -qF 'flyerbase-desk' <<<"$OFF"; then echo "desk rendered while off" >&2; exit 1; fi
+grep -qF -- '-push-' <<<"$DK" && { echo "the desk sends alerts without a key" >&2; exit 1; }
+DPU=$(render "${DSK[@]}" --set desk.push.secret=vapid --set desk.push.subject=https://example.com -s templates/desk.yaml)
+for want in '- -push-key-file=/etc/flyerbase/push/vapid-key' '- -push-subject=https://example.com' 'secretName: vapid' 'optional: true'; do
+  grep -qF -- "$want" <<<"$DPU" || { echo "desk lacks: $want" >&2; exit 1; }
+done
+if render "${DSK[@]}" --set desk.push.secret=vapid >/dev/null 2>&1; then echo "desk rendered a push key without a subject" >&2; exit 1; fi
 for bad in "desk.publicURL=https://console.example.com/desk" "desk.googleClientID=x"; do
   if render "${DSK[@]}" --set "$bad" >/dev/null 2>&1; then echo "desk rendered $bad without desk.pageAuth" >&2; exit 1; fi
 done

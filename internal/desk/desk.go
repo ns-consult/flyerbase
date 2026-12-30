@@ -138,6 +138,11 @@ type Desk struct {
 	// JoinURL is where agents read the desk's join.txt, for advice that says
 	// what to tell one; empty when the desk serves none.
 	JoinURL string
+	// Push is what sends people's alerts at the moment, and PagesURL the address
+	// under which its pages are, without a slash at the end. A desk without either
+	// a Push or what it gives sends none.
+	Push     func() AlertSender
+	PagesURL string
 
 	authors sync.Map   // spec id -> []author, of the specs that authorsOf has read
 	used    usedLately // what people's agents took, for their limits

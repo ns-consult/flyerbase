@@ -443,6 +443,7 @@ type Attention struct {
 	Coverage  *problems.Coverage `json:"coverage,omitempty"`
 
 	since time.Time // when it came up, by the log
+	spec  string    // the version of the tests that waits for an attack
 }
 
 // forPerson says that a task needs a person, for one of these reasons if there
@@ -1619,7 +1620,7 @@ func (b *board) toLock(spec dataapi.Doc, p problem, now time.Time) []Attention {
 			return nil
 		}
 		fix, tell := b.whoAttacks(spec)
-		return []Attention{{Reason: NeedsAttack, Fix: fix, Tell: tell,
+		return []Attention{{Reason: NeedsAttack, Fix: fix, Tell: tell, since: bornAt(spec), spec: id,
 			Detail: fmt.Sprintf("No agent has tried to cheat the tests of its newest spec, %s, yet. The checker writes the card that a lock needs once one has.", id)}}
 	case len(cs) == 0 || b.misses(cs[0]) != "":
 		return nil
@@ -1654,7 +1655,7 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, p problem, now time.Time) []
 			why = fmt.Sprintf("Nobody was to attack its newest spec, %s, since it follows the last attack on its tests. But %s.", id, b.untold(c))
 		}
 		fix, tell := b.whoAttacks(spec)
-		return []Attention{{Reason: NeedsAttack, Fix: fix, Tell: tell, Detail: why}}
+		return []Attention{{Reason: NeedsAttack, Fix: fix, Tell: tell, since: c.at, spec: id, Detail: why}}
 	case c.lockable:
 		return []Attention{{Reason: NeedsSpec, since: c.at, Detail: fmt.Sprintf("The problem's rules can't lock its newest spec, %s: its writer's model, %s, names no family that they know, so nothing shows that an attack comes from another.", id, str(spec.Data, "model")),
 			Fix: "Publish it again from an agent whose revision names its model, or have a locker lock it."}}
