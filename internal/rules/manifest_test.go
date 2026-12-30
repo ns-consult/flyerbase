@@ -94,3 +94,29 @@ func TestRequestShapedForAnotherRuleset(t *testing.T) {
 		t.Errorf("unknown: %v", err)
 	}
 }
+
+// While an install changes from its own rules to imported ones, the new data
+// service can still reach a replica with the old rules.
+func TestRequestForImportedRulesBeforeTheyAreThere(t *testing.T) {
+	srv := httptest.NewServer(rules.Handler(rules.New(rulesetWith(t, ""))))
+	defer srv.Close()
+	c := &rules.Client{BaseURL: srv.URL}
+	user := rules.Ref{Type: "User", ID: "u"}
+	for _, tc := range []struct {
+		manifest, resource string
+		want               error
+	}{
+		{"m-new", "Users_Notes", rules.ErrUnavailable},
+		{"", "Users_Notes", rules.ErrBadInput},
+		{"m-new", "Doc", nil}, // imported before rulesets had a manifest
+	} {
+		_, err := c.Evaluate(t.Context(), rules.Request{Subject: user, Action: "get", Resource: rules.Ref{Type: tc.resource, ID: "d", Properties: map[string]any{}}, Manifest: tc.manifest})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("manifest %q, %s: %v, want %v", tc.manifest, tc.resource, err, tc.want)
+		}
+		_, err = c.Plan(t.Context(), rules.PlanRequest{Subject: user, Action: "get", ResourceType: tc.resource, Manifest: tc.manifest})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("a plan with manifest %q, %s: %v, want %v", tc.manifest, tc.resource, err, tc.want)
+		}
+	}
+}

@@ -88,6 +88,9 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 	if !rs.fits(r.Manifest) {
 		return p, rs.refuse(ctx)
 	}
+	if err := rs.knows(ctx, r.Manifest, r.ResourceType); err != nil {
+		return p, err
+	}
 	action := types.NewEntityUID("Action", types.String(r.Action))
 	act, ok := rs.Schema.Actions[action]
 	if !ok || act.AppliesTo == nil {
