@@ -387,7 +387,7 @@ func (t *translator) inPick(x, y *val) *val {
 	if emptyList(y) {
 		return boolPair("false", readable(x, y))
 	}
-	if t.pickDepth > 0 && y.k == kExpr && y.t != nil && y.t.Kind != "" && y.t.Kind != "Set" && y.t.Kind != "Record" && y.keys == "" {
+	if t.pickDepth > 0 && !t.anyList("in", x, y) && y.k == kExpr && y.t != nil && y.t.Kind != "" && y.t.Kind != "Set" && y.t.Kind != "Record" && y.keys == "" {
 		return failClosed()
 	}
 	if o := y.operand; o != nil && o.Kind == "list" && o.fixed() && t.isAnswer(x) {

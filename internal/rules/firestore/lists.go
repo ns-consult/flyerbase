@@ -1,6 +1,8 @@
 package firestore
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -17,6 +19,133 @@ import (
 
 // asked tells whether v is a list or a map that Cedar has no form for.
 func asked(v *val) bool { return v.k == kLiteral || v.empty }
+
+// anyList tells whether the enforcement point looks for values of the rules, or
+// for another text, in a list of a document or a claim. Cedar would need all of its
+// values to be of one type, and no map in its place.
+func (t *translator) anyList(op string, x, y *val) bool {
+	if t.plain {
+		return false
+	}
+	list, other := x, y
+	if op == "in" || other.k == kExpr && anyKind(other) && !anyKind(list) {
+		list, other = y, x
+	}
+	if !anyKind(list) || withDefault(list) || list.distinct {
+		return false
+	}
+	o := t.operandOf(list)
+	if o == nil || o.Part == nil || o.Part.Field == "" && o.Part.Claim == "" {
+		return false
+	}
+	var elems []Operand
+	if op == "in" {
+		if !oneKind(other) {
+			return false
+		}
+		if e := t.operandOf(other); e != nil {
+			elems = []Operand{*e}
+		}
+	} else if l := t.operandOf(other); l != nil && l.Kind == "list" {
+		elems = l.Items
+	}
+	if len(elems) == 0 {
+		return false
+	}
+	kinds := map[string]bool{}
+	for _, e := range elems {
+		k := e.element()
+		if k == "" {
+			return false
+		}
+		kinds[k] = true
+	}
+	key := t.listKey(o.Part)
+	if t.elements[key] == nil {
+		t.elements[key] = map[string]bool{}
+	}
+	maps.Copy(t.elements[key], kinds)
+	t.listTypes[key] = list.t
+	if o.Part.Doc != "" {
+		t.cur.counted[o.Part.Field] = true
+	}
+	return true
+}
+
+// settleLists makes lists of the fields that anyList looked into and whose type no
+// other rule says, so that size() of a text there is an error, as before.
+func (t *translator) settleLists() {
+	for key, typ := range t.listTypes {
+		if typ.Kind == "" {
+			elem := tString()
+			if !t.elements[key]["String"] {
+				elem = tNumber()
+			}
+			*typ = *tSet(elem)
+		}
+	}
+}
+
+// listKey names the list at p, the same for each way that rules read it.
+func (t *translator) listKey(p *LookupPart) string {
+	of := "token " + p.Claim
+	if p.Claim == "" {
+		of = t.cur.Name + " " + p.Field
+		for _, l := range t.looked {
+			if l.Name == p.Lookup {
+				of = l.Type.Name + " " + p.Field
+			}
+		}
+	}
+	return fmt.Sprintf("%s %q", of, p.Sub)
+}
+
+// otherElements refuses to look for v, or the values in it, in a list where the
+// rules also look for values that can't be of one type with them.
+func (t *translator) otherElements(list, v *val) {
+	o, e := t.operandOf(list), t.operandOf(v)
+	if o == nil || e == nil || o.Part == nil || !anyKind(list) {
+		return
+	}
+	for _, e := range append([]Operand{*e}, e.Items...) {
+		beside := t.elements[t.listKey(o.Part)]
+		switch {
+		case e.Kind == "bool" && len(beside) > 0:
+			fail("Bool in a list of other values")
+		case e.Kind == "calc" && len(e.Calc) == 1 && e.Calc[0].Double && beside["String"]:
+			fail("a number that isn't whole in a list of texts")
+		}
+	}
+}
+
+// element is the type of o as one of a list's values: a text or a whole number.
+// It is "" for all others.
+func (o *Operand) element() string {
+	switch {
+	case o.Kind == "text", o.Kind == "part" && (o.Part.Auth == "uid" || o.Part.Param != ""):
+		return "String"
+	case o.Kind == "calc" && len(o.Calc) == 1 && o.Calc[0].Op == "number" && !o.Calc[0].Double:
+		return "Number"
+	}
+	return ""
+}
+
+// oneType tells whether the values of a list in the rules are all of one type, or
+// only texts and whole numbers.
+func (o *Operand) oneType() bool {
+	kinds := map[string]bool{}
+	for _, e := range o.Items {
+		switch k := e.element(); {
+		case k != "":
+			kinds[k] = true
+		case e.Kind == "calc":
+			kinds["fraction"] = true
+		case e.Kind == "bool" || e.Kind == "null":
+			kinds[e.Kind] = true
+		}
+	}
+	return len(kinds) < 2 || len(kinds) == 2 && kinds["Number"] && (kinds["String"] || kinds["fraction"])
+}
 
 // askList is x in y, or x.hasAny(y), x.hasAll(y) or x.hasOnly(y) by op, where one
 // of the two is such a list.
@@ -38,13 +167,17 @@ func (t *translator) askList(op string, x, y *val) *val {
 	if slices.ContainsFunc(append(slices.Clone(ox.Items), oy.Items...), func(o Operand) bool { return o.Kind == "list" || o.Kind == "map" }) {
 		fail("%s with a list that has lists or maps in it", op)
 	}
+	if !ox.oneType() || !oy.oneType() {
+		fail("%s with a list that has texts or whole numbers beside other values", op)
+	}
 	kind := op
 	if op == "in" {
 		kind = "within"
 	}
 	v := t.value(ValueInfo{Kind: kind, Sides: []Operand{*ox, *oy}})
 	g := and(v.guards...)
-	if !t.listing || !ox.ofDocument(t) && !oy.ofDocument(t) {
+	found := list.lookField != nil && !asked(x) && !asked(y) // which the engine finds too, without the enforcement point
+	if !found && (!t.listing || !ox.ofDocument(t) && !oy.ofDocument(t)) {
 		return boolPair(and(g, v.cedar), and(g, "!"+v.cedar))
 	}
 	// A query has no document yet. Its filter can hold a field against values,
@@ -56,6 +189,8 @@ func (t *translator) askList(op string, x, y *val) *val {
 		no = and(x.guards...)
 	case !asked(list.alone()) && (op != "in" && !asked(other.alone()) || op == "in" && !asked(other)):
 		p := t.attempt(func() *val {
+			defer func(was bool) { t.plain = was }(t.plain)
+			t.plain = true
 			if op == "in" {
 				return t.in(x, y.alone())
 			}
@@ -63,6 +198,9 @@ func (t *translator) askList(op string, x, y *val) *val {
 		})
 		if p != nil {
 			yes = whole(p, false)
+			if !asked(x) && !asked(y) {
+				no = whole(p, true)
+			}
 		}
 	}
 	return boolPair("(if "+g+" then "+v.cedar+" else "+yes+")", "(if "+g+" then !"+v.cedar+" else "+no+")")
