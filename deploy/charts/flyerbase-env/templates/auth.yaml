@@ -42,6 +42,12 @@ spec:
     metadata:
       labels:
         {{- include "fb.labels" $ctx | nindent 8 }}
+      {{- with .Values.auth.config }}
+      annotations:
+        # Read only at the start, so a new config makes new pods. Until then somebody
+        # who was taken out of it would keep what they had.
+        checksum/config: {{ sha256sum . }}
+      {{- end }}
     spec:
       {{- include "fb.podSecurity" . | nindent 6 }}
       containers:

@@ -697,6 +697,7 @@ and verify by the JWKS elsewhere.
 | token exchange | `subject_token` = Kubernetes service account token, `subject_token_type` = `urn:ietf:params:oauth:token-type:jwt` | The workload's token, or the agent's own token (its full grant, acting for no one). |
 | token exchange | `subject_token` = user token or on-behalf-of token, `actor_token` = the agent's service account token, optional `scope` | An on-behalf-of token for the agent. |
 | token exchange | `subject_token` = the person's user token, `subject_token_type` = `urn:ietf:params:oauth:token-type:jwt`, `requested_token_type` = `urn:flyerbase:params:oauth:token-type:client-agent`, `client_id`, optional `model` and `scope` | A token for the person's own agent, and a refresh token it keeps. See [Client agents](#client-agents). |
+| token exchange | `subject_token` = a CI job's identity token, `subject_token_type` = `urn:ietf:params:oauth:token-type:jwt`, `requested_token_type` = `urn:flyerbase:params:oauth:token-type:deploy` | A deploy token. See [A credential that can only deploy](#a-credential-that-can-only-deploy). |
 | token exchange | `subject_token` = `{sequence}:{event id}`, `subject_token_type` = `urn:flyerbase:params:oauth:token-type:event`, `actor_token` = the agent's service account token | An on-behalf-of token for whoever caused that event. See [Event delegation](#event-delegation). |
 
 Every response has the RFC 6749 shape: `access_token`, `token_type`, `expires_in`,
@@ -739,6 +740,50 @@ anyone's authority.
 
 The agent runtime does this exchange for agents with
 `delegation.mode: onBehalfOf`; see [agents](agents.md).
+
+## A credential that can only deploy
+
+A CI service gives each of its jobs a signed token that says which repository, branch or
+environment the job belongs to. The Auth API can exchange that for a token that deploys what
+you name, and does nothing else. Nothing secret is stored in CI. In the [config](#config):
+
+```json
+{
+  "upstreams": [
+    {"issuer": "https://token.actions.githubusercontent.com", "audience": "fb-acme-prod", "kind": "deployer"}
+  ],
+  "deployers": [
+    {"name": "www-production", "issuer": "https://token.actions.githubusercontent.com",
+     "subject": "repo:acme/app:environment:production", "allow": ["hosting:www"]},
+    {"name": "www-previews", "issuer": "https://token.actions.githubusercontent.com",
+     "subject": "repo:acme/app:pull_request", "allow": ["hosting:www/pr-*"]}
+  ]
+}
+```
+
+- `subject` is the whole `sub` of the job's token. There are no patterns: a pattern that lets
+  in one repository too many is a common way to lose control of a deploy. GitHub [says what it
+  looks like](https://docs.github.com/en/actions/reference/security/oidc). Repositories
+  made since July 2026 have ids in it: `repo:acme@123456/app@456789:environment:production`.
+- Give the live site to a GitHub environment that has required reviewers or is limited to
+  one branch. The subject of a pull request is the same for each of the repository's.
+- `claims` narrows it further: the token must have each of them, with exactly that value,
+  such as `"workflow_ref": "acme/app/.github/workflows/deploy.yml@refs/heads/main"`.
+- `audience` is what the job asks its CI service to put in the token. Take a name that no
+  other environment has, so that a token for staging is no use for production.
+- `allow` lists sites: `hosting:www` with all its channels, `hosting:www/staging` for one,
+  `hosting:www/pr-*` for those whose names start so.
+
+The deploy token lives 10 minutes at most. Its audience is `fb-{project}-{env}#deploy`, so the
+Data API, storage, realtime, the Auth API's own endpoints and every other environment refuse
+it. Its claim `by` names the job's run.
+
+To see who can deploy, read `deployers` in the config. To take it away from one, delete the
+entry and apply the chart: once the Auth API runs with the new config the job gets no more
+tokens, and the last one ends within 10 minutes.
+
+No service takes these tokens yet: deploying sites with one is
+[being built](https://github.com/ns-consult/flyerbase/issues/1242).
 
 ## Client agents
 
