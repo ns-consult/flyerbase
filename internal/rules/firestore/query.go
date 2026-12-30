@@ -136,7 +136,13 @@ func (d fromDocument) part(p LookupPart) bool {
 }
 
 func (d fromDocument) value(v *ValueInfo) bool {
-	return slices.ContainsFunc(v.Parts, d.part) || d.steps(v.Calc)
+	if slices.ContainsFunc(v.Parts, d.part) || d.steps(v.Calc) {
+		return true
+	}
+	if v.Key != nil && d.part(*v.Key) {
+		return true
+	}
+	return v.List != nil && d.part(*v.List)
 }
 
 func (d fromDocument) steps(steps []CalcStep) bool {
