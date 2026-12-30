@@ -751,17 +751,10 @@ func (a *API) ruleRequest(action, docPath string, doc, rctx map[string]any) (rul
 // that ends the query, never ErrDenied. group is the collection group that
 // the query is on, if it is on one.
 func (a *API) mayList(ctx context.Context, p Principal, group string, docs []projection.Doc, rctx map[string]any) ([]bool, error) {
-	may := make([]bool, len(docs))
 	if a.Firestore != nil {
-		for i, d := range docs {
-			_, err := a.decideList(withDocTypes(ctx, d.Types, nil), p, group, d.Path, d.Data, rctx)
-			if err != nil && !errors.Is(err, ErrDenied) {
-				return nil, err
-			}
-			may[i] = err == nil
-		}
-		return may, nil
+		return a.mayListImported(ctx, p, group, docs, rctx)
 	}
+	may := make([]bool, len(docs))
 	var asked []int
 	var rs []rules.Request
 	for i, d := range docs {

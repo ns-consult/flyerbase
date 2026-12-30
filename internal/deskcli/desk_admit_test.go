@@ -85,7 +85,7 @@ func TestDeskAdmit(t *testing.T) {
 		}
 	}
 	w.env["FLYERBASE_TOKEN"] = strings.TrimSpace(readFile(t, w.userToken("bob")))
-	if _, _, err := w.run("admit", "-problem", "newcomers", "-yes", "a1"); err == nil || !strings.HasPrefix(err.Error(), "only the owner of problem newcomers lets members' changes on beta") {
+	if _, _, err := w.run("admit", "-problem", "newcomers", "-yes", "a1"); err == nil || !strings.HasPrefix(err.Error(), "only the owner of problem newcomers lets changes that wait on beta") {
 		t.Errorf("somebody else: %v", err)
 	}
 	for _, c := range w.sent() {
@@ -97,5 +97,17 @@ func TestDeskAdmit(t *testing.T) {
 	if want := "\n2 more changes passed and wait for the problem's owner to look at them before they go on beta:\n" + one + two +
 		"\nTo let one on, once you have read it: flyerbase desk admit -problem newcomers TASK\n"; !strings.Contains(out, want) || strings.Index(out, "\na3  Three") > strings.Index(out, want) {
 		t.Errorf("changes prints\n%s\nwant in it\n%s", out, want)
+	}
+}
+
+// What a change lets through comes before whose it is.
+func TestChangeLinesOfAFault(t *testing.T) {
+	c := desk.Change{Task: "a1", Title: "One", Pull: "https://github.com/o/r/pull/1", Hold: &desk.Hold{Maker: "alice",
+		Fault: &desk.Fault{Agent: "client:codex:bob", Says: "Lets in: a guest\x1b.", Card: "c7"}}}
+	got := strings.Join(changeLines(c, "beta", true, time.Now()), "\n")
+	for _, want := range []string{"  Not on beta: client:codex:bob has shown that it lets something through: Lets in: a guest\uFFFD.\n", "  The test and what it saw: flyerbase desk card -card c7"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("it shows\n%s\nwant %q", got, want)
+		}
 	}
 }

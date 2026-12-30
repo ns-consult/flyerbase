@@ -3,7 +3,6 @@ package environments
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"strconv"
 	"time"
 
@@ -104,10 +103,8 @@ func (s *Sleeper) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result,
 		cond.Status = metav1.ConditionTrue
 	}
 	meta.SetStatusCondition(&env.Status.Conditions, cond)
-	if !reflect.DeepEqual(old.Status, env.Status) {
-		if err := s.Status().Patch(ctx, &env, client.MergeFromWithOptions(old, client.MergeFromWithOptimisticLock{})); err != nil {
-			return ctrl.Result{}, client.IgnoreNotFound(err)
-		}
+	if err := patchStatus(ctx, s.Client, &env, old); err != nil {
+		return ctrl.Result{}, err
 	}
 	if err := s.scale(ctx, subject.Account(env.Spec.Project, env.Spec.Environment), d.awake); err != nil {
 		return ctrl.Result{}, err

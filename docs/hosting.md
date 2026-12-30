@@ -566,7 +566,9 @@ hosting:
 ```
 
 Files come from the env bucket (`storage.bucket` unless `hosting.bucket` is
-set) with the Storage API's S3 settings. Function rewrites go to
+set) with the Storage API's S3 settings. With `store: nats` they are in an object store of the
+environment's own NATS account instead, and it needs no bucket. That suits small sites: every
+file that was ever released counts for the size of the event log. Deploy to it through the deploy API. Function rewrites go to
 `http://{name}.<namespace>.svc.cluster.local` unless `hosting.functionURL` is
 set. With `edge.enabled` the hosts are served over HTTPS, with certificates that
 renew by themselves ([your own domains](edge.md#your-own-domains)). The

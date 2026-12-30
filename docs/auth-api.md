@@ -58,7 +58,7 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 |---|---|
 | `GET /.well-known/openid-configuration` | Discovery: issuer, `jwks_uri`, token endpoint. |
 | `GET /.well-known/jwks.json` | Public keys. Cached for 5 minutes. |
-| `POST /v1/accounts:signInAnonymously` | New anonymous user. Returns a token and a refresh token. |
+| `POST /v1/accounts:signInAnonymously` | New anonymous user. Returns a token and a refresh token. 404 `not_offered` with `"noAnonymous": true` in the [config](#config), for an app that only lets in people it knows. |
 | `POST /v1/accounts:link` | Upgrade. `Authorization: Bearer <Flyerbase token>`, body `{"idToken": "<provider ID token>"}`. The uid stays the same. 409 if the provider account already belongs to another user. |
 | `POST /v1/token` | OAuth token endpoint, form encoded; see below. |
 | `POST /v1/accounts:mintToken` | A short-lived token of a user that a server names, like Firebase's `createCustomToken`; see [below](#tokens-that-a-server-mints). |

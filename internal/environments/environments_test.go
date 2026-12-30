@@ -57,7 +57,7 @@ func setup(t *testing.T, shared ...*Databases) (client.Client, string) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
-	uncached := client.Options{Scheme: scheme, Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &appsv1.Deployment{}}}}
+	uncached := client.Options{Scheme: scheme, Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &appsv1.Deployment{}, &corev1.Pod{}}}}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme, Client: uncached, Metrics: metricsserver.Options{BindAddress: "0"},
 		Controller: config.Controller{SkipNameValidation: ptr.To(true)}})
 	if err != nil {
@@ -88,6 +88,9 @@ func setup(t *testing.T, shared ...*Databases) (client.Client, string) {
 		Retry: 100 * time.Millisecond}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
+	if err := (&Apps{Client: mgr.GetClient(), Values: appValues(t)}).SetupWithManager(mgr); err != nil {
+		t.Fatal(err)
+	}
 	if err := (&Sleeper{Client: mgr.GetClient(), MaxAwake: 1, Retry: 100 * time.Millisecond}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
@@ -95,13 +98,13 @@ func setup(t *testing.T, shared ...*Databases) (client.Client, string) {
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = mgr.Start(ctx) })
 	t.Cleanup(func() { cancel(); wg.Wait() })
-	runNATS(ctx, t, &wg, c, port)
+	runNATS(t, c, port)
 	return c, url
 }
 
 // runNATS plays the NATS pod: the server starts once the accounts file
 // exists, and reloads when it changes.
-func runNATS(ctx context.Context, t *testing.T, wg *sync.WaitGroup, c client.Client, port int) {
+func runNATS(t *testing.T, c client.Client, port int) {
 	t.Helper()
 	dir := t.TempDir()
 	include := filepath.Join(dir, "accounts.conf")
@@ -135,7 +138,10 @@ func runNATS(ctx context.Context, t *testing.T, wg *sync.WaitGroup, c client.Cli
 	if !s.ReadyForConnections(10 * time.Second) {
 		t.Fatal("NATS did not start")
 	}
-	t.Cleanup(func() { s.Shutdown(); s.WaitForShutdown() })
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	// It ends before dir goes, which the test removes next.
+	t.Cleanup(func() { cancel(); wg.Wait(); s.Shutdown(); s.WaitForShutdown() })
 	wg.Go(func() {
 		for {
 			select {

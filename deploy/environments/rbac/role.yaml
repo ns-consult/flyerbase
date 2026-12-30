@@ -7,6 +7,17 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - configmaps
+  - services
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+- apiGroups:
+  - ""
+  resources:
   - limitranges
   - resourcequotas
   verbs:
@@ -28,6 +39,13 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - list
+  - patch
 - apiGroups:
   - ""
   resources:
@@ -57,6 +75,8 @@ rules:
   resources:
   - deployments
   verbs:
+  - create
+  - delete
   - get
   - list
   - patch
@@ -98,3 +118,13 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - policy
+  resources:
+  - poddisruptionbudgets
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch

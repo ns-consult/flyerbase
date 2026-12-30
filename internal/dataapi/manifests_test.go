@@ -41,7 +41,7 @@ const (
 } }`
 )
 
-func importedSet(t *testing.T, src string) (*rules.RuleSet, string) {
+func importedSet(t testing.TB, src string) (*rules.RuleSet, string) {
 	t.Helper()
 	res, err := firestore.Translate(src, firestore.DefaultOptions())
 	if err != nil {
@@ -60,7 +60,7 @@ func importedSet(t *testing.T, src string) (*rules.RuleSet, string) {
 
 // changingRules is a Data API that asks a rules service over HTTP, and that
 // service's engine.
-func changingRules(t *testing.T, rs *rules.RuleSet, dir string) (*API, *rules.Engine) {
+func changingRules(t testing.TB, rs *rules.RuleSet, dir string) (*API, *rules.Engine) {
 	t.Helper()
 	_, js := testenv.NATS(t)
 	l := &commitlog.Log{JS: js, Scope: scope}
@@ -86,7 +86,7 @@ func changingRules(t *testing.T, rs *rules.RuleSet, dir string) (*API, *rules.En
 		t.Fatal(err)
 	}
 	a := &API{Log: l, Rules: c, Firestore: ms.Live(), Manifests: ms, Source: "//test"}
-	for path, who := range map[string]string{"teams/editors": "ed", "teams/admins": "ada"} {
+	for path, who := range map[string]string{"teams/editors": "ed", "teams/second": "ed", "teams/third": "ed", "teams/admins": "ada"} {
 		ev, err := event.New(event.DocumentCreated, path, event.Origin{Source: "//test", AuthType: event.AuthSystem}, event.DocumentData{New: map[string]any{"who": who}})
 		if err != nil {
 			t.Fatal(err)

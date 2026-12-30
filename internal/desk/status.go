@@ -84,6 +84,10 @@ const (
 	// NeedsLook: a member's change passed the checker, and stays off the
 	// problem's branch until the problem's owner has looked at it.
 	NeedsLook = "look-waiting"
+	// NeedsFaultWeighed: an agent has shown that a change lets something through that
+	// should be refused. It stays off the problem's branch and out of a release until a
+	// second agent or an owner of the problem has weighed that.
+	NeedsFaultWeighed = "fault-waiting"
 	// NeedsReply: an agent asks something about the task, or about the problem
 	// as a whole, and nobody has answered yet.
 	NeedsReply = "question"
@@ -277,8 +281,8 @@ type TaskStatus struct {
 	// DoneAt is when a verified or merged task was done: when a hand-in on
 	// its locked spec first passed the checker.
 	DoneAt time.Time `json:"doneAt,omitzero"`
-	// Hold is whose work a verified task's change is while it waits for the problem's
-	// owner to let it on the problem's branch, and Admitted their yes to that.
+	// Hold is why a task's change waits: whose work it is, or what it lets through.
+	// The problem's owner can let it on the problem's branch, and Admitted is their yes.
 	Hold     *Hold     `json:"hold,omitempty"`
 	Admitted *Approved `json:"admitted,omitempty"`
 	// Approved is the yes of the problem's owner to a release with the change that
@@ -571,8 +575,6 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		if b.answers, err = d.demoAnswers(ctx, p.id); err != nil {
 			return nil, nil, err
 		}
-	}
-	if p.holdMembers {
 		if b.admitted, err = d.admissions(ctx, p.id); err != nil {
 			return nil, nil, err
 		}
@@ -692,17 +694,20 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 				ts.Attention = toMerge(ts, p.id)
 			}
 			if ts.Hold = b.hold(p, ts); ts.Hold != nil {
-				ts.Attention = toAdmit(ts, p)
+				ts.Attention = toLetOn(ts, p, now)
 			}
 		case StateMerged:
 			ts.passing, ts.verdict = passing(ts.SpecHash, handins[id], verdicts)
 			if c := str(t.Data, "released"); c != "" {
 				ts.Released = &Released{Commit: c, At: timeOf(t.Data, "releasedAt")}
 			}
+			if ts.Hold = b.faults(p, ts); ts.Hold != nil {
+				ts.Attention = toWeigh(ts, p, now)
+			}
 		}
 		ts.Split = b.splitOf(p, ts, writes[id])
 		if ts.passing != nil {
-			ts.Approved, ts.Admitted = b.approved[lastSegment(ts.passing.Path)], b.admitted[lastSegment(ts.passing.Path)]
+			ts.Approved, ts.Admitted = b.approved[lastSegment(ts.passing.Path)], b.letOn(lastSegment(ts.passing.Path))
 			ts.Held = b.held(id, lastSegment(ts.passing.Path))
 		}
 		if ts.State != StateClosed { // what an agent wants to know about that can wait

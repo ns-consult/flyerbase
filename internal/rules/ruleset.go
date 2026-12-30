@@ -44,6 +44,22 @@ type RuleSet struct {
 // schema. A ruleset that fails validation is never returned, so a rule that
 // names a field that cannot exist fails here, at deploy time.
 func LoadDir(dir string, opts ...LoadOption) (*RuleSet, error) {
+	files := map[string][]byte{}
+	for _, ext := range []string{"*.cedarschema", "*.cedar"} {
+		paths, _ := filepath.Glob(filepath.Join(dir, ext))
+		for _, p := range paths {
+			src, err := os.ReadFile(p) //nolint:gosec // the directory that it was given
+			if err != nil {
+				return nil, err
+			}
+			files[filepath.Base(p)] = src
+		}
+	}
+	return LoadFiles(dir, files, opts...)
+}
+
+// LoadFiles is LoadDir for files by name. Errors call them dir.
+func LoadFiles(dir string, sources map[string][]byte, opts ...LoadOption) (*RuleSet, error) {
 	var o LoadOptions
 	for _, opt := range opts {
 		opt(&o)
@@ -51,25 +67,29 @@ func LoadDir(dir string, opts ...LoadOption) (*RuleSet, error) {
 	if o.Err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidRuleSet, o.Err)
 	}
-	schemas, _ := filepath.Glob(filepath.Join(dir, "*.cedarschema"))
+	var schemas, files []string
+	for name := range sources {
+		switch filepath.Ext(name) {
+		case ".cedarschema":
+			schemas = append(schemas, name)
+		case ".cedar":
+			files = append(files, name)
+		}
+	}
 	if len(schemas) != 1 {
 		return nil, fmt.Errorf("%w: %s needs exactly one .cedarschema file, found %d", ErrInvalidRuleSet, dir, len(schemas))
 	}
-	files, _ := filepath.Glob(filepath.Join(dir, "*.cedar"))
 	sort.Strings(files)
 	if len(files) == 0 {
 		return nil, fmt.Errorf("%w: %s has no .cedar files", ErrInvalidRuleSet, dir)
 	}
 
 	h := sha256.New()
-	schemaSrc, err := os.ReadFile(schemas[0])
-	if err != nil {
-		return nil, err
-	}
+	schemaSrc := sources[schemas[0]]
 	_, _ = fmt.Fprintf(h, "schema\x00%s\x00", schemaSrc)
 
 	var s schema.Schema
-	s.SetFilename(filepath.Base(schemas[0]))
+	s.SetFilename(schemas[0])
 	if err := s.UnmarshalCedar(schemaSrc); err != nil {
 		return nil, fmt.Errorf("%w: schema: %w", ErrInvalidRuleSet, err)
 	}
@@ -93,19 +113,16 @@ func LoadDir(dir string, opts ...LoadOption) (*RuleSet, error) {
 
 	ps := cedar.NewPolicySet()
 	for _, f := range files {
-		src, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		_, _ = fmt.Fprintf(h, "%s\x00%s\x00", filepath.Base(f), src)
-		fileSet, err := cedar.NewPolicySetFromBytes(filepath.Base(f), src)
+		src := sources[f]
+		_, _ = fmt.Fprintf(h, "%s\x00%s\x00", f, src)
+		fileSet, err := cedar.NewPolicySetFromBytes(f, src)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidRuleSet, err)
 		}
 		for id, p := range fileSet.All() {
 			// Prefer the @id annotation: it is stable across edits and is what
 			// decision logs and reasons show.
-			name := cedar.PolicyID(fmt.Sprintf("%s:%s", strings.TrimSuffix(filepath.Base(f), ".cedar"), id))
+			name := cedar.PolicyID(fmt.Sprintf("%s:%s", strings.TrimSuffix(f, ".cedar"), id))
 			if v, ok := p.Annotations()["id"]; ok {
 				name = cedar.PolicyID(v)
 			}

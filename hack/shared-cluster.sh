@@ -40,13 +40,13 @@ fail() {
 }
 mkdir -p "$OUT"
 
-SERVICES=(flyerbase-front flyerbase-auth flyerbase-data flyerbase-rules flyerbase-environments flyerbase-functions)
+SERVICES=(flyerbase-front flyerbase-hosting flyerbase-auth flyerbase-data flyerbase-rules flyerbase-environments flyerbase-functions)
 IMAGES=()
 for svc in "${SERVICES[@]}" isolationprobe; do IMAGES+=("flyerbase-e2e/$svc:$TAG"); done
 if [ "${SKIP_BUILD:-}" != 1 ]; then
   log "build images"
   cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
-  (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/" ./cmd/flyerbase-{auth,data,rules,environments,front,functions} ./hack/e2e/isolationprobe)
+  (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/" ./cmd/flyerbase-{auth,data,rules,hosting,environments,front,functions} ./hack/e2e/isolationprobe)
   # Without cgo, as the others are, it needs nothing compiled twice.
   (cd "$ROOT" && CGO_ENABLED=0 go build -trimpath -o "$OUT/cli/flyerbase" ./cmd/flyerbase)
   for svc in "${SERVICES[@]}" isolationprobe; do
@@ -62,8 +62,11 @@ cat >"$ROOT/.dev/environments/kustomization.yaml" <<YAML
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources: [../../deploy/environments]
-components: [../../deploy/environments/postgres, ../../deploy/environments/front]
+components: [../../deploy/environments/postgres, ../../deploy/environments/front, ../../deploy/environments/apps]
+configMapGenerator:
+  - {name: flyerbase-app-values, namespace: flyerbase-system, files: [values.yaml]}
 YAML
+{ cat "$ROOT/deploy/environments/apps/values.yaml"; echo "images: {repository: flyerbase-e2e, tag: $TAG, pullPolicy: Never}"; } >"$ROOT/.dev/environments/values.yaml"
 kubectl apply --server-side --force-conflicts -k "$ROOT/.dev/environments" >/dev/null
 PRIVATE=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16${NODE_RANGE:+,$NODE_RANGE}
 RUNTIME=gvisor
@@ -273,6 +276,21 @@ GOT=$(front shop--dev -H "Authorization: Bearer $SHOP_TOKEN" "http://127.0.0.1:1
 [ "$(jq -r .data.text <<<"$GOT")" = "still writing" ] || fail "the shop's note after it woke up: $GOT"
 echo "ok   awake after $(($(date +%s) - START)) s"
 [ "$(front rival--dev -o /dev/null -w '%{http_code}' http://127.0.0.1:19200/)" = 404 ] || fail "the deleted rival still has an address"
+
+log "an app from its Environment alone"
+jq -n --rawfile policy "$ROOT/examples/start/rules/items.cedar" --rawfile schema "$ROOT/examples/start/rules/schema.cedarschema" '
+  {apiVersion: "flyerbase.dev/v1alpha1", kind: "List", items: [
+    {apiVersion: "flyerbase.dev/v1alpha1", kind: "Project", metadata: {name: "bakery"}},
+    {apiVersion: "flyerbase.dev/v1alpha1", kind: "Environment", metadata: {name: "bakery-prod"}, spec: {project: "bakery", environment: "prod",
+      app: {types: {items: "Item"}, rules: {"items.cedar": $policy, "schema.cedarschema": $schema}}}}]}' | jq '.apiVersion = "v1"' | kubectl apply -f - >/dev/null
+START=$(date +%s)
+kubectl wait environment/bakery-prod --for=condition=Installed --timeout=3m >/dev/null || fail "the app is not installed: $(kubectl get environment bakery-prod -o jsonpath='{.status}')"
+TOKEN=$(front bakery -X POST http://127.0.0.1:19200/auth/v1/accounts:signInAnonymously | jq -re .access_token) || fail "no sign-in at the app's address"
+bread() { front bakery -X PUT http://127.0.0.1:19200/v1/documents/items/bread -H 'Content-Type: application/json' \
+  -d '{"title": "Bread", "status": "todo", "by": "me", "at": 1}' -o /dev/null -w '%{http_code}' "$@"; }
+GOT="$(bread -H "Authorization: Bearer $TOKEN") $(front bakery http://127.0.0.1:19200/v1/documents/items/bread -o /dev/null -w '%{http_code}')"
+[ "$GOT" = "200 403" ] || fail "a write by somebody signed in and a read by nobody: $GOT, want 200 403 from the app's rules"
+echo "ok   up after $(($(date +%s) - START)) s"
 
 echo
 echo "PASS: the rival could not reach the shop's data, network or share of the cluster"

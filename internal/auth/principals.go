@@ -56,6 +56,8 @@ type Config struct {
 	// MaxEventAge bounds how old a triggering event may be, as a Go
 	// duration. Default 168h, so replays of the last week still work.
 	MaxEventAge string `json:"maxEventAge,omitempty"`
+	// NoAnonymous turns anonymous sign-in off.
+	NoAnonymous bool `json:"noAnonymous,omitempty"`
 	// Passwords, if set, lets people sign in with an address and a password.
 	Passwords *PasswordConfig `json:"passwords,omitempty"`
 	// EmailLinks, if set, lets people sign in with a link sent by email.

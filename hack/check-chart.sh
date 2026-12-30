@@ -411,6 +411,11 @@ grep -qF -- '- -iceberg' <<<"$SH" || { echo "the archiver lost -iceberg with sha
 if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF -- '-shards'; then echo "-shards rendered with one shard" >&2; exit 1; fi
 echo "-- missing rules must fail"
 if render --set storage.bucket=b >/dev/null 2>&1; then echo "rendered without rules" >&2; exit 1; fi
+echo "-- hosting without a bucket"
+DEP=$(render -f "$ROOT/hack/e2e/values.yaml" -s templates/hosting.yaml --set hosting.store=nats)
+grep -q -- '-store=nats' <<<"$DEP" || { echo "hosting.store=nats is not passed on" >&2; exit 1; }
+if grep -E 's3-|credentials|envFrom' <<<"$DEP"; then echo "hosting.store=nats still wants a bucket" >&2; exit 1; fi
+
 echo "-- hosting without hosts must fail"
 if render -f "$ROOT/hack/e2e/values.yaml" --set hosting.previewDomain= --set hosting.hosts=null >/dev/null 2>&1; then
   echo "rendered hosting without hosts or a preview domain" >&2; exit 1

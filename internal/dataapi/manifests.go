@@ -152,6 +152,8 @@ func (a *API) with(m *manifest) *API {
 // replicas of the rules service can disagree while a change reaches them.
 const reshapes = 8
 
+var errKeepsChanging = fmt.Errorf("%w: the rules keep changing", rules.ErrUnavailable)
+
 // shaped does ask, which puts one question to the rules, with an API that has
 // the manifest of the ruleset that decides it. If that is another one than ask
 // was given, the rules have evaluated nothing, and ask is done again with theirs.
@@ -164,7 +166,7 @@ func (a *API) shaped(ctx context.Context, ask func(a *API) error) error {
 			return err
 		}
 		if try == reshapes {
-			return fmt.Errorf("%w: the rules keep changing", rules.ErrUnavailable)
+			return errKeepsChanging
 		}
 		if try > 0 {
 			select {

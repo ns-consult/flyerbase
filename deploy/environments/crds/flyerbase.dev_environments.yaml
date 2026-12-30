@@ -65,6 +65,38 @@ spec:
           spec:
             description: EnvironmentSpec names the environment and its limits.
             properties:
+              app:
+                description: |-
+                  App has the controller run Flyerbase in the environment, with the
+                  values that the cluster's operator set for all of them. Without it,
+                  somebody installs the chart: flyerbase projects create, or Argo CD.
+                properties:
+                  rules:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      Rules are its Cedar files by name: policies in *.cedar, and one
+                      *.cedarschema. A ruleset that doesn't load is refused, and the one
+                      before stays.
+                    maxProperties: 20
+                    minProperties: 1
+                    type: object
+                    x-kubernetes-validations:
+                    - message: rules are .cedar and .cedarschema files of at most
+                        100,000 characters
+                      rule: self.all(k, k.matches('^[a-zA-Z0-9][a-zA-Z0-9_-]*[.](cedar|cedarschema)$')
+                        && size(k) <= 100 && size(self[k]) <= 100000)
+                  types:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      Types say which entity type the documents of a collection have, such as
+                      items: Item.
+                    maxProperties: 100
+                    type: object
+                required:
+                - rules
+                type: object
               environment:
                 description: Environment is the name inside the project, such as dev.
                 maxLength: 20
@@ -150,6 +182,9 @@ spec:
           status:
             description: EnvironmentStatus is what the controller made.
             properties:
+              app:
+                description: App says which app runs, for spec.app.
+                type: string
               conditions:
                 items:
                   description: Condition contains details for one aspect of the current

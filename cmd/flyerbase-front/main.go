@@ -29,8 +29,7 @@ func main() {
 	addr := flag.String("addr", ":8080", "address to serve the environments on; put a gateway in front that sets X-Forwarded-For")
 	probeAddr := flag.String("probe-addr", ":8081", "health probe address")
 	metricsAddr := flag.String("metrics-addr", ":9090", "metrics address")
-	domain := flag.String("domain", "", "the environments are at {project}.DOMAIN and {project}--{environment}.DOMAIN")
-	defaultEnv := flag.String("default-env", "prod", "the environment at {project}.DOMAIN")
+	domain := flag.String("domain", "", "the environments are at {project}.DOMAIN, for the environment prod, and {project}--{environment}.DOMAIN")
 	touch := flag.Duration("touch", time.Minute, "how often an environment in use is marked as such; well under the shortest time after which one sleeps")
 	wake := flag.Duration("wake", 45*time.Second, "how long a request waits for its environment to start")
 	flag.Float64Var(&limits.Rate, "rate", limits.Rate, "requests per second for each environment, in each replica")
@@ -65,7 +64,7 @@ func main() {
 	if _, err := mgr.GetCache().GetInformer(context.Background(), &v1alpha1.Environment{}); err != nil {
 		fail(err, "cache")
 	}
-	s := &front.Server{Client: mgr.GetClient(), Domain: strings.ToLower(*domain), DefaultEnv: *defaultEnv, Limits: limits, Touch: *touch, Wake: *wake}
+	s := &front.Server{Client: mgr.GetClient(), Domain: strings.ToLower(*domain), Limits: limits, Touch: *touch, Wake: *wake}
 	srv := &http.Server{Addr: *addr, Handler: s, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 	if err := errors.Join(
 		mgr.Add(manager.RunnableFunc(s.Run)),

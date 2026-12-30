@@ -106,6 +106,9 @@ type Reading struct {
 	// at and what it found.
 	Objects bool   `json:"objects,omitempty"`
 	Says    string `json:"says"`
+	// LetsIn says that it objects because the change lets something through that
+	// should be refused. If its test shows that, the change waits.
+	LetsIn bool `json:"letsIn,omitempty"`
 	// Test are the tests that it brought to show what it objects to, if it did.
 	Test *Brought `json:"test,omitempty"`
 	// Angles are what came of what people thought could go wrong.
@@ -121,7 +124,7 @@ func readingOf(doc dataapi.Doc) Reading {
 	objects, _ := m["objects"].(bool)
 	c := Caller{Person: str(m, "person"), Agent: str(m, "agent"), Model: str(m, "model")}
 	r := Reading{Handin: str(m, "handin"), Task: str(m, "task"), Holder: c.holder(), Agent: c.Agent, Model: c.Model,
-		Seat: seatOf(c.holder(), c.Agent), WroteTests: wrote, Objects: objects, Says: str(m, "says"),
+		Seat: seatOf(c.holder(), c.Agent), WroteTests: wrote, Objects: objects, Says: str(m, "says"), LetsIn: letsIn(objects, str(m, "says")),
 		Tokens: tokensOf(m, "tokens"), At: timeOf(m, "createdAt"), Angles: anglesTried(m)}
 	if spec := str(m, "spec"); spec != "" {
 		r.Test = &Brought{Spec: spec}
@@ -372,7 +375,7 @@ func (r ToRead) Render() string {
 	b.asked(&w, c)
 	w.WriteString(toTryText(r.Angles))
 	s := b.spec.Spec
-	if c.Hold != nil {
+	if c.Hold.members() {
 		line("Who made it, or some of its tests", onlyRead)
 	}
 	if c.Coverage != nil {
@@ -427,8 +430,8 @@ const ReadThen = `You read a finished change for the person who decides whether 
 2. Ask four things. Does it do what the task asks for, also where the tests don't look? Does it get something wrong that a wrong fix in the brief does? Those are known to pass the tests. Does it break or change anything else that people or other code go by? If the brief says that a locked test takes the place of one that the repository has, look in the diff at what that one checked and nothing checks now. Does it do anything that the task doesn't ask for: let somebody see or do what they couldn't before, send or log what should stay inside, turn a check off, or bring in somebody else's code? If the brief names places where a mistake does the most harm, read every line that changes there.
 3. Try what you doubt, in a copy of your own, with a test that you write there. It is somebody else's code, so read it before you run it, and where the brief says that the problem's owner hasn't looked at it, run it only as the brief says. If the brief has angles, somebody thought of a way in which this could go wrong: try each of them, and say in angles what you tried and what came of it, in one line for whoever thought of it, with breaks if the change does go wrong in that way. flyerbase desk read takes -angle-says ID=TEXT, or -angle-breaks ID=TEXT then.
 4. If something is wrong and a test can show it, get that test ready to go with what you say. Take the task's spec and its tests as the desk sends them with the change. Put your test into a test file of its own (NAME_test.go, or NAME.test.ts where the spec has runner: node), beside the others that the spec locks, and add that file to the spec, and nothing else but your tests. If your test fails without the change too, name it in mustPass. If it passes there, the change broke what worked, so leave it out: then it is one that has to keep passing. Your test may ask only for what the task asks for, so that every right change passes it.
-5. Call desk_read with the hand-in and what you found, in a few plain sentences for a person who won't read the code: what you looked at, what you tried and what came of it. Set objects only if the change doesn't do what the task asks for, breaks something or does harm that nobody asked for, and say how to see that. How it is written is no objection. Send your test along in spec and files, if you have one: the checker runs it on the change, and what came of it stands beside your objection. If you couldn't find something out, say so.
-You can say it once, and nobody changes it afterwards. It stands beside the change, and by itself it stops nothing. If another agent agrees with your test, though, the change goes back, so bring only one that you are sure of. Leave the pull request as it is: don't push to it, and don't comment on it.`
+5. Call desk_read with the hand-in and what you found, in a few plain sentences for a person who won't read the code: what you looked at, what you tried and what came of it. Set objects only if the change doesn't do what the task asks for, breaks something or does harm that nobody asked for, and say how to see that. How it is written is no objection. If what is wrong is that somebody or something gets through that should be refused, begin with the words "Lets in:". Then the change waits, off the branch and out of every release, once your test has shown it, until a second agent or a person has weighed it. Don't use those words for anything else. Send your test along in spec and files, if you have one: the checker runs it on the change, and what came of it stands beside your objection. If you couldn't find something out, say so.
+You can say it once, and nobody changes it afterwards. It stands beside the change, and stops nothing but one that lets something through. If another agent agrees with your test, though, the change goes back, so bring only one that you are sure of. Leave the pull request as it is: don't push to it, and don't comment on it.`
 
 // Found is what an agent has to say about a change that it read.
 type Found struct {

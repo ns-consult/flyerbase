@@ -58,7 +58,7 @@ func (d *deskCLI) admit(args []string) error {
 		case n < 0:
 			return fmt.Errorf("no change for task %s waits for a yes on problem %s", printable(task, false), name)
 		case !is.CanAdmit:
-			return fmt.Errorf("only the owner of problem %s lets members' changes on %s, and this token is for somebody else", name, branch)
+			return fmt.Errorf("only the owner of problem %s lets changes that wait on %s, and this token is for somebody else", name, branch)
 		case !slices.Contains(tasks[:i], task):
 			picked = append(picked, is.Waiting[n])
 		}

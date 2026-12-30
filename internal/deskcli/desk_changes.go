@@ -99,6 +99,9 @@ func changeLines(c desk.Change, branch string, getsRead bool, now time.Time) []s
 	add("%s, by %s (%s), passed %s ago", printable(c.Pull, false), printable(c.By.Holder, false),
 		printable(strings.Join(nonEmpty(c.By.Seat, c.By.Model), ", "), false), held(now.Sub(c.PassedAt)))
 	switch h := c.Hold; {
+	case h != nil && h.Fault != nil:
+		add("Not on %s: %s has shown that it lets something through: %s", branch, printable(h.Fault.Agent, false), strings.ReplaceAll(printable(h.Fault.Says, true), "\n", "\n  "))
+		add("The test and what it saw: flyerbase desk card -card %s", printable(h.Fault.Card, false))
 	case h != nil && h.Maker != "":
 		add("Not on %s: it waits for the problem's owner to look at it, since it is by the member %s.", branch, printable(h.Maker, false))
 	case h != nil:

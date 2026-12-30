@@ -1,0 +1,27 @@
+# Optional: the controller runs Flyerbase in each environment that has a
+# spec.app, so nobody needs Helm or access to the cluster to make an app
+# (docs/projects.md, "Apps without Helm"). Needs the components postgres and front,
+# and a ConfigMap flyerbase-app-values that you make from your copy of values.yaml.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: Deployment
+      name: flyerbase-environments
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: -app-values=/etc/flyerbase/app/values.yaml
+      # After the component postgres, which makes these two lists.
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: app-values
+          mountPath: /etc/flyerbase/app
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: app-values
+          configMap:
+            name: flyerbase-app-values

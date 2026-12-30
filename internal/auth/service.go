@@ -83,6 +83,9 @@ func (s *Service) origin(at event.AuthType, id string) event.Origin {
 // Firebase, blocking hooks do not run for anonymous sign-in; they run when
 // the account is upgraded.
 func (s *Service) SignInAnonymously(ctx context.Context) (*Token, error) {
+	if s.Config != nil && s.Config.NoAnonymous {
+		return nil, fmt.Errorf("%w: anonymous sign-in is off", ErrNotOffered)
+	}
 	u := &User{UID: event.NewID(), Anonymous: true, CreatedAt: time.Now().UTC()}
 	if err := s.Dir.Create(ctx, u, s.origin(event.AuthAnonymous, u.UID)); err != nil {
 		return nil, err

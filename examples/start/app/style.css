@@ -25,3 +25,4 @@ main { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)
 .ask button { margin: .3rem .3rem 0 0; }
 @keyframes new { from { background: #e2dcff; } }
 @media (prefers-reduced-motion: reduce) { .card--new { animation: none; } }
+#signin { margin-top: 1rem; }
