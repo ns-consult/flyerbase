@@ -76,6 +76,9 @@ func (t *translator) pickAsBool(v *val) *val {
 		if x.k == kError {
 			return failClosed()
 		}
+		if x.k == kGetVal {
+			return t.askBool("flag", x)
+		}
 		if x.k != kExpr || !unify(x.t, tBool(), t.infer) {
 			fail("not a boolean: %s", x.describe())
 		}
@@ -425,6 +428,9 @@ func (t *translator) hasPick(recv *val, name string, arg *val) *val {
 	if arg.k == kPick {
 		return t.asBoolPick(arg, func(a *val) *val { return t.hasPick(recv, name, a) })
 	}
+	if gets(recv, arg) {
+		return t.askBool(name, recv, arg)
+	}
 	if emptyList(recv) || emptyList(arg) {
 		return t.hasEmpty(recv, name, arg)
 	}
@@ -496,6 +502,9 @@ func (t *translator) sizePick(recv *val) *val {
 	}
 	if recv.k == kPick {
 		return t.mapPick(recv, t.sizePick)
+	}
+	if recv.k == kGetVal {
+		return t.getCall(recv, "size", nil)
 	}
 	if emptyList(recv) {
 		v := &val{k: kSize, cedar: "", guards: recv.guards, count: numLit(0), needsDoc: recv.needsDoc}

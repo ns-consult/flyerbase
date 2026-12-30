@@ -160,6 +160,10 @@ before this change still drops those rules until you import the file again.
 | `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a document field or claim at any depth, or `request.auth.uid`, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, a given start is not before its end, the end is 0 or before the start), so the rule says no |
 | `id == request.auth.uid + '-' + request.resource.data.code` (a part of the path compared by `==` or `!=` with up to eight texts, `request.auth.uid`, claims, parts of the path and fields of the new document, at any depth, joined by `+`) | `context.params.id == context.values.v0`: the enforcement point joins the texts for each request. A part that is missing or not a text leaves the value out, so the rule says no |
 | `roles[request.auth.uid]`, `roles.get(request.auth.uid, '')`, and a field of that value, in the stored or proposed document, a claim, or a document that `get()` reads. The key is `request.auth.uid`, a claim, a path name or a text field. A key is one name, also with a dot in it | `context.values.v0`: the enforcement point looks the key up. A missing key, a missing map, or a map that is a list or a text is a no for `==`, `!=`, `in`, `is` and a field read, even under `!`. A present value of another kind makes `== 'editor'` false and `!= 'editor'` true. `get()` uses the default only when the map is there and the key is not. `list[0]`, a key that is worked out, and an index in an index stay dropped. A list query whose rule needs such a lookup gives only documents the rule allows, or is refused |
+| `map.get('tenantId', null)`, compared by `==` or `!=`, with `is`, or in `in` | `context.values.v0`: the enforcement point reads the map as it is stored. A missing key gives `null`, as a key that is there as `null` does, and `is string` is false for both. A map that is missing itself is a no, also under `!` |
+| `map.get('options', {}).get('mode', 'light')` | if `options` is missing, the second `get()` gives its default. If `options` is there and is no map, the rule says no |
+| `map.get(['profile', 'plan'], 'free')` | the names are walked one at a time. The default counts if one of them is missing, or if something on the way is no map. A last value that is there counts, also `null`. A name with a dot is one name |
+| `resource.data.get('org', null) == request.resource.data.get('org', null)` | the enforcement point compares what the two give. Two missing or null ones are equal |
 | functions and `let` | inlined at each call |
 
 Names with two leading and trailing underscores are reserved in Firestore,
@@ -463,6 +467,8 @@ These become false and are listed in the report:
   parts are joined.
 - Other uses of a `=**` wildcard: `size()`, `matches()`, one part of it
   (`path[0]`), in a list, and compared with a document's field.
+- `map.get()` with a key that is only known when the request comes, or, where a list
+  of names or another `get()` is involved, with a map with something in it as the default.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
 - `request.path`, `resource.__name__`, `request.query.orderBy`, math, hashing
