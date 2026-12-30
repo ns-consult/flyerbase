@@ -87,6 +87,8 @@ func run() error {
 	if err := (flagsets.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}).Ensure(ctx); err != nil {
 		return fmt.Errorf("config stream: %w", err)
 	}
+	go queues.Watch(ctx, 0)
+	go schedules.Watch(ctx, 0)
 	d := &dispatch.Dispatcher{JS: js, DeadLetterStream: dlqStream, DeadLetterPrefix: dlqPrefix, Tasks: queues}
 	defer d.Stop()
 

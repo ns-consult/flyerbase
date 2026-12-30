@@ -78,6 +78,53 @@ log when Postgres returns.
 replaces the pod. The projection's position is in Postgres, so a new
 materializer resumes from where the last one stopped.
 
+## NATS servers are down
+
+**How you notice.** `FlyerbaseStreamCopyMissing`: a stream has fewer copies up to
+date than it should for 10 minutes. Writes and reads go on. Or
+`FlyerbaseStreamWithoutLeader`: more than half of the copies are gone, so the stream
+takes no writes and delivers no events, and writes get a `503` or a `504`. Reads and
+queries go on from Postgres.
+
+**Steps.**
+
+1. `kubectl -n nats get pods -o wide` shows which server is down and on which node.
+   `kubectl -n nats describe pod {pod}` says why it doesn't start: mostly there is no
+   node with room, or its volume can't be attached.
+2. If all servers run, ask NATS: `nats server report jetstream` shows the servers that
+   see each other, and `nats stream info {stream}` the state of each copy. A copy that
+   is behind and gets closer needs nothing but time.
+3. A copy that doesn't catch up, on a server that is well: with the other copies up to
+   date, `nats stream cluster peer-remove {stream} {server}` has a new copy made.
+   Never do it while the stream has no leader.
+4. Two or more servers lost their volumes: go to
+   [all NATS volumes lost](#all-nats-volumes-lost).
+
+Clients' retries bring the rest. What got a `504` may have been written, so read it
+back first. The projection and the functions go on where they were.
+
+## The projection is behind
+
+**How you notice.** `FlyerbaseProjectionLag`: the slowest 1% of writes take over 5
+seconds until reads and queries show them. Or `FlyerbaseProjectionStuck`: there are
+events to apply, and none was for 5 minutes. No write is lost, but reads are old, and
+a read with `minVersion` runs into its deadline.
+
+**Steps.**
+
+1. If `FlyerbaseStreamWithoutLeader` or `FlyerbasePostgresDown` fires too, start there.
+2. `flyerbase projection status` shows each generation and how far it is.
+3. Stuck: `kubectl -n fb-{project}-{env} logs -l app.kubernetes.io/name=flyerbase-data` has the
+   reason, and the materializer tries again by itself. Mostly Postgres refuses: it is
+   full, or it has no connection left. If one of the pods hangs, delete it, and
+   another takes over.
+4. Slow: Postgres is what limits it. Look at its CPU and disk, and for a query that
+   runs for long: `select pid, now() - query_start, query from pg_stat_activity where
+   state <> 'idle' order by 2 desc limit 5`. After a big import it is behind for a
+   while, and that is no fault.
+5. If what the projection holds is wrong and not just old, build a new one beside it
+   ([projections](projections.md)).
+
 ## All NATS volumes lost
 
 Replicas don't help when two of three servers lose their volumes at once: a
@@ -213,6 +260,24 @@ corrupt database:
 
 Replay time grows with the log; for a big one, restoring a backup is faster.
 
+## Postgres failed over or its replica is behind
+
+**`FlyerbasePostgresFailover`.** Another instance is the primary since less than 10
+minutes. Services connect again by themselves, and nothing acknowledged is lost. Look for the
+reason: `kubectl -n fb-{project}-{env} describe cluster.postgresql.cnpg.io` lists what
+the operator saw. A node upgrade does this too, and then all is well.
+
+**`FlyerbasePostgresReplicaBehind`.** The replica is over a minute behind. Reads don't
+use it, but a failover would wait for it. `kubectl cnpg status {release}-pg` shows by how much and if it
+still gets the primary's changes. If its log says that a WAL segment has been removed
+already, delete the replica's pod and its volume, and the operator makes a new one.
+
+**`FlyerbasePostgresDown`.** An instance runs, but Postgres in it hasn't answered for 5
+minutes. Its log says why: a full volume, too little memory, or a WAL that it can't
+replay. With another instance, the operator fails over. With only this one, go to
+[Postgres lost](#postgres-lost). A database whose pod can't start at all has no
+metrics: then `FlyerbaseServiceErrors` and `FlyerbaseProjectionStuck` tell of it.
+
 ## Restore Postgres from a backup
 
 With `postgres.backup.enabled`, CloudNativePG keeps base backups and WAL in
@@ -339,7 +404,7 @@ a loss now would cost more than it should. How old each copy is at this
 moment: `flyerbase_archive_age_seconds`, `flyerbase_state_backup_age_seconds`
 and `time() - barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`.
 
-**`FlyerbaseArchiveStale`, `FlyerbaseStateBackupStale`.** The log of the pod
+**`FlyerbaseArchiveStale`, `FlyerbaseArchiveBehind`, `FlyerbaseStateBackupStale`.** The log of the pod
 that makes the copies (`flyerbase-archiver`) has the reason, as `archiver
 stopped; restarting` or `state backup`:
 
@@ -369,6 +434,72 @@ alert ends by itself after a day.
 segment that got out, and Postgres keeps every later one, so its volume fills
 up. The primary's `plugin-barman-cloud` container logs the reason. Restore
 access to the bucket; Postgres then sends what it has kept.
+
+## A service answers with errors
+
+**`FlyerbaseServiceErrors`.** Over 5% of the answers of a service, and more than 10 in
+5 minutes, have a 5xx status.
+
+1. If an alert about NATS or Postgres fires too, start there: most services answer
+   `503` without them.
+2. `kubectl -n {namespace} logs -l app.kubernetes.io/name={service} --since 10m` has the
+   reason. A trace
+   shows which service behind it failed ([observability](observability.md)).
+3. If it started with a deploy, go back:
+   [a failed upgrade](#a-failed-upgrade).
+
+**`FlyerbaseServiceDown`.** The pod runs, but its `/metrics` hasn't answered for 5
+minutes. `kubectl -n {namespace} describe pod {pod}` shows if its probes fail too. If
+they do, the pod hangs, and Kubernetes starts it again; save its log first. If they
+don't, Prometheus isn't let in: look at the environment's network policies.
+
+## Events or tasks don't get to their function
+
+**`FlyerbaseEventsDeadLettered`.** A function rejected an event or failed at every
+attempt. `flyerbase functions failed -function {trigger}` lists them with the reason and
+the status. Correct the function, then run
+`flyerbase functions resend -function {trigger}`
+([dead letters](functions.md#dead-letters)). They are kept for 14 days.
+
+**`FlyerbaseTasksWaiting`.** The oldest task of a queue has waited for half an hour.
+`flyerbase tasks list {queue}` shows the tasks, and `flyerbase functions status` if a
+dispatcher runs, how many are being worked on, and how many are in a second attempt.
+
+1. `no function`: no function listens to this queue. Deploy it, or
+   [delete the tasks](functions.md#task-queues).
+2. Many second attempts: the function fails. Read its log.
+3. All of `concurrency` is in use and the function is well: raise `concurrency` or
+   `rateLimit`, if what the function calls can take it.
+
+## A schedule didn't fire
+
+**How you notice.** `FlyerbaseScheduleLate`: a schedule's time passed 3 minutes ago
+without an event.
+
+1. NATS fires schedules. If an alert about NATS fires too, start there. The time that
+   was missed comes once the stream has a leader again.
+2. `flyerbase schedules list` shows when each one is due. If one is wrong, apply
+   its file again.
+3. If the work can't wait, start it by hand with `flyerbase schedules run {name}`
+   ([schedules](functions.md#schedules)).
+
+If the event came and the function did nothing, look at
+[its dead letters](#events-or-tasks-dont-get-to-their-function).
+
+## A certificate isn't renewed
+
+**How you notice.** `FlyerbaseCertificateNotRenewed`: cert-manager should have had a new
+one 6 hours ago. The old one works, mostly for weeks. `FlyerbaseCertificateExpiring`: it
+ends in less than 3 days, and then browsers and apps refuse the host.
+
+1. `kubectl -n {namespace} describe certificate {name}` names its newest
+   CertificateRequest. `kubectl -n {namespace} get challenges,orders` shows how far that
+   is, and `describe` on the challenge says what is wrong.
+2. Mostly the host no longer points at the edge, or port 80 doesn't let
+   `/.well-known/acme-challenge/` through ([your own domains](edge.md#your-own-domains)).
+3. `too many certificates` is the limit of the issuer. Wait for the time that it names,
+   and don't delete the Secret with the old certificate meanwhile.
+4. Once that is corrected, `cmctl renew -n {namespace} {name}` tries at once.
 
 ## A deploy or a node upgrade
 

@@ -91,23 +91,10 @@ func (l *Look) Queues(ctx context.Context) ([]Queue, error) {
 		return nil, err
 	}
 	at := map[string]*Queue{}
-	var old []*Queue
 	for i := range queues {
 		at[queues[i].Name] = &queues[i]
-		if queues[i].Waiting > 0 {
-			old = append(old, &queues[i])
-		}
 	}
-	err = each(ctx, len(old), func(ctx context.Context, i int) error {
-		m, err := l.next(ctx, l.env.QueueSubject(old[i].Name), old[i].delivered+1, last)
-		if m != nil {
-			old[i].Oldest = m.Time
-		} else if err == nil {
-			old[i].Waiting = 0 // taken since they were counted
-		}
-		return err
-	})
-	if err != nil {
+	if err := l.oldest(ctx, queues, last); err != nil {
 		return nil, err
 	}
 	var mu sync.Mutex
@@ -129,6 +116,35 @@ func (l *Look) Queues(ctx context.Context) ([]Queue, error) {
 		}
 	}
 	return slices.DeleteFunc(queues, func(q Queue) bool { return q.Total() == 0 }), nil
+}
+
+// oldest finds the oldest waiting task of each queue.
+func (l *Look) oldest(ctx context.Context, queues []Queue, last uint64) error {
+	var old []*Queue
+	for i := range queues {
+		if queues[i].Waiting > 0 {
+			old = append(old, &queues[i])
+		}
+	}
+	return each(ctx, len(old), func(ctx context.Context, i int) error {
+		m, err := l.next(ctx, l.env.QueueSubject(old[i].Name), old[i].delivered+1, last)
+		if m != nil {
+			old[i].Oldest = m.Time
+		} else if err == nil {
+			old[i].Waiting = 0 // taken since they were counted
+		}
+		return err
+	})
+}
+
+// due returns the queues with tasks that are due, by name, without looking at the
+// planned ones: there may be very many.
+func (l *Look) due(ctx context.Context) ([]Queue, error) {
+	queues, _, last, err := l.count(ctx, l.env.prefix()+".q.>")
+	if err != nil {
+		return nil, err
+	}
+	return queues, l.oldest(ctx, queues, last)
 }
 
 // Tasks returns a queue and its oldest tasks, at most limit of them. The

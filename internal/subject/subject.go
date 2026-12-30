@@ -261,6 +261,11 @@ func EnvStream(project, env, family string) string {
 	return streamToken(fmt.Sprintf("FB_%s_%s_%s", project, env, family))
 }
 
+// EnvStreams is the start of the names of a project environment's streams.
+func EnvStreams(project, env string) string {
+	return streamToken(fmt.Sprintf("FB_%s_%s", project, env))
+}
+
 func streamToken(s string) string {
 	return strings.ToUpper(strings.ReplaceAll(s, "-", "_"))
 }
