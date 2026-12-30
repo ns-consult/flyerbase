@@ -37,18 +37,31 @@ type Generation struct {
 // Generations lists every generation, oldest first.
 func (s *Store) Generations(ctx context.Context) ([]Generation, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT gen, live, applied, state, start_seq, start_time, created_at, as_of
+		SELECT gen, live, applied, state, start_seq, start_time, created_at
 		FROM projection_generations ORDER BY gen`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Generation, error) {
+	gens, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Generation, error) {
 		var g Generation
 		var applied, start int64
-		err := r.Scan(&g.Gen, &g.Live, &applied, &g.State, &start, &g.StartTime, &g.Created, &g.AsOf)
+		err := r.Scan(&g.Gen, &g.Live, &applied, &g.State, &start, &g.StartTime, &g.Created)
 		g.Applied, g.StartSeq = uint64(applied), uint64(start)
 		return g, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	// Few databases have a copy, and the Supervisor asks every few seconds.
+	for i := range gens {
+		if g := &gens[i]; g.State == StateCopy {
+			err := s.Pool.QueryRow(ctx, `SELECT as_of FROM projection_generations WHERE gen = $1`, g.Gen).Scan(&g.AsOf)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) { // it has just been dropped
+				return nil, err
+			}
+		}
+	}
+	return gens, nil
 }
 
 // NewGeneration creates the next generation's empty table. A scratch
