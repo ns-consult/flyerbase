@@ -1,0 +1,33 @@
+# The dashboard of the hosted Flyerbase at built.flyer-base.com, from a private
+# repository. Argo CD reads it with a read-only deploy key, in a Secret made by
+# hand (deploy/argocd/README.md). Without a finalizer: deleting this Application
+# must not delete people's teams and apps.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: flyerbase-cloud
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:ns-consult/flyerbase-cloud.git
+    targetRevision: main
+    path: deploy/live
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: flyerbase-cloud
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
