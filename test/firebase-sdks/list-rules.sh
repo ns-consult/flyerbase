@@ -17,5 +17,5 @@ trap 'kill $! 2>/dev/null || true' EXIT
 for _ in $(seq 60); do nc -z 127.0.0.1 8095 && break; sleep 1; done
 cd test/firebase-sdks
 for t in list-rules hidden; do
-  FIRESTORE_EMULATOR_HOST=127.0.0.1:8095 node $t.test.mjs || { tail -n 100 /tmp/list-rules.log; exit 1; }
+  FIRESTORE_EMULATOR_HOST=127.0.0.1:8095 node --test --test-timeout=120000 $t.test.mjs || { tail -n 100 /tmp/list-rules.log; exit 1; }
 done

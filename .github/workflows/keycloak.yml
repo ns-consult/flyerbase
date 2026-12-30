@@ -26,8 +26,10 @@ jobs:
       - name: Start Keycloak
         run: |
           IMAGE=$(sed -n 's/^ *image: \(quay.io\/keycloak\/keycloak:.*\)$/\1/p' deploy/identity/keycloak.yaml)
-          docker run -d --name keycloak -p 127.0.0.1:18080:8080 \
-            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin "$IMAGE" start-dev
+          # One realm calls another at the address that the tests use, so the host's network.
+          docker run -d --name keycloak --network host \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin "$IMAGE" \
+            start-dev --http-host=127.0.0.1 --http-port=18080
           for _ in $(seq 60); do
             curl -sf -o /dev/null http://127.0.0.1:18080/realms/master && exit 0
             sleep 2

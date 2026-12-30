@@ -445,7 +445,7 @@ func (s *Service) SignInWithEmailLink(ctx context.Context, email, code string) (
 	}
 	link := addressLink(rec.Email)
 	if u == nil {
-		if u, err = s.signUp(ctx, &User{Providers: []ProviderLink{link}, Email: rec.Email, EmailVerified: true}); err != nil {
+		if u, err = s.signUp(ctx, &User{Providers: []ProviderLink{link}, Email: rec.Email, EmailVerified: true}, providerPassword); err != nil {
 			return nil, err
 		}
 	}
@@ -458,7 +458,7 @@ func (s *Service) SignInWithEmailLink(ctx context.Context, email, code string) (
 	if u, err = s.Dir.Learn(ctx, u, proof, nil, s.origin(event.AuthUser, u.UID)); err != nil {
 		return nil, err
 	}
-	return s.signedIn(ctx, u, &link, proof, providerPassword)
+	return s.signedIn(ctx, u, &link, proof, SignIn{Provider: providerPassword})
 }
 
 // nobodyHere is err for somebody who opened a link, for whom ErrNotFound
@@ -531,10 +531,10 @@ func addressLink(email string) ProviderLink {
 // signUp makes a user who has only proved to have the first of their
 // providers. Two that come at once for one make one user: the link is claimed
 // first.
-func (s *Service) signUp(ctx context.Context, u *User) (*User, error) {
+func (s *Service) signUp(ctx context.Context, u *User, provider string) (*User, error) {
 	u.UID, u.CreatedAt = event.NewID(), time.Now().UTC()
 	link := u.Providers[0]
-	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
+	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link, SignIn: &SignIn{Provider: provider}})
 	if err != nil {
 		return nil, err
 	}
