@@ -11,7 +11,7 @@ losing the log is the one failure to guard against, with replicas and with
 the archive.
 
 `make drills` (after `make dev-up` and `make upgrade`) runs the lost node,
-lost pod, lost database, failed upgrade, lost NATS volumes and Postgres backup runbooks on a kind cluster, and
+lost pod, lost database, failed upgrade, lost NATS volumes and Postgres backup runbooks on a kind cluster, `make zone-drill` the lost zone one, and
 checks that every acknowledged write survives. CI runs it in the upgrade
 job.
 
@@ -109,9 +109,9 @@ you:
   moments, and catches up from the log. No acknowledged write is lost.
 - After five more minutes Kubernetes starts the lost pods in the zones that are left.
 
-So count on up to two minutes in which writes fail. That is what the parts are set to do.
-[Nobody has measured it](https://github.com/ns-consult/flyerbase/issues/1252) by taking a
-zone away yet.
+So count on up to two minutes in which writes fail. `make zone-drill` measures it on a kind
+cluster whose three workers stand for zones: it kills the one with Postgres' primary while
+writing, and fails if writes take longer or an acknowledged one is lost.
 
 **What gets worse.** There is no third NATS server until the zone is back, since its volume is
 there. Losing another one stops writes. Services with one copy are away for about six minutes:
