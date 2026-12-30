@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/dispatch"
@@ -58,13 +59,27 @@ type Reconciler struct {
 	// MaxTimeout is the longest timeout that a Function may ask for: no more
 	// than Knative's max-revision-timeout-seconds. 0 means DefaultMaxTimeout.
 	MaxTimeout time.Duration
+	// edge says that the cluster has what a public Function's route needs.
+	edge bool
 }
 
 // SetupWithManager registers the controller.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	ksvc := &unstructured.Unstructured{}
 	ksvc.SetGroupVersionKind(KnativeService)
-	return ctrl.NewControllerManagedBy(mgr).
+	var err error
+	if r.edge, err = hasEdge(mgr.GetRESTMapper()); err != nil {
+		return err
+	}
+	b := ctrl.NewControllerManagedBy(mgr)
+	if r.edge {
+		for _, kind := range []schema.GroupVersionKind{httpRoute, trafficPolicy, edgeBackend} {
+			o := &unstructured.Unstructured{}
+			o.SetGroupVersionKind(kind)
+			b = b.Owns(o)
+		}
+	}
+	return b.
 		For(&v1alpha1.Function{}).
 		Owns(ksvc).
 		Owns(&batchv1.Job{}).
@@ -76,6 +91,10 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1.ResourceQuota{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
 			return r.functionsIn(ctx, o.GetNamespace())
 		}), ctrlbuilder.WithPredicates(quotaChanged)).
+		// The environment's hosts and limits are in its public functions' routes.
+		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
+			return r.functionsIn(ctx, o.GetNamespace())
+		}), ctrlbuilder.WithPredicates(predicate.NewPredicateFuncs(func(o client.Object) bool { return o.GetName() == EdgeConfigMap }))).
 		Complete(r)
 }
 
@@ -97,6 +116,8 @@ func (r *Reconciler) functionsIn(ctx context.Context, namespace string) []ctrl.R
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=resourcequotas,verbs=get;list;watch
+// +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=gateway.envoyproxy.io,resources=backends;backendtrafficpolicies,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 
@@ -121,6 +142,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err != nil {
 		logger.Info("function not ready", "reason", err.Error())
 	}
+	// Whatever keeps it from being ready, one that isn't public any more loses
+	// its route.
+	perr := r.syncPublic(ctx, &fn, status)
 	if !equalStatus(&fn.Status, status) {
 		fn.Status = *status
 		if uerr := r.Status().Update(ctx, &fn); uerr != nil {
@@ -129,6 +153,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	if serr := r.syncTriggers(ctx, fn.Namespace); serr != nil {
 		return ctrl.Result{}, serr
+	}
+	if perr != nil {
+		return ctrl.Result{}, perr
 	}
 	var te transientError
 	if errors.As(err, &te) {
@@ -353,7 +380,8 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, im
 			"name": fn.Name, "namespace": fn.Namespace,
 			"labels": map[string]any{
 				FunctionLabel: fn.Name,
-				// Event functions are reached by the dispatcher, not the internet.
+				// Not even a public function is reached here from the internet,
+				// only through its route at the edge (public.go).
 				"networking.knative.dev/visibility": "cluster-local",
 			},
 		},

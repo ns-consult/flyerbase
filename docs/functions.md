@@ -32,6 +32,7 @@ spec:
     requests: {memory: 256Mi, cpu: 100m}
     limits: {memory: 1Gi}
   timeout: 2m                   # per request or event, see "Timeouts"
+  # http: {public: true}        # instead of a trigger, see "Public functions"
   scaling:
     minScale: 0
     maxScale: 10
@@ -52,7 +53,8 @@ The controller:
    `flyerbase.dev/env` labels;
 2. server-side applies a Knative Service of the same name, owned by the
    Function, with `networking.knative.dev/visibility: cluster-local` (event
-   functions are reached by the dispatcher, not the internet), the scaling
+   functions are reached by the dispatcher, not the internet, and
+   [public ones](#public-functions) only through the edge), the scaling
    annotations, `args`, and `FLYERBASE_PROJECT`, `FLYERBASE_ENV` and
    `FLYERBASE_FUNCTION` in the environment (a Function's own `env` can't
    override these or `FLYERBASE_SA_TOKEN_FILE`), and a service account token
@@ -135,6 +137,58 @@ To raise the maximum, an operator changes it in each of these:
 2. `-max-timeout` of `flyerbase-functions`, such as `-max-timeout=30m`.
 3. For functions behind a site, `edge.functionTimeout` in the environment's
    chart values.
+
+### Public functions
+
+A function that browsers, webhooks or API clients call from the internet says so:
+
+```yaml
+spec:
+  image: ghcr.io/acme/checkout@sha256:...
+  timeout: 5m
+  http:
+    public: true
+    limits: {address: 20}       # requests per second, as in docs/edge.md; optional
+```
+
+It is then served at `https://{edge.apiHost}/functions/{name}`, and
+`status.publicURL` has the address:
+
+```sh
+kubectl get fn checkout -o jsonpath='{.status.publicURL}'
+```
+
+- **The request** arrives with its method, query, headers and body as they were
+  sent. The path loses `/functions/{name}`, as on Cloud Functions: a request for
+  `/functions/checkout/orders?id=1` reaches the function as `/orders?id=1`. `Host`
+  is the function's address in the cluster. `X-Forwarded-Host` has the public
+  host, and `X-Forwarded-Prefix` has `/functions/{name}`.
+- **Tokens** are checked as on the [other routes](edge.md#tokens). A bad one gets
+  401, a request without one passes, and the function gets the `Authorization`
+  header. Who may do what is for the function to decide. A caller that sends
+  a bearer token of its own kind, as some webhooks do, is refused here: use a
+  [Hosting rewrite](hosting.md#redirects-rewrites-and-headers), which checks no token.
+- **Its own timeout.** The route waits as long as the function's
+  [`timeout`](#timeouts), or 5 minutes without one. The gateway gives a client 30 s
+  to send the whole request, on every route.
+- **Its own limits.** `limits` has `caller`, `address`, `callers` and `guests`, as
+  in [the table of the edge](edge.md#requests-per-client). What isn't set comes from
+  the environment's `edge.limits.functions`. One function's requests never count
+  for another.
+- **CORS** is for the function to answer. `OPTIONS` requests reach it.
+- **Callable functions.** Firebase's SDK takes the address in place of a region:
+  `getFunctions(app, "https://api.example.com/functions")`. It sends Firebase ID
+  tokens, so the edge [has to accept them](edge.md#tokens).
+
+A function with a trigger can't be public, since anyone could send it made-up events.
+Without `http.public` there is no route, and once it is off again the route goes.
+
+The condition `Public` says if the route is there. It is apart from `Ready`, since the
+function serves the cluster without it. `NoEdge` means that the environment isn't
+[served at the edge](edge.md#your-own-domains), or that Envoy Gateway was installed after
+the Function controller started, which then needs a restart. Other reasons are the
+gateway's own. `Backend is disabled` means that Envoy Gateway runs without
+[`enableBackend`](edge.md#install-the-edge).
 
 Manifests: [`deploy/crds`](../deploy/crds) and
 [`deploy/functions`](../deploy/functions) (controller and RBAC, cluster-wide),

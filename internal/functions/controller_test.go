@@ -32,11 +32,17 @@ import (
 // KUBEBUILDER_ASSETS; see docs/functions.md.
 func setup(t *testing.T, builder ...*Builder) client.Client {
 	t.Helper()
+	return setupWith(t, nil, builder...)
+}
+
+// setupWith is setup in a cluster that has more CRDs.
+func setupWith(t *testing.T, crds []string, builder ...*Builder) client.Client {
+	t.Helper()
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS not set")
 	}
 	env := &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "deploy", "crds"), "testdata"},
+		CRDDirectoryPaths:     append([]string{filepath.Join("..", "..", "deploy", "crds"), "testdata"}, crds...),
 		ErrorIfCRDPathMissing: true,
 	}
 	cfg, err := env.Start()

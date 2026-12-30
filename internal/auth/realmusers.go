@@ -164,12 +164,7 @@ func (r Realm) WriteUsers(w io.Writer, users []ImportUser, imported *ImportRepor
 		if !u.CreatedAt.IsZero() {
 			ru.Created = u.CreatedAt.UnixMilli()
 		}
-		if name := strings.Fields(u.DisplayName); len(name) > 0 {
-			ru.FirstName = name[0]
-			if last := len(name) - 1; last > 0 {
-				ru.FirstName, ru.LastName = strings.Join(name[:last], " "), name[last]
-			}
-		}
+		ru.FirstName, ru.LastName = splitName(u.DisplayName)
 		if r.carries(&u) {
 			ru.Attributes = map[string][]string{hashAttribute: {u.Password.String()}}
 			carried++

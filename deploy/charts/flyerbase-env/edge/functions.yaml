@@ -1,0 +1,21 @@
+# What the Function controller needs to give each public Function of the
+# environment its own route, timeout and limits (docs/functions.md#public-functions).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flyerbase-edge
+data:
+  edge.yaml: |
+    url: http://demo-dev.flyerbase.localhost
+    parentRef:
+      group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+      namespace: flyerbase-edge
+    # Requests per second for each Envoy replica, for each Function that
+    # doesn't set its own.
+    limits:
+      caller: 100
+      address: 100
+      callers: 1000
+      guests: 500

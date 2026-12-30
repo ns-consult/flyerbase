@@ -172,3 +172,63 @@ func TestEraseUserDeletesKeycloakUser(t *testing.T) {
 		t.Errorf("deleted %v", deleted)
 	}
 }
+
+// A provider that was taken off somebody once has several events.
+func TestEraseUserForgetsAnUnlinkedProvider(t *testing.T) {
+	_, js := testenv.NATS(t)
+	ctx := t.Context()
+	d := &Directory{JS: js, Project: "acme", Env: "dev", Source: "//auth/acme/dev"}
+	if err := d.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	g := ProviderLink{Issuer: "https://accounts.google.com", Subject: "g-ann"}
+	if err := d.Create(ctx, &User{UID: "u1", Providers: []ProviderLink{g}, CreatedAt: time.Now()}, eraser); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Unlink(ctx, "u1", g, eraser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.EraseUser(ctx, "u1", eraser, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Create(ctx, &User{UID: "u2", Providers: []ProviderLink{g}, CreatedAt: time.Now()}, eraser); err != nil {
+		t.Errorf("sign up again: %v", err)
+	}
+}
+
+// An address that somebody claimed and got no user for is free again, but not
+// while they may still be at it.
+func TestAbandonedAddress(t *testing.T) {
+	_, js := testenv.NATS(t)
+	ctx := t.Context()
+	d := &Directory{JS: js, Project: "acme", Env: "dev", Source: "//auth/acme/dev"}
+	if err := d.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	for uid, c := range map[string]struct {
+		age  time.Duration
+		free bool
+	}{"dead": {10 * time.Minute, true}, "busy": {time.Minute, false}, "there": {time.Hour, false}} {
+		l := addressLink(uid + "@example.com")
+		ev, err := d.event(event.IdentityLinked, uid, eraser, linkData{UID: uid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev.Time = time.Now().Add(-c.age)
+		b, _ := json.Marshal(ev)
+		if _, err := js.Publish(ctx, subject.AuthLink("acme", "dev", l.Issuer, l.Subject), b); err != nil {
+			t.Fatal(err)
+		}
+		if uid == "there" {
+			if err := d.put(ctx, event.UserCreated, &User{UID: uid}, 0, eraser); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if free, err := d.releaseAbandoned(ctx, l); err != nil || free != c.free {
+			t.Errorf("%s: %v %v", uid, free, err)
+		}
+		if err := d.claim(ctx, l, "next", eraser); (err == nil) != c.free {
+			t.Errorf("%s: claimed by the next: %v", uid, err)
+		}
+	}
+}

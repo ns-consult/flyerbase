@@ -45,7 +45,7 @@ func TestRejectSendsTheTaskBack(t *testing.T) {
 
 	w.advance(time.Minute)
 	got, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "p1", id, " "+why+"\n")
-	if want := (TurnedDown{Handin: id, Task: "t1", Patch: "https://github.com/o/r/pull/7", Rejected: Rejected{By: "olivia", Reason: why, At: w.now()}}); err != nil || !reflect.DeepEqual(got, want) {
+	if want := (TurnedDown{Handin: id, Problem: l.Problem, Task: "t1", Patch: "https://github.com/o/r/pull/7", Rejected: Rejected{By: "olivia", Reason: why, At: w.now()}}); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("turned down %+v, %v; want %+v", got, err, want)
 	}
 	doc := w.written("rejections/" + id)
@@ -462,7 +462,7 @@ func TestTakeBack(t *testing.T) {
 
 	w.advance(time.Minute)
 	got, err := back(asOpus, opus, id, " "+why+"\n")
-	if want := (TurnedDown{Handin: id, Task: l.Task, Patch: "https://github.com/o/r/pull/7", Rejected: Rejected{TakenBack: true, Reason: why, At: w.now()}}); err != nil || !reflect.DeepEqual(got, want) {
+	if want := (TurnedDown{Handin: id, Problem: l.Problem, Task: l.Task, Patch: "https://github.com/o/r/pull/7", Rejected: Rejected{TakenBack: true, Reason: why, At: w.now()}}); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("took back %+v, %v; want %+v", got, err, want)
 	}
 	doc := w.written("rejections/" + id)

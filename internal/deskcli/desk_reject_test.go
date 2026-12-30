@@ -86,7 +86,7 @@ func (w *deskWorld) rejectTool(srv *mcp.Server) {
 func TestDeskTakeBack(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
-	const again = "Taken back. Task t1 goes back to the agents. To make the mended change yourself, take it with flyerbase desk next -problem P -task t1.\n"
+	const again = "Taken back. Task t1 goes back to the agents. To make the mended change yourself, take it with flyerbase desk next -problem pilot -task t1.\n"
 	for _, handin := range []string{"t1-7", "handins/t1-7", "board:t1-7"} {
 		if out := w.must("take-back", "-handin", handin, "-why", " its docs\nare wrong "); out != again {
 			t.Fatalf("take-back of %s says %q", handin, out)

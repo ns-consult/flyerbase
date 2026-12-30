@@ -18,6 +18,13 @@ spec:
     repoURL: docker.io/envoyproxy
     chart: gateway-helm
     targetRevision: v1.10.1 # ENVOY_GATEWAY_VERSION in deploy/dev/versions.env
+    helm:
+      valuesObject:
+        config:
+          envoyGateway:
+            extensionApis:
+              # The routes of public Functions lead to a Backend (docs/functions.md#public-functions).
+              enableBackend: true
   destination:
     server: https://kubernetes.default.svc
     namespace: envoy-gateway-system
