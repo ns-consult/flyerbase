@@ -814,8 +814,9 @@ Flyerbase tokens keep working). The service then verifies the token the way
 Firebase documents for verifying ID tokens without the Admin SDK: RS256 with
 one of Google's securetoken keys, `aud` the project id, `iss`
 `https://securetoken.google.com/<project id>`, `exp` in the future, `iat` and
-`auth_time` in the past, and a `sub` of 1 to 128 characters. Multi-tenant
-(Identity Platform) tokens are refused for now.
+`auth_time` in the past, and a `sub` of 1 to 128 characters. A token of somebody
+in an Identity Platform tenant is refused, unless you [let that tenant
+in](#people-in-a-tenant).
 
 The caller is the same principal a Flyerbase token for that user gives:
 
@@ -839,6 +840,44 @@ token in the WebSocket auth message too.
 
 To let these tokens through the edge as well, add the `deploy/gateway/firebase`
 component ([edge](edge.md#tokens)).
+
+#### People in a tenant
+
+If people sign in to tenants of Google's Identity Platform, name the tenants whose
+people may come in, on each of the services above:
+
+```sh
+flyerbase-data -issuer https://auth.example.com -firebase-project acme-prod \
+  -firebase-tenants shop-a1b2c,depot-d3e4f
+```
+
+- The tenant is the one that Google signed, `firebase.tenant` in the token. Somebody
+  from another tenant is refused. People who sign in to the project itself still come
+  in, unless you add `-require-firebase-tenant`.
+- Two tenants can each have somebody with the same uid, and so can the project. To
+  Flyerbase they are different people: `UID` of the tenant `shop-a1b2c` is
+  `shop-a1b2c.UID` in events, in live roles, and where somebody is disabled or signed
+  out. Use that id with the Auth API too. Links that the Auth API keeps are of the
+  project's own people and never count for somebody of a tenant.
+- Somebody of the project whose own id begins like that of a listed tenant's people,
+  such as `shop-a1b2c.ana`, is refused.
+- A service doesn't start if a name in the list is empty, is there twice or has other
+  characters than letters, digits and hyphens (so no spaces next to a comma), or if a
+  flag lacks what it needs: `-firebase-tenants` needs `-firebase-project`, and
+  `-require-firebase-tenant` needs `-firebase-tenants`.
+
+**Your rules have to check the tenant themselves**, as with Firestore. They see
+`request.auth.uid` as Firebase has it, without the tenant, so a rule that only
+compares the uid lets in the namesake from another tenant:
+
+```text
+match /tenants/{tenant}/profiles/{uid} {
+  allow read, write: if request.auth.token.firebase.tenant == tenant
+    && request.auth.uid == uid;
+}
+```
+
+In Cedar the uid is `principal.uid` and the tenant `principal.token.firebase.tenant`.
 
 #### App Check
 
