@@ -5,13 +5,14 @@
 // The first argument is the app's module, or the folder of its package, and the
 // second the name that it exports the function under. It listens on $PORT (Knative
 // sets it; default 8080) for the events that the dispatcher sends, or for the
-// calls of Firebase's client SDK if it is an onCall function. See README.md, "Run a
-// Firebase function as it is".
+// calls of Firebase's client SDK if it is an onCall function, or a task if it is
+// an onTaskDispatched function. See README.md, "Run a Firebase function as it is".
 
 import type { Server } from "node:http";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { exportedFunctions } from "./codebase.js";
 import { callable, callServer, hideTokens, readCheckedTokens } from "./run-callable.js";
 import { configWithBucket, decodesParams, functionServer, runnable } from "./run-function.js";
 
@@ -50,9 +51,11 @@ else delete process.env.FIREBASE_CONFIG;
 // Node finds only some of a CommonJS module's names; all are on its default.
 const commonJS = app.default as Record<string, unknown> | null | undefined;
 const has = (o: unknown): o is object => (typeof o === "object" || typeof o === "function") && o !== null && Object.hasOwn(o, name);
-if (!has(app) && !has(commonJS)) stop(`the module ${modulePath} doesn't export ${name}`);
+// A function in a group of exports has a dotted name, such as admin.cleanUp.
+const grouped = name.includes(".") ? exportedFunctions(app).get(name) : undefined;
+if (!has(app) && !has(commonJS) && !grouped) stop(`the module ${modulePath} doesn't export ${name}`);
 
-const exported = has(app) ? app[name] : commonJS![name];
+const exported = has(app) ? app[name] : (grouped ?? commonJS![name]);
 const call = callable(exported);
 let server: Server;
 let what = "onCall";

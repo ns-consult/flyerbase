@@ -289,6 +289,46 @@ namespace, and `-builder-image`. Without `-registry`, source is refused with
 `BuildFailed`. The [templates](../templates/functions/README.md#deploy) list
 what each language's buildpack needs.
 
+## Deploy a whole codebase
+
+`kubectl apply` creates and changes `Function` resources, one by one, and never
+deletes one. For a codebase with many functions, keep their resources in files and let
+one command make the namespace match them:
+
+```sh
+flyerbase functions deploy -namespace fb-acme-prod -codebase shop -dry-run functions/
+flyerbase functions deploy -namespace fb-acme-prod -codebase shop functions/
+```
+
+```text
+place-order: changed
+send-mail: created
+thumbnails: unchanged
+clean-up: not in the files, left as it is (-prune deletes it)
+place-order: ready
+send-mail: ready
+thumbnails: ready
+```
+
+- The cluster checks every change first. If it would refuse one, none is made.
+- A function that is as its file says isn't touched, so it gets no new revision.
+- The command puts the label `flyerbase.dev/codebase` on each `Function`. It only
+  changes those with its own codebase's name, so several codebases can share a namespace
+  and none takes a function from another. `-take-over` changes such a function all the
+  same, for example one that `kubectl apply` made.
+- `-prune` deletes the codebase's functions that the files no longer have.
+- `-only place-order,sendMail` deploys just these, by the name of the `Function` or by
+  the one in a Firebase codebase.
+- Labels and annotations that others have put on a `Function` stay. The whole `spec` is
+  the file's.
+- It waits up to five minutes (`-wait`) until each function is ready in its new form, and
+  ends with an error that says why one isn't. The changes stay then: the revision before
+  goes on serving until the new one can.
+
+It uses your kubeconfig, and needs the rights to list, get, create, update and, for
+`-prune`, delete `functions.flyerbase.dev` in the namespace. The files of a Firebase
+codebase [come from its code](../migrate/firebase-bridge/README.md#deploy-a-whole-codebase).
+
 ## Request
 
 `POST /`, CloudEvents 1.0 over HTTP in binary mode:

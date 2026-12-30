@@ -654,10 +654,7 @@ func (t *translator) atom(e Expr, en *env, neg bool) (out string) {
 // query filters match stored documents, which have no such field.
 const resourceThere = `(action == Action::"list" || resource has __keys__)`
 
-const (
-	listing = `action == Action::"list"`
-	notList = `action != Action::"list"`
-)
+const notList = `action != Action::"list"`
 
 // whole is a boolean value with its guards, negated if neg. A value with
 // its own negated form (neg) carries its guards inside both forms.
@@ -2000,16 +1997,24 @@ func (t *translator) inValue(x, y *val) *val {
 		there := has(y.cedar, *x.str)
 		ks := t.keysValue(y)
 		if ks == nil {
-			return expr(there, tBool(), y.guards)
+			// A list sees only fields that fitted the schema. A key whose
+			// value is null or of another type is still a key, so a list
+			// proves the key is absent only when keys() can say so.
+			return boolPair(and(append(slices.Clone(y.guards), there)...),
+				and(append(slices.Clone(y.guards), "!("+there+")", notList)...))
 		}
 		// A field that is null or of another type than the rules expect is left
-		// out of the map, but it is one of its keys. A list plan can't tell it.
+		// out of the map, but it is one of its keys. keys() still has it. A list
+		// proves !(x in map) from keys(), so a missing typed field stays a key.
 		key := ks.cedar + ".contains(" + x.cedar + ")"
 		return boolPair(and(append(slices.Clone(y.guards), paren(there+" || "+paren(and(append(append([]string{notList}, ks.guards...), key)...))))...),
-			and(append(slices.Clone(y.guards), "!("+there+")", paren(listing+" || "+paren(and(append(slices.Clone(ks.guards), "!"+key)...))))...))
+			and(append(slices.Clone(y.guards), "!("+there+")", and(append(slices.Clone(ks.guards), "!"+key)...))...))
 	}
 	if x.k != kExpr {
 		fail("%s in a list", x.describe())
+	}
+	if y.t != nil && (y.t.Kind == "DynMap" || y.t.Kind == "Record") {
+		fail("in needs a list or a map, got %s", y.t)
 	}
 	if !unify(y.t, tSet(nil), t.infer) {
 		fail("in needs a list, got %s", y.t)
