@@ -302,7 +302,7 @@ if from_ci 18095 hosting release www live "$R3"; then fail "a credential for pre
 from_ci 18099 config publish ci-flags "$OUT/flags.json"
 [ "$(from_ci 18099 config history ci-flags | awk 'END{print $4}')" = www-previews ] || fail "a flag set published from CI: $(from_ci 18099 config history ci-flags)"
 if from_ci 18099 config publish web "$OUT/flags.json"; then fail "a credential for ci-* published web"; fi
-kubectl -n $NS get configmap flyerbase-auth -o jsonpath='{.data.auth-config\.json}' | "$OUT/flyerbase-cli" deployers - | grep 'www-previews .*hosting:www/ci-\*' || fail "flyerbase deployers"
+kubectl -n $NS get configmap demo-dev-auth -o jsonpath='{.data.auth-config\.json}' | "$OUT/flyerbase-cli" deployers - | grep 'www-previews .*hosting:www/ci-\*' || fail "flyerbase deployers"
 
 log "messaging"
 # Register the fake push service's subscription as this user's browser, send

@@ -785,7 +785,7 @@ it. Its claim `by` names the job's run.
 To see who can deploy, ask the config that the environment runs with:
 
 ```sh
-kubectl -n fb-acme-prod get configmap flyerbase-auth \
+kubectl -n fb-acme-prod get configmap acme-prod-auth \
   -o jsonpath='{.data.auth-config\.json}' | flyerbase deployers -
 ```
 

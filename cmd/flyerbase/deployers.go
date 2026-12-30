@@ -20,7 +20,7 @@ const deployersUsage = `usage: flyerbase deployers [-json] <file|->
 List the credentials with which CI jobs may deploy to an environment, and what each
 may do. The file is the Auth API's config. What an environment runs with:
 
-  kubectl -n fb-acme-prod get configmap flyerbase-auth \
+  kubectl -n fb-acme-prod get configmap acme-prod-auth \
     -o jsonpath='{.data.auth-config\.json}' | flyerbase deployers -
 
 To take one away, delete its entry from auth.config in the chart's values and apply
