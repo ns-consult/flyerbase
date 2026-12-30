@@ -105,6 +105,14 @@ func (s *Service) signIn(ctx context.Context, idpToken, provider string) (*Token
 	}
 	link := ProviderLink{Issuer: up.Issuer, Subject: c.Subject}
 	u, err := s.Dir.ByProvider(ctx, link)
+	if errors.Is(err, ErrNotFound) && !up.PreserveSubject {
+		// A server may have made them already, for whoever has this address.
+		if waiting, werr := s.byAddress(ctx, c); werr != nil {
+			return nil, werr
+		} else if waiting != nil {
+			u, err = s.join(ctx, waiting, link, c)
+		}
+	}
 	switch {
 	case errors.Is(err, ErrNotFound) && up.PreserveSubject:
 		if u, err = s.createPreserved(ctx, c, link); err != nil {
