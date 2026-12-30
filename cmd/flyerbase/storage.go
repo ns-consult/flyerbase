@@ -68,7 +68,7 @@ flags of import:
   -s3-endpoint URL -s3-bucket B -s3-region R
   -rules URL      check each object against the rules engine (default: no check)
   -no-event       register without events, for buckets whose triggers must not run
-  -dry-run        report what would be registered and change nothing
+  -dry-run        report what would be registered or fail, and change nothing
   -start-after N  resume after the object name N (the last line of a stopped run)
   -json           one JSON line per object, then the report`
 
