@@ -151,6 +151,9 @@ until they sign in again.
 `emailVerified` is false when the provider didn't say that the address is verified. Before
 these facts were in the token it was true for everybody who isn't anonymous.
 
+A new address or name at the provider is in the tokens from the next sign-in on
+([where they come from](#identity-events)).
+
 A token stays small: a name over 256 bytes or an address over 320 is left out. Everything
 else, such as the other providers of the account, is only in the user record
 (`accounts:lookup`).
@@ -636,10 +639,13 @@ log is the record: a user is the data of the latest event on its subject.
 
 `email`, `emailVerified` and `displayName` come from the identity provider's token
 (`email`, `email_verified`, `name`) at a sign-in or a link, or from an
-[import](#importing-users). An address and a name that are there stay.
-`emailVerified` becomes true once a provider confirms that same address, and a later
-token doesn't take it back. A user from before this was kept gets it at their next
-sign-in.
+[import](#importing-users). When the address or the name has changed at the provider, the
+next sign-in with that account changes it here too, and `emailVerified` is what the
+provider says of the new address. `emailFrom` and `displayNameFrom` name the account that
+each came from. Another account of the same person doesn't change them, and what an import
+brought stays until a provider has said the same once. `emailVerified` becomes true once a
+provider confirms the address that is there, and a later token doesn't take that back. A
+user from before this was kept gets it at their next sign-in.
 
 | Subject | Events |
 |---|---|
@@ -1007,6 +1013,61 @@ kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json
   time once nobody signs in through Firebase any more, or set these passwords anew.
 - The file has names and addresses in it, and perhaps password hashes. Delete it
   afterwards.
+
+### Exporting users, and restoring them
+
+`flyerbase users export` writes every user to a file, and `flyerbase users import`
+brings them back, also into an empty environment:
+
+```sh
+flyerbase users export users-2026-12-30.jsonl -project acme -env prod
+flyerbase users import users-2026-12-30.jsonl -project acme -env prod -dry-run
+flyerbase users import users-2026-12-30.jsonl -project acme -env prod
+```
+
+With the archive on, the accounts are already in its
+[copies of the streams](archive.md#everything-else-in-nats), and
+[restoring those](operations.md#all-nats-volumes-lost) is the way back after a loss of
+NATS. The export is a second copy that needs neither the bucket nor JetStream to be
+read, and that can go into another environment.
+
+- **What is in it.** A line of JSON for each user with their whole record: uid, address,
+  whether it is verified, name, provider links, roles, custom claims, whether they are
+  blocked, when they were made and when they were last signed out everywhere. Anonymous
+  users are there too. Whoever was deleted isn't. Passwords aren't: the identity provider
+  has them. Neither are the devices where people's agents are signed in, nor ways to sign
+  in that were [taken off](#email-links) an account.
+- **While people sign in.** The export reads the newest event about each user and blocks
+  nobody. Somebody who changes meanwhile has a second line, and the last one counts.
+- **A whole file or none.** The file appears when it is complete, and only its owner can
+  read it. `-` writes to the standard output. Its last line says how many there are, and
+  the import refuses a file without it or with a line missing.
+- **Into an environment with users**, the import does what it does with a
+  [Firebase export](#importing-users): the file wins, `-keep-access` leaves blocks, roles and
+  claims as they are, and somebody who was deleted there doesn't come back. A user who
+  was signed out everywhere stays so.
+
+To run it on a schedule, use whatever runs your other backups, from where NATS can be
+reached. The command ends with an error if anything is missing. The file has addresses
+in it, so encrypt it, and keep it for
+[less than 30 days](erasure.md#after-restoring-a-backup).
+
+**Restoring, in this order:**
+
+1. Restore the identity provider's own backup, for Keycloak
+   [as here](operations.md#the-identity-providers-database-lost). A user is found by the
+   provider's id for them, so without it people come back as somebody new. Take
+   both backups close together: whoever signed up between them is only in one, and becomes
+   a new user.
+2. Start the Auth API once, so that it makes the stream. Keep people out until the
+   import is done, for example with the edge's route off. Whoever signs in before it
+   gets a new uid, and is then a conflict in the import.
+3. Run the import, first with `-dry-run`.
+4. Erase again whoever was erased since the export
+   ([erasure](erasure.md#after-restoring-a-backup)): the file still has them. If the
+   requests were lost with NATS too, take the list from your own records.
+5. People whose sessions the old signing keys made go on with them if the Auth API has the
+   same keys. Otherwise they sign in again, with the same uid.
 
 ## Function revisions
 

@@ -727,6 +727,11 @@ func (in *FunctionSpec) DeepCopyInto(out *FunctionSpec) {
 		*out = new(FunctionResources)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.Timeout != nil {
+		in, out := &in.Timeout, &out.Timeout
+		*out = new(v1.Duration)
+		**out = **in
+	}
 	in.Scaling.DeepCopyInto(&out.Scaling)
 	if in.Trigger != nil {
 		in, out := &in.Trigger, &out.Trigger

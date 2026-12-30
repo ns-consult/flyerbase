@@ -82,6 +82,37 @@ func (w *deskWorld) rejectTool(srv *mcp.Server) {
 	})
 }
 
+// take-back sends the agent's own no, by the hand-in's id however it was printed.
+func TestDeskTakeBack(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	const again = "Taken back. Task t1 goes back to the agents. To make the mended change yourself, take it with flyerbase desk next -problem P -task t1.\n"
+	for _, handin := range []string{"t1-7", "handins/t1-7", "board:t1-7"} {
+		if out := w.must("take-back", "-handin", handin, "-why", " its docs\nare wrong "); out != again {
+			t.Fatalf("take-back of %s says %q", handin, out)
+		}
+		if c := w.lastCall(); c.tool != desk.ToolTakeBack || c.in != (desk.TakeBackIn{Handin: "t1-7", Reason: "its docs\nare wrong"}) {
+			t.Fatalf("call %+v", c)
+		}
+	}
+	if out := w.must("take-back", "-handin", "t1-8", "-why", "no"); out != again+"The desk doesn't close pull requests, so close this one: https://github.com/acme/app/pull/8\n" {
+		t.Fatalf("with a pull request it says %q", out)
+	}
+	var got desk.TurnedDown
+	if err := json.Unmarshal([]byte(w.must("take-back", "-handin", "t1-7", "-why", "no", "-json")), &got); err != nil || got.Handin != "t1-7" || !got.TakenBack {
+		t.Fatalf("as JSON %+v, %v", got, err)
+	}
+	n := w.count(desk.ToolTakeBack)
+	for want, args := range map[string][]string{"-handin is required": {"-why", "no"}, "say what is wrong with it, with -why": {"-handin", "t1-7", "-why", " "}} {
+		if _, _, err := w.run(append([]string{"take-back"}, args...)...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("take-back %q: %v, want %q", args, err, want)
+		}
+	}
+	if w.count(desk.ToolTakeBack) != n {
+		t.Error("the desk was asked all the same")
+	}
+}
+
 // reject shows a person the hand-in that waits for their merge, asks, and
 // turns it down as them, with what is wrong with it.
 func TestDeskReject(t *testing.T) {

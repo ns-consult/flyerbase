@@ -195,6 +195,41 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
     assert.equal(behind, 98);
   });
 
+  test("transactions one after the other never lose to each other", async () => {
+    const ref = alice.doc("posts/tf3");
+    await ref.create(post("alice", { title: "0" }));
+    const asked: string[] = [];
+    let behind = 0;
+    const db = new Flyerbase({
+      url: emu.url,
+      token: () => token("alice"),
+      fetch: (input, init) => {
+        const u = String(input instanceof Request ? input.url : input);
+        if (u.includes("/posts/tf3")) {
+          asked.push(new URL(u).searchParams.get("consistency") ?? "");
+          if (behind-- > 0) return Promise.resolve(new Response(JSON.stringify({ error: "projection has not caught up" }), { status: 503 }));
+        }
+        return fetch(input, init);
+      },
+    });
+    let runs = 0;
+    const add = () =>
+      db.runTransaction(async (tx) => {
+        runs++;
+        const n = Number((await tx.get(db.doc("posts/tf3"))).get("title")) + 1;
+        tx.update(db.doc("posts/tf3"), { title: `${n}` });
+        return n;
+      });
+    let last = 0;
+    for (let i = 0; i < 20; i++) last = await add();
+    assert.deepEqual([runs, last], [20, 20]);
+    // A first read that isn't answered in time costs an attempt.
+    behind = 2;
+    assert.equal(await add(), 21);
+    assert.equal(runs, 23);
+    assert.deepEqual([...new Set(asked)], ["strong"]);
+  });
+
   test("a read-only transaction checks its reads against the log", async () => {
     const a = alice.doc("posts/c1");
     const w = await a.create(post("alice", { title: "1" }));

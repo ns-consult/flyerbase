@@ -7,6 +7,7 @@ The Firebase SDKs, unchanged, against the Firestore-compatible endpoint
 | Suite | SDK | Protocol |
 |---|---|---|
 | `admin.test.mjs` | `firebase-admin` | gRPC |
+| `contention.test.mjs` | `firebase-admin`, many transactions on one document | gRPC |
 | `list-rules.test.mjs` | `firebase/firestore`, under an imported ruleset | gRPC |
 | `server.test.mjs` | `firebase-admin`, without emulator mode | gRPC |
 | `client.test.mjs` | `firebase/firestore` in Node | gRPC |

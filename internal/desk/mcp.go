@@ -144,6 +144,7 @@ const (
 	ToolHistory   = "desk_history"
 	ToolConfirm   = "desk_confirm"
 	ToolReject    = "desk_reject"
+	ToolTakeBack  = "desk_take_back"
 	ToolApprove   = "desk_approve"
 	ToolStatus    = "desk_status"
 	ToolChanges   = "desk_changes"
@@ -268,6 +269,12 @@ type RejectIn struct {
 	Problem string `json:"problem"`
 	Handin  string `json:"handin" jsonschema:"the hand-in's id, from desk_status"`
 	Reason  string `json:"reason" jsonschema:"what is wrong with it, in up to 1000 characters; whoever takes the task next reads it"`
+}
+
+// TakeBackIn is whoever made a hand-in that passed taking it back.
+type TakeBackIn struct {
+	Handin string `json:"handin" jsonschema:"your hand-in's id, as desk_handin gave it"`
+	Reason string `json:"reason" jsonschema:"what is wrong with it, in up to 1000 characters; whoever takes the task next reads it"`
 }
 
 // ApproveIn is the yes of a problem's owner to a release with some of what passed,
@@ -703,6 +710,16 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				question, err = s.Desk.ReleaseInParts(ctx, c, in.Task, in.Note, in.Parts, in.Tokens)
 			}
 			return nil, ReleaseOut{Released: err == nil, Question: question}, err
+		})
+	addTool(s, srv, &mcp.Tool{Name: ToolTakeBack,
+		Description: "Take back a change of yours that has passed the checker, when you find a fault in it that its tests don't show, such as a check of the repository that it fails. Say what is wrong with it. It doesn't go on the problem's branch, or comes off it, and its task goes back on the desk, where you can take it again with desk_next and hand in the mended change. Only for whoever handed it in, and until its work is on the main branch. It stays one of the tries that the task has, and can't be undone."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in TakeBackIn) (*mcp.CallToolResult, TurnedDown, error) {
+			c, _, err := s.worker(ctx, req)
+			if err != nil {
+				return nil, TurnedDown{}, err
+			}
+			out, err := s.Desk.TakeBack(ctx, s.as(req), c, in.Handin, in.Reason)
+			return nil, out, err
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolLocks, Annotations: ro,
 		Description: "List a problem's lock queue: each open task whose newest spec waits for a person to lock it, with the checker's card on it. ready cards can be confirmed together, read-first ones after opening each test file, blocked ones need a new spec, unless wrong fixes that got past the tests are all that blocks them: acceptable lists those, and a person can lock by accepting each. Unchecked ones wait for a lock assistant's attack while attacks is left out, unless closes says that nobody attacks them, and then for the checker: checking says what it is on right now, and which run of how many. Where lockAfterAttacks is set, the problem's rules lock specs by themselves, after that many attacks at the latest, or with closeGaps the version that follows the last of them, and rules says what they make of a card: lock, attack-again or rewrite, or is left out while somebody works on the task. yourLocks counts the specs your person has locked here, and those of them that let a wrong hand-in through."},

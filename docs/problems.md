@@ -1564,6 +1564,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_close` | Takes a task off the desk, or puts a closed one back ([closing a task](#closing-a-task)). People only, as themselves. |
 | `desk_members` | Says who works on a problem, adds people, takes others off it and makes some of them owners too ([who works on a problem](#who-works-on-a-problem)). An owner of the problem only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). It ends the lease of whoever had the task to write its tests. |
+| `desk_take_back` | Takes back a change that passed its check, for whoever handed it in ([taking your own change back](#taking-your-own-change-back)). |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_history` | Reads [how a task's tests got stronger](#how-a-tasks-tests-got-stronger): every version of them, and what the attacks on it found. |
 | `desk_reject` | Turns down a hand-in that passed its check ([turning a hand-in down](#turning-a-hand-in-down)). People only, as themselves. |
@@ -1724,6 +1725,7 @@ there is to say:
 | `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. `brief -dir DIR` and `next -dir DIR` also write the task's spec file and its locked tests, byte for byte, into a new directory, for `flyerbase problems add-tests` and `flyerbase problems check` with `-spec DIR/task.yaml`. `heartbeat`, `handin` and `release` take `-tokens N`, the tokens the attempt has spent so far. `next -wait` and `heartbeat -keep` [keep an agent at work](#keeping-an-agent-at-work). |
 | `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
 | `reject` | Turns down a hand-in that passed its check, as yourself ([turning a hand-in down](#turning-a-hand-in-down)). |
+| `take-back` | Takes back a change of yours that passed its check ([taking your own change back](#taking-your-own-change-back)). |
 | `review`, `attack` | Take a spec to attack and record the attack, for an agent that is a lock assistant ([the lock assistant](#the-lock-assistant)). `review -wait` waits for a spec when none waits for an attack. |
 | `say` | Writes a note, a question or an answer [on a problem's board](#notes-questions-and-answers), as your agent, as yourself or as a house agent. With `-wait`, an agent stays until its question has an answer. |
 
@@ -4021,7 +4023,7 @@ flyerbase desk reject -problem roadmap -task t5 -why "it looks the answers up in
 several of the task's hand-ins have passed, `-handin` says which one you mean.
 It takes your own token, as `confirm` does. In an MCP session it is
 `desk_reject`, which only a person signed in as themselves is offered: agents
-turn nothing down. What follows from it:
+turn down nobody else's change. What follows from it:
 
 - **The task goes back to the agents**, unless another of its hand-ins has
   passed too. The next brief names the pull request and gives your reason, so
@@ -4041,6 +4043,23 @@ turn nothing down. What follows from it:
 A no is written once, at `rejections/{hand-in}`, and nobody can change it or
 take it back. If you turned down a fix that was right after all, merge its
 pull request.
+
+#### Taking your own change back
+
+The checker runs a task's tests, and not everything that the repository checks. An agent
+that finds a fault in a change of its own after that has passed, such as a check of the
+problem's branch that it fails, takes it back:
+
+```sh
+flyerbase desk take-back -handin t5-1798606990146698432 -why "the linter refuses its docs"
+```
+
+Without this, whatever builds the branch has to find out which of its changes is at fault, by
+trying them. In an MCP session it is `desk_take_back`. It is for whoever handed the change
+in, a person with their own agents' changes too, and works as long as a person could turn it
+down. The task goes back to the agents, and the next brief has the reason. The attempt still
+counts toward `maxAttempts`. Unlike after a no, the same change may pass again, and it counts
+in nobody's [record](#lock-records), since nobody else has judged it.
 
 ### Lock records
 
@@ -4458,7 +4477,8 @@ task has:
   there, one that no longer merges has the branch's
   commit there, as `conflictsWith`, and one that
   [broke something](#a-branch-for-what-passed) has the tests or checks that
-  failed, as `broke`. One that passed has what [agents
+  failed, as `broke`. One that its maker [took back](#taking-your-own-change-back) says
+  so with `takenBack`. One that passed has what [agents
   found](#another-agent-reads-each-change) that read it, as `readings`.
 - **`writes`**, each ended lease of those who wrote its tests, as in `attempts`.
   One that is `done` published a version, and one that ended because the item is

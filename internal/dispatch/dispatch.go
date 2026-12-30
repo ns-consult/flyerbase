@@ -548,7 +548,7 @@ func (w *worker) attempt(ctx context.Context, ev *event.Event, raw []byte, md *j
 	span.SetAttributes(attribute.String("flyerbase.target", target))
 	start := time.Now()
 	res, status, retryAfter, _ = w.deliver(sctx, u, raw, md, false)
-	span.SetAttributes(attribute.Int("http.response.status_code", status), attribute.String("flyerbase.outcome", res.String()))
+	span.SetAttributes(attribute.Int("http.response.status_code", max(status, 0)), attribute.Bool("flyerbase.timed_out", status == statusTimedOut), attribute.String("flyerbase.outcome", res.String()))
 	if res != delivered {
 		span.SetStatus(codes.Error, res.String())
 	}
@@ -579,6 +579,9 @@ func (w *worker) deliver(ctx context.Context, url string, raw []byte, md *jetstr
 	resp, err := w.client.Do(req)
 	if err != nil {
 		w.log.Warn("deliver", "err", err, "attempt", md.NumDelivered)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return retry, statusTimedOut, 0, nil
+		}
 		return retry, 0, 0, nil
 	}
 	var answer []byte
@@ -649,7 +652,7 @@ func (w *worker) deadLetter(ctx context.Context, m jetstream.Msg, raw []byte, md
 		out.Data = raw // as the function got it: a schedule's firing has its id
 		out.Header.Set(headerTrigger, w.t.base())
 		out.Header.Set(headerReason, reason)
-		out.Header.Set(headerStatus, strconv.Itoa(status))
+		w.t.setStatus(out.Header, status)
 		out.Header.Set(headerAttempts, strconv.FormatUint(md.NumDelivered, 10))
 		out.Header.Set(headerSourceStream, md.Stream)
 		out.Header.Set(headerSourceSequence, strconv.FormatUint(md.Sequence.Stream, 10))

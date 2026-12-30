@@ -28,7 +28,9 @@ if [ "$(docker exec "$name" id -u)" != 65532 ]; then
   echo "FAIL: the executor doesn't run as uid 65532" >&2
   exit 1
 fi
-FLYERBASE_CHECK_EXEC_URL=http://127.0.0.1:18889 go test -count=1 -run '^TestCheckerImage' -v ./internal/checker
+# The Node check runs all of the Firebase bridge's tests three times, which takes a slow
+# runner more than the ten minutes that go test gives by itself.
+FLYERBASE_CHECK_EXEC_URL=http://127.0.0.1:18889 go test -count=1 -timeout 20m -run '^TestCheckerImage' -v ./internal/checker
 # Go's library alone makes about 400 of them, and the modules many more.
 compiled=$(docker exec "$name" find /work/.cache/go-build -type f -name '*-d' | wc -l)
 linked=$(docker exec "$name" find /work/.cache/go-build -type l | wc -l)

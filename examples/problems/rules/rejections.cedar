@@ -41,7 +41,7 @@ permit (
 )
 when {
   resource has by && resource.by == principal && !(resource has commit) &&
-  !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) &&
+  !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) && !(resource has takenBack) &&
   (resource.problem.owner == principal || (resource.problem has owners && resource.problem.owners.contains(principal)) ||
    resource.problem.lockers.contains(principal)) &&
   resource.handin.problem == resource.problem &&
@@ -65,7 +65,7 @@ permit (
 when {
   principal.roles.contains("checker") &&
   resource has commit && resource.commit != "" && !(resource has by) &&
-  !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) &&
+  !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) && !(resource has takenBack) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&
@@ -87,7 +87,7 @@ permit (
 when {
   principal.roles.contains("checker") &&
   resource has conflictsWith && resource.conflictsWith != "" &&
-  !(resource has by) && !(resource has commit) && !(resource has broke) && !(resource has opinion) &&
+  !(resource has by) && !(resource has commit) && !(resource has broke) && !(resource has opinion) && !(resource has takenBack) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&
@@ -108,7 +108,7 @@ permit (
 when {
   principal.roles.contains("checker") &&
   resource has broke && !(resource has by) && !(resource has commit) && !(resource has conflictsWith) &&
-  !(resource has opinion) && resource.problem has branch &&
+  !(resource has opinion) && !(resource has takenBack) && resource.problem has branch &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&
@@ -129,7 +129,7 @@ permit (
 when {
   principal.roles.contains("desk") && resource.problem has lockAfterAttacks &&
   resource has opinion && resource.opinion.agrees && resource.opinion.handin == resource.handin &&
-  !(resource has by) && !(resource has commit) && !(resource has conflictsWith) && !(resource has broke) &&
+  !(resource has by) && !(resource has commit) && !(resource has conflictsWith) && !(resource has broke) && !(resource has takenBack) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&
@@ -139,15 +139,59 @@ when {
   resource.reason != ""
 };
 
-// Like a lock, turning a hand-in down is a person's act, or that of the
-// problem's own rules, never an agent's, not even one acting for a locker.
+// Whoever made a change takes it back when they find a fault in it that its tests
+// don't show, for as long as a person could turn it down. It names nobody: the
+// hand-in says whose it is. An agent takes back only its own, and what it does for a
+// person needs that person's right as well.
+@id("rejection-create-taken-back")
+permit (
+  principal is User,
+  action == Action::"create",
+  resource is Rejection
+)
+when {
+  resource.handin has author && resource.handin.author == principal &&
+  resource has takenBack && resource.takenBack &&
+  !(resource has by) && !(resource has commit) && !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) &&
+  resource.handin.problem == resource.problem &&
+  resource.handin.task == resource.task &&
+  resource.handin.specHash == resource.specHash &&
+  resource.handin has verified && resource.handin.verified &&
+  (resource.task.status == "open" ||
+   (resource.task.status == "done" && resource.problem has branch && !(resource.task has released))) &&
+  resource.reason != ""
+};
+
+@id("rejection-create-taken-back-agent")
+permit (
+  principal is Agent,
+  action == Action::"create",
+  resource is Rejection
+)
+when {
+  principal.scopes.containsAny(["problems:handin", "desk"]) &&
+  resource.handin has agent && resource.handin.agent == principal &&
+  (principal has onBehalfOf || resource.problem.houseAgents.contains(principal)) &&
+  resource has takenBack && resource.takenBack &&
+  !(resource has by) && !(resource has commit) && !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) &&
+  resource.handin.problem == resource.problem &&
+  resource.handin.task == resource.task &&
+  resource.handin.specHash == resource.specHash &&
+  resource.handin has verified && resource.handin.verified &&
+  (resource.task.status == "open" ||
+   (resource.task.status == "done" && resource.problem has branch && !(resource.task has released))) &&
+  resource.reason != ""
+};
+
+// Like a lock, turning down a hand-in that somebody else made is a person's act, or that
+// of the problem's own rules, never an agent's, not even one acting for a locker.
 @id("rejection-no-agents")
 forbid (
   principal,
   action == Action::"create",
   resource is Rejection
 )
-unless { principal is User || principal is Workload };
+unless { principal is User || principal is Workload || (resource has takenBack && resource.takenBack) };
 
 // It stays as the record of what a review found.
 @id("rejection-immutable")

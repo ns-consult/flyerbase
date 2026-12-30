@@ -9,8 +9,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
 // Issue severities.
@@ -81,9 +79,6 @@ entity Collection;
 		extra := []string{`"__keys__"?: Set<String>`}
 		for name, ct := range countTypes(et.sizes, et.distinct).Fields {
 			extra = append(extra, cedarString(name)+"?: "+ct.cedarType("  "))
-		}
-		if slices.ContainsFunc(t.looked, func(l *lookup) bool { return l.Type == et }) {
-			extra = append(extra, cedarString(rules.FittedAttr)+"?: Bool")
 		}
 		sort.Strings(extra)
 		fmt.Fprintf(&b, "\n// /%s\n", et.Tmpl)
@@ -207,10 +202,6 @@ type TypeInfo struct {
 	// Values are the texts the enforcement point works out for the rules
 	// of this type, by name.
 	Values []string `json:"values,omitempty"`
-	// Texts are the paths of the fields that the rules compare with a text. A
-	// time, bytes or a reference there isn't equal to the text that JSON has
-	// for it.
-	Texts [][]string `json:"texts,omitempty"`
 }
 
 // ValueInfo is a value that the rules need and Cedar cannot compute, so the
@@ -220,10 +211,7 @@ type TypeInfo struct {
 // blanks at its ends; kind "trimSize" is the UTF-16 length of that trimmed
 // text; kind "match" is whether Parts[0] (trimmed first when Trim is set)
 // matches the whole of Pat; kinds "calc", "date" and "duration" are the number,
-// time and duration that Calc works out; kind "equal" is whether the two Sides
-// are equal in Firestore, whatever they are, and kind "kind" is whether the one
-// in Sides is a "list", a "map" or "other"; kinds "text", "flag" and "number"
-// are the one in Sides if it is that. A part that is missing or not a text
+// time and duration that Calc works out. A part that is missing or not a text
 // leaves the value out, so rules that read it fail closed.
 type ValueInfo struct {
 	Name  string       `json:"name"`
@@ -234,14 +222,13 @@ type ValueInfo struct {
 	Calc  []CalcStep   `json:"calc,omitempty"`
 	Pat   string       `json:"pat,omitempty"`
 	Trim  bool         `json:"trim,omitempty"`
-	Sides []Operand    `json:"sides,omitempty"`
 }
 
 func (v *ValueInfo) cedarType() string {
 	switch v.Kind {
-	case "calc", "number":
+	case "calc":
 		return numberType
-	case "match", "equal", "flag":
+	case "match":
 		return "Bool"
 	case "trimSize":
 		return "Long"
@@ -354,9 +341,6 @@ func (t *translator) manifest() *Manifest {
 			ti.Values = append(ti.Values, n)
 		}
 		sort.Strings(ti.Values)
-		for _, at := range slices.Sorted(maps.Keys(et.texts)) {
-			ti.Texts = append(ti.Texts, et.texts[at])
-		}
 		m.Types = append(m.Types, ti)
 	}
 	for p := range t.matches {

@@ -177,7 +177,7 @@ func (w *worker) handleResend(ctx context.Context, m jetstream.Msg) {
 		w.log.Warn("resent event failed again", "reason", reason, "status", status, "failure", failureID(failure.Sequence, failure.Time), "attempts", md.NumDelivered)
 		out := nats.NewMsg(outcomeSubject)
 		out.Header.Set(headerReason, reason)
-		out.Header.Set(headerStatus, strconv.Itoa(status))
+		w.t.setStatus(out.Header, status)
 		out.Header.Set(headerAttempts, strconv.FormatUint(md.NumDelivered, 10))
 		out.Header.Set(headerRequest, strconv.FormatUint(md.Sequence.Stream, 10))
 		if _, err := w.d.JS.PublishMsg(ctx, out); err != nil {
