@@ -2372,7 +2372,7 @@ func (t *translator) existsVal(l *lookup, guards []string) *val {
 	if l.After {
 		ready, found := t.existsAfterParts(l)
 		v := expr(paren(and(ready, found)), tBool(), guards)
-		v.neg = and(ready, "!("+found+")")
+		v.neg = and(append([]string{ready, "!(" + found + ")"}, uidGuards(guards)...)...)
 		return v
 	}
 	ready, found := t.existsParts(l)
@@ -2382,14 +2382,20 @@ func (t *translator) existsVal(l *lookup, guards []string) *val {
 	// guards stay out: a missing one already leaves the lookup out, and
 	// naming the claim would pin its type and refuse a number that
 	// Firestore writes as a name.
+	v.neg = and(append([]string{ready, "!(" + found + ")"}, uidGuards(guards)...)...)
+	return v
+}
+
+// uidGuards are the path guards that say the caller is a signed-in user.
+// A guest's request.auth.uid is an error, so !exists() of it is a no.
+func uidGuards(guards []string) []string {
 	var who []string
 	for _, g := range guards {
 		if g == "principal is User" || g == "principal has uid" {
 			who = append(who, g)
 		}
 	}
-	v.neg = and(append([]string{ready, "!(" + found + ")"}, who...)...)
-	return v
+	return who
 }
 
 var durUnits = map[string]string{"w": "", "d": "d", "h": "h", "m": "m", "s": "s", "ms": "ms"}
