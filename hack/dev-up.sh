@@ -3,6 +3,7 @@
 # (with Kourier) and Eventing, NATS with JetStream, the CloudNativePG operator,
 # and gVisor with Agent Sandbox for agents' code sandboxes.
 # Safe to re-run: every step is an apply or an upgrade.
+# WITHOUT names parts to leave out, such as WITHOUT="knative seaweedfs gvisor".
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -274,6 +275,10 @@ install_agent_sandbox() {
 side_by_side() {
   local out="$DEV/dev-up" pids=() failed="" i=0 step
   rm -rf "$out" && mkdir -p "$out"
+  for step; do
+    shift
+    if wanted "${step#install_}"; then set -- "$@" "$step"; fi
+  done
   trap 'kill 0' INT # a shell's background steps don't hear a Ctrl-C
   for step; do
     ("$step") >"$out/$step" 2>&1 &
@@ -288,10 +293,12 @@ side_by_side() {
   [ -z "$failed" ] || die "this didn't work:$failed"
 }
 
+wanted() { [[ " ${WITHOUT:-} " != *" $1 "* ]]; }
+
 install_tools
 create_cluster
-install_registry
-install_gvisor # restarts containerd, so before anything runs
+if wanted registry; then install_registry; fi
+if wanted gvisor; then install_gvisor; fi # restarts containerd, so before anything runs
 log "cert-manager, Knative, NATS, CloudNativePG, SeaweedFS, Envoy Gateway and Agent Sandbox, side by side"
 side_by_side install_cert_manager install_knative install_nats install_cnpg install_seaweedfs \
   install_envoy_gateway install_agent_sandbox
