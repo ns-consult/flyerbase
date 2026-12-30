@@ -4,7 +4,8 @@
 // subscription at start, serves it at GET /subscription, takes pushes at
 // POST /push the way a push service does (VAPID header, aes128gcm body),
 // decrypts each with the subscription's keys and lists the payloads at
-// GET /messages.
+// GET /messages. It also takes Alertmanager's webhook at POST /alerts, and
+// lists what came at GET /alerts.
 package main
 
 import (
@@ -79,6 +80,24 @@ func main() {
 		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(got)
+	})
+	alerts := []json.RawMessage{}
+	mux.HandleFunc("POST /alerts", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil || !json.Valid(body) {
+			http.Error(w, "want JSON", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		alerts = append(alerts, body)
+		mu.Unlock()
+		log.Printf("alerts: %s", body)
+	})
+	mux.HandleFunc("GET /alerts", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(alerts)
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}

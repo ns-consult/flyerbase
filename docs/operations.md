@@ -276,7 +276,8 @@ already, delete the replica's pod and its volume, and the operator makes a new o
 minutes. Its log says why: a full volume, too little memory, or a WAL that it can't
 replay. With another instance, the operator fails over. With only this one, go to
 [Postgres lost](#postgres-lost). A database whose pod can't start at all has no
-metrics: then `FlyerbaseServiceErrors` and `FlyerbaseProjectionStuck` tell of it.
+metrics: then `FlyerbasePodNotStarting`, `FlyerbaseServiceErrors` and
+`FlyerbaseProjectionStuck` tell of it.
 
 ## Restore Postgres from a backup
 
@@ -452,6 +453,24 @@ access to the bucket; Postgres then sends what it has kept.
 minutes. `kubectl -n {namespace} describe pod {pod}` shows if its probes fail too. If
 they do, the pod hangs, and Kubernetes starts it again; save its log first. If they
 don't, Prometheus isn't let in: look at the environment's network policies.
+
+## A pod crashes or doesn't start
+
+These alerts need kube-state-metrics ([observability](observability.md#pods-that-crash)).
+The name of a function's pod starts with the name of the function.
+
+**`FlyerbaseContainerCrashLoop`.** `kubectl -n {namespace} logs {pod} -c {container}
+--previous` has its last words. If it started with a deploy, go back:
+[a failed upgrade](#a-failed-upgrade), or the last good image of the `Function`. Events
+for a function wait and are tried again meanwhile, up to its `maxDeliver`.
+
+**`FlyerbaseContainerOutOfMemory`.** Give it more memory: `resources` in the environment's
+values, or of the `Function`. If it needs more each day, it is a leak. For Postgres, look for a query
+that sorts a lot before you give it more.
+
+**`FlyerbasePodNotStarting`.** `kubectl -n {namespace} describe pod {pod}` ends with the
+reason: no node has room (`Insufficient cpu`), its volume can't be attached, or its image
+can't be pulled.
 
 ## Events or tasks don't get to their function
 

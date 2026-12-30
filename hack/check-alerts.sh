@@ -1,18 +1,38 @@
 #!/usr/bin/env bash
 # Checks Prometheus' configuration and alerting rules, and runs the rules'
-# tests (deploy/observability/prometheus). Uses promtool if it is installed,
-# and otherwise the one in the image that the deployment names.
+# tests (deploy/observability/prometheus), and the configuration of Alertmanager,
+# the queries of the dashboard and those of the objectives in the docs. Uses
+# promtool and amtool if they are installed, and otherwise those in the images
+# that the deployments name.
 set -euo pipefail
 cd "$(dirname "$0")/../deploy/observability/prometheus"
 promtool=(promtool)
 if ! command -v promtool >/dev/null; then
   image=$(sed -n 's/^ *image: *\(quay.io\/prometheus\/prometheus:.*\)$/\1/p' prometheus.yaml)
-  promtool=(docker run --rm -v "$PWD:/etc/prometheus:ro" -w /etc/prometheus --entrypoint promtool "$image")
+  promtool=(docker run --rm -i -v "$PWD:/etc/prometheus:ro" -w /etc/prometheus --entrypoint promtool "$image")
+fi
+amtool=(amtool)
+if ! command -v amtool >/dev/null; then
+  image=$(sed -n 's/^ *image: *\(quay.io\/prometheus\/alertmanager:.*\)$/\1/p' ../alertmanager/alertmanager.yaml)
+  amtool=(docker run --rm -v "$PWD/..:/observability:ro" -w /observability/alertmanager --entrypoint amtool "$image")
 fi
 # Not the files the configuration names: they are only there in the pod.
 "${promtool[@]}" check config --syntax-only prometheus.yml
 "${promtool[@]}" check rules alerts.yml
 "${promtool[@]}" test rules alerts_test.yml alerts_services_test.yml
+
+(cd ../alertmanager && "${amtool[@]}" check-config alertmanager.yml ../alertmanager-slack/alertmanager.yml)
+# Both send the same alerts at the same times.
+same() { sed -n '/^route:/,$p' "$1" | sed '/^receivers:/,/^# What follows/d; s/receiver: .*/receiver:/'; }
+diff <(same ../alertmanager/alertmanager.yml) <(same ../alertmanager-slack/alertmanager.yml)
+
+# A query with a mistake in it is an error of a rule too. Grafana fills in its variables.
+queries() {
+  jq -r '.panels[].targets[].expr | gsub("\\$__rate_interval"; "5m") | gsub("\\$namespace"; "fb-.+")' ../dashboards/flyerbase.json
+  awk '/^```promql/ {on = 1; q = ""; next} /^```/ {if (on) print q; on = 0} on {q = q " " $0}' ../../../docs/observability.md
+}
+queries | jq -R . | jq -s '{groups: [{name: "queries", rules: [to_entries[] | {record: "query:\(.key)", expr: .value}]}]}' |
+  "${promtool[@]}" check rules
 
 # Each alert has a runbook that exists and names it, and is in the docs' table.
 docs=../../../docs

@@ -1,0 +1,32 @@
+# Where alerts go (docs/observability.md#sending-alerts): a POST to the address in
+# the Secret alert-receiver, key url. Most paging services and chats take one.
+route:
+  receiver: webhook
+  # One message for all that is wrong with an environment.
+  group_by: [namespace]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h
+  routes:
+    - matchers: ['severity = "critical"']
+      receiver: webhook
+      group_wait: 10s
+      repeat_interval: 2h
+
+receivers:
+  - name: webhook
+    webhook_configs:
+      - url_file: /etc/alert-receiver/url
+        send_resolved: true
+
+# What follows from another alert isn't sent beside it.
+inhibit_rules:
+  - source_matchers: ['alertname = "FlyerbaseStreamWithoutLeader"']
+    target_matchers: ['alertname =~ "FlyerbaseProjection.+|FlyerbaseScheduleLate|FlyerbaseTasksWaiting"']
+    equal: [namespace]
+  - source_matchers: ['alertname = "FlyerbasePostgresDown"']
+    target_matchers: ['alertname =~ "FlyerbaseProjection.+"']
+    equal: [namespace]
+  - source_matchers: ['alertname = "FlyerbaseCertificateExpiring"']
+    target_matchers: ['alertname = "FlyerbaseCertificateNotRenewed"']
+    equal: [exported_namespace, name]

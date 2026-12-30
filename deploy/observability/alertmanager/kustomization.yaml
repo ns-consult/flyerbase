@@ -1,0 +1,11 @@
+# Sends what Prometheus' rules find to a webhook (docs/observability.md#sending-alerts).
+# Not on by default. Prometheus finds it by its label.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - alertmanager.yaml
+configMapGenerator:
+  - name: alertmanager
+    files:
+      - alertmanager.yml

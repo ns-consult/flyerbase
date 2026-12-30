@@ -37,6 +37,7 @@ func main() {
 type config struct {
 	addr, executor               string
 	warmPool, namespace, kubecfg string
+	metricsAddr                  string
 	readyTimeout, grace          time.Duration
 	limits                       sandbox.Limits
 }
@@ -45,6 +46,7 @@ func parse(args []string) (config, error) {
 	var c config
 	fs := flag.NewFlagSet("flyerbase-sandbox", flag.ContinueOnError)
 	fs.StringVar(&c.addr, "addr", ":8080", "listen address")
+	fs.StringVar(&c.metricsAddr, "metrics-addr", ":9090", "listen address for /metrics, apart from the broker, which only the tool proxy may reach")
 	fs.StringVar(&c.warmPool, "warm-pool", "", "SandboxWarmPool to claim a fresh sandbox from for every run")
 	fs.StringVar(&c.namespace, "namespace", "", "namespace of the warm pool and its claims (default: this pod's)")
 	fs.StringVar(&c.kubecfg, "kubeconfig", "", "kubeconfig file (default: in-cluster config)")
@@ -97,11 +99,13 @@ func run(args []string) error {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", s.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.Handle("GET /metrics", telemetry.MetricsHandler())
-	srv := &http.Server{Addr: c.addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	metrics := http.NewServeMux()
+	metrics.Handle("GET /metrics", telemetry.MetricsHandler())
 	slog.Info("listening", "addr", c.addr)
 	defer cancel() // first of the defers, so that nothing holds up the others
-	return drain.Serve(told, srv, c.grace)
+	return drain.ServeAll(told, c.grace,
+		&http.Server{Addr: c.addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second},
+		&http.Server{Addr: c.metricsAddr, Handler: metrics, ReadHeaderTimeout: 5 * time.Second})
 }
 
 func (c config) backend() (sandbox.Backend, error) {
