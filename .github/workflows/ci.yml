@@ -159,6 +159,12 @@ jobs:
         run: |
           echo "FLYERBASE_FAULTS_OUT=$RUNNER_TEMP/faults-out" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/faults-out"
+      # Some tests of the services build these two commands and give them half a minute,
+      # which is short when all the other tests compile at the same time. With their
+      # packages in Go's cache, only the linking is left.
+      - name: Compile the commands that tests build
+        if: matrix.part == 'the others'
+        run: go build -o /dev/null ./cmd/flyerbase && go build -o /dev/null ./cmd/flyerbase-rules
       - name: go test -race
         shell: bash # which fails when any command of a pipe does
         run: go list ./... | grep -vE "$SHARED_PROBLEMS" | grep ${{ matrix.grep }} | xargs hack/go-test-part.sh ${{ matrix.of }}
@@ -501,6 +507,7 @@ jobs:
           cache-dependency-path: test/firebase-sdks/package-lock.json
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+        timeout-minutes: 5
       - name: Start flyerbase-emulator with the Firestore endpoint
         working-directory: .
         run: |
@@ -512,7 +519,8 @@ jobs:
           cat /tmp/emulator.log; exit 1
       - run: npm test
       # Queries under an imported ruleset.
-      - run: |
+      - timeout-minutes: 6 # a step that hangs has no log if the job's limit ends it
+        run: |
           PGPASSWORD=pg createdb -h localhost -U postgres list_rules
           ./list-rules.sh 'postgres://postgres:pg@localhost:5432/list_rules?sslmode=disable'
       # The SDKs as in production: no -emulator, TLS, and tokens that are
@@ -522,7 +530,7 @@ jobs:
           ./server.sh 'postgres://postgres:pg@localhost:5432/server?sslmode=disable'
       - name: Emulator log
         if: failure()
-        run: tail -n 200 /tmp/emulator.log /tmp/fs-server/*.log
+        run: tail -n 200 /tmp/emulator.log /tmp/list-rules.log /tmp/fs-server/*.log
 
   firebase-sdks-replicas:
     # The same suites through three flyerbase-firestore replicas behind a
@@ -554,6 +562,7 @@ jobs:
           cache-dependency-path: test/firebase-sdks/package-lock.json
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+        timeout-minutes: 5
       - run: ./replicas.sh 'postgres://postgres:pg@localhost:5432/fb?sslmode=disable'
       - name: Logs
         if: failure()

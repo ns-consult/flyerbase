@@ -626,67 +626,37 @@ Dependencies decide the order across products:
 ## Split an HTTP function
 
 An address of your own can lead to the Cloud Function and to the public Flyerbase
-function `checkout` at once, by weight. Add this to the environment's namespace. It
-needs the edge with [`enableBackend`](edge.md#install-the-edge), and
-`checkout-abc123-ue.a.run.app` stands for the host of the function's Cloud Run service:
+function `checkout` at once, by weight. A [rollout](rollouts.md) moves the weights, and
+gives everything back to Cloud Functions when the function on Flyerbase fails too often.
 
-```yaml
-apiVersion: gateway.envoyproxy.io/v1alpha1
-kind: Backend
-metadata:
-  name: checkout-on-firebase
-spec:
-  endpoints:
-    - fqdn: {hostname: checkout-abc123-ue.a.run.app, port: 443}
-  tls:
-    wellKnownCACertificates: System
----
-apiVersion: gateway.envoyproxy.io/v1alpha1
-kind: HTTPRouteFilter
-metadata:
-  name: host-of-the-backend
-spec:
-  urlRewrite:
-    hostname: {type: Backend}
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: checkout
-  labels:
-    flyerbase.dev/edge-token: verified # tokens are checked as for a public Function
-spec:
-  parentRefs:
-    - {group: gateway.networking.k8s.io, kind: ListenerSet, name: flyerbase-edge}
-  hostnames: [api.example.com]
-  rules:
-    - matches:
-        - path: {type: PathPrefix, value: /checkout}
-      filters:
-        - type: URLRewrite
-          urlRewrite:
-            path: {type: ReplacePrefixMatch, replacePrefixMatch: /}
-        - type: ExtensionRef
-          extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: host-of-the-backend}
-      backendRefs:
-        - {group: gateway.envoyproxy.io, kind: Backend, name: checkout-on-firebase, port: 443, weight: 90}
-        - {group: gateway.envoyproxy.io, kind: Backend, name: function-checkout, port: 80, weight: 10}
----
-apiVersion: gateway.envoyproxy.io/v1alpha1
-kind: BackendTrafficPolicy
-metadata:
-  name: checkout
-spec:
-  targetRefs:
-    - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: checkout}
-  timeout:
-    http: {requestTimeout: 5m, streamIdleTimeout: 5m}
-```
+1. Copy [`split.yaml`](../deploy/gateway/function-split/split.yaml) into the
+   environment's namespace, and change the hosts and names. It needs the edge with
+   [`enableBackend`](edge.md#install-the-edge). At first Cloud Functions gets everything.
+   `https://api.example.com/checkout/orders` reaches either side as `/orders`, with the
+   method, body and token of the caller.
+2. Move the callers to that address, which changes nothing yet for them. An app with
+   callable functions gives the SDK the address in place of a region:
+   `getFunctions(app, 'https://api.example.com')`. Callers of the old
+   `cloudfunctions.net` or `run.app` address stay with Cloud Functions, so installed
+   apps move only with an update.
+3. Set `rollouts.bindRoutes` in the env chart, so that the rollouts service may change
+   the route.
+4. Start the rollout in
+   [`rollout.json`](../deploy/gateway/function-split/rollout.json) with
+   `flyerbase rollout start -f rollout.json` ([rollouts](rollouts.md#api-and-cli)). It goes from 1 to 10 to 50 percent, waits there for your
+   go-ahead, and then moves everything. If more than 1 percent of the answers from
+   Flyerbase are server errors, it sets the weights back to 100 and 0.
 
-`https://api.example.com/checkout/orders` then reaches either side as `/orders`. Move
-the weight in steps, and watch the error rate of each side before the next one. Both
-sides get the same token, so both have to accept it. The route has no request limits
-until you give its `BackendTrafficPolicy` some.
+To go back later, start a rollout with `stable` and `candidate` exchanged and the check on
+`backend/0`, or set the weights by hand.
+
+- Each request goes to one side by chance, so one caller can meet both. Both have to
+  accept the same tokens and work on the same data ([stages](#the-stages)).
+- The check sees status codes only. Add one on latency or on a number of your own if a
+  wrong answer can come with a 200.
+- The route has no request limits until you give its `BackendTrafficPolicy` some.
+- What is tested is a real Envoy with stand-ins for both sides, not a deployed Cloud
+  Function.
 
 ## Move a Pub/Sub topic
 

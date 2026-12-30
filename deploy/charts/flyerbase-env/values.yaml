@@ -722,6 +722,10 @@ rollouts:
   # Let the rollouts service (deploy/rollouts) shift traffic between
   # function revisions in this namespace.
   bindRole: true
+  # Also let it move the weights of this namespace's HTTPRoutes, for a function
+  # that is split between Cloud Functions and Flyerbase
+  # (docs/migrating-from-firebase.md#split-an-http-function).
+  bindRoutes: false
   serviceAccount: rollouts
   namespace: rollouts
 

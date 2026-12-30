@@ -41,9 +41,16 @@ const (
 
 type object = map[string]any
 
+// setup is what a test changes in the translated configuration.
+type setup struct {
+	to      map[string]string // where a cluster leads, if not to the test's one backend
+	weights map[string]int    // of the clusters that share a route
+	admin   string            // the address of Envoy's own pages, if there are to be any
+}
+
 // envoy starts Envoy with the translated configuration in EDGE_XDS, every
 // cluster of it leading to backend, and returns its address.
-func envoy(t *testing.T, backend string) string {
+func envoy(t *testing.T, backend string, s setup) string {
 	t.Helper()
 	bin, xds := os.Getenv("ENVOY"), os.Getenv("EDGE_XDS")
 	if bin == "" || xds == "" {
@@ -63,15 +70,29 @@ func envoy(t *testing.T, backend string) string {
 	routes := map[string]any{}
 	clusters := []any{}
 	seen := map[string]bool{}
-	bhost, bport, _ := net.SplitHostPort(backend)
-	to := object{"socketAddress": object{"address": bhost, "portValue": atoi(t, bport)}}
 	cluster := func(name string) {
 		if name == "" || seen[name] {
 			return
 		}
 		seen[name] = true
+		addr := backend
+		if s.to[name] != "" {
+			addr = s.to[name]
+		}
+		bhost, bport, _ := net.SplitHostPort(addr)
+		endpoint := object{"address": object{"socketAddress": object{"address": bhost, "portValue": atoi(t, bport)}}}
+		// The name that the real cluster looks up, which autoHostRewrite takes.
+		walk(dump.XDS, func(o object) {
+			if la, ok := o["loadAssignment"].(object); ok && o["name"] == name {
+				walk(la, func(o object) {
+					if sa, ok := o["socketAddress"].(object); ok {
+						endpoint["hostname"] = sa["address"]
+					}
+				})
+			}
+		})
 		clusters = append(clusters, object{"name": name, "type": "STATIC", "loadAssignment": object{"clusterName": name,
-			"endpoints": []any{object{"lbEndpoints": []any{object{"endpoint": object{"address": to}}}}}}})
+			"endpoints": []any{object{"lbEndpoints": []any{object{"endpoint": endpoint}}}}}})
 	}
 	walk(dump.XDS, func(o object) {
 		if rc, ok := o["routeConfig"].(object); ok {
@@ -84,6 +105,21 @@ func envoy(t *testing.T, backend string) string {
 		}
 		if c, ok := o["cluster"].(string); ok {
 			cluster(c)
+		}
+		if w, ok := o["weightedClusters"].(object); ok {
+			kept := []any{}
+			for _, c := range w["clusters"].([]any) {
+				c := c.(object)
+				name := c["name"].(string)
+				cluster(name)
+				if n, ok := s.weights[name]; ok {
+					c["weight"] = n
+				}
+				if c["weight"] != 0 {
+					kept = append(kept, c)
+				}
+			}
+			w["clusters"] = kept
 		}
 	})
 	if listener == nil || len(routes) == 0 {
@@ -100,7 +136,12 @@ func envoy(t *testing.T, backend string) string {
 			delete(o, "rds")
 		}
 	})
-	conf, err := json.Marshal(object{"staticResources": object{"listeners": []any{listener}, "clusters": clusters}})
+	all := object{"staticResources": object{"listeners": []any{listener}, "clusters": clusters}}
+	if s.admin != "" {
+		ahost, aport, _ := net.SplitHostPort(s.admin)
+		all["admin"] = object{"address": object{"socketAddress": object{"address": ahost, "portValue": atoi(t, aport)}}}
+	}
+	conf, err := json.Marshal(all)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,6 +266,10 @@ func (c caller) flood(t *testing.T, stop <-chan struct{}) (ok, refused *atomic.I
 // gives every other request to handler. It returns a function that makes a
 // caller at an address, with a token if sub isn't empty.
 func edge(t *testing.T, handler http.HandlerFunc) func(ip, path, sub string) caller {
+	return edgeWith(t, handler, setup{})
+}
+
+func edgeWith(t *testing.T, handler http.HandlerFunc, s setup) func(ip, path, sub string) caller {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -238,7 +283,7 @@ func edge(t *testing.T, handler http.HandlerFunc) func(ip, path, sub string) cal
 		handler(w, r)
 	}))
 	t.Cleanup(backend.Close)
-	addr := envoy(t, backend.Listener.Addr().String())
+	addr := envoy(t, backend.Listener.Addr().String(), s)
 
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: key, KeyID: "k"}}, nil)
 	if err != nil {
