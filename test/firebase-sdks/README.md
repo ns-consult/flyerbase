@@ -7,6 +7,7 @@ The Firebase SDKs, unchanged, against the Firestore-compatible endpoint
 | Suite | SDK | Protocol |
 |---|---|---|
 | `admin.test.mjs` | `firebase-admin` | gRPC |
+| `server.test.mjs` | `firebase-admin`, without emulator mode | gRPC |
 | `client.test.mjs` | `firebase/firestore` in Node | gRPC |
 | `lite.test.mjs` | `firebase/firestore/lite` | REST |
 | `browser.test.mjs` | `firebase/firestore` in Chromium | WebChannel, streaming and long polling |
@@ -23,6 +24,21 @@ cd test/firebase-sdks && npm ci && npx playwright install chromium && npm test
 
 `FIRESTORE_EMULATOR_HOST` and `FIRESTORE_REST_HOST` move the endpoint for the
 Node suites; the browser suite uses 127.0.0.1:8092.
+
+## The Admin SDK without emulator mode
+
+`server.sh` runs the Admin suite as an app's server runs in production
+([docs/firestore-api.md](../../docs/firestore-api.md#a-server-with-the-admin-sdk)):
+`flyerbase-firestore` without `-emulator`, TLS in front, and tokens from the Auth API
+that the Data API verifies. Then `server.test.mjs` lets calls, a transaction and a
+listener go on past the end of their tokens, and tries credentials that must be
+refused.
+
+```sh
+npm ci
+createdb server   # its own database: the script starts with an empty log
+./server.sh 'postgres://localhost/server?sslmode=disable'
+```
 
 ## Three replicas, one killed
 

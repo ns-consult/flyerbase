@@ -3,6 +3,7 @@ package firestoreapi
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -90,7 +91,7 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 	}
 	var newTxn []byte
 	if r.GetNewTransaction() != nil {
-		if newTxn, t, err = s.begin(ctx); err != nil {
+		if newTxn, t, err = s.begin(ctx, r.GetNewTransaction()); err != nil {
 			return err
 		}
 	}
@@ -127,7 +128,7 @@ func (s *server) BeginTransaction(ctx context.Context, r *pb.BeginTransactionReq
 	if err := s.check(r.GetDatabase()); err != nil {
 		return nil, err
 	}
-	id, _, err := s.begin(ctx)
+	id, _, err := s.begin(ctx, r.GetOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +250,7 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		}
 		if t != nil {
 			t.mu.Lock()
-			rv, read := t.reads[path]
+			rv, read := t.reads.Docs[path]
 			t.mu.Unlock()
 			if read && rv != d.Version {
 				return nil, status.Errorf(codes.Aborted, "%s changed since the transaction read it", path)
@@ -346,15 +347,8 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 	}
 
 	var fbw []fbWrite
-	var reads []fbRead
+	reads, queries := t.read()
 	optional := map[string]bool{}
-	if t != nil {
-		t.mu.Lock()
-		for p, v := range t.reads {
-			reads = append(reads, fbRead{Path: p, Version: v})
-		}
-		t.mu.Unlock()
-	}
 	for _, path := range order {
 		st := states[path]
 		if st.verified && !st.touched && !slices.ContainsFunc(reads, func(r fbRead) bool { return r.Path == path }) {
@@ -385,11 +379,11 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 	versions := map[string]uint64{}
 	var maxVer uint64
 	if len(fbw) > 0 {
-		res, err := s.commitOptional(ctx, reads, fbw, optional)
+		res, err := s.commitOptional(ctx, reads, queries, fbw, optional)
 		if status.Code(err) == codes.NotFound && len(missingDocs(err)) == 0 {
 			// A Data API from before it named them.
 			fbw = slices.DeleteFunc(fbw, func(w fbWrite) bool { return w.Op == "delete" && optional[w.Path] })
-			res, err = s.commitOptional(ctx, reads, fbw, nil)
+			res, err = s.commitOptional(ctx, reads, queries, fbw, nil)
 		}
 		if status.Code(err) == codes.Aborted {
 			for _, st := range states {
@@ -407,7 +401,7 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 				maxVer = w.Version
 			}
 		}
-	} else if err := s.checkReads(ctx, reads); err != nil {
+	} else if err := s.checkReads(ctx, reads, queries); err != nil {
 		return nil, nil, err
 	}
 	if maxVer == 0 {
@@ -430,8 +424,9 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 }
 
 // checkReads is a commit with nothing to write: the transaction's reads
-// must still be the documents' versions, as a batch would check them.
-func (s *server) checkReads(ctx context.Context, reads []fbRead) error {
+// must still be the documents' versions, as a batch would check them, and its
+// queries' results still the same.
+func (s *server) checkReads(ctx context.Context, reads []fbRead, queries []json.RawMessage) error {
 	for _, r := range reads {
 		d, _, err := s.fb.get(ctx, r.Path)
 		if err != nil {
@@ -441,7 +436,11 @@ func (s *server) checkReads(ctx context.Context, reads []fbRead) error {
 			return status.Errorf(codes.Aborted, "%s changed since the transaction read it", r.Path)
 		}
 	}
-	return nil
+	if len(queries) == 0 {
+		return nil
+	}
+	_, err := s.fb.commit(ctx, nil, queries, nil)
+	return err
 }
 
 func lookup(fields map[string]*pb.Value, segs []string) (*pb.Value, bool) {

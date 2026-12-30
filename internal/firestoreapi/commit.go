@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
@@ -53,21 +54,14 @@ func (s *server) direct(ctx context.Context, db string, writes []*pb.Write, t *t
 		fbw = append(fbw, fw)
 		kinds[i] = k
 	}
-	var reads []fbRead
-	if t != nil {
-		t.mu.Lock()
-		for p, v := range t.reads {
-			reads = append(reads, fbRead{Path: p, Version: v})
-		}
-		t.mu.Unlock()
-	}
+	reads, queries := t.read()
 	optional := map[string]bool{} // Firestore deletes a missing document without complaint
 	for _, w := range writes {
 		if isPlainDelete(w) {
 			optional[relPath(w.GetDelete())] = true
 		}
 	}
-	res, err := s.commitOptional(ctx, reads, fbw, optional)
+	res, err := s.commitOptional(ctx, reads, queries, fbw, optional)
 	if status.Code(err) == codes.NotFound && len(optional) > 0 && len(missingDocs(err)) == 0 {
 		// A Data API from before it named them. Nothing was written: work it
 		// out in apply.
@@ -363,12 +357,12 @@ func preconditionStatus(err error, writes []*pb.Write) error {
 // commitOptional commits a batch without those deletes in optional whose
 // document isn't there. The Data API refuses such a batch, writes nothing and
 // names them, once the rules allow all of its writes.
-func (s *server) commitOptional(ctx context.Context, reads []fbRead, writes []fbWrite, optional map[string]bool) (fbCommitResult, error) {
+func (s *server) commitOptional(ctx context.Context, reads []fbRead, queries []json.RawMessage, writes []fbWrite, optional map[string]bool) (fbCommitResult, error) {
 	for {
 		if len(writes) == 0 {
-			return fbCommitResult{}, s.checkReads(ctx, reads)
+			return fbCommitResult{}, s.checkReads(ctx, reads, queries)
 		}
-		res, err := s.fb.commit(ctx, reads, writes)
+		res, err := s.fb.commit(ctx, reads, queries, writes)
 		if status.Code(err) != codes.NotFound {
 			return res, err
 		}

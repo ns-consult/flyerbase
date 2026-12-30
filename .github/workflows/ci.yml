@@ -511,9 +511,14 @@ jobs:
           for _ in $(seq 60); do nc -z 127.0.0.1 8091 && nc -z 127.0.0.1 8092 && exit 0; sleep 1; done
           cat /tmp/emulator.log; exit 1
       - run: npm test
+      # The Admin SDK as a server in production: no -emulator, TLS, and tokens
+      # that are verified.
+      - run: |
+          PGPASSWORD=pg createdb -h localhost -U postgres server
+          ./server.sh 'postgres://postgres:pg@localhost:5432/server?sslmode=disable'
       - name: Emulator log
         if: failure()
-        run: cat /tmp/emulator.log
+        run: tail -n 200 /tmp/emulator.log /tmp/fs-server/*.log
 
   firebase-sdks-replicas:
     # The same suites through three flyerbase-firestore replicas behind a

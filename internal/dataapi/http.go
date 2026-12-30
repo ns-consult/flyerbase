@@ -239,8 +239,8 @@ func (a *API) serveCommit(withReads bool) http.HandlerFunc {
 			fail(w, fmt.Errorf("%w: %w", ErrBadInput, err))
 			return
 		}
-		if !withReads && len(req.Reads) > 0 {
-			fail(w, fmt.Errorf("%w: reads belong in /v1/transactions/commit", ErrBadInput))
+		if !withReads && len(req.Reads)+len(req.Queries) > 0 {
+			fail(w, fmt.Errorf("%w: reads and queries belong in /v1/transactions/commit", ErrBadInput))
 			return
 		}
 		res, err := a.Commit(r.Context(), p, req)

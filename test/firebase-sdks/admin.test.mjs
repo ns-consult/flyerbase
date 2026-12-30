@@ -1,14 +1,12 @@
-// firebase-admin (Node, gRPC) against the compat endpoint, unchanged:
-// FIRESTORE_EMULATOR_HOST points it at the proxy, as at the Firestore emulator.
+// firebase-admin (Node, gRPC) against the compat endpoint, unchanged
+// (admin-app.mjs sets it up).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { initializeApp } from "firebase-admin/app";
-import { getFirestore, FieldValue, Timestamp, GeoPoint } from "firebase-admin/firestore";
+import { FieldValue, Timestamp, GeoPoint } from "firebase-admin/firestore";
+import { adminFirestore } from "./admin-app.mjs";
 import { killedSince } from "./repeats.mjs";
 
-process.env.FIRESTORE_EMULATOR_HOST ??= "127.0.0.1:8091";
-const app = initializeApp({ projectId: "demo" }, "admin-" + Date.now());
-const db = getFirestore(app);
+const db = adminFirestore("admin-" + Date.now());
 const run = Date.now().toString(36);
 const col = (name) => db.collection(name).doc(run).collection(name);
 after(() => db.terminate());
