@@ -74,6 +74,49 @@ store was slow, but not which: the token is encrypted. The key comes from the st
 secret key, so when that changes, a listing under way gets a 400 and has to begin
 again.
 
+## Reading files with Firebase's web SDK
+
+An app that has Firebase's SDK can read files with it as before. Say which of its buckets is
+which one here. Several pairs have commas between them:
+
+```sh
+flyerbase-storage -firebase-buckets shop.appspot.com=uploads -cors-origins https://app.example.com
+```
+
+In the app only the host changes, once, before the first call:
+
+```js
+import { getStorage, ref, getMetadata, getBytes } from "firebase/storage";
+
+const storage = getStorage(app); // its storageBucket is still shop.appspot.com
+storage.host = "files.example.com"; // in TypeScript: (storage as any).host
+
+const file = ref(storage, "flyers/jazz.png");
+const { size, contentType } = await getMetadata(file);
+const bytes = await getBytes(file);
+```
+
+The SDK then calls `https://files.example.com/v0/b/shop.appspot.com/o/flyers%2Fjazz.png`. For a server without
+TLS on your computer, use `connectStorageEmulator(storage, "localhost", 8080)`. A proxy in front of
+the service has to pass on `/v0/b/` with the `%2F` as it is; the chart's edge routes only
+`/v1/buckets/` so far.
+
+| The SDK's call | Here |
+|---|---|
+| `getMetadata` | Works. `generation` is the id of the upload's event, and `timeCreated` is the same as `updated`. |
+| `getBytes`, `getBlob`, `getStream` | Work, also with a limit. Others can ask for one `Range` of bytes. |
+| `getDownloadURL`, `list`, `listAll`, `deleteObject`, `updateMetadata`, `uploadBytes`, `uploadBytesResumable` | Not yet. |
+
+- The rules decide as for a `GET` of the API above: `readObject`, with `context.listing` false. The SDK sends
+  its token as `Authorization: Firebase TOKEN`; `Bearer TOKEN` is as good. Whose tokens are taken is what
+  `-issuer` and the `-firebase-…` flags say. Without a token the caller is a visitor.
+- The bytes come from this service and not from a signed address. They are sent with `nosniff` and
+  `Content-Security-Policy: sandbox`, so a file that is opened in a tab can't run as a page of this host.
+- Errors look like Firebase's, `{"error": {"code": 404, "message": "…"}}`: 400 for a bad name or something that isn't
+  supported yet, 401 for a bad token, 403 if the rules say no, 404 for a file that isn't there or a bucket that isn't
+  in the flag. The letter case of the bucket's name counts. No answer names the bucket behind it.
+- Without the flag these addresses are a 404.
+
 ## Only if the name is free
 
 `If-None-Match: *` on an upload, a copy or a rename makes only a new file: 412 if one has

@@ -296,6 +296,22 @@ func (s *LocalStore) Stat(_ context.Context, key string) (Info, error) {
 	return Info{Size: h.Size, ContentType: h.ContentType, MD5Hash: h.MD5Hash, Generation: h.Generation, Modified: h.Modified}, nil
 }
 
+// Open implements Opener.
+func (s *LocalStore) Open(_ context.Context, key string, info Info, start, length int64) (io.ReadCloser, error) {
+	f, h, at, err := openLocal(s.file(key))
+	if err != nil {
+		return nil, err
+	}
+	if h.MD5Hash != info.MD5Hash || h.Generation != info.Generation {
+		_ = f.Close()
+		return nil, errChanged
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.NewSectionReader(f, at+start, length), f}, nil
+}
+
 // oneRegistration has Register go one at a time, so that of several at once for
 // one file the first alone gives it a generation.
 func (s *LocalStore) oneRegistration() (done func()) {
