@@ -337,8 +337,9 @@ metadata: {generateName: $PG-now-}
 spec: {cluster: {name: $PG}, method: plugin, pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}}
 EOF
 }
-# pg_metric NAME: a metric of the database pod, as Prometheus reads it.
-pg_metric() { kubectl get --raw "/api/v1/namespaces/$NS/pods/$PG-1:9187/proxy/metrics" | awk -v n="$1" '$1==n || index($1, n "{")==1 {printf "%.0f\n", $2; exit}'; }
+# pg_metric NAME: a metric of the database pod, as Prometheus reads it. awk reads
+# to the end: kubectl would die of a closed pipe, and the drill with it.
+pg_metric() { kubectl get --raw "/api/v1/namespaces/$NS/pods/$PG-1:9187/proxy/metrics" | awk -v n="$1" '!seen && ($1==n || index($1, n "{")==1) {printf "%.0f\n", $2; seen=1}'; }
 FROM=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 helm upgrade $RELEASE "$ROOT/deploy/charts/flyerbase-env" -n $NS --reuse-values --set postgres.backup.enabled=true \
   --set postgres.backup.destinationPath=s3://e2e/postgres --set postgres.backup.s3.endpoint=http://seaweedfs-s3.storage.svc:8333 \
