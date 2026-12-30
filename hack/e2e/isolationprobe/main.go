@@ -64,12 +64,16 @@ func attempt(a string) error {
 		}
 		return err
 	case "blocked":
+		// A name that doesn't resolve proves nothing, so one lost answer is asked
+		// for again and a name that stays unknown fails.
 		err := dial(arg)
+		var dns *net.DNSError
+		for deadline := time.Now().Add(30 * time.Second); errors.As(err, &dns) && time.Now().Before(deadline); err = dial(arg) {
+			time.Sleep(time.Second)
+		}
 		if err == nil {
 			return errors.New("connected")
 		}
-		// A name that doesn't resolve would prove nothing.
-		var dns *net.DNSError
 		if errors.As(err, &dns) {
 			return err
 		}
