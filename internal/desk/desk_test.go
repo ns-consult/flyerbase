@@ -147,6 +147,7 @@ func newWorld(t *testing.T) *world {
 	sideBySide(t)
 	w := &world{t: t, url: desktest.DataAPI(t), clock: time.Date(2026, 12, 23, 4, 0, 0, 0, time.UTC)}
 	w.desk = &Desk{Data: as(w.url, deskClaims), Now: w.now}
+	w.desk.Data.Kept = &Kept{} // as the program has it
 	w.desk.Data.Kept = &Kept{} // as the desk itself has it
 	at := func(m int) string { return stamp(w.clock.Add(time.Duration(m) * time.Minute)) }
 	w.write(olivia,

@@ -12,12 +12,16 @@ import (
 )
 
 // neverChange are the collections whose documents nobody may update or delete, by the
-// problems' rules: tests, wrong fixes, and what the checker said of both. A problem's
-// board is made of all of them, and they are nearly all that there is to read for it.
-var neverChange = []string{"specs", "attacks", "cards", "verdicts"}
+// problems' rules: what people, agents and the checker did and said. A problem's board is
+// made of all of them, and they are nearly all that there is to read for it.
+//
+// Hand-ins are among them, although the checker marks one as verified: it does so in the
+// commit that brings its verdict, and whoever reads that mark here goes by the verdict too.
+var neverChange = []string{"specs", "attacks", "cards", "verdicts", "handins", "locks", "releases", "readings", "opinions",
+	"rejections", "admissions", "splits", "releaseApprovals", "demoAnswers", "ideaSays"}
 
 // maxKept is how many of a problem's collections a process keeps: those of eight problems.
-const maxKept = 32
+var maxKept = 8 * len(neverChange)
 
 // Kept is what a process has read of a problem's documents that never change, so that it
 // asks for the new ones only. Since such a collection only grows, as many documents as
