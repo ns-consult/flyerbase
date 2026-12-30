@@ -118,7 +118,9 @@ func toResponse(d Decision) authzenResponse {
 	return r
 }
 
-const maxBody = 1 << 20
+// maxBody holds a request about an update of a document of the largest size,
+// 1 MiB, with the document as it was and as it would be, both as JSON.
+const maxBody = 16 << 20
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))

@@ -80,7 +80,7 @@ func (g *Gateway) readLog(ctx context.Context, sh subject.Shard, start uint64, e
 		case msgs <- logMsg{seq: md.Sequence.Stream, subject: m.Subject(), data: m.Data()}:
 		case <-ctx.Done():
 		}
-	})
+	}, commitlog.PullAtMost(g.JS, jetstream.DefaultMaxMessages))
 	if err != nil {
 		return err
 	}
