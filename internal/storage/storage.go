@@ -10,6 +10,7 @@ package storage
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/md5" //nolint:gosec // GCS-style md5Hash for integrity, not security
 	"encoding/base64"
@@ -732,9 +733,20 @@ func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, na
 	if a.Firebase != nil {
 		listing, _ := with["listing"].(bool)
 		action = firebaseMethod(action, listing)
-		with["matches"] = a.Firebase.Matches(storagerules.Request{
+		ask := storagerules.Request{
 			Bucket: bucket, Name: name, Listing: listing, Auth: firebaseAuth(p), Time: a.now(ctx),
-		})
+		}
+		if !listing { // Firebase lists a folder, not its files one by one
+			stored, err := a.storedFor(ctx, bucket, name, action, with)
+			if err != nil {
+				return rules.Decision{}, err
+			}
+			ask.Stored = stored
+		}
+		if action == "create" {
+			ask.Incoming = fileFor(name, size, ctype)
+		}
+		with["matches"] = a.Firebase.Matches(ask)
 	}
 	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders, Context: with})
 	if err != nil {
@@ -747,6 +759,30 @@ func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, na
 		return d, ErrDenied
 	}
 	return d, nil
+}
+
+// storedFor is resource of Firebase's rules: the file that has the name, or nil.
+// A file that was copied into the store is null until it is registered.
+func (a *API) storedFor(ctx context.Context, bucket, name, action string, with map[string]any) (*storagerules.File, error) {
+	if action == "create" {
+		replaces, _ := with["replaces"].(bool)
+		if !replaces {
+			return nil, nil
+		}
+	}
+	size, ctype, err := a.Blobs.Head(ctx, key(bucket, name))
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil //nolint:nilnil // nil is what the rules call null
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: %w", err)
+	}
+	return fileFor(name, size, ctype), nil
+}
+
+// fileFor is a file as imported rules see it.
+func fileFor(name string, size int64, ctype string) *storagerules.File {
+	return &storagerules.File{Size: size, ContentType: cmp.Or(ctype, "application/octet-stream"), Name: name}
 }
 
 // firebaseAuth is request.auth of Firebase's rules: null for a visitor. An agent that acts

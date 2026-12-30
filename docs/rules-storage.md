@@ -2,8 +2,9 @@
 
 `flyerbase rules import` takes a `storage.rules` file of a Firebase project as it is. The
 [Storage API](storage.md) then decides by it who may read, list, upload and delete a file.
-It knows paths, methods, and [conditions](#conditions) on the caller, the names in the path and the time.
-**What it doesn't know yet, such as a file's size or type, counts as no**, so the ruleset never lets in
+It knows paths, methods, and [conditions](#conditions) on the caller, the names in the path, the time,
+the size and type of files, and `matches()`, `split()`, `size()`, `lower()` and `upper()` of a text.
+**What it doesn't know yet, such as a file's own metadata, counts as no**, so the ruleset never lets in
 anybody whom Firebase keeps out.
 
 ```sh
@@ -42,7 +43,7 @@ $ flyerbase rules import -out files/ storage.rules
 
 | Line | Kind | Detail |
 |---|---|---|
-| 5 | untranslated | the condition counts as false, since request.resource isn't translated: request.resource.size < 1000 |
+| 5 | untranslated | the condition counts as false, since request.resource.metadata isn't translated: request.resource.metadata.owner == request.auth.uid |
 ```
 
 What isn't translated makes the whole condition a no, whatever stands around it: `!(x)` and
@@ -73,6 +74,22 @@ service firebase.storage {
     match /teams/{team}/{file} { allow read: if isMember(team); }
     match /reports/{file} { allow get: if request.auth.token.role in ['editor', 'owner']; }
     match /contest/{file} { allow create: if request.time < timestamp.date(2031, 1, 1); }
+    match /media/{file} { allow create: if request.resource.contentType.matches('image/.*|video/mp4'); }
+    match /docs/{file} { allow create: if file.matches('[a-z0-9_-]+[.]pdf'); }
+  }
+}
+```
+
+A rule can limit what is uploaded, and look at the file that is there:
+
+```text
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /pictures/{file} {
+      allow get: if resource.contentType != 'image/svg+xml';
+      allow create: if resource == null && request.resource.size < 5000000;
+    }
   }
 }
 ```
@@ -84,15 +101,36 @@ service firebase.storage {
 | `request.auth.uid` | the Firebase uid if there is one, else the account's id |
 | `request.auth.token` | the claims, also nested ones such as `request.auth.token.org.name` |
 | `request.time` | when the request came. `timestamp.date(2031, 1, 1)` is midnight UTC |
+| `request.resource` | the file that comes in with a `create`, else `null` |
+| `resource` | the file that is stored under the name, `null` if there is none |
+| `resource.size` | how many bytes it has |
+| `resource.contentType` | its type as it was sent, with parameters and letter case. Without one, `application/octet-stream` |
+| `resource.name` | its whole path in the bucket, such as `pictures/a.png` |
 | `'a'`, `5`, `4.5`, `true`, `null`, `['a', 'b']` | themselves |
 | `==`, `!=` | for any two values. Those of two kinds differ, such as `5` and `'5'` |
 | `<`, `<=`, `>`, `>=` | for two numbers, two texts or two times |
 | `in` | whether a list has the value, or a map the key |
+| `matches('image/.*')` | whether the whole text fits the regular expression, letter case included |
+| `split('[.]')[1]` | that part of the text, split at the regular expression. A part that isn't there is a no |
+| `size()` | of a text, how many UTF-16 units it has, so an emoji is two; of a list or a map, how many entries |
+| `lower()`, `upper()` | the text in small or capital letters |
 | `&&`, `\|\|`, `!`, brackets, functions and `let` | what they are on Firebase |
 
 - Something that is missing, such as a claim that the caller doesn't have, is an error where it is used, and so are
   `<` for two kinds and a day that doesn't exist. An error is a no, also in `!(x)`, `x != 'a'` and
   `x == null`. Only `false && x` and `true || x`, in either order, have their answer without it.
+- `matches()`, `split()[i]`, `size()`, `lower()` and `upper()` of something that isn't there or is no text
+  are a no too, also under `!`. `{rest=**}` is a path and no text. The content type is the one of the upload
+  as it was sent, so `text/plain; charset=utf-8` isn't `text/plain`.
+- A pattern that can't be read makes the whole condition a no, and the report names its line. It is never
+  left out, since the rule would let in more then.
+- `null` has no size, type or name: to ask for one is an error too. So `allow write: if request.resource.size < 10`
+  refuses each delete, since nothing comes in with it. `request.resource == null || request.resource.size < 10` allows it.
+- For an upload in place of a file, `resource` is the old file and `request.resource` the new one.
+- A copy or move is a `get` of the source, and a `create` with the source's size and type under the new name.
+  A file that was copied into the store is `null` as `resource` until it is registered.
+- For a listing both are `null`, as on Firebase.
+- Other fields of a file, such as `md5Hash`, `metadata` and `timeCreated`, aren't translated.
 - In a listing, the file's own name isn't known, as on Firebase: a condition that needs what `{file}` or `{rest=**}`
   at the end of the path stands for is a no for `list`. The names of the folders are there.
 - A function sees its arguments, its `let`s, and the names and functions of the `match` statements around it, the nearest
