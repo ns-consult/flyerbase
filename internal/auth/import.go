@@ -119,7 +119,9 @@ func validUID(uid string) bool {
 	return uid != "" && len(uid) <= 128 && !strings.Contains(uid, "/")
 }
 
-// ParseFirebaseExport reads the output of `firebase auth:export --format=json`.
+// ParseFirebaseExport reads the output of `firebase auth:export --format=json`,
+// which names no provider "phone" or "password", nor any of OIDC or SAML, and
+// that of users-main.ts in migrate/firebase-bridge, which has them all.
 // Each user is linked to the project's Firebase issuer under its uid, so a
 // preserveSubject sign-in finds it, to Google and Apple under their rawId,
 // and to their phone number (PhoneConfig). Custom claims become claims, except a roles array of strings, which
@@ -150,6 +152,10 @@ func ParseFirebaseExport(r io.Reader, project string) ([]ImportUser, *ImportRepo
 		return nil, nil, errors.New("firebase export: the Firebase project id is needed for the issuer")
 	}
 	rep := &ImportReport{ProvidersSkipped: map[string]int{}}
+	phones := map[string]int{}
+	for _, fu := range exp.Users {
+		phones[fu.PhoneNumber]++
+	}
 	out := make([]ImportUser, 0, len(exp.Users))
 	for _, fu := range exp.Users {
 		u := ImportUser{
@@ -204,6 +210,17 @@ func ParseFirebaseExport(r io.Reader, project string) ([]ImportUser, *ImportRepo
 				continue
 			}
 			u.Providers = append(u.Providers, ProviderLink{Issuer: iss, Subject: p.RawID})
+		}
+		has := func(provider string) bool {
+			return slices.ContainsFunc(u.Accounts, func(a ProviderAccount) bool { return a.ProviderID == provider })
+		}
+		// Firebase has a number once. In a file that has it twice it is nobody's.
+		if phonePattern.MatchString(fu.PhoneNumber) && phones[fu.PhoneNumber] == 1 && !has(phoneIssuer) {
+			u.Accounts = append(u.Accounts, ProviderAccount{ProviderID: phoneIssuer, RawID: fu.PhoneNumber})
+			u.Providers = append(u.Providers, phoneLink(fu.PhoneNumber))
+		}
+		if fu.Email != "" && !has(providerPassword) && (fu.PasswordHash != "" || len(u.Accounts) == 0) {
+			u.Accounts = append(u.Accounts, ProviderAccount{ProviderID: providerPassword, RawID: fu.Email})
 		}
 		u.Anonymous = fu.Email == "" && fu.PhoneNumber == "" && len(fu.ProviderUserInfo) == 0
 		out = append(out, u)
