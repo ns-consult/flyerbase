@@ -5,7 +5,7 @@ images:
   digests:
     flyerbase-auth: "sha256:4db08b86b73f9e71d6910125ca24ad9738dbf24c82581c91fc6f42cd512ae15f"
     flyerbase-data: "sha256:ac5d98adad0b5422422cdaf2312f6f23ff5a341403d03111cdc50a8a2f0ebf86"
-    flyerbase-hosting: ""
+    flyerbase-hosting: "sha256:cf074e41625d6ad7033b06075e40220842e911336cb34ed46973167302afe425"
     flyerbase-rules: "sha256:9e09ec6489be810a1a60c3685f30c208647e799ae7aa31283b0231ac1149f7a7"
 nats:
   url: nats://nats.nats-apps.svc:4222
