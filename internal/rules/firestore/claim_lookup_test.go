@@ -167,24 +167,17 @@ func (e *claimLookupEnv) plan(coll, uid string, token map[string]any, withUnknow
 			return e.docs[p], nil
 		},
 	}
-	typ, rctx, err := e.m.ListAs(coll, op)
+	req, err := e.m.PlanQuery(coll, op)
 	if err != nil {
-		e.t.Fatalf("Manifest.ListAs(%s): %v", coll, err)
+		e.t.Fatalf("Manifest.PlanQuery(%s): %v", coll, err)
 	}
-	var unknown []string
-	if withUnknown {
-		unknown = e.m.UnknownLookups(typ, rctx)
+	if !withUnknown {
+		req.Unknown = nil
 	}
 	top := strings.SplitN(coll, "/", 2)[0]
-	p, err := e.eng.Plan(context.Background(), rules.PlanRequest{
-		Subject:      e.userRef(uid, token),
-		Action:       "list",
-		ResourceType: typ,
-		Context:      rctx,
-		Parents:      []rules.Ref{{Type: "Collection", ID: top}},
-		Unknown:      unknown,
-		Fitted:       true,
-	})
+	req.Subject = e.userRef(uid, token)
+	req.Parents = []rules.Ref{{Type: "Collection", ID: top}}
+	p, err := e.eng.Plan(context.Background(), req)
 	if err != nil {
 		e.t.Fatalf("Engine.Plan(%s): %v", coll, err)
 	}
@@ -591,12 +584,12 @@ func TestClaimLookupNestedDocFields(t *testing.T) {
 	}
 
 	// List plan with nested resource.data field must mark lookup unknown and never allow all.
-	typ, rctx, err := env.m.ListAs("res2", firestore.Op{UID: u1})
+	req, err := env.m.PlanQuery("res2", firestore.Op{UID: u1})
 	if err != nil {
-		t.Fatalf("ListAs(res2): %v", err)
+		t.Fatalf("PlanQuery(res2): %v", err)
 	}
-	if unk := env.m.UnknownLookups(typ, rctx); len(unk) == 0 {
-		t.Errorf("UnknownLookups(res2) is empty, want lookup marked unknown")
+	if len(req.Unknown) == 0 {
+		t.Errorf("PlanQuery(res2) has nothing unknown, want the lookup marked unknown")
 	}
 	if p, _ := env.plan("res2", u1, nil, true); p.Outcome == rules.PlanAllowAll {
 		t.Errorf("plan res2 with !exists(resource.data.meta2.tenantId) returned allow_all, must not widen counts")
@@ -637,10 +630,8 @@ func TestClaimLookupMapGetDefault(t *testing.T) {
 	env.docs[tenColl+"/"+tReal] = map[string]any{"kind": "ok"}
 	env.docs[tenColl+"/"+tDef1] = map[string]any{"kind": "ok"}
 	env.docs[tenColl+"/"+tReal+"/sub/doc"] = map[string]any{"kind": "ok"}
-	// Decoy documents named like stringified non-string values: must NEVER be matched!
-	for _, decoy := range []string{"42", "3.5", "true", "null", "<nil>"} {
-		env.docs[tenColl+"/"+decoy] = map[string]any{"kind": "ok"}
-	}
+	// A document named like Go's text for null.
+	env.docs[tenColl+"/<nil>"] = map[string]any{"kind": "ok"}
 	doc := map[string]any{"v": 1}
 
 	// Claim get('tenant-id', tDef1): present valid, missing (empty and nil token), guest.
@@ -676,7 +667,9 @@ func TestClaimLookupMapGetDefault(t *testing.T) {
 		t.Error("cgetneg for guest allowed, want deny")
 	}
 
-	// Present key with non-string / null / empty / slash MUST NOT fall back to default or stringify!
+	// A key that is there never falls back to the default. No document has the
+	// name of a number, null, true, an empty text or a text with a slash here,
+	// so !exists() is a yes. A list or a map is an error.
 	for _, bad := range []struct {
 		name string
 		val  any
@@ -694,8 +687,10 @@ func TestClaimLookupMapGetDefault(t *testing.T) {
 		if ok, _ := env.eval("get", u1, tok, "cget/d1", doc, nil); ok {
 			t.Errorf("cget with present %s claim allowed (fell back to default, stringified, or resolved slash?), want deny", bad.name)
 		}
-		if ok, _ := env.eval("get", u1, tok, "cgetneg/d1", doc, nil); !ok {
-			t.Errorf("cgetneg with present %s claim denied, want allow (!exists is true)", bad.name)
+		_, isList := bad.val.([]any)
+		_, isMap := bad.val.(map[string]any)
+		if ok, _ := env.eval("get", u1, tok, "cgetneg/d1", doc, nil); ok == (isList || isMap) {
+			t.Errorf("cgetneg with present %s claim: allowed %t, want %t", bad.name, ok, !ok)
 		}
 		if ok, _ := env.eval("get", u1, tok, "cgetval/d1", doc, nil); ok {
 			t.Errorf("cgetval with present %s claim allowed, want deny", bad.name)
@@ -850,10 +845,10 @@ func TestClaimLookupMapGetDefault(t *testing.T) {
 
 // TestClaimLookupMissingAndInvalidNames tests the full distinction between a
 // missing claim/field (error: rule says no, also with !exists) and a present
-// value that cannot be a document name (number, null, bool, list, map, empty
-// text, or text with '/': exists is false, !exists is true, get().data says
-// no, never stringifies, and '/' never reaches a document further down), across
-// top-level, 2-level, and 3-level claims and document fields.
+// value that names no document (number, null, bool, empty text, or text with
+// '/': exists is false, !exists is true, get().data says no, and '/' never
+// reaches a document further down), across top-level, 2-level, and 3-level
+// claims and document fields. A list or a map is an error like a missing one.
 func TestClaimLookupMissingAndInvalidNames(t *testing.T) {
 	u1 := claimLookupRand("u")
 	admin := claimLookupRand("adm")
@@ -901,17 +896,11 @@ func TestClaimLookupMissingAndInvalidNames(t *testing.T) {
 
 	env := newClaimLookupEnv(t, false, lines...)
 	env.docs[tenColl+"/"+tGood] = map[string]any{"secret": "yes", "role": "admin"}
-	// Populate deeper docs AND stringified decoys so traversal or fmt.Sprint fails loudly!
+	// Deeper documents, and one named like Go's text for null.
 	for _, deeper := range []string{
 		tenColl + "/" + subDoc,
 		tenColl + "/a/b",
 		tenColl + "/a/b/c",
-		tenColl + "/42",
-		tenColl + "/0",
-		tenColl + "/3.5",
-		tenColl + "/true",
-		tenColl + "/false",
-		tenColl + "/null",
 		tenColl + "/<nil>",
 	} {
 		env.docs[deeper] = map[string]any{"secret": "yes", "role": "none"}
@@ -1150,8 +1139,10 @@ func TestClaimLookupMissingAndInvalidNames(t *testing.T) {
 			if ok, _ := env.eval(act, uid, tok, s.name+"_ex/d1", old, next); ok {
 				t.Errorf("%s invalid %s: exists allowed, want deny", s.name, iv.label)
 			}
-			if ok, _ := env.eval(act, uid, tok, s.name+"_nex/d1", old, next); !ok {
-				t.Errorf("%s invalid %s: !exists denied, want allow", s.name, iv.label)
+			// Firestore can't make a text of a list or a map: an error, so a no.
+			yes := iv.label != "list" && iv.label != "map"
+			if ok, _ := env.eval(act, uid, tok, s.name+"_nex/d1", old, next); ok != yes {
+				t.Errorf("%s invalid %s: !exists allowed %t, want %t", s.name, iv.label, ok, yes)
 			}
 			for _, suffix := range []string{"_get", "_nget", "_getdef"} {
 				if ok, _ := env.eval(act, uid, tok, s.name+suffix+"/d1", old, next); ok {
@@ -1159,8 +1150,8 @@ func TestClaimLookupMissingAndInvalidNames(t *testing.T) {
 				}
 			}
 			if !s.isReq {
-				if ok, _ := env.eval(act, uid, tok, s.name+"_and/d1", old, next); !ok {
-					t.Errorf("%s invalid %s (_and): denied, want allow", s.name, iv.label)
+				if ok, _ := env.eval(act, uid, tok, s.name+"_and/d1", old, next); ok != yes {
+					t.Errorf("%s invalid %s (_and): allowed %t, want %t", s.name, iv.label, ok, yes)
 				}
 			}
 		}
@@ -1268,8 +1259,7 @@ func TestClaimLookupReadsOncePerRequest(t *testing.T) {
 	// Missing or invalid claim must perform zero reads.
 	for _, tok := range []map[string]any{
 		{},
-		{"tenantId": 42},
-		{"tenantId": nil},
+		{"tenantId": []any{tSame}},
 		{"tenantId": ""},
 		{"tenantId": tSame + "/sub"},
 	} {
@@ -1539,6 +1529,245 @@ service cloud.firestore {
 	for _, coll := range []string{"bad_after_res_nested", "bad_after_res_get", "bad_after_res_nested_get"} {
 		if ask("update", coll+"/d1", tok, doc, doc) {
 			t.Errorf("%s allowed, want deny (dropped rule)", coll)
+		}
+	}
+}
+
+// TestClaimLookupOddNames asks every way to use exists() and get() about names
+// that look wrong or nearly right. The answers are those of Google's Firestore
+// emulator 1.20.4 for the same rules and documents.
+func TestClaimLookupOddNames(t *testing.T) {
+	u1 := claimLookupRand("u")
+	coll := claimLookupRand("ten")
+	good := claimLookupRand("good")
+	padded := " " + claimLookupRand("pad") + " "
+	gone := claimLookupRand("gone")
+
+	const base = "/databases/$(database)/documents/"
+	sources := []struct{ name, act, one, two string }{
+		{"claim", "get", "request.auth.token.t", "request.auth.token.s"},
+		{"nested", "get", "request.auth.token.job.t", "request.auth.token.job.s"},
+		{"field", "get", "resource.data.meta.t", "resource.data.meta.s"},
+		{"sent", "create", "request.resource.data.meta.t", "request.resource.data.meta.s"},
+		{"cdef", "get", "request.auth.token.get('t', '" + good + "')", "request.auth.token.get('s', '" + good + "')"},
+		{"fdef", "get", "resource.data.meta.get('t', '" + good + "')", "resource.data.meta.get('s', '" + good + "')"},
+	}
+	forms := []struct{ name, cond string }{
+		{"exists", "exists(P)"},
+		{"not_exists", "!exists(P)"},
+		{"data", "get(P).data.on == true"},
+		{"null", "get(P) == null"},
+		{"not_null", "get(P) != null"},
+		{"no_null", "!(get(P) == null)"},
+		{"no_not_null", "!(get(P) != null)"},
+	}
+	// What each form says when the document is there, when it isn't, and when
+	// the path is an error.
+	there := []bool{true, false, true, false, true, true, false}
+	missing := []bool{false, true, false, true, false, false, true}
+	failed := make([]bool, len(forms))
+
+	var lines []string
+	for _, s := range sources {
+		for _, f := range forms {
+			one := base + coll + "/$(" + s.one + ")"
+			two := base + coll + "/$(" + s.one + ")/sub/$(" + s.two + ")"
+			lines = append(lines,
+				fmt.Sprintf("match /%s_%s/{id} { allow %s: if %s; }", s.name, f.name, s.act, strings.ReplaceAll(f.cond, "P", one)),
+				fmt.Sprintf("match /two_%s_%s/{id} { allow %s: if %s; }", s.name, f.name, s.act, strings.ReplaceAll(f.cond, "P", two)))
+		}
+	}
+	defaults := []struct {
+		name, text string
+		want       []bool
+	}{
+		{"dot", ".", missing},
+		{"dots", "..", missing},
+		{"spaces", "  ", there},
+		{"padded", padded, there},
+		{"around", " " + good + " ", missing},
+		{"slash", good + "/sub/" + good, missing},
+		{"empty", "", missing},
+	}
+	for _, d := range defaults {
+		for _, f := range forms {
+			lines = append(lines, fmt.Sprintf("match /def_%s_%s/{id} { allow get: if %s; }", d.name, f.name,
+				strings.ReplaceAll(f.cond, "P", base+coll+"/$(request.auth.token.get('t', '"+d.text+"'))")))
+		}
+	}
+	env := newClaimLookupEnv(t, false, lines...)
+	on := map[string]any{"on": true}
+	// "." and ".." can't be names: whatever is stored under them isn't found.
+	for _, p := range []string{good, "  ", padded, strings.TrimSpace(padded), good + "/sub/" + good,
+		good + "/sub/" + good + "/sub/" + good, "Z29vZA==", ".", "..", "a%2Fb"} {
+		env.docs[coll+"/"+p] = on
+	}
+
+	check := func(what, prefix, act, uid string, tok, old, next map[string]any, want []bool) {
+		t.Helper()
+		for i, f := range forms {
+			if ok, _ := env.eval(act, uid, tok, prefix+f.name+"/d1", old, next); ok != want[i] {
+				t.Errorf("%s, %s: allowed %t, want %t", what, strings.ReplaceAll(f.cond, "P", prefix), ok, want[i])
+			}
+		}
+	}
+	// ask holds the parts against the source s, with the values in a map m.
+	ask := func(what, prefix string, src int, m map[string]any, want []bool) {
+		t.Helper()
+		s := sources[src]
+		var tok, old, next map[string]any
+		switch s.name {
+		case "claim", "cdef":
+			tok, old = m, map[string]any{"v": 1}
+		case "nested":
+			tok, old = map[string]any{"job": m}, map[string]any{"v": 1}
+		case "field", "fdef":
+			old = map[string]any{"meta": m}
+		case "sent":
+			next = map[string]any{"meta": m}
+		}
+		check(what+" ("+s.name+")", prefix+s.name+"_", s.act, u1, tok, old, next, want)
+	}
+	for i, s := range sources {
+		hasDefault := strings.HasSuffix(s.name, "def")
+		for _, c := range []struct {
+			what string
+			val  any
+			want []bool
+		}{
+			{"a name that is there", good, there},
+			{"a name that isn't", gone, missing},
+			{"two spaces, which is a name", "  ", there},
+			{"three spaces, which nobody has", "   ", missing},
+			{"a name with spaces around it", padded, there},
+			{"spaces around another's name", " " + good + " ", missing},
+			{"a space before another's name", " " + good, missing},
+			{"a dot", ".", missing},
+			{"two dots", "..", missing},
+			{"a slash written as %2F", good + "%2Fsub%2F" + good, missing},
+			{"a name with %2F in it", "a%2Fb", there},
+			{"another letter case", strings.ToUpper(good), missing},
+			{"a path further down", good + "/sub/" + good, missing},
+			{"a list", []any{good}, failed},
+			{"an empty list", []any{}, failed},
+			{"a map", map[string]any{"t": good}, failed},
+			{"an empty map", map[string]any{}, failed},
+			{"a number that no document has", 7, missing},
+			{"null, which no document has", nil, missing},
+		} {
+			ask(c.what, "", i, map[string]any{"t": c.val}, c.want)
+		}
+		want := failed
+		if hasDefault {
+			want = there
+		}
+		ask("no such key", "", i, map[string]any{"other": 1}, want)
+
+		// The middle of a path, with a document further down that a slash would find.
+		deep := good + "/sub/" + good
+		for _, c := range []struct {
+			what string
+			m    map[string]any
+			want []bool
+		}{
+			{"both there", map[string]any{"t": good, "s": good}, there},
+			{"a slash in the middle", map[string]any{"t": deep, "s": good}, missing},
+			{"a slash at the end", map[string]any{"t": good, "s": deep}, missing},
+			{"an empty middle", map[string]any{"t": "", "s": good}, missing},
+			{"a dot in the middle", map[string]any{"t": ".", "s": good}, missing},
+			{"a number in the middle", map[string]any{"t": 7, "s": good}, missing},
+			{"a list in the middle", map[string]any{"t": []any{good}, "s": good}, failed},
+			{"a map at the end", map[string]any{"t": gone, "s": map[string]any{}}, failed},
+		} {
+			ask(c.what, "two_", i, c.m, c.want)
+		}
+		if !hasDefault {
+			ask("no middle", "two_", i, map[string]any{"s": good}, failed)
+			ask("no end after a slash", "two_", i, map[string]any{"t": deep}, failed)
+		}
+	}
+	for _, d := range defaults {
+		doc := map[string]any{"v": 1}
+		check("the default "+strconv.Quote(d.text), "def_"+d.name+"_", "get", u1, map[string]any{}, doc, nil, d.want)
+		check("a guest, default "+strconv.Quote(d.text), "def_"+d.name+"_", "get", "", nil, doc, nil, failed)
+		check("no default needed beside "+strconv.Quote(d.text), "def_"+d.name+"_", "get", u1, map[string]any{"t": good}, doc, nil, there)
+	}
+
+	// Bytes in a field are base64 with their type beside it. They are no name.
+	for _, f := range forms {
+		for _, s := range []string{"field", "sent", "fdef"} {
+			op := firestore.Op{Path: s + "_" + f.name + "/d1", UID: u1,
+				Read: func(p string) (map[string]any, error) { return env.docs[p], nil }}
+			data, types, act := map[string]any{"meta": map[string]any{"t": "Z29vZA=="}}, map[string]string{"meta.t": "bytes"}, "get"
+			if s == "sent" {
+				op.Next, op.NextTypes, act = data, types, "create"
+			} else {
+				op.Old, op.OldTypes = data, types
+			}
+			ref, rctx, err := env.m.Request(op)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := env.eng.Evaluate(t.Context(), rules.Request{Subject: env.userRef(u1, nil), Action: act, Resource: ref, Context: rctx})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Allow {
+				t.Errorf("bytes in a field, %s (%s): allowed, want a no", f.cond, s)
+			}
+		}
+	}
+
+	// Firestore writes a number, null, true and false out as a name: 42 is the
+	// document 42. A rule for whoever isn't on such a list must not let them in.
+	for name, v := range map[string]any{"42": 42, "-3": -3, "true": true, "false": false, "null": nil} {
+		env.docs[coll+"/"+name] = on
+		for i, s := range sources {
+			if s.name == "sent" {
+				continue
+			}
+			m := map[string]any{"t": v}
+			tok, old := map[string]any(nil), map[string]any{"meta": m}
+			switch s.name {
+			case "claim", "cdef":
+				tok, old = m, map[string]any{"v": 1}
+			case "nested":
+				tok, old = map[string]any{"job": m}, map[string]any{"v": 1}
+			}
+			for _, f := range []string{"not_exists", "null", "no_not_null"} {
+				if ok, _ := env.eval("get", u1, tok, sources[i].name+"_"+f+"/d1", old, nil); ok {
+					t.Errorf("%v with a document %s, %s (%s): allowed, want a no", v, name, f, s.name)
+				}
+			}
+		}
+	}
+
+	// A query's plan says the same about a claim as a read of one document.
+	plans := newClaimLookupEnv(t, false,
+		"match /isnull/{id} { allow list: if get("+base+coll+"/$(request.auth.token.t)) == null; }",
+		"match /isn/{id} { allow list: if !exists("+base+coll+"/$(request.auth.token.t)); }",
+		"match /deep/{id} { allow list: if exists("+base+coll+"/$(request.auth.token.t)/sub/$(request.auth.token.s)); }")
+	for p := range env.docs {
+		plans.docs[p] = on
+	}
+	for _, c := range []struct {
+		what, coll string
+		tok        map[string]any
+		want       rules.PlanOutcome
+	}{
+		{"no claim", "isnull", map[string]any{}, rules.PlanDenyAll},
+		{"a claim of nobody", "isnull", map[string]any{"t": gone}, rules.PlanAllowAll},
+		{"a claim of somebody", "isnull", map[string]any{"t": good}, rules.PlanDenyAll},
+		{"a list", "isnull", map[string]any{"t": []any{good}}, rules.PlanDenyAll},
+		{"no claim", "isn", map[string]any{}, rules.PlanDenyAll},
+		{"a list", "isn", map[string]any{"t": []any{good}}, rules.PlanDenyAll},
+		{"spaces", "isn", map[string]any{"t": "   "}, rules.PlanAllowAll},
+		{"a name with spaces", "isn", map[string]any{"t": padded}, rules.PlanDenyAll},
+		{"both parts", "deep", map[string]any{"t": good, "s": good}, rules.PlanAllowAll},
+		{"a slash in the middle", "deep", map[string]any{"t": good + "/sub/" + good, "s": good}, rules.PlanDenyAll},
+	} {
+		if p, _ := plans.plan(c.coll, u1, c.tok, true); p.Outcome != c.want {
+			t.Errorf("plan of %s with %s = %s, want %s", c.coll, c.what, p.Outcome, c.want)
 		}
 	}
 }

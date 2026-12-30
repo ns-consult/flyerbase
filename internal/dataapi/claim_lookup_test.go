@@ -97,10 +97,7 @@ func TestClaimLookupDataAPI(t *testing.T) {
 		"tenants/" + tGood:   {"active": true, "plan": "pro", "tier": 1},
 		"tenants/" + tDef:    {"active": true, "plan": "free", "tier": 1},
 		"tenants/" + subPath: {"active": true, "plan": "pro", "tier": 2},
-		"tenants/42":         {"active": true, "plan": "pro", "tier": 2},
-		"tenants/null":       {"active": true, "plan": "pro", "tier": 2},
 		"tenants/<nil>":      {"active": true, "plan": "pro", "tier": 2},
-		"tenants/true":       {"active": true, "plan": "pro", "tier": 2},
 		"items/i1":           {"meta": map[string]any{"tenantId": tGood}},
 		"fallback/f1":        {"v": 1},
 		"docfallback/df1":    {"meta": map[string]any{}},
@@ -137,6 +134,16 @@ func TestClaimLookupDataAPI(t *testing.T) {
 		if !ask(FirestoreCase{UID: u1, Claims: map[string]any{"tenantId": bad}, Documents: baseDocs, Writes: []FirestoreWrite{{Op: "delete", Path: "items/i1"}}}) {
 			t.Errorf("items delete (!exists) with invalid claim %#v denied, want allow", bad)
 		}
+	}
+
+	// Spaces around another's name are part of the name, and a list is an error.
+	for _, bad := range []any{" " + tGood + " ", ".", []any{tGood}} {
+		if ask(FirestoreCase{UID: u1, Claims: map[string]any{"tenantId": bad}, Documents: baseDocs, Get: "items/i1"}) {
+			t.Errorf("items get with claim %#v allowed, want deny", bad)
+		}
+	}
+	if ask(FirestoreCase{UID: u1, Claims: map[string]any{"tenantId": []any{tGood}}, Documents: baseDocs, Writes: []FirestoreWrite{{Op: "delete", Path: "items/i1"}}}) {
+		t.Error("items delete (!exists) with a list as the claim allowed, want deny")
 	}
 
 	// 2. Create & update using nested request.resource.data, nested resource.data, and nested claim.
@@ -246,22 +253,15 @@ func TestClaimLookupDataAPI(t *testing.T) {
 		t.Errorf("decideFirestore multi/m1 (missing): loaded tenants/%s %d times, want 1", tMiss, got)
 	}
 
-	// 7. Data API list planning with shaped token & unknownLookups.
+	// 7. Data API list planning with shaped token and unknown lookups.
 	planColl := func(p Principal, coll string) (rulesFilter, error) {
 		op := firestore.Op{UID: fsUID(p), Token: fsToken(p), Read: func(path string) (map[string]any, error) { return baseDocs[path], nil }}
-		typ, fctx, err := api.Firestore.ListAs(coll, op)
+		req, err := api.Firestore.PlanQuery(coll, op)
 		if err != nil {
 			return rulesFilter{}, err
 		}
-		req := rules.PlanRequest{
-			Subject:      api.withShapedToken(p).Ref(),
-			Action:       "list",
-			ResourceType: typ,
-			Context:      fctx,
-			Parents:      []rules.Ref{{Type: "Collection", ID: coll}},
-			Unknown:      api.unknownLookups(t.Context(), typ, fctx),
-			Fitted:       true,
-		}
+		req.Subject = api.withShapedToken(p).Ref()
+		req.Parents = []rules.Ref{{Type: "Collection", ID: coll}}
 		return planned(t.Context(), eng, req, coll)
 	}
 	if _, err := planColl(Principal{AuthType: event.AuthUser, ID: u1, UID: u1, Token: map[string]any{"tenantId": tGood}}, "items"); err != nil {

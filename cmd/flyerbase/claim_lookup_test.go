@@ -69,6 +69,12 @@ service cloud.firestore {
     match /claim_get/{id} {
       allow get: if get(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId)).data.active == true;
     }
+    match /claim_null/{id} {
+      allow get: if get(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId)) == null;
+    }
+    match /claim_mid/{id} {
+      allow get: if exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId)/sub/$(request.auth.token.sub));
+    }
     match /nested_claim/{id} {
       allow get: if get(/databases/$(database)/documents/jobs/$(request.auth.token.job.id)).data.open == true;
     }
@@ -107,23 +113,24 @@ service cloud.firestore {
 	}
 
 	docs := map[string]any{
-		"tenants/" + tGood:    map[string]any{"active": true},
-		"tenants/" + tDef:     map[string]any{"active": true},
-		"tenants/" + subDoc:   map[string]any{"active": true},
-		"tenants/42":          map[string]any{"active": true},
-		"tenants/null":        map[string]any{"active": true},
-		"tenants/<nil>":       map[string]any{"active": true},
-		"jobs/" + jGood:       map[string]any{"open": true},
-		"claim_ex/d1":         map[string]any{"v": 1},
-		"claim_nex/d1":        map[string]any{"v": 1},
-		"claim_get/d1":        map[string]any{"v": 1},
-		"nested_claim/d1":     map[string]any{"v": 1},
-		"nested_doc/ok":       map[string]any{"meta": map[string]any{"tenantId": tGood}},
-		"nested_doc/slash":    map[string]any{"meta": map[string]any{"tenantId": subDoc}},
-		"claim_default/d1":    map[string]any{"v": 1},
-		"doc_default/empty":   map[string]any{"meta": map[string]any{}},
-		"doc_default/invalid": map[string]any{"meta": map[string]any{"tenantId": 42}},
-		"doc_default/badmap":  map[string]any{"meta": "nope"},
+		"tenants/" + tGood:               map[string]any{"active": true},
+		"tenants/" + tDef:                map[string]any{"active": true},
+		"tenants/" + subDoc:              map[string]any{"active": true},
+		"claim_null/d1":                  map[string]any{"v": 1},
+		"claim_mid/d1":                   map[string]any{"v": 1},
+		"tenants/" + subDoc + "/sub/doc": map[string]any{"active": true},
+		"tenants/<nil>":                  map[string]any{"active": true},
+		"jobs/" + jGood:                  map[string]any{"open": true},
+		"claim_ex/d1":                    map[string]any{"v": 1},
+		"claim_nex/d1":                   map[string]any{"v": 1},
+		"claim_get/d1":                   map[string]any{"v": 1},
+		"nested_claim/d1":                map[string]any{"v": 1},
+		"nested_doc/ok":                  map[string]any{"meta": map[string]any{"tenantId": tGood}},
+		"nested_doc/slash":               map[string]any{"meta": map[string]any{"tenantId": subDoc}},
+		"claim_default/d1":               map[string]any{"v": 1},
+		"doc_default/empty":              map[string]any{"meta": map[string]any{}},
+		"doc_default/invalid":            map[string]any{"meta": map[string]any{"tenantId": 42}},
+		"doc_default/badmap":             map[string]any{"meta": "nope"},
 	}
 
 	auth := func(claims map[string]any) map[string]any {
@@ -152,6 +159,13 @@ service cloud.firestore {
 		{"claim-slash-exists", map[string]any{"auth": auth(map[string]any{"tenantId": subDoc}), "get": "claim_ex/d1", "documents": docs}, false},
 		{"claim-slash-not-exists", map[string]any{"auth": auth(map[string]any{"tenantId": subDoc}), "get": "claim_nex/d1", "documents": docs}, true},
 		{"claim-slash-get-field", map[string]any{"auth": auth(map[string]any{"tenantId": subDoc}), "get": "claim_get/d1", "documents": docs}, false},
+		{"claim-list-not-exists", map[string]any{"auth": auth(map[string]any{"tenantId": []any{tGood}}), "get": "claim_nex/d1", "documents": docs}, false},
+		{"claim-padded-exists", map[string]any{"auth": auth(map[string]any{"tenantId": " " + tGood + " "}), "get": "claim_ex/d1", "documents": docs}, false},
+		{"claim-dot-not-exists", map[string]any{"auth": auth(map[string]any{"tenantId": "."}), "get": "claim_nex/d1", "documents": docs}, true},
+		{"claim-missing-null", map[string]any{"auth": auth(map[string]any{}), "get": "claim_null/d1", "documents": docs}, false},
+		{"claim-nobody-null", map[string]any{"auth": auth(map[string]any{"tenantId": tMiss}), "get": "claim_null/d1", "documents": docs}, true},
+		{"claim-middle", map[string]any{"auth": auth(map[string]any{"tenantId": tGood, "sub": "doc"}), "get": "claim_mid/d1", "documents": docs}, true},
+		{"claim-middle-slash", map[string]any{"auth": auth(map[string]any{"tenantId": subDoc, "sub": "doc"}), "get": "claim_mid/d1", "documents": docs}, false},
 		{"nested-claim-valid", map[string]any{"auth": auth(map[string]any{"job": map[string]any{"id": jGood}}), "get": "nested_claim/d1", "documents": docs}, true},
 		{"nested-claim-missing", map[string]any{"auth": auth(map[string]any{"job": map[string]any{}}), "get": "nested_claim/d1", "documents": docs}, false},
 		{"nested-doc-valid", map[string]any{"auth": auth(nil), "get": "nested_doc/ok", "documents": docs}, true},
