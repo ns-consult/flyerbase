@@ -2,13 +2,13 @@ package firestore
 
 import (
 	"encoding/base64"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/ns-consult/flyerbase/internal/query"
-	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
 // Cedar can't count, so the enforcement point does it: the
@@ -159,7 +159,7 @@ func withType(v any, t string) (any, bool) {
 		return typedText{"reference", s}, isText
 	case "double":
 		if f, ok := query.ParseDouble(v); ok {
-			return rules.Double(f), true
+			return f, !math.IsNaN(f)
 		}
 		return v, !isText
 	case "geopoint":

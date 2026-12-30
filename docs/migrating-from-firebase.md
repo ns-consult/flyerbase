@@ -237,8 +237,7 @@ further until it has reported zero, and complete, for several days of real traff
 
 **Rules.** Translate Security Rules to Cedar by hand, collection by
 collection ([rules](rules.md), with a worked Storage example in
-[storage](storage.md#rules), and an [import of `storage.rules`](rules-storage.md) that
-knows paths and methods so far). The bridge gets its own narrow policy:
+[storage](storage.md#rules)). The bridge gets its own narrow policy:
 
 ```cedar
 @id("bridge-mirror")

@@ -48,6 +48,8 @@ type Info struct {
 	// Modified is when the object was last written at its source: rclone's
 	// mtime metadata when it kept one, else when the store wrote it.
 	Modified time.Time
+	// ETag names the object's content, if the store has one.
+	ETag string
 }
 
 // Registry is a store that keeps a generation on each object, so objects
@@ -266,6 +268,7 @@ func (s *S3) Stat(ctx context.Context, key string) (Info, error) {
 		Size: aws.ToInt64(out.ContentLength), ContentType: aws.ToString(out.ContentType),
 		MD5Hash: etagMD5(aws.ToString(out.ETag)), Generation: out.Metadata[generationKey],
 		Modified: modified(out.Metadata["mtime"], aws.ToTime(out.LastModified)),
+		ETag:     aws.ToString(out.ETag),
 	}, nil
 }
 
@@ -380,6 +383,37 @@ func (s *S3) SignGetWithDisposition(ctx context.Context, key string, ttl time.Du
 		return "", fmt.Errorf("sign: %w", err)
 	}
 	return req.URL, nil
+}
+
+// Open implements Opener.
+func (s *S3) Open(ctx context.Context, key string, info Info, start, length int64) (io.ReadCloser, error) {
+	if length == 0 {
+		return http.NoBody, nil
+	}
+	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: &key}
+	if length != info.Size {
+		in.Range = aws.String(fmt.Sprintf("bytes=%d-%d", start, start+length-1))
+	}
+	out, err := s.client.GetObject(ctx, in)
+	if err != nil {
+		var re interface{ HTTPStatusCode() int }
+		switch {
+		case notFound(err):
+			return nil, ErrNotFound
+		case errors.As(err, &re) && re.HTTPStatusCode() == http.StatusRequestedRangeNotSatisfiable:
+			return nil, errChanged // it is shorter now
+		}
+		return nil, fmt.Errorf("store: %w", err)
+	}
+	same := aws.ToString(out.ETag) == info.ETag && out.Metadata[generationKey] == info.Generation
+	if got := aws.ToInt64(out.ContentLength); !same || got != length {
+		_ = out.Body.Close()
+		if same {
+			return nil, fmt.Errorf("store: %d bytes, asked for %d", got, length)
+		}
+		return nil, errChanged
+	}
+	return out.Body, nil
 }
 
 // Get reads a whole object, or returns ErrNotFound.

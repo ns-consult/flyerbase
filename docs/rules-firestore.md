@@ -121,7 +121,6 @@ somebody in whom Firestore refuses.
 | `get(/databases/$(database)/documents/users/$(uid)).data.role` | `context.lookups.r0.role` |
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
 | `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
-| `scope == get(...).data.scope`, `tags != ['a', 1, null]`, `roles == request.auth.token.roles`, `meta == {'kind': 'team'}`: `==` or `!=` of any two values, of which one is a field at any depth of a document or of what `get()` finds, a claim, or a list or map of the rules, also passed to a function | `context.values.v0`: the enforcement point compares them. Lists are equal with the same elements in the same order, maps with the same keys and equal values in any order, at any depth. `1` equals `1.0`, `NaN` equals nothing, `null` equals `null`, and values of two kinds differ: `5` and `'5'`, `[]` and `null`, a timestamp, bytes or a reference and the same text. A missing side makes both a no, even under `!`. `count != 5` is a yes too for a field that isn't a number. Two numbers that `get()` finds are still read as numbers, so one of another kind is a no there. Import your rules again to get it |
 | `list.size() == 0`, `> 0` | `isEmpty()` |
 | `tags.toSet().size()` of a document's field | `__distinct__.tags`: how many different values the list has, as Firestore tells them apart; the enforcement point counts them. For a field that `get()` finds, `size()` and `toSet().size()` are in `context.counts`: the Data API reads the document from the log to count |
 | `x is string` | the field is present (the enforcement point drops values of other types) |
@@ -258,9 +257,6 @@ booleans.
 
 If your rules were imported before Flyerbase did this, import them again. Until then a
 claim of another form still makes the Data API refuse the whole request.
-
-The same goes for the fields of a document that `get()` finds: `get(…).data.n == 5` is
-false while `n` is a text, and the other side of an `||` still decides.
 
 To enforce an imported ruleset, mount the same directory into both services:
 
@@ -439,15 +435,9 @@ These become false and are listed in the report:
   (`path[0]`), in a list, and compared with a document's field.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
-- `request.path`, `resource.__name__`, `request.query.orderBy`, math, hashing
-  and `latlng` functions.
-- `==` and `!=` between a whole list or map and a value that the enforcement
-  point can't work out: `keys()` and the like beside a list of the rules, a
-  range, a joined text, a duration, `request.time` or what `getAfter()` reads.
-  A list query is refused if it needs to know whether a whole list or map of the
-  stored document equals another value.
-- `service firebase.storage` in the same file. The report names it as skipped: put it
-  in a file of its own and [import that](rules-storage.md) for the Storage API.
+- `request.path`, `resource.__name__`, `request.query.orderBy`, map and list
+  equality, math, hashing and `latlng` functions.
+- `service firebase.storage` (Storage rules are a separate ruleset).
 
 Firestore rejects a query unless the rules hold for every document it could
 return. Flyerbase turns list rules into query filters instead

@@ -95,6 +95,9 @@ spec:
                     pattern: ^[0-9]+(\.[0-9]+)?/(s|m|h)$
                     type: string
                   timeout:
+                    description: |-
+                      Timeout is how long the dispatcher waits for an answer, where the
+                      function has no timeout of its own (spec.timeout).
                     type: string
                 type: object
               env:
@@ -407,6 +410,14 @@ spec:
                 x-kubernetes-validations:
                 - message: set exactly one of git or archive
                   rule: has(self.git) != has(self.archive)
+              timeout:
+                description: |-
+                  Timeout is how long the function may take for a request or an event,
+                  such as 9m, for all that is between it and its caller. Without one it is
+                  30 s for an event and what Knative gives a revision (5 minutes) for a
+                  request. The cluster has a maximum, 10 minutes unless its operator
+                  raises it.
+                type: string
               trigger:
                 description: |-
                   Trigger selects the events delivered to the function. Without one the
