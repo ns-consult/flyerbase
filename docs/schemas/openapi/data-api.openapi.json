@@ -1287,6 +1287,23 @@
               "strong"
             ],
             "description": "strong waits until the projection has applied every write committed before the query, from any replica; eventual (the default) reads the projection as it is."
+          },
+          "whole": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The whole query's limit. Without one it reads every match."
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How many of the first matches the reader skips."
+              }
+            },
+            "description": "The query that this one reads a page of. The rules see its limit and offset instead of the page's. The page's limit can't be more than the two together."
           }
         },
         "oneOf": [
@@ -2010,6 +2027,23 @@
           "until": {
             "type": "string",
             "description": "The result's nextCursor, if the transaction read no further page. A document that sorts after it changes nothing then."
+          },
+          "whole": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The whole query's limit. Without one it reads every match."
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How many of the first matches the reader skips."
+              }
+            },
+            "description": "As in the query."
           }
         }
       }

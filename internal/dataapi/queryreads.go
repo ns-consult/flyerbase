@@ -31,6 +31,8 @@ type QueryRead struct {
 	// Until is the result's NextCursor, if the transaction asked for no
 	// further page: what comes after it isn't part of what it read.
 	Until string `json:"until,omitempty"`
+	// Whole is what the query was asked with (QueryRequest.Whole).
+	Whole *WholeQuery `json:"whole,omitempty"`
 }
 
 const (
@@ -57,6 +59,7 @@ func (r resultChanged) Unwrap() error { return r.error }
 type queryRead struct {
 	q     query.Query
 	until string
+	whole *WholeQuery
 	// seen is, for each shard, how far the query's result is known to hold.
 	seen []uint64
 }
@@ -67,7 +70,7 @@ func (a *API) queryReads(rs []QueryRead) ([]*queryRead, error) {
 	}
 	out := make([]*queryRead, len(rs))
 	for i, r := range rs {
-		qr := &queryRead{until: r.Until}
+		qr := &queryRead{until: r.Until, whole: r.Whole}
 		// An aggregation's limit may be above a page's.
 		r.Limit = min(r.Limit, query.MaxLimit)
 		var err error
@@ -275,8 +278,13 @@ func (a *API) changes(ctx context.Context, p Principal, r *queryRead, c commitlo
 		return false, nil
 	}
 	// The rules saw the query's limit, or for an aggregation without one
-	// nothing. The transaction doesn't say which it was.
-	for _, rctx := range []map[string]any{{"limit": r.q.Limit}, nil} {
+	// nothing. Without whole the transaction doesn't say which it was.
+	asked := []map[string]any{{"limit": r.q.Limit}, nil}
+	if w := r.whole; w != nil {
+		asked = []map[string]any{{}}
+		ruleQuery{limit: w.Limit, offset: w.Offset}.into(asked[0])
+	}
+	for _, rctx := range asked {
 		may, err := a.mayList(ctx, p, docs, rctx)
 		if err != nil {
 			return false, err

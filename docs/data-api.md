@@ -255,7 +255,10 @@ before this are rebuilt in the background on startup.
 caller does not restate the rules. The Data API asks the rules engine's plan
 endpoint ([rules](rules.md#plans-rules-as-query-filters)) which documents of the
 collection the caller may `list`, with the page size in `context.limit`
-(Firebase's `request.query.limit`), and adds the answer to the SQL:
+(Firebase's `request.query.limit`), and adds the answer to the SQL. A client that
+reads a larger query in pages says so with `"whole": {"limit": 5000, "offset": 0}`: the
+rules then see that limit, or none if it is left out, and the offset. A page can't be
+longer than the whole.
 
 ```text
 client filters AND (permit1 OR permit2 ...) AND NOT (forbid1 OR forbid2 ...)

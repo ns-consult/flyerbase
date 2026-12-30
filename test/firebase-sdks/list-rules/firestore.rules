@@ -1,0 +1,20 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    match /tenants/{id} { allow read: if request.auth.token.tenant == resource.data.tenant; }
+    match /teams/{id} { allow read: if resource.data.tenant in request.auth.token.teams; }
+    match /orgs/{org}/notes/{id} {
+      allow read: if exists(/databases/$(database)/documents/orgs/$(org)/members/$(request.auth.uid));
+    }
+    match /tasks/{id} { allow read: if resource.data.owner == request.auth.uid || me().admin == true; }
+    match /mine/{id} { allow read: if resource.data.tenant == me().tenant; }
+    match /open/{id} {
+      allow read: if !exists(/databases/$(database)/documents/blocked/$(request.auth.uid));
+    }
+    match /all/{id} { allow read: if request.query.limit == null; }
+    match /pages/{id} { allow read: if request.query.limit <= 1500 && request.query.offset == 0; }
+  }
+}
