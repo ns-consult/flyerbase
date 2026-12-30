@@ -30,6 +30,8 @@ type Generation struct {
 	StartSeq  uint64     `json:"startSeq,omitempty"`
 	StartTime *time.Time `json:"startTime,omitempty"`
 	Created   time.Time  `json:"created"`
+	// AsOf is the time of a copy that was made for a time.
+	AsOf *time.Time `json:"asOf,omitempty"`
 }
 
 // Generations lists every generation, oldest first.
@@ -40,28 +42,45 @@ func (s *Store) Generations(ctx context.Context) ([]Generation, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Generation, error) {
+	gens, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Generation, error) {
 		var g Generation
 		var applied, start int64
 		err := r.Scan(&g.Gen, &g.Live, &applied, &g.State, &start, &g.StartTime, &g.Created)
 		g.Applied, g.StartSeq = uint64(applied), uint64(start)
 		return g, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	// Few databases have a copy, and the Supervisor asks every few seconds.
+	for i := range gens {
+		if g := &gens[i]; g.State == StateCopy {
+			err := s.Pool.QueryRow(ctx, `SELECT as_of FROM projection_generations WHERE gen = $1`, g.Gen).Scan(&g.AsOf)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) { // it has just been dropped
+				return nil, err
+			}
+		}
+	}
+	return gens, nil
 }
 
 // NewGeneration creates the next generation's empty table. A scratch
 // generation replays from startSeq or startTime instead of the beginning,
 // for debugging, and can never go live.
 func (s *Store) NewGeneration(ctx context.Context, state string, startSeq uint64, startTime *time.Time) (int, error) {
-	if state != StateActive && state != StateScratch {
+	if state != StateActive && state != StateScratch && state != StateCopying {
 		return 0, fmt.Errorf("new generation state %q", state)
 	}
 	var gen int
 	if err := s.Pool.QueryRow(ctx, `SELECT coalesce(max(gen), 0) + 1 FROM projection_generations`).Scan(&gen); err != nil {
 		return 0, err
 	}
-	if err := s.createGeneration(ctx, gen, state, startSeq, startTime); err != nil {
+	made, err := s.createGeneration(ctx, gen, state, startSeq, startTime)
+	if err != nil {
 		return 0, err
+	}
+	if !made {
+		return 0, fmt.Errorf("somebody else has just made generation %d: try again", gen)
 	}
 	return gen, nil
 }
