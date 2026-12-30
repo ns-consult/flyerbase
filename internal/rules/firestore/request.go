@@ -694,18 +694,34 @@ func number(v any) (float64, bool) {
 	return 0, false
 }
 
-// present finds a top-level field or claim, false when it is missing.
-func present(p LookupPart, op Op) (any, bool) {
+// present finds a field, claim, lookup field, path part or uid, false when
+// it is missing. A nested key is one name, even when it holds a dot.
+func present(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
 	var m map[string]any
 	var name string
 	switch {
+	case p.Lit != "":
+		return p.Lit, true
+	case p.Param != "":
+		v, ok := params[p.Param]
+		return v, ok
+	case p.Auth == "uid":
+		if op.UID == "" {
+			return nil, false
+		}
+		return op.UID, true
 	case p.Claim != "":
 		m, name = op.Token, p.Claim
 	case p.Field != "" && p.Doc == "resource":
 		m, name = op.Old, p.Field
 	case p.Field != "" && p.Doc == "request":
 		m, name = op.Next, p.Field
+	case p.Lookup != "":
+		m, name = looks[p.Lookup], p.Field
 	default:
+		return nil, false
+	}
+	if m == nil {
 		return nil, false
 	}
 	v, ok := m[name]
@@ -736,7 +752,11 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 				continue
 			}
 			if s, ok := vi.compute(params, op, looks); ok {
-				out[name] = s
+				if vi.Kind == "getnum" {
+					out[name] = cedarInput(s)
+				} else {
+					out[name] = s
+				}
 			}
 		}
 	}
@@ -758,11 +778,13 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 		if len(vi.Parts) != 1 {
 			return "", false
 		}
-		v, ok := present(vi.Parts[0], op)
+		v, ok := present(vi.Parts[0], params, op, looks)
 		if !ok {
 			return "", false
 		}
 		return encode(v)
+	case "getjson", "gettype", "getstr", "getnum", "getbool", "getlist", "getin", "gethas":
+		return vi.computeGet(params, op, looks)
 	case "join":
 		var b strings.Builder
 		for _, p := range vi.Parts {
