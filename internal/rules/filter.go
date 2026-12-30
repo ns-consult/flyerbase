@@ -7,6 +7,7 @@ import (
 
 	"github.com/cedar-policy/cedar-go/types"
 	xast "github.com/cedar-policy/cedar-go/x/exp/ast"
+	"github.com/cedar-policy/cedar-go/x/exp/eval"
 	"github.com/cedar-policy/cedar-go/x/exp/schema/resolved"
 )
 
@@ -16,8 +17,9 @@ import (
 // values as stored in documents (entity references as their id).
 //
 // Op is one of the Data API's query operators ("==", "!=", "<", "<=", ">",
-// ">=", "array-contains", "array-contains-any") "has", "number" (the field is a number) or "int" (it
-// is a whole one that isn't saved as a double).
+// ">=", "array-contains", "array-contains-any"), "has", "number" (the field is a number), "int" (it
+// is a whole one that isn't saved as a double) or "type" (it is a "string", "bool", "list" or "map", as
+// Value says).
 type Filter struct {
 	And   []Filter `json:"and,omitempty"`
 	Or    []Filter `json:"or,omitempty"`
@@ -35,10 +37,32 @@ func untranslatable(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", errUntranslatable, fmt.Sprintf(format, a...))
 }
 
+// docShape is what filters know of the resource's fields.
+type docShape struct {
+	fields resolved.RecordType
+	fitted bool // PlanRequest.Fitted
+}
+
+// typeOf is what Value a Filter with the Op "type" has for a schema's type, "" if
+// none tells it. A time is saved as a text.
+func typeOf(t resolved.IsType) string {
+	switch t.(type) {
+	case resolved.StringType, resolved.ExtensionType:
+		return "string"
+	case resolved.BoolType:
+		return "bool"
+	case resolved.SetType:
+		return "list"
+	case resolved.RecordType:
+		return "map"
+	}
+	return ""
+}
+
 // filterOf translates a residual policy's conditions into a Filter, using
 // the schema shape of the resource type to tell document fields from
 // references to other entities.
-func filterOf(p *xast.Policy, shape resolved.RecordType) (Filter, error) {
+func filterOf(p *xast.Policy, shape docShape) (Filter, error) {
 	if _, ok := p.Resource.(xast.ScopeTypeAll); !ok {
 		return Filter{}, untranslatable("the policy scopes the resource to specific entities")
 	}
@@ -63,7 +87,7 @@ func filterOf(p *xast.Policy, shape resolved.RecordType) (Filter, error) {
 	return Filter{And: all}, nil
 }
 
-func filterNode(n xast.IsNode, shape resolved.RecordType) (Filter, error) {
+func filterNode(n xast.IsNode, shape docShape) (Filter, error) {
 	switch x := n.(type) {
 	case xast.NodeValue:
 		if b, ok := x.Value.(types.Boolean); ok {
@@ -78,6 +102,10 @@ func filterNode(n xast.IsNode, shape resolved.RecordType) (Filter, error) {
 		r, err := filterNode(x.Right, shape)
 		if err != nil {
 			return Filter{}, err
+		}
+		if _, text := r.Value.(string); text && r.Op == "==" && l.Op == "type" && l.Field == r.Field {
+			// A field that equals a text is one.
+			l = Filter{Field: l.Field, Op: "has"}
 		}
 		return Filter{And: []Filter{l, r}}, nil
 	case xast.NodeTypeOr:
@@ -118,6 +146,10 @@ func filterNode(n xast.IsNode, shape resolved.RecordType) (Filter, error) {
 		}
 		if r, ok := t.(resolved.RecordType); ok && isNumber(r[x.Value].Type) {
 			return Filter{Field: field + string(x.Value), Op: "number"}, nil
+		} else if ok && shape.fitted {
+			if name := typeOf(r[x.Value].Type); name != "" {
+				return Filter{Field: field + string(x.Value), Op: "type", Value: name}, nil
+			}
 		}
 		return Filter{Field: field + string(x.Value), Op: "has"}, nil
 	case xast.NodeTypeAccess:
@@ -170,7 +202,7 @@ func filterNode(n xast.IsNode, shape resolved.RecordType) (Filter, error) {
 
 var flipped = map[string]string{"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
 
-func compare(l, r xast.IsNode, op string, shape resolved.RecordType) (Filter, error) {
+func compare(l, r xast.IsNode, op string, shape docShape) (Filter, error) {
 	if !isResourcePath(l) {
 		l, r, op = r, l, flipped[op]
 	}
@@ -203,7 +235,7 @@ func compare(l, r xast.IsNode, op string, shape resolved.RecordType) (Filter, er
 }
 
 // numberField is the field whose number n reads the attributes attrs of.
-func numberField(n xast.IsNode, shape resolved.RecordType, attrs ...types.String) (string, bool) {
+func numberField(n xast.IsNode, shape docShape, attrs ...types.String) (string, bool) {
 	for i := len(attrs) - 1; i >= 0; i-- {
 		a, ok := n.(xast.NodeTypeAccess)
 		if !ok || a.Value != attrs[i] {
@@ -218,7 +250,7 @@ func numberField(n xast.IsNode, shape resolved.RecordType, attrs ...types.String
 // numberOrder is the comparison of a field with a constant that an imported rule
 // writes as a.whole < b.whole || (a.whole == b.whole && a.part < b.part), with
 // <= at the end for <=.
-func numberOrder(or xast.NodeTypeOr, shape resolved.RecordType) (Filter, bool) {
+func numberOrder(or xast.NodeTypeOr, shape docShape) (Filter, bool) {
 	first, ok1 := or.Left.(xast.NodeTypeLessThan)
 	and, ok2 := or.Right.(xast.NodeTypeAnd)
 	if !ok1 || !ok2 {
@@ -280,7 +312,7 @@ func isResourcePath(n xast.IsNode) bool {
 // fieldPath turns resource.a.b into "a.b" and returns the attribute's
 // schema type. Following an attribute that is an entity reference would be a
 // cross-document lookup, which a single-collection filter cannot do.
-func fieldPath(n xast.IsNode, shape resolved.RecordType) (string, resolved.IsType, error) {
+func fieldPath(n xast.IsNode, shape docShape) (string, resolved.IsType, error) {
 	var segs []string
 	for {
 		a, ok := n.(xast.NodeTypeAccess)
@@ -293,7 +325,7 @@ func fieldPath(n xast.IsNode, shape resolved.RecordType) (string, resolved.IsTyp
 	if !isResourceVar(n) {
 		return "", nil, untranslatable("the expression does not read the resource's own fields")
 	}
-	var t resolved.IsType = shape
+	var t resolved.IsType = shape.fields
 	for i, s := range segs {
 		rec, ok := t.(resolved.RecordType)
 		if ok && isNumber(t) {
@@ -348,6 +380,9 @@ func jsonValue(v types.Value) (any, error) {
 	case types.EntityUID:
 		if isResourceVar(xast.NodeValue{Value: x}) {
 			return nil, untranslatable("compares the resource with itself")
+		}
+		if name, ok := eval.ToVariable(x); ok {
+			return nil, untranslatable("%s depends on the document", name)
 		}
 		return string(x.ID), nil
 	case types.Set:

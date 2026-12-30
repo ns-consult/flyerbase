@@ -43,6 +43,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "fetch" {
+		if err := fetch(os.Args[2:]); err != nil {
+			slog.Error("flyerbase-rules fetch", "err", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("flyerbase-rules", "err", err)
 		os.Exit(1)
@@ -62,8 +69,9 @@ func run() error {
 	name := flag.String("ruleset-name", "default", "this ruleset's rollout target name")
 	flag.String("pg", "", "not used any more: related documents come from the commit log")
 	entities := flag.String("entities", "", "entity type=collection pairs, e.g. Event=events,Approval=approvals: the documents that rules can read (resource.event.owner), from the commit log of -project, -env and -database at -nats; empty: rules that need one fail closed")
-	project := flag.String("project", "", "project whose documents rules read; required with -entities")
-	env := flag.String("env", "", "environment whose documents rules read; required with -entities")
+	imported := flag.Bool("imported", false, "the ruleset was made by `flyerbase rules import`: take what -entities would say from its paths.json, now and at each reload, and don't start without that file (docs/rules-firestore.md)")
+	project := flag.String("project", "", "project whose documents rules read; required with -entities and -imported")
+	env := flag.String("env", "", "environment whose documents rules read; required with -entities and -imported")
 	db := flag.String("database", "default", "database whose documents rules read")
 	shards := flag.Int("shards", 1, "commit log shards of the database (ADR-0013), as for flyerbase-data")
 	sharesFile := flag.String("shares", "", "JSON file of the collections this environment shares with other project environments (ADR-0019): adds the SharedPrincipal type and one permit per share to the ruleset, reloaded with it")
@@ -73,6 +81,9 @@ func run() error {
 	bundleIssuer := flag.String("bundle-issuer", bundle.GitHubIssuer, "OIDC issuer of a bundle's signing certificate")
 	bundleDir := flag.String("bundle-dir", "/var/lib/flyerbase/bundles", "writable directory bundles and the Sigstore TUF cache go in")
 	flag.Parse()
+	if *imported && *entities != "" {
+		return errors.New("-imported replaces -entities: set only one of them")
+	}
 	if *liveBundle != "" || *candBundle != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		live, cand, err := fetchBundles(ctx, *liveBundle, *candBundle, *bundleDir, bundle.Policy{Identity: *bundleIdentity, Issuer: *bundleIssuer})
@@ -116,6 +127,21 @@ func run() error {
 	// What the requests need goes on until the last of them is answered.
 	ctx, cancel := drain.Context(told, drain.Linger+grace)
 	defer cancel()
+	var lookups *importedLookups
+	if *imported {
+		if js == nil || *project == "" || *env == "" {
+			return errors.New("-imported needs -nats, -project and -env: the commit log that get() and exists() read documents from")
+		}
+		l, err := loader(js, subject.Scope{Project: *project, Env: *env, Database: *db}, *shards, "")
+		if err != nil {
+			return err
+		}
+		lookups = &importedLookups{from: l}
+		if err := lookups.add(*dir); err != nil {
+			return fmt.Errorf("-imported: %w", err)
+		}
+		eng.Loader = lookups
+	}
 	if *entities != "" {
 		if js == nil || *project == "" || *env == "" {
 			return errors.New("-entities needs -nats, -project and -env: the commit log that rules read documents from")
@@ -133,7 +159,7 @@ func run() error {
 	}
 	defer func() { _ = shutdown(context.Background()) }()
 	lib := &library{sets: map[string]*rules.RuleSet{rs.Revision: rs}}
-	w := &watcher{eng: eng, lib: lib, dir: *dir, candDir: *candDir, shares: *sharesFile, live: rs.Revision}
+	w := &watcher{eng: eng, lib: lib, dir: *dir, candDir: *candDir, shares: *sharesFile, live: rs.Revision, lookups: lookups}
 	w.reload()
 	if *candWeight >= 0 && w.cand != nil && w.cand.Revision != rs.Revision {
 		eng.Stage("flag", w.cand, rollout.Traffic{Stable: rs.Revision, Weight: *candWeight, Mirror: true})
@@ -268,14 +294,26 @@ type watcher struct {
 	shares  string // -shares file, read again on every reload
 	live    string // revision last loaded from dir
 	cand    *rules.RuleSet
-	pointer func() // re-applies the release pointer, if there is one
+	lookups *importedLookups // with -imported
+	pointer func()           // re-applies the release pointer, if there is one
 }
 
 func (w *watcher) router() rules.Router { return rules.Router{Engine: w.eng, Lookup: w.lib.lookup} }
 
+// load reads a ruleset directory. The documents that an imported ruleset
+// looks up are known before the engine can enforce it.
+func (w *watcher) load(dir string) (*rules.RuleSet, error) {
+	if w.lookups != nil {
+		if err := w.lookups.add(dir); err != nil {
+			return nil, err
+		}
+	}
+	return rules.LoadDir(dir, sharesOption(w.shares))
+}
+
 func (w *watcher) reload() {
 	changed := false
-	if rs, err := rules.LoadDir(w.dir, sharesOption(w.shares)); err != nil {
+	if rs, err := w.load(w.dir); err != nil {
 		slog.Warn("ruleset rejected, keeping the live one", "err", err)
 	} else if rs.Revision != w.live {
 		w.lib.add(rs)
@@ -287,7 +325,7 @@ func (w *watcher) reload() {
 		}
 	}
 	if w.candDir != "" {
-		if rs, err := rules.LoadDir(w.candDir, sharesOption(w.shares)); err != nil {
+		if rs, err := w.load(w.candDir); err != nil {
 			slog.Warn("candidate ruleset rejected", "err", err)
 		} else if w.cand == nil || rs.Revision != w.cand.Revision {
 			w.lib.add(rs)

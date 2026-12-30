@@ -28,6 +28,8 @@ on:
       - hack/upgrade.sh
       - hack/operator-ready.sh
       - hack/minimal.sh
+      - hack/imported-rules.sh
+      - hack/imported/**
       - hack/drills.sh
       - hack/identity-drill.sh
       - deploy/identity/backup/**
@@ -96,6 +98,11 @@ jobs:
       # The minimal chart profile (values-minimal.yaml) on the same cluster,
       # with the images the upgrade built.
       - run: make minimal
+        env:
+          TAG: to
+          SKIP_BUILD: "1"
+      # The same env under a ruleset imported from Firestore rules.
+      - run: make imported-rules
         env:
           TAG: to
           SKIP_BUILD: "1"
