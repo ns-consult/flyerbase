@@ -71,7 +71,7 @@ func run() error {
 	db := flag.String("database", "default", "database")
 	vectorsFile := flag.String("vectors", "", "vector index specs (JSON list of {collection, fields, model, dimensions}) to index and serve at POST /v1/search, embedded in process with the hash provider")
 	shards := flag.Int("shards", 1, "commit log shards of the database, a power of two (ADR-0013); above 1 realtime serves document listeners only")
-	fsGRPC := flag.String("firestore", "", "also serve the Firestore-compatible endpoint (gRPC) at this address, e.g. 127.0.0.1:8080, in emulator mode (docs/firestore-api.md)")
+	fsGRPC := flag.String("firestore", "", "also serve the Firestore-compatible endpoint (gRPC and HTTP) at this address, e.g. 127.0.0.1:8080, in emulator mode (docs/firestore-api.md)")
 	fsHTTP := flag.String("firestore-http", "", "with -firestore, also serve its REST and WebChannel side at this address, for the web SDK")
 	checkOpenAPI := flag.Bool("check-openapi", false, "check every Data API exchange against docs/schemas/openapi/data-api.openapi.json and list mismatches at GET "+mismatchesPath+" (SDK tests)")
 	natsAddr := flag.String("nats", "", "address of the log's NATS server, for commands that read the log, e.g. 127.0.0.1:4222; the host is 127.0.0.1, localhost or [::1] (default: a free port of 127.0.0.1)")
@@ -313,7 +313,11 @@ func run() error {
 	srv := &http.Server{Handler: cors(mux), ReadHeaderTimeout: 5 * time.Second}
 	srv.RegisterOnShutdown(gw.End)
 	if *fsGRPC != "" {
-		if err := serveFirestore(ctx, "http://"+ln.Addr().String(), *fsGRPC, *fsHTTP, ownerToken); err != nil {
+		emu := &fsEmulator{api: api, store: store, gw: gw, watched: watched, manifests: manifests, imported: imported != nil, rulesDir: *fsRuleset}
+		if imported == nil {
+			emu.rulesDir = *rulesDir
+		}
+		if err := serveFirestore(ctx, "http://"+ln.Addr().String(), *fsGRPC, *fsHTTP, ownerToken, emu); err != nil {
 			return err
 		}
 	} else if *fsHTTP != "" {
@@ -408,15 +412,30 @@ func checked(mux *http.ServeMux, h http.Handler) (http.Handler, error) {
 // emulator's own Data API and realtime gateway, with the Firebase
 // emulators' credentials ("Bearer owner" is an admin, or whoever ownerToken
 // names). It stops with ctx.
-func serveFirestore(ctx context.Context, base, grpcAddr, httpAddr, ownerToken string) error {
+func serveFirestore(ctx context.Context, base, grpcAddr, httpAddr, ownerToken string, emu *fsEmulator) error {
 	srv := firestoreapi.New(firestoreapi.Config{Flyerbase: base, Emulator: true, OwnerToken: ownerToken})
 	g := grpc.NewServer(firestoreapi.ServerOptions()...)
 	srv.Register(g)
+	httpH := srv.HTTPHandler()
+	if emu != nil {
+		httpH = emu.wrap(httpH)
+	}
 	lis, err := net.Listen("tcp", grpcAddr)
 	if err != nil {
 		return fmt.Errorf("firestore: %w", err)
 	}
-	go func() { _ = g.Serve(lis) }()
+	mixed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc") {
+			g.ServeHTTP(w, r)
+			return
+		}
+		httpH.ServeHTTP(w, r)
+	})
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	fs := &http.Server{Handler: mixed, Protocols: &protocols, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = fs.Serve(lis) }()
 	var hs *http.Server
 	if httpAddr != "" {
 		hl, err := net.Listen("tcp", httpAddr)
@@ -424,16 +443,17 @@ func serveFirestore(ctx context.Context, base, grpcAddr, httpAddr, ownerToken st
 			g.Stop()
 			return fmt.Errorf("firestore-http: %w", err)
 		}
-		hs = &http.Server{Handler: srv.HTTPHandler(), ReadHeaderTimeout: 5 * time.Second}
+		hs = &http.Server{Handler: httpH, ReadHeaderTimeout: 5 * time.Second}
 		go func() { _ = hs.Serve(hl) }()
 		httpAddr = hl.Addr().String()
 	}
 	go func() {
 		<-ctx.Done()
 		g.Stop()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = fs.Shutdown(sctx)
 		if hs != nil {
-			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
 			_ = hs.Shutdown(sctx)
 		}
 	}()

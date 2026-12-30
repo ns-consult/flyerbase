@@ -264,6 +264,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 				fail(m.ID, err)
 				continue
 			}
+			g.watchRules(l)
 			tctx, tcancel := context.WithCancel(ctx)
 			t := &wsTarget{ctx: tctx, c: c, id: m.ID, cancel: tcancel, reauth: make(chan reauth, 1)}
 			mu.Lock()
@@ -276,6 +277,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 			}
 			go func(tok string) {
 				defer func() {
+					g.unwatchRules(l)
 					tcancel()
 					mu.Lock()
 					if targets[t.id] == t {

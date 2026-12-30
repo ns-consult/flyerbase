@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/ruledata"
@@ -17,6 +18,7 @@ const rulesEvery = 300 * time.Millisecond
 
 // watchedRules is the ruleset in a directory, which can change at any time.
 type watchedRules struct {
+	mu      sync.Mutex
 	dir     string
 	eng     *rules.Engine
 	lookups *ruledata.Imported // of an imported ruleset
@@ -59,9 +61,14 @@ func (w *watchedRules) follow(ctx context.Context, every time.Duration) {
 			return
 		case <-t.C:
 		}
-		now := stamp(w.dir)
+		w.mu.Lock()
+		dir := w.dir
+		w.mu.Unlock()
+		now := stamp(dir)
 		if now == last && now != w.taken {
+			w.mu.Lock()
 			w.taken = now
+			w.mu.Unlock()
 			w.reload(ctx)
 		}
 		last = now
@@ -69,15 +76,43 @@ func (w *watchedRules) follow(ctx context.Context, every time.Duration) {
 }
 
 func (w *watchedRules) reload(ctx context.Context) {
-	rs, err := rules.LoadDir(w.dir)
-	if err == nil && w.lookups != nil {
-		err = w.lookups.Add(w.dir)
+	w.mu.Lock()
+	dir := w.dir
+	lookups := w.lookups
+	w.mu.Unlock()
+	rs, err := rules.LoadDir(dir)
+	if err == nil && lookups != nil {
+		err = lookups.Add(dir)
 	}
 	if err != nil {
-		slog.WarnContext(ctx, "the new rules can't be read, so the old ones stay", "dir", w.dir, "err", err)
+		slog.WarnContext(ctx, "the new rules can't be read, so the old ones stay", "dir", dir, "err", err)
 		return
 	}
 	if old := w.eng.Use(rs); old.Revision != rs.Revision {
-		slog.InfoContext(ctx, "new rules", "dir", w.dir, "revision", rs.Revision)
+		slog.InfoContext(ctx, "new rules", "dir", dir, "revision", rs.Revision)
 	}
+}
+
+// take loads the ruleset in dir and makes it the live one. lookups, if
+// set, learns the new collections first, so get() and exists() see them.
+func (w *watchedRules) take(ctx context.Context, dir string) error {
+	rs, err := rules.LoadDir(dir)
+	if err != nil {
+		return err
+	}
+	w.mu.Lock()
+	lookups := w.lookups
+	w.mu.Unlock()
+	if lookups != nil {
+		if err := lookups.Add(dir); err != nil {
+			return err
+		}
+	}
+	w.eng.Use(rs)
+	w.mu.Lock()
+	w.dir = dir
+	w.taken = stamp(dir)
+	w.mu.Unlock()
+	slog.InfoContext(ctx, "new rules", "dir", dir, "revision", rs.Revision)
+	return nil
 }
