@@ -143,8 +143,9 @@ checker:
   # checker has work for them, and gives each back about ten minutes after.
   atOnce: 8
   # Four of them are cards then. Each holds the commits that its wrong fixes are tried
-  # on, about 30 MB apiece, until it is done. This is a limit: it asks for what it did.
-  resources: { limits: { memory: 1536Mi } }
+  # on, about 30 MB apiece, until it is done, and what four bases compile to beside one
+  # another came to 1.3 GiB. This is a limit: it asks for what it did.
+  resources: { limits: { memory: 2Gi } }
 
 # The lock assistant (docs/problems.md), on Gemini: it attacks a spec before
 # a person locks it. It works on these three tasks only, and all its attacks
