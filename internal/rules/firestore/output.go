@@ -174,8 +174,10 @@ entity Collection;
 // translated rules: which entity type a document path is, the wildcards
 // to bind, and which documents to look up. It is paths.json in a ruleset.
 type Manifest struct {
-	Version int        `json:"version"`
-	Source  string     `json:"source"`
+	Version int    `json:"version"`
+	Source  string `json:"source"`
+	// Service is StorageService in a ruleset for files, and else empty.
+	Service string     `json:"service,omitempty"`
 	Types   []TypeInfo `json:"types"`
 	Matches []string   `json:"matches"`
 	// Workloads says that the rules leave Flyerbase workloads everything, so also
@@ -220,7 +222,10 @@ type TypeInfo struct {
 // blanks at its ends; kind "trimSize" is the UTF-16 length of that trimmed
 // text; kind "match" is whether Parts[0] (trimmed first when Trim is set)
 // matches the whole of Pat; kinds "calc", "date" and "duration" are the number,
-// time and duration that Calc works out; kind "equal" is whether the two Sides
+// time and duration that Calc works out. Kind "pick" is the encoding of
+// Parts[0][Key], or of Default when the key is absent; "pickKind" is its type
+// name; "pickNum" is that value as a number; "pickIn" is whether it is in List;
+// "enc" is the encoding of Parts[0]; kind "equal" is whether the two Sides
 // are equal in Firestore, whatever they are, and kind "kind" is whether the one
 // in Sides is a "list", a "map" or "other"; kinds "text", "flag" and "number"
 // are the one in Sides if it is that; kind "size" is size() of Parts[0] (a text,
@@ -228,22 +233,27 @@ type TypeInfo struct {
 // is missing or of the wrong kind leaves the value out, so rules that read it
 // fail closed.
 type ValueInfo struct {
-	Name  string       `json:"name"`
-	Kind  string       `json:"kind"`
-	Parts []LookupPart `json:"parts,omitempty"`
-	Start *int         `json:"start,omitempty"`
-	End   *int         `json:"end,omitempty"`
-	Calc  []CalcStep   `json:"calc,omitempty"`
-	Pat   string       `json:"pat,omitempty"`
-	Trim  bool         `json:"trim,omitempty"`
-	Sides []Operand    `json:"sides,omitempty"`
+	Name       string       `json:"name"`
+	Kind       string       `json:"kind"`
+	Parts      []LookupPart `json:"parts,omitempty"`
+	Start      *int         `json:"start,omitempty"`
+	End        *int         `json:"end,omitempty"`
+	Calc       []CalcStep   `json:"calc,omitempty"`
+	Pat        string       `json:"pat,omitempty"`
+	Trim       bool         `json:"trim,omitempty"`
+	Sides      []Operand    `json:"sides,omitempty"`
+	Key        *LookupPart  `json:"key,omitempty"`
+	List       *LookupPart  `json:"list,omitempty"`
+	Sub        []string     `json:"sub,omitempty"`
+	HasDefault bool         `json:"hasDefault,omitempty"`
+	Default    any          `json:"default"`
 }
 
 func (v *ValueInfo) cedarType() string {
 	switch v.Kind {
-	case "calc", "number":
+	case "calc", "number", "pickNum":
 		return numberType
-	case "match", "equal", "flag":
+	case "match", "equal", "flag", "pickIn":
 		return "Bool"
 	case "trimSize", "size":
 		return "Long"

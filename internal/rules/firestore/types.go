@@ -37,6 +37,9 @@ func (t *Type) String() string {
 	if t.Kind == "Set" {
 		return "Set<" + t.Elem.String() + ">"
 	}
+	if t.Kind == "DynMap" {
+		return "map"
+	}
 	return t.Kind
 }
 
@@ -126,6 +129,8 @@ func (t *Type) cedarType(indent string) string {
 		return numberType
 	case "Record":
 		return recordType(t.Fields, nil, indent)
+	case "DynMap":
+		return "{}"
 	case "":
 		return "String"
 	}
@@ -145,6 +150,9 @@ func recordType(fields map[string]*Type, extra []string, indent string) string {
 	b.WriteString("{\n")
 	in := indent + "  "
 	for _, n := range names {
+		if fields[n] != nil && fields[n].Kind == "DynMap" {
+			continue
+		}
 		fmt.Fprintf(&b, "%s%s?: %s,\n", in, cedarString(n), fields[n].cedarType(in))
 	}
 	for _, e := range extra {
@@ -153,6 +161,9 @@ func recordType(fields map[string]*Type, extra []string, indent string) string {
 	b.WriteString(indent + "}")
 	return b.String()
 }
+
+// CedarString quotes s as a Cedar string literal.
+func CedarString(s string) string { return cedarString(s) }
 
 // cedarString quotes s as a Cedar string literal.
 func cedarString(s string) string {
