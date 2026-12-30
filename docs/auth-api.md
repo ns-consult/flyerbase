@@ -151,6 +151,9 @@ until they sign in again.
 `emailVerified` is false when the provider didn't say that the address is verified. Before
 these facts were in the token it was true for everybody who isn't anonymous.
 
+A new address or name at the provider is in the tokens from the next sign-in on
+([where they come from](#identity-events)).
+
 A token stays small: a name over 256 bytes or an address over 320 is left out. Everything
 else, such as the other providers of the account, is only in the user record
 (`accounts:lookup`).
@@ -636,10 +639,13 @@ log is the record: a user is the data of the latest event on its subject.
 
 `email`, `emailVerified` and `displayName` come from the identity provider's token
 (`email`, `email_verified`, `name`) at a sign-in or a link, or from an
-[import](#importing-users). An address and a name that are there stay.
-`emailVerified` becomes true once a provider confirms that same address, and a later
-token doesn't take it back. A user from before this was kept gets it at their next
-sign-in.
+[import](#importing-users). When the address or the name has changed at the provider, the
+next sign-in with that account changes it here too, and `emailVerified` is what the
+provider says of the new address. `emailFrom` and `displayNameFrom` name the account that
+each came from. Another account of the same person doesn't change them, and what an import
+brought stays until a provider has said the same once. `emailVerified` becomes true once a
+provider confirms the address that is there, and a later token doesn't take that back. A
+user from before this was kept gets it at their next sign-in.
 
 | Subject | Events |
 |---|---|
