@@ -208,6 +208,12 @@ func countSteps(v *val, record string) []CalcStep {
 		p = *v.docField
 	case v.docRoot == "next":
 		p.Doc = "request"
+	case v.count != nil && len(v.count.calc) > 0:
+		return v.count.calc
+	default:
+		if mp, ok := measurePart(v); ok {
+			p = mp
+		}
 	}
 	return []CalcStep{{Op: op, Part: &p}}
 }
@@ -246,6 +252,12 @@ func calculated(steps []CalcStep, params map[string]any, op Op, looks map[string
 				size, sized = distinctValues(s.Part.Field, v, typesByField(types))
 			}
 			n, ok = int64(size), found && sized
+			if s.Op == "size" && s.Part.Field == "" && len(s.Part.Sub) == 0 && (s.Part.Doc != "" || s.Part.Lookup != "" || s.Part.Auth == "token") {
+				// size() of a whole document or of request.auth.token is
+				// the number of keys, as of a map.
+				m, isMap := v.(map[string]any)
+				n, ok = int64(len(m)), found && isMap
+			}
 		case "neg":
 			if len(stack) == 0 {
 				return nil, false
@@ -349,6 +361,8 @@ func valueAt(p LookupPart, params map[string]any, op Op, looks map[string]map[st
 		in, name = params, p.Param
 	case p.Claim != "":
 		in, name = op.Token, p.Claim
+	case p.Auth == "token":
+		in, name = op.Token, ""
 	case p.Lookup != "":
 		in = looks[p.Lookup]
 	case p.Doc == "resource":
