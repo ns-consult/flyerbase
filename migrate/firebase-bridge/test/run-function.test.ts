@@ -843,10 +843,10 @@ export const handleItem = onDocumentCreated("items/{id}", (event) => {
       badMod,
       `
 import { onRequest } from "firebase-functions/v2/https";
-import { onObjectFinalized } from "firebase-functions/v2/storage";
+import { onObjectArchived } from "firebase-functions/v2/storage";
 
 export const httpFn = onRequest((_req, res) => res.send("hi"));
-export const storageFn = onObjectFinalized(() => {});
+export const storageFn = onObjectArchived(() => {});
 export function plainFn() {}
 `,
     );
@@ -920,7 +920,7 @@ exports.cjsFn = onDocumentCreated("docs/{id}", (event) => {
       assert.notEqual(missExpRes.code, 0);
       assert.ok(missExpRes.output.includes(missingName), `expected missing export name ${missingName} in output:\n${missExpRes.output}`);
 
-      // 5. Unsupported kinds: onRequest, onObjectFinalized, plain function.
+      // 5. Unsupported kinds: onRequest, onObjectArchived, plain function.
       for (const exp of ["httpFn", "storageFn", "plainFn"]) {
         const res = await runUntilExit([badMod, exp]);
         assert.notEqual(res.code, 0, `expected non-zero exit for unsupported export ${exp}`);
