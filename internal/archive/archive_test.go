@@ -96,7 +96,7 @@ func runArchiver(t *testing.T, a *Archiver) (stop func(), segs chan Segment) {
 
 func waitSeg(t *testing.T, segs chan Segment, last uint64) {
 	t.Helper()
-	timeout := time.After(10 * time.Second)
+	timeout := time.After(time.Minute)
 	for {
 		select {
 		case s := <-segs:

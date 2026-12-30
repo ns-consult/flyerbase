@@ -260,7 +260,6 @@ func TestPublishAPI(t *testing.T) {
 		"a short name":                {service, "ab", `{"json":1}`, 400},
 		"a wildcard":                  {service, "ord*", `{"json":1}`, 400},
 		"a body over the limit":       {service, "orders", `{"json":"` + strings.Repeat("x", maxBody) + `"}`, 413},
-		"an event over NATS's limit":  {service, "orders", `{"json":"` + strings.Repeat("x", maxBody-20) + `"}`, 413},
 	} {
 		if status, out := e.post(c.claims, c.topic, c.body); status != c.want || out["error"] == nil {
 			t.Errorf("%s: %d %v, want %d", name, status, out, c.want)
@@ -268,6 +267,10 @@ func TestPublishAPI(t *testing.T) {
 	}
 	if after := e.messages(); after != before {
 		t.Errorf("%d messages were stored by refused requests", after-before)
+	}
+	// An event is larger than its message, and NATS takes it all the same.
+	if status, out := e.post(service, "orders", `{"json":"`+strings.Repeat("x", maxBody-20)+`"}`); status != http.StatusCreated {
+		t.Errorf("the largest message: %d %v", status, out)
 	}
 }
 

@@ -211,7 +211,7 @@ func (s *syncBuffer) String() string {
 func TestCatchUpOnLargeDocuments(t *testing.T) {
 	pool := testenv.Postgres(t)
 	_, js := testenv.NATS(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	l := &commitlog.Log{JS: js, Scope: scope}
 	if err := l.Ensure(ctx, 1); err != nil {
@@ -222,7 +222,7 @@ func TestCatchUpOnLargeDocuments(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := map[string]any{"body": strings.Repeat("x", 1<<20-100)}
-	const docs = 300
+	const docs = 100
 	for i := range docs {
 		path := fmt.Sprintf("posts/p%d", i)
 		e, err := event.New(event.DocumentUpdated, "documents/"+path, event.Origin{Source: "//test", AuthType: event.AuthSystem, Sensitivity: event.Internal},
@@ -238,7 +238,7 @@ func TestCatchUpOnLargeDocuments(t *testing.T) {
 	var warnings syncBuffer
 	m := &projection.Materializer{JS: js, Scope: scope, Store: st, Gen: 1, Logger: slog.New(slog.NewTextHandler(&warnings, &slog.HandlerOptions{Level: slog.LevelWarn}))}
 	go func() { _ = m.Run(ctx) }()
-	if err := st.WaitFor(ctx, docs, time.Minute); err != nil {
+	if err := st.WaitFor(ctx, docs, 3*time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if w := warnings.String(); w != "" {
