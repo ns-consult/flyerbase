@@ -310,7 +310,14 @@ from you:
   flyerbase desk release -task <task> -why <reason> -note "<what you found>"
 
 For a change, the reason is {whys}. Never fake a result to get out of a task:
-if the tests seem wrong, say so with spec_seems_wrong, and why. For tests that
+if the tests seem wrong, say so with spec_seems_wrong, and why. Nobody gets the
+task then until new tests are locked. If you find that they were right after
+all, take that back, and it goes out again with the same tests:
+
+  flyerbase desk uphold -task <task> -why "<why they are right>"
+
+With needs_other_task, begin the note with the name of the task that has to be
+there first, and you get this one again once that one is done. For tests that
 you were to write, it is {writer-whys}:
 with unclear, ask in the note what a person has to decide. That is a question
 on the board, and the task goes out to be written again, with the answer, once

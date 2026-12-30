@@ -113,6 +113,49 @@ func TestDeskTakeBack(t *testing.T) {
 	}
 }
 
+// upholdTool gives a stand-in desk server desk_uphold.
+func (w *deskWorld) upholdTool(srv *mcp.Server) {
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolUphold}, func(_ context.Context, req *mcp.CallToolRequest, in desk.UpholdIn) (*mcp.CallToolResult, desk.TestsUpheld, error) {
+		who := w.record(req, desk.ToolUphold, in)
+		up := desk.Upheld{TakenBack: true, Reason: in.Reason}
+		if who == "olivia" {
+			up = desk.Upheld{By: who, Reason: in.Reason}
+		}
+		return nil, desk.TestsUpheld{Problem: "pilot", Task: in.Task, Upheld: up}, nil
+	})
+}
+
+// uphold says that a task's tests are right, as the agent that called them wrong or as
+// the problem's owner.
+func TestDeskUphold(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	const holds = "The tests hold. Task t1 goes back to the agents with them. To take it: flyerbase desk next -problem pilot -task t1\n"
+	in := desk.UpholdIn{Task: "t1", Reason: "beta was missing\na change"}
+	if out := w.must("uphold", "-task", "t1", "-why", " beta was missing\na change "); out != holds {
+		t.Fatalf("it says %q", out)
+	}
+	if c := w.lastCall(); c.tool != desk.ToolUphold || c.in != in || c.who == "olivia" {
+		t.Fatalf("call %+v", c)
+	}
+	var got desk.TestsUpheld
+	if err := json.Unmarshal([]byte(w.must("uphold", "-task", "t1", "-why", in.Reason, "-token-file", w.userToken("olivia"), "-json")), &got); err != nil || got.By != "olivia" || got.TakenBack {
+		t.Fatalf("as the owner %+v, %v", got, err)
+	}
+	if c := w.lastCall(); c.tool != desk.ToolUphold || c.in != in || c.who != "olivia" {
+		t.Fatalf("the owner's call %+v", c)
+	}
+	n := w.count(desk.ToolUphold)
+	for want, args := range map[string][]string{"-task is required": {"-why", "no"}, "say why its tests are right": {"-task", "t1", "-why", " "}, "-desk goes with -token-file": {"-task", "t1", "-why", "no", "-desk", "https://desk.example"}} {
+		if _, _, err := w.run(append([]string{"uphold"}, args...)...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("uphold %q: %v, want %q", args, err, want)
+		}
+	}
+	if w.count(desk.ToolUphold) != n {
+		t.Error("the desk was asked all the same")
+	}
+}
+
 // reject shows a person the hand-in that waits for their merge, asks, and
 // turns it down as them, with what is wrong with it.
 func TestDeskReject(t *testing.T) {

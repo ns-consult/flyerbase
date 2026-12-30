@@ -351,7 +351,7 @@ func (r *Restore) fill(ctx context.Context, s jetstream.Stream, p *plan) error {
 		}
 		if len(win) > 0 && time.Since(logged) > 10*time.Second {
 			logged = time.Now()
-			r.logger().Info("restoring the commit log", "stream", p.Stream, "at", win[len(win)-1].seq, "to", p.Next-1)
+			r.logger().InfoContext(ctx, "restoring the commit log", "stream", p.Stream, "at", win[len(win)-1].seq, "to", p.Next-1)
 		}
 		win, size = win[:0], 0
 		if fillers >= purgeEvery {
@@ -486,7 +486,7 @@ func (r *Restore) publish(ctx context.Context, s jetstream.Stream, win []item) e
 		if try == 5 {
 			return fmt.Errorf("write events %d to %d: %w", win[0].seq, win[len(win)-1].seq, failed)
 		}
-		r.logger().Warn("restore: writing again what wasn't answered", "stream", r.stream(), "from", win[0].seq, "err", failed)
+		r.logger().WarnContext(ctx, "restore: writing again what wasn't answered", "stream", r.stream(), "from", win[0].seq, "err", failed)
 		select {
 		case <-time.After(time.Duration(try+1) * time.Second):
 		case <-ctx.Done():

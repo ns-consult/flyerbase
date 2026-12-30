@@ -105,7 +105,7 @@ func (r *Router) Name() string {
 
 // Route implements rollout.Router. Both revisions must be loaded here:
 // an agent replica cannot serve a prompt it does not have.
-func (r *Router) Route(_ context.Context, spec rollout.Spec, t rollout.Traffic) error {
+func (r *Router) Route(ctx context.Context, spec rollout.Spec, t rollout.Traffic) error {
 	if spec.Target != r.Name() {
 		return nil // another agent's pointer
 	}
@@ -124,7 +124,7 @@ func (r *Router) Route(_ context.Context, spec rollout.Spec, t rollout.Traffic) 
 	default:
 		r.Live, r.rollout, r.traffic = t.Stable, spec.ID, &t
 	}
-	slog.Info("agent traffic", "agent", r.Name(), "rollout", spec.ID, "live", r.Live,
+	slog.InfoContext(ctx, "agent traffic", "agent", r.Name(), "rollout", spec.ID, "live", r.Live,
 		"candidate", t.Candidate, "weight", t.Weight, "mirror", t.Mirror)
 	return nil
 }
@@ -172,7 +172,7 @@ func (r *Router) Handle(ctx context.Context, trigger *event.Event) (*Ended, erro
 	// committed steps.
 	_, serr := shadow.Handle(ctx, trigger)
 	if serr != nil {
-		slog.Warn("shadow session failed", "agent", shadow.name(), "revision", shadow.revision(), "trigger", trigger.ID, "err", serr)
+		slog.WarnContext(ctx, "shadow session failed", "agent", shadow.name(), "revision", shadow.revision(), "trigger", trigger.ID, "err", serr)
 	}
 	r.record(ctx, compareMirrored(ctx, trigger, live, ended, shadow, serr))
 	return ended, nil
@@ -212,7 +212,7 @@ func (r *Router) record(ctx context.Context, c Comparison) {
 		label = "error"
 	case c.Diverged:
 		label = "true"
-		slog.Info("shadow diverged", "agent", c.Agent, "trigger", c.Trigger, "stable", c.Stable, "candidate", c.Candidate, "diff", c.Diff)
+		slog.InfoContext(ctx, "shadow diverged", "agent", c.Agent, "trigger", c.Trigger, "stable", c.Stable, "candidate", c.Candidate, "diff", c.Diff)
 	}
 	shadowComparisons.Add(ctx, 1, metric.WithAttributes(attribute.String("agent", c.Agent),
 		attribute.String("stable", c.Stable), attribute.String("candidate", c.Candidate), attribute.String("diverged", label)))

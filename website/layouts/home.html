@@ -25,11 +25,21 @@
           where a team loads its roadmap, people and agents take the items,
           locked tests decide what passes, and a person approves each release.
         </p>
-        {{/* One call to action (Nick, 2026-12-30): try it out. Everything else a
-             visitor might do is further down the page or in the nav. */}}
+        {{/* One call to action (Nick, 2026-12-30). While params.hosted.open is
+             false it is the one-prompt local start. Once hosted Flyerbase takes
+             visitors, set it to true: "Create an app" becomes the button and
+             the local start a quiet second line. */}}
+        {{ $hosted := site.Params.hosted }}
         <div class="fb-hero__actions">
+          {{ if and $hosted $hosted.open }}
+          <a class="btn btn-lg fb-btn-primary" href="{{ $hosted.url }}">Create an app <i class="fa-solid fa-arrow-right ms-1"></i></a>
+          {{ else }}
           <a class="btn btn-lg fb-btn-primary" href="{{ relref . "/start" }}">Try it out <i class="fa-solid fa-arrow-right ms-1"></i></a>
+          {{ end }}
         </div>
+        {{ if and $hosted $hosted.open }}
+        <p class="fb-hero__alt">We host it for you. Rather run it yourself? <a href="{{ relref . "/start" }}">Start on your own machine with one prompt</a>.</p>
+        {{ end }}
       </div>
       <div class="col-lg-6">
         {{/* 1. Paper plane flight path */}}

@@ -195,6 +195,12 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Release", "abrl"): gaveBack("ab", "abt1", "larry", ""),
 		uid("Release", "abr2"): gaveBack("ab", "abt2", "bob", "helper"),
 		uid("Release", "prh"):  gaveBack("pub", "pt1", "house", "house"),
+		// Others were to make a change, and called its tests wrong or gave it back otherwise.
+		uid("Release", "wrong"):  calledWrong("ab", "abt1", "larry", "helper", "hab1", "spec_seems_wrong"),
+		uid("Release", "wrongp"): calledWrong("ab", "abt1", "larry", "", "hab1", "spec_seems_wrong"),
+		uid("Release", "wrongh"): calledWrong("held", "ht1", "house", "house", "hh", "spec_seems_wrong"),
+		uid("Release", "wrongc"): calledWrong("ab", "abt4", "larry", "helper", "hab4", "spec_seems_wrong"),
+		uid("Release", "big"):    calledWrong("ab", "abt1", "larry", "helper", "hab1", "too_big"),
 
 		uid("Task", "pt1"):    {Attrs: map[string]any{"problem": "pub", "title": "Public task", "contentHash": "c4", "status": "open"}, Parents: coll("tasks")},
 		uid("Spec", "ps1"):    {Attrs: map[string]any{"problem": "pub", "task": "pt1", "hash": "hp1", "agent": "house"}, Parents: coll("specs")},
@@ -252,6 +258,13 @@ func gaveBack(problem, task, holder, agent string) rules.Loaded {
 		m["agent"] = agent
 	}
 	return rules.Loaded{Attrs: m, Parents: coll("releases")}
+}
+
+// calledWrong is an attempt at a task that ended for a reason.
+func calledWrong(problem, task, holder, agent, specHash, why string) rules.Loaded {
+	l := gaveBack(problem, task, holder, agent)
+	l.Attrs["specHash"], l.Attrs["why"] = specHash, why
+	return l
 }
 
 // commit is a commit of the repository's main branch.
@@ -329,7 +342,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
 		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence", "Note": "notes", "Reading": "readings",
-		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Admission": "admissions", "DemoAnswer": "demoAnswers", "Idea": "ideas", "IdeaSay": "ideaSays", "Split": "splits", "AgentLimit": "limits",
+		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals", "Admission": "admissions", "DemoAnswer": "demoAnswers", "Idea": "ideas", "IdeaSay": "ideaSays", "Split": "splits", "AgentLimit": "limits", "PersonAlerts": "alerts", "UpheldTests": "upheld",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -1561,6 +1574,26 @@ func TestLimit(t *testing.T) {
 	})
 }
 
+func TestAlerts(t *testing.T) {
+	alerts := doc("PersonAlerts", "k", map[string]any{"problem": "p1", "holder": "alice"})
+	run(t, []check{
+		{"the desk writes what a person said", desk, create(alerts), true},
+		{"and changes it", desk, update(alerts, "devices", "quiet", "sent"), true},
+		{"but not whose it is", desk, update(alerts, "holder"), false},
+		{"nor of which problem", desk, update(alerts, "problem", "sent"), false},
+		{"the desk reads it", desk, get(alerts), true},
+		{"the checker has no use for it", checker, get(alerts), false},
+		{"nobody deletes one", desk, del(alerts), false},
+		{"its person asks the desk instead", alice, update(alerts, "devices"), false},
+		{"and doesn't read it past the desk", alice, get(alerts), false},
+		{"nor does their agent", agentFor("cc", "alice", allScopes...), get(alerts), false},
+		{"another person cannot read it", bob, get(alerts), false},
+		{"nor the problem's owner", olivia, get(alerts), false},
+		{"nor write one for somebody", olivia, create(alerts), false},
+		{"nor a visitor", guest, get(alerts), false},
+	})
+}
+
 func lease(holder string) rules.Ref {
 	return doc("Lease", "t1", map[string]any{"problem": "p1", "task": "t1", "holder": holder})
 }
@@ -1955,6 +1988,69 @@ func TestIdeas(t *testing.T) {
 		{"and their agent", agentFor("cc", "bob", "desk"), get(say("beta", "beta-1")), true},
 		{"an outsider doesn't", eve, get(say("beta", "beta-1")), false},
 		{"anyone reads a public problem's", guest, get(say("pub", "pub-1")), true},
+	})
+}
+
+// Whoever called a task's tests wrong takes that back, and the problem's owner overrules it.
+func TestUpheld(t *testing.T) {
+	right := func(props map[string]any) rules.Ref {
+		p := map[string]any{"problem": "ab", "task": "abt1", "release": "wrong", "specHash": "hab1", "takenBack": true, "reason": "the branch was missing a change"}
+		maps.Copy(p, props)
+		return doc("UpheldTests", "wrong", p)
+	}
+	owners := func(by string, props map[string]any) rules.Ref {
+		p := map[string]any{"takenBack": nil, "by": by}
+		maps.Copy(p, props)
+		return but(right(nil), p)
+	}
+	with := func(props map[string]any) rules.Ref { return but(right(nil), props) }
+	mine := agentFor("helper", "larry", allScopes...)
+	run(t, []check{
+		{"an agent takes back that it called the tests wrong", mine, create(right(nil)), true},
+		{"with the scope to hand in", agentFor("helper", "larry", "problems:handin"), create(right(nil)), true},
+		{"but not without", agentFor("helper", "larry", "problems:read"), create(right(nil)), false},
+		{"so does its person", larry, create(right(nil)), true},
+		{"and a person who said it by themselves", larry, create(with(map[string]any{"release": "wrongp"})), true},
+		{"whose agent can't", mine, create(with(map[string]any{"release": "wrongp"})), false},
+		{"another agent of the same person can't", agentFor("second", "larry", allScopes...), create(right(nil)), false},
+		{"nor one of that name for somebody else", agentFor("helper", "bob", allScopes...), create(right(nil)), false},
+		{"nor another member", bob, create(right(nil)), false},
+		{"a house agent takes back its own", houseAgent("house", 1), create(with(map[string]any{"problem": "held", "task": "ht1", "release": "wrongh", "specHash": "hh"})), true},
+		{"and no other's", houseAgent("house", 1), create(right(nil)), false},
+		{"it says that it takes it back", mine, create(with(map[string]any{"takenBack": false})), false},
+		{"and names nobody", larry, create(with(map[string]any{"by": "larry"})), false},
+
+		{"the problem's owner overrules it", olivia, create(owners("olivia", nil)), true},
+		{"in their own name", olivia, create(owners("bob", nil)), false},
+		{"and doesn't say that they had said it", olivia, create(right(nil)), false},
+		{"nor both", olivia, create(owners("olivia", map[string]any{"takenBack": true})), false},
+		{"their agent can't", agentFor("cc", "olivia", append(allScopes, "desk", "problems:review")...), create(owners("olivia", nil)), false},
+		{"nor a member, even whoever it was", larry, create(owners("larry", nil)), false},
+		{"nor a member in the owner's name", bob, create(owners("olivia", nil)), false},
+		{"nor an outsider", eve, create(owners("eve", nil)), false},
+		{"nor a visitor", guest, create(owners("olivia", nil)), false},
+		{"nor a house agent", houseAgent("house", 1), create(owners("olivia", nil)), false},
+		{"nor the desk", desk, create(owners("olivia", nil)), false},
+		{"nor the desk for whoever it was", desk, create(right(nil)), false},
+		{"nor the checker", checker, create(owners("olivia", nil)), false},
+
+		{"what was given back for another reason stays", olivia, create(owners("olivia", map[string]any{"release": "big"})), false},
+		{"also for whoever said that", mine, create(with(map[string]any{"release": "big"})), false},
+		{"a made-up attempt doesn't count", olivia, create(owners("olivia", map[string]any{"release": "nope"})), false},
+		{"it names the attempt's task", olivia, create(owners("olivia", map[string]any{"task": "abt2"})), false},
+		{"and its problem", olivia, create(owners("olivia", map[string]any{"problem": "auto"})), false},
+		{"and the version of the tests", olivia, create(owners("olivia", map[string]any{"specHash": "habb"})), false},
+		{"it says why", olivia, create(owners("olivia", map[string]any{"reason": ""})), false},
+		{"a closed task stays closed", olivia, create(owners("olivia", map[string]any{"task": "abt4", "release": "wrongc", "specHash": "hab4"})), false},
+		{"nobody edits it", olivia, update(owners("olivia", nil), "reason"), false},
+		{"nobody deletes it", olivia, del(owners("olivia", nil)), false},
+
+		{"a member reads it", bob, get(right(nil)), true},
+		{"a member's agent reads it", agentFor("cc", "bob", "desk"), get(right(nil)), true},
+		{"the desk reads it", desk, get(right(nil)), true},
+		{"the checker reads it", checker, get(right(nil)), true},
+		{"an outsider doesn't", eve, get(right(nil)), false},
+		{"anyone does on a public problem", guest, get(with(map[string]any{"problem": "pub", "task": "pt1"})), true},
 	})
 }
 

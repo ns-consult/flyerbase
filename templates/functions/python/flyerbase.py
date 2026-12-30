@@ -116,6 +116,7 @@ class Data:
         self.cause = cause_of(event)
         self.dry_run = is_dry_run(event)
         self.writes = []
+        self.calls = []
 
     def get(self, path):
         """Reads a document; None when there is none."""
@@ -133,6 +134,17 @@ class Data:
     def delete(self, path):
         """Deletes the document at path."""
         self._write({"method": "DELETE", "path": path})
+
+    def outside(self, method, address, body=None):
+        """For a call that changes something in another service, such as a
+        payment. In a dry run it records the call and returns True: skip it
+        then. Otherwise it does nothing and returns False. A rollout and a
+        replay compare what was recorded, so put in body (a dict) all that
+        matters, such as the amount, and leave secrets out of both."""
+        if self.dry_run:
+            call = {"method": method, "address": address}
+            self.calls.append(call if body is None else {**call, "body": body})
+        return self.dry_run
 
     def _write(self, w):
         if self.dry_run:

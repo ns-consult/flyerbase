@@ -113,7 +113,7 @@ func (s *Server) Run(ctx context.Context) error {
 			return err
 		}
 		if p, err := decode(m.Data(), md.Sequence.Stream); err != nil {
-			slog.Warn("hosting: skipping a pointer that does not decode", "seq", md.Sequence.Stream, "err", err)
+			slog.WarnContext(ctx, "hosting: skipping a pointer that does not decode", "seq", md.Sequence.Stream, "err", err)
 		} else {
 			s.mu.Lock()
 			if t := (Target{p.Site, p.Channel}); p.Removed {
@@ -254,7 +254,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := s.manifest(r.Context(), t.Site, rel.Release)
 	if err != nil {
-		slog.Error("hosting: manifest", "site", t.Site, "release", rel.Release, "err", err)
+		slog.ErrorContext(r.Context(), "hosting: manifest", "site", t.Site, "release", rel.Release, "err", err)
 		unavailable(w, "release unavailable", http.StatusBadGateway)
 		return
 	}
@@ -262,7 +262,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.answer(w, r, backend{cache: "public, max-age=3600", function: s.proxy, zipped: s.zipped, body: func(f File) ([]byte, error) {
 		body, err := s.file(r.Context(), t.Site, f)
 		if err != nil {
-			slog.Error("hosting: file", "site", t.Site, "hash", f.Hash, "err", err)
+			slog.ErrorContext(r.Context(), "hosting: file", "site", t.Site, "hash", f.Hash, "err", err)
 		}
 		return body, err
 	}})
@@ -466,7 +466,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, fn string) {
 	if !ok {
 		target, err := url.Parse(s.FunctionURL(fn))
 		if err != nil {
-			slog.Error("hosting: function URL", "function", fn, "err", err)
+			slog.ErrorContext(r.Context(), "hosting: function URL", "function", fn, "err", err)
 			unavailable(w, "function unavailable", http.StatusBadGateway)
 			return
 		}
@@ -481,7 +481,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, fn string) {
 				return nil
 			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-				slog.Warn("hosting: function", "function", fn, "err", err)
+				slog.WarnContext(r.Context(), "hosting: function", "function", fn, "err", err)
 				unavailable(w, "function unavailable", http.StatusBadGateway)
 			},
 		}

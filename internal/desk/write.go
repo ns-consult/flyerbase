@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -374,7 +373,7 @@ func (b *board) writersTurn(ts *TaskStatus, needs []Attention, tries, writes []R
 		since = latest(since, latest(writes[n-1].logged, b.note(writes[n-1].Question).Answered))
 	}
 	for _, r := range tries {
-		if r.SpecHash == ts.SpecHash && r.Why == WhySpecSeemsWrong {
+		if r.SpecHash == ts.SpecHash && r.callsWrong() {
 			ts.calledWrong = append(ts.calledWrong, seat{r.Holder, r.Agent})
 		}
 	}
@@ -437,8 +436,8 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem, now ti
 				fix = fmt.Sprintf("Take it off the board with flyerbase desk close -problem %s -task %s, and add its parts one by one.", p.id, ts.Task)
 			}
 			return []Attention{{Reason: NeedsSplit, Detail: "Whoever was to write its tests finds it too big for one task" + last.note(), Fix: fix}}, true
-		case last.Why == WhyNeedsOtherTask && last.withheld(lastMerged(maps.Values(b.tasks))):
-			if b.othersLeft(ts.Task) { // the next merge brings this one back
+		case last.Why == WhyNeedsOtherTask && last.withheld(b.tree, now):
+			if b.othersLeft(ts.Task) { // a merge brings this one back
 				return nil, true
 			}
 			return []Attention{{Reason: NeedsOtherTask, Detail: "Whoever was to write its tests says that it needs another task first, and no other is left to merge" + last.note(),
@@ -451,7 +450,7 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem, now ti
 	if p.closeGaps {
 		planned++ // the version that nobody attacks
 	}
-	if n := len(p.tries(since, nil)); n >= planned+p.maxAttempts {
+	if n := p.writings(since); n >= planned+p.maxAttempts {
 		so := ", and no version of them is locked"
 		if !locked.IsZero() {
 			so = " since a version of them was last locked"
@@ -461,11 +460,26 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem, now ti
 	}
 	had, back := map[string]int{}, map[string]bool{}
 	for _, r := range tries {
-		if had[r.SpecHash]++; r.Why == WhySpecSeemsWrong || had[r.SpecHash] >= p.maxAttempts {
+		if had[r.SpecHash]++; r.callsWrong() || had[r.SpecHash] >= p.maxAttempts {
 			back[r.SpecHash] = true
 		}
 	}
 	return ts.toWrite, len(back) > maxReturns
+}
+
+// writings is how often tests went out to be written by what came of it. Like an agent
+// that was stopped, one that found the task waiting for another says nothing about the
+// task's own tests, as often as the problem allows attempts.
+func (p problem) writings(writes []Release) int {
+	n, waited := 0, 0
+	for _, r := range p.tries(writes, nil) {
+		if r.Why == WhyNeedsOtherTask {
+			waited++
+		} else {
+			n++
+		}
+	}
+	return n + max(0, waited-p.maxAttempts)
 }
 
 // lastLock is when a version of a task's tests was last locked, by the log, or

@@ -37,6 +37,7 @@ type cluster struct {
 	*httptest.Server
 	front  *Server
 	down   atomic.Bool // as while the pods start
+	noRule atomic.Bool // the rules service alone still starts
 	client client.Client
 }
 
@@ -75,7 +76,7 @@ func newCluster(t *testing.T, limits Limits, envs ...client.Object) *cluster {
 			if strings.HasPrefix(addr, "flyerbase-messaging.") {
 				return nil, &net.DNSError{Err: "no such host", Name: addr, IsNotFound: true}
 			}
-			if c.down.Load() {
+			if c.down.Load() || c.noRule.Load() && strings.HasPrefix(addr, "flyerbase-rules.") {
 				return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
 			}
 			to.Store(addr)
@@ -135,6 +136,8 @@ func TestRoutes(t *testing.T) {
 		{"shop.apps.test", "/", "flyerbase-hosting.fb-shop-prod.svc.cluster.local.:8080 / "},
 		{"SHOP.apps.test:443", "/v1/documents/notes/1?x=1", "flyerbase-data.fb-shop-prod.svc.cluster.local.:8080 /v1/documents/notes/1?x=1 "},
 		{"shop--dev.apps.test", "/auth/v1/accounts:signUp", "flyerbase-auth.fb-shop-dev.svc.cluster.local.:8080 /v1/accounts:signUp "},
+		{"shop--dev.apps.test", "/auth/.well-known/jwks.json", "flyerbase-auth.fb-shop-dev.svc.cluster.local.:8080 /.well-known/jwks.json "},
+		{"shop--dev.apps.test", "/auth/metrics", "flyerbase-hosting.fb-shop-dev.svc.cluster.local.:8080 /auth/metrics "},
 		{"shop--dev.apps.test", "/auth/v1/users/a%2Fb", "flyerbase-auth.fb-shop-dev.svc.cluster.local.:8080 /v1/users/a%2Fb "},
 		{"shop.apps.test", "/v1/query", "flyerbase-data.fb-shop-prod.svc.cluster.local.:8080 /v1/query "},
 		{"shop--dev.apps.test", "/authors", "flyerbase-hosting.fb-shop-dev.svc.cluster.local.:8080 /authors "},
@@ -196,6 +199,22 @@ func TestWake(t *testing.T) {
 	c.down.Store(true)
 	if status, _ := c.request(t, "GET", "shop.apps.test", "/v1/documents/notes", nil); status != 502 {
 		t.Errorf("one that doesn't start: %d, want 502", status)
+	}
+}
+
+// The data service may be up before the rules that it asks.
+func TestWakeWaitsForRules(t *testing.T) {
+	c := newCluster(t, DefaultLimits(), environment("shop", "prod", asleep(v1alpha1.ReasonIdle)))
+	c.noRule.Store(true)
+	if code, _ := c.request(t, "GET", "shop.apps.test", "/", nil); code != http.StatusOK {
+		t.Errorf("a page needs no rules: %d", code)
+	}
+	const wait = 300 * time.Millisecond
+	time.AfterFunc(wait, func() { c.noRule.Store(false) })
+	start := time.Now()
+	code, _ := c.request(t, "GET", "shop.apps.test", "/v1/documents/items/1", nil)
+	if took := time.Since(start); code != http.StatusOK || took < wait-50*time.Millisecond {
+		t.Errorf("%d after %v", code, took)
 	}
 }
 

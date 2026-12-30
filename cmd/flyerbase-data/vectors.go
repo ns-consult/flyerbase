@@ -102,12 +102,12 @@ func startVectors(ctx context.Context, js jetstream.JetStream, scope subject.Sco
 					if ctx.Err() != nil {
 						return
 					}
-					slog.Error("vector indexer stopped; restarting", "collection", spec.Collection, "spec", spec.ID(), "shard", sh.K, "err", err)
+					slog.ErrorContext(ctx, "vector indexer stopped; restarting", "collection", spec.Collection, "spec", spec.ID(), "shard", sh.K, "err", err)
 					time.Sleep(5 * time.Second)
 				}
 			}()
 		}
-		slog.Info("vector index", "collection", spec.Collection, "fields", spec.Fields, "model", spec.Model, "table", spec.Table())
+		slog.InfoContext(ctx, "vector index", "collection", spec.Collection, "fields", spec.Fields, "model", spec.Model, "table", spec.Table())
 	}
 	return nil
 }

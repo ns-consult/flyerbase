@@ -11,6 +11,10 @@ const myZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const canPush = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 const isApple = () => /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const hasAlerts = () => !!config.pushKey && !!viewer() && tools.has("desk_alerts");
+const worksHere = () => !!(problems.find((p) => p.id === problem) || {}).works;
+// An iPhone shows alerts only for a page on its Home Screen, which has a sign-in of its own.
+const needsHome = () => !canPush() && isApple();
+const onHere = () => !!alerts && alertsOf === problem && (alerts.devices || []).some((d) => d.id === thisDevice());
 const deviceName = () => (/iPhone/.test(navigator.userAgent) ? "iPhone" : /iPad/.test(navigator.userAgent) || isApple() ? "iPad" : /Android/.test(navigator.userAgent) ? "Android phone" : /Mac/.test(navigator.userAgent) ? "Mac" : /Windows/.test(navigator.userAgent) ? "Windows computer" : "Computer");
 
 function thisDevice(id) {
@@ -24,7 +28,7 @@ function thisDevice(id) {
 async function readAlerts() {
   if (!hasAlerts() || !problem) return;
   const asked = problem;
-  try { const r = await call("desk_alerts", { problem: asked }); if (asked === problem) { alerts = r; alertsOf = asked; } } catch (e) { alerting.error = e.message; }
+  try { const r = await call("desk_alerts", { problem: asked }); if (asked === problem) { alerts = r; alertsOf = asked; alerting.error = ""; } } catch (e) { alerting.error = e.message; }
 }
 
 const keyBytes = (key) => Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -73,22 +77,48 @@ function hourPick(which, label) {
   } }, Array.from({ length: 24 }, (_, h) => { const v = String(h).padStart(2, "0") + ":00"; return el("option", { value: v, selected: v === q[which], text: hourText(h) }); })));
 }
 
-// alertsCard is the whole of it. A desk that sends no alerts has none.
-function alertsCard() {
-  if (!hasAlerts() || !alerts || alertsOf !== problem) return null;
-  const list = alerts.devices || [], here = list.find((d) => d.id === thisDevice()), busy = !!alerting.busy;
-  const on = here ? null : canPush() ? el("div", {}, el("button", { class: "btn pri", type: "button", disabled: busy, "data-keep": "alerts-on", text: alerting.busy === "on" ? "Turning on…" : `Turn on alerts on this ${/phone/i.test(deviceName()) ? "phone" : "device"}`, onclick: turnOn }))
-    : isApple() ? el("div", {}, el("p", { text: `An ${deviceName()} only shows alerts of pages on its Home Screen:` }),
-      el("ol", {}, el("li", { text: "Tap Share in Safari, then Add to Home Screen." }), el("li", { text: "Open Flyerbase from the Home Screen and sign in there." }), el("li", { text: "Come back to this box and turn alerts on." })))
-      : el("p", { text: "This browser can't show alerts. Try it in Chrome, Edge, Firefox or Safari." });
-  return el("section", { class: "card mcard", id: "alerts" }, el("h2", { text: "Alerts" }),
-    el("p", { text: "You get one when:" }),
-    el("ul", {}, el("li", { text: "an agent proves a fault that nobody has judged" }), el("li", { text: "tests have waited an hour and no agent that may attack them is awake" }), el("li", { text: "a release is ready for you" })),
-    on,
+function homeSteps() {
+  return el("div", {}, el("p", { text: `An ${deviceName()} only shows alerts of pages on its Home Screen:` }),
+    el("ol", {}, el("li", { text: "Open this page in Safari, if you see it in another app." }), el("li", { text: "Tap Share, then Add to Home Screen." }), el("li", { text: "Open Flyerbase from the Home Screen and sign in there, also if you are signed in here." }), el("li", { text: "Come back to this box and turn alerts on." })));
+}
+
+// alertsHint leads to the box from the top of the page, as long as this browser gets none.
+function alertsHint() {
+  if (!config.pushKey || !problem || onHere() || (viewer() && !worksHere())) return null;
+  return el("p", {}, el("a", { href: "#alerts", text: `Get alerts on ${/iPhone|iPad|Android/.test(navigator.userAgent) || isApple() ? "this " + (/pad/i.test(deviceName()) ? "iPad" : "phone") : "this computer"}` }));
+}
+
+// alertsNow is the part of the box that depends on who reads it: what they can do, or what
+// is missing. Whatever is in the way is said, so that nobody looks for the box in vain.
+function alertsNow() {
+  const said = alerting.error ? el("div", { class: "banner err", role: "alert", text: alerting.error }) : alerting.done ? el("div", { class: "banner ok", role: "status", text: alerting.done }) : null, busy = !!alerting.busy;
+  if (needsHome()) return [homeSteps()];
+  if (!viewer()) {
+    return [el("p", { text: "Sign in to turn them on. They are for people who work on this board." }),
+      config.siteAuth ? el("div", {}, el("a", { class: "btn pri", href: config.siteAuth + "/login?return=" + encodeURIComponent(location.pathname + location.search), text: "Sign in" })) : null];
+  }
+  if (!worksHere()) return [el("p", { text: "They are for people who work on this board." })];
+  if (!tools.has("desk_alerts")) return [el("p", { text: "The board doesn't offer alerts to this sign-in. Sign out at the top of the page, and sign in again." })];
+  if (!alerts || alertsOf !== problem) {
+    return [said || el("p", { class: "muted", role: "status", text: "Looking up where you get them…" }),
+      said ? el("div", {}, el("button", { class: "btn", type: "button", "data-keep": "alerts-again", text: "Try again", onclick: () => { alerting.error = ""; render(); readAlerts().then(render); } })) : null];
+  }
+  const list = alerts.devices || [];
+  return [onHere() ? null : canPush() ? el("div", {}, el("button", { class: "btn pri", type: "button", disabled: busy, "data-keep": "alerts-on", text: alerting.busy === "on" ? "Turning on…" : `Turn on alerts on this ${/phone/i.test(deviceName()) ? "phone" : "device"}`, onclick: turnOn }))
+    : el("p", { text: "This browser can't show alerts. Try it in Chrome, Edge, Firefox or Safari." }),
     list.length ? el("div", {}, list.map((d) => el("div", { class: "alertrow" }, el("span", {}, el("b", { text: d.name || "A browser" }), d.id === thisDevice() ? " (this one)" : "", el("small", { text: `on since ${ago(d.at)}` })),
       el("button", { class: "btn", type: "button", disabled: busy, "data-keep": "off-" + d.id, "aria-label": `Turn off alerts on ${d.name || "that browser"}`, text: alerting.busy === "off-" + d.id ? "Turning off…" : "Turn off", onclick: () => turnOff(d.id) })))) : null,
     list.length ? el("div", { class: "quiet" }, hourPick("from", "Quiet from"), hourPick("to", "until")) : null,
     list.length ? el("p", { class: "muted", text: "What comes up in that time reaches you in one alert afterwards." }) : null,
     list.length ? el("div", {}, el("button", { class: "btn", type: "button", disabled: busy, "data-keep": "alerts-test", text: alerting.busy === "test" ? "Sending…" : "Send a test", onclick: () => change("test", "Sent. It should show within a few seconds.", () => call("desk_alerts", { problem, test: true })) })) : null,
-    alerting.error ? el("div", { class: "banner err", role: "alert", text: alerting.error }) : alerting.done ? el("div", { class: "banner ok", role: "status", text: alerting.done }) : null);
+    said];
+}
+
+// alertsCard is the whole of it. Only a desk that sends no alerts at all has none.
+function alertsCard() {
+  if (!config.pushKey) return null;
+  return el("section", { class: "card mcard", id: "alerts" }, el("h2", { text: "Alerts" }),
+    el("p", { text: "You get one when:" }),
+    el("ul", {}, el("li", { text: "an agent proved a fault and nobody has judged it for an hour" }), el("li", { text: "tests have waited an hour and no agent that may attack them is awake" }), el("li", { text: "a release is ready for you" })),
+    ...alertsNow());
 }

@@ -85,7 +85,7 @@ func (c *Compactor) Run(ctx context.Context) error {
 	}
 	for {
 		if _, err := c.Pass(ctx); err != nil && ctx.Err() == nil {
-			c.logger().Error("compaction pass failed", "stream", c.Stream(), "err", err)
+			c.logger().ErrorContext(ctx, "compaction pass failed", "stream", c.Stream(), "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -142,7 +142,7 @@ func (c *Compactor) Pass(ctx context.Context) (Result, error) {
 	}
 	compactedSeq.Record(ctx, int64(floor), attrs)
 	compactedEvents.Add(ctx, int64(res.Removed), attrs)
-	c.logger().Info("commit log compacted", "stream", stream, "floor", floor, "removed", res.Removed,
+	c.logger().InfoContext(ctx, "commit log compacted", "stream", stream, "floor", floor, "removed", res.Removed,
 		"pinnedBy", pinned)
 	return res, nil
 }

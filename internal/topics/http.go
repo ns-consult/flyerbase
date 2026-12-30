@@ -94,7 +94,7 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, nats.ErrMaxPayload):
 		fail(w, http.StatusRequestEntityTooLarge, "the message is too large")
 	default:
-		slog.Error("publish", "topic", topic, "err", err)
+		slog.ErrorContext(r.Context(), "publish", "topic", topic, "err", err)
 		fail(w, http.StatusInternalServerError, "internal error")
 	}
 }

@@ -172,6 +172,13 @@ check <<<"$NT"
 [ "$(grep -cF -- '- -nats=' <<<"$NT")" = "$(grep -cF 'name: FLYERBASE_NATS_CA' <<<"$NT")" ] ||
   { echo "a service gets -nats without the CA" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF FLYERBASE_NATS_CA; then echo "a CA rendered without nats.tls.caConfigMap" >&2; exit 1; fi
+echo "-- a private CA"
+CA=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set tls.caConfigMap=company-ca)
+check <<<"$CA"
+# Every service gets it: each may call the object store or fetch the keys of an issuer.
+[ "$(grep -cF 'name: OTEL_SERVICE_NAME' <<<"$CA")" = "$(grep -cE 'name: FLYERBASE_CA$' <<<"$CA")" ] ||
+  { echo "a service doesn't get the private CA" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" | grep -qE 'name: FLYERBASE_CA$'; then echo "a private CA rendered without tls.caConfigMap" >&2; exit 1; fi
 echo "-- Postgres TLS"
 PT=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml")
 [ "$(grep -cF -- '- -pg=$(PG_URI)' <<<"$PT")" = "$(grep -cF 'value: /etc/flyerbase/pg-ca/ca.crt' <<<"$PT")" ] &&
@@ -398,6 +405,12 @@ CDP=$(render "${DSK[@]}" --set console.enabled=true --set console.desk=true --se
 grep -qF 'prometheus.io/port: "9090"' <<<"$CDK" || { echo "the console's metrics must stay off its page port" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" --set console.enabled=true --set console.desk=true >/dev/null 2>&1; then echo "console.desk rendered without desk.enabled" >&2; exit 1; fi
 if grep -qF 'flyerbase-desk' <<<"$OFF"; then echo "desk rendered while off" >&2; exit 1; fi
+grep -qF -- '-push-' <<<"$DK" && { echo "the desk sends alerts without a key" >&2; exit 1; }
+DPU=$(render "${DSK[@]}" --set desk.push.secret=vapid --set desk.push.subject=https://example.com -s templates/desk.yaml)
+for want in '- -push-key-file=/etc/flyerbase/push/vapid-key' '- -push-subject=https://example.com' 'secretName: vapid' 'optional: true'; do
+  grep -qF -- "$want" <<<"$DPU" || { echo "desk lacks: $want" >&2; exit 1; }
+done
+if render "${DSK[@]}" --set desk.push.secret=vapid >/dev/null 2>&1; then echo "desk rendered a push key without a subject" >&2; exit 1; fi
 for bad in "desk.publicURL=https://console.example.com/desk" "desk.googleClientID=x"; do
   if render "${DSK[@]}" --set "$bad" >/dev/null 2>&1; then echo "desk rendered $bad without desk.pageAuth" >&2; exit 1; fi
 done

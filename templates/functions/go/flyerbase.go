@@ -55,6 +55,13 @@ type Write struct {
 	Body   any    `json:"body,omitempty"`
 }
 
+// Call is a call to another service that a dry run recorded. See Outside.
+type Call struct {
+	Method  string         `json:"method"`
+	Address string         `json:"address"`
+	Body    map[string]any `json:"body,omitempty"`
+}
+
 // HTTPError is an error response from a Flyerbase API.
 type HTTPError struct {
 	Status int
@@ -155,6 +162,7 @@ type Data struct {
 
 	mu     sync.Mutex
 	writes []Write
+	calls  []Call
 }
 
 // For returns the client for one delivery of e. A nil DataAPI gives a
@@ -181,6 +189,32 @@ func causeOf(e cloudevents.Event) map[string]string {
 
 // DryRun reports whether writes are being recorded instead of sent.
 func (d *Data) DryRun() bool { return d.dryRun }
+
+// Outside is for a call that changes something in another service, such as a
+// payment. In a dry run it records the call and returns true: skip it then.
+// Otherwise it does nothing and returns false. A rollout and a replay compare
+// what was recorded, so put in body all that matters, such as the amount, and
+// leave secrets out of both.
+//
+//	if !db.Outside(http.MethodPost, ledgerURL, map[string]any{"cents": cents}) {
+//		// post it, with a key made of e.ID() as Idempotency-Key
+//	}
+func (d *Data) Outside(method, address string, body map[string]any) bool {
+	if !d.dryRun {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls = append(d.calls, Call{Method: method, Address: address, Body: body})
+	return true
+}
+
+// Calls returns the calls to other services recorded so far in a dry run.
+func (d *Data) Calls() []Call {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]Call(nil), d.calls...)
+}
 
 // Writes returns the writes recorded so far in a dry run.
 func (d *Data) Writes() []Write {
@@ -290,7 +324,7 @@ type handler func(ctx context.Context, e cloudevents.Event, db *Data) cloudevent
 
 // receiver adapts h to the CloudEvents SDK. In a dry run that succeeds it
 // answers with a dev.flyerbase.function.v1.dryrun event listing the writes
-// h would have made, so they can be compared with the stable revision's.
+// and calls h would have made, so they can be compared with the stable revision's.
 func receiver(api *DataAPI, h handler) func(context.Context, cloudevents.Event) (*cloudevents.Event, cloudevents.Result) {
 	return func(ctx context.Context, e cloudevents.Event) (*cloudevents.Event, cloudevents.Result) {
 		db := api.For(e)
@@ -307,7 +341,11 @@ func receiver(api *DataAPI, h handler) func(context.Context, cloudevents.Event) 
 		if writes == nil {
 			writes = []Write{}
 		}
-		if err := out.SetData(cloudevents.ApplicationJSON, map[string]any{"writes": writes}); err != nil {
+		answer := map[string]any{"writes": writes}
+		if calls := db.Calls(); calls != nil {
+			answer["calls"] = calls
+		}
+		if err := out.SetData(cloudevents.ApplicationJSON, answer); err != nil {
 			return nil, err
 		}
 		return &out, nil

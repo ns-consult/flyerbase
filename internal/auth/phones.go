@@ -296,7 +296,7 @@ func (p *Phones) spend(ctx context.Context, now time.Time) error {
 
 func (p *Phones) send(ctx context.Context, m PhoneMessage) error {
 	if p.Config.Log {
-		slog.Warn("auth: a sign-in code, which phones.log shows instead of sending it", "phone", m.Phone, "code", m.Code)
+		slog.WarnContext(ctx, "auth: a sign-in code, which phones.log shows instead of sending it", "phone", m.Phone, "code", m.Code)
 		return nil
 	}
 	b, err := json.Marshal(m)
@@ -377,7 +377,7 @@ func (s *Service) SendPhoneCode(ctx context.Context, from, phone string) (string
 		Text: strings.NewReplacer("{code}", code, "{minutes}", strconv.Itoa(int(p.lifetime().Minutes()))).Replace(cmp.Or(p.Config.Text, defaultPhoneText))}
 	return session, exp, p.enqueue(func(ctx context.Context) {
 		if err := s.textCode(ctx, m); err != nil {
-			slog.Error("auth: send a code", "err", err)
+			slog.ErrorContext(ctx, "auth: send a code", "err", err)
 		}
 	})
 }
@@ -385,7 +385,7 @@ func (s *Service) SendPhoneCode(ctx context.Context, from, phone string) (string
 func (s *Service) textCode(ctx context.Context, m PhoneMessage) error {
 	_, err := s.byPhone(ctx, m.Phone)
 	if errors.Is(err, ErrForbidden) || errors.Is(err, ErrUnlinked) {
-		slog.Info("auth: somebody asked for a code that can't be sent", "why", err)
+		slog.InfoContext(ctx, "auth: somebody asked for a code that can't be sent", "why", err)
 		return nil
 	}
 	if err != nil {

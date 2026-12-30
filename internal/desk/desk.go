@@ -138,6 +138,11 @@ type Desk struct {
 	// JoinURL is where agents read the desk's join.txt, for advice that says
 	// what to tell one; empty when the desk serves none.
 	JoinURL string
+	// Push is what sends people's alerts at the moment, and PagesURL the address
+	// under which its pages are, without a slash at the end. A desk without either
+	// a Push or what it gives sends none.
+	Push     func() AlertSender
+	PagesURL string
 
 	authors sync.Map   // spec id -> []author, of the specs that authorsOf has read
 	used    usedLately // what people's agents took, for their limits
@@ -256,6 +261,8 @@ type Release struct {
 	// that they would make it in.
 	Question string          `json:"question,omitempty"`
 	Parts    []problems.Part `json:"parts,omitempty"`
+	// Upheld says that the tests hold, if this called them wrong and it no longer stands.
+	Upheld *Upheld `json:"upheld,omitempty"`
 	// Tokens is what the attempt spent, by its holder's own count: what it
 	// said when it ended, or at its last heartbeat if that was more.
 	Tokens int64 `json:"tokens,omitempty"`
@@ -287,19 +294,28 @@ func releaseOf(doc dataapi.Doc) Release {
 // what others logged: the desk's own clock only says how long it lasted.
 func (r Release) began() time.Time { return r.logged.Add(r.StartedAt.Sub(r.At)) }
 
+// namedWithin is how long the desk keeps a task from whoever gave it back for the task
+// that their note names. Past that, any merge brings it back: the note may have meant
+// something else, or two tasks may name each other.
+const namedWithin = 24 * time.Hour
+
 // withheld says whether the desk keeps a task that was given back from
-// whoever gave it back, on the same spec, when another of the problem's
-// tasks last merged at merged. Too big stays too big until the spec changes.
-// One that needs another task is worth another look once one has merged that
-// they couldn't have seen. Any other reason was about the attempt, not about
+// whoever gave it back, on the same spec, with the problem's tasks as they are in t.
+// Too big stays too big until the spec changes. One that needs another task is worth
+// another look once the one that their note names is done, or, if it names none, once
+// any has merged that they couldn't have seen. Any other reason was about the attempt, not about
 // the task, so it is theirs to take again: one person's agents would leave
 // it lying otherwise.
-func (r Release) withheld(merged time.Time) bool {
+func (r Release) withheld(t tree, now time.Time) bool {
 	switch r.Why {
 	case WhyTooBig:
 		return true
 	case WhyNeedsOtherTask:
-		return !merged.After(r.began())
+		if !lastMerged(maps.Values(t.tasks)).After(r.began()) {
+			return true
+		}
+		need := t.named(r.Note, r.Task)
+		return need != "" && !t.over(need) && now.Sub(r.logged) < namedWithin
 	}
 	return false
 }
@@ -316,7 +332,8 @@ func (p problem) tries(attempts []Release, verdicts map[string]verdict) []Releas
 			stopped[r.SpecHash]++
 			return stopped[r.SpecHash] <= p.maxAttempts
 		}
-		return r.Reason == ReasonRevoked || verdicts[r.id].rejected.Unfit()
+		overruled := r.Upheld != nil && !r.Upheld.TakenBack
+		return r.Reason == ReasonRevoked || overruled || verdicts[r.id].rejected.Unfit()
 	})
 }
 
@@ -710,7 +727,7 @@ func (d *Desk) releases(ctx context.Context, problemID string) ([]Release, error
 	for i, doc := range docs {
 		out[i] = releaseOf(doc)
 	}
-	return out, nil
+	return out, d.uphold(ctx, problemID, out)
 }
 
 // take claims a task for the caller, once the lease on it that lapsed is
@@ -827,7 +844,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 		}
 	}
 	wrong := notMeant(answers, handins)
-	locked, merged, of := newestLocks(locks), lastMerged(slices.Values(tasks)), treeOf(tasks)
+	locked, of := newestLocks(locks), treeOf(tasks)
 	var cands []candidate
 	for _, t := range tasks {
 		id := lastSegment(t.Path)
@@ -885,7 +902,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			if r.Holder == c.holder() {
 				theirs++
 			}
-			if r.Why == WhySpecSeemsWrong || r.Holder == c.holder() && r.withheld(merged) {
+			if r.callsWrong() || r.Holder == c.holder() && r.withheld(of, now) {
 				keeps = r.Why
 			}
 		}
@@ -1329,7 +1346,10 @@ func (d *Desk) graveyard(ctx context.Context, task string) ([]Release, error) {
 		out = append(out, releaseOf(doc))
 	}
 	slices.SortFunc(out, func(a, b Release) int { return a.At.Compare(b.At) })
-	return out, nil
+	if len(docs) == 0 {
+		return out, nil
+	}
+	return out, d.uphold(ctx, str(docs[0].Data, "problem"), out)
 }
 
 // holderPath names a holder's count on a problem. The holder is hashed, as

@@ -31,6 +31,7 @@ import (
 )
 
 func main() {
+	telemetry.Logs("flyerbase-modelgw")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-modelgw", "err", err)
 		os.Exit(1)
@@ -144,6 +145,6 @@ func run() error {
 	g.Runs = modelgw.KVRuns{KV: runs}
 
 	srv := &http.Server{Addr: *addr, Handler: g.Handler(), ReadHeaderTimeout: 5 * time.Second}
-	slog.Info("model gateway listening", "addr", *addr, "models", len(g.Models))
+	slog.InfoContext(ctx, "model gateway listening", "addr", *addr, "models", len(g.Models))
 	return drain.Serve(ctx, srv, *grace)
 }

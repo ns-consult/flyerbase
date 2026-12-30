@@ -82,6 +82,8 @@ type app struct {
 
 	mu      sync.Mutex
 	touched time.Time
+	// rules is when the rules service last took a connection.
+	rules time.Time
 }
 
 // DefaultEnv is the environment that has its project's name as its label.
@@ -127,7 +129,8 @@ func service(path string) (host, rest string) {
 		return "flyerbase-data:8080", path
 	case path == "/v1/listen" || path == "/v1/connect":
 		return "flyerbase-realtime:8080", path
-	case strings.HasPrefix(path, "/auth/"):
+	// Not all of /auth/: the service has its metrics on the same port.
+	case strings.HasPrefix(path, "/auth/v1/"), strings.HasPrefix(path, "/auth/.well-known/"):
 		return "flyerbase-auth:8080", strings.TrimPrefix(path, "/auth")
 	}
 	return "flyerbase-hosting:8080", path
@@ -174,7 +177,7 @@ func (s *Server) init() {
 				case errors.As(err, &dns) && dns.IsNotFound:
 					page(w, r, http.StatusNotFound, "Nothing here", "This app has nothing at this address.", 0)
 				default:
-					slog.Warn("front: forward", "host", r.Host, "err", err)
+					slog.WarnContext(r.Context(), "front: forward", "host", r.Host, "err", err)
 					page(w, r, http.StatusBadGateway, "No answer", "This app does not answer. Try again in a minute.", 0)
 				}
 			},
@@ -254,11 +257,34 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page(w, r, http.StatusServiceUnavailable, "Waking up", "Nobody has used this app for a while. It starts in a few seconds.", 1)
 		return
 	}
+	if name != "flyerbase-hosting" && name != "flyerbase-auth" {
+		s.awaitRules(r.Context(), a, strings.Replace(t.host, name, "flyerbase-rules", 1), awake != nil && awake.Status == metav1.ConditionFalse)
+	}
 	if r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, s.Limits.Body)
 	}
 	ctx := context.WithValue(r.Context(), targetKey{}, t)
 	s.proxy.ServeHTTP(&counted{ResponseWriter: w, app: a}, r.WithContext(ctx))
+}
+
+// awaitRules holds a request back while the environment's rules service starts: the
+// others ask it, and may be up before it. addr has the port of another service.
+func (s *Server) awaitRules(ctx context.Context, a *app, addr string, asleep bool) {
+	a.mu.Lock()
+	recent := time.Since(a.rules) < 30*time.Second
+	a.mu.Unlock()
+	if recent && !asleep {
+		return
+	}
+	host, _, _ := strings.Cut(addr, ":")
+	c, err := s.dialAwake(ctx, "tcp", host+":8181")
+	if err != nil {
+		return // the service that asks it says what is wrong
+	}
+	_ = c.Close()
+	a.mu.Lock()
+	a.rules = time.Now()
+	a.mu.Unlock()
 }
 
 // find is the environment of the request's host.
@@ -275,7 +301,7 @@ func (s *Server) find(r *http.Request) *v1alpha1.Environment {
 	var env v1alpha1.Environment
 	if err := s.Client.Get(r.Context(), client.ObjectKey{Name: project + "-" + name}, &env); err != nil {
 		if client.IgnoreNotFound(err) != nil {
-			slog.Error("front: find the environment", "host", host, "err", err)
+			slog.ErrorContext(r.Context(), "front: find the environment", "host", host, "err", err)
 		}
 		return nil
 	}
@@ -320,7 +346,7 @@ func (s *Server) touch(ctx context.Context, env *v1alpha1.Environment, a *app, a
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err := s.Client.Patch(ctx, o, client.RawPatch(types.MergePatchType, patch)); err != nil {
-		slog.Error("front: mark the environment as in use", "environment", env.Name, "err", err)
+		slog.ErrorContext(ctx, "front: mark the environment as in use", "environment", env.Name, "err", err)
 		a.mu.Lock()
 		a.touched = time.Time{}
 		a.mu.Unlock()

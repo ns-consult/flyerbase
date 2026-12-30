@@ -366,7 +366,7 @@ func (s *Site) redirectURI() string { return s.cfg.PublicURL + "/auth/callback" 
 func (s *Site) login(w http.ResponseWriter, r *http.Request) {
 	d, err := s.discover(r.Context())
 	if err != nil {
-		slog.Warn("siteauth: discovery", "err", err)
+		slog.WarnContext(r.Context(), "siteauth: discovery", "err", err)
 		http.Error(w, "sign-in is unavailable right now", http.StatusBadGateway)
 		return
 	}
@@ -406,7 +406,7 @@ func (s *Site) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	email, idToken, err := s.exchange(r.Context(), q.Get("code"), f)
 	if err != nil {
-		slog.Warn("siteauth: sign-in refused", "err", err) // never the email
+		slog.WarnContext(r.Context(), "siteauth: sign-in refused", "err", err) // never the email
 		s.page(w, http.StatusUnauthorized, "Sign-in failed. Try again.")
 		return
 	}
@@ -421,7 +421,7 @@ func (s *Site) callback(w http.ResponseWriter, r *http.Request) {
 		tok, err := s.authToken(r.Context(), url.Values{"grant_type": {auth.GrantTokenExchange},
 			"subject_token": {idToken}, "subject_token_type": {auth.TokenTypeIDToken}})
 		if err != nil { // the console still works; the token endpoint says to sign in again
-			slog.Warn("siteauth: no Flyerbase token for the owner", "err", err)
+			slog.WarnContext(r.Context(), "siteauth: no Flyerbase token for the owner", "err", err)
 		} else {
 			s.setToken(w, tok.RefreshToken)
 		}
@@ -490,7 +490,7 @@ func (s *Site) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		slog.Warn("siteauth: refresh the owner's token", "err", err)
+		slog.WarnContext(r.Context(), "siteauth: refresh the owner's token", "err", err)
 		http.Error(w, "sign-in is unavailable right now", http.StatusBadGateway)
 		return
 	}

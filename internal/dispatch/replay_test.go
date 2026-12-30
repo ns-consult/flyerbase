@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ns-consult/flyerbase/internal/archive"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/storage"
 )
@@ -179,29 +178,7 @@ func TestReplayFromArchive(t *testing.T) {
 	}
 	// Archive all ten events in segments of three, then drop them from the
 	// stream, as retention would.
-	st := &memArchive{}
-	segs := make(chan archive.Segment, 10)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	a := &archive.Archiver{JS: f.js, Scope: scope, Store: st, Prefix: "log", MaxRecords: 3, MaxAge: 50 * time.Millisecond,
-		OnSegment: func(s archive.Segment) { segs <- s }}
-	go func() { done <- a.Run(ctx) }()
-	for s := range segs {
-		if s.Last >= 10 {
-			break
-		}
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	stream, err := f.js.Stream(context.Background(), scope.Stream())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stream.Purge(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	st := f.archived(t, 10)
 
 	var seen []string
 	var mu sync.Mutex

@@ -132,7 +132,7 @@ func (m *Materializer) Run(ctx context.Context) error {
 		// Everything is retried, consumer setup too: during a leader
 		// election the consumer lookup times out, and a materializer that
 		// gave up then would leave the projection behind for good.
-		log.Warn("projection: materializer stopped; starting again", "generation", m.Gen, "err", err, "in", wait)
+		log.WarnContext(ctx, "projection: materializer stopped; starting again", "generation", m.Gen, "err", err, "in", wait)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -161,7 +161,7 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 		_ = conn.Close(cctx)
 		cancel()
 	}()
-	log.Debug("projection: waiting for the generation's lock", "generation", m.Gen)
+	log.DebugContext(ctx, "projection: waiting for the generation's lock", "generation", m.Gen)
 	// Asked for again and again: a statement that waits for the lock holds a snapshot all
 	// that time, so no index would ever be built concurrently and no row vacuumed.
 	for {
@@ -189,7 +189,7 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("reset consumer: %w", err)
 	}
-	log.Debug("projection: turn started", "generation", m.Gen, "delivered", delivered)
+	log.DebugContext(ctx, "projection: turn started", "generation", m.Gen, "delivered", delivered)
 
 	applied, _ := meter.Int64Gauge("flyerbase.projection.applied_sequence",
 		metric.WithDescription("Highest commit log sequence applied to the projection"))
@@ -210,7 +210,7 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 		jetstream.PullExpiry(5*time.Second),
 		jetstream.PullHeartbeat(time.Second),
 		jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) {
-			log.Warn("projection: consumer", "generation", m.Gen, "err", err)
+			log.WarnContext(turn, "projection: consumer", "generation", m.Gen, "err", err)
 		}))
 	if err != nil {
 		return fmt.Errorf("consume: %w", err)
@@ -267,7 +267,7 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 				if pending {
 					return fmt.Errorf("atomic batch incomplete after %s: the rest is in the stream but was not delivered; starting again from the applied sequence", m.txWait())
 				}
-				log.Warn("projection: atomic batch incomplete in the stream; applying what it holds (compacted)",
+				log.WarnContext(turn, "projection: atomic batch incomplete in the stream; applying what it holds (compacted)",
 					"have", len(msgs))
 			case <-ctx.Done():
 				return nil
@@ -294,7 +294,7 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 			if err := b.add(msg.Subject(), msg.Data(), md.Sequence.Stream); err != nil {
 				// A malformed event can never be applied; skip it rather than
 				// wedge the projection, and say so loudly.
-				log.Error("projection: skipping event", "seq", md.Sequence.Stream, "subject", msg.Subject(), "err", err)
+				log.ErrorContext(turn, "projection: skipping event", "seq", md.Sequence.Stream, "subject", msg.Subject(), "err", err)
 			}
 		}
 		if err := m.apply(ctx, &b, last); err != nil {
@@ -589,13 +589,13 @@ func (m *Materializer) consumer(ctx context.Context, log *slog.Logger) (jetstrea
 			return nil, fmt.Errorf("list archive: %w", err)
 		}
 		if hw := archive.HighWater(segs); len(segs) > 0 && segs[0].First <= applied+1 && applied < hw && hw+1 >= info.State.FirstSeq {
-			log.Info("projection: replaying archived events", "generation", m.Gen, "from", applied+1, "to", hw)
+			log.InfoContext(ctx, "projection: replaying archived events", "generation", m.Gen, "from", applied+1, "to", hw)
 			if _, err := m.Backfill(ctx, m.Archive, m.ArchivePrefix, hw); err != nil {
 				return nil, fmt.Errorf("backfill from archive: %w", err)
 			}
 			cfg.DeliverPolicy, cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, hw+1
 		} else if first := info.State.FirstSeq; applied+1 < first {
-			log.Info("projection: replaying archived events", "generation", m.Gen, "from", applied+1, "to", first-1)
+			log.InfoContext(ctx, "projection: replaying archived events", "generation", m.Gen, "from", applied+1, "to", first-1)
 			last, err := m.Backfill(ctx, m.Archive, m.ArchivePrefix, first-1)
 			if err != nil {
 				return nil, fmt.Errorf("backfill from archive: %w", err)
@@ -646,7 +646,7 @@ func (m *Materializer) Backfill(ctx context.Context, st archive.Store, prefix st
 			return nil // a transaction's read check, not a document event
 		}
 		if err := b.add(r.Subject, []byte(r.Event), seq); err != nil {
-			slog.Error("projection: skipping archived event", "seq", seq, "err", err)
+			slog.ErrorContext(ctx, "projection: skipping archived event", "seq", seq, "err", err)
 		}
 		last, n = seq, n+1
 		if r.TransactionID != "" {

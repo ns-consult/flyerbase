@@ -204,6 +204,13 @@ entity AgentLimit in [Collection] = {
   tokens: Long,
 };
 
+// alerts/{problem}-{key}: where a person gets a problem's alerts, and which they
+// had. Only the desk reads and writes it.
+entity PersonAlerts in [Collection] = {
+  problem: Problem,
+  holder: User,
+};
+
 // leases/{task}: who is working a task now. Only the desk writes it.
 entity Lease in [Collection] = {
   problem: Problem,
@@ -219,6 +226,21 @@ entity Release in [Collection] = {
   holder: User,
   agent?: Agent,
   reason: String,              // "done" | "gave-up" | "expired" | "revoked"
+  specHash?: String,           // the version of the tests that it worked by
+  why?: String,                // why it gave the task back, such as "spec_seems_wrong"
+};
+
+// upheld/{release}: that a task's locked tests are right, although release gave the task
+// back as spec_seems_wrong. by is the owner of the problem who says so, or takenBack that
+// it is whoever had called them wrong.
+entity UpheldTests in [Collection] = {
+  problem: Problem,
+  task: Task,
+  release: Release,
+  specHash: String,
+  by?: User,
+  takenBack?: Bool,
+  reason: String,
 };
 
 // splits/{release}: what somebody says about making an item in parts that is too big for
@@ -401,6 +423,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Idea, IdeaSay, Admission, Reading, Opinion, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, AgentLimit, PersonAlerts, Lease, Release, Split, Handin, Verdict, Rejection, ReleaseApproval, DemoAnswer, Idea, IdeaSay, Admission, UpheldTests, Reading, Opinion, Holdout, HoldoutRun],
   context: RequestContext,
 };

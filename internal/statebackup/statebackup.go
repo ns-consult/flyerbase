@@ -361,13 +361,13 @@ func (w *Worker) Run(ctx context.Context) error {
 	var pruned time.Time
 	for {
 		if n, err := w.Once(ctx); err != nil && ctx.Err() == nil {
-			slog.Error("state backup", "copied", n, "err", err)
+			slog.ErrorContext(ctx, "state backup", "copied", n, "err", err)
 		} else if n > 0 {
-			slog.Info("state backup", "copied", n)
+			slog.InfoContext(ctx, "state backup", "copied", n)
 		}
 		if time.Since(pruned) > time.Hour {
 			if err := w.prune(ctx, keep); err != nil && ctx.Err() == nil {
-				slog.Error("state backup: delete old copies", "err", err)
+				slog.ErrorContext(ctx, "state backup: delete old copies", "err", err)
 			} else {
 				pruned = time.Now()
 			}

@@ -64,6 +64,27 @@ test("dry run records writes and answers with them", async () => {
   }
 });
 
+test("dry run records calls to other services", async () => {
+  let calls = 0;
+  const s = server(undefined, async (_e, db) => {
+    if (!db.outside("POST", "https://ledger.example/entries", { cents: 1250 })) calls++;
+  }).listen(0);
+  try {
+    const at = `http://127.0.0.1:${(s.address() as AddressInfo).port}/`;
+    const dry = await fetch(at, { method: "POST", headers: { ...headers, "ce-flyerbasedryrun": "true" }, body: "{}" });
+    assert.deepEqual(await dry.json(), {
+      writes: [],
+      calls: [{ method: "POST", address: "https://ledger.example/entries", body: { cents: 1250 } }],
+    });
+    assert.equal(calls, 0);
+    const live = await fetch(at, { method: "POST", headers, body: "{}" });
+    assert.equal(live.status, 204);
+    assert.equal(calls, 1);
+  } finally {
+    s.close();
+  }
+});
+
 test("live run writes with the event as cause", async () => {
   const { api, calls } = fakeData();
   const s = server(api, summarize).listen(0);

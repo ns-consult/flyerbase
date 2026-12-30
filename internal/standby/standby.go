@@ -104,7 +104,7 @@ func (t *Turns) wait(ctx context.Context, work func(context.Context)) {
 			OnNewLeader: func(pod string) {
 				t.ready.Store(true)
 				if pod != "" && pod != t.pod {
-					t.log().Info("standing by: it is another pod's turn", "holder", pod)
+					t.log().InfoContext(ctx, "standing by: it is another pod's turn", "holder", pod)
 				}
 			},
 		},
@@ -132,12 +132,12 @@ func (t *Turns) use(ctx, turn context.Context, work func(context.Context)) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	defer context.AfterFunc(turn, func() {
-		t.log().Warn("this pod lost its turn: it couldn't reach the cluster for too long")
+		t.log().WarnContext(turn, "this pod lost its turn: it couldn't reach the cluster for too long")
 		stop()
 	})()
 	// The elector says who the leader is in a goroutine of its own, which may
 	// come after this.
 	t.ready.Store(true)
-	t.log().Info("it is this pod's turn")
+	t.log().InfoContext(turn, "it is this pod's turn")
 	work(ctx)
 }

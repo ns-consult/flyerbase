@@ -76,6 +76,7 @@ type firebaseFile struct {
 // With &token= and the downloadTokens of the metadata, the second is for anybody.
 //
 //	GET /v0/b/{SDK bucket}/o?prefix=a/&delimiter=/   the folders and the files right in a/
+//	POST /v0/b/{SDK bucket}/o?name=…                 uploads a file (multipart)
 //	DELETE /v0/b/{SDK bucket}/o/{name}               deletes the file
 //
 // The name is one part of the path, with %2F for its slashes.
@@ -99,11 +100,14 @@ func (a *API) firebase(w http.ResponseWriter, r *http.Request) {
 	case len(path) == 2 && reads:
 		a.firebaseList(w, r, sdkBucket, bucket)
 		return
+	case len(path) == 2 && r.Method == http.MethodPost:
+		a.firebaseUpload(w, r, sdkBucket, bucket)
+		return
 	case len(path) == 3 && r.Method == http.MethodDelete:
 		a.firebaseDelete(w, r, bucket, path[2])
 		return
 	case len(path) == 2 || !reads:
-		failFirebase(w, http.StatusBadRequest, "This is not supported yet. Files can be read, listed and deleted here, but not uploaded, and their metadata can't be changed.")
+		failFirebase(w, http.StatusBadRequest, "This is not supported yet. Files can be read, listed, uploaded and deleted here, and their metadata can't be changed.")
 		return
 	}
 	name, err := url.PathUnescape(path[2])
@@ -125,6 +129,11 @@ func (a *API) firebase(w http.ResponseWriter, r *http.Request) {
 		firebaseError(w, err)
 		return
 	}
+	reply(w, http.StatusOK, firebaseMetadata(sdkBucket, name, info, token))
+}
+
+// firebaseMetadata is a file as GET and a successful upload answer it.
+func firebaseMetadata(sdkBucket, name string, info Info, token string) firebaseFile {
 	out := firebaseFile{
 		Name: name, Bucket: sdkBucket, ContentType: info.ContentType, MD5Hash: info.MD5Hash, Size: strconv.FormatInt(info.Size, 10),
 		Generation: info.Generation, Metageneration: "1", // metadata alone never changes
@@ -137,7 +146,7 @@ func (a *API) firebase(w http.ResponseWriter, r *http.Request) {
 		out.Updated = info.Modified.UTC().Format("2006-01-02T15:04:05.000Z")
 		out.TimeCreated = out.Updated
 	}
-	reply(w, http.StatusOK, out)
+	return out
 }
 
 // asBearer is r with a token that came as Authorization: Firebase TOKEN, as the SDK
@@ -281,7 +290,7 @@ func (a *API) firebaseMedia(w http.ResponseWriter, r *http.Request, bucket, name
 	w.WriteHeader(status)
 	if body != nil {
 		if _, err := io.CopyN(w, body, length); err != nil && r.Context().Err() == nil {
-			slog.Warn("a download broke off", "err", err)
+			slog.WarnContext(r.Context(), "a download broke off", "err", err)
 		}
 	}
 }
@@ -333,6 +342,8 @@ func firebaseError(w http.ResponseWriter, err error) {
 		msg = "Permission denied by the rules."
 	case http.StatusNotFound:
 		msg = "Not found. There is no file with this name."
+	case http.StatusRequestEntityTooLarge:
+		msg = "The file is larger than this service takes."
 	case http.StatusServiceUnavailable:
 		msg = "The rules can't decide right now. Try again."
 	default:

@@ -59,7 +59,7 @@ func Caller(w http.ResponseWriter, r *http.Request, v *authn.Verifier) (c *Claim
 	}
 	raw, err := v.Verify(r.Context(), tok)
 	if err != nil && !errors.Is(err, authn.ErrInvalid) {
-		slog.Error("verify a deploy token", "err", err)
+		slog.ErrorContext(r.Context(), "verify a deploy token", "err", err)
 		Answer(w, http.StatusServiceUnavailable, "unavailable", "the token can't be checked now")
 		return nil, false
 	}

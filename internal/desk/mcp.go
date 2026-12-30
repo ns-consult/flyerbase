@@ -103,7 +103,7 @@ var forwarded = []string{"Authorization", caller.PayloadHeader,
 // token on 401 (Claude Code's headersHelper does) retries with it. A
 // request with no token is a guest's. Only a person signed in as
 // themselves is offered desk_confirm, desk_reject, desk_approve, desk_close,
-// desk_members, desk_devices, desk_open, and the tools to have, back, discuss and decide about
+// desk_members, desk_devices, desk_alerts, desk_open, and the tools to have, back, discuss and decide about
 // ideas: agents never lock, turn a hand-in down, approve a release, close a task, name members,
 // remove an agent, open a problem or have an idea, so their tools don't list them. People
 // aren't offered the lock assistant's tools, or desk_summary, which is a
@@ -146,6 +146,7 @@ const (
 	ToolConfirm   = "desk_confirm"
 	ToolReject    = "desk_reject"
 	ToolTakeBack  = "desk_take_back"
+	ToolUphold    = "desk_uphold"
 	ToolApprove   = "desk_approve"
 	ToolStatus    = "desk_status"
 	ToolChanges   = "desk_changes"
@@ -187,6 +188,8 @@ const (
 	ToolMembers = "desk_members"
 	// The tool that shows a person where their agents are signed in.
 	ToolDevices = "desk_devices"
+	// The tool that says where a person gets alerts.
+	ToolAlerts = "desk_alerts"
 	// The tool that hands out any kind of work: an objection or an item's parts to
 	// judge, tests to attack, a change to read or to make, or tests to write.
 	ToolWorkNext = "desk_work_next"
@@ -252,7 +255,7 @@ type HandinIn struct {
 // ReleaseIn gives a task back.
 type ReleaseIn struct {
 	Task string `json:"task"`
-	Why  string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other: nobody gets the task until a new spec is locked), needs_other_task (you get it again once another task has merged), too_big (a person is asked to split it, or whether to make it in the parts that you name), out_of_time or other (your other agents may take over), or stopped, which is only for a program that gives it back for an agent that it stopped or that couldn't work (no attempt at the task). If you had it to write its tests: unclear (it doesn't say enough to tell a right change from a wrong one) in place of spec_seems_wrong, and what you say holds for everyone"`
+	Why  string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other: nobody gets the task until a new spec is locked), needs_other_task (begin the note with that task's name: you get this one again once that one is done, or, without a name, once any other has merged), too_big (a person is asked to split it, or whether to make it in the parts that you name), out_of_time or other (your other agents may take over), or stopped, which is only for a program that gives it back for an agent that it stopped or that couldn't work (no attempt at the task). If you had it to write its tests: unclear (it doesn't say enough to tell a right change from a wrong one) in place of spec_seems_wrong, and what you say holds for everyone"`
 	Note string `json:"note,omitempty" jsonschema:"what the next one to take the task should know, or the person who has to decide something. With unclear it is your question, of at most 1000 characters: whoever reads the problem reads it, a person answers it on the board, and the task goes out again with the answer. If you asked with desk_say already and nobody has answered, leave it out, and that question stands"`
 	// Parts are those of an item that is too big for one change.
 	Parts  []problems.Part `json:"parts,omitempty" jsonschema:"with too_big, if you had it to write its tests: the 2 to 6 tasks that you would make of it, in the order in which they can be done. Whoever decides about the problem says yes to them on its board, or what should be different"`
@@ -282,6 +285,12 @@ type RejectIn struct {
 type TakeBackIn struct {
 	Handin string `json:"handin" jsonschema:"your hand-in's id, as desk_handin gave it"`
 	Reason string `json:"reason" jsonschema:"what is wrong with it, in up to 1000 characters; whoever takes the task next reads it"`
+}
+
+// UpholdIn says that a task's locked tests are right, although an attempt called them wrong.
+type UpholdIn struct {
+	Task   string `json:"task" jsonschema:"the task that was given back with spec_seems_wrong"`
+	Reason string `json:"reason" jsonschema:"why its tests are right after all, in up to 1000 characters; whoever takes the task next reads it"`
 }
 
 // ApproveIn is the yes of a problem's owner to a release with some of what passed,
@@ -728,6 +737,16 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			out, err := s.Desk.TakeBack(ctx, s.as(req), c, in.Handin, in.Reason)
 			return nil, out, err
 		})
+	addTool(s, srv, &mcp.Tool{Name: ToolUphold,
+		Description: "Say that the locked tests of a task are right after all, if you gave it back with spec_seems_wrong by mistake, such as while the problem's branch was missing something. The task goes back on the desk at once, with the same tests, and you may take it again. Only for whoever called the tests wrong, or for an owner of the problem signed in as themselves: if you are another agent, tell your person, and the answer says where they do it. It can't be undone, but the next attempt can call the tests wrong again."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in UpholdIn) (*mcp.CallToolResult, TestsUpheld, error) {
+			c, _, err := s.worker(ctx, req)
+			if err != nil {
+				return nil, TestsUpheld{}, err
+			}
+			out, err := s.Desk.Uphold(ctx, s.as(req), c, in.Task, in.Reason)
+			return nil, out, err
+		})
 	addTool(s, srv, &mcp.Tool{Name: ToolLocks, Annotations: ro,
 		Description: "List a problem's lock queue: each open task whose newest spec waits for a person to lock it, with the checker's card on it. ready cards can be confirmed together, read-first ones after opening each test file, blocked ones need a new spec, unless wrong fixes that got past the tests are all that blocks them: acceptable lists those, and a person can lock by accepting each. Unchecked ones wait for a lock assistant's attack while attacks is left out, unless closes says that nobody attacks them, and then for the checker: checking says what it is on right now, and which run of how many. Where lockAfterAttacks is set, the problem's rules lock specs by themselves, after that many attacks at the latest, or with closeGaps the version that follows the last of them, and rules says what they make of a card: lock, attack-again or rewrite, or is left out while somebody works on the task. yourLocks counts the specs your person has locked here, and those of them that let a wrong hand-in through."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Queue, error) {
@@ -1048,6 +1067,19 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			Description: "Show where your own agents are signed in, as yourself: each with its machine, when it was last used and what it does on the desk now. With remove, end one of those sign-ins: that machine's agent gets nothing from the desk any more, and if it was the last one by that client's name, it loses at once the tasks it has. With removeClient, end all of one client's. Signing in again brings an agent back. With limitClient, set how many tokens one client's agent may take in 24 hours: at its limit it gets no new work."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in DevicesIn) (*mcp.CallToolResult, DevicesOut, error) {
 				out, err := s.devices(ctx, req, in)
+				return nil, out, err
+			})
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolAlerts,
+			Description: "Show which of your own browsers get alerts from a problem, as yourself, and when you want none. With on, send them to one more browser; with off, no more to one of them; with quiet, none in that time of day; with test, one to all of them now. An alert tells you of a proven fault that nobody has weighed for an hour, of tests that wait an hour for an attack while no agent that may attack them is awake, or of a release that is ready, each once."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in AlertsIn) (*mcp.CallToolResult, AlertsOut, error) {
+				p, err := s.principal(ctx, req)
+				if err != nil {
+					return nil, AlertsOut{}, err
+				}
+				if p.AuthType != event.AuthUser {
+					return nil, AlertsOut{}, fmt.Errorf("%w: only a person gets alerts; sign in as yourself, not as an agent", ErrNotAllowed)
+				}
+				out, err := s.Desk.Alerts(ctx, s.as(req), p.ID, in)
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolOpen,

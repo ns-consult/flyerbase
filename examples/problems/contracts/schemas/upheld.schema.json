@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "release",
+    "specHash",
+    "reason",
+    "createdAt"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "release": {
+      "type": "string",
+      "description": "The attempt that gave the task back as spec_seems_wrong. This is for that one alone."
+    },
+    "specHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The version of the task's tests that is right."
+    },
+    "by": {
+      "type": "string",
+      "description": "The person who owns the problem, if they overruled the attempt."
+    },
+    "takenBack": {
+      "type": "boolean",
+      "description": "Whoever had called the tests wrong took that back."
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

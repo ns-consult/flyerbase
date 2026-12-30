@@ -31,6 +31,7 @@ import (
 const grace = 10 * time.Second
 
 func main() {
+	telemetry.Logs("flyerbase-messaging")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-messaging", "err", err)
 		os.Exit(1)
@@ -116,7 +117,7 @@ func run() error {
 		w := &messaging.Worker{Env: me, Providers: providers}
 		for told.Err() == nil {
 			if err := w.Run(told); err != nil && told.Err() == nil {
-				slog.Error("messaging worker stopped; restarting", "err", err)
+				slog.ErrorContext(ctx, "messaging worker stopped; restarting", "err", err)
 				select {
 				case <-time.After(2 * time.Second):
 				case <-told.Done():
@@ -150,7 +151,7 @@ func run() error {
 	for n := range providers {
 		names = append(names, n)
 	}
-	slog.Info("listening", "addr", *addr, "providers", names, "workers", *workers)
+	slog.InfoContext(ctx, "listening", "addr", *addr, "providers", names, "workers", *workers)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, grace, slices.Repeat([]func(){deliver}, max(*workers, 0))...)
 }

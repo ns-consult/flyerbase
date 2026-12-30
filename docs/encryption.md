@@ -12,9 +12,9 @@ event passes through NATS, so start there.
 | Services, agents and the CLI to NATS | With `nats.tls.caConfigMap`, set up below. The server's certificate is checked |
 | NATS servers to each other | With `deploy/nats-tls/values.yaml`. Both sides' certificates are checked |
 | Services to Postgres | Yes by default with the chart's own database, and the certificate is checked. For your own database, see [below](#postgres) |
-| Services to the object store | If its endpoint starts with `https://`. Google Cloud Storage and Amazon S3 do. The certificate has to come from a public CA |
-| Auth API to the identity provider | If its issuer starts with `https://` |
-| Identity provider (Keycloak) to its Postgres | No |
+| Services to the object store | If its endpoint starts with `https://`. Google Cloud Storage and Amazon S3 do. The certificate is checked, also with [a CA of your own](#a-ca-of-your-own) |
+| Auth API to the identity provider | If its issuer starts with `https://`. The certificate is checked, also with [a CA of your own](#a-ca-of-your-own) |
+| Identity provider (Keycloak) to its Postgres | Yes in [`deploy/identity`](../deploy/identity/README.md), and the certificate is checked |
 | Gateway to services, and services to each other | No, plain HTTP. Encrypt it for the whole cluster, as below |
 | Pods on one node | No. This traffic does not leave the machine |
 
@@ -49,6 +49,30 @@ takes any certificate, and connects without TLS if the server has none.
 
 For the CLI and other programs, set `FLYERBASE_PG_CA_FILE` to the path of the
 certificate. It counts more than an `sslmode` in the URL.
+
+## A CA of your own
+
+An object store or an identity provider inside a company often has a
+certificate that no public CA signed. Put that CA's certificate in a ConfigMap
+in the environment's namespace, under the key `ca.crt`:
+
+```sh
+kubectl -n fb-shop-prod create configmap company-ca --from-file=ca.crt
+```
+
+Then set `tls.caConfigMap: company-ca` in the chart values. Every service and
+agent trusts it for all its HTTPS connections, beside the public CAs. The file can
+hold several certificates one after the other. The services read it when they
+start, so restart them after a change. To replace a CA, let it hold the old and
+the new one until the servers have their new certificates.
+
+For the CLI and other programs, set `FLYERBASE_CA_FILE` to the path of the
+file, or `FLYERBASE_CA` to its content. NATS and Postgres have settings of
+their own, above and below, and trust only the CA that you name there.
+
+The object store has to be reachable by apps too, which upload and download with signed
+URLs. Their devices need to trust the same CA, or `storage.s3.publicEndpoint`
+has to be an address with a public certificate.
 
 ## NATS with TLS
 

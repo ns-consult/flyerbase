@@ -31,6 +31,7 @@ import (
 )
 
 func main() {
+	telemetry.Logs("flyerbase-hibernate")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-hibernate", "err", err)
 		os.Exit(1)
@@ -106,11 +107,11 @@ func run() error {
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("http", "err", err)
+			slog.ErrorContext(ctx, "http", "err", err)
 			stop()
 		}
 	}()
-	slog.Info("watching", "cluster", *namespace+"/"+*cluster, "idle", *idle, "bucket", kv.Bucket())
+	slog.InfoContext(ctx, "watching", "cluster", *namespace+"/"+*cluster, "idle", *idle, "bucket", kv.Bucket())
 	err = c.Run(ctx)
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

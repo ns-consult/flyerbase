@@ -53,7 +53,7 @@ func (e *Exporter) handler() http.Handler {
 		name := r.PathValue("name")
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if ok, err := e.allowed(r.Context(), token, name); err != nil {
-			slog.Error("export", "environment", name, "err", err)
+			slog.ErrorContext(r.Context(), "export", "environment", name, "err", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		} else if !ok {
@@ -64,17 +64,17 @@ func (e *Exporter) handler() http.Handler {
 		err := e.Export(r.Context(), name, out)
 		switch {
 		case err == nil:
-			slog.Info("exported", "environment", name)
+			slog.InfoContext(r.Context(), "exported", "environment", name)
 		case out.yes:
 			// Too late for a status. The connection breaks off, and the file has no end.
-			slog.Error("export", "environment", name, "err", err)
+			slog.ErrorContext(r.Context(), "export", "environment", name, "err", err)
 			panic(http.ErrAbortHandler)
 		case apierrors.IsNotFound(err):
 			http.Error(w, "no such environment", http.StatusNotFound)
 		case errors.Is(err, ErrNoApp):
 			http.Error(w, err.Error(), http.StatusConflict)
 		default:
-			slog.Error("export", "environment", name, "err", err)
+			slog.ErrorContext(r.Context(), "export", "environment", name, "err", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 		}
 	})

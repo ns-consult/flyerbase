@@ -40,17 +40,6 @@ func loadImported(dir, rulesDir, types string) (*importedRules, error) {
 	return &importedRules{manifest: m, owner: "owner-" + rand.Text()}, nil
 }
 
-// collections says where get() and exists() find the documents of a type.
-func (r *importedRules) collections() map[string]string {
-	out := map[string]string{}
-	for _, t := range r.manifest.Types {
-		if t.Collection != "" {
-			out[t.Name] = t.Collection
-		}
-	}
-	return out
-}
-
 // Verify gives the caller's claims as authn.FirebaseVerifier does on a real
 // environment: request.auth.token is the token's whole payload. A bare payload
 // of an agent or a workload is Flyerbase's own and stays as it is; in a JWT,

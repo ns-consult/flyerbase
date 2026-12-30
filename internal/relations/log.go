@@ -117,12 +117,12 @@ func (a *Applier) Run(ctx context.Context) error {
 			var ev event.Event
 			var c change
 			if err := json.Unmarshal(msg.Data(), &ev); err != nil || json.Unmarshal(ev.Data, &c) != nil {
-				slog.Error("relations: skipping malformed event", "subject", msg.Subject())
+				slog.ErrorContext(ctx, "relations: skipping malformed event", "subject", msg.Subject())
 				_ = msg.Term()
 				continue
 			}
 			if err := a.Client.Write(ctx, c.Add, c.Remove); err != nil {
-				slog.Warn("relations: apply failed, will retry", "err", err)
+				slog.WarnContext(ctx, "relations: apply failed, will retry", "err", err)
 				_ = msg.NakWithDelay(time.Second)
 				continue
 			}

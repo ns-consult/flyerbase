@@ -21,7 +21,7 @@ spec:
       timeoutSeconds: 300
       containers:
         - name: keycloak
-          image: quay.io/keycloak/keycloak:26.8.3
+          image: quay.io/keycloak/keycloak:26.8.4
           args: ["start", "--import-realm"]
           ports:
             - containerPort: 8080
@@ -39,8 +39,10 @@ spec:
               value: "false"
             - name: KC_DB
               value: postgres
+            # TLS with a checked certificate. The driver reads the CA for each new
+            # connection, so CloudNativePG can replace it while this runs.
             - name: KC_DB_URL
-              value: jdbc:postgresql://keycloak-db-rw:5432/keycloak
+              value: jdbc:postgresql://keycloak-db-rw:5432/keycloak?sslmode=verify-full&sslrootcert=/etc/keycloak-db-ca/ca.crt
             - name: KC_DB_USERNAME
               valueFrom:
                 secretKeyRef: {name: keycloak-db-app, key: username}
@@ -68,6 +70,9 @@ spec:
             - name: realm
               mountPath: /opt/keycloak/data/import
               readOnly: true
+            - name: db-ca
+              mountPath: /etc/keycloak-db-ca
+              readOnly: true
           resources:
             requests:
               cpu: 500m
@@ -78,3 +83,10 @@ spec:
         - name: realm
           configMap:
             name: keycloak-realm
+        # Without the CA's key, which the operator keeps in the same Secret.
+        - name: db-ca
+          secret:
+            secretName: keycloak-db-ca
+            items:
+              - key: ca.crt
+                path: ca.crt

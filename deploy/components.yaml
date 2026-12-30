@@ -55,13 +55,13 @@ components:
     images: ["ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0", "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0"]
   - name: cert-manager
     for: certificates of the edge, NATS and webhooks
-    version: 1.21.3
-    pins: [{env: CERT_MANAGER_VERSION, text: v1.21.3}, {file: deploy/argocd/cert-manager.yaml, text: "targetRevision: v1.21.3"}]
+    version: 1.21.4
+    pins: [{env: CERT_MANAGER_VERSION, text: v1.21.4}, {file: deploy/argocd/cert-manager.yaml, text: "targetRevision: v1.21.4"}]
     range: 1.21
     kubernetes: ["1.33", "1.36"]
     lifecycle: cert-manager
     source: https://cert-manager.io/docs/releases/
-    images: ["quay.io/jetstack/cert-manager-controller:v1.21.3", "quay.io/jetstack/cert-manager-webhook:v1.21.3", "quay.io/jetstack/cert-manager-cainjector:v1.21.3"]
+    images: ["quay.io/jetstack/cert-manager-controller:v1.21.4", "quay.io/jetstack/cert-manager-webhook:v1.21.4", "quay.io/jetstack/cert-manager-cainjector:v1.21.4"]
   - name: Knative Serving
     for: functions and agents
     version: 1.24.2
@@ -83,12 +83,12 @@ components:
     images: ["docker.io/envoyproxy/gateway:v1.10.1", "docker.io/envoyproxy/envoy:distroless-v1.40.2"]
   - name: Keycloak
     for: the identity provider that we ship
-    version: 26.8.3
-    pins: [{file: deploy/identity/keycloak.yaml, text: "keycloak:26.8.3"}]
+    version: 26.8.4
+    pins: [{file: deploy/identity/keycloak.yaml, text: "keycloak:26.8.4"}]
     range: 26.8
     lifecycle: keycloak
     source: https://www.keycloak.org/downloads
-    images: ["quay.io/keycloak/keycloak:26.8.3"]
+    images: ["quay.io/keycloak/keycloak:26.8.4"]
   - name: Prometheus
     for: metrics and alerts
     version: 3.17.0

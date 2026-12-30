@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/ns-consult/flyerbase/internal/deskcli"
+	"github.com/ns-consult/flyerbase/internal/privateca"
 	"github.com/ns-consult/flyerbase/internal/version"
 )
 
@@ -47,6 +48,10 @@ func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
+	}
+	if err := privateca.Trust(); err != nil {
+		fmt.Fprintln(os.Stderr, "flyerbase:", err)
+		os.Exit(1)
 	}
 	switch os.Args[1] {
 	case "version":

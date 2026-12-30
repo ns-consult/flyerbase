@@ -21,6 +21,13 @@ zones:
   # them. values-zones.yaml has this and the numbers that go with it.
   spread: false
 
+tls:
+  # ConfigMap with the certificate of a CA of your own, under key "ca.crt", for
+  # an object store, an identity provider or another HTTPS server with a
+  # certificate that no public CA signed (docs/encryption.md). Every service
+  # trusts it beside the public ones. A change needs a restart.
+  caConfigMap: ""
+
 nats:
   url: nats://nats.nats.svc:4222
   # Secret with the nkey seed, under key "seed", that signs this env in to its
@@ -663,6 +670,14 @@ desk:
   # The desk's own public URL, such as https://console.example.com/desk:
   # with pageAuth, the desk serves join.txt, which names it. Needs pageAuth.
   publicURL: ""
+  # Alerts on people's own phones (docs/problems.md, "Alerts"), by Web Push.
+  push:
+    # Secret with the VAPID private key under vapid-key, as messaging.webPush.secret
+    # has it. Alerts begin once it is there, without a restart. Keep the key: with
+    # another one, everybody has to turn alerts on again.
+    secret: ""
+    # Contact for push services, https: or mailto:. Needed with a secret.
+    subject: ""
   # Go's own goal for the process's memory, as data.goMemLimit is.
   goMemLimit: ""
   # Each look at a board holds all of its tests and attacks in memory.

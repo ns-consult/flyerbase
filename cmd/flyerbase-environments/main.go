@@ -27,6 +27,7 @@ import (
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/environments"
 	"github.com/ns-consult/flyerbase/internal/pgconnect"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
 func main() {
@@ -59,7 +60,8 @@ func main() {
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	opts.EncoderConfigOptions = []zap.EncoderConfigOption{telemetry.ControllerLogs}
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)).WithValues("service", "flyerbase-environments"))
 	log := ctrl.Log.WithName("flyerbase-environments")
 
 	network.From, network.FunctionsTo, network.NotInternet = split(*from), split(*functionsTo), split(*notInternet)

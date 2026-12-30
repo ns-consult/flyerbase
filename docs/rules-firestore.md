@@ -254,9 +254,21 @@ decided wholly by the old rules or wholly by the new ones. `flyerbase_rules_mani
 counts the requests that were asked again: a few with each change, and in a
 canary one for each request that the candidate decides.
 
-Still to come: in a shadow or a canary, the ruleset that doesn't decide isn't evaluated if its
-`paths.json` differs. `flyerbase_rules_shadow_skipped_total{candidate}` counts those, so look
-at it before you take "no divergence" for an answer.
+In a shadow or a canary, the ruleset that doesn't decide is evaluated too, with its own
+`paths.json`: the engine says in its answer which one it needs, and the service shapes the
+request once more and sends it to `POST /access/v1/shadow`. This never changes an answer, but
+each request takes one more call to the engine as long as the two files differ, and
+waits 2 seconds for it at the most. A path that only one of the two rulesets covers counts as a denial by the other.
+
+Some evaluations are left out, and `flyerbase_rules_shadow_skipped_total{candidate}` counts them.
+Look at it before you take "no divergence" for an answer:
+
+- writes in a batch, if only the shadow uses `getAfter()` or `existsAfter()`
+- what took too long, or failed on the way
+
+Two things aren't compared and aren't counted: the filter that the rules add to a query (the
+documents it finds are compared), and a server's access to a path that the deciding ruleset
+doesn't cover, because the engine isn't asked about it.
 
 `paths.json` counts into the ruleset's revision. It didn't in earlier versions, so an
 imported ruleset gets a new revision once. Bundles and rollouts that name the earlier one still work.
@@ -391,7 +403,9 @@ transactions are decided as `flyerbase-data -firestore-ruleset` decides them.
   either of them beside it, nor if the directory has no `paths.json` that it
   can read.
 
-After a change to `firestore.rules`, import again and restart the emulator.
+After a change to `firestore.rules`, import again into the same directory. The
+emulator takes the new rules within about a second and says so in its log. If it can't read
+them, it keeps the old ones and logs why. It does the same with `-rules`.
 
 ## Compare with what Firestore says
 

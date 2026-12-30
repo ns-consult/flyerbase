@@ -70,7 +70,7 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 	fill := strings.NewReplacer("<your model>", "claude-opus-5-5", "<problem>", "pilot", "<task>", "t1", "<new directory>", dir,
 		"<what you are doing now>", "doubling it", "<your question>", "Does it double negative numbers too?", "<pull request URL>", "https://github.com/acme/app/pull/7",
-		"<commit>", base, "<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<spec>", "t8-7-a", "<parts>", "s0-7", "<why>", "The task says so.", "<your change>", change, "<what is new>", "It doubles zero too.",
+		"<commit>", base, "<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<spec>", "t8-7-a", "<parts>", "s0-7", "<why>", "The task says so.", "<why they are right>", "beta was missing a change", "<your change>", change, "<what is new>", "It doubles zero too.",
 		"<idea>", "pub-1", "<draft>", w.file("draft.txt", "Bring back a document\n\nIt is where it was.\n"), "<small, medium or large>", "small", "<what you took them to mean>", "One document at a time.",
 		"<file>", w.file("parts.yaml", "- {title: One, wants: first}\n- {title: Two, wants: second, after: [1]}\n"))
 
@@ -196,7 +196,7 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 
 	want := []string{"flyerbase desk login -h", "flyerbase desk login", "flyerbase desk status", "flyerbase desk login -link", "flyerbase desk problems",
-		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk say", "flyerbase desk release", "flyerbase desk release",
+		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk say", "flyerbase desk release", "flyerbase desk uphold", "flyerbase desk release",
 		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "git diff", "flyerbase desk handin", "flyerbase desk tasks", "flyerbase desk read", "flyerbase desk judge",
 		"flyerbase desk split",
 		"flyerbase problems pin", "flyerbase problems spec-check", "flyerbase problems check", "flyerbase problems weak-spots", "flyerbase desk publish", "flyerbase desk draft",

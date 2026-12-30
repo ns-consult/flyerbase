@@ -26,7 +26,37 @@ child of the write.
 | Setting | Effect |
 |---|---|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Where traces go, normally the collector (`http://otel-collector:4318`). Unset means traces are created but not exported. |
+| `FLYERBASE_LOG_FORMAT` | `text` for [log lines](#logs) in Go's text format instead of JSON. |
 | `GET /metrics` | Prometheus metrics on every service's HTTP port. |
+
+## Logs
+
+Each service of the platform writes one JSON object per line to standard error, where the
+cluster picks it up:
+
+```json
+{"time":"2026-12-30T16:40:12.031Z","severity":"WARNING","message":"query: rules filter returned a denied document","service":"flyerbase-data","path":"posts/p1","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7"}
+```
+
+| Field | Meaning |
+|---|---|
+| `time` | When it was written |
+| `severity` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `message` | What happened. It is the same text each time, so that lines can be counted and alerted on; what differs is in the other fields |
+| `service` | `flyerbase-data`, `flyerbase-rules` and so on |
+| `trace_id`, `span_id` | [The trace](#one-trace-from-write-to-readable) of the request or event that the line is about. Lines about nothing in particular, such as those at start, have none |
+
+Google Cloud Logging takes over `severity`, `message` and `time` as they are and keeps the
+rest in `jsonPayload`, so `jsonPayload.service="flyerbase-data" AND severity>=WARNING` is a
+query for a log-based metric. On the command line:
+
+```sh
+kubectl -n fb-{project}-{env} logs deploy/flyerbase-data | jq -c 'select(.severity == "ERROR")'
+```
+
+With `FLYERBASE_LOG_FORMAT=text` a service writes Go's own text format, which is easier to
+read in a terminal. The console and the services of the shared problems board always do.
+What your functions write is up to them ([functions](functions.md)).
 
 ## Metrics
 

@@ -362,7 +362,7 @@ func (s *Service) SendLink(_ context.Context, kind, from, email, returnURL strin
 	}
 	return l.enqueue(func(ctx context.Context) {
 		if err := s.mailLink(ctx, kind, email, to); err != nil {
-			slog.Error("auth: send a link", "kind", kind, "err", err)
+			slog.ErrorContext(ctx, "auth: send a link", "kind", kind, "err", err)
 		}
 	})
 }
@@ -371,7 +371,7 @@ func (s *Service) mailLink(ctx context.Context, kind, email string, to *url.URL)
 	l := s.EmailLinks
 	_, err := s.linkFor(ctx, kind, email)
 	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) || errors.Is(err, errNoAccount) {
-		slog.Info("auth: somebody asked for a link that can't be sent", "kind", kind, "why", err)
+		slog.InfoContext(ctx, "auth: somebody asked for a link that can't be sent", "kind", kind, "why", err)
 		return nil
 	}
 	if err != nil {
@@ -409,7 +409,7 @@ func (s *Service) CreateLink(ctx context.Context, kind string, caller *Claims, e
 	}
 	link, exp, err := l.make(ctx, kind, email, to, s.Issuer.now())
 	if err == nil {
-		slog.Info("auth: a server made a link", "kind", kind, "by", caller.Subject, "expires", exp)
+		slog.InfoContext(ctx, "auth: a server made a link", "kind", kind, "by", caller.Subject, "expires", exp)
 	}
 	return link, exp, err
 }
@@ -509,7 +509,7 @@ func (s *Service) ResetPassword(ctx context.Context, code, password string) (str
 	if err := s.setPassword(ctx, by, u.UID, id, password); err != nil {
 		if errors.Is(err, ErrPasswordRefused) {
 			if berr := giveBack(ctx); berr != nil {
-				slog.Warn("auth: a link whose new password was refused stays used", "err", berr)
+				slog.WarnContext(ctx, "auth: a link whose new password was refused stays used", "err", berr)
 			}
 		}
 		return "", err

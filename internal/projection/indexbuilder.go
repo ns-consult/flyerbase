@@ -40,7 +40,7 @@ func (b *IndexBuilder) Run(ctx context.Context) {
 	defer func() {
 		if !idle {
 			if err := <-done; err != nil {
-				log.Debug("projection indexes", "err", err)
+				log.DebugContext(ctx, "projection indexes", "err", err)
 			}
 		}
 	}()
@@ -49,7 +49,7 @@ func (b *IndexBuilder) Run(ctx context.Context) {
 		case err := <-done:
 			idle = true
 			if err != nil && ctx.Err() == nil {
-				log.Warn("projection indexes", "err", err)
+				log.WarnContext(ctx, "projection indexes", "err", err)
 				retry = time.Now().Add(30 * time.Second)
 			}
 		default:
@@ -60,7 +60,7 @@ func (b *IndexBuilder) Run(ctx context.Context) {
 			if now := b.Indexes(); now != nil && now != declared {
 				if err := b.Store.DeclareIndexes(ctx, now.Indexes); err != nil {
 					if ctx.Err() == nil {
-						log.Warn("projection indexes: declare", "err", err)
+						log.WarnContext(ctx, "projection indexes: declare", "err", err)
 					}
 				} else {
 					declared, exempt = now, now.Exempt
@@ -116,7 +116,7 @@ func (b *IndexBuilder) observe(ctx context.Context, log *slog.Logger) func() {
 		return nil
 	}, gauge)
 	if err != nil {
-		log.Debug("projection indexes: metric", "err", err)
+		log.DebugContext(ctx, "projection indexes: metric", "err", err)
 		return func() {}
 	}
 	return func() { _ = reg.Unregister() }

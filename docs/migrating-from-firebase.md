@@ -191,8 +191,10 @@ A Firebase uid that already belongs to another Flyerbase user is refused with
 Firebase is still the system of record. The goal is a complete, current copy
 of the data in the Flyerbase log, and proof that it is complete.
 
-**Forward bridge.** One 2nd gen Cloud Function per collection group, on
-`onDocumentWrittenWithAuthContext`, forwards each change to the
+**Forward bridge.** 2nd gen Cloud Functions on
+`onDocumentWrittenWithAuthContext`, one for each collection of a
+[list](../migrate/firebase-bridge/README.md#cloud-functions) or one for the whole
+database, forward each change to the
 [Data API](data-api.md) as the workload `firebase-bridge`. Storage objects are
 forwarded the same way from `onObjectFinalized` and `onObjectDeleted`
 ([Cloud Storage](../migrate/firebase-bridge/README.md#cloud-storage)).

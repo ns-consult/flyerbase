@@ -115,3 +115,8 @@ body.fb-has-rail .td-navbar .td-navbar-nav-scroll .nav-item:not(:has(a[href*="gi
 // page's edge, which let every page scroll sideways. clip keeps sticky
 // positioning working, which hidden would not.
 html, body { overflow-x: clip; }
+
+// Home hero: the quiet second way under the one button.
+.fb-hero__alt { margin: 1rem 0 0; font-size: .95rem; color: #9fb0d8;
+  a { color: #bff0ff; text-decoration: underline; text-underline-offset: 3px; }
+}

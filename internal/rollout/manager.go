@@ -157,7 +157,7 @@ func (m *Manager) save(ctx context.Context, r *Rollout) {
 		return
 	}
 	if err := m.Store.Save(ctx, *r); err != nil {
-		slog.Warn("rollout: save", "rollout", r.Spec.ID, "err", err)
+		slog.WarnContext(ctx, "rollout: save", "rollout", r.Spec.ID, "err", err)
 	}
 }
 
@@ -188,7 +188,7 @@ func (m *Manager) Tick(ctx context.Context) time.Time {
 			continue
 		}
 		if err := m.reconcileLocked(ctx, m.all[id]); err != nil {
-			slog.Warn("rollout: reconcile", "rollout", id, "err", err)
+			slog.WarnContext(ctx, "rollout: reconcile", "rollout", id, "err", err)
 			if _, still := m.due[id]; !still {
 				m.due[id] = now.Add(m.all[id].Spec.interval())
 			}
