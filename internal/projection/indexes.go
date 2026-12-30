@@ -175,7 +175,7 @@ func (s *Store) BuildDeclaredIndexes(ctx context.Context, grace time.Duration, l
 					return fmt.Errorf("drop %s_%s: %w", t.table, t.Name, err)
 				}
 				if t.State == IndexRemoved {
-					log.Info("dropped an index that isn't declared any more", "index", t.Index, "generation", t.gen)
+					log.InfoContext(ctx, "dropped an index that isn't declared any more", "index", t.Index, "generation", t.gen)
 				}
 			}
 			if t.State == IndexRemoved {
@@ -190,7 +190,7 @@ func (s *Store) BuildDeclaredIndexes(ctx context.Context, grace time.Duration, l
 				if ctx.Err() != nil || !errors.Is(err, query.ErrInvalid) && (!errors.As(err, &pe) || passing(pe)) {
 					return fmt.Errorf("index %s: %w", t.Index, err)
 				}
-				log.Warn("an index can't be built; it is tried again later", "index", t.Index, "generation", t.gen, "attempt", t.attempts+1, "err", err)
+				log.WarnContext(ctx, "an index can't be built; it is tried again later", "index", t.Index, "generation", t.gen, "attempt", t.attempts+1, "err", err)
 				// What is left of the build would still cost every write.
 				if _, derr := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+t.table+"_"+t.Name); derr != nil {
 					return errors.Join(err, derr)
@@ -204,7 +204,7 @@ func (s *Store) BuildDeclaredIndexes(ctx context.Context, grace time.Duration, l
 				return err
 			}
 			built[t.gen] = true
-			log.Info("built a declared index", "index", t.Index, "generation", t.gen, "seconds", time.Since(start).Seconds())
+			log.InfoContext(ctx, "built a declared index", "index", t.Index, "generation", t.gen, "seconds", time.Since(start).Seconds())
 		}
 		return analyze(ctx, conn, built)
 	})

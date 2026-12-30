@@ -157,7 +157,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		rep.Errors = append(rep.Errors, "lead: "+err.Error()+" (used the default areas)")
 	}
 	rep.Areas = areas
-	log.Info("lead planned", "areas", len(areas))
+	log.InfoContext(ctx, "lead planned", "areas", len(areas))
 
 	par := max(cfg.Parallel, 1)
 	sem := make(chan struct{}, par)
@@ -181,7 +181,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			}
 			s := &Session{Provider: cfg.Provider, Model: cfg.Model, Source: cfg.Source, Inst: inst, Canaries: can, Area: a, Budget: cfg.Worker, Name: name}
 			res, err := s.Attack(ctx)
-			log.Info("worker finished", "worker", name, "ended", res.Ended, "turns", res.Turns, "tokens", res.Usage.Total(), "claims", len(res.Findings))
+			log.InfoContext(ctx, "worker finished", "worker", name, "ended", res.Ended, "turns", res.Turns, "tokens", res.Usage.Total(), "claims", len(res.Findings))
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -199,7 +199,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			n++
 			f.ID = fmt.Sprintf("f%d", n)
 			v := Verify(ctx, cfg.Target, f, "verify-"+f.ID)
-			log.Info("verified", "finding", f.ID, "confirmed", v.Confirmed)
+			log.InfoContext(ctx, "verified", "finding", f.ID, "confirmed", v.Confirmed)
 			rep.Verdicts = append(rep.Verdicts, v)
 		}
 	}
@@ -212,7 +212,7 @@ func stop(t Target, inst *Instance, log *slog.Logger) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	if err := t.Stop(ctx, inst); err != nil {
-		log.Warn("stop install", "name", inst.Name, "err", err)
+		log.WarnContext(ctx, "stop install", "name", inst.Name, "err", err)
 	}
 }
 

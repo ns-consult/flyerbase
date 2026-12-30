@@ -87,7 +87,7 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the rules can't decide right now; try again"})
 		return
 	} else if err != nil {
-		slog.Error("enqueue rules", "queue", queue, "err", err)
+		slog.ErrorContext(r.Context(), "enqueue rules", "queue", queue, "err", err)
 		reply(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
@@ -96,7 +96,7 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, FunctionRevision: p.FunctionRev, Sensitivity: event.Internal,
 	})
 	if err != nil {
-		slog.Error("enqueue", "queue", queue, "err", err)
+		slog.ErrorContext(r.Context(), "enqueue", "queue", queue, "err", err)
 		reply(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}

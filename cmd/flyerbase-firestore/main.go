@@ -23,9 +23,11 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/firestoreapi"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
 func main() {
+	telemetry.Logs("flyerbase-firestore")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-firestore", "err", err)
 		os.Exit(1)
@@ -87,7 +89,7 @@ func run() error {
 		hs = &http.Server{Addr: *httpAddr, Handler: srv.HTTPHandler(), ReadHeaderTimeout: 10 * time.Second}
 		go func() { errs <- hs.ListenAndServe() }()
 	}
-	slog.Info("flyerbase-firestore", "grpc", *grpcAddr, "http", *httpAddr, "flyerbase", *fb, "realtime", *rt, "emulator", *emulator, "shared transactions", *natsURL != "", "self", *self, "peers", *peers)
+	slog.InfoContext(ctx, "flyerbase-firestore", "grpc", *grpcAddr, "http", *httpAddr, "flyerbase", *fb, "realtime", *rt, "emulator", *emulator, "shared transactions", *natsURL != "", "self", *self, "peers", *peers)
 	select {
 	case err = <-errs:
 	case <-ctx.Done():

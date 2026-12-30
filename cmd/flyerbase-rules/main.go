@@ -50,6 +50,7 @@ func main() {
 		}
 		return
 	}
+	telemetry.Logs("flyerbase-rules")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-rules", "err", err)
 		os.Exit(1)
@@ -151,7 +152,7 @@ func run() error {
 			return err
 		}
 		eng.Loader = l
-		slog.Info("reading related documents from the commit log", "entities", *entities)
+		slog.InfoContext(ctx, "reading related documents from the commit log", "entities", *entities)
 	}
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-rules")
 	if err != nil {
@@ -163,7 +164,7 @@ func run() error {
 	w.reload()
 	if *candWeight >= 0 && w.cand != nil && w.cand.Revision != rs.Revision {
 		eng.Stage("flag", w.cand, rollout.Traffic{Stable: rs.Revision, Weight: *candWeight, Mirror: true})
-		slog.Info("candidate ruleset staged", "revision", w.cand.Revision, "weight", *candWeight)
+		slog.InfoContext(ctx, "candidate ruleset staged", "revision", w.cand.Revision, "weight", *candWeight)
 	}
 	if *bucket != "" {
 		if js == nil {
@@ -179,7 +180,7 @@ func run() error {
 				return
 			}
 			if err := w.router().Route(ctx, p.Spec(), p.Traffic()); err != nil {
-				slog.Warn("apply release pointer", "err", err)
+				slog.WarnContext(ctx, "apply release pointer", "err", err)
 			}
 		}
 		go func() {
@@ -188,17 +189,17 @@ func run() error {
 					if spec.Target != *name {
 						return nil
 					}
-					slog.Info("release pointer", "rollout", spec.ID, "candidate", spec.Candidate, "weight", t.Weight, "mirror", t.Mirror)
+					slog.InfoContext(ctx, "release pointer", "rollout", spec.ID, "candidate", spec.Candidate, "weight", t.Weight, "mirror", t.Mirror)
 					return w.router().Route(ctx, spec, t)
 				})); err != nil {
-				slog.Error("release pointer watch", "err", err)
+				slog.ErrorContext(ctx, "release pointer watch", "err", err)
 			}
 		}()
 	}
 	go w.run(ctx, *poll)
 
 	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(rules.Handler(eng)), ReadHeaderTimeout: 5 * time.Second}
-	slog.Info("listening", "addr", *addr)
+	slog.InfoContext(ctx, "listening", "addr", *addr)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, grace)
 }
@@ -248,7 +249,7 @@ func fetchBundles(ctx context.Context, live, cand, dir string, p bundle.Policy) 
 		if err != nil {
 			return "", fmt.Errorf("%s bundle %s: %w", name, ref, err)
 		}
-		slog.Info("ruleset bundle verified", "which", name, "ref", ref, "revision", rev, "identity", p.Identity)
+		slog.InfoContext(ctx, "ruleset bundle verified", "which", name, "ref", ref, "revision", rev, "identity", p.Identity)
 		return out, nil
 	}
 	if liveDir, err = get(live, "live"); err != nil {

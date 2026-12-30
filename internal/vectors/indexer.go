@@ -98,7 +98,7 @@ func (ix *Indexer) Run(ctx context.Context) error {
 			last = max(last, md.Sequence.Stream)
 			r, err := ix.row(m.Subject(), m.Data(), md.Sequence.Stream)
 			if err != nil {
-				log.Error("vectors: skipping event", "seq", md.Sequence.Stream, "subject", m.Subject(), "err", err)
+				log.ErrorContext(ctx, "vectors: skipping event", "seq", md.Sequence.Stream, "subject", m.Subject(), "err", err)
 				continue
 			}
 			rows = append(rows, r)
@@ -116,7 +116,7 @@ func (ix *Indexer) Run(ctx context.Context) error {
 			}
 			// The gateway may be down or over its limits: wait, then the
 			// same events come again.
-			log.Warn("vectors: pass failed, will retry", "spec", ix.Spec.ID(), "err", err, "n", len(msgs))
+			log.WarnContext(ctx, "vectors: pass failed, will retry", "spec", ix.Spec.ID(), "err", err, "n", len(msgs))
 			for _, m := range msgs {
 				_ = m.NakWithDelay(backoff)
 			}

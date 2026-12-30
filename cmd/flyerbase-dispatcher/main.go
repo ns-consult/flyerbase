@@ -33,6 +33,7 @@ import (
 )
 
 func main() {
+	telemetry.Logs("flyerbase-dispatcher")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-dispatcher", "err", err)
 		os.Exit(1)
@@ -102,7 +103,7 @@ func run() error {
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("http", "err", err)
+			slog.ErrorContext(ctx, "http", "err", err)
 		}
 	}()
 	defer func() { _ = srv.Close() }()
@@ -128,7 +129,7 @@ func run() error {
 					return split.Route(ctx, spec, t)
 				}))
 			if err != nil {
-				slog.Error("release pointer watch", "err", err)
+				slog.ErrorContext(ctx, "release pointer watch", "err", err)
 			}
 		}()
 	}
@@ -137,7 +138,7 @@ func run() error {
 		defer pmu.Unlock()
 		for _, p := range pointers {
 			if err := split.Route(ctx, p.Spec(), p.Traffic()); err != nil {
-				slog.Warn("apply release pointer", "target", p.Target, "err", err)
+				slog.WarnContext(ctx, "apply release pointer", "target", p.Target, "err", err)
 			}
 		}
 	}
@@ -148,7 +149,7 @@ func run() error {
 		if errors.Is(err, fs.ErrNotExist) {
 			raw = []byte(`{"triggers": []}`) // no Functions yet
 		} else if err != nil {
-			slog.Error("read config", "err", err)
+			slog.ErrorContext(ctx, "read config", "err", err)
 			return
 		}
 		if bytes.Equal(raw, last) {
@@ -156,7 +157,7 @@ func run() error {
 		}
 		ts, err := dispatch.ParseConfig(raw)
 		if err != nil {
-			slog.Error("parse config", "err", err)
+			slog.ErrorContext(ctx, "parse config", "err", err)
 			return
 		}
 		// Scheduled triggers read their schedule's fired events; every
@@ -164,21 +165,21 @@ func run() error {
 		// nothing changed.
 		ts, specs := dispatch.WithSchedules(schedules, ts)
 		if ts, err = dispatch.WithQueues(queues, ts); err != nil {
-			slog.Error("task queues", "err", err)
+			slog.ErrorContext(ctx, "task queues", "err", err)
 			return
 		}
 		if ts, err = dispatch.WithShards(*project, *env, *shards, ts); err != nil {
-			slog.Error("document shards", "err", err)
+			slog.ErrorContext(ctx, "document shards", "err", err)
 			return
 		}
 		if err := schedules.Apply(ctx, specs); err != nil {
-			slog.Error("apply schedules", "err", err)
+			slog.ErrorContext(ctx, "apply schedules", "err", err)
 		}
 		if err := d.Apply(ctx, ts); err != nil {
-			slog.Error("apply triggers", "err", err)
+			slog.ErrorContext(ctx, "apply triggers", "err", err)
 		}
 		last = raw
-		slog.Info("triggers applied", "count", len(ts))
+		slog.InfoContext(ctx, "triggers applied", "count", len(ts))
 		reapply()
 	}
 	load()

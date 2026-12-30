@@ -44,7 +44,7 @@ func (e Env) Watch(ctx context.Context, every time.Duration) {
 		return nil
 	}, waitingGauge, waitingAge, inProgress)
 	if err != nil {
-		slog.Error("task queues: metrics", "err", err)
+		slog.ErrorContext(ctx, "task queues: metrics", "err", err)
 		return
 	}
 	defer func() { _ = reg.Unregister() }()
@@ -59,7 +59,7 @@ func (e Env) Watch(ctx context.Context, every time.Duration) {
 			}
 		}
 		if err != nil && ctx.Err() == nil {
-			slog.Warn("task queues: look", "err", err)
+			slog.WarnContext(ctx, "task queues: look", "err", err)
 		}
 		select {
 		case <-ctx.Done():

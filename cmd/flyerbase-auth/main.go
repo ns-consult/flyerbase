@@ -30,6 +30,7 @@ import (
 const grace = 10 * time.Second
 
 func main() {
+	telemetry.Logs("flyerbase-auth")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-auth", "err", err)
 		os.Exit(1)
@@ -147,7 +148,7 @@ func run() error {
 	}
 
 	srv := &http.Server{Addr: *addr, Handler: auth.CORS(splitList(*corsOrigins), svc.Handler()), ReadHeaderTimeout: 10 * time.Second}
-	slog.Info("flyerbase-auth listening", "addr", *addr, "issuer", *issuer, "project", *project, "env", *env)
+	slog.InfoContext(ctx, "flyerbase-auth listening", "addr", *addr, "issuer", *issuer, "project", *project, "env", *env)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, grace)
 }

@@ -49,14 +49,14 @@ func (s LogSink) Record(ctx context.Context, req Request, d Decision) {
 		TookUS: d.Took.Microseconds(),
 	})
 	if err != nil {
-		slog.Warn("decision log: build event", "err", err)
+		slog.WarnContext(ctx, "decision log: build event", "err", err)
 		return
 	}
 	ev.ID = d.ID
 	ev.CorrelationID = d.ID
 	ev.RulesetRevision = d.Revision
 	if err := s.Pub.Publish(ctx, s.Subject, ev); err != nil {
-		slog.Warn("decision log: publish", "err", err, "decision", d.ID)
+		slog.WarnContext(ctx, "decision log: publish", "err", err, "decision", d.ID)
 	}
 }
 

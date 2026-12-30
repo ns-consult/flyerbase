@@ -28,6 +28,7 @@ import (
 )
 
 func main() {
+	telemetry.Logs("flyerbase-sandbox")
 	if err := run(os.Args[1:]); err != nil {
 		slog.Error("flyerbase-sandbox", "err", err)
 		os.Exit(1)
@@ -101,7 +102,7 @@ func run(args []string) error {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	metrics := http.NewServeMux()
 	metrics.Handle("GET /metrics", telemetry.MetricsHandler())
-	slog.Info("listening", "addr", c.addr)
+	slog.InfoContext(ctx, "listening", "addr", c.addr)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.ServeAll(told, c.grace,
 		&http.Server{Addr: c.addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second},

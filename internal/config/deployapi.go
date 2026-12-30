@@ -113,7 +113,7 @@ func (a *DeployAPI) serve(w http.ResponseWriter, r *http.Request, h func(deployC
 		deploytoken.Answer(w, http.StatusConflict, "conflict", err.Error())
 	case r.Context().Err() != nil:
 	default:
-		slog.Error("config: deploy API", "set", c.set, "err", err)
+		slog.ErrorContext(r.Context(), "config: deploy API", "set", c.set, "err", err)
 		deploytoken.Answer(w, http.StatusInternalServerError, "internal", "internal error")
 	}
 }

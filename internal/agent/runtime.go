@@ -415,7 +415,7 @@ func (rt *Runtime) end(ctx context.Context, s *Session, outcome, reason string) 
 		return nil, fmt.Errorf("%w: %w", ErrRetry, err)
 	}
 	s.Ended = e
-	slog.Info("agent session ended", "agent", rt.name(), "revision", rt.revision(), "session", s.ID, "outcome", outcome,
+	slog.InfoContext(ctx, "agent session ended", "agent", rt.name(), "revision", rt.revision(), "session", s.ID, "outcome", outcome,
 		"turns", e.Turns, "tokens", e.Tokens, "shadow", rt.Shadow)
 	sessions.Add(ctx, 1, metric.WithAttributes(attribute.String("agent", rt.name()), attribute.String("revision", rt.revision()),
 		attribute.String("outcome", outcome), attribute.Bool("shadow", rt.Shadow)))
@@ -426,7 +426,7 @@ func (rt *Runtime) end(ctx context.Context, s *Session, outcome, reason string) 
 
 func (rt *Runtime) publish(ctx context.Context, s *Session, typ, dedupe string, data any) {
 	if err := rt.publishErr(ctx, s, typ, dedupe, data); err != nil {
-		slog.Warn("agent event not recorded", "type", typ, "err", err)
+		slog.WarnContext(ctx, "agent event not recorded", "type", typ, "err", err)
 	}
 }
 
@@ -517,7 +517,7 @@ func handler(agent string, handle func(context.Context, *event.Event) (*Ended, e
 		}
 		ended, err := handle(r.Context(), e)
 		if err != nil {
-			slog.Error("agent session failed", "agent", agent, "trigger", e.ID, "err", err)
+			slog.ErrorContext(r.Context(), "agent session failed", "agent", agent, "trigger", e.ID, "err", err)
 			status := http.StatusInternalServerError
 			if errors.Is(err, ErrRetry) {
 				status = http.StatusServiceUnavailable

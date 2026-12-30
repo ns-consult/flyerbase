@@ -46,6 +46,7 @@ import (
 const grace = 10 * time.Second
 
 func main() {
+	telemetry.Logs("flyerbase-data")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-data", "err", err)
 		os.Exit(1)
@@ -260,7 +261,7 @@ func run() error {
 			}
 			go func() {
 				if err := sup.Run(ctx); err != nil {
-					slog.Error("projection supervisor stopped", "err", err)
+					slog.ErrorContext(ctx, "projection supervisor stopped", "err", err)
 					stop()
 				}
 			}()
@@ -270,7 +271,7 @@ func run() error {
 				return err
 			}
 			if err := store.EnsureLayout(ctx, gen); err != nil {
-				slog.Error("indexes", "err", err)
+				slog.ErrorContext(ctx, "indexes", "err", err)
 			}
 			go (&projection.IndexBuilder{Store: store, Indexes: indexes}).Run(ctx)
 		}
@@ -315,17 +316,17 @@ func run() error {
 		}
 		// The database is hibernated: serve now (reads answer 503 and wake
 		// it) and start the projection once it is back.
-		slog.Warn("projection database unavailable; waiting for it", "err", err)
+		slog.WarnContext(ctx, "projection database unavailable; waiting for it", "err", err)
 		go func() {
 			for ctx.Err() == nil {
 				time.Sleep(5 * time.Second)
 				err := startProjection()
 				if err == nil {
-					slog.Info("projection database is back")
+					slog.InfoContext(ctx, "projection database is back")
 					return
 				}
 				if !dataapi.Unavailable(err) {
-					slog.Error("projection", "err", err)
+					slog.ErrorContext(ctx, "projection", "err", err)
 					stop()
 					return
 				}
@@ -347,7 +348,7 @@ func run() error {
 	}
 	api.AppCheck, api.RequireAppCheck = firebase.AppCheckVerifier(), *firebase.RequireAppCheck
 	if *sharesFile != "" {
-		if err := api.UseShares(ctx, *sharesFile, *sharesEvery, func(f string, a ...any) { slog.Info(fmt.Sprintf(f, a...)) }); err != nil {
+		if err := api.UseShares(ctx, *sharesFile, *sharesEvery, func(f string, a ...any) { slog.InfoContext(ctx, fmt.Sprintf(f, a...)) }); err != nil {
 			return fmt.Errorf("-shares: %w", err)
 		}
 	}
@@ -387,7 +388,7 @@ func run() error {
 		go func() {
 			for ctx.Err() == nil {
 				if err := w.Run(ctx); err != nil {
-					slog.Error("erasure worker stopped; restarting", "err", err)
+					slog.ErrorContext(ctx, "erasure worker stopped; restarting", "err", err)
 					time.Sleep(5 * time.Second)
 				}
 			}
@@ -399,9 +400,9 @@ func run() error {
 			defer t.Stop()
 			for {
 				if n, err := w.Ledger.Sweep(ctx, time.Now()); err != nil {
-					slog.Error("erasure ledger sweep", "err", err)
+					slog.ErrorContext(ctx, "erasure ledger sweep", "err", err)
 				} else if n > 0 {
-					slog.Info("erasure ledger sweep", "removed", n)
+					slog.InfoContext(ctx, "erasure ledger sweep", "removed", n)
 				}
 				select {
 				case <-ctx.Done():
@@ -443,7 +444,7 @@ func run() error {
 	if gw != nil {
 		srv.RegisterOnShutdown(gw.End)
 	}
-	slog.Info("listening", "addr", *addr, "stream", scope.Stream())
+	slog.InfoContext(ctx, "listening", "addr", *addr, "stream", scope.Stream())
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, grace)
 }

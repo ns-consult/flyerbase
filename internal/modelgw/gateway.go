@@ -332,7 +332,7 @@ func (g *Gateway) emit(ctx context.Context, p caller.Principal, typ, session str
 	}
 	raw, _ := json.Marshal(ev)
 	if _, err := g.JS.Publish(ctx, subject.AgentUsage(g.Project, g.Env, p.ID), raw, jetstream.WithMsgID(ev.ID)); err != nil {
-		slog.Warn("usage event not recorded", "agent", p.ID, "err", err)
+		slog.WarnContext(ctx, "usage event not recorded", "agent", p.ID, "err", err)
 	}
 }
 

@@ -104,7 +104,7 @@ func serve(ctx context.Context, srv *http.Server, l net.Listener, linger, grace 
 		return err
 	case <-ctx.Done():
 	}
-	slog.Info("told to stop: finishing what has begun", "linger", linger, "grace", grace)
+	slog.InfoContext(ctx, "told to stop: finishing what has begun", "linger", linger, "grace", grace)
 	leaving.Store(true)
 	lingered := time.After(linger)
 	late, cancel := context.WithTimeout(context.WithoutCancel(ctx), linger+grace)

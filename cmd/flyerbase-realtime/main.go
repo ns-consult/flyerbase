@@ -40,6 +40,7 @@ import (
 const grace = 10 * time.Second
 
 func main() {
+	telemetry.Logs("flyerbase-realtime")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-realtime", "err", err)
 		os.Exit(1)
@@ -153,7 +154,7 @@ func run() error {
 	}
 	api.AppCheck, api.RequireAppCheck = firebase.AppCheckVerifier(), *firebase.RequireAppCheck
 	if *sharesFile != "" {
-		if err := api.UseShares(ctx, *sharesFile, *sharesEvery, func(f string, a ...any) { slog.Info(fmt.Sprintf(f, a...)) }); err != nil {
+		if err := api.UseShares(ctx, *sharesFile, *sharesEvery, func(f string, a ...any) { slog.InfoContext(ctx, fmt.Sprintf(f, a...)) }); err != nil {
 			return fmt.Errorf("-shares: %w", err)
 		}
 	}
@@ -181,7 +182,7 @@ func run() error {
 	}
 	srv := &http.Server{Addr: *addr, Handler: pages.Handler(telemetry.WithMetrics(h)), ReadHeaderTimeout: 5 * time.Second}
 	srv.RegisterOnShutdown(gw.End)
-	slog.Info("listening", "addr", *addr, "stream", scope.Stream())
+	slog.InfoContext(ctx, "listening", "addr", *addr, "stream", scope.Stream())
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, grace)
 }

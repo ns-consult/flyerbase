@@ -226,7 +226,7 @@ func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink, c *
 		u = lu
 	} else {
 		// No reason to keep them out: the next sign-in tells it again.
-		slog.Warn("auth: keep what the identity provider says of a user", "uid", u.UID, "err", err)
+		slog.WarnContext(ctx, "auth: keep what the identity provider says of a user", "uid", u.UID, "err", err)
 	}
 	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserSignedIn, Project: s.Project, Env: s.Env, User: u, Provider: link, SignIn: &in})
 	if err != nil {

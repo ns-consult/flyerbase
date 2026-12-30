@@ -70,7 +70,7 @@ func (t *Tracker) Touch(ctx context.Context) {
 	t.written = now
 	t.mu.Unlock()
 	if _, err := t.KV.Put(ctx, ActivityKey, []byte(strconv.FormatInt(now.UnixNano(), 10))); err != nil {
-		slog.Warn("hibernate: stamp activity", "err", err)
+		slog.WarnContext(ctx, "hibernate: stamp activity", "err", err)
 		t.mu.Lock()
 		t.written = time.Time{}
 		t.mu.Unlock()
@@ -163,13 +163,13 @@ func (c *Controller) Step(ctx context.Context) (Decision, error) {
 		if err := c.Cluster.SetHibernating(ctx, true); err != nil {
 			return Kept, err
 		}
-		slog.Info("hibernate: idle, hibernating the database", "last_activity", last, "idle", c.Idle)
+		slog.InfoContext(ctx, "hibernate: idle, hibernating the database", "last_activity", last, "idle", c.Idle)
 		return Hibernate, nil
 	case !idle && on:
 		if err := c.Cluster.SetHibernating(ctx, false); err != nil {
 			return Kept, err
 		}
-		slog.Info("hibernate: activity, waking the database", "last_activity", last)
+		slog.InfoContext(ctx, "hibernate: activity, waking the database", "last_activity", last)
 		return Wake, nil
 	}
 	return Kept, nil
@@ -185,7 +185,7 @@ func (c *Controller) Run(ctx context.Context) error {
 	defer t.Stop()
 	for {
 		if _, err := c.Step(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("hibernate: step", "err", err)
+			slog.WarnContext(ctx, "hibernate: step", "err", err)
 		}
 		select {
 		case <-ctx.Done():

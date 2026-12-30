@@ -70,7 +70,7 @@ func (r *Runner) serveRun(w http.ResponseWriter, req *http.Request) {
 	case errors.Is(err, ErrInvalid):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case err != nil:
-		slog.Error("run", "err", err)
+		slog.ErrorContext(req.Context(), "run", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	default:
 		writeJSON(w, http.StatusOK, res)

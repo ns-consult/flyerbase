@@ -23,6 +23,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/environments"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
 func main() {
@@ -46,10 +47,10 @@ func main() {
 	functionsTo := flag.String("network-functions-to", strings.Join(network.FunctionsTo, ","), "namespaces that functions may connect to")
 	notInternet := flag.String("network-not-internet", strings.Join(network.NotInternet, ","), "address ranges that functions may not reach: the cluster's pods, services and nodes")
 	metadata := flag.String("network-metadata-server", "", "IP:PORT list of the cloud's metadata server, for functions with spec.cloudIdentity; only where it gives pods the credentials of their own service account, not the node's")
-	opts := zap.Options{}
+	opts := zap.Options{EncoderConfigOptions: []zap.EncoderConfigOption{telemetry.ControllerLogs}}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)).WithValues("service", "flyerbase-environments"))
 	log := ctrl.Log.WithName("flyerbase-environments")
 
 	network.From, network.FunctionsTo, network.NotInternet = split(*from), split(*functionsTo), split(*notInternet)

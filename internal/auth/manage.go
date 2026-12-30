@@ -269,7 +269,7 @@ func (s *Service) UpdateUser(ctx context.Context, caller *Claims, ch UserChange)
 		return fmt.Errorf("%w: %w", ErrPasswordPending, err)
 	}
 	if err := s.Passwords.kc.logout(ctx, id); err != nil {
-		slog.Warn("auth: end the realm's sessions after a new password", "uid", u.UID, "err", err)
+		slog.WarnContext(ctx, "auth: end the realm's sessions after a new password", "uid", u.UID, "err", err)
 	}
 	return nil
 }
@@ -612,7 +612,7 @@ func (u undoing) run(ctx context.Context) {
 	defer cancel()
 	for _, f := range slices.Backward(u) {
 		if err := f(ctx); err != nil {
-			slog.Error("auth: take back a change to a user that failed", "err", err)
+			slog.ErrorContext(ctx, "auth: take back a change to a user that failed", "err", err)
 		}
 	}
 }
@@ -934,7 +934,7 @@ func managed[T any](s *Service, do func(context.Context, *Claims, T) (any, error
 		case errors.Is(err, ErrStaleClaims):
 			status, code = http.StatusConflict, "stale_claims"
 		case errors.Is(err, ErrPasswordPending):
-			slog.Error("auth", "err", err)
+			slog.ErrorContext(r.Context(), "auth", "err", err)
 			status, code, err = http.StatusBadGateway, "password_pending", ErrPasswordPending
 		default:
 			s.write(w, nil, err)

@@ -97,7 +97,7 @@ func (s *Service) MintToken(ctx context.Context, caller *Claims, r MintRequest) 
 	if err != nil {
 		return nil, err
 	}
-	slog.Info("auth: a server minted a user's token", "uid", u.UID, "by", caller.Subject, "expires", exp)
+	slog.InfoContext(ctx, "auth: a server minted a user's token", "uid", u.UID, "by", caller.Subject, "expires", exp)
 	return s.response(tok, exp, "", "", u.UID), nil
 }
 

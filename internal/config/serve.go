@@ -96,7 +96,7 @@ func (c *Cache) Run(ctx context.Context) error {
 			return err
 		}
 		if r, err := decode(m.Data(), md.Sequence.Stream); err != nil {
-			slog.Warn("config: skipping a revision that does not decode", "seq", md.Sequence.Stream, "err", err)
+			slog.WarnContext(ctx, "config: skipping a revision that does not decode", "seq", md.Sequence.Stream, "err", err)
 		} else {
 			c.mu.Lock()
 			c.sets[r.Set] = r.Updated
