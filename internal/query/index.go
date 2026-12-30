@@ -17,7 +17,8 @@ import (
 // Equality filters are served by the generation's GIN index on data, and a
 // query with a single order and no other filters needs nothing more. Any
 // query that orders by two fields, or combines an equality filter with an
-// order, needs a composite index, as in Firestore.
+// order, needs a composite index, as in Firestore, or several that serve it together
+// (serve).
 type Index struct {
 	Group  string
 	Fields []Order
@@ -220,44 +221,63 @@ func RequiredIndexes(q Query) []Need {
 	return out
 }
 
-// Covers reports whether ix serves need: same group, the equality prefix in
-// any order and direction, then the orders exactly, or all reversed.
-func (ix Index) Covers(need Index, eqCount int) bool {
-	if ix.Group != need.Group || ix.GroupScope != need.GroupScope || len(ix.Fields) != len(need.Fields) {
-		return false
+// partOf returns the fields that ix serves by equality if it can serve need, alone or
+// together with others: its last fields are need's orders, or all of them reversed, and
+// the ones before, in any order and direction, are among need's equality fields.
+func (ix Index) partOf(need Need) ([]string, bool) {
+	orders := need.Fields[need.EqCount:]
+	n := len(ix.Fields) - len(orders)
+	if n < 0 || ix.Group != need.Group || ix.GroupScope != need.GroupScope {
+		return nil, false
 	}
-	var have, want []string
-	for _, f := range ix.Fields[:eqCount] {
-		have = append(have, f.Field)
-	}
-	for _, f := range need.Fields[:eqCount] {
-		want = append(want, f.Field)
-	}
-	slices.Sort(have)
-	if !slices.Equal(have, want) {
-		return false
+	var eq []string
+	for _, f := range ix.Fields[:n] {
+		if !slices.ContainsFunc(need.Fields[:need.EqCount], func(o Order) bool { return o.Field == f.Field }) || slices.Contains(eq, f.Field) {
+			return nil, false
+		}
+		eq = append(eq, f.Field)
 	}
 	same, reversed := true, true
-	for i := eqCount; i < len(ix.Fields); i++ {
-		a, b := ix.Fields[i], need.Fields[i]
+	for i, a := range ix.Fields[n:] {
+		b := orders[i]
 		if a.Field != b.Field {
-			return false
+			return nil, false
 		}
 		same = same && a.Desc() == b.Desc()
 		reversed = reversed && a.Desc() != b.Desc()
 	}
-	return same || reversed
+	return eq, same || reversed
+}
+
+// serve reports whether the declared indexes have serve need. As in Firestore, several
+// that end in its orders do so together if each of its equality fields is in one of
+// them. Firestore merges them. Postgres reads one in order and checks the other filters
+// on each document, until the limit is reached.
+func serve(have []Index, need Need) bool {
+	eq := map[string]bool{}
+	found := false
+	for _, ix := range have {
+		fields, ok := ix.partOf(need)
+		if !ok {
+			continue
+		}
+		found = true
+		for _, f := range fields {
+			eq[f] = true
+		}
+	}
+	return found && len(eq) == need.EqCount
 }
 
 // CheckIndexes returns an error naming the index to add if q needs a
-// composite index that is not in have.
+// composite index and those in have don't serve it.
 func CheckIndexes(q Query, have []Index) error {
 	q, err := q.Normalize()
 	if err != nil {
 		return err
 	}
 	for _, need := range RequiredIndexes(q) {
-		if !slices.ContainsFunc(have, func(ix Index) bool { return ix.Covers(need.Index, need.EqCount) }) {
+		if !serve(have, need) {
 			return fmt.Errorf("%w: this query needs a composite index: %s", ErrNeedsIndex, need.Index)
 		}
 	}

@@ -43,6 +43,9 @@ type Upstream struct {
 	// SignInProvider is what a user's token calls a sign-in through this upstream,
 	// such as "oidc.acme". Only for kind "user"; see provider for the default.
 	SignInProvider string `json:"signInProvider,omitempty"`
+	// Federation is for an upstream with other providers behind it. Only for kind
+	// "user".
+	Federation *Federation `json:"federation,omitempty"`
 }
 
 // How a user signed in, in Firebase's words. An email link counts as a password
@@ -80,6 +83,9 @@ type UpstreamClaims struct {
 	Firebase *FirebaseClaims `json:"firebase,omitempty"`
 	// Kubernetes is set on projected service account tokens.
 	Kubernetes *KubernetesClaims `json:"kubernetes.io,omitempty"`
+
+	// all are the token's claims as they are.
+	all map[string]json.RawMessage
 }
 
 // FirebaseClaims is the firebase claim of a Firebase Auth ID token.
@@ -88,6 +94,10 @@ type FirebaseClaims struct {
 	// Tenant is there, whatever it holds, on a token of somebody in an Identity
 	// Platform tenant.
 	Tenant json.RawMessage `json:"tenant,omitempty"`
+	// Identities are who the user is at each provider, and SignInAttributes what a
+	// SAML or OIDC provider said at this sign-in.
+	Identities       map[string]json.RawMessage `json:"identities,omitempty"`
+	SignInAttributes map[string]json.RawMessage `json:"sign_in_attributes,omitempty"`
 }
 
 // Anonymous reports a Firebase anonymous sign-in.
@@ -147,7 +157,7 @@ func (v *Verifier) Verify(ctx context.Context, raw, kind string) (*Upstream, *Up
 		return nil, nil, err
 	}
 	var c UpstreamClaims
-	if err := tok.Claims(key.Key, &c); err != nil {
+	if err := tok.Claims(key.Key, &c, &c.all); err != nil {
 		return nil, nil, ErrInvalidToken
 	}
 	if err := c.ValidateWithLeeway(jwt.Expected{Issuer: up.Issuer, AnyAudience: jwt.Audience{up.Audience}, Time: v.now()}, 30*time.Second); err != nil {

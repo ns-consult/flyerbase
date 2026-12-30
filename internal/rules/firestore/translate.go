@@ -162,6 +162,12 @@ type translator struct {
 	negated bool
 	// line is that of the allow statement that is translated.
 	line int
+	// pickDepth is set while a side of `c ? a : b` is used, so a kind that
+	// Firestore refuses is a no rather than an untranslated rule.
+	pickDepth int
+	// fallibleBool keeps an error in a yes-or-no, so `==` and `!=` of it
+	// stay a no, as when that yes-or-no is a side of a choice.
+	fallibleBool bool
 }
 
 type bail struct{ msg string }
@@ -612,6 +618,9 @@ func (t *translator) atom(e Expr, en *env, neg bool) (out string) {
 	}()
 	t.negated = neg
 	v := t.val(e, en)
+	if v.k == kPick || v.k == kError {
+		return whole(t.pickAsBool(v), neg)
+	}
 	if v.k != kExpr {
 		fail("not a boolean: %s", v.describe())
 	}
@@ -688,6 +697,8 @@ const (
 	kSplit
 	kWild    // a =** wildcard, which is a path and no text
 	kLiteral // a list or map of the rules file that only == and != read
+	kPick
+	kError
 )
 
 // val is a translated value. A kExpr carries Cedar text, its type and the
@@ -728,6 +739,9 @@ type val struct {
 	// the value is chosen, null when null is.
 	pick, null string
 	choice     *val
+	// A kPick is `c ? a : b`: pickIf holds when a is chosen, pickElse when b is.
+	pickIf, pickElse string
+	pickT, pickF     *val
 	// computed marks a text from context.values, which only == and !=
 	// may compare.
 	computed bool
@@ -745,6 +759,8 @@ type val struct {
 	// keySet marks a keys() result: keys are unique and sorted, so set
 	// equality is list equality.
 	keySet bool
+	// empty is the list [], which Cedar cannot write in a policy.
+	empty bool
 	// lookField is a field of a get() document, for matches(), trim() and the
 	// numbers that the enforcement point works out.
 	lookField *LookupPart
@@ -802,6 +818,10 @@ func (v *val) describe() string {
 		return "size()"
 	case kChoice:
 		return "a conditional value"
+	case kPick:
+		return "a choice of two values"
+	case kError:
+		return "an unreadable value"
 	case kSplit:
 		return "a part of split()"
 	case kWild:
@@ -1088,7 +1108,13 @@ func (t *translator) val(e Expr, en *env) *val {
 	case *Binary:
 		t.intoDoc = t.intoDoc && x.Op != "&&" && x.Op != "||"
 	}
-	v.needsDoc = v.needsDoc || t.intoDoc
+	if v.k == kPick || v.k == kChoice || v.k == kError {
+		// Each side keeps its own needsDoc; the unpicked side must not
+		// make a missing resource fail the choice.
+		t.intoDoc = false
+	} else {
+		v.needsDoc = v.needsDoc || t.intoDoc
+	}
 	t.intoDoc = t.intoDoc || outside
 	return v
 }
@@ -1158,6 +1184,13 @@ func (t *translator) valOf(e Expr, en *env) *val {
 			}
 			return literal(mixed, operand)
 		}
+		if len(parts) == 0 {
+			// Cedar forbids [] in a policy. Uses of an empty list fold away.
+			v := expr("[]", tSet(elem), guards)
+			v.empty = true
+			v.operand = operand
+			return v
+		}
 		l := expr("["+strings.Join(parts, ", ")+"]", tSet(elem), guards)
 		l.operand = operand
 		return l
@@ -1191,6 +1224,9 @@ func (t *translator) valOf(e Expr, en *env) *val {
 		return t.member(t.val(x.X, en), *i.str)
 	case *Unary:
 		if x.Op == "!" {
+			if t.fallibleBool {
+				return boolPair(t.cond(x.X, en, true), t.cond(x.X, en, false))
+			}
 			return expr(paren(t.cond(x.X, en, true)), tBool())
 		}
 		v := t.val(x.X, en)
@@ -1217,6 +1253,9 @@ func (t *translator) valOf(e Expr, en *env) *val {
 	case *Binary:
 		switch x.Op {
 		case "&&", "||":
+			if t.fallibleBool {
+				return boolPair(t.cond(x, en, false), t.cond(x, en, true))
+			}
 			return expr(paren(t.cond(x, en, false)), tBool())
 		case "==", "!=":
 			// A part of the path compared with a + b joins texts, also when
@@ -1256,21 +1295,21 @@ func (t *translator) valOf(e Expr, en *env) *val {
 		}
 		fail("operator %s is not translated", x.Op)
 	case *Ternary:
+		oldFallible := t.fallibleBool
+		t.fallibleBool = true
 		tv := t.val(x.T, en)
-		// `c ? flag : null` is a value that may be null, not a condition:
-		// compared with null, it must not read as a boolean.
-		if tv.k == kExpr && tv.t.Kind == "Bool" && !isNullLit(x.F, en) {
-			return expr(paren(t.cond(x, en, false)), tBool())
-		}
 		fv := t.val(x.F, en)
+		t.fallibleBool = oldFallible
 		c, nc := t.cond(x.C, en, false), t.cond(x.C, en, true)
 		switch {
 		case tv.k == kNull && fv.k == kExpr && !fv.computed:
 			return &val{k: kChoice, pick: nc, null: c, choice: fv}
 		case fv.k == kNull && tv.k == kExpr && !tv.computed:
 			return &val{k: kChoice, pick: c, null: nc, choice: tv}
+		case tv.k == kNull || fv.k == kNull:
+			fail("conditional expression that is not a boolean, nor a value or null")
 		}
-		fail("conditional expression that is not a boolean, nor a value or null")
+		return t.pickOf(c, nc, tv, fv)
 	case *PathLit:
 		return t.path(x, en)
 	case *Call:
@@ -1278,19 +1317,6 @@ func (t *translator) valOf(e Expr, en *env) *val {
 	}
 	fail("expression is not translated")
 	return nil
-}
-
-// isNullLit tells whether e is the literal null, also through a let.
-func isNullLit(e Expr, en *env) bool {
-	switch x := e.(type) {
-	case *Lit:
-		return x.Value == nil
-	case *Ident:
-		if th, ok := en.lookup(x.Name); ok {
-			return isNullLit(th.e, th.env)
-		}
-	}
-	return false
 }
 
 var namespaces = map[string]bool{"duration": true, "timestamp": true, "math": true, "hashing": true, "latlng": true, "string": true, "int": true, "float": true, "bool": true, "path": true, "debug": true, "get": true, "exists": true, "getAfter": true, "existsAfter": true}
@@ -1339,6 +1365,12 @@ func (t *translator) docRoot(which string) *val {
 }
 
 func (t *translator) member(x *val, name string) *val {
+	if x.k == kPick {
+		return t.mapPick(x, func(v *val) *val { return t.member(v, name) })
+	}
+	if x.k == kError {
+		return x
+	}
 	switch x.k {
 	case kRequest:
 		switch name {
@@ -1406,6 +1438,9 @@ func (t *translator) member(x *val, name string) *val {
 		return &val{k: kNS, ns: x.ns + "." + name}
 	case kExpr:
 		if !unify(x.t, tRecord(), t.infer) {
+			if t.pickDepth > 0 {
+				return errVal()
+			}
 			fail("%s is not a map", x.cedar)
 		}
 		slot := x.t.field(name)
@@ -1458,6 +1493,9 @@ func (t *translator) member(x *val, name string) *val {
 }
 
 func (t *translator) compare(x, y *val, op string) *val {
+	if isPick(x) || isPick(y) || t.pickDepth > 0 {
+		return withNeeds(t.comparePick(x, y, op), x, y)
+	}
 	return withNeeds(t.compareValue(x, y, op), x, y)
 }
 
@@ -1787,10 +1825,16 @@ func (t *translator) sizeCmp(x, y *val, op string) *val {
 		fail("size() compared with something other than a number")
 	}
 	empty := x.cedar + ".isEmpty()"
+	if x.cedar == "" {
+		empty = "true"
+	}
 	switch {
 	case (op == "==" && n == 0) || (op == "<" && n == 1) || (op == "<=" && n == 0):
 		return expr(empty, tBool(), x.guards)
 	case (op == "!=" && n == 0) || (op == ">" && n == 0) || (op == ">=" && n == 1):
+		if empty == "true" {
+			return expr("false", tBool(), x.guards)
+		}
 		return expr("!"+empty, tBool(), x.guards)
 	}
 	fail("Cedar cannot count a list's elements (size() %s %d)", op, n)
@@ -1806,6 +1850,13 @@ func emptiness(n *val, op string) bool {
 }
 
 func (t *translator) order(x, y *val, op string) *val {
+	if isPick(x) || isPick(y) || t.pickDepth > 0 {
+		return withNeeds(t.orderPick(x, y, op), x, y)
+	}
+	return t.orderValue(x, y, op)
+}
+
+func (t *translator) orderValue(x, y *val, op string) *val {
 	if x.k == kSize || y.k == kSize {
 		return t.sizeCmp(x, y, op)
 	}
@@ -1833,6 +1884,13 @@ func (t *translator) order(x, y *val, op string) *val {
 }
 
 func (t *translator) in(x, y *val) *val {
+	if isPick(x) || isPick(y) || y.k == kChoice || y.k == kNull || emptyList(y) || t.pickDepth > 0 {
+		return withNeeds(t.inPick(x, y), x, y)
+	}
+	return t.inValue(x, y)
+}
+
+func (t *translator) inValue(x, y *val) *val {
 	plain("in", x, y)
 	if y.k != kExpr {
 		fail("in %s", y.describe())
@@ -1932,6 +1990,13 @@ func (v *val) withKeys() *val {
 }
 
 func (t *translator) arith(x, y *val, op string) *val {
+	if isPick(x) || isPick(y) || t.pickDepth > 0 {
+		return t.arithPick(x, y, op)
+	}
+	return t.arithValue(x, y, op)
+}
+
+func (t *translator) arithValue(x, y *val, op string) *val {
 	if x.k != kExpr || y.k != kExpr {
 		fail("arithmetic on %s", x.describe())
 	}
@@ -2134,9 +2199,18 @@ func (t *translator) existsVal(l *lookup, guards []string) *val {
 	}
 	ready, found := t.existsParts(l)
 	v := expr(paren(and(ready, found)), tBool(), guards)
-	// whole() uses neg as the whole negated condition, so the path guards
-	// belong here too: a guest has no uid, and that is a no under !.
-	v.neg = and(append(append([]string{}, guards...), ready, "!("+found+")")...)
+	// whole() uses neg as the full negated form. A guest has no uid, so
+	// !exists() of request.auth.uid needs those guards. Claim and field
+	// guards stay out: a missing one already leaves the lookup out, and
+	// naming the claim would pin its type and refuse a number that
+	// Firestore writes as a name.
+	var who []string
+	for _, g := range guards {
+		if g == "principal is User" || g == "principal has uid" {
+			who = append(who, g)
+		}
+	}
+	v.neg = and(append([]string{ready, "!(" + found + ")"}, who...)...)
 	return v
 }
 
@@ -2206,7 +2280,13 @@ func (t *translator) call(c *Call, en *env) *val {
 	}
 	switch m.Name {
 	case "hasAny", "hasAll", "hasOnly":
-		if len(args) != 1 || recv.k != kExpr || args[0].k != kExpr {
+		if len(args) != 1 {
+			fail("%s needs a list", m.Name)
+		}
+		if isPick(recv) || isPick(args[0]) || recv.k == kChoice || args[0].k == kChoice || recv.k == kNull || args[0].k == kNull || emptyList(recv) || emptyList(args[0]) || t.pickDepth > 0 {
+			return t.hasPick(recv, m.Name, args[0])
+		}
+		if recv.k != kExpr || args[0].k != kExpr {
 			fail("%s needs a list", m.Name)
 		}
 		a := args[0]
@@ -2285,6 +2365,9 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 		if recv.k == kExpr && recv.t.Kind == "Set" {
 			return &val{k: kSize, cedar: recv.cedar, guards: recv.guards}
+		}
+		if isPick(recv) || t.pickDepth > 0 {
+			return t.sizePick(recv)
 		}
 		fail("Cedar has no size() for %s", recv.t)
 	case "toSet":

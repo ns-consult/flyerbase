@@ -94,6 +94,16 @@ func (m *Manifest) planRequest(ti *TypeInfo, params map[string]any, unbound map[
 		unknown("counts."+l.Name, why)
 	}
 	looks, after := m.lookups(ti, params, op)
+	// A list plan cannot bind the document's id. Leaving that lookup out
+	// would make !exists() a no once the lookup unknowns are set aside, and
+	// a query would refuse the whole list. Name none instead: the first plan
+	// still treats the lookup as unknown, and the wider plan lets documents
+	// through so each one can be held against the rules.
+	for name := range d.lookups {
+		if _, ok := looks[name]; !ok {
+			looks[name] = lookupNoneID
+		}
+	}
 	counted := m.lookupCounts(looks, params, op)
 	vals := m.values(ti, params, op)
 	for i := range m.Values {
