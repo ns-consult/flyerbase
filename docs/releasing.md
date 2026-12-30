@@ -33,8 +33,8 @@ What it publishes:
 | Checksums of the files, and their signature | `SHA256SUMS`, `SHA256SUMS.sigstore.json` in the release |
 
 Not there yet: the checker's image (for the [problems desk](problems.md)), and
-manifests for the rollouts service, identity and the edge. Theirs in `deploy/` still
-name this project's hosts.
+manifests for the rollouts service and identity. Theirs in `deploy/` still name this
+project's hosts.
 
 **The first release needs one more step.** GitHub makes a new package private, and only
 the web page can change that. The workflow stops at "Anyone can pull them" and names

@@ -36,8 +36,11 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([docs/firestore-api.md](docs/firestore-api.md)), and a way to move from Firebase in
   steps ([docs/migrating-from-firebase.md](docs/migrating-from-firebase.md)).
 
+- An environment on your own domains over HTTPS, set up from the chart's values
+  ([docs/edge.md](docs/edge.md#your-own-domains)).
+
 ### Not there yet
 
-- Manifests for the rollouts service, identity and the edge that don't name this
-  project's hosts, and the checker's image.
+- Manifests for the rollouts service and identity that don't name this project's hosts,
+  and the checker's image.
 - Load tests on a cluster of several machines.
