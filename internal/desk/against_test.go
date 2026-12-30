@@ -591,7 +591,7 @@ func TestLockSendsTheChangeBack(t *testing.T) {
 			w.advance(time.Minute)
 			var want []TurnedDown
 			if c.down {
-				want = []TurnedDown{{Handin: id, Task: "a1", Patch: seventh, Rejected: Rejected{By: "olivia", Reason: failsTests, At: w.now()}}}
+				want = []TurnedDown{{Handin: id, Problem: "auto", Task: "a1", Patch: seventh, Rejected: Rejected{By: "olivia", Reason: failsTests, At: w.now()}}}
 			}
 			out, err := w.yes(as(w.url, asOlivia), card)
 			if err != nil || !sameJSON(out, Confirmed{Locks: []string{"locks/" + card + "-" + lockerID("olivia")}, TurnedDown: want}) {

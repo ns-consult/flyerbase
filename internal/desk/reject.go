@@ -78,8 +78,9 @@ func (r *Rejected) mover(h dataapi.Doc) *Mover {
 
 // TurnedDown is a hand-in that passed and doesn't count any more.
 type TurnedDown struct {
-	Handin string `json:"handin"`
-	Task   string `json:"task"`
+	Handin  string `json:"handin"`
+	Problem string `json:"problem,omitempty"`
+	Task    string `json:"task"`
 	// Patch is its pull request, which is still open unless someone closed
 	// it: the desk doesn't.
 	Patch string `json:"patch"`
@@ -183,7 +184,7 @@ func (d *Desk) turnDown(ctx context.Context, as Client, h dataapi.Doc, no Reject
 
 // turnedDown is a hand-in that doesn't count any more, for the reason in r.
 func turnedDown(h dataapi.Doc, r Rejected) TurnedDown {
-	return TurnedDown{Handin: lastSegment(h.Path), Task: str(h.Data, "task"), Patch: str(h.Data, "patch"), Rejected: r}
+	return TurnedDown{Handin: lastSegment(h.Path), Problem: str(h.Data, "problem"), Task: str(h.Data, "task"), Patch: str(h.Data, "patch"), Rejected: r}
 }
 
 // rejection is what a person writes to turn a hand-in down, whoever made it to take it
