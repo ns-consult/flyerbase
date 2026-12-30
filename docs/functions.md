@@ -39,7 +39,7 @@ spec:
     maxScale: 10
     concurrency: 10
   trigger:
-    document:                   # or storage: {bucket: uploads, prefix: users}, schedule: {cron: "@daily"}, task: {}, config: {set: web}, or topic: {name: user-signed-up}
+    document:                   # or storage: {bucket: uploads, prefix: users, events: [deleted]}, schedule: {cron: "@daily"}, task: {}, config: {set: web}, or topic: {name: user-signed-up}
       path: events/{id}
       events: [created, updated]    # empty means every write
       fields: [status, address.city]    # only if one of these changes; empty means any
@@ -64,8 +64,8 @@ The controller:
    for its workload token;
 3. compiles the trigger into `status.trigger` (stream, subject filter, event
    types). A document trigger reads the database's commit log; a storage
-   trigger reads `FB_{P}_{E}_STORAGE` for `object.v1.finalized` under the
-   prefix;
+   trigger reads `FB_{P}_{E}_STORAGE` for the [events it names](#files) under
+   the prefix;
 4. once Knative reports the Service ready, sets `Ready` and adds the trigger,
    named `fn-{name}`, to the namespace's `flyerbase-triggers` ConfigMap, which
    the namespace's dispatcher mounts. Deleting the Function removes it.
@@ -606,6 +606,25 @@ update if one of these fields is different after it:
   becomes a timestamp, counts as a change if nothing else in the document changes.
 - Only documents have fields: with a storage, schedule, queue or flag trigger,
   `fields` is an error.
+
+### Files
+
+```yaml
+trigger:
+  storage:
+    bucket: uploads
+    prefix: users               # a folder; without it, the whole bucket
+    events: [finalized, deleted]    # without it, finalized alone
+```
+
+- `finalized` is an upload that is complete, also one over a file that was there, and a
+  copy. `deleted` is a file that is gone. Their events are `object.v1.finalized` and
+  `object.v1.deleted` ([Storage](storage.md)).
+- A [rename](storage.md#copying-and-renaming) sends both: a `deleted` for the old name and a
+  `finalized` for the new one. If only one of the names is under `prefix`, only that event
+  comes.
+- Without `events`, a storage trigger gets uploads alone. That differs from a document
+  trigger, which gets every write.
 
 ### Schedules
 

@@ -52,6 +52,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - A query that orders or filters by one field gets its index by itself on a large
   collection, and `fieldOverrides` in the index file are read
   ([docs/data-api.md](docs/data-api.md#queries)).
+- A Function with a `storage` trigger can run when a file is deleted, with
+  `events: [deleted]` ([docs/functions.md](docs/functions.md#files)).
 - `values-zones.yaml` keeps the copies of each service, of Postgres and of NATS in different
   zones, and draining a node takes one copy of a service at a time
   ([docs/operations.md](docs/operations.md#a-lost-zone)).
