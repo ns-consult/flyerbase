@@ -128,11 +128,11 @@ func (l *links) refused(email, code string) string {
 	return fmt.Sprint(status, " ", out["error"])
 }
 
-func (l *env) user(u auth.User) *auth.User {
-	l.t.Helper()
+func (e *env) user(u auth.User) *auth.User {
+	e.t.Helper()
 	u.UID, u.CreatedAt = event.NewID(), time.Now().UTC()
-	if err := l.svc.Dir.Create(l.t.Context(), &u, event.Origin{AuthType: event.AuthSystem, AuthID: "test"}); err != nil {
-		l.t.Fatal(err)
+	if err := e.svc.Dir.Create(e.t.Context(), &u, event.Origin{AuthType: event.AuthSystem, AuthID: "test"}); err != nil {
+		e.t.Fatal(err)
 	}
 	return &u
 }

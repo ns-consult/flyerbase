@@ -296,7 +296,8 @@ footprint:
       - {id: federated, label: "Google, Apple or OIDC sign-in", "on": true}
       - {id: password, label: Email and password}
       - {id: anonymous, label: Anonymous users}
-      - {id: phone, label: Phone or email link}
+      - {id: emailLink, label: Email link}
+      - {id: phone, label: Phone}
   - group: Data
     items:
       - {id: firestore, label: Firestore, "on": true}
@@ -337,8 +338,9 @@ plan:
   - {stage: 6, needs: [storage], state: today, text: "Flip uploads, and rewrite download URLs that are saved inside documents."}
   - {stage: 6, needs: [config], state: today, text: "Republish Remote Config as a flag set. Keep the migration's own flags where they are."}
   - {stage: 7, needs: [federated], state: kit, text: "Configure the same providers in Keycloak and import provider links with their uids."}
-  - {stage: 7, needs: [password], state: kit, text: "Import scrypt hashes with a Keycloak hash provider, or migrate each user on first sign-in."}
-  - {stage: 7, needs: [phone], state: roadmap, text: "Decide whether to keep phone and email link sign-in. Keycloak needs an extension for each."}
+  - {stage: 7, needs: [password], state: today, text: "Import with the password hashes. Each one moves to Keycloak's own algorithm at the first sign-in."}
+  - {stage: 7, needs: [emailLink], state: today, text: "Switch on email links in the Auth API, with your mail server or a hook that sends the mail."}
+  - {stage: 7, needs: [phone], state: roadmap, text: "Decide whether to keep phone sign-in. Keycloak needs an extension for it."}
   - {stage: 7, needs: [hosting], state: roadmap, text: "Hosting is on the roadmap. Until then keep Firebase Hosting, or serve the site from any static host behind the edge."}
   - {stage: 7, needs: [fcm], state: roadmap, text: "Messaging is on the roadmap. Delivery passes through FCM and APNs either way, so keep sending as you do."}
   - {stage: 7, needs: [appcheck], state: roadmap, text: "App attestation is on the roadmap. Keep App Check on the Firebase side during the overlap."}

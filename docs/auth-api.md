@@ -61,6 +61,9 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:signInWithPassword` | Sign in with `{"email", "password"}`, where that is [switched on](#email-and-password). |
 | `POST /v1/accounts:changePassword` | A new password for the caller: `{"currentPassword", "newPassword"}` with the user's own token. Answers new tokens; every other sign-in of theirs ends. |
 | `POST /v1/accounts:setPassword` | A server gives a user a new password, like Firebase's `updateUser({password})`: `{"uid", "password"}`, same `Authorization` as `setClaims`. The user is signed out everywhere. |
+| `POST /v1/accounts:sendSignInLink` | Send a sign-in link to an address, where that is [switched on](#email-links): `{"email", "returnUrl"}`. Answers 202, whether or not anybody has the address. |
+| `POST /v1/accounts:createSignInLink` | The same link for a server that delivers it itself, like Firebase's `generateSignInWithEmailLink`. `Authorization: Bearer <token of a workload with role link-minter or admin>`. Answers `{"link", "expiresAt"}`. |
+| `POST /v1/accounts:signInWithEmailLink` | Sign in with a link: `{"email", "code"}`. |
 | `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, and within seconds in services that follow the identity stream (see [Live roles](#live-roles-and-disabled-users)). 404 for an unknown uid. |
 | `DELETE /v1/users/me` | Erase the caller's own account and personal data ([erasure](erasure.md#self-service-deletion)). `Authorization: Bearer <the user's own token>`; workload and agent tokens, and disabled users, get 403. Needs a sign-in in the last five minutes (`auth_time`, flag `-recent-sign-in`); otherwise 401 `login_required`. Answers 202 `{"request": "<id>"}`. Only with `-self-erasure` (chart `auth.selfErasure`); 404 otherwise. |
 | `GET /v1/users/me/agents` | Where the caller's own agents are signed in; see [below](#where-your-agents-are-signed-in). `Authorization: Bearer <the user's own token>`; agent and workload tokens get 403. |
@@ -174,10 +177,10 @@ Auth API passes them on and never stores or logs one.
   "passwords": {
     "issuer": "https://id.example.com/realms/acme",
     "clientId": "flyerbase-auth",
-    "clientSecretFile": "/etc/flyerbase/keycloak/client-secret",
+    "clientSecretFile": "/secrets/keycloak-client-secret",
     "attemptsPerMinute": 10,
     "firebaseHash": {
-      "signerKeyFile": "/etc/flyerbase/firebase/signer-key",
+      "signerKeyFile": "/secrets/firebase-signer-key",
       "saltSeparator": "Bw==", "rounds": 8, "memCost": 14
     }
   }
@@ -229,6 +232,94 @@ from before stop working, as in Firebase.
 Until then a server can create the user in the realm or set the password, and
 Keycloak's own page has *Forgot password*, which doesn't end the sign-ins that are
 there. Somebody with a second factor signs in on Keycloak's page.
+
+### Email links
+
+Off by default. With `emailLinks` in the [config](#config), people sign in with a
+link that they get by email, as with Firebase's `sendSignInLinkToEmail`:
+
+```sh
+curl https://auth.example.com/v1/accounts:sendSignInLink \
+  -d '{"email": "ann@example.com", "returnUrl": "https://app.example.com/finish"}'
+```
+
+The mail's link is the return URL with `mode=signIn` and a code in `oobCode`, the names
+that Firebase uses. The page there sends the code and the address, and gets tokens as
+from any sign-in:
+
+```sh
+curl https://auth.example.com/v1/accounts:signInWithEmailLink -d '{"email": "ann@example.com", "code": "..."}'
+```
+
+Keep the address on the device when you ask for the link, and ask the person for it if they
+open the link on another one. Don't put it into the link: it is what keeps somebody from
+passing off a link to their own account as yours. Mail scanners open links too. They do no
+harm as long as the page sends the code from a script or a button, and not by a redirect.
+
+| Error | |
+|---|---|
+| 400 `link_expired` | It was good for `lifetimeMinutes`, an hour by default. |
+| 400 `link_used` | A link works once. |
+| 400 `link_invalid` | A wrong code, or the link is for another address. A link is also forgotten a day after its end. |
+| 403 `access_denied` | The user is disabled, a hook refused, several accounts have the address, or nobody has it and `signUp` is off. |
+
+```json
+{
+  "emailLinks": {
+    "returnUrls": ["https://app.example.com/finish"],
+    "lifetimeMinutes": 60,
+    "signUp": false,
+    "perAddressAnHour": 5,
+    "perCallerAnHour": 30,
+    "mail": {
+      "smtp": {
+        "addr": "smtp.example.com:587", "tls": "starttls",
+        "username": "acme", "passwordFile": "/secrets/smtp-password",
+        "from": "Acme <noreply@example.com>"
+      },
+      "subject": "Sign in to Acme",
+      "text": "Open this link within {minutes} minutes:\n\n{link}\n"
+    }
+  }
+}
+```
+
+**Whose account it is.** The link signs in the user who has the address and keeps their
+uid. The address is verified from then on. With `signUp` somebody new gets an account;
+without it they get no mail. [Blocking hooks](#blocking-hooks) run as for any sign-in, with
+`"issuer": "email"` as the provider.
+
+If the address wasn't verified before, somebody else may have made that account with it, to
+be in it once its owner comes. So all other ways in end, as in Firebase: earlier sign-ins, the password,
+and accounts of identity providers. Such a provider account gets 403 `credential_unlinked` until the user
+links it again with `accounts:link`. Of several users with one address, the one whose address
+is verified gets in.
+
+**Return URLs** are pages of your app. An entry allows its page and everything below it, on
+that host and port only. They need https, except on `localhost`.
+
+**Limits.** An address gets 5 mails an hour (`perAddressAnHour`), whoever asks, and a network
+address can ask for 30 (`perCallerAnHour`). More get 429 with `Retry-After`. Each replica
+counts for itself. The caller's address is the last one in `X-Forwarded-For`, which the
+[edge](edge.md) sets; private addresses don't count, since they are proxies. What a server
+makes with `createSignInLink` isn't limited.
+
+**Sending the mail.** One of these two; with neither, only servers get links:
+
+- `smtp`: a mail server of yours. `tls` is `starttls` (the default), `tls` for port 465, or
+  `none` for a relay inside the cluster that needs no sign-in. `subject` and `text` are the mail, in plain
+  text.
+- `hook`: a URL of yours that sends the mail itself, for a layout or a provider of your own. It
+  gets `{"kind": "signIn", "email", "link", "expiresAt"}` as a POST and answers 2xx once it
+  has the mail. The link lets in whoever has it, so send it to that address only, don't log it, and
+  let only the Auth API reach the hook.
+
+A mail that isn't taken is tried three times within a few seconds. After that the log says
+so, and the person has to ask again.
+
+The Auth API keeps each link's hash, not the link, in the stream `FB_{P}_{E}_AUTHLINKS`,
+with the address until the link is used, and for a day after its end at most. It also keeps
+everybody's address in memory, to find them without reading the whole stream.
 
 ### Checking a token in your own server
 
@@ -411,7 +502,7 @@ timeout (2 s by default) or a bad body blocks with 403.
 
 | Hook | Runs |
 |---|---|
-| `beforeUserCreated` | First sign-in with a provider, and upgrade of an anonymous user (`upgrading: true`). Not for anonymous sign-in, as in Firebase. |
+| `beforeUserCreated` | First sign-in with a provider or an email link, and upgrade of an anonymous user (`upgrading: true`). Not for anonymous sign-in, as in Firebase. |
 | `beforeUserSignedIn` | Every sign-in and link. Not on refresh. |
 
 ## Identity events
@@ -430,7 +521,7 @@ sign-in.
 |---|---|
 | `fb.{p}.{e}.auth.user.{uid}` | `auth.v1.userCreated`, `.userLinked`, `.userUpdated`, `.userDeleted` |
 | `fb.{p}.{e}.auth.agents.{uid}` | `auth.v1.agentsUpdated`: where the user's agents are signed in. Only the newest event is kept. |
-| `fb.{p}.{e}.auth.link.{issuer}.{sub}` | `auth.v1.identityLinked`, written once with an expected sequence of 0 |
+| `fb.{p}.{e}.auth.link.{issuer}.{sub}` | `auth.v1.identityLinked`, written once with an expected sequence of 0. With `unlinked`, the account was [taken off its user](#email-links). |
 
 The link subject makes one provider account map to one user, even under
 concurrent first sign-ins, without a lock or a table.
@@ -469,6 +560,9 @@ by default) over the API server's own CA: `caFile` is the CA bundle to trust and
 `tokenFile` a bearer token, read again on each fetch. Both are optional, for
 issuers whose keys are public. Agents are listed here until the
 `Agent` resource and its controller exist.
+
+The chart puts the files of the Secret `auth.filesSecret` into `/secrets`, for
+settings that name a file, such as `clientSecretFile` and `passwordFile`.
 
 Flags: `-addr`, `-nats`, `-project`, `-env`, `-issuer`, `-keys` (a directory of
 P-256 PEM keys; without it an in-memory key is generated, for development only),

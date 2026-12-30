@@ -475,7 +475,8 @@ so moving the identity provider does not sign anyone out.
 |---|---|
 | Google, Apple, OIDC, SAML | Configure the same provider in Keycloak, and import with `-realm` (below), so the same person gets the same uid. |
 | Email and password | People keep their passwords. Import with `-realm-passwords` (below), and give the Auth API your project's [hash parameters](auth-api.md#email-and-password). It checks the Firebase hash at the first sign-in, and from then on Keycloak has the password with its own algorithm. The client posts to `accounts:signInWithPassword` instead of calling `signInWithEmailAndPassword`. |
-| Email link, phone | Keycloak needs an extension for each. Decide whether to keep them. |
+| Email link | The Auth API [sends such links](auth-api.md#email-links) over your mail server or a hook of yours. The client calls `accounts:sendSignInLink` and `accounts:signInWithEmailLink` instead of `sendSignInLinkToEmail` and `signInWithEmailLink`, and a server `accounts:createSignInLink` instead of `generateSignInWithEmailLink`. The links have the same parameters, `mode` and `oobCode`. |
+| Phone | Keycloak needs an extension. Decide whether to keep it. |
 | Anonymous | Nothing to import. The uid already exists on the Flyerbase side. |
 | Custom tokens | The Auth API [mints a user's token](auth-api.md#tokens-that-a-server-mints) for a server that names the uid, with claims for that token only. Change the server code that calls `createCustomToken`. What it gets is the token itself, so the client sends it as it is, instead of calling `signInWithCustomToken`, and asks your server for the next one: there is no refresh token. Rules that check for the provider `custom` stay as they are. |
 | Blocking functions | Become [blocking hooks](auth-api.md#blocking-hooks). |
