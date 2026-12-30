@@ -450,7 +450,7 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem, now ti
 	if p.closeGaps {
 		planned++ // the version that nobody attacks
 	}
-	if n := len(p.tries(since, nil)); n >= planned+p.maxAttempts {
+	if n := p.writings(since); n >= planned+p.maxAttempts {
 		so := ", and no version of them is locked"
 		if !locked.IsZero() {
 			so = " since a version of them was last locked"
@@ -465,6 +465,21 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem, now ti
 		}
 	}
 	return ts.toWrite, len(back) > maxReturns
+}
+
+// writings is how often tests went out to be written by what came of it. Like an agent
+// that was stopped, one that found the task waiting for another says nothing about the
+// task's own tests, as often as the problem allows attempts.
+func (p problem) writings(writes []Release) int {
+	n, waited := 0, 0
+	for _, r := range p.tries(writes, nil) {
+		if r.Why == WhyNeedsOtherTask {
+			waited++
+		} else {
+			n++
+		}
+	}
+	return n + max(0, waited-p.maxAttempts)
 }
 
 // lastLock is when a version of a task's tests was last locked, by the log, or

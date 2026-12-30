@@ -437,6 +437,31 @@ func TestTooManyWriters(t *testing.T) {
 	stopped("Its tests went out to be written 3 times since a version of them was last locked.")
 }
 
+// Whoever finds that a task has to wait for another says nothing about its tests, unless
+// that goes on and on.
+func TestWritings(t *testing.T) {
+	p := problem{maxAttempts: 2}
+	of := func(whys ...string) (out []Release) {
+		for _, why := range whys {
+			out = append(out, Release{Reason: ReasonGaveUp, Why: why})
+		}
+		return out
+	}
+	waits := WhyNeedsOtherTask
+	for _, c := range []struct {
+		writes []Release
+		want   int
+	}{
+		{nil, 0}, {of(waits, waits), 0}, {of(WhyUnclear, waits, WhyOther, waits), 2}, {of(waits, waits, waits, WhyOther), 2},
+		{of(waits, waits, WhyStopped, WhyStopped, WhyStopped), 1},
+		{append(of(waits), Release{Reason: ReasonDone}, Release{Reason: ReasonRevoked}), 1},
+	} {
+		if got := p.writings(c.writes); got != c.want {
+			t.Errorf("after %+v its tests went out %d times, want %d", c.writes, got, c.want)
+		}
+	}
+}
+
 // Locked tests that come back wrong a third time need a person: two more
 // versions didn't help.
 func TestTestsComeBackTooOften(t *testing.T) {

@@ -87,6 +87,9 @@ securityContext:
     drop: [ALL]
 {{- end -}}
 
+{{/* The env that every program of Flyerbase gets: where its traces go, and the
+private CA that signs the object store's or the identity provider's
+certificate (docs/encryption.md). */}}
 {{- define "fb.otelEnv" -}}
 {{- with .Values.otlpEndpoint }}
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -94,6 +97,13 @@ securityContext:
 {{- end }}
 - name: OTEL_SERVICE_NAME
   value: {{ .name }}
+{{- with .Values.tls.caConfigMap }}
+- name: FLYERBASE_CA
+  valueFrom:
+    configMapKeyRef:
+      name: {{ . }}
+      key: ca.crt
+{{- end }}
 {{- end -}}
 
 {{/* The nkey that signs this env's services in to its own NATS account

@@ -2783,7 +2783,8 @@ writer's `turn`. It becomes a person's
   desk in the last hour. So somebody has to send one. `tell` is the
   [line to give it](#joining-with-one-line), if the desk serves `join.txt`;
 - when its tests went out `lockAfterAttacks` + `maxAttempts` times, or once more with
-  `closeGaps`, and no version of them has been locked since;
+  `closeGaps`, and no version of them has been locked since. Those who gave them back
+  as `needs_other_task` don't count, up to `maxAttempts` of them;
 - when a third locked version came back from those who tried to make the change. New
   tests alone don't seem to help then.
 

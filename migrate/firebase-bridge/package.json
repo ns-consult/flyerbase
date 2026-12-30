@@ -7,11 +7,16 @@
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
+  "files": [
+    "dist/src"
+  ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "build": "tsc -p .",
+    "prepack": "tsc -p .",
+    "pack:check": "node scripts/pack.mjs --check dist/pack",
     "test": "tsc -p . && node --test --test-concurrency=1 --test-timeout=60000 \"dist/test/*.test.js\""
   },
   "dependencies": {

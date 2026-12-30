@@ -172,6 +172,13 @@ check <<<"$NT"
 [ "$(grep -cF -- '- -nats=' <<<"$NT")" = "$(grep -cF 'name: FLYERBASE_NATS_CA' <<<"$NT")" ] ||
   { echo "a service gets -nats without the CA" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF FLYERBASE_NATS_CA; then echo "a CA rendered without nats.tls.caConfigMap" >&2; exit 1; fi
+echo "-- a private CA"
+CA=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set tls.caConfigMap=company-ca)
+check <<<"$CA"
+# Every service gets it: each may call the object store or fetch the keys of an issuer.
+[ "$(grep -cF 'name: OTEL_SERVICE_NAME' <<<"$CA")" = "$(grep -cE 'name: FLYERBASE_CA$' <<<"$CA")" ] ||
+  { echo "a service doesn't get the private CA" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" | grep -qE 'name: FLYERBASE_CA$'; then echo "a private CA rendered without tls.caConfigMap" >&2; exit 1; fi
 echo "-- Postgres TLS"
 PT=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml")
 [ "$(grep -cF -- '- -pg=$(PG_URI)' <<<"$PT")" = "$(grep -cF 'value: /etc/flyerbase/pg-ca/ca.crt' <<<"$PT")" ] &&

@@ -425,9 +425,8 @@ type prepared struct {
 	revision string
 	results  []any // the transforms' results
 	// next is the document as the write leaves it (nil: deleted), for a
-	// dry run. nextTypes is its type map (ADR-0016).
-	next      map[string]any
-	nextTypes map[string]string
+	// dry run.
+	next map[string]any
 }
 
 // prepare reads the document's current state from the log, checks the
@@ -641,7 +640,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		}
 	}
 	if op.dry {
-		return prepared{path: docPath, next: rules.WithDoubles(fsNext, types), nextTypes: types}, nil
+		return prepared{path: docPath, next: rules.WithDoubles(fsNext, types)}, nil
 	}
 	var dec rules.Decision
 	if action != "erase" { // Erase checked the caller; the rules have no say
