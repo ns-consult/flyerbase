@@ -7,6 +7,10 @@ emulators. To run the whole platform on Kubernetes instead, see
 [Getting started](https://flyer-base.com/docs/getting-started/) and the
 [development cluster](dev.md).
 
+**Using a coding tool?** Paste [one prompt](https://flyer-base.com/start/) into it
+instead, and it builds you a small live app from
+[`examples/start`](../examples/start/GUIDE.md).
+
 You need Go (any version from 1.21; it fetches the version the repository
 pins) and, for the JavaScript parts, Node 22.
 
@@ -121,4 +125,5 @@ port 8092. The endpoint is still being finished: see
   [llms.txt](https://flyer-base.com/llms.txt), or give it
   [llms-full.txt](https://flyer-base.com/llms-full.txt), every guide in one
   file. Both are built from these docs.
+- Upload files to the emulator: [files on your computer](storage.md#files-on-your-computer).
 - Everything the emulator can do: `go run ./cmd/flyerbase-emulator -h`.

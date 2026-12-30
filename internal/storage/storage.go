@@ -33,6 +33,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	storagerules "github.com/ns-consult/flyerbase/internal/rules/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -70,6 +71,13 @@ type API struct {
 	// OwnerFolders are top-level folders whose second segment is the owning
 	// user's id. Default ["users"].
 	OwnerFolders []string
+	// Paths name parts of a file's path for the rules, in context.params.
+	Paths []Path
+	// Firebase are the match paths and conditions of an imported storage.rules file. With
+	// them the rules are asked about get, list, create and delete.
+	Firebase *storagerules.Matcher
+	// Now is the clock for request.time in those rules. Default time.Now.
+	Now func() time.Time
 	// URLTTL is how long signed URLs live. Default 15 minutes.
 	URLTTL time.Duration
 	// ListTime is how long List looks for files before it ends its page with
@@ -79,6 +87,9 @@ type API struct {
 	// how far List got, which may be a file that the caller can't know of. All
 	// instances need the same one. Default a random key of this process.
 	PageKey []byte
+	// FirebaseBuckets are the buckets that Firebase's own SDK may read, by the names
+	// that the SDK has for them. Without any there are no routes for it.
+	FirebaseBuckets map[string]string
 }
 
 // Object describes a stored object.
@@ -175,7 +186,7 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 		err = put(onlyNew(ctx))
 	}
 	if errors.Is(err, ErrTaken) {
-		if dec, err = a.authorizeWrite(ctx, p, name, size, contentType, true); err != nil {
+		if dec, err = a.authorizeWrite(ctx, p, bucket, name, size, contentType, true); err != nil {
 			return Object{}, err
 		}
 		if isOnlyNew(ctx) {
@@ -270,7 +281,7 @@ func (a *API) Delete(ctx context.Context, p caller.Principal, bucket, name strin
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorize(ctx, p, "deleteObject", name, 0, guess); derr != nil {
+		if _, derr := a.authorize(ctx, p, bucket, "deleteObject", name, 0, guess); derr != nil {
 			return Object{}, derr
 		}
 		return Object{}, ErrNotFound
@@ -282,7 +293,7 @@ func (a *API) Delete(ctx context.Context, p caller.Principal, bucket, name strin
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	dec, err := a.authorize(ctx, p, "deleteObject", name, info.Size, ctype)
+	dec, err := a.authorize(ctx, p, bucket, "deleteObject", name, info.Size, ctype)
 	if err != nil {
 		return Object{}, err
 	}
@@ -345,6 +356,9 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 	if !ok {
 		return Object{}, fmt.Errorf("%w: this store cannot register objects", ErrBadInput)
 	}
+	if one, ok := a.Blobs.(interface{ oneRegistration() func() }); ok {
+		defer one.oneRegistration()()
+	}
 	info, err := reg.Stat(ctx, key(bucket, name))
 	if errors.Is(err, ErrNotFound) {
 		// As for reads: a path the caller may not write is 403 either way.
@@ -353,7 +367,7 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorizeWrite(ctx, p, name, 0, guess, false); derr != nil {
+		if _, derr := a.authorizeWrite(ctx, p, bucket, name, 0, guess, false); derr != nil {
 			return Object{}, derr
 		}
 		return Object{}, ErrNotFound
@@ -365,7 +379,7 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	dec, err := a.authorizeWrite(ctx, p, name, info.Size, ctype, info.Generation != "")
+	dec, err := a.authorizeWrite(ctx, p, bucket, name, info.Size, ctype, info.Generation != "")
 	if err != nil {
 		return Object{}, err
 	}
@@ -451,14 +465,14 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 		if guess == "" {
 			guess = "application/octet-stream"
 		}
-		if _, derr := a.authorizeRead(ctx, p, false, srcName, 0, guess); derr != nil {
+		if _, derr := a.authorizeRead(ctx, p, bucket, false, srcName, 0, guess); derr != nil {
 			return Object{}, derr
 		}
 		if _, _, derr := a.authorizeNew(ctx, p, bucket, dstName, 0, guess); derr != nil {
 			return Object{}, derr
 		}
 		if move {
-			if _, derr := a.authorize(ctx, p, "deleteObject", srcName, 0, guess); derr != nil {
+			if _, derr := a.authorize(ctx, p, bucket, "deleteObject", srcName, 0, guess); derr != nil {
 				return Object{}, derr
 			}
 		}
@@ -472,7 +486,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	if _, err := a.authorizeRead(ctx, p, false, srcName, info.Size, ctype); err != nil {
+	if _, err := a.authorizeRead(ctx, p, bucket, false, srcName, info.Size, ctype); err != nil {
 		return Object{}, err
 	}
 	writeDec, taken, err := a.authorizeNew(ctx, p, bucket, dstName, info.Size, ctype)
@@ -481,7 +495,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 	}
 	var delDec rules.Decision
 	if move {
-		delDec, err = a.authorize(ctx, p, "deleteObject", srcName, info.Size, ctype)
+		delDec, err = a.authorize(ctx, p, bucket, "deleteObject", srcName, info.Size, ctype)
 		if err != nil {
 			return Object{}, err
 		}
@@ -499,7 +513,7 @@ func (a *API) Copy(ctx context.Context, p caller.Principal, bucket, srcName, dst
 		err = copier.Copy(onlyNew(ctx), key(bucket, srcName), key(bucket, dstName), ctype, finEv.ID)
 	}
 	if errors.Is(err, ErrTaken) {
-		if writeDec, err = a.authorizeWrite(ctx, p, dstName, info.Size, ctype, true); err != nil {
+		if writeDec, err = a.authorizeWrite(ctx, p, bucket, dstName, info.Size, ctype, true); err != nil {
 			return Object{}, err
 		}
 		if isOnlyNew(ctx) {
@@ -590,7 +604,7 @@ func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, d
 	size, ctype, err := a.Blobs.Head(ctx, key(bucket, name))
 	if errors.Is(err, ErrNotFound) {
 		// Answer as a denial would for callers who may not read it.
-		if _, derr := a.authorizeRead(ctx, p, false, name, 0, "application/octet-stream"); derr != nil {
+		if _, derr := a.authorizeRead(ctx, p, bucket, false, name, 0, "application/octet-stream"); derr != nil {
 			return "", time.Time{}, derr
 		}
 		return "", time.Time{}, ErrNotFound
@@ -598,7 +612,7 @@ func (a *API) signedURL(ctx context.Context, p caller.Principal, bucket, name, d
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if _, err := a.authorizeRead(ctx, p, false, name, size, ctype); err != nil {
+	if _, err := a.authorizeRead(ctx, p, bucket, false, name, size, ctype); err != nil {
 		return "", time.Time{}, err
 	}
 	ttl := a.URLTTL
@@ -677,13 +691,13 @@ func isRFC5987AttrChar(c byte) bool {
 	return false
 }
 
-func (a *API) authorize(ctx context.Context, p caller.Principal, action, name string, size int64, ctype string) (rules.Decision, error) {
-	return a.decide(ctx, p, action, name, size, ctype, nil)
+func (a *API) authorize(ctx context.Context, p caller.Principal, bucket, action, name string, size int64, ctype string) (rules.Decision, error) {
+	return a.decide(ctx, p, bucket, action, name, size, ctype, map[string]any{})
 }
 
 // authorizeWrite asks for writeObject, and says whether a file has the name already.
-func (a *API) authorizeWrite(ctx context.Context, p caller.Principal, name string, size int64, ctype string, replaces bool) (rules.Decision, error) {
-	return a.decide(ctx, p, "writeObject", name, size, ctype, map[string]any{"replaces": replaces})
+func (a *API) authorizeWrite(ctx context.Context, p caller.Principal, bucket, name string, size int64, ctype string, replaces bool) (rules.Decision, error) {
+	return a.decide(ctx, p, bucket, "writeObject", name, size, ctype, map[string]any{"replaces": replaces})
 }
 
 // authorizeNew looks whether a file has the name, asks for writeObject with
@@ -694,24 +708,33 @@ func (a *API) authorizeNew(ctx context.Context, p caller.Principal, bucket, name
 		// A write that only makes a new file is asked about as one: whoever may
 		// not do that hears so, whatever the store says.
 		if isOnlyNew(ctx) {
-			if _, denied := a.authorizeWrite(ctx, p, name, size, ctype, false); denied != nil {
+			if _, denied := a.authorizeWrite(ctx, p, bucket, name, size, ctype, false); denied != nil {
 				return dec, false, denied
 			}
 		}
 		return dec, false, fmt.Errorf("store: %w", err)
 	}
 	taken = err == nil
-	dec, err = a.authorizeWrite(ctx, p, name, size, ctype, taken)
+	dec, err = a.authorizeWrite(ctx, p, bucket, name, size, ctype, taken)
 	return dec, taken, err
 }
 
 // authorizeRead asks for readObject, and says whether the file is wanted for a listing.
-func (a *API) authorizeRead(ctx context.Context, p caller.Principal, listing bool, name string, size int64, ctype string) (rules.Decision, error) {
-	return a.decide(ctx, p, "readObject", name, size, ctype, map[string]any{"listing": listing})
+func (a *API) authorizeRead(ctx context.Context, p caller.Principal, bucket string, listing bool, name string, size int64, ctype string) (rules.Decision, error) {
+	return a.decide(ctx, p, bucket, "readObject", name, size, ctype, map[string]any{"listing": listing})
 }
 
-func (a *API) decide(ctx context.Context, p caller.Principal, action, name string, size int64, ctype string, with map[string]any) (rules.Decision, error) {
+func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, name string, size int64, ctype string, with map[string]any) (rules.Decision, error) {
 	res, folders := a.entities(name, size, ctype)
+	with["bucket"] = bucket
+	with["params"] = pathParams(a.Paths, name)
+	if a.Firebase != nil {
+		listing, _ := with["listing"].(bool)
+		action = firebaseMethod(action, listing)
+		with["matches"] = a.Firebase.Matches(storagerules.Request{
+			Bucket: bucket, Name: name, Listing: listing, Auth: firebaseAuth(p), Time: a.now(ctx),
+		})
+	}
 	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders, Context: with})
 	if err != nil {
 		if rules.IsBadInput(err) {
@@ -723,6 +746,60 @@ func (a *API) decide(ctx context.Context, p caller.Principal, action, name strin
 		return d, ErrDenied
 	}
 	return d, nil
+}
+
+// firebaseAuth is request.auth of Firebase's rules: null for a visitor. An agent that acts
+// for a user has the user's uid and no claims, since its own aren't the user's.
+func firebaseAuth(p caller.Principal) any {
+	who := p.Ref()
+	switch {
+	case who.Type == "Guest":
+		return nil
+	case p.Delegated():
+		who = p.User()
+	}
+	auth := map[string]any{"token": map[string]any{}}
+	for _, k := range []string{"uid", "token"} {
+		if v, ok := who.Properties[k]; ok {
+			auth[k] = v
+		}
+	}
+	return auth
+}
+
+type requestTime struct{}
+
+// atOneTime gives a request the time at which it came, for all that the rules are asked.
+func (a *API) atOneTime(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestTime{}, a.now(r.Context()))))
+	})
+}
+
+func (a *API) now(ctx context.Context) time.Time {
+	if t, ok := ctx.Value(requestTime{}).(time.Time); ok {
+		return t
+	}
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+// firebaseMethod is the method that Firebase's rules know an action by. An upload
+// is a create there too if it replaces a file: update is for metadata alone.
+func firebaseMethod(action string, listing bool) string {
+	switch {
+	case action == "readObject" && listing:
+		return "list"
+	case action == "readObject":
+		return "get"
+	case action == "writeObject":
+		return "create"
+	case action == "deleteObject":
+		return "delete"
+	}
+	return action
 }
 
 // entities returns the StorageObject and its Folder chain:

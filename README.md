@@ -19,6 +19,7 @@
 
 <p align="center">
   <a href="https://flyer-base.com/">Website</a> ·
+  <a href="https://flyer-base.com/start/">Try it with one prompt</a> ·
   <a href="docs/quickstart.md">Quickstart</a> ·
   <a href="docs/architecture/spec.md">Architecture spec</a> ·
   <a href="docs/architecture/agents.md">Agents and swarms</a> ·

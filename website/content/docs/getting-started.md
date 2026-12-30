@@ -4,7 +4,8 @@ description: Build your first app with the quickstart, or run the whole platform
 weight: 10
 ---
 
-**To build an app, start with the [quickstart](../guides/quickstart/).** It
+**To try Flyerbase, paste [one prompt](/start/) into your coding tool.** To build an
+app by hand, start with the [quickstart](../guides/quickstart/). It
 runs Flyerbase's emulator with nothing installed but Go, and gets you from a
 clone to documents written with curl, the Go SDK, the web SDK and an
 unchanged Firebase app in a few minutes.

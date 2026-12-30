@@ -3,6 +3,7 @@ package rules
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/cedar-policy/cedar-go/types"
 )
@@ -37,6 +38,9 @@ type batch struct {
 
 func (e *Engine) load(ctx context.Context, uid types.EntityUID) (*Loaded, error) {
 	b, _ := ctx.Value(batchKey{}).(*batch)
+	if strings.Contains(string(uid.ID), "\x00") {
+		return nil, nil
+	}
 	if b == nil {
 		return e.Loader.Load(ctx, uid)
 	}

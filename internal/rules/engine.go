@@ -47,6 +47,10 @@ type Request struct {
 	// Entities are extra entities the enforcement point already has, such as
 	// a parent document it just read. They take precedence over loaded ones.
 	Entities []Ref `json:"entities,omitempty"`
+	// At is context.now for this request in place of the engine's clock: the
+	// time of a write under rules imported from Firestore. The enforcement
+	// point sets it, and never takes it from a client.
+	At *time.Time `json:"at,omitempty"`
 }
 
 // Decision is the answer, with enough detail to explain it later.
@@ -145,6 +149,9 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 		}
 	}
 	now := e.Now()
+	if r.At != nil {
+		now = *r.At
+	}
 	d, err := e.evaluate(ctx, enforce, r, now)
 	if err != nil {
 		return d, err
@@ -288,16 +295,21 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 		}
 	}
 
+	missing := map[types.EntityUID]bool{}
 	for depth := 0; depth <= e.MaxDepth && len(frontier) > 0; depth++ {
 		next := frontier
 		frontier = nil
 		for _, uid := range next {
-			if _, done := out[uid]; done || uid.Type == "Action" {
+			if _, done := out[uid]; done || uid.Type == "Action" || missing[uid] {
 				continue
 			}
 			if _, isEnum := rs.Schema.Enums[uid.Type]; isEnum {
 				out[uid] = types.Entity{UID: uid}
 				continue
+			}
+			if strings.Contains(string(uid.ID), "\x00") {
+				missing[uid] = true
+				continue // a path that names no document is not read
 			}
 			if e.Loader == nil {
 				continue
@@ -307,9 +319,10 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 				return nil, fmt.Errorf("load %s: %w", uid, err)
 			}
 			if l == nil {
+				missing[uid] = true
 				continue // missing: rules touching it fail closed
 			}
-			if err := add(uid, l.Attrs, l.Parents); err != nil {
+			if err := add(uid, fitted(rs.Schema.Entities[uid.Type].Shape, l.Attrs), l.Parents); err != nil {
 				return nil, err
 			}
 		}

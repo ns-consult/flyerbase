@@ -1,0 +1,47 @@
+// Who there is, and what an item of the app holds. A write with a field that
+// isn't here, or of another type, is refused, so change this together with app/app.js.
+entity Team;
+entity User in [Team] = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Guest;
+entity Agent = {
+  roles: Set<String>,
+  scopes: Set<String>,
+  hops: Long,
+  revision: String,
+  onBehalfOf?: String,
+};
+entity Workload = {
+  roles: Set<String>,
+};
+
+entity Collection;
+entity Item in [Collection] = {
+  title: String,
+  status: String, // one of the columns in app/app.js
+  by: String,     // who wrote it last: a person's name, or "assistant"
+  at: Long,       // when it was made, in milliseconds
+  note?: String,
+  ask?: String,   // what the assistant wants a person to say yes to
+};
+
+type RequestContext = {
+  now: datetime,
+  updateMask?: Set<String>,
+  limit?: Long,
+  hops?: Long,
+  onBehalfOf?: String,
+};
+
+action get, list appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [Item],
+  context: RequestContext,
+};
+action create, update, delete appliesTo {
+  principal: [User, Agent, Workload],
+  resource: [Item],
+  context: RequestContext,
+};

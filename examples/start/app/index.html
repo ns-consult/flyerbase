@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Our list</title>
+<link rel="stylesheet" href="style.css">
+<header>
+  <h1 id="name"></h1>
+  <p>You are <strong id="me"></strong> <span id="live" role="status">connecting</span></p>
+</header>
+<form id="add">
+  <input name="title" required maxlength="200" autocomplete="off" aria-label="New item">
+  <button>Add</button>
+</form>
+<p id="error" role="alert"></p>
+<main id="board"></main>
+<script type="module" src="app.js"></script>
+</html>

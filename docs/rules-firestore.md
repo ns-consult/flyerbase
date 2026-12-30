@@ -27,10 +27,13 @@ loads one, then prints a report. `-min-coverage 90` fails when fewer than
 ## Safety: never wider than the rules file
 
 Anything that does not translate becomes `false`, and the report names its
-line. Firestore denies on an error, and the translation keeps that: each
-comparison is guarded by `has` tests, so a missing field makes that
-comparison false, not the whole rule. Negations are pushed down to the
-comparisons, so `!(resource.data.x == 1)` is still false when `x` is
+line. If a translated policy still fails strict schema validation, that
+policy is dropped the same way: it becomes `false`, the report names its
+line, and the other rules are written. `flyerbase rules check` accepts
+whatever the import wrote. Firestore denies on an error, and the translation
+keeps that: each comparison is guarded by `has` tests, so a missing field
+makes that comparison false, not the whole rule. Negations are pushed down
+to the comparisons, so `!(resource.data.x == 1)` is still false when `x` is
 missing. An `allow` whose condition is entirely false is dropped.
 
 **Import again if you imported rules before 28 December 2026.** Until then
@@ -77,6 +80,32 @@ a document that is missing or empty, so such a rule could let in somebody whom
 Firestore keeps out. Import the rules again with a newer `flyerbase`, and deploy the
 new ruleset.
 
+**Import again if your rules look a document up at a path with a claim, a nested
+claim such as `request.auth.token.job.id`, a nested map field of the document, or
+`get('key', 'default')` on the claims or a document map.** A part of the path that
+isn't there is an error, so the rule says no, also with `!exists()`. A list, a map
+or bytes is an error in the same way. An empty text, `.`, `..` or a text with a
+`/` names no document: `exists()` is false, `!exists()` is true, and a rule that
+reads a field of `get()` says no. A `/` never leads to a document further down.
+Firestore writes a number, `null`, `true` and `false` out as a name, so `42` is
+the document `42`. Several rules that ask for the same document read it once for
+each request.
+
+**Import again if your rules choose between two values with `condition ? a : b`.**
+Until this change, `flyerbase rules import` dropped every rule that chose between
+two texts, lists, maps or documents, such as a helper that returns a caller's
+roles or `[]`. Those rules now translate, with Firestore's short circuit: only
+the side the condition picks counts, and an error on that side, or a condition
+that cannot be decided, is a no even under `!`. A picked value that is no list
+makes `in`, `hasAny`, `hasAll` and `hasOnly` a no. A use whose meaning cannot
+be kept is reported with its line. Import the rules again with a
+newer `flyerbase`, and deploy the new ruleset.
+
+**Import again if your rules look up a map by a key known at request time**,
+such as `resource.data.roles[request.auth.uid]`. Until then the import dropped
+each such rule with "index with a computed key", and every request that needed
+it was refused.
+
 **Import again if you use a leading recursive wildcard such as
 `match /{path=**}/items/{item}`.** Previously, importing such a rule
 created an entity type only for the top-level collection (`items/{item}`)
@@ -90,6 +119,12 @@ they did until they are imported again.
 and to Firestore a path never equals a text, so `==` is a no and `!=` a yes.
 Imports before this fix compared the text of the path, which could let
 somebody in whom Firestore refuses.
+
+**Import again if a rule looks at `keys()` or `size()` inside a map**, such
+as `request.resource.data.address.keys().hasOnly(['street', 'city'])` or
+`request.resource.data.address.street.size() <= 100`. Until this change the
+import dropped such a rule, so nobody could write there. A ruleset imported
+before this change still drops those rules until you import the file again.
 
 ## How Firestore maps to Cedar
 
@@ -107,10 +142,17 @@ somebody in whom Firestore refuses.
 | `resource.id` | `context.params.__id__` |
 | `resource == null`, `resource != null` | `resource` is null on create and on get of a document that is not there (`resource has __keys__` is the stored document). A list only sees documents that are there. Looking into a null `resource` (`resource.data`, `resource.id`, fields, `in`, `keys()`, `size()`) is an error and a no, even under `!`; a true `\|\|` sibling still allows |
 | `data.keys().hasOnly([...])` | `[...].containsAll(resource.__next__.__keys__)` |
+| `address.keys()`, `address.street.size()`, `keys()` and `size()` of a map or a value at any depth of the stored or incoming document, of a claim, or of a document that `get()` reads, and `keys()` of such a whole document | `context.values.v0`: the enforcement point reads the raw value. `size()` is a text's length, counted as for a top-level field, or a list's or map's number of entries. A map's field whose value is `null` is still one of its keys. A missing field, a parent that isn't a map, `size()` of a number, a boolean or `null`, and `keys()` of anything but a map are a no, even under `!`; a true `\|\|` sibling still allows. The kind of a field is known only when the request comes, so another rule that uses the same field as a text, a list, a number or a map does not turn the request into an error |
 | `diff(resource.data).affectedKeys()`, `addedKeys()`, `removedKeys()`, `changedKeys()`, `unchangedKeys()` | `context.diff.affectedKeys` (and `addedKeys`, `removedKeys`, `changedKeys`, `unchangedKeys`): top-level fields partitioned by comparing the stored and proposed documents' actual values after merges and transforms (map key order is ignored, list order matters, `1` equals `1.0`, integers past `2^53` stay exact, and a timestamp differs from a plain text). Native Cedar rules and previously imported rulesets still receive the write's named fields in `context.updateMask` |
 | `get(/databases/$(database)/documents/users/$(uid)).data.role` | `context.lookups.r0.role` |
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
+| `exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId))`, a nested claim, a nested document field, or `request.auth.token.get('tenantId', 'none')` | the same lookup, with the path worked out for each request. A missing claim or field leaves the lookup out, so the rule says no even under `!`. A value that can't be a document name names none |
 | `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
+| `x in []` | always no, once `x` evaluates; `!(x in [])` is yes only then, so a missing field, a guest `request.auth.uid` or a missing claim is a no |
+| `hasOnly([])`, `hasAll([])`, `hasAny([])` | yes only for an empty list; yes for every list; always no. The same for `keys()` and `affectedKeys()`. A missing, null or non-list value is a no, even under `!` |
+| `map.get(key, [])` | a missing field is an empty list. Null, a text, a map or a number is a no, including under `in`, `hasAny`/`hasAll`/`hasOnly` and `size()` |
+| `tags == []`, `tags != []` | a missing field makes both a no. Null, a text, a map, a number or a bool is not an empty list, so `!=` is yes |
+| `scope == get(...).data.scope`, `tags != ['a', 1, null]`, `roles == request.auth.token.roles`, `meta == {'kind': 'team'}`: `==` or `!=` of any two values, of which one is a field at any depth of a document or of what `get()` finds, a claim, or a list or map of the rules, also passed to a function | `context.values.v0`: the enforcement point compares them. Lists are equal with the same elements in the same order, maps with the same keys and equal values in any order, at any depth. `1` equals `1.0`, `NaN` equals nothing, `null` equals `null`, and values of two kinds differ: `5` and `'5'`, `[]` and `null`, a timestamp, bytes or a reference and the same text. A missing side makes both a no, even under `!`. `count != 5` is a yes too for a field that isn't a number. Two numbers that `get()` finds are still read as numbers, so one of another kind is a no there. Import your rules again to get it |
 | `list.size() == 0`, `> 0` | `isEmpty()` |
 | `tags.toSet().size()` of a document's field | `__distinct__.tags`: how many different values the list has, as Firestore tells them apart; the enforcement point counts them. For a field that `get()` finds, `size()` and `toSet().size()` are in `context.counts`: the Data API reads the document from the log to count |
 | `x is string` | the field is present (the enforcement point drops values of other types) |
@@ -121,8 +163,14 @@ somebody in whom Firestore refuses.
 | `getAfter(...).data.order`, `existsAfter(...)` | `context.after.a0.data.order`, `context.after.a0.exists`: the Data API works out every write of the request (a single write, a batch or a transaction, masks and transforms done) before it asks about the first, and reads a document that the request doesn't write as `get` would |
 | `request.query.limit`, `request.query.offset` | `context.limit`, `context.offset`: what the client asked for, also if the query is read in pages. Without a limit there is none (`null` in Firestore), and the offset is 0 |
 | `request.resource.data.team == (request.auth != null ? request.auth.token.team : null)`, also in a function, and `c ? null : value` | only the side that `c` picks counts. A field compared with a claim, or either with `null`, at any depth, is compared by the enforcement point's encoding of both (`context.values`), so a missing field or claim is a no for `==` and `!=`, a null one equals `null` and differs from any text, and a claim of any type is no error |
+| `c ? a : b` where `a` and `b` are texts, numbers, yes or no, lists (including `[]`), maps or documents, from a literal, a claim, a document or a function parameter | only the side that `c` picks counts. The result can be compared, ordered, used with `in`, `hasAny`, `hasAll` and `hasOnly`, calculated with, have a field read from it, go through further functions, and stand inside another choice. An unreadable picked side, or a condition that cannot be decided, is a no for `==`, `!=` and under `!`. Sides of different kinds get Firestore's answer for the side that is picked. A picked value that is no list, `null` included, makes `in`, `hasAny`, `hasAll` and `hasOnly` a no, even under `!`. Looking into a missing `resource` on the picked side is a no. A use Cedar cannot keep, such as ordering texts or joining two chosen texts with `+`, is reported with its line and not counted as translated. A list query or a count whose rule chooses by the stored document gives only documents the rule allows, or is refused |
 | `id[0:2] == 'aa'`, `x[1:]`, `x[:3]` (a range of a path part, a document field or claim at any depth, or `request.auth.uid`, compared by `==` or `!=`) | `context.values.v0 == "aa"`: the enforcement point cuts the text, in UTF-16 units as Firestore does, and leaves the value out where Firestore fails (the text is too short, a given start is not before its end, the end is 0 or before the start), so the rule says no |
 | `id == request.auth.uid + '-' + request.resource.data.code` (a part of the path compared by `==` or `!=` with up to eight texts, `request.auth.uid`, claims, parts of the path and fields of the new document, at any depth, joined by `+`) | `context.params.id == context.values.v0`: the enforcement point joins the texts for each request. A part that is missing or not a text leaves the value out, so the rule says no |
+| `roles[request.auth.uid]`, `roles.get(request.auth.uid, '')`, and a field of that value, in the stored or proposed document, a claim, or a document that `get()` reads. The key is `request.auth.uid`, a claim, a path name or a text field. A key is one name, also with a dot in it | `context.values.v0`: the enforcement point looks the key up. A missing key, a missing map, or a map that is a list or a text is a no for `==`, `!=`, `in`, `is` and a field read, even under `!`. A present value of another kind makes `== 'editor'` false and `!= 'editor'` true. `get()` uses the default only when the map is there and the key is not. `list[0]`, a key that is worked out, and an index in an index stay dropped. A list query whose rule needs such a lookup gives only documents the rule allows, or is refused |
+| `map.get('tenantId', null)`, compared by `==` or `!=`, with `is`, or in `in` | `context.values.v0`: the enforcement point reads the map as it is stored. A missing key gives `null`, as a key that is there as `null` does, and `is string` is false for both. A map that is missing itself is a no, also under `!` |
+| `map.get('options', {}).get('mode', 'light')` | if `options` is missing, the second `get()` gives its default. If `options` is there and is no map, the rule says no |
+| `map.get(['profile', 'plan'], 'free')` | the names are walked one at a time. The default counts if one of them is missing, or if something on the way is no map. A last value that is there counts, also `null`. A name with a dot is one name |
+| `resource.data.get('org', null) == request.resource.data.get('org', null)` | the enforcement point compares what the two give. Two missing or null ones are equal |
 | functions and `let` | inlined at each call |
 
 Names with two leading and trailing underscores are reserved in Firestore,
@@ -217,6 +265,13 @@ The Data API drops fields whose values don't fit the
 schema, so a rule that reads one fails closed, as a type error does in
 Firestore. `Manifest.PlanQuery` does the same for a query on a collection.
 
+In a write, `request.time` is the time that the write's server timestamps get, to
+the millisecond, also if the rules service runs elsewhere with a clock of its own.
+So `request.resource.data.createdAt == request.time` lets only a
+`serverTimestamp()` through. All writes of a batch or a transaction have one time.
+The Data API sends it to the rules service, so update both. In a read it is the
+time of the request.
+
 A claim (`request.auth.token.x`) of another form than the rules expect, also one
 inside another claim, touches only the expressions that read it. The rest of the
 rules decide as usual:
@@ -240,6 +295,9 @@ booleans.
 If your rules were imported before Flyerbase did this, import them again. Until then a
 claim of another form still makes the Data API refuse the whole request.
 
+The same goes for the fields of a document that `get()` finds: `get(…).data.n == 5` is
+false while `n` is a text, and the other side of an `||` still decides.
+
 To enforce an imported ruleset, mount the same directory into both services:
 
 - `flyerbase-rules -rules DIR -imported -nats URL -project P -env E`, which takes from
@@ -252,7 +310,16 @@ To enforce an imported ruleset, mount the same directory into both services:
   type of its match statement; a path no match covers is denied. Queries
   plan with the bound wildcards, so `match /users/{uid}/notes/{n}` with
   `allow list: if request.auth.uid == uid` lists a user's own notes.
-  Collection group queries are denied for now.
+
+A query on a collection group, such as every session's `feedback`, needs a match
+that covers the whole group, as in Firestore: `match /{path=**}/feedback/{id}` or
+`match /{document=**}`. Its `allow list` decides alone, for queries, counts, sums and
+listeners. A match on one place, such as `match /sessions/{s}/feedback/{id}`, neither
+opens such a query nor adds documents to it, and `path` and `id` have no value in one.
+A workload gets every document of the group. It may also query a group that no match
+covers anywhere, but not one that only matches on one place cover. If a policy that
+you added yourself forbids documents of one of those places, the query on the group is
+refused.
 
 Rules that ask for a list without repeats, such as `tags.size() ==
 tags.toSet().size()`, let lists with repeats through if they were imported before
@@ -321,6 +388,10 @@ to it (here on several lines, to read it more easily):
   batch, so one that is refused refuses them all, and `get()` and `exists()` find
   what was there before it.
 - A whole number is an integer, and one with a point or an exponent a double.
+- A write can name fields that get the server's time, as `serverTimestamp()` gives
+  it: `{"create": "posts/p1", "data": {"title": "Hi"}, "serverTimestamps": ["createdAt"]}`.
+  They are whole names of top-level fields that aren't in `data`, and a `delete` has
+  none. The time is that of the answer, `at`, which is `request.time` too.
 
 Firestore's own answers come from its emulator, which runs on your machine
 (`firebase emulators:start --only firestore`):
@@ -381,14 +452,15 @@ checking that a batch writes two documents together.
 
 These become false and are listed in the report:
 
-- `size()` of values other than document fields, documents, wildcards and
-  `trim()` (those read `__sizes__`, `__distinct__`, `context.counts` and
-  `context.paramSizes`, which the enforcement point fills in), such as a nested
-  list, a claim, a field that `getAfter()` reads, or, in a rule for `list`, one
-  that `get()` reads; string functions (`lower`, `split`; concatenation only to
-  compare with a part of the path); a `matches()` pattern that is not a literal,
-  or that is not valid RE2 (lookarounds, backreferences); `matches()` or
-  `trim()` of a range.
+- `size()` of values other than document fields, nested fields, claims,
+  documents, wildcards and `trim()` (those read `__sizes__`, `__distinct__`,
+  `context.counts`, `context.paramSizes` and `context.values`, which the
+  enforcement point fills in), such as a field that `getAfter()` reads, or, in
+  a rule for `list`, a top-level field that `get()` reads; `diff()` of a map
+  that is not the document itself; string functions (`lower`, `split`;
+  concatenation only to compare with a part of the path); a `matches()`
+  pattern that is not a literal, or that is not valid RE2 (lookarounds,
+  backreferences); `matches()` or `trim()` of a range.
 - Other uses of a range such as `x[1:3]`: a range of a list, a map, a
   range, a `get()` document or a `=**` wildcard; a bound that is computed, a
   fraction or no number; `in`, `is`, `size()`, `matches()`, `+` and `<` on a
@@ -402,11 +474,20 @@ These become false and are listed in the report:
   parts are joined.
 - Other uses of a `=**` wildcard: `size()`, `matches()`, one part of it
   (`path[0]`), in a list, and compared with a document's field.
+- `map.get()` with a key that is only known when the request comes, or, where a list
+  of names or another `get()` is involved, with a map with something in it as the default.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
-- `request.path`, `resource.__name__`, `request.query.orderBy`, map and list
-  equality, math, hashing and `latlng` functions.
-- `service firebase.storage` (Storage rules are a separate ruleset).
+- `request.path`, `resource.__name__`, `request.query.orderBy`, math, hashing
+  and `latlng` functions.
+- `==` and `!=` between a whole list or map and a value that the enforcement
+  point can't work out: `keys()` and the like beside a list of the rules, a
+  range, a joined text, a duration, `request.time` or what `getAfter()` reads.
+  A list query is refused if it needs to know whether a whole list or map of the
+  stored document equals another value. One whose rule asks a stored list and an
+  empty one something returns only documents that the rule allows, or is refused.
+- `service firebase.storage` in the same file. The report names it as skipped: put it
+  in a file of its own and [import that](rules-storage.md) for the Storage API.
 
 Firestore rejects a query unless the rules hold for every document it could
 return. Flyerbase turns list rules into query filters instead
@@ -418,7 +499,8 @@ For queries, listeners and counts:
 - **What is the same for all documents is decided first:** claims,
   `request.auth.uid`, the wildcards of the collection's path, the query's limit, and
   each `get()`, `exists()`, `getAfter()` or `existsAfter()` whose path has only such
-  parts. A query under a rule that looks up the caller's membership is so allowed or
+  parts, including a claim, a nested claim, or `get()` with a default on the claims.
+  A query under a rule that looks up the caller's membership is so allowed or
   refused as a whole.
 - **A stored field becomes a filter** where a rule compares it with a claim, a
   looked up field or a constant (`==`, `!=`, and `<`, `<=`, `>`, `>=` with a
@@ -436,3 +518,7 @@ For queries, listeners and counts:
   the Data API holds each document that it finds against the rules once more. It names
   the rule in `omittedRules` all the same. A count doesn't look at the documents and is
   refused.
+
+A list whose rules look at `keys()` or `size()` inside a map of the stored
+document never shows a document that the rule keeps out: the plan may refuse
+the query rather than guess.

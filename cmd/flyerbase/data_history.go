@@ -71,6 +71,31 @@ func (b dataBy) String() string {
 // history prints the changes of a document that the log still has, or the
 // document as it was after one of them.
 func (h dataHistory) history(ctx context.Context, stdout, stderr io.Writer, asJSON bool) error {
+	var out bytes.Buffer
+	later := false
+	err := h.ask(ctx, func(ctx context.Context, h dataHistory, _ jetstream.JetStream, logs *commitlog.Sharded) (err error) {
+		if h.version != nil {
+			return h.document(ctx, &out, logs, asJSON)
+		}
+		later, err = h.list(ctx, &out, logs, asJSON)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if later && !asJSON {
+		path, _, _ := dataPath(h.path) // ask has checked it
+		if _, err := fmt.Fprintf(stderr, "flyerbase data: the list of %s begins later than the document: the log no longer has its first changes\n", onOneLine(path)); err != nil {
+			return err
+		}
+	}
+	_, err = stdout.Write(out.Bytes())
+	return err
+}
+
+// ask connects and calls fn with the database's log, and with h, whose path is written
+// in the usual way then. What it returns is an error for people.
+func (h dataHistory) ask(ctx context.Context, fn func(context.Context, dataHistory, jetstream.JetStream, *commitlog.Sharded) error) error {
 	path, _, err := dataPath(h.path)
 	if err != nil {
 		return err
@@ -109,17 +134,12 @@ func (h dataHistory) history(ctx context.Context, stdout, stderr io.Writer, asJS
 	if err != nil {
 		return err
 	}
-	var out bytes.Buffer
-	later := false
 	if err = logs.Check(ctx, path); err == nil {
-		if h.version != nil {
-			err = h.document(ctx, &out, logs, asJSON)
-		} else {
-			later, err = h.list(ctx, &out, logs, asJSON)
-		}
+		err = fn(ctx, h, js, logs)
 	}
 	switch said := (*dataNoHistory)(nil); {
 	case err == nil:
+		return nil
 	case errors.As(err, &said):
 		return err
 	case errors.Is(err, commitlog.ErrNoLog):
@@ -129,19 +149,11 @@ func (h dataHistory) history(ctx context.Context, stdout, stderr io.Writer, asJS
 		}
 		return fmt.Errorf("there is no log of the database %s in project %s, environment %s, with %s (-database, -project, -env and -shards say which)",
 			h.scope.Database, h.scope.Project, h.scope.Env, shards)
-	default:
-		if refused := context.Cause(ctx); refused != nil {
-			err = refused
-		}
-		return natsError(err)
 	}
-	if later && !asJSON {
-		if _, err := fmt.Fprintf(stderr, "flyerbase data: the list of %s begins later than the document: the log no longer has its first changes\n", onOneLine(path)); err != nil {
-			return err
-		}
+	if refused := context.Cause(ctx); refused != nil {
+		err = refused
 	}
-	_, err = stdout.Write(out.Bytes())
-	return err
+	return natsError(err)
 }
 
 // natsError names NATS in an error once: many of the client's own do.
@@ -247,34 +259,48 @@ func (h dataHistory) changes(ctx context.Context, logs *commitlog.Sharded) ([]da
 	}
 }
 
-// document prints the document as it was after the change h.version.
-func (h dataHistory) document(ctx context.Context, w io.Writer, logs *commitlog.Sharded, asJSON bool) error {
+// change is the document's event at h.version, or its newest one without a version,
+// and its sequence.
+func (h dataHistory) change(ctx context.Context, logs *commitlog.Sharded) (*event.Event, uint64, error) {
 	log, err := logs.Log(h.path)
 	if err != nil {
+		return nil, 0, err
+	}
+	if h.version != nil {
+		// Another sequence than the version's is another shard's.
+		if v := commitlog.DecodeVersion(*h.version, h.shards); v.Seq > 0 && h.encode(v.Seq) == *h.version {
+			ev, at, found, err := log.Next(ctx, h.path, v.Seq)
+			if err != nil || found && at == v.Seq {
+				return ev, at, err
+			}
+		}
+	}
+	ev, last, _, err := log.Latest(ctx, h.path)
+	switch {
+	case err != nil:
+		return nil, 0, err
+	case last == 0:
+		return nil, 0, h.neverThere()
+	case h.version != nil:
+		return nil, 0, h.noVersion(*h.version)
+	}
+	return ev, last, nil
+}
+
+func (h dataHistory) noVersion(v uint64) error {
+	return h.no("has no version %d in the log. To see which it has: flyerbase data history %s", v, onOneLine(h.path))
+}
+
+// document prints the document as it was after the change h.version.
+func (h dataHistory) document(ctx context.Context, w io.Writer, logs *commitlog.Sharded, asJSON bool) error {
+	ev, seq, err := h.change(ctx, logs)
+	if err != nil {
 		return err
-	}
-	v := commitlog.DecodeVersion(*h.version, h.shards)
-	var ev *event.Event
-	found := false
-	if v.Seq > 0 && h.encode(v.Seq) == *h.version { // else it is another shard's
-		var at uint64
-		if ev, at, found, err = log.Next(ctx, h.path, v.Seq); err != nil {
-			return err
-		}
-		found = found && at == v.Seq
-	}
-	if !found {
-		if _, last, _, err := log.Latest(ctx, h.path); err != nil {
-			return err
-		} else if last == 0 {
-			return h.neverThere()
-		}
-		return h.no("has no version %d in the log. To see which it has: flyerbase data history %s", *h.version, onOneLine(h.path))
 	}
 	if event.Removes(ev.Type) {
 		return h.no("was %s at version %d, so there is nothing to print", dataWhat(ev), *h.version)
 	}
-	d, err := h.data(ev, v.Seq)
+	d, err := h.data(ev, seq)
 	if err != nil {
 		return err
 	}

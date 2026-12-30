@@ -1,0 +1,7 @@
+{
+  "name": "flyerbase-start",
+  "private": true,
+  "type": "module",
+  "description": "A small live app on flyerbase-emulator that people and a coding tool use together (GUIDE.md).",
+  "scripts": { "start": "node start.mjs", "me": "node teammate.mjs" }
+}

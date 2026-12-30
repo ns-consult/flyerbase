@@ -263,8 +263,15 @@ func (a *API) Erase(ctx context.Context, p Principal, docPath string, ifVersion 
 	return a.write(ctx, p, docPath, writeOp{kind: event.DocumentErased, expect: ifVersion})
 }
 
-// writeTime is the time of a write made now, in microseconds.
-func writeTime() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+// writeTime is the time of a write made now, in microseconds. Imported rules
+// that this process asks itself share their clock with it.
+func (a *API) writeTime() time.Time {
+	now := time.Now
+	if eng, ok := a.Rules.(*rules.Engine); ok && a.Firestore != nil {
+		now = eng.Now
+	}
+	return now().UTC().Truncate(time.Microsecond)
+}
 
 type writeOp struct {
 	// at is the write's time; zero means now.
@@ -533,7 +540,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	// A batch has one time for all its writes.
 	now := op.at
 	if now.IsZero() {
-		now = writeTime()
+		now = a.writeTime()
 	}
 	var results []any
 	var doubles []string
@@ -630,7 +637,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	}
 	var dec rules.Decision
 	if action != "erase" { // Erase checked the caller; the rules have no say
-		if dec, err = a.decideDoc(withDocTypes(ctx, oldTypes, types), p, action, docPath, subjectDoc, fsOld, fsNext, rctx); err != nil {
+		if dec, err = a.decideDoc(withWriteTime(withDocTypes(ctx, oldTypes, types), now), p, action, docPath, subjectDoc, fsOld, fsNext, rctx); err != nil {
 			return prepared{}, err
 		}
 	}
@@ -734,12 +741,13 @@ func (a *API) ruleRequest(action, docPath string, doc, rctx map[string]any) (rul
 
 // mayList says for each of docs whether p may list it, as authorize does
 // for one, but asks the rules about all of them at once. Its error is one
-// that ends the query, never ErrDenied.
-func (a *API) mayList(ctx context.Context, p Principal, docs []projection.Doc, rctx map[string]any) ([]bool, error) {
+// that ends the query, never ErrDenied. group is the collection group that
+// the query is on, if it is on one.
+func (a *API) mayList(ctx context.Context, p Principal, group string, docs []projection.Doc, rctx map[string]any) ([]bool, error) {
 	may := make([]bool, len(docs))
 	if a.Firestore != nil {
 		for i, d := range docs {
-			err := a.authorize(withDocTypes(ctx, d.Types, nil), p, "list", d.Path, d.Data, rctx)
+			_, err := a.decideList(withDocTypes(ctx, d.Types, nil), p, group, d.Path, d.Data, rctx)
 			if err != nil && !errors.Is(err, ErrDenied) {
 				return nil, err
 			}
@@ -954,6 +962,9 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
 		return QueryResult{}, err
 	}
+	if err := a.groupGate(q.CollectionGroup); err != nil {
+		return QueryResult{}, err
+	}
 	if !a.AllowUnindexed {
 		if err := query.CheckIndexes(q, a.indexes()); err != nil {
 			return QueryResult{}, err
@@ -993,7 +1004,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	trusted := filtered && a.TrustQueryFilters
 	var may []bool
 	if !trusted {
-		if may, err = a.mayList(ctx, p, res.Docs, rctx); err != nil {
+		if may, err = a.mayList(ctx, p, q.CollectionGroup, res.Docs, rctx); err != nil {
 			return QueryResult{}, err
 		}
 	}
@@ -1079,6 +1090,9 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
 		return AggregateResult{}, err
 	}
+	if err := a.groupGate(q.CollectionGroup); err != nil {
+		return AggregateResult{}, err
+	}
 	if !a.AllowUnindexed {
 		if err := query.CheckIndexes(q, a.indexes()); err != nil {
 			return AggregateResult{}, err
@@ -1117,7 +1131,16 @@ func (a *API) readWait() time.Duration {
 // with the given data, and returns the ruleset revision that decided. The
 // realtime gateway uses it to filter changes. A denial is not an error.
 func (a *API) Allowed(ctx context.Context, p Principal, action, docPath string, data map[string]any, rctx map[string]any) (revision string, ok bool, err error) {
-	d, err := a.decide(ctx, p, action, docPath, data, rctx)
+	return allowed(a.decide(ctx, p, action, docPath, data, rctx))
+}
+
+// AllowedInQuery is Allowed for a version of a document in the result of query
+// q. types is its type map.
+func (a *API) AllowedInQuery(ctx context.Context, p Principal, q query.Query, docPath string, data map[string]any, types map[string]string, rctx map[string]any) (revision string, ok bool, err error) {
+	return allowed(a.decideList(withDocTypes(ctx, types, nil), p, q.CollectionGroup, docPath, data, rctx))
+}
+
+func allowed(d rules.Decision, err error) (revision string, ok bool, _ error) {
 	if errors.Is(err, ErrDenied) {
 		return d.Revision, false, nil
 	}

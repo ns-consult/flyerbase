@@ -9,6 +9,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
 // Issue severities.
@@ -79,6 +82,9 @@ entity Collection;
 		extra := []string{`"__keys__"?: Set<String>`}
 		for name, ct := range countTypes(et.sizes, et.distinct).Fields {
 			extra = append(extra, cedarString(name)+"?: "+ct.cedarType("  "))
+		}
+		if slices.ContainsFunc(t.looked, func(l *lookup) bool { return l.Type == et }) {
+			extra = append(extra, cedarString(rules.FittedAttr)+"?: Bool")
 		}
 		sort.Strings(extra)
 		fmt.Fprintf(&b, "\n// /%s\n", et.Tmpl)
@@ -169,10 +175,14 @@ entity Collection;
 // translated rules: which entity type a document path is, the wildcards
 // to bind, and which documents to look up. It is paths.json in a ruleset.
 type Manifest struct {
-	Version int        `json:"version"`
-	Source  string     `json:"source"`
+	Version int    `json:"version"`
+	Source  string `json:"source"`
+	// Service is StorageService in a ruleset for files, and else empty.
+	Service string     `json:"service,omitempty"`
 	Types   []TypeInfo `json:"types"`
 	Matches []string   `json:"matches"`
+	// Conditions are those of a ruleset for files, as package rules/storage has them.
+	Conditions json.RawMessage `json:"conditions,omitempty"`
 	// Workloads says that the rules leave Flyerbase workloads everything, so also
 	// what no match statement covers. Manifests from before it don't have it.
 	Workloads bool `json:"workloads,omitempty"`
@@ -202,6 +212,10 @@ type TypeInfo struct {
 	// Values are the texts the enforcement point works out for the rules
 	// of this type, by name.
 	Values []string `json:"values,omitempty"`
+	// Texts are the paths of the fields that the rules compare with a text. A
+	// time, bytes or a reference there isn't equal to the text that JSON has
+	// for it.
+	Texts [][]string `json:"texts,omitempty"`
 }
 
 // ValueInfo is a value that the rules need and Cedar cannot compute, so the
@@ -211,27 +225,45 @@ type TypeInfo struct {
 // blanks at its ends; kind "trimSize" is the UTF-16 length of that trimmed
 // text; kind "match" is whether Parts[0] (trimmed first when Trim is set)
 // matches the whole of Pat; kinds "calc", "date" and "duration" are the number,
-// time and duration that Calc works out. A part that is missing or not a text
-// leaves the value out, so rules that read it fail closed.
+// time and duration that Calc works out. Kind "pick" is the encoding of
+// Parts[0][Key], or of Default when the key is absent; "pickKind" is its type
+// name; "pickNum" is that value as a number; "pickIn" is whether it is in List;
+// "enc" is the encoding of Parts[0]; kind "equal" is whether the two Sides
+// are equal in Firestore, whatever they are, and kind "kind" is whether the one
+// in Sides is a "list", a "map" or "other"; kinds "text", "flag" and "number"
+// are the one in Sides if it is that; kind "size" is size() of Parts[0] (a text,
+// a list or a map); kind "keys" is the keys of the map in Parts[0]; kind "type" is
+// the type in Firestore of the one in Sides, and kinds "within", "hasAny", "hasAll"
+// and "hasOnly" are `in` and what a list says of the two; "listSize" and "distinct"
+// are how many values, or different ones, the list in Sides has. A part that is
+// missing or of the wrong kind leaves the value out, so rules that read it fail closed.
 type ValueInfo struct {
-	Name  string       `json:"name"`
-	Kind  string       `json:"kind"`
-	Parts []LookupPart `json:"parts,omitempty"`
-	Start *int         `json:"start,omitempty"`
-	End   *int         `json:"end,omitempty"`
-	Calc  []CalcStep   `json:"calc,omitempty"`
-	Pat   string       `json:"pat,omitempty"`
-	Trim  bool         `json:"trim,omitempty"`
+	Name       string       `json:"name"`
+	Kind       string       `json:"kind"`
+	Parts      []LookupPart `json:"parts,omitempty"`
+	Start      *int         `json:"start,omitempty"`
+	End        *int         `json:"end,omitempty"`
+	Calc       []CalcStep   `json:"calc,omitempty"`
+	Pat        string       `json:"pat,omitempty"`
+	Trim       bool         `json:"trim,omitempty"`
+	Sides      []Operand    `json:"sides,omitempty"`
+	Key        *LookupPart  `json:"key,omitempty"`
+	List       *LookupPart  `json:"list,omitempty"`
+	Sub        []string     `json:"sub,omitempty"`
+	HasDefault bool         `json:"hasDefault,omitempty"`
+	Default    any          `json:"default"`
 }
 
 func (v *ValueInfo) cedarType() string {
 	switch v.Kind {
-	case "calc":
+	case "calc", "number", "pickNum":
 		return numberType
-	case "match":
+	case "match", "equal", "flag", "pickIn", "within", "hasAny", "hasAll", "hasOnly":
 		return "Bool"
-	case "trimSize":
+	case "trimSize", "size", "listSize", "distinct":
 		return "Long"
+	case "keys":
+		return "Set<String>"
 	case "date":
 		return "datetime"
 	case "duration":
@@ -273,6 +305,8 @@ func (m *Manifest) UsesAfter() bool {
 // literal, a bound wildcard, the caller's uid, one of the caller's claims,
 // a string field of the current ("resource") or proposed ("request")
 // document, or a string field of a document read by get() (Lookup).
+// Auth "token" is the claims map itself. Get is map.get's key, and Default
+// is its fallback when that key is missing from a map that is there.
 type LookupPart struct {
 	Lit    string `json:"lit,omitempty"`
 	Param  string `json:"param,omitempty"`
@@ -284,6 +318,23 @@ type LookupPart struct {
 	After  bool   `json:"after,omitempty"`
 	// Sub are the keys below a field or claim, for a value of a nested one.
 	Sub []string `json:"sub,omitempty"`
+	Get string   `json:"get,omitempty"`
+	// Default is map.get's fallback. It is a pointer so that "" is a default.
+	Default *string `json:"default,omitempty"`
+}
+
+// afterUnsupported is a path part that getAfter() and existsAfter() do not
+// take: a claim, a nested field, or map.get() with a default.
+func (p LookupPart) afterUnsupported() bool {
+	return p.Claim != "" || p.Auth == "token" || len(p.Sub) > 0 || p.Get != "" || p.Default != nil
+}
+
+func (p LookupPart) key() string {
+	def := ""
+	if p.Default != nil {
+		def = *p.Default
+	}
+	return fmt.Sprintf("%q|%s|%s|%s|%s|%s|%s|%t|%q|%s|%t|%q", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Lookup, p.After, p.Sub, p.Get, p.Default != nil, def)
 }
 
 // countTypes is the type of the counts of these fields.
@@ -322,6 +373,9 @@ func (t *translator) manifest() *Manifest {
 			ti.Values = append(ti.Values, n)
 		}
 		sort.Strings(ti.Values)
+		for _, at := range slices.Sorted(maps.Keys(et.texts)) {
+			ti.Texts = append(ti.Texts, et.texts[at])
+		}
 		m.Types = append(m.Types, ti)
 	}
 	for p := range t.matches {
@@ -390,7 +444,7 @@ func LoadManifest(dir string) (*Manifest, error) {
 		return nil, err
 	}
 	var m Manifest
-	if err := json.Unmarshal(data, &m); err != nil {
+	if err := event.Unmarshal(data, &m); err != nil { // a default can be a whole number that a float64 rounds
 		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
 	}
 	return &m, nil

@@ -371,6 +371,47 @@ flyerbase functions conformance http://localhost:8081/
 
 CI runs it against the three templates (`hack/function-conformance.sh`).
 
+### Posting only once
+
+An event can come again after your function has done its work, for example when it
+stopped before it had answered. If it posts a payment to a ledger, the payment is then
+posted twice. Services prevent that with an `Idempotency-Key` header: they enter a
+second posting with the same key only once. So each time the event comes, your function
+has to send the same key for the same posting.
+
+**Make the key of the event's id (`ce-id`) and of which posting of that event it is**,
+such as `01J8...-debit` and `01J8...-credit`. A random key, or one with the time in it,
+is another one at each delivery. The id alone isn't enough once an event leads to two
+postings.
+
+`-outside` plays such a ledger and checks it. Start your function with that address as
+the one that it posts to:
+
+```sh
+PORT=8081 LEDGER_URL=http://127.0.0.1:9099 go run . &
+flyerbase functions conformance -outside 127.0.0.1:9099 http://localhost:8081/
+```
+
+The ledger answers each `POST`, `PUT`, `PATCH` and `DELETE` with 201 and `{}`. Those are
+postings. Any other method gets 200 and `{}` and doesn't count. After the checks above
+come two more:
+
+- `posts-once` delivers an event and breaks the delivery off at the first posting, as a
+  crash would. Then it delivers the same event twice more, each time to the end. It
+  fails, and says at which posting and why, if a posting had no `Idempotency-Key`, if a
+  key came again with another method, address or body, if the same posting came under
+  more keys than within a single delivery, or if the last delivery brought a new key.
+  Sending nothing the second time is fine. If nothing was posted at all, it fails too.
+- `dry-run-posts-nothing` delivers another event as a [dry run](#dry-run) and fails if
+  the function posted.
+
+Bodies are compared byte for byte, so leave out what changes, such as the time of
+sending.
+
+If your function does nothing with the usual event, give it one with `-event FILE`: an
+[event](events.md) in CloudEvents' JSON. All checks send that one. These two give it new
+ids, so that a function that remembers what it has seen takes it for a new one.
+
 ## Dead letters
 
 An event is dead-lettered when the function rejects it, when retries run out
@@ -469,6 +510,42 @@ $ flyerbase functions status -fail-over 100     # an error if more than 100 even
 - `-json` prints an array, or with a name one object, with `name`, `listensTo`,
   `dispatcher`, `waiting`, `oldestWaiting`, `working`, `retried`, `lastFinished`,
   `failed`, `timeLimit`, `attempts` and `atOnce`. A time that there isn't is left out.
+
+### How far one change got
+
+An order was paid and the mail never came. `flyerbase functions reached` takes the
+newest change of a document, or with `-version` another one of its
+[history](data-api.md#what-happened-to-a-document), and says how far each function is
+that listens to it:
+
+```console
+$ flyerbase functions reached orders/o1 -project demo -env dev
+orders/o1  version 4712  updated  2027-01-03T08:00:00Z
+fn-mail    failed    4713-9c1e  retries-exhausted  status 503  5 attempts
+fn-search  waiting
+fn-stock   finished
+```
+
+| Word | The function |
+| --- | --- |
+| `waiting` | hasn't been given the change yet |
+| `given` | has it, and may still be working on it. NATS only says up to where all is done, so this is also the word for a change that is done while an earlier one isn't |
+| `finished` | is done with it, or had nothing to do because its `events` or `fields` leave the change out |
+| `failed` | failed on it: the change is on the [list of failed events](#dead-letters), under this id |
+| `sent again` | failed on it, and it was sent once more |
+| `newer` | began to listen only after the change, so it never gets it |
+
+- Functions that listen to other documents, files, schedules or queues aren't in the
+  list. If none listens, it says so.
+- A document that was deleted or erased works too. One that the log doesn't have, or a
+  version of it, is an error.
+- `-database` and `-shards` say which log it is, as for `flyerbase data history`.
+- `-json` prints one object with `path`, `version`, `change` (`created`, `updated`,
+  `deleted` or `erased`), `time` and `functions`, each with `name` and `state`, and with
+  `id`, `reason`, `status` and `attempts` if it failed. A `status` of 0 means that the
+  function gave no answer.
+- It only reads. No event is taken, delayed or sent by it, and what is in the document is
+  never printed.
 
 ## Triggers
 
@@ -893,8 +970,8 @@ curl -X POST localhost:8090/v1/documents/notes/n1 -H "Authorization: Bearer $ALI
 - If a trigger isn't valid, two functions have one name, a `-url` names no function, or a
   file can't be read, the command ends with an error and prints no list. A setting that a
   `Function` doesn't have is such an error too, as with `kubectl apply`.
-- The emulator stores no files, so the dispatcher reports `stream not found` for a function
-  with a `storage` trigger. The others run.
+- A function with a `storage` trigger runs after an upload to the emulator, if the ruleset
+  lets somebody upload: see [Files on your computer](storage.md#files-on-your-computer).
 
 ## Metrics
 

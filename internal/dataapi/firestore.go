@@ -11,7 +11,6 @@ import (
 
 	cedar "github.com/cedar-policy/cedar-go/types"
 
-	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -57,7 +56,7 @@ func (a *API) needsNoRule(p Principal) bool {
 // from Firestore Security Rules.
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
 	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
-	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next}
+	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next, NoToken: p.Delegated() || p.AuthType == event.AuthUnauthenticated}
 	readErr := a.readsStored(ctx, &op)
 	if a.Firestore.UsesAfter() {
 		op.After = maps.Clone(afterFrom(ctx))
@@ -82,38 +81,28 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 	if err := readErr(); err != nil { // the rules would take the document for one that isn't there
 		return rules.Decision{}, err
 	}
-	merged := maps.Clone(fctx)
-	if action == "list" {
-		merged["offset"] = 0
-	}
-	maps.Copy(merged, rctx)
-	d, err := caller.Decide(ctx, a.Rules, a.withShapedToken(p), rules.Request{Action: action, Resource: res, Context: merged})
-	if err != nil {
-		if rules.IsBadInput(err) {
-			return d, fmt.Errorf("%w: %w", ErrBadInput, err)
-		}
-		return d, err
-	}
-	if !d.Allow {
-		return d, ErrDenied
-	}
-	return d, nil
+	return a.decideWith(ctx, p, action, res, fctx, rctx)
 }
 
 // readsStored lets op read the documents that the rules look up. The function it
 // returns is the error of the first one that couldn't be read.
 func (a *API) readsStored(ctx context.Context, op *firestore.Op) func() error {
 	readTypes := map[string]map[string]string{}
+	docs := map[string]map[string]any{}
+	errs := map[string]error{}
 	var failed error
 	op.Read = func(path string) (map[string]any, error) {
-		if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
-			return docs[path], nil
+		if stored, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
+			return stored[path], nil
+		}
+		if doc, ok := docs[path]; ok {
+			return doc, errs[path]
 		}
 		dd, err := a.storedDoc(ctx, path)
 		if err != nil && failed == nil {
 			failed = fmt.Errorf("%w: read %s for the rules: %w", rules.ErrUnavailable, path, err)
 		}
-		readTypes[path] = dd.Types
+		docs[path], errs[path], readTypes[path] = dd.New, err, dd.Types
 		return dd.New, err
 	}
 	op.ReadTypes = func(path string) map[string]string { return readTypes[path] }
@@ -122,7 +111,7 @@ func (a *API) readsStored(ctx context.Context, op *firestore.Op) func() error {
 
 // queryOp is op for the plan of a query by p, with readsStored's error.
 func (a *API) queryOp(ctx context.Context, p Principal) (firestore.Op, func() error) {
-	op := firestore.Op{UID: fsUID(p), Token: fsToken(p)}
+	op := firestore.Op{UID: fsUID(p), Token: fsToken(p), NoToken: p.Delegated() || p.AuthType == event.AuthUnauthenticated}
 	readErr := a.readsStored(ctx, &op)
 	return op, readErr
 }
@@ -228,6 +217,20 @@ type FirestoreWrite struct {
 	// Data has the fields by their whole names. An update keeps the fields
 	// that aren't here, and a set doesn't.
 	Data map[string]any
+	// ServerTimestamps are whole names of fields that get the write's time.
+	ServerTimestamps []string
+}
+
+// at is the write with its server timestamps in the data.
+func (w FirestoreWrite) at(now time.Time) map[string]any {
+	if len(w.ServerTimestamps) == 0 {
+		return w.Data
+	}
+	data := maps.Clone(w.Data)
+	for _, f := range w.ServerTimestamps {
+		data[f] = now.UTC().Format(timestampLayout)
+	}
+	return data
 }
 
 // Check tells why the Data API can't be asked this, whatever the rules say.
@@ -288,6 +291,7 @@ func AskFirestoreRules(ctx context.Context, rs *rules.RuleSet, m *firestore.Mani
 	}
 	asks, after := make([]asked, len(c.Writes)), make(map[string]map[string]any, len(c.Writes))
 	for i, w := range c.Writes {
+		w.Data = w.at(now)
 		old, there := c.Documents[w.Path]
 		action, next, rctx := w.Op, w.Data, map[string]any(nil)
 		if action == "set" {
@@ -368,6 +372,21 @@ func withDocTypes(ctx context.Context, old, next map[string]string) context.Cont
 		return ctx
 	}
 	return context.WithValue(ctx, typesKey{}, typesOfDoc{old, next})
+}
+
+type writeTimeKey struct{}
+
+// withWriteTime carries the time that a write's server timestamps get to
+// imported rules, whose request.time it is.
+func withWriteTime(ctx context.Context, at time.Time) context.Context {
+	return context.WithValue(ctx, writeTimeKey{}, at)
+}
+
+func writeTimeFrom(ctx context.Context) *time.Time {
+	if at, ok := ctx.Value(writeTimeKey{}).(time.Time); ok {
+		return &at
+	}
+	return nil
 }
 
 type afterKey struct{}
