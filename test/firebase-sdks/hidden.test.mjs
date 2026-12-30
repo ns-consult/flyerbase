@@ -5,7 +5,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { initializeApp } from "firebase/app";
 import {
-  getFirestore, connectFirestoreEmulator, collection, doc, query, where, orderBy, limit, getDoc, getDocs,
+  getFirestore, connectFirestoreEmulator, collection, collectionGroup, doc, query, where, orderBy, limit, getDoc, getDocs,
   getCountFromServer, onSnapshot, setDoc, setLogLevel, terminate,
 } from "firebase/firestore";
 import { initializeApp as adminApp } from "firebase-admin/app";
@@ -43,6 +43,8 @@ const listened = (q) => new Promise((yes, no) => {
 for (const [name, path, all] of [
   ["a collection", `votes`, (db) => collection(db, "votes")],
   ["a nested collection", `sessions/${run}/feedback`, (db) => collection(db, `sessions/${run}/feedback`)],
+  // It also finds what the test before left in its own collection.
+  ["a collection group", `rooms/${run}/feedback`, (db) => collectionGroup(db, "feedback")],
 ]) {
   test(name, async () => {
     const own = `${run}-mine`, theirs = `${run}-theirs`, later = `${run}-later`;
