@@ -112,8 +112,9 @@ service cloud.firestore {
 		{"id": "nested-wrong-owner-yes", "auth": user(uid, map[string]any{"org": map[string]any{"level": "high"}}), "documents": docs, "get": "nested/n1"},
 		{"id": "nested-nonmap-owner-yes", "auth": user(uid, map[string]any{"org": 99}), "documents": docs, "get": "nested/n1"},
 		{"id": "nested-wrong-other-no", "auth": user(otherUID, map[string]any{"org": map[string]any{"level": "high"}}), "documents": docs, "get": "nested/n1"},
-		// Map claim with in fails closed (no) even when map holds the key.
-		{"id": "map-in-fails-closed", "auth": user(otherUID, map[string]any{"permissions": map[string]any{perm: true}}), "documents": docs, "get": "orders/o1"},
+		// Map claim with in finds a key among the map's keys, as in Firestore.
+		{"id": "map-in-key-yes", "auth": user(otherUID, map[string]any{"permissions": map[string]any{perm: true}}), "documents": docs, "get": "orders/o1"},
+		{"id": "map-in-other-no", "auth": user(otherUID, map[string]any{"permissions": map[string]any{otherPerm: true}}), "documents": docs, "get": "orders/o1"},
 	}
 
 	answers := []map[string]any{
@@ -133,8 +134,9 @@ service cloud.firestore {
 		{"id": "nested-wrong-owner-yes", "allowed": true, "at": at},
 		{"id": "nested-nonmap-owner-yes", "allowed": true, "at": at},
 		{"id": "nested-wrong-other-no", "allowed": false, "at": at},
-		// Expected replay result for map-in-fails-closed is false (fail closed).
-		{"id": "map-in-fails-closed", "allowed": false, "at": at},
+		// Map claim key membership matches Firestore.
+		{"id": "map-in-key-yes", "allowed": true, "at": at},
+		{"id": "map-in-other-no", "allowed": false, "at": at},
 	}
 
 	casesFile := claimReplayWriteFile(t, "cases.jsonl", claimReplayJSONL(t, cases...))
