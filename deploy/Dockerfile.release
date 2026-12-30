@@ -1,0 +1,9 @@
+# One platform service of a release, from the programs that hack/release.sh builds
+# for each architecture. Nothing runs here, so it needs no emulation.
+FROM gcr.io/distroless/static:nonroot
+ARG CMD TARGETARCH VERSION
+LABEL org.opencontainers.image.source=https://github.com/ns-consult/flyerbase \
+      org.opencontainers.image.licenses=Apache-2.0 \
+      org.opencontainers.image.version=${VERSION}
+COPY ${TARGETARCH}/${CMD} /service
+ENTRYPOINT ["/service"]

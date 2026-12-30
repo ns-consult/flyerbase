@@ -6,7 +6,7 @@ runs, where the results go, and how to check an image yourself.
 
 ## What CI does
 
-The three image workflows (`images.yml` for the platform services,
+The image workflows (`release.yml` for a [release](releasing.md), `images.yml` for the platform services,
 `demo-images.yml` for the hosted demo, `website-image.yml` for the website)
 build and push an image, pin its digest in `deploy/`, and then run the
 [`sign-and-scan`](../.github/actions/sign-and-scan/action.yml) action on that
@@ -43,6 +43,18 @@ Pull requests also run [govulncheck](https://go.dev/doc/security/vuln/) in
 so it catches Go dependency problems before an image is ever built.
 
 ## Verify an image
+
+A release's images are signed by its tag:
+
+```sh
+cosign verify ghcr.io/ns-consult/flyerbase/flyerbase-data:v0.1.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/ns-consult/flyerbase/.github/workflows/release.yml@refs/tags/v0.1.0
+```
+
+The same identity signs the chart (`ghcr.io/ns-consult/charts/flyerbase-env:0.1.0`) and
+the checksums of the files, which `cosign verify-blob --bundle SHA256SUMS.sigstore.json
+SHA256SUMS` checks. What follows is for the images that `main` builds.
 
 Install [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
 v3 and pick an image by digest, for example from

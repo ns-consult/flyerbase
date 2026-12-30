@@ -5,12 +5,15 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"math"
 	"strconv"
 	"strings"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -315,6 +318,7 @@ func cursor(c *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery, db stri
 func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb.Document) error) (readAt uint64, err error) {
 	sent, skipped := 0, 0
 	q := p.q
+	q.Whole = &fbWhole{Limit: p.limit, Offset: p.offset}
 	for {
 		want := 1000
 		if p.limit > 0 && p.limit+p.offset-sent-skipped < want {
@@ -324,6 +328,12 @@ func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb
 		res, err := s.fb.query(ctx, q)
 		if err != nil {
 			return 0, err
+		}
+		if len(res.OmittedRules) > 0 && q.StartAfter == "" {
+			// Firestore has no place for this in an answer.
+			slog.WarnContext(ctx, "firestore: a query leaves out what these list rules allow, since they can't be turned into a filter",
+				"collection", q.Collection, "rules", res.OmittedRules)
+			_ = grpc.SetTrailer(ctx, metadata.Pairs("flyerbase-omitted-rules", strings.Join(res.OmittedRules, ","))) // no trailer over REST
 		}
 		if res.ReadAt > readAt {
 			readAt = res.ReadAt

@@ -58,17 +58,12 @@ func run() error {
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	createBucket := flag.Bool("create-bucket", false, "create the physical bucket if it is missing (local development)")
 	ownerFolders := flag.String("owner-folders", "users", "comma-separated top-level folders whose second segment is the owner's uid, e.g. users,flyers")
-	pathList := flag.String("paths", "", "comma-separated paths that name parts of a file's path for the rules, e.g. /tenants/{tenantId}/{rest=**}")
 	listTime := flag.Duration("list-time", 5*time.Second, "how long a listing looks for files that the caller may read before it ends its page early (0 is no limit)")
 	corsList := flag.String("cors-origins", "", cors.Usage)
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
-	}
-	paths, err := storage.ParsePaths(*pathList)
-	if err != nil {
-		return fmt.Errorf("-paths: %w", err)
 	}
 	corsOrigins, err := cors.Parse(*corsList)
 	if err != nil {
@@ -132,7 +127,6 @@ func run() error {
 		Project: *project, Env: *env, MaxSize: *maxSize,
 		Source:       fmt.Sprintf("//flyerbase/projects/%s/envs/%s/storage", *project, *env),
 		OwnerFolders: strings.Split(*ownerFolders, ","),
-		Paths:        paths,
 		ListTime:     *listTime,
 		PageKey:      []byte(secret), // what all instances have
 	}

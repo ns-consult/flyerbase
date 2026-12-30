@@ -363,7 +363,7 @@ func (a *API) readable(ctx context.Context, p caller.Principal, bucket, name str
 	if err != nil {
 		return nil, fmt.Errorf("stat: %w", err)
 	}
-	if _, err := a.authorizeRead(ctx, p, bucket, true, name, size, ctype); errors.Is(err, ErrDenied) {
+	if _, err := a.authorizeRead(ctx, p, true, name, size, ctype); errors.Is(err, ErrDenied) {
 		return nil, nil
 	} else if err != nil {
 		return nil, fmt.Errorf("rules: %w", err)

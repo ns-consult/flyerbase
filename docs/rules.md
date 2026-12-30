@@ -492,8 +492,18 @@ reason instead:
 
 Entities named in the context are loaded for a plan, as they are for a decision.
 
-The Data API leaves out a `permit` it cannot translate (that only narrows the
-results) and lists it in the reply's `omittedRules`. A `forbid` it cannot
+A `permit` of which only one side of an `||` cannot be a filter comes back with
+the filter for the other side, and `narrowed` says what is missing.
+
+The request's `context` may name entities, such as a document that a rule looks up.
+They are loaded, as for one decision. A value of the context that follows from the
+document is unknown for a plan: the request lists it under `unknown`, with the field
+that it is the encoding of or why it can't be known, so that a rule which reads it
+isn't decided as if it were missing. The Data API does so for
+[imported rulesets](rules-firestore.md).
+
+The Data API leaves out a `permit`, or a side of one, that it cannot translate (that
+only narrows the results) and lists it in the reply's `omittedRules`. A `forbid` it cannot
 translate rejects the query, since leaving it out would widen the results. See
 [Queries](data-api.md#queries).
 

@@ -854,6 +854,33 @@ type QueryRequest struct {
 	Consistency string `json:"consistency,omitempty"`
 	// MinPositions is an earlier result's Positions, to read at least that.
 	MinPositions []uint64 `json:"minPositions,omitempty"`
+	// Whole is the query that this one reads a page of, if it isn't one by
+	// itself. The rules see its limit and offset.
+	Whole *WholeQuery `json:"whole,omitempty"`
+}
+
+// WholeQuery is a query that is read in pages.
+type WholeQuery struct {
+	Limit  int `json:"limit,omitempty"`  // 0: every match
+	Offset int `json:"offset,omitempty"` // how many matches the reader skips
+}
+
+// asked is what the rules see of the query that r reads, whose page is limit long.
+func (r QueryRequest) asked(limit int) (ruleQuery, error) {
+	w := r.Whole
+	if w == nil {
+		if r.Cap > 0 && r.Limit == 0 {
+			limit = 0
+		}
+		return ruleQuery{limit: limit}, nil
+	}
+	switch {
+	case w.Limit < 0 || w.Offset < 0:
+		return ruleQuery{}, fmt.Errorf("%w: whole.limit and whole.offset can't be negative", ErrBadInput)
+	case w.Limit > 0 && limit > w.Limit+w.Offset:
+		return ruleQuery{}, fmt.Errorf("%w: the page's limit, %d, is more than the whole query reads", ErrBadInput, limit)
+	}
+	return ruleQuery{limit: w.Limit, offset: w.Offset}, nil
 }
 
 // QueryResult is one page of results.
@@ -912,10 +939,12 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	// Rules see the page size as context.limit, like request.query.limit.
 	// A query for every match (Cap without a limit) has none, as in
 	// Firestore.
-	limit, rctx := q.Limit, map[string]any{"limit": q.Limit}
-	if r.Cap > 0 && r.Limit == 0 {
-		limit, rctx = 0, nil
+	asked, err := r.asked(q.Limit)
+	if err != nil {
+		return QueryResult{}, err
 	}
+	rctx := map[string]any{}
+	asked.into(rctx)
 	var rf rulesFilter
 	pl, filtered := a.Rules.(Planner)
 	if filtered {
@@ -924,9 +953,9 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 			planCtx = withEachChecked(ctx)
 		}
 		if q.IsGroup() {
-			rf, err = a.planGroupFilter(planCtx, pl, p, q.CollectionGroup, limit)
+			rf, err = a.planGroupFilter(planCtx, pl, p, q.CollectionGroup, asked)
 		} else {
-			rf, err = a.planFilter(planCtx, pl, p, q.Collection, limit)
+			rf, err = a.planCollection(planCtx, pl, p, q.Collection, asked)
 		}
 		if err != nil {
 			return QueryResult{}, err
@@ -1018,7 +1047,7 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 	if _, err := query.CompileAggregate(r.Query, r.Aggregations, "documents", nil); err != nil {
 		return AggregateResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	limit := r.Limit
+	asked := ruleQuery{limit: r.Limit}
 	q := r.Query
 	q.Limit = 1 // validated above; the page limit does not apply
 	if q, err = q.Normalize(); err != nil {
@@ -1038,14 +1067,14 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 	}
 	var rf rulesFilter
 	if q.IsGroup() {
-		rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, limit)
+		rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, asked)
 	} else {
-		rf, err = a.planFilter(ctx, pl, p, q.Collection, limit)
+		rf, err = a.planCollection(ctx, pl, p, q.Collection, asked)
 	}
 	if err != nil {
 		return AggregateResult{}, err
 	}
-	q.Limit = limit
+	q.Limit = r.Limit
 	res, err := a.queryStore().Aggregate(ctx, q, r.Aggregations, rf.pred)
 	if err != nil {
 		return AggregateResult{}, err

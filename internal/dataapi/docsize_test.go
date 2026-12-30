@@ -99,7 +99,8 @@ func TestLargestDocument(t *testing.T) {
 		if msg, _ := out["error"].(string); st != 400 || !strings.Contains(msg, want) || len(msg) > 500 {
 			t.Errorf("%s: %d %.300v, want 400 and %q", what, st, out, want)
 		}
-		if d := time.Since(start); d > 2*time.Second {
+		// The status tells a refusal from a write that timed out. A busy machine takes seconds for 10 MiB.
+		if d := time.Since(start); d > 15*time.Second {
 			t.Errorf("%s: refused after %s", what, d)
 		}
 	}

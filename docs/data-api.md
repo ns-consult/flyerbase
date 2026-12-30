@@ -81,7 +81,8 @@ projection has U+FFFD in its place.
 | What | Limit |
 |---|---|
 | A document | 1 MiB (1,048,576 bytes), [counted as Firestore does](https://firebase.google.com/docs/firestore/storage-size): UTF-8 text without its JSON escapes, 8 bytes for a number |
-| The body of a write | 10 MiB of JSON |
+| The body of a write to one document | 10 MiB of JSON |
+| The body of a batch or transaction | 64 MiB of JSON, with up to 500 writes |
 | The body of a query | 1 MiB of JSON |
 | An event in the commit log | the NATS server's `max_payload`: 8 MiB in the values that come with Flyerbase |
 
@@ -255,7 +256,10 @@ before this are rebuilt in the background on startup.
 caller does not restate the rules. The Data API asks the rules engine's plan
 endpoint ([rules](rules.md#plans-rules-as-query-filters)) which documents of the
 collection the caller may `list`, with the page size in `context.limit`
-(Firebase's `request.query.limit`), and adds the answer to the SQL:
+(Firebase's `request.query.limit`), and adds the answer to the SQL. A client that
+reads a larger query in pages says so with `"whole": {"limit": 5000, "offset": 0}`: the
+rules then see that limit, or none if it is left out, and the offset. A page can't be
+longer than the whole.
 
 ```text
 client filters AND (permit1 OR permit2 ...) AND NOT (forbid1 OR forbid2 ...)
