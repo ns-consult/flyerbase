@@ -1,0 +1,245 @@
+{
+ "problem": "roadmap",
+ "title": "The roadmap",
+ "changes": [],
+ "last": {
+  "commit": "e8dd6f1",
+  "at": "2026-12-30T15:13:00Z",
+  "tasks": [
+   "keep-wrong-answers-out-of-a-cdn",
+   "see-how-far-one-change-got",
+   "use-files-with-the-emulator",
+   "server-timestamps-against-the-rules-time",
+   "queries-on-a-collection-wherever-it-is",
+   "whole-lists-and-maps-compared",
+   "what-is-inside-a-map",
+   "a-choice-between-two-values",
+   "somebodys-role,-looked-up",
+   "the-document-that-a-claim-names",
+   "a-default-for-a-missing-value",
+   "empty-lists",
+   "firebase-functions-run-when-a-file-changes",
+   "named-parts-of-a-path-in-rules",
+   "details-and-bytes-with-firebases-web-sdk",
+   "storage-rules-imported-for-paths",
+   "storage-rules-on-callers,-names-and-time",
+   "check-that-a-function-posts-only-once",
+   "people-from-a-firebase-tenant"
+  ],
+  "changes": [
+   {
+    "task": "keep-wrong-answers-out-of-a-cdn",
+    "title": "Keep wrong answers out of a CDN",
+    "says": "A site's wrong answers no longer outlive the mistake.",
+    "readings": [
+     {
+      "agent": "a",
+      "says": "",
+      "objects": false
+     }
+    ],
+    "demo": {
+     "watch": "A site's wrong answers no longer outlive the mistake.",
+     "before": {
+      "result": "fail"
+     },
+     "after": {
+      "result": "pass"
+     },
+     "story": {
+      "problem": [
+       "You ship a release. An open page still asks for the old script.",
+       "It's gone, and caches are told to remember that for a year."
+      ],
+      "before": [
+       {
+        "line": "GET /assets/old.1a2b.js  -> 404  Cache-Control: \"public, max-age=31536000, immutable\"",
+        "mark": "max-age=31536000",
+        "look": "“Not found”, to be kept for a year. Even a rollback doesn't bring the script back."
+       }
+      ],
+      "after": [
+       {
+        "line": "GET /assets/old.1a2b.js  -> 404  Cache-Control: \"no-cache\"",
+        "mark": "no-cache",
+        "look": "Caches have to ask again, so a rollback helps at once."
+       },
+       {
+        "line": "GET /assets/app.3f2a.js  -> 200  Cache-Control: \"public, max-age=31536000, immutable\"",
+        "mark": "-> 200",
+        "look": "A script that is there is still kept for a year."
+       }
+      ]
+     }
+    }
+   },
+   {
+    "task": "see-how-far-one-change-got",
+    "title": "See how far one change got",
+    "says": "Ask about one order, and see which function has it.",
+    "readings": [
+     {
+      "agent": "a",
+      "says": "",
+      "objects": false
+     }
+    ],
+    "demo": {
+     "watch": "Ask about one order, and see which function has it.",
+     "before": {
+      "result": "fail"
+     },
+     "after": {
+      "result": "pass"
+     },
+     "story": {
+      "problem": [
+       "An order was paid.",
+       "The mail never came. Who dropped it?"
+      ],
+      "before": [
+       {
+        "line": "usage: flyerbase functions <command>",
+        "mark": "usage:",
+        "look": "No command could tell you. You compared numbers by hand."
+       }
+      ],
+      "after": [
+       {
+        "line": "$ flyerbase functions reached orders/o1"
+       },
+       {
+        "line": "orders/o1  version 1  updated  2027-01-03T08:00:00Z"
+       },
+       {
+        "line": "fn-mail   waiting",
+        "mark": "waiting",
+        "look": "The mail is still waiting. That's where to look."
+       },
+       {
+        "line": "fn-stock  finished",
+        "mark": "finished",
+        "look": "The stock was updated."
+       }
+      ]
+     }
+    }
+   },
+   {
+    "task": "use-files-with-the-emulator",
+    "title": "Use files with the emulator",
+    "says": "Try uploads, and your rules for them, before you deploy.",
+    "readings": [
+     {
+      "agent": "a",
+      "says": "",
+      "objects": false
+     }
+    ],
+    "demo": {
+     "watch": "Try uploads, and your rules for them, before you deploy.",
+     "before": {
+      "result": "fail"
+     },
+     "after": {
+      "result": "pass"
+     },
+     "story": {
+      "problem": [
+       "You want to try an upload on your own laptop.",
+       "The emulator had no files."
+      ],
+      "before": [
+       {
+        "line": "PUT users/ada/cat.png as ada      -> 404",
+        "mark": "-> 404",
+        "look": "Ada's picture has nowhere to go."
+       }
+      ],
+      "after": [
+       {
+        "line": "PUT users/ada/cat.png as ada      -> 201, 5 bytes of image/png",
+        "mark": "-> 201",
+        "look": "The picture is stored, with nothing else running."
+       },
+       {
+        "line": "its signed address without a token -> 200, a cat",
+        "mark": "-> 200",
+        "look": "Its signed address opens it."
+       },
+       {
+        "line": "its signed address for bob        -> 403",
+        "mark": "-> 403",
+        "look": "Bob can't get such an address."
+       }
+      ]
+     }
+    }
+   },
+   {
+    "task": "server-timestamps-against-the-rules-time",
+    "title": "Server timestamps against the rules' time"
+   },
+   {
+    "task": "queries-on-a-collection-wherever-it-is",
+    "title": "Queries on a collection wherever it is"
+   },
+   {
+    "task": "whole-lists-and-maps-compared",
+    "title": "Whole lists and maps compared"
+   },
+   {
+    "task": "what-is-inside-a-map",
+    "title": "What is inside a map"
+   },
+   {
+    "task": "a-choice-between-two-values",
+    "title": "A choice between two values"
+   },
+   {
+    "task": "somebodys-role,-looked-up",
+    "title": "Somebody's role, looked up"
+   },
+   {
+    "task": "the-document-that-a-claim-names",
+    "title": "The document that a claim names"
+   },
+   {
+    "task": "a-default-for-a-missing-value",
+    "title": "A default for a missing value"
+   },
+   {
+    "task": "empty-lists",
+    "title": "Empty lists"
+   },
+   {
+    "task": "firebase-functions-run-when-a-file-changes",
+    "title": "Firebase functions run when a file changes"
+   },
+   {
+    "task": "named-parts-of-a-path-in-rules",
+    "title": "Named parts of a path in rules"
+   },
+   {
+    "task": "details-and-bytes-with-firebases-web-sdk",
+    "title": "Details and bytes with Firebase's web SDK"
+   },
+   {
+    "task": "storage-rules-imported-for-paths",
+    "title": "Storage rules imported for paths"
+   },
+   {
+    "task": "storage-rules-on-callers,-names-and-time",
+    "title": "Storage rules on callers, names and time"
+   },
+   {
+    "task": "check-that-a-function-posts-only-once",
+    "title": "Check that a function posts only once"
+   },
+   {
+    "task": "people-from-a-firebase-tenant",
+    "title": "People from a Firebase tenant"
+   }
+  ]
+ }
+}

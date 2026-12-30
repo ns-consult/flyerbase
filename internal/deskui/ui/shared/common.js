@@ -148,7 +148,9 @@ async function problemList() {
   if (idea) idea.hidden = !tools.has("desk_ideas");
   const ps = (await call("desk_problems", {})).problems || [];
   const want = new URLSearchParams(location.search).get("problem");
-  return { problems: ps, problem: (ps.find((p) => p.id === want) || ps[0] || {}).id || want || "" };
+  const pick = (ps.find((p) => p.id === want) || ps[0] || {}).id || want || "", mine = document.getElementById("tomine");
+  if (mine && pick) mine.href = "../mine/?problem=" + encodeURIComponent(pick);
+  return { problems: ps, problem: pick };
 }
 
 // rounds counts attacked versions of a task's tests.

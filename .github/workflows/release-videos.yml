@@ -1,0 +1,88 @@
+name: release videos
+
+# Records a video of each change that the newest release of the roadmap brought, and one of
+# all of them, from what the locked demo tests printed (docs/problems.md#the-videos-of-a-release).
+# They are kept with the run. It looks once an hour whether there is a release that has none:
+# the job that releases pushes with a token whose pushes start no workflow.
+
+on:
+  schedule:
+    - cron: "37 * * * *"
+  workflow_dispatch:
+  # A change to the above is tried here first, on an example.
+  pull_request:
+    paths:
+      - hack/release-videos/**
+      - .github/workflows/release-videos.yml
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-videos-${{ github.event_name == 'pull_request' && github.head_ref || 'main' }}
+
+jobs:
+  record:
+    if: github.repository == 'ns-consult/flyerbase'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # to see whether a release has its videos already
+    env:
+      DESK: https://console.flyer-base.com/desk
+      ANSWER: ${{ github.workspace }}/answer.json
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: node --test hack/release-videos/film.test.js
+      - name: See what there is to record
+        id: what
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            cp hack/release-videos/testdata/release.json "$ANSWER"
+            echo name=release-videos-example >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          # As a guest, like anybody who looks at the board.
+          curl -sS --fail --max-time 60 --retry 3 "$DESK/mcp" \
+            -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"desk_changes","arguments":{"problem":"roadmap","released":true}}}' |
+            jq -e 'if .result.isError then error(.result.content[0].text) else .result.structuredContent // (.result.content[0].text | fromjson) end' > "$ANSWER"
+          stories=$(jq '[.last.changes[]? | select(.demo.story)] | length' "$ANSWER")
+          name=release-videos-$(jq -r '.last.commit // "none" | .[:12]' "$ANSWER")
+          if [ "$stories" = 0 ]; then
+            echo "No change of the newest release brings a story."
+          elif [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name" -q .total_count)" != 0 ]; then
+            echo "$name is there already."
+          else
+            echo "name=$name" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v7
+        if: steps.what.outputs.name
+        with:
+          node-version: 22
+      # The version that the other browser tests use.
+      - name: Get a browser, ffmpeg and the letters
+        if: steps.what.outputs.name
+        timeout-minutes: 10
+        run: |
+          npm ci --prefix test/firebase-sdks
+          (cd test/firebase-sdks && npx playwright install --with-deps chromium)
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-inter fonts-jetbrains-mono
+      - name: Record
+        if: steps.what.outputs.name
+        run: NODE_PATH=test/firebase-sdks/node_modules node hack/release-videos/render.js "$ANSWER" videos
+      - uses: actions/upload-artifact@v7
+        if: steps.what.outputs.name
+        with:
+          name: ${{ steps.what.outputs.name }}
+          path: videos/*.mp4
+          if-no-files-found: error
+          retention-days: 90

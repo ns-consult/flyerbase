@@ -55,6 +55,12 @@ spec:
             {{- with .Values.storage.ownerFolders }}
             - -owner-folders={{ join "," . }}
             {{- end }}
+            {{- with .Values.storage.paths }}
+            - {{ printf "-paths=%s" (join "," .) | quote }}
+            {{- end }}
+            {{- with .Values.corsOrigins }}
+            - -cors-origins={{ join "," . }}
+            {{- end }}
             {{- if .Values.storage.createBucket }}
             - -create-bucket
             {{- end }}

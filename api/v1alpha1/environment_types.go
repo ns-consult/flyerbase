@@ -108,6 +108,14 @@ type EnvironmentStatus struct {
 	// chart's nats.replicas.
 	// +optional
 	NATSReplicas int64 `json:"natsReplicas,omitempty"`
+	// PostgresSecret holds the connection to the environment's database on the
+	// cluster's shared Postgres server: the chart's postgres.existingSecret,
+	// with postgres.create off. Empty means that the chart runs its own.
+	// +optional
+	PostgresSecret string `json:"postgresSecret,omitempty"`
+	// PostgresCASecret is the chart's postgres.tls.caSecret for that server.
+	// +optional
+	PostgresCASecret string `json:"postgresCASecret,omitempty"`
 	// +listType=map
 	// +listMapKey=type
 	// +optional

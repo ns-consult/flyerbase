@@ -27,6 +27,11 @@ var docTypes = map[v1alpha1.DocumentOp]string{
 	"erased":  event.DocumentErased,
 }
 
+var objectTypes = map[v1alpha1.ObjectOp]string{
+	"finalized": event.ObjectFinalized,
+	"deleted":   event.ObjectDeleted,
+}
+
 // Compile turns a trigger of Function name into the stream, subject filter
 // and event types the dispatcher consumes.
 func Compile(project, env, name string, t *v1alpha1.FunctionTrigger) (*v1alpha1.CompiledTrigger, error) {
@@ -123,11 +128,20 @@ func Compile(project, env, name string, t *v1alpha1.FunctionTrigger) (*v1alpha1.
 				filter += "." + subject.Escape(seg)
 			}
 		}
-		return &v1alpha1.CompiledTrigger{
-			Stream: subject.EnvStream(project, env, "STORAGE"),
-			Filter: filter + ".>",
-			Types:  []string{event.ObjectFinalized},
-		}, nil
+		ct := &v1alpha1.CompiledTrigger{Stream: subject.EnvStream(project, env, "STORAGE"), Filter: filter + ".>"}
+		for _, op := range t.Storage.On {
+			typ, ok := objectTypes[op]
+			if !ok {
+				return nil, fmt.Errorf("unknown storage event %q: use finalized or deleted", op)
+			}
+			ct.Types = append(ct.Types, typ)
+		}
+		if ct.Types == nil {
+			// Not everything, as for documents: functions from before there was a
+			// choice expect uploads.
+			ct.Types = []string{event.ObjectFinalized}
+		}
+		return ct, nil
 	}
 }
 

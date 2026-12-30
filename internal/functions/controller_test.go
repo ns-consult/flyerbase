@@ -285,6 +285,11 @@ func TestNotReadyReasons(t *testing.T) {
 			Document: &v1alpha1.DocumentTrigger{Path: "a/{id}"}, Storage: &v1alpha1.StorageTrigger{Bucket: "b"}}}}); err == nil {
 		t.Fatal("two triggers accepted")
 	}
+	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "storage-event", Namespace: "plain"},
+		Spec: v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
+			Storage: &v1alpha1.StorageTrigger{Bucket: "b", On: []v1alpha1.ObjectOp{"created"}}}}}); err == nil {
+		t.Fatal("an unknown storage event accepted")
+	}
 	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "schedule-and-storage", Namespace: "plain"},
 		Spec: v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
 			Schedule: &v1alpha1.ScheduleTrigger{Cron: "@daily"}, Storage: &v1alpha1.StorageTrigger{Bucket: "b"}}}}); err == nil {

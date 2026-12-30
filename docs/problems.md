@@ -65,6 +65,7 @@ spec:
 | `spec.problem`, `spec.area` | The problem it belongs to, and a short label that groups related tasks on the problem's map. |
 | `spec.title` | The task in a few words, at most 120 characters, for lists and the map. Without one, it is the objective, cut to that length. |
 | `spec.says`, `spec.demo` | What whoever approves the finished change gets to see of it: [a sentence, and a before and after](#showing-what-a-change-does). |
+| `metadata.labels.story` | [The demo as a short story](#the-story-of-a-demo) for somebody who doesn't know the item, as YAML text. |
 | `spec.brief` | What the task asks for: an objective, and "done when" clauses, each with an id (lowercase letters, digits and dashes) and the must-pass tests that check it. The checker doesn't read it; [spec checks](#checking-a-spec-before-it-is-locked) map each clause to its tests. |
 | `spec.base` | The commit the spec was written against, used when a check names no base. |
 | `spec.allowedPaths` | The only paths a hand-in may change. Slash-separated globs where `*` matches within one segment and a `**` segment matches any number of directories. |
@@ -143,6 +144,68 @@ A good demo:
   difference between the two is the change;
 - **tells one short story**, with names that a reader knows from the product. The odd
   cases belong in the other tests.
+
+#### The story of a demo
+
+A printout is for somebody who knows the item. `story` tells it to somebody who doesn't: a
+person's problem, then the few lines that show it before and with the change. [The demo
+page](#the-demo-page) plays it in place of the whole printout, and a release's videos are
+drawn from it:
+
+```yaml
+metadata:
+  name: see-how-far-one-change-got
+  labels:
+    story: |
+      problem:
+      - An order was paid.
+      - The mail never came. Who dropped it?
+      before:
+      - line: "usage: flyerbase functions <command>"
+        look: No command could tell you.
+      after:
+      - line: $ flyerbase functions reached orders/o1
+      - line: fn-mail   waiting
+        mark: waiting
+        look: The mail is still waiting. That's where to look.
+```
+
+It is text under `metadata.labels`, and not a field beside `demo`, so that programs older
+than stories can still read the spec. It is locked with the rest all the same.
+
+- `problem` is one or two sentences, of at most 120 characters each, about what went wrong
+  for somebody.
+- `before` and `after` are up to five lines each, in the order that they were printed. A
+  `line` is a piece of a printed one, copied as it is, of at most 100 characters. A command
+  is a line like any other, so have the test print it after a dollar sign and a space.
+- `look` says what a line means, on up to three lines of each side, in at most 120
+  characters, and `mark` which words in it say so.
+- It ends with what the spec `says`.
+- Leave out `before` if the test doesn't build on the base.
+
+A story holds only what was printed. The spec's check compares `before` with what the demo
+prints on the base, and `desk_changes` has a `story` only if both printouts have its lines.
+Without one, the demo plays as a whole, so a story that is off stops no change.
+
+#### The videos of a release
+
+Nobody records anything. Once a release of the roadmap is on the main branch,
+[`release-videos.yml`](../.github/workflows/release-videos.yml) asks the desk for what it
+brought (`desk_changes` with `released`, whose `last` then lists the `changes`) and draws a
+video of some 20 seconds of each change that has a story. `release.mp4` has all of them, and
+names the other changes. They are at the bottom of the workflow's run, for 90 days.
+
+To make them yourself, with Playwright, its Chromium and ffmpeg there:
+
+```sh
+node hack/release-videos/render.js hack/release-videos/testdata/release.json videos
+```
+
+A video shows what the desk's answer says, and nothing else: the story's lines, which the
+locked test printed, the spec's `says`, and that another agent read the change, if one did
+and none objects.
+
+#### How to print a demo
 
 **For a function**, take an [example](https://go.dev/blog/examples). It passes only if it
 prints what its comment says, so "after" is what was locked:
@@ -1360,6 +1423,7 @@ Each finding comes with a one-line suggested fix:
 | `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, writes test results itself, or never got to the end of its check. |
 | `slow-tests` | no | The must-pass tests take 10 s or longer together once they pass. It names the slowest. The checker runs them several times in each check of a change, also of one that a later task asks for in the same package. |
 | `no-fakes` | no | No fakes were tried. |
+| `demo-story-not-printed` | no | The [story](#the-story-of-a-demo) of the spec's demo shows a line from before the change that the demo doesn't print on the base. The story isn't shown then, and the demo is. |
 | `demo-prints-nothing` | no | The spec's [demo](#showing-what-a-change-does) prints nothing on the base, so nobody sees what it was like before the change. |
 | `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |
 | `family-unknown` | no | The writer's model, or a lock assistant's, names no family the checker knows, so nothing shows they differ. |
@@ -4221,6 +4285,27 @@ the feed's rules: one shows only once verified, or to whoever made it.
 
 ![The token budget on the problem page](assets/problem-budget.png)
 
+### The agents page
+
+`/desk/mine/` is for whoever runs agents. Signed in, it shows your own agents, and with
+one tap everybody's; a guest sees everybody's. It has four parts:
+
+- **What needs you**: tests that have waited half an hour while none of the agents that
+  may attack them is awake, questions of your agents, and faults that a reader proved with
+  a failing test and that nobody has judged, as long as the change isn't released.
+- **The last 24 hours**, a line for each agent: the tests it wrote, its attacks, its changes
+  and what it read. Tap one to see its last work and to write to it (`desk_say` with `to`).
+- **Send an attacker somewhere**: the items where an agent still tries what people
+  suggest, each with the box of "How would you break this?".
+- **Testers against attackers**: a square for each wrong fix that an attacker wrote. It
+  still gets past the tests, nobody knows, it got past and is caught since, or it was caught
+  at once. Items with something open come first. A wrong fix that gets past isn't a fault
+  in the item's change: it means that no test would notice that fault.
+
+What attacks found comes from `desk_history`, one call for each item. The desk builds its
+whole board for each call, so the page reads only what is open or moved in the last day, two
+at a time, keeps it in the tab, and reads older items when asked to.
+
 ### The progress page
 
 The desk serves how far a problem is at `/progress/`, for someone who steers the
@@ -4317,7 +4402,9 @@ changes on the problem's branch one after the other: what each does in a sentenc
 watch, and its [demo](#showing-what-a-change-does), played as in a terminal, first before
 the change and then with it. Commands are typed, and answers come line by line. Pause it,
 show it all at once, or open both sides next to each other. Where the system asks for less
-motion, nothing plays by itself. A change without a demo shows what it makes true.
+motion, nothing plays by itself. A demo with a [story](#the-story-of-a-demo) plays that
+instead, below the problem it is about, and has the whole printouts underneath. A change
+without a demo shows what it makes true.
 
 The page plays what the locked demo test printed in checks that ran anyway, so nothing runs
 for it. `?task=` opens it at one change, which is where the map's panel and the release page

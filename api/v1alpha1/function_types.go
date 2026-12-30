@@ -316,7 +316,8 @@ type DocumentTrigger struct {
 // +kubebuilder:validation:Enum=created;updated;deleted;erased
 type DocumentOp string
 
-// StorageTrigger fires when an object under Prefix is finalized.
+// StorageTrigger fires when an object under Prefix is uploaded, or on what
+// events names.
 type StorageTrigger struct {
 	// +kubebuilder:validation:MinLength=1
 	Bucket string `json:"bucket"`
@@ -324,7 +325,16 @@ type StorageTrigger struct {
 	// the whole bucket.
 	// +optional
 	Prefix string `json:"prefix,omitempty"`
+	// On lists what to deliver; empty means finalized, an upload that is
+	// complete. A rename is a deleted of the old name and a finalized of the
+	// new one. The field is "events" in YAML, as for documents.
+	// +optional
+	On []ObjectOp `json:"events,omitempty"`
 }
+
+// ObjectOp is what happens to an object.
+// +kubebuilder:validation:Enum=finalized;deleted
+type ObjectOp string
 
 // Delivery tunes the dispatcher for this function.
 type Delivery struct {

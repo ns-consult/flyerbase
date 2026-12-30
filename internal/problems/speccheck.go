@@ -57,6 +57,7 @@ const (
 	FindUnmappedTest   = "unmapped-test"
 	FindFamilyUnknown  = "family-unknown"
 	FindDemoSilent     = "demo-prints-nothing"
+	FindStoryOff       = "demo-story-not-printed"
 	FindAssistantFlag  = "assistant-flag"
 	FindChangesTests   = "changes-tests"
 	FindSlowTests      = "slow-tests"
@@ -458,6 +459,9 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, []PackageTe
 		findings = append(findings, Finding{Kind: FindDemoSilent, Subject: s.Demo.Package + " " + s.Demo.Test,
 			Detail: fmt.Sprintf("The demo, %s %s, prints nothing on the base. So whoever approves the change can't see what it was like before.", s.Demo.Package, s.Demo.Test),
 			Fix:    "Have it print what there is before the first check that fails there."})
+	}
+	if f := in.Spec.offBase(card.Demo); f != nil {
+		findings = append(findings, *f)
 	}
 	others, err := b.besides(marked, madeToFail)
 	if err != nil {
