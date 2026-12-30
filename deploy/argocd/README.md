@@ -17,6 +17,8 @@ Application at this folder; Argo CD then syncs every Application here.
 | `rollouts` | [`deploy/rollouts`](../rollouts) | The rollouts service: release pointers, canaries and rollbacks ([ADR-0011](../../docs/adr/0011-rollout-engine.md)) |
 | `functions` | [`deploy/functions`](../functions) | The Function CRD and controller ([docs](../../docs/functions.md)) |
 | `demo` | [`deploy/demo`](../demo) | The hosted flyer triage demo at demo.flyer-base.com: a `flyerbase-env` release plus the demo's functions and host |
+| `hosted` | [`deploy/hosted`](../hosted) | The hosted Flyerbase: the Environment controller, one Postgres server and the wildcard address of people's apps |
+| `nats-apps` | NATS Helm chart | The event logs of those apps, an account for each ([ADR-0022](../../docs/adr/0022-shared-cluster-isolation.md)) |
 | `envs` (ApplicationSet) | [`deploy/envs`](../envs) | One `flyerbase-env` release per folder, in `fb-{project}-{env}` |
 | `website` | [`deploy/website`](../website) | The project website as a Knative Service, mapped to flyer-base.com |
 | `alertmanager`, `kube-state-metrics` (in [`alerting/`](alerting), not switched on) | [`deploy/observability`](../observability) | Alerts to a webhook or Slack, and alerts about pods that crash. Move the file up to turn them on ([sending alerts](../../docs/observability.md#sending-alerts)) |
@@ -24,7 +26,7 @@ Application at this folder; Argo CD then syncs every Application here.
 
 Sync waves order them: cert-manager, NATS and CloudNativePG (0), Knative, Prometheus, the Barman Cloud plugin,
 the image policy and Agent Sandbox (1),
-identity, rollouts, functions and the website (2), the demo and the envs (3).
+identity, rollouts, functions and the website (2), the demo, the hosted apps and the envs (3).
 
 Versions match `deploy/dev/versions.env`, so the local cluster and GKE run the same
 Knative and cert-manager.
