@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -37,6 +38,9 @@ const projectsUsage = `usage: flyerbase projects <command> [flags]
   list              list the environments and whether they are ready
   delete <project>  delete a project, or with -env one environment, and all
                     its data
+  export <project>  write an environment that has a spec.app to one file: its
+                    data, accounts, rules and page
+  import <file>     start the environment of such a file on this cluster
 
 The cluster needs the Environment controller (docs/projects.md). create also
 needs helm.
@@ -57,6 +61,10 @@ create:
   -f FILE, -set K=V   chart values over the minimal profile, as in helm;
                       both may repeat
   -no-install         make the environment only, for Argo CD to fill
+export, import:
+  -o FILE             export: where to (default {project}-{env}.tar)
+  -nats-namespace NS  where NATS runs (default nats)
+  -nats URL           reach NATS there rather than through a port-forward
 delete:
   -confirm NAME       the project, or {project}-{env} with -env. There is no
                       undo`
@@ -85,6 +93,9 @@ func projectsCmd(args []string, stdout io.Writer) error {
 	confirm := fl.String("confirm", "", "")
 	rules := fl.String("rules", "", "")
 	noInstall := fl.Bool("no-install", false, "")
+	output := fl.String("o", "", "")
+	natsNamespace := fl.String("nats-namespace", "nats", "")
+	natsURL := fl.String("nats", "", "")
 	var o createOptions
 	fl.Var(&o.files, "f", "")
 	fl.Var(&o.sets, "set", "")
@@ -153,6 +164,17 @@ func projectsCmd(args []string, stdout io.Writer) error {
 		return p.create(ctx, o)
 	case "list":
 		return p.list(ctx)
+	case "export", "import":
+		if *natsURL == "" {
+			if *natsURL, err = forwardNATS(ctx, cfg, c, *natsNamespace); err != nil {
+				return err
+			}
+		}
+		m := &environments.Mover{Client: c, NATSURL: *natsURL, Say: func(format string, args ...any) { _, _ = fmt.Fprintf(stdout, format+"\n", args...) }}
+		if pos[0] == "import" {
+			return p.importFile(ctx, m, pos[1])
+		}
+		return p.export(ctx, m, pos[1], cmp.Or(*env, "dev"), *output)
 	case "delete":
 		return p.delete(ctx, pos[1], *env, *confirm)
 	}

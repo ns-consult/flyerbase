@@ -1,0 +1,32 @@
+# The hosted Flyerbase (deploy/hosted): the Environment controller, its Postgres
+# server and the way in to the apps. Without a finalizer: deleting this
+# Application must not delete people's apps.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hosted
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:ns-consult/flyerbase.git
+    targetRevision: main
+    path: deploy/hosted
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: flyerbase-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m

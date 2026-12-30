@@ -236,7 +236,7 @@ func waitReason(t *testing.T, c client.Client, name, reason string) *v1alpha1.En
 	return nil
 }
 
-func jetstream(t *testing.T, c client.Client, url, ns string) nats.JetStreamContext {
+func jetStream(t *testing.T, c client.Client, url, ns string) nats.JetStreamContext {
 	t.Helper()
 	var s corev1.Secret
 	if err := c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: SeedSecret}, &s); err != nil {
@@ -278,7 +278,7 @@ func TestEnvironments(t *testing.T) {
 	}
 
 	// The same stream name in both holds only its own env's messages.
-	a, b := jetstream(t, c, url, "fb-shop-dev"), jetstream(t, c, url, "fb-rival-dev")
+	a, b := jetStream(t, c, url, "fb-shop-dev"), jetStream(t, c, url, "fb-rival-dev")
 	for _, js := range []nats.JetStreamContext{a, b} {
 		if _, err := settled(func() (*nats.StreamInfo, error) {
 			return js.AddStream(&nats.StreamConfig{Name: "LOG", Subjects: []string{"fb.>"}})
@@ -369,7 +369,7 @@ func TestEnvironments(t *testing.T) {
 	// The same name again starts empty: the old log was deleted, not hidden.
 	create(t, c, environment("shop", "dev"))
 	waitReason(t, c, "shop-dev", "Ready")
-	if _, err := streamInfo(jetstream(t, c, url, "fb-shop-dev")); !errors.Is(err, nats.ErrStreamNotFound) {
+	if _, err := streamInfo(jetStream(t, c, url, "fb-shop-dev")); !errors.Is(err, nats.ErrStreamNotFound) {
 		t.Errorf("the deleted environment's log in a new one: %v, want not found", err)
 	}
 }
