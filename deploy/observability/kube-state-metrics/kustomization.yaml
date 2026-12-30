@@ -1,0 +1,8 @@
+# What Kubernetes knows about pods, for the alerts about containers that crash, run
+# out of memory or can't start. Not on by default. Prometheus finds it by its label,
+# as it does one that the cluster has already.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - kube-state-metrics.yaml

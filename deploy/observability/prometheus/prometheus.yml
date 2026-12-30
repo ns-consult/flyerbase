@@ -8,6 +8,18 @@ global:
 rule_files:
   - /etc/prometheus/alerts.yml
 
+# The Alertmanager beside it, if there is one (../alertmanager).
+alerting:
+  alertmanagers:
+    - kubernetes_sd_configs:
+        - role: pod
+          namespaces:
+            own_namespace: true
+      relabel_configs:
+        - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+          regex: alertmanager;http
+          action: keep
+
 scrape_configs:
   - job_name: pods
     kubernetes_sd_configs:
@@ -61,3 +73,18 @@ scrape_configs:
         target_label: function
       - source_labels: [__meta_kubernetes_pod_label_serving_knative_dev_revision]
         target_label: revision
+
+  # What Kubernetes knows about each pod, if kube-state-metrics runs
+  # (../kube-state-metrics). Its labels name the pods that it tells of.
+  - job_name: kube-state-metrics
+    honor_labels: true
+    kubernetes_sd_configs:
+      - role: pod
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: kube-state-metrics;http-metrics
+        action: keep
+      # One with the scrape annotation is in the job pods already.
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        regex: "true"
+        action: drop

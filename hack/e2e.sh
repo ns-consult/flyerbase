@@ -27,6 +27,11 @@ kind load docker-image --name "$CLUSTER" $(cat "$OUT/images") >/dev/null
 log "jaeger"
 kubectl apply -f "$ROOT/hack/e2e/jaeger.yaml" >/dev/null
 kubectl apply -k "$ROOT/deploy/observability/prometheus" >/dev/null
+# Alerts go to the push service that hack/e2e/pushsink plays.
+kubectl -n observability create secret generic alert-receiver --from-literal=url=http://pushsink.$NS.svc:8080/alerts \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl apply -k "$ROOT/deploy/observability/alertmanager" >/dev/null
+kubectl apply -k "$ROOT/deploy/observability/kube-state-metrics" >/dev/null
 
 log "function controller"
 kubectl apply --server-side -k "$ROOT/deploy/functions" >/dev/null
@@ -73,6 +78,8 @@ helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS \
 kubectl -n flyerbase-system rollout status deploy/flyerbase-functions --timeout=5m
 kubectl -n observability rollout status deploy/jaeger --timeout=5m
 kubectl -n observability rollout status deploy/prometheus --timeout=5m
+kubectl -n observability rollout status deploy/alertmanager --timeout=5m
+kubectl -n observability rollout status deploy/kube-state-metrics --timeout=5m
 kubectl -n $NS rollout status deploy/pushsink --timeout=5m
 
 log "functions from source"
@@ -493,6 +500,55 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 [ "$CODE" = 404 ] || fail "a function that is closed again still answers $CODE"
+
+log "an alert arrives"
+# A function that rejects its events: the dispatcher gives up on one, Prometheus
+# fires FlyerbaseEventsDeadLettered, and Alertmanager posts it to the webhook.
+kubectl apply -f - >/dev/null <<YAML
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: rejects
+  namespace: $NS
+spec:
+  image: dev.local/publicfn:e2e
+  env:
+    - name: REJECT_EVENTS
+      value: "1"
+  trigger:
+    document:
+      path: events/{id}
+      events: [created]
+YAML
+kubectl -n $NS wait function/rejects --for=condition=Ready --timeout=4m || { kubectl -n $NS get function/rejects -o yaml; fail "the function rejects never became ready"; }
+ALERT=""
+for i in $(seq 1 40); do
+  # The dispatcher may see the trigger a moment later, so more than one event.
+  [ $(( i % 5 )) -ne 1 ] || curl -fsS -o /dev/null -X POST "http://127.0.0.1:18081/v1/documents/events/$ID-reject-$i" \
+    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"Rejected\"}"
+  ALERT=$(curl -fsS http://127.0.0.1:18087/alerts |
+    jq -c --arg ns $NS '[.[].alerts[] | select(.labels.alertname == "FlyerbaseEventsDeadLettered" and .labels.trigger == "fn-rejects" and .labels.namespace == $ns)][0] // empty')
+  [ -n "$ALERT" ] && break
+  sleep 3
+done
+echo "the webhook got: $ALERT"
+[ "$(jq -r '.annotations.runbook_url | split("#")[1]' <<<"${ALERT:-null}")" = events-or-tasks-dont-get-to-their-function ] || {
+  curl -fsS http://127.0.0.1:19090/api/v1/alertmanagers || true
+  curl -fsS http://127.0.0.1:19090/api/v1/alerts | jq -c '.data.alerts[]' || true
+  "$OUT/flyerbase-cli" functions failed -project demo -env dev -nats nats://127.0.0.1:14222 || true
+  kubectl -n observability logs deploy/alertmanager --tail=20 || true
+  fail "no alert arrived about the event that was given up on"
+}
+kubectl -n $NS delete function/rejects --wait=false >/dev/null
+# What Kubernetes knows about pods, and each query of the dashboard on this env.
+[ -n "$(promq "count(kube_pod_container_status_restarts_total{namespace=\"$NS\", container!=\"\"})")" ] || fail "nothing from kube-state-metrics"
+while IFS=$'\t' read -r TITLE QUERY; do
+  if [ -n "$(promq "$QUERY")" ]; then echo "  $TITLE: has data"; else
+    echo "  $TITLE: empty"
+    case $TITLE in *lerts*|*rrors*|*queue|Late*|"Events given up"*) ;; *) fail "the dashboard's panel '$TITLE' is empty: $QUERY" ;; esac
+  fi
+done < <(jq -r --arg ns $NS '.panels[] | [.title, (.targets[0].expr | gsub("\\$__rate_interval"; "15m") | gsub("\\$namespace"; $ns))] | join("\t")' \
+  "$ROOT/deploy/observability/dashboards/flyerbase.json")
 
 log "hibernation"
 # Turn hibernation on with a short idle time: the projection database stops,

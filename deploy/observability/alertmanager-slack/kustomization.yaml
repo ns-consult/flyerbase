@@ -1,0 +1,11 @@
+# The same Alertmanager, with Slack's own messages.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - ../alertmanager
+configMapGenerator:
+  - name: alertmanager
+    behavior: replace
+    files:
+      - alertmanager.yml
