@@ -53,15 +53,8 @@ func (s *server) direct(ctx context.Context, db string, writes []*pb.Write, t *t
 		fbw = append(fbw, fw)
 		kinds[i] = k
 	}
-	var reads []fbRead
-	if t != nil {
-		t.mu.Lock()
-		for p, v := range t.reads {
-			reads = append(reads, fbRead{Path: p, Version: v})
-		}
-		t.mu.Unlock()
-	}
-	res, err := s.fb.commit(ctx, reads, fbw)
+	reads, queries := t.read()
+	res, err := s.fb.commit(ctx, reads, queries, fbw)
 	if status.Code(err) == codes.NotFound && slices.ContainsFunc(writes, isPlainDelete) {
 		// Firestore deletes a missing document without complaint; the
 		// Data API refuses, and nothing was written: work it out in apply.

@@ -166,6 +166,16 @@ document in one commit, a delete with an exists precondition, and array
 transforms with timestamps, bytes or references in them fall back to
 reading the documents and writing them whole with `ifVersion`.
 
+A transaction's commit also says which queries it ran, counts and sums
+included, and where in the log each was read. If a write since has put a
+document into a result, taken one out or changed one in it, the commit is
+`ABORTED` and the SDK runs the function again. So a transaction that found no
+hold on an order can't release it beside one that places a hold. Unlike
+Firestore, nothing is locked: the later commit loses, and a transaction that is
+open for long beside many writes to the same collection may run several times
+([data-api.md](data-api.md#batches-and-transactions)). A read-only transaction
+isn't checked, and each of its reads is of the moment it is made.
+
 Each commit carries an idempotency key. If the Data API's answer is lost
 (a broken connection, or a 504 with `"outcome": "unknown"`), the service
 repeats the identical request with the same key until the answer is

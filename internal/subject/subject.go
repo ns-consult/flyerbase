@@ -54,6 +54,10 @@ func (s Scope) Prefix() string { return s.envPrefix() + ".db." + s.Database + ".
 // Consumers of documents never see them.
 func (s Scope) ReadCheckPrefix() string { return s.envPrefix() + ".db." + s.Database + ".readcheck" }
 
+// Hold is where a writer of the database's commit log asks the others to wait
+// for a moment (commitlog.Log.Hold). No stream keeps these messages.
+func (s Scope) Hold() string { return s.envPrefix() + ".db." + s.Database + ".hold" }
+
 // RestoredMark is the subject of the message that ends a restored commit log
 // (archive.Restore), given the database's or shard's document prefix. It is
 // under that prefix and names no document.
