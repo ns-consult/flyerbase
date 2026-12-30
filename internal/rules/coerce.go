@@ -146,14 +146,38 @@ func fitted(shape resolved.RecordType, attrs map[string]any) map[string]any {
 	for name, v := range attrs {
 		keys = append(keys, name)
 		if attr, ok := shape[types.String(name)]; ok && v != nil {
-			var refs []types.EntityUID
-			if _, err := toValue(attr.Type, v, &refs); err == nil {
+			if v, ok := fittedValue(attr.Type, v); ok {
 				out[name] = v
 			}
 		}
 	}
 	out["__keys__"] = keys
 	return out
+}
+
+// fittedValue is v as fitted keeps it, false if it doesn't fit t. In a map only
+// what doesn't fit is left out.
+func fittedValue(t resolved.IsType, v any) (any, bool) {
+	rec, ok := t.(resolved.RecordType)
+	m, isMap := v.(map[string]any)
+	if !ok || !isMap || isNumber(rec) || isParts(rec) {
+		var refs []types.EntityUID
+		_, err := toValue(t, v, &refs)
+		return v, err == nil
+	}
+	out := make(map[string]any, len(m))
+	for name, attr := range rec {
+		if e, there := m[string(name)]; there && e != nil {
+			if e, ok := fittedValue(attr.Type, e); ok {
+				out[string(name)] = e
+				continue
+			}
+		}
+		if !attr.Optional {
+			return nil, false
+		}
+	}
+	return out, true
 }
 
 // toUID accepts "id", {"type": T, "id": "id"} or {"id": "id"}.
