@@ -56,7 +56,7 @@ func (a *API) needsNoRule(p Principal) bool {
 // from Firestore Security Rules.
 func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath string, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
 	types, _ := ctx.Value(typesKey{}).(typesOfDoc)
-	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next}
+	op := firestore.Op{Path: docPath, Old: old, Next: next, UID: fsUID(p), Token: fsToken(p), OldTypes: types.old, NextTypes: types.next, NoToken: p.Delegated() || p.AuthType == event.AuthUnauthenticated}
 	readErr := a.readsStored(ctx, &op)
 	if a.Firestore.UsesAfter() {
 		op.After = maps.Clone(afterFrom(ctx))
@@ -88,16 +88,21 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 // returns is the error of the first one that couldn't be read.
 func (a *API) readsStored(ctx context.Context, op *firestore.Op) func() error {
 	readTypes := map[string]map[string]string{}
+	docs := map[string]map[string]any{}
+	errs := map[string]error{}
 	var failed error
 	op.Read = func(path string) (map[string]any, error) {
-		if docs, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
-			return docs[path], nil
+		if stored, ok := ctx.Value(storedKey{}).(map[string]map[string]any); ok {
+			return stored[path], nil
+		}
+		if doc, ok := docs[path]; ok {
+			return doc, errs[path]
 		}
 		dd, err := a.storedDoc(ctx, path)
 		if err != nil && failed == nil {
 			failed = fmt.Errorf("%w: read %s for the rules: %w", rules.ErrUnavailable, path, err)
 		}
-		readTypes[path] = dd.Types
+		docs[path], errs[path], readTypes[path] = dd.New, err, dd.Types
 		return dd.New, err
 	}
 	op.ReadTypes = func(path string) map[string]string { return readTypes[path] }
@@ -106,7 +111,7 @@ func (a *API) readsStored(ctx context.Context, op *firestore.Op) func() error {
 
 // queryOp is op for the plan of a query by p, with readsStored's error.
 func (a *API) queryOp(ctx context.Context, p Principal) (firestore.Op, func() error) {
-	op := firestore.Op{UID: fsUID(p), Token: fsToken(p)}
+	op := firestore.Op{UID: fsUID(p), Token: fsToken(p), NoToken: p.Delegated() || p.AuthType == event.AuthUnauthenticated}
 	readErr := a.readsStored(ctx, &op)
 	return op, readErr
 }
