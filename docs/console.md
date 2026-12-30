@@ -269,11 +269,16 @@ How it decides ([`internal/siteauth`](../internal/siteauth)):
   token's signature, issuer, audience and expiry are checked, and its email
   must be verified and on the owners list (compared without case).
 - Only then does the console set a session cookie: HttpOnly, Secure,
-  SameSite=Lax, HMAC-signed with `session-key`, 12 hours. Anyone else who
+  SameSite=Lax, HMAC-signed with `session-key`, 12 hours. On https the names
+  of the console's cookies start with `__Host-`, so a browser takes them only
+  from the console's own host and never from another subdomain. Anyone else who
   signs in is told the page is view-only for them, and nothing about them is
   kept or logged. Every request checks the list again.
 - Every write (`POST`) needs the owner's session, as well as the
-  `X-Flyerbase-Console` header and the same origin. Visitors can't start
+  `X-Flyerbase-Console` header and the same origin. The token endpoint and
+  signing out need the header and the same origin too. All of `/api/` refuses
+  requests from pages of any other origin, another subdomain included
+  (`Sec-Fetch-Site`, or `Origin` from older browsers). Visitors can't start
   runs, so they can't cause model spend.
 - Without `public.url` nothing changes: the console stays inside the
   cluster, everyone who reaches it may change things.

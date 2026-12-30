@@ -18,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/environments"
 )
 
 // fakeProjects answers as a cluster whose controller gives each new
@@ -79,12 +80,12 @@ func TestProjectsCreate(t *testing.T) {
 		t.Error("-set can change the project")
 	}
 	var key corev1.Secret
-	if err := p.client.Get(ctx, client.ObjectKey{Namespace: "fb-shop-dev", Name: signingKeySecret}, &key); err != nil {
+	if err := p.client.Get(ctx, client.ObjectKey{Namespace: "fb-shop-dev", Name: environments.SigningKeySecret}, &key); err != nil {
 		t.Fatal(err)
 	}
 	rules := func() map[string]string {
 		var cm corev1.ConfigMap
-		if err := p.client.Get(ctx, client.ObjectKey{Namespace: "fb-shop-dev", Name: rulesConfigMap}, &cm); err != nil {
+		if err := p.client.Get(ctx, client.ObjectKey{Namespace: "fb-shop-dev", Name: environments.RulesConfigMap}, &cm); err != nil {
 			t.Fatal(err)
 		}
 		return cm.Data

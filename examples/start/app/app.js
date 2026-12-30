@@ -1,6 +1,7 @@
 // The app. Make it yours here: its name, its columns, what a card shows. New
 // fields go in rules/schema.cedarschema too.
 import { Flyerbase } from "/sdk/index.js";
+import { signIn } from "./signin.js";
 
 const APP = {
   name: "Our list",
@@ -15,17 +16,15 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 
-const me = new URLSearchParams(location.search).get("me") || "you";
 document.title = APP.name;
 $("name").textContent = APP.name;
-$("me").textContent = me;
 $("add").elements.title.placeholder = APP.placeholder;
 
-// The emulator trusts these claims. On a real environment the Auth API signs them.
-const utf8 = (s) => String.fromCharCode(...new TextEncoder().encode(s));
-const token = btoa(utf8(JSON.stringify({ sub: me }))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const { url } = await (await fetch("/config.json")).json();
-const db = new Flyerbase({ url, token: () => token });
+const { url, token, me, signOut } = await signIn();
+$("me").textContent = me;
+$("signout").hidden = !signOut;
+$("signout").onclick = signOut;
+const db = new Flyerbase({ url, token });
 const items = db.collection("items");
 
 const attempt = async (write) => {

@@ -102,6 +102,10 @@ cluster:
   the gateway, Knative, the Postgres operator and monitoring.
 - `-function-runtime` is the `RuntimeClass`.
 
+**An existing NATS does not switch in place.** After a restart, streams made
+without accounts disappear from view. Start with accounts, or back the streams
+up and restore them into the new accounts.
+
 ### One database server for all
 
 By default each environment runs its own Postgres. For many small ones, one server with a
@@ -185,9 +189,51 @@ kubectl patch environment shop-dev --type merge -p '{"spec":{"paused":true}}'
 environment too: `-rate` and `-burst` for requests per second, `-open` for open connections,
 `-body` for the size of a request, and `-bytes-per-day`. Each replica counts for itself.
 
-**An existing NATS does not switch in place.** After a restart, streams made
-without accounts disappear from view. Start with accounts, or back the streams
-up and restore them into the new accounts.
+### Apps without Helm
+
+With the component `deploy/environments/apps`, whoever may write an Environment can make a whole
+app: a web page of yours, for example, that has no other rights in the cluster. The
+controller installs the chart by itself. It needs the two components above.
+
+```yaml
+components:
+  - deploy/environments/postgres
+  - deploy/environments/front
+  - deploy/environments/apps
+configMapGenerator:
+  - name: flyerbase-app-values
+    namespace: flyerbase-system
+    files: [values.yaml]
+```
+
+`values.yaml` is your copy of
+[`deploy/environments/apps/values.yaml`](../deploy/environments/apps/values.yaml), with your
+domain. It is what all apps have in common, over the chart's minimal profile. `{project}`, `{env}`
+and `{label}`, the name in the address, stand for the app's own. A changed file reaches
+every app. An app is Deployments, Services, ConfigMaps and nothing else: the controller
+refuses to start with values that need more.
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Environment
+metadata:
+  name: shop-prod
+spec:
+  project: shop
+  environment: prod
+  app:
+    types: {items: Item}
+    rules:
+      schema.cedarschema: |
+        ...
+      items.cedar: |
+        ...
+```
+
+The app answers at its address about 15 seconds later, and a change of its rules
+counts within a few. Rules that don't load are refused, and those before stay: the condition
+`Installed` says why. Deploy its page [through the deploy API](hosting.md#deploying-from-ci) at the
+same address.
 
 ## Create
 

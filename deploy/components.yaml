@@ -1,0 +1,140 @@
+# The programs of others that an install runs, for docs/versions.md and the weekly
+# check in .github/workflows/components.yml (hack/components).
+#
+# After a version goes up: change it here too, look at its other fields, and run
+#   go run ./hack/components table
+# go test ./hack/components fails until all of that agrees.
+#
+#   version     what is pinned, as the program calls it
+#   pins        where: a variable of deploy/dev/versions.env or a file, with the
+#               text that must be there. A chart's version can differ from its program's
+#   range       what an install may use instead
+#   kubernetes  the oldest and newest minor release that its makers support it on
+#   lifecycle   its page on endoflife.date, which has the end of support and the
+#               newest patch; or `until`, when its makers' page (`source`) says so
+#   images      what runs, scanned every week; `manifest` is a file that names them
+components:
+  - name: Kubernetes
+    for: everything
+    version: 1.36.4
+    pins: [{env: KUBECTL_VERSION, text: v1.36.4}, {env: KIND_NODE_IMAGE, text: "kindest/node:v1.36.4@"}]
+    lifecycle: kubernetes
+    source: https://kubernetes.io/releases/
+  - name: NATS
+    for: the commit log, streams and key-value buckets
+    version: 2.15.3
+    pins: [{env: NATS_CHART_VERSION, text: 2.15.3}, {file: deploy/argocd/nats.yaml, text: "targetRevision: 2.15.3"}]
+    range: 2.15
+    # The newest minor release, and the one before for 30 days. 2.16 is expected in March 2027.
+    until: 2027-04-01
+    source: https://www.synadia.com/legal/support
+    images: ["docker.io/library/nats:2.15.3-alpine", "docker.io/natsio/nats-server-config-reloader:0.25.0"]
+  - name: PostgreSQL
+    for: projections and Keycloak's accounts
+    version: "19.0"
+    pins: [{file: deploy/identity/backup/cronjob.yaml, text: "postgresql:19.0-"}, {file: deploy/identity/backup/restore.yaml, text: "postgresql:19.0-"}]
+    range: 16 to 19; the tests run on 16 and 19
+    lifecycle: postgresql
+    source: https://www.postgresql.org/support/versioning/
+    images: ["ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie"]
+  - name: CloudNativePG
+    for: runs Postgres
+    version: 1.31.0
+    pins: [{env: CNPG_CHART_VERSION, text: 0.30.0}, {file: deploy/argocd/cloudnative-pg.yaml, text: "targetRevision: 0.30.0"}]
+    range: 1.31
+    kubernetes: ["1.35", "1.37"]
+    until: 2027-06-01
+    source: https://cloudnative-pg.io/docs/current/supported_releases
+    images: ["ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0"]
+  - name: Barman Cloud plugin
+    for: Postgres backups, if they are on
+    version: 0.16.0
+    pins: [{env: BARMAN_CLOUD_CHART_VERSION, text: 0.9.0}, {file: deploy/argocd/barman-cloud.yaml, text: "targetRevision: 0.9.0"}]
+    range: "0.16"
+    source: https://github.com/cloudnative-pg/plugin-barman-cloud/releases
+    images: ["ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0", "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0"]
+  - name: cert-manager
+    for: certificates of the edge, NATS and webhooks
+    version: 1.21.3
+    pins: [{env: CERT_MANAGER_VERSION, text: v1.21.3}, {file: deploy/argocd/cert-manager.yaml, text: "targetRevision: v1.21.3"}]
+    range: 1.21
+    kubernetes: ["1.33", "1.36"]
+    lifecycle: cert-manager
+    source: https://cert-manager.io/docs/releases/
+    images: ["quay.io/jetstack/cert-manager-controller:v1.21.3", "quay.io/jetstack/cert-manager-webhook:v1.21.3", "quay.io/jetstack/cert-manager-cainjector:v1.21.3"]
+  - name: Knative Serving
+    for: functions and agents
+    version: 1.24.2
+    pins: [{env: KNATIVE_SERVING_VERSION, text: knative-v1.24.2}, {env: KOURIER_VERSION, text: knative-v1.24.2}]
+    range: 1.24
+    kubernetes: ["1.35", ""]
+    lifecycle: knative
+    source: https://github.com/knative/community/blob/main/mechanics/RELEASE-SCHEDULE.md
+    manifest: https://github.com/knative/serving/releases/download/knative-v1.24.2/serving-core.yaml
+  - name: Envoy Gateway
+    for: the edge, if it is on
+    version: 1.10.1
+    pins: [{env: ENVOY_GATEWAY_VERSION, text: v1.10.1}, {file: deploy/argocd/edge/envoy-gateway.yaml, text: "targetRevision: v1.10.1"}]
+    range: 1.10
+    kubernetes: ["1.34", "1.37"]
+    until: 2027-05-05
+    source: https://gateway.envoyproxy.io/news/releases/matrix/
+    # The second is the Envoy that this release runs by default.
+    images: ["docker.io/envoyproxy/gateway:v1.10.1", "docker.io/envoyproxy/envoy:distroless-v1.40.2"]
+  - name: Keycloak
+    for: the identity provider that we ship
+    version: 26.8.3
+    pins: [{file: deploy/identity/keycloak.yaml, text: "keycloak:26.8.3"}]
+    range: 26.8
+    lifecycle: keycloak
+    source: https://www.keycloak.org/downloads
+    images: ["quay.io/keycloak/keycloak:26.8.3"]
+  - name: Prometheus
+    for: metrics and alerts
+    version: 3.17.0
+    pins: [{file: deploy/observability/prometheus/prometheus.yaml, text: "prometheus:v3.17.0"}]
+    range: 3.x
+    lifecycle: prometheus
+    source: https://prometheus.io/docs/introduction/release-cycle/
+    images: ["quay.io/prometheus/prometheus:v3.17.0"]
+  - name: Alertmanager
+    for: sends the alerts, if it is on
+    version: 0.35.1
+    pins: [{file: deploy/observability/alertmanager/alertmanager.yaml, text: "alertmanager:v0.35.1"}]
+    range: "0.35"
+    source: https://github.com/prometheus/alertmanager/releases
+    images: ["quay.io/prometheus/alertmanager:v0.35.1"]
+  - name: SeaweedFS
+    for: object storage of the examples; any S3 store will do
+    version: "4.58"
+    pins: [{env: SEAWEEDFS_VERSION, text: "4.58"}]
+    range: any S3 store that keeps `If-None-Match`
+    source: https://github.com/seaweedfs/seaweedfs/releases
+    images: ["docker.io/chrislusf/seaweedfs:4.58"]
+  - name: policy-controller
+    for: checks image signatures, if it is on
+    version: 0.13.1
+    pins: [{env: POLICY_CONTROLLER_CHART_VERSION, text: 0.10.8}, {file: deploy/argocd/image-policy.yaml, text: "targetRevision: 0.10.8"}]
+    range: "0.13"
+    source: https://github.com/sigstore/policy-controller/releases
+    images: ["ghcr.io/sigstore/policy-controller/policy-controller@sha256:0bcd60beb93f4427c29cf3a669743caf58490e98ded4380c33c09f092734a6ab"]
+  - name: Agent Sandbox
+    for: code that agents write, if it is on
+    version: 1.0.13
+    pins: [{env: AGENT_SANDBOX_VERSION, text: v1.0.13}]
+    range: 1.0
+    source: https://github.com/kubernetes-sigs/agent-sandbox/releases
+    manifest: https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.13/sandbox-with-extensions.yaml
+  - name: gVisor
+    for: the walls of a sandbox, if it is on
+    version: "20261214"
+    pins: [{env: GVISOR_RELEASE, text: "20261214"}]
+    range: any; on GKE the node brings its own
+    source: https://gvisor.dev/docs/user_guide/install/
+  - name: flagd
+    for: evaluates flags
+    version: 0.19.0
+    pins: [{file: deploy/charts/flyerbase-env/values.yaml, text: "flagd:v0.19.0"}]
+    range: "0.19"
+    source: https://github.com/open-feature/flagd/releases
+    images: ["ghcr.io/open-feature/flagd:v0.19.0"]

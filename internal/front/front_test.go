@@ -70,7 +70,7 @@ func newCluster(t *testing.T, limits Limits, envs ...client.Object) *cluster {
 		_, _ = fmt.Fprintf(w, "%s %s host=%s for=%v payload=%q body=%d", r.Context().Value(dialed{}), r.URL.RequestURI(), r.Host, r.Header["X-Forwarded-For"], r.Header.Get("X-Jwt-Payload"), n)
 	})))
 	t.Cleanup(backend.Close)
-	c.front = &Server{Client: c.client, Domain: "apps.test", DefaultEnv: "prod", Limits: limits, Touch: time.Minute, Wake: 5 * time.Second,
+	c.front = &Server{Client: c.client, Domain: "apps.test", Limits: limits, Touch: time.Minute, Wake: 5 * time.Second,
 		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if strings.HasPrefix(addr, "flyerbase-messaging.") {
 				return nil, &net.DNSError{Err: "no such host", Name: addr, IsNotFound: true}

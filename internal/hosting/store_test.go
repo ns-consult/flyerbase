@@ -2,9 +2,11 @@ package hosting
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +28,43 @@ func TestCloudStorageSite(t *testing.T) {
 		return storage.NewS3(config).EnsureBucket(ctx)
 	})
 	e.Blobs, e.Prefix = storage.NewS3(config), own
+	testSite(ctx, t, e)
+}
 
+// The same without a bucket.
+func TestNATSSite(t *testing.T) {
+	e, _ := setup(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	blobs, err := NewNATSBlobs(ctx, e.JS, "demo", "dev", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Blobs = blobs
+	testSite(ctx, t, e)
+
+	if _, _, err := blobs.Head(ctx, "nope"); !errors.Is(err, storage.ErrNotFound) {
+		t.Errorf("head of nothing: %v", err)
+	}
+	if _, err := blobs.Get(ctx, "nope"); !errors.Is(err, storage.ErrNotFound) {
+		t.Errorf("get of nothing: %v", err)
+	}
+	put := func(ctx context.Context) error {
+		return blobs.Put(ctx, "a/b c", strings.NewReader("x"), 1, "text/plain")
+	}
+	if err := put(storage.OnlyNew(ctx)); err != nil {
+		t.Error(err)
+	}
+	if err := put(storage.OnlyNew(ctx)); !errors.Is(err, storage.ErrTaken) {
+		t.Errorf("a second write that may only be the first: %v", err)
+	}
+	if n, typ, err := blobs.Head(ctx, "a/b c"); n != 1 || typ != "text/plain" || err != nil {
+		t.Errorf("head: %d %s %v", n, typ, err)
+	}
+}
+
+func testSite(ctx context.Context, t *testing.T, e Env) {
+	t.Helper()
 	files := map[string]string{"index.html": "home", "css/a b.css": "body{}"}
 	release, n := deploy(t, e, site(t, files))
 	if n != 2 {

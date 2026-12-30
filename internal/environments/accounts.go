@@ -17,6 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -137,7 +138,7 @@ func (a *Accounts) update(ctx context.Context, change func(map[string]account) e
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: AccountsConfigMap, Namespace: a.Namespace}}
 	// A conflicting write by another reconcile fails here and is retried,
 	// so no account is lost.
-	_, err = controllerutil.CreateOrUpdate(ctx, a.Client, cm, func() error {
+	result, err := controllerutil.CreateOrUpdate(ctx, a.Client, cm, func() error {
 		accounts := map[string]account{}
 		for k, v := range cm.Data {
 			name, ok := strings.CutSuffix(k, ".json")
@@ -164,7 +165,27 @@ func (a *Accounts) update(ctx context.Context, change func(map[string]account) e
 		setManagedBy(cm)
 		return nil
 	})
+	if err == nil && result != controllerutil.OperationResultNone {
+		remount(ctx, a.Client, a.Namespace, "nats", cm.ResourceVersion)
+	}
 	return err
+}
+
+// remount has the pods of an app see a changed ConfigMap now. The kubelet
+// looks at its files again when a pod changes, else about once a minute.
+func remount(ctx context.Context, c client.Client, ns, app, version string) {
+	var pods corev1.PodList
+	err := c.List(ctx, &pods, client.InNamespace(ns), client.MatchingLabels{"app.kubernetes.io/name": app})
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		before := client.MergeFrom(p.DeepCopy())
+		metav1.SetMetaDataAnnotation(&p.ObjectMeta, "flyerbase.dev/remount", version)
+		err = errors.Join(err, client.IgnoreNotFound(c.Patch(ctx, p, before)))
+	}
+	if err != nil {
+		// It only takes longer then.
+		ctrl.LoggerFrom(ctx).Error(err, "remount", "namespace", ns, "app", app)
+	}
 }
 
 // Check reports an error until every server accepts the seed.

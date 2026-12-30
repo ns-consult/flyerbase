@@ -619,7 +619,18 @@ dominated by the documents that rules look up. `BenchmarkLoad` in `internal/rule
 measures one lookup with NATS and Postgres on the same machine: 0.14 ms from the commit
 log, and 0.05 ms from the projection, where rules read before. In a cluster, add one
 round trip to the stream's leader for each document looked up. A page of query results
-is decided at once, and a document that several of its rules need is read once.
+is decided at once, in four calls at most for 1000 small documents, and a document that
+several of its rules need is read once per call.
+
+That holds for [imported rules](rules-firestore.md) too. `BenchmarkPageUnderImportedRules`
+in `internal/dataapi` measures one page there, with the engine behind HTTP on the same 4 vCPU
+VM, for rules with no, one and three `get()`:
+
+| Documents | None, p50 (p99) | One | Three |
+| --- | --- | --- | --- |
+| 20 | 1.1 ms (2.4) | 1.3 ms (2.5) | 2.0 ms (3.6) |
+| 100 | 4.3 ms (5.5) | 5.0 ms (6.2) | 6.4 ms (8.3) |
+| 1000 | 37 ms (48) | 45 ms (54) | 56 ms (71) |
 
 ### Watch live policy decisions
 

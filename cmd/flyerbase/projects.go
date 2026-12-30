@@ -2,11 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -237,6 +232,9 @@ func (p *projects) create(ctx context.Context, o createOptions) error {
 	if env.Spec.Project != o.project || env.Spec.Environment != o.env {
 		return fmt.Errorf("%s is environment %s of project %s; choose another name", key.Name, env.Spec.Environment, env.Spec.Project)
 	}
+	if env.Spec.App != nil {
+		return fmt.Errorf("%s runs its spec.app, which the controller installs: change it there", key.Name)
+	}
 	ns := env.Status.Namespace
 	if !o.install {
 		_, _ = fmt.Fprintf(p.out, "environment %s is ready: install the flyerbase-env chart in namespace %s with nats.nkeySecret=%s and nats.replicas=%d\n",
@@ -247,7 +245,7 @@ func (p *projects) create(ctx context.Context, o createOptions) error {
 	if err := p.wake(ctx, env); err != nil {
 		return err
 	}
-	if err := p.ensureSigningKey(ctx, ns); err != nil {
+	if err := environments.EnsureSigningKey(ctx, p.client, ns); err != nil {
 		return err
 	}
 	if err := p.applyRules(ctx, ns, rules, o.rules != ""); err != nil {
@@ -290,7 +288,7 @@ func (p *projects) create(ctx context.Context, o createOptions) error {
 	// Last, so no value moves the release to another project's identity.
 	args = append(args, "--set", "project="+o.project, "--set", "env="+o.env,
 		"--set", "nats.nkeySecret="+environments.SeedSecret, "--set", fmt.Sprintf("nats.replicas=%d", env.Status.NATSReplicas),
-		"--set", "auth.keysSecret="+signingKeySecret, "--set", "rules.existingConfigMap="+rulesConfigMap,
+		"--set", "auth.keysSecret="+environments.SigningKeySecret, "--set", "rules.existingConfigMap="+environments.RulesConfigMap,
 		"--wait", "--timeout", p.timeout.String())
 	if err := p.helm(ctx, args...); err != nil {
 		return fmt.Errorf("helm: %w; run the same command again once it is fixed", err)
@@ -303,33 +301,12 @@ func (p *projects) create(ctx context.Context, o createOptions) error {
 
 Its rules are in ConfigMap %s: change them with
   flyerbase projects create %s -env %s -rules DIR
-`, key.Name, ns, ns, rulesConfigMap, o.project, o.env)
+`, key.Name, ns, ns, environments.RulesConfigMap, o.project, o.env)
 	return nil
 }
 
-const (
-	signingKeySecret = "flyerbase-auth-keys"
-	rulesConfigMap   = "flyerbase-project-rules"
-)
-
-// ensureSigningKey makes the key that signs the environment's own tokens.
-func (p *projects) ensureSigningKey(ctx context.Context, ns string) error {
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return err
-	}
-	der, err := x509.MarshalECPrivateKey(k)
-	if err != nil {
-		return err
-	}
-	err = p.client.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: signingKeySecret},
-		Data: map[string][]byte{"key.pem": pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})}})
-	// Never replace one: that would sign everyone out.
-	return client.IgnoreAlreadyExists(err)
-}
-
 func (p *projects) applyRules(ctx context.Context, ns string, rules map[string]string, replace bool) error {
-	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: rulesConfigMap}, Data: rules}
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: environments.RulesConfigMap}, Data: rules}
 	err := p.client.Create(ctx, cm)
 	if !apierrors.IsAlreadyExists(err) || !replace {
 		return client.IgnoreAlreadyExists(err)

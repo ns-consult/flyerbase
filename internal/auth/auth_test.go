@@ -577,3 +577,11 @@ func TestDeleteMe(t *testing.T) {
 		t.Fatalf("requested %+v %v", req, err)
 	}
 }
+
+func TestNoAnonymous(t *testing.T) {
+	e := setup(t)
+	e.svc.Config.NoAnonymous = true
+	if tok := e.call("/v1/accounts:signInAnonymously", http.StatusNotFound, nil, "", ""); tok.AccessToken != "" || tok.RefreshToken != "" {
+		t.Errorf("got %+v", tok)
+	}
+}

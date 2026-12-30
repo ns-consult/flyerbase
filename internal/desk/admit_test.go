@@ -207,7 +207,7 @@ func TestWhoAdmits(t *testing.T) {
 	if res, err := connect(t, at, &mine).CallTool(context.Background(), &mcp.CallToolParams{Name: ToolAdmit, Arguments: yes}); err == nil && !res.IsError {
 		t.Fatal("an agent called desk_admit")
 	}
-	refused(t, connect(t, at, &asBob), ToolAdmit, yes, "only the owner of problem p1 lets members' changes on its branch")
+	refused(t, connect(t, at, &asBob), ToolAdmit, yes, "only the owner of problem p1 lets changes that wait on its branch")
 	var got Admissions
 	must(t, connect(t, at, &asOlivia), ToolAdmit, yes, &got)
 	if len(got.Changes) != 1 || got.Changes[0].Task != "t1" {
@@ -215,7 +215,7 @@ func TestWhoAdmits(t *testing.T) {
 	}
 
 	w.write(olivia, update("problems/p1", map[string]any{"holdMembers": false}))
-	if _, err := w.admit(seenOf(is.Waiting...)...); err == nil || !strings.Contains(err.Error(), "its file doesn't set holdMembers") {
+	if _, err := w.admit(seenOf(is.Waiting...)...); err == nil || !strings.Contains(err.Error(), "doesn't wait for your yes") {
 		t.Fatalf("where nothing waits: %v", err)
 	}
 	if n := len(w.docs("admissions", "p1")); n != 1 {

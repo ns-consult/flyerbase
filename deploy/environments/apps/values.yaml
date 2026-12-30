@@ -1,0 +1,18 @@
+# What the controller installs in each environment with a spec.app: these
+# values over the chart's values-minimal.yaml. {project}, {env} and {label}
+# stand for the environment's own; {label} is its name at flyerbase-front.
+# Use your own copy: at least the domain, and images if you build them.
+auth:
+  issuer: https://{label}.apps.example.com/auth
+  # Sign-in by email needs a mail server or a hook (docs/auth-api.md#email-links).
+  # config: |
+  #   {"emailLinks": {"signUp": true, "returnUrls": ["https://{label}.apps.example.com/"], "mail": {...}}}
+hosting:
+  enabled: true
+  replicas: 1
+  # In the environment's NATS account, so that no app needs a bucket.
+  store: nats
+  deployApi: true
+  hosts:
+    "{label}.apps.example.com": www/live
+  cacheBytes: 33554432

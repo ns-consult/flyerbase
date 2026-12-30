@@ -65,17 +65,24 @@ spec:
             {{- end }}
             - -function-url={{ .Values.hosting.functionURL | default (printf "http://{name}.%s.svc.cluster.local" .Release.Namespace) }}
             - -cache-bytes={{ int64 .Values.hosting.cacheBytes }}
+            {{- if eq .Values.hosting.store "nats" }}
+            - -store=nats
+            {{- else if ne .Values.hosting.store "s3" }}{{ fail "hosting.store is s3 or nats" }}
+            {{- else }}
             - -s3-endpoint={{ .Values.hosting.s3.endpoint | default .Values.storage.s3.endpoint }}
             - -s3-region={{ .Values.hosting.s3.region | default .Values.storage.s3.region }}
             - -s3-bucket={{ required "hosting.bucket or storage.bucket is required" (.Values.hosting.bucket | default .Values.storage.bucket) }}
+            {{- end }}
             {{- if .Values.hosting.deployApi }}
             {{- if .Values.auth.trustPayloadHeader }}{{ fail "hosting.deployApi verifies tokens, so it needs auth.issuer and not auth.trustPayloadHeader" }}{{ end }}
             - -deploy-addr=:8081
             {{- include "fb.authArgs" . | trim | nindent 12 }}
             {{- end }}
+          {{- if eq .Values.hosting.store "s3" }}
           envFrom:
             - secretRef:
                 name: {{ .Values.hosting.s3.credentialsSecret | default .Values.storage.s3.credentialsSecret }}
+          {{- end }}
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-hosting") .) | trim | nindent 12 }}
             {{- include "fb.natsEnv" . | trim | nindent 12 }}
