@@ -229,7 +229,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 			return fmt.Errorf("register archived segments: %w", err)
 		}
 		if n > 0 {
-			log.Info("archive: registered segments in the table", "stream", stream, "segments", n)
+			log.InfoContext(ctx, "archive: registered segments in the table", "stream", stream, "segments", n)
 		}
 	}
 	s, err := a.JS.Stream(ctx, stream)
@@ -246,7 +246,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 		return fmt.Errorf("%w: %s ends at %d, the archive at %d", ErrBehindArchive, stream, info.State.LastSeq, hw)
 	}
 	if first := info.State.FirstSeq; hw+1 < first && info.State.Msgs > 0 {
-		log.Error("archive: the stream no longer holds events that were never archived",
+		log.ErrorContext(ctx, "archive: the stream no longer holds events that were never archived",
 			"stream", stream, "archived", hw, "streamFirst", first)
 		hw = first - 1
 		a.fresh.reached(hw)
@@ -270,7 +270,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 	var pos positionsWriter
 	savePositions := func() {
 		if err := pos.save(ctx, a.Store, a.Prefix, s); err != nil && ctx.Err() == nil {
-			log.Warn("archive: saving the consumers' positions failed", "stream", stream, "err", err)
+			log.WarnContext(ctx, "archive: saving the consumers' positions failed", "stream", stream, "err", err)
 		}
 	}
 	savePositions()
@@ -321,7 +321,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 			}
 			rec, err := toRecord(m.Subject(), m.Data(), md.Sequence.Stream)
 			if err != nil {
-				log.Warn("archive: event is not a CloudEvent; archiving it raw", "seq", md.Sequence.Stream, "err", err)
+				log.WarnContext(ctx, "archive: event is not a CloudEvent; archiving it raw", "seq", md.Sequence.Stream, "err", err)
 			}
 			if len(buf) == 0 {
 				timer = time.After(waitFor(maxAge, time.Since(md.Timestamp)))

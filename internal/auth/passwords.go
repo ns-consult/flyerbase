@@ -204,7 +204,7 @@ func (s *Service) setPassword(ctx context.Context, by event.Origin, uid, id, pas
 		return fmt.Errorf("the password is changed, but earlier sign-ins aren't ended: %w", err)
 	}
 	if err := s.Passwords.kc.logout(ctx, id); err != nil {
-		slog.Warn("auth: end the realm's sessions after a new password", "uid", uid, "err", err)
+		slog.WarnContext(ctx, "auth: end the realm's sessions after a new password", "uid", uid, "err", err)
 	}
 	return nil
 }
@@ -276,7 +276,7 @@ func (p *Passwords) grant(ctx context.Context, email, password string) (string, 
 		// Flyerbase has its own sessions. The realm's would only pile up.
 		if out.RefreshToken != "" {
 			if _, _, err := p.kc.form(ctx, "/protocol/openid-connect/logout", url.Values{"refresh_token": {out.RefreshToken}}); err != nil {
-				slog.Warn("auth: end the realm's session after a sign-in", "err", err)
+				slog.WarnContext(ctx, "auth: end the realm's session after a sign-in", "err", err)
 			}
 		}
 		return out.IDToken, nil
@@ -312,7 +312,7 @@ func (p *Passwords) moveFirebasePassword(ctx context.Context, email, password st
 	}
 	h, err := parsePasswordHash(stored)
 	if err != nil {
-		slog.Error("auth: a Firebase hash in the realm can't be read", "user", u.id(), "err", err)
+		slog.ErrorContext(ctx, "auth: a Firebase hash in the realm can't be read", "user", u.id(), "err", err)
 		return false, nil
 	}
 	select {
@@ -331,7 +331,7 @@ func (p *Passwords) moveFirebasePassword(ctx context.Context, email, password st
 	p.forgetHash(ctx, u.id())
 	// The first try of a right password isn't a wrong one.
 	if err := p.kc.unlock(ctx, u.id()); err != nil {
-		slog.Warn("auth: take back a counted sign-in", "user", u.id(), "err", err)
+		slog.WarnContext(ctx, "auth: take back a counted sign-in", "user", u.id(), "err", err)
 	}
 	return true, nil
 }
@@ -344,7 +344,7 @@ func (p *Passwords) forgetHash(ctx context.Context, id string) {
 		err = p.kc.dropAttribute(ctx, u, hashAttribute)
 	}
 	if err != nil {
-		slog.Warn("auth: remove a Firebase hash from the realm", "user", id, "err", err)
+		slog.WarnContext(ctx, "auth: remove a Firebase hash from the realm", "user", id, "err", err)
 	}
 }
 

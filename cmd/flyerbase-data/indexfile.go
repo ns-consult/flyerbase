@@ -34,7 +34,7 @@ func watchIndexes(ctx context.Context, file string, every time.Duration) (func()
 			}
 			b, err := os.ReadFile(file)
 			if err != nil {
-				slog.Warn("index file: the last one stays in use", "file", file, "err", err)
+				slog.WarnContext(ctx, "index file: the last one stays in use", "file", file, "err", err)
 				continue
 			}
 			if bytes.Equal(b, last) {
@@ -43,10 +43,10 @@ func watchIndexes(ctx context.Context, file string, every time.Duration) (func()
 			last = b
 			conf, err := parseIndexFile(file, b)
 			if err != nil {
-				slog.Error("index file: the last one stays in use", "file", file, "err", err)
+				slog.ErrorContext(ctx, "index file: the last one stays in use", "file", file, "err", err)
 				continue
 			}
-			slog.Info("index file changed", "file", file, "indexes", len(conf.Indexes))
+			slog.InfoContext(ctx, "index file changed", "file", file, "indexes", len(conf.Indexes))
 			now.Store(conf)
 		}
 	}()

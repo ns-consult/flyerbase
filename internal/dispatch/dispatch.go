@@ -432,7 +432,7 @@ func (d *Dispatcher) consume(ctx context.Context, cancel context.CancelFunc, t T
 		jetstream.PullExpiry(5*time.Second),
 		jetstream.PullHeartbeat(time.Second),
 		jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) {
-			w.log.Warn("consume", "err", err)
+			w.log.WarnContext(ctx, "consume", "err", err)
 		}))
 	if err != nil {
 		cancel()
@@ -477,7 +477,7 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 	}
 	md, err := m.Metadata()
 	if err != nil {
-		w.log.Error("metadata", "err", err)
+		w.log.ErrorContext(ctx, "metadata", "err", err)
 		_ = m.Nak()
 		return
 	}
@@ -578,7 +578,7 @@ func (w *worker) deliver(ctx context.Context, url string, raw []byte, md *jetstr
 
 	resp, err := w.client.Do(req)
 	if err != nil {
-		w.log.Warn("deliver", "err", err, "attempt", md.NumDelivered)
+		w.log.WarnContext(req.Context(), "deliver", "err", err, "attempt", md.NumDelivered)
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return retry, statusTimedOut, 0, nil
 		}
@@ -644,7 +644,7 @@ func BinaryRequest(ctx context.Context, url string, raw []byte) (*http.Request, 
 }
 
 func (w *worker) deadLetter(ctx context.Context, m jetstream.Msg, raw []byte, md *jetstream.MsgMetadata, reason string, status int) {
-	w.log.Warn("dead letter", "reason", reason, "status", status, "seq", md.Sequence.Stream, "attempts", md.NumDelivered)
+	w.log.WarnContext(ctx, "dead letter", "reason", reason, "status", status, "seq", md.Sequence.Stream, "attempts", md.NumDelivered)
 	w.d.metrics.deadLetters.Add(ctx, 1, metric.WithAttributes(attribute.String("trigger", w.t.base()), attribute.String("reason", reason)))
 	if w.d.DeadLetterStream != "" {
 		ctx = context.WithoutCancel(ctx) // also while stopping: after the last attempt it doesn't come again
@@ -658,7 +658,7 @@ func (w *worker) deadLetter(ctx context.Context, m jetstream.Msg, raw []byte, md
 		out.Header.Set(headerSourceSequence, strconv.FormatUint(md.Sequence.Stream, 10))
 		out.Header.Set(nats.MsgIdHdr, fmt.Sprintf("%s-%d", w.t.Name, md.Sequence.Stream))
 		if _, err := w.d.JS.PublishMsg(ctx, out); err != nil {
-			w.log.Error("dead letter publish", "err", err)
+			w.log.ErrorContext(ctx, "dead letter publish", "err", err)
 			_ = m.NakWithDelay(time.Second) // keep the event; try again
 			return
 		}
@@ -677,7 +677,7 @@ func (w *worker) finished(ctx context.Context, m jetstream.Msg) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := w.d.Tasks.Finish(ctx, w.t.Queue, m.Headers(), m.Data()); err != nil {
-		w.log.Warn("keep the id of a finished task", "err", err)
+		w.log.WarnContext(ctx, "keep the id of a finished task", "err", err)
 	}
 }
 

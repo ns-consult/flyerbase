@@ -174,7 +174,7 @@ func (s *Server) init() {
 				case errors.As(err, &dns) && dns.IsNotFound:
 					page(w, r, http.StatusNotFound, "Nothing here", "This app has nothing at this address.", 0)
 				default:
-					slog.Warn("front: forward", "host", r.Host, "err", err)
+					slog.WarnContext(r.Context(), "front: forward", "host", r.Host, "err", err)
 					page(w, r, http.StatusBadGateway, "No answer", "This app does not answer. Try again in a minute.", 0)
 				}
 			},
@@ -275,7 +275,7 @@ func (s *Server) find(r *http.Request) *v1alpha1.Environment {
 	var env v1alpha1.Environment
 	if err := s.Client.Get(r.Context(), client.ObjectKey{Name: project + "-" + name}, &env); err != nil {
 		if client.IgnoreNotFound(err) != nil {
-			slog.Error("front: find the environment", "host", host, "err", err)
+			slog.ErrorContext(r.Context(), "front: find the environment", "host", host, "err", err)
 		}
 		return nil
 	}
@@ -320,7 +320,7 @@ func (s *Server) touch(ctx context.Context, env *v1alpha1.Environment, a *app, a
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err := s.Client.Patch(ctx, o, client.RawPatch(types.MergePatchType, patch)); err != nil {
-		slog.Error("front: mark the environment as in use", "environment", env.Name, "err", err)
+		slog.ErrorContext(ctx, "front: mark the environment as in use", "environment", env.Name, "err", err)
 		a.mu.Lock()
 		a.touched = time.Time{}
 		a.mu.Unlock()

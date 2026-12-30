@@ -46,6 +46,7 @@ func Main(custom Custom) {
 	case len(os.Args) > 1 && os.Args[1] == "replay":
 		err = replayMain(custom, os.Args[2:])
 	default:
+		telemetry.Logs("flyerbase-agent")
 		err = serve(custom, os.Args[1:])
 	}
 	if err != nil {
@@ -216,7 +217,7 @@ func serve(custom Custom, args []string) error {
 	for _, rt := range rts {
 		revs = append(revs, rt.revision())
 	}
-	slog.Info("agent listening", "agent", a.Metadata.Name, "revisions", strings.Join(revs, ","),
+	slog.InfoContext(ctx, "agent listening", "agent", a.Metadata.Name, "revisions", strings.Join(revs, ","),
 		"triggers", strings.Join(triggerTypes(a), ","))
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, grace)
@@ -236,12 +237,12 @@ func follow(ctx context.Context, js jetstream.JetStream, bucket string, router *
 		if err := router.Route(ctx, p.Spec(), p.Traffic()); err != nil {
 			// Serve the live revision rather than nothing; the pointer
 			// applies once a replica with both revisions takes over.
-			slog.Error("apply release pointer", "err", err)
+			slog.ErrorContext(ctx, "apply release pointer", "err", err)
 		}
 	}
 	go func() {
 		if err := rollout.WatchPointers(ctx, kv, rollout.KindAgent, router); err != nil {
-			slog.Error("release pointer watch", "err", err)
+			slog.ErrorContext(ctx, "release pointer watch", "err", err)
 		}
 	}()
 	return nil

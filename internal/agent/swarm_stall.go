@@ -51,7 +51,7 @@ func (b board) progress(ctx context.Context, env Env, id string, task, written m
 	for attempt := 1; attempt <= claimAttempts; attempt++ {
 		p, goal, version, err := b.task(ctx, env, parent)
 		if err != nil {
-			slog.Warn("swarm stall count: read goal", "goal", parent, "err", err)
+			slog.WarnContext(ctx, "swarm stall count: read goal", "goal", parent, "err", err)
 			return false
 		}
 		if goal["status"] != BoardClaimed && goal["status"] != BoardOpen {
@@ -76,7 +76,7 @@ func (b board) progress(ctx context.Context, env Env, id string, task, written m
 		}
 		ok, err := b.patchIf(ctx, env, p, version, fields)
 		if err != nil {
-			slog.Warn("swarm stall count: write goal", "goal", p, "err", err)
+			slog.WarnContext(ctx, "swarm stall count: write goal", "goal", p, "err", err)
 			return false
 		}
 		if ok {

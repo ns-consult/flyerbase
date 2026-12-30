@@ -39,6 +39,7 @@ import (
 const grace = 10 * time.Second
 
 func main() {
+	telemetry.Logs("flyerbase-config")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-config", "err", err)
 		os.Exit(1)
@@ -107,7 +108,7 @@ func run() error {
 	go func() {
 		for ctx.Err() == nil {
 			if err := cache.Run(ctx); err != nil && ctx.Err() == nil {
-				slog.Error("config cache stopped; restarting", "err", err)
+				slog.ErrorContext(ctx, "config cache stopped; restarting", "err", err)
 				time.Sleep(2 * time.Second)
 			}
 		}
@@ -135,7 +136,7 @@ func run() error {
 		api := &config.DeployAPI{Env: ce, Verifier: &authn.Verifier{Issuer: *issuer, Audience: deploytoken.Audience(*audience), JWKSURL: *jwksURL}}
 		servers = append(servers, &http.Server{Addr: *deployAddr, Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: time.Minute})
 	}
-	slog.Info("listening", "ofrep", *addr, "deploy", *deployAddr, "sync", *syncAddr, "flagd", *flagdURL)
+	slog.InfoContext(ctx, "listening", "ofrep", *addr, "deploy", *deployAddr, "sync", *syncAddr, "flagd", *flagdURL)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.ServeAll(told, grace, servers...)
 }

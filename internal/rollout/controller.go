@@ -100,7 +100,7 @@ func (c *Controller) Reconcile(ctx context.Context, r *Rollout) (time.Duration, 
 	if r.Status.Weight > 0 || r.Status.Mirror || r.Status.Wave > 0 || len(r.Spec.cohortsAt(r.Status.Step)) > 0 {
 		breached, why, err := c.check(ctx, r)
 		if err != nil {
-			slog.Warn("rollout: metrics", "rollout", r.Spec.ID, "err", err)
+			slog.WarnContext(ctx, "rollout: metrics", "rollout", r.Spec.ID, "err", err)
 		}
 		if breached {
 			r.By = nil // nobody's doing
@@ -353,7 +353,7 @@ func (c *Controller) emit(ctx context.Context, r *Rollout, typ string) {
 		err = c.Emitter.Emit(ctx, ev)
 	}
 	if err != nil {
-		slog.Warn("rollout: emit", "rollout", r.Spec.ID, "type", typ, "err", err)
+		slog.WarnContext(ctx, "rollout: emit", "rollout", r.Spec.ID, "type", typ, "err", err)
 	}
 }
 

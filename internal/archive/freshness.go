@@ -103,14 +103,14 @@ func (a *Archiver) Keep(ctx context.Context) {
 		return nil
 	}, ageGauge, newestGauge)
 	if err != nil {
-		log.Error("archive: metrics", "stream", a.Stream(), "err", err)
+		log.ErrorContext(ctx, "archive: metrics", "stream", a.Stream(), "err", err)
 	} else {
 		defer func() { _ = reg.Unregister() }()
 	}
 	go func() {
 		for {
 			if err := a.fresh.look(ctx, a.JS, a.Stream()); err != nil && ctx.Err() == nil {
-				log.Warn("archive: can't tell how far behind it is", "stream", a.Stream(), "err", err)
+				log.WarnContext(ctx, "archive: can't tell how far behind it is", "stream", a.Stream(), "err", err)
 			}
 			select {
 			case <-ctx.Done():
@@ -121,7 +121,7 @@ func (a *Archiver) Keep(ctx context.Context) {
 	}()
 	for ctx.Err() == nil {
 		if err := a.Run(ctx); err != nil {
-			log.Error("archiver stopped; restarting", "stream", a.Stream(), "err", err)
+			log.ErrorContext(ctx, "archiver stopped; restarting", "stream", a.Stream(), "err", err)
 			select {
 			case <-ctx.Done():
 			case <-time.After(5 * time.Second):

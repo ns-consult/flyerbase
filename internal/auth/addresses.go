@@ -42,7 +42,7 @@ func NewAddresses(d *Directory) *Addresses {
 func (a *Addresses) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		if err := a.follow(ctx); ctx.Err() == nil {
-			slog.Warn("auth: follow the users' addresses", "err", err)
+			slog.WarnContext(ctx, "auth: follow the users' addresses", "err", err)
 		}
 		select {
 		case <-ctx.Done():

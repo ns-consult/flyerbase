@@ -43,7 +43,7 @@ func (e Env) Watch(ctx context.Context, every time.Duration) {
 		return nil
 	}, overdue, lastFired)
 	if err != nil {
-		slog.Error("schedules: metrics", "err", err)
+		slog.ErrorContext(ctx, "schedules: metrics", "err", err)
 		return
 	}
 	defer func() { _ = reg.Unregister() }()
@@ -55,7 +55,7 @@ func (e Env) Watch(ctx context.Context, every time.Duration) {
 			known = update(known, all)
 			mu.Unlock()
 		} else if ctx.Err() == nil {
-			slog.Warn("schedules: look", "err", err)
+			slog.WarnContext(ctx, "schedules: look", "err", err)
 		}
 		select {
 		case <-ctx.Done():

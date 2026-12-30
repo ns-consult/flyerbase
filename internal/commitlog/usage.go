@@ -77,7 +77,7 @@ func (u *Usage) Report(ctx context.Context) {
 	for _, name := range u.Streams {
 		s, err := u.JS.Stream(ctx, name)
 		if err != nil {
-			slog.Debug("commit log usage", "stream", name, "err", err)
+			slog.DebugContext(ctx, "commit log usage", "stream", name, "err", err)
 			continue
 		}
 		info, err := s.Info(ctx)

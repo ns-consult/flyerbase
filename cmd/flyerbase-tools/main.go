@@ -26,6 +26,7 @@ import (
 )
 
 func main() {
+	telemetry.Logs("flyerbase-tools")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-tools", "err", err)
 		os.Exit(1)
@@ -70,7 +71,7 @@ func run() error {
 			s.Close()
 		}
 	}()
-	slog.Info("listening", "addr", *fs.addr, "servers", len(servers), "data", *fs.dataURL)
+	slog.InfoContext(ctx, "listening", "addr", *fs.addr, "servers", len(servers), "data", *fs.dataURL)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, *fs.grace)
 }

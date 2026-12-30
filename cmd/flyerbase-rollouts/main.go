@@ -32,6 +32,7 @@ import (
 const grace = 10 * time.Second
 
 func main() {
+	telemetry.Logs("flyerbase-rollouts")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-rollouts", "err", err)
 		os.Exit(1)
@@ -141,7 +142,7 @@ func run() error {
 	if *operatorAddr != "" {
 		servers = append(servers, &http.Server{Addr: *operatorAddr, Handler: rollout.Handler(m), ReadHeaderTimeout: 5 * time.Second})
 	}
-	slog.Info("listening", "addr", *addr, "operators", *operatorAddr, "bucket", kv.Bucket())
+	slog.InfoContext(ctx, "listening", "addr", *addr, "operators", *operatorAddr, "bucket", kv.Bucket())
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.ServeAll(told, grace, servers...)
 }

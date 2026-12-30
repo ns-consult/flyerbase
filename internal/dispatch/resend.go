@@ -126,12 +126,12 @@ func (d *Dispatcher) startResends(t, live Trigger) (*runner, error) {
 func (w *worker) handleResend(ctx context.Context, m jetstream.Msg) {
 	md, err := m.Metadata()
 	if err != nil {
-		w.log.Error("metadata", "err", err)
+		w.log.ErrorContext(ctx, "metadata", "err", err)
 		_ = m.Nak()
 		return
 	}
 	again := func(what string, err error) {
-		w.log.Error(what, "err", err, "request", md.Sequence.Stream)
+		w.log.ErrorContext(ctx, what, "err", err, "request", md.Sequence.Stream)
 		_ = m.NakWithDelay(time.Second)
 	}
 	if m.Headers().Get(headerForget) != "" {
@@ -174,7 +174,7 @@ func (w *worker) handleResend(ctx context.Context, m jetstream.Msg) {
 
 	raw := eventOf(ctx, w.d.JS, failure)
 	giveUp := func(reason string, status int) {
-		w.log.Warn("resent event failed again", "reason", reason, "status", status, "failure", failureID(failure.Sequence, failure.Time), "attempts", md.NumDelivered)
+		w.log.WarnContext(ctx, "resent event failed again", "reason", reason, "status", status, "failure", failureID(failure.Sequence, failure.Time), "attempts", md.NumDelivered)
 		out := nats.NewMsg(outcomeSubject)
 		out.Header.Set(headerReason, reason)
 		w.t.setStatus(out.Header, status)

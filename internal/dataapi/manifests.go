@@ -70,7 +70,7 @@ func (ms *Manifests) Follow(ctx context.Context, every time.Duration) {
 	defer t.Stop()
 	for {
 		if err := ms.refresh(ctx); err != nil && !errors.Is(err, rules.ErrNoManifest) && ctx.Err() == nil {
-			slog.Warn("can't ask for the live ruleset's manifest", "err", err)
+			slog.WarnContext(ctx, "can't ask for the live ruleset's manifest", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -98,7 +98,7 @@ func (ms *Manifests) refresh(ctx context.Context) error {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	ms.live = m
-	slog.Info("the live ruleset has another manifest", "manifest", id)
+	slog.InfoContext(ctx, "the live ruleset has another manifest", "manifest", id)
 	return nil
 }
 

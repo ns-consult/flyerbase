@@ -102,7 +102,7 @@ func (w *worker) mirror(ctx context.Context, s *Split, raw []byte, md *jetstream
 	w.d.metrics.comparisons.Add(mctx, 1, metric.WithAttributes(
 		attribute.String("trigger", w.t.base()), attribute.String("result", result)))
 	if result == comparisonDiffer {
-		w.log.Info("shadow writes differ", "rollout", s.Rollout, "stable", s.Traffic.Stable,
+		w.log.InfoContext(mctx, "shadow writes differ", "rollout", s.Rollout, "stable", s.Traffic.Stable,
 			"candidate", s.Traffic.Candidate, "stableWrites", sw, "candidateWrites", cw)
 	}
 }

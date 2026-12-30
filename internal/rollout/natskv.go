@@ -114,11 +114,11 @@ func WatchPointers(ctx context.Context, kv jetstream.KeyValue, kind Kind, local 
 			}
 			var p Pointer
 			if err := json.Unmarshal(e.Value(), &p); err != nil {
-				slog.Warn("rollout: bad pointer", "key", e.Key(), "err", err)
+				slog.WarnContext(ctx, "rollout: bad pointer", "key", e.Key(), "err", err)
 				continue
 			}
 			if err := local.Route(ctx, p.Spec(), p.Traffic()); err != nil {
-				slog.Warn("rollout: apply pointer", "key", e.Key(), "err", err)
+				slog.WarnContext(ctx, "rollout: apply pointer", "key", e.Key(), "err", err)
 			}
 		}
 	}

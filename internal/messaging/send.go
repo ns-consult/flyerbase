@@ -256,7 +256,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		var ev event.Event
 		var msg Message
 		if err := json.Unmarshal(m.Data(), &ev); err != nil || json.Unmarshal(ev.Data, &msg) != nil {
-			slog.Warn("messaging: dropping a send that does not decode", "err", err)
+			slog.WarnContext(ctx, "messaging: dropping a send that does not decode", "err", err)
 			_ = m.Term()
 			continue
 		}
@@ -268,7 +268,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			break
 		}
 		if err != nil {
-			slog.Error("messaging: send", "message", ev.ID, "err", err)
+			slog.ErrorContext(ctx, "messaging: send", "event", ev.ID, "err", err)
 			_ = m.NakWithDelay(10 * time.Second)
 			continue
 		}

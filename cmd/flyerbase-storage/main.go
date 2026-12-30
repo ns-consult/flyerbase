@@ -33,6 +33,7 @@ import (
 const grace = 10 * time.Second
 
 func main() {
+	telemetry.Logs("flyerbase-storage")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-storage", "err", err)
 		os.Exit(1)
@@ -165,7 +166,7 @@ func run() error {
 		pages.Headers = append(pages.Headers, "Range", "X-Firebase-Storage-Version", "X-Firebase-GMPID")
 	}
 	srv := &http.Server{Addr: *addr, Handler: pages.Handler(telemetry.WithMetrics(api.Handler())), ReadHeaderTimeout: 5 * time.Second}
-	slog.Info("listening", "addr", *addr, "bucket", *s3Bucket)
+	slog.InfoContext(ctx, "listening", "addr", *addr, "bucket", *s3Bucket)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, grace)
 }

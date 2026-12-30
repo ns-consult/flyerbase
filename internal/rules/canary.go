@@ -124,13 +124,13 @@ func (s LogSink) Diverged(ctx context.Context, req Request, enforced, shadow Dec
 		Shadow:   side{shadow.Revision, shadow.Allow, shadow.Reasons, shadow.Errors},
 	})
 	if err != nil {
-		slog.Warn("decision log: build divergence", "err", err)
+		slog.WarnContext(ctx, "decision log: build divergence", "err", err)
 		return
 	}
 	ev.CorrelationID = enforced.ID
 	ev.CausationID = enforced.ID
 	ev.RulesetRevision = enforced.Revision
 	if err := s.Pub.Publish(ctx, s.Subject, ev); err != nil {
-		slog.Warn("decision log: publish divergence", "err", err, "decision", enforced.ID)
+		slog.WarnContext(ctx, "decision log: publish divergence", "err", err, "decision", enforced.ID)
 	}
 }

@@ -96,7 +96,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	for {
 		gens, err := s.Store.Generations(ctx)
 		if err != nil && ctx.Err() == nil {
-			log.Warn("projection supervisor: list generations", "err", err)
+			log.WarnContext(ctx, "projection supervisor: list generations", "err", err)
 		}
 		seen := map[int]bool{}
 		for _, g := range gens {
@@ -105,9 +105,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			case StateDropping:
 				stop(g.Gen)
 				if err := s.drop(ctx, g.Gen); err != nil && ctx.Err() == nil {
-					log.Warn("projection supervisor: drop", "generation", g.Gen, "err", err)
+					log.WarnContext(ctx, "projection supervisor: drop", "generation", g.Gen, "err", err)
 				} else {
-					log.Info("projection generation dropped", "generation", g.Gen)
+					log.InfoContext(ctx, "projection generation dropped", "generation", g.Gen)
 				}
 			case StateActive, StateScratch:
 				indexed := false
@@ -124,7 +124,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 					if !indexed {
 						indexed = true
 						if err := s.Store.EnsureLayout(ctx, g.Gen); err != nil && ctx.Err() == nil {
-							log.Warn("projection supervisor: indexes", "generation", g.Gen, "err", err)
+							log.WarnContext(ctx, "projection supervisor: indexes", "generation", g.Gen, "err", err)
 						}
 					}
 					m := &Materializer{JS: s.JS, Scope: s.Scope, Store: s.Store, Gen: g.Gen, Logger: log, StartSeq: g.StartSeq, StartTime: g.StartTime,
@@ -140,11 +140,11 @@ func (s *Supervisor) Run(ctx context.Context) error {
 					go func() {
 						defer close(done)
 						if err := m.Run(mctx); err != nil {
-							log.Error("materializer stopped", "generation", g.Gen, "shard", sh.K, "err", err)
+							log.ErrorContext(mctx, "materializer stopped", "generation", g.Gen, "shard", sh.K, "err", err)
 						}
 					}()
 					runs[k] = running{cancel, done}
-					log.Info("materializing projection generation", "generation", g.Gen, "shard", sh.K, "state", g.State, "live", g.Live)
+					log.InfoContext(mctx, "materializing projection generation", "generation", g.Gen, "shard", sh.K, "state", g.State, "live", g.Live)
 				}
 			}
 		}

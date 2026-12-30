@@ -16,6 +16,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/functions"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
 func main() {
@@ -28,10 +29,10 @@ func main() {
 	fetchImage := flag.String("fetch-image", functions.DefaultFetchImage, "image with git, wget and tar that fetches the source")
 	pushSecret := flag.String("push-secret", "", "dockerconfigjson Secret in each function namespace that may push to the registry")
 	maxTimeout := flag.Duration("max-timeout", functions.DefaultMaxTimeout, "longest timeout a Function may ask for; no more than max-revision-timeout-seconds in Knative's config-defaults")
-	opts := zap.Options{}
+	opts := zap.Options{EncoderConfigOptions: []zap.EncoderConfigOption{telemetry.ControllerLogs}}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)).WithValues("service", "flyerbase-functions"))
 	log := ctrl.Log.WithName("flyerbase-functions")
 
 	scheme := runtime.NewScheme()

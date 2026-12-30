@@ -249,7 +249,7 @@ func (h *host) newSession(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if err := h.clearStale(ctx, time.Now()); err != nil {
-		slog.Warn("clear finished runs", "err", err)
+		slog.WarnContext(ctx, "clear finished runs", "err", err)
 	}
 	alice, _, err := h.signIn(ctx)
 	if err != nil {
@@ -376,7 +376,7 @@ func (h *host) sweepLoop(ctx context.Context, every time.Duration) {
 			return
 		case now := <-t.C:
 			if err := h.sweep(ctx, now); err != nil {
-				slog.Warn("sweep", "err", err)
+				slog.WarnContext(ctx, "sweep", "err", err)
 			}
 		}
 	}
@@ -416,7 +416,7 @@ func (h *host) sweep(ctx context.Context, now time.Time) error {
 		}
 	}
 	if len(old) > 0 {
-		slog.Info("swept old events", "count", len(old))
+		slog.InfoContext(ctx, "swept old events", "count", len(old))
 	}
 	return nil
 }

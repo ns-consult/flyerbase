@@ -81,7 +81,7 @@ func (rt *Runtime) releaseSpent(ctx context.Context, env Env, held *HeldTask, re
 			"details": fmt.Sprintf("the runtime released it: the model gateway refused more calls for it (%v)", refusal)})
 		env.Task = held
 		if _, err := t.Run(ctx, env, "cap-"+held.ID, in); err != nil {
-			slog.Warn("task over its token cap not released", "task", held.ID, "err", err)
+			slog.WarnContext(ctx, "task over its token cap not released", "task", held.ID, "err", err)
 		}
 		return
 	}

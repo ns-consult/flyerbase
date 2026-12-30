@@ -208,7 +208,7 @@ func (a *API) firebaseMedia(w http.ResponseWriter, r *http.Request, p caller.Pri
 	w.WriteHeader(status)
 	if body != nil {
 		if _, err := io.CopyN(w, body, length); err != nil && r.Context().Err() == nil {
-			slog.Warn("a download broke off", "err", err)
+			slog.WarnContext(r.Context(), "a download broke off", "err", err)
 		}
 	}
 }

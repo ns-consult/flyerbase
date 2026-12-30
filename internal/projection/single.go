@@ -76,7 +76,7 @@ func (x *SingleIndexes) want(s *Store, q query.Query) {
 			again, err := x.record(ctx, s, ix)
 			if err != nil {
 				again = time.Minute
-				x.log().Debug("single-field index not written down", "index", ix.String(), "err", err)
+				x.log().DebugContext(ctx, "single-field index not written down", "index", ix.String(), "err", err)
 			}
 			x.mu.Lock()
 			defer x.mu.Unlock()
@@ -131,7 +131,7 @@ func (x *SingleIndexes) record(ctx context.Context, s *Store, ix query.Index) (t
 	case docs < least:
 		return time.Minute, nil
 	case others >= singleMaxPerGroup:
-		x.log().Warn("no index for a field that a query orders or filters by: the collection group has as many as it may",
+		x.log().WarnContext(ctx, "no index for a field that a query orders or filters by: the collection group has as many as it may",
 			"index", ix.String(), "most", singleMaxPerGroup)
 		return time.Hour, nil
 	}
@@ -174,13 +174,13 @@ func (s *Store) BuildSingleIndexes(ctx context.Context, exempt func(query.Index)
 					if err := s.refuseSingle(ctx, w.ix, refusedTooLong); err != nil {
 						return err
 					}
-					log.Warn("no index for a field: a document's path and value are too long for one", "index", w.ix.String())
+					log.WarnContext(ctx, "no index for a field: a document's path and value are too long for one", "index", w.ix.String())
 					continue
 				}
 				return fmt.Errorf("index %s: %w", w.ix, err)
 			}
 			built[w.gen] = true
-			log.Info("built an index that queries wanted", "index", w.ix.String(), "generation", w.gen, "seconds", time.Since(start).Seconds())
+			log.InfoContext(ctx, "built an index that queries wanted", "index", w.ix.String(), "generation", w.gen, "seconds", time.Since(start).Seconds())
 		}
 		return analyze(ctx, conn, built)
 	})
