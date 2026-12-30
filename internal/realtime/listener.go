@@ -59,6 +59,10 @@ type listener struct {
 	shards   int
 	floors   []uint64
 	revision string
+	// rules carries a rules-change notice: the listener re-reads its view
+	// under the new rules and then closes the reply.
+	rules chan chan struct{}
+	gone  chan struct{}
 }
 
 type item struct {
@@ -81,7 +85,7 @@ func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery, documents s
 // have a limit up to the gateway's MaxDocuments, and without one the
 // listener holds every match.
 func parseListener(g *Gateway, p dataapi.Principal, docPath, rawQuery, documents string) (*listener, error) {
-	l := &listener{g: g, p: p}
+	l := &listener{g: g, p: p, rules: make(chan chan struct{}, 1), gone: make(chan struct{})}
 	if documents != "" && (documents != "all" || rawQuery == "") {
 		return nil, fmt.Errorf("%w: documents may only be \"all\", for a query", dataapi.ErrBadInput)
 	}
@@ -386,6 +390,26 @@ func (l *listener) place(ctx context.Context, idx int, in bool, d dataapi.Doc, e
 	}
 	return []Change{{Type: kind, Path: d.Path, Data: d.Data, Types: d.Types, Version: d.Version, CreateTime: d.CreateTime, UpdateTime: d.UpdateTime,
 		EventID: ev.ID, TransactionID: ev.TransactionID, NewIndex: at}}, nil
+}
+
+// reconsider reads the view again under the rules that decide now and
+// sends what changed. A listener the rules refuse ends with permission
+// denied, as a document listener does after a write.
+func (l *listener) reconsider(ctx context.Context, out sink, pos position) error {
+	changes, err := l.resync(ctx, pos.num())
+	if err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		if errors.Is(err, dataapi.ErrDenied) {
+			out.send("error", pos, map[string]any{"error": err.Error(), "status": dataapi.Status(err)})
+			return err
+		}
+		out.send("reset", pos, map[string]any{"reason": err.Error()})
+		return err
+	}
+	sendChanges(out, pos, pos, changes)
+	return nil
 }
 
 // inView decides whether a version of a document belongs in the view, and

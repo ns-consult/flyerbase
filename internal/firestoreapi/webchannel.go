@@ -210,7 +210,9 @@ func (wc *webChannel) open(w http.ResponseWriter, r *http.Request, rpc string) {
 		}
 	}
 	// The handshake: session id, host prefix, wire version 8, server
-	// version 14, keep-alive interval.
+	// version 14, keep-alive interval. Firebase's emulator also names the
+	// session in X-HTTP-Session-Id, which @firebase/rules-unit-testing reads.
+	w.Header().Set("X-HTTP-Session-Id", sid)
 	writeChunk(w, fmt.Sprintf(`[[0,["c",%q,"",8,14,30000]]]`, sid))
 }
 
