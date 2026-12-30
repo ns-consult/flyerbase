@@ -14,7 +14,7 @@ spec:
   trigger:
     document:
       path: events/{id}
-      events: [created]
+      events: [created, updated]
 ---
 apiVersion: flyerbase.dev/v1alpha1
 kind: Function

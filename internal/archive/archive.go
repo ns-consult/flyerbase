@@ -39,6 +39,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
@@ -257,13 +258,8 @@ func (a *Archiver) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	msgs := make(chan jetstream.Msg, 256)
-	cc, err := cons.Consume(func(m jetstream.Msg) {
-		select {
-		case msgs <- m:
-		case <-ctx.Done():
-		}
-	})
+	msgs := commitlog.NewQueue(256)
+	cc, err := cons.Consume(func(m jetstream.Msg) { msgs.Put(ctx, m) }, commitlog.PullAtMost(a.JS, jetstream.DefaultMaxMessages))
 	if err != nil {
 		return err
 	}
@@ -282,6 +278,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 	defer every.Stop()
 
 	var buf []Record
+	held := 0
 	var timer <-chan time.Time
 	flush := func() error {
 		if len(buf) == 0 {
@@ -303,7 +300,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 		if a.OnSegment != nil {
 			a.OnSegment(seg)
 		}
-		buf, timer = buf[:0], nil
+		buf, held, timer = buf[:0], 0, nil
 		return nil
 	}
 	for {
@@ -316,7 +313,8 @@ func (a *Archiver) Run(ctx context.Context) error {
 			if err := flush(); err != nil {
 				return err
 			}
-		case m := <-msgs:
+		case m := <-msgs.C():
+			held += msgs.Took(m)
 			md, err := m.Metadata()
 			if err != nil {
 				continue
@@ -329,7 +327,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 				timer = time.After(waitFor(maxAge, time.Since(md.Timestamp)))
 			}
 			buf = append(buf, rec)
-			if len(buf) >= maxRecs {
+			if len(buf) >= maxRecs || held >= commitlog.MaxHeld {
 				if err := flush(); err != nil {
 					return err
 				}

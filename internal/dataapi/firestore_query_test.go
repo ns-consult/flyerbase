@@ -174,3 +174,34 @@ func TestFirestoreQueriesFollowTheRules(t *testing.T) {
 		t.Errorf("only %d documents were found in all", seen)
 	}
 }
+
+// A transaction's commit asks the rules about its queries with the limit and
+// offset that the client gave, so that they let it notice what changed.
+func TestQueryReadUnderLimitRules(t *testing.T) {
+	f, _ := setupFirestoreRules(t, `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /notes/{id} {
+      allow create: if true;
+      allow list: if request.query.limit == 5 && request.query.offset == 2;
+    }
+  }
+}`)
+	q := map[string]any{"collection": "notes", "limit": 7, "whole": map[string]any{"limit": 5, "offset": 2}, "consistency": "strong"}
+	st, out := f.query(t, "alice", q)
+	if st != 200 {
+		t.Fatalf("query: %d %v", st, out)
+	}
+	commit := func() (int, map[string]any) {
+		return f.post(t, "alice", "/v1/transactions/commit", map[string]any{"queries": []any{asRead(q, out)}, "writes": []any{}})
+	}
+	if st, out := commit(); st != 200 {
+		t.Errorf("nothing changed: %d %v", st, out)
+	}
+	if st, out := f.do(t, call{who: "bob", method: "POST", path: "notes/n1", body: map[string]any{"a": 1}}); st != 201 {
+		t.Fatalf("create: %d %v", st, out)
+	}
+	if st, out := commit(); st != 409 {
+		t.Errorf("a note was added: %d %v, want 409", st, out)
+	}
+}

@@ -1612,7 +1612,7 @@
       },
       "CommitRequest": {
         "type": "object",
-        "description": "Writes plus the reads they depend on. With reads and no writes, the commit only checks that every read is still current.",
+        "description": "Writes plus the reads and queries they depend on. With no writes, the commit only checks that every read is still current and every query's result still the same.",
         "required": [
           "writes"
         ],
@@ -1634,14 +1634,37 @@
                 "minItems": 1
               }
             }
+          },
+          {
+            "required": [
+              "queries"
+            ],
+            "properties": {
+              "queries": {
+                "minItems": 1
+              }
+            }
           }
         ],
         "properties": {
           "reads": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "maxItems": 500,
             "items": {
               "$ref": "#/components/schemas/ReadVersion"
+            }
+          },
+          "queries": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/QueryRead"
             }
           },
           "writes": {
@@ -1929,6 +1952,100 @@
           }
         },
         "additionalProperties": false
+      },
+      "QueryRead": {
+        "type": "object",
+        "description": "A query, or an aggregation over one, that the transaction read. The commit is a 409 if a write since readAt created, changed or removed a document that matches it.",
+        "required": [
+          "readAt"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "collection": {
+            "type": "string",
+            "description": "A collection path such as posts or posts/p1/comments. Give this or collectionGroup."
+          },
+          "collectionGroup": {
+            "type": "string",
+            "pattern": "^[^/]+$",
+            "description": "A collection group query: every collection whose last segment is this id, at any depth."
+          },
+          "allDescendants": {
+            "type": "boolean",
+            "description": "Every document below parent, or without one every document."
+          },
+          "parent": {
+            "type": "string"
+          },
+          "where": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "orderBy": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Order"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "As in the query. An aggregation's may be above 1000."
+          },
+          "startAt": {
+            "type": "string",
+            "description": "A nextCursor from a previous page."
+          },
+          "startAfter": {
+            "type": "string",
+            "description": "A nextCursor from a previous page."
+          },
+          "readAt": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The result's readAt."
+          },
+          "positions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "The result's positions, on a database with several shards."
+          },
+          "until": {
+            "type": "string",
+            "description": "The result's nextCursor, if the transaction read no further page. A document that sorts after it changes nothing then."
+          },
+          "whole": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The whole query's limit. Without one it reads every match."
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How many of the first matches the reader skips."
+              }
+            },
+            "description": "As in the query."
+          }
+        }
       }
     }
   }

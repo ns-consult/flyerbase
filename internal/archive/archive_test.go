@@ -96,7 +96,7 @@ func runArchiver(t *testing.T, a *Archiver) (stop func(), segs chan Segment) {
 
 func waitSeg(t *testing.T, segs chan Segment, last uint64) {
 	t.Helper()
-	timeout := time.After(10 * time.Second)
+	timeout := time.After(time.Minute)
 	for {
 		select {
 		case s := <-segs:
@@ -106,6 +106,48 @@ func waitSeg(t *testing.T, segs chan Segment, last uint64) {
 		case <-timeout:
 			t.Fatalf("no segment reached %d", last)
 		}
+	}
+}
+
+// Large documents end a segment before their number does, so that the archiver
+// doesn't hold ten thousand of them.
+func TestSegmentsOfLargeDocuments(t *testing.T) {
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	l := &commitlog.Log{JS: js, Scope: scope}
+	if err := l.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	const docs = 60
+	doc := map[string]any{"text": strings.Repeat("x", 1<<20-100)}
+	for i := range docs {
+		path := fmt.Sprintf("posts/p%d", i)
+		e, err := event.New(event.DocumentUpdated, "documents/"+path, event.Origin{Source: "//test", AuthType: event.AuthUser, AuthID: "alice"},
+			event.DocumentData{Old: doc, New: doc, UpdateMask: []string{"text"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.Append(ctx, path, commitlog.Any, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := &memStore{}
+	stop, segs := runArchiver(t, &Archiver{JS: js, Scope: scope, Store: st, Prefix: "big", MaxAge: time.Second})
+	waitSeg(t, segs, docs)
+	stop()
+	got, err := Segments(ctx, st, "big", scope.Stream())
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := uint64(1)
+	for _, s := range got {
+		if s.First != next || s.Last-s.First+1 > commitlog.MaxHeld>>21+1 {
+			t.Errorf("a segment from %d to %d, want one from %d with at most %d events", s.First, s.Last, next, commitlog.MaxHeld>>21+1)
+		}
+		next = s.Last + 1
+	}
+	if next != docs+1 {
+		t.Errorf("the segments end at %d of %d", next-1, docs)
 	}
 }
 

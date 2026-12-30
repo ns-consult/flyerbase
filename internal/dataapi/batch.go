@@ -47,8 +47,11 @@ type ReadVersion struct {
 // CommitRequest is a batch of writes, optionally with the reads of a
 // transaction that must still be current when the writes commit.
 type CommitRequest struct {
-	Reads  []ReadVersion `json:"reads,omitempty"`
-	Writes []BatchWrite  `json:"writes"`
+	Reads []ReadVersion `json:"reads,omitempty"`
+	// Queries are the queries of a transaction, whose results must still be
+	// the same.
+	Queries []QueryRead  `json:"queries,omitempty"`
+	Writes  []BatchWrite `json:"writes"`
 	// IdempotencyKey makes a repeat of this commit safe; see
 	// HeaderIdempotencyKey.
 	IdempotencyKey string `json:"idempotencyKey,omitempty"`
@@ -68,18 +71,18 @@ type CommitResult struct {
 // them has changed. Reads of documents that are also written become those
 // writes' version preconditions. The log checks every other read inside the
 // batch, against its document's last sequence. Reads with no writes are only
-// checked; see check.
+// checked; see check. Queries are reads too; see QueryRead.
 //
 // A document that is written without a precondition makes no conflict: if it
 // moves before the batch commits, the batch is built again; see commitOnce.
 func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ CommitResult, err error) {
 	ctx, span := tracer.Start(ctx, "dataapi.commit")
 	defer func() { endSpan(span, err) }()
-	if len(req.Writes) == 0 && len(req.Reads) > 0 {
-		return a.check(ctx, p, req.Reads)
+	if len(req.Writes) == 0 && len(req.Reads)+len(req.Queries) > 0 {
+		return a.check(ctx, p, req.Reads, req.Queries)
 	}
 	// A batch with no reads and no ifVersion asked for no precondition.
-	unconditional := len(req.Reads) == 0
+	unconditional := len(req.Reads)+len(req.Queries) == 0
 	for _, w := range req.Writes {
 		unconditional = unconditional && w.IfVersion == nil
 	}
@@ -178,6 +181,10 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	}
 	if len(req.Reads) > commitlog.MaxBatch {
 		return CommitResult{}, fmt.Errorf("%w: a transaction reads at most %d documents", ErrBadInput, commitlog.MaxBatch)
+	}
+	queries, err := a.queryReads(req.Queries)
+	if err != nil {
+		return CommitResult{}, err
 	}
 	written := map[string]int{}
 	for i, w := range req.Writes {
@@ -298,19 +305,27 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 			return r, err
 		}
 	}
-	var err error
 	if len(writes) == 0 {
 		txID = "" // the log has no trace of it
-		err = a.unchanged(ctx, reads)
+		if err = a.unchanged(ctx, reads); err == nil {
+			err = a.queriesHold(ctx, p, queries)
+		}
 	} else {
 		var vs []uint64
-		vs, err = a.appendBatch(ctx, txID, writes, reads)
+		if len(queries) == 0 {
+			vs, err = a.appendBatch(ctx, txID, writes, reads)
+		} else {
+			vs, err = a.appendAfterQueries(ctx, p, txID, writes, reads, queries)
+		}
 		for k, v := range vs {
 			seqs[logged[k]] = v
 		}
 	}
 	if errors.Is(err, commitlog.ErrBatch) || errors.Is(err, commitlog.ErrCrossShard) {
 		return CommitResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	if errors.As(err, new(resultChanged)) {
+		return CommitResult{}, err
 	}
 	if errors.Is(err, ErrConflict) {
 		// The log says only that a precondition failed: name the read that
@@ -375,7 +390,14 @@ func (a *API) unchanged(ctx context.Context, reads []commitlog.Read) error {
 // check passes, every document was still at its read version at the time
 // of the first check, which is when the transaction took effect. A read of
 // an existing document must be allowed by the get rule, as the read was.
-func (a *API) check(ctx context.Context, p Principal, reads []ReadVersion) (CommitResult, error) {
+//
+// Each query's result must also hold up to the end of the log, as it is once
+// the documents have been checked. So it held then too.
+func (a *API) check(ctx context.Context, p Principal, reads []ReadVersion, queries []QueryRead) (CommitResult, error) {
+	qs, err := a.queryReads(queries)
+	if err != nil {
+		return CommitResult{}, err
+	}
 	if len(reads) > commitlog.MaxBatch {
 		return CommitResult{}, fmt.Errorf("%w: a transaction reads at most %d documents", ErrBadInput, commitlog.MaxBatch)
 	}
@@ -416,6 +438,9 @@ func (a *API) check(ctx context.Context, p Principal, reads []ReadVersion) (Comm
 		if (r.Version == 0 && exists) || (r.Version != 0 && (!exists || version != r.Version)) {
 			return CommitResult{}, versionConflict(r.Path, version, "%s changed since it was read at version %d", r.Path, r.Version)
 		}
+	}
+	if err := a.queriesHold(ctx, p, qs); err != nil {
+		return CommitResult{}, err
 	}
 	return CommitResult{Writes: []WriteResult{}}, nil
 }

@@ -28,7 +28,7 @@ import (
 func NATS(t testing.TB) (*nats.Conn, jetstream.JetStream) {
 	t.Helper()
 	opts := &server.Options{
-		Host: "127.0.0.1", Port: -1, JetStream: true,
+		Host: "127.0.0.1", Port: -1, JetStream: true, MaxPayload: 8 << 20, // commitlog.MaxPayload
 		StoreDir: t.TempDir(), NoLog: true, NoSigs: true,
 	}
 	s, err := server.NewServer(opts)

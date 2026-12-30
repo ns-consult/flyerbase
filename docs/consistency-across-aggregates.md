@@ -154,12 +154,21 @@ the same transaction, such as `state: "shipping"` on the order, instead of only 
 
 ### A decision from a query
 
-A transaction checks the documents that it read by path. It doesn't notice a **new**
-document that your query would have found. Two transactions that both see "no open
-transfer" can both open one ([#1164](https://github.com/ns-consult/flyerbase/issues/1164)).
+A transaction checks the documents that it read by path. A **new** document that
+your query would have found isn't among them. Two transactions that both see "no open
+transfer" could both open one. So the commit has to check the query as well.
 
-Until that is solved, give the set a guard: one document that every writer of the set
-changes in the same commit, and that every decision reads first.
+- **With a Firebase SDK or an Admin SDK** on the
+  [Firestore endpoint](firestore-api.md), a query, a count or a sum that you read in
+  a transaction is checked at its commit, and the SDK runs your function again if a write
+  has changed the result.
+- **Over the Data API**, send the query with its `readAt` in `queries` of
+  `/v1/transactions/commit` ([Batches and transactions](data-api.md#batches-and-transactions)).
+- **Flyerbase's own Go and web SDKs** don't send queries yet.
+
+With those, or where the transaction writes below another top-level document than it
+queries on a [sharded database](scaling.md), give the set a guard: one document that every
+writer of the set changes in the same commit, and that every decision reads first.
 
 ```go
 account, err := tx.Get(ctx, db.Doc("accounts/a")) // the guard

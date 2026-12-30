@@ -61,6 +61,14 @@ type fbRead struct {
 	Version uint64 `json:"version"`
 }
 
+// fbQueryRead is a query that a transaction read (dataapi.QueryRead).
+type fbQueryRead struct {
+	fbQuery
+	ReadAt    uint64   `json:"readAt"`
+	Positions []uint64 `json:"positions,omitempty"`
+	Until     string   `json:"until,omitempty"`
+}
+
 type fbCommitResult struct {
 	TransactionID string `json:"transactionId"`
 	Writes        []struct {
@@ -132,14 +140,16 @@ type fbAggregateRequest struct {
 
 type fbAggregateResult struct {
 	// A number, null, or a string for NaN and the infinities.
-	Result map[string]any `json:"result"`
-	ReadAt uint64         `json:"readAt"`
+	Result    map[string]any `json:"result"`
+	ReadAt    uint64         `json:"readAt"`
+	Positions []uint64       `json:"positions"`
 }
 
 type fbQueryResult struct {
-	Documents  []fbDoc `json:"documents"`
-	ReadAt     uint64  `json:"readAt"`
-	NextCursor string  `json:"nextCursor"`
+	Documents  []fbDoc  `json:"documents"`
+	ReadAt     uint64   `json:"readAt"`
+	Positions  []uint64 `json:"positions"`
+	NextCursor string   `json:"nextCursor"`
 	// OmittedRules are the list rules that couldn't be asked for the query:
 	// it lacks the documents that only they allow.
 	OmittedRules []string `json:"omittedRules"`
@@ -281,13 +291,16 @@ func (c *fbClient) get(ctx context.Context, path string) (d fbDoc, found bool, e
 	return d, err == nil, err
 }
 
-func (c *fbClient) commit(ctx context.Context, reads []fbRead, writes []fbWrite) (fbCommitResult, error) {
+func (c *fbClient) commit(ctx context.Context, reads []fbRead, queries []json.RawMessage, writes []fbWrite) (fbCommitResult, error) {
 	var res fbCommitResult
 	path := "/v1/batch"
+	if writes == nil {
+		writes = []fbWrite{}
+	}
 	body := map[string]any{"writes": writes, "idempotencyKey": newIdempotencyKey()}
-	if len(reads) > 0 {
+	if len(reads)+len(queries) > 0 {
 		path = "/v1/transactions/commit"
-		body["reads"] = reads
+		body["reads"], body["queries"] = reads, queries
 	}
 	err := c.settle(ctx, func() error { return c.do(ctx, http.MethodPost, path, body, &res) })
 	if err == nil {

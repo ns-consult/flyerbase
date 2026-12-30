@@ -224,9 +224,23 @@ func jsonEqual(a, b any) bool {
 // value is an array or object, whose order only the database knows; the
 // caller must then ask the database.
 func Compare(q Query, a, b Document) (c int, ok bool) {
-	for _, o := range q.FieldOrders() {
-		va, _ := a.value(o.Field)
-		vb, _ := b.value(o.Field)
+	return compareKeys(q, a.orderKeys(q), b.orderKeys(q), a.Path, b.Path)
+}
+
+// orderKeys are the values that d is ordered by in q.
+func (d Document) orderKeys(q Query) []any {
+	fields := q.FieldOrders()
+	out := make([]any, len(fields))
+	for i, o := range fields {
+		out[i], _ = d.value(o.Field)
+	}
+	return out
+}
+
+// compareKeys is Compare for the two documents' order values and paths.
+func compareKeys(q Query, a, b []any, pathA, pathB string) (c int, ok bool) {
+	for i, o := range q.FieldOrders() {
+		va, vb := a[i], b[i]
 		ra, rb := valueRank(va), valueRank(vb)
 		if ra < 0 || rb < 0 || ra > 3 || rb > 3 {
 			return 0, false
@@ -242,7 +256,7 @@ func Compare(q Query, a, b Document) (c int, ok bool) {
 			return sign(c), true
 		}
 	}
-	c = q.ComparePaths(a.Path, b.Path)
+	c = q.ComparePaths(pathA, pathB)
 	if q.PathDesc() {
 		c = -c
 	}
