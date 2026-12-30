@@ -147,7 +147,8 @@ Measured with everything on one 4-core machine, 100 calls each, one at a time:
 The service forwards the caller's `Authorization` and `X-Firebase-AppCheck`
 headers to Flyerbase as they are (gRPC metadata, REST headers, or
 WebChannel's `$httpHeaders`). The Data API and realtime gateway verify
-Flyerbase tokens and Firebase ID tokens (`-firebase-project`), and App Check
+Flyerbase tokens and Firebase ID tokens (`-firebase-project`, and
+[`-firebase-tenants`](auth-api.md#people-in-a-tenant) for people in a tenant), and App Check
 tokens with `-firebase-app-check`. `-emulator` adds the Firebase emulators'
 convention: `Bearer owner`, which the Admin SDKs send to an emulator,
 becomes an admin. Use it only locally, behind `flyerbase-emulator`. With
