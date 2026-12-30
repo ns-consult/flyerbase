@@ -458,6 +458,7 @@ func merged(cur *User, iu ImportUser) *User {
 		}
 	}
 	u.Email, u.EmailVerified, u.DisplayName = iu.Email, iu.EmailVerified, iu.DisplayName
+	u.EmailFrom, u.DisplayNameFrom = nil, nil
 	u.Disabled, u.Roles, u.Custom = iu.Disabled, iu.Roles, iu.Custom
 	return u
 }
