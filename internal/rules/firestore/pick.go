@@ -285,6 +285,9 @@ func (t *translator) comparePick(x, y *val, op string) *val {
 	if y.k == kPick {
 		return t.asBoolPick(y, func(b *val) *val { return t.compare(x, b, op) })
 	}
+	if x.k == kLiteral || y.k == kLiteral {
+		return t.compareValue(x, y, op)
+	}
 	if op == "==" || op == "!=" {
 		if t.pickDepth > 0 {
 			if v := t.compareEncoded(x, y, op); v != nil {
@@ -368,6 +371,9 @@ func (t *translator) inPick(x, y *val) *val {
 	if t.pickDepth > 0 && y.k == kExpr && y.t != nil && y.t.Kind != "" && y.t.Kind != "Set" && y.t.Kind != "Record" && y.keys == "" {
 		return failClosed()
 	}
+	if asked(x) || asked(y) {
+		return t.inValue(x, y)
+	}
 	if y.k != kExpr {
 		if t.pickDepth > 0 {
 			return failClosed()
@@ -431,8 +437,14 @@ func (t *translator) hasPick(recv *val, name string, arg *val) *val {
 	if gets(recv, arg) {
 		return t.askBool(name, recv, arg)
 	}
-	if emptyList(recv) || emptyList(arg) {
-		return t.hasEmpty(recv, name, arg)
+	if asked(recv) || asked(arg) {
+		if v := t.attempt(func() *val { return t.askList(name, recv, arg) }); v != nil {
+			return v
+		}
+		if emptyList(recv) || emptyList(arg) {
+			return t.hasEmpty(recv, name, arg)
+		}
+		fail("%s with %s and %s", name, recv.describe(), arg.describe())
 	}
 	if recv.k != kExpr || arg.k != kExpr {
 		if t.pickDepth > 0 {
@@ -509,6 +521,9 @@ func (t *translator) sizePick(recv *val) *val {
 	if emptyList(recv) {
 		v := &val{k: kSize, cedar: "", guards: recv.guards, count: numLit(0), needsDoc: recv.needsDoc}
 		return v
+	}
+	if recv.k == kLiteral && recv.operand.isList() {
+		return withNeeds(t.sizeOfList(recv), recv)
 	}
 	if recv.k == kExpr && unify(recv.t, tSet(nil), t.infer) {
 		return &val{k: kSize, cedar: recv.cedar, guards: recv.guards, needsDoc: recv.needsDoc}

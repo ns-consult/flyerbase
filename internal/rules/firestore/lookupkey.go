@@ -109,6 +109,9 @@ func (t *translator) pickIndex(recv, key, def *val) *val {
 		if !ok {
 			fail("map.get() default is %s", def.describe())
 		}
+		if d, ok := lit.(rules.Double); ok {
+			lit = float64(d) // the manifest has a number of its own for it
+		}
 		p.HasDefault, p.Default = true, lit
 	}
 	v := t.pickValue(p, "pick")
