@@ -195,9 +195,25 @@ don't switch `paths.json` along with the policies yet.
 operation: the resource entity with the stored document's fields, the
 proposed document under `__next__`, `__keys__` for both, the bound
 wildcards and the lookup ids. A missing document has no `__keys__`, so
-imported rules can tell `resource == null` as Firestore does. The Data
-API still answers 404 for a get of a missing document before it asks
-any rules. It drops fields whose values don't fit the
+imported rules can tell `resource == null` as Firestore does.
+
+In a batch, a transaction and the Firestore endpoint the rules come before
+preconditions, as in Firestore, so an answer never tells a caller more than the
+rules do. A create of a document that exists, or an
+update or delete of one that doesn't, is a 403 for a caller whom the rules
+refuse, and a 409 or 404 only for one whom they allow. A get of a missing
+document through the Firestore endpoint is a 403 in the same way. The Data API's
+own requests for a single document answer 404 for a missing one without asking
+the rules. A `GET` with `missing=rules` asks them.
+
+`test/rules-rest` holds this to the Firestore emulator. It sends the same
+requests to both with the same rules, from six callers, for documents that are
+there and that aren't, and compares the status, the error code, what was read
+and what is stored afterwards. To run it on your computer, start the Firestore
+emulator and a Postgres, and call
+`FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 test/rules-rest/run.sh <postgres URL>`.
+
+The Data API drops fields whose values don't fit the
 schema, so a rule that reads one fails closed, as a type error does in
 Firestore. `Manifest.PlanQuery` does the same for a query on a collection.
 

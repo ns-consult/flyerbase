@@ -70,12 +70,14 @@ type fbQueryRead struct {
 }
 
 type fbCommitResult struct {
-	TransactionID string `json:"transactionId"`
-	Writes        []struct {
-		Path             string `json:"path"`
-		Version          uint64 `json:"version"`
-		TransformResults []any  `json:"transformResults"`
-	} `json:"writes"`
+	TransactionID string          `json:"transactionId"`
+	Writes        []fbWriteResult `json:"writes"`
+}
+
+type fbWriteResult struct {
+	Path             string `json:"path"`
+	Version          uint64 `json:"version"`
+	TransformResults []any  `json:"transformResults"`
 }
 
 // fbFilter is a field filter. A composite filter is fbComposite.
@@ -283,7 +285,7 @@ func fbStatus(code int, msg string) error {
 // get reads a document; found is false when it does not exist.
 func (c *fbClient) get(ctx context.Context, path string) (d fbDoc, found bool, err error) {
 	err = c.read(ctx, func() error {
-		return c.do(ctx, http.MethodGet, "/v1/documents/"+path+"?consistency=strong", nil, &d)
+		return c.do(ctx, http.MethodGet, "/v1/documents/"+path+"?consistency=strong&missing=rules", nil, &d)
 	})
 	if status.Code(err) == codes.NotFound {
 		return fbDoc{Path: path}, false, nil

@@ -267,6 +267,9 @@ func writeTime() time.Time { return time.Now().UTC().Truncate(time.Microsecond) 
 type writeOp struct {
 	// at is the write's time; zero means now.
 	at time.Time
+	// rulesFirst asks an imported ruleset before it answers that a
+	// precondition doesn't hold.
+	rulesFirst bool
 	// latest reads the document from the log's leader (Log.Latest) rather
 	// than any replica, for a retry after a conflict.
 	latest     bool
@@ -445,8 +448,23 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		version = a.apiVersion(docPath, seq)
 		missingOK = op.expect == 0 && !exists
 	}
+	// In a batch under an imported ruleset the rules come before a precondition
+	// that doesn't hold, as in Firestore, so that the answer tells nobody more than
+	// the rules do. unmet waits until they have allowed the write.
+	var unmet error
+	refuse := func(err error) error {
+		if a.Firestore == nil || !op.rulesFirst {
+			return err
+		}
+		if unmet == nil {
+			unmet = err
+		}
+		return nil
+	}
 	if op.expect != commitlog.Any && op.expect != version && !missingOK {
-		return prepared{}, versionConflict(docPath, version, "%s is at version %d, not %d", docPath, version, op.expect)
+		if err := refuse(versionConflict(docPath, version, "%s is at version %d, not %d", docPath, version, op.expect)); err != nil {
+			return prepared{}, err
+		}
 	}
 	var old map[string]any
 	var oldTypes map[string]string
@@ -464,10 +482,12 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	typ, action, next, mask := op.kind, "", map[string]any(nil), op.mask
 	switch op.kind {
 	case event.DocumentCreated:
-		if exists {
-			return prepared{}, fmt.Errorf("%w: %s already exists", ErrConflict, docPath)
-		}
 		action, next = "create", op.data
+		if exists {
+			if err := refuse(fmt.Errorf("%w: %s already exists", ErrConflict, docPath)); err != nil {
+				return prepared{}, err
+			}
+		}
 	case "set":
 		if exists {
 			typ, action, next = event.DocumentUpdated, "update", op.data
@@ -476,11 +496,13 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 			typ, action, next = event.DocumentCreated, "create", op.data
 		}
 	case event.DocumentUpdated:
+		action, next = "update", maps.Clone(old)
 		if !exists {
-			return prepared{}, ErrNotFound
+			if err := refuse(ErrNotFound); err != nil {
+				return prepared{}, err
+			}
+			next = map[string]any{}
 		}
-		action = "update"
-		next = maps.Clone(old)
 		applyMask(next, op.data, mask)
 	case opMerge:
 		typ, action, next = event.DocumentUpdated, "update", maps.Clone(old)
@@ -490,7 +512,9 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		applyMask(next, op.data, mask)
 	case event.DocumentDeleted:
 		if !exists {
-			return prepared{}, ErrNotFound
+			if err := refuse(ErrNotFound); err != nil {
+				return prepared{}, err
+			}
 		}
 		action = "delete"
 	case event.DocumentErased:
@@ -607,6 +631,10 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		if dec, err = a.decideDoc(withDocTypes(ctx, oldTypes, types), p, action, docPath, subjectDoc, fsOld, fsNext, rctx); err != nil {
 			return prepared{}, err
 		}
+	}
+
+	if unmet != nil {
+		return prepared{}, unmet
 	}
 
 	if action == "update" && len(changedFields(old, next)) == 0 && maps.Equal(oldTypes, types) {
@@ -1113,6 +1141,15 @@ type VersionConflict struct {
 
 func (e *VersionConflict) Error() string { return ErrConflict.Error() + ": " + e.msg }
 func (e *VersionConflict) Unwrap() error { return ErrConflict }
+
+// MissingError is an ErrNotFound for a batch that deletes documents that aren't
+// there. The rules allow all of its writes, and none is done.
+type MissingError struct{ Paths []string }
+
+func (e *MissingError) Error() string {
+	return ErrNotFound.Error() + ": " + strings.Join(e.Paths, ", ")
+}
+func (e *MissingError) Unwrap() error { return ErrNotFound }
 
 func versionConflict(path string, version uint64, format string, args ...any) error {
 	return &VersionConflict{Path: path, Version: version, msg: fmt.Sprintf(format, args...)}

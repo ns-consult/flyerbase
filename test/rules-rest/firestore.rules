@@ -1,0 +1,40 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function inTenant(t) { return signedIn() && request.auth.token.tenant == t; }
+    function parent(t) { return /databases/$(database)/documents/tenants/$(t); }
+
+    // Claim checks and a path's form.
+    match /tenants/{tenant} {
+      allow get: if inTenant(tenant) && tenant.matches('^t[0-9]+$');
+      allow create: if inTenant(tenant) && request.auth.token.role == 'admin' && tenant.matches('^t[0-9]+$');
+      allow update: if inTenant(tenant) && request.auth.token.role == 'admin'
+        && request.resource.data.name is string && request.resource.data.plan == resource.data.plan;
+      allow delete: if false;
+
+      // Look-ups: the parent has to be there, and be open.
+      match /children/{child} {
+        allow read: if inTenant(tenant) && exists(parent(tenant));
+        allow create: if inTenant(tenant) && get(parent(tenant)).data.open == true
+          && request.resource.data.keys().hasOnly(['owner', 'n']) && request.resource.data.owner == request.auth.uid;
+        allow update: if inTenant(tenant) && resource.data.owner == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['n']);
+        allow delete: if inTenant(tenant) && resource.data.owner == request.auth.uid;
+
+        match /jobs/{job} {
+          allow read: if inTenant(tenant) && (resource == null || resource.data.state != 'secret');
+          allow write: if inTenant(tenant) && job.matches('^job-[a-z]+$')
+            && get(/databases/$(database)/documents/tenants/$(tenant)/children/$(child)).data.owner == request.auth.uid;
+        }
+      }
+    }
+    // Only what is stored decides, so nothing is allowed where nothing is.
+    match /notes/{id} { allow read, write: if resource.data.owner == request.auth.uid; }
+    // One kind of write only.
+    match /created/{id} { allow create: if true; }
+    match /updated/{id} { allow update: if true; }
+    match /deleted/{id} { allow delete: if true; }
+    match /public/{id} { allow read: if true; allow write: if signedIn(); }
+  }
+}
