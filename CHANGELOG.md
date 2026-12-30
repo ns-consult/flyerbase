@@ -52,6 +52,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - A query that orders or filters by one field gets its index by itself on a large
   collection, and `fieldOverrides` in the index file are read
   ([docs/data-api.md](docs/data-api.md#queries)).
+- `values-zones.yaml` keeps the copies of each service, of Postgres and of NATS in different
+  zones, and draining a node takes one copy of a service at a time
+  ([docs/operations.md](docs/operations.md#a-lost-zone)).
 - Several composite indexes serve a query together, as in Firestore, and
   `flyerbase indexes check` says which of an app's queries the declared ones don't serve
   ([docs/data-api.md](docs/data-api.md#queries)).
@@ -74,9 +77,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   answer with errors, failed events, waiting tasks, late schedules and certificates, each
   with a runbook ([docs/observability.md](docs/observability.md#alerts)). They can be sent
   to a webhook or Slack, and there is a Grafana dashboard.
-- `values-zones.yaml` keeps the copies of each service, of Postgres and of NATS in different
-  zones, and draining a node takes one copy of a service at a time
-  ([docs/operations.md](docs/operations.md#a-lost-zone)).
+- The rollouts service takes requests at its Service only with a deploy token, which lets a CI
+  job move the targets it was given. Operators use port 8283 of the pod
+  ([docs/rollouts.md](docs/rollouts.md#who-may-start-a-rollout)).
 
 ### Fixed
 
