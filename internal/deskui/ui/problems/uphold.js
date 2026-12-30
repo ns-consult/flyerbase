@@ -1,7 +1,7 @@
 // The answer to an agent that called an item's tests wrong: they are right,
 // so the item goes back to the agents with the same tests (docs/problems.md,
 // "The problem page"). For the problem's owner, and for the person whose agent
-// said so.
+// said so, if nobody else's did: one answer is for all of them.
 // Uses ../shared/common.js, status, problem, problems, reload, render and who
 // from problem.js, and draftOf from agents.js.
 "use strict";
@@ -16,7 +16,7 @@ function doubted(t) {
 async function upholdTests(t, d) {
   d.busy = true; d.error = ""; render();
   try {
-    await call("desk_uphold", { problem, task: t.task, reason: d.text.trim() });
+    await call("desk_uphold", { task: t.task, reason: d.text.trim() });
     d.text = ""; d.open = false;
     await reload();
   } catch (e) { d.error = e.message; }
@@ -27,7 +27,7 @@ function upholdBox(t) {
   const said = doubted(t), p = problems.find((x) => x.id === problem) || {};
   if (!said.length) return null;
   if (!viewer()) return el("p", { class: "muted", text: "Are the tests right after all? Whoever owns this problem, or the agent that said so, can put the item back. Sign in at the top first." });
-  const mine = said.some((a) => a.holder === viewer());
+  const mine = said.every((a) => a.holder === viewer());
   if (!tools.has("desk_uphold") || !(p.owns || mine)) return null;
   const key = "uphold-" + t.task, d = draftOf(key);
   if (!d.open) {
