@@ -1,6 +1,7 @@
 // Starts the app: builds flyerbase-emulator and the web SDK from a Flyerbase
 // checkout the first time, runs the emulator with ./rules and serves ./app.
-// It needs Go and Node 22 and installs nothing outside this folder and the checkout.
+// It needs Go and Node 22. Outside this folder and the checkout it only fills caches:
+// Go's, npm's, and one with the emulator's Postgres.
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -37,19 +38,32 @@ if (!existsSync(join(sdk, "dist/src/index.js"))) {
 }
 
 // The emulator prints its address first. It keeps the app's data in .flyerbase/data.
-const db = spawn(emulator, ["-addr", "127.0.0.1:0", "-rules", join(here, "rules"), "-types", "items=Item",
+const boot = () => spawn(emulator, ["-addr", "127.0.0.1:0", "-rules", join(here, "rules"), "-types", "items=Item",
   "-data", join(state, "data")], { stdio: ["ignore", "pipe", "pipe"] });
 const logFile = join(state, "log");
 writeFileSync(logFile, "");
-db.stderr.on("data", (b) => appendFileSync(logFile, b));
-const url = await new Promise((ok) => {
+const stopped = () => `Flyerbase stopped:\n${readFileSync(logFile, "utf8").slice(-4000)}`;
+const ready = (db) => new Promise((ok) => {
   let out = "";
+  db.stderr.on("data", (b) => appendFileSync(logFile, b));
   db.stdout.on("data", (b) => {
     out += b;
     if (out.includes("\n")) ok(out.split("\n")[0]);
   });
-  db.on("exit", () => fail(`Flyerbase stopped:\n${readFileSync(logFile, "utf8").slice(-4000)}`));
+  db.on("close", () => ok(""));
 });
+let db, url;
+for (let left = 8; !url; left--) {
+  db = boot();
+  url = await ready(db);
+  if (url) break;
+  // The first start downloads a small Postgres, and that is sometimes refused for a minute or two.
+  if (left <= 1 || !readFileSync(logFile, "utf8").includes("couldn't download it")) fail(stopped());
+  console.log("The database download was refused. Trying again in 20 seconds...");
+  await new Promise((r) => setTimeout(r, 20_000));
+  writeFileSync(logFile, "");
+}
+db.on("exit", () => fail(stopped()));
 
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
 const server = createServer((req, res) => {

@@ -36,11 +36,12 @@ const seenFile = join(state, "seen.json");
 const show = (d) => ({ id: d.path.split("/").pop(), ...d.data });
 
 const [cmd, ...args] = process.argv.slice(2);
+// name=value is text, so that a book can be called 1984. name:=value is a number, true or false.
 const fields = (pairs) => Object.fromEntries(pairs.map((p) => {
-  const i = p.indexOf("=");
-  if (i < 1) stop(`write fields as name=value, not ${p}`);
-  const v = p.slice(i + 1);
-  return [p.slice(0, i), /^(-?\d+|true|false)$/.test(v) ? JSON.parse(v) : v];
+  const [, name, how, value] = p.match(/^(\w+)(:?=)(.*)$/s) ?? stop(`write fields as name=value or name:=number, not ${p}`);
+  if (how === "=") return [name, value];
+  if (!/^(-?\d+|true|false)$/.test(value)) stop(`${name}:= takes a whole number, true or false, not ${value}`);
+  return [name, JSON.parse(value)];
 }));
 
 if (cmd === "list") {
@@ -80,7 +81,7 @@ if (cmd === "list") {
   }
 } else {
   console.log(`node teammate.mjs list
-node teammate.mjs add title="Buy oat milk" note="..."
+node teammate.mjs add title="Buy oat milk" note="..." pages:=304
 node teammate.mjs change <id> status=doing
 node teammate.mjs delete <id>
 node teammate.mjs wait [seconds]     prints what people changed since the last wait`);

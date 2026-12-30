@@ -20,5 +20,5 @@ steps:
 needs:
   - A coding tool that can run commands on your computer, such as Claude Code, Cursor, Codex or Antigravity.
   - macOS or Linux, or WSL on Windows, with git, Go and Node 22. Your tool checks, and asks before it installs anything.
-  - A few minutes. The first start builds Flyerbase, which took a little over a minute on the machine we timed.
+  - A few minutes. The first start builds Flyerbase and downloads a small database.
   - No account, no API key, no Docker and no Kubernetes.

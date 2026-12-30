@@ -29,7 +29,7 @@ try {
     const r = spawnSync("node", ["teammate.mjs", ...args], { encoding: "utf8" });
     return { code: r.status, out: r.stdout + r.stderr };
   };
-  const id = me("add", "title=Book the room").out.trim().split(" ")[1];
+  const id = me("add", "title=1984").out.trim().split(" ")[1];
   assert.equal(me("change", id, "status=doing", "ask=Can I delete this?").code, 0);
   const refused = me("delete", id);
   assert.equal(refused.code, 3, refused.out);
@@ -41,7 +41,7 @@ try {
   const url = readFileSync(".flyerbase/url", "utf8");
   const res = await fetch(`${url}/v1/documents/items/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${person}` } });
   assert.ok(res.ok, `a person's delete: ${res.status}`);
-  assert.match(me("wait", "10").out, /^deleted .*Book the room/);
+  assert.match(me("wait", "10").out, /^deleted .*"title":"1984"/);
   console.log("ok");
 } finally {
   app.removeAllListeners("exit");

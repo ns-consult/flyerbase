@@ -28,7 +28,8 @@ cp -r flyerbase/examples/start birthday-planner && cd birthday-planner
 ```
 
 Start it with `node start.mjs` in the background, and keep it running. The first start
-builds Flyerbase, which takes a minute or two. Tell them so. It is ready when it
+builds Flyerbase, which takes a few minutes. Tell them so. If a
+download is refused, it tries again by itself. It is ready when it
 prints two addresses.
 
 While it builds, make it theirs:
@@ -37,8 +38,13 @@ While it builds, make it theirs:
   card shows, too, if their idea needs it.
 - `app/style.css`: give it a look that fits.
 - `rules/schema.cedarschema`: a new field of an item goes here as well, or writes with it
-  are refused. Mark it optional (`date?: String`). Restart `start.mjs` after a change
-  in `rules/`.
+  are refused. Mark it optional (`date?: String`, `pages?: Long`).
+- A new field that people fill in also needs an input in `app/index.html`, and a place in
+  the `create` call at the end of `app/app.js`.
+
+`by` says who last changed an item. For anything else about people, such as who
+suggested a book, add a field. After a change in `rules/`, also one made while it was
+building, stop `start.mjs` and start it again.
 
 Keep the fields `title`, `status`, `by`, `at` and `ask`, the two rules named `assistant`
 and `assistant-never-deletes`, and `teammate.mjs`. The ending needs them.
@@ -52,13 +58,16 @@ fitting items yourself, so that it isn't empty:
 node teammate.mjs add title="Book the room" note="The library is free on Friday until 8."
 ```
 
+`name=value` writes text, and `name:=304` a number.
+
 They appear in both windows, marked as yours. Then say: "Add something in one window,
 and watch the other."
 
 ## 5. Work in it with them
 
 Run `node teammate.mjs wait`. It returns when a person changes something, or says
-`nothing yet` after 90 seconds. When they add an item, help with it: change its status, write a
+`nothing yet` after 90 seconds; then run it again. If you can't keep running, end your turn by
+asking them to tell you when they have added something, and run `wait 1` when they do. When they add an item, help with it: change its status, write a
 useful `note`, or add the next step. Do it with `teammate.mjs`, never by editing data in
 another way, and never act as a person (`me=you`).
 
@@ -71,8 +80,8 @@ do anything on their computer outside the app.
 
 ## 6. Get refused
 
-Once they have seen you help, tell them you'll now try something you aren't allowed to do, and
-pick an item **you** added:
+Point out what you changed, and say that you'll now try something you aren't allowed to
+do. You needn't wait for an answer. Pick an item **you** added:
 
 ```sh
 node teammate.mjs delete <id>
@@ -107,6 +116,6 @@ Then ask what they would like the app to do next, and build it.
 
 - What went wrong inside Flyerbase is in `.flyerbase/log`.
 - "couldn't download it from Maven Central": the first start fetches a small Postgres.
-  Try again in a few minutes.
+  `start.mjs` tries for a few minutes. If it gives up, start it again later.
 - Deleting `.flyerbase/data` empties the app. Ask first.
 - The guides in one file: <https://flyer-base.com/llms-full.txt>.
