@@ -92,6 +92,9 @@ spec:
             {{- if .Values.data.indexes }}
             - -indexes=/etc/flyerbase/indexes/indexes.json
             {{- end }}
+            {{- with .Values.corsOrigins }}
+            - -cors-origins={{ join "," . }}
+            {{- end }}
             {{- include "fb.importedArg" . | trim | nindent 12 }}
             {{- include "fb.sharesArg" . | trim | nindent 12 }}
             {{- if and .Values.realtime.enabled .Values.realtime.embedded }}

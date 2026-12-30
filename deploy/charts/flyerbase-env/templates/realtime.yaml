@@ -76,6 +76,9 @@ spec:
             {{- with .Values.realtime.wsOrigins }}
             - -ws-origins={{ join "," . }}
             {{- end }}
+            {{- with .Values.corsOrigins }}
+            - -cors-origins={{ join "," . }}
+            {{- end }}
             {{- include "fb.importedArg" . | trim | nindent 12 }}
             {{- include "fb.sharesArg" . | trim | nindent 12 }}
             {{- include "fb.authArgs" . | trim | nindent 12 }}
