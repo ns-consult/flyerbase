@@ -863,6 +863,14 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
   `https://appleid.apple.com` with the provider's `rawId`, and a phone number under
   `phone`, for [signing in with it](#phone-numbers). Other providers
   (password, facebook.com and so on) are counted and left out.
+- The CLI's file names no provider for a phone number or a password. The import
+  takes the number from `phoneNumber`, and somebody with a password hash, or with an address
+  and no provider, as a user with a password. A number that the file has twice, which Firebase
+  doesn't allow, is linked to nobody.
+- **OIDC and SAML accounts aren't in the CLI's file at all.** If you have such people, let
+  [the bridge write the file](../migrate/firebase-bridge/README.md#export-the-users), which
+  reads them through the Admin SDK. Otherwise the import can't link them, and they are
+  somebody new when they [sign in through a realm](#into-a-keycloak-realm).
 - `customAttributes` become `claims`, except a `roles` array of strings, which
   becomes `roles`. `email`, `emailVerified`, `displayName`, `disabled` and
   `createdAt` are kept. A user with no email, phone or provider is anonymous.

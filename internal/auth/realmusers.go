@@ -149,7 +149,7 @@ func (r Realm) WriteUsers(w io.Writer, users []ImportUser, imported *ImportRepor
 	}
 	list := []realmUser{}
 	names := map[string]bool{}
-	carried := 0
+	carried, without := 0, 0
 	for _, u := range users {
 		link := ProviderLink{Issuer: r.Issuer, Subject: r.userID(u.UID)}
 		if out[u.UID] || !slices.Contains(u.Providers, link) {
@@ -173,6 +173,8 @@ func (r Realm) WriteUsers(w io.Writer, users []ImportUser, imported *ImportRepor
 		if r.carries(&u) {
 			ru.Attributes = map[string][]string{hashAttribute: {u.Password.String()}}
 			carried++
+		} else if slices.ContainsFunc(u.Accounts, func(a ProviderAccount) bool { return a.ProviderID == providerPassword }) {
+			without++
 		}
 		for _, a := range u.Accounts {
 			if alias := r.Aliases[a.ProviderID]; alias != "" && a.RawID != "" {
@@ -186,7 +188,7 @@ func (r Realm) WriteUsers(w io.Writer, users []ImportUser, imported *ImportRepor
 		list = append(list, ru)
 	}
 	if imported.Realm != nil {
-		imported.Realm.Users, imported.Realm.Passwords = len(list), carried
+		imported.Realm.Users, imported.Realm.Passwords, imported.Realm.NewPassword = len(list), carried, without
 		imported.PasswordHashesSkipped = max(0, imported.PasswordHashesSkipped-carried)
 	}
 	enc := json.NewEncoder(w)
