@@ -110,3 +110,8 @@ body.fb-has-rail .td-navbar .td-navbar-nav-scroll .nav-item:not(:has(a[href*="gi
   background: linear-gradient(135deg, #00c2ff, #5b3df5);
 }
 @media (max-width: 575.98px) { .fb-plans { flex-direction: column; padding: 1.25rem; } }
+
+// Bootstrap rows with gutters (the footer, the g-5 rows) reach 12 px past the
+// page's edge, which let every page scroll sideways. clip keeps sticky
+// positioning working, which hidden would not.
+html, body { overflow-x: clip; }
