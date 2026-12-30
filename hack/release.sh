@@ -77,7 +77,9 @@ images() {
   local used s
   used=$(grep -rhoE '"name" "flyerbase-[a-z-]+"' "$chart/templates" | grep -oE 'flyerbase-[a-z-]+' | sort -u)
   for s in $used; do
-    case $s in flyerbase-checker | flyerbase-sandbox-runtime) continue ;; esac
+    # The last two run in the checker's image. The sandbox runtime has no
+    # directory of its name in cmd, and is built below.
+    case $s in flyerbase-checker | flyerbase-check-exec | flyerbase-lock-assistant) continue ;; esac
     if [ -d "$src/cmd/$s" ] && [[ " ${services[*]/#/flyerbase-} " != *" $s "* ]]; then
       echo "the chart runs $s, which isn't in the release" >&2
       exit 1
