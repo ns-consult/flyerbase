@@ -18,6 +18,7 @@ project's own copy, such as `dev` or `prod`.
 |---|---|
 | Event log | A NATS account with its own key and storage limit. Accounts can't see each other's streams, and NATS refuses connections without a key |
 | Network | Policies that accept connections only from the environment itself and the cluster's own services |
+| Database | With [one server for all](#one-database-server-for-all), a database and a password of its own there. Else its own Postgres |
 | Sign-in | Its own signing key and token audience, so another project's tokens are refused |
 | Share of the cluster | A quota on CPU, memory, volumes and pods |
 | User code | Functions and their builds run in gVisor. They reach their own environment, NATS, sign-in, traces and the internet, but no other address in the cluster |
@@ -101,7 +102,33 @@ cluster:
   the gateway, Knative, the Postgres operator and monitoring.
 - `-function-runtime` is the `RuntimeClass`.
 
-**An existing NATS does not switch in place.** After a restart, streams made
+### One database server for all
+
+By default each environment runs its own Postgres. For many small ones, one server with a
+database for each takes far less memory, and an environment starts in seconds. Add the
+component to a kustomization of your own, in a checkout of the release, and apply that in
+place of `flyerbase-environments.yaml`. The operator CloudNativePG must be there first.
+
+```yaml
+resources:
+  - deploy/environments
+components:
+  - deploy/environments/postgres
+```
+
+- **Apart.** Each environment signs in as a role that can connect to its own database only,
+  and takes at most 12 connections. Functions can't reach the server at all. What the
+  environments do share is the server's processor, memory and disk: watch those, and give a
+  heavy one a cluster of its own.
+- **Losing it** loses no documents. The databases are copies of the event logs, and each
+  environment builds its own again when it restarts. Until then its reads fail.
+- **Switching** works for an environment that is there already: run `flyerbase projects
+  create` for it again. Its own Postgres is deleted, and its documents are read back from
+  its event log. What it kept in Postgres besides documents, such as an Iceberg catalog, isn't.
+- **A server of your own** needs no component: give the controller `-shared-postgres` with
+  the URI of a superuser, and the password in `PGPASSWORD`.
+
+**An existing NATS does not switch in place. After a restart, streams made
 without accounts disappear from view. Start with accounts, or back the streams
 up and restore them into the new accounts.
 

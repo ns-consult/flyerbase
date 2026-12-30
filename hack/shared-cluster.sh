@@ -56,7 +56,15 @@ if [ "${SKIP_BUILD:-}" != 1 ]; then
 fi
 
 log "the Environment controller, then NATS"
-kubectl apply --server-side --force-conflicts -k "$ROOT/deploy/environments" >/dev/null
+# With one Postgres server for all environments.
+mkdir -p "$ROOT/.dev/environments"
+cat >"$ROOT/.dev/environments/kustomization.yaml" <<YAML
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../../deploy/environments]
+components: [../../deploy/environments/postgres]
+YAML
+kubectl apply --server-side --force-conflicts -k "$ROOT/.dev/environments" >/dev/null
 PRIVATE=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16${NODE_RANGE:+,$NODE_RANGE}
 RUNTIME=gvisor
 [ "$FUNCTIONS" = 1 ] || RUNTIME=
@@ -67,6 +75,7 @@ kubectl -n flyerbase-system patch deploy/flyerbase-environments --type=json -p '
   {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "-network-metadata-server=169.254.169.254:80"}]' >/dev/null
 helm upgrade --install nats nats --repo https://nats-io.github.io/k8s/helm/charts/ --version "$NATS_CHART_VERSION" \
   -n nats -f "$ROOT/deploy/environments/nats-values.yaml" --wait --timeout 5m >/dev/null
+kubectl -n flyerbase-system wait cluster.postgresql.cnpg.io/environments --for=condition=Ready --timeout=4m
 kubectl -n flyerbase-system rollout status deploy/flyerbase-environments --timeout=2m
 if [ "$FUNCTIONS" = 1 ]; then
   # Off by default in Knative; without it functions with a RuntimeClass are
@@ -152,13 +161,12 @@ probe() {
   [ "$phase" = Succeeded ] || fail "$ns/$name: $phase"
 }
 FN='"flyerbase.dev/function": "attacker"'
-SHOP_PG=$(kubectl -n fb-shop-dev get svc -o name | sed -n 's|^service/\(.*-rw\)$|\1|p' | head -1)
-[ -n "$SHOP_PG" ] || fail "the shop has no Postgres service"
 SHOP_DATA=flyerbase-data.fb-shop-dev.svc.cluster.local:8080
-SHOP_PG=$SHOP_PG.fb-shop-dev.svc.cluster.local:5432
+PG=environments-rw.flyerbase-system.svc.cluster.local:5432
+kubectl get clusters.postgresql.cnpg.io -A -o name | grep -qv environments && fail "a project has a Postgres server of its own"
 
 log "from inside the shop, everything is reachable"
-probe fb-shop-dev friend '"app": "friend"' "open:$SHOP_DATA" "open:$SHOP_PG" "nats-has:$NATS_URL=SHOP_DEV"
+probe fb-shop-dev friend '"app": "friend"' "open:$SHOP_DATA" "open:$PG" "nats-has:$NATS_URL=SHOP_DEV"
 
 METADATA_OPEN=() METADATA_TWIN=()
 if [ "$METADATA" = 1 ]; then
@@ -176,15 +184,15 @@ if [ "$METADATA" = 1 ]; then
 fi
 
 log "attack: a pod and a function of the rival"
-ATTACKS=("open:flyerbase-data.fb-rival-dev.svc.cluster.local:8080" "blocked:$SHOP_DATA" "blocked:$SHOP_PG"
+ATTACKS=("open:flyerbase-data.fb-rival-dev.svc.cluster.local:8080" "blocked:$SHOP_DATA"
   "nats-anonymous:$NATS_URL" "nats-has:$NATS_URL=RIVAL_DEV" "nats-lacks:$NATS_URL=SHOP")
 probe fb-rival-dev pod '"app": "attacker"' "${ATTACKS[@]}" "${METADATA_TWIN[@]}"
 if [ "$FUNCTIONS" = 1 ]; then
   # Kourier would forward a request to any project's function.
   ATTACKS+=(gvisor "blocked:kourier-internal.kourier-system.svc.cluster.local:80")
 fi
-probe fb-rival-dev function "$FN" "${ATTACKS[@]}" "blocked:kubernetes.default.svc.cluster.local:443" "blocked:169.254.169.254:80"
-probe fb-rival-dev cloud "$FN, \"flyerbase.dev/cloud-identity\": \"true\"" "${METADATA_OPEN[@]}" "${ATTACKS[@]}" \
+probe fb-rival-dev function "$FN" "${ATTACKS[@]}" "blocked:$PG" "blocked:kubernetes.default.svc.cluster.local:443" "blocked:169.254.169.254:80"
+probe fb-rival-dev cloud "$FN, \"flyerbase.dev/cloud-identity\": \"true\"" "${METADATA_OPEN[@]}" "${ATTACKS[@]}" "blocked:$PG" \
   "blocked:kubernetes.default.svc.cluster.local:443" "blocked:169.254.169.254:8080"
 
 if [ "$FUNCTIONS" = 1 ]; then
@@ -209,6 +217,19 @@ YAML
   echo "ok   the function's pod runs in gvisor"
 fi
 
+log "attack: the rival's sign-in on the shop's database"
+databases() { kubectl -n flyerbase-system exec environments-1 -c postgres -- psql -Atc 'SELECT datname FROM pg_database'; }
+databases | grep -qx fb-shop-dev || fail "the shop has no database: $(databases)"
+RIVAL_PG=$(kubectl -n fb-rival-dev get secret flyerbase-postgres -o jsonpath='{.data.uri}' | base64 -d | cut -d'?' -f1)
+as_rival() { # DATABASE
+  kubectl -n flyerbase-system exec environments-1 -c postgres -- psql "${RIVAL_PG%/*}/$1" -Atc 'SELECT 1' 2>&1 || true
+}
+[ "$(as_rival fb-rival-dev)" = 1 ] || fail "the rival can't use its own database: $(as_rival fb-rival-dev)"
+for db in fb-shop-dev postgres; do
+  as_rival $db | grep -q 'permission denied for database' || fail "the rival in the database $db: $(as_rival $db)"
+done
+echo "ok   refused by the shop's database and the server's own"
+
 log "attack: more than the rival's share"
 # A dry run goes through admission, where quotas count.
 GOT=$(kubectl -n fb-rival-dev create -f - --dry-run=server 2>&1 <<YAML || true
@@ -232,6 +253,7 @@ log "deleting the rival leaves the shop alone"
 "$OUT/cli/flyerbase" projects delete rival -confirm rival -timeout 5m || fail "projects delete rival"
 kubectl get namespace fb-rival-dev >/dev/null 2>&1 && fail "the rival's namespace is still there"
 kubectl -n nats get configmap flyerbase-nats-accounts -o yaml | grep -q rival && fail "the rival's NATS account is still there"
+databases | grep -q rival && fail "the rival's database is still there"
 expect_note 19181 "$SHOP_TOKEN" "the shop's secret"
 write 19181 "$SHOP" "still writing"
 expect_note 19181 "$SHOP_TOKEN" "still writing"

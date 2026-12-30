@@ -260,6 +260,10 @@ func (p *projects) create(ctx context.Context, o createOptions) error {
 	for _, s := range o.sets {
 		args = append(args, "--set", s)
 	}
+	if env.Status.PostgresSecret != "" {
+		args = append(args, "--set", "postgres.create=false", "--set", "postgres.existingSecret="+env.Status.PostgresSecret,
+			"--set", "postgres.tls.caSecret="+env.Status.PostgresCASecret)
+	}
 	// Last, so no value moves the release to another project's identity.
 	args = append(args, "--set", "project="+o.project, "--set", "env="+o.env,
 		"--set", "nats.nkeySecret="+environments.SeedSecret, "--set", fmt.Sprintf("nats.replicas=%d", env.Status.NATSReplicas),
