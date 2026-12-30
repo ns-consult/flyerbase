@@ -794,8 +794,8 @@ curl -X POST localhost:8090/v1/documents/notes/n1 -H "Authorization: Bearer $ALI
 - If a trigger isn't valid, two functions have one name, a `-url` names no function, or a
   file can't be read, the command ends with an error and prints no list. A setting that a
   `Function` doesn't have is such an error too, as with `kubectl apply`.
-- The emulator stores no files, so the dispatcher reports `stream not found` for a function
-  with a `storage` trigger. The others run.
+- A function with a `storage` trigger runs after an upload to the emulator, if the ruleset
+  lets somebody upload: see [Files on your computer](storage.md#files-on-your-computer).
 
 ## Metrics
 
