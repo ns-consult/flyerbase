@@ -42,6 +42,33 @@ type listenStream struct {
 	targets map[int32]context.CancelFunc
 	// at is how far each current target is consistent with the log.
 	at map[int32]uint64
+	// accepted is set once a target was served with the stream's token.
+	accepted bool
+	over     chan error // why the stream ended
+}
+
+// end ends the stream with err, which the SDKs answer with a new one.
+func (l *listenStream) end(err error) {
+	select {
+	case l.over <- err:
+	default: // it has ended
+	}
+}
+
+func (l *listenStream) accept() {
+	l.mu.Lock()
+	l.accepted = true
+	l.mu.Unlock()
+}
+
+// tokenOver reports whether err says that a token which was good before is
+// not any more. The stream has no newer one, but the SDK gets one for each
+// stream that it opens, and resumes its targets there. To fail the target
+// instead would end the app's listener for good.
+func (l *listenStream) tokenOver(err error) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.accepted && status.Code(err) == codes.Unauthenticated
 }
 
 func (l *listenStream) send(r *pb.ListenResponse) error {
@@ -88,7 +115,7 @@ func targetChange(kind pb.TargetChange_TargetChangeType, id int32) *pb.ListenRes
 
 func (s *server) Listen(st pb.Firestore_ListenServer) error {
 	ctx := st.Context()
-	l := &listenStream{s: s, st: st, tok: s.fb.token(ctx), targets: map[int32]context.CancelFunc{}, at: map[int32]uint64{}}
+	l := &listenStream{s: s, st: st, tok: s.fb.token(ctx), targets: map[int32]context.CancelFunc{}, at: map[int32]uint64{}, over: make(chan error, 1)}
 	defer func() {
 		l.mu.Lock()
 		for _, c := range l.targets {
@@ -96,8 +123,14 @@ func (s *server) Listen(st pb.Firestore_ListenServer) error {
 		}
 		l.mu.Unlock()
 	}()
+	go func() { l.end(l.receive(ctx)) }()
+	return <-l.over
+}
+
+// receive adds and removes targets as the SDK asks, until the stream ends.
+func (l *listenStream) receive(ctx context.Context) error {
 	for {
-		req, err := st.Recv()
+		req, err := l.st.Recv()
 		if err != nil {
 			return err
 		}
@@ -231,6 +264,9 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 	for ctx.Err() == nil {
 		seen, began := false, time.Now()
 		err := l.s.fb.listen(ctx, l.tok, doc, q, token, func(ev sseEvent) error {
+			if !seen {
+				l.accept()
+			}
 			seen = true
 			switch ev.Event {
 			case "snapshot":
@@ -324,6 +360,10 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 			continue
 		}
 		if ctx.Err() != nil {
+			return
+		}
+		if l.tokenOver(err) {
+			l.end(err)
 			return
 		}
 		l.mu.Lock()
