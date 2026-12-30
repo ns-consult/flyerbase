@@ -89,6 +89,10 @@ menus:
       pre: <i class="fa-brands fa-github"></i>
 
 params:
+  # Hosted Flyerbase. While `open` is false the home page does not point to it.
+  hosted:
+    url: https://built.flyer-base.com/
+    open: false
   description: >-
     A development OS for people and agents: a backend framework for your own
     Kubernetes, and a board where a swarm works a roadmap to release on the
