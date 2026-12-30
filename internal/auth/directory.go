@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
@@ -80,14 +81,16 @@ func (d *Directory) Stream() string { return subject.EnvStream(d.Project, d.Env,
 
 // Ensure creates the identity stream.
 func (d *Directory) Ensure(ctx context.Context, replicas int) error {
-	_, err := d.JS.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name:       d.Stream(),
-		Subjects:   []string{subject.AuthFilter(d.Project, d.Env)},
-		Storage:    jetstream.FileStorage,
-		Replicas:   replicas,
-		Duplicates: 2 * time.Minute,
+	return natsconn.AskAgain(ctx, "create the stream "+d.Stream(), func(ctx context.Context) error {
+		_, err := d.JS.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
+			Name:       d.Stream(),
+			Subjects:   []string{subject.AuthFilter(d.Project, d.Env)},
+			Storage:    jetstream.FileStorage,
+			Replicas:   replicas,
+			Duplicates: 2 * time.Minute,
+		})
+		return err
 	})
-	return err
 }
 
 type linkData struct {
