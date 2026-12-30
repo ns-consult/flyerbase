@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode"
@@ -546,13 +547,16 @@ func TestUsersListMeanwhile(t *testing.T) {
 		p.put(event.UserCreated, u.record())
 	}
 	// Others write before each step of the command, and until it has the list.
+	var mu sync.Mutex
 	leaves, changes := map[string]bool{}, map[string]bool{}
-	next := 0
+	next, over := 0, false
 	url := lookAfterProxy(t, p.url, func(int) {
+		mu.Lock()
+		defer mu.Unlock()
 		for range 20 {
 			u := people[(next*7)%len(people)]
 			switch next++; {
-			case next > 600:
+			case over, next > 600:
 				return
 			case next%4 == 0:
 				leaves[u.id] = true
@@ -566,6 +570,9 @@ func TestUsersListMeanwhile(t *testing.T) {
 	})
 	before := p.events()
 	out, _, err := usersListRun(p, url, 1, "list", "-limit", "5000", "-json")
+	mu.Lock() // a step that the command didn't wait for may be on its way still
+	defer mu.Unlock()
+	over = true
 	if err != nil || p.events() == before {
 		t.Fatalf("the list while %d events are written: %v", p.events()-before, err)
 	}
