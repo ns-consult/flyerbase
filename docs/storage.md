@@ -105,7 +105,8 @@ the service has to pass on `/v0/b/` with the `%2F` as it is; the chart's edge ro
 |---|---|
 | `getMetadata` | Works. `generation` is the id of the upload's event, and `timeCreated` is the same as `updated`. |
 | `getBytes`, `getBlob`, `getStream` | Work, also with a limit. Others can ask for one `Range` of bytes. |
-| `getDownloadURL`, `list`, `listAll`, `deleteObject`, `updateMetadata`, `uploadBytes`, `uploadBytesResumable` | Not yet. |
+| `getDownloadURL` | Works. The link opens the file for anyone: see [Sharing a file by a link](#sharing-a-file-by-a-link). |
+| `list`, `listAll`, `deleteObject`, `updateMetadata`, `uploadBytes`, `uploadBytesResumable` | Not yet. |
 
 - The rules decide as for a `GET` of the API above: `readObject`, with `context.listing` false. The SDK sends
   its token as `Authorization: Firebase TOKEN`; `Bearer TOKEN` is as good. Whose tokens are taken is what
@@ -116,6 +117,26 @@ the service has to pass on `/v0/b/` with the `%2F` as it is; the chart's edge ro
   supported yet, 401 for a bad token, 403 if the rules say no, 404 for a file that isn't there or a bucket that isn't
   in the flag. The letter case of the bucket's name counts. No answer names the bucket behind it.
 - Without the flag these addresses are a 404.
+
+### Sharing a file by a link
+
+Whoever may read a file can share it with Firebase's `getDownloadURL`:
+
+```js
+const link = await getDownloadURL(ref(storage, "flyers/jazz.png"));
+```
+
+The link opens this one file for anyone who has it, without signing in and without a question to the
+rules, on every replica and after a restart. It can't be used to change anything or to read the metadata.
+
+It stops working when the file is replaced or deleted: by a new upload, also of the same bytes, by a copy or a
+rename over it, or because the file itself is renamed. After that the rules decide again for whoever uses
+it, and the file that is there by then has a new link. A change of the rules doesn't end a link, so to take
+one back, upload the file anew.
+
+The token in a link is worked out from the file and the store's secret key, and is kept nowhere. When that
+key changes, all links end. A file that was copied into the store gets its link too; [registering
+it](#registering-copied-objects) for the first time ends that one.
 
 ## Only if the name is free
 
