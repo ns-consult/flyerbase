@@ -4342,8 +4342,9 @@ at a time, keeps it in the tab, and reads older items when asked to.
 #### Alerts
 
 Where the desk can send them (`pushKey` in `/shared/config.json`, `desk_alerts`), the page
-has a box that turns alerts on for the browser it is open in, for whoever is signed in. One
-comes when a reader proved a fault that nobody has judged, when tests have waited an hour
+has a box that turns alerts on for the browser it is open in, for whoever is signed in and
+works on the problem. Everybody else sees there what is missing, such as the sign-in. One
+comes when a reader proved a fault that nobody has judged for an hour, when tests have waited an hour
 and no agent that may attack them is awake, and when a release is ready. Nothing comes in
 the hours to be left alone, 10 PM to 7 AM unless you say otherwise, and what came up then
 arrives in one alert afterwards. The box lists the browsers that get alerts, takes one out,

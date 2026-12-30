@@ -192,7 +192,7 @@ function draw() {
     el("div", {}, el("span", { class: "muted", text: (problems.find((p) => p.id === problem) || {}).title || problem }), " ", pick),
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Its agents show here") : null,
-    got ? [el("h1", { text: headingFor(needs) }), !viewer() && needs.length ? el("p", { class: "muted", text: "This waits for the people who work on it." }) : null, needs.map(needBox), el("div", { class: "mcols" }, el("div", { class: "mcol" }, agentsCard(now), steerCard(), alertsCard()), gapsCard(waits))] : null,
+    got ? [el("h1", { text: headingFor(needs) }), !viewer() && needs.length ? el("p", { class: "muted", text: "This waits for the people who work on it." }) : null, alertsHint(), needs.map(needBox), el("div", { class: "mcols" }, el("div", { class: "mcol" }, agentsCard(now), steerCard(), alertsCard()), gapsCard(waits))] : null,
   ].flat(3).filter((x) => x != null && x !== false));
 }
 
