@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -35,7 +37,10 @@ const usersUsage = `usage: flyerbase users [flags] <command>
   roles <who> <role>...   set exactly these roles, and keep everything else
   roles <who> -none       take all roles away
   import <file|->         import users from 'firebase auth:export --format=json'
-                          with their uids, emails, provider links and custom claims
+                          with their uids, emails, provider links and custom claims,
+                          or from the file of an export
+  export <file|->         write every user to a file, for a backup: import brings
+                          them back, also into an empty environment
 
 <who> is a user's id, or their email address in any case. If several users
 have the address, the command lists their ids and changes nobody.
@@ -47,7 +52,7 @@ are blocked. -limit N shows at most N (100 without it) and says if there are mor
 and -after ID goes on behind this id. -count prints only how many there are, and
 -json prints an object per person.
 
-For import: -firebase-project ID -dry-run -json -keep-access. Re-running updates users
+For import: -firebase-project ID (for a file from Firebase) -dry-run -json -keep-access. Re-running updates users
 instead of duplicating them, and merges users who already signed in through a
 preserveSubject upstream. Password hashes are left out, but for -realm-passwords.
 Whoever was deleted here is left out, whatever the export says: an import never
@@ -114,7 +119,7 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	people := len(pos) > 0 && slices.Contains([]string{"show", "disable", "enable", "roles"}, pos[0])
 	listing := len(pos) == 1 && pos[0] == "list"
-	if !listing && (len(pos) < 2 || !people && pos[0] != "import" || len(pos) > 2 && pos[0] != "roles") {
+	if !listing && (len(pos) < 2 || !people && pos[0] != "import" && pos[0] != "export" || len(pos) > 2 && pos[0] != "roles") {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
 	}
@@ -151,8 +156,13 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		defer done()
 		return peopleCmd(dir, pos[0], pos[1], pos[2:], stdout)
 	}
-	if *fbProject == "" {
-		return errors.New("-firebase-project is required")
+	if pos[0] == "export" {
+		dir, done, err := userDirectory(*natsURL, *project, *env)
+		if err != nil {
+			return err
+		}
+		defer done()
+		return exportUsers(dir, pos[1], stdout)
 	}
 	if realm.Issuer != "" {
 		if err := realm.Check(); err != nil {
@@ -173,7 +183,7 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		defer func() { _ = f.Close() }()
 		in = f
 	}
-	users, rep, err := auth.ParseFirebaseExport(in, *fbProject)
+	users, rep, err := parseUsers(in, *fbProject, realm.Issuer != "")
 	if err != nil {
 		return err
 	}
@@ -208,6 +218,54 @@ func usersCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err == nil && len(rep.Conflicts) > 0 {
 		err = fmt.Errorf("%d users skipped as conflicts", len(rep.Conflicts))
 	}
+	return err
+}
+
+// parseUsers reads the users of an import: those of an export of our own, or
+// of a Firebase project's.
+func parseUsers(in io.Reader, fbProject string, toRealm bool) ([]auth.ImportUser, *auth.ImportReport, error) {
+	r := bufio.NewReader(in)
+	if !auth.IsExport(r) {
+		if fbProject == "" {
+			return nil, nil, errors.New("-firebase-project is required")
+		}
+		return auth.ParseFirebaseExport(r, fbProject)
+	}
+	if fbProject != "" || toRealm {
+		return nil, nil, errors.New("-firebase-project and -realm are for a file from Firebase, and this one is from 'flyerbase users export'")
+	}
+	users, err := auth.ParseExport(r)
+	return users, &auth.ImportReport{}, err
+}
+
+// exportUsers writes everybody to file, which only its owner can read. The
+// file appears once it is whole.
+func exportUsers(dir *auth.Directory, file string, stdout io.Writer) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	if file == "-" {
+		_, err := dir.Export(ctx, stdout)
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(file), ".users-*") // 0600
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	n, err := dir.Export(ctx, f)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), file)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "exported: %d\n", n)
 	return err
 }
 

@@ -975,6 +975,61 @@ kcadm.sh create partialImport -r acme -f realm-users.json -o > loaded.json
 - The file has names and addresses in it, and perhaps password hashes. Delete it
   afterwards.
 
+### Exporting users, and restoring them
+
+`flyerbase users export` writes every user to a file, and `flyerbase users import`
+brings them back, also into an empty environment:
+
+```sh
+flyerbase users export users-2026-12-30.jsonl -project acme -env prod
+flyerbase users import users-2026-12-30.jsonl -project acme -env prod -dry-run
+flyerbase users import users-2026-12-30.jsonl -project acme -env prod
+```
+
+With the archive on, the accounts are already in its
+[copies of the streams](archive.md#everything-else-in-nats), and
+[restoring those](operations.md#all-nats-volumes-lost) is the way back after a loss of
+NATS. The export is a second copy that needs neither the bucket nor JetStream to be
+read, and that can go into another environment.
+
+- **What is in it.** A line of JSON for each user with their whole record: uid, address,
+  whether it is verified, name, provider links, roles, custom claims, whether they are
+  blocked, when they were made and when they were last signed out everywhere. Anonymous
+  users are there too. Whoever was deleted isn't. Passwords aren't: the identity provider
+  has them. Neither are the devices where people's agents are signed in, nor ways to sign
+  in that were [taken off](#email-links) an account.
+- **While people sign in.** The export reads the newest event about each user and blocks
+  nobody. Somebody who changes meanwhile has a second line, and the last one counts.
+- **A whole file or none.** The file appears when it is complete, and only its owner can
+  read it. `-` writes to the standard output. Its last line says how many there are, and
+  the import refuses a file without it or with a line missing.
+- **Into an environment with users**, the import does what it does with a
+  [Firebase export](#importing-users): the file wins, `-keep-access` leaves blocks, roles and
+  claims as they are, and somebody who was deleted there doesn't come back. A user who
+  was signed out everywhere stays so.
+
+To run it on a schedule, use whatever runs your other backups, from where NATS can be
+reached. The command ends with an error if anything is missing. The file has addresses
+in it, so encrypt it, and keep it for
+[less than 30 days](erasure.md#after-restoring-a-backup).
+
+**Restoring, in this order:**
+
+1. Restore the identity provider's own backup, for Keycloak
+   [as here](operations.md#the-identity-providers-database-lost). A user is found by the
+   provider's id for them, so without it people come back as somebody new. Take
+   both backups close together: whoever signed up between them is only in one, and becomes
+   a new user.
+2. Start the Auth API once, so that it makes the stream. Keep people out until the
+   import is done, for example with the edge's route off. Whoever signs in before it
+   gets a new uid, and is then a conflict in the import.
+3. Run the import, first with `-dry-run`.
+4. Erase again whoever was erased since the export
+   ([erasure](erasure.md#after-restoring-a-backup)): the file still has them. If the
+   requests were lost with NATS too, take the list from your own records.
+5. People whose sessions the old signing keys made go on with them if the Auth API has the
+   same keys. Otherwise they sign in again, with the same uid.
+
 ## Function revisions
 
 With `-function-revisions`, the Auth API puts the revision of the calling pod
