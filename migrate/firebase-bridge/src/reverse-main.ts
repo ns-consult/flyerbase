@@ -19,7 +19,7 @@
 // by that workload are echoes and are dropped.
 
 import { initializeApp } from "firebase-admin/app";
-import { GeoPoint, Timestamp, getFirestore } from "firebase-admin/firestore";
+import { FieldValue, GeoPoint, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { Flyerbase } from "@flyerbase/web";
 import { FirestoreMirror, ReverseBridge, type FsLike } from "./reverse.js";
 import { reverseServer } from "./reverse-server.js";
@@ -44,7 +44,7 @@ const bridge = new ReverseBridge({
   firestore: new FirestoreMirror({
     firestore: getFirestore(app) as unknown as FsLike,
     conflicts: db,
-    values: { timestamp: (s, n) => new Timestamp(s, n), geoPoint: (lat, lng) => new GeoPoint(lat, lng) },
+    values: { timestamp: (s, n) => new Timestamp(s, n), geoPoint: (lat, lng) => new GeoPoint(lat, lng), vector: (v) => FieldValue.vector(v) },
   }),
 });
 reverseServer(bridge, {

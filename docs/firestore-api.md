@@ -342,9 +342,13 @@ which Postgres can't store. Such a write or query gets `invalid-argument`. One
 of the suite's tests writes random characters and fails when it draws a NUL.
 
 These get `unimplemented`, so that an app doesn't take another answer for the one it
-asked for: `findNearest` (vector search), reads at a past time (`readTime`, also of a
-read-only transaction) and query explain. A vector index in `firestore.indexes.json` is
-skipped.
+asked for: reads at a past time (`readTime`, also of a read-only transaction) and query
+explain.
+
+`findNearest` works, with filters, a threshold and the distance as a field. It needs no
+vector index, and one in `firestore.indexes.json` is skipped. It measures every document that
+the filters match, so [it is slow on a large collection without
+one](data-api.md#nearest-vectors). A query vector with NaN in it is refused.
 
 A document may have 1 MiB, as in Firestore and counted the same way, and a
 larger one gets `invalid-argument`. The NATS server must take messages of 8 MiB

@@ -148,7 +148,7 @@ func (c *IndexConfig) readOverrides(f IndexFile) {
 		var kept keptScopes
 		for _, ix := range o.Indexes {
 			if len(ix.VectorConfig) > 0 && string(ix.VectorConfig) != "null" {
-				warn("a vector index isn't supported")
+				warn("a vector index has no effect: the nearest vectors are found without one")
 				continue
 			}
 			if ix.ArrayConfig != "" { // every generation's GIN index has all arrays
@@ -318,6 +318,9 @@ type Need struct {
 // as in Firestore, one for each disjunction of its filters in disjunctive
 // normal form that needs one.
 func RequiredIndexes(q Query) []Need {
+	if q.Nearest != nil {
+		return nil // no index has its order
+	}
 	var out []Need
 	for _, conj := range q.Disjuncts() {
 		eq := eqFields(conj)
@@ -347,7 +350,7 @@ func RequiredIndexes(q Query) []Need {
 // CheckIndexes doesn't ask for them, as Firestore has them for every field.
 func SingleFieldIndexes(q Query) []Index {
 	orders := q.FieldOrders()
-	if len(orders) != 1 || groupLiteral(q.Group()) == "" {
+	if q.Nearest != nil || len(orders) != 1 || groupLiteral(q.Group()) == "" {
 		return nil
 	}
 	for _, conj := range q.Disjuncts() {

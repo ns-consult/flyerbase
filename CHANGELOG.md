@@ -58,6 +58,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - An admin's own agent can find out where work is stuck, with two read-only MCP tools of the
   data service: `data.diagnose` in the chart
   ([docs/observability.md](docs/observability.md#finding-out-why-something-is-stuck)).
+- `findNearest` of Firestore's server SDKs returns the nearest stored vectors, and `nearest`
+  does in the Data API ([docs/data-api.md](docs/data-api.md#nearest-vectors)). The bridge
+  copies vectors as vectors. It wrote them as a map that no SDK reads as one: a
+  document that was mirrored so is right after its next write in Firestore.
 - Traces and metrics can go to Google Cloud, Grafana Cloud or another service that takes OTLP,
   through a collector with a tested configuration: `deploy/observability/collector`, and
   `otlpMetrics` in the chart ([docs/observability.md](docs/observability.md#sending-traces-and-metrics-elsewhere)).

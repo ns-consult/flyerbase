@@ -67,6 +67,8 @@ type Query struct {
 	// StartAt and StartAfter take a cursor from a previous result.
 	StartAt    string `json:"startAt,omitempty"`
 	StartAfter string `json:"startAfter,omitempty"`
+	// Nearest, if set, orders by a vector's distance before OrderBy.
+	Nearest *Nearest `json:"nearest,omitempty"`
 	// Cap, if set, is the largest limit of this query, in place of
 	// MaxLimit, and its limit when it has none. It is for a caller inside
 	// Flyerbase that needs more than a page in one consistent read (a
@@ -330,6 +332,9 @@ func (q Query) Normalize() (_ Query, err error) {
 		if _, err := DecodeCursor(tok); err != nil {
 			return q, err
 		}
+	}
+	if err := q.normalizeNearest(); err != nil {
+		return q, err
 	}
 	ordered := map[string]bool{}
 	q.OrderBy = slices.Clone(q.OrderBy)

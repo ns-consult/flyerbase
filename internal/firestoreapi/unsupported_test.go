@@ -13,11 +13,10 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 // TestUnsupportedReads: what this service can't answer is refused. Ignored,
-// findNearest returned the whole collection and a past read the current data.
+// a past read returned the current data.
 func TestUnsupportedReads(t *testing.T) {
 	s := start(t)
 	g := grpcClient(t, s)
@@ -32,12 +31,6 @@ func TestUnsupportedReads(t *testing.T) {
 	past := timestamppb.New(time.Now().Add(-time.Minute))
 	notes := func() *pb.StructuredQuery {
 		return &pb.StructuredQuery{From: []*pb.StructuredQuery_CollectionSelector{{CollectionId: "notes"}}}
-	}
-	nearest := notes()
-	nearest.FindNearest = &pb.StructuredQuery_FindNearest{
-		VectorField: &pb.StructuredQuery_FieldReference{FieldPath: "v"}, DistanceMeasure: pb.StructuredQuery_FindNearest_COSINE,
-		QueryVector: &pb.Value{ValueType: &pb.Value_ArrayValue{ArrayValue: &pb.ArrayValue{Values: []*pb.Value{{ValueType: &pb.Value_DoubleValue{DoubleValue: 1}}}}}},
-		Limit:       wrapperspb.Int32(3),
 	}
 	atPast := &pb.TransactionOptions{Mode: &pb.TransactionOptions_ReadOnly_{ReadOnly: &pb.TransactionOptions_ReadOnly{
 		ConsistencySelector: &pb.TransactionOptions_ReadOnly_ReadTime{ReadTime: past}}}}
@@ -73,9 +66,7 @@ func TestUnsupportedReads(t *testing.T) {
 		return &pb.RunQueryRequest_StructuredQuery{StructuredQuery: sq}
 	}
 	for what, err := range map[string]error{
-		"findNearest":          run(&pb.RunQueryRequest{QueryType: q(nearest)}),
-		"count of findNearest": count(&pb.RunAggregationQueryRequest{}, nearest),
-		"query in the past":    run(&pb.RunQueryRequest{QueryType: q(notes()), ConsistencySelector: &pb.RunQueryRequest_ReadTime{ReadTime: past}}),
+		"query in the past": run(&pb.RunQueryRequest{QueryType: q(notes()), ConsistencySelector: &pb.RunQueryRequest_ReadTime{ReadTime: past}}),
 		"query in a transaction in the past": run(&pb.RunQueryRequest{QueryType: q(notes()),
 			ConsistencySelector: &pb.RunQueryRequest_NewTransaction{NewTransaction: atPast}}),
 		"explained query":   run(&pb.RunQueryRequest{QueryType: q(notes()), ExplainOptions: &pb.ExplainOptions{}}),
@@ -115,8 +106,6 @@ func TestUnsupportedReads(t *testing.T) {
 	}
 
 	for what, body := range map[string]string{
-		"findNearest": `{"structuredQuery":{"from":[{"collectionId":"notes"}],"findNearest":{"vectorField":{"fieldPath":"v"},
-			"queryVector":{"arrayValue":{"values":[{"doubleValue":1}]}},"distanceMeasure":"COSINE","limit":3}}}`,
 		"in the past": `{"structuredQuery":{"from":[{"collectionId":"notes"}]},"readTime":"2026-01-01T00:00:00Z"}`,
 		"explained":   `{"structuredQuery":{"from":[{"collectionId":"notes"}]},"explainOptions":{}}`,
 	} {

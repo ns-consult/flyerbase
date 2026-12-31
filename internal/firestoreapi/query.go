@@ -49,6 +49,8 @@ type plan struct {
 	// sums is a query whose documents are only added up. A transaction need
 	// not remember each: the query stands for them.
 	sums bool
+	// distance is the field that each result's distance goes to (findNearest).
+	distance string
 }
 
 func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
@@ -56,9 +58,6 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 	from := sq.GetFrom()
 	if len(from) != 1 {
 		return p, status.Error(codes.InvalidArgument, "a query reads exactly one collection")
-	}
-	if sq.GetFindNearest() != nil {
-		return p, status.Error(codes.Unimplemented, "findNearest is not supported: the query would return documents that are not ordered by distance")
 	}
 	base := relPath(parent)
 	if id := from[0].GetCollectionId(); reservedID(id) {
@@ -110,6 +109,9 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 	}
 	p.offset = int(sq.GetOffset())
 	p.sel = sq.GetSelect()
+	if n := sq.GetFindNearest(); n != nil {
+		return p, p.nearest(sq, n)
+	}
 	return p, nil
 }
 
@@ -355,6 +357,9 @@ func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb
 			if skipped < p.offset {
 				skipped++
 				continue
+			}
+			if p.distance != "" {
+				doc.Fields[p.distance] = distanceValue(d.Distance)
 			}
 			if p.sel != nil {
 				doc = project(doc, &pb.DocumentMask{FieldPaths: fieldPaths(p.sel)})

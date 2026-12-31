@@ -116,6 +116,11 @@ func CompileAggregate(q Query, aggs []Aggregation, table string, extra Pred) (Co
 			p.where = append(p.where, x+" IS NOT NULL")
 		}
 	}
+	if q.Nearest != nil {
+		if table, err = p.nearest(*q.Nearest, table); err != nil {
+			return Compiled{}, err
+		}
+	}
 	base := fmt.Sprintf("SELECT data, types FROM %s WHERE %s", table, strings.Join(p.where, "\n  AND "))
 	if limit > 0 {
 		base += fmt.Sprintf(" ORDER BY %s LIMIT %d", strings.Join(p.order, ", "), limit)

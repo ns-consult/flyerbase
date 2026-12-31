@@ -9,7 +9,7 @@
 
 import { createHash } from "node:crypto";
 import { Bytes, FlyerbaseError, GeoPoint, Timestamp, Transaction, decodeData, type Data, type Flyerbase } from "@flyerbase/web";
-import { RefPath, timestampString, toFlyerbase, type TimestampLike } from "./firestore.js";
+import { RefPath, timestampString, toFlyerbase, vectorValues, type TimestampLike } from "./firestore.js";
 import { groupRecordPath, recordGroup, unnamedGroup, type GroupRecord } from "./groups.js";
 import {
   GroupError,
@@ -61,12 +61,18 @@ export interface FirestoreMirrorOptions {
   firestore: FsLike;
   /**
    * Firestore's value constructors, such as firebase-admin's
-   * `(s, n) => new Timestamp(s, n)` and `(lat, lng) => new GeoPoint(lat, lng)`.
+   * `(s, n) => new Timestamp(s, n)`, `(lat, lng) => new GeoPoint(lat, lng)` and
+   * `(v) => FieldValue.vector(v)`.
    * Changes carry value types (ADR-0016), and these write them back as
    * Firestore types. Without them a timestamp is written as a Date (to the
-   * millisecond) and a geopoint as a map.
+   * millisecond) and a geopoint and a vector as a map, which Firestore refuses
+   * for a vector.
    */
-  values?: { timestamp(seconds: number, nanoseconds: number): unknown; geoPoint(latitude: number, longitude: number): unknown };
+  values?: {
+    timestamp(seconds: number, nanoseconds: number): unknown;
+    geoPoint(latitude: number, longitude: number): unknown;
+    vector?(values: number[]): unknown;
+  };
   /**
    * Turns a document's data into Firestore values, in place of the default
    * conversion from value types. It must undo toFlyerbase, or every
@@ -168,6 +174,8 @@ export class FirestoreMirror {
       if (x instanceof Bytes) return Buffer.from(x.toUint8Array());
       if (x instanceof RefPath) return this.fs.doc(x.path);
       if (Array.isArray(x)) return x.map(out);
+      const vector = vectorValues(x);
+      if (vector && v?.vector) return v.vector(vector as number[]);
       if (x !== null && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, out(y)]));
       return x;
     };

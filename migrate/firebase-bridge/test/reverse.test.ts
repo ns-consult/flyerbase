@@ -94,17 +94,19 @@ describe("FirestoreMirror", () => {
       values: {
         timestamp: (s, n) => ({ seconds: s, nanoseconds: n, toDate: () => new Date(s * 1000 + n / 1e6) }),
         geoPoint: (latitude, longitude) => ({ latitude, longitude, isEqual: () => false }),
+        vector: (v) => ({ toArray: () => v, isEqual: () => false }),
       },
     });
     // A FakeFirestore ref is its path, so a reference reads back as a string
     // here; firebase-admin's is a DocumentReference, which toFlyerbase knows.
-    const data = { when: new Timestamp(1766221200, 123456000), at: new GeoPoint(1, 2), blob: Bytes.fromBase64String("AAE="), list: [new Timestamp(5, 0)] };
+    const data = { when: new Timestamp(1766221200, 123456000), at: new GeoPoint(1, 2), blob: Bytes.fromBase64String("AAE="), list: [new Timestamp(5, 0)], embedding: { __type__: "__vector__", value: [1, 0.5] } };
     assert.equal((await m.apply({ path: "items/t", data, time: at(1), origin: "user:u" })).outcome, "applied");
-    const stored = fs.data("items/t") as { when: TimestampLike; at: { latitude: number }; blob: unknown; list: TimestampLike[] };
+    const stored = fs.data("items/t") as { when: TimestampLike; at: { latitude: number }; blob: unknown; list: TimestampLike[]; embedding: { toArray(): number[] } };
     assert.equal(stored.when.nanoseconds, 123456000);
     assert.equal(stored.at.latitude, 1);
     assert.ok(Buffer.isBuffer(stored.blob));
     assert.equal(stored.list[0].seconds, 5);
+    assert.deepEqual(stored.embedding.toArray(), [1, 0.5]);
     assert.equal((await m.apply({ path: "items/t", data, time: at(1), origin: "user:u" })).outcome, "duplicate");
   });
 

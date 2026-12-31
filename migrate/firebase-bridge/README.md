@@ -107,9 +107,9 @@ export const mirror = mirrorCollections(collections, { mirror: newMirror });
 - `toFlyerbase` turns Firestore values into the web SDK's value types, which
   it writes with the Data API's type map ([ADR-0016](../../docs/adr/0016-firestore-value-types.md)),
   so they keep their types in Flyerbase: a Timestamp stays a timestamp (to
-  the microsecond, as Firestore keeps it), a GeoPoint a geopoint, bytes
-  bytes, and a reference a reference (a `RefPath`, which the mirror writes
-  as a `DocumentReference`). NaN or Infinity become null. Content hashes tag
+  the microsecond, as Firestore keeps it), a GeoPoint a geopoint, a vector a
+  vector, bytes bytes, and a reference a reference (a `RefPath`, which the
+  mirror writes as a `DocumentReference`). NaN or Infinity become null. Content hashes tag
   each type, so a Timestamp and its string never hash alike.
 - `googleWorkloadToken({authUrl, audience})` gets the function's Google ID
   token from the metadata server and exchanges it at the Auth API for a
@@ -863,8 +863,8 @@ await bridge.handle(event); // a document.v1.* CloudEvent
 - `updateTime` tells a native write from a mirrored one, so a document that was
   deleted and written again with the same data counts as the newer write.
 - A document event's type map turns its data back into value types, and
-  `values` (firebase-admin's `Timestamp` and `GeoPoint` constructors, which
-  `reverse-main.ts` passes) writes them to Firestore as Firestore types;
+  `values` (firebase-admin's `Timestamp` and `GeoPoint` constructors and
+  `FieldValue.vector`, which `reverse-main.ts` passes) writes them to Firestore as Firestore types;
   bytes become a Buffer and references a document reference.
   `toFirestore(path, data)` replaces that conversion. It must undo
   `toFlyerbase`, or the hashes on the two sides never match.

@@ -35,6 +35,8 @@ type Doc struct {
 	// Types names the Firestore types of values in Data that are not
 	// plain JSON (ADR-0016); nil when there are none.
 	Types map[string]string
+	// Distance is a nearest query's, for each of its results.
+	Distance *float64
 }
 
 // Store reads and writes projection tables in one Postgres schema.

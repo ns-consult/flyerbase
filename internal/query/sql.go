@@ -663,6 +663,8 @@ type Compiled struct {
 	SQL     string
 	Args    []any
 	OrderBy []Order
+	// Distance says that one more column, the last, has a Nearest's distance.
+	Distance bool
 }
 
 // Compile turns a normalized query into SQL over table (a projection
@@ -677,9 +679,15 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 	if err != nil {
 		return Compiled{}, err
 	}
+	if q.Nearest != nil {
+		if table, err = p.nearest(*q.Nearest, table); err != nil {
+			return Compiled{}, err
+		}
+		p.cols = append(p.cols, distanceColumn)
+	}
 	sql := fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d",
 		strings.Join(p.cols, ", "), table, strings.Join(p.where, "\n  AND "), strings.Join(p.order, ", "), q.Limit)
-	return Compiled{SQL: sql, Args: p.b.args, OrderBy: p.fields}, nil
+	return Compiled{SQL: sql, Args: p.b.args, OrderBy: p.fields, Distance: q.Nearest != nil}, nil
 }
 
 // parts is a compiled query before it is put together.
@@ -689,6 +697,14 @@ type parts struct {
 	cols   []string // path, data, seq, then one per field order
 	order  []string // ORDER BY keys
 	fields []Order
+}
+
+// nearest makes p's conditions those of the table that it returns, which has the distances.
+func (p *parts) nearest(n Nearest, table string) (string, error) {
+	from, err := n.from(p.b, table, p.where)
+	p.where = []string{n.within(p.b)}
+	p.order = append(n.order(), p.order...)
+	return from, err
 }
 
 // compileParts compiles a normalized query's conditions and order.

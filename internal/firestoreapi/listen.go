@@ -214,6 +214,9 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target, limbo b
 	case *pb.Target_Query:
 		var err error
 		p, err = buildQuery(x.Query.GetParent(), x.Query.GetStructuredQuery())
+		if err == nil && p.q.Nearest != nil {
+			err = status.Error(codes.Unimplemented, "listening to a findNearest query is not supported, as in Firestore")
+		}
 		if err == nil && p.offset > 0 {
 			err = status.Error(codes.Unimplemented, "listening to a query with an offset is not supported")
 		}

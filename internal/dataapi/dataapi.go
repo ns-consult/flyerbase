@@ -185,6 +185,8 @@ type Doc struct {
 	// Types names the Firestore types of values in Data that are not
 	// plain JSON (ADR-0016), by field path; absent when there are none.
 	Types map[string]string `json:"types,omitempty"`
+	// Distance is the document's in a nearest query, "NaN" if it has none.
+	Distance any `json:"distance,omitempty"`
 }
 
 // WriteResult is returned by every write.
@@ -1033,7 +1035,11 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 			slog.WarnContext(ctx, "query: rules filter returned a denied document", "path", d.Path)
 			continue
 		}
-		out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime, Types: d.Types})
+		doc := Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime, Types: d.Types}
+		if d.Distance != nil {
+			doc.Distance = query.SpellDouble(*d.Distance)
+		}
+		out.Documents = append(out.Documents, doc)
 	}
 	span.SetAttributes(attribute.Int("flyerbase.results", len(out.Documents)), attribute.Int64("flyerbase.read_at", int64(out.ReadAt)))
 	return out, nil

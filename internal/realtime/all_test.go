@@ -19,6 +19,7 @@ func TestListenAllDocuments(t *testing.T) {
 		{"documents=all&query=" + url.QueryEscape(`{"collection":"posts","limit":45}`), http.StatusOK},
 		{"documents=all&query=" + url.QueryEscape(`{"collection":"posts","limit":46}`), http.StatusBadRequest},
 		{"query=" + url.QueryEscape(`{"collection":"posts","limit":1001}`), http.StatusBadRequest},
+		{"query=" + url.QueryEscape(`{"collection":"posts","nearest":{"field":"v","vector":[1],"measure":"cosine"}}`), http.StatusBadRequest},
 		{"documents=some&query=" + url.QueryEscape(`{"collection":"posts"}`), http.StatusBadRequest},
 		{"documents=all&doc=posts/p1", http.StatusBadRequest},
 	} {

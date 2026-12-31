@@ -1,6 +1,7 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { Bytes, Flyerbase, GeoPoint, Timestamp } from "@flyerbase/web";
+import { documentEventData } from "../src/firestore-event.js";
 import { Mirror, RefPath, changeFromEvent, googleWorkloadToken, timestampString, toFlyerbase, type SnapshotLike, type WrittenEventLike } from "../src/index.js";
 import { mirrorDocuments } from "../src/functions.js";
 import { pg, startEmulator, token, type Emulator } from "./emulator.js";
@@ -23,6 +24,7 @@ describe("Firestore values", () => {
         where: geo(51.5, -0.12),
         author: ref("users/u1"),
         blob: Buffer.from("hi"),
+        embedding: { toArray: () => [1, 0.5], isEqual: () => false, _values: [1, 0.5] },
         n: 3,
         bad: NaN,
         list: [ts(0, 1), { deep: ref("a/b") }],
@@ -34,6 +36,7 @@ describe("Firestore values", () => {
         where: new GeoPoint(51.5, -0.12),
         author: new RefPath("users/u1"),
         blob: Bytes.fromBase64String("aGk="),
+        embedding: { __type__: "__vector__", value: [1, 0.5] },
         n: 3,
         bad: null,
         list: [new Timestamp(0, 0), { deep: new RefPath("a/b") }],
@@ -123,5 +126,20 @@ describe("the trigger against the emulator", { skip: pg ? false : "set FLYERBASE
     assert.deepEqual((await db.doc("items/t1").get({ minVersion: r.version })).data(), { name: "two", n: 2 });
     assert.equal(await fn.run(del as never), "applied");
     assert.equal(await fn.run(v2 as never), "conflict", "an update from before the delete loses");
+  });
+});
+
+describe("an event for a function", () => {
+  test("a vector's numbers are doubles, the only ones that the SDKs read in it", async () => {
+    const { createRequire } = await import("node:module");
+    const protos = createRequire(import.meta.url)("../../node_modules/firebase-functions/protos/compiledFirestore.js") as {
+      google: { events: { cloud: { firestore: { v1: { DocumentEventData: { decode(b: Uint8Array): { value: { fields: Record<string, { mapValue: { fields: Record<string, { stringValue: string; arrayValue: { values: unknown[] } }> } }> } } } } } } } };
+    };
+    const data = { v: { __type__: "__vector__", value: [1, 0.5] } };
+    const name = "projects/p/databases/(default)/documents/notes/n";
+    const event = protos.google.events.cloud.firestore.v1.DocumentEventData.decode(documentEventData({ value: { name, data, time: new Timestamp(1, 0) } }));
+    const v = event.value.fields.v.mapValue.fields;
+    assert.equal(v.__type__.stringValue, "__vector__");
+    assert.deepEqual(JSON.parse(JSON.stringify(v.value.arrayValue.values)), [{ doubleValue: 1 }, { doubleValue: 0.5 }]);
   });
 });
