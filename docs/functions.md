@@ -69,7 +69,8 @@ The controller:
 4. once Knative reports the Service ready, sets `Ready` and adds the trigger,
    named `fn-{name}`, to the namespace's `flyerbase-triggers` ConfigMap, which
    the namespace's dispatcher mounts. Deleting the Function removes it.
-   The kubelet takes up to a minute or so to refresh that file, so the
+   The controller also annotates the dispatcher's pods, which has the kubelet
+   refresh that file within seconds instead of a minute or more. The
    trigger carries `status.trigger.since`, the time it was first compiled,
    and the dispatcher's new consumer starts there: writes made in between
    are delivered, not lost.

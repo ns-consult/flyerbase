@@ -86,6 +86,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - A query that orders or filters by one field gets its index by itself on a large
   collection, and `fieldOverrides` in the index file are read
   ([docs/data-api.md](docs/data-api.md#queries)).
+- A new function gets its first event within seconds of being ready, and a deleted one no
+  longer raises an alert about events given up on for a minute or more.
 - A Function with a `storage` trigger can run when a file is deleted, with
   `events: [deleted]` ([docs/functions.md](docs/functions.md#files)).
 - `flyerbase projection copy` builds a copy of the database as it was at a chosen time beside

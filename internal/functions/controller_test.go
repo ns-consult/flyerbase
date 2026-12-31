@@ -25,6 +25,7 @@ import (
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/dispatch"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/remount"
 )
 
 // setup starts an API server (envtest) with the Function CRD and a stand-in
@@ -193,6 +194,20 @@ func TestFunctionLifecycle(t *testing.T) {
 		t.Fatalf("min-scale %q", minScale)
 	}
 
+	// A dispatcher's pod is told of each change of its triggers.
+	dispatcher := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "dispatcher-1", Namespace: ns, Labels: map[string]string{"app.kubernetes.io/name": dispatcherApp}},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "dispatcher", Image: "dispatcher"}}}}
+	if err := c.Create(ctx, dispatcher); err != nil {
+		t.Fatal(err)
+	}
+	told := func() bool {
+		var cm corev1.ConfigMap
+		if c.Get(ctx, client.ObjectKey{Namespace: ns, Name: TriggersConfigMap}, &cm) != nil || c.Get(ctx, client.ObjectKeyFromObject(dispatcher), dispatcher) != nil {
+			return false
+		}
+		return dispatcher.Annotations[remount.Annotation] == cm.ResourceVersion
+	}
+
 	// Not ready until Knative is; no trigger for the dispatcher yet.
 	eventually(t, "not-ready condition", func() bool {
 		cond := readyCondition(t, c, ns, "publisher")
@@ -204,6 +219,7 @@ func TestFunctionLifecycle(t *testing.T) {
 
 	knativeIsReady(t, c, ns, "publisher")
 	eventually(t, "trigger", func() bool { return len(triggers(t, c, ns)) == 1 })
+	eventually(t, "the dispatcher told of a trigger", told)
 	tr := triggers(t, c, ns)[0]
 	// Delivery starts when the trigger was declared, not when the
 	// dispatcher reads its config, so early writes reach the function.
@@ -237,6 +253,7 @@ func TestFunctionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "trigger removed", func() bool { return len(triggers(t, c, ns)) == 0 })
+	eventually(t, "the dispatcher told that it is gone", told)
 }
 
 func TestNotReadyReasons(t *testing.T) {

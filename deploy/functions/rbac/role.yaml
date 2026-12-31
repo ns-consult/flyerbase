@@ -19,11 +19,19 @@ rules:
   - ""
   resources:
   - namespaces
-  - pods
   - resourcequotas
   verbs:
   - get
   - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - patch
   - watch
 - apiGroups:
   - batch

@@ -29,6 +29,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/dispatch"
+	"github.com/ns-consult/flyerbase/internal/remount"
 	"github.com/ns-consult/flyerbase/internal/schedule"
 )
 
@@ -49,6 +50,7 @@ const (
 	TriggersConfigMap = "flyerbase-triggers"
 	TriggersKey       = "triggers.json"
 	fieldOwner        = "flyerbase-functions"
+	dispatcherApp     = "flyerbase-dispatcher"
 )
 
 // KnativeService is the Knative Serving Service kind.
@@ -125,7 +127,7 @@ func (r *Reconciler) functionsIn(ctx context.Context, namespace string) []ctrl.R
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=gateway.envoyproxy.io,resources=backends;backendtrafficpolicies,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;delete
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;patch
 
 // Reconcile implements reconcile.Reconciler.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -450,7 +452,7 @@ func (r *Reconciler) syncTriggers(ctx context.Context, namespace string) error {
 		return err
 	}
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: TriggersConfigMap, Namespace: namespace}}
-	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
+	result, err := controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
 		if cm.Labels == nil {
 			cm.Labels = map[string]string{}
 		}
@@ -458,6 +460,11 @@ func (r *Reconciler) syncTriggers(ctx context.Context, namespace string) error {
 		cm.Data = map[string]string{TriggersKey: string(raw)}
 		return nil
 	})
+	if err == nil && result != controllerutil.OperationResultNone {
+		// Else a new function waits a minute or more for its first event, and what comes for
+		// a deleted one is given up on for as long, which raises an alert.
+		remount.Pods(ctx, r.Client, namespace, dispatcherApp, cm.ResourceVersion)
+	}
 	return err
 }
 
