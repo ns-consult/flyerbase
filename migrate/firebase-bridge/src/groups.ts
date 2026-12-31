@@ -355,23 +355,64 @@ export async function recordGroup(db: Flyerbase, r: GroupRecord): Promise<void> 
  */
 export async function applyGroup(source: GroupSource, mirror: Mirror, change: Change, opts: GroupOptions = {}): Promise<{ group?: Group; results: Result[] }> {
   const time = normTime(change.time);
-  const found: { group?: Group } = {};
+  const own = await source.manifest(change.path, time);
+  if (!own || mirror.recordsOrigins) return applyOwn(source, mirror, change, own, opts);
+  // Firestore starts a trigger for each member at about the same time. Those that
+  // this process has wait for the first, which writes what they all would.
+  let all = underWay.get(mirror);
+  if (!all) underWay.set(mirror, (all = new Map()));
+  const id = `${own.id} ${time}`;
+  for (;;) {
+    const first = all.get(id);
+    if (!first) break;
+    if (first.source !== source || first.include !== opts.include || first.strict !== (opts.strict ?? false)) return applyOwn(source, mirror, change, own, opts);
+    // If it failed, this one tries for itself, and the others wait for this one.
+    const done = await first.done.catch(() => undefined);
+    if (!done) continue;
+    const i = done.changes.findIndex((c) => c.path === change.path);
+    // Not when this document was written again before the first one read it.
+    if (i < 0 || normTime(done.changes[i].time) < time) return applyOwn(source, mirror, change, own, opts);
+    const results = done.results.map((r): Result => (r.outcome === "applied" ? { ...r, outcome: "duplicate" } : r));
+    return { group: own, results: [results[i], ...results.slice(0, i), ...results.slice(i + 1)] };
+  }
+  const done = applyOwn(source, mirror, change, own, opts);
+  all.set(id, { source, include: opts.include, strict: opts.strict ?? false, done });
+  try {
+    return await done;
+  } finally {
+    all.delete(id);
+  }
+}
+
+interface Applied {
+  group?: Group;
+  /** What was written, in the order of the results. */
+  changes: Change[];
+  results: Result[];
+}
+
+/** The groups that a mirror is applying now, by id and time. */
+const underWay = new WeakMap<Mirror, Map<string, { source: GroupSource; include: GroupOptions["include"]; strict: boolean; done: Promise<Applied> }>>();
+
+/** applyGroup without a look at what other triggers do. own is the change's manifest. */
+async function applyOwn(source: GroupSource, mirror: Mirror, change: Change, own: Group | undefined, opts: GroupOptions): Promise<Applied> {
+  const time = normTime(change.time);
   const keep: GroupSource = {
     getAll: (paths) => source.getAll(paths),
     manifests: (path, after) => source.manifests(path, after),
-    manifest: async (path, t) => (found.group = await source.manifest(path, t)),
+    manifest: async () => own,
   };
   try {
     const { group, changes } = opts.strict ? await strictGroupOf(keep, mirror.db, change, opts) : await groupOf(keep, change, opts);
     // Written again since: a later state is published, and this one is told all the same.
     if (changes[0].eventId === undefined) await mirror.recordEvent({ ...change, commit: group?.id });
-    return { group, results: await mirror.applyAll(changes) };
+    return { group, changes, results: await mirror.applyAll(changes) };
   } catch (e) {
     if (e instanceof GroupError && e.group) {
-      await mirror.recordEvent({ ...change, commit: found.group?.id });
+      await mirror.recordEvent({ ...change, commit: own?.id });
       await recordGroup(mirror.db, {
         group: e.group, reason: e.reason, strict: opts.strict ?? false, time, origin: change.origin,
-        paths: opts.strict ? e.paths : (found.group?.paths ?? e.paths), deletes: found.group?.deletes ?? (change.data === null ? [change.path] : []), members: e.paths.length, limit: maxGroupMembers,
+        paths: opts.strict ? e.paths : (own?.paths ?? e.paths), deletes: own?.deletes ?? (change.data === null ? [change.path] : []), members: e.paths.length, limit: maxGroupMembers,
       });
     }
     throw e;

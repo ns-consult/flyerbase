@@ -126,12 +126,13 @@ Storage triggers (`onObjectFinalized`, `onObjectDeleted`) are in
 |---|---|---|---|
 | A document, without `groups` | 1 | 0 | 0 |
 | A document alone, with `groups` | 1 | 1 | 0 |
-| A transaction of N documents with a manifest, with `groups` | N | about N × N | 1, and 1 delete by the TTL policy |
+| A transaction of N documents with a manifest, with `groups` | N | about 2 × N, up to N × N | 1, and 1 delete by the TTL policy |
 
 - The event carries the document, so nothing is read to mirror it alone. With
   `groups`, each trigger looks for a manifest, which costs a read even if there is
-  none, and reads the other N − 1 documents. A transaction of 5 costs about 25 reads,
-  one of 100 about 10,000: leave large ones out with `include`, or without a manifest.
+  none. The first one in an instance reads the other N − 1 documents for all of them there.
+  If each trigger runs in an instance of its own, a transaction of 5 costs about 25 reads
+  and one of 100 about 10,000: leave large ones out with `include`, or without a manifest.
 - With `mirrorDatabase`, the manifest and its deletion start the function too, and so
   does each write in a collection that `exclude` names.
 - `strictGroups` reads more, as [described](#transaction-groups). A delivery that is
@@ -148,24 +149,27 @@ from a document's commit until its trigger was done:
 
 | Written a second | Alone: arrived a second | half within | 99 % within | In fives with `groups`: arrived a second | half within | 99 % within |
 |---|---|---|---|---|---|---|
-| 50 | 50 | 0.01 s | 0.02 s | 50 | 0.06 s | 0.09 s |
-| 100 | 100 | 0.01 s | 0.01 s | 100 | 0.06 s | 0.10 s |
-| 200 | 200 | 0.01 s | 0.02 s | 199 | 0.16 s | 0.31 s |
-| 400 | 387 | 0.15 s | 0.71 s | 273 | falls behind | |
-| 800 | 318 | falls behind | | 261 | falls behind | |
+| 50 | 50 | 0.01 s | 0.02 s | 50 | 0.02 s | 0.03 s |
+| 100 | 100 | 0.01 s | 0.01 s | 100 | 0.02 s | 0.02 s |
+| 200 | 200 | 0.01 s | 0.02 s | 200 | 0.01 s | 0.03 s |
+| 400 | 387 | 0.15 s | 0.71 s | 400 | 0.03 s | 0.05 s |
+| 800 | 318 | falls behind | | 758 | 0.55 s | 1.17 s |
 
-So this machine took about 380 documents a second, and about 270 in transactions of five,
-with one NATS server.
-Above that the changes wait, and arrive once the writes calm down. No trigger failed.
+So with one NATS server this machine took about 380 documents a second, and about 760 in
+transactions of five. Above that the changes wait, and arrive once the writes calm down. No
+trigger failed.
 
 - **The machine** has 4 cores, which Flyerbase, its one NATS server, Postgres and the
   triggers share.
-- **One NATS server was the limit,** since each mirrored document is a transaction with its
-  ledger entry, and one server takes
+- **One NATS server is the limit,** since each mirrored document, or each group, is a
+  transaction with its ledger entries, and one server takes
   [about 400 of them a second](../../docs/scaling.md#transactions-need-three-nats-servers).
-  In another run, with documents written at 800 a second, one server took 230 a second and three on the
-  same machine 760. So mirror into an environment with three. Transactions of five
-  gained nothing from it there: each of the five triggers reads and writes the whole transaction.
+  So mirror into an environment with three. On the same machine, three took 800 a second alone
+  (half within 0.03 s, 99 % within 0.16 s), and about 950 in fives.
+- **A transaction's triggers share the work** if they run in the same instance: the first one
+  mirrors the group, and the others wait for it and report `duplicate`. Triggers in different
+  instances each do all of it, and so do those with [`origins`](#where-a-change-came-from).
+  The measurement had one instance, so expect less with many.
 - **Not in it** is Google's part: how long an event takes to reach the trigger, the start of
   an instance, the way to your cluster, and the reads of manifests and members with `groups`.
   Your own [lag metric](#watch-that-it-keeps-up) has all of it.
