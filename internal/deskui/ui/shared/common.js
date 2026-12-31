@@ -182,7 +182,8 @@ function linkHome() {
 
 // projectFrame puts the pages in a project that has other pages too, such as one of a
 // hosted service: its name in the header, its pages beside these, and of these only those
-// that say something there. project is {name, home, app, agents, hide, tabs: [{name, href, on}]}.
+// that say something there. project is {name, home, app, agents, hide, tabs: [{name, href, on}],
+// people: {uid: name}}.
 function projectFrame(p) {
   if (document.querySelector(".frame")) return;
   const brand = document.querySelector("header .brand"), tabs = document.querySelector("header .tabs"), main = document.getElementById("main");
@@ -224,6 +225,8 @@ const tail = (uid) => `(…${uid.slice(-4)})`;
 function personName(uid) {
   if (!uid) return "someone";
   if (uid === viewer()) return "you";
+  const people = config.project?.people;
+  if (people && Object.hasOwn(people, uid)) return people[uid];
   return new RegExp(`^${UID}$`).test(uid) ? "someone " + tail(uid) : uid;
 }
 
