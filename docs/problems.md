@@ -3289,7 +3289,8 @@ spec:
 ```
 
 Tests that something got past in their last attack then go back to their writer once
-more, as after any attack before it, and nobody attacks the version that follows.
+more, as after any attack before it, and nobody attacks the version that follows. Any
+agent that may write tests can take them, the one who wrote the version before too.
 The checker tries on it every fake that it tried on the versions before: those that
 got past one of them, and those that they caught as well, since no attack would show
 that the new one is weaker than they were. Then the rules lock it. What still gets past

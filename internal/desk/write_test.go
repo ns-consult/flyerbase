@@ -755,7 +755,7 @@ func TestWriterBrief(t *testing.T) {
 	w.checked("a0", p.Spec, map[string]string{"stub": "passes"}, problems.Finding{Kind: problems.FindUnmappedTest, Subject: "TestDouble", Detail: "TestDouble shows no clause", Fix: "Name it in one."})
 	gone := w.toWrite(claude.caller(), "a0")
 	b = brief("a0", "\nAsked for: Double is right for a0 too.\nWhy it needs another version of its tests: 1 wrong fix gets past the tests of its newest spec, "+p.Spec+": stub. It has had 1 of the 2 attacks ",
-		"\nLocks: the problem's rules", " They have had 1 so far\nWhat the check of version "+p.Spec+" found:\n"+
+		"\nLocks: the problem's rules", " They have had 1 so far\nWhose turn: yours, also if you wrote version "+p.Spec+" yourself: ", " and that is all\nWhat the check of version "+p.Spec+" found:\n"+
 			"- fake-passes, which keeps it from being locked: Fake stub passes every gate.\n- unmapped-test: TestDouble shows no clause. Fix: Name it in one.\nThose who had the task before:\n- One who wrote its tests (", "): out_of_time: 0 is still open\n",
 		"\nSpec file of version "+p.Spec+" (task.yaml):\n"+specBody("auto", "a0")+"# one\n\nTest file tests/double_test.go:\n"+lockedTest,
 		"\nWrong fix stub (special-case), which got past the tests so far, and which the next version has to catch:\n"+patchOf("stub"))

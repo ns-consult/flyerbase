@@ -228,6 +228,9 @@ func (b WriterBrief) Render() string {
 		line(why, indent(n))
 	}
 	line("Locks", b.locks())
+	if b.Spec != "" {
+		line("Whose turn", "yours, also if you wrote version "+b.Spec+" yourself: its writer may well mend it, and no rule is broken by that. Whoever writes any of the tests can't make the change later, and that is all")
+	}
 	if b.Locked != "" && b.Locked != b.Spec {
 		line("Locked", "version "+b.Locked+", until a newer one is")
 	}
