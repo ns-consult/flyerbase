@@ -114,6 +114,7 @@ func service(path string) (host, rest string) {
 		{"/v1/documents/", "flyerbase-data:8080"},
 		{"/v1/queues/", "flyerbase-data:8080"},
 		{"/v1/topics/", "flyerbase-data:8080"},
+		{"/v1/jobs/", "flyerbase-data:8080"},
 		{"/v1/messaging/", "flyerbase-messaging:8080"},
 		{"/v1/buckets/", "flyerbase-storage:8080"},
 		{"/v1/sites/", "flyerbase-hosting:8081"},

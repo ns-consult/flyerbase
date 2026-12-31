@@ -288,6 +288,9 @@ function can move before its data does.
 - **Scheduled functions and task queues.** [Schedules](functions.md#schedules)
   and [task queues](functions.md#task-queues) have direct counterparts. Move a
   schedule by disabling it on one side and enabling it on the other.
+- **Work of more than 10 minutes.** An `onRequest` function with a long timeout, or a
+  Cloud Run job, becomes a [job](jobs.md): a container that runs to its end, for up to a
+  day, with an event when it has ended.
 - **A whole codebase.** The kit makes a `Function` of each function that the code
   exports, with its trigger and options, and one command deploys them
   ([Deploy a whole codebase](../migrate/firebase-bridge/README.md#deploy-a-whole-codebase)).

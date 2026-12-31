@@ -113,6 +113,8 @@ copies it missed still go:
 | `AUTHLINKS` ([email links](auth-api.md#email-links)) | A day after the link's end | Has the address, until the link is used. |
 | `AUTHCODES` ([phone numbers](auth-api.md#phone-numbers)) | 10 minutes after the code's end | Has the number, until the code is used. |
 | `MESSAGES` (sends, receipts) | 7 days | |
+| `JOBS` (ends of [jobs' runs](jobs.md)) | 7 days | |
+| `RUNS` (the runs, with the data they were started with) | 30 days after a run's last change | A key-value bucket. The cluster keeps a run and its logs for a day after its end. |
 | `TOPICS` (messages published to [topics](functions.md#topics)) | 7 days | |
 
 The commit log, `AUTH`, `STORAGE` and the messaging registry are scrubbed

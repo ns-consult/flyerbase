@@ -62,6 +62,10 @@ func main() {
 		log.Error(err, "controller")
 		os.Exit(1)
 	}
+	if err := (&functions.BatchReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		log.Error(err, "jobs controller")
+		os.Exit(1)
+	}
 	_ = mgr.AddHealthzCheck("healthz", healthz.Ping)
 	_ = mgr.AddReadyzCheck("readyz", healthz.Ping)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {

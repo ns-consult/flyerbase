@@ -778,6 +778,12 @@ dispatcher:
   # created or the dispatcher exits; "-" disables them.
   rolloutsBucket: ""
 
+# Work that runs to its end (docs/jobs.md): the data service takes runs at
+# /v1/jobs/, and the dispatcher, which must be enabled, has the Function
+# controller run them. Install the BatchJob and BatchRun CRDs (deploy/crds) first.
+jobs:
+  enabled: false
+
 rollouts:
   # Let the rollouts service (deploy/rollouts) shift traffic between
   # function revisions in this namespace.

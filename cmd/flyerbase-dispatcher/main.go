@@ -20,9 +20,11 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"k8s.io/client-go/rest"
 
 	flagsets "github.com/ns-consult/flyerbase/internal/config"
 	"github.com/ns-consult/flyerbase/internal/dispatch"
+	"github.com/ns-consult/flyerbase/internal/jobs"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rollout/knative"
@@ -50,6 +52,7 @@ func run() error {
 	replicas := flag.Int("replicas", 1, "dead letter stream replicas")
 	shards := flag.Int("shards", 1, "commit log shards of each database (ADR-0013); document triggers get one consumer per shard")
 	bucket := flag.String("rollouts-bucket", "", "KV bucket of release pointers (FB_{PROJECT}_{ENV}_ROLLOUTS); empty disables canary splits")
+	runJobs := flag.String("jobs-namespace", "", "run the jobs that are started with the Data API in this Kubernetes namespace (docs/jobs.md); empty runs none")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -87,6 +90,16 @@ func run() error {
 	// Config triggers read flag set revisions (docs/config.md).
 	if err := (flagsets.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}).Ensure(ctx); err != nil {
 		return fmt.Errorf("config stream: %w", err)
+	}
+	// Triggers on the end of a run read this stream, also where nothing runs.
+	runs := jobs.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
+	if err := runs.Ensure(ctx); err != nil {
+		return fmt.Errorf("jobs: %w", err)
+	}
+	if *runJobs != "" {
+		if err := startJobs(ctx, runs, *runJobs); err != nil {
+			return fmt.Errorf("-jobs-namespace: %w", err)
+		}
 	}
 	go queues.Watch(ctx, 0)
 	go schedules.Watch(ctx, 0)
@@ -193,4 +206,28 @@ func run() error {
 			load()
 		}
 	}
+}
+
+// startJobs has the cluster that this runs in run the jobs, until ctx ends.
+func startJobs(ctx context.Context, runs jobs.Env, namespace string) error {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return err
+	}
+	cluster, err := jobs.NewKubernetes(cfg, namespace)
+	if err != nil {
+		return err
+	}
+	go func() {
+		for ctx.Err() == nil {
+			if err := (&jobs.Runner{Env: runs, Cluster: cluster}).Run(ctx); err != nil && ctx.Err() == nil {
+				slog.ErrorContext(ctx, "job runs: starting again", "err", err)
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}()
+	return nil
 }

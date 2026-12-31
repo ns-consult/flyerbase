@@ -1,0 +1,20 @@
+// Rules for the job tests: who may start, read and cancel runs.
+entity User = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Guest;
+entity Workload = {
+  roles: Set<String>,
+};
+entity BatchJob;
+
+type RequestContext = {
+  now: datetime,
+};
+
+action startRun, readRun, cancelRun appliesTo {
+  principal: [User, Workload, Guest],
+  resource: [BatchJob],
+  context: RequestContext,
+};

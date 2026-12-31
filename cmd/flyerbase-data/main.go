@@ -28,6 +28,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/erasure"
 	"github.com/ns-consult/flyerbase/internal/functionlogs"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
+	"github.com/ns-consult/flyerbase/internal/jobs"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/messaging"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
@@ -103,6 +104,7 @@ func run() error {
 	authURL := flag.String("auth", "", "Auth API base URL, where -vectors exchanges the service account token for a workload token")
 	saToken := flag.String("sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience flyerbase-auth), for -vectors")
 	governanceJSON := flag.String("governance", "", `collection -> {"sensitivity", "purpose": [...]} as JSON, stamped on the collection's document events (data product contracts, docs/contracts.md)`)
+	jobsOn := flag.Bool("jobs", false, "also serve /v1/jobs/, to start, watch and cancel runs of jobs, which the dispatcher runs (docs/jobs.md)")
 	liveRoles := flag.Bool("live-roles", true, "follow the identity stream so role changes and disabled users take effect within seconds, not at token expiry (internal/liveauth)")
 	sharesFile := flag.String("shares", "", "JSON file of the collections this environment shares read-only with other project environments (ADR-0019, docs/adr/0019-cross-project-sharing.md); reloaded every -shares-interval, so removing a share revokes it")
 	sharesEvery := flag.Duration("shares-interval", 10*time.Second, "how often -shares is reloaded")
@@ -437,6 +439,14 @@ func run() error {
 		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env)},
 		&topics.API{Env: published, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
 			Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/topics", *project, *env)}}
+	if *jobsOn {
+		runs := jobs.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
+		if err := runs.Ensure(ctx); err != nil {
+			return fmt.Errorf("jobs: %w", err)
+		}
+		enqueue = append(enqueue, &jobs.API{Env: runs, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
+			Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/jobs", *project, *env)})
+	}
 	if *logStore != "" {
 		enqueue = append(enqueue, &functionlogs.API{Store: *logStore, Project: *project, Env: *env,
 			Auth: caller.Authenticator{Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,

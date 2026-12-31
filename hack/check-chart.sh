@@ -485,6 +485,17 @@ echo "-- tools without servers serve only the data tools"
 NOSERVERS=$(render -f "$ROOT/hack/e2e/values.yaml" --set tools.enabled=true --set tools.servers=null --set sandbox.enabled=false -s templates/tools.yaml)
 grep -q -- '-data=http://flyerbase-data:8080' <<<"$NOSERVERS" || { echo "tools miss -data" >&2; exit 1; }
 if grep -q -- '-servers=' <<<"$NOSERVERS"; then echo "empty -servers rendered" >&2; exit 1; fi
+echo "-- jobs"
+JOBS=$(render -f "$ROOT/hack/e2e/values.yaml" --set jobs.enabled=true)
+check <<<"$JOBS"
+for want in '- -jobs-namespace=fb-demo-dev' '- -jobs' 'name: flyerbase-dispatcher-jobs'; do
+  grep -qF -- "$want" <<<"$JOBS" || { echo "jobs render lacks $want" >&2; exit 1; }
+done
+NOJOBS=$(render -f "$ROOT/hack/e2e/values.yaml" --set jobs.enabled=false)
+if grep -q -- '-jobs' <<<"$NOJOBS"; then echo "jobs rendered with jobs.enabled=false" >&2; exit 1; fi
+if render -f "$ROOT/hack/e2e/values.yaml" --set jobs.enabled=true --set dispatcher.enabled=false >/dev/null 2>&1; then
+  echo "rendered jobs without the dispatcher" >&2; exit 1
+fi
 echo "-- vectors"
 VECTORS=(-f "$ROOT/hack/e2e/values.yaml" --set-file 'modelgw.models.e\.yaml=hack/demo/models/vision.yaml' --set modelgw.enabled=true
   --set vectors.enabled=true --set postgres.imageName=ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm

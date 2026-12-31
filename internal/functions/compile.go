@@ -13,6 +13,7 @@ import (
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/config"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/jobs"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -39,15 +40,21 @@ func Compile(project, env, name string, t *v1alpha1.FunctionTrigger) (*v1alpha1.
 		return nil, nil
 	}
 	set := 0
-	for _, ok := range []bool{t.Document != nil, t.Storage != nil, t.Schedule != nil, t.Task != nil, t.Config != nil, t.Topic != nil} {
+	for _, ok := range []bool{t.Document != nil, t.Storage != nil, t.Schedule != nil, t.Task != nil, t.Config != nil, t.Topic != nil, t.Job != nil} {
 		if ok {
 			set++
 		}
 	}
 	if set != 1 {
-		return nil, errors.New("set exactly one of document, storage, schedule, task, config or topic")
+		return nil, errors.New("set exactly one of document, storage, schedule, task, config, topic or job")
 	}
 	switch {
+	case t.Job != nil:
+		if err := jobs.ValidName(t.Job.Name); err != nil {
+			return nil, err
+		}
+		je := jobs.Env{Project: project, Env: env}
+		return &v1alpha1.CompiledTrigger{Stream: je.Stream(), Filter: je.Subject(t.Job.Name), Types: []string{event.JobFinished}}, nil
 	case t.Topic != nil:
 		if err := topics.ValidName(t.Topic.Name); err != nil {
 			return nil, err

@@ -115,6 +115,13 @@ func networkPolicies(n Network) map[string]networkingv1.NetworkPolicySpec {
 			Egress: []networkingv1.NetworkPolicyEgressRule{resolve, internet,
 				{To: []networkingv1.NetworkPolicyPeer{sameNamespace, inNamespaces(n.FunctionsTo)}}},
 		},
+		// Runs of jobs are user code that calls what a function calls.
+		"flyerbase-jobs": {
+			PodSelector: userCode(functions.JobLabel),
+			PolicyTypes: egress,
+			Egress: []networkingv1.NetworkPolicyEgressRule{resolve, internet,
+				{To: []networkingv1.NetworkPolicyPeer{sameNamespace, inNamespaces(n.FunctionsTo)}}},
+		},
 		"flyerbase-builds": {
 			PodSelector: userCode(functions.BuildLabel),
 			PolicyTypes: egress,

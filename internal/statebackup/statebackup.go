@@ -132,7 +132,7 @@ func (e Env) covered(c jetstream.StreamConfig) bool {
 		// Key-value buckets don't name their environment in their subjects.
 		// Left out: token budgets, the database's last use, open Firestore
 		// transactions. All of them are about the present only.
-		return slices.ContainsFunc([]string{"ROLLOUTS", "SWARMRUNS"}, func(family string) bool {
+		return slices.ContainsFunc([]string{"ROLLOUTS", "RUNS", "SWARMRUNS"}, func(family string) bool {
 			return strings.EqualFold(strings.ReplaceAll(kv, "-", "_"), subject.EnvStream(e.Project, e.Env, family))
 		})
 	}

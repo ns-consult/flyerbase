@@ -27,6 +27,7 @@
     "dev.flyerbase.document.v1.updated": "events/document.v1.updated.schema.json",
     "dev.flyerbase.hosting.v1.released": "events/hosting.v1.released.schema.json",
     "dev.flyerbase.hosting.v1.removed": "events/hosting.v1.removed.schema.json",
+    "dev.flyerbase.job.v1.finished": "events/job.v1.finished.schema.json",
     "dev.flyerbase.messaging.v1.delivered": "events/messaging.v1.delivered.schema.json",
     "dev.flyerbase.messaging.v1.failed": "events/messaging.v1.failed.schema.json",
     "dev.flyerbase.messaging.v1.progressed": "events/messaging.v1.progressed.schema.json",

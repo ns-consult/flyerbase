@@ -1,0 +1,111 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: batchruns.flyerbase.dev
+spec:
+  group: flyerbase.dev
+  names:
+    kind: BatchRun
+    listKind: BatchRunList
+    plural: batchruns
+    singular: batchrun
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.job
+      name: Job
+      type: string
+    - jsonPath: .spec.run
+      name: Run
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.reason
+      name: Reason
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BatchRun is one run of a BatchJob. The dispatcher makes it for a run that
+          was started with the Data API; the Function controller runs it.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: BatchRunSpec says which job to run and with what.
+            properties:
+              cancel:
+                description: Cancel stops the run.
+                type: boolean
+              data:
+                default: ""
+                description: Data is what the run was started with, as JSON.
+                maxLength: 32768
+                type: string
+              job:
+                description: Job names a BatchJob in the namespace.
+                maxLength: 50
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              run:
+                description: Run is the run's id.
+                maxLength: 128
+                pattern: ^[A-Za-z0-9_-]+$
+                type: string
+            required:
+            - job
+            - run
+            type: object
+            x-kubernetes-validations:
+            - message: only cancel can change once a run exists
+              rule: self.job == oldSelf.job && self.run == oldSelf.run && self.data
+                == oldSelf.data
+          status:
+            description: BatchRunStatus is where the run is.
+            properties:
+              endedAt:
+                format: date-time
+                type: string
+              jobName:
+                description: JobName is the Kubernetes Job of the run, once there
+                  was one.
+                type: string
+              phase:
+                type: string
+              reason:
+                description: Reason says why the phase is what it is, for people.
+                type: string
+              startedAt:
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

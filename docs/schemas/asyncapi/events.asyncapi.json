@@ -334,6 +334,27 @@
       },
       "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_HOSTING"
     },
+    "jobs": {
+      "address": "fb.{project}.{env}.job.{job}",
+      "description": "One event when a run of a job has ended.",
+      "messages": {
+        "job.v1.finished": {
+          "$ref": "#/components/messages/job.v1.finished"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "job": {
+          "description": "Job name."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_JOBS"
+    },
     "messageProgress": {
       "address": "fb.{project}.{env}.messages.progress.{message}",
       "description": "Whether each sent message is finished; the last message per subject counts.",
@@ -827,6 +848,14 @@
           "$ref": "#/components/schemas/hosting.v1.removed"
         },
         "title": "hosting.v1.removed"
+      },
+      "job.v1.finished": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.job.v1.finished",
+        "payload": {
+          "$ref": "#/components/schemas/job.v1.finished"
+        },
+        "title": "job.v1.finished"
       },
       "messaging.v1.delivered": {
         "contentType": "application/cloudevents+json",
@@ -1678,6 +1707,31 @@
               },
               "type": {
                 "const": "dev.flyerbase.hosting.v1.removed"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "job.v1.finished": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/job.v1.finished.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/job.v1.finished.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.job.v1.finished"
               }
             },
             "required": [
@@ -2551,6 +2605,17 @@
         },
         {
           "$ref": "#/channels/hosting/messages/hosting.v1.removed"
+        }
+      ]
+    },
+    "receiveJobs": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/jobs"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/jobs/messages/job.v1.finished"
         }
       ]
     },

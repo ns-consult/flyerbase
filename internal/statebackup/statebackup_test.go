@@ -291,7 +291,7 @@ func TestWhichStreams(t *testing.T) {
 		stream(t, js, jetstream.StreamConfig{Name: name, Subjects: []string{subj}})
 	}
 	// The model gateway writes the names as they are given.
-	for _, b := range []string{"FB_p_e_SWARMRUNS", "FB_p_e_BUDGETS", "FB_P_E_HIBERNATE", "FB_P_E_X_ROLLOUTS", "FIRESTORE_TXNS"} {
+	for _, b := range []string{"FB_P_E_RUNS", "FB_p_e_SWARMRUNS", "FB_p_e_BUDGETS", "FB_P_E_HIBERNATE", "FB_P_E_X_ROLLOUTS", "FIRESTORE_TXNS"} {
 		if _, err := js.CreateKeyValue(context.Background(), jetstream.KeyValueConfig{Bucket: b}); err != nil {
 			t.Fatal(err)
 		}
@@ -304,7 +304,7 @@ func TestWhichStreams(t *testing.T) {
 	for _, i := range got {
 		names = append(names, i.Config.Name)
 	}
-	if want := []string{"FB_P_E_CONFIG", "FB_P_E_NEWTHING", "KV_FB_p_e_SWARMRUNS"}; !slices.Equal(names, want) {
+	if want := []string{"FB_P_E_CONFIG", "FB_P_E_NEWTHING", "KV_FB_P_E_RUNS", "KV_FB_p_e_SWARMRUNS"}; !slices.Equal(names, want) {
 		t.Errorf("got %v, want %v", names, want)
 	}
 }
