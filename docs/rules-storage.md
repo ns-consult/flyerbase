@@ -135,6 +135,8 @@ service firebase.storage {
 - A text with a number, `+` of `{name=**}`, a value that is missing or `null`, yes or no, a list, a map, a file
   or a time, `-` of something that isn't a number, `%` by zero, and a whole number that doesn't fit into 64 bits
   are an error too. `/` isn't translated: the report names its line, and the condition lets nobody in.
+- The number in `split()[ ]` and the regular expressions can be worked out from others, such as `[2 - 1]` and
+  `matches('image/' + '.*')`, but not from anything of the request or the file.
 - `matches()`, `split()[i]`, `size()`, `lower()` and `upper()` of something that isn't there or is no text
   are a no too, also under `!`. `{rest=**}` is a path and no text. The content type is the one of the upload
   as it was sent, so `text/plain; charset=utf-8` isn't `text/plain`.

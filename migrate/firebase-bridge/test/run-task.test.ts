@@ -1117,6 +1117,14 @@ export const handle = onTaskDispatched((req) => {
           JSON.stringify({ ok: true }),
         ],
         [
+          "ce-time on a day that is not there",
+          {
+            "content-type": "application/json",
+            ...taskHeaders("thumbnails", `e-${randHex()}`, "2026-02-30T12:00:00Z"),
+          },
+          JSON.stringify({ ok: true }),
+        ],
+        [
           "malformed JSON body",
           {
             "content-type": "application/json",

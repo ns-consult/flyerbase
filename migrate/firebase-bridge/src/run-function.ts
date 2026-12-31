@@ -325,13 +325,21 @@ function header(h: IncomingHttpHeaders, k: string): string {
   }
 }
 
+/** Date.parse alone takes February 30 for March 2. */
+function isTime(text: string): boolean {
+  const day = /^\d{4}-\d\d-\d\d(?=T)/.exec(text)?.[0];
+  if (!day || Number.isNaN(Date.parse(text))) return false;
+  const start = Date.parse(`${day}T00:00:00Z`);
+  return !Number.isNaN(start) && new Date(start).toISOString().startsWith(day);
+}
+
 function readEvent(h: IncomingHttpHeaders, body: string): CloudEvent {
   const e = { id: header(h, "ce-id"), type: header(h, "ce-type"), source: header(h, "ce-source"), subject: header(h, "ce-subject"), time: header(h, "ce-time") };
   const missing = (["id", "type", "subject", "time"] as const).filter((k) => !e[k]);
   if (missing.length) throw new BadEvent(`not a CloudEvent in binary mode: no ${missing.map((k) => `ce-${k}`).join(", ")}`);
   // A dry run is to change nothing, and the function would do what it always does.
   if (header(h, "ce-flyerbasedryrun") === "true") throw new BadEvent("a function that runs as it is can't make a dry run");
-  if (Number.isNaN(Date.parse(e.time)) || !/^\d{4}-\d\d-\d\dT/.test(e.time)) throw new BadEvent(`ce-time ${JSON.stringify(e.time)} is not a time`);
+  if (!isTime(e.time)) throw new BadEvent(`ce-time ${JSON.stringify(e.time)} is not a time`);
   let data: unknown = {};
   try {
     if (body.trim()) data = JSON.parse(body);
@@ -354,7 +362,7 @@ function readTaskEvent(h: IncomingHttpHeaders, body: string): CloudEvent {
   const missing = (["id", "type", "source", "subject", "time"] as const).filter((k) => !e[k]);
   if (missing.length) throw new BadEvent(`not a CloudEvent in binary mode: no ${missing.map((k) => `ce-${k}`).join(", ")}`);
   if (header(h, "ce-flyerbasedryrun") === "true") throw new BadEvent("a function that runs as it is can't make a dry run");
-  if (Number.isNaN(Date.parse(e.time)) || !/^\d{4}-\d\d-\d\dT/.test(e.time)) throw new BadEvent(`ce-time ${JSON.stringify(e.time)} is not a time`);
+  if (!isTime(e.time)) throw new BadEvent(`ce-time ${JSON.stringify(e.time)} is not a time`);
   let data: unknown = null;
   try {
     if (body.trim()) data = JSON.parse(body);
