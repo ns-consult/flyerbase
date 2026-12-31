@@ -294,6 +294,7 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 		// getAfter() and existsAfter() see the whole batch, whatever its
 		// order: work out every write before the rules see the first.
 		after := make(map[string]map[string]any, len(req.Writes))
+		afterTypes := make(map[string]map[string]string, len(req.Writes))
 		for i, w := range req.Writes {
 			// prepare may change the write's data in place (a set over a
 			// stored document does its transforms there), so the dry run
@@ -309,8 +310,9 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 				return CommitResult{}, fmt.Errorf("write %d (%s): %w", i, w.Path, err)
 			}
 			after[w.Path] = pw.next
+			afterTypes[w.Path] = pw.nextTypes
 		}
-		ctx = withAfter(ctx, after)
+		ctx = withAfterTypes(withAfter(ctx, after), afterTypes)
 	}
 	pws := make([]prepared, len(req.Writes))
 	seqs := make([]uint64, len(req.Writes)) // API versions

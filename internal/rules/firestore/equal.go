@@ -85,8 +85,7 @@ func (t *translator) namesDocument(param string) bool {
 }
 
 // operandOf is v for the enforcement point to compare, nil if it can't work v
-// out: ranges, joined texts, sets, durations, request.time and what getAfter()
-// reads, whose types nobody knows.
+// out: ranges, joined texts, sets, durations and request.time.
 func (t *translator) operandOf(v *val) *Operand {
 	part := func(p LookupPart) *Operand { return &Operand{Kind: "part", Part: &p} }
 	switch {
@@ -94,7 +93,7 @@ func (t *translator) operandOf(v *val) *Operand {
 		return &Operand{Kind: "null"}
 	case v.k == kGetVal:
 		return v.operand
-	case v.k != kExpr && v.k != kLiteral || v.computed || v.distinct || v.keySet || v.look != nil && v.look.After:
+	case v.k != kExpr && v.k != kLiteral || v.computed || v.distinct || v.keySet:
 		return nil
 	case v.operand != nil:
 		return v.operand
@@ -124,6 +123,10 @@ func (t *translator) operandOf(v *val) *Operand {
 		return part(p)
 	}
 	return nil
+}
+
+func datetimeCompared(x, y *val) bool {
+	return x.t != nil && x.t.Kind == "datetime" || y.t != nil && y.t.Kind == "datetime"
 }
 
 // anyKind tells whether v is a value of a document or a claim, which can be of any kind.
@@ -226,7 +229,8 @@ func (t *translator) equalSides(x, y *val, op string) *val {
 		if t.infer {
 			return nil
 		}
-		if t.sameKind(x, y) {
+		timed := x.t != nil && x.t.Kind == "datetime" || y.t != nil && y.t.Kind == "datetime"
+		if t.sameKind(x, y) && !timed {
 			c := x
 			if anyKind(y) {
 				c = y
@@ -243,6 +247,7 @@ func (t *translator) equalSides(x, y *val, op string) *val {
 				return nil
 			}
 		}
+	case datetimeCompared(x, y) && (documentValue(x) || documentValue(y) || anyKind(x) || anyKind(y)):
 	default:
 		return nil
 	}
@@ -536,6 +541,27 @@ func (vi *ValueInfo) compared(params map[string]any, op Op, looks lookedUp) (any
 		var ok bool
 		if vals[i], ok = vi.Sides[i].value(params, op, looks); !ok {
 			return nil, false
+		}
+	}
+	if vi.Kind == "match" || vi.Kind == "trim" || vi.Kind == "trimSize" {
+		s, isText := vals[0].(string)
+		if !isText {
+			return nil, false
+		}
+		if vi.Trim || vi.Kind == "trim" || vi.Kind == "trimSize" {
+			s = trimText(s)
+		}
+		switch vi.Kind {
+		case "trim":
+			return s, true
+		case "trimSize":
+			return int64(utf16Size(s)), true
+		case "match":
+			re, err := compileWhole(vi.Pat)
+			if err != nil {
+				return nil, false
+			}
+			return re.MatchString(s), true
 		}
 	}
 	switch {

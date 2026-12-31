@@ -1,10 +1,12 @@
 package realtime
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -121,7 +123,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		// another origin gains nothing it could not do with its own token.
 		origins = []string{"*"}
 	}
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: origins})
+	conn, err := websocket.Accept(wsHijacker{w}, r, &websocket.AcceptOptions{OriginPatterns: origins})
 	if err != nil {
 		return // Accept has answered
 	}
@@ -315,4 +317,53 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 			fail("", fmt.Errorf("%w: unknown message type %q", dataapi.ErrBadInput, m.Type))
 		}
 	}
+}
+
+// wsHijacker makes Accept hijack through clearReadTimeoutConn. The HTTP
+// server starts a background read on the connection, and hijacking stops
+// that read by setting a deadline in the past and then clearing it. Some
+// connections, including the in-memory ones tests use, can keep the read
+// marked as timed out after that clear. The next WebSocket read then fails
+// with i/o timeout, the gateway closes the connection, and the client sees
+// EOF before the snapshot.
+type wsHijacker struct {
+	http.ResponseWriter
+}
+
+func (w wsHijacker) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w wsHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("http.ResponseWriter does not implement http.Hijacker")
+	}
+	conn, rw, err := hj.Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return &clearReadTimeoutConn{Conn: conn}, rw, nil
+}
+
+// clearReadTimeoutConn retries a read that failed with a timeout after
+// clearing the deadline, so a leftover hijack timeout does not end the
+// WebSocket.
+type clearReadTimeoutConn struct {
+	net.Conn
+}
+
+func (c *clearReadTimeoutConn) Read(p []byte) (int, error) {
+	for range 3 {
+		n, err := c.Conn.Read(p)
+		if err == nil || !isTimeout(err) {
+			return n, err
+		}
+		_ = c.SetReadDeadline(time.Time{})
+	}
+	return c.Conn.Read(p)
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }

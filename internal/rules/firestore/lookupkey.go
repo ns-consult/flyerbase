@@ -332,42 +332,69 @@ func pickKey(vi ValueInfo) string {
 	return b.String()
 }
 
-// pickRaw is the value of a map lookup, or the default. false when Firestore
-// would fail: a missing or non-map container, a key that isn't a text, a
-// missing key without a default, or a nested field that isn't there.
-func pickRaw(vi ValueInfo, params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
+// pickAt is the value of a map lookup, or the default, with the path of the
+// value and whether the default stood in. false when Firestore would fail: a
+// missing or non-map container, a key that isn't a text, a missing key
+// without a default, or a nested field that isn't there.
+
+func pickAt(vi ValueInfo, params map[string]any, op Op, looks lookedUp) (any, []string, bool, bool) {
 	if len(vi.Parts) != 1 || vi.Key == nil {
-		return nil, false
+		return nil, nil, false, false
 	}
 	key, ok := keyText(*vi.Key, params, op, looks)
 	if !ok {
-		return nil, false
+		return nil, nil, false, false
 	}
 	m, ok := mapAt(vi.Parts[0], params, op, looks)
 	if !ok {
-		return nil, false
+		return nil, nil, false, false
 	}
 	v, found := m[key]
+	usedDefault := false
 	if !found {
 		if !vi.HasDefault {
-			return nil, false
+			return nil, nil, false, false
 		}
 		v = vi.Default
+		usedDefault = true
 	}
+	path := pickPath(vi.Parts[0], key, vi.Sub)
 	for _, name := range vi.Sub {
 		sub, isMap := v.(map[string]any)
 		if !isMap {
-			return nil, false
+			return nil, nil, false, false
 		}
 		v, found = sub[name]
 		if !found {
-			return nil, false
+			return nil, nil, false, false
 		}
 	}
-	return v, true
+	return v, path, usedDefault, true
 }
 
-func keyText(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (string, bool) {
+func pickPath(p LookupPart, key string, sub []string) []string {
+	var path []string
+	if p.Field != "" {
+		path = append(path, p.Field)
+	}
+	path = append(path, p.Sub...)
+	path = append(path, key)
+	path = append(path, sub...)
+	return path
+}
+
+func typedPick(vi ValueInfo, params map[string]any, op Op, looks lookedUp) (any, bool) {
+	v, path, usedDefault, ok := pickAt(vi, params, op, looks)
+	if !ok {
+		return nil, false
+	}
+	if usedDefault || vi.Parts[0].Claim != "" || vi.Parts[0].Auth == "token" || vi.Parts[0].Doc == "token" {
+		return v, true
+	}
+	return withTypes(v, valuePath(path...), typesAt(vi.Parts[0], op, looks))
+}
+
+func keyText(p LookupPart, params map[string]any, op Op, looks lookedUp) (string, bool) {
 	if p.Auth == "uid" {
 		if op.UID == "" {
 			return "", false
@@ -381,14 +408,14 @@ func keyText(p LookupPart, params map[string]any, op Op, looks map[string]map[st
 	return part(p, params, op, looks)
 }
 
-func mapAt(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (map[string]any, bool) {
+func mapAt(p LookupPart, params map[string]any, op Op, looks lookedUp) (map[string]any, bool) {
 	if p.Doc == "token" && p.Claim == "" && p.Field == "" && len(p.Sub) == 0 {
 		if op.Token == nil {
 			return nil, false
 		}
 		return op.Token, true
 	}
-	v, found, _ := valueAt(p, params, op, looks)
+	v, found, _ := valueAt(p, params, op, looks.docs)
 	if !found {
 		return nil, false
 	}
@@ -396,7 +423,7 @@ func mapAt(p LookupPart, params map[string]any, op Op, looks map[string]map[stri
 	return m, ok
 }
 
-func valueOf(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
+func valueOf(p LookupPart, params map[string]any, op Op, looks lookedUp) (any, bool) {
 	if p.Auth == "uid" {
 		if op.UID == "" {
 			return nil, false
@@ -410,7 +437,10 @@ func valueOf(p LookupPart, params map[string]any, op Op, looks map[string]map[st
 	if p.Lit != "" {
 		return p.Lit, true
 	}
-	v, found, _ := valueAt(p, params, op, looks)
+	if typed, ok := typedAt(p, params, op, looks); ok {
+		return typed, true
+	}
+	v, found, _ := valueAt(p, params, op, looks.docs)
 	return v, found
 }
 
@@ -437,29 +467,32 @@ func kindOf(v any) string {
 	return "float"
 }
 
-func (vi *ValueInfo) computePick(params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
+func (vi *ValueInfo) computePick(params map[string]any, op Op, looks lookedUp) (any, bool) {
 	switch vi.Kind {
 	case "pick":
-		v, ok := pickRaw(*vi, params, op, looks)
+		v, ok := typedPick(*vi, params, op, looks)
 		if !ok {
 			return nil, false
 		}
 		return encode(v)
 	case "pickKind":
-		v, ok := pickRaw(*vi, params, op, looks)
+		v, ok := typedPick(*vi, params, op, looks)
 		if !ok {
 			return nil, false
 		}
-		k := kindOf(v)
+		k := typeOf(v)
+		if k == "" {
+			k = kindOf(v)
+		}
 		return k, k != ""
 	case "pickNum":
-		v, ok := pickRaw(*vi, params, op, looks)
+		v, ok := typedPick(*vi, params, op, looks)
 		if !ok {
 			return nil, false
 		}
 		return rules.NumberOf(v)
 	case "pickIn":
-		v, ok := pickRaw(*vi, params, op, looks)
+		v, ok := typedPick(*vi, params, op, looks)
 		if !ok || vi.List == nil {
 			return nil, false
 		}
