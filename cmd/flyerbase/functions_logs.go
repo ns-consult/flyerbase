@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"slices"
@@ -19,81 +17,35 @@ import (
 	"time"
 
 	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/ns-consult/flyerbase/internal/functionlogs"
 )
 
 const (
 	// logStorePod keeps the lines of deploy/observability/logs.
 	logStorePod  = "victoria-logs-0"
 	logStorePort = 9428
-	maxLogLines  = 10000
 )
-
-// logSeverities are Google Cloud's, from the least to the most severe, which
-// Firebase's logger writes too.
-var logSeverities = []string{"DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY"}
-
-// logAsk says which lines of a function to read.
-type logAsk struct {
-	project, env, function string
-	revision               string
-	severity               string // this one and what is more severe
-	fields                 []string
-	text                   string
-	builds                 bool
-	since                  time.Duration
-	limit                  int
-}
-
-// query is the ask in LogsQL. Whatever a person typed goes in as a quoted text.
-func (a logAsk) query() (string, error) {
-	q := strconv.Quote
-	parts := []string{
-		fmt.Sprintf("{project=%s,env=%s,function=%s}", q(a.project), q(a.env), q(a.function)),
-		fmt.Sprintf("_time:%ds", int(a.since.Seconds())),
-	}
-	if a.builds {
-		parts = append(parts, "build:*")
-	} else {
-		parts = append(parts, `build:=""`)
-	}
-	if a.revision != "" {
-		parts = append(parts, "revision:="+q(a.revision))
-	}
-	if a.severity != "" {
-		i := slices.Index(logSeverities, strings.ToUpper(a.severity))
-		if i < 0 {
-			return "", fmt.Errorf("-severity is one of %s", strings.Join(logSeverities, ", "))
-		}
-		parts = append(parts, "severity:in("+strings.Join(logSeverities[i:], ",")+")")
-	}
-	for _, f := range a.fields {
-		name, value, ok := strings.Cut(f, "=")
-		if !ok || name == "" {
-			return "", fmt.Errorf("-field %s: want NAME=VALUE", f)
-		}
-		parts = append(parts, q(name)+":="+q(value))
-	}
-	if a.text != "" {
-		parts = append(parts, "_msg:"+q(a.text))
-	}
-	return fmt.Sprintf("%s | sort by (_time desc) limit %d | delete _stream, _stream_id", strings.Join(parts, " "), a.limit), nil
-}
 
 func functionsLogsCmd(args []string, usage func(), stdout io.Writer) error {
 	fs := flag.NewFlagSet("functions logs", flag.ContinueOnError)
 	fs.Usage = usage
-	var a logAsk
-	fs.StringVar(&a.project, "project", "", "")
-	fs.StringVar(&a.env, "env", "", "")
-	fs.StringVar(&a.revision, "revision", "", "")
-	fs.StringVar(&a.severity, "severity", "", "")
-	fs.Func("field", "", func(s string) error { a.fields = append(a.fields, s); return nil })
-	fs.StringVar(&a.text, "text", "", "")
-	fs.BoolVar(&a.builds, "builds", false, "")
-	fs.DurationVar(&a.since, "since", time.Hour, "")
-	fs.IntVar(&a.limit, "n", 100, "")
+	var a functionlogs.Ask
+	fs.StringVar(&a.Project, "project", "", "")
+	fs.StringVar(&a.Env, "env", "", "")
+	fs.StringVar(&a.Revision, "revision", "", "")
+	fs.StringVar(&a.Severity, "severity", "", "")
+	fs.Func("field", "", func(s string) error { a.Fields = append(a.Fields, s); return nil })
+	fs.StringVar(&a.Text, "text", "", "")
+	fs.BoolVar(&a.Builds, "builds", false, "")
+	fs.DurationVar(&a.Since, "since", time.Hour, "")
+	fs.IntVar(&a.Limit, "n", 100, "")
 	store := fs.String("logs-url", "", "")
 	kubeContext := fs.String("context", "", "")
+	api := fs.String("url", "", "")
+	tokenFile := fs.String("token-file", "", "")
+	refreshFile := fs.String("refresh-token-file", "", "")
+	authURL := fs.String("auth-url", os.Getenv("FLYERBASE_AUTH_URL"), "")
 	asJSON := fs.Bool("json", false, "")
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -102,45 +54,41 @@ func functionsLogsCmd(args []string, usage func(), stdout io.Writer) error {
 		if fs.NArg() == 0 {
 			break
 		}
-		if a.function != "" {
+		if a.Function != "" {
 			return errors.New("want one function")
 		}
-		a.function, args = fs.Arg(0), fs.Args()[1:]
+		a.Function, args = fs.Arg(0), fs.Args()[1:]
 	}
-	if a.function == "" || a.project == "" || a.env == "" {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if a.Function == "" || *api == "" && (a.Project == "" || a.Env == "") {
 		fs.Usage()
-		return errors.New("want a function, -project and -env")
-	}
-	if a.limit < 1 || a.limit > maxLogLines {
-		return fmt.Errorf("-n is from 1 to %d", maxLogLines)
-	}
-	if a.since < time.Second {
-		return errors.New("-since is at least 1s")
-	}
-	query, err := a.query()
-	if err != nil {
-		return err
+		return errors.New("want a function, and -url or -project and -env")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if *store == "" {
-		cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(),
-			&clientcmd.ConfigOverrides{CurrentContext: *kubeContext}).ClientConfig()
-		if err != nil {
-			return err
+	var lines []map[string]string
+	var err error
+	if *api != "" {
+		for _, f := range []string{"project", "env", "logs-url", "context"} {
+			if given[f] {
+				return fmt.Errorf("-%s is for going straight to the log store, which -url does without", f)
+			}
 		}
-		port, err := forwardPod(ctx, cfg, "observability", logStorePod, logStorePort)
-		if err != nil {
-			return fmt.Errorf("the log store %s in the namespace observability: %w (docs/observability.md#function-logs says how to install it)", logStorePod, err)
+		lines, err = logsOverAPI(ctx, *api, a, given, *tokenFile, *refreshFile, *authURL)
+	} else {
+		for _, f := range []string{"token-file", "refresh-token-file", "auth-url"} {
+			if given[f] {
+				return fmt.Errorf("-%s goes with -url", f)
+			}
 		}
-		*store = fmt.Sprintf("http://127.0.0.1:%d", port)
+		lines, err = logsFromStore(ctx, *store, *kubeContext, a)
 	}
-	lines, err := readLogs(ctx, *store, query)
 	if err != nil {
 		return err
 	}
-	if len(lines) == a.limit {
-		_, _ = fmt.Fprintf(os.Stderr, "the newest %d lines; -n gives more\n", a.limit)
+	if len(lines) == a.Limit {
+		_, _ = fmt.Fprintf(os.Stderr, "the newest %d lines; -n gives more\n", a.Limit)
 	}
 	for _, l := range slices.Backward(lines) {
 		if err := printLogLine(stdout, l, *asJSON); err != nil {
@@ -150,34 +98,65 @@ func functionsLogsCmd(args []string, usage func(), stdout io.Writer) error {
 	return nil
 }
 
-// readLogs gives the lines that the query finds, in its order.
-func readLogs(ctx context.Context, store, query string) ([]map[string]string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(store, "/")+"/select/logsql/query",
-		strings.NewReader(url.Values{"query": {query}}.Encode()))
+// logsFromStore asks the log store itself, through the cluster unless its address is given.
+func logsFromStore(ctx context.Context, store, kubeContext string, a functionlogs.Ask) ([]map[string]string, error) {
+	query, err := a.Query()
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1000))
-		return nil, fmt.Errorf("the log store answered %s: %s", resp.Status, strings.TrimSpace(string(msg)))
-	}
-	var lines []map[string]string
-	dec := json.NewDecoder(bufio.NewReader(resp.Body))
-	for {
-		var l map[string]string
-		if err := dec.Decode(&l); errors.Is(err, io.EOF) {
-			return lines, nil
-		} else if err != nil {
-			return nil, fmt.Errorf("the log store's answer: %w", err)
+	if store == "" {
+		cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(),
+			&clientcmd.ConfigOverrides{CurrentContext: kubeContext}).ClientConfig()
+		if err != nil {
+			return nil, err
 		}
-		lines = append(lines, l)
+		port, err := forwardPod(ctx, cfg, "observability", logStorePod, logStorePort)
+		if err != nil {
+			return nil, fmt.Errorf("the log store %s in the namespace observability: %w (docs/observability.md#function-logs says how to install it)", logStorePod, err)
+		}
+		store = fmt.Sprintf("http://127.0.0.1:%d", port)
 	}
+	return functionlogs.Read(ctx, store, query)
+}
+
+// logsOverAPI asks the environment's API as the person whose token it has.
+func logsOverAPI(ctx context.Context, addr string, a functionlogs.Ask, given map[string]bool, tokenFile, refreshFile, authURL string) ([]map[string]string, error) {
+	base, err := apiAddress("environment", addr)
+	if err != nil {
+		return nil, err
+	}
+	var token string
+	var signIn *dataSignIn
+	switch {
+	case given["refresh-token-file"] && given["token-file"]:
+		return nil, errors.New("-refresh-token-file and -token-file don't go together: give one of them")
+	case given["auth-url"] && !given["refresh-token-file"]:
+		return nil, errors.New("-auth-url goes with -refresh-token-file only")
+	case given["refresh-token-file"]:
+		if signIn, err = newDataSignIn(refreshFile, authURL, given["auth-url"]); err != nil {
+			return nil, err
+		}
+		t, err := signIn.token(ctx)
+		if err != nil {
+			return nil, signIn.clean(err)
+		}
+		token = t.text
+	case given["token-file"]:
+		token, err = apiToken(&tokenFile)
+	default:
+		token, err = apiToken(nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if token == "" {
+		return nil, errors.New("-url needs your token, in $FLYERBASE_TOKEN, -token-file or -refresh-token-file")
+	}
+	client := &http.Client{Timeout: time.Minute,
+		// The token is for this address, not for where it points to.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	lines, err := functionlogs.ReadAPI(ctx, client, base, token, a)
+	return lines, withoutToken(err, token)
 }
 
 // printLogLine prints a line's time, severity, revision (or build), message and its own fields.

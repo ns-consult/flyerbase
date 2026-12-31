@@ -23,6 +23,8 @@ data:
     approvals: Approval
   approvals: approvals
   indexesConfigMap: e2e-indexes
+  functionLogs:
+    roles: [oncall]
 storage:
   replicas: 1
   bucket: e2e

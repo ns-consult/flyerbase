@@ -40,9 +40,11 @@ const functionsHelp = `usage: flyerbase functions <command>
                                 make the namespace's Functions of this codebase those of PATH:
                                 creates and changes them, all or none if the cluster refuses
                                 one, and waits until each is ready. PATH is as for triggers
-  logs -project P -env E [flags] NAME
+  logs -url URL [flags] NAME, or logs -project P -env E [flags] NAME
                                 print what the Function NAME wrote, also after its pods are
-                                gone, from the log store of deploy/observability/logs
+                                gone, from the log store of deploy/observability/logs: with
+                                your sign-in through the environment's API, or straight
+                                through the cluster
   conformance [-outside ADDR [-event FILE]] <url>
                                 check an event function against the dispatcher's protocol,
                                 and with -outside that it posts to another service only once
@@ -58,7 +60,9 @@ Flags of deploy: -context NAME (of kubeconfig) -only A,B (just these) -dry-run (
 Flags of logs: -since D (default 1h) -n N (the newest N lines, default 100) -revision R
   -severity S (S and worse, such as WARNING) -field NAME=VALUE (may be repeated)
   -text WORDS (in the message) -builds (what its builds wrote instead) -json
-  -context NAME (of kubeconfig) -logs-url URL (reach the store there, not through the cluster)
+  with -url: your token in $FLYERBASE_TOKEN or -token-file FILE, or
+  -refresh-token-file FILE -auth-url URL, as for flyerbase data
+  with -project and -env: -context NAME (of kubeconfig) or -logs-url URL (of the store)
 
 conformance sends binary-mode CloudEvents the way the dispatcher does and
 checks the answers (docs/functions.md#conformance):

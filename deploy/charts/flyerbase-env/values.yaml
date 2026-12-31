@@ -198,6 +198,12 @@ data:
   # vector indexes, document triggers and realtime run per shard; batches and transactions must stay in one top-level
   # document's tree.
   shards: 1
+  # GET /v1/functions/{name}/logs gives what a function wrote to users with one of
+  # these roles, who need no way into the cluster (docs/observability.md). Empty
+  # doesn't serve it. It needs the log store of deploy/observability/logs.
+  functionLogs:
+    roles: []
+    store: http://victoria-logs.observability:9428
   # Defaults to the top-level resources. What the Data API holds at once grows
   # with the documents that its queries return and with how many run together.
   resources: {}

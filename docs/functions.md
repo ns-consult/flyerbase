@@ -1114,7 +1114,8 @@ flyerbase functions logs pay -project acme -env prod -builds
 ```
 
 [Observability](observability.md#function-logs) has the names under which lines are found,
-there and in a cloud's own log service, and how to count them and alert on them.
+there and in a cloud's own log service, how to count them and alert on them, and how
+people without access to the cluster read them.
 
 ## Metrics
 

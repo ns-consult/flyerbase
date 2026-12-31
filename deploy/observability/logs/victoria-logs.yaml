@@ -85,7 +85,8 @@ spec:
       targetPort: http
 ---
 # It asks nobody who they are, and holds the lines of every environment. Functions can
-# reach this namespace for their traces, so only what runs here gets through.
+# reach this namespace for their traces, so only what runs here gets through, and the data
+# service of an environment, which asks for its own functions' lines (data.functionLogs).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -98,3 +99,11 @@ spec:
   ingress:
     - from:
         - podSelector: {}
+        - namespaceSelector:
+            matchExpressions:
+              - {key: flyerbase.dev/project, operator: Exists}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: flyerbase-data
+      ports:
+        - port: http
