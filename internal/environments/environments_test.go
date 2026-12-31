@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,7 +81,7 @@ func setup(t *testing.T, shared ...*Databases) (client.Client, string) {
 	if len(shared) > 0 {
 		databases = shared[0]
 	}
-	accounts := &Accounts{Client: mgr.GetClient(), Namespace: "nats", URL: url, Replicas: 1, Servers: 1, Capacity: 3 << 30}
+	accounts := &Accounts{Client: mgr.GetClient(), Namespace: "nats", URL: url, Replicas: 1, Servers: 1, Capacity: 3 << 30, Overlap: 3 * time.Second}
 	if err := mgr.Add(manager.RunnableFunc(accounts.Init)); err != nil {
 		t.Fatal(err)
 	}
@@ -371,6 +372,100 @@ func TestEnvironments(t *testing.T) {
 	waitReason(t, c, "shop-dev", "Ready")
 	if _, err := streamInfo(jetStream(t, c, url, "fb-shop-dev")); !errors.Is(err, nats.ErrStreamNotFound) {
 		t.Errorf("the deleted environment's log in a new one: %v, want not found", err)
+	}
+}
+
+// An environment gets a new key while its services run: they stay connected with the old
+// one, which works beside the new one for a while, and not after.
+func TestChangeTheKey(t *testing.T) {
+	ctx := context.Background()
+	c, url := setup(t)
+	create(t, c, project("shop"))
+	create(t, c, environment("shop", "dev"))
+	waitReason(t, c, "shop-dev", "Ready")
+	key := client.ObjectKey{Namespace: "fb-shop-dev", Name: SeedSecret}
+	seed := func() string {
+		var s corev1.Secret
+		_ = c.Get(ctx, key, &s)
+		return string(s.Data[SeedKey])
+	}
+	connect := func(seed string, opts ...nats.Option) (*nats.Conn, error) {
+		opt, err := natsconn.Seed(seed)
+		if err != nil {
+			return nil, err
+		}
+		return nats.Connect(url, append(opts, opt)...)
+	}
+	old := seed()
+	var dropped atomic.Bool
+	running, err := connect(old, nats.DisconnectErrHandler(func(*nats.Conn, error) { dropped.Store(true) }), nats.NoReconnect())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer running.Close()
+
+	if err := c.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}); err != nil {
+		t.Fatal(err)
+	}
+	// The controller doesn't watch Secrets. Restarting it does what this does here.
+	if err := update(c, project("shop"), func(p *v1alpha1.Project) { p.Spec.Limits.Pods = ptr.To(resource.MustParse("9")) }); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a new key that NATS takes", func() bool {
+		if s := seed(); s == "" || s == old {
+			return false
+		}
+		nc, err := connect(seed())
+		if err == nil {
+			nc.Close()
+		}
+		return err == nil
+	})
+	if nc, err := connect(old); err != nil {
+		t.Errorf("the old key is refused at once: %v", err)
+	} else {
+		nc.Close()
+	}
+	if dropped.Load() {
+		t.Error("a service that ran with the old key was cut off when the new one came")
+	}
+	eventually(t, "the old key to be refused", func() bool {
+		nc, err := connect(old)
+		if err == nil {
+			nc.Close()
+		}
+		return err != nil
+	})
+	eventually(t, "the last connection with the old key to end", dropped.Load)
+	if nc, err := connect(seed()); err != nil {
+		t.Errorf("the new key: %v", err)
+	} else {
+		nc.Close()
+	}
+}
+
+func TestFollow(t *testing.T) {
+	now := time.Unix(1000, 0)
+	for name, c := range map[string]struct{ old, next, want account }{
+		"a new account":            {account{}, account{PublicKey: "A"}, account{PublicKey: "A"}},
+		"nothing new":              {account{PublicKey: "A"}, account{PublicKey: "A", EventLog: 5}, account{PublicKey: "A", EventLog: 5}},
+		"a new key":                {account{PublicKey: "A"}, account{PublicKey: "B"}, account{PublicKey: "B", Previous: "A", PreviousUntil: 1060}},
+		"another change meanwhile": {account{PublicKey: "B", Previous: "A", PreviousUntil: 1001}, account{PublicKey: "B", EventLog: 5}, account{PublicKey: "B", EventLog: 5, Previous: "A", PreviousUntil: 1001}},
+		"the time is over":         {account{PublicKey: "B", Previous: "A", PreviousUntil: 1000}, account{PublicKey: "B"}, account{PublicKey: "B"}},
+		"a third key":              {account{PublicKey: "B", Previous: "A", PreviousUntil: 1001}, account{PublicKey: "C"}, account{PublicKey: "C", Previous: "B", PreviousUntil: 1060}},
+	} {
+		if got := c.next.follow(c.old, now, time.Minute); got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+	// A leaked key goes at once if the key changes twice.
+	b := account{PublicKey: "KEY_B"}.follow(account{PublicKey: "KEY_A"}, now, time.Minute)
+	if conf := renderAccounts("KEY_SYS", map[string]account{"x": b}, 1); !strings.Contains(conf, "users: [{ nkey: KEY_B }, { nkey: KEY_A }]") {
+		t.Errorf("after one change: %s", conf)
+	}
+	last := account{PublicKey: "KEY_C"}.follow(b, now, time.Minute)
+	if conf := renderAccounts("KEY_SYS", map[string]account{"x": last}, 1); !strings.Contains(conf, "users: [{ nkey: KEY_C }, { nkey: KEY_B }]") || strings.Contains(conf, "KEY_A") {
+		t.Errorf("after two changes: %s", conf)
 	}
 }
 

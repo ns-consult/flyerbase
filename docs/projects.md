@@ -318,6 +318,38 @@ Once the `Environment` is `Ready`, install the `flyerbase-env` chart in the
 namespace `fb-shop-prod` with `nats.nkeySecret: flyerbase-nats`, and with
 `nats.replicas` as in the environment's status.
 
+## Change an environment's NATS key
+
+The Secret `flyerbase-nats` in the environment's namespace is what its services sign in to
+NATS with. For a new one, delete the Secret and have the controller look at its environments
+again:
+
+```sh
+new_key() {
+  kubectl -n fb-shop-prod delete secret flyerbase-nats
+  kubectl -n flyerbase-system rollout restart deploy/flyerbase-environments
+  until KEY=$(kubectl -n fb-shop-prod get secret flyerbase-nats -o jsonpath='{.data.publicKey}' 2>/dev/null) && [ -n "$KEY" ]; do sleep 1; done
+  # Until it is in the servers' configuration.
+  until kubectl -n nats get configmap flyerbase-nats-accounts -o yaml | grep "$(base64 -d <<<"$KEY")" >/dev/null; do sleep 1; done
+}
+new_key
+```
+
+Then restart the services, which read the key when they start:
+
+```sh
+kubectl -n fb-shop-prod rollout restart deploy
+```
+
+NATS takes the old key beside the new one for an hour, so nothing is cut off meanwhile.
+Restart what else uses the key within that hour too, such as a job in CI or a Function that
+has it in its env.
+
+**If the key has leaked**, an hour is too long. Run `new_key` twice, then restart
+the services. NATS keeps only the newest old key, so the leaked one is refused as soon as the second
+change is there, and whoever is connected with it is cut off. Your own services are too,
+until they have restarted.
+
 ## Delete
 
 ```sh
