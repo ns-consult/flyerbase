@@ -3,6 +3,7 @@ package firestore
 import (
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -14,11 +15,17 @@ import (
 // and says what the rules ask of the outcome: an Operand of kind "get".
 
 // GetOp is one get() on the map that the step before it gave. With Down, Keys is
-// a list of names in the rules, which goes down one name at a time.
+// a list of names in the rules, which goes down one name at a time. With Entry,
+// it is an entry of a list instead: the one at At, or the Last one. With Field, it
+// is a field that has to be there.
 type GetOp struct {
-	Keys    []string `json:"keys"`
+	Keys    []string `json:"keys,omitempty"`
 	Down    bool     `json:"down,omitempty"`
 	Default Operand  `json:"default"`
+	Entry   bool     `json:"entry,omitempty"`
+	At      int64    `json:"at,omitempty"`
+	Last    bool     `json:"last,omitempty"`
+	Field   string   `json:"field,omitempty"`
 }
 
 // tokenPart is all of the caller's claims.
@@ -115,7 +122,11 @@ func (t *translator) ask(kind string, sides ...*val) *val {
 	for _, s := range sides {
 		o := t.sideOf(s)
 		if o == nil {
-			fail("get() with a default beside %s", s.describe())
+			what := "get() with a default"
+			if slices.ContainsFunc(sides, isEntry) {
+				what = "an entry of a list"
+			}
+			fail("%s beside %s", what, s.describe())
 		}
 		vi.Sides = append(vi.Sides, *o)
 	}
@@ -172,8 +183,15 @@ func (t *translator) getCall(recv *val, name string, args []*val) *val {
 		if len(args) == 1 {
 			return t.askBool(name, recv, args[0])
 		}
+	case name == "keys" && len(args) == 0 && isEntry(recv):
+		v := withNeeds(t.ask("keysOf", recv), recv)
+		v.computed, v.keySet = false, true
+		return v
 	case name == "size" && len(args) == 0:
 		return withNeeds(t.value(ValueInfo{Kind: "calc", Calc: []CalcStep{{Op: "getSize", Get: recv.operand}}}), recv)
+	}
+	if isEntry(recv) {
+		fail("%s() of %s", name, recv.describe())
 	}
 	fail("%s() of a get() with a default", name)
 	return nil
@@ -205,7 +223,22 @@ func (o *Operand) got(params map[string]any, op Op, looks lookedUp) (v any, at [
 		return m, ok && (!stored || types[valuePath(at...)] == "")
 	}
 	for _, g := range o.Get {
+		if g.Entry {
+			i := g.At
+			if v, i, ok = entryOf(v, i, g.Last, !stored || types[valuePath(at...)] == ""); !ok {
+				return nil, nil, false
+			}
+			at = append(at, strconv.FormatInt(i, 10))
+			continue
+		}
 		m, isMap := asMap(v)
+		if g.Field != "" {
+			if v, ok = m[g.Field]; !isMap || !ok {
+				return nil, nil, false
+			}
+			at = append(at, g.Field)
+			continue
+		}
 		def, ok := g.Default.value(params, op, looks)
 		if !isMap || !ok {
 			return nil, nil, false
