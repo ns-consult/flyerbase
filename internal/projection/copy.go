@@ -115,6 +115,9 @@ func (c *Copy) Run(ctx context.Context) (Copied, error) {
 	if !locked {
 		return Copied{}, errors.New("documents are being erased right now: try again in a moment")
 	}
+	// Postgres notices a closed connection a moment later only, and an erasure
+	// right after this copy would still find the lock.
+	defer unlockSoon(ctx, conn)
 	gen, err := c.Store.NewGeneration(ctx, StateCopying, 0, nil)
 	if err != nil {
 		return Copied{}, err
@@ -129,6 +132,12 @@ func (c *Copy) Run(ctx context.Context) (Copied, error) {
 		return Copied{}, err
 	}
 	return done, nil
+}
+
+func unlockSoon(ctx context.Context, conn *pgx.Conn) {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	_, _ = conn.Exec(cctx, `SELECT pg_advisory_unlock_shared(`+copyLock+`)`)
 }
 
 func closeSoon(ctx context.Context, conn *pgx.Conn) {
