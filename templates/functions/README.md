@@ -18,8 +18,10 @@ In each one:
 - signalling rejection (`cehttp.NewResult(400, ...)` in Go, `raise Rejected` in
   Python, `throw new Rejected` in TypeScript) dead-letters it;
 - any other error is a 500, so the dispatcher retries with backoff;
-- logs are JSON lines with the project, env and function from
-  `FLYERBASE_PROJECT`, `FLYERBASE_ENV` and `FLYERBASE_FUNCTION`.
+- logs are JSON lines with `severity` and `message`, the project, env, function and
+  revision, and the `trace_id` of the write that the event is about, so that a line can be
+  found by any of them ([function logs](../../docs/observability.md#logs)). In Go, log with
+  `handle`'s `ctx` for that (`slog.InfoContext`).
 
 Delivery is at least once: make `handle` safe to repeat for the same event id.
 To write back, use the `db` client that `handle` gets (`flyerbase.go`,

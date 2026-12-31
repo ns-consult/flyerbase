@@ -41,9 +41,7 @@ func handle(ctx context.Context, e cloudevents.Event, db *Data) cloudevents.Resu
 }
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)).With(
-		"project", os.Getenv("FLYERBASE_PROJECT"), "env", os.Getenv("FLYERBASE_ENV"),
-		"function", os.Getenv("FLYERBASE_FUNCTION")))
+	slog.SetDefault(newLogger(os.Stdout))
 	port := 8080
 	if p, err := strconv.Atoi(os.Getenv("PORT")); err == nil {
 		port = p
