@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/hosting"
@@ -370,7 +369,7 @@ func openHosting(ctx context.Context, natsURL string, he hosting.Env, store stor
 	if err != nil {
 		return nil, nil, fmt.Errorf("nats: %w", err)
 	}
-	if he.JS, err = jetstream.New(nc); err != nil {
+	if he.JS, err = natsconn.JetStream(nc); err != nil {
 		nc.Close()
 		return nil, nil, err
 	}
