@@ -862,6 +862,9 @@ func (v *val) describe() string {
 	case kSplit:
 		return "a part of split()"
 	case kGetVal:
+		if isEntry(v) {
+			return "an entry of a list"
+		}
 		return "what get() with a default gives"
 	case kWild:
 		return "the =** wildcard " + v.param + ", which is a path"
@@ -1022,35 +1025,41 @@ func (t *translator) join(b *Binary, en *env, force bool) *val {
 // plusOf finds the a + b that e is, also through a let or a function
 // call, with the env its parts are read in.
 func (t *translator) plusOf(e Expr, en *env) (*Binary, *env, bool) {
+	e, en = t.behind(e, en)
+	b, ok := e.(*Binary)
+	return b, en, ok && b.Op == "+"
+}
+
+// behind is what e stands for where it is the name of a let or a parameter, or
+// calls a function of the rules, with the env that it is read in.
+func (t *translator) behind(e Expr, en *env) (Expr, *env) {
 	for range 20 {
 		switch x := e.(type) {
-		case *Binary:
-			return x, en, x.Op == "+"
 		case *Ident:
 			th, ok := en.lookup(x.Name)
 			if !ok {
-				return nil, nil, false
+				return e, en
 			}
 			e, en = th.e, th.env
 		case *Call:
 			id, ok := x.Fn.(*Ident)
 			if !ok {
-				return nil, nil, false
+				return e, en
 			}
 			f, def := en.sc.fn(id.Name)
 			if f == nil {
-				return nil, nil, false
+				return e, en
 			}
 			inner, ok := t.inline(f, def, x, en)
 			if !ok {
-				return nil, nil, false
+				return e, en
 			}
 			e, en = f.Return, inner
 		default:
-			return nil, nil, false
+			return e, en
 		}
 	}
-	return nil, nil, false
+	return e, en
 }
 
 // value asks the enforcement point to work out a text for the rules.
@@ -1082,7 +1091,7 @@ func (t *translator) value(vi ValueInfo) *val {
 		typ = tBool()
 	case "trimSize", "size", "listSize", "distinct":
 		typ = tLong()
-	case "keys":
+	case "keys", "keysOf":
 		typ = tSet(tString())
 	case "calc", "number", "pickNum":
 		typ = tNumber()
@@ -1279,11 +1288,20 @@ func (t *translator) valOf(e Expr, en *env) *val {
 	case *Member:
 		return t.member(t.val(x.X, en), x.Name)
 	case *Index:
+		base := t.val(x.X, en)
+		if t.isLast(x, base, en) {
+			return t.entryAt(base, GetOp{Entry: true, Last: true})
+		}
 		i := t.val(x.Index, en)
 		if n, ok := i.num.(int64); ok {
-			return t.splitPart(t.val(x.X, en), n)
+			if base.k == kSplit {
+				return t.splitPart(base, n)
+			}
+			return t.entryAt(base, GetOp{Entry: true, At: n})
 		}
-		base := t.val(x.X, en)
+		if i.t != nil && i.t.numeric() {
+			fail("index with a computed position")
+		}
 		if i.str != nil {
 			return t.member(base, *i.str)
 		}
@@ -1445,6 +1463,9 @@ func (t *translator) member(x *val, name string) *val {
 	}
 	if x.dyn != nil {
 		return t.pickMember(x, name)
+	}
+	if isEntry(x) {
+		return x.then(GetOp{Field: name})
 	}
 	if x.t != nil && x.t.Kind == "DynMap" {
 		s := name

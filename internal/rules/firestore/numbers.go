@@ -6,6 +6,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
@@ -264,8 +265,11 @@ func calculated(steps []CalcStep, params map[string]any, op Op, looks lookedUp) 
 			v, there := s.Get.value(params, op, looks)
 			if n, ok = rules.NumberOf(v); s.Op == "getSize" {
 				size, sized := sizeOfValue(v)
-				if b, isBytes := v.([]byte); isBytes {
-					size, sized = len(b), true
+				switch x := v.(type) {
+				case []byte:
+					size, sized = len(x), true
+				case string:
+					size = len(utf16.Encode([]rune(x)))
 				}
 				n, ok = int64(size), sized
 			}
