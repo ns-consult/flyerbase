@@ -91,12 +91,14 @@ Firestore writes a number, `null`, `true` and `false` out as a name, so `42` is
 the document `42`. Several rules that ask for the same document read it once for
 each request.
 
-**Import again if your rules use `matches()` on a value that is looked up in a
-map by the caller, such as `resource.data.roles[request.auth.uid].matches('ad.*')`,
-or put such a value into a list, as in `x in [resource.data.roles[request.auth.uid]]`.**
-Until this change both compared something other than the text, so the plain form let
-nobody in, and the form with `!` let in people whom the rule refuses. `matches()`
-now reads the text, and a list with such a value is reported and lets nobody in.
+**Import again if your rules use a value from a map whose key isn't written out,
+in `matches()` or inside a list.** The key can be the caller's id, a claim, a part
+of the path or a field, as in `resource.data.roles[request.auth.uid].matches('ad.*')`,
+`roles.get(request.auth.uid, 'none')` or `x in [roles[request.auth.uid]]`, also with
+`hasAny()`, `hasAll()` and `hasOnly()`. Until this change such a rule compared
+something other than the text, so it could let in people whom Firestore refuses.
+`matches()` now reads the text, and a list with such a value is reported and lets
+nobody in.
 
 **Import again if your rules choose between two values with `condition ? a : b`.**
 Until this change, `flyerbase rules import` dropped every rule that chose between
