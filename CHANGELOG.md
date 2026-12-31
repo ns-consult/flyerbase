@@ -58,6 +58,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - An admin's own agent can find out where work is stuck, with two read-only MCP tools of the
   data service: `data.diagnose` in the chart
   ([docs/observability.md](docs/observability.md#finding-out-why-something-is-stuck)).
+- Runbooks for raising NATS, Postgres, Knative, the gateway, Keycloak and cert-manager, and
+  for changing passwords and keys, with what clients see meanwhile. NATS, Postgres and the
+  database password are changed under load in the upgrade test
+  ([docs/upgrades.md](docs/upgrades.md)).
 - Traces and metrics can go to Google Cloud, Grafana Cloud or another service that takes OTLP,
   through a collector with a tested configuration: `deploy/observability/collector`, and
   `otlpMetrics` in the chart ([docs/observability.md](docs/observability.md#sending-traces-and-metrics-elsewhere)).
