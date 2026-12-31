@@ -545,7 +545,10 @@ bridge already mirrored is a duplicate, and a newer bridge write wins.
 - After each page the cursor `{done, collection, lastId, counts}` is saved at
   `_mirror_backfill/{name}`, so a restarted Job resumes after the last page it
   finished. A repeated page only produces duplicates.
-- `concurrency` applies run at once, at most `ratePerSecond` a second.
+- `perTransaction` documents (20) are copied in one Flyerbase transaction, fewer if they are
+  large, and `concurrency` transactions (8) run at once. `ratePerSecond` limits the documents.
+  If a transaction can't be committed, its documents are copied one by one, so one that is
+  refused doesn't hold back the others.
 - `firestoreSource(getFirestore(), FieldPath.documentId())` reads with
   firebase-admin. Tests use any object with `collections` and `page`; the
   parity check also needs `get`.
@@ -556,6 +559,24 @@ As a Kubernetes Job: build the image from the repository root with
 variables are listed in [src/backfill-main.ts](src/backfill-main.ts). The pod
 reads Firestore and gets its Flyerbase token through GKE workload identity.
 Progress is logged as one JSON line per page.
+
+### How long it takes
+
+| `perTransaction` | Documents a second, one NATS server | Three NATS servers |
+|---|---|---|
+| 1 | 184 | 355 |
+| 5 | 622 | 627 |
+| 20 | 886 | 879 |
+| 50 | 782 | 900 |
+
+At 886 a second, a million documents take about 19 minutes and ten million about 3 hours.
+
+- **What was measured:** 6,000 documents of about 250 bytes, 8 transactions at once, into an
+  empty database. The backfill, Flyerbase, Postgres and NATS shared one machine with 4 cores.
+  32 at once gave 964 a second.
+- **Not in it** is Firestore: its pages were made up and cost no time. Neither are subcollections,
+  which cost a listing for each document.
+- **To measure it on yours,** run [test/scale/backfill.ts](test/scale/backfill.ts), whose first lines say how.
 
 ## Parity
 

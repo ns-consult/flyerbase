@@ -154,6 +154,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - The Firebase bridge mirrors a transaction once for all of its triggers in an instance, not
   once for each. In transactions of five, one machine took about 760 documents a second
   instead of 270 ([figures](migrate/firebase-bridge/README.md#how-fast-it-is)).
+- The bridge's backfill copies 20 documents in one transaction (`perTransaction`), which is
+  nearly five times as fast on one NATS server: 886 documents a second instead of 184
+  ([figures](migrate/firebase-bridge/README.md#how-long-it-takes)).
 
 ### Fixed
 
