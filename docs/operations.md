@@ -614,7 +614,8 @@ ends in less than 3 days, and then browsers and apps refuse the host.
 ## A deploy or a node upgrade
 
 There is nothing to do: a service that is told to stop finishes what it has
-begun ([`internal/drain`](../internal/drain)).
+begun ([`internal/drain`](../internal/drain)). To raise NATS, Postgres, Knative or another
+of the programs under Flyerbase, follow [upgrades.md](upgrades.md).
 
 1. For 5 seconds it goes on taking requests, because Kubernetes sends some
    to a stopping pod until every node knows about it. Each answer closes its
