@@ -39,6 +39,7 @@ import (
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	chart "github.com/ns-consult/flyerbase/deploy/charts/flyerbase-env"
 	"github.com/ns-consult/flyerbase/internal/front"
+	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
@@ -166,6 +167,9 @@ func (a *Apps) install(ctx context.Context, env *v1alpha1.Environment) error {
 			return notReady{"InvalidTypes", fmt.Sprintf("types: %q: %q is no collection with a Cedar entity type", collection, t)}
 		}
 	}
+	if err := checkIndexes(env.Spec.App.Indexes); err != nil {
+		return notReady{"InvalidIndexes", err.Error()}
+	}
 	objects, err := a.render(env)
 	if err != nil {
 		return err
@@ -227,7 +231,7 @@ func (a *Apps) render(env *v1alpha1.Environment) ([]*unstructured.Unstructured, 
 		"nats":  map[string]any{"nkeySecret": SeedSecret, "replicas": env.Status.NATSReplicas},
 		"auth":  map[string]any{"keysSecret": SigningKeySecret},
 		"rules": map[string]any{"existingConfigMap": RulesConfigMap},
-		"data":  map[string]any{"types": types},
+		"data":  map[string]any{"types": types, "indexes": env.Spec.App.Indexes},
 	}
 	if env.Status.PostgresSecret == "" {
 		return nil, notReady{"NoDatabase", "apps need the shared Postgres server (-shared-postgres)"}
@@ -292,6 +296,25 @@ func stringMap(m map[string]string) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+// maxIndexes is how many indexes one app may have on the server that all share.
+const maxIndexes = 100
+
+// checkIndexes reads the indexes as the data service will, which doesn't start
+// with a file that it can't read.
+func checkIndexes(text string) error {
+	if text == "" {
+		return nil
+	}
+	c, err := query.ParseIndexConfig(strings.NewReader(text))
+	if err != nil {
+		return fmt.Errorf("spec.app.indexes: %w", err)
+	}
+	if n := len(c.All()); n > maxIndexes {
+		return fmt.Errorf("spec.app.indexes has %d indexes, and an app may have %d", n, maxIndexes)
+	}
+	return nil
 }
 
 // checkRules loads the rules as the rules service will.

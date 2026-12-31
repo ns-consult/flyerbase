@@ -145,6 +145,9 @@ type Status struct {
 	// release takes them to the main one, if it has one: what is merged is on
 	// that branch, and the tasks that a release took further say so (Changes).
 	Branch string `json:"branch,omitempty"`
+	// Untested says that its items go out without locked tests, so that there is no
+	// stage before the work itself.
+	Untested bool `json:"untested,omitempty"`
 	// HoldMembers says that members' changes wait for the owner's yes before they go
 	// on that branch.
 	HoldMembers bool `json:"holdMembers,omitempty"`
@@ -496,7 +499,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps, Branch: p.branch, HoldMembers: p.holdMembers, Epics: p.epics, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: withoutAngles(b.notes), Tasks: tasks, At: now}
+		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, CloseGaps: p.closeGaps, Branch: p.branch, HoldMembers: p.holdMembers, Untested: p.untested, Epics: p.epics, Tokens: tokensOn(tasks), Budget: p.budget, Counts: map[string]int{}, Agents: agents, Notes: withoutAngles(b.notes), Tasks: tasks, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
@@ -646,6 +649,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 				ts.AddsTo = append(ts.AddsTo, str(at.Data, "hash"))
 			}
 		}
+		if !locked {
+			ts.SpecHash = p.untestedHash(t)
+		}
 		if ok {
 			ts.Area = areaOf(spec)
 		}
@@ -694,7 +700,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 				break
 			}
 			tries := p.tries(releases[id], verdicts)
-			ts.Attention = b.writersTurn(&ts, b.attention(ts, tries, p, now), tries, writes[id], p, now)
+			if ts.Attention = b.attention(ts, tries, p, now); locked || !p.untested {
+				ts.Attention = b.writersTurn(&ts, ts.Attention, tries, writes[id], p, now)
+			}
 		case StateVerified:
 			ts.passing, ts.verdict = passing(ts.SpecHash, handins[id], verdicts)
 			// Nobody merges one by one into a branch that collects them.
@@ -1359,6 +1367,9 @@ func (b *board) attention(ts TaskStatus, tries []Release, p problem, now time.Ti
 			out = append(out, Attention{Reason: NeedsSpecFix, Detail: detail, since: r.logged,
 				Fix: "Read its note, then draft and lock a fixed spec. The desk doesn't hand the task out until then. If the tests are right all the same, whoever gave it back takes that back, or an owner of the problem says so: flyerbase desk uphold -task " + ts.Task + " -why REASON"})
 		}
+	}
+	if ts.Spec == "" {
+		return b.untestedNeeds(ts, tries, p, out, n, last, now)
 	}
 	if a := b.notMeant[ts.SpecHash]; a != nil {
 		out = append(out, a.needsNewTests())

@@ -3,6 +3,7 @@ package environments
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/examples/problems"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
@@ -238,5 +240,27 @@ func TestRulesSize(t *testing.T) {
 	many["b.cedar"] = strings.Repeat("permit(principal, action, resource);\n", 10_000)
 	if err := checkRules(many); err == nil {
 		t.Error("360 KB of rules were taken")
+	}
+}
+
+// What flyerbase-boards says that a board needs is an app that this controller takes.
+func TestBoardApp(t *testing.T) {
+	app, err := problems.App()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(app.Rules) > 20 || len(app.Types) > 100 || len(app.Indexes) > 100_000 || app.Indexes == "" {
+		t.Errorf("%d files of rules, %d types and %d characters of indexes", len(app.Rules), len(app.Types), len(app.Indexes))
+	}
+	for name, text := range app.Rules {
+		if len(text) > 100_000 {
+			t.Errorf("%s has %d characters", name, len(text))
+		}
+	}
+	if err := errors.Join(checkRules(app.Rules), checkIndexes(app.Indexes)); err != nil {
+		t.Error(err)
+	}
+	if err := checkIndexes(`{"indexes": 1}`); err == nil {
+		t.Error("indexes that nobody can read are taken")
 	}
 }

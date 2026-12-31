@@ -2420,6 +2420,11 @@ spec:
 | `spec.holdMembers` | With `true`, members' changes [wait for the owner's yes](#looking-at-members-changes-first) before they go on that branch. Without it, they go there by themselves. |
 | `spec.epics` | Larger goals that [group its tasks](#epics). Without it, tasks are grouped by their area alone. |
 
+One field isn't in the file: `untested`, on the boards that [a service keeps for each project](projects.md#a-board-for-each-project).
+Items there go out in their own words, without locked tests and attacks, and are done once the service has the
+change online. Only a workload with the role `boards` can open such a problem, so that nobody gets around the
+tests of any other.
+
 A person opens it, as themselves:
 
 ```sh

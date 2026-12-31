@@ -11,7 +11,7 @@
 let crew = null;
 
 function membersButton() {
-  if (crew || !mayOwn() || !tools.has("desk_members")) return null;
+  if (crew || config.project || !mayOwn() || !tools.has("desk_members")) return null;
   return el("button", { class: "btn", type: "button", "data-keep": "members-open", text: "Who works on it", onclick: () => {
     crew = { list: null, owners: [], product: [], first: "", id: "", sure: "", what: "", busy: false, error: "", done: "" };
     changeMembers({});

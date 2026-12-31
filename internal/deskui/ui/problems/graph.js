@@ -14,11 +14,13 @@ const drawnAt = new Map();
 
 // stagesOf names the stages of a problem's items, in order.
 function stagesOf(s) {
+  if (s.untested) return ["To do", "Code", ...(s.branch ? [s.branch, "Released"] : [doneWord(s)])];
   return ["Tests", s.lockAfterAttacks ? "Attacks" : "Lock", "Code", "Check", ...(s.branch ? [s.branch, "Released"] : ["Merged"])];
 }
 
 // stageOf is the stage that an item is at.
 function stageOf(s, t) {
+  if (s.untested) return t.state === "merged" ? s.branch && t.released ? 3 : 2 : t.state === "open" ? 0 : 1;
   switch (t.state) {
     case "waiting-for-lock": return hasTests(t) ? 1 : 0;
     case "open": case "leased": return 2;
@@ -72,6 +74,8 @@ function itemRow(s, t, stages, busy, foe) {
   const at = stageOf(s, t), st = stateOf(t), key = s.problem + "/" + t.task, was = drawnAt.get(key), n = stages.length;
   if (!was) drawnAt.set(key, { at, from: at, when: 0 });
   else if (was.at !== at) drawnAt.set(key, { at, from: was.at, when: Date.now() });
+  const rail = el("span", { class: "gline" });
+  rail.style.left = rail.style.right = 50 / n + "%";
   const over = at === n - 1 && isDone(t), pos = (i) => (100 * (i + 0.5)) / n + "%";
   const fill = el("span", { class: "gfill" }), mark = el("span", { class: `gmark s-${st}${busy ? " busy" : ""}${foe ? " foe" : ""}${checkOf(s, t.task) ? " tested" : ""}`, "data-task": t.task, text: st === "attention" ? "!" : over || t.state === "verified" ? "✓" : "" });
   fill.style.width = `calc(${pos(at)} - ${50 / n}%)`; fill.style.left = pos(0);
@@ -88,7 +92,7 @@ function itemRow(s, t, stages, busy, foe) {
   if (back) { back.style.left = pos(at); back.style.width = 100 / n + "%"; }
   return el("button", { type: "button", class: "grow" + (picked === t.task ? " on" : "") + (over ? " over" : ""), "data-keep": "item-" + t.task, "aria-pressed": picked === t.task ? "true" : "false", onclick: () => pickTask(t.task) },
     el("span", { class: "gname" }, el("b", { text: t.title || t.task }), el("span", { class: "gnow" + (st === "attention" ? " bad" : ""), text: nowText(s, t) + (back && !weak ? ", after it was sent back" : "") })),
-    el("span", { class: "gtrack", role: "img", "aria-label": `Stage ${at + 1} of ${n}: ${stages[at]}` }, el("span", { class: "gline" }), fill, back,
+    el("span", { class: "gtrack", role: "img", "aria-label": `Stage ${at + 1} of ${n}: ${stages[at]}` }, rail, fill, back,
       stages.map((_, i) => { const x = el("span", { class: "gstop" + (i < at || over ? " past" : "") }); x.style.left = pos(i); return x; }), mark));
 }
 
@@ -108,10 +112,10 @@ function graphBox(s) {
   shown.sort((x, y) => row(x) - row(y) || (y.a.doing ? 1 : 0) - (x.a.doing ? 1 : 0));
   const line = items.filter((t) => inLine(s, t)).length, waits = line === 1 ? "waits" : "wait";
   const checked = checkerOn(s).filter((c) => s.tasks.some((t) => t.task === c.task)), one = checked.length === 1 && checked[0];
-  const box = el("section", { class: "card gbox", "aria-label": "The items on their way" },
+  const box = el("section", { class: "card gbox" + (s.untested ? " unchecked" : ""), "aria-label": "The items on their way" },
     el("div", { class: "gagents" }, shown.length ? shown.map((h) => helperNode(s, h)) : el("div", { class: "gagent idle" }, el("b", { text: "No agent yet" }), el("span", { text: "one shows here once it joins" })),
       more ? el("span", { class: "muted", text: `and ${more} more` }) : null),
-    el("div", { class: "gcheck" }, el("div", { class: "gagent" + (checked.length ? " k-check" : " ready"), "data-agent": "checker" }, el("b", { text: "Checker" }),
+    s.untested ? null : el("div", { class: "gcheck" }, el("div", { class: "gagent" + (checked.length ? " k-check" : " ready"), "data-agent": "checker" }, el("b", { text: "Checker" }),
       el("span", { text: checked.length ? (one ? "runs the tests" + (one.steps ? `, ${one.step} of ${one.steps}` : "") : `checks ${checked.length} items at once`) + (line ? ` · ${line} ${waits}` : "") : line ? `${line} ${waits} for it` : "checks each hand-in" }))),
     el("div", { class: "gitems" },
       el("div", { class: "ghead", "aria-hidden": "true" }, el("span", {}), el("span", { class: "gstages" }, stages.map((name, i) => {

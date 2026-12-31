@@ -1,0 +1,110 @@
+# It has no rights in the cluster: whoever calls brings tokens for one project.
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-boards
+  namespace: flyerbase-system
+spec:
+  selector:
+    app: flyerbase-boards
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: boards
+  namespace: flyerbase-system
+spec:
+  podSelector:
+    matchLabels: {app: flyerbase-boards}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: http}]
+      from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: flyerbase-cloud}}
+---
+# All projects' code, with its history (internal/repos).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: flyerbase-boards
+  namespace: flyerbase-system
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-boards
+  namespace: flyerbase-system
+spec:
+  # One, as the repositories are on its disk.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      app: flyerbase-boards
+  template:
+    metadata:
+      labels:
+        app: flyerbase-boards
+    spec:
+      enableServiceLinks: false # see fb.podSecurity in the chart
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: boards
+          image: flyerbase-boards
+          args:
+            - -domain=$(DOMAIN)
+          env:
+            - name: DOMAIN
+              valueFrom:
+                configMapKeyRef:
+                  name: flyerbase-front
+                  key: domain
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          volumeMounts:
+            - name: repos
+              mountPath: /var/lib/flyerbase
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: repos
+          persistentVolumeClaim:
+            claimName: flyerbase-boards
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}

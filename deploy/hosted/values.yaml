@@ -19,7 +19,14 @@ auth:
         {"issuer": "https://built.flyer-base.com", "audience": "fb-{label}", "kind": "workload", "jwksUrl": "http://internal.flyerbase-cloud/keys"}
       ],
       "deployers": [{"name": "flyerbase-cloud", "issuer": "https://built.flyer-base.com", "subject": "flyerbase-cloud", "allow": ["hosting:www"]}],
-      "workloads": [{"name": "flyerbase-cloud", "workload": "flyerbase-cloud", "roles": ["admin"]}],
+      "workloads": [{"name": "flyerbase-cloud", "workload": "flyerbase-cloud", "roles": ["admin", "desk", "checker", "boards"]}],
+      "clients": [
+        {"name": "claude-code", "scopes": ["desk", "problems:plan"]},
+        {"name": "antigravity", "scopes": ["desk", "problems:plan"]},
+        {"name": "cursor", "scopes": ["desk", "problems:plan"]},
+        {"name": "codex", "scopes": ["desk", "problems:plan"]},
+        {"name": "agent", "scopes": ["desk", "problems:plan"]}
+      ],
       "hooks": {
         "beforeUserCreated": "http://internal.flyerbase-cloud/apps/{label}/admit",
         "beforeUserSignedIn": "http://internal.flyerbase-cloud/apps/{label}/admit"

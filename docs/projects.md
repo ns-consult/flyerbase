@@ -236,6 +236,36 @@ counts within a few. Rules that don't load are refused, and those before stay: t
 `Installed` says why. Deploy its page [through the deploy API](hosting.md#deploying-from-ci) at the
 same address.
 
+Queries that the rules limit may need [indexes](data-api.md#queries): `spec.app.indexes` has them as the text of a
+`firestore.indexes.json`.
+
+### A board for each project
+
+`flyerbase-boards` gives each project the board of [shared problems](problems.md), for the people and coding
+tools that build it, and keeps the project's code in a Git repository that none of them has to know about. It
+is one process for all projects, for a service of yours that signs people in and makes their apps.
+
+- **The board's data** is in an environment of its own beside the app, `board` by default. `GET /app.json` has
+  what goes in its `spec.app`. It sleeps like the app does, and costs nothing meanwhile.
+- **Whoever calls** brings two tokens of that environment's Auth API: in `X-Board-Token` one of your service,
+  a workload with the roles `desk`, `checker` and `boards`, and in `Authorization` one of the person or of
+  [their agent](auth-api.md#tokens-that-a-server-mints). The process has no rights of its own. It checks both
+  against that environment's keys, so what one project's tokens open is that project.
+- **Items have no locked tests.** Agents take them in their own words, and people see the result.
+
+| Under `/boards/{project}` | |
+|---|---|
+| `PUT` | Opens the board, or brings it up to date: `{"title", "owner", "people"}`, by their ids in that environment. |
+| `/mcp` | The desk's tools, for the pages and for agents. |
+| `/problems/`, `/mine/`, `/progress/` … | The pages. Answer `/shared/config.json` yourself, with the path of your sign-in as `siteAuth` and, to put the pages in your own frame, a `project`: `{"name", "home", "app", "agents", "hide", "tabs"}`. |
+| `POST /merge` | Merges a tool's files into the newest ones: `{"base", "files", "message", "author"}`. The answer has the merged files, or those that clash, with Git's marks in them. |
+| `POST /land` | Makes a merge the newest once you have it online, and its item done: `{"on", "commit", "task", "note"}`. |
+| `GET /files`, `GET /bundle` | The newest files, and everything as a file that `git clone` takes. |
+| `DELETE` | Removes the code. The board goes with its environment. |
+
+`deploy/environments/boards` is a component with its Deployment, a disk and a NetworkPolicy that lets only
+your service's namespace in. Nobody else should reach it. Set the domain with the front's.
+
 ## Take an app elsewhere
 
 An app [without Helm](#apps-without-helm) can leave the cluster in one file, and run on from it

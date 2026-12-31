@@ -424,6 +424,8 @@ type problem struct {
 	holdMembers bool
 	// epics group its tasks, in the order that its file has them.
 	epics []problems.Epic
+	// untested says that its items go out without locked tests (untested.go).
+	untested bool
 }
 
 // NoProblem is the desk's answer for a problem that nobody has opened on
@@ -485,6 +487,7 @@ func problemOf(id string, m map[string]any) problem {
 		p.holdMembers, _ = m["holdMembers"].(bool)
 	}
 	p.epics = epicsOf(m)
+	p.untested, _ = m["untested"].(bool)
 	return p
 }
 
@@ -633,13 +636,15 @@ func (d *Desk) NextOf(ctx context.Context, c Caller, problemID, only string) (Le
 	}
 	tried := 0
 	for _, cd := range cands {
-		by, err := d.authorsOf(ctx, cd.spec)
-		if err != nil {
-			return Lease{}, err
-		}
-		if p.theirs(c, by) {
-			kept.yours++
-			continue
+		if cd.spec != "" {
+			by, err := d.authorsOf(ctx, cd.spec)
+			if err != nil {
+				return Lease{}, err
+			}
+			if p.theirs(c, by) {
+				kept.yours++
+				continue
+			}
 		}
 		if tried++; tried > maxClaims {
 			break
@@ -862,11 +867,13 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			continue
 		}
 		lock, ok := locked[id]
-		if !ok {
-			k.noLock++
-			continue
-		}
 		hash := str(lock.Data, "specHash")
+		if !ok {
+			if hash = p.untestedHash(t); hash == "" {
+				k.noLock++
+				continue
+			}
+		}
 		switch judged(hash, handins[id], verdicts) {
 		case StateVerified:
 			k.verified++

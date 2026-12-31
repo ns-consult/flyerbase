@@ -113,7 +113,7 @@ function shared(id) {
 const outcomes = { "gave-up": "given back", expired: "ran out of time", revoked: "taken back" };
 function howEnded(a) {
   if (a.rejected) return a.rejected.broke ? ["broke something", "expired"] : a.rejected.conflictsWith ? ["stopped merging", "expired"] : a.rejected.commit ? ["reverted", "rejected"] : a.rejected.takenBack ? ["taken back", "rejected"] : ["turned down", "rejected"];
-  if (a.verified) return ["verified", "verified"];
+  if (a.verified) return [status && status.untested ? "done" : "verified", "verified"];
   if (a.outcome === "done") return a.verdict === "fail" ? ["failed its check", "failed"] : ["handed in", "handed-in"];
   return [silent(a) ? "went quiet" : outcomes[a.outcome] || a.outcome, a.outcome];
 }
@@ -143,7 +143,7 @@ function idleBox(s) {
   return el("div", { class: "banner info idle" },
     el("b", { text: `Nobody is working on this right now. ${free.length === 1 ? "One task is" : free.length + " tasks are"} free to take.` }),
     last ? el("div", { text: `${begin(who(last))} was on "${last.title}" until the desk stopped hearing from it, ${ago(last.ended)}. It may have lost its connection.` }) : null,
-    p && p.works ? el("div", {}, el("a", { href: "../join/", text: "How to start one of your agents" })) : null);
+    p && p.works ? el("div", {}, el("a", { href: joinHref(), text: "How to start one of your agents" })) : null);
 }
 
 // workBox says who is at work right now, so that a page whose other tasks wait doesn't
@@ -174,7 +174,7 @@ let startOpen = false;
 function summary(s) {
   const c = s.counts || {}, real = realTasks(s), off = real.filter((t) => t.state === "closed").length, total = real.length - off;
   const done = real.filter(isDone).length;
-  const parts = [`${done} of ${total} done or verified.`];
+  const parts = [`${done} of ${total} done${s.untested ? "" : " or verified"}.`];
   if (c.leased) parts.push(`${c.leased} being worked.`);
   if (c.checking) parts.push(`${c.checking} being checked.`);
   if (c.open) parts.push(`${c.open} open.`);
@@ -235,7 +235,7 @@ function outlook(s) {
   const left = f.left != null ? f.left : realTasks(s).filter((t) => !isDone(t)).length;
   const kids = [stat("Tokens spent", s.budget && !renews(s) && !ownersOnly(s) && (s.tokens || !s.untold) ? `${spentText(s)} of ${tok(s.budget)}` : spentText(s),
     untoldText(s.untold) || (s.budget && ownersOnly(s) ? "by everybody, members too" : renews(s) ? "in all" : s.budget ? `${Math.round((100 * (s.tokens || 0)) / s.budget)}% of the budget` : "by all the work so far")), stat("Tasks left", String(left), `${f.done || 0} done`)];
-  if (left === 0) kids.push(stat("Forecast", "Done", "every task is verified or merged"));
+  if (left === 0) kids.push(stat("Forecast", "Done", s.untested ? "every item is done" : "every task is verified or merged"));
   else if (f.need >= left) kids.push(stat("Forecast", "Too few tasks", "it needs some done and more still to do"));
   else if (f.need) kids.push(stat("Forecast", "Not yet", `after ${f.need} more task${f.need === 1 ? " is" : "s are"} done`));
   else {
@@ -544,7 +544,7 @@ function attemptRow(a, n, t) {
     upheldLine(a),
     // Which checks refused it: the desk tells whoever made the hand-in.
     (a.failed || []).map((f) => el("span", { text: `Didn't pass ${checkText[f.check] || f.check}${f.detail ? ": " + f.detail : ""}` })),
-    changeId(a.patch) ? changeLink(a.patch, "", "try") : a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
+    changeId(a.patch) ? changeLink(a.patch, "", "try") : a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin && !status.untested ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
     no ? el("span", { text: no.broke ? `It passed its own tests, and then broke others on the branch ${ago(no.at)}: ${no.broke.join(", ")}. ${no.reason || ""}` : no.conflictsWith ? `It passed its tests, and then stopped merging ${ago(no.at)}. ${no.reason}${a.handin === t.startsFrom ? " Whoever takes the task next starts from it." : ""}`
       : no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
       : no.takenBack ? `It passed its tests, but ${who(a)} took it back ${ago(no.at)}: "${no.reason}"`
@@ -604,7 +604,7 @@ function panel(s) {
     return el("aside", { class: "card panel" }, el("h2", { text: "Who's helping" }),
       people.size ? el("div", { class: "helpers" }, [...people.entries()].map(([k, p]) => el("div", {},
         el("span", {}, el("b", { text: k }), " ", el("span", { class: "seat " + p.seat, text: seatName[p.seat] || p.seat })),
-        el("span", { class: "muted", text: p.now ? "on " + p.now : !p.tries ? "wrote tests" : `${p.verified} of ${p.tries} verified` }))))
+        el("span", { class: "muted", text: p.now ? "on " + p.now : !p.tries ? "wrote tests" : `${p.verified} of ${p.tries} ${s.untested ? "done" : "verified"}` }))))
         : el("p", { class: "muted", text: "Nobody has taken a task yet." }),
       el("p", { class: "muted", text: "Pick a task on the map to see who holds it and every try so far." }));
   }
@@ -658,7 +658,7 @@ function render() {
 
 function draw() {
   renderWho();
-  document.getElementById("toprogress").href = "../progress/" + (problem ? "?problem=" + encodeURIComponent(problem) : "");
+  tab("toprogress").href = "../progress/" + (problem ? "?problem=" + encodeURIComponent(problem) : "");
   const lk = document.getElementById("tolocks");
   if (lk && problem) lk.href = "../locks/?problem=" + encodeURIComponent(problem);
   const rl = document.getElementById("torelease");
@@ -668,8 +668,8 @@ function draw() {
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const s = status;
   main.replaceChildren(...[
-    el("div", { class: "row0" }, s ? el("span", { class: "chip", text: s.visibility === "public" ? "Public" : "Members only" }) : null, " ", pick),
-    el("div", { class: "cardhead" }, el("h1", { text: s ? s.title || s.problem : "Shared problem" }), s ? el("div", { class: "chips" }, membersButton(), addButton()) : null),
+    config.project ? null : el("div", { class: "row0" }, s ? el("span", { class: "chip", text: s.visibility === "public" ? "Public" : "Members only" }) : null, " ", pick),
+    el("div", { class: "cardhead" }, el("h1", { text: config.project ? "Roadmap" : s ? s.title || s.problem : "Shared problem" }), s ? el("div", { class: "chips" }, membersButton(), addButton()) : null),
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Its live map shows here") : null,
     s ? el("p", { class: "intro", text: summary(s) }) : null,
@@ -686,7 +686,7 @@ function draw() {
     s ? agentsBox(s) : null,
     s ? outlook(s) : null,
     s ? said(s) : null,
-    s ? el("p", { class: "muted", text: `Updated ${ago(s.at)}. A hand-in shows here once it is verified, or to whoever made it.` }) : null,
+    s ? el("p", { class: "muted", text: `Updated ${ago(s.at)}.` + (s.untested ? "" : " A hand-in shows here once it is verified, or to whoever made it.") }) : null,
   ].flat().filter((x) => x != null && x !== false));
 }
 
@@ -701,6 +701,7 @@ async function load() {
     if (asked !== problem) return; // another was picked meanwhile
     if (queue) s.cards = queue.cards || [];
     status = s; error = ""; lastRead = Date.now();
+    stateName.merged = drawnName.merged = doneWord(s);
     if (live && feed) Object.assign(status, feedChecks);
     overlay();
   }
