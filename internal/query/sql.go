@@ -697,6 +697,25 @@ type parts struct {
 	cols   []string // path, data, seq, then one per field order
 	order  []string // ORDER BY keys
 	fields []Order
+	// cursor has the values that the order's keys have at the query's cursor, if the
+	// last of them is one of the paths that the order compares.
+	cursor []string
+}
+
+type sortKey struct {
+	expr string
+	desc bool
+}
+
+func orderSQL(ks []sortKey) []string {
+	out := make([]string, len(ks))
+	for i, k := range ks {
+		out[i] = k.expr
+		if k.desc {
+			out[i] += " DESC"
+		}
+	}
+	return out
 }
 
 // nearest makes p's conditions those of the table that it returns, which has the distances.
@@ -744,11 +763,7 @@ func compileParts(q Query, extra Pred) (parts, error) {
 		where = append(where, s)
 	}
 
-	type key struct {
-		expr string
-		desc bool
-	}
-	var ks []key
+	var ks []sortKey
 	cols := []string{"path", "data", "seq", "create_time", "update_time", "types"}
 	fields := q.FieldOrders()
 	for _, o := range fields {
@@ -757,22 +772,23 @@ func compileParts(q Query, extra Pred) (parts, error) {
 		where = append(where, x+" IS NOT NULL") // ordering leaves out missing fields
 		cols = append(cols, x)
 		ks = append(ks,
-			key{f.rank, o.Desc()},
-			key{f.key, o.Desc()},
-			key{f.val, o.Desc()})
+			sortKey{f.rank, o.Desc()},
+			sortKey{f.key, o.Desc()},
+			sortKey{f.val, o.Desc()})
 	}
 	// An order by the path alone is what the automatic indexes hold, and any
 	// other what a declared index does.
 	cut := q.IsGroup() && len(fields) == 0
 	switch {
 	case cut:
-		ks = append(ks, key{PathPrefixSQL, q.PathDesc()}, key{pathKeySQL, q.PathDesc()})
+		ks = append(ks, sortKey{PathPrefixSQL, q.PathDesc()}, sortKey{pathKeySQL, q.PathDesc()})
 	case q.IsGroup():
-		ks = append(ks, key{pathKeySQL, q.PathDesc()})
+		ks = append(ks, sortKey{pathKeySQL, q.PathDesc()})
 	default:
-		ks = append(ks, key{`path COLLATE "C"`, q.PathDesc()})
+		ks = append(ks, sortKey{`path COLLATE "C"`, q.PathDesc()})
 	}
 
+	var cursor []string
 	if tok := q.StartAt + q.StartAfter; tok != "" {
 		c, err := DecodeCursor(tok)
 		if err != nil {
@@ -806,6 +822,9 @@ func compileParts(q Query, extra Pred) (parts, error) {
 			exprs[len(ks)-1] = pathKeySQL // of one collection too: the cursor is none of its paths
 			vals = append(vals, b.arg(k)+`::text COLLATE "C"`)
 		}
+		if q.IsGroup() || q.inCollection(c.Path) {
+			cursor = vals
+		}
 		// A key between two paths is that of the later one's: paths up from it are
 		// after the cursor, and paths below it are before.
 		last := len(ks) - 1
@@ -820,7 +839,7 @@ func compileParts(q Query, extra Pred) (parts, error) {
 			}
 			return o
 		}
-		mixed := slices.ContainsFunc(ks, func(k key) bool { return k.desc != ks[0].desc })
+		mixed := slices.ContainsFunc(ks, func(k sortKey) bool { return k.desc != ks[0].desc })
 		if !mixed && !q.IsGroup() {
 			// Postgres can start an index scan at such a comparison, and doesn't at
 			// the alternatives below: it may collect and sort all that they match.
@@ -841,12 +860,5 @@ func compileParts(q Query, extra Pred) (parts, error) {
 		}
 	}
 
-	order := make([]string, len(ks))
-	for i, k := range ks {
-		order[i] = k.expr
-		if k.desc {
-			order[i] += " DESC"
-		}
-	}
-	return parts{b: b, where: where, cols: cols, order: order, fields: fields}, nil
+	return parts{b: b, where: where, cols: cols, order: orderSQL(ks), fields: fields, cursor: cursor}, nil
 }

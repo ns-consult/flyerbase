@@ -108,6 +108,9 @@ func (s *Store) DropGeneration(ctx context.Context, gen int) error {
 		if live {
 			return fmt.Errorf("generation %d: %w", gen, ErrLive)
 		}
+		if err := dropArrayTables(ctx, tx, Table(gen)); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `DROP TABLE IF EXISTS `+Table(gen)); err != nil {
 			return err
 		}
