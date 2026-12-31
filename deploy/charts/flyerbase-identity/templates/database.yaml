@@ -1,0 +1,47 @@
+{{- if .Values.database.create }}
+{{- $db := .Values.database }}
+# CloudNativePG makes the Secrets keycloak-db-app (username, password) and keycloak-db-ca.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: keycloak-db
+  labels:
+    {{- include "id.labels" (dict "root" . "name" "keycloak-db") | nindent 4 }}
+  annotations:
+    # Everybody's passwords and links to other providers are in it.
+    helm.sh/resource-policy: keep
+spec:
+  instances: {{ $db.instances }}
+  {{- with $db.imageName }}
+  imageName: {{ . }}
+  {{- end }}
+  bootstrap:
+    initdb:
+      database: keycloak
+      owner: keycloak
+  storage:
+    size: {{ $db.size }}
+    {{- with $db.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  resources:
+    {{- toYaml $db.resources | nindent 4 }}
+  {{- if gt (int $db.instances) 1 }}
+  affinity:
+    enablePodAntiAffinity: true
+    {{- if .Values.zones.spread }}
+    podAntiAffinityType: required
+    topologyKey: topology.kubernetes.io/zone
+    {{- else }}
+    podAntiAffinityType: preferred
+    topologyKey: kubernetes.io/hostname
+    {{- end }}
+  # What Keycloak stores is in no log that could bring it back, unlike an environment's
+  # Postgres. So a commit waits for the standby, and goes on without one while there is none.
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+  {{- end }}
+{{- end }}

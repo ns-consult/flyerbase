@@ -34,6 +34,7 @@ on:
       - hack/imported/**
       - hack/drills.sh
       - hack/identity-drill.sh
+      - hack/identity/**
       - hack/region-drill.sh
       - hack/regiondrill/**
       - internal/statebackup/**
@@ -111,7 +112,8 @@ jobs:
       # lost NATS node, lost pod, lost database, failed upgrade, every NATS
       # volume lost, and Postgres restored from a real backup.
       - run: make drills
-      # The identity provider's database lost, and restored from its backup.
+      # The identity provider's chart: signing in through it, one of its pods lost, its realm
+      # changed, its database lost and restored.
       - run: make identity-drill
       # The environment, every NATS volume and the store lost, and built again
       # from their copy in another region.

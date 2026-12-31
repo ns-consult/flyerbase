@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -107,7 +108,7 @@ func (c *UpstreamClaims) Anonymous() bool {
 }
 
 // Verifier checks upstream tokens against their issuers' JWKS, fetched lazily
-// and refreshed when an unknown key id shows up (at most once a minute).
+// and refreshed when an unknown key id shows up (at most once a minute) or they are old.
 type Verifier struct {
 	Upstreams []Upstream
 	Client    *http.Client
@@ -175,6 +176,10 @@ func (v *Verifier) Verify(ctx context.Context, raw, kind string) (*Upstream, *Up
 	return up, &c, nil
 }
 
+// jwksAge is how long an issuer's keys are good without asking for them again: a key that
+// it withdrew, since somebody stole it, ends here too.
+const jwksAge = 10 * time.Minute
+
 func (v *Verifier) key(ctx context.Context, up *Upstream, kid string) (jose.JSONWebKey, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -183,14 +188,19 @@ func (v *Verifier) key(ctx context.Context, up *Upstream, kid string) (jose.JSON
 	}
 	e := v.cache[up.Issuer]
 	if e != nil {
-		if ks := e.set.Key(kid); len(ks) > 0 {
+		if ks := e.set.Key(kid); len(ks) > 0 && v.now().Sub(e.fetched) < jwksAge {
 			return ks[0], nil
-		}
-		if v.now().Sub(e.fetched) < time.Minute {
+		} else if len(ks) == 0 && v.now().Sub(e.fetched) < time.Minute {
 			return jose.JSONWebKey{}, ErrInvalidToken
 		}
 	}
 	set, err := v.fetch(ctx, up)
+	if err != nil && e != nil && len(e.set.Key(kid)) > 0 {
+		// An issuer that is away for a while must not stop people who have its token.
+		slog.WarnContext(ctx, "an issuer's keys can't be fetched, so its old ones stay for now", "issuer", up.Issuer, "err", err)
+		e.fetched = v.now().Add(time.Minute - jwksAge) // ask again in a minute
+		return e.set.Key(kid)[0], nil
+	}
 	if err != nil {
 		return jose.JSONWebKey{}, fmt.Errorf("jwks for %s: %w", up.Issuer, err)
 	}

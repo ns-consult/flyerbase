@@ -1,4 +1,4 @@
-package main
+package auth
 
 import (
 	"context"
@@ -7,11 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
-
-	"github.com/ns-consult/flyerbase/internal/auth"
+	"time"
 )
 
 const realmUsage = `usage: flyerbase realm apply <file|-> -keycloak https://HOST [flags]
@@ -32,9 +32,12 @@ Sign in with one of:
                                                has the realm-management role realm-admin.
                                                It can't make a new realm
 
--dry-run says what would change. -json prints JSON.`
+-dry-run says what would change. -json prints JSON. -wait 5m waits that long for a
+Keycloak that is starting.`
 
-func realmCmd(args []string, stdin io.Reader, stdout io.Writer) error {
+// RealmCommand is `flyerbase realm`, and `flyerbase-auth realm` in the job of the chart
+// deploy/charts/flyerbase-identity.
+func RealmCommand(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("realm", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, realmUsage) }
 	base := fs.String("keycloak", "", "")
@@ -44,6 +47,7 @@ func realmCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	secretFile := fs.String("realm-secret-file", "", "")
 	asJSON := fs.Bool("json", false, "")
 	dry := fs.Bool("dry-run", false, "")
+	wait := fs.Duration("wait", 0, "")
 	var rest []string
 	for left := args; ; {
 		if err := fs.Parse(left); err != nil {
@@ -62,7 +66,7 @@ func realmCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if byAdmin == byClient {
 		return errors.New("either -admin and -admin-password-file or -realm-client and -realm-secret-file are needed")
 	}
-	a := &auth.RealmAdmin{URL: *base, ClientID: *client, User: *admin}
+	a := &RealmAdmin{URL: *base, ClientID: *client, User: *admin}
 	file, to := *secretFile, &a.ClientSecret
 	if byAdmin {
 		file, to = *passwordFile, &a.Password
@@ -80,16 +84,19 @@ func realmCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		defer func() { _ = f.Close() }()
 		stdin = f
 	}
-	realm, err := auth.ReadRealm(stdin, os.LookupEnv)
+	realm, err := ReadRealm(stdin, os.LookupEnv)
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if err := a.ready(ctx, *wait); err != nil {
+		return err
+	}
 	changes, err := a.Sync(ctx, realm, *dry)
 	if *asJSON {
 		if changes == nil {
-			changes = []auth.RealmChange{}
+			changes = []RealmChange{}
 		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -97,7 +104,7 @@ func realmCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	for _, c := range changes {
 		line := c.Did + " " + c.What
-		if c.Did == auth.NotInFile {
+		if c.Did == NotInFile {
 			line = c.What + " is not in the file, and stays"
 		} else if *dry {
 			line = "would be " + line
@@ -108,4 +115,26 @@ func realmCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		_, _ = fmt.Fprintln(stdout, line)
 	}
 	return err
+}
+
+// ready waits until Keycloak answers.
+func (a *RealmAdmin) ready(ctx context.Context, wait time.Duration) error {
+	for until := time.Now().Add(wait); time.Now().Before(until); {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(a.URL, "/")+"/realms/master", nil)
+		if err != nil {
+			return err
+		}
+		if resp, err := a.client().Do(req); err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return nil // Sync says what is wrong
 }

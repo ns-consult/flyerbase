@@ -20,7 +20,7 @@ fi
 render() { helm template demo-dev "$CHART" -n fb-demo-dev "$@"; }
 check() {
   cat > "$WORK/rendered.yaml"
-  conform "$KUBECONFORM" -cache "$WORK/cache" -strict -summary -skip Cluster,ObjectStore,ScheduledBackup,Function,SandboxTemplate,SandboxWarmPool -kubernetes-version 1.36.0 "$WORK/rendered.yaml"
+  conform "$KUBECONFORM" -cache "$WORK/cache" -strict -summary -skip Cluster,HTTPRoute,ObjectStore,ScheduledBackup,Function,SandboxTemplate,SandboxWarmPool -kubernetes-version 1.36.0 "$WORK/rendered.yaml"
 }
 
 helm lint --strict "$CHART" --set rules.files.a=b --set storage.bucket=b
@@ -530,6 +530,29 @@ fi
 if render "${VECTORS[@]}" --set modelgw.enabled=false >/dev/null 2>&1; then
   echo "rendered vectors without the model gateway" >&2; exit 1
 fi
+echo "-- the identity provider"
+IDCHART=$ROOT/deploy/charts/flyerbase-identity
+# Helm says on stderr that it follows the link to the backup's scripts.
+identity() { helm template identity "$IDCHART" -n identity --set url=https://id.example.com "$@" 2>"$WORK/identity.err" || { cat "$WORK/identity.err" >&2; return 1; }; }
+helm lint --strict "$IDCHART" --set url=https://id.example.com 2>/dev/null
+ID=$(identity --set backup.enabled=true --set 'route.parentRefs[0].name=edge' --set-file "realms.demo-dev.file=$ROOT/deploy/identity/demo-dev-realm.json" \
+  --set 'realms.demo-dev.secrets={keycloak-google}' --set-json 'realms.shop-dev.file="{\"realm\":\"shop-dev\"}"')
+check <<<"$ID"
+[ "$(grep -cE '^  name: keycloak-realm-(demo|shop)-dev$' <<<"$ID")" = 4 ] || { echo "each realm needs its file and its job" >&2; exit 1; }
+if grep -q '/admin' <<<"$(grep -A20 'kind: HTTPRoute' <<<"$ID")"; then echo "the admin API goes through the gateway" >&2; exit 1; fi
+# What deploy/identity runs: the same Keycloak, connected to its database in the same way, and the same backup.
+for want in $(sed -n -e 's/^ *image: \(quay.*\)$/\1/p' -e 's/^ *value: \(jdbc:.*\)$/\1/p' "$ROOT/deploy/identity/keycloak.yaml") \
+  $(sed -n 's/^ *image: \(.*\)$/\1/p' "$ROOT/deploy/identity/backup/cronjob.yaml") pg_dump; do
+  grep -qF -- "$want" <<<"$ID" || { echo "the identity chart lacks $want of deploy/identity" >&2; exit 1; }
+done
+[ "$(kustomize build "$ROOT/deploy/identity/backup" | python3 -I "$ROOT/hack/check-same.py" CronJob keycloak-backup <(cat <<<"$ID"))" = same ] ||
+  { echo "the identity chart's backup differs from deploy/identity/backup" >&2; exit 1; }
+identity --set zones.spread=true >"$WORK/zones-idchart.yaml"
+python3 -I "$ROOT/hack/check-zones.py" "$WORK"/zones-{env,nats,cnpg,idchart}.yaml
+for bad in url= url=https://id.example.com/auth 'realms.a.file=\{\}' database.create=false; do
+  if identity --set "$bad" >/dev/null 2>&1; then echo "the identity chart rendered with $bad" >&2; exit 1; fi
+done
+identity --set database.create=false --set database.external.url=jdbc:postgresql://db/kc --set database.external.secret=mine | check
 echo "-- envs (deploy/envs)"
 for dir in "$ROOT"/deploy/envs/*/; do
   [ -f "$dir/env.yaml" ] || continue

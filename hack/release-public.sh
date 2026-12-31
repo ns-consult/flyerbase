@@ -15,6 +15,7 @@ check() { # check REPOSITORY TAG
 }
 while read -r name; do check "ns-consult/flyerbase/$name" "$version"; done < <(jq -r '.[].name' <<< "$list")
 check ns-consult/charts/flyerbase-env "${version#v}"
+check ns-consult/charts/flyerbase-identity "${version#v}"
 if [ "${#private[@]}" -gt 0 ]; then
   echo "Not public yet. Set each to public under https://github.com/orgs/ns-consult/packages, and run this job again:"
   printf '  %s\n' "${private[@]}"

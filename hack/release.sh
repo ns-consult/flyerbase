@@ -29,17 +29,19 @@ out=$(cd "$out" && pwd)
 src=$(mktemp -d)
 trap 'rm -rf "$src"' EXIT
 git -C "$ROOT" archive HEAD | tar -x -C "$src"
-chart=$src/deploy/charts/flyerbase-env
+charts=("$src/deploy/charts/flyerbase-env" "$src/deploy/charts/flyerbase-identity")
 
 # replace sets the one line of a file that matches.
 replace() {
   [ "$(grep -cE "$2" "$1")" = 1 ] || { echo "$1 should have one line like $2" >&2; exit 1; }
   sed -i -E "s|$2|$3|" "$1"
 }
-replace "$chart/values.yaml" '^  repository: us-east1-docker\.pkg\.dev/.*$' "  repository: $IMAGES"
-replace "$chart/values.yaml" '^  tag: main$' "  tag: $version"
-replace "$chart/Chart.yaml" '^version: .*$' "version: ${version#v}"
-replace "$chart/Chart.yaml" '^appVersion: .*$' "appVersion: \"$version\""
+for chart in "${charts[@]}"; do
+  replace "$chart/values.yaml" '^  repository: us-east1-docker\.pkg\.dev/.*$' "  repository: $IMAGES"
+  replace "$chart/values.yaml" '^  tag: main$' "  tag: $version"
+  replace "$chart/Chart.yaml" '^version: .*$' "version: ${version#v}"
+  replace "$chart/Chart.yaml" '^appVersion: .*$' "appVersion: \"$version\""
+done
 
 # build OS ARCH DIRECTORY PROGRAM...
 build() {
@@ -49,7 +51,8 @@ build() {
 }
 
 files() {
-  helm package "$chart" -d "$out" >/dev/null
+  local chart
+  for chart in "${charts[@]}"; do helm package "$chart" -d "$out" >/dev/null; done
   # The controllers of a cluster, with this release's images.
   local c
   for c in environments functions; do
@@ -75,7 +78,7 @@ images() {
   # A service that the chart runs and that has no image here would only be
   # noticed by whoever turns it on.
   local used s
-  used=$(grep -rhoE '"name" "flyerbase-[a-z-]+"' "$chart/templates" | grep -oE 'flyerbase-[a-z-]+' | sort -u)
+  used=$(grep -rhoE '"name" "flyerbase-[a-z-]+"' "${charts[@]/%//templates}" | grep -oE 'flyerbase-[a-z-]+' | sort -u)
   for s in $used; do
     # The last two run in the checker's image. The sandbox runtime has no
     # directory of its name in cmd, and is built below.

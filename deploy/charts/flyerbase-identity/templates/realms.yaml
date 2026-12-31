@@ -1,0 +1,82 @@
+{{- range $name, $r := .Values.realms }}
+{{- $file := fromJson (required (printf "realms.%s.file is required" $name) $r.file) }}
+{{- if ne (toString $file.realm) $name }}
+{{- fail (printf "realms.%s.file has the realm %v" $name $file.realm) }}
+{{- end }}
+{{- $ctx := dict "root" $ "name" "keycloak-realm" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm-{{ $name | lower }}
+  labels:
+    {{- include "id.labels" $ctx | nindent 4 }}
+data:
+  realm.json: |
+    {{- $r.file | nindent 4 }}
+---
+# After each install and upgrade: changes in the realm what the file has otherwise. It asks
+# again until Keycloak runs. If it fails, so does the helm command, and its log has the reason.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: keycloak-realm-{{ $name | lower }}
+  labels:
+    {{- include "id.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 8
+  activeDeadlineSeconds: 1200
+  template:
+    metadata:
+      labels:
+        {{- include "id.labels" $ctx | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: apply
+          image: {{ with index $.Values.images.digests "flyerbase-auth" }}{{ $.Values.images.repository }}/flyerbase-auth@{{ . }}{{ else }}{{ $.Values.images.repository }}/flyerbase-auth:{{ $.Values.images.tag }}{{ end }}
+          imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          args:
+            - realm
+            - apply
+            - /realm/realm.json
+            - -keycloak=http://keycloak:8080
+            - -admin=$(ADMIN_NAME)
+            - -admin-password-file=/admin/password
+            - -wait=2m
+          env:
+            - name: ADMIN_NAME
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.admin.secret }}, key: username}
+          {{- with $r.secrets }}
+          envFrom:
+            {{- range . }}
+            - secretRef: {name: {{ . }}}
+            {{- end }}
+          {{- end }}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            {{- include "id.containerSecurity" $ | nindent 12 }}
+          volumeMounts:
+            - {name: realm, mountPath: /realm, readOnly: true}
+            - {name: admin, mountPath: /admin, readOnly: true}
+      volumes:
+        - name: realm
+          configMap: {name: keycloak-realm-{{ $name | lower }}}
+        - name: admin
+          secret:
+            secretName: {{ $.Values.admin.secret }}
+            defaultMode: 0440
+            items: [{key: password, path: password}]
+{{- end }}

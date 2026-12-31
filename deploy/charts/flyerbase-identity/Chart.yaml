@@ -1,0 +1,12 @@
+apiVersion: v2
+name: flyerbase-identity
+description: >-
+  The identity provider of one or more Flyerbase project environments: Keycloak with its
+  database and the backup of that, and a realm for each environment, kept as a file says.
+  Install it once, into the namespace identity.
+type: application
+version: 0.1.0
+appVersion: "main"
+home: https://flyer-base.com
+sources:
+  - https://github.com/ns-consult/flyerbase

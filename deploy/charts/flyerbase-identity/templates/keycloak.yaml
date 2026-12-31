@@ -1,0 +1,172 @@
+{{- $url := urlParse (required "url is required, such as https://id.example.com" .Values.url) }}
+{{- if or (not $url.host) (not (has $url.scheme (list "http" "https"))) (not (has $url.path (list "" "/"))) }}
+{{- fail "url has to be https://HOST, without a path" }}
+{{- end }}
+{{- $ctx := dict "root" . "name" "keycloak" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  labels:
+    {{- include "id.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "id.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels:
+    {{- include "id.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  strategy:
+    type: {{ .Values.strategy }}
+    {{- if eq .Values.strategy "RollingUpdate" }}
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+    {{- end }}
+  selector:
+    matchLabels:
+      {{- include "id.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "id.labels" $ctx | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9000"
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: {type: RuntimeDefault}
+      {{- if .Values.zones.spread }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              {{- include "id.selector" $ctx | nindent 14 }}
+          matchLabelKeys: [pod-template-hash]
+      {{- end }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "id.selector" $ctx | nindent 20 }}
+      containers:
+        - name: keycloak
+          image: {{ .Values.image }}
+          args: [start]
+          env:
+            - {name: KC_HOSTNAME, value: {{ .Values.url | trimSuffix "/" | quote }}}
+            - {name: KC_PROXY_HEADERS, value: xforwarded}
+            - {name: KC_HTTP_ENABLED, value: "true"}
+            - {name: KC_HEALTH_ENABLED, value: "true"}
+            - {name: KC_METRICS_ENABLED, value: "true"}
+            - {name: KC_DB, value: postgres}
+            # The driver reads the CA for each new connection, so CloudNativePG can replace
+            # it while this runs.
+            {{- if .Values.database.create }}
+            - name: KC_DB_URL
+              value: jdbc:postgresql://keycloak-db-rw:5432/keycloak?sslmode=verify-full&sslrootcert=/etc/keycloak-db-ca/ca.crt
+            {{- else }}
+            - name: KC_DB_URL
+              value: {{ required "database.external.url is needed without database.create" .Values.database.external.url | quote }}
+            {{- end }}
+            - name: KC_DB_USERNAME
+              valueFrom:
+                secretKeyRef: {name: {{ include "id.dbSecret" . }}, key: username}
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ include "id.dbSecret" . }}, key: password}
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.admin.secret }}, key: username}
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.admin.secret }}, key: password}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: management, containerPort: 9000}
+            # The pods find each other through the database and talk here. A NetworkPolicy
+            # of yours has to allow that.
+            - {name: cluster, containerPort: 7800}
+          startupProbe:
+            httpGet: {path: /health/started, port: management}
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /health/ready, port: management}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health/live, port: management}
+            periodSeconds: 10
+            failureThreshold: 6
+          lifecycle:
+            # So that no more requests are sent here when it stops.
+            preStop: {sleep: {seconds: 10}}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          {{- if include "id.dbCA" . }}
+          volumeMounts:
+            - {name: db-ca, mountPath: /etc/keycloak-db-ca, readOnly: true}
+          {{- end }}
+      {{- if include "id.dbCA" . }}
+      volumes:
+        - name: db-ca
+          secret:
+            secretName: {{ include "id.dbCA" . }}
+            # Without the CA's key, which the operator keeps in the same Secret.
+            items: [{key: ca.crt, path: ca.crt}]
+      {{- end }}
+{{- if gt (int .Values.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: keycloak
+  labels:
+    {{- include "id.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "id.selector" $ctx | nindent 6 }}
+{{- end }}
+{{- with .Values.route.parentRefs }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: keycloak
+  labels:
+    {{- include "id.labels" $ctx | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml . | nindent 4 }}
+  hostnames: [{{ (urlParse $.Values.url).hostname | quote }}]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /realms/}
+        - path: {type: PathPrefix, value: /resources/}
+      backendRefs:
+        - {name: keycloak, port: 8080}
+{{- end }}

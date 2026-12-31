@@ -112,6 +112,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   as a file says ([docs/auth-api.md](docs/auth-api.md#a-provider-for-each-customer)).
 - `flyerbase realm apply` makes a Keycloak realm, also one that is in use, have what a file
   says ([docs/auth-api.md](docs/auth-api.md#a-realm-as-code)).
+- A chart for the identity provider, `flyerbase-identity`: two Keycloaks or more that take
+  over each other's sign-ins, a realm for each environment from a file, and the database
+  with its backup ([docs/identity-provider.md](docs/identity-provider.md)).
 - `cloudIdentity` of a `Function`: the cloud's credentials for its own service account,
   where the operator allows it ([docs/functions.md](docs/functions.md#a-cloud-identity)).
 - Alerts for a commit log without a leader, reads that fall behind, Postgres, services that
@@ -144,6 +147,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 
 ### Fixed
 
+- The Auth API asks an identity provider for its keys again after 10 minutes. It kept a key
+  that the provider had withdrawn until it saw a new one or restarted.
 - Listing the collections below a document (`GET /v1/collections`, `listCollections` of
   Firestore's server SDKs) took longer the more documents the database had. It takes a
   few milliseconds now, however many there are.
