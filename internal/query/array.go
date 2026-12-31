@@ -36,7 +36,7 @@ func ArrayTable(table string, ix Index) string { return table + "_" + ix.Name() 
 
 func arrayFunction(table string, ix Index) string { return table + "_" + ix.Name() + "_f" }
 
-// ArrayIndex is what makes and drops an index with an array.
+// ArrayIndex is what makes and drops an index with an array or a vector.
 type ArrayIndex struct {
 	// Create makes the empty table and the trigger. From then on every write keeps it.
 	Create string
@@ -48,13 +48,14 @@ type ArrayIndex struct {
 	Drop string
 }
 
-// ArrayIndexDDL returns the statements for ix, which has an array, on a generation's table.
-func ArrayIndexDDL(table string, ix Index) (ArrayIndex, error) {
+// ArrayIndexDDL returns the statements for ix, which has an array or a vector, on a
+// generation's table. For a vector, vectorType is the name of pgvector's type.
+func ArrayIndexDDL(table string, ix Index, vectorType string) (ArrayIndex, error) {
 	lit := groupLiteral(ix.Group)
-	if lit == "" || ix.Contains == "" || len(ix.Fields) == 0 {
+	if lit == "" || !ix.HasTable() || len(ix.Fields) == 0 && ix.Vector == "" {
 		return ArrayIndex{}, fmt.Errorf("%w: index %s", ErrInvalid, ix)
 	}
-	segs, err := FieldPath(ix.Contains)
+	segs, err := FieldPath(ix.Contains + ix.Vector) // it has one of them
 	if err != nil {
 		return ArrayIndex{}, err
 	}
@@ -102,17 +103,40 @@ func ArrayIndexDDL(table string, ix Index) (ArrayIndex, error) {
 			*r.to = append(*r.to, r.row+".data #> "+pathLiteral(s), r.row+".types ->> "+textLiteral(typeKey(f.Field)))
 		}
 	}
-	entry = append(entry, arrayPlace+dir)
 	t, fn := ArrayTable(table, ix), arrayFunction(table, ix)
+	elems := fmt.Sprintf("jsonb_array_elements(CASE WHEN jsonb_typeof(%[1]s) = 'array' THEN %[1]s ELSE '[]' END) e", arr)
+	more := ""
+	if ix.Vector == "" {
+		entry = append(entry, arrayPlace+dir)
+	} else {
+		v := vectorTable(ix, arr, vectorType)
+		cols, names = append(cols, v.column), append(names, vectorCopy)
+		vals[1] = "0"
+		vals = append(vals, v.value)
+		where, entry = append(where, v.where), entry[1:]
+		elems = "(SELECT) e"
+		more = fmt.Sprintf(`ALTER TABLE %[1]s ALTER COLUMN %[2]s SET STORAGE MAIN;
+			CREATE INDEX %[1]s_odd ON %[1]s (%[3]s) WHERE %[2]s IS NULL;`, t, vectorCopy, arrayColl)
+	}
+	distinct := "DISTINCT "
+	if ix.Vector != "" { // one row for each document
+		distinct = ""
+	}
 	rows := func(from string) string {
-		return fmt.Sprintf(`SELECT DISTINCT %s
-			FROM %s, jsonb_array_elements(CASE WHEN jsonb_typeof(%s) = 'array' THEN %[3]s ELSE '[]' END) e
-			WHERE %s`, strings.Join(vals, ", "), from, arr, strings.Join(where, " AND "))
+		return fmt.Sprintf(`SELECT `+distinct+`%s
+			FROM %s, %s
+			WHERE %s`, strings.Join(vals, ", "), from, elems, strings.Join(where, " AND "))
 	}
 	var set, was, now []string
 	for _, n := range names[2:] {
 		set = append(set, n+" = excluded."+n)
-		was, now = append(was, "t."+n), append(now, "excluded."+n)
+		if n != vectorCopy { // pgvector's operators aren't on the search path
+			was, now = append(was, "t."+n), append(now, "excluded."+n)
+		}
+	}
+	differ := fmt.Sprintf("(%s) IS DISTINCT FROM (%s)", strings.Join(was, ", "), strings.Join(now, ", "))
+	if ix.Vector != "" { // the trigger has seen that something is new
+		differ = "true"
 	}
 	list := strings.Join(names, ", ")
 	// A session keeps the function's plans. One made while the table was empty would read
@@ -134,17 +158,18 @@ func ArrayIndexDDL(table string, ix Index) (ArrayIndex, error) {
 				WITH n (%[8]s) AS MATERIALIZED (%[9]s),
 				gone AS (DELETE FROM %[1]s WHERE %[3]s = NEW.path AND %[4]s NOT IN (SELECT %[4]s FROM n))
 				INSERT INTO %[1]s AS t (%[8]s) SELECT %[8]s FROM n
-				ON CONFLICT (%[3]s, %[4]s) DO UPDATE SET %[10]s WHERE (%[11]s) IS DISTINCT FROM (%[12]s);
+				ON CONFLICT (%[3]s, %[4]s) DO UPDATE SET %[10]s WHERE %[11]s;
 				RETURN NULL;
 			END $fb$;
-			CREATE TRIGGER %[5]s AFTER INSERT OR UPDATE ON %[13]s
-				FOR EACH ROW WHEN (NEW.%[14]s = %[15]s) EXECUTE FUNCTION %[5]s();
-			CREATE TRIGGER %[5]sd AFTER DELETE ON %[13]s
-				FOR EACH ROW WHEN (OLD.%[14]s = %[15]s) EXECUTE FUNCTION %[5]s();`,
+			CREATE TRIGGER %[5]s AFTER INSERT OR UPDATE ON %[12]s
+				FOR EACH ROW WHEN (NEW.%[13]s = %[14]s) EXECUTE FUNCTION %[5]s();
+			CREATE TRIGGER %[5]sd AFTER DELETE ON %[12]s
+				FOR EACH ROW WHEN (OLD.%[13]s = %[14]s) EXECUTE FUNCTION %[5]s();
+			%[15]s`,
 			t, strings.Join(cols, ", "), arrayPath, arrayHash, fn,
 			strings.Join(older, ", "), strings.Join(newer, ", "), list,
 			rows("(SELECT NEW.path, NEW.collection, NEW.data, NEW.types, NEW.deleted) d (path, collection, data, types, deleted)"),
-			strings.Join(set, ", "), strings.Join(was, ", "), strings.Join(now, ", "), table, GroupColumn, lit),
+			strings.Join(set, ", "), differ, table, GroupColumn, lit, more),
 		Fill: fmt.Sprintf(`INSERT INTO %s (%s) %s AND path = ANY($1) ON CONFLICT DO NOTHING`, t, list, rows(table+" d")),
 		Index: fmt.Sprintf(`CREATE INDEX CONCURRENTLY %s_%s ON %s (%s) INCLUDE (%s)`,
 			table, ix.Name(), t, strings.Join(entry, ", "), arrayPath),

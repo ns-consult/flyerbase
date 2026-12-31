@@ -117,6 +117,9 @@ postgres:
   # "standard" images have and its "minimal" ones do not, for example
   # ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm.
   imageName: ""
+  # Have pgvector in a new database, for the vector indexes of the index file
+  # (docs/data-api.md, "Nearest vectors"). vectors.enabled has it too.
+  pgvector: false
   # Base backups and WAL to a bucket through the Barman Cloud plugin
   # (docs/erasure.md, "Postgres backups"). The plugin must be installed
   # next to the CloudNativePG operator.

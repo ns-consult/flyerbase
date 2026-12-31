@@ -506,6 +506,8 @@ for want in '-vectors=/etc/flyerbase/vectors/vectors.json' 'CREATE EXTENSION IF 
   'imageName: ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm' '"collection":"events"'; do
   grep -qF -- "$want" <<<"$VOUT" || { echo "vectors render lacks $want" >&2; exit 1; }
 done
+grep -qF 'CREATE EXTENSION IF NOT EXISTS vector' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set postgres.pgvector=true)" ||
+  { echo "postgres.pgvector doesn't install pgvector" >&2; exit 1; }
 # The indexer runs in one pod; every Data API replica serves search from the
 # same specs, as the same workload.
 INDEXER=$(awk '/^# Source: .*templates\/vectors.yaml/{p=1} /^# Source: /&&!/vectors.yaml/{p=0} p' <<<"$VOUT")

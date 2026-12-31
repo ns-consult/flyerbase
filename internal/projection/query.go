@@ -51,6 +51,13 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 		} else if ok {
 			c = ac
 		}
+		if near, err := s.nearCandidates(ctx, tx, q, q.Limit, extra); err != nil {
+			return err
+		} else if near != nil {
+			if c, err = query.Compile(q, "documents", both(extra, near)); err != nil {
+				return err
+			}
+		}
 		rows, err := tx.Query(ctx, c.SQL, c.Args...)
 		if err != nil {
 			return err
@@ -123,6 +130,11 @@ func (s *Store) Aggregate(ctx context.Context, q query.Query, aggs []query.Aggre
 		var err error
 		if res.ReadAt, res.Shards, err = s.readAt(ctx, tx); err != nil {
 			return err
+		}
+		if q.Nearest != nil {
+			if c, err = s.nearAggregate(ctx, tx, q, aggs, extra, c); err != nil {
+				return err
+			}
 		}
 		dest := make([]any, len(aggs))
 		counts := make([]int64, len(aggs))

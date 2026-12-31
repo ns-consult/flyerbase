@@ -283,8 +283,8 @@ needs. `queries.json` has them as this API takes them, and values can be left ou
 [{"collection": "tasks", "where": [{"field": "team", "op": "=="}], "orderBy": [{"field": "due"}]}]
 ```
 
-A whole index with a `vectorConfig` entry is accepted and skipped: [nearest
-vectors](#nearest-vectors) are found without one. `-allow-unindexed` turns the check off
+An index with a `vectorConfig` entry makes queries for the [nearest
+vectors](#nearest-vectors) fast. `-allow-unindexed` turns the check off
 for local development.
 
 **Lists by a value in an array**, such as the documents of one scope, newest first, need
@@ -368,7 +368,7 @@ Postgres.
   is read. To drop them all, leave a file with `{"indexes": []}`: without `-indexes`
   nothing is dropped.
 - **Metric**: `flyerbase_projection_index` is 1 for each declared index of the live
-  generation, with the labels `index` and `state` (`ready`, `building`, `failed`, or
+  generation, with the labels `index` and `state` (`ready`, `building`, `failed`, `skipped`, or
   `removed` for one that is about to be dropped).
 - `flyerbase projection switch` and `rebuild` wait for the indexes of the new generation
   before reads go to it, unless you give `-force`.
@@ -443,11 +443,41 @@ you give, as Firestore's `findNearest`:
   and that the caller may list.
 - An aggregation takes `nearest` too. A realtime listener doesn't, as in Firestore.
 
-The result is exact, and needs no index and no extension of Postgres: the distance is
-computed for every document that the filters match. The 10 nearest of 1,000 documents with
-768 numbers each took 0.7 s, and of 10,000 took 3.8 s (`BenchmarkNearest`, Postgres 16, 4
-cores). So have a filter that leaves few documents, such as one on a team or a user. For
-search by meaning over a large collection, [search](#search) has an index.
+The result is exact. Without an index, every document that the filters match is read and
+measured, so declare one for more than a few hundred documents, as in Firestore:
+
+```json
+{"collectionGroup": "notes", "queryScope": "COLLECTION", "fields": [
+  {"fieldPath": "team", "order": "ASCENDING"},
+  {"fieldPath": "embedding", "vectorConfig": {"dimension": 768, "flat": {}}}
+]}
+```
+
+The 10 nearest of documents with 768 numbers each (`BenchmarkNearest`, Postgres 16, 4 cores):
+
+| Documents | No index | Index on the vector | Index on the vector and the filter's field |
+| --- | --- | --- | --- |
+| 10,000 | 3.8 s | 31 ms | |
+| 10,000, a filter leaves a tenth | 0.7 s | 45 ms | 27 ms |
+| 100,000 | | 71 ms | |
+| 100,000, a filter leaves a tenth | | 89 ms | 42 ms |
+
+- **The index is flat, as Firestore's:** a query measures every vector, but in a table of
+  their own that a trigger keeps up to date. So the answer is the same as without the index,
+  and the time grows with the number of vectors.
+- **Fields before the vector** are for equality filters. A query uses the index if it has a
+  filter on each of them. Where a filter on another field leaves few of the nearest 2,000
+  vectors, it goes without the index.
+- **It needs [pgvector](https://github.com/pgvector/pgvector)** in Postgres. For a new
+  database of the chart set `postgres.pgvector`, with an image that has it
+  (`postgres.imageName`). For one that is there, run `CREATE EXTENSION vector` as a superuser.
+  Without it `flyerbase indexes list` shows the index as `skipped`, and queries go on
+  without one. Flyerbase looks again within the hour.
+- One index serves the collections of a name and the group of all of them, whatever its
+  `queryScope` is. For a vector of 768 numbers it takes
+  about 4 KB, and half a millisecond when the vector is written.
+
+For search by the meaning of a text, [search](#search) makes the vectors for you.
 
 ### Aggregations
 

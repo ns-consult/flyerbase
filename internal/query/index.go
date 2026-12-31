@@ -29,7 +29,15 @@ type Index struct {
 	// Contains, if set, is an array field whose elements lead the index, for
 	// array-contains (array.go).
 	Contains string `json:",omitempty"`
+	// Vector, if set, is a field with vectors of Dimension numbers, for nearest queries
+	// (vector.go). Fields are then ones that such a query filters by equality.
+	Vector    string `json:",omitempty"`
+	Dimension int    `json:",omitempty"`
 }
+
+// HasTable reports whether the index is a table beside the generation's: one with an
+// array or a vector.
+func (ix Index) HasTable() bool { return ix.Contains != "" || ix.Vector != "" }
 
 // Query scopes in firestore.indexes.json.
 const (
@@ -68,8 +76,9 @@ type IndexFile struct {
 // IndexConfig is what an index file says.
 type IndexConfig struct {
 	Indexes []Index
-	// Arrays are the file's indexes that have an array field beside ordered ones. The
-	// ordered fields of each are in Indexes too, for queries without array-contains.
+	// Arrays are the file's indexes that have an array field beside ordered ones, and
+	// those with a vector. The ordered fields beside an array are in Indexes too, for
+	// queries without array-contains.
 	Arrays []Index
 	// Warnings name what the file has that has no effect here.
 	Warnings []string
@@ -80,7 +89,7 @@ type IndexConfig struct {
 	overrides map[[2]string]keptScopes
 }
 
-// All are the ordered indexes and those with an array.
+// All are the ordered indexes and those with an array or a vector.
 func (c IndexConfig) All() []Index { return slices.Concat(c.Indexes, c.Arrays) }
 
 type keptScopes struct{ collection, group bool }
@@ -104,9 +113,8 @@ func (c IndexConfig) Exempt(ix Index) bool {
 }
 
 // ParseIndexes reads the ordered indexes of a firestore.indexes.json document. Fields
-// with an arrayConfig are left out: see IndexConfig.Arrays. An
-// index with a vectorConfig is skipped whole: only findNearest reads it, and
-// no query here does.
+// with an arrayConfig are left out, and indexes with a vectorConfig whole: see
+// IndexConfig.Arrays.
 func ParseIndexes(r io.Reader) ([]Index, error) {
 	c, err := ParseIndexConfig(r)
 	return c.Indexes, err
@@ -124,11 +132,11 @@ func ParseIndexConfig(r io.Reader) (IndexConfig, error) {
 	if err != nil {
 		return IndexConfig{}, fmt.Errorf("%w: index file: %w", ErrInvalid, err)
 	}
-	ixs, arrays, err := f.indexes()
+	ixs, arrays, warnings, err := f.indexes()
 	if err != nil {
 		return IndexConfig{}, err
 	}
-	c := IndexConfig{Indexes: ixs, Arrays: arrays, Revision: hex.EncodeToString(sum.Sum(nil))}
+	c := IndexConfig{Indexes: ixs, Arrays: arrays, Warnings: warnings, Revision: hex.EncodeToString(sum.Sum(nil))}
 	c.readOverrides(f)
 	return c, nil
 }
@@ -157,7 +165,7 @@ func (c *IndexConfig) readOverrides(f IndexFile) {
 		var kept keptScopes
 		for _, ix := range o.Indexes {
 			if len(ix.VectorConfig) > 0 && string(ix.VectorConfig) != "null" {
-				warn("a vector index has no effect: the nearest vectors are found without one")
+				warn("a vector index has no effect here: declare it under indexes")
 				continue
 			}
 			if ix.ArrayConfig != "" { // every generation's GIN index has all arrays
@@ -183,10 +191,10 @@ func (c *IndexConfig) readOverrides(f IndexFile) {
 	}
 }
 
-func (f IndexFile) indexes() (ordered, arrays []Index, err error) {
+func (f IndexFile) indexes() (ordered, arrays []Index, warnings []string, err error) {
 	for _, d := range f.Indexes {
 		if !segment.MatchString(d.CollectionGroup) {
-			return nil, nil, fmt.Errorf("%w: collection group %q", ErrInvalid, d.CollectionGroup)
+			return nil, nil, nil, fmt.Errorf("%w: collection group %q", ErrInvalid, d.CollectionGroup)
 		}
 		ix := Index{Group: d.CollectionGroup}
 		switch d.QueryScope {
@@ -194,13 +202,16 @@ func (f IndexFile) indexes() (ordered, arrays []Index, err error) {
 		case ScopeCollectionGroup:
 			ix.GroupScope = true
 		default:
-			return nil, nil, fmt.Errorf("%w: queryScope %q", ErrInvalid, d.QueryScope)
+			return nil, nil, nil, fmt.Errorf("%w: queryScope %q", ErrInvalid, d.QueryScope)
 		}
-		vector := false
+		vectors := 0
 		var contains []string
 		for _, fl := range d.Fields {
 			if len(fl.VectorConfig) > 0 && string(fl.VectorConfig) != "null" {
-				vector = true
+				vectors++
+				if err := ix.readVector(fl.FieldPath, fl.VectorConfig); err != nil {
+					warnings = append(warnings, fmt.Sprintf("a vector index of %s: %v", d.CollectionGroup, err))
+				}
 				continue
 			}
 			field, err := canonicalField(fl.FieldPath)
@@ -211,7 +222,7 @@ func (f IndexFile) indexes() (ordered, arrays []Index, err error) {
 				continue
 			}
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			o := Order{Field: field, Direction: "asc"}
 			switch fl.Order {
@@ -219,15 +230,20 @@ func (f IndexFile) indexes() (ordered, arrays []Index, err error) {
 			case "DESCENDING":
 				o.Direction = "desc"
 			default:
-				return nil, nil, fmt.Errorf("%w: order %q", ErrInvalid, fl.Order)
+				return nil, nil, nil, fmt.Errorf("%w: order %q", ErrInvalid, fl.Order)
 			}
 			ix.Fields = append(ix.Fields, o)
 		}
-		if vector {
+		if vectors > 0 {
+			// One table serves a collection and the group of all with its name.
+			ix.GroupScope = false
+			if vectors == 1 && ix.Vector != "" && len(contains) == 0 && !slices.ContainsFunc(arrays, func(have Index) bool { return have.Name() == ix.Name() }) {
+				arrays = append(arrays, ix)
+			}
 			continue
 		}
 		if len(ix.Fields) == 0 {
-			return nil, nil, fmt.Errorf("%w: index on %s has no ordered fields", ErrInvalid, d.CollectionGroup)
+			return nil, nil, nil, fmt.Errorf("%w: index on %s has no ordered fields", ErrInvalid, d.CollectionGroup)
 		}
 		ordered = append(ordered, ix)
 		if len(contains) == 1 { // as many as Firestore takes
@@ -235,7 +251,7 @@ func (f IndexFile) indexes() (ordered, arrays []Index, err error) {
 			arrays = append(arrays, ix)
 		}
 	}
-	return ordered, arrays, nil
+	return ordered, arrays, warnings, nil
 }
 
 // String renders the index the way the Firebase console lists them, with
@@ -251,6 +267,9 @@ func (ix Index) String() string {
 			d = "DESCENDING"
 		}
 		parts = append(parts, f.Field+" "+d)
+	}
+	if ix.Vector != "" {
+		parts = append(parts, fmt.Sprintf("%s VECTOR<%d>", ix.Vector, ix.Dimension))
 	}
 	s := ix.Group + " (" + strings.Join(parts, ", ") + ")"
 	if ix.GroupScope {
@@ -280,7 +299,7 @@ const groupIndexPrefix = "ixu_"
 
 // Name is a stable SQL identifier suffix for the index.
 func (ix Index) Name() string {
-	if ix.Contains != "" {
+	if ix.HasTable() {
 		return arrayIndexPrefix + ix.hash()
 	}
 	if ix.GroupScope {
@@ -293,7 +312,7 @@ func (ix Index) Name() string {
 // paths as they are, or "" if no query has stopped using it. EnsureIndexes
 // drops that index once the new one is built.
 func (ix Index) LegacyName() string {
-	if ix.GroupScope && ix.Contains == "" {
+	if ix.GroupScope && !ix.HasTable() {
 		return IndexPrefix + ix.hash()
 	}
 	return ""
@@ -389,7 +408,7 @@ func SingleFieldIndexes(q Query) []Index {
 func (ix Index) partOf(need Need) ([]string, bool) {
 	orders := need.Fields[need.EqCount:]
 	n := len(ix.Fields) - len(orders)
-	if n < 0 || ix.Contains != "" || ix.Group != need.Group || ix.GroupScope != need.GroupScope {
+	if n < 0 || ix.HasTable() || ix.Group != need.Group || ix.GroupScope != need.GroupScope {
 		return nil, false
 	}
 	var eq []string
@@ -460,8 +479,8 @@ var ErrNeedsIndex = fmt.Errorf("%w: missing index", ErrInvalid)
 // A collection scope index leads with the collection; a collection group
 // index does not, so it reads the whole group in order.
 func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
-	if ix.Contains != "" {
-		return "", fmt.Errorf("%w: %s has an array", ErrInvalid, ix)
+	if ix.HasTable() {
+		return "", fmt.Errorf("%w: %s has an array or a vector", ErrInvalid, ix)
 	}
 	var cols []string
 	if !ix.GroupScope {
@@ -521,6 +540,12 @@ func CheckEntries(ixs []Index, docPath string, data map[string]any) error {
 				continue
 			}
 			size += 8 + 4 + len(docPath) // the element, and the path beside the entry's keys
+		}
+		if ix.Vector != "" {
+			if v, _ := Lookup(data, ix.Vector); v == nil {
+				continue
+			}
+			size += len(docPath) // beside the entry's keys
 		}
 		if ix.GroupScope {
 			size += len(pathKey(docPath)) - len(docPath)

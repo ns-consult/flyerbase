@@ -212,7 +212,7 @@ func TestArrayIndexesAnswerAlike(t *testing.T) {
 			return s
 		}
 		kept := sum()
-		ddl, err := query.ArrayIndexDDL(Table(1), ix)
+		ddl, err := query.ArrayIndexDDL(Table(1), ix, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -363,7 +363,7 @@ func TestArrayIndexIsDropped(t *testing.T) {
 			t.Errorf("%d tables, functions and triggers, want %d", n, want)
 		}
 	}
-	ddl, err := query.ArrayIndexDDL(Table(1), conf.Arrays[0])
+	ddl, err := query.ArrayIndexDDL(Table(1), conf.Arrays[0], "")
 	if err != nil {
 		t.Fatal(err)
 	}
