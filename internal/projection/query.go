@@ -62,6 +62,9 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 			for i := range vals {
 				dest = append(dest, &vals[i])
 			}
+			if c.Distance {
+				dest = append(dest, &d.Distance)
+			}
 			if err := rows.Scan(dest...); err != nil {
 				return err
 			}
@@ -81,7 +84,7 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if len(res.Docs) == q.Limit {
+		if len(res.Docs) == q.Limit && !c.Distance {
 			res.Next = last.Encode()
 		}
 		return nil

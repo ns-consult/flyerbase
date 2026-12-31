@@ -41,6 +41,17 @@ function isReference(v: object): v is { path: string } {
   return typeof o.path === "string" && o.firestore !== undefined && typeof o.collection === "function";
 }
 
+function isVector(v: object): v is { toArray(): number[] } {
+  const o = v as { toArray?: unknown; isEqual?: unknown };
+  return typeof o.toArray === "function" && typeof o.isEqual === "function";
+}
+
+/** The numbers of a vector as Firestore and Flyerbase store one, or undefined for anything else. */
+export function vectorValues(v: unknown): unknown[] | undefined {
+  const o = v as { __type__?: unknown; value?: unknown } | null | undefined;
+  return typeof o === "object" && o?.__type__ === "__vector__" && Array.isArray(o.value) ? o.value : undefined;
+}
+
 /**
  * toFlyerbase turns a Firestore value into the web SDK's value types, which
  * it writes with the Data API's type map (ADR-0016), so they keep their
@@ -50,6 +61,7 @@ function isReference(v: object): v is { path: string } {
  *   GeoPoint           GeoPoint
  *   DocumentReference  RefPath, a reference by path, e.g. "users/u1"
  *   Bytes (Buffer)     Bytes
+ *   VectorValue        a map {__type__: "__vector__", value: [...]}, as Firestore stores it
  *   NaN, Infinity      null (JSON has no such numbers)
  *
  * Maps and arrays are converted all the way down.
@@ -65,6 +77,7 @@ export function toFlyerbase(v: unknown): unknown {
   if (isTimestamp(v)) return new Timestamp(v.seconds, Math.floor(v.nanoseconds / 1000) * 1000);
   if (isGeoPoint(v)) return new GeoPoint(v.latitude, v.longitude);
   if (isReference(v)) return new RefPath(v.path);
+  if (isVector(v)) return { __type__: "__vector__", value: v.toArray().map(toFlyerbase) };
   const out: Data = {};
   for (const [k, x] of Object.entries(v)) out[k] = toFlyerbase(x);
   return out;

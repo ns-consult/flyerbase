@@ -284,7 +284,7 @@ needs. `queries.json` has them as this API takes them, and values can be left ou
 ```
 
 `arrayConfig` entries are accepted and skipped, and so is a whole index with a
-`vectorConfig` entry, as there is no `findNearest`. `-allow-unindexed` turns the check off
+`vectorConfig` entry: [nearest vectors](#nearest-vectors) are found without one. `-allow-unindexed` turns the check off
 for local development.
 
 **Changing the file** needs no restart. The Data API reads it again within seconds, or
@@ -371,6 +371,34 @@ ones, without asking for either. Firestore rejects such a query instead.
   `TrustQueryFilters` to skip this check.
 - A rules service without the plan endpoint gets Firestore's behaviour: a query
   that could return a document the caller may not list is rejected with 403.
+
+### Nearest vectors
+
+A query with `nearest` returns the documents whose stored vector is closest to the one that
+you give, as Firestore's `findNearest`:
+
+```json
+{"collection": "notes", "limit": 10, "where": [{"field": "team", "op": "==", "value": "t1"}],
+ "nearest": {"field": "embedding", "vector": [0.12, -0.4, 0.9], "measure": "cosine", "threshold": 0.3}}
+```
+
+- **A stored vector** is `{"__type__": "__vector__", "value": [0.1, -0.5, 0.8]}`, which is
+  what the Firestore SDKs' vector type writes. Documents without one of the same length in
+  the field are left out. A vector has up to 2,048 numbers.
+- **`measure`** is `euclidean`, `cosine` or `dot_product`. Each document of the result has
+  its `distance`. By `dot_product` the largest is the nearest. One without a distance, as the
+  cosine of a vector of zeros, comes last and has `"NaN"`.
+- **`threshold`** leaves out what is further away, and `limit` is up to 1,000. `orderBy`
+  breaks ties. There are no cursors and no next page.
+- **Filters and rules come first**: the result has the nearest of the documents that match
+  and that the caller may list.
+- An aggregation takes `nearest` too. A realtime listener doesn't, as in Firestore.
+
+The result is exact, and needs no index and no extension of Postgres: the distance is
+computed for every document that the filters match. The 10 nearest of 1,000 documents with
+768 numbers each took 0.7 s, and of 10,000 took 3.8 s (`BenchmarkNearest`, Postgres 16, 4
+cores). So have a filter that leaves few documents, such as one on a team or a user. For
+search by meaning over a large collection, [search](#search) has an index.
 
 ### Aggregations
 

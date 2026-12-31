@@ -1115,6 +1115,13 @@
           },
           "types": {
             "$ref": "#/components/schemas/TypeMap"
+          },
+          "distance": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Only in the result of a query with nearest: the distance, or \"NaN\" where there is none, as the cosine distance of a vector of zeros."
           }
         }
       },
@@ -1322,6 +1329,9 @@
               }
             },
             "description": "The query that this one reads a page of. The rules see its limit and offset instead of the page's. The page's limit can't be more than the two together."
+          },
+          "nearest": {
+            "$ref": "#/components/schemas/Nearest"
           }
         },
         "oneOf": [
@@ -1475,6 +1485,9 @@
             "items": {
               "$ref": "#/components/schemas/Aggregation"
             }
+          },
+          "nearest": {
+            "$ref": "#/components/schemas/Nearest"
           }
         },
         "oneOf": [
@@ -2067,6 +2080,46 @@
               }
             },
             "description": "As in the query."
+          },
+          "nearest": {
+            "$ref": "#/components/schemas/Nearest"
+          }
+        }
+      },
+      "Nearest": {
+        "type": "object",
+        "required": [
+          "field",
+          "vector",
+          "measure"
+        ],
+        "additionalProperties": false,
+        "description": "Orders the documents by the distance of a stored vector to this one, nearest first; orderBy then breaks ties. Documents without a vector of the same length in the field are left out. Takes no cursor, and there is no next page.",
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "The field that holds the vector, as {\"__type__\": \"__vector__\", \"value\": [...]}."
+          },
+          "vector": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2048,
+            "items": {
+              "type": "number"
+            }
+          },
+          "measure": {
+            "type": "string",
+            "enum": [
+              "euclidean",
+              "cosine",
+              "dot_product"
+            ],
+            "description": "By dot_product the nearest have the largest distance."
+          },
+          "threshold": {
+            "type": "number",
+            "description": "Leaves out documents that are further away than this: a larger distance, or by dot_product a smaller one."
           }
         }
       }

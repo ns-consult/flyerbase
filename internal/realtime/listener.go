@@ -109,6 +109,9 @@ func parseListener(g *Gateway, p dataapi.Principal, docPath, rawQuery, documents
 		if l.q, err = q.Normalize(); err != nil {
 			return nil, err
 		}
+		if l.q.Nearest != nil {
+			return nil, fmt.Errorf("%w: a nearest query can't be listened to", dataapi.ErrBadInput)
+		}
 		if l.q.IsGroup() {
 			// Subjects cannot match a segment at any depth: follow every
 			// document and keep the group's (inView checks the path).

@@ -30,7 +30,7 @@ func (d Document) value(field string) (any, bool) {
 // Compile produces. The realtime gateway uses it to decide whether a change
 // belongs to a listener's query without asking the database. q is normalized.
 func Match(q Query, d Document) bool {
-	if d.Data == nil {
+	if d.Data == nil || q.Nearest != nil && !q.Nearest.has(d) {
 		return false
 	}
 	for _, o := range q.FieldOrders() {

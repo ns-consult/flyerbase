@@ -203,6 +203,15 @@ func jsonToValue(v any, at string, types map[string]string, db string) *pb.Value
 		for k, e := range x {
 			f[k] = jsonToValue(e, at+sep+k, types, db)
 		}
+		if x["__type__"] == "__vector__" {
+			// The SDKs read a vector's numbers as doubles only. Written with another
+			// SDK, a whole one has no type that says so.
+			for _, e := range f["value"].GetArrayValue().GetValues() {
+				if n, ok := e.GetValueType().(*pb.Value_IntegerValue); ok {
+					e.ValueType = &pb.Value_DoubleValue{DoubleValue: float64(n.IntegerValue)}
+				}
+			}
+		}
 		return &pb.Value{ValueType: &pb.Value_MapValue{MapValue: &pb.MapValue{Fields: f}}}
 	}
 	return &pb.Value{ValueType: &pb.Value_StringValue{StringValue: fmt.Sprint(v)}}

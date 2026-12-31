@@ -47,6 +47,8 @@ type fbDoc struct {
 	// unknown (docs/data-api.md).
 	CreateTime *time.Time `json:"createTime,omitempty"`
 	UpdateTime *time.Time `json:"updateTime,omitempty"`
+	// Distance is set in a nearest query, "NaN" for none.
+	Distance any `json:"distance,omitempty"`
 }
 
 // isServerSDK reports whether the caller is one of Firestore's server libraries,
@@ -130,6 +132,8 @@ type fbQuery struct {
 	StartAfter      string    `json:"startAfter,omitempty"`
 	Consistency     string    `json:"consistency,omitempty"`
 	Whole           *fbWhole  `json:"whole,omitempty"`
+
+	Nearest *query.Nearest `json:"nearest,omitempty"`
 }
 
 // fbWhole is what the client asked for, for the rules, when a query is read in

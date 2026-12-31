@@ -4,7 +4,7 @@
 // JSON form loses a document's path in the versions before 7.
 
 import { Bytes, GeoPoint, Timestamp, type Data } from "@flyerbase/web";
-import { RefPath } from "./firestore.js";
+import { RefPath, vectorValues } from "./firestore.js";
 
 /** A document as the event has it. */
 export interface EventDocument {
@@ -46,6 +46,12 @@ function value(v: unknown, database: string): Buffer {
   if (v instanceof Timestamp) return timestamp(10, v);
   if (v instanceof Bytes) return bytes(18, v.toUint8Array());
   if (Array.isArray(v)) return bytes(9, Buffer.concat(v.map((x) => bytes(1, value(x, database)))));
+  const vector = vectorValues(v);
+  if (vector) {
+    // The SDKs read a vector's numbers as doubles only, also whole ones.
+    const list = bytes(9, Buffer.concat(vector.map((x) => bytes(1, typeof x === "number" ? double(3, x) : value(x, database)))));
+    return bytes(6, Buffer.concat([["__type__", text(17, "__vector__")] as const, ["value", list] as const].map(([k, x]) => bytes(1, Buffer.concat([text(1, k), bytes(2, x)])))));
+  }
   return bytes(6, fields(1, v as Data, database));
 }
 
