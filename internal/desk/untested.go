@@ -66,6 +66,12 @@ func (b Brief) untestedText() string {
 			w.WriteString("\n")
 		}
 	}
+	for _, r := range b.rejected {
+		fmt.Fprintf(&w, "Sent back after it was done (%s): %s\n", r.At.Format("2006-01-02 15:04Z"), indent(r.Reason))
+	}
+	if len(b.rejected) > 0 {
+		w.WriteString("What was built for it is still in the code: put it right there.\n")
+	}
 	w.WriteString("It has no locked tests: see for yourself that it does what was asked for.\n")
 	return w.String()
 }

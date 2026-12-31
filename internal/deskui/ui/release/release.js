@@ -158,9 +158,9 @@ function changeCard(c) {
   const needs = c.needs || [], open = unfolded.has(c.task), look = (c.readFirst || []).length + (c.gap ? 1 : 0);
   return el("section", { class: "card change", id: (c.hold ? "look-" : "change-") + c.task },
     el("div", { class: "cardhead" }, pickBox(c), el("div", { class: "grow" }, el("h2", { text: c.title || c.task }),
-      el("span", { class: "muted", text: [`by ${maker(c.by)}`, c.by.model, c.passedAt ? "passed " + ago(c.passedAt) : ""].filter(Boolean).join(" · ") })),
+      el("span", { class: "muted", text: [`by ${maker(c.by)}`, c.by.model, c.passedAt ? (ownReleases() ? "finished " : "passed ") + ago(c.passedAt) : ""].filter(Boolean).join(" · ") })),
       el("div", { class: "chips" }, c.area ? el("span", { class: "chip", text: c.area }) : null,
-        c.hold ? el("span", { class: "chip warn", text: c.hold.fault ? "held: proven fault" : "waits for a look" }) : !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
+        c.hold ? el("span", { class: "chip warn", text: c.hold.fault ? "held: proven fault" : "waits for a look" }) : !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : ownReleases() ? null : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
     c.hold ? el("p", { class: "muted", text: holdLine(c) }) : null,
     c.admitted && !c.approved ? el("p", { class: "muted", text: `${proven(c.readings).some((r) => r.letsIn) ? "It was held for a proven fault." : "A member made it."} ${begin(personName(c.admitted.by))} let it on ${branchName()} ${ago(c.admitted.at)}.` }) : null,
     takenBackBox(c),
@@ -175,11 +175,11 @@ function changeCard(c) {
     dropsBox(c),
     (c.doneWhen || []).length ? el("div", {}, el("b", { text: "What it makes true" }), el("ul", {}, c.doneWhen.map((d) => el("li", { text: d })))) : null,
     needs.length ? el("div", { class: "banner info", text: `It can only go out together with ${needs.map((t) => `"${titleOf(t)}"`).join(" and ")}.` }) : null,
-    el("details", { open, ontoggle: (e) => { if (e.target.open) unfolded.add(c.task); else unfolded.delete(c.task); } },
+    ownReleases() ? null : el("details", { open, ontoggle: (e) => { if (e.target.open) unfolded.add(c.task); else unfolded.delete(c.task); } },
       el("summary", { text: "How it was checked" + (look ? ", and where to look first" : "") }), checksOf(c)),
-    c.hold ? admitBox(c) : null,
+    c.hold ? admitBox(c) : backBox(c),
     changeId(c.pull) && !(c.hold && mayAdmit()) ? changeLink(c.pull, "", "card") : null,
-    el("div", { class: "links" }, changeId(c.pull) ? null : safeLink(c.pull, "Open its pull request"), el("a", { href: mapHref(c.task), text: c.hold ? "Its tries on the map" : "Its tries, and turning it down" })));
+    el("div", { class: "links" }, changeId(c.pull) ? null : safeLink(c.pull, "Open its pull request"), el("a", { href: mapHref(c.task), text: c.hold ? "Its tries on the map" : ownReleases() ? "On the map" : "Its tries, and turning it down" })));
 }
 
 function standing() {
@@ -236,19 +236,17 @@ function render() { redraw(draw); if (got) goToAsked(); }
 function draw() {
   renderWho();
   const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
-  document.getElementById("tomap").href = "../problems/" + q;
-  document.getElementById("toprogress").href = "../progress/" + q;
-  document.getElementById("tolocks").href = "../locks/" + q;
+  for (const [id, to] of [["tomap", "problems"], ["toprogress", "progress"], ["tolocks", "locks"]]) tab(id).href = `../${to}/${q}`;
   const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); got = null; sending = sent = null; resetApproving(); resetAdmit(); unfolded.clear(); load().then(() => { render(); followFeed(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const title = (problems.find((p) => p.id === problem) || {}).title || problem;
   document.getElementById("main").replaceChildren(...[
-    el("div", {}, el("span", { class: "muted", text: title }), " ", pick),
-    el("h1", { text: "What a release would bring" }),
+    ownReleases() ? null : el("div", {}, el("span", { class: "muted", text: title }), " ", pick),
+    el("h1", { text: ownReleases() ? "What is new on beta" : "What a release would bring" }),
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Finished work shows here") : null,
     problem && !got && !error && !tools.has("desk_changes") ? el("div", { class: "banner info", text: "This desk doesn't list finished work yet." }) : null,
-    got ? [el("p", { class: "intro", text: standing() }), lastLine(), sentNote(), ...waitingPart(), demosBox(), objections(), lookFirst(), requestBox(), got.changes.map(changeCard), approveBar()] : null,
+    got && ownReleases() ? projectPart() : got ? [el("p", { class: "intro", text: standing() }), lastLine(), sentNote(), ...waitingPart(), demosBox(), objections(), lookFirst(), requestBox(), got.changes.map(changeCard), approveBar()] : null,
   ].flat(3).filter((x) => x != null && x !== false));
 }
 
@@ -258,6 +256,7 @@ async function load() {
     if (!problem || !tools.has("desk_changes")) { error = ""; return; }
     const asked = problem, r = await call("desk_changes", { problem });
     if (asked !== problem) return; // another was picked meanwhile
+    if (ownReleases()) await loadLine();
     got = r; checkPicks(); checkDeciding(); error = ""; lastRead = Date.now();
   } catch (e) { error = e.message; }
 }
@@ -268,7 +267,7 @@ async function reread() {
   reading = true;
   // Drawing the page again would take the reader's place in it, so only for
   // something new.
-  const seen = () => JSON.stringify([{ ...got, at: "" }, error, problem]);
+  const seen = () => JSON.stringify([{ ...got, at: "", readAt: "" }, line, error, problem]);
   do { again = false; const was = seen(); await load(); if (seen() !== was) render(); } while (again);
   reading = false;
 }

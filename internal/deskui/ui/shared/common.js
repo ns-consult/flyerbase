@@ -183,9 +183,10 @@ function linkHome() {
 // projectFrame puts the pages in a project that has other pages too, such as one of a
 // hosted service: its name in the header, its pages beside these, and of these only those
 // that say something there. project is {name, home, app, agents, hide, tabs: [{name, href, on}],
-// people: {uid: name}}.
+// people: {uid: name}, releases}: release/project.js has the last one.
 function projectFrame(p) {
   if (document.querySelector(".frame")) return;
+  document.title = `${document.title === "Shared problem" ? "Roadmap" : document.title} · ${p.name}`;
   const brand = document.querySelector("header .brand"), tabs = document.querySelector("header .tabs"), main = document.getElementById("main");
   brand.replaceWith(el("a", { class: "brand", href: p.home, title: "To all your apps" }, el("span", { class: "logo", "aria-hidden": "true" }), "Flyerbase ", el("span", { class: "muted", text: p.name })));
   for (const a of tabs.querySelectorAll("a")) if ((p.hide || []).some((name) => a.getAttribute("href") === `../${name}/`)) a.remove();
@@ -206,8 +207,8 @@ const tab = (id) => document.getElementById(id) || el("a");
 // joinHref is where a person starts an agent of theirs.
 const joinHref = () => (config.project && config.project.agents) || "../join/";
 // doneWord is what finished work is called on a board that has no branch for it: in a
-// project, it is online by then.
-const doneWord = (s) => !s.untested ? "Merged" : config.project ? "Online" : "Done";
+// project, it is online by then. With a branch, that and Released come after it.
+const doneWord = (s) => !s.untested ? "Merged" : config.project && !s.branch ? "Online" : "Done";
 
 // claims reads a JWT's payload, or {}. It only decides what the page offers
 // and who it calls "you";

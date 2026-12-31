@@ -888,7 +888,8 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 				continue
 			}
 		}
-		if _, ok := on.of(id); ok {
+		// Without tests, what was sent back stays there, and the next change puts it right.
+		if _, ok := on.of(id); ok && !p.untested {
 			k.leaving++
 			continue
 		}

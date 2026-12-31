@@ -38,7 +38,10 @@ const (
 	// maxRepo bounds a repository with its history.
 	maxRepo = 200 << 20
 
-	branch = "refs/heads/main"
+	// Tools' changes land on mainRef, and once a project collects them for a release
+	// (StartBeta) on betaRef. Then mainRef has what is released.
+	mainRef = "refs/heads/main"
+	betaRef = "refs/heads/beta"
 	// timeout bounds a git command: the repositories are small.
 	timeout = 30 * time.Second
 )
@@ -70,6 +73,8 @@ type Change struct {
 	// Author names the tool, and Message says what it did.
 	Author  string `json:"author"`
 	Message string `json:"message"`
+	// Task is the item that it was for, if any.
+	Task string `json:"task,omitempty"`
 }
 
 // Merged is a change together with what others did since its base.
@@ -118,13 +123,28 @@ func exitCode(err error) int {
 	return -1
 }
 
-// head is the newest commit, or "" before the first one.
-func head(ctx context.Context, dir string) (string, error) {
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return "", nil
+// refs are the newest commits of the project's two branches, each "" while there is none.
+func refs(ctx context.Context, dir string) (main, beta string, err error) {
+	// A repository that wasn't finished has no HEAD, and is made at the next change.
+	if _, err := os.Stat(filepath.Join(dir, "HEAD")); errors.Is(err, os.ErrNotExist) {
+		return "", "", nil
 	}
-	out, err := git(ctx, dir, nil, "for-each-ref", "--format=%(objectname)", branch)
-	return strings.TrimSpace(string(out)), err
+	out, err := git(ctx, dir, nil, "for-each-ref", "--format=%(refname) %(objectname)", mainRef, betaRef)
+	for l := range strings.Lines(string(out)) {
+		switch name, id, _ := strings.Cut(strings.TrimSpace(l), " "); name {
+		case mainRef:
+			main = id
+		case betaRef:
+			beta = id
+		}
+	}
+	return main, beta, err
+}
+
+// head is the newest commit that tools work on, or "" before the first one.
+func head(ctx context.Context, dir string) (string, error) {
+	main, beta, err := refs(ctx, dir)
+	return cmp.Or(beta, main), err
 }
 
 // Head is the newest commit of a project, or "" if it has none.
@@ -250,9 +270,13 @@ func (s *Store) Land(ctx context.Context, project, on, commit string) (diff stri
 		return "", err
 	}
 	defer unlock()
-	have, err := head(ctx, dir)
+	main, beta, err := refs(ctx, dir)
 	if err != nil {
 		return "", err
+	}
+	branch, have := mainRef, main
+	if beta != "" {
+		branch, have = betaRef, beta
 	}
 	if have != commit { // or it landed, and the answer was lost
 		if have != on {
@@ -284,11 +308,15 @@ func (s *Store) Bundle(ctx context.Context, project string, w io.Writer) (bool, 
 		return false, err
 	}
 	defer unlock()
-	at, err := head(ctx, dir)
-	if err != nil || at == "" {
+	main, beta, err := refs(ctx, dir)
+	if err != nil || main == "" {
 		return false, err
 	}
-	out, err := git(ctx, dir, nil, "bundle", "create", "-", branch)
+	args := []string{"bundle", "create", "-", mainRef}
+	if beta != "" {
+		args = append(args, betaRef)
+	}
+	out, err := git(ctx, dir, nil, args...)
 	if err != nil {
 		return false, err
 	}
@@ -342,7 +370,11 @@ func onBranch(ctx context.Context, dir, base string) error {
 	if !commitName.MatchString(base) {
 		return fmt.Errorf("%w: say which commit the files started from", ErrBad)
 	}
-	if _, err := git(ctx, dir, nil, "merge-base", "--is-ancestor", base, branch); err != nil {
+	on, err := head(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if _, err := git(ctx, dir, nil, "merge-base", "--is-ancestor", base, on); err != nil {
 		return fmt.Errorf("%w: this project never had the commit %.12s", ErrBad, base)
 	}
 	return nil
@@ -407,6 +439,9 @@ func commit(ctx context.Context, dir, from, tree string, files map[string][]byte
 		return s
 	}
 	author, message := cmp.Or(line(c.Author, 60), "Somebody"), cmp.Or(line(c.Message, 200), "Change the app")+"\n"
+	if task := line(c.Task, 100); task != "" {
+		message += "\n" + taskKey + ": " + task + "\n"
+	}
 	const ref = "refs/incoming/one" // the lock on the project keeps it ours
 	now := strconv.FormatInt(time.Now().Unix(), 10) + " +0000"
 	var in bytes.Buffer

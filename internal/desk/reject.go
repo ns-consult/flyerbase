@@ -313,11 +313,15 @@ func (d *Desk) rejections(ctx context.Context, task string, spec dataapi.Doc) ([
 	if err != nil || len(docs) == 0 {
 		return nil, err
 	}
-	hashes, err := d.Line(ctx, spec)
-	if err != nil {
-		return nil, err
+	hashes := []string{}
+	if spec.Path != "" { // or else the item goes by its own words, which don't change
+		if hashes, err = d.Line(ctx, spec); err != nil {
+			return nil, err
+		}
 	}
-	docs = slices.DeleteFunc(docs, func(doc dataapi.Doc) bool { return !slices.Contains(hashes, str(doc.Data, "specHash")) })
+	docs = slices.DeleteFunc(docs, func(doc dataapi.Doc) bool {
+		return spec.Path != "" && !slices.Contains(hashes, str(doc.Data, "specHash"))
+	})
 	var out []TurnedDown
 	for id, r := range rejectedBy(docs) {
 		h, err := d.Data.Get(ctx, "handins/"+id)

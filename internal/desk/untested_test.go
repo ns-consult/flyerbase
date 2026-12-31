@@ -117,3 +117,124 @@ func TestUntested(t *testing.T) {
 		t.Fatalf("without its tests: %v", err)
 	}
 }
+
+// Once a service has the work collect on a branch, the board says what waits for a
+// release, what is out, and what came back.
+func TestUntestedReleases(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.desk.Data.Auth = as(w.url, caller.Claims{Sub: "boards", Kind: "workload", Roles: []string{"desk", "checker", "boards"}}).Auth
+	if err := w.desk.SetUp(ctx, Setup{Problem: "app", Title: "Shop", Owner: "olivia", People: []string{"olivia"}}); err != nil {
+		t.Fatal(err)
+	}
+	id := "client:claude-1:olivia"
+	mine, me := as(w.url, caller.Claims{Sub: id, Kind: "agent", AgentRev: "undeclared", ActOnBehalf: "olivia", Scope: "desk problems:plan", Hops: 1}), Caller{Person: "olivia", Agent: id, Model: "undeclared"}
+	owner, olivia := as(w.url, caller.Claims{Sub: "olivia", Kind: "user"}), Caller{Person: "olivia"}
+	c := func(x string) string { return strings.Repeat(x, 40) }
+	build := func(title, head string) string {
+		t.Helper()
+		w.advance(time.Second)
+		a, err := w.desk.Add(ctx, mine, me, "app", "", problems.Item{Title: title, Wants: title})
+		if err == nil {
+			_, err = w.desk.Next(ctx, me, "app")
+		}
+		if err == nil {
+			err = w.desk.Land(ctx, mine, me, Landing{Task: a.Task, Commit: head})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Task
+	}
+	stand := func(beta, main string, has ...string) {
+		t.Helper()
+		w.advance(time.Second)
+		for range 2 {
+			if err := w.desk.Stand(ctx, "app", Stand{Beta: beta, Main: main, At: w.desk.now(), Has: func(context.Context, []string) (map[string]bool, error) {
+				in := map[string]bool{}
+				for _, h := range has {
+					in[h] = true
+				}
+				return in, nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	changes := func(want ...string) Changes {
+		t.Helper()
+		ch, err := w.desk.Changes(ctx, owner, olivia, "app")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, x := range ch.Changes {
+			if got = append(got, x.Task); !x.OnBranch {
+				t.Errorf("%s isn't on the branch", x.Task)
+			}
+		}
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Fatalf("waiting are %v, not %v", got, want)
+		}
+		return ch
+	}
+
+	early, plain := build("Sell shoes", c("a")), build("Think about it", "")
+	if err := w.desk.Stand(ctx, "app", Stand{}); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("without a branch: %v", err)
+	}
+	for range 2 {
+		if err := w.desk.Collect(ctx, "app", "beta"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.desk.Collect(ctx, "p1", "beta"); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("a problem with tests: %v", err)
+	}
+	stand(c("a"), c("a"), c("a"))
+	changes()
+
+	hats, socks := build("Sell hats", c("b")), build("Sell socks", c("c"))
+	stand(c("c"), c("a"), c("a"))
+	changes(hats, socks)
+	st, err := w.desk.Status(ctx, owner, olivia, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ts := taskIn(t, st, hats); ts.State != StateMerged || ts.Released != nil || taskIn(t, st, plain).Released == nil {
+		t.Fatalf("%s", mustJSON(t, st.Tasks))
+	}
+	if len(st.Attention) != 1 || st.Attention[0].Reason != NeedsRelease || strings.Contains(st.Attention[0].Fix, "flyerbase desk") || strings.Contains(st.Attention[0].Detail, "main branch") {
+		t.Fatalf("%s", mustJSON(t, st.Attention))
+	}
+
+	// A release takes both, and an earlier one that is put back gives them back.
+	stand(c("c"), c("d"), c("a"), c("b"), c("c"))
+	if ch := changes(); ch.Last == nil || ch.Last.Commit != c("d") || len(ch.Last.Tasks) != 2 {
+		t.Fatalf("%s", mustJSON(t, ch))
+	}
+	stand(c("c"), c("e"), c("a"), c("b"))
+	if ch := changes(socks); ch.Changes[0].TakenBack == nil || ch.Changes[0].TakenBack.Commit != c("e") {
+		t.Fatalf("%s", mustJSON(t, ch))
+	}
+	// Sent back by a person, it is an item to do again, and nothing waits.
+	if _, err := w.desk.Reject(ctx, owner, "olivia", "app", changes(socks).Changes[0].Handin, "They are inside out."); err != nil {
+		t.Fatal(err)
+	}
+	changes()
+	if st, err = w.desk.Status(ctx, owner, olivia, "app"); err != nil || taskIn(t, st, socks).State != StateOpen || taskIn(t, st, early).Released == nil {
+		t.Fatalf("%v %s", err, mustJSON(t, st.Tasks))
+	}
+	b, err := w.desk.Brief(ctx, mine, "app", socks)
+	if err != nil || !strings.Contains(b.Render(), "They are inside out.") {
+		t.Fatalf("%v: %s", err, b.Render())
+	}
+	if _, err := w.desk.Next(ctx, me, "app"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.desk.Land(ctx, mine, me, Landing{Task: socks, Commit: c("f")}); err != nil {
+		t.Fatal(err)
+	}
+	stand(c("f"), c("e"), c("a"), c("b"))
+	changes(socks)
+}

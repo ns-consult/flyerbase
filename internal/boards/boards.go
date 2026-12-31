@@ -228,7 +228,17 @@ type LandIn struct {
 	Tokens int64  `json:"tokens,omitempty"`
 }
 
-// FilesOut is a project's code as it is online.
+// beta is the branch that a project's changes collect on, once it has releases.
+const beta = "beta"
+
+// ReleaseIn is a version that is online now: beta's newest one, or an earlier release.
+type ReleaseIn struct {
+	// On is the release that was online before it.
+	On     string `json:"on"`
+	Commit string `json:"commit"`
+}
+
+// FilesOut is a project's newest code, or that of one of its releases.
 type FilesOut struct {
 	Commit string            `json:"commit"`
 	Files  map[string][]byte `json:"files"`
@@ -267,9 +277,26 @@ func (s *Server) Handler() (http.Handler, error) {
 		return nil, nil
 	}))
 	mux.HandleFunc("GET "+at+"/files", s.serve(func(_ http.ResponseWriter, r *http.Request, project string, _ *board) (any, error) {
+		if commit := r.URL.Query().Get("commit"); commit != "" {
+			files, err := s.Repos.FilesAt(r.Context(), project, commit)
+			return FilesOut{commit, files}, err
+		}
 		commit, files, err := s.Repos.Files(r.Context(), project)
 		return FilesOut{commit, files}, err
 	}))
+	mux.HandleFunc("POST "+at+"/beta", s.serve(func(_ http.ResponseWriter, r *http.Request, project string, b *board) (any, error) {
+		if err := s.Repos.StartBeta(r.Context(), project); err != nil {
+			return nil, err
+		}
+		if err := b.desk.Collect(r.Context(), Problem, beta); err != nil {
+			return nil, err
+		}
+		return s.stand(r.Context(), project, b)
+	}))
+	mux.HandleFunc("GET "+at+"/releases", s.serve(func(_ http.ResponseWriter, r *http.Request, project string, b *board) (any, error) {
+		return s.stand(r.Context(), project, b)
+	}))
+	mux.HandleFunc("POST "+at+"/release", s.serve(s.release))
 	mux.HandleFunc("POST "+at+"/merge", s.serve(func(_ http.ResponseWriter, r *http.Request, project string, _ *board) (any, error) {
 		var in repos.Change
 		if err := decode(r, &in); err != nil {
@@ -310,15 +337,27 @@ func (s *Server) land(_ http.ResponseWriter, r *http.Request, project string, b 
 		return nil, err
 	}
 	ctx := r.Context()
-	diff := ""
-	if in.Commit != "" {
+	diff, landed := "", in.Commit != ""
+	if !landed && in.Task != "" { // it needed no change: it goes out with what is there
+		var err error
+		if in.Commit, err = s.Repos.Head(ctx, project); err != nil {
+			return nil, err
+		}
+		in.On = in.Commit
+	} else if landed {
 		var err error
 		if diff, err = s.Repos.Land(ctx, project, in.On, in.Commit); err != nil {
 			return nil, err
 		}
 	}
+	defer func() {
+		// The board can follow later: the next look at the releases sees to that.
+		if _, err := s.stand(context.WithoutCancel(ctx), project, b); err != nil {
+			slog.WarnContext(ctx, "the board doesn't know yet what is on beta", "project", project, "err", err)
+		}
+	}()
 	if in.Task == "" {
-		return map[string]bool{"landed": in.Commit != ""}, nil
+		return map[string]bool{"landed": landed}, nil
 	}
 	p, err := b.auth.Principal(r)
 	if err != nil {
@@ -332,6 +371,37 @@ func (s *Server) land(_ http.ResponseWriter, r *http.Request, project string, b 
 		return nil, refusal{http.StatusForbidden, "a person finishes an item, or somebody's agent"}
 	}
 	token, _ := authn.BearerToken(r)
-	return map[string]bool{"landed": in.Commit != "", "done": true},
+	return map[string]bool{"landed": landed, "done": true},
 		b.desk.Land(context.WithoutCancel(ctx), b.as(token), c, desk.Landing{Task: in.Task, Base: in.On, Commit: in.Commit, Diff: diff, Note: in.Note, Tokens: in.Tokens})
+}
+
+// stand says where the project's branches are, once its board says the same.
+func (s *Server) stand(ctx context.Context, project string, b *board) (*repos.Released, error) {
+	now, err := s.Repos.Released(ctx, project)
+	if err != nil || now.Beta == "" {
+		return now, err
+	}
+	out := now.Releases[0]
+	return now, b.desk.Stand(ctx, Problem, desk.Stand{Beta: now.Beta, Main: now.Main, At: out.At, Has: func(ctx context.Context, commits []string) (map[string]bool, error) {
+		return s.Repos.Has(ctx, project, out.Source, commits)
+	}})
+}
+
+// release records what is online now, for the person who had it put there.
+func (s *Server) release(_ http.ResponseWriter, r *http.Request, project string, b *board) (any, error) {
+	var in ReleaseIn
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	p, err := b.auth.Principal(r)
+	if err != nil {
+		return nil, refusal{http.StatusUnauthorized, err.Error()}
+	}
+	if p.AuthType != event.AuthUser || p.Person() == "" {
+		return nil, refusal{http.StatusForbidden, "a release is a person's to make"}
+	}
+	if _, err := s.Repos.Release(r.Context(), project, in.On, in.Commit, p.Person()); err != nil {
+		return nil, err
+	}
+	return s.stand(context.WithoutCancel(r.Context()), project, b)
 }

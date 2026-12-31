@@ -168,6 +168,9 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 		if b.Attempts, err = d.graveyard(ctx, task); err != nil {
 			return Brief{}, err
 		}
+		if b.rejected, err = d.rejections(ctx, task, dataapi.Doc{}); err != nil {
+			return Brief{}, err
+		}
 		if b.Said, err = d.saidOf(ctx, p, task); err != nil {
 			return Brief{}, err
 		}
