@@ -10,6 +10,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/dispatch"
+	"github.com/ns-consult/flyerbase/internal/localfn"
 )
 
 func TestFailedSaysTimedOut(t *testing.T) {
@@ -29,11 +30,11 @@ func TestFailedSaysTimedOut(t *testing.T) {
 func TestLocalTriggerTakesTheFunctionsTimeout(t *testing.T) {
 	fn := &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "export"}, Spec: v1alpha1.FunctionSpec{
 		Timeout: &metav1.Duration{Duration: 9 * time.Minute}, Trigger: &v1alpha1.FunctionTrigger{Task: &v1alpha1.TaskTrigger{}}}}
-	if tr, err := localTrigger("demo", "dev", fn, "http://127.0.0.1:8080"); err != nil || tr.Timeout != "9m0s" {
+	if tr, err := localfn.Trigger("demo", "dev", fn, "http://127.0.0.1:8080"); err != nil || tr.Timeout != "9m0s" {
 		t.Errorf("%+v %v", tr, err)
 	}
 	fn.Spec.Delivery.Timeout = &metav1.Duration{Duration: time.Minute}
-	if _, err := localTrigger("demo", "dev", fn, "http://127.0.0.1:8080"); err == nil {
+	if _, err := localfn.Trigger("demo", "dev", fn, "http://127.0.0.1:8080"); err == nil {
 		t.Error("two different timeouts accepted")
 	}
 }

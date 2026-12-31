@@ -1026,6 +1026,10 @@ curl -X POST http://127.0.0.1:8090/v1/queues/thumbnails/tasks \
 
 ## Try your functions on your computer
 
+The emulator can start your functions, their triggers and sign-in with one command: see
+[The whole stack on one machine](local-stack.md). This is the same in steps, for when you want
+to start each part yourself.
+
 `flyerbase functions triggers` makes the dispatcher's list of triggers from the same
 `Function` files that a cluster gets, but with an address on your computer for each
 function. With it, the emulator and the dispatcher, a write wakes your function as it

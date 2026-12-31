@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/localfn"
 )
 
 const (
@@ -102,7 +103,7 @@ func (d *deployment) read(paths []string) ([]*v1alpha1.Function, error) {
 	if d.prune && len(d.only) > 0 {
 		return nil, errors.New("-prune looks at the whole codebase, so it can't be used with -only")
 	}
-	files, err := functionFiles(paths)
+	files, err := localfn.Files(paths)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +114,7 @@ func (d *deployment) read(paths []string) ([]*v1alpha1.Function, error) {
 	}
 	var out []*v1alpha1.Function
 	for _, file := range files {
-		fns, err := readFunctions(file)
+		fns, err := localfn.Read(file)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", onOneLine(file), err)
 		}
@@ -130,7 +131,7 @@ func (d *deployment) read(paths []string) ([]*v1alpha1.Function, error) {
 				return nil, wrong(fmt.Errorf("its file says that it is of the codebase %q", of))
 			}
 			// The cluster knows the project; the rules are the same for each.
-			if _, err := localTrigger("demo", "dev", fn, ""); err != nil {
+			if _, err := localfn.Trigger("demo", "dev", fn, ""); err != nil {
 				return nil, wrong(err)
 			}
 			fn.Status = v1alpha1.FunctionStatus{}
