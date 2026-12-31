@@ -360,6 +360,11 @@ export class Mirror {
     return out;
   }
 
+  /** Whether each trigger has something of its own to record; see recordEvent. */
+  get recordsOrigins(): boolean {
+    return this.origins !== undefined;
+  }
+
   /**
    * recordEvent keeps what a trigger told of a change that is not applied
    * itself. applyAll does it for those it is given.

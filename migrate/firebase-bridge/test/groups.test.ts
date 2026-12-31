@@ -189,6 +189,58 @@ describe("groups against the emulator", { skip: pg ? false : "set FLYERBASE_TEST
     assert.equal(await countItems("full"), 247);
   });
 
+  test("triggers of one transaction that come at once share the work", async () => {
+    const g = committed("once", 10, 32, [2]);
+    const all = await Promise.all(g.paths.map((_, i) => applyGroup(g.source, mirror, g.trigger(i))));
+    assert.equal(g.source.asked.length, 1, "the members are read once");
+    // As when they come one after another: the first applies, the others find it done.
+    assert.deepEqual(all.map((r) => r.results[0].outcome).sort(), ["applied", ...Array.from({ length: 9 }, () => "duplicate")]);
+    assert.deepEqual(new Set(all.map((r) => r.group?.id)), new Set(["m-once"]));
+    const first = all.findIndex((r) => r.results[0].outcome === "applied");
+    assert.equal(first, 0);
+    // The first result is the trigger's own, and the others follow in the first one's order.
+    all.forEach((r, i) => assert.deepEqual(r.results.map((x) => x.version), [all[0].results[i], ...all[0].results.slice(0, i), ...all[0].results.slice(i + 1)].map((x) => x.version)));
+    await db.doc(g.paths[9]).get({ minVersion: Math.max(...all[0].results.map((r) => r.version)) });
+    assert.equal(await countItems("once"), 9);
+    // Delivered again later, a trigger looks for itself.
+    assert.deepEqual((await applyGroup(g.source, mirror, g.trigger(5))).results.map((r) => r.outcome), Array.from({ length: 10 }, () => "duplicate"));
+    assert.equal(g.source.asked.length, 2);
+  });
+
+  test("when the first of a transaction's triggers fails, another one does its work", async () => {
+    const g = committed("firstfails", 4, 33);
+    const read = g.source.getAll.bind(g.source);
+    let calls = 0;
+    g.source.getAll = async (paths) => {
+      if (++calls === 1) throw new Error("Firestore is away");
+      return read(paths);
+    };
+    const all = await Promise.allSettled(g.paths.map((_, i) => applyGroup(g.source, mirror, g.trigger(i))));
+    assert.deepEqual(all.map((r) => r.status), ["rejected", "fulfilled", "fulfilled", "fulfilled"]);
+    assert.equal(calls, 2);
+    const done = all.slice(1).map((r) => (r as PromiseFulfilledResult<Awaited<ReturnType<typeof applyGroup>>>).value.results);
+    assert.deepEqual(done.map((r) => r[0].outcome).sort(), ["applied", "duplicate", "duplicate"]);
+    await db.doc(g.paths[0]).get({ minVersion: Math.max(...done[0].map((r) => r.version)) });
+    assert.equal(await countItems("firstfails"), 4);
+  });
+
+  test("a trigger whose document the first one left out applies it itself", async () => {
+    // Firestore has a later value of member 1 by the time the first trigger reads it.
+    const g = committed("again", 3, 34);
+    g.members[1] = { path: g.paths[1], exists: true, data: { n: 100 }, updateTime: at(35) };
+    const all = await Promise.all([0, 1, 2].map((i) => applyGroup(g.source, mirror, g.trigger(i))));
+    assert.deepEqual(all.map((r) => r.results.length), [2, 3, 2]);
+    assert.equal(all[1].results[0].outcome, "applied");
+    assert.deepEqual((await db.doc(g.paths[1]).get({ minVersion: all[1].results[0].version })).data(), { n: 1 });
+    // A trigger that mirrors other documents doesn't take this one's result for its own.
+    const h = committed("other", 2, 36);
+    const only = { include: (p: string) => p === h.paths[0] };
+    const [part, whole] = await Promise.all([applyGroup(h.source, mirror, h.trigger(0), only), applyGroup(h.source, mirror, h.trigger(1))]);
+    assert.deepEqual([part.results.length, whole.results.length], [1, 2]);
+    await db.doc(h.paths[1]).get({ minVersion: whole.results[0].version });
+    assert.equal(await countItems("other"), 2);
+  });
+
   test("250 members are refused, recorded and can be replayed", async () => {
     const g = committed("big", 250, 31, [7]);
     const { version } = await mirror.apply(g.trigger(3)); // mirrored before, which leaves no more room
