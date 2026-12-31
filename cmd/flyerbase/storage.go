@@ -27,6 +27,7 @@ const storageUsage = `usage: flyerbase storage list <bucket> [folder]
        flyerbase storage put <bucket> <name> <file>
        flyerbase storage delete <bucket> <name>
        flyerbase storage [flags] import <bucket> [prefix]
+       flyerbase storage check [flags] [bucket] [prefix]
 
   list    print what is in a folder, or in the bucket: its folders, and its
           files with their size in bytes and their type
@@ -63,6 +64,9 @@ Objects that are registered already, or were uploaded, are skipped, so a
 re-run only picks up what is new. It talks to the store and NATS directly,
 as the operator flyerbase-cli; with -rules it also checks writeObject.
 
+check compares the files in the store with what is recorded of them, after a
+restore or a move to another store (flyerbase storage check -h). It changes nothing.
+
 flags of import:
   -project P -env E -nats URL -replicas N
   -s3-endpoint URL -s3-bucket B -s3-region R
@@ -84,6 +88,9 @@ func (allowAll) Evaluate(context.Context, rules.Request) (rules.Decision, error)
 // storageCmd runs the storage CLI. blobs and js replace the S3 store and
 // NATS in tests.
 func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstream.JetStream) error {
+	if len(args) > 0 && args[0] == "check" {
+		return storageCheck(args[1:], stdout, blobs, js)
+	}
 	fs := flag.NewFlagSet("storage", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, storageUsage) }
 	natsURL := fs.String("nats", envOr("FLYERBASE_NATS_URL", nats.DefaultURL), "NATS URL")

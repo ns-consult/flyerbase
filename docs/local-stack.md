@@ -93,7 +93,10 @@ to run as root. `-pg URL` takes yours instead, and stacks can share it.
 
 ## What it takes
 
-@@NUMBERS@@
+Each pull request runs two such stacks, each with four functions, on two of the CPUs of a
+hosted runner. It signs people in, writes documents, uploads a file, enqueues a task and
+publishes a message. It fails if a stack needs more than 60 seconds until it is ready or
+512 MB of memory, its Postgres and functions included, or if anything is left behind.
 
 [`test/localstack`](../test/localstack/stack_test.go) is that test, and a start for your own.
 

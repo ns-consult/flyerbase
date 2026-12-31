@@ -11,7 +11,7 @@ losing the log is the one failure to guard against, with replicas and with
 the archive.
 
 `make drills` (after `make dev-up` and `make upgrade`) runs the lost node,
-lost pod, lost database, failed upgrade, lost NATS volumes and Postgres backup runbooks on a kind cluster, `make zone-drill` the lost zone one, and
+lost pod, lost database, failed upgrade, lost NATS volumes and Postgres backup runbooks on a kind cluster, `make zone-drill` the lost zone one, `make region-drill` the lost region one, and
 checks that every acknowledged write survives. CI runs it in the upgrade
 job.
 
@@ -278,6 +278,7 @@ has to stay refused, flags, a hosting release, a schedule and tasks.
    flyerbase log restore -project acme -env prod -shards 1 -replicas 3 \
      -s3-endpoint https://storage.googleapis.com -s3-bucket fb-acme-prod-log
    # FB_ACME_PROD_DB_DEFAULT: wrote 8120 of 48211 archived events, up to 48230; new events start at 1048260
+   #   the documents are as of 2026-12-29T18:52:40Z
    #   lost: the log was last seen at 48259, so events 48231 to 48259, and any after, never reached the archive
    #   triggers go on where they stood: on-post-created
    ```
@@ -327,6 +328,68 @@ time in its configuration gets every restored event from the beginning.
 Restored events carry the time of the restore in the stream (the events
 themselves keep theirs), so use `-from-archive` to replay from a time before
 it.
+
+## A whole region lost
+
+Everything is gone at once: the cluster, NATS, Postgres and the buckets of the region. The
+environment is built again somewhere else, from what was kept outside of the region. It can
+only come back if all of this is there **before** the loss:
+
+| What | Where it has to be |
+|---|---|
+| The archive bucket (`log/` and `state/`), and the bucket with files | Copied to another region by your provider: a dual-region or multi-region bucket, or replication to a second bucket. Copy the objects' metadata too: each file's mark is in it |
+| The chart's values, the ruleset, indexes, functions and sites | A repository |
+| Secrets: the Auth API's signing keys (`auth.keysSecret`), the keys of the buckets, those of NATS, push and upstream providers | A secret manager that isn't in the region. With a new signing key everybody has to sign in again |
+| The identity provider's database | Its [daily dump](#the-identity-providers-database-lost), in a bucket that is copied as well |
+
+A backup of Postgres isn't needed. It may hold writes that the log has lost, so build the
+projection from the log.
+
+**What comes back is of different moments.** The documents end with the last file of the
+archive that reached the other region, accounts and tasks with the last copy of their
+stream, and files with what the bucket's replication had done. So a document can name a
+file that isn't there, and a file that was deleted can be back. Nothing fails because of
+that, so look for it: step 5.
+
+**Steps.**
+
+1. Get a cluster with the operators and NATS running, with empty volumes. Don't install the
+   environment yet: a service that finds no log makes an empty one.
+2. Point `flyerbase` at the copied buckets, or copy them to the buckets that the
+   environment will use, with their metadata.
+3. Write the logs back, as in steps 3 and 4 of [All NATS volumes lost](#all-nats-volumes-lost):
+   `flyerbase log restore`, then `flyerbase state restore`. Keep what they print. Both say
+   of when their data is (`as of`), and that is the difference to look out for.
+4. Make the namespace, the secrets, and the ruleset and indexes from the repository, then
+   install the chart with the kept values. Leave `postgres.recovery.serverName` empty, and give
+   `postgres.backup.serverName` a new name. Keep people out until step 6 is
+   done: leave the DNS or the edge as it is.
+5. Compare the files with what is recorded of them:
+
+   ```sh
+   flyerbase storage check -project acme -env prod -s3-endpoint https://storage.googleapis.com
+   # missing       uploads/users/01J.../a.png, recorded 2026-12-31T08:48:24Z
+   # returned      uploads/users/01J.../b.png, recorded 2026-12-31T08:48:20Z, in the store since 2026-12-31T08:49:04Z
+   # 48211 files are as recorded; missing 1, older 0, returned 1, newer 0, unrecorded 0, unregistered 0
+   ```
+
+   Delete files that are `returned` again: somebody wanted them gone. `missing` and `older`
+   ones are lost. Tell the people whose they are, or take them from another copy.
+   [What each word means](storage.md#comparing-files-with-their-records).
+6. Go through steps 7 and 8 of [All NATS volumes lost](#all-nats-volumes-lost): people who were
+   erased, disabled or lost a role after the copy, and whether the archiver runs. Then try it:
+   sign in, read a document that you may and one that you may not, write one, and see that
+   waiting tasks are delivered.
+7. Let people in: move the DNS name.
+
+`make region-drill` goes through this in CI on a small cluster. It keeps its own record of
+every acknowledged write outside of the cluster, copies files and documents at different
+moments, deletes the environment, every NATS volume and the store, and builds them again
+from the copy. It fails if a copied write is gone, if a document names a lost file and
+`storage check` doesn't say so, if somebody can read more or less than before, or if a
+waiting task isn't delivered. It prints how many of the last writes were lost and how long
+it took. It has a small amount of data and a cluster that is there already: add the time to
+make yours, to copy the buckets and to rebuild a projection of your size.
 
 ## Postgres lost
 
