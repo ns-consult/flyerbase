@@ -225,7 +225,7 @@ type EventRead struct {
 
 // FunctionTrigger is one kind of event source. Set exactly one member.
 //
-// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage), has(self.schedule), has(self.task), has(self.config), has(self.topic)].exists_one(x, x)",message="set exactly one of document, storage, schedule, task, config or topic"
+// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage), has(self.schedule), has(self.task), has(self.config), has(self.topic), has(self.job)].exists_one(x, x)",message="set exactly one of document, storage, schedule, task, config, topic or job"
 type FunctionTrigger struct {
 	// +optional
 	Document *DocumentTrigger `json:"document,omitempty"`
@@ -239,6 +239,17 @@ type FunctionTrigger struct {
 	Config *ConfigTrigger `json:"config,omitempty"`
 	// +optional
 	Topic *TopicTrigger `json:"topic,omitempty"`
+	// +optional
+	Job *JobTrigger `json:"job,omitempty"`
+}
+
+// JobTrigger fires when a run of a BatchJob has ended, however it did. The
+// event is job.v1.finished, whose data has the run's id and state.
+type JobTrigger struct {
+	// Name is the BatchJob's name.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=50
+	Name string `json:"name"`
 }
 
 // TopicTrigger delivers the messages of a topic (issue #1231), like

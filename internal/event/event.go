@@ -99,6 +99,8 @@ const (
 	TaskDispatched = TypePrefix + "task.v1.dispatched"
 	// TopicPublished: a message published to a topic (internal/topics).
 	TopicPublished = TypePrefix + "topic.v1.published"
+	// JobFinished: a run of a job has ended (internal/jobs).
+	JobFinished = TypePrefix + "job.v1.finished"
 	// ConfigUpdated: a new revision of a flag set (internal/config).
 	ConfigUpdated = TypePrefix + "config.v1.updated"
 	// HostingReleased: a hosting channel now serves a release, for good or until

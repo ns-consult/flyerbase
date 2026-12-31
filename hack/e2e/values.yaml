@@ -80,6 +80,8 @@ dispatcher:
   replicas: 1
   # No rollouts service here, so no release pointer bucket.
   rolloutsBucket: "-"
+jobs:
+  enabled: true
 resources:
   requests:
     cpu: 10m

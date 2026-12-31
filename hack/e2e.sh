@@ -49,7 +49,26 @@ kubectl -n flyerbase-system patch deploy/flyerbase-functions --type=json -p '[
 log "project env $NS"
 kubectl create namespace $NS --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl label namespace $NS flyerbase.dev/project=demo flyerbase.dev/env=dev --overwrite >/dev/null
-kubectl -n $NS create configmap e2e-rules --from-file="$ROOT/examples/flyer-triage/rules" \
+# The flyer example's rules, and who may do what with a job (docs/jobs.md).
+RULES=$OUT/rules
+rm -rf "$RULES" && cp -R "$ROOT/examples/flyer-triage/rules" "$RULES"
+cat >>"$RULES/schema.cedarschema" <<'CEDAR'
+entity BatchJob;
+action startRun, readRun, cancelRun appliesTo {
+  principal: [User, Workload],
+  resource: [BatchJob],
+  context: RequestContext,
+};
+CEDAR
+cat >"$RULES/90-jobs.cedar" <<'CEDAR'
+@id("admins-run-export")
+permit (principal is User, action in [Action::"startRun", Action::"readRun", Action::"cancelRun"], resource == BatchJob::"export")
+when { principal.roles.contains("admin") };
+
+@id("a-run-reads-its-job")
+permit (principal == Workload::"exporter", action == Action::"readRun", resource == BatchJob::"export");
+CEDAR
+kubectl -n $NS create configmap e2e-rules --from-file="$RULES" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n $NS create configmap e2e-indexes --from-literal=indexes.json='{"indexes": []}' \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -70,14 +89,16 @@ if [ "${NATS_TLS:-}" = 1 ]; then
 fi
 "$ROOT/hack/operator-ready.sh" $NS
 # A service account stands in for a CI job that may deploy previews of the site www, and
-# another one's token for the ID token of somebody who signs in with their provider.
+# another one's token for the ID token of somebody who signs in with their provider. A
+# third is the identity of a job's runs.
 jq -n --arg iss "$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)" --arg sub "system:serviceaccount:$NS:ci" '{
   upstreams: ([{
     issuer: $iss, audience: "fb-demo-dev", kind: "deployer",
     jwksUrl: "https://kubernetes.default.svc/openid/v1/jwks",
     caFile: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
     tokenFile: "/var/run/secrets/kubernetes.io/serviceaccount/token"
-  }] | . + [.[0] | .audience = "e2e-people" | .kind = "user"]),
+  }] | . + [.[0] | .audience = "e2e-people" | .kind = "user"] + [.[0] | .audience = "flyerbase-auth" | .kind = "workload"]),
+  workloads: [{name: "exporter", workload: ($sub | sub(":ci$"; ":exporter")), roles: []}],
   deployers: [{name: "www-previews", issuer: $iss, subject: $sub, allow: ["hosting:www/ci-*", "config:ci-*"]}]
 }' >"$OUT/e2e-auth-config.json"
 helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS \
@@ -315,7 +336,7 @@ log "an app with one command"
 APP=$OUT/app
 rm -rf "$APP" && mkdir -p "$APP"
 cp -R "$ROOT/hack/e2e/app/." "$APP"
-cp -R "$ROOT/examples/flyer-triage/rules" "$APP/rules"
+cp -R "$RULES" "$APP/rules"
 echo "// deployed by flyerbase deploy" >>"$APP/rules/01-users.cedar"
 sed -i.bak "s#ECHO_IMAGE#$(kubectl -n $NS get function echo -o jsonpath='{.status.image}')#" "$APP/functions.yaml"
 deploy() { from_ci 18095 deploy "$APP/flyerbase.yaml" -project demo -env dev -namespace $NS -channel ci-app -timeout 5m -json; }
@@ -671,6 +692,85 @@ SAID=$(diagnose "$TOKEN" list_consumers '{}')
 AUDIT=$(kubectl -n $NS logs deployment/flyerbase-data --tail=2000)
 grep -q '"diagnostic tool".*refused: no permission' <<<"$AUDIT" || fail "the refused call isn't in the data service's log"
 kubectl -n $NS delete function/comes-and-goes --wait=false >/dev/null
+
+log "a job that runs to its end"
+kubectl -n $NS create serviceaccount exporter --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl apply -f - >/dev/null <<YAML
+apiVersion: flyerbase.dev/v1alpha1
+kind: BatchJob
+metadata:
+  name: export
+  namespace: $NS
+spec:
+  image: flyerbase-e2e/batch:e2e
+  serviceAccountName: exporter
+  timeout: 45s
+  env:
+    - name: AUTH_URL
+      value: http://flyerbase-auth.$NS.svc:8080
+    - name: DATA_URL
+      value: http://flyerbase-data.$NS.svc:8080
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: after-export
+  namespace: $NS
+spec:
+  image: $(kubectl -n $NS get function echo -o jsonpath='{.status.image}')
+  scaling:
+    minScale: 1
+  trigger:
+    job:
+      name: export
+YAML
+kubectl -n $NS wait function/after-export --for=condition=Ready --timeout=4m || fail "the function after-export never became ready"
+runs() { # runs PATH [BODY]: a call to the runs of export as ana; the answer, then the status
+  curl -sS -w '\n%{http_code}' "http://127.0.0.1:18081/v1/jobs/export/runs$1" -H "Authorization: Bearer $ANA" "${@:2}"
+}
+ended() { # ended RUN STATE: waits for a run's end
+  for _ in $(seq 1 60); do
+    RUN=$(runs "/$1" | head -n 1)
+    case $(jq -r .state <<<"$RUN") in pending | running) sleep 2 ;; *) break ;; esac
+  done
+  echo "$RUN"
+  [ "$(jq -r .state <<<"$RUN")" = "$2" ] || {
+    kubectl -n $NS get batchruns,jobs,pods -l flyerbase.dev/job=export -o wide || true
+    kubectl -n $NS get batchruns -o yaml | tail -40 || true
+    kubectl -n $NS logs -l flyerbase.dev/job=export --tail=20 --prefix || true
+    kubectl -n $NS logs deploy/flyerbase-dispatcher --tail=20 || true
+    kubectl -n flyerbase-system logs deploy/flyerbase-functions --tail=20 || true
+    fail "run $1: want $2"
+  }
+}
+CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18081/v1/jobs/export/runs -H "Authorization: Bearer $TOKEN")
+[ "$CODE" = 403 ] || fail "an anonymous user got $CODE for a run, want 403"
+SAID=$(runs "" -d '{"id": "'"$ID"'", "data": {"month": 12}}')
+[ "$(tail -n 1 <<<"$SAID")" = 201 ] || fail "starting a run: $SAID"
+SAID=$(runs "" -d '{"id": "'"$ID"'", "data": {"month": 12}}')
+[ "$(tail -n 1 <<<"$SAID")" = 200 ] || fail "starting it again: $SAID"
+runs "" -d '{"id": "'"$ID"'-broken", "data": {"exit": 3}}' >/dev/null
+runs "" -d '{"id": "'"$ID"'-slow", "data": {"sleep": "1h"}}' >/dev/null
+runs "" -d '{"id": "'"$ID"'-unwanted", "data": {"sleep": "1h"}}' >/dev/null
+ended "$ID" succeeded
+SAID=$(kubectl -n $NS logs -l flyerbase.dev/job=export --tail=-1)
+[ "$(grep -c "run $ID is running with {\"month\":12}" <<<"$SAID")" = 1 ] || fail "the runs said: $SAID"
+ended "$ID-broken" failed
+grep -q 'status 3' <<<"$RUN" || fail "a run that failed doesn't say how: $RUN"
+for _ in $(seq 1 30); do [ "$(runs "/$ID-unwanted" | head -n 1 | jq -r .state)" = running ] && break; sleep 1; done
+SAID=$(runs "/$ID-unwanted/cancel" -X POST)
+[ "$(tail -n 1 <<<"$SAID")" = 200 ] || fail "canceling a run: $SAID"
+ended "$ID-unwanted" canceled
+ended "$ID-slow" timedOut
+# Both that were stopped have no container left.
+[ -z "$(kubectl -n $NS get pods -l flyerbase.dev/job=export --field-selector=status.phase=Running -o name)" ] || fail "a run that was stopped goes on"
+for _ in $(seq 1 30); do
+  SAID=$(kubectl -n $NS logs -l flyerbase.dev/function=after-export -c function --tail=-1)
+  [ "$(grep -c "jobs/export/runs/$ID" <<<"$SAID")" -ge 4 ] && break
+  sleep 1
+done
+[ "$(grep -c "jobs/export/runs/$ID" <<<"$SAID")" -ge 4 ] || fail "the function got of the ends of four runs: $SAID"
+kubectl -n $NS delete function/after-export --wait=false >/dev/null
 
 log "a site over HTTPS on its own host"
 # The chart's own edge in the place of the example's: a certificate for each host, also a

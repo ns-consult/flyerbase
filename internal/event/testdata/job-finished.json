@@ -1,0 +1,24 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB8C2R4T6V8X0Z2B4D6F8HC",
+  "type": "dev.flyerbase.job.v1.finished",
+  "source": "//flyerbase/projects/acme/envs/prod/jobs",
+  "subject": "jobs/export/runs/2026-12-17",
+  "time": "2026-12-17T13:02:40Z",
+  "datacontenttype": "application/json",
+  "authtype": "workload",
+  "correlationid": "01JFB8C2R4T6V8X0Z2B4D6F8HC",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/job.v1.finished.schema.json",
+  "authid": "signup",
+  "data": {
+    "job": "export",
+    "run": "2026-12-17",
+    "state": "timedOut",
+    "reason": "it took longer than 1h0m0s",
+    "createdAt": "2026-12-17T12:02:38.118Z",
+    "startedAt": "2026-12-17T12:02:40Z",
+    "endedAt": "2026-12-17T13:02:40Z"
+  }
+}

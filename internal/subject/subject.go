@@ -244,6 +244,12 @@ func AuthFilter(project, env string) string {
 	return fmt.Sprintf("%s.%s.%s.auth.>", Root, project, env)
 }
 
+// Job returns the subject for the ends of a job's runs. A job's name needs no
+// escape.
+func Job(project, env, name string) string {
+	return fmt.Sprintf("%s.%s.%s.job.%s", Root, project, env, name)
+}
+
 // Topic returns the subject for a pub/sub topic.
 func Topic(project, env, name string) string {
 	return fmt.Sprintf("%s.%s.%s.topic.%s", Root, project, env, Escape(name))

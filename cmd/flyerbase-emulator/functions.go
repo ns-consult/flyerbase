@@ -25,6 +25,7 @@ import (
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	flagsets "github.com/ns-consult/flyerbase/internal/config"
 	"github.com/ns-consult/flyerbase/internal/dispatch"
+	"github.com/ns-consult/flyerbase/internal/jobs"
 	"github.com/ns-consult/flyerbase/internal/localfn"
 	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/tasks"
@@ -230,7 +231,7 @@ func (l *localFunctions) deliver(ctx context.Context, js jetstream.JetStream, sh
 	schedules := schedule.Env{JS: js, Project: l.project, Env: l.env, Replicas: 1}
 	queues := tasks.Env{JS: js, Project: l.project, Env: l.env, Replicas: 1}
 	if err := errors.Join(schedules.Ensure(ctx), queues.Ensure(ctx),
-		flagsets.Env{JS: js, Project: l.project, Env: l.env, Replicas: 1}.Ensure(ctx)); err != nil {
+		jobs.Env{JS: js, Project: l.project, Env: l.env, Replicas: 1}.Ensure(ctx), flagsets.Env{JS: js, Project: l.project, Env: l.env, Replicas: 1}.Ensure(ctx)); err != nil {
 		return err
 	}
 	ts, specs := dispatch.WithSchedules(schedules, ts)

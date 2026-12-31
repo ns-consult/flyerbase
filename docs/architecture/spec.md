@@ -736,7 +736,8 @@ carries the revision that allowed it.
 | Build from source | Knative Functions CLI flow with Buildpacks, or a `Function` resource pointing at Git that a Tekton or Argo Workflows pipeline builds |
 | Scheduled functions | JetStream schedule fires an event, routed like any other |
 | Task queues | Work-queue stream per queue with rate, concurrency and retry settings |
-| Long-running and durable work | Dapr Workflow (Dapr is Graduated) or Argo Workflows. Not subject to function time limits. |
+| Work that runs to its end | A `BatchJob` runs as a Kubernetes Job, for up to a day ([jobs](../jobs.md)) |
+| Durable workflows | Dapr Workflow (Dapr is Graduated) or Argo Workflows. Not subject to function time limits. |
 | Secrets and config | External Secrets Operator, mounted per revision so a config change is a new revision |
 | Data access from functions | Server SDK calling the Data API with workload identity, authorized like any principal |
 

@@ -38,6 +38,7 @@ rules:
 - apiGroups:
   - flyerbase.dev
   resources:
+  - batchjobs
   - functions
   verbs:
   - get
@@ -46,6 +47,16 @@ rules:
 - apiGroups:
   - flyerbase.dev
   resources:
+  - batchruns
+  verbs:
+  - delete
+  - get
+  - list
+  - watch
+- apiGroups:
+  - flyerbase.dev
+  resources:
+  - batchruns/status
   - functions/status
   verbs:
   - get

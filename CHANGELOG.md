@@ -130,6 +130,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - `flyerbase-emulator` can run the whole stack: `-auth` serves the Auth API, with a call that
   signs a test's users in, and `-functions` and `-function` start functions and bring them
   their events ([The whole stack on one machine](docs/local-stack.md)).
+- Jobs: containers that run to their end, for up to a day, started, watched and canceled
+  with the Data API, with an event when a run has ended. Off until `jobs.enabled` in the
+  chart's values ([docs/jobs.md](docs/jobs.md)).
 
 ### Fixed
 

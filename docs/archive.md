@@ -84,7 +84,7 @@ like, and the copy is what brings it back.
 | `ERASURE` | Requests for erasure | Backed up |
 | `AGENTS` | Agents' sessions and model usage (30 days) | Backed up |
 | Any other stream of the environment | Such as approvals, deployments and relationships | Backed up |
-| `ROLLOUTS`, `SWARMRUNS` buckets | Rollouts and swarm runs | Backed up |
+| `ROLLOUTS`, `SWARMRUNS`, `RUNS` buckets | Rollouts, swarm runs and [runs of jobs](jobs.md) | Backed up |
 | `DLQ` | Failed deliveries (14 days) | Lost. Look at them, and send them again, before you replace NATS if you still can |
 | `budgets`, `HIBERNATE` and Firestore transaction buckets | Token budgets' counters, the database's last use, transactions in progress | Disposable: they start again from zero |
 | Postgres | Projections: documents, indexes, vectors | Rebuilt from the commit log, or [restored](operations.md#restore-postgres-from-a-backup) |

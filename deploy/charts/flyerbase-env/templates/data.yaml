@@ -101,6 +101,9 @@ spec:
             {{- with .Values.data.functionLogs.store }}
             - -log-store={{ . }}
             {{- end }}
+            {{- if .Values.jobs.enabled }}
+            - -jobs
+            {{- end }}
             {{- if .Values.data.diagnose }}
             - -diagnose
             {{- end }}

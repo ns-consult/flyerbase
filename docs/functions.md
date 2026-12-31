@@ -39,7 +39,7 @@ spec:
     maxScale: 10
     concurrency: 10
   trigger:
-    document:                   # or storage: {bucket: uploads, prefix: users, events: [deleted]}, schedule: {cron: "@daily"}, task: {}, config: {set: web}, or topic: {name: user-signed-up}
+    document:                   # or storage: {bucket: uploads, prefix: users, events: [deleted]}, schedule: {cron: "@daily"}, task: {}, config: {set: web}, topic: {name: user-signed-up}, or job: {name: export}
       path: events/{id}
       events: [created, updated]    # empty means every write
       fields: [status, address.city]    # only if one of these changes; empty means any
@@ -841,6 +841,12 @@ The function gets a `dev.flyerbase.topic.v1.published` event with this data:
   [`flyerbase replay`](rollouts.md#replaying-recorded-events) can read it for a dry run.
 - All topics of a project env share the stream `FB_{P}_{E}_TOPICS`, one subject per topic,
   `fb.{p}.{e}.topic.{name}`. A subscriber that is more than 7 days behind misses what is older.
+
+### Jobs
+
+A trigger `job: {name: export}` brings the event `job.v1.finished` for each run of that
+[job](jobs.md) that has ended, whether it succeeded, failed, timed out or was canceled. Jobs are
+for work that takes longer than a function may.
 
 ### Task queues
 

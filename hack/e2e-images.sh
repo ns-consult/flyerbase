@@ -29,10 +29,10 @@ platform() {
     flyerbase-hibernate flyerbase-tools flyerbase-sandbox flyerbase-console)
   rm -f "$E2E/images"
   # pushsink is a fake Web Push service for flyerbase-messaging to deliver to.
-  build "$E2E" "${programs[@]/#/./cmd/}" ./hack/e2e/pushsink ./hack/e2e/publicfn
+  build "$E2E" "${programs[@]/#/./cmd/}" ./hack/e2e/pushsink ./hack/e2e/publicfn ./hack/e2e/batch
   # The CLI runs on this host, to publish flag sets and deploy a site.
   (cd "$ROOT" && CGO_ENABLED=0 go build -trimpath -o "$E2E/flyerbase-cli" ./cmd/flyerbase)
-  programs+=(pushsink publicfn)
+  programs+=(pushsink publicfn batch)
   # The sandbox runtime: the executor plus python3, node and bash (ADR-0012).
   # The executor is built here, in place of the Dockerfile's first stage, which
   # would download every module again.

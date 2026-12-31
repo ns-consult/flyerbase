@@ -112,6 +112,7 @@ seconds until it is ready or 256 MB, or if it leaves a process or a file behind.
   limits for memory and CPU don't count. It is not started again if it ends, or when its code
   changes.
 - There is no edge before it: no public address for a function, no limits for each caller.
+- [Jobs](jobs.md) don't run. A function can have a trigger on one, which never fires.
 - Hosting, messaging, sharing between projects, rollouts, the archive, erasure and agents'
   model calls aren't there.
 - To test an install itself, use the [development cluster](dev.md) or the

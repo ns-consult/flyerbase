@@ -1,3 +1,4 @@
+{{- if and .Values.jobs.enabled (not .Values.dispatcher.enabled) }}{{ fail "jobs.enabled needs dispatcher.enabled: the dispatcher has the jobs run" }}{{ end -}}
 {{- if .Values.dispatcher.enabled }}
 {{- $ctx := dict "root" . "name" "flyerbase-dispatcher" -}}
 {{- $bucket := .Values.dispatcher.rolloutsBucket | default (printf "%s_ROLLOUTS" (include "fb.streamPrefix" .)) -}}
@@ -7,6 +8,36 @@ metadata:
   name: flyerbase-dispatcher
   labels:
     {{- include "fb.labels" $ctx | nindent 4 }}
+{{- if .Values.jobs.enabled }}
+---
+# It may have the cluster run a declared BatchJob, and stop it. It can't declare
+# one, nor start a pod of its own.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flyerbase-dispatcher-jobs
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+rules:
+  - apiGroups: ["flyerbase.dev"]
+    resources: ["batchruns"]
+    verbs: ["get", "list", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flyerbase-dispatcher-jobs
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: flyerbase-dispatcher-jobs
+subjects:
+  - kind: ServiceAccount
+    name: flyerbase-dispatcher
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 ---
 # Delivers events to the functions in this namespace. It reads the triggers
 # the Function controller writes to the flyerbase-triggers ConfigMap; the
@@ -46,6 +77,9 @@ spec:
             - -replicas={{ .Values.nats.replicas }}
             {{- if gt (int .Values.data.shards) 1 }}
             - -shards={{ .Values.data.shards }}
+            {{- end }}
+            {{- if .Values.jobs.enabled }}
+            - -jobs-namespace={{ .Release.Namespace }}
             {{- end }}
             {{- if ne $bucket "-" }}
             - -rollouts-bucket={{ $bucket }}

@@ -385,6 +385,27 @@ permit (principal is User, action == Action::"enqueue", resource == TaskQueue::"
 when { principal.emailVerified };
 ```
 
+## Jobs
+
+The Data API asks before each call to a [job](jobs.md)'s runs with action `startRun`,
+`readRun` or `cancelRun` on `BatchJob::"{job}"`. A ruleset that leaves them out of its
+schema denies all of them (403). To open jobs, declare them and permit callers:
+
+```cedar
+// schema
+entity BatchJob;
+action startRun, readRun, cancelRun appliesTo {
+  principal: [User, Workload],
+  resource: [BatchJob],
+  context: RequestContext,
+};
+
+// policy: the function "exports" does all with one job, admins may stop any
+permit (principal == Workload::"exports", action, resource == BatchJob::"export");
+permit (principal is User, action in [Action::"readRun", Action::"cancelRun"], resource is BatchJob)
+when { principal.roles.contains("admin") };
+```
+
 ## Topics
 
 The Data API asks before each publish (`POST /v1/topics/{topic}/messages`,

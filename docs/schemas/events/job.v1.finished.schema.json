@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/job.v1.finished.schema.json",
+  "title": "dev.flyerbase.job.v1.finished data",
+  "description": "A run of a job has ended (internal/jobs).",
+  "type": "object",
+  "required": [
+    "job",
+    "run",
+    "state",
+    "createdAt",
+    "endedAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "job": {
+      "type": "string",
+      "minLength": 1
+    },
+    "run": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The run's id."
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "succeeded",
+        "failed",
+        "timedOut",
+        "canceled"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "description": "Why it ended as it did, for people."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it was asked for."
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the cluster began with it. A run that never got that far has none."
+    },
+    "endedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it ended."
+    }
+  }
+}
