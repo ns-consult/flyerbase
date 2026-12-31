@@ -33,7 +33,7 @@ func main() {
 	p := &probe{token: os.Getenv("TOKEN")}
 	run := fmt.Sprintf("roll-%d", time.Now().Unix())
 	if *raising {
-		lost := (&raise{probe: p, data: *data, uid: *uid, run: run}).watch(ctx)
+		lost := (&raise{probe: p, data: *data, uid: *uid, run: run, patience: 30}).watch(ctx)
 		stop()
 		if lost > 0 {
 			os.Exit(1)

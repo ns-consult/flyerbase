@@ -16,6 +16,7 @@ import (
 type raise struct {
 	*probe
 	data, uid, run string
+	patience       int // how many seconds to wait for a write to be readable
 }
 
 // acked is a write that was acknowledged.
@@ -152,7 +153,7 @@ func (r *raise) watch(ctx context.Context) (lost int) {
 	// Queries have all of them too, and none that wasn't sent.
 	var have int
 	var err error
-	for range 60 {
+	for range 2 * r.patience {
 		if have, err = r.count(); err == nil && have > len(wrote) {
 			break
 		}
@@ -167,7 +168,7 @@ func (r *raise) watch(ctx context.Context) (lost int) {
 }
 
 func (r *raise) readBack(w acked) (err error) {
-	for range 30 {
+	for range r.patience {
 		if err = r.get(fmt.Sprintf("%s/v1/documents/events/%s?minVersion=%d", r.data, w.id, w.version)); err == nil {
 			return nil
 		}
