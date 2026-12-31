@@ -650,6 +650,38 @@ CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18081/v1/functio
 [ "$CODE" = 403 ] || fail "an anonymous user got $CODE for logs, want 403"
 kubectl -n $NS delete function/comes-and-goes --wait=false >/dev/null
 
+log "a site over HTTPS on its own host"
+# The chart's own edge in the place of the example's: a certificate for each host, also a
+# wildcard one for previews, from a certificate authority of the test's own. The Firebase
+# SDKs' suite calls the APIs this way (test/firebase-sdks/cluster.sh).
+kubectl apply -f "$ROOT/test/firebase-sdks/issuer.yaml" >/dev/null
+kubectl -n cert-manager wait certificate/test-ca --for=condition=Ready --timeout=2m >/dev/null
+kubectl -n cert-manager get secret test-ca -o jsonpath='{.data.ca\.crt}' | base64 -d >"$OUT/edge-ca.crt"
+API=api.demo-dev.flyerbase.localhost
+helm template demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS -f "$ROOT/hack/e2e/values.yaml" --show-only templates/edge.yaml \
+  --set edge.enabled=true --set edge.apiHost=$API --set auth.issuer=https://$API/auth \
+  --set edge.tls.issuer.name=test-ca --set edge.tls.wildcardIssuer.name=test-ca >"$OUT/edge.yaml"
+kubectl -n $NS apply -f "$OUT/edge.yaml" >/dev/null
+kubectl -n $NS wait certificate --all --for=condition=Ready --timeout=3m
+for _ in $(seq 1 60); do
+  [ -z "$(kubectl -n envoy-gateway-system get "$EDGE_SVC" -o jsonpath='{.spec.ports[?(@.port==443)].port}')" ] || break
+  sleep 2
+done
+forward envoy-gateway-system "${EDGE_SVC#*/}" 18443 443
+secure() { # host, path: the status and the release, by a host name that the certificate has to cover
+  curl -sS -o /dev/null -w '%{http_code} %header{x-flyerbase-release}' --cacert "$OUT/edge-ca.crt" --resolve "$1:18443:127.0.0.1" "https://$1:18443$2" 2>&1 || true
+}
+WANT=$(site $LIVE /)
+[ "${WANT%% *}" = 200 ] || fail "the site itself: $WANT"
+for _ in $(seq 1 45); do [ "$(secure $LIVE /)" = "$WANT" ] && break; sleep 2; done
+[ "$(secure $LIVE /)" = "$WANT" ] || { kubectl -n $NS get listenerset,certificate,httproute || true; fail "the site over HTTPS: $(secure $LIVE /), want $WANT"; }
+[ "$(secure $PREVIEW /)" = "200 $R2" ] || fail "a preview over HTTPS: $(secure $PREVIEW /), want 200 $R2"
+GOT=$(secure $API /auth/.well-known/jwks.json)
+[ "${GOT%% *}" = 200 ] || fail "the API's host over HTTPS: $GOT"
+TO=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' -H "Host: $LIVE" 'http://127.0.0.1:18089/app/settings?a=b')
+[ "$TO" = "301 https://$LIVE/app/settings?a=b" ] || fail "plain HTTP leads to: $TO"
+echo "$LIVE, $PREVIEW and $API answer over HTTPS"
+
 log "hibernation"
 # Turn hibernation on with a short idle time: the projection database stops,
 # a write still lands in the log while it sleeps, and the read that follows
