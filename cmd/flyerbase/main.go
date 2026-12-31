@@ -30,6 +30,7 @@ const usage = `usage: flyerbase <command>
   changes     list what was changed with an environment's own keys, and who ran it (flyerbase changes -h)
   deployers   list the credentials that can only deploy, and what each may do (flyerbase deployers -h)
   users       look people up, block them, set their roles, import them from Firebase, back them up (flyerbase users -h)
+  realm       make a Keycloak realm have what a file says (flyerbase realm -h)
   providers   keep one SAML or OIDC provider per customer in a Keycloak realm (flyerbase providers -h)
   desk        sign your own agent in to a shared problems desk, and work its tasks (flyerbase desk -h)
   indexes     check queries against the declared composite indexes, and see or wait for their state (flyerbase indexes -h)
@@ -190,6 +191,11 @@ func main() {
 		os.Exit(deskcli.Problems(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "desk":
 		os.Exit(deskcli.Desk(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	case "realm":
+		if err := realmCmd(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase realm:", err)
+			os.Exit(1)
+		}
 	case "providers":
 		if err := providersCmd(os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase providers:", err)
