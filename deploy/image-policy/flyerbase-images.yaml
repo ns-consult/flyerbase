@@ -13,7 +13,14 @@ spec:
   images:
     - glob: "us-east1-docker.pkg.dev/flyer-base/flyerbase/**"
   authorities:
-    - keyless:
+    # cosign 3 stores a signature as a bundle that holds an attestation of this type.
+    # policy-controller 0.13 finds bundles only as attestations: without these two it
+    # looks for the older .sig tag, which our images don't have, and warns about each.
+    - signatureFormat: bundle
+      attestations:
+        - name: signature
+          predicateType: https://sigstore.dev/cosign/sign/v1
+      keyless:
         url: https://fulcio.sigstore.dev
         identities:
           - issuer: https://token.actions.githubusercontent.com

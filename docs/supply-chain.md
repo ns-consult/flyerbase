@@ -134,6 +134,17 @@ which needs `roles/artifactregistry.reader` on the repository
 (flyerbase-infra `bootstrap/images.tf`). Without it every image gets a
 "could not fetch signatures" warning and nothing is refused.
 
+The policy asks for the signature as an attestation of the type
+`https://sigstore.dev/cosign/sign/v1` in a bundle, which is how cosign 3 stores it.
+policy-controller 0.13 doesn't find such a signature otherwise. To try a change of the
+policy, build the tester in policy-controller's repository and give it an image that you may
+read. In warn mode it only logs what it would refuse, so try it with `mode: enforce`:
+
+```sh
+git clone --depth 1 -b v0.13.1 https://github.com/sigstore/policy-controller && cd policy-controller
+go run ./cmd/tester -policy flyerbase-images.yaml -image IMAGE@DIGEST
+```
+
 Switching to enforce mode is a follow-up, once warn mode has run clean.
 
 ## Not yet covered
