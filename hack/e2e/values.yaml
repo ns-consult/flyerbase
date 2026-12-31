@@ -25,6 +25,7 @@ data:
   indexesConfigMap: e2e-indexes
   functionLogs:
     store: http://victoria-logs.observability:9428
+  diagnose: true
 storage:
   replicas: 1
   bucket: e2e

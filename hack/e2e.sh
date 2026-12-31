@@ -651,6 +651,25 @@ for _ in $(seq 1 15); do SAID=$(as_ana -field "subject=$SUBJECT" 2>&1) && break;
 grep -qF "$SUBJECT" <<<"$SAID" || fail "ana, who is an admin, got: $SAID"
 CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18081/v1/functions/comes-and-goes/logs -H "Authorization: Bearer $TOKEN")
 [ "$CODE" = 403 ] || fail "an anonymous user got $CODE for logs, want 403"
+
+log "diagnostic tools"
+# The same admin's agent asks how far the write got. What is in the document isn't in the answer.
+diagnose() { # diagnose TOKEN TOOL ARGUMENTS
+  curl -sS -w '\n%{http_code}' http://127.0.0.1:18081/v1/diagnose -H "Authorization: Bearer $1" -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -d "$(jq -nc --arg tool "$2" --argjson args "$3" '{jsonrpc: "2.0", id: 1, method: "tools/call", params: {name: $tool, arguments: $args}}')"
+}
+SAID=$(diagnose "$ANA" trace_operation "$(jq -nc --arg p "${SUBJECT#documents/}" '{path: $p}')")
+jq -se --arg p "${SUBJECT#documents/}" '.[1] == 200 and (.[0].result.structuredContent.changes[0] | .path == $p and .projection == "applied"
+  and any(.functions[]; .name == "fn-comes-and-goes" and .state == "finished"))' \
+  <<<"$SAID" >/dev/null || fail "trace_operation said: $SAID"
+case $SAID in *Rejected*) fail "trace_operation gives what is in the document: $SAID" ;; esac
+SAID=$(diagnose "$ANA" list_consumers '{}')
+jq -se '.[1] == 200 and any(.[0].result.structuredContent.functions[]; .name == "fn-comes-and-goes" and .dispatcher and (.stalled | not))' <<<"$SAID" >/dev/null || fail "list_consumers said: $SAID"
+SAID=$(diagnose "$TOKEN" list_consumers '{}')
+[ "$(tail -n 1 <<<"$SAID")" = 403 ] || fail "an anonymous user got from the diagnostic tools: $SAID"
+AUDIT=$(kubectl -n $NS logs deployment/flyerbase-data --tail=2000)
+grep -q '"diagnostic tool".*refused: no permission' <<<"$AUDIT" || fail "the refused call isn't in the data service's log"
 kubectl -n $NS delete function/comes-and-goes --wait=false >/dev/null
 
 log "a site over HTTPS on its own host"

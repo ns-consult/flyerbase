@@ -34,6 +34,10 @@ LOGS=$(render -f "$ROOT/hack/e2e/values.yaml")
 grep -qF -- '-log-store=http://victoria-logs.observability:9428' <<<"$LOGS" || { echo "data.functionLogs.store doesn't reach the data service" >&2; exit 1; }
 LOGS=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.functionLogs.store=)
 if grep -qF -- '-log-store=' <<<"$LOGS"; then echo "without data.functionLogs.store the data service gives out logs" >&2; exit 1; fi
+# The diagnostic tools only where they are asked for.
+grep -qF -- '- -diagnose' <<<"$LOGS" || { echo "data.diagnose doesn't reach the data service" >&2; exit 1; }
+DG=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.diagnose=false)
+if grep -qF -- '- -diagnose' <<<"$DG"; then echo "without data.diagnose the data service serves the diagnostic tools" >&2; exit 1; fi
 # An index file that somebody else manages (docs/deploy.md); one in the values goes first.
 IX=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.indexesConfigMap=mine)
 [ "$(grep -cF 'name: mine' <<<"$IX")" = 2 ] && [ "$(grep -cF -- '-indexes=/etc/flyerbase/indexes/indexes.json' <<<"$IX")" = 2 ] ||

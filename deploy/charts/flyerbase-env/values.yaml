@@ -209,6 +209,10 @@ data:
   # http://victoria-logs.observability:9428. Empty doesn't serve it.
   functionLogs:
     store: ""
+  # Read-only MCP tools at /v1/diagnose, for a person's own agent: how far an
+  # operation got, and which functions are behind and why. For people with the role
+  # admin (docs/observability.md). They see the paths of all documents, not the data.
+  diagnose: false
   # Defaults to the top-level resources. What the Data API holds at once grows
   # with the documents that its queries return and with how many run together.
   resources: {}

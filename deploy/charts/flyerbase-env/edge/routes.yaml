@@ -29,6 +29,9 @@ spec:
             value: /v1/functions/
         - path:
             type: Exact
+            value: /v1/diagnose
+        - path:
+            type: Exact
             value: /v1/query
         - path:
             type: Exact
