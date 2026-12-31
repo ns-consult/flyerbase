@@ -52,6 +52,13 @@ type Store struct {
 	arrays atomic.Pointer[[]query.Index]
 }
 
+// With is the same store for a database that is sharded, or isn't.
+func (s *Store) With(sharded bool) *Store {
+	out := &Store{Pool: s.Pool, Sharded: sharded, Singles: s.Singles}
+	out.arrays.Store(s.arrays.Load())
+	return out
+}
+
 // ErrNotCaughtUp is returned by WaitFor when the projection does not reach
 // the requested sequence in time.
 var ErrNotCaughtUp = errors.New("projection has not caught up")

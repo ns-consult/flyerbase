@@ -169,7 +169,7 @@ func TestArrayIndexesAnswerAlike(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				got, err := st.Query(ctx, q, extra)
+				got, err := st.With(false).Query(ctx, q, extra)
 				if err != nil {
 					t.Fatalf("%+v: %v", q, err)
 				}
@@ -314,7 +314,7 @@ func (s *Store) arrayPlan(t *testing.T, q query.Query, ix query.Index) (float64,
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	c, ok, err := s.arrayRead(ctx, tx, must(q.Normalize()), nil)
+	c, ok, err := s.With(false).arrayRead(ctx, tx, must(q.Normalize()), nil)
 	if err != nil || !ok {
 		t.Fatalf("%v %v", ok, err)
 	}
