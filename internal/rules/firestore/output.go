@@ -322,12 +322,19 @@ type LookupPart struct {
 	Get string   `json:"get,omitempty"`
 	// Default is map.get's fallback. It is a pointer so that "" is a default.
 	Default *string `json:"default,omitempty"`
+	// Join are the texts put together for one path segment, up to eight.
+	Join []LookupPart `json:"join,omitempty"`
 }
 
 // afterUnsupported is a path part that getAfter() and existsAfter() do not
-// take: a claim, a nested field, or map.get() with a default.
+// take: map.get() with a default, a joined text, or a field of another
+// looked-up document. Claims, nested claims and nested document fields are
+// taken.
 func (p LookupPart) afterUnsupported() bool {
-	return p.Claim != "" || p.Auth == "token" || len(p.Sub) > 0 || p.Get != "" || p.Default != nil
+	if p.Get != "" || p.Default != nil || len(p.Join) > 0 || p.Lookup != "" {
+		return true
+	}
+	return false
 }
 
 func (p LookupPart) key() string {
@@ -335,7 +342,12 @@ func (p LookupPart) key() string {
 	if p.Default != nil {
 		def = *p.Default
 	}
-	return fmt.Sprintf("%q|%s|%s|%s|%s|%s|%s|%t|%q|%s|%t|%q", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Lookup, p.After, p.Sub, p.Get, p.Default != nil, def)
+	var join strings.Builder
+	for _, j := range p.Join {
+		join.WriteString(j.key())
+		join.WriteByte('+')
+	}
+	return fmt.Sprintf("%q|%s|%s|%s|%s|%s|%s|%t|%q|%s|%t|%q|%s", p.Lit, p.Param, p.Auth, p.Claim, p.Field, p.Doc, p.Lookup, p.After, p.Sub, p.Get, p.Default != nil, def, join.String())
 }
 
 // countTypes is the type of the counts of these fields.

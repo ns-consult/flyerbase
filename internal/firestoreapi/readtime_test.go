@@ -7,7 +7,6 @@ import (
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // A Listen stream's read time is one point in the log for all its current
@@ -40,7 +39,7 @@ func TestListenReadTimeAcrossTargets(t *testing.T) {
 		}
 	}
 	at := map[int32]uint64{}
-	var readAt uint64
+	var readAt, changed uint64 // the last document change's version
 	// recv reads until done holds after a read time, checking every read
 	// time against the current targets' positions.
 	recv := func(done func() bool) {
@@ -49,6 +48,9 @@ func TestListenReadTimeAcrossTargets(t *testing.T) {
 			r, err := st.Recv()
 			if err != nil {
 				t.Fatalf("read time %d, targets %v: %v", readAt, at, err)
+			}
+			if d := r.GetDocumentChange().GetDocument(); d != nil {
+				changed = timeVersion(d.GetUpdateTime())
 			}
 			tc := r.GetTargetChange()
 			if tc == nil {
@@ -75,11 +77,10 @@ func TestListenReadTimeAcrossTargets(t *testing.T) {
 	}
 	recv(func() bool { return len(at) == 2 && readAt >= min(at[1], at[2]) })
 	for i := 1; i <= 3; i++ {
-		wr, err := c.Doc("notes/x").Set(ctx, map[string]any{"n": i})
-		if err != nil {
+		before := changed
+		if _, err := c.Doc("notes/x").Set(ctx, map[string]any{"n": i}); err != nil {
 			t.Fatal(err)
 		}
-		v := timeVersion(timestamppb.New(wr.UpdateTime))
-		recv(func() bool { return readAt >= v })
+		recv(func() bool { return changed > before && readAt >= changed })
 	}
 }

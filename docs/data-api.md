@@ -711,6 +711,8 @@ like a query does, but a document written moments ago may not be indexed yet.
 Documents carry `createTime` and `updateTime`, the times of the events that
 created and last changed them, in RFC 3339 with microseconds. Every write's
 result has `updateTime`, its commit time, and realtime changes carry both.
+A document's update time goes up with every write: if the clock of the replica that
+takes a write is behind the last one's, the write gets the next microsecond.
 `createTime` is absent when the projection started after the document was
 created (a projection rebuilt from a compacted log, or rows from before these
 columns existed, until their next write).
@@ -739,7 +741,8 @@ identifier, as in queries), so `profile.name` changes one nested field and keeps
 the rest of `profile`.
 `ifVersion` is the per-write precondition, as `If-Match` is for single writes.
 Version 0 means the document does not exist, which a deleted document satisfies
-too, in `ifVersion` and in transaction `reads`. A document may appear once per
+too, in `ifVersion` and in transaction `reads`. `ifUpdateTime` is the same with the
+document's `updateTime` in place of its version. A document may appear once per
 batch. The reply is
 `{transactionId, writes: [{path, version, eventId, rulesetRevision}]}` in request
 order.

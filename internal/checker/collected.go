@@ -141,6 +141,17 @@ func (w *Worker) look(ctx context.Context, problem, branch string, passed []desk
 	if b.main, err = w.Repo.Head(ctx); err != nil {
 		return b, err
 	}
+	var lacks []string
+	for _, h := range passed {
+		if onBoard(h.Handin) {
+			lacks = append(lacks, str(h.Handin.Data, "base"))
+		} else {
+			lacks = append(lacks, str(h.Verdict.Data, "head"))
+		}
+	}
+	if err = w.Repo.bringAll(ctx, lacks); err != nil {
+		return b, err
+	}
 	for _, h := range passed {
 		if onBoard(h.Handin) { // which no fetch brings
 			if _, err := w.workOf(ctx, w.Repo, h.Handin); err != nil {

@@ -36,6 +36,9 @@ type BatchWrite struct {
 	// IfVersion, when set, must match the document's current version
 	// (0: the document must not exist).
 	IfVersion *uint64 `json:"ifVersion,omitempty"`
+	// IfUpdateTime, when set, must be the document's update time, which no two
+	// of its versions share.
+	IfUpdateTime *time.Time `json:"ifUpdateTime,omitempty"`
 }
 
 // ReadVersion is a document a transaction read, at the version it saw
@@ -86,7 +89,7 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	// A batch with no reads and no ifVersion asked for no precondition.
 	unconditional := len(req.Reads)+len(req.Queries) == 0
 	for _, w := range req.Writes {
-		unconditional = unconditional && w.IfVersion == nil
+		unconditional = unconditional && w.IfVersion == nil && w.IfUpdateTime == nil
 	}
 	if req.IdempotencyKey == "" {
 		req.IdempotencyKey = keyFrom(ctx)
@@ -300,7 +303,7 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 			if err != nil {
 				return CommitResult{}, err
 			}
-			op.latest, op.at, op.dry = latest, at, true
+			op.latest, op.at, op.ifUpdateTime, op.dry = latest, at, w.IfUpdateTime, true
 			pw, err := a.prepare(ctx, p, w.Path, op)
 			if err != nil {
 				return CommitResult{}, fmt.Errorf("write %d (%s): %w", i, w.Path, err)
@@ -322,7 +325,7 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 		if err != nil {
 			return CommitResult{}, err
 		}
-		op.latest, op.at, op.rulesFirst = latest, at, true
+		op.latest, op.at, op.ifUpdateTime, op.rulesFirst = latest, at, w.IfUpdateTime, true
 		pw, err := a.prepare(ctx, p, w.Path, op)
 		if op.kind == event.DocumentDeleted && errors.Is(err, ErrNotFound) {
 			missing = append(missing, w.Path)

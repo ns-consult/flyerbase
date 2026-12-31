@@ -72,6 +72,57 @@ func TestFetch(t *testing.T) {
 	}
 }
 
+// A mirror gets all the commits that it lacks at once, as many as the repository still has.
+func TestBringAll(t *testing.T) {
+	remote := newRemote(t, map[int]string{1: rightDouble, 2: otherRight})
+	one, two := git(t, remote, "rev-parse", "refs/pull/1/head"), git(t, remote, "rev-parse", "refs/pull/2/head")
+	program, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := filepath.Join(t.TempDir(), "asked")
+	spy := filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(spy, []byte("#!/bin/sh\necho \"$*\" >> '"+asked+"'\nexec '"+program+"' \"$@\"\n"), 0o700); err != nil { //nolint:gosec // a program has to run
+		t.Fatal(err)
+	}
+	fetches := func() int {
+		t.Helper()
+		b, err := os.ReadFile(asked) //nolint:gosec // the test's own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(b), " fetch ")
+	}
+	r := &Repo{URL: repoURL, Remote: remote, Dir: filepath.Join(t.TempDir(), "mirror"), Git: spy}
+	ctx := t.Context()
+	if _, err := r.Head(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gone, never := strings.Repeat("ab", 20), strings.Repeat("cd", 20)
+
+	was := fetches()
+	if err := r.bringAll(ctx, []string{one, gone, "", two, never, one}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{one, two} {
+		if _, err := r.commit(ctx, id); err != nil {
+			t.Errorf("commit %s isn't there: %v", id, err)
+		}
+	}
+	if n := fetches() - was; n > 3 { // one more for each that is gone
+		t.Errorf("%d fetches for two commits, and two that are gone", n)
+	}
+
+	was = fetches()
+	if err := r.bringAll(ctx, []string{one, two}); err != nil || fetches() != was {
+		t.Errorf("what is there is fetched again: %v", err)
+	}
+	r.Remote = filepath.Join(t.TempDir(), "nowhere")
+	if err := r.bringAll(ctx, []string{gone}); err == nil {
+		t.Error("a repository that doesn't answer is no error")
+	}
+}
+
 // treeRemote is a repository whose main has every kind of thing a commit
 // can hold, and a mirror of it at that commit.
 func treeRemote(t *testing.T) (remote string, r *Repo, base string) {

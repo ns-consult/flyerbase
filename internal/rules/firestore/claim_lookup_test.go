@@ -1368,26 +1368,11 @@ service cloud.firestore {
     match /ok_after_uid/{id} { allow create: if getAfter(/databases/$(database)/documents/tenants/$(request.auth.uid)).data.active == true; }
     match /ok_after_id/{id} { allow create: if !exists(/databases/$(database)/documents/tenants/$(id)) && getAfter(/databases/$(database)/documents/tenants/$(id)).data.active == true; }
     match /ok_after_field/{id} { allow create: if getAfter(/databases/$(database)/documents/tenants/$(request.resource.data.tenantId)).data.active == true; }
-    match /bad_from_get/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.tenantId)); }
-    match /bad_from_get_nested/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.meta.tenantId)); }
-    match /bad_from_get_mapget/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('tenantId', 'none'))); }
-    match /bad_concat/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(request.auth.token.prefix + '-' + request.auth.uid)); }
     match /bad_slice/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId[0:3])); }
     match /bad_trim/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId.trim())); }
     match /bad_lower/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId.lower())); }
     match /bad_ternary/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(request.auth.token.flag ? request.auth.token.a : request.auth.token.b)); }
     match /bad_mapget_dynkey/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(request.auth.token.get(request.auth.uid, 'none'))); }
-    match /bad_after_claim/{id} { allow create: if getAfter(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId)).data.active == true; }
-    match /bad_after_nested_claim/{id} { allow create: if getAfter(/databases/$(database)/documents/tenants/$(request.auth.token.job.id)).data.active == true; }
-    match /bad_after_res_nested/{id} { allow update: if getAfter(/databases/$(database)/documents/tenants/$(resource.data.meta.tenantId)).data.active == true; }
-    match /bad_after_req_nested/{id} { allow create: if getAfter(/databases/$(database)/documents/tenants/$(request.resource.data.meta.tenantId)).data.active == true; }
-    match /bad_after_claim_get/{id} { allow create: if getAfter(/databases/$(database)/documents/tenants/$(request.auth.token.get('tenantId', 'none'))).data.active == true; }
-    match /bad_after_nested_claim_get/{id} { allow create: if getAfter(/databases/$(database)/documents/tenants/$(request.auth.token.job.get('id', 'none'))).data.active == true; }
-    match /bad_after_res_get/{id} { allow update: if getAfter(/databases/$(database)/documents/tenants/$(resource.data.get('tenantId', 'none'))).data.active == true; }
-    match /bad_after_res_nested_get/{id} { allow update: if getAfter(/databases/$(database)/documents/tenants/$(resource.data.meta.get('tenantId', 'none'))).data.active == true; }
-    match /bad_after_req_get/{id} { allow create: if getAfter(/databases/$(database)/documents/tenants/$(request.resource.data.get('tenantId', 'none'))).data.active == true; }
-    match /bad_after_req_nested_get/{id} { allow create: if getAfter(/databases/$(database)/documents/tenants/$(request.resource.data.meta.get('tenantId', 'none'))).data.active == true; }
-    match /bad_after_mixed/{id} { allow create: if getAfter(/databases/$(database)/documents/orgs/$(id)/members/$(request.auth.token.tenantId)).data.active == true; }
   }
 }
 `
@@ -1409,20 +1394,20 @@ service cloud.firestore {
 	}
 
 	const wantTranslated = 4
-	const wantDropped = 20
+	const wantDropped = 5
 	if res.Report.Translated != wantTranslated || res.Report.Dropped != wantDropped || res.Report.Partial != 0 {
 		t.Fatalf("report = %d translated, %d partial, %d dropped; want %d, 0, %d\n%s",
 			res.Report.Translated, res.Report.Partial, res.Report.Dropped, wantTranslated, wantDropped, res.Report.Markdown())
 	}
 
-	// Lines 8..27 are the 20 unsupported allow statements; each must have an untranslated issue.
+	// Lines 8..12 are the 5 unsupported allow statements; each must have an untranslated issue.
 	reported := map[int]bool{}
 	for _, iss := range res.Report.Issues {
 		if iss.Severity == firestore.SevUntranslated {
 			reported[iss.Line] = true
 		}
 	}
-	for line := 8; line <= 27; line++ {
+	for line := 8; line <= 12; line++ {
 		if !reported[line] {
 			t.Errorf("line %d: expected untranslated issue, got issues: %+v", line, res.Report.Issues)
 		}
@@ -1508,27 +1493,46 @@ service cloud.firestore {
 	}
 
 	droppedGets := []string{
-		"bad_from_get", "bad_from_get_nested", "bad_from_get_mapget",
-		"bad_concat", "bad_slice", "bad_trim", "bad_lower", "bad_ternary", "bad_mapget_dynkey",
+		"bad_slice", "bad_trim", "bad_lower", "bad_ternary", "bad_mapget_dynkey",
 	}
 	for _, coll := range droppedGets {
 		if ask("get", coll+"/d1", tok, doc, nil) {
 			t.Errorf("%s allowed, want deny (dropped rule)", coll)
 		}
 	}
-	droppedCreates := []string{
-		"bad_after_claim", "bad_after_nested_claim", "bad_after_req_nested",
-		"bad_after_claim_get", "bad_after_nested_claim_get",
-		"bad_after_req_get", "bad_after_req_nested_get", "bad_after_mixed",
+
+	// Optional forms (map.get() defaults on looked-up docs, nested doc fields
+	// and map.get() defaults in getAfter) may stay reported as untranslated or
+	// be translated, but must never allow where Firestore denies.
+	optCases := []struct {
+		name, act, rule string
+	}{
+		{"opt_from_get_mapget", "get", "exists(/databases/$(database)/documents/tenants/$(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('tenantId', 'missing_def')))"},
+		{"opt_after_res_nested", "update", "getAfter(/databases/$(database)/documents/tenants/$(resource.data.meta.tenantId)).data.active == true"},
+		{"opt_after_req_nested", "create", "getAfter(/databases/$(database)/documents/tenants/$(request.resource.data.meta.tenantId)).data.active == true"},
+		{"opt_after_claim_get", "create", "getAfter(/databases/$(database)/documents/tenants/$(request.auth.token.get('tenantId', 'missing_def'))).data.active == true"},
+		{"opt_after_nested_claim_get", "create", "getAfter(/databases/$(database)/documents/tenants/$(request.auth.token.job.get('id', 'missing_def'))).data.active == true"},
+		{"opt_after_res_get", "update", "getAfter(/databases/$(database)/documents/tenants/$(resource.data.get('tenantId', 'missing_def'))).data.active == true"},
+		{"opt_after_res_nested_get", "update", "getAfter(/databases/$(database)/documents/tenants/$(resource.data.meta.get('tenantId', 'missing_def'))).data.active == true"},
+		{"opt_after_req_get", "create", "getAfter(/databases/$(database)/documents/tenants/$(request.resource.data.get('tenantId', 'missing_def'))).data.active == true"},
+		{"opt_after_req_nested_get", "create", "getAfter(/databases/$(database)/documents/tenants/$(request.resource.data.meta.get('tenantId', 'missing_def'))).data.active == true"},
 	}
-	for _, coll := range droppedCreates {
-		if ask("create", coll+"/"+tGood, tok, nil, doc) {
-			t.Errorf("%s allowed, want deny (dropped rule)", coll)
+	for _, oc := range optCases {
+		optEnv := newClaimLookupEnv(t, true, fmt.Sprintf("match /%s/{id} { allow %s: if %s; }", oc.name, oc.act, oc.rule))
+		// With missing target/default doc and non-map meta, Firestore denies.
+		badDoc := map[string]any{"tenantId": "missing_doc", "meta": "not-a-map"}
+		badTok := map[string]any{"tenantId": "missing_doc", "job": "not-a-map"}
+		var old, next map[string]any
+		switch oc.act {
+		case "get":
+			old = badDoc
+		case "create":
+			next = badDoc
+		case "update":
+			old, next = badDoc, badDoc
 		}
-	}
-	for _, coll := range []string{"bad_after_res_nested", "bad_after_res_get", "bad_after_res_nested_get"} {
-		if ask("update", coll+"/d1", tok, doc, doc) {
-			t.Errorf("%s allowed, want deny (dropped rule)", coll)
+		if ok, _ := optEnv.eval(oc.act, u1, badTok, oc.name+"/d1", old, next); ok {
+			t.Errorf("%s allowed where Firestore denies", oc.name)
 		}
 	}
 }

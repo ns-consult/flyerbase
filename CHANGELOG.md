@@ -49,11 +49,17 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([docs/hosting.md](docs/hosting.md#deploying-from-ci)).
 - `flyerbase bench transactions` measures what transactions on one document cost
   ([docs/scaling.md](docs/scaling.md#transactions-on-one-document)).
+- Firestore's server SDKs get real create, update and read times, equal to the server
+  timestamps of the same write, and take them as a precondition
+  ([docs/firestore-api.md](docs/firestore-api.md#how-it-maps)).
 - A query that orders or filters by one field gets its index by itself on a large
   collection, and `fieldOverrides` in the index file are read
   ([docs/data-api.md](docs/data-api.md#queries)).
 - A Function with a `storage` trigger can run when a file is deleted, with
   `events: [deleted]` ([docs/functions.md](docs/functions.md#files)).
+- `flyerbase projection copy` builds a copy of the database as it was at a chosen time beside
+  the live one, `diff` lists what is different now, and `copy-back` writes chosen documents
+  back as ordinary changes ([docs/projections.md](docs/projections.md#a-copy-of-an-earlier-time)).
 - `values-zones.yaml` keeps the copies of each service, of Postgres and of NATS in different
   zones, and draining a node takes one copy of a service at a time
   ([docs/operations.md](docs/operations.md#a-lost-zone)).
@@ -86,6 +92,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - The rollouts service takes requests at its Service only with a deploy token, which lets a CI
   job move the targets it was given. Operators use port 8283 of the pod
   ([docs/rollouts.md](docs/rollouts.md#who-may-start-a-rollout)).
+- `flyerbase functions deploy` makes a namespace's Functions match a codebase's files, with
+  `-dry-run` and `-prune`, and the bridge kit writes these files from the code of a
+  Firebase functions codebase. `onRequest` functions run unchanged too
+  ([Deploy a whole codebase](docs/functions.md#deploy-a-whole-codebase)).
 
 ### Fixed
 

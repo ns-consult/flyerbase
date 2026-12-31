@@ -623,6 +623,7 @@ second the name that it exports the function under. The program listens on
 | `onObjectFinalized` | `object.v1.finalized` |
 | `onObjectDeleted` | `object.v1.deleted` |
 | `onSchedule` | `schedule.v1.fired` |
+| `onTaskDispatched` | `task.v1.dispatched` |
 | `onCall` | calls of the Firebase client SDK |
 
 These are the ones of `firebase-functions/v2`. With any other export the program
@@ -637,7 +638,7 @@ An event gets one of these answers:
 | 400 | The event is of another kind, for a document that the function's path doesn't fit, or can't be read. The answer says which. The function isn't called, and the event isn't sent again. |
 | 500 | The function threw or its promise failed. The error is in the log, and the dispatcher sends the event again. |
 
-To deploy one, put the app with its `node_modules` into an image on top of the
+To deploy one (or [all of them at once](#deploy-a-whole-codebase)), put the app with its `node_modules` into an image on top of the
 kit's ([Dockerfile](Dockerfile)). One image is enough for all of the app's
 functions, since a [Function](../../docs/functions.md#the-function-resource) names
 its own in `args`:
@@ -678,6 +679,67 @@ What the function gets, and what it doesn't:
   with its [Firestore endpoint](../../docs/firestore-api.md), else to Firebase.
 - It can't make a [dry run](../../docs/functions.md#dry-run), since the code would
   do what it always does. Such a delivery gets a 400, and the function isn't called.
+
+### Run it when a task is dispatched
+
+A function made with `onTaskDispatched` of `firebase-functions/v2/tasks` runs as it
+is, with or without options, on Flyerbase `task.v1.dispatched` events. The program
+does not need `FIREBASE_CONFIG`. ES modules and CommonJS both work.
+
+```ts
+import { onTaskDispatched } from "firebase-functions/v2/tasks";
+
+export const resizePhoto = onTaskDispatched((req) => {
+  // req.data, req.queueName, req.id, req.scheduledTime, req.retryCount, req.headers
+});
+```
+
+The app adds a task with `db.enqueue` in place of `getFunctions().taskQueue()`:
+
+```ts
+await db.enqueue("thumbnails", { id: "photo-42", data: { photo: "photos/42.jpg" } });
+```
+
+On a `Function`, `trigger.task` names the queue. The rate and the number of tries
+are Flyerbase's, in `delivery`:
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: resize-photo
+spec:
+  image: ghcr.io/acme/functions@sha256:...
+  args: ["dist/src/run-function-main.js", "/app", "resizePhoto"]
+  trigger:
+    task:
+      queue: thumbnails
+  delivery:
+    rateLimit: 5/s
+    maxDeliver: 5
+```
+
+The function gets a request for each event:
+
+| Field | What it is |
+|---|---|
+| `req.data` | The task's data, any JSON: an object, a list, a text, a number, a boolean, or `null`. A task without data has `null`. |
+| `req.queueName` | The queue's name in Flyerbase. |
+| `req.id` | The task's id, the event's `ce-id`. |
+| `req.scheduledTime` | The event's time, which is when the task was added. |
+| `req.retryCount` | 0 the first time, and one more each time after that. It comes from `Flyerbase-Delivery-Attempt`, and is 0 without it. |
+| `req.headers` | The same things under Cloud Tasks' names: `x-cloudtasks-queuename`, `x-cloudtasks-taskname`, `x-cloudtasks-taskretrycount`, `x-cloudtasks-tasketa`. |
+
+- `retryConfig` and `rateLimits` in the function's options do nothing here. The
+  `Function` file has the rate and the tries, so concurrent deliveries are not
+  queued or throttled by those options.
+- Nobody is signed in for a task, so a function must not go by `req.auth`.
+- What the app gave to `onInit` runs once, before the first task.
+- The answer is 2xx once the function is done, and 500 if it throws or its promise
+  fails, also with an `HttpsError`, so that the task is tried again. An event of
+  another kind, a subject that is not `tasks/{queue}` with one segment, or a
+  CloudEvent that can't be read, gets a 400 that says why, and the function isn't
+  called.
 
 ### Run it when a file changes
 
@@ -759,6 +821,61 @@ nothing of those that Flyerbase's [Auth API](../../docs/auth-api.md) gives:
   stays empty, and a function with `enforceAppCheck` refuses every call.
 - `firebase-functions` runs with `FIREBASE_DEBUG_MODE`, as in the Firebase emulator, so
   that it reads the tokens that the program has checked and doesn't check them again.
+
+### Deploy a whole codebase
+
+`firebase deploy --only functions` finds every function that a codebase exports, with its
+trigger and options. `codebase-main.js` does the same and writes a `Function` for each:
+
+```sh
+docker build -t ghcr.io/acme/functions . && docker push ghcr.io/acme/functions
+node dist/src/codebase-main.js ~/acme/functions --codebase shop --environment prod \
+  --image ghcr.io/acme/functions@sha256:... > functions.yaml
+flyerbase functions deploy -namespace fb-acme-prod -codebase shop -dry-run functions.yaml
+flyerbase functions deploy -namespace fb-acme-prod -codebase shop functions.yaml
+```
+
+The image is the [one above](#run-a-firebase-function-as-it-is), with the app in `/app`
+(`--app` for another place). It is built once: each `Function` names its own export in
+`args`. What the last command does is in
+[Deploy a whole codebase](../../docs/functions.md#deploy-a-whole-codebase): with `-prune` it
+deletes the functions that the code no longer exports.
+
+**Names.** `placeOrder` is the Function `place-order`, `sendSMS` is `send-sms`, `old_name` is
+`old-name`, and `cleanUp` in the exported group `admin` is `admin-clean-up`. Two exports that
+would get one name are refused, and so is a name longer than 63 characters. The export's
+own name stays in the annotation `flyerbase.dev/export`. The address of a function has the
+new name, so callers of `onRequest` and `onCall` functions need the new address.
+
+| In the code | On the `Function` |
+|---|---|
+| `memory`, `cpu` (a number) | `resources.limits` |
+| `timeoutSeconds` | `timeout` |
+| `minInstances`, `maxInstances`, `concurrency` | `scaling` |
+| `secrets` | `env`, each from its key in the Secret `{codebase}-secrets` (`--secret`), which you make |
+| `serviceAccount` | `serviceAccountName`, the part before the `@` |
+| `invoker` of `onRequest` and `onCall` | `http.public`, unless it names somebody |
+| the document's path and `database`, the bucket (`--bucket acme.appspot.com=uploads` for another name), the schedule and its `timeZone` | `trigger` |
+| `retry` | without it one try (`delivery.maxDeliver: 1`), as on Firebase; an event that fails is a [dead letter](../../docs/functions.md#dead-letters) then, which you can send again |
+| `retryCount`, `minBackoffSeconds`, `maxBackoffSeconds`, `maxDoublings` of a schedule | `delivery` |
+
+It says on the error output which options have no counterpart, such as `region`, `vpcConnector`
+and `ingressSettings`. Schedules can be five cron fields, `every 5 minutes`, `every 2 hours`,
+`every day 09:00` or `every monday 09:00`. Any other is refused.
+
+**Environments.** The variables of the codebase's `.env` and `.env.prod` (`--environment
+prod`) go to every function, and parameters such as `defineInt("MIN_INSTANCES")` get their
+values from them. `FLYERBASE_ISSUER` and `FLYERBASE_AUDIENCE` for `onCall` functions belong
+there too. Both files end up readable in the `Function`, so keep passwords in secrets.
+`--leave-out cleanUp` makes no function for an export.
+
+If an export can't run on Flyerbase, such as a function of the first generation or
+one for Pub/Sub, the program names each and writes nothing. `--leave-out` goes on without them.
+
+`onRequest` functions run with a program of their own, `run-request-main.js`, which gives the
+function Express's request and response with `req.rawBody`, as Cloud Functions does. Only
+some of this is there yet: task queues (`onTaskDispatched`) are refused, and the image
+is yours to build.
 
 ## Reverse bridge
 
