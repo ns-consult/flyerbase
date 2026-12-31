@@ -167,6 +167,7 @@ type FunctionResources struct {
 // FunctionHTTP is how a function is reached over HTTP.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.limits) || self.public",message="limits are those of the public route: set public too"
+// +kubebuilder:validation:XValidation:rule="!has(self.name) || self.public",message="name is that of the public route: set public too"
 type FunctionHTTP struct {
 	// Public gives the function a route at the environment's edge,
 	// {host}/functions/{name}, that anyone on the internet can call
@@ -174,6 +175,14 @@ type FunctionHTTP struct {
 	// +kubebuilder:default=false
 	// +optional
 	Public bool `json:"public"`
+	// Name is what callers know the function by, when that isn't a name that
+	// a resource can have, such as placeOrder: it is then served at
+	// {host}/functions/placeOrder too. When two functions of an environment
+	// want the same, the older one has it.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_-]*$`
+	// +optional
+	Name string `json:"name,omitempty"`
 	// Limits are the route's own requests per second. What isn't set comes
 	// from the environment.
 	// +optional

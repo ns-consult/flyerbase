@@ -178,7 +178,12 @@ function resource(name: string, exported: string, fn: unknown, o: CodebaseOption
 
   if (isCall || isRequest) {
     const invoker = (endpoint.httpsTrigger as { invoker?: string[] } | undefined)?.invoker ?? ["public"];
-    if (invoker.includes("public")) spec.http = { public: true };
+    // Callers go on using the name that Firebase gives it: cleanUp in the group admin is admin-cleanUp.
+    const called = exported.replaceAll(".", "-");
+    if (invoker.includes("public")) {
+      spec.http = called === name ? { public: true } : { public: true, name: called };
+      if (!/^[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(called)) throw new Error(`callers can't reach it as "${called}": that needs a letter at the start and at most 63 letters, digits, dashes and underscores`);
+    }
     else note(`invoker: ${text(invoker)} has no counterpart, so only what runs in the cluster can call it`);
   } else {
     trigger(spec, endpoint, o, note);

@@ -49,7 +49,7 @@ kubectl -n flyerbase-system patch deploy/flyerbase-functions --type=json -p '[
 log "project env $NS"
 kubectl create namespace $NS --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl label namespace $NS flyerbase.dev/project=demo flyerbase.dev/env=dev --overwrite >/dev/null
-# The flyer example's rules, and who may do what with a job (docs/jobs.md).
+# The flyer example's rules, who may do what with a job (docs/jobs.md), and a task queue.
 RULES=$OUT/rules
 rm -rf "$RULES" && cp -R "$ROOT/examples/flyer-triage/rules" "$RULES"
 cat >>"$RULES/schema.cedarschema" <<'CEDAR'
@@ -59,6 +59,16 @@ action startRun, readRun, cancelRun appliesTo {
   resource: [BatchJob],
   context: RequestContext,
 };
+entity TaskQueue;
+action enqueue appliesTo {
+  principal: [User, Workload],
+  resource: [TaskQueue],
+  context: RequestContext,
+};
+CEDAR
+cat >"$RULES/91-tasks.cedar" <<'CEDAR'
+@id("people-have-photos-resized")
+permit (principal is User, action == Action::"enqueue", resource == TaskQueue::"resize-photo");
 CEDAR
 cat >"$RULES/90-jobs.cedar" <<'CEDAR'
 @id("admins-run-export")
@@ -573,6 +583,47 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 [ "$CODE" = 404 ] || fail "a function that is closed again still answers $CODE"
+
+log "a Firebase codebase"
+# One function of each of five kinds (hack/e2e/codebase), deployed by one command and
+# reached the way that a Firebase app reaches them.
+five() { "$OUT/flyerbase-cli" functions deploy -namespace $NS -codebase five "$@" "$OUT/codebase.yaml"; }
+five -wait 6m || { kubectl -n $NS get functions,pods || true; fail "the codebase wasn't deployed"; }
+[ "$(five | grep -c ': unchanged$')" = 5 ] || fail "the second deploy of the codebase changed something"
+saw() { # Function, what its log has to say
+  local said
+  for _ in $(seq 1 60); do
+    said=$(kubectl -n $NS logs -l "serving.knative.dev/service=$1" -c function --tail=-1 2>/dev/null || true)
+    if grep -F "$2" <<<"$said"; then return; fi
+    sleep 2
+  done
+  kubectl -n $NS logs deploy/flyerbase-dispatcher --tail=30 || true
+  fail "the function $1 never said '$2': $(tail -5 <<<"$said")"
+}
+# Callers go on using the names that the code exports.
+kubectl -n $NS wait function/place-order function/webhook-on-paid --for=condition=Public --timeout=2m || fail "a function of the codebase isn't public"
+[ "$(kubectl -n $NS get function place-order -o jsonpath='{.status.publicURL}')" = http://demo-dev.flyerbase.localhost/functions/placeOrder ] ||
+  fail "the address of placeOrder is $(kubectl -n $NS get function place-order -o jsonpath='{.status.publicURL}')"
+call() { edge -X POST http://127.0.0.1:18089/functions/placeOrder -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"data": {"item": "coffee"}}'; }
+for _ in $(seq 1 30); do
+  SAID=$(call || true)
+  jq -e --arg uid "$UID_" '.result == {item: "coffee", uid: $uid}' <<<"$SAID" >/dev/null 2>&1 && break
+  sleep 2
+done
+jq -ce --arg uid "$UID_" 'select(.result == {item: "coffee", uid: $uid})' <<<"$SAID" || fail "placeOrder answered $SAID"
+for NAME in webhook-onPaid webhook-on-paid; do
+  SAID=$(edge "http://127.0.0.1:18089/functions/$NAME/stripe?id=7")
+  jq -ce --arg prefix "/functions/$NAME" 'select(. == {url: "/stripe?id=7", prefix: $prefix})' <<<"$SAID" || fail "$NAME answered $SAID"
+done
+ORDER=order-$(date +%s)
+curl -fsS -o /dev/null -X POST "http://127.0.0.1:18081/v1/documents/events/$ORDER" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"Two coffees\"}"
+saw on-order "onOrder saw $ORDER: Two coffees"
+curl -fsS -o /dev/null -X POST http://127.0.0.1:18081/v1/queues/resize-photo/tasks -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"data\": {\"photo\": \"$ORDER.jpg\"}}" || fail "the task wasn't taken"
+saw resize-photo "resizePhoto got $ORDER.jpg"
+saw every-minute "everyMinute ran"
+kubectl -n $NS delete function -l flyerbase.dev/codebase=five >/dev/null
 
 # For "function logs" below: it gets the events that the next step writes.
 kubectl apply -f - >/dev/null <<YAML

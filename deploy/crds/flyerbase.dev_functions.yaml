@@ -308,6 +308,15 @@ spec:
                         minimum: 1
                         type: integer
                     type: object
+                  name:
+                    description: |-
+                      Name is what callers know the function by, when that isn't a name that
+                      a resource can have, such as placeOrder: it is then served at
+                      {host}/functions/placeOrder too. When two functions of an environment
+                      want the same, the older one has it.
+                    maxLength: 63
+                    pattern: ^[A-Za-z][A-Za-z0-9_-]*$
+                    type: string
                   public:
                     default: false
                     description: |-
@@ -319,6 +328,8 @@ spec:
                 x-kubernetes-validations:
                 - message: 'limits are those of the public route: set public too'
                   rule: '!has(self.limits) || self.public'
+                - message: 'name is that of the public route: set public too'
+                  rule: '!has(self.name) || self.public'
               image:
                 description: Image is a built image, ideally pinned by digest.
                 type: string

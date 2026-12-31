@@ -78,9 +78,10 @@ describe("a codebase as Functions", () => {
     })) assert.equal(functionName(from), to);
     const { onCall } = await import("firebase-functions/v2/https");
     const f = onCall(() => 1);
-    const out = codebase({ placeOrder: f, place_order: f, ["x".repeat(64)]: f, _1: f }, { image, app: "/app", codebase: "shop" });
+    const out = codebase({ placeOrder: f, place_order: f, ["x".repeat(64)]: f, _1: f, pay$now: f }, { image, app: "/app", codebase: "shop" });
     assert.deepEqual(out.functions.map((x) => x.metadata.name), ["place-order"]);
-    assert.equal(out.refused.length, 3);
+    assert.equal(out.refused.length, 4);
+    assert.match(out.refused.join("\n"), /pay\$now: callers can't reach it as "pay\$now"/);
     assert.match(out.refused.join("\n"), /place_order and placeOrder would both be the Function place-order|placeOrder and place_order would both be the Function place-order/);
   });
 

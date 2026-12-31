@@ -138,6 +138,164 @@ kind: Backend
 metadata:
   labels:
     flyerbase.dev/edge-token: verified
+    flyerbase.dev/function: place-order
+  name: function-place-order
+  namespace: fb-demo-dev
+spec:
+  endpoints:
+  - fqdn:
+      hostname: place-order.fb-demo-dev.svc.cluster.local
+      port: 80
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  labels:
+    flyerbase.dev/edge-token: verified
+    flyerbase.dev/function: place-order
+  name: function-place-order
+  namespace: fb-demo-dev
+spec:
+  rateLimit:
+    local:
+      rules:
+      - clientSelectors:
+        - headers:
+          - name: x-flyerbase-caller
+            type: Distinct
+        limit:
+          requests: 100
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - invert: true
+            name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+          sourceCIDR:
+            type: Distinct
+            value: 0.0.0.0/0
+        limit:
+          requests: 100
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - invert: true
+            name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+          sourceCIDR:
+            invert: true
+            value: 0.0.0.0/0
+        limit:
+          requests: 100
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+        limit:
+          requests: 1000
+          unit: Second
+      - clientSelectors:
+        - headers:
+          - invert: true
+            name: x-flyerbase-caller
+            type: RegularExpression
+            value: .+
+        limit:
+          requests: 500
+          unit: Second
+    type: Local
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers:
+      - connect-failure
+      - refused-stream
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: function-place-order
+  timeout:
+    http:
+      requestTimeout: 5m5s
+      streamIdleTimeout: 5m5s
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  labels:
+    flyerbase.dev/edge-token: verified
+    flyerbase.dev/function: place-order
+  name: function-place-order
+  namespace: fb-demo-dev
+spec:
+  hostnames:
+  - demo-dev.flyerbase.localhost
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: edge
+    namespace: flyerbase-edge
+  rules:
+  - backendRefs:
+    - group: gateway.envoyproxy.io
+      kind: Backend
+      name: function-place-order
+      port: 80
+    filters:
+    - type: URLRewrite
+      urlRewrite:
+        hostname: place-order.fb-demo-dev.svc.cluster.local
+        path:
+          replacePrefixMatch: /
+          type: ReplacePrefixMatch
+    - requestHeaderModifier:
+        remove:
+        - X-Jwt-Payload
+        set:
+        - name: X-Forwarded-Host
+          value: demo-dev.flyerbase.localhost
+        - name: X-Forwarded-Prefix
+          value: /functions/placeOrder
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /functions/placeOrder
+  - backendRefs:
+    - group: gateway.envoyproxy.io
+      kind: Backend
+      name: function-place-order
+      port: 80
+    filters:
+    - type: URLRewrite
+      urlRewrite:
+        hostname: place-order.fb-demo-dev.svc.cluster.local
+        path:
+          replacePrefixMatch: /
+          type: ReplacePrefixMatch
+    - requestHeaderModifier:
+        remove:
+        - X-Jwt-Payload
+        set:
+        - name: X-Forwarded-Host
+          value: demo-dev.flyerbase.localhost
+        - name: X-Forwarded-Prefix
+          value: /functions/place-order
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /functions/place-order
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  labels:
+    flyerbase.dev/edge-token: verified
     flyerbase.dev/function: export
   name: function-export
   namespace: fb-demo-dev

@@ -87,6 +87,8 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(ksvc).
 		Owns(&batchv1.Job{}).
 		Watches(&batchv1.Job{}, handler.EnqueueRequestsFromMapFunc(r.ofCodebase)).
+		// A name that callers use is free again, or taken.
+		Watches(&v1alpha1.Function{}, handler.EnqueueRequestsFromMapFunc(r.ofName)).
 		// A namespace's labels name its project and env.
 		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
 			return r.functionsIn(ctx, o.GetName())

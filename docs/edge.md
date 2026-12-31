@@ -30,7 +30,7 @@ Envoy Gateway and applies them, and `hack/check-edge.sh` validates them in CI.
 | `hosting` | every path on the site hosts and `*.sites.{env host}` | `flyerbase-hosting:8080` | none, sites are public |
 | `deploy` | `/v1/sites/...`, with `hosting.deployApi` | `flyerbase-hosting:8081` | the service checks it: a [deploy token](hosting.md#deploying-from-ci) |
 | `flags` | `/v1/flags/...`, with `config.deployApi` | `flyerbase-config:8081` | the service checks it: a [deploy token](config.md#publishing-from-ci) |
-| `function-{name}` | `/functions/{name}`, `/functions/{name}/...`, served as `/...` | the Function's Knative Service | verified when present |
+| `function-{name}` | `/functions/{name}`, `/functions/{name}/...`, served as `/...`, and the same under its [`http.name`](functions.md#public-functions) | the Function's Knative Service | verified when present |
 
 The Data API's `/v1/collections`, `/v1/missing` and `GET /v1/transactions` have no route:
 only the Firestore endpoint asks for them, inside the environment.
