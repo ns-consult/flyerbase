@@ -98,11 +98,8 @@ spec:
             {{- with .Values.corsOrigins }}
             - -cors-origins={{ join "," . }}
             {{- end }}
-            {{- with .Values.data.functionLogs }}
-            {{- if .roles }}
-            - -log-store={{ required "data.functionLogs.roles needs data.functionLogs.store" .store }}
-            - -log-readers={{ join "," .roles }}
-            {{- end }}
+            {{- with .Values.data.functionLogs.store }}
+            - -log-store={{ . }}
             {{- end }}
             {{- include "fb.importedArg" . | trim | nindent 12 }}
             {{- include "fb.sharesArg" . | trim | nindent 12 }}

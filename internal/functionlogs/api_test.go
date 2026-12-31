@@ -27,7 +27,7 @@ func TestAPI(t *testing.T) {
 	}))
 	defer store.Close()
 	mux := http.NewServeMux()
-	(&API{Auth: caller.Authenticator{TrustPayloadHeader: true}, Store: store.URL, Project: "acme", Env: "prod", Roles: []string{"oncall", "lead"}}).Register(mux)
+	(&API{Auth: caller.Authenticator{TrustPayloadHeader: true}, Store: store.URL, Project: "acme", Env: "prod"}).Register(mux)
 	get := func(claims, path string) *httptest.ResponseRecorder {
 		asked = ""
 		r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -38,7 +38,7 @@ func TestAPI(t *testing.T) {
 		mux.ServeHTTP(w, r)
 		return w
 	}
-	const ana = `{"sub":"ana","roles":["editor","oncall"]}`
+	const ana = `{"sub":"ana","roles":["editor","admin"]}`
 
 	w := get(ana, "/v1/functions/pay/logs?since=90m&limit=5&severity=ERROR&field=code%3DE42&field=a%3Db")
 	var got Answer
@@ -56,11 +56,11 @@ func TestAPI(t *testing.T) {
 		"nobody":                     {"", 401},
 		"without the role":           {`{"sub":"bo","roles":["editor"]}`, 403},
 		"no roles":                   {`{"sub":"bo"}`, 403},
-		"anonymous":                  {`{"sub":"x","anonymous":true,"roles":["oncall"]}`, 403},
-		"a function":                 {`{"sub":"fn","kind":"workload","roles":["oncall"]}`, 403},
-		"an agent of somebody's":     {`{"sub":"ag","kind":"agent","obo":"ana","obo_roles":["oncall"],"roles":["oncall"]}`, 403},
-		"a role as a custom claim":   {`{"sub":"bo","claims":{"roles":["oncall"]}}`, 403},
-		"a role with another's name": {`{"sub":"bo","roles":["oncall2","Oncall",""]}`, 403},
+		"anonymous":                  {`{"sub":"x","anonymous":true,"roles":["admin"]}`, 403},
+		"a function":                 {`{"sub":"fn","kind":"workload","roles":["admin"]}`, 403},
+		"an agent of somebody's":     {`{"sub":"ag","kind":"agent","obo":"ana","obo_roles":["admin"],"roles":["admin"]}`, 403},
+		"a role as a custom claim":   {`{"sub":"bo","claims":{"roles":["admin"]}}`, 403},
+		"a role with another's name": {`{"sub":"bo","roles":["admin2","Admin",""]}`, 403},
 	} {
 		if w := get(c.claims, "/v1/functions/pay/logs"); w.Code != c.want || asked != "" {
 			t.Errorf("%s: %d, want %d; asked %q", name, w.Code, c.want, asked)

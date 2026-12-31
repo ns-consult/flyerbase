@@ -10,13 +10,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/permission"
 )
 
 const (
@@ -33,12 +33,11 @@ const (
 var functionName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 // API answers GET /v1/functions/{name}/logs with what one function of one
-// environment wrote, to signed-in people who have one of Roles.
+// environment wrote, to signed-in people with the permission logs:read.
 type API struct {
 	Auth         caller.Authenticator
 	Store        string // the log store's address
 	Project, Env string
-	Roles        []string
 }
 
 // Answer is what the API says: the lines, the newest first.
@@ -60,9 +59,9 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	// Only people: an agent, a function or somebody of another environment has no say
 	// here, whatever roles its token has.
-	if p.AuthType != event.AuthUser || p.Shared != nil || !slices.ContainsFunc(p.Roles, func(role string) bool { return slices.Contains(a.Roles, role) }) {
+	if p.AuthType != event.AuthUser || p.Shared != nil || !permission.Has(p.Roles, permission.LogsRead) {
 		slog.WarnContext(ctx, "function logs refused", "function", name, "by", p.ID)
-		refuse(w, http.StatusForbidden, "your account has no role that may read logs")
+		refuse(w, http.StatusForbidden, "your account needs the permission "+permission.LogsRead+", which the role "+permission.Admin+" has")
 		return
 	}
 	ask, err := askOf(r.URL.Query())
