@@ -21,8 +21,8 @@ import (
 func asked(v *val) bool { return v.k == kLiteral || v.empty }
 
 // anyList tells whether the enforcement point looks for values of the rules, or
-// for another text, in a list of a document or a claim. Cedar would need all of its
-// values to be of one type, and no map in its place.
+// for another value, in a list or a map of a document or a claim. Cedar would
+// need all of a list's values to be of one type, and no map in its place.
 func (t *translator) anyList(op string, x, y *val) bool {
 	if t.plain {
 		return false
@@ -40,9 +40,8 @@ func (t *translator) anyList(op string, x, y *val) bool {
 	}
 	var elems []Operand
 	if op == "in" {
-		if !oneKind(other) {
-			return false
-		}
+		// x can be a claim, a field, a lookup or a value of any kind: the
+		// enforcement point reads what it is when the request comes.
 		if e := t.operandOf(other); e != nil {
 			elems = []Operand{*e}
 		}
@@ -56,9 +55,19 @@ func (t *translator) anyList(op string, x, y *val) bool {
 	for _, e := range elems {
 		k := e.element()
 		if k == "" {
-			return false
+			// Fractions stay on the old path: a list of texts still
+			// refuses them, and a list of fractions still translates.
+			if op != "in" || e.Kind == "calc" || e.Kind == "bool" {
+				return false
+			}
+			continue
 		}
 		kinds[k] = true
+	}
+	if op == "in" && len(kinds) == 0 {
+		// A claim or a field can be a text or a number. Keep the list of
+		// texts so a query can still ask for contains, as before.
+		kinds["String"] = true
 	}
 	key := t.listKey(o.Part)
 	if t.elements[key] == nil {
@@ -187,7 +196,9 @@ func (t *translator) askList(op string, x, y *val) *val {
 	switch {
 	case op == "in" && oy.isEmpty():
 		no = and(x.guards...)
-	case !asked(list.alone()) && (op != "in" && !asked(other.alone()) || op == "in" && !asked(other)):
+	case !t.infer && !asked(list.alone()) && (op != "in" && !asked(other.alone()) || op == "in" && !asked(other)):
+		// Inferring types from Cedar's contains would make the field a list,
+		// and a later members.role or members[uid] would drop the rule.
 		p := t.attempt(func() *val {
 			defer func(was bool) { t.plain = was }(t.plain)
 			t.plain = true
@@ -199,7 +210,12 @@ func (t *translator) askList(op string, x, y *val) *val {
 		if p != nil {
 			yes = whole(p, false)
 			if !asked(x) && !asked(y) {
-				no = whole(p, true)
+				// Cedar's !(x in list) is yes when x is missing. Firestore
+				// treats a missing x as an error, so a claim or a field
+				// that the schema dropped must not widen a list query.
+				if op != "in" || oneKind(x) {
+					no = whole(p, true)
+				}
 			}
 		}
 	}
