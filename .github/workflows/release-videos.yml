@@ -2,10 +2,14 @@ name: release videos
 
 # Records a video of each change that the newest release of the roadmap brought, and one of
 # all of them, from what the locked demo tests printed (docs/problems.md#the-videos-of-a-release).
-# They are kept with the run. It looks once an hour whether there is a release that has none:
-# the job that releases pushes with a token whose pushes start no workflow.
+# They are kept with the run. The job that releases pushes with a token whose pushes start no
+# workflow, so this looks each time that job ends whether there is a release that has none.
 
 on:
+  workflow_run:
+    workflows: [beta]
+    types: [completed]
+  # The desk can hear of a release later than that. GitHub leaves out many of these.
   schedule:
     - cron: "37 * * * *"
   workflow_dispatch:
@@ -26,7 +30,10 @@ concurrency:
 
 jobs:
   record:
-    if: github.repository == 'ns-consult/flyerbase'
+    # A run of beta that had nothing to do ends as skipped.
+    if: >-
+      github.repository == 'ns-consult/flyerbase' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
