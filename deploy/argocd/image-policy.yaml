@@ -35,8 +35,12 @@ spec:
               requests:
                 cpu: 10m
                 memory: 64Mi
+              # A check reads the image's SBOM too, some megabytes of it, and has 10
+              # seconds. With the chart's 200m it took 6 for one pod, and two pods
+              # that started together weren't checked at all.
               limits:
-                memory: 256Mi
+                cpu: "1"
+                memory: 512Mi
     - repoURL: git@github.com:ns-consult/flyerbase.git
       targetRevision: main
       path: deploy/image-policy

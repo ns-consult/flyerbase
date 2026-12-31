@@ -107,7 +107,8 @@ It is **warn-only** for now:
   (`no-match-policy: warn`). They are not CI's images, so they are left out
   of the policy rather than listed.
 - The webhooks fail open (`failurePolicy: Ignore`): a down webhook never
-  blocks a deploy.
+  blocks a deploy. A check that takes longer than 10 seconds is skipped too, and
+  nothing says so but the missing `Validated` line in the webhook's log.
 - Only namespaces labelled `policy.sigstore.dev/include: "true"` are
   checked: `website` and `rollouts`, whose images are all pinned by digest.
   policy-controller rewrites image tags to digests in the namespaces it
