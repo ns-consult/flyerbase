@@ -70,13 +70,25 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 	type key struct{ gen, shard int }
 	runs := map[key]running{}
+	// The indexes that every generation has, in one from an older version. They are
+	// built beside the materializer too, or an upgrade would hold up every write.
+	layouts := map[int]running{}
 	defer func() {
+		for _, r := range layouts {
+			r.cancel()
+			<-r.done
+		}
 		for _, r := range runs {
 			r.cancel()
 			<-r.done
 		}
 	}()
 	stop := func(gen int) {
+		if r, ok := layouts[gen]; ok {
+			r.cancel()
+			<-r.done
+			delete(layouts, gen)
+		}
 		for k, r := range runs {
 			if k.gen == gen {
 				r.cancel()
@@ -110,7 +122,15 @@ func (s *Supervisor) Run(ctx context.Context) error {
 					log.InfoContext(ctx, "projection generation dropped", "generation", g.Gen)
 				}
 			case StateActive, StateScratch:
-				indexed := false
+				if _, ok := layouts[g.Gen]; !ok {
+					lctx, cancel := context.WithCancel(ctx)
+					done := make(chan struct{})
+					go func() {
+						defer close(done)
+						s.ensureLayout(lctx, log, g.Gen, poll)
+					}()
+					layouts[g.Gen] = running{cancel, done}
+				}
 				for _, sh := range s.shards() {
 					k := key{g.Gen, sh.K}
 					if r, ok := runs[k]; ok {
@@ -119,12 +139,6 @@ func (s *Supervisor) Run(ctx context.Context) error {
 							delete(runs, k)
 						default:
 							continue
-						}
-					}
-					if !indexed {
-						indexed = true
-						if err := s.Store.EnsureLayout(ctx, g.Gen); err != nil && ctx.Err() == nil {
-							log.WarnContext(ctx, "projection supervisor: indexes", "generation", g.Gen, "err", err)
 						}
 					}
 					m := &Materializer{JS: s.JS, Scope: s.Scope, Store: s.Store, Gen: g.Gen, Logger: log, StartSeq: g.StartSeq, StartTime: g.StartTime,
@@ -158,6 +172,23 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			return nil
 		case <-time.After(poll):
 		}
+	}
+}
+
+// ensureLayout tries until the generation has the indexes that every one has.
+func (s *Supervisor) ensureLayout(ctx context.Context, log *slog.Logger, gen int, wait time.Duration) {
+	for {
+		err := s.Store.EnsureLayout(ctx, gen)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		log.WarnContext(ctx, "projection supervisor: indexes", "generation", gen, "err", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, time.Minute)
 	}
 }
 

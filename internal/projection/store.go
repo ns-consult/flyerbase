@@ -115,12 +115,12 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.Pool.Exec(ctx, `
-		ALTER TABLE projection_generations
+	// as_of is the newest of these columns: whoever adds one names it here.
+	if _, err := s.Pool.Exec(ctx, unlessColumn("projection_generations", "as_of", `ALTER TABLE projection_generations
 			ADD COLUMN IF NOT EXISTS state      text NOT NULL DEFAULT 'active',
 			ADD COLUMN IF NOT EXISTS start_seq  bigint NOT NULL DEFAULT 0,
 			ADD COLUMN IF NOT EXISTS start_time timestamptz,
-			ADD COLUMN IF NOT EXISTS as_of      timestamptz;
+			ADD COLUMN IF NOT EXISTS as_of      timestamptz`)+`;
 		CREATE TABLE IF NOT EXISTS projection_shard_applied (
 			gen     int NOT NULL,
 			shard   int NOT NULL,
@@ -276,6 +276,17 @@ func placeIndexes(table, conc string) []string {
 	}
 }
 
+// unlessColumn is alter for a table that lacks column. ADD COLUMN IF NOT EXISTS locks
+// the table before it looks, so with a long reader about, such as a dump, it would hold up
+// everybody behind it for nothing, at every start.
+func unlessColumn(table, column, alter string) string {
+	return fmt.Sprintf(`DO $do$ BEGIN
+		IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('%s') AND attname = '%s' AND NOT attisdropped) THEN
+			%s;
+		END IF;
+	END $do$`, table, column, alter)
+}
+
 func addGroupColumn(table string) string {
 	return fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s`, table, query.GroupColumnDDL)
 }
@@ -367,7 +378,29 @@ func (s *Store) EnsureLayout(ctx context.Context, gen int) error {
 	if err != nil {
 		return err
 	}
-	return s.execAll(ctx, stmts)
+	// A build that was interrupted leaves an index that no query uses and every write
+	// pays for, and IF NOT EXISTS takes it for the real one.
+	rows, err := s.Pool.Query(ctx, `
+		SELECT c.oid::regclass::text FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+		WHERE i.indrelid = to_regclass($1) AND NOT i.indisvalid AND c.relname = ANY($2)
+		AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = c.oid)`,
+		Table(gen), layoutIndexes(Table(gen)))
+	if err != nil {
+		return err
+	}
+	broken, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for i, name := range broken {
+		broken[i] = "DROP INDEX CONCURRENTLY IF EXISTS " + name
+	}
+	return s.execAll(ctx, append(broken, stmts...))
+}
+
+// layoutIndexes names the indexes that layout makes.
+func layoutIndexes(t string) []string {
+	return []string{t + "_data", t + "_group", t + "_places", t + "_group_places"}
 }
 
 // layout adds the group column to a generation that lacks it, and returns what makes the
@@ -377,7 +410,7 @@ func (s *Store) layout(ctx context.Context, t string, concurrently bool) ([]stri
 	if concurrently {
 		conc = "CONCURRENTLY "
 	}
-	if _, err := s.Pool.Exec(ctx, addGroupColumn(t)); err != nil {
+	if _, err := s.Pool.Exec(ctx, unlessColumn(t, query.GroupColumn, addGroupColumn(t))); err != nil {
 		return nil, fmt.Errorf("%s: %w", t, err)
 	}
 	return append([]string{

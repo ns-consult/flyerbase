@@ -17,7 +17,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/event"
-	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
@@ -164,10 +163,8 @@ func (l *Log) Ensure(ctx context.Context, replicas int) error {
 	if l.Shard.N > 1 {
 		c = ShardStreamConfig(l.Shard, replicas)
 	}
-	return natsconn.AskAgain(ctx, "create the stream "+c.Name, func(ctx context.Context) error {
-		_, err := l.JS.CreateOrUpdateStream(ctx, c)
-		return err
-	})
+	_, err := l.JS.CreateOrUpdateStream(ctx, c)
+	return err
 }
 
 // Append commits ev for the document at path, if the document's current

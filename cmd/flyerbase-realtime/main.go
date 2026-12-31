@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	identity "github.com/ns-consult/flyerbase/internal/auth"
@@ -128,7 +127,7 @@ func run() error {
 		return fmt.Errorf("nats: %w", err)
 	}
 	defer nc.Close()
-	js, err := jetstream.New(nc)
+	js, err := natsconn.JetStream(nc)
 	if err != nil {
 		return err
 	}
@@ -137,6 +136,9 @@ func run() error {
 		return fmt.Errorf("postgres: %w", err)
 	}
 	defer pool.Close()
+	// Close waits for the connections in use, so what uses them has to be told first,
+	// also when the start fails further down.
+	defer cancel()
 
 	var sharded *commitlog.Sharded
 	if *shards > 1 {

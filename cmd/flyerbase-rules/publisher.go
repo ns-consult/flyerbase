@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
@@ -35,7 +36,7 @@ type asyncPublisher struct {
 }
 
 func newAsyncPublisher(nc *nats.Conn, ackTimeout time.Duration) (*asyncPublisher, error) {
-	js, err := jetstream.New(nc, jetstream.WithPublishAsyncTimeout(ackTimeout))
+	js, err := natsconn.JetStream(nc, jetstream.WithPublishAsyncTimeout(ackTimeout))
 	if err != nil {
 		return nil, err
 	}
