@@ -102,9 +102,9 @@ service cloud.firestore {
 	const badSrc = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /a/{id} { allow create: if getAfter(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId)).data.active == true; }
-    match /b/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.tenantId)); }
-    match /c/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(request.auth.token.prefix + '-' + id)); }
+    match /a/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId[0:3])); }
+    match /b/{id} { allow get: if exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId.lower())); }
+    match /c/{id} { allow get: if exists(/databases/$(database)/documents/h6/$(get(/databases/$(database)/documents/h5/$(get(/databases/$(database)/documents/h4/$(get(/databases/$(database)/documents/h3/$(get(/databases/$(database)/documents/h2/$(get(/databases/$(database)/documents/h1/$(request.auth.uid)).data.next)).data.next)).data.next)).data.next)).data.next)); }
   }
 }
 `
