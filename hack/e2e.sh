@@ -629,7 +629,6 @@ curl -fsS -o /dev/null -X POST http://127.0.0.1:18081/v1/queues/resize-photo/tas
   -H 'Content-Type: application/json' -d "{\"data\": {\"photo\": \"$ORDER.jpg\"}}" || fail "the task wasn't taken"
 saw resize-photo "resizePhoto got $ORDER.jpg"
 saw every-minute "everyMinute ran"
-kubectl -n $NS delete function -l flyerbase.dev/codebase=five >/dev/null
 
 # For "function logs" below: it gets the events that the next step writes.
 kubectl apply -f - >/dev/null <<YAML
@@ -687,6 +686,10 @@ echo "the webhook got: $ALERT"
   fail "no alert arrived about the event that was given up on"
 }
 kubectl -n $NS delete function/rejects --wait=false >/dev/null
+# Not before: the dispatcher learns that a function is gone when the kubelet next refreshes
+# its ConfigMap, a minute or more later. It gives up on what it sends there until then, and
+# that alert, of the same namespace, would hold back the one above for five minutes.
+kubectl -n $NS delete function -l flyerbase.dev/codebase=five >/dev/null
 # What Kubernetes knows about pods, and each query of the dashboard on this env.
 [ -n "$(promq "count(kube_pod_container_status_restarts_total{namespace=\"$NS\", container!=\"\"})")" ] || fail "nothing from kube-state-metrics"
 while IFS=$'\t' read -r TITLE QUERY; do
