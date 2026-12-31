@@ -4,7 +4,7 @@
 
 import type { Data } from "@flyerbase/web";
 import { toFlyerbase, timestampString, type TimestampLike } from "./firestore.js";
-import { pool } from "./pool.js";
+import { gather, pool } from "./pool.js";
 import type { Mirror, MirrorOutcome } from "./mirror.js";
 
 /** One source document. */
@@ -90,12 +90,7 @@ export function isBridgeCollection(path: string): boolean {
  * included, in the order of the ids.
  */
 export async function childCollections(src: Source, coll: string, concurrency: number): Promise<string[]> {
-  const ids = await src.ids(coll);
-  const found: string[][] = [];
-  await pool([...ids.keys()], concurrency, async (i) => {
-    found[i] = await src.collections(`${coll}/${ids[i]}`);
-  });
-  return found.flat();
+  return gather(await src.ids(coll), concurrency, (id) => src.collections(`${coll}/${id}`));
 }
 
 /**

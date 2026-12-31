@@ -67,6 +67,37 @@ describe("parity against the emulator", { skip: pg ? false : "set FLYERBASE_TEST
     return src;
   };
 
+  // Both sides are read beside each other, and each page can end anywhere.
+  for (const order of ["in the same order", "in another order"]) {
+    test(`finds every difference when both sides list ${order}`, async () => {
+      const root = `items/${order.replaceAll(" ", "-")}/docs`;
+      const src = await mirrored(root, 60);
+      const want: string[] = [];
+      const now_ = [...src.docs.values()].filter((d) => d.path.split("/").length === 4);
+      for (const [i, d] of now_.entries()) {
+        // Runs of each kind longer than a page, at both ends too.
+        const kind = [0, 1, 2, 3, 0][Math.floor(i / 12)];
+        if (kind === 1) src.docs.delete(d.path);
+        if (kind === 2) src.put(d.path, { name: "another" }, 1);
+        if (kind === 3) src.put(`${d.path}-new`, { n: 1 }, 1);
+        if (kind > 0) want.push(`${d.path}${kind === 3 ? "-new" : ""} ${["", "missing_in_firestore", "content_differs", "missing_in_flyerbase"][kind]}`);
+      }
+      if (order === "in another order") {
+        src.page = async (collection, after, limit) => {
+          const all = [...src.docs.values()].filter((d) => d.path.startsWith(`${collection}/`) && !d.path.slice(collection.length + 1).includes("/")).sort((a, b) => (a.path < b.path ? 1 : -1));
+          const from = after === undefined ? 0 : all.findIndex((d) => d.path === `${collection}/${after}`) + 1;
+          return all.slice(from, from + limit);
+        };
+      }
+      for (const pageSize of [1, 5, 12, 100]) {
+        const r = await parity({ source: src, db, name: "sides", collections: [root], subcollections: false, lagSeconds: 0, pageSize, store: false });
+        assert.deepEqual(r.differences.map((d) => `${d.path} ${d.kind}`).sort(), [...want].sort());
+        const c = r.collections[root];
+        assert.deepEqual([r.total, c.firestore, c.flyerbase, c.matched], [36, 60, 60, 36], JSON.stringify(c));
+      }
+    });
+  }
+
   test("a complete mirror reports zero", async () => {
     const root = "items/p1/docs";
     const src = await mirrored(root, 7);
