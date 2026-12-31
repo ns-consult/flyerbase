@@ -697,6 +697,10 @@ func (g *Gateway) docSnapshot(ctx context.Context, l *listener, minVersion uint6
 			}
 		}
 		return Snapshot{Documents: []dataapi.Doc{}, ReadAt: readAt}, nil
+	case l.asksMissing() && errors.Is(err, dataapi.ErrDenied):
+		// In the words for a missing document: a reason, such as that no
+		// match statement covers the path, would tell that it is there.
+		return Snapshot{}, dataapi.ErrDenied
 	case err != nil:
 		return Snapshot{}, err
 	}
