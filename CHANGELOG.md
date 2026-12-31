@@ -139,6 +139,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   writes both for a Firebase codebase, and takes `onTaskDispatched` functions
   ([One build for many functions](docs/functions.md#one-build-for-many-functions)).
 - A public function can have the name that its callers know, such as `placeOrder` (`http.name`).
+- A site's rewrite to a function takes the function's name on Firebase, and the form with
+  `functionId`, so that `firebase.json` stays as it is.
   The bridge kit sets it, so an app moved from Firebase goes on calling its functions by the
   same names ([Public functions](docs/functions.md#public-functions)).
 - `flyerbase-emulator` can run the whole stack: `-auth` serves the Auth API, with a call that

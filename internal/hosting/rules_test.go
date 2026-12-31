@@ -64,7 +64,7 @@ func TestParseConfig(t *testing.T) {
 		"both targets":      `{"rewrites": [{"source": "**", "destination": "/a", "function": "f"}]}`,
 		"no target":         `{"rewrites": [{"source": "**"}]}`,
 		"relative dest":     `{"rewrites": [{"source": "**", "destination": "index.html"}]}`,
-		"bad function name": `{"rewrites": [{"source": "**", "function": "My_Fn"}]}`,
+		"bad function name": `{"rewrites": [{"source": "**", "function": "My Fn"}]}`,
 		"both patterns":     `{"redirects": [{"source": "/a", "regex": "/a", "destination": "/b"}]}`,
 		"bad regex":         `{"redirects": [{"regex": "(", "destination": "/b"}]}`,
 		"bad type":          `{"redirects": [{"source": "/a", "destination": "/b", "type": 307}]}`,
@@ -208,5 +208,53 @@ func TestServerRules(t *testing.T) {
 	}
 	if res, _ := do(http.MethodGet, "/api/items", ""); res.StatusCode != http.StatusNotFound {
 		t.Errorf("rewrite after rollback: %d", res.StatusCode)
+	}
+}
+
+func TestRewritesTakeFirebasesFunctionNames(t *testing.T) {
+	for given, want := range map[string]string{
+		`"api"`:                        "api",
+		`"place-order"`:                "place-order",
+		`"placeOrder"`:                 "place-order",
+		`"webhook-onPaid"`:             "webhook-on-paid",
+		`"my_fn"`:                      "my-fn",
+		`"My_Fn"`:                      "my-fn",
+		`"getURLFor"`:                  "get-url-for",
+		`"exportPDF"`:                  "export-pdf",
+		`"v2Orders"`:                   "v2-orders",
+		`{"functionId": "placeOrder"}`: "place-order",
+		`{"functionId": "api", "region": "europe-west1", "pinTag": true}`:         "api",
+		` { "pinTag": false, "region": ["us-central1"], "functionId": "onCall" }`: "on-call",
+	} {
+		site := `{"rewrites": [{"source": "/x", "destination": "/x.html"}, {"source": "/api/**", "function": ` + given + `}], "trailingSlash": false}`
+		for _, raw := range []string{site, `{"hosting": ` + site + `}`} {
+			c, err := ParseConfig([]byte(raw))
+			if err != nil {
+				t.Errorf("%s: %v", given, err)
+				continue
+			}
+			if len(c.Rewrites) != 2 || c.Rewrites[0].Destination != "/x.html" || c.Rewrites[1].Function != want ||
+				c.Rewrites[1].Source != "/api/**" || c.TrailingSlash == nil || *c.TrailingSlash {
+				t.Errorf("%s: %+v", given, c)
+			}
+		}
+	}
+	for given, says := range map[string]string{
+		`"Place Order"`:                              `"Place Order"`,
+		`"placeOrder_"`:                              `"placeOrder_"`,
+		`"` + strings.Repeat("aB", 25) + `"`:         "aBaB",
+		`{}`:                                         "rewrites[0]: function: functionId is required",
+		`{"functionId": "a b"}`:                      `"a b"`,
+		`{"functionId": "api", "minScale": 1}`:       "minScale",
+		`{"functionId": 7}`:                          "functionId",
+		`{"region": "us-central1"}`:                  "functionId is required",
+		`["api"]`:                                    "function",
+		`{"functionId": "api"}, "run": {"a": 1}`:     "run",
+		`{"functionId": "api"}, "destination": "/a"`: "exactly one",
+	} {
+		_, err := ParseConfig([]byte(`{"rewrites": [{"source": "**", "function": ` + given + `}]}`))
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v, want it to say %s", given, err, says)
+		}
 	}
 }

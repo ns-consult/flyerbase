@@ -621,6 +621,15 @@ for NAME in webhook-onPaid webhook-on-paid; do
   done
   jq -ce --arg prefix "/functions/$NAME" 'select(. == {url: "/stripe?id=7", prefix: $prefix})' <<<"$SAID" || fail "$NAME answered $SAID"
 done
+# A site's firebase.json names a function as Firebase does.
+echo '{"hosting": {"rewrites": [{"source": "/pay/**", "function": {"functionId": "webhook-onPaid", "region": "us-central1"}}]}}' >"$OUT/rewrite.json"
+hosting deploy www "$SITE" -config "$OUT/rewrite.json" -channel names >/dev/null
+for _ in $(seq 1 30); do
+  SAID=$(body www--names.sites.demo-dev.flyerbase.localhost '/pay/stripe?id=7')
+  jq -e '.url == "/pay/stripe?id=7"' <<<"$SAID" >/dev/null 2>&1 && break
+  sleep 1
+done
+jq -ce 'select(.url == "/pay/stripe?id=7")' <<<"$SAID" || fail "the site's rewrite to webhook-onPaid answered $SAID"
 ORDER=order-$(date +%s)
 curl -fsS -o /dev/null -X POST "http://127.0.0.1:18081/v1/documents/events/$ORDER" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"Two coffees\"}"
