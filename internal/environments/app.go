@@ -40,6 +40,7 @@ import (
 	chart "github.com/ns-consult/flyerbase/deploy/charts/flyerbase-env"
 	"github.com/ns-consult/flyerbase/internal/front"
 	"github.com/ns-consult/flyerbase/internal/query"
+	"github.com/ns-consult/flyerbase/internal/remount"
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
@@ -208,7 +209,7 @@ func (a *Apps) install(ctx context.Context, env *v1alpha1.Environment) error {
 			}
 		}
 	}
-	remount(ctx, a.Client, ns, "flyerbase-rules", revision)
+	remount.Pods(ctx, a.Client, ns, "flyerbase-rules", revision)
 	env.Status.App = revision
 	return nil
 }

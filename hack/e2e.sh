@@ -629,7 +629,6 @@ curl -fsS -o /dev/null -X POST http://127.0.0.1:18081/v1/queues/resize-photo/tas
   -H 'Content-Type: application/json' -d "{\"data\": {\"photo\": \"$ORDER.jpg\"}}" || fail "the task wasn't taken"
 saw resize-photo "resizePhoto got $ORDER.jpg"
 saw every-minute "everyMinute ran"
-kubectl -n $NS delete function -l flyerbase.dev/codebase=five >/dev/null
 
 # For "function logs" below: it gets the events that the next step writes.
 kubectl apply -f - >/dev/null <<YAML
@@ -687,6 +686,18 @@ echo "the webhook got: $ALERT"
   fail "no alert arrived about the event that was given up on"
 }
 kubectl -n $NS delete function/rejects --wait=false >/dev/null
+# Not before: until the dispatcher learns that a function is gone it gives up on what it
+# sends there, and that alert, of the same namespace, would hold back the one above for five
+# minutes. It learns so within seconds, and not when the kubelet next looks by itself.
+LEFT=$(kubectl -n $NS get configmap flyerbase-triggers -o jsonpath='{.data.triggers\.json}' | jq '[.triggers[].name | select(IN("fn-on-order", "fn-resize-photo", "fn-every-minute", "fn-rejects") | not)] | length')
+kubectl -n $NS delete function -l flyerbase.dev/codebase=five >/dev/null
+for i in $(seq 1 30); do
+  APPLIED=$(kubectl -n $NS logs deploy/flyerbase-dispatcher --tail=-1 | jq -R 'fromjson? | select(.message == "triggers applied") | .count' | tail -1)
+  [ "$APPLIED" = "$LEFT" ] && break
+  sleep 1
+done
+[ "$APPLIED" = "$LEFT" ] || fail "after 30 seconds the dispatcher still had $APPLIED triggers, not $LEFT"
+echo "the dispatcher knew after about $i seconds that the functions are gone"
 # What Kubernetes knows about pods, and each query of the dashboard on this env.
 [ -n "$(promq "count(kube_pod_container_status_restarts_total{namespace=\"$NS\", container!=\"\"})")" ] || fail "nothing from kube-state-metrics"
 while IFS=$'\t' read -r TITLE QUERY; do

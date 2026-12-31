@@ -41,7 +41,7 @@ subjects:
 ---
 # Delivers events to the functions in this namespace. It reads the triggers
 # the Function controller writes to the flyerbase-triggers ConfigMap; the
-# kubelet refreshes the mounted file within about a minute of a change.
+# controller then has the kubelet refresh the mounted file within seconds.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
