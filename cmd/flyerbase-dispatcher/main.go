@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 	"k8s.io/client-go/rest"
 
 	flagsets "github.com/ns-consult/flyerbase/internal/config"
@@ -68,7 +67,7 @@ func run() error {
 		return fmt.Errorf("nats: %w", err)
 	}
 	defer nc.Close()
-	js, err := jetstream.New(nc)
+	js, err := natsconn.JetStream(nc)
 	if err != nil {
 		return err
 	}

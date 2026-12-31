@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 )
 
 // askTimes is how often AskAgain asks in all.
@@ -24,4 +25,40 @@ func AskAgain(ctx context.Context, what string, ask func(context.Context) error)
 		}
 		slog.WarnContext(ctx, "NATS didn't answer, asking again", "what", what, "attempt", n)
 	}
+}
+
+// JetStream is jetstream.New for a service: what it sets up when it starts, its
+// streams and buckets, is asked for again if no answer came.
+func JetStream(nc *nats.Conn, opts ...jetstream.JetStreamOpt) (jetstream.JetStream, error) {
+	js, err := jetstream.New(nc, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return asker{js}, nil
+}
+
+type asker struct{ jetstream.JetStream }
+
+func (a asker) CreateOrUpdateStream(ctx context.Context, cfg jetstream.StreamConfig) (s jetstream.Stream, err error) {
+	err = AskAgain(ctx, "create the stream "+cfg.Name, func(ctx context.Context) error {
+		s, err = a.JetStream.CreateOrUpdateStream(ctx, cfg)
+		return err
+	})
+	return s, err
+}
+
+func (a asker) CreateOrUpdateKeyValue(ctx context.Context, cfg jetstream.KeyValueConfig) (kv jetstream.KeyValue, err error) {
+	err = AskAgain(ctx, "create the bucket "+cfg.Bucket, func(ctx context.Context) error {
+		kv, err = a.JetStream.CreateOrUpdateKeyValue(ctx, cfg)
+		return err
+	})
+	return kv, err
+}
+
+func (a asker) CreateOrUpdateObjectStore(ctx context.Context, cfg jetstream.ObjectStoreConfig) (o jetstream.ObjectStore, err error) {
+	err = AskAgain(ctx, "create the object store "+cfg.Bucket, func(ctx context.Context) error {
+		o, err = a.JetStream.CreateOrUpdateObjectStore(ctx, cfg)
+		return err
+	})
+	return o, err
 }

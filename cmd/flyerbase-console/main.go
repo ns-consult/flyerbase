@@ -153,7 +153,7 @@ func run() error {
 		return fmt.Errorf("nats: %w", err)
 	}
 	defer nc.Close()
-	if s.JS, err = jetstream.New(nc); err != nil {
+	if s.JS, err = natsconn.JetStream(nc); err != nil {
 		return err
 	}
 	// The model gateway creates the budget bucket; the console only reads
