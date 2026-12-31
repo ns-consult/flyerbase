@@ -1,0 +1,9 @@
+# The app that hack/e2e.sh deploys with one command.
+rules: rules # examples/flyer-triage/rules
+indexes: firestore.indexes.json
+functions:
+  codebase: e2e-app
+  files: [functions.yaml]
+  prune: true
+sites:
+  www: {dir: dist}

@@ -67,6 +67,8 @@ type IndexConfig struct {
 	Indexes []Index
 	// Warnings name what the file has that has no effect here.
 	Warnings []string
+	// Revision is the SHA-256 of the file.
+	Revision string
 	// overrides has, by group and field ("*" for all other fields), the scopes for which
 	// the file keeps an ordered index.
 	overrides map[[2]string]keptScopes
@@ -104,14 +106,20 @@ func ParseIndexes(r io.Reader) ([]Index, error) {
 // ParseIndexConfig reads a firestore.indexes.json document with its fieldOverrides.
 func ParseIndexConfig(r io.Reader) (IndexConfig, error) {
 	var f IndexFile
-	if err := json.NewDecoder(r).Decode(&f); err != nil {
+	sum := sha256.New()
+	r = io.TeeReader(r, sum)
+	err := json.NewDecoder(r).Decode(&f)
+	if err == nil {
+		_, err = io.Copy(io.Discard, r) // for the sum
+	}
+	if err != nil {
 		return IndexConfig{}, fmt.Errorf("%w: index file: %w", ErrInvalid, err)
 	}
 	ixs, err := f.indexes()
 	if err != nil {
 		return IndexConfig{}, err
 	}
-	c := IndexConfig{Indexes: ixs}
+	c := IndexConfig{Indexes: ixs, Revision: hex.EncodeToString(sum.Sum(nil))}
 	c.readOverrides(f)
 	return c, nil
 }

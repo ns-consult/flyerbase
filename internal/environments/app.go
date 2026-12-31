@@ -46,6 +46,9 @@ const (
 	// RulesConfigMap holds an environment's rules, for the chart's
 	// rules.existingConfigMap.
 	RulesConfigMap = "flyerbase-project-rules"
+	// IndexesConfigMap holds the index file of an environment that
+	// flyerbase projects create made, for data.indexesConfigMap.
+	IndexesConfigMap = "flyerbase-project-indexes"
 	// SigningKeySecret holds the key of its tokens, for auth.keysSecret.
 	SigningKeySecret = "flyerbase-auth-keys" //nolint:gosec // a name
 

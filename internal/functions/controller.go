@@ -406,6 +406,10 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, im
 }
 
 func knativeReady(ksvc *unstructured.Unstructured) (bool, string, string) {
+	// Right after a change the status is still that of the revision before.
+	if of, ok, _ := unstructured.NestedInt64(ksvc.Object, "status", "observedGeneration"); ok && of != ksvc.GetGeneration() {
+		return false, "", "waiting for Knative to take the change"
+	}
 	conds, _, _ := unstructured.NestedSlice(ksvc.Object, "status", "conditions")
 	for _, c := range conds {
 		m, ok := c.(map[string]any)

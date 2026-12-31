@@ -87,7 +87,7 @@ spec:
             - -erasure-keycloak-client={{ $.Values.archive.erasure.keycloak.clientID }}
             {{- end }}
             {{- end }}
-            {{- if .Values.data.indexes }}
+            {{- if include "fb.indexesConfigMap" . }}
             - -indexes=/etc/flyerbase/indexes/indexes.json
             {{- end }}
             {{- include "fb.authArgs" . | trim | nindent 12 }}
@@ -115,22 +115,22 @@ spec:
           resources:
             {{- toYaml .Values.resources | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
-          {{- if or .Values.data.indexes (include "fb.pgCASecret" .) }}
+          {{- if or (include "fb.indexesConfigMap" .) (include "fb.pgCASecret" .) }}
           volumeMounts:
             {{- include "fb.pgMount" . | trim | nindent 12 }}
-            {{- if .Values.data.indexes }}
+            {{- if include "fb.indexesConfigMap" . }}
             - name: indexes
               mountPath: /etc/flyerbase/indexes
               readOnly: true
             {{- end }}
           {{- end }}
-      {{- if or .Values.data.indexes (include "fb.pgCASecret" .) }}
+      {{- if or (include "fb.indexesConfigMap" .) (include "fb.pgCASecret" .) }}
       volumes:
         {{- include "fb.pgVolume" . | trim | nindent 8 }}
-        {{- if .Values.data.indexes }}
+        {{- if include "fb.indexesConfigMap" . }}
         - name: indexes
           configMap:
-            name: {{ .Release.Name }}-indexes
+            name: {{ include "fb.indexesConfigMap" . }}
         {{- end }}
       {{- end }}
 {{- end }}

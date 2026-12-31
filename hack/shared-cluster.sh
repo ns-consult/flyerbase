@@ -288,7 +288,14 @@ kubectl wait environment/bakery-prod --for=condition=Installed --timeout=3m >/de
 TOKEN=$(front bakery -X POST http://127.0.0.1:19200/auth/v1/accounts:signInAnonymously | jq -re .access_token) || fail "no sign-in at the app's address"
 bread() { front bakery -X PUT http://127.0.0.1:19200/v1/documents/items/bread -H 'Content-Type: application/json' \
   -d '{"title": "Bread", "status": "todo", "by": "me", "at": 1}' -o /dev/null -w '%{http_code}' "$@"; }
-GOT="$(bread -H "Authorization: Bearer $TOKEN") $(front bakery http://127.0.0.1:19200/v1/documents/items/bread -o /dev/null -w '%{http_code}')"
+GOT=$(bread -H "Authorization: Bearer $TOKEN")
+# A read may come before the projection has the write, and then nothing is there yet.
+for _ in $(seq 1 20); do
+  READ=$(front bakery http://127.0.0.1:19200/v1/documents/items/bread -o /dev/null -w '%{http_code}')
+  [ "$READ" = 404 ] || break
+  sleep 0.5
+done
+GOT="$GOT $READ"
 [ "$GOT" = "200 403" ] || fail "a write by somebody signed in and a read by nobody: $GOT, want 200 403 from the app's rules"
 echo "ok   up after $(($(date +%s) - START)) s"
 

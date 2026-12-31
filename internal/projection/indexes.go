@@ -67,6 +67,13 @@ type IndexState struct {
 	expired  bool // removed long enough ago
 }
 
+// IndexesNow is what GET /indexes of the data service says.
+type IndexesNow struct {
+	// Revision is that of the index file that this replica has read (query.IndexConfig).
+	Revision string       `json:"revision"`
+	Indexes  []IndexState `json:"indexes"`
+}
+
 // DeclareIndexes says that ixs are the composite indexes to have, and no others.
 func (s *Store) DeclareIndexes(ctx context.Context, ixs []query.Index) error {
 	names, specs := make([]string, len(ixs)), make([]string, len(ixs))
@@ -338,7 +345,7 @@ func (s *Store) WaitForIndexes(ctx context.Context, gen int, want []query.Index,
 		if err != nil {
 			return err
 		}
-		left := pending(all, want)
+		left := PendingIndexes(all, want)
 		if progress != nil {
 			progress(left)
 		}
@@ -362,8 +369,8 @@ func (s *Store) WaitForIndexes(ctx context.Context, gen int, want []query.Index,
 	}
 }
 
-// pending are those of want, or of all declared ones, that aren't ready.
-func pending(all []IndexState, want []query.Index) []IndexState {
+// PendingIndexes are those of want, or of all declared ones, that aren't ready.
+func PendingIndexes(all []IndexState, want []query.Index) []IndexState {
 	var out []IndexState
 	if want == nil {
 		for _, st := range all {

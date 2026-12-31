@@ -286,6 +286,11 @@ rules ConfigMap or from the signed bundle. */}}
 {{- .Values.rules.existingConfigMap | default (printf "%s-rules" .Release.Name) -}}
 {{- end -}}
 
+{{/* The ConfigMap with the index file, and nothing without one. */}}
+{{- define "fb.indexesConfigMap" -}}
+{{- if .Values.data.indexes }}{{ .Release.Name }}-indexes{{ else }}{{ .Values.data.indexesConfigMap }}{{ end -}}
+{{- end -}}
+
 {{- define "fb.importedArg" -}}
 {{- if .Values.rules.imported }}
 - -firestore-ruleset=/etc/flyerbase/rules{{ if .Values.rules.bundle.ref }}/live{{ end }}

@@ -54,7 +54,8 @@ users: whoever may release `www/live` decides what runs in their browsers. Each 
 the credential and the job's run.
 
 Everything else needs the environment's own key or access to the cluster: rulesets, indexes,
-functions, schedules, users, erasure and repair.
+functions, schedules, users, erasure and repair. For a whole app,
+[`flyerbase deploy`](deploy.md) takes a kubeconfig that may do little else.
 
 ## Set up the cluster
 
