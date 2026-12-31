@@ -386,6 +386,25 @@ func TestProgressSync(t *testing.T) {
 	}
 }
 
+// A query also hears of a write to its collection that doesn't concern its
+// view, such as to a document that it doesn't find.
+func TestProgressSyncOfQuery(t *testing.T) {
+	f := setup(t)
+	q := url.Values{"query": {`{"collection":"posts","limit":10,"where":[{"field":"owner","op":"==","value":"alice"}]}`}, "sync": {"progress"}}.Encode()
+	s := f.listen(t, "alice", q, "")
+	if ev := s.next(t); ev.kind != "snapshot" {
+		t.Fatalf("%+v", ev)
+	}
+	v := f.write(t, "bob", "POST", "posts/b1", doc("bob", true))
+	ev := s.next(t)
+	for ev.kind == "sync" && ev.id != fmt.Sprint(v) {
+		ev = s.next(t) // an earlier progress sync
+	}
+	if ev.kind != "sync" || ev.data["position"] != float64(v) {
+		t.Fatalf("after a write that it doesn't find: %+v, want a sync at %d", ev, v)
+	}
+}
+
 func TestBadListen(t *testing.T) {
 	f := setup(t)
 	for _, p := range []string{"", "doc=posts", "query=nope", `query={"collection":"posts","limit":5000}`, "doc=posts/a&query={}"} {
