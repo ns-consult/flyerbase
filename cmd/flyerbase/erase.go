@@ -65,7 +65,7 @@ func eraseCmd(args []string, stdout io.Writer) error {
 		return fmt.Errorf("nats: %w", err)
 	}
 	defer nc.Close()
-	js, err := jetstream.New(nc)
+	js, err := natsconn.JetStream(nc)
 	if err != nil {
 		return err
 	}
