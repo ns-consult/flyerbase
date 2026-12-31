@@ -60,6 +60,9 @@ type Restored struct {
 	// LastKnown, are lost.
 	LastArchived uint64 `json:"lastArchived"`
 	LastKnown    uint64 `json:"lastKnown"`
+	// AsOf is the time of the last archived event: which moment the
+	// documents are restored to.
+	AsOf time.Time `json:"asOf"`
 	// Next is the sequence of the first new event.
 	Next      uint64   `json:"next"`
 	Consumers []string `json:"consumers"` // put back where they stood
@@ -188,6 +191,7 @@ func (r *Restore) plan(ctx context.Context, mark *restoreMark) (*plan, error) {
 		if rec.Subject != filler && rec.Subject != marker {
 			p.Archived++
 			p.latest[rec.Subject] = uint64(rec.Seq)
+			p.AsOf = rec.Time.UTC()
 		}
 		return nil
 	})

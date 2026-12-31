@@ -531,6 +531,26 @@ flyerbase storage import -project acme -env prod uploads users/
   With `-rules` it asks the rules as well, so those that they refuse are
   `failed`, and the command exits non-zero.
 
+## Comparing files with their records
+
+The bytes are in the store, and what is known of them is in the stream `FB_{P}_{E}_STORAGE`.
+After a [loss](operations.md#a-whole-region-lost), or a move to another store, the two can be
+of different moments. `flyerbase storage check [bucket] [prefix]` compares each file with the
+last event about it, prints those that don't match, and changes nothing:
+
+| Word | Meaning | What to do |
+|---|---|---|
+| `missing` | Recorded, but not in the store | Bring it back from another copy, or upload it again |
+| `older` | The store has the content from before the last recorded upload | The same |
+| `returned` | Deleted, but in the store | Delete it again |
+| `newer` | Uploaded after the last event about it, and that event is lost | The file is good. Functions that wait for the event didn't get it |
+| `unrecorded` | No event names it: the event is lost, or it was registered with `-no-event` | The same |
+| `unregistered` | It has no mark: it was copied in and not registered yet, or a copy left the metadata out | [Import](#importing-a-prefix) registers it |
+
+It ends with an error if a file is `missing`, `older` or `returned`. It reads the store and
+NATS directly, asks for each file's metadata once, and keeps the names of all files in memory.
+A file that changes while it runs is looked at again.
+
 ## Configuration
 
 | Flag | Default | |

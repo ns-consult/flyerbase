@@ -138,6 +138,9 @@ func printRestored(w io.Writer, r archive.Restored, dry bool) {
 		did = "would write"
 	}
 	_, _ = fmt.Fprintf(w, "%s: %s %d of %d archived events, up to %d; new events start at %d\n", r.Stream, did, r.Events, r.Archived, r.LastArchived, r.Next)
+	if !r.AsOf.IsZero() {
+		_, _ = fmt.Fprintf(w, "  the documents are as of %s\n", r.AsOf.Format(time.RFC3339))
+	}
 	if r.LastKnown > r.LastArchived {
 		_, _ = fmt.Fprintf(w, "  lost: the log was last seen at %d, so events %d to %d, and any after, never reached the archive\n",
 			r.LastKnown, r.LastArchived+1, r.LastKnown)
