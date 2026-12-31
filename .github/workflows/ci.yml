@@ -328,6 +328,13 @@ jobs:
       # project, import it and type-check against it.
       - run: npm run pack:check
       # What the prompt on flyer-base.com/start leads a coding tool through.
+      # It starts Flyerbase with a Postgres of its own, which Maven Central doesn't
+      # always give.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/flyerbase/embedded-postgres
+          key: embedded-postgres-${{ hashFiles('go.sum') }}
+          restore-keys: embedded-postgres-
       - run: node ../../examples/start/check.mjs
 
   local-stack:
