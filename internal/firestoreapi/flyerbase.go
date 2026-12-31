@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -42,6 +43,18 @@ type fbDoc struct {
 	Data    map[string]any    `json:"data"`
 	Types   map[string]string `json:"types,omitempty"`
 	Version uint64            `json:"version"`
+	// The times of the events that created and last changed it. The first can be
+	// unknown (docs/data-api.md).
+	CreateTime *time.Time `json:"createTime,omitempty"`
+	UpdateTime *time.Time `json:"updateTime,omitempty"`
+}
+
+// isServerSDK reports whether the caller is one of Firestore's server libraries,
+// which all name themselves so (gccl is Google Cloud Client Library). The
+// browser and mobile SDKs don't.
+func isServerSDK(ctx context.Context) bool {
+	md, _ := metadata.FromIncomingContext(ctx)
+	return strings.Contains(strings.Join(md.Get("x-goog-api-client"), " "), "gccl/")
 }
 
 type fbWrite struct {
@@ -54,6 +67,8 @@ type fbWrite struct {
 	UpdateMask []string          `json:"updateMask,omitempty"`
 	Transforms []fbTransform     `json:"transforms,omitempty"`
 	IfVersion  *uint64           `json:"ifVersion,omitempty"`
+	// IfUpdateTime is dataapi.BatchWrite's.
+	IfUpdateTime *time.Time `json:"ifUpdateTime,omitempty"`
 }
 
 type fbRead struct {
@@ -72,6 +87,8 @@ type fbQueryRead struct {
 type fbCommitResult struct {
 	TransactionID string          `json:"transactionId"`
 	Writes        []fbWriteResult `json:"writes"`
+	// at is each written document's update time, by its path.
+	at map[string]time.Time
 }
 
 type fbWriteResult struct {
@@ -294,7 +311,13 @@ func (c *fbClient) get(ctx context.Context, path string) (d fbDoc, found bool, e
 }
 
 func (c *fbClient) commit(ctx context.Context, reads []fbRead, queries []json.RawMessage, writes []fbWrite) (fbCommitResult, error) {
-	var res fbCommitResult
+	var res struct {
+		TransactionID string `json:"transactionId"`
+		Writes        []struct {
+			fbWriteResult
+			UpdateTime time.Time `json:"updateTime"`
+		} `json:"writes"`
+	}
 	path := "/v1/batch"
 	if writes == nil {
 		writes = []fbWrite{}
@@ -305,8 +328,11 @@ func (c *fbClient) commit(ctx context.Context, reads []fbRead, queries []json.Ra
 		body["reads"], body["queries"] = reads, queries
 	}
 	err := c.settle(ctx, func() error { return c.do(ctx, http.MethodPost, path, body, &res) })
+	out := fbCommitResult{TransactionID: res.TransactionID, at: map[string]time.Time{}}
 	if err == nil {
 		for _, w := range res.Writes {
+			out.Writes = append(out.Writes, w.fbWriteResult)
+			out.at[w.Path] = w.UpdateTime
 			for {
 				cur := c.written.Load()
 				if w.Version <= cur || c.written.CompareAndSwap(cur, w.Version) {
@@ -315,7 +341,7 @@ func (c *fbClient) commit(ctx context.Context, reads []fbRead, queries []json.Ra
 			}
 		}
 	}
-	return res, err
+	return out, err
 }
 
 // collections lists the collection ids under parent (GET /v1/collections).
