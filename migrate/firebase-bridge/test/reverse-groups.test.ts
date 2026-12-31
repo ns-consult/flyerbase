@@ -2,6 +2,7 @@
 // one, whatever order the events come in (#1041).
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { deleteApp, initializeApp } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import { Flyerbase, FlyerbaseError, type Data } from "@flyerbase/web";
@@ -389,10 +390,15 @@ describe("groups on the way back", { skip: pg ? false : "set FLYERBASE_TEST_PG" 
       const refs = ["a", "b"].map((id) => fs.doc(w.p(id)));
       const seen = new Set<string>();
       let reading = true;
-      // The emulator's plain getAll, unlike Firestore's, can return a commit's first
-      // document from before it and the second from after it. A transaction's reads are checked.
-      // Read-only, so that the reader holds no lock that a delivery waits for.
-      const read = async () => void seen.add(JSON.stringify((await fs.runTransaction((tx) => tx.getAll(...refs), { readOnly: true })).map((s) => s.data()?.n ?? null)));
+      // The emulator, unlike Firestore, can return a commit's first document from before it
+      // and the second from after it: with getAll, with a query and in a read-only transaction.
+      // A transaction that could write is right, but holds locks that a delivery waits for. So
+      // read twice: what is the same both times was there together in between.
+      const look = async () => (await fs.getAll(...refs)).map((s) => ({ n: s.data()?.n ?? null, at: s.updateTime?.valueOf() ?? null }));
+      const read = async () => {
+        const one = await look();
+        if (isDeepStrictEqual(one, await look())) seen.add(JSON.stringify(one.map((d) => d.n)));
+      };
       const reader = (async () => {
         while (reading) await read();
       })();
