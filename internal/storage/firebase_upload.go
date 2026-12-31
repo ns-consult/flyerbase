@@ -23,8 +23,8 @@ import (
 )
 
 // firebaseMetaLimit is how much of the JSON metadata part is read. The SDK's
-// metadata is small; a larger part is refused.
-const firebaseMetaLimit = 1 << 20
+// metadata is small, and each upload holds it in memory; a larger part is refused.
+const firebaseMetaLimit = 64 << 10
 
 // firebaseFraming is how much of a body may be neither the file nor the
 // metadata: boundaries, the parts' headers and what comes before them.
@@ -148,13 +148,14 @@ func (a *API) readFirebaseMultipart(r *http.Request, boundary string) (firebaseU
 		return meta, "", nil, 0, "", fmt.Errorf("%w: metadata part: %w", ErrBadInput, err)
 	}
 	raw, err := io.ReadAll(io.LimitReader(part1, firebaseMetaLimit+1))
-	_ = part1.Close()
 	if err != nil {
 		return meta, "", nil, 0, "", fmt.Errorf("%w: metadata part: %w", ErrBadInput, err)
 	}
 	if int64(len(raw)) > firebaseMetaLimit {
+		// Not closed, which would read all the rest of it.
 		return meta, "", nil, 0, "", fmt.Errorf("%w: metadata is too large", ErrBadInput)
 	}
+	_ = part1.Close()
 	meta, err = parseFirebaseUploadMeta(raw)
 	if err != nil {
 		return meta, "", nil, 0, "", err

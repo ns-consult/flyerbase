@@ -119,10 +119,11 @@ the service has to pass on `/v0/b/` with the `%2F` as it is; the chart's edge ro
 - The bytes come from this service and not from a signed address. They are sent with `nosniff` and
   `Content-Security-Policy: sandbox`, so a file that is opened in a tab can't run as a page of this host.
 - Errors look like Firebase's, `{"error": {"code": 404, "message": "…"}}`: 400 for a bad name, a body that isn't the
-  SDK's multipart upload, or something that isn't supported yet, 401 for a bad token, 403 if the rules say no, 404 for
+  SDK's multipart upload, metadata over 64 KB, or something that isn't supported yet, 401 for a bad token, 403 if the rules say no, 404 for
   a file that isn't there or a bucket that isn't in the flag, 413 if the file is over `-max-size`. The letter case of
   the bucket's name counts. No answer names the bucket behind it.
 - An upload waits in a temporary file until all of it is there, up to `-max-size` for each upload that is under way.
+  That goes for a visitor too whom the rules then refuse, since they may look at the file's size.
   The file is in `$TMPDIR`, or `/tmp`, and is gone afterwards. A container with a read-only file system needs a place
   for it, or each upload is a 500:
 
