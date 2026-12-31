@@ -49,9 +49,8 @@ people who run Flyerbase.
   ([`google.go`](../../internal/storage/google.go), and `s3.compat-mode` for Iceberg), and
   tests run them through a stand-in that changes it as Google does (#1207).
 - The workflow `cloud-storage` runs uploads, copies, listings, signed URLs,
-  import and hosting against a real bucket every week, once the repository has
-  one ([storage](../storage.md#configuration)). Until its first run the GCS path is
-  proven only against the stand-in.
+  import and hosting against a real bucket every week
+  ([storage](../storage.md#keys)). Its first run, on 2026-12-31, passed.
 
 ## Reopen condition
 

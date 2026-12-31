@@ -591,11 +591,14 @@ kubectl create secret generic flyerbase-storage-s3 \
   --from-literal=S3_ACCESS_KEY_ID=GOOG1E... --from-literal=S3_SECRET_ACCESS_KEY=...
 ```
 
+The OpenTofu module of [flyerbase-infra](https://github.com/ns-consult/flyerbase-infra#the-key-for-the-buckets)
+makes the buckets, the account and the key, and its README has the command that puts the key into that Secret.
+
 Set `-s3-endpoint https://storage.googleapis.com` and `-s3-region auto`, as the chart does by default.
 The tests send every kind of request through a stand-in for Google's front end, which changes headers
 on the way. The workflow
 [`cloud-storage`](../.github/workflows/cloud-storage.yml) runs Storage, import and hosting against a real
-bucket every week, once it has one. Give it a bucket and an account of its own, since whoever can change
+bucket every week. In a fork it needs a bucket and an account of its own, since whoever can change
 a workflow in the repository can use the key:
 
 ```sh
