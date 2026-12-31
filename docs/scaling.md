@@ -46,7 +46,8 @@ bytes, Postgres 16 on the same machine:
 These are not the numbers of a real environment. The emulator runs one
 JetStream server in process, so no publish waits for two other replicas to
 acknowledge, and no request crosses a network or the gateway. Expect a
-three replica stream to be slower per write. Run the bench against a
+three replica stream to be slower for single writes, and much faster for
+[transactions](#transactions-need-three-nats-servers). Run the bench against a
 preview environment for numbers you can plan with, and record them here.
 
 `flyerbase-emulator -shards 4` runs a sharded database the same way,
@@ -55,6 +56,32 @@ nothing: in one run on the same container, 16 writers did 3,717 writes/s with
 one shard and 2,622 with four, and 64 writers did 4,859 and 4,153. Shards pay
 off when each stream's leader sits on a different server and waits on its own
 replicas, so measure them on a three server cluster.
+
+## Transactions need three NATS servers
+
+With one NATS server a database takes about 400 transactions a second, however many
+documents they are on. With three it took 17,000 on the same machine:
+
+| Commits a second | Writers | One server | Three servers |
+|---|---|---|---|
+| A single write | 4 | 29,000 | 12,000 |
+| | 64 | 61,000 | 36,000 |
+| A transaction or batch of two writes | 4 | 395 | 6,500 |
+| | 64 | 430 | 17,000 |
+
+This is the commit log alone, without the data service and without a network between the
+servers, on one 4 core cloud container. Measure yours with
+`go test ./internal/commitlog -run '^$' -bench Commits -benchtime 3000x -cpu 4`.
+
+The reason is in NATS (2.15.4). It sets the messages of a transaction aside until the commit.
+A stream with one replica has nobody else who could remember them, so the server makes a
+directory for each transaction, flushes it to disk and removes it, one transaction after
+another: about 2.5 ms each here. A replicated stream keeps them in memory, since the other
+servers have the commit.
+
+So the [minimal install](install-minimal.md) and the emulator have this limit. Writes to
+one document each, without a transaction, don't. Shards on the same server each have a
+stream of their own; whether that raises the limit isn't measured.
 
 ## Transactions on one document
 

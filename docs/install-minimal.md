@@ -21,7 +21,8 @@ profile is a file you pass with `-f`.
 
 It is not highly available: one replica of everything and one Postgres
 instance. For a laptop, a demo, a staging env or a small app, that is
-usually fine. To try Flyerbase with nothing but Go, start with the
+usually fine. One NATS server also takes only
+[about 400 transactions a second](scaling.md#transactions-need-three-nats-servers). To try Flyerbase with nothing but Go, start with the
 [quickstart](quickstart.md) instead.
 
 ## Install
