@@ -48,6 +48,8 @@ type listenStream struct {
 	watches map[int32]watched // what each target asks for
 	// at is how far each current target is consistent with the log.
 	at map[int32]uint64
+	// refused holds the limbo targets that ended with a refusal.
+	refused map[int32]bool
 	// accepted is set once a target was served with the stream's token.
 	accepted bool
 	over     chan error // why the stream ended
@@ -173,7 +175,12 @@ func (l *listenStream) receive(ctx context.Context) error {
 				c()
 			}
 			l.forget(x.RemoveTarget)
+			refused := l.refused[x.RemoveTarget]
+			delete(l.refused, x.RemoveTarget)
 			l.mu.Unlock()
+			if refused {
+				continue
+			}
 			if err := l.send(targetChange(pb.TargetChange_REMOVE, x.RemoveTarget)); err != nil {
 				return err
 			}
@@ -183,6 +190,9 @@ func (l *listenStream) receive(ctx context.Context) error {
 
 func (l *listenStream) add(ctx context.Context, db string, t *pb.Target, limbo bool) error {
 	id := t.GetTargetId()
+	l.mu.Lock()
+	delete(l.refused, id)
+	l.mu.Unlock()
 	names := t.GetDocuments().GetDocuments()
 	if parent := t.GetQuery().GetParent(); parent != "" {
 		names = []string{parent}
@@ -405,6 +415,12 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 		l.mu.Lock()
 		delete(l.at, id)
 		delete(l.watches, id)
+		if limbo || isLimboID(id, doc) {
+			if l.refused == nil {
+				l.refused = map[int32]bool{}
+			}
+			l.refused[id] = true
+		}
 		l.mu.Unlock()
 		_ = l.reject(id, err)
 		return
