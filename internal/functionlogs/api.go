@@ -57,9 +57,7 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	// Only people: an agent, a function or somebody of another environment has no say
-	// here, whatever roles its token has.
-	if p.AuthType != event.AuthUser || p.Shared != nil || !permission.Has(p.Roles, permission.LogsRead) {
+	if !permission.Allows(p, permission.LogsRead) {
 		slog.WarnContext(ctx, "function logs refused", "function", name, "by", p.ID)
 		refuse(w, http.StatusForbidden, "your account needs the permission "+permission.LogsRead+", which the role "+permission.Admin+" has")
 		return

@@ -101,6 +101,9 @@ spec:
             {{- with .Values.data.functionLogs.store }}
             - -log-store={{ . }}
             {{- end }}
+            {{- if .Values.data.diagnose }}
+            - -diagnose
+            {{- end }}
             {{- include "fb.importedArg" . | trim | nindent 12 }}
             {{- include "fb.sharesArg" . | trim | nindent 12 }}
             {{- if and .Values.realtime.enabled .Values.realtime.embedded }}

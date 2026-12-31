@@ -562,6 +562,9 @@ can't be pulled.
 
 ## Events or tasks don't get to their function
 
+To follow one operation, or see which functions are behind and why, without a way into the
+cluster: [the diagnostic tools](observability.md#finding-out-why-something-is-stuck).
+
 **`FlyerbaseEventsDeadLettered`.** A function rejected an event or failed at every
 attempt. `flyerbase functions failed -function {trigger}` lists them with the reason and
 the status. Correct the function, then run

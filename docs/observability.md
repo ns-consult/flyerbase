@@ -242,6 +242,76 @@ counts the lines, and an alerting policy can watch it. A Fluent Bit that adds Ku
 metadata, as on EKS with CloudWatch, has the same labels under `kubernetes.labels`, with
 their dots and slashes as they are unless it is told to replace them.
 
+## Finding out why something is stuck
+
+An order was placed and no mail came. The data service has two tools that say how far the
+work got, for a person's own agent (Claude Code, Codex or another that speaks
+[MCP](https://modelcontextprotocol.io/)). They only read. Turn them on in the values of the
+environment's chart:
+
+```yaml
+data:
+  diagnose: true
+```
+
+| Tool | |
+|---|---|
+| `trace_operation` | Every document change of one operation, found by its `correlationId`, or by the `path` of a document that it changed: whether queries see it, how far each function that listens is with it (`waiting`, `given`, `finished`, `failed`, `sent again`), the last stage that worked, and what to look at next. `since` is how far back it looks: an hour, and at most `168h` |
+| `list_consumers` | The functions that listen to events, the stalled ones first: how many events wait and since when, how many are tried again or were given up on, and what holds the function up |
+
+Add it to an agent with your own access token, which lives for 15 minutes:
+
+```sh
+claude mcp add --transport http flyerbase https://api.acme.example/v1/diagnose \
+  --header "Authorization: Bearer $FLYERBASE_TOKEN"
+```
+
+**Who may.** People with the permission `logs:read`, which the role `admin` has, as for
+[the logs](#reading-them-without-a-way-into-the-cluster). Everybody else gets 403: agents
+and functions with their own sign-in, anonymous users, people of a Firebase tenant. A token
+of another environment gets 401, and the tools know only the environment that they are in.
+
+**What they show.** Paths, versions, times, event and trace ids, names of functions, states.
+Not what is in a document, who wrote it, or what a function answered beyond its status. If
+your paths themselves hold personal data, such as an e-mail address, the tools show it.
+
+**What is written down.** The data service logs each call, `"msg": "diagnostic tool"` with
+`by`, `tool`, `project`, `env`, `outcome` and `ms`, also the refused ones. What was asked
+for isn't in the line.
+
+Tasks, topics and schedules aren't traced: a task says itself how far it is
+(`flyerbase tasks list`), and `list_consumers` has the functions behind them. At most two
+calls run at once. A trace reads up to 200,000 changes of the log and says `partial` if there
+were more.
+
+### A stalled function, step by step
+
+A test plays this through against a real NATS server (`internal/diagnose`): an order is
+written, `reserve` takes it and writes a payment, and `charge`, which listens to payments,
+hangs.
+
+1. *"Why is payments/p1 not done?"* The agent calls `trace_operation` with that path. The
+   answer has both changes of the operation, though only one was asked about:
+
+   ```text
+   orders/o1    applied  reserve finished  last stage: functions finished
+   payments/p1  applied  charge given      last stage: projected
+     next: charge has it and isn't done: 1 of the events that it has (1) failed before and
+     will be tried again (it never finished an event since NATS started): read what it
+     wrote, flyerbase functions logs charge
+   ```
+
+2. *"Only this one, or all?"* `list_consumers` has `charge` first, `stalled`, with how many
+   events wait behind it and since when.
+3. `flyerbase functions logs charge` says why it hangs. Correct it. The events that wait
+   go on by themselves.
+4. Had it been given up on, `next` would name the failed event. Sending it again is a change,
+   so there is no tool for it: a person runs `flyerbase functions resend ID`
+   ([dead letters](functions.md#dead-letters)).
+
+Measured with 60,000 changes of others in the same hour and everything on one machine, the first call took 0.4 seconds
+and the second one 3 milliseconds. The rest is reading and thinking.
+
 ## Metrics
 
 | Metric | Meaning |

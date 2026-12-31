@@ -23,6 +23,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/cors"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/diagnose"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/erasure"
 	"github.com/ns-consult/flyerbase/internal/functionlogs"
@@ -114,6 +115,7 @@ func run() error {
 	rtMaxTargets := flag.Int("ws-max-listeners", 100, "with -realtime: listeners per WebSocket connection")
 	rtBuffer := flag.Int("buffer", 10000, "with -realtime: recent document events kept in memory for listeners")
 	logStore := flag.String("log-store", "", "address of the log store of deploy/observability/logs, such as http://victoria-logs.observability:9428; with it, GET /v1/functions/{name}/logs gives what a function wrote to people with the permission logs:read, which the role admin has (docs/observability.md)")
+	diagnoseOn := flag.Bool("diagnose", false, "serve read-only MCP tools at /v1/diagnose that say where work is stuck, to people with the permission logs:read, which the role admin has (docs/observability.md)")
 	corsList := flag.String("cors-origins", "", cors.Usage)
 	flag.Parse()
 
@@ -437,6 +439,21 @@ func run() error {
 			Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/topics", *project, *env)}}
 	if *logStore != "" {
 		enqueue = append(enqueue, &functionlogs.API{Store: *logStore, Project: *project, Env: *env,
+			Auth: caller.Authenticator{Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
+				AppCheck: api.AppCheck, RequireAppCheck: api.RequireAppCheck}})
+	}
+	if *diagnoseOn {
+		enqueue = append(enqueue, &diagnose.API{
+			Env: diagnose.Env{JS: js, Scope: scope, Shards: *shards, Applied: func(ctx context.Context, shard int) (uint64, error) {
+				if *shards == 1 {
+					return store.LiveApplied(ctx)
+				}
+				gen, err := store.Live(ctx)
+				if err != nil {
+					return 0, err
+				}
+				return store.ShardApplied(ctx, gen, shard)
+			}},
 			Auth: caller.Authenticator{Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
 				AppCheck: api.AppCheck, RequireAppCheck: api.RequireAppCheck}})
 	}

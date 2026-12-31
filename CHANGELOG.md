@@ -55,6 +55,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - What functions, their builds and Flyerbase's services write can be kept after their pods are
   gone: apply `deploy/observability/logs`, read it with `flyerbase functions logs`, also with
   a sign-in and no access to the cluster, and alert on it ([docs/observability.md](docs/observability.md#function-logs)).
+- An admin's own agent can find out where work is stuck, with two read-only MCP tools of the
+  data service: `data.diagnose` in the chart
+  ([docs/observability.md](docs/observability.md#finding-out-why-something-is-stuck)).
 - Traces and metrics can go to Google Cloud, Grafana Cloud or another service that takes OTLP,
   through a collector with a tested configuration: `deploy/observability/collector`, and
   `otlpMetrics` in the chart ([docs/observability.md](docs/observability.md#sending-traces-and-metrics-elsewhere)).
