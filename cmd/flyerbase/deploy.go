@@ -563,7 +563,7 @@ func (a *appDeploy) indexes(file string) *step {
 			if now.Revision != want.Revision {
 				return "it hasn't read the new index file yet", nil
 			}
-			left := projection.PendingIndexes(now.Indexes, append([]query.Index{}, want.Indexes...))
+			left := projection.PendingIndexes(now.Indexes, append([]query.Index{}, want.All()...))
 			for _, ix := range left {
 				if ix.State == projection.IndexFailed {
 					return "", fmt.Errorf("the index %s can't be built: %s%w", ix.Index, ix.Error, errStop)

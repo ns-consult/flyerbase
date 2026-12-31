@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -47,6 +48,15 @@ type Store struct {
 	Sharded bool
 	// Singles, if set, has the single-field indexes built that queries want.
 	Singles *SingleIndexes
+	// arrays are the declared indexes with an array field.
+	arrays atomic.Pointer[[]query.Index]
+}
+
+// With is the same store for a database that is sharded, or isn't.
+func (s *Store) With(sharded bool) *Store {
+	out := &Store{Pool: s.Pool, Sharded: sharded, Singles: s.Singles}
+	out.arrays.Store(s.arrays.Load())
+	return out
 }
 
 // ErrNotCaughtUp is returned by WaitFor when the projection does not reach

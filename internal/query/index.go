@@ -26,6 +26,9 @@ type Index struct {
 	// COLLECTION_GROUP). Otherwise it serves queries on one collection of
 	// the group.
 	GroupScope bool
+	// Contains, if set, is an array field whose elements lead the index, for
+	// array-contains (array.go).
+	Contains string `json:",omitempty"`
 }
 
 // Query scopes in firestore.indexes.json.
@@ -65,6 +68,9 @@ type IndexFile struct {
 // IndexConfig is what an index file says.
 type IndexConfig struct {
 	Indexes []Index
+	// Arrays are the file's indexes that have an array field beside ordered ones. The
+	// ordered fields of each are in Indexes too, for queries without array-contains.
+	Arrays []Index
 	// Warnings name what the file has that has no effect here.
 	Warnings []string
 	// Revision is the SHA-256 of the file.
@@ -73,6 +79,9 @@ type IndexConfig struct {
 	// the file keeps an ordered index.
 	overrides map[[2]string]keptScopes
 }
+
+// All are the ordered indexes and those with an array.
+func (c IndexConfig) All() []Index { return slices.Concat(c.Indexes, c.Arrays) }
 
 type keptScopes struct{ collection, group bool }
 
@@ -94,8 +103,8 @@ func (c IndexConfig) Exempt(ix Index) bool {
 	return !kept.collection
 }
 
-// ParseIndexes reads a firestore.indexes.json document. Fields with an
-// arrayConfig are skipped: array-contains is served by the GIN index. An
+// ParseIndexes reads the ordered indexes of a firestore.indexes.json document. Fields
+// with an arrayConfig are left out: see IndexConfig.Arrays. An
 // index with a vectorConfig is skipped whole: only findNearest reads it, and
 // no query here does.
 func ParseIndexes(r io.Reader) ([]Index, error) {
@@ -115,11 +124,11 @@ func ParseIndexConfig(r io.Reader) (IndexConfig, error) {
 	if err != nil {
 		return IndexConfig{}, fmt.Errorf("%w: index file: %w", ErrInvalid, err)
 	}
-	ixs, err := f.indexes()
+	ixs, arrays, err := f.indexes()
 	if err != nil {
 		return IndexConfig{}, err
 	}
-	c := IndexConfig{Indexes: ixs, Revision: hex.EncodeToString(sum.Sum(nil))}
+	c := IndexConfig{Indexes: ixs, Arrays: arrays, Revision: hex.EncodeToString(sum.Sum(nil))}
 	c.readOverrides(f)
 	return c, nil
 }
@@ -174,11 +183,10 @@ func (c *IndexConfig) readOverrides(f IndexFile) {
 	}
 }
 
-func (f IndexFile) indexes() ([]Index, error) {
-	var out []Index
+func (f IndexFile) indexes() (ordered, arrays []Index, err error) {
 	for _, d := range f.Indexes {
 		if !segment.MatchString(d.CollectionGroup) {
-			return nil, fmt.Errorf("%w: collection group %q", ErrInvalid, d.CollectionGroup)
+			return nil, nil, fmt.Errorf("%w: collection group %q", ErrInvalid, d.CollectionGroup)
 		}
 		ix := Index{Group: d.CollectionGroup}
 		switch d.QueryScope {
@@ -186,20 +194,24 @@ func (f IndexFile) indexes() ([]Index, error) {
 		case ScopeCollectionGroup:
 			ix.GroupScope = true
 		default:
-			return nil, fmt.Errorf("%w: queryScope %q", ErrInvalid, d.QueryScope)
+			return nil, nil, fmt.Errorf("%w: queryScope %q", ErrInvalid, d.QueryScope)
 		}
 		vector := false
+		var contains []string
 		for _, fl := range d.Fields {
 			if len(fl.VectorConfig) > 0 && string(fl.VectorConfig) != "null" {
 				vector = true
 				continue
 			}
+			field, err := canonicalField(fl.FieldPath)
 			if fl.ArrayConfig != "" {
+				if err == nil && fl.ArrayConfig == "CONTAINS" {
+					contains = append(contains, field)
+				}
 				continue
 			}
-			field, err := canonicalField(fl.FieldPath)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			o := Order{Field: field, Direction: "asc"}
 			switch fl.Order {
@@ -207,7 +219,7 @@ func (f IndexFile) indexes() ([]Index, error) {
 			case "DESCENDING":
 				o.Direction = "desc"
 			default:
-				return nil, fmt.Errorf("%w: order %q", ErrInvalid, fl.Order)
+				return nil, nil, fmt.Errorf("%w: order %q", ErrInvalid, fl.Order)
 			}
 			ix.Fields = append(ix.Fields, o)
 		}
@@ -215,23 +227,30 @@ func (f IndexFile) indexes() ([]Index, error) {
 			continue
 		}
 		if len(ix.Fields) == 0 {
-			return nil, fmt.Errorf("%w: index on %s has no ordered fields", ErrInvalid, d.CollectionGroup)
+			return nil, nil, fmt.Errorf("%w: index on %s has no ordered fields", ErrInvalid, d.CollectionGroup)
 		}
-		out = append(out, ix)
+		ordered = append(ordered, ix)
+		if len(contains) == 1 { // as many as Firestore takes
+			ix.Contains = contains[0]
+			arrays = append(arrays, ix)
+		}
 	}
-	return out, nil
+	return ordered, arrays, nil
 }
 
 // String renders the index the way the Firebase console lists them, with
 // the query scope after the fields for a collection group index.
 func (ix Index) String() string {
-	parts := make([]string, len(ix.Fields))
-	for i, f := range ix.Fields {
+	var parts []string
+	if ix.Contains != "" {
+		parts = append(parts, ix.Contains+" CONTAINS")
+	}
+	for _, f := range ix.Fields {
 		d := "ASCENDING"
 		if f.Desc() {
 			d = "DESCENDING"
 		}
-		parts[i] = f.Field + " " + d
+		parts = append(parts, f.Field+" "+d)
 	}
 	s := ix.Group + " (" + strings.Join(parts, ", ") + ")"
 	if ix.GroupScope {
@@ -252,7 +271,7 @@ var LegacyIndexPrefixes = []string{"ix_", "ixp_", "ixk_"}
 
 // IndexPrefixes are the prefixes of all composite indexes, of today's and older layouts.
 func IndexPrefixes() []string {
-	return append([]string{IndexPrefix, groupIndexPrefix}, LegacyIndexPrefixes...)
+	return append([]string{IndexPrefix, groupIndexPrefix, arrayIndexPrefix}, LegacyIndexPrefixes...)
 }
 
 // groupIndexPrefix is IndexPrefix for the indexes of a collection group, which
@@ -261,6 +280,9 @@ const groupIndexPrefix = "ixu_"
 
 // Name is a stable SQL identifier suffix for the index.
 func (ix Index) Name() string {
+	if ix.Contains != "" {
+		return arrayIndexPrefix + ix.hash()
+	}
 	if ix.GroupScope {
 		return groupIndexPrefix + ix.hash()
 	}
@@ -271,7 +293,7 @@ func (ix Index) Name() string {
 // paths as they are, or "" if no query has stopped using it. EnsureIndexes
 // drops that index once the new one is built.
 func (ix Index) LegacyName() string {
-	if ix.GroupScope {
+	if ix.GroupScope && ix.Contains == "" {
 		return IndexPrefix + ix.hash()
 	}
 	return ""
@@ -367,7 +389,7 @@ func SingleFieldIndexes(q Query) []Index {
 func (ix Index) partOf(need Need) ([]string, bool) {
 	orders := need.Fields[need.EqCount:]
 	n := len(ix.Fields) - len(orders)
-	if n < 0 || ix.Group != need.Group || ix.GroupScope != need.GroupScope {
+	if n < 0 || ix.Contains != "" || ix.Group != need.Group || ix.GroupScope != need.GroupScope {
 		return nil, false
 	}
 	var eq []string
@@ -438,6 +460,9 @@ var ErrNeedsIndex = fmt.Errorf("%w: missing index", ErrInvalid)
 // A collection scope index leads with the collection; a collection group
 // index does not, so it reads the whole group in order.
 func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
+	if ix.Contains != "" {
+		return "", fmt.Errorf("%w: %s has an array", ErrInvalid, ix)
+	}
 	var cols []string
 	if !ix.GroupScope {
 		cols = append(cols, "collection")
@@ -491,8 +516,14 @@ func CheckEntries(ixs []Index, docPath string, data map[string]any) error {
 			continue
 		}
 		size := 4 + len(docPath)
+		if ix.Contains != "" {
+			if a, _ := Lookup(data, ix.Contains); len(asList(a)) == 0 {
+				continue
+			}
+			size += 8 + 4 + len(docPath) // the element, and the path beside the entry's keys
+		}
 		if ix.GroupScope {
-			size = 4 + len(pathKey(docPath))
+			size += len(pathKey(docPath)) - len(docPath)
 		} else {
 			size += 4 + len(parent)
 		}

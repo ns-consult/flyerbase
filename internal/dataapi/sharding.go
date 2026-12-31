@@ -99,9 +99,7 @@ var errCrossShardRead = fmt.Errorf("%w: a version of another shard", ErrConflict
 // queryStore is the projection as queries read it: only on a sharded
 // database do they need to know where each shard was.
 func (a *API) queryStore() *projection.Store {
-	st := *a.Store
-	st.Sharded = a.Shards != nil
-	return &st
+	return a.Store.With(a.Shards != nil)
 }
 
 // readAt is a query's position as the API gives it. On a sharded database

@@ -46,6 +46,11 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 		if res.ReadAt, res.Shards, err = s.readAt(ctx, tx); err != nil {
 			return err
 		}
+		if ac, ok, err := s.arrayRead(ctx, tx, q, extra); err != nil {
+			return err
+		} else if ok {
+			c = ac
+		}
 		rows, err := tx.Query(ctx, c.SQL, c.Args...)
 		if err != nil {
 			return err

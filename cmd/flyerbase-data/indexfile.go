@@ -46,7 +46,7 @@ func watchIndexes(ctx context.Context, file string, every time.Duration) (func()
 				slog.ErrorContext(ctx, "index file: the last one stays in use", "file", file, "err", err)
 				continue
 			}
-			slog.InfoContext(ctx, "index file changed", "file", file, "indexes", len(conf.Indexes))
+			slog.InfoContext(ctx, "index file changed", "file", file, "indexes", len(conf.All()))
 			now.Store(conf)
 		}
 	}()
@@ -68,5 +68,5 @@ func declaredIndexes(conf func() *query.IndexConfig) func() []query.Index {
 	if conf == nil {
 		return nil
 	}
-	return func() []query.Index { return conf().Indexes }
+	return func() []query.Index { return conf().All() }
 }
