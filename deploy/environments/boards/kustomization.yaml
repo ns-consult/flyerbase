@@ -1,0 +1,11 @@
+# Optional: a board and a hidden Git repository for each project, for the people and
+# coding tools that build it (docs/projects.md, "A board for each project"). It takes the
+# front's domain. Name the namespace of the service that calls it in the NetworkPolicy.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - boards.yaml
+images:
+  - name: flyerbase-boards
+    newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-boards
+    newTag: main

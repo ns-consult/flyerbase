@@ -86,6 +86,7 @@ async function signOut() {
 }
 
 function renderWho() {
+  if (config.project) { projectWho(); return; }
   const box = document.getElementById("who"), idea = document.getElementById("toideas"), at = new URLSearchParams(location.search).get("problem");
   if (idea) idea.href = "../ideas/" + (at ? "?problem=" + encodeURIComponent(at) : "");
   if (sessionStorage.getItem(TOKEN)) {
@@ -166,7 +167,8 @@ function noProblem(what) {
 
 async function loadConfig() {
   try { config = await (await fetch("../shared/config.json")).json(); } catch { config = {}; }
-  if (config.siteAuth) linkHome();
+  if (config.project) projectFrame(config.project);
+  else if (config.siteAuth) linkHome();
   if (config.siteAuth && !sessionStorage.getItem(TOKEN)) await siteToken();
 }
 
@@ -177,6 +179,34 @@ function linkHome() {
   if (!brand || brand.localName === "a") return;
   brand.replaceWith(el("a", { class: "brand", href: "../../", title: "To the console" }, [el("span", { class: "muted", "aria-hidden": "true", text: "‹" }), ...brand.childNodes]));
 }
+
+// projectFrame puts the pages in a project that has other pages too, such as one of a
+// hosted service: its name in the header, its pages beside these, and of these only those
+// that say something there. project is {name, home, app, agents, hide, tabs: [{name, href, on}]}.
+function projectFrame(p) {
+  if (document.querySelector(".frame")) return;
+  const brand = document.querySelector("header .brand"), tabs = document.querySelector("header .tabs"), main = document.getElementById("main");
+  brand.replaceWith(el("a", { class: "brand", href: p.home, title: "To all your apps" }, el("span", { class: "logo", "aria-hidden": "true" }), "Flyerbase ", el("span", { class: "muted", text: p.name })));
+  for (const a of tabs.querySelectorAll("a")) if ((p.hide || []).some((name) => a.getAttribute("href") === `../${name}/`)) a.remove();
+  if (p.agents) tabs.append(el("a", { href: p.agents, text: "Add agents" }));
+  const side = el("nav", { class: "sidenav", "aria-label": p.name }, (p.tabs || []).map((t) => el("a", { href: t.href, "aria-current": t.on ? "page" : null, text: t.name })));
+  const framed = el("div", { class: "framed" });
+  main.replaceWith(el("div", { class: "frame" }, side, framed));
+  framed.append(tabs, main);
+}
+
+function projectWho() {
+  const box = document.getElementById("who"), p = config.project;
+  box.replaceChildren(...[sessionStorage.getItem(TOKEN) ? null : el("a", { class: "btn", href: p.home, text: "Sign in" }), p.app ? el("a", { class: "btn", href: p.app, target: "_blank", rel: "noopener", text: "Open the app" }) : null].filter(Boolean));
+}
+
+// tab is the link to another of these pages, or a stand-in where a project hides it.
+const tab = (id) => document.getElementById(id) || el("a");
+// joinHref is where a person starts an agent of theirs.
+const joinHref = () => (config.project && config.project.agents) || "../join/";
+// doneWord is what finished work is called on a board that has no branch for it: in a
+// project, it is online by then.
+const doneWord = (s) => !s.untested ? "Merged" : config.project ? "Online" : "Done";
 
 // claims reads a JWT's payload, or {}. It only decides what the page offers
 // and who it calls "you";

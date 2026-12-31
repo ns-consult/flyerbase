@@ -115,6 +115,10 @@
       "type": "boolean",
       "description": "Has members' changes that passed wait for the owner's yes before they go on the branch, where agents start from them. Unset, they go there by themselves, as the owner's do."
     },
+    "untested": {
+      "type": "boolean",
+      "description": "Has the desk hand its items out as soon as they are added, without locked tests: an item goes by its own words. For a project whose code the desk's own service keeps. It never changes."
+    },
     "epics": {
       "type": "array",
       "description": "Groups the problem's tasks under larger goals, in the order that pages show them. A task belongs to one epic at most, and may be named before it is on the desk. Unset, nothing groups them but their areas.",

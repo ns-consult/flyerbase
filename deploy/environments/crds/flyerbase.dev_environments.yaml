@@ -71,6 +71,12 @@ spec:
                   values that the cluster's operator set for all of them. Without it,
                   somebody installs the chart: flyerbase projects create, or Argo CD.
                 properties:
+                  indexes:
+                    description: |-
+                      Indexes is a firestore.indexes.json document: the composite indexes that
+                      its queries need (docs/data-api.md#indexes).
+                    maxLength: 100000
+                    type: string
                   rules:
                     additionalProperties:
                       type: string

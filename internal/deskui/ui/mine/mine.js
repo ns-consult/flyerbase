@@ -72,6 +72,7 @@ function needBox(n) {
     el("div", { class: "chips" }, n.copy ? copyButton("Copy the command", () => n.copy, "Copied") : null, n.t ? mapLink(n.t, "Open the item") : null, n.href ? el("a", { class: "btn", href: n.href, text: n.go }) : null));
 }
 
+const kindsOf = (s) => s.untested ? kinds.filter(([k]) => k === "change") : kinds;
 const kinds = [["tests", "writes tests"], ["attack", "attacks tests"], ["change", "makes a change"], ["read", "reads a change"]];
 const didIt = { tests: "Wrote tests", attack: "Attacked tests", change: "Made a change", read: "Read a change" };
 
@@ -112,10 +113,10 @@ function agentsCard(now) {
   const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return el("section", { class: "card mcard" }, el("h2", { text: `${mineOnly() ? "Your agents" : "The agents"}, the last 24 hours` }),
     (got.agents || []).some(isMine) ? el("div", { class: "chips" }, [[false, "Yours"], [true, "Everybody's"]].map(([all, text]) => el("button", { class: "btn", type: "button", "aria-pressed": everybody === all ? "true" : "false", "data-keep": "who-" + all, text, onclick: () => { everybody = all; render(); } }))) : null,
-    el("div", { class: "mkey" }, kinds.map(([k, text]) => el("span", {}, el("i", { class: "k-" + k, "aria-hidden": "true" }), text))),
+    el("div", { class: "mkey" }, kindsOf(got).map(([k, text]) => el("span", {}, el("i", { class: "k-" + k, "aria-hidden": "true" }), text))),
     el("div", {}, ...list.flatMap((a) => lane(a, work.get(a.agent) || [], from, now)).filter(Boolean)),
     el("div", { class: "maxis", "aria-hidden": "true" }, el("span", { text: clock(from) }), el("span", { text: clock(now - DAY / 2) }), el("span", { text: "now" })),
-    sessionStorage.getItem(TOKEN) ? el("a", { href: "../devices/", text: "Your devices and their limits" }) : null);
+    sessionStorage.getItem(TOKEN) && !config.project ? el("a", { href: "../devices/", text: "Your devices and their limits" }) : null);
 }
 
 // steerCard is where a person says what an agent should try next, for the items where one still can.
@@ -184,7 +185,7 @@ function render() { redraw(draw); }
 function draw() {
   renderWho();
   const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
-  for (const [id, to] of [["tomap", "problems"], ["toprogress", "progress"], ["tolocks", "locks"], ["torelease", "release"]]) document.getElementById(id).href = `../${to}/${q}`;
+  for (const [id, to] of [["tomap", "problems"], ["toprogress", "progress"], ["tolocks", "locks"], ["torelease", "release"]]) tab(id).href = `../${to}/${q}`;
   const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); fresh(); load().then(() => { render(); followFeed(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const now = Date.now(), waits = got ? waitsForAttack(got, now) : [], needs = got ? needsYou(waits) : [];
@@ -192,7 +193,7 @@ function draw() {
     el("div", {}, el("span", { class: "muted", text: (problems.find((p) => p.id === problem) || {}).title || problem }), " ", pick),
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Its agents show here") : null,
-    got ? [el("h1", { text: headingFor(needs) }), !viewer() && needs.length ? el("p", { class: "muted", text: "This waits for the people who work on it." }) : null, alertsHint(), needs.map(needBox), el("div", { class: "mcols" }, el("div", { class: "mcol" }, agentsCard(now), steerCard(), alertsCard()), gapsCard(waits))] : null,
+    got ? [el("h1", { text: headingFor(needs) }), !viewer() && needs.length ? el("p", { class: "muted", text: "This waits for the people who work on it." }) : null, alertsHint(), needs.map(needBox), el("div", { class: "mcols" }, el("div", { class: "mcol" }, agentsCard(now), steerCard(), alertsCard()), got.untested ? null : gapsCard(waits))] : null,
   ].flat(3).filter((x) => x != null && x !== false));
 }
 
@@ -215,7 +216,7 @@ const older = () => got.tasks.filter((t) => hasStory(t) && !recent(t) && !storie
 
 let readingStories = false;
 async function readStories() {
-  if (readingStories || !got || !(tools.has("desk_history") || tools.has("desk_attacks"))) return;
+  if (readingStories || !got || got.untested || !(tools.has("desk_history") || tools.has("desk_attacks"))) return;
   readingStories = true;
   const asked = problem;
   // One call tells of every item, where the desk knows it.

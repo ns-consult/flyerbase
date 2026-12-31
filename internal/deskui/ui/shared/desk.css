@@ -97,6 +97,22 @@ pre.summary { white-space: pre-wrap; font-size: 12px; background: var(--bg); pad
 @media (max-width: 480px) { .tabs { gap: 2px; } .tabs a { padding: 6px; } }
 main.wide { max-width: 1240px; }
 
+/* The pages inside a project that has pages of its own beside them (projectFrame). */
+.frame { display: grid; grid-template-columns: 180px minmax(0, 1fr); min-height: calc(100vh - 58px); }
+.sidenav { background: #14181f; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+.sidenav a { color: #c9d1dd; text-decoration: none; font-weight: 600; padding: 9px 12px; border-radius: 8px; }
+.sidenav a:hover { background: #ffffff14; color: #fff; }
+.sidenav a[aria-current="page"] { background: #2f6fed33; color: #fff; }
+.framed .tabs { padding: 10px clamp(16px, 3vw, 40px) 0; border-bottom: 1px solid var(--line); }
+.framed .tabs a { color: #475467; border-radius: 0; padding: 8px 12px; border-bottom: 3px solid transparent; }
+.framed .tabs a:hover { background: none; color: var(--ink); }
+.framed .tabs a[aria-current="page"] { background: none; color: var(--ink); border-bottom-color: var(--accent); }
+@media (max-width: 760px) {
+  .frame { display: block; }
+  .sidenav { flex-direction: row; overflow-x: auto; padding: 4px 10px 8px; }
+  .sidenav a { padding: 7px 10px; }
+}
+
 /* The problem page: a bar of states, what needs a person, the map. */
 .bar { display: flex; height: 12px; border-radius: 99px; overflow: hidden; background: #e4e7ec; }
 .bar span { transition: width .9s ease; }
@@ -270,6 +286,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .vbtn[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgb(16 24 40 / 12%); }
 .gbox { position: relative; display: grid; grid-template-columns: 168px minmax(0, 1fr) 150px; gap: 0 40px; align-items: start; }
 @media (min-width: 981px) { .split2:not(.solo) > .gbox { grid-template-columns: 128px minmax(0, 1fr) 112px; column-gap: 26px; } }
+.gbox.unchecked { grid-template-columns: 168px minmax(0, 1fr); }
+@media (min-width: 981px) { .split2:not(.solo) > .gbox.unchecked { grid-template-columns: 128px minmax(0, 1fr); } }
 .gbox > * { min-width: 0; }
 .glinks { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 .glinks path { fill: none; stroke: currentColor; stroke-width: 2; opacity: .55; }
@@ -305,7 +323,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .gnow.bad { color: var(--bad); font-weight: 600; }
 .gtrack { position: relative; display: block; height: 30px; }
 .gline, .gfill { position: absolute; top: 14px; height: 3px; border-radius: 3px; }
-.gline { left: 8.3%; right: 8.3%; background: #eaecf0; }
+.gline { background: #eaecf0; }
 .gfill { background: var(--ok); }
 .gstop { position: absolute; top: 10px; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; background: #fff; border: 2px solid #d0d5dd; }
 .gstop.past { background: var(--ok); border-color: var(--ok); }

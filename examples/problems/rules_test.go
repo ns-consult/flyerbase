@@ -2270,3 +2270,22 @@ func TestHoldoutRuns(t *testing.T) {
 		{"its owner reads it", olivia, get(pub), true},
 	})
 }
+
+// Items without tests are for the boards that a service keeps: on any other
+// problem nobody gets around its tests by saying that there are none.
+func TestUntestedProblems(t *testing.T) {
+	boards := caller.Principal{AuthType: event.AuthWorkload, ID: "boards", Roles: []string{"boards"}}
+	board := but(problem("olivia"), map[string]any{"untested": true})
+	run(t, []check{
+		{"the service opens a board for people", boards, create(board), true},
+		{"and keeps to who is in the team", boards, update(board, "members", "owners", "lockers", "title"), true},
+		{"nobody has the board's items tested later, or the other way round", boards, update(board, "untested"), false},
+		{"it opens no problem that has tests", boards, create(problem("olivia")), false},
+		{"nor changes one", boards, update(problem("olivia"), "members"), false},
+		{"it doesn't delete one", boards, del(board), false},
+		{"the desk cannot open one", desk, create(board), false},
+		{"nor can another service", other, create(board), false},
+		{"nor somebody who opens problems", founder, create(but(problem("eve"), map[string]any{"untested": true})), false},
+		{"an owner cannot do without the tests", olivia, update(but(problem("olivia"), map[string]any{"untested": true}), "untested"), false},
+	})
+}

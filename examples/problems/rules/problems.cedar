@@ -60,6 +60,25 @@ permit (
 )
 when { resource.owner == principal || (resource has owners && resource.owners.contains(principal)) };
 
+// A service that keeps boards for groups of people (flyerbase-boards) makes their
+// problems, and keeps to who belongs to them. No other service has this role.
+@id("problem-boards-write")
+permit (
+  principal is Workload,
+  action in [Action::"create", Action::"update"],
+  resource is Problem
+)
+when { principal.roles.contains("boards") && resource has untested && resource.untested };
+
+@id("problem-untested-boards-only")
+forbid (
+  principal,
+  action == Action::"create",
+  resource is Problem
+)
+when { resource has untested }
+unless { principal is Workload && principal.roles.contains("boards") };
+
 @id("problem-fields")
 forbid (
   principal,

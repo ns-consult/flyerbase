@@ -37,7 +37,7 @@ function doneText(s) {
 }
 
 function standingCard(s) {
-  const list = items(s), at = stages.map(([k, label]) => [k, k === "beta" && s.branch ? `On ${s.branch}, waiting for a release` : label, list.filter((t) => stageOf(s, t) === k).length]).filter((x) => x[2]);
+  const list = items(s), at = stages.map(([k, label]) => [k, k === "beta" && s.branch ? `On ${s.branch}, waiting for a release` : s.untested && k === "ahead" ? "Waiting for an agent" : s.untested && !s.branch && k === "released" ? doneWord(s) : label, list.filter((t) => stageOf(s, t) === k).length]).filter((x) => x[2]);
   const bar = el("div", { class: "stagebar", role: "img", "aria-label": at.map(([, label, n]) => `${label}: ${n}`).join(", ") }, at.map(([k, , n]) => { const e = el("div", { class: "g-" + k }); e.style.flex = n; return e; }));
   return pcard(`Where the ${count(list.length, "item")} ${list.length === 1 ? "is" : "are"}`, bar, at.map(([k, label, n]) => numRow(label, n, k)),
     numRow("Stuck until a person helps", s.needYou || 0), el("p", { text: doneText(s) }));
@@ -117,6 +117,7 @@ function paceCard(s) {
 }
 
 function qualityCard(s) {
+  if (s.untested) return null;
   const all = handIns(s), back = all.filter(backOf), failed = all.filter((a) => a.verdict && a.verdict !== "pass"), w = wrongFixes([...histories.values()]);
   if (!all.length) return null;
   return pcard("Quality", numRow("Changes handed in", all.length), numRow("Failed their check", failed.length), numRow("Sent back after they passed", back.length),
@@ -146,7 +147,7 @@ function render() { redraw(draw); }
 function draw() {
   renderWho();
   const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
-  for (const [id, to] of [["tomap", "problems"], ["tolocks", "locks"], ["torelease", "release"]]) document.getElementById(id).href = `../${to}/${q}`;
+  for (const [id, to] of [["tomap", "problems"], ["tolocks", "locks"], ["torelease", "release"]]) tab(id).href = `../${to}/${q}`;
   const open = new Set([...document.querySelectorAll("details[open]")].map((d) => d.dataset.keep));
   const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); readAddress(); got = null; histories = new Map(); load().then(() => { render(); followFeed(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
@@ -162,7 +163,7 @@ function draw() {
 // wantsHistory is the items whose history says something: the newest that somebody
 // began, by when they were finished.
 function wantsHistory() {
-  if (!got || !tools.has("desk_history")) return [];
+  if (!got || got.untested || !tools.has("desk_history")) return [];
   const last = (t) => time(t.doneAt) || Infinity;
   return items(got).filter((t) => t.spec || t.doneAt || (t.writes || []).length || (t.attempts || []).length).sort((a, b) => last(b) - last(a)).slice(0, HISTORIES);
 }

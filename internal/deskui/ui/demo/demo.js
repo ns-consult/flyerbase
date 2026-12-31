@@ -150,7 +150,7 @@ function render() { redraw(draw); }
 function draw() {
   renderWho();
   const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
-  for (const [id, to] of [["tomap", "problems"], ["toprogress", "progress"], ["tolocks", "locks"], ["torelease", "release"]]) document.getElementById(id).href = `../${to}/${q}`;
+  for (const [id, to] of [["tomap", "problems"], ["toprogress", "progress"], ["tolocks", "locks"], ["torelease", "release"]]) tab(id).href = `../${to}/${q}`;
   const open = [...document.querySelectorAll("#main details")].map((x) => x.open), top = player ? player.node.querySelector("pre").scrollTop : 0;
   const c = kept.get(at), main = document.getElementById("main");
   if (!c && player) { player.stop(); player = null; playing = ""; }

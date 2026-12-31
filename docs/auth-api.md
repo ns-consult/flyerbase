@@ -337,6 +337,17 @@ The answer is that of any sign-in, without a refresh token.
   (403). An agent that [events start](#event-delegation) still acts for the user whose
   event it was, with its own grant and without the token's claims.
 
+**An agent of the user's.** With `client`, the token is of the user's [own agent](#client-agents) of
+that name, and not of the user: `sub` is `client:{client}:{uid}`, `obo` the user, and the scope
+the client's grant. `model` says what it runs on, if you know it. A person can have several of one
+kind: `claude-code-2` has the grant of `claude-code` if the config has no client of its own by that name.
+This is for a server that people give their agents' keys to; it decides at each call whether an agent
+gets another token, and there is no sign-in on the person's list of devices. `claims` can't go with it.
+
+```json
+{"uid": "u1", "client": "claude-code-2", "model": "claude-opus-5-6", "expiresIn": 300}
+```
+
 ### Managing users from a server
 
 A workload with the role `admin` does what an app's server does with the Firebase Admin

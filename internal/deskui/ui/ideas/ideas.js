@@ -146,7 +146,7 @@ function render() { redraw(draw); }
 function draw() {
   renderWho();
   const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
-  for (const [id, to] of [["tomap", "problems"], ["toprogress", "progress"], ["tolocks", "locks"], ["torelease", "release"]]) document.getElementById(id).href = `../${to}/${q}`;
+  for (const [id, to] of [["tomap", "problems"], ["toprogress", "progress"], ["tolocks", "locks"], ["torelease", "release"]]) tab(id).href = `../${to}/${q}`;
   const i = open && ideas().find((x) => x.id === open);
   document.title = i ? titleOf(i) : "Ideas";
   const pick = problems.length > 1 && !open ? el("select", { "aria-label": "Problem", onchange: async (e) => {

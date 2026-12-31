@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -30,6 +32,12 @@ type MintRequest struct {
 	ExpiresIn int `json:"expiresIn"`
 	// Create makes a user record for a uid that never had one.
 	Create bool `json:"create"`
+	// Client asks for a token of the user's own client agent of that name
+	// (clients.go) in place of the user's, with Model as what it runs on. It
+	// may do less than the user's: what the client's grant and the rules leave
+	// an agent that acts for them.
+	Client string `json:"client"`
+	Model  string `json:"model"`
 }
 
 // maxMintClaims is how long a token's claims may be as JSON, which is
@@ -61,6 +69,9 @@ func (s *Service) MintToken(ctx context.Context, caller *Claims, r MintRequest) 
 		return nil, fmt.Errorf("%w: claims may be at most %d bytes of JSON", ErrBadRequest, maxMintClaims)
 	}
 	ttl := s.Issuer.TTL
+	if r.Model != "" && r.Client == "" || len(r.Claims) > 0 && r.Client != "" {
+		return nil, fmt.Errorf("%w: model is for client, and claims are for a user's own token", ErrBadRequest)
+	}
 	if r.ExpiresIn != 0 {
 		if r.ExpiresIn < 0 || r.ExpiresIn > int(ttl.Seconds()) {
 			return nil, fmt.Errorf("%w: expiresIn is 1 to %d seconds", ErrBadRequest, int(ttl.Seconds()))
@@ -84,6 +95,9 @@ func (s *Service) MintToken(ctx context.Context, caller *Claims, r MintRequest) 
 		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
 	}
 	now := s.Issuer.now()
+	if r.Client != "" {
+		return s.mintClient(ctx, caller, u, r, now, ttl)
+	}
 	c := Claims{
 		Claims: jwt.Claims{Subject: u.UID, Expiry: jwt.NewNumericDate(now.Add(ttl))},
 		Kind:   KindUser, Anonymous: u.Anonymous, Roles: u.Roles, MintedBy: caller.Subject, Custom: map[string]any{},
@@ -99,6 +113,39 @@ func (s *Service) MintToken(ctx context.Context, caller *Claims, r MintRequest) 
 	}
 	slog.InfoContext(ctx, "auth: a server minted a user's token", "uid", u.UID, "by", caller.Subject, "expires", exp)
 	return s.response(tok, exp, "", "", u.UID), nil
+}
+
+var clientNumber = regexp.MustCompile(`-[1-9][0-9]{0,2}$`)
+
+// mintClient is MintToken for the user's own agent. Unlike one that the person
+// signed in, it has no refresh token and no sign-in to end: the server that
+// asked decides each time whether it gets another.
+func (s *Service) mintClient(ctx context.Context, caller *Claims, u *User, r MintRequest, now time.Time, ttl time.Duration) (*Token, error) {
+	// A person can have several of one kind at work: claude-code-2 is a claude-code of
+	// its own.
+	kind := r.Client
+	if s.Config.clientFor(kind) == nil {
+		kind = clientNumber.ReplaceAllString(kind, "")
+	}
+	cl, err := s.client(kind, r.Model)
+	if err != nil {
+		return nil, err
+	}
+	if err := mayConnect(u); err != nil {
+		return nil, err
+	}
+	sub, scope := ClientSubject(r.Client, u.UID), strings.Join(cl.scopes(), " ")
+	c := Claims{
+		Claims: jwt.Claims{Subject: sub, Expiry: jwt.NewNumericDate(now.Add(ttl))}, Kind: KindAgent, Roles: cl.Roles, MintedBy: caller.Subject,
+		OnBehalfOf: u.UID, OnBehalfRoles: u.Roles, OnBehalfVerified: &u.EmailVerified, AgentRevision: cmp.Or(r.Model, UndeclaredModel), Scope: scope, Hops: 1,
+	}
+	c.signedInAt(now)
+	tok, exp, err := s.Issuer.Mint(c)
+	if err != nil {
+		return nil, err
+	}
+	slog.InfoContext(ctx, "auth: a server minted a token of a user's agent", "sub", sub, "by", caller.Subject, "expires", exp)
+	return s.response(tok, exp, "", scope, sub), nil
 }
 
 // errByServer refuses what only somebody who signed in themselves may do. A

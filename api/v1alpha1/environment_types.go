@@ -151,6 +151,12 @@ type EnvironmentApp struct {
 	// +kubebuilder:validation:MaxProperties=100
 	// +optional
 	Types map[string]string `json:"types,omitempty"`
+
+	// Indexes is a firestore.indexes.json document: the composite indexes that
+	// its queries need (docs/data-api.md#indexes).
+	// +kubebuilder:validation:MaxLength=100000
+	// +optional
+	Indexes string `json:"indexes,omitempty"`
 }
 
 // EnvironmentUsage is what an environment used in a calendar month.

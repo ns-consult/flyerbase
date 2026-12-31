@@ -234,3 +234,35 @@ service cloud.firestore {
 		}
 	}
 }
+
+// A server that people trust with their agents' keys gets a token of a person's
+// own agent, which does less than the person's.
+func TestMintForAClient(t *testing.T) {
+	e, minter := setupMint(t)
+	user := e.signIn(200, e.idp.token(t, "google-1", "flyerbase-app", nil))
+	m := e.call(mintPath, 200, nil, minter, `{"uid":"`+user.UID+`","client":"claude-code","model":"claude-opus-5-6","expiresIn":60}`)
+	c, _ := payload(t, m.AccessToken)
+	if c.Subject != "client:claude-code:"+user.UID || c.Kind != auth.KindAgent || c.OnBehalfOf != user.UID || c.Scope != "desk" || c.Hops != 1 ||
+		c.AgentRevision != "claude-opus-5-6" || c.MintedBy != "exporter" || m.RefreshToken != "" || m.ExpiresIn > 61 {
+		t.Fatalf("minted %+v, %+v", m, c)
+	}
+	second := e.call(mintPath, 200, nil, minter, `{"uid":"`+user.UID+`","client":"claude-code-2"}`)
+	if c, _ := payload(t, second.AccessToken); c.Subject != "client:claude-code-2:"+user.UID || c.Scope != "desk" || c.AgentRevision != auth.UndeclaredModel {
+		t.Fatalf("the second of a kind: %+v", c)
+	}
+	anon := e.call("/v1/accounts:signInAnonymously", 200, nil, "", "").UID
+	for body, want := range map[string]int{
+		`{"uid":"` + user.UID + `","client":"nobodys-2"}`:                    403,
+		`{"uid":"` + user.UID + `","client":"nobodys"}`:                      403,
+		`{"uid":"` + user.UID + `","client":"Claude Code"}`:                  400,
+		`{"uid":"` + user.UID + `","model":"x"}`:                             400,
+		`{"uid":"` + user.UID + `","client":"claude-code","claims":{"a":1}}`: 400,
+		`{"uid":"` + anon + `","client":"claude-code"}`:                      403,
+	} {
+		e.call(mintPath, want, nil, minter, body)
+	}
+	e.call(mintPath, 403, nil, user.AccessToken, `{"uid":"`+user.UID+`","client":"claude-code"}`)
+	// It can't be traded, nor mint.
+	e.delegate(403, m.AccessToken, sa1, "flyers:read")
+	e.call(mintPath, 403, nil, m.AccessToken, `{"uid":"`+user.UID+`"}`)
+}

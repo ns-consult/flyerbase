@@ -4,14 +4,15 @@ name: images
 # (Paketo Go, no Dockerfile, ADR-0008), pushes them to Artifact Registry over
 # GitHub OIDC, and pins each new digest in its deploy/ kustomization so Argo CD
 # rolls out a new Knative revision. The checker image is the exception: it
-# needs the Go toolchain and git at run time, so it has a Dockerfile.
+# needs the Go toolchain and git at run time, so it has a Dockerfile, and so
+# has flyerbase-boards, which needs git.
 #
 # A push builds only the images whose code it changed (hack/image-changed.sh),
 # so the other pods keep running. A manual run builds all of them.
 on:
   push:
     branches: [main]
-    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "go.mod", "go.sum", "deploy/checker/**", "sdk/web/package*.json", "migrate/firebase-bridge/package*.json", "hack/image-changed.sh", ".github/workflows/images.yml", ".github/actions/sign-and-scan/**"]
+    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "examples/problems/**", "go.mod", "go.sum", "deploy/checker/**", "deploy/boards/**", "sdk/web/package*.json", "migrate/firebase-bridge/package*.json", "hack/image-changed.sh", ".github/workflows/images.yml", ".github/actions/sign-and-scan/**"]
   workflow_dispatch:
 
 permissions:
@@ -52,6 +53,10 @@ jobs:
             kustomization: deploy/environments/kustomization.yaml
           - name: flyerbase-front
             kustomization: deploy/environments/front/kustomization.yaml
+          # It runs git, which the buildpacks' image has none of.
+          - name: flyerbase-boards
+            kustomization: deploy/environments/boards/kustomization.yaml
+            dockerfile: deploy/boards/Dockerfile
           - name: flyerbase-dispatcher
             kustomization: deploy/functions/env/kustomization.yaml
             values: deploy/demo/values.yaml
@@ -118,26 +123,34 @@ jobs:
           IMAGE: ${{ vars.GCP_IMAGE_REPOSITORY }}/${{ matrix.name }}
           FILES: ${{ matrix.kustomization }} ${{ matrix.values }}
           NAME: ${{ matrix.name }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
         run: |
           state=changed
-          if [ "$GITHUB_EVENT_NAME" = push ]; then state=$(hack/image-changed.sh "$IMAGE" "$FILES" "$NAME"); fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then state=$(hack/image-changed.sh "$IMAGE" "$FILES" "$NAME" ${DOCKERFILE:+"$DOCKERFILE"}); fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
           echo "$NAME: $state" >> "$GITHUB_STEP_SUMMARY"
-      - name: Build and push with Cloud Native Buildpacks
+      - name: Build and push
         if: steps.code.outputs.state == 'changed'
         id: image
         env:
           REPO: ${{ vars.GCP_IMAGE_REPOSITORY }}
           REGION: ${{ vars.GCP_REGION }}
           NAME: ${{ matrix.name }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
         run: |
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
           image="$REPO/$NAME"
-          pack build "$image:$GITHUB_SHA" \
-            --builder "$BUILDER" \
-            --env BP_GO_TARGETS="./cmd/$NAME" \
-            --tag "$image:main" \
-            --publish
+          if [ -n "$DOCKERFILE" ]; then
+            docker build --pull -f "$DOCKERFILE" -t "$image:$GITHUB_SHA" -t "$image:main" .
+            docker push --quiet "$image:$GITHUB_SHA"
+            docker push --quiet "$image:main"
+          else
+            pack build "$image:$GITHUB_SHA" \
+              --builder "$BUILDER" \
+              --env BP_GO_TARGETS="./cmd/$NAME" \
+              --tag "$image:main" \
+              --publish
+          fi
           digest=$(gcloud artifacts docker images describe "$image:$GITHUB_SHA" --format='value(image_summary.digest)')
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"

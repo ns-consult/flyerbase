@@ -210,7 +210,7 @@ function agentsBox(s) {
   const tell = s.tasks.flatMap((t) => t.attention || []).map((a) => a.tell).find(Boolean);
   return el("section", { class: "card agents" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Agents" }), el("span", { class: "muted", text: "where each one is, and what it asks" })),
-      sessionStorage.getItem(TOKEN) ? el("a", { href: "../devices/", text: "Your devices" }) : null),
+      sessionStorage.getItem(TOKEN) && !config.project ? el("a", { href: "../devices/", text: "Your devices" }) : null),
     asks.map((n) => questionBox(s, n)), list.map((a) => agentRow(s, a, tell)), boardBox(s, list));
 }
 
