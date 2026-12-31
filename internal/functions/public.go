@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -14,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/yaml"
@@ -122,7 +124,15 @@ func (r *Reconciler) syncPublic(ctx context.Context, fn *v1alpha1.Function, st *
 		not("ServiceNotReady", "the function has no address in the cluster yet")
 		return nil
 	}
-	objs, err := publicObjects(fn, st.URL, edge, time.Duration(timeout)*time.Second)
+	holder, err := r.holderOfName(ctx, fn)
+	if err != nil {
+		return err
+	}
+	name := callersName(fn)
+	if holder != "" {
+		name = fn.Name
+	}
+	objs, err := publicObjects(fn, name, st.URL, edge, time.Duration(timeout)*time.Second)
 	if err != nil {
 		not("NoRoute", err.Error())
 		return nil
@@ -143,7 +153,13 @@ func (r *Reconciler) syncPublic(ctx context.Context, fn *v1alpha1.Function, st *
 			return nil
 		}
 	}
-	st.PublicURL = edge.URL + PublicPath + fn.Name
+	if holder != "" {
+		not("NameTaken", fmt.Sprintf("the function %s has the name %s already; this one is served at %s only",
+			holder, fn.Spec.HTTP.Name, edge.URL+PublicPath+fn.Name))
+		st.PublicURL = edge.URL + PublicPath + fn.Name
+		return nil
+	}
+	st.PublicURL = edge.URL + PublicPath + name
 	meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: "Public", Status: metav1.ConditionTrue,
 		Reason: "Public", Message: "anyone can call " + st.PublicURL, ObservedGeneration: fn.Generation})
 	return nil
@@ -151,11 +167,79 @@ func (r *Reconciler) syncPublic(ctx context.Context, fn *v1alpha1.Function, st *
 
 func publicName(fn *v1alpha1.Function) string { return "function-" + fn.Name }
 
+// callersName is the last part of a public Function's address.
+func callersName(fn *v1alpha1.Function) string {
+	if isPublic(fn) && fn.Spec.HTTP.Name != "" {
+		return fn.Spec.HTTP.Name
+	}
+	return fn.Name
+}
+
+// holderOfName is the Function of the namespace that has fn's http.name
+// before it: the one that is called so itself, or else the oldest one that
+// asks for it. It is empty when that is fn.
+func (r *Reconciler) holderOfName(ctx context.Context, fn *v1alpha1.Function) (string, error) {
+	name := callersName(fn)
+	if name == fn.Name {
+		return "", nil
+	}
+	var all v1alpha1.FunctionList
+	if err := r.List(ctx, &all, client.InNamespace(fn.Namespace)); err != nil {
+		return "", err
+	}
+	holder := fn
+	for i := range all.Items {
+		other := &all.Items[i]
+		if other.UID == fn.UID || !isPublic(other) || !other.DeletionTimestamp.IsZero() {
+			continue
+		}
+		if other.Name == name {
+			return other.Name, nil
+		}
+		if callersName(other) == name && older(other, holder) {
+			holder = other
+		}
+	}
+	if holder == fn {
+		return "", nil
+	}
+	return holder.Name, nil
+}
+
+func older(a, b *v1alpha1.Function) bool {
+	if !a.CreationTimestamp.Equal(&b.CreationTimestamp) {
+		return a.CreationTimestamp.Before(&b.CreationTimestamp)
+	}
+	return a.Name < b.Name
+}
+
+// ofName are the other Functions that want the name that a changed one has or
+// had, since it may be theirs now.
+func (r *Reconciler) ofName(ctx context.Context, o client.Object) []ctrl.Request {
+	fn, ok := o.(*v1alpha1.Function)
+	if !ok || fn.Spec.HTTP == nil {
+		return nil
+	}
+	var all v1alpha1.FunctionList
+	if err := r.List(ctx, &all, client.InNamespace(fn.Namespace)); err != nil {
+		return nil
+	}
+	var out []ctrl.Request
+	for i := range all.Items {
+		other := &all.Items[i]
+		if name := callersName(other); other.Name != fn.Name && name != other.Name && (name == fn.Name || name == fn.Spec.HTTP.Name) {
+			out = append(out, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(other)})
+		}
+	}
+	return out
+}
+
 // publicObjects are the route of a public Function, last, and what it needs.
 // address is the function's in the cluster. Knative's own Service leads there
 // by name only (ExternalName), which a route can't have as its backend, so an
-// Envoy Gateway Backend names the host.
-func publicObjects(fn *v1alpha1.Function, address string, edge *edgeConfig, timeout time.Duration) ([]*unstructured.Unstructured, error) {
+// Envoy Gateway Backend names the host. The route leads to it from its own name
+// and from callers, the name that callers use.
+func publicObjects(fn *v1alpha1.Function, callers, address string, edge *edgeConfig, timeout time.Duration) ([]*unstructured.Unstructured, error) {
 	to, err := url.Parse(address)
 	if err != nil || to.Hostname() == "" {
 		return nil, fmt.Errorf("the function's address %q has no host", address)
@@ -170,7 +254,7 @@ func publicObjects(fn *v1alpha1.Function, address string, edge *edgeConfig, time
 	if timeout == 0 {
 		timeout = knativeTimeout
 	}
-	name, path := publicName(fn), PublicPath+fn.Name
+	name := publicName(fn)
 	object := func(kind schema.GroupVersionKind, spec map[string]any) *unstructured.Unstructured {
 		o := &unstructured.Unstructured{Object: map[string]any{
 			"metadata": map[string]any{"name": name, "namespace": fn.Namespace,
@@ -192,6 +276,30 @@ func publicObjects(fn *v1alpha1.Function, address string, edge *edgeConfig, time
 		}
 	}
 	wait := (timeout + edgeGrace).String()
+	// A rule for each name: a prefix can be replaced only where the rule has
+	// one match.
+	var rules []any
+	for _, last := range slices.Compact([]string{callers, fn.Name}) {
+		path := PublicPath + last
+		rules = append(rules, map[string]any{
+			"matches": []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": path}}},
+			"filters": []any{
+				// Knative finds the function by the host.
+				map[string]any{"type": "URLRewrite", "urlRewrite": map[string]any{
+					"hostname": to.Hostname(),
+					"path":     map[string]any{"type": "ReplacePrefixMatch", "replacePrefixMatch": "/"},
+				}},
+				map[string]any{"type": "RequestHeaderModifier", "requestHeaderModifier": map[string]any{
+					"remove": []any{"X-Jwt-Payload"},
+					"set": []any{
+						map[string]any{"name": "X-Forwarded-Host", "value": public.Host},
+						map[string]any{"name": "X-Forwarded-Prefix", "value": path},
+					},
+				}},
+			},
+			"backendRefs": []any{map[string]any{"group": edgeBackend.Group, "kind": edgeBackend.Kind, "name": name, "port": int64(80)}},
+		})
+	}
 	return []*unstructured.Unstructured{
 		object(edgeBackend, map[string]any{
 			"endpoints": []any{map[string]any{"fqdn": map[string]any{"hostname": to.Hostname(), "port": int64(80)}}},
@@ -208,24 +316,7 @@ func publicObjects(fn *v1alpha1.Function, address string, edge *edgeConfig, time
 		object(httpRoute, map[string]any{
 			"parentRefs": []any{edge.ParentRef},
 			"hostnames":  []any{public.Hostname()},
-			"rules": []any{map[string]any{
-				"matches": []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": path}}},
-				"filters": []any{
-					// Knative finds the function by the host.
-					map[string]any{"type": "URLRewrite", "urlRewrite": map[string]any{
-						"hostname": to.Hostname(),
-						"path":     map[string]any{"type": "ReplacePrefixMatch", "replacePrefixMatch": "/"},
-					}},
-					map[string]any{"type": "RequestHeaderModifier", "requestHeaderModifier": map[string]any{
-						"remove": []any{"X-Jwt-Payload"},
-						"set": []any{
-							map[string]any{"name": "X-Forwarded-Host", "value": public.Host},
-							map[string]any{"name": "X-Forwarded-Prefix", "value": path},
-						},
-					}},
-				},
-				"backendRefs": []any{map[string]any{"group": edgeBackend.Group, "kind": edgeBackend.Kind, "name": name, "port": int64(80)}},
-			}},
+			"rules":      rules,
 		}),
 	}, nil
 }

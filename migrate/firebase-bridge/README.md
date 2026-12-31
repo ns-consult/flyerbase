@@ -918,8 +918,14 @@ node dist/src/codebase-main.js ~/acme/functions --codebase shop --environment pr
 **Names.** `placeOrder` is the Function `place-order`, `sendSMS` is `send-sms`, `old_name` is
 `old-name`, and `cleanUp` in the exported group `admin` is `admin-clean-up`. Two exports that
 would get one name are refused, and so is a name longer than 63 characters. The export's
-own name stays in the annotation `flyerbase.dev/export`. The address of a function has the
-new name, so callers of `onRequest` and `onCall` functions need the new address.
+own name stays in the annotation `flyerbase.dev/export`.
+
+Callers go on using the names that they know. `onRequest` and `onCall` functions are served
+under the name that Firebase gives them, `/functions/placeOrder` and
+`/functions/admin-cleanUp`, beside the one of the `Function`
+([Public functions](../../docs/functions.md#public-functions)). So the app changes one line,
+`getFunctions(app, "https://api.example.com/functions")`, and its `httpsCallable(functions, "placeOrder")`
+stays. A webhook's sender needs the new host.
 
 | In the code | On the `Function` |
 |---|---|
@@ -928,7 +934,7 @@ new name, so callers of `onRequest` and `onCall` functions need the new address.
 | `minInstances`, `maxInstances`, `concurrency` | `scaling` |
 | `secrets` | `env`, each from its key in the Secret `{codebase}-secrets` (`--secret`), which you make |
 | `serviceAccount` | `serviceAccountName`, the part before the `@` |
-| `invoker` of `onRequest` and `onCall` | `http.public`, unless it names somebody |
+| `invoker` of `onRequest` and `onCall` | `http.public`, unless it names somebody, and `http.name` with the name for callers |
 | the document's path and `database`, the bucket (`--bucket acme.appspot.com=uploads` for another name), the schedule and its `timeZone` | `trigger` |
 | `retry` | without it one try (`delivery.maxDeliver: 1`), as on Firebase; an event that fails is a [dead letter](../../docs/functions.md#dead-letters) then, which you can send again |
 | `retryCount`, `minBackoffSeconds`, `maxBackoffSeconds`, `maxDoublings` of a schedule | `delivery` |

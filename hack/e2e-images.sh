@@ -39,12 +39,18 @@ platform() {
   build "$E2E/sandbox/out" ./cmd/flyerbase-sandbox-exec
   docker build -q -f "$ROOT/deploy/sandbox/Dockerfile" --build-context "build=$E2E/sandbox" \
     -t flyerbase-e2e/flyerbase-sandbox-runtime:e2e "$ROOT" >/dev/null &
+  local sandbox=$!
+  # A Firebase codebase on the bridge kit, and its functions as the kit writes them.
+  docker build -q -f "$ROOT/hack/e2e/codebase/Dockerfile" -t dev.local/codebase:e2e "$ROOT" >/dev/null &
+  local codebase=$!
   printf '%s\n' "${programs[@]}" | xargs -P 4 -I{} bash -c 'pack "$0" "$1"' "$E2E" {}
-  wait $!
+  wait $sandbox
+  wait $codebase
+  docker run --rm dev.local/codebase:e2e dist/src/codebase-main.js /app --codebase five --image dev.local/codebase:e2e > "$E2E/codebase.yaml"
   printf 'flyerbase-e2e/%s:e2e\n' "${programs[@]}" flyerbase-sandbox-runtime > "$E2E/images"
   # dev.local, as for the demo's agents below: publicfn runs on Knative.
   docker tag flyerbase-e2e/publicfn:e2e dev.local/publicfn:e2e
-  echo dev.local/publicfn:e2e >> "$E2E/images"
+  printf '%s\n' dev.local/publicfn:e2e dev.local/codebase:e2e >> "$E2E/images"
 }
 
 demo() {

@@ -225,6 +225,12 @@ kubectl get fn checkout -o jsonpath='{.status.publicURL}'
   `getFunctions(app, "https://api.example.com/functions")`. It sends Firebase ID
   tokens, so the edge [has to accept them](edge.md#tokens).
 
+- **Another name.** A `Function` has a lower-case name. `http.name: placeOrder` serves it at
+  `/functions/placeOrder` too, `status.publicURL` says that address, and `X-Forwarded-Prefix`
+  has the one that was asked for. If two functions of an environment want the same name, the
+  older one has it, and a function whose own name it is comes before both. The other is served
+  under its own name only, and its condition `Public` says `NameTaken`.
+
 A function with a trigger can't be public, since anyone could send it made-up events.
 Without `http.public` there is no route, and once it is off again the route goes.
 

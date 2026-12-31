@@ -1,0 +1,2 @@
+FLYERBASE_ISSUER=http://flyerbase-auth.fb-demo-dev.svc:8080
+FLYERBASE_AUDIENCE=fb-demo-dev

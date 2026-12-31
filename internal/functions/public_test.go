@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,8 +43,8 @@ func chartEdge(t *testing.T) *corev1.ConfigMap {
 	return cm
 }
 
-// What the controller makes for two public functions, one with a timeout and
-// limits of its own. hack/check-edge.sh puts the file through Envoy Gateway,
+// What the controller makes for public functions: one as it comes, one that
+// callers know by another name, and one with a timeout and limits of its own. hack/check-edge.sh puts the file through Envoy Gateway,
 // and hack/edge-limits.sh sends requests through it.
 func TestPublicObjects(t *testing.T) {
 	edge, err := parseEdge(chartEdge(t).Data[EdgeKey])
@@ -58,10 +59,11 @@ func TestPublicObjects(t *testing.T) {
 		http    v1alpha1.FunctionHTTP
 	}{
 		{"hello", 0, v1alpha1.FunctionHTTP{Public: true}},
+		{"place-order", 0, v1alpha1.FunctionHTTP{Public: true, Name: "placeOrder"}},
 		{"export", 9 * time.Minute, v1alpha1.FunctionHTTP{Public: true, Limits: &v1alpha1.RequestLimits{Address: ptr.To[int32](5), Guests: ptr.To[int32](50)}}},
 	} {
 		fn := &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: f.name, Namespace: "fb-demo-dev"}, Spec: v1alpha1.FunctionSpec{HTTP: &f.http}}
-		objs, err := publicObjects(fn, "http://"+f.name+".fb-demo-dev.svc.cluster.local", edge, f.timeout)
+		objs, err := publicObjects(fn, callersName(fn), "http://"+f.name+".fb-demo-dev.svc.cluster.local", edge, f.timeout)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,7 +250,73 @@ func TestPublicFunction(t *testing.T) {
 		return st.PublicURL == "" && meta.FindStatusCondition(st.Conditions, "Public") == nil
 	})
 
-	// So does one whose environment leaves the edge.
+	// Callers know a function by a name that no resource can have. The older
+	// one of two has it, until it goes.
+	taken := func(name string) string {
+		return public(name, "NameTaken").Message
+	}
+	paths := func(name string) []string {
+		o, err := get(httpRoute, "function-"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules, _, _ := unstructured.NestedSlice(o.Object, "spec", "rules")
+		var out []string
+		for _, r := range rules {
+			matches, _, _ := unstructured.NestedSlice(r.(map[string]any), "matches")
+			v, _, _ := unstructured.NestedString(matches[0].(map[string]any), "path", "value")
+			out = append(out, v)
+		}
+		return out
+	}
+	serve := func(name, callers string) {
+		t.Helper()
+		if err := create(name, v1alpha1.FunctionSpec{HTTP: &v1alpha1.FunctionHTTP{Public: true, Name: callers}}); err != nil {
+			t.Fatal(err)
+		}
+		knativeIsReady(t, c, ns, name)
+		gateway(trafficPolicy, "function-"+name, "ancestors", "True", "Accepted")
+		gateway(httpRoute, "function-"+name, "parents", "True", "Accepted")
+	}
+	serve("place-order", "placeOrder")
+	public("place-order", "Public")
+	if u := function("place-order").Status.PublicURL; u != "http://demo-dev.flyerbase.localhost/functions/placeOrder" {
+		t.Errorf("public URL %q", u)
+	}
+	if got := paths("place-order"); !slices.Equal(got, []string{"/functions/placeOrder", "/functions/place-order"}) {
+		t.Errorf("paths %q", got)
+	}
+	// Both may be of the same second: then the names decide, and this one's is later.
+	serve("z-order", "placeOrder")
+	if msg := taken("z-order"); !strings.Contains(msg, "the function place-order has the name placeOrder") {
+		t.Errorf("a name that is taken: %s", msg)
+	}
+	if got := paths("z-order"); !slices.Equal(got, []string{"/functions/z-order"}) {
+		t.Errorf("paths %q", got)
+	}
+	// A function's own name comes before one that another asks for.
+	serve("claims", "own")
+	public("claims", "Public")
+	serve("own", "")
+	public("own", "Public")
+	eventually(t, "another's own name", func() bool { return len(paths("claims")) == 1 })
+	gateway(httpRoute, "function-claims", "parents", "True", "Accepted")
+	if msg := taken("claims"); !strings.Contains(msg, "the function own has") {
+		t.Errorf("another's own name: %s", msg)
+	}
+	if err := c.Delete(ctx, function("place-order")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the name of the function that went", func() bool { return len(paths("z-order")) == 2 })
+	gateway(httpRoute, "function-z-order", "parents", "True", "Accepted")
+	public("z-order", "Public")
+	for _, h := range []v1alpha1.FunctionHTTP{{Name: "placeOrder"}, {Public: true, Name: "a/b"}, {Public: true, Name: "1st"}} {
+		if err := create("refused", v1alpha1.FunctionSpec{HTTP: &h}); err == nil {
+			t.Errorf("%+v was accepted", h)
+		}
+	}
+
+	// One whose environment leaves the edge loses its route too.
 	change("private", func(s *v1alpha1.FunctionSpec) { s.HTTP = open })
 	eventually(t, "a route", func() bool { _, err := get(httpRoute, "function-private"); return err == nil })
 	if err := c.Delete(ctx, cm); err != nil {

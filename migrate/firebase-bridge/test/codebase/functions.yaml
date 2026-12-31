@@ -169,6 +169,7 @@ spec:
     concurrency: 20
   http:
     public: true
+    name: "placeOrder"
 ---
 apiVersion: "flyerbase.dev/v1alpha1"
 kind: "Function"
