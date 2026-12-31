@@ -9,7 +9,7 @@ may run instead.
 | Component | What for | Version we test | You may run | Kubernetes, by its makers |
 |---|---|---|---|---|
 | [Kubernetes](https://kubernetes.io/releases/) | everything | 1.36.4 | **1.35 to 1.36** |  |
-| [NATS](https://www.synadia.com/legal/support) | the commit log, streams and key-value buckets | 2.15.3 | 2.15 | not stated |
+| [NATS](https://www.synadia.com/legal/support) | the commit log, streams and key-value buckets | 2.15.4 | 2.15 | not stated |
 | [PostgreSQL](https://www.postgresql.org/support/versioning/) | projections and Keycloak's accounts | 19.0 | 16 to 19; the tests run on 16 and 19 | not stated |
 | [CloudNativePG](https://cloudnative-pg.io/docs/current/supported_releases) | runs Postgres | 1.31.0 | 1.31 | 1.35 to 1.37 |
 | [Barman Cloud plugin](https://github.com/cloudnative-pg/plugin-barman-cloud/releases) | Postgres backups, if they are on | 0.16.0 | 0.16 | not stated |

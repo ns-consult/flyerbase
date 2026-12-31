@@ -22,13 +22,13 @@ components:
     source: https://kubernetes.io/releases/
   - name: NATS
     for: the commit log, streams and key-value buckets
-    version: 2.15.3
-    pins: [{env: NATS_CHART_VERSION, text: 2.15.3}, {file: deploy/argocd/nats.yaml, text: "targetRevision: 2.15.3"}]
+    version: 2.15.4
+    pins: [{env: NATS_CHART_VERSION, text: 2.15.4}, {file: deploy/argocd/nats.yaml, text: "targetRevision: 2.15.4"}]
     range: 2.15
     # The newest minor release, and the one before for 30 days. 2.16 is expected in March 2027.
     until: 2027-04-01
     source: https://www.synadia.com/legal/support
-    images: ["docker.io/library/nats:2.15.3-alpine", "docker.io/natsio/nats-server-config-reloader:0.25.0"]
+    images: ["docker.io/library/nats:2.15.4-alpine", "docker.io/natsio/nats-server-config-reloader:0.25.0"]
   - name: PostgreSQL
     for: projections and Keycloak's accounts
     version: "19.0"
