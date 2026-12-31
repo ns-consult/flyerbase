@@ -13,14 +13,15 @@ import (
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
-// Indexes with an array field, for array-contains beside an order (query.ArrayIndex).
+// Indexes with a table of their own: with an array field, for array-contains beside an
+// order, and with a vector, for nearest queries (query.ArrayIndex, vectors.go).
 // They are declared, built and dropped as the others are (indexes.go).
 
 // arrayFillBatch is how many documents are locked and read at a time while an index is
 // filled.
 const arrayFillBatch = 1000
 
-// storedIndex is how projection_indexes holds an index with an array. A version that
+// storedIndex is how projection_indexes holds an index with a table. A version that
 // doesn't know such an index finds one without a group in it, which it can't build, and
 // not a wrong one that it could.
 type storedIndex struct {
@@ -29,7 +30,7 @@ type storedIndex struct {
 }
 
 func encodeIndex(ix query.Index) ([]byte, error) {
-	if ix.Contains == "" {
+	if !ix.HasTable() {
 		return json.Marshal(ix)
 	}
 	return json.Marshal(storedIndex{Fields: []query.Order{{}}, Array: &ix})
@@ -50,7 +51,7 @@ func decodeIndex(b []byte) (query.Index, error) {
 
 // dropArrayIndex drops an index with an array, or what a build left of it.
 func dropArrayIndex(ctx context.Context, conn *pgxpool.Conn, table string, ix query.Index) error {
-	ddl, err := query.ArrayIndexDDL(table, ix)
+	ddl, err := query.ArrayIndexDDL(table, ix, "vector")
 	if err != nil {
 		return err
 	}
@@ -67,7 +68,14 @@ func briefly(ctx context.Context, conn *pgxpool.Conn, sql string) error {
 }
 
 func buildArrayIndex(ctx context.Context, conn *pgxpool.Conn, table string, ix query.Index) error {
-	ddl, err := query.ArrayIndexDDL(table, ix)
+	vectorType := ""
+	if ix.Vector != "" {
+		var err error
+		if vectorType, err = installVectors(ctx, conn); err != nil {
+			return err
+		}
+	}
+	ddl, err := query.ArrayIndexDDL(table, ix, vectorType)
 	if err != nil {
 		return err
 	}
@@ -171,15 +179,8 @@ func (s *Store) arrayRead(ctx context.Context, tx pgx.Tx, q query.Query, extra q
 	if !ok {
 		return query.Compiled{}, false, nil
 	}
-	var gen int
-	err := tx.QueryRow(ctx, `SELECT g.gen FROM projection_generations g
-		JOIN pg_class c ON c.relnamespace = current_schema()::regnamespace AND c.relname = 'docs_g' || g.gen || '_' || $1
-		JOIN pg_index i ON i.indexrelid = c.oid AND i.indisvalid
-		WHERE g.live`, ix.Name()).Scan(&gen)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return query.Compiled{}, false, nil
-	}
-	if err != nil {
+	gen, ok, err := indexedGeneration(ctx, tx, ix)
+	if err != nil || !ok {
 		return query.Compiled{}, false, err
 	}
 	c, err := query.CompileArray(q, Table(gen), ix, extra)
@@ -189,4 +190,16 @@ func (s *Store) arrayRead(ctx context.Context, tx pgx.Tx, q query.Query, extra q
 	// For this transaction only: see CompileArray.
 	_, err = tx.Exec(ctx, `SET LOCAL enable_sort = off; SET LOCAL enable_bitmapscan = off; SET LOCAL enable_seqscan = off`)
 	return c, err == nil, err
+}
+
+// indexedGeneration returns the live generation if it has ix, which has a table, ready.
+func indexedGeneration(ctx context.Context, tx pgx.Tx, ix query.Index) (gen int, ok bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT g.gen FROM projection_generations g
+		JOIN pg_class c ON c.relnamespace = current_schema()::regnamespace AND c.relname = 'docs_g' || g.gen || '_' || $1
+		JOIN pg_index i ON i.indexrelid = c.oid AND i.indisvalid
+		WHERE g.live`, ix.Name()).Scan(&gen)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	return gen, err == nil, err
 }

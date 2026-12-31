@@ -48,6 +48,8 @@ const (
 	IndexBuilding = "building" // or waiting for its turn
 	IndexFailed   = "failed"   // it is built again later
 	IndexRemoved  = "removed"  // from the file, and dropped soon
+	// IndexSkipped is one that this Postgres can't have. Queries go without it.
+	IndexSkipped = "skipped"
 )
 
 // IndexState is the state of one composite index in a generation.
@@ -83,7 +85,7 @@ func (s *Store) DeclareIndexes(ctx context.Context, ixs []query.Index) error {
 		}
 		names[i], specs[i] = ix.Name(), string(b)
 	}
-	arrays := slices.DeleteFunc(slices.Clone(ixs), func(ix query.Index) bool { return ix.Contains == "" })
+	arrays := slices.DeleteFunc(slices.Clone(ixs), func(ix query.Index) bool { return !ix.HasTable() })
 	s.arrays.Store(&arrays)
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `LOCK TABLE projection_indexes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
@@ -148,6 +150,8 @@ func indexStates(ctx context.Context, db querier, gen int, grace time.Duration) 
 			st.State, st.Error, st.due = IndexReady, "", false
 		case running:
 			st.State, st.Error, st.Percent, st.due = IndexBuilding, "", percent, false
+		case strings.HasPrefix(st.Error, noVectors):
+			st.State = IndexSkipped
 		case st.Error != "":
 			st.State = IndexFailed
 		default:
@@ -191,7 +195,7 @@ func (s *Store) BuildDeclaredIndexes(ctx context.Context, grace time.Duration, l
 			}
 			if err := t.build(ctx, conn); err != nil {
 				var pe *pgconn.PgError
-				if ctx.Err() != nil || !errors.Is(err, query.ErrInvalid) && (!errors.As(err, &pe) || passing(pe)) {
+				if ctx.Err() != nil || !errors.Is(err, query.ErrInvalid) && !errors.Is(err, errNoVectors) && (!errors.As(err, &pe) || passing(pe)) {
 					return fmt.Errorf("index %s: %w", t.Index, err)
 				}
 				log.WarnContext(ctx, "an index can't be built; it is tried again later", "index", t.Index, "generation", t.gen, "attempt", t.attempts+1, "err", err)
@@ -233,7 +237,7 @@ type indexTask struct {
 }
 
 func (t *indexTask) build(ctx context.Context, conn *pgxpool.Conn) error {
-	if t.ix.Contains != "" {
+	if t.ix.HasTable() {
 		return buildArrayIndex(ctx, conn, t.table, t.ix)
 	}
 	ddl, err := query.IndexDDL(t.table, t.ix, true)
@@ -244,7 +248,7 @@ func (t *indexTask) build(ctx context.Context, conn *pgxpool.Conn) error {
 }
 
 func (t *indexTask) drop(ctx context.Context, conn *pgxpool.Conn) error {
-	if t.ix.Contains != "" {
+	if t.ix.HasTable() {
 		return dropArrayIndex(ctx, conn, t.table, t.ix)
 	}
 	_, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+t.table+"_"+t.Name)
@@ -401,7 +405,7 @@ func PendingIndexes(all []IndexState, want []query.Index) []IndexState {
 		switch {
 		case i < 0 || all[i].State == IndexRemoved: // the service hasn't read the file yet
 			out = append(out, IndexState{Index: ix.String(), Name: ix.Name(), State: IndexBuilding})
-		case all[i].State != IndexReady:
+		case all[i].State != IndexReady && all[i].State != IndexSkipped:
 			out = append(out, all[i])
 		}
 	}
