@@ -19,6 +19,7 @@ import (
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -279,5 +280,58 @@ func TestBatchJobIsChecked(t *testing.T) {
 		if name == "" && err != nil || name != "" && (!apierrors.IsInvalid(err) || !strings.Contains(err.Error(), name)) {
 			t.Errorf("%q: %v", name, err)
 		}
+	}
+}
+
+// behind is a cache that hasn't seen any Job yet.
+type behind struct{ client.Client }
+
+func (b behind) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*batchv1.Job); ok {
+		return apierrors.NewNotFound(batchv1.Resource("jobs"), key.Name)
+	}
+	return b.Client.Get(ctx, key, obj, opts...)
+}
+
+// A run doesn't end because the cache hasn't seen its Job.
+func TestBatchRunWithAJobThatTheCacheLacks(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	for _, c := range []struct {
+		name          string
+		there, cancel bool
+		phase         string
+		jobLeft       bool
+	}{
+		{"goes on", true, false, v1alpha1.BatchPending, true},
+		{"deleted", false, false, v1alpha1.BatchFailed, false},
+		{"canceled", true, true, v1alpha1.BatchPending, false}, // until its Job is gone
+		{"canceled and gone", false, true, v1alpha1.BatchCanceled, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			run := &v1alpha1.BatchRun{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: "app", UID: "u1"},
+				Spec: v1alpha1.BatchRunSpec{Job: "export", Run: "r", Cancel: c.cancel}, Status: v1alpha1.BatchRunStatus{Phase: v1alpha1.BatchPending, JobName: "r"}}
+			job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: "app"}}
+			if err := ctrl.SetControllerReference(run, job, scheme); err != nil {
+				t.Fatal(err)
+			}
+			b := fake.NewClientBuilder().WithScheme(scheme).WithObjects(run).WithStatusSubresource(run)
+			if c.there {
+				b = b.WithObjects(job)
+			}
+			live := b.Build()
+			r := &BatchReconciler{Client: behind{live}, Live: live}
+			key := client.ObjectKeyFromObject(run)
+			if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}); err != nil {
+				t.Fatal(err)
+			}
+			if err := live.Get(t.Context(), key, run); err != nil || run.Status.Phase != c.phase {
+				t.Errorf("%+v %v", run.Status, err)
+			}
+			if err := live.Get(t.Context(), key, job); (err == nil) != c.jobLeft {
+				t.Errorf("its Job: %v", err)
+			}
+		})
 	}
 }
