@@ -48,7 +48,7 @@ spec:
       - name: BP_NODE_RUN_SCRIPTS
         value: build
   command: [/cnb/lifecycle/launcher]
-  args: [sh, -c, exec /cnb/process/web]
+  args: [node, dist/index.js]
   env:
     - name: FLYERBASE_DATA_URL
       value: http://flyerbase-data.fb-demo-dev.svc:8080
