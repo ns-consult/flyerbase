@@ -91,8 +91,6 @@ func TestMadeIDsReports(t *testing.T) {
 		"id != request.auth.uid + ['a']",
 		"id != request.auth.uid + request.resource.data",
 		"id != request.auth.uid + get(/databases/$(database)/documents/items/$(id)).data.code",
-		"exists(/databases/$(database)/documents/items/$(" + good + "))",
-		"!exists(/databases/$(database)/documents/items/$('x' + id))",
 		"[" + good + "] == ['alice-news']",
 	}
 	lines, at := []string{}, map[string]int{}

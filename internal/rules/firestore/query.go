@@ -104,7 +104,7 @@ func (m *Manifest) planRequest(ti *TypeInfo, params map[string]any, unbound map[
 			looks[name] = lookupNoneID
 		}
 	}
-	counted := m.lookupCounts(looks, params, op)
+	counted := m.lookupCounts(ti, looks, params, op)
 	vals := m.values(ti, params, op)
 	for i := range m.Values {
 		vi := &m.Values[i]
@@ -182,6 +182,9 @@ type fromDocument struct {
 }
 
 func (d fromDocument) part(p LookupPart) bool {
+	if slices.ContainsFunc(p.Join, d.part) {
+		return true
+	}
 	return d.unbound[p.Param] || p.Doc == "resource" || p.Lookup != "" && d.lookups[p.Lookup]
 }
 
