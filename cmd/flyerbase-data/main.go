@@ -19,11 +19,13 @@ import (
 	"github.com/ns-consult/flyerbase/internal/archive"
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/cors"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/erasure"
+	"github.com/ns-consult/flyerbase/internal/functionlogs"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/messaging"
@@ -111,11 +113,17 @@ func run() error {
 	rtMaxDocuments := flag.Int("max-documents", 10000, "with -realtime: documents a listener with documents=all may hold in memory; past it the listener ends with an error")
 	rtMaxTargets := flag.Int("ws-max-listeners", 100, "with -realtime: listeners per WebSocket connection")
 	rtBuffer := flag.Int("buffer", 10000, "with -realtime: recent document events kept in memory for listeners")
+	logStore := flag.String("log-store", "", "address of the log store of deploy/observability/logs, such as http://victoria-logs.observability:9428; with -log-readers, GET /v1/functions/{name}/logs gives what a function wrote (docs/observability.md)")
+	logReaders := flag.String("log-readers", "", "comma-separated roles whose users may read functions' logs, with -log-store")
 	corsList := flag.String("cors-origins", "", cors.Usage)
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	readers := strings.FieldsFunc(*logReaders, func(r rune) bool { return r == ',' || r == ' ' })
+	if (*logStore == "") != (len(readers) == 0) {
+		return errors.New("-log-store and -log-readers go together")
 	}
 	corsOrigins, err := cors.Parse(*corsList)
 	if err != nil {
@@ -432,6 +440,11 @@ func run() error {
 		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env)},
 		&topics.API{Env: published, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
 			Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/topics", *project, *env)}}
+	if *logStore != "" {
+		enqueue = append(enqueue, &functionlogs.API{Store: *logStore, Project: *project, Env: *env, Roles: readers,
+			Auth: caller.Authenticator{Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
+				AppCheck: api.AppCheck, RequireAppCheck: api.RequireAppCheck}})
+	}
 	var gw *realtime.Gateway
 	if *embedRealtime {
 		gw = realtimeGateway(api, js, scope, users, realtimeOptions{heartbeat: *rtHeartbeat, maxDuration: *rtMaxDuration,

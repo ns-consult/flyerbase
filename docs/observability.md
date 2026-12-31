@@ -82,9 +82,10 @@ flyerbase functions logs pay -project acme -env prod -field code=E42 -json
 flyerbase functions logs pay -project acme -env prod -builds                # what its builds wrote
 ```
 
-The command reaches the store through the cluster, so it needs a kubeconfig that may
+Like this, the command reaches the store through the cluster, so it needs a kubeconfig that may
 port-forward in the namespace `observability`. The store itself asks nobody who they are and
-has the lines of every environment, so its NetworkPolicy lets in only pods of that namespace.
+has the lines of every environment, so its NetworkPolicy lets in only pods of that namespace
+and the data services of environments.
 
 | Field | Meaning |
 |---|---|
@@ -108,6 +109,40 @@ with `kubectl -n observability port-forward svc/victoria-logs 9428` at
 
 Lines can hold personal data, and [erasure](erasure.md) doesn't reach them: write ids rather
 than names. They are gone when the 14 days are over.
+
+### Reading them without a way into the cluster
+
+Somebody on call can read the lines of an environment's functions with their Flyerbase
+sign-in. Name the roles that may, in the values of the environment's chart, and
+[give them](auth-api.md#looking-after-users) to people:
+
+```yaml
+data:
+  functionLogs:
+    roles: [oncall]
+```
+
+```sh
+flyerbase users roles ana@example.com oncall -project acme -env prod
+FLYERBASE_TOKEN=... flyerbase functions logs pay -url https://api.acme.example -severity ERROR
+```
+
+The token can also come from a file, or be made from a refresh token, as
+[for `flyerbase data`](data-api.md). It is `GET /v1/functions/{name}/logs` of the data service:
+
+| Parameter | |
+|---|---|
+| `since` | How far back, such as `90m`. An hour, and at most 31 days |
+| `limit` | The newest so many lines. 100, and at most 1,000 |
+| `revision`, `severity`, `text` | As the command's flags |
+| `field` | `NAME=VALUE`, up to 10 times |
+| `builds` | `true` for what the builds wrote instead |
+
+The answer is `{"lines": [{"_time": ..., "_msg": ..., ...}]}`, the newest first. Only the
+lines of this environment's functions can be asked for, not those of its services. Agents,
+workloads and anonymous users get 403 whatever their roles are, and taking the role from
+somebody ends their access within seconds. The data service logs who read which function's
+lines. With `roles` empty, which is the default, the path isn't there.
 
 ### Alerts on log lines
 

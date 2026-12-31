@@ -69,3 +69,41 @@ func TestFunctionsLogs(t *testing.T) {
 		}
 	}
 }
+
+func TestFunctionsLogsWithASignIn(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/functions/pay/logs" || r.Header.Get("Authorization") != "Bearer tok" {
+			http.Error(w, `{"error": "no `+r.Header.Get("Authorization")+`"}`, http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"lines":[{"_time":"2","_msg":"two"},{"_time":"1","_msg":"one"}]}`))
+	}))
+	defer api.Close()
+	run := func(args ...string) (string, error) {
+		var out strings.Builder
+		err := functionsLogsCmd(args, func() {}, &out)
+		return out.String(), err
+	}
+	t.Setenv("FLYERBASE_TOKEN", "tok")
+	if out, err := run("pay", "-url", api.URL); err != nil || out != "1 -         one\n2 -         two\n" {
+		t.Errorf("%v\n%s", err, out)
+	}
+	for _, bad := range [][]string{
+		{"pay", "-url", api.URL, "-env", "prod"},
+		{"pay", "-url", api.URL, "-logs-url", api.URL},
+		{"pay", "-project", "acme", "-env", "prod", "-token-file", "x"},
+		{"-url", api.URL},
+	} {
+		if _, err := run(bad...); err == nil {
+			t.Errorf("%q was taken", bad)
+		}
+	}
+	t.Setenv("FLYERBASE_TOKEN", "other")
+	if _, err := run("pay", "-url", api.URL); err == nil || strings.Contains(err.Error(), "other") {
+		t.Errorf("the token is in %v", err)
+	}
+	t.Setenv("FLYERBASE_TOKEN", "")
+	if _, err := run("pay", "-url", api.URL); err == nil || !strings.Contains(err.Error(), "needs your token") {
+		t.Errorf("without a token: %v", err)
+	}
+}
