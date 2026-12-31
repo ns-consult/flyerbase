@@ -501,7 +501,10 @@ Whoever signs in through Keycloak without a session from before must still be
 the user they were. In this order:
 
 1. Set up the realm: the providers, with the client or app ids that Firebase
-   used, and email sending. Nobody signs in through it yet.
+   used, email sending, and the [settings for passwords](auth-api.md#email-and-password).
+   Keep them in a file and let [`flyerbase realm apply`](auth-api.md#a-realm-as-code) write
+   them. If you have no Keycloak yet, [the chart](identity-provider.md) installs one and
+   applies the file. Nobody signs in through it yet.
 2. `firebase auth:export users.json --format=json --project acme-prod`. That file leaves out
    accounts at OIDC and SAML providers. If you have any, write it with
    [the bridge](../migrate/firebase-bridge/README.md#export-the-users) instead.
@@ -737,10 +740,10 @@ The migration is also the first use of what Firebase lacks
 
 ## What still has to be built
 
-The bridge kit is complete. Stage 7 still asks for setup in Keycloak that
-Flyerbase does not script: configuring the same sign-in providers, and the
-realm's [settings for passwords](auth-api.md#email-and-password). Signing up with
-a password isn't in the Auth API yet.
+The bridge kit is complete, and the realm for stage 7 comes [from a file](auth-api.md#a-realm-as-code).
+Signing up with a password isn't in the Auth API. A server can
+[create the user](auth-api.md#managing-users-from-a-server), or people sign up with an
+[email link](auth-api.md#email-links).
 
 ## Rehearse it locally
 
