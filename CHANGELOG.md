@@ -136,9 +136,15 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - A `vectorConfig` entry of `firestore.indexes.json` makes `findNearest` fast: 0.03 s instead of
   3.8 s over 10,000 vectors, with the same answer. It needs pgvector in Postgres
   ([data-api.md](docs/data-api.md#nearest-vectors)).
+- The comparison of Firestore with Flyerbase before a switch no longer holds a whole
+  collection in memory: ten million documents take 4 minutes and 144 MB on Flyerbase's side
+  ([figures](migrate/firebase-bridge/README.md#time-and-memory-for-ten-million-documents)).
 
 ### Fixed
 
+- Listing the collections below a document (`GET /v1/collections`, `listCollections` of
+  Firestore's server SDKs) took longer the more documents the database had. It takes a
+  few milliseconds now, however many there are.
 - Services notice within 30 seconds that a NATS or Postgres server is gone without a word, as
   when its machine or zone fails. They waited up to 6 minutes for NATS and 15 for Postgres.
 - A new `auth.config` in the chart's values restarts the Auth API. Before, it kept the old

@@ -9,6 +9,7 @@
 //   PARITY_SUBCOLLECTIONS  "false" to skip subcollections
 //   PARITY_LAG_SECONDS     the bridge lag window (default 60)
 //   PARITY_PAGE_SIZE       documents per page (default 300)
+//   PARITY_CONCURRENCY     requests at once while listing subcollections (default 8)
 //   PARITY_GROUPS          "true" to also look for transaction groups that are
 //                          not mirrored whole (firebase_groups_*)
 //   PARITY_FEED_SINCE      the feed's since: also look for writes that are missing
@@ -53,6 +54,7 @@ async function main() {
     subcollections: process.env.PARITY_SUBCOLLECTIONS !== "false",
     lagSeconds: Number(env("PARITY_LAG_SECONDS", "60")),
     pageSize: Number(env("PARITY_PAGE_SIZE", "300")),
+    concurrency: Number(env("PARITY_CONCURRENCY", "8")),
   });
   console.log(JSON.stringify({ msg: "parity done", ...report }));
   let metrics = parityMetrics(report);

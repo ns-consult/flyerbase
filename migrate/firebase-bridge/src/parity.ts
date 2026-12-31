@@ -8,7 +8,7 @@ import { timestampString, toFlyerbase, type TimestampLike } from "./firestore.js
 import { hashData } from "./mirror.js";
 import { childCollections, isBridgeCollection, type Source, type SourceDoc } from "./backfill.js";
 import { flyerbaseInventory } from "./inventory.js";
-import { pool } from "./pool.js";
+import { gather, pool } from "./pool.js";
 
 /** How a path differs. */
 export type DiffKind = "missing_in_flyerbase" | "missing_in_firestore" | "content_differs";
@@ -129,21 +129,83 @@ export function sourceHash(d: SourceDoc): string {
   return hashData(toFlyerbase(d.data) as Data);
 }
 
-/** The difference between a source document and a Flyerbase hash, if any. */
-function diff(src: SourceDoc | undefined, fbHash: string | undefined): DiffKind | undefined {
-  if (!src && fbHash === undefined) return undefined;
-  if (!src) return "missing_in_firestore";
-  if (fbHash === undefined) return "missing_in_flyerbase";
-  return sourceHash(src) === fbHash ? undefined : "content_differs";
+/** The difference between the hash of a source document and that of Flyerbase's, if any. */
+function diff(source: string | undefined, target: string | undefined): DiffKind | undefined {
+  if (source === target) return undefined;
+  if (source === undefined) return "missing_in_firestore";
+  return target === undefined ? "missing_in_flyerbase" : "content_differs";
+}
+
+/** The hash of a document that changed too recently to be compared. */
+const tooRecent = "";
+
+/** Ids with the hashes of their documents, and where the next page starts if there is one. */
+interface Page {
+  docs: [string, string][];
+  next?: string;
+}
+
+/** One side of a collection, read page by page in the order of the ids. */
+class Side {
+  /** The documents that the other side has not shown yet: id to hash. */
+  readonly waiting = new Map<string, string>();
+  /** The last id read. */
+  last = "";
+  done = false;
+  private coming!: Promise<Page>;
+
+  constructor(private readonly page: (from: string | undefined) => Promise<Page>) {
+    this.fetch(undefined);
+  }
+
+  private fetch(from: string | undefined): void {
+    this.coming = this.page(from);
+    this.coming.catch(() => {}); // next() throws it, if anybody still asks
+  }
+
+  /** The next page. The one after it is on its way by then. */
+  async next(): Promise<[string, string][]> {
+    const { docs, next } = await this.coming;
+    if (next === undefined) this.done = true;
+    else {
+      this.last = docs[docs.length - 1][0];
+      this.fetch(next);
+    }
+    return docs;
+  }
 }
 
 /**
- * parity compares every document of the chosen collections. Each collection
- * is compared by id: the Flyerbase side is read into a map of id to hash
- * (about 100 bytes a document), then Firestore is paged against it, so the
- * two sides need not sort ids the same way. Paths that differ are read
- * again on both sides after the lag window, and only those still differing
- * are reported.
+ * Reads two sides beside each other and calls each for every id with what they
+ * have, once both have shown it, or at the end. Both sides list their ids in
+ * nearly the same order, and the one that is behind is read next, so few wait. If
+ * the orders differ more wait, and the result is the same.
+ */
+async function sideBySide(source: Side, target: Side, each: (id: string, source: string | undefined, target: string | undefined) => void): Promise<void> {
+  while (!source.done || !target.done) {
+    const [side, other] = target.done || (!source.done && source.last <= target.last) ? [source, target] : [target, source];
+    for (const [id, hash] of await side.next()) {
+      const there = other.waiting.get(id);
+      if (there === undefined) {
+        side.waiting.set(id, hash);
+        continue;
+      }
+      other.waiting.delete(id);
+      if (side === source) each(id, hash, there);
+      else each(id, there, hash);
+    }
+  }
+  for (const [id, hash] of source.waiting) each(id, hash, undefined);
+  for (const [id, hash] of target.waiting) each(id, undefined, hash);
+}
+
+/**
+ * parity compares every document of the chosen collections by id and content.
+ * Both sides are read beside each other, page by page, and only the documents that
+ * the other side has not shown yet are kept, so memory doesn't grow with the
+ * collection but for the ids whose subcollections are to be listed, and for the
+ * differences. Paths that differ are read again on both sides after the lag
+ * window, and only those still differing are reported.
  *
  * Collections are listed on both sides, below missing documents too, so one
  * that only one side has is compared as well. If a listing fails, the report
@@ -157,6 +219,7 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
   if (Number.isNaN(boundary)) throw new Error(`boundary ${JSON.stringify(opts.boundary)} is not a time`);
   const cutoffNow = () => Math.min(now() - lagMs, boundary);
   const pageSize = opts.pageSize ?? 300;
+  const targetPage = Math.min(pageSize, 1000);
   const sub = opts.subcollections ?? true;
   const maxPaths = opts.maxPaths ?? 1000;
   const startedAt = new Date(now()).toISOString();
@@ -190,41 +253,36 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
     if (seen.has(coll)) continue;
     seen.add(coll);
     const c = (counts[coll] = zero());
-    const fb = await flyerbaseHashes(opts.db, coll, Math.min(pageSize, 1000), opts.minVersion);
-    c.flyerbase = fb.size;
-    const held = [...fb.keys()];
-    const cutoff = cutoffNow();
-    let after: string | undefined;
-    for (;;) {
-      const docs = await opts.source.page(coll, after, pageSize);
-      for (const d of docs) {
-        c.firestore++;
-        const id = d.path.slice(coll.length + 1);
-        const h = fb.get(id);
-        fb.delete(id);
-        if (millis(d.updateTime) > cutoff) {
-          c.skipped++;
-          continue;
-        }
-        const k = diff(d, h);
-        if (k) candidates.push({ path: d.path, kind: k });
-        else c.matched++;
+    const held: string[] = []; // the ids on Flyerbase, for their subcollections
+    const flyerbase = new Side(async (from) => {
+      const page = await flyerbaseHashes(opts.db, coll, from, targetPage, opts.minVersion);
+      c.flyerbase += page.docs.length;
+      if (sub) for (const [id] of page.docs) held.push(id);
+      return page;
+    });
+    const firestore = new Side(async (after) => {
+      const cutoff = cutoffNow();
+      const read = await opts.source.page(coll, after, pageSize);
+      c.firestore += read.length;
+      const docs = read.map((d): [string, string] => [d.path.slice(coll.length + 1), millis(d.updateTime) > cutoff ? tooRecent : sourceHash(d)]);
+      return { docs, next: read.length < pageSize ? undefined : docs[docs.length - 1][0] };
+    });
+    await sideBySide(firestore, flyerbase, (id, a, b) => {
+      if (a === tooRecent) {
+        c.skipped++;
+        return;
       }
-      if (docs.length < pageSize) break;
-      after = docs[docs.length - 1].path.slice(coll.length + 1);
-    }
-    for (const id of fb.keys()) candidates.push({ path: `${coll}/${id}`, kind: "missing_in_firestore" });
+      const k = diff(a, b);
+      if (k) candidates.push({ path: `${coll}/${id}`, kind: k });
+      else c.matched++;
+    });
     if (sub) {
       const children = await both(
         coll,
         () => childCollections(opts.source, coll, concurrency),
         async () => {
-          const ids = [...held, ...(await target.missing(coll))];
-          const found: string[][] = [];
-          await pool([...ids.keys()], concurrency, async (i) => {
-            found[i] = await target.collections(`${coll}/${ids[i]}`);
-          });
-          return found.flat();
+          for (const id of await target.missing(coll)) held.push(id);
+          return gather(held, concurrency, (id) => target.collections(`${coll}/${id}`));
         },
       );
       for (const ch of children.reverse()) stack.push(ch);
@@ -234,28 +292,28 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
   // The confirm pass: a write the bridge had not applied yet, or a delete,
   // looks like a difference in the scan. Read each candidate again once the
   // lag window has passed.
-  const differences: Difference[] = [];
-  let total = 0;
   if (candidates.length > 0 && lagMs > 0) await sleep(lagMs);
-  for (const cand of candidates) {
+  const confirmed: { i: number; d: Difference }[] = [];
+  await pool(candidates, concurrency, async (cand, i) => {
     const coll = cand.path.slice(0, cand.path.lastIndexOf("/"));
     const c = counts[coll];
     const src = await opts.source.get(cand.path);
     if (src && millis(src.updateTime) > cutoffNow()) {
       c.skipped++;
-      continue;
+      return;
     }
     const snap = await opts.db.doc(cand.path).get({ minVersion: opts.minVersion, source: "server" });
-    if (!src && !snap.exists) continue; // deleted on both sides since the scan
-    const k = diff(src, snap.exists ? hashData(snap.data()) : undefined);
+    if (!src && !snap.exists) return; // deleted on both sides since the scan
+    const k = diff(src && sourceHash(src), snap.exists ? hashData(snap.data()) : undefined);
     if (!k) {
       c.matched++;
-      continue;
+      return;
     }
     c[k]++;
-    total++;
-    if (differences.length < maxPaths) differences.push({ path: cand.path, kind: k });
-  }
+    confirmed.push({ i, d: { path: cand.path, kind: k } });
+  });
+  const total = confirmed.length;
+  const differences = confirmed.sort((a, b) => a.i - b.i).slice(0, maxPaths).map((x) => x.d);
 
   const report: ParityReport = {
     name: opts.name,
@@ -277,16 +335,11 @@ export async function parity(opts: ParityOptions): Promise<ParityReport> {
   return report;
 }
 
-/** The ids and content hashes of every document in a Flyerbase collection. */
-async function flyerbaseHashes(db: Flyerbase, coll: string, limit: number, minVersion?: number): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  let q = db.collection(coll).limit(limit);
-  for (;;) {
-    const snap = await q.get({ minVersion });
-    for (const d of snap.docs) out.set(d.id, hashData(d.data()));
-    if (!snap.nextCursor || snap.size < limit) return out;
-    q = db.collection(coll).limit(limit).startAfter(snap.nextCursor);
-  }
+/** A page of a Flyerbase collection from a cursor on, with the documents' hashes. */
+async function flyerbaseHashes(db: Flyerbase, coll: string, from: string | undefined, limit: number, minVersion?: number): Promise<Page> {
+  const q = db.collection(coll).limit(limit);
+  const snap = await (from === undefined ? q : q.startAfter(from)).get({ minVersion });
+  return { docs: snap.docs.map((d) => [d.id, hashData(d.data())]), next: snap.size < limit ? undefined : snap.nextCursor };
 }
 
 /** The report as Prometheus text, for a Pushgateway. */
