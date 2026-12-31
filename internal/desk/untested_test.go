@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/problems"
@@ -32,6 +33,7 @@ func TestUntested(t *testing.T) {
 	wrenAs, wren := agent("claude-2", "olivia")
 	add := func(title, wants string) string {
 		t.Helper()
+		w.advance(time.Second) // the older one goes out first
 		a, err := w.desk.Add(ctx, heronAs, heron, "app", "", problems.Item{Title: title, Wants: wants})
 		if err != nil {
 			t.Fatal(err)
