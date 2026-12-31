@@ -3,7 +3,7 @@
 images:
   # .github/workflows/images.yml pins them on main, and then every app gets them.
   digests:
-    flyerbase-auth: "sha256:b925c8ae58a4e73b2cf455824fc7fdc29057b4da35ff599d8673e848439a212e"
+    flyerbase-auth: "sha256:a2a3bc16bf6f5be61f38d39059fb8b07280eeab0d17226a25a620592adc6da08"
     flyerbase-data: "sha256:5e099cf14dfd640012828aabc0f8b5ac7dab37107aadae8144d5b9ed41ed34a3"
     flyerbase-hosting: "sha256:5e3f05407bff56b37f97c8069f9f0e7407d5b9fbc52fe17d727732dae1054cb5"
     flyerbase-rules: "sha256:f2f61c881699b3be61f3a0bb5400f2362acda1b3e70f7bc2b75d6965e936c79b"
