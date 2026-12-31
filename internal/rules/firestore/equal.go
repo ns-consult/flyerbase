@@ -541,6 +541,9 @@ func (vi *ValueInfo) compared(params map[string]any, op Op, looks lookedUp) (any
 	switch {
 	case vi.Kind == "listSize" || vi.Kind == "distinct":
 		return sizeOf(vi.Kind, vals[0])
+	case vi.Kind == "keysOf":
+		keys, ok := keysOfValue(vals[0])
+		return keys, ok
 	case vi.Kind == "equal" && len(vals) == 2:
 		return sameValue(vals[0], vals[1], true), true
 	case vi.Kind == "kind" && len(vals) == 1:
