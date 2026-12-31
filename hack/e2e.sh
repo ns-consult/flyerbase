@@ -633,7 +633,7 @@ SUBJECT=$(jq -r .subject <<<"$LINE")
 grep -qF "$SUBJECT" <<<"$(logs comes-and-goes -revision comes-and-goes-00001 -field "subject=$SUBJECT")" || fail "no line with the subject $SUBJECT"
 [ -z "$(logs echo -field function=comes-and-goes)" ] || fail "the logs of echo have lines of another function"
 [ -n "$(logs echo -builds -n 5)" ] || fail "nothing of what echo's build wrote"
-# Somebody who is on call reads them with their own sign-in, without the cluster.
+# An admin reads them with their own sign-in, without the cluster.
 kubectl -n $NS create serviceaccount ana --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 curl -fsS http://127.0.0.1:18080/v1/token -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
   -d subject_token_type=urn:ietf:params:oauth:token-type:id_token \
@@ -642,10 +642,10 @@ ANA=$(jq -r .access_token "$OUT/ana.json")
 as_ana() { FLYERBASE_TOKEN=$ANA "$OUT/flyerbase-cli" functions logs comes-and-goes -url http://127.0.0.1:18081 "$@"; }
 if SAID=$(as_ana 2>&1); then fail "somebody without the role read logs: $SAID"; fi
 grep -q 403 <<<"$SAID" || fail "without the role: $SAID"
-"$OUT/flyerbase-cli" users roles "$(jq -rR 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson.sub' <<<"$ANA")" oncall \
+"$OUT/flyerbase-cli" users roles "$(jq -rR 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson.sub' <<<"$ANA")" admin \
   -project demo -env dev -nats nats://localhost:14222
 for _ in $(seq 1 15); do SAID=$(as_ana -field "subject=$SUBJECT" 2>&1) && break; sleep 1; done
-grep -qF "$SUBJECT" <<<"$SAID" || fail "ana, who is on call, got: $SAID"
+grep -qF "$SUBJECT" <<<"$SAID" || fail "ana, who is an admin, got: $SAID"
 CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18081/v1/functions/comes-and-goes/logs -H "Authorization: Bearer $TOKEN")
 [ "$CODE" = 403 ] || fail "an anonymous user got $CODE for logs, want 403"
 kubectl -n $NS delete function/comes-and-goes --wait=false >/dev/null

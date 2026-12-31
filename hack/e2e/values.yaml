@@ -24,7 +24,7 @@ data:
   approvals: approvals
   indexesConfigMap: e2e-indexes
   functionLogs:
-    roles: [oncall]
+    store: http://victoria-logs.observability:9428
 storage:
   replicas: 1
   bucket: e2e

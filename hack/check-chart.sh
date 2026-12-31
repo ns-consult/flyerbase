@@ -29,11 +29,11 @@ render --set-file 'rules.files.schema\.cedarschema=examples/flyer-triage/rules/s
   --set storage.bucket=flyers --set data.types.events=Event --set data.approvals=approvals \
   --set archive.enabled=true --set realtime.autoscaling.enabled=true --set 'realtime.wsOrigins={app.flyer-base.com}' \
   --set-file data.indexes=<(echo '{"indexes": []}') | check
-# Logs are given out only where roles are named.
+# Logs are given out only where the log store is named.
 LOGS=$(render -f "$ROOT/hack/e2e/values.yaml")
-grep -qF -- '-log-readers=oncall' <<<"$LOGS" || { echo "data.functionLogs.roles doesn't reach the data service" >&2; exit 1; }
-LOGS=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.functionLogs.roles=null)
-if grep -qE -- '-log-(readers|store)=' <<<"$LOGS"; then echo "without data.functionLogs.roles the data service gives out logs" >&2; exit 1; fi
+grep -qF -- '-log-store=http://victoria-logs.observability:9428' <<<"$LOGS" || { echo "data.functionLogs.store doesn't reach the data service" >&2; exit 1; }
+LOGS=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.functionLogs.store=)
+if grep -qF -- '-log-store=' <<<"$LOGS"; then echo "without data.functionLogs.store the data service gives out logs" >&2; exit 1; fi
 # An index file that somebody else manages (docs/deploy.md); one in the values goes first.
 IX=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.indexesConfigMap=mine)
 [ "$(grep -cF 'name: mine' <<<"$IX")" = 2 ] && [ "$(grep -cF -- '-indexes=/etc/flyerbase/indexes/indexes.json' <<<"$IX")" = 2 ] ||

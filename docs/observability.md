@@ -112,18 +112,18 @@ than names. They are gone when the 14 days are over.
 
 ### Reading them without a way into the cluster
 
-Somebody on call can read the lines of an environment's functions with their Flyerbase
-sign-in. Name the roles that may, in the values of the environment's chart, and
-[give them](auth-api.md#looking-after-users) to people:
+People with the permission `logs:read` can read the lines of an environment's functions with
+their Flyerbase sign-in. One role has it, `admin`. Name the log store in the values of the
+environment's chart, and [give the role](auth-api.md#looking-after-users) to people:
 
 ```yaml
 data:
   functionLogs:
-    roles: [oncall]
+    store: http://victoria-logs.observability:9428
 ```
 
 ```sh
-flyerbase users roles ana@example.com oncall -project acme -env prod
+flyerbase users roles ana@example.com admin -project acme -env prod
 FLYERBASE_TOKEN=... flyerbase functions logs pay -url https://api.acme.example -severity ERROR
 ```
 
@@ -142,7 +142,8 @@ The answer is `{"lines": [{"_time": ..., "_msg": ..., ...}]}`, the newest first.
 lines of this environment's functions can be asked for, not those of its services. Agents,
 workloads and anonymous users get 403 whatever their roles are, and taking the role from
 somebody ends their access within seconds. The data service logs who read which function's
-lines. With `roles` empty, which is the default, the path isn't there.
+lines. Without `store`, which is the default, the path isn't
+there. If your own rules use the role `admin` too, the same people can read the logs.
 
 ### Alerts on log lines
 
