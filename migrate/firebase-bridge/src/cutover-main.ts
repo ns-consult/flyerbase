@@ -8,6 +8,7 @@
 //   CUTOVER_BOUNDARY       when writes were paused, RFC 3339
 //   CUTOVER_LAG_SECONDS    the bridge lag window (default 60)
 //   CUTOVER_PAGE_SIZE      documents per page (default 300)
+//   CUTOVER_CONCURRENCY    requests at once while listing subcollections (default 8)
 //   CUTOVER_GROUPS         "true" when writers record transaction groups: a
 //                          group that is not mirrored whole counts against it
 //   CUTOVER_GATE           "true" to run no check, and only decide on the
@@ -59,6 +60,7 @@ async function main(): Promise<number> {
     boundary: env("CUTOVER_BOUNDARY"),
     lagSeconds: Number(env("CUTOVER_LAG_SECONDS", "60")),
     pageSize: Number(env("CUTOVER_PAGE_SIZE", "300")),
+    concurrency: Number(env("CUTOVER_CONCURRENCY", "8")),
   });
   console.log(JSON.stringify({ msg: "cutover check done", ...report }));
   const gw = process.env.CUTOVER_PUSHGATEWAY;

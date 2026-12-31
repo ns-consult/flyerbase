@@ -491,6 +491,29 @@ func fields(raw []byte) (map[string]any, error) {
 	return data, nil
 }
 
+// collectionIDsSQL finds the first document below $1 in the order of the
+// automatic index, then the first behind that one's collection, and so on, until
+// it finds one that isn't below $1. Its cost is that of the collections there are,
+// not of the documents in them or beside them. The cut keys let the index find the
+// place, and the whole keys decide. In a key, U+0001 stands for a slash, and
+// nothing sorts between it and U+0002, so a collection's path with U+0002 behind it
+// is behind all that the collection has.
+var collectionIDsSQL = func() string {
+	id := `split_part(substr(path, length($1) + 1), '/', 1)`
+	first := func(from string) string {
+		return fmt.Sprintf(`SELECT path FROM documents WHERE NOT deleted AND %[1]s >= left(%[3]s, 256) AND %[2]s >= %[3]s
+			ORDER BY %[1]s, %[2]s LIMIT 1`, query.PathPrefixSQL, `fb_path(path) COLLATE "C"`, from)
+	}
+	// No bound at the end inside: the database would think that a sort is cheaper
+	// than the index.
+	return `WITH RECURSIVE found(path) AS (
+		(` + first(`fb_path($1)`) + `)
+		UNION ALL
+		SELECT n.path FROM (SELECT fb_path($1 || ` + id + `) || chr(2) AS behind FROM found WHERE starts_with(path, $1)) f,
+			LATERAL (` + first(`f.behind`) + `) n
+	) SELECT id FROM (SELECT ` + id + ` AS id FROM found WHERE starts_with(path, $1)) c ORDER BY id COLLATE "C"`
+}()
+
 // CollectionIDs lists, in order, the ids of the collections directly
 // under parent (a document path, or "" for the top level) that hold a
 // live document.
@@ -499,8 +522,7 @@ func (s *Store) CollectionIDs(ctx context.Context, parent string) ([]string, err
 	if parent != "" {
 		prefix = parent + "/"
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT id FROM (SELECT DISTINCT split_part(substr(path, length($1) + 1), '/', 1) AS id
-		FROM documents WHERE starts_with(path, $1) AND NOT deleted) c ORDER BY id COLLATE "C"`, prefix)
+	rows, err := s.Pool.Query(ctx, collectionIDsSQL, prefix)
 	if err != nil {
 		return nil, err
 	}

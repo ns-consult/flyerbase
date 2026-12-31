@@ -141,6 +141,32 @@ Storage triggers (`onObjectFinalized`, `onObjectDeleted`) are in
 
 These numbers follow from the code. They aren't measured on a Firebase project.
 
+### How fast it is
+
+Documents written at a steady rate for 20 seconds, each again after 5 seconds, and the time
+from a document's commit until its trigger was done:
+
+| Written a second | Alone: arrived a second | half within | 99 % within | In fives with `groups`: arrived a second | half within | 99 % within |
+|---|---|---|---|---|---|---|
+| 50 | 50 | 0.01 s | 0.02 s | 50 | 0.06 s | 0.09 s |
+| 100 | 100 | 0.01 s | 0.01 s | 100 | 0.06 s | 0.10 s |
+| 200 | 200 | 0.01 s | 0.02 s | 199 | 0.16 s | 0.31 s |
+| 400 | 387 | 0.15 s | 0.71 s | 273 | falls behind | |
+| 800 | 318 | falls behind | | 261 | falls behind | |
+
+So this machine took about 380 documents a second, and about 270 in transactions of five.
+Above that the changes wait, and arrive once the writes calm down. No trigger failed.
+
+- **The machine** has 4 cores, which Flyerbase, its one NATS server, Postgres and the
+  triggers share. The commit log was the limit, and half of the cores were idle. With three
+  NATS servers each write takes a round between them as well.
+- **Not in it** is Google's part: how long an event takes to reach the trigger, the start of
+  an instance, the way to your cluster, and the reads of manifests and members with `groups`.
+  Your own [lag metric](#watch-that-it-keeps-up) has all of it.
+- **One instance** of a function took up to 80 changes at once, Firebase's default.
+- **To measure it on yours,** run [test/scale/rate.ts](test/scale/rate.ts), whose first lines say
+  how.
+
 ### Watch that it keeps up
 
 Each mirrored change logs a line `mirrored` with `path`, `outcome` and `lagSeconds`,
@@ -530,10 +556,9 @@ before the forward bridge is turned off.
 - It walks the collections that either side has, below missing documents too,
   so it finds a root or a subcollection that exists only in Flyerbase. Without
   `collections` it starts from every root on both sides, except the bridge's
-  own. For each one it reads the
-  Flyerbase collection into a map of id to content hash, then pages Firestore
-  against it. Each Firestore document is hashed after the same conversion
-  the bridge applies (`toFlyerbase`), so equal data hashes equal.
+  own. It reads both sides beside each other, page by page, and compares each
+  document's content hash. Each Firestore document is hashed after the same
+  conversion the bridge applies (`toFlyerbase`), so equal data hashes equal.
 - Documents changed in Firestore within `lagSeconds` (default 60) are
   counted as skipped. Every other difference is read again on both sides
   after the lag window, and reported only if it still differs. A write or a
@@ -544,9 +569,11 @@ before the forward bridge is turned off.
   stored at `_mirror_parity/{name}`.
 - `parityMetrics(report)` renders `firebase_parity_*` gauges in the
   Prometheus text format. Alert on `firebase_parity_total > 0`.
-- Memory grows with the largest collection, at about 100 bytes a document.
-- Listing takes one request a document on each side, `concurrency` (default 8)
-  at once. Flyerbase's side uses
+- Memory doesn't grow with a collection's documents, but with the differences, and with
+  the ids if subcollections are listed ([figures](#time-and-memory-for-ten-million-documents)).
+- Listing subcollections takes one request a document on each side, `concurrency`
+  (default 8) at once. If a collection's documents have none, leave that out with
+  `subcollections: false` (`PARITY_SUBCOLLECTIONS`). Flyerbase's side uses
   [`/v1/collections`](../../docs/data-api.md#collections) and `/v1/missing`,
   which workloads may call.
 - When a part of either side can't be listed, `complete` is false and
@@ -558,6 +585,29 @@ As a CronJob: [deploy/parity-cronjob.yaml](deploy/parity-cronjob.yaml) runs
 [src/parity-main.ts](src/parity-main.ts) from the backfill's image with its
 service account. It prints the report as one JSON line. With
 `PARITY_PUSHGATEWAY` set, it pushes the gauges to a Prometheus Pushgateway.
+
+### Time and memory for ten million documents
+
+| | Documents | Time | A second | Memory |
+|---|---|---|---|---|
+| `parity` without subcollections | 10,000,000 | 4 min 4 s | 41,000 | 144 MB |
+| `cutoverCheck`, which lists subcollections | 1,000,000, beside the ten million | 5 min 52 s | 2,800 | 559 MB |
+
+- **What was measured:** Flyerbase's side and the comparison, with documents of about 120
+  bytes, pages of 300 and `concurrency` 8, on one machine with 4 cores. Twelve differences were
+  put there, and all were found. The program is [test/scale/parity.ts](test/scale/parity.ts).
+- **Firestore's side comes on top,** since the documents there were made up. Ten million are
+  33,334 pages of 300, so each 10 ms that a page takes adds up to 6 minutes. Larger pages
+  (`pageSize`, at most 1,000) help.
+- **Subcollections cost the most.** At this rate ten million documents take about an hour on
+  Flyerbase's side, and ten million listing requests on Firestore's, at `concurrency` at once.
+  Raise it (`PARITY_CONCURRENCY`, `CUTOVER_CONCURRENCY`) for so large a collection. The ids are
+  held in memory for this, about 0.4 GB for a million documents, so give Node more, such as
+  `NODE_OPTIONS=--max-old-space-size=8192`, and the Job as much.
+- **A run can't resume.** One that is interrupted starts again. To repeat less, give each large
+  collection a run of its own with `collections` and a `name`. The [backfill](#backfill) does resume.
+- **What a check in pieces proves:** a slice may switch only on a cutover check that covers all
+  of it, since the check has to have seen it all after writes were paused.
 
 ### Cutover check
 
