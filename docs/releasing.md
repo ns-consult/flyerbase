@@ -27,14 +27,13 @@ What it publishes:
 | What | Where |
 | --- | --- |
 | An image of each service, amd64 and arm64 | `ghcr.io/ns-consult/flyerbase/<service>:v0.1.0` |
-| The chart | `oci://ghcr.io/ns-consult/charts/flyerbase-env`, version `0.1.0` |
+| The charts | `oci://ghcr.io/ns-consult/charts/flyerbase-env` and `.../flyerbase-identity`, version `0.1.0` |
 | Controllers for environments and functions, values for NATS | `flyerbase-environments.yaml`, `flyerbase-functions.yaml`, `nats-values.yaml` in the release |
 | `flyerbase` and `flyerbase-emulator` for Linux and macOS | `flyerbase-<version>-<os>-<arch>.tar.gz` in the release |
 | Checksums of the files, and their signature | `SHA256SUMS`, `SHA256SUMS.sigstore.json` in the release |
 
 Not there yet: the checker's image (for the [problems desk](problems.md)), and
-manifests for the rollouts service and identity. Theirs in `deploy/` still name this
-project's hosts.
+manifests for the rollouts service. Those in `deploy/` still name this project's hosts.
 
 **The first release needs one more step.** GitHub makes a new package private, and only
 the web page can change that. The workflow stops at "Anyone can pull them" and names

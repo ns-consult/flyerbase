@@ -30,6 +30,13 @@ import (
 const grace = 10 * time.Second
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "realm" { // the job of deploy/charts/flyerbase-identity
+		if err := auth.RealmCommand(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "realm:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	telemetry.Logs("flyerbase-auth")
 	if err := run(); err != nil {
 		slog.Error("flyerbase-auth", "err", err)

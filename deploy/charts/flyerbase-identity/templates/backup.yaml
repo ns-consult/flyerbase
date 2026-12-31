@@ -1,0 +1,96 @@
+{{- if .Values.backup.enabled }}
+{{- if not .Values.database.create }}
+{{- fail "backup copies the database that this chart makes: back your own one up where it runs" }}
+{{- end }}
+{{- $ctx := dict "root" . "name" "keycloak-backup" }}
+# As deploy/identity/backup, whose restore.yaml writes a copy back.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-backup-scripts
+  labels:
+    {{- include "id.labels" $ctx | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/backup/*.sh").AsConfig | nindent 2 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: keycloak-backup
+  labels:
+    {{- include "id.labels" $ctx | nindent 4 }}
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: keycloak-backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 26
+            runAsGroup: 26
+            fsGroup: 26
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            - name: dump
+              image: {{ .Values.backup.image }}
+              command: [sh, /scripts/dump.sh]
+              env:
+                - {name: PGHOST, value: keycloak-db-rw}
+                - {name: PGDATABASE, value: keycloak}
+                - {name: PGSSLMODE, value: verify-full}
+                - {name: PGSSLROOTCERT, value: /ca/ca.crt}
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef: {name: keycloak-db-app, key: username}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: keycloak-db-app, key: password}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              volumeMounts:
+                - {name: work, mountPath: /work}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: ca, mountPath: /ca, readOnly: true}
+          containers:
+            - name: put
+              image: docker.io/curlimages/curl:8.24.0
+              command: [sh, /scripts/put.sh]
+              envFrom:
+                - secretRef: {name: {{ .Values.backup.secret }}}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              volumeMounts:
+                - {name: work, mountPath: /work}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+          volumes:
+            - name: work
+              emptyDir: {}
+            - name: scripts
+              configMap: {name: keycloak-backup-scripts}
+            - name: ca
+              secret:
+                secretName: keycloak-db-ca
+                items: [{key: ca.crt, path: ca.crt}]
+{{- end }}

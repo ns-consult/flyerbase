@@ -11,4 +11,5 @@ Everything that installs Flyerbase onto a cluster.
 - `argocd/` the app-of-apps that Argo CD syncs once `flyerbase-infra` has
   bootstrapped a cluster (issue #20).
 - `charts/flyerbase-env` the Helm chart for one project env: Data API, rules, storage, dispatcher, Postgres ([README](charts/flyerbase-env/README.md)).
+- `charts/flyerbase-identity` the Helm chart for the identity provider: Keycloak, its database, backup and realms ([docs](../docs/identity-provider.md)).
 - `demo/` the hosted flyer triage demo at demo.flyer-base.com ([README](demo/README.md)).

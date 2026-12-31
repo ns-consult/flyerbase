@@ -1,4 +1,4 @@
-package main
+package auth_test
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ns-consult/flyerbase/internal/auth"
 )
 
 func TestRealmCommand(t *testing.T) {
@@ -21,8 +23,15 @@ func TestRealmCommand(t *testing.T) {
 		return p
 	}
 	var asked []string
+	starting := 0
 	kc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = append(asked, r.Method+" "+r.URL.Path)
+		if r.URL.Path == "/realms/master" {
+			if starting--; starting >= 0 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/token") {
 			if _ = r.ParseForm(); r.Form.Get("password") != "pw" {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -39,7 +48,7 @@ func TestRealmCommand(t *testing.T) {
 	admin := []string{"apply", file, "-keycloak", kc.URL, "-admin", "root", "-admin-password-file", pw}
 	run := func(args ...string) (string, error) {
 		var out bytes.Buffer
-		err := realmCmd(args, strings.NewReader(""), &out)
+		err := auth.RealmCommand(args, strings.NewReader(""), &out)
 		return out.String(), err
 	}
 
@@ -64,6 +73,10 @@ func TestRealmCommand(t *testing.T) {
 		if _, err := run(args...); err == nil {
 			t.Errorf("%v: no error", args)
 		}
+	}
+	starting, asked = 1, nil
+	if _, err := run(append(admin, "-dry-run", "-wait", "1m")...); err != nil || len(asked) != 4 {
+		t.Fatalf("a Keycloak that is starting: %v, asked %v", err, asked)
 	}
 	put("pw", "wrong")
 	if _, err := run(admin...); err == nil || !strings.Contains(err.Error(), "401") {

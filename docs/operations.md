@@ -485,7 +485,8 @@ passwords, links to Google and others, the realm's settings and the keys it
 signs with. Without it nobody signs in, and a new, empty one gives everybody
 another identity, which Flyerbase takes for another person.
 
-**Before.** Switch the daily backup on. It writes seven files, one a weekday,
+**Before.** Switch the daily backup on: `backup.enabled` in the chart, or with
+`deploy/identity` as below. It writes seven files, one a weekday,
 to a bucket you choose, which can be in another region:
 
 ```sh
@@ -517,14 +518,21 @@ somebody blocked in Keycloak alone since then has to be blocked again.
 **Steps.**
 
 1. Stop Keycloak, after pausing Argo CD's sync:
-   `kubectl -n identity delete ksvc keycloak`. The people who are signed in
+   `kubectl -n identity scale deploy/keycloak --replicas=0` with
+   [the chart](identity-provider.md), or `kubectl -n identity delete ksvc keycloak` with
+   `deploy/identity`. The people who are signed in
    can go on until their Flyerbase sign-in ends.
 2. Make the database anew. If a broken one is left, delete it first with
    `kubectl -n identity delete cluster.postgresql.cnpg.io keycloak-db`, which
    deletes its volume too.
 
    ```sh
+   # with the chart
+   helm -n identity get manifest identity |
+     awk '/^# Source: /{p=/templates\/database.yaml/} p' | kubectl -n identity apply -f -
+   # with deploy/identity
    kubectl apply -n identity -f deploy/identity/keycloak-db.yaml
+   # then
    kubectl -n identity wait --for=condition=Ready cluster.postgresql.cnpg.io/keycloak-db --timeout=5m
    ```
 
@@ -540,14 +548,15 @@ somebody blocked in Keycloak alone since then has to be blocked again.
    ```
 
 4. Start Keycloak: let Argo CD sync again, or
+   `kubectl -n identity scale deploy/keycloak --replicas=2`, or
    `kubectl apply -k deploy/identity`. It has to be the version that made the
    dump, or a newer one.
 5. People who were erased since the dump are back in Keycloak. Ask for them
    again with `flyerbase erase reapply` and the time of the dump
    ([erasure](erasure.md#after-restoring-a-backup)).
 
-`make identity-drill` goes through this in CI: the same person signs in
-again, with the same identity, and the realm signs with the same keys.
+`make identity-drill` goes through this in CI, with the chart: the same person signs in
+again, with the same uid, and the realm signs with the same keys.
 
 ## A backup is late or fails
 

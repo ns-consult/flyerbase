@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/deskcli"
 	"github.com/ns-consult/flyerbase/internal/privateca"
 	"github.com/ns-consult/flyerbase/internal/version"
@@ -192,7 +193,7 @@ func main() {
 	case "desk":
 		os.Exit(deskcli.Desk(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "realm":
-		if err := realmCmd(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+		if err := auth.RealmCommand(os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase realm:", err)
 			os.Exit(1)
 		}

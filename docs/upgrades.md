@@ -162,9 +162,13 @@ Keycloak. Only a sign-in needs it.
    release changes the tables at its first start, and the old one can't go on with them.
 2. Read the [upgrading guide](https://www.keycloak.org/docs/latest/upgrading/) for what your
    themes, extensions and clients need.
-3. Change the image in `deploy/identity/keycloak.yaml` and apply it. Knative starts the new
-   pod, and sends sign-ins to it once it is ready. Who is in the middle of a sign-in then may
-   have to start again.
+3. With [the chart](identity-provider.md), upgrade to the version of the chart that names the
+   new image, or set `image`. A patch release, such as 26.8.4 after 26.8.3, takes the pods one
+   after the other. For a new minor release add `--set strategy=Recreate`: the two versions
+   can't work side by side, so nobody can sign in for about a minute.
+   With `deploy/identity`, change the image in `keycloak.yaml` and apply it. Knative starts the
+   new pod, and sends sign-ins to it once it is ready. Who is in the middle of a sign-in then
+   may have to start again.
 4. Sign in, from a private window. If that doesn't work, put the old image and the backup
    back.
 

@@ -71,7 +71,11 @@ jobs:
           helm template demo out/flyerbase-env-*.tgz -f deploy/charts/flyerbase-env/values-minimal.yaml \
             --set auth.keysSecret=keys --set rules.existingConfigMap=rules > chart.yaml
           grep -q "image: $IMAGES/flyerbase-data:$VERSION$" chart.yaml
-          if grep -n 'image: us-east1' chart.yaml out/*.yaml; then echo "::error::an image of the project's own registry"; exit 1; fi
+          helm template identity out/flyerbase-identity-*.tgz --set url=https://id.example.com --set backup.enabled=true \
+            --set-json 'realms.a.file="{\"realm\":\"a\"}"' > identity.yaml
+          grep -q "image: $IMAGES/flyerbase-auth:$VERSION$" identity.yaml
+          grep -q pg_dump identity.yaml
+          if grep -n 'image: us-east1' chart.yaml identity.yaml out/*.yaml; then echo "::error::an image of the project's own registry"; exit 1; fi
       - uses: actions/upload-artifact@v7
         with:
           name: files
@@ -162,15 +166,17 @@ jobs:
       - uses: sigstore/cosign-installer@v4.1.4
         with:
           cosign-release: v3.1.7
-      - name: Publish the chart
+      - name: Publish the charts
         env:
           TOKEN: ${{ github.token }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          helm push out/flyerbase-env-*.tgz "oci://$CHARTS" 2>&1 | tee push.log
-          digest=$(grep -oE 'sha256:[0-9a-f]{64}' push.log | head -n 1)
-          cosign sign --yes "$CHARTS/flyerbase-env@$digest"
+          for chart in flyerbase-env flyerbase-identity; do
+            helm push out/"$chart"-*.tgz "oci://$CHARTS" 2>&1 | tee push.log
+            digest=$(grep -oE 'sha256:[0-9a-f]{64}' push.log | head -n 1)
+            cosign sign --yes "$CHARTS/$chart@$digest"
+          done
           cosign sign-blob --yes --bundle out/SHA256SUMS.sigstore.json out/SHA256SUMS
       - name: Anyone can pull them
         env:

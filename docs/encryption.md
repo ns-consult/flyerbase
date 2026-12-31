@@ -14,7 +14,7 @@ event passes through NATS, so start there.
 | Services to Postgres | Yes by default with the chart's own database, and the certificate is checked. For your own database, see [below](#postgres) |
 | Services to the object store | If its endpoint starts with `https://`. Google Cloud Storage and Amazon S3 do. The certificate is checked, also with [a CA of your own](#a-ca-of-your-own) |
 | Auth API to the identity provider | If its issuer starts with `https://`. The certificate is checked, also with [a CA of your own](#a-ca-of-your-own) |
-| Identity provider (Keycloak) to its Postgres | Yes in [`deploy/identity`](../deploy/identity/README.md), and the certificate is checked |
+| Identity provider (Keycloak) to its Postgres | Yes with [the chart](identity-provider.md) and in [`deploy/identity`](../deploy/identity/README.md), and the certificate is checked |
 | Gateway to services, and services to each other | No, plain HTTP. Encrypt it for the whole cluster, as below |
 | Pods on one node | No. This traffic does not leave the machine |
 
