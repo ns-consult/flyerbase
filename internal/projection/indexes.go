@@ -2,7 +2,6 @@ package projection
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -78,12 +77,14 @@ type IndexesNow struct {
 func (s *Store) DeclareIndexes(ctx context.Context, ixs []query.Index) error {
 	names, specs := make([]string, len(ixs)), make([]string, len(ixs))
 	for i, ix := range ixs {
-		b, err := json.Marshal(ix)
+		b, err := encodeIndex(ix)
 		if err != nil {
 			return err
 		}
 		names[i], specs[i] = ix.Name(), string(b)
 	}
+	arrays := slices.DeleteFunc(slices.Clone(ixs), func(ix query.Index) bool { return ix.Contains == "" })
+	s.arrays.Store(&arrays)
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `LOCK TABLE projection_indexes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 			return err
@@ -111,7 +112,7 @@ type querier interface {
 func indexStates(ctx context.Context, db querier, gen int, grace time.Duration) ([]IndexState, error) {
 	rows, err := db.Query(ctx, `
 		SELECT x.name, x.index, x.removed_at IS NOT NULL, x.removed_at < now() - $3::interval,
-			i.indexrelid IS NOT NULL, coalesce(i.indisvalid, false), p.pid IS NOT NULL,
+			i.indexrelid IS NOT NULL OR to_regclass($1 || '_' || x.name || '_t') IS NOT NULL, coalesce(i.indisvalid, false), p.pid IS NOT NULL,
 			(100 * p.blocks_done / nullif(p.blocks_total, 0))::int,
 			coalesce(e.error, ''), coalesce(e.attempts, 0),
 			e.at IS NULL OR e.at < now() - least(interval '1 minute' * 2 ^ least(e.attempts - 1, 10), interval '1 hour')
@@ -134,7 +135,7 @@ func indexStates(ctx context.Context, db querier, gen int, grace time.Duration) 
 		}
 		st.Index = st.Name
 		if spec != nil {
-			if err := json.Unmarshal(spec, &st.ix); err != nil {
+			if st.ix, err = decodeIndex(spec); err != nil {
 				return st, err
 			}
 			st.Index = st.ix.String()
@@ -178,7 +179,7 @@ func (s *Store) BuildDeclaredIndexes(ctx context.Context, grace time.Duration, l
 			}
 			start := time.Now()
 			if t.there {
-				if _, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+t.table+"_"+t.Name); err != nil {
+				if err := t.drop(ctx, conn); err != nil {
 					return fmt.Errorf("drop %s_%s: %w", t.table, t.Name, err)
 				}
 				if t.State == IndexRemoved {
@@ -188,18 +189,14 @@ func (s *Store) BuildDeclaredIndexes(ctx context.Context, grace time.Duration, l
 			if t.State == IndexRemoved {
 				continue
 			}
-			ddl, err := query.IndexDDL(t.table, t.ix, true)
-			if err == nil {
-				_, err = conn.Exec(ctx, ddl)
-			}
-			if err != nil {
+			if err := t.build(ctx, conn); err != nil {
 				var pe *pgconn.PgError
 				if ctx.Err() != nil || !errors.Is(err, query.ErrInvalid) && (!errors.As(err, &pe) || passing(pe)) {
 					return fmt.Errorf("index %s: %w", t.Index, err)
 				}
 				log.WarnContext(ctx, "an index can't be built; it is tried again later", "index", t.Index, "generation", t.gen, "attempt", t.attempts+1, "err", err)
 				// What is left of the build would still cost every write.
-				if _, derr := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+t.table+"_"+t.Name); derr != nil {
+				if derr := t.drop(ctx, conn); derr != nil {
 					return errors.Join(err, derr)
 				}
 				if err := s.failIndex(ctx, t.gen, t.Name, err); err != nil {
@@ -233,6 +230,25 @@ type indexTask struct {
 	IndexState
 	gen   int
 	table string
+}
+
+func (t *indexTask) build(ctx context.Context, conn *pgxpool.Conn) error {
+	if t.ix.Contains != "" {
+		return buildArrayIndex(ctx, conn, t.table, t.ix)
+	}
+	ddl, err := query.IndexDDL(t.table, t.ix, true)
+	if err == nil {
+		_, err = conn.Exec(ctx, ddl)
+	}
+	return err
+}
+
+func (t *indexTask) drop(ctx context.Context, conn *pgxpool.Conn) error {
+	if t.ix.Contains != "" {
+		return dropArrayIndex(ctx, conn, t.table, t.ix)
+	}
+	_, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+t.table+"_"+t.Name)
+	return err
 }
 
 // nextIndexTask is the next index to build or to drop, or nil.

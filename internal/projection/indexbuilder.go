@@ -58,7 +58,7 @@ func (b *IndexBuilder) Run(ctx context.Context) {
 		// read the new one yet doesn't take it back.
 		if b.Indexes != nil {
 			if now := b.Indexes(); now != nil && now != declared {
-				if err := b.Store.DeclareIndexes(ctx, now.Indexes); err != nil {
+				if err := b.Store.DeclareIndexes(ctx, now.All()); err != nil {
 					if ctx.Err() == nil {
 						log.WarnContext(ctx, "projection indexes: declare", "err", err)
 					}

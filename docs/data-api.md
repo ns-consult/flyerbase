@@ -212,7 +212,7 @@ every shard, up to the same time as `minVersion`.
   one with the same `orderBy` it came from.
 
 **Indexes.** Each projection generation has a GIN index on the document data,
-which serves equality and `array-contains` filters, and an index on the
+which serves equality and `array-contains` filters without an order, and an index on the
 collection. A query that orders by two fields, or combines an equality filter
 with an order (including the implicit order of a range filter), needs a
 **composite index**, as in Firestore. Declare them in the Firebase CLI's
@@ -283,9 +283,58 @@ needs. `queries.json` has them as this API takes them, and values can be left ou
 [{"collection": "tasks", "where": [{"field": "team", "op": "=="}], "orderBy": [{"field": "due"}]}]
 ```
 
-`arrayConfig` entries are accepted and skipped, and so is a whole index with a
-`vectorConfig` entry: [nearest vectors](#nearest-vectors) are found without one. `-allow-unindexed` turns the check off
+A whole index with a `vectorConfig` entry is accepted and skipped: [nearest
+vectors](#nearest-vectors) are found without one. `-allow-unindexed` turns the check off
 for local development.
+
+**Lists by a value in an array**, such as the documents of one scope, newest first, need
+an index with an `arrayConfig` entry to stay fast on a large collection:
+
+```json
+{"collectionGroup": "posts", "queryScope": "COLLECTION", "fields": [
+  {"fieldPath": "scopes", "arrayConfig": "CONTAINS"},
+  {"fieldPath": "tenant", "order": "ASCENDING"},
+  {"fieldPath": "t", "order": "DESCENDING"}
+]}
+```
+
+It serves `array-contains` on `scopes` with `tenant ==` and an order by `t`, either way
+round, with a range on `t` and with cursors. Leave `tenant` out for the same without that
+filter. Such a page reads as many entries of the index as it returns documents, plus those
+that another filter or a rule leaves out. The equality fields have to be just the query's:
+indexes with an array don't serve a query together.
+
+- A query without such an index isn't refused. Postgres then reads by `t` and skips other
+  scopes, or reads all of the scope and sorts it, and so does one with
+  `array-contains-any`, or with `or`.
+- With orders in both directions (`t` descending, then `n` ascending), a later page starts
+  at the first one's value and skips the ones before it that have the same value.
+- The index's ordered fields make an ordinary index too, for queries without the array.
+- Postgres can't index a document once for each element, so the index is a table of its
+  own (`docs_g1_ixa_..._t`) that a trigger keeps up to date. It holds the values of the
+  index's fields, and an [erasure](erasure.md) takes them out with the document.
+
+Pages of 25 of a million small documents with six values in the array, on a machine with 4
+cores (Postgres 16), as the slowest of four pages for each of three queries: with a tenant,
+without one, and over the collection group.
+
+| Scope | Only the ordered indexes | With the array |
+| --- | --- | --- |
+| In 0.4% of the documents, evenly spread | 5.6 to 11 ms | 3.9 to 8.9 ms |
+| In a fifth of them, evenly spread | 1.6 to 3.0 ms | 2.9 to 4.5 ms |
+| Only in the 5% that come last in the order | 241 to 423 ms | 2.9 to 5.1 ms |
+
+Without the array, the last line grows with the collection. Each index took 1 to 1.5
+minutes to build and 1.5 to 1.7 GB, which is about 300 bytes for each element.
+
+What a batch of 100 updates takes with one such index (`BenchmarkWriteArrayIndex`):
+
+| Elements in the array | No index | Index, its fields unchanged | One element changed | The order's field changed |
+| --- | --- | --- | --- | --- |
+| 10 | 4 ms | 5 ms | 14 ms | 22 ms |
+| 100 | 15 ms | 17 ms | 63 ms | 144 ms |
+
+So order by a field that seldom changes if the arrays are long.
 
 **Changing the file** needs no restart. The Data API reads it again within seconds, or
 about a minute after the chart's ConfigMap changed, and then builds what is new on every

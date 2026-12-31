@@ -167,7 +167,7 @@ func indexStatesCmd(cmd string, args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		want = append([]query.Index{}, conf.Indexes...)
+		want = append([]query.Index{}, conf.All()...)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

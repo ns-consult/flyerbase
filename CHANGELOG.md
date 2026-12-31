@@ -62,6 +62,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   does in the Data API ([docs/data-api.md](docs/data-api.md#nearest-vectors)). The bridge
   copies vectors as vectors. It wrote them as a map that no SDK reads as one: a
   document that was mirrored so is right after its next write in Firestore.
+- An index with an `arrayConfig` entry is built now and keeps `array-contains` with an order
+  and a limit fast on large collections. Index files that have such entries get these
+  indexes by themselves, which takes space and adds to each write that changes the array
+  or the index's fields ([docs/data-api.md](docs/data-api.md#queries)).
 - Runbooks for raising NATS, Postgres, Knative, the gateway, Keycloak and cert-manager, and
   for changing passwords and keys, with what clients see meanwhile. NATS, Postgres and the
   database password are changed under load in the upgrade test
