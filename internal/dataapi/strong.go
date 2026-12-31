@@ -26,7 +26,7 @@ func checkConsistency(c string) error {
 
 // WaitStrong waits until the projection has applied every write committed
 // so far: to docPath's shard, or with docPath "" to every shard. It costs
-// one stream info call per shard, plus the wait.
+// one stream info call per shard, which reads that come at once share, plus the wait.
 func (a *API) WaitStrong(ctx context.Context, docPath string) error {
 	if a.Shards == nil {
 		head, err := a.Log.Head(ctx)

@@ -151,6 +151,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - The comparison of Firestore with Flyerbase before a switch no longer holds a whole
   collection in memory: ten million documents take 4 minutes and 144 MB on Flyerbase's side
   ([figures](migrate/firebase-bridge/README.md#time-and-memory-for-ten-million-documents)).
+- Strong reads ask the commit log once instead of twice, and reads that come at the same time
+  share the answer.
 - The Firebase bridge mirrors a transaction once for all of its triggers in an instance, not
   once for each. In transactions of five, one machine took about 760 documents a second
   instead of 270 ([figures](migrate/firebase-bridge/README.md#how-fast-it-is)).
