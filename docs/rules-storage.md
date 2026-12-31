@@ -118,9 +118,9 @@ service firebase.storage {
 | `<`, `<=`, `>`, `>=` | for two numbers, two texts or two times |
 | `in` | whether a list has the value, or a map the key |
 | `matches('image/.*')` | whether the whole text fits the regular expression, letter case included |
-| `split('[.]')[1]` | that part of the text, split at the regular expression. A part that isn't there is a no |
+| `split('[.]')[1]` | that part of the text, split at the regular expression. A part that isn't there is a no. Empty parts at the end aren't there: `a.` has only the part `a` |
 | `size()` | of a text, how many UTF-16 units it has, so an emoji is two; of a list or a map, how many entries |
-| `lower()`, `upper()` | the text in small or capital letters |
+| `lower()`, `upper()` | the text with its letters A to Z in small or capital form. Others, such as `É`, stay as they are |
 | `&&`, `\|\|`, `!`, brackets, functions and `let` | what they are on Firebase |
 
 - Something that is missing, such as a claim that the caller doesn't have, is an error where it is used, and so are
@@ -129,6 +129,7 @@ service firebase.storage {
 - `matches()`, `split()[i]`, `size()`, `lower()` and `upper()` of something that isn't there or is no text
   are a no too, also under `!`. `{rest=**}` is a path and no text. The content type is the one of the upload
   as it was sent, so `text/plain; charset=utf-8` isn't `text/plain`.
+- `split()` at a pattern that fits the empty text at some places only, such as `split('^')` or `split('\\b')`, isn't translated.
 - A pattern that can't be read makes the whole condition a no, and the report names its line. It is never
   left out, since the rule would let in more then.
 - `null` has no size, type or name: to ask for one is an error too. So `allow write: if request.resource.size < 10`
