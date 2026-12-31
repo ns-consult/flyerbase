@@ -749,6 +749,8 @@ type val struct {
 	inLook string
 	// distinct marks a list that toSet() made a set.
 	distinct bool
+	// set marks the fields that diff() finds, which are a set too.
+	set bool
 	// count is the size() of a kSize as a number, if there is one.
 	count *val
 	// deep is a field or claim below the top level, for values.
@@ -1197,6 +1199,9 @@ func (t *translator) valOf(e Expr, en *env) *val {
 				operand = nil
 			} else if operand != nil {
 				operand.Items = append(operand.Items, *o)
+			}
+			if v.set || v.distinct {
+				fail("a list with a set in it")
 			}
 			elems = append(elems, v)
 			if operand != nil && (mixed != "" || v.k != kExpr) {
@@ -1982,6 +1987,9 @@ func (t *translator) inValue(x, y *val) *val {
 	if x.dyn != nil {
 		return t.inKeyed(x, y)
 	}
+	if x.set || x.distinct {
+		fail("in: Firestore never finds a set in a list")
+	}
 	plain("in", x, y)
 	if asked(x) || asked(y) || t.anyList("in", x, y) {
 		return t.askList("in", x, y)
@@ -2512,7 +2520,9 @@ func (t *translator) call(c *Call, en *env) *val {
 	case "affectedKeys", "addedKeys", "removedKeys", "changedKeys", "unchangedKeys":
 		if recv.k == kDiff && len(args) == 0 {
 			t.usesDiff = true
-			return expr("context.diff."+m.Name, tSet(tString()), []string{"context has diff"})
+			v := expr("context.diff."+m.Name, tSet(tString()), []string{"context has diff"})
+			v.set = true
+			return v
 		}
 	case "get":
 		if len(args) == 2 && recv.dyn == nil && args[0].str != nil && recv.k == kExpr && (recv.t == nil || recv.t.Kind != "DynMap") {
@@ -2615,8 +2625,22 @@ func (t *translator) call(c *Call, en *env) *val {
 	return nil
 }
 
+// setOfList tells whether x is a list and y a set.
+func setOfList(x, y *val) bool {
+	return (y.set || y.distinct) && !x.set && !x.distinct
+}
+
+// noSetOfList refuses to ask a list about a set, which is an error in Firestore.
+// A set may be asked about either.
+func noSetOfList(op string, x, y *val) {
+	if setOfList(x, y) {
+		fail("%s() of a list and a set, which Firestore refuses: write toSet() behind the list", op)
+	}
+}
+
 // has is x.hasAny(y), x.hasAll(y) or x.hasOnly(y), by op.
 func (t *translator) has(op string, x, y *val) *val {
+	noSetOfList(op, x, y)
 	if asked(x) || asked(y) || t.anyList(op, x, y) {
 		return t.askList(op, x, y)
 	}

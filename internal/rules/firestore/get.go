@@ -168,6 +168,7 @@ func (t *translator) getNum(x *val) *val {
 func (t *translator) getCall(recv *val, name string, args []*val) *val {
 	switch {
 	case name == "hasAny" || name == "hasAll" || name == "hasOnly":
+		noSetOfList(name, recv, args[0])
 		if len(args) == 1 {
 			return t.askBool(name, recv, args[0])
 		}

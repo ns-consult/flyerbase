@@ -129,6 +129,15 @@ and to Firestore a path never equals a text, so `==` is a no and `!=` a yes.
 Imports before this fix compared the text of the path, which could let
 somebody in whom Firestore refuses.
 
+**Import again if a rule asks a list about a set**, as in
+`['name'].hasAll(request.resource.data.diff(resource.data).affectedKeys())` or
+`['a'].hasOnly(resource.data.tags.toSet())`. In Firestore `diff()` and `toSet()`
+give a set, a list can only be asked about another list, and so such a rule never
+lets anybody in. Until 31 December 2026 the import took it for a check that can
+pass. Now it is reported. What was probably meant is
+`diff(resource.data).affectedKeys().hasOnly(['name'])`, or
+`['name'].toSet().hasAll(...)`. A set in a list is reported too.
+
 **Import again if a rule looks at `keys()` or `size()` inside a map**, such
 as `request.resource.data.address.keys().hasOnly(['street', 'city'])` or
 `request.resource.data.address.street.size() <= 100`. Until this change the

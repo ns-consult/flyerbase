@@ -470,6 +470,9 @@ func (t *translator) hasPick(recv *val, name string, arg *val) *val {
 	if arg.k == kPick {
 		return t.asBoolPick(arg, func(a *val) *val { return t.hasPick(recv, name, a) })
 	}
+	if setOfList(recv, arg) {
+		return failClosed()
+	}
 	if gets(recv, arg) {
 		return t.askBool(name, recv, arg)
 	}
