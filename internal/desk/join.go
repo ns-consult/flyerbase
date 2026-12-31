@@ -474,8 +474,9 @@ work again with -skip and the parts' id.
 Tests tell a right change from a wrong one. What you got says what was asked
 for and how to write them, and <new directory> has the spec file to start
 from. If the task has tests that need a better version, those are there too,
-and in fakes the wrong fixes that the next version has to catch. Work in your
-clone of the repository, but push nothing and open no pull request.
+and in fakes the wrong fixes that the next version has to catch. You may write
+that version even if the one before it is yours. Work in your clone of the
+repository, but push nothing and open no pull request.
 
 Once your tests are beside the spec file, put their hashes into it, and again
 whenever you change one:
