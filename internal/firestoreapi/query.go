@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/query"
@@ -318,7 +319,7 @@ func cursor(c *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery, db stri
 // run executes a plan, calling fn for each result in order. A transaction t
 // remembers each page that it reads as a query of its own, with the position in
 // the log that it was read at.
-func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb.Document) error) (readAt uint64, err error) {
+func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb.Document) error) error {
 	sent, skipped := 0, 0
 	q := p.q
 	q.Whole = &fbWhole{Limit: p.limit, Offset: p.offset}
@@ -330,7 +331,7 @@ func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb
 		q.Limit = want
 		res, err := s.fb.query(ctx, q)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		if len(res.OmittedRules) > 0 && q.StartAfter == "" {
 			// Firestore has no place for this in an answer.
@@ -338,20 +339,17 @@ func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb
 				"collection", q.Collection, "rules", res.OmittedRules)
 			_ = grpc.SetTrailer(ctx, metadata.Pairs("flyerbase-omitted-rules", strings.Join(res.OmittedRules, ","))) // no trailer over REST
 		}
-		if res.ReadAt > readAt {
-			readAt = res.ReadAt
-		}
 		if err := t.queried(q, res.ReadAt, res.Positions, res.NextCursor); err != nil {
-			return 0, err
+			return err
 		}
 		for _, d := range res.Documents {
 			doc := s.toDoc(db, d)
 			if p.end != nil && pastEnd(doc, p.end, p.orders, p.q) {
-				return readAt, nil
+				return nil
 			}
 			if t != nil && !p.sums {
 				if err := t.saw(d.Path, d.Version); err != nil {
-					return 0, err
+					return err
 				}
 			}
 			if skipped < p.offset {
@@ -362,15 +360,15 @@ func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb
 				doc = project(doc, &pb.DocumentMask{FieldPaths: fieldPaths(p.sel)})
 			}
 			if err := fn(doc); err != nil {
-				return readAt, err
+				return err
 			}
 			sent++
 			if p.limit > 0 && sent >= p.limit {
-				return readAt, nil
+				return nil
 			}
 		}
 		if res.NextCursor == "" || len(res.Documents) < want {
-			return readAt, nil
+			return nil
 		}
 		q.StartAt, q.StartAfter = "", res.NextCursor
 	}
@@ -514,8 +512,10 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 	}
 	db := dbName(r.GetParent())
 	sent := false
-	readAt, err := s.run(ctx, db, p, t, func(d *pb.Document) error {
-		res := &pb.RunQueryResponse{Document: d, ReadTime: d.UpdateTime}
+	var readTime *timestamppb.Timestamp
+	err = s.run(ctx, db, p, t, func(d *pb.Document) error {
+		readTime = readNow(d.UpdateTime)
+		res := &pb.RunQueryResponse{Document: d, ReadTime: readTime}
 		if !sent {
 			res.Transaction = newTxn
 		}
@@ -529,8 +529,11 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 	if err != nil {
 		return inTxn(t, err)
 	}
+	if readTime == nil {
+		readTime = readNow()
+	}
 	// The last message marks the end and carries the read time.
-	res := &pb.RunQueryResponse{ReadTime: versionTime(readAt), ContinuationSelector: &pb.RunQueryResponse_Done{Done: true}}
+	res := &pb.RunQueryResponse{ReadTime: readTime, ContinuationSelector: &pb.RunQueryResponse_Done{Done: true}}
 	if !sent {
 		res.Transaction = newTxn
 	}
@@ -600,7 +603,7 @@ func (s *server) aggregate(ctx context.Context, r *pb.RunAggregationQueryRequest
 			accs[i].upTo = c.GetUpTo().GetValue()
 		}
 	}
-	readAt, err := s.run(ctx, db, p, t, func(d *pb.Document) error {
+	err = s.run(ctx, db, p, t, func(d *pb.Document) error {
 		for _, a := range accs {
 			switch {
 			case a.agg.GetCount() != nil:
@@ -660,7 +663,7 @@ func (s *server) aggregate(ctx context.Context, r *pb.RunAggregationQueryRequest
 	}
 	return &pb.RunAggregationQueryResponse{
 		Result:   &pb.AggregationResult{AggregateFields: fields},
-		ReadTime: versionTime(readAt),
+		ReadTime: readNow(),
 	}, nil
 }
 
@@ -698,7 +701,7 @@ func (s *server) aggregateInDB(ctx context.Context, p plan, aggs []*pb.Structure
 	}
 	return &pb.RunAggregationQueryResponse{
 		Result:   &pb.AggregationResult{AggregateFields: fields},
-		ReadTime: versionTime(res.ReadAt),
+		ReadTime: readNow(),
 	}, nil
 }
 

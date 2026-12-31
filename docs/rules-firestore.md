@@ -363,10 +363,8 @@ text, `request.auth.uid`, a wildcard of the path or a whole number see each of t
 Firestore does:
 
 - `'editor' in request.auth.token.roles` is yes for `['editor', 7]` and for
-  `{editor: true}`, where it looks among the map's keys. The same holds when `x`
-  is a claim, a field or `roles[key]`. `0 in {"0": 1}` is a no, also under `!`.
-  It is a no, also under `!`, if the value is neither a list nor a map, or is
-  missing.
+  `{editor: true}`, where it looks among the map's keys. It is a no, also under `!`,
+  if the value is neither a list nor a map, or is missing.
 - `hasAny`, `hasAll` and `hasOnly` see all the values of the list: `['a', 7]` has any
   of `['b', 7]`, and not only `['a']`. On a map they are a no, also under `!`.
 - `7` and `'7'` are never the same, and `7` is the same as `7.0`.

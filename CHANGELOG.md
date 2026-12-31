@@ -49,6 +49,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([docs/hosting.md](docs/hosting.md#deploying-from-ci)).
 - `flyerbase bench transactions` measures what transactions on one document cost
   ([docs/scaling.md](docs/scaling.md#transactions-on-one-document)).
+- Firestore's server SDKs get real create, update and read times, equal to the server
+  timestamps of the same write, and take them as a precondition
+  ([docs/firestore-api.md](docs/firestore-api.md#how-it-maps)).
 - A query that orders or filters by one field gets its index by itself on a large
   collection, and `fieldOverrides` in the index file are read
   ([docs/data-api.md](docs/data-api.md#queries)).
