@@ -105,3 +105,54 @@ func TestWhatAServiceSetsUpOutlivesALostAnswer(t *testing.T) {
 		}
 	}
 }
+
+// unheard is a consumer that the first servers asked haven't heard of.
+type unheard struct {
+	jetstream.Consumer
+	times, asked int
+}
+
+// farAway makes such consumers.
+type farAway struct {
+	jetstream.JetStream
+	times int
+}
+
+func (f farAway) OrderedConsumer(ctx context.Context, stream string, cfg jetstream.OrderedConsumerConfig) (jetstream.Consumer, error) {
+	c, err := f.JetStream.OrderedConsumer(ctx, stream, cfg)
+	return &unheard{Consumer: c, times: f.times}, err
+}
+
+func (u *unheard) Next(opts ...jetstream.FetchOpt) (jetstream.Msg, error) {
+	if u.asked++; u.asked <= u.times {
+		return nil, nats.ErrNoResponders
+	}
+	return u.Consumer.Next(opts...)
+}
+
+func TestAConsumerIsReadAsSoonAsItIsThere(t *testing.T) {
+	_, js := testenv.NATS(t)
+	if _, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: "S", Subjects: []string{"s"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.Publish(t.Context(), "s", []byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	for times, want := range map[int]error{0: nil, 2: nil, 100: nats.ErrNoResponders} {
+		c, err := asker{farAway{js, times}}.OrderedConsumer(t.Context(), "S", jetstream.OrderedConsumerConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := c.Next()
+		if !errors.Is(err, want) || err == nil && string(m.Data()) != "hello" {
+			t.Errorf("not heard of %d times: %v", times, err)
+		}
+	}
+	// Somebody who stops isn't kept waiting.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	u := &unheard{times: 100}
+	if _, err := Next(ctx, u); !errors.Is(err, nats.ErrNoResponders) || u.asked != 1 {
+		t.Errorf("%v after %d", err, u.asked)
+	}
+}
