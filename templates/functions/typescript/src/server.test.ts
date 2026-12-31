@@ -30,6 +30,27 @@ test("dead-letters a request that is not a CloudEvent", async () => {
   assert.equal(res.status, 400);
 });
 
+test("lines have the function, its revision and the event's trace", async () => {
+  const lines: Record<string, unknown>[] = [];
+  const print = console.log;
+  console.log = (line: string) => lines.push(JSON.parse(line));
+  Object.assign(process.env, { FLYERBASE_FUNCTION: "pay", K_REVISION: "pay-00002" });
+  const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+  try {
+    await fetch(url(), { method: "POST", headers: { ...headers, "ce-traceparent": traceparent }, body: '{"new": {}}' });
+    await fetch(url(), { method: "POST", headers: { ...headers, "ce-traceparent": traceparent }, body: '"text"' });
+    await fetch(url(), { method: "POST", headers, body: '{"new": {}}' });
+  } finally {
+    console.log = print;
+  }
+  const say = ({ severity, message, function: fn, revision, trace_id }: Record<string, unknown>) => [severity, message, fn, revision, trace_id];
+  assert.deepEqual(lines.map(say), [
+    ["INFO", "event", "pay", "pay-00002", "4bf92f3577b34da6a3ce929d0e0e4736"],
+    ["ERROR", "rejected", "pay", "pay-00002", "4bf92f3577b34da6a3ce929d0e0e4736"],
+    ["INFO", "event", "pay", "pay-00002", undefined],
+  ]);
+});
+
 /** A Data API that records every request. */
 function fakeData() {
   const calls: { method: string; url: string; headers: Record<string, string> }[] = [];

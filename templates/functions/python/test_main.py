@@ -1,7 +1,11 @@
+import contextlib
+import io
 import json
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -43,6 +47,21 @@ class FunctionTest(unittest.TestCase):
 
     def test_rejects_non_cloudevent(self):
         self.assertEqual(self.post("{}", headers={"Content-Type": "application/json"}), 400)
+
+    def test_lines_have_revision_and_trace(self):
+        out = io.StringIO()
+        trace = {"ce-traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}
+        with mock.patch.dict(os.environ, {"FLYERBASE_FUNCTION": "pay", "K_REVISION": "pay-00002"}), \
+                contextlib.redirect_stdout(out):
+            self.post('{"new": {}}', headers=HEADERS | trace)
+            self.post('"text"', headers=HEADERS | trace)
+            self.post('{"new": {}}')
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual([[line.get(k) for k in ("severity", "message", "function", "revision", "trace_id")] for line in lines], [
+            ["INFO", "event", "pay", "pay-00002", "4bf92f3577b34da6a3ce929d0e0e4736"],
+            ["ERROR", "rejected", "pay", "pay-00002", "4bf92f3577b34da6a3ce929d0e0e4736"],
+            ["INFO", "event", "pay", "pay-00002", None],
+        ])
 
 
 class FakeData(BaseHTTPRequestHandler):

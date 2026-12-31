@@ -328,7 +328,7 @@ type handler func(ctx context.Context, e cloudevents.Event, db *Data) cloudevent
 func receiver(api *DataAPI, h handler) func(context.Context, cloudevents.Event) (*cloudevents.Event, cloudevents.Result) {
 	return func(ctx context.Context, e cloudevents.Event) (*cloudevents.Event, cloudevents.Result) {
 		db := api.For(e)
-		res := h(ctx, e, db)
+		res := h(withTrace(ctx, e), e, db)
 		if !db.DryRun() || !cloudevents.IsACK(res) {
 			return nil, res
 		}
