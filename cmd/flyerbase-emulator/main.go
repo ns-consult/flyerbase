@@ -17,6 +17,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -434,7 +435,13 @@ func serveFirestore(ctx context.Context, base, grpcAddr, httpAddr, ownerToken st
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
-	fs := &http.Server{Handler: mixed, Protocols: &protocols, ReadHeaderTimeout: 5 * time.Second}
+	fs := &http.Server{
+		Handler: mixed, Protocols: &protocols, ReadHeaderTimeout: 5 * time.Second,
+		// Firebase's SDKs for Node put every app of a process on one connection,
+		// and each app with a listener keeps a stream open. Go's own limit of
+		// 250 would leave the next one waiting without an error.
+		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: math.MaxInt32},
+	}
 	go func() { _ = fs.Serve(lis) }()
 	var hs *http.Server
 	if httpAddr != "" {
