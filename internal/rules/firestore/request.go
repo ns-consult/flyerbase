@@ -238,7 +238,7 @@ func (m *Manifest) context(ti *TypeInfo, params map[string]any, matches []any, o
 	if len(looks) > 0 {
 		ctx["lookups"] = looks
 	}
-	if cs := m.lookupCounts(looks, params, op); len(cs) > 0 {
+	if cs := m.lookupCounts(ti, looks, params, op); len(cs) > 0 {
 		ctx["counts"] = cs
 	}
 	if len(after) > 0 {
@@ -254,52 +254,109 @@ func (m *Manifest) context(ti *TypeInfo, params map[string]any, matches []any, o
 // read. A missing document is left out, so a check on one of its fields
 // fails closed.
 func (m *Manifest) lookupDocs(ti *TypeInfo, params map[string]any, op Op) lookedUp {
-	found := lookedUp{docs: map[string]map[string]any{}, types: map[string]map[string]string{}}
-	out := found.docs
-	for _, name := range ti.Lookups {
-		var l *LookupInfo
-		for i := range m.Lookups {
-			if m.Lookups[i].Name == name {
-				l = &m.Lookups[i]
-			}
-		}
-		if l == nil {
-			continue
-		}
-		path, ok := lookupPath(l, params, op)
-		if !ok {
-			continue
-		}
-		if !l.After && !m.lookupDataNeeded(ti, name) {
-			continue
-		}
-		if l.After {
-			if doc, ok := m.afterDoc(path, op); ok && doc != nil {
-				out[name] = doc
-			}
-			continue
-		}
-		// The document being created doesn't exist yet.
-		if op.Old == nil && path == strings.Trim(op.Path, "/") {
-			continue
-		}
-		if path == strings.Trim(op.Path, "/") && op.Old != nil {
-			out[name], found.types[name] = op.Old, op.OldTypes
-			continue
-		}
-		if op.Read == nil {
-			continue
-		}
-		doc, err := op.Read(path)
-		if err != nil || doc == nil {
-			continue
-		}
-		out[name] = doc
-		if op.ReadTypes != nil {
-			found.types[name] = op.ReadTypes(path)
+	_, _, found := m.resolvedLookups(ti, params, op)
+	return found
+}
+
+// lookupsOf are the lookups of ti in the order they were written, so a
+// chained lookup finds the document that an earlier one read.
+func (m *Manifest) lookupsOf(ti *TypeInfo) []*LookupInfo {
+	var out []*LookupInfo
+	for i := range m.Lookups {
+		if slices.Contains(ti.Lookups, m.Lookups[i].Name) {
+			out = append(out, &m.Lookups[i])
 		}
 	}
-	return found
+	return out
+}
+
+// resolvedLookups works out every lookup of ti. A later lookup may read a
+// field of a document that an earlier one found.
+func (m *Manifest) resolvedLookups(ti *TypeInfo, params map[string]any, op Op) (map[string]any, map[string]any, lookedUp) {
+	looks, after := map[string]any{}, map[string]any{}
+	found := lookedUp{docs: map[string]map[string]any{}, types: map[string]map[string]string{}}
+	need := map[string]bool{}
+	ls := m.lookupsOf(ti)
+	for _, l := range ls {
+		if l.After || m.lookupDataNeeded(ti, l.Name) {
+			need[l.Name] = true
+		}
+		for _, p := range l.Path {
+			markLookupReads(p, need)
+		}
+	}
+	for _, l := range ls {
+		if l.After {
+			state, segs := lookupSegs(l, params, op, found)
+			switch state {
+			case lookupError:
+				continue
+			case lookupNone:
+				after[l.Name] = map[string]any{"exists": false}
+			default:
+				path := strings.Join(segs, "/")
+				if st, ok := m.afterState(path, l.Type, op); ok {
+					after[l.Name] = st
+				}
+				if need[l.Name] {
+					if doc, ok := m.afterDoc(path, op); ok && doc != nil {
+						found.docs[l.Name] = doc
+					}
+				}
+			}
+			continue
+		}
+		state, segs := lookupSegs(l, params, op, found)
+		switch state {
+		case lookupError:
+			continue
+		case lookupNone:
+			looks[l.Name] = lookupNoneID
+		default:
+			id := strings.Join(segs[1:], "/")
+			path := strings.Join(segs, "/")
+			// The document being created doesn't exist yet. Its resource is
+			// in the request, so a lookup of it would find it: name none.
+			if op.Old == nil && path == strings.Trim(op.Path, "/") {
+				id = lookupNoneID
+			}
+			looks[l.Name] = id
+			if need[l.Name] && id != lookupNoneID {
+				m.loadLookupDoc(l.Name, path, op, &found)
+			}
+		}
+	}
+	return looks, after, found
+}
+
+func markLookupReads(p LookupPart, need map[string]bool) {
+	if p.Lookup != "" {
+		need[p.Lookup] = true
+	}
+	for _, j := range p.Join {
+		markLookupReads(j, need)
+	}
+}
+
+func (m *Manifest) loadLookupDoc(name, path string, op Op, found *lookedUp) {
+	if op.Old == nil && path == strings.Trim(op.Path, "/") {
+		return
+	}
+	if path == strings.Trim(op.Path, "/") && op.Old != nil {
+		found.docs[name], found.types[name] = op.Old, op.OldTypes
+		return
+	}
+	if op.Read == nil {
+		return
+	}
+	doc, err := op.Read(path)
+	if err != nil || doc == nil {
+		return
+	}
+	found.docs[name] = doc
+	if op.ReadTypes != nil {
+		found.types[name] = op.ReadTypes(path)
+	}
 }
 
 // afterDoc is the raw document at path once the request's writes are done.
@@ -346,55 +403,21 @@ func (m *Manifest) CoveredDocuments(collection string) []string {
 }
 
 func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) (map[string]any, map[string]any) {
-	out, after := map[string]any{}, map[string]any{}
-	for _, name := range ti.Lookups {
-		var l *LookupInfo
-		for i := range m.Lookups {
-			if m.Lookups[i].Name == name {
-				l = &m.Lookups[i]
-			}
-		}
-		if l == nil {
-			continue
-		}
-		if l.After { // getAfter and existsAfter
-			if path, ok := lookupPath(l, params, op); ok {
-				if st, ok := m.afterState(path, l.Type, op); ok {
-					after[name] = st
-				}
-			}
-			continue
-		}
-		state, segs := lookupSegs(l, params, op)
-		switch state {
-		case lookupError:
-			continue
-		case lookupNone:
-			// Present, but not a document name: there is no such document.
-			out[name] = lookupNoneID
-		default:
-			id := strings.Join(segs[1:], "/")
-			// The document being created doesn't exist yet. Its resource is
-			// in the request, so a lookup of it would find it: name none.
-			if op.Old == nil && strings.Join(segs, "/") == strings.Trim(op.Path, "/") {
-				id = lookupNoneID
-			}
-			out[name] = id
-		}
-	}
-	return out, after
+	looks, after, _ := m.resolvedLookups(ti, params, op)
+	return looks, after
 }
 
 // lookupCounts are the counts that the rules read of the documents that get()
 // finds. One that can't be read has none, so rules that read them say no.
-func (m *Manifest) lookupCounts(looks, params map[string]any, op Op) map[string]any {
+func (m *Manifest) lookupCounts(ti *TypeInfo, looks, params map[string]any, op Op) map[string]any {
 	out := map[string]any{}
+	found := m.lookupDocs(ti, params, op)
 	for i := range m.Lookups {
 		l := &m.Lookups[i]
 		if _, ok := looks[l.Name]; !ok || !l.counted() {
 			continue
 		}
-		path, ok := lookupPath(l, params, op)
+		path, ok := lookupPath(l, params, op, found)
 		if !ok {
 			continue
 		}
@@ -432,8 +455,8 @@ const (
 
 // lookupPath is the path of a lookup's document, false when a part of it
 // is missing or not a single segment.
-func lookupPath(l *LookupInfo, params map[string]any, op Op) (string, bool) {
-	state, segs := lookupSegs(l, params, op)
+func lookupPath(l *LookupInfo, params map[string]any, op Op, looks lookedUp) (string, bool) {
+	state, segs := lookupSegs(l, params, op, looks)
 	if state != lookupOK {
 		return "", false
 	}
@@ -443,11 +466,23 @@ func lookupPath(l *LookupInfo, params map[string]any, op Op) (string, bool) {
 // lookupSegs works out a lookup path. A missing part is an error. A part
 // that is there but can't be a document name means there is no document.
 // A missing part wins over an invalid one.
-func lookupSegs(l *LookupInfo, params map[string]any, op Op) (int, []string) {
+func lookupSegs(l *LookupInfo, params map[string]any, op Op, looks lookedUp) (int, []string) {
 	segs := make([]string, 0, len(l.Path))
 	none := false
 	for _, p := range l.Path {
-		s, present := lookupValue(p, params, op)
+		if len(p.Join) > 0 {
+			name, kind := joinName(p.Join, params, op, looks)
+			switch kind {
+			case lookupError:
+				return lookupError, nil
+			case lookupNone:
+				none = true
+			default:
+				segs = append(segs, name)
+			}
+			continue
+		}
+		s, present := lookupValue(p, params, op, looks)
 		if !present {
 			return lookupError, nil
 		}
@@ -465,6 +500,32 @@ func lookupSegs(l *LookupInfo, params map[string]any, op Op) (int, []string) {
 		return lookupNone, nil
 	}
 	return lookupOK, segs
+}
+
+// joinName puts a path segment together. A part that is missing or not a
+// text is an error. An empty result, ".", ".." or a result with a "/" names
+// no document.
+func joinName(parts []LookupPart, params map[string]any, op Op, looks lookedUp) (string, int) {
+	var b strings.Builder
+	for _, p := range parts {
+		v, present := lookupValue(p, params, op, looks)
+		if !present {
+			return "", lookupError
+		}
+		s, ok := v.(string)
+		if !ok {
+			return "", lookupError
+		}
+		if partIsBytes(p, op, looks, false) {
+			return "", lookupError
+		}
+		b.WriteString(s)
+	}
+	name := b.String()
+	if !docName(name) {
+		return "", lookupNone
+	}
+	return name, lookupOK
 }
 
 func docName(s string) bool {
@@ -511,7 +572,7 @@ func pathName(v any) (string, int) {
 
 // lookupValue is the value of one path part, false when it is missing or
 // the parent map is not there.
-func lookupValue(p LookupPart, params map[string]any, op Op) (any, bool) {
+func lookupValue(p LookupPart, params map[string]any, op Op, looks lookedUp) (any, bool) {
 	switch {
 	case p.Lit != "":
 		return p.Lit, true
@@ -558,8 +619,18 @@ func lookupValue(p LookupPart, params map[string]any, op Op) (any, bool) {
 		} else {
 			v, ok = op.Next[p.Field]
 		}
+	case p.Lookup != "":
+		doc := looks.docs[p.Lookup]
+		if doc == nil {
+			return nil, false
+		}
+		if p.Field == "" {
+			v, ok = doc, true
+		} else {
+			v, ok = doc[p.Field]
+		}
 	default:
-		s, got := part(p, params, op, nil)
+		s, got := part(p, params, op, looks.docs)
 		return s, got
 	}
 	if !ok {
@@ -581,14 +652,14 @@ func lookupValue(p LookupPart, params map[string]any, op Op) (any, bool) {
 			return nil, false
 		}
 		if got, has := m[p.Get]; has {
-			if partIsBytes(p, op, true) {
+			if partIsBytes(p, op, looks, true) {
 				return nil, false
 			}
 			return got, true
 		}
 		return *p.Default, true
 	}
-	if partIsBytes(p, op, false) {
+	if partIsBytes(p, op, looks, false) {
 		return nil, false
 	}
 	return v, true
@@ -596,12 +667,14 @@ func lookupValue(p LookupPart, params map[string]any, op Op) (any, bool) {
 
 // partIsBytes reports whether a document field used as a path part is bytes.
 // Claims have no type map. The key is the field path, such as "meta.t".
-func partIsBytes(p LookupPart, op Op, getKey bool) bool {
+func partIsBytes(p LookupPart, op Op, looks lookedUp, getKey bool) bool {
 	var types map[string]string
-	switch p.Doc {
-	case "resource":
+	switch {
+	case p.Lookup != "":
+		types = looks.types[p.Lookup]
+	case p.Doc == "resource":
 		types = op.OldTypes
-	case "request":
+	case p.Doc == "request":
 		types = op.NextTypes
 	default:
 		return false
