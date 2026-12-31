@@ -721,8 +721,12 @@ func newMissingDocStack(t *testing.T, opts missingDocStackOpts) *missingDocStack
 	}
 	st.grpc = pb.NewFirestoreClient(conn)
 
-	// In-process WebSocket server over bufconn (no ReadHeaderTimeout, no TCP).
-	wsLis := bufconn.Listen(1 << 20)
+	// The WebSocket server is on a real port. When it takes a connection over, net/http
+	// sets a deadline and takes it back, and a bufconn can forget the second one.
+	wsLis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
 	wsSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		st.gwMu.Lock()
 		h := st.gw.Handler()
@@ -732,7 +736,7 @@ func newMissingDocStack(t *testing.T, opts missingDocStackOpts) *missingDocStack
 	go func() { _ = wsSrv.Serve(wsLis) }()
 	wsTr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return wsLis.DialContext(ctx)
+			return new(net.Dialer).DialContext(ctx, "tcp", wsLis.Addr().String())
 		},
 	}
 	st.wsClient = &http.Client{Transport: wsTr}
