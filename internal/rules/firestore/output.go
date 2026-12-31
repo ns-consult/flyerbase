@@ -234,7 +234,8 @@ type TypeInfo struct {
 // are equal in Firestore, whatever they are, and kind "kind" is whether the one
 // in Sides is a "list", a "map" or "other"; kinds "text", "flag" and "number"
 // are the one in Sides if it is that; kind "size" is size() of Parts[0] (a text,
-// a list or a map); kind "keys" is the keys of the map in Parts[0]; kind "type" is
+// a list or a map); kind "keys" is the keys of the map in Parts[0], and "keysOf"
+// those of the one in Sides; kind "type" is
 // the type in Firestore of the one in Sides, and kinds "within", "hasAny", "hasAll"
 // and "hasOnly" are `in` and what a list says of the two; "listSize" and "distinct"
 // are how many values, or different ones, the list in Sides has. A part that is
@@ -264,7 +265,7 @@ func (v *ValueInfo) cedarType() string {
 		return "Bool"
 	case "trimSize", "size", "listSize", "distinct":
 		return "Long"
-	case "keys":
+	case "keys", "keysOf":
 		return "Set<String>"
 	case "date":
 		return "datetime"

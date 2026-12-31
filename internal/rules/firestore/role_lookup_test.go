@@ -106,7 +106,7 @@ func roleLookupEval(t *testing.T, m *firestore.Manifest, eng *rules.Engine, uid 
 }
 
 // TestRoleLookupImportAndUnsupported checks that supported dynamic map lookups
-// translate cleanly while list[0], computed keys, and an index inside an index
+// and list entries translate cleanly while computed map keys and nested indices
 // stay dropped and reported on their exact line.
 func TestRoleLookupImportAndUnsupported(t *testing.T) {
 	role := fmt.Sprintf("editor_%d", rand.IntN(9000)+1000)
@@ -154,13 +154,9 @@ func TestRoleLookupImportAndUnsupported(t *testing.T) {
 		t.Fatalf("expected update to allow matching role %q", role)
 	}
 
-	// Unsupported forms must stay dropped, reported on their exact line, and deny.
-	unsupported := []struct {
-		name string
-		rule string
-		doc  map[string]any
-		next map[string]any
-		tok  map[string]any
+	for _, tc := range []struct {
+		name, rule     string
+		doc, next, tok map[string]any
 	}{
 		{
 			name: "list index resource",
@@ -178,6 +174,30 @@ func TestRoleLookupImportAndUnsupported(t *testing.T) {
 			doc:  map[string]any{"ok": true},
 			tok:  map[string]any{"groups": []any{role}},
 		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, e := roleLookupImport(t, "    "+tc.rule)
+			if r.Report.Translated != 1 || len(r.Report.Issues) != 0 {
+				t.Fatal(r.Report.Markdown())
+			}
+			action := "get"
+			if tc.next != nil {
+				action = "create"
+			}
+			if !roleLookupEval(t, r.Manifest, e, uid, tc.tok, action, "c/x1", tc.doc, tc.next, nil) {
+				t.Error("matching list entry refused")
+			}
+		})
+	}
+
+	// Unsupported forms must stay dropped, reported on their exact line, and deny.
+	unsupported := []struct {
+		name string
+		rule string
+		doc  map[string]any
+		next map[string]any
+		tok  map[string]any
+	}{
 		{
 			name: "computed key concat",
 			rule: fmt.Sprintf("match /c/{id} { allow get: if resource.data.roles['u_' + request.auth.uid] == '%s'; }", role),
