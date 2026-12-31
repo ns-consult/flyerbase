@@ -241,6 +241,9 @@ the Function controller started, which then needs a restart. Other reasons are t
 gateway's own. `Backend is disabled` means that Envoy Gateway runs without
 [`enableBackend`](edge.md#install-the-edge).
 
+Right after a function has become public for the first time, the edge can answer 503 `no healthy
+upstream` for a moment, until it has looked up the address behind the route.
+
 Manifests: [`deploy/crds`](../deploy/crds) and
 [`deploy/functions`](../deploy/functions) (controller and RBAC, cluster-wide),
 and [`deploy/functions/env`](../deploy/functions/env) (the dispatcher, one
