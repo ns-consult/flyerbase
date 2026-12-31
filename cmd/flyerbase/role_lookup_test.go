@@ -83,7 +83,7 @@ service cloud.firestore {
 
 	// Unsupported indexing must still fail -min-coverage 100.
 	for name, bad := range map[string]string{
-		"list0":      `match /a/{id} { allow get: if resource.data.tags[0] == 'x'; }`,
+		"position":   `match /a/{id} { allow get: if resource.data.tags[resource.data.tags.size() - 2] == 'x'; }`,
 		"computed":   `match /a/{id} { allow get: if resource.data.roles['u_' + request.auth.uid] == 'x'; }`,
 		"indexInIdx": `match /a/{id} { allow get: if resource.data.roles[resource.data.alias[request.auth.uid]] == 'x'; }`,
 	} {
