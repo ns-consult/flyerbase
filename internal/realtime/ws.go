@@ -358,7 +358,7 @@ func (c *clearReadTimeoutConn) Read(p []byte) (int, error) {
 		if err == nil || !isTimeout(err) {
 			return n, err
 		}
-		_ = c.Conn.SetReadDeadline(time.Time{})
+		_ = c.SetReadDeadline(time.Time{})
 	}
 	return c.Conn.Read(p)
 }
