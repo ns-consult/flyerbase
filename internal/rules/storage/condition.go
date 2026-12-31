@@ -347,11 +347,12 @@ func (c *compiler) expr(e firestore.Expr, in env) (*node, error) {
 		if err != nil {
 			return nil, err
 		}
-		i, ok := intIndex(x.Index)
-		if !ok {
+		i, ok := c.constant(x.Index, in).(json.Number)
+		n, err := strconv.Atoi(i.String())
+		if !ok || err != nil {
 			return nil, errors.New("an index that isn't a whole number")
 		}
-		return &node{Op: "at", N: i, X: []*node{of}}, nil
+		return &node{Op: "at", N: n, X: []*node{of}}, nil
 	case *firestore.Slice:
 		return nil, errors.New("a range in brackets")
 	case *firestore.MapLit:
@@ -426,7 +427,7 @@ func (c *compiler) method(m *firestore.Member, args []firestore.Expr, in env) (*
 		if len(args) != 1 {
 			return nil, fmt.Errorf("%s() with a number of arguments that isn't 1", m.Name)
 		}
-		pat, ok := stringLit(args[0])
+		pat, ok := c.constant(args[0], in).(string)
 		if !ok {
 			return nil, fmt.Errorf("%s() needs a literal regular expression", m.Name)
 		}
@@ -450,31 +451,27 @@ func (c *compiler) method(m *firestore.Member, args []firestore.Expr, in env) (*
 	return nil, fmt.Errorf(".%s()", m.Name)
 }
 
-func stringLit(e firestore.Expr) (string, bool) {
-	lit, ok := e.(*firestore.Lit)
-	if !ok {
-		return "", false
+// constant is the text or number that e always is, such as 'a' + 'b' or 2 - 1, else nil.
+func (c *compiler) constant(e firestore.Expr, in env) any {
+	n, err := c.expr(e, in)
+	if err != nil || !n.constant() {
+		return nil
 	}
-	s, ok := lit.Value.(string)
-	return s, ok
+	v, err := new(evaluation).value(n, &frame{})
+	if err != nil {
+		return nil
+	}
+	return v
 }
 
-func intIndex(e firestore.Expr) (int, bool) {
-	switch x := e.(type) {
-	case *firestore.Lit:
-		n, ok := x.Value.(int64)
-		if !ok {
-			return 0, false
-		}
-		return int(n), true
-	case *firestore.Unary:
-		if x.Op != "-" {
-			return 0, false
-		}
-		n, ok := intIndex(x.X)
-		return -n, ok
+func (n *node) constant() bool {
+	switch n.Op {
+	case "text", "int", "double":
+		return true
+	case "neg", "+", "-", "*", "%":
+		return !slices.ContainsFunc(n.X, func(x *node) bool { return !x.constant() })
 	}
-	return 0, false
+	return false
 }
 
 // function finds the nearest function of the name, and the scope that it stands in.
