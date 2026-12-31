@@ -154,12 +154,18 @@ from a document's commit until its trigger was done:
 | 400 | 387 | 0.15 s | 0.71 s | 273 | falls behind | |
 | 800 | 318 | falls behind | | 261 | falls behind | |
 
-So this machine took about 380 documents a second, and about 270 in transactions of five.
+So this machine took about 380 documents a second, and about 270 in transactions of five,
+with one NATS server.
 Above that the changes wait, and arrive once the writes calm down. No trigger failed.
 
 - **The machine** has 4 cores, which Flyerbase, its one NATS server, Postgres and the
-  triggers share. The commit log was the limit, and half of the cores were idle. With three
-  NATS servers each write takes a round between them as well.
+  triggers share.
+- **One NATS server was the limit,** since each mirrored document is a transaction with its
+  ledger entry, and one server takes
+  [about 400 of them a second](../../docs/scaling.md#transactions-need-three-nats-servers).
+  In another run, with documents written at 800 a second, one server took 230 a second and three on the
+  same machine 760. So mirror into an environment with three. Transactions of five
+  gained nothing from it there: each of the five triggers reads and writes the whole transaction.
 - **Not in it** is Google's part: how long an event takes to reach the trigger, the start of
   an instance, the way to your cluster, and the reads of manifests and members with `groups`.
   Your own [lag metric](#watch-that-it-keeps-up) has all of it.
