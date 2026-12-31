@@ -97,6 +97,10 @@ func ParseConfig(raw []byte) (*Config, error) {
 			return nil, err
 		}
 	}
+	raw, err := plainFunctions(raw)
+	if err != nil {
+		return nil, err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var c Config
@@ -104,6 +108,12 @@ func ParseConfig(raw []byte) (*Config, error) {
 		return nil, fmt.Errorf("%w: site config: %w", ErrInvalid, err)
 	}
 	c.FirebaseConfig = settings
+	for i, r := range c.Rewrites {
+		// What is no name stays as it is, so that the refusal says what the file has.
+		if name := functionName(r.Function); ValidName("function", name) == nil {
+			c.Rewrites[i].Function = name
+		}
+	}
 	if _, err := c.compile(); err != nil {
 		return nil, err
 	}
@@ -127,6 +137,64 @@ func stripFirebaseOnly(raw json.RawMessage) json.RawMessage {
 	}
 	out, _ := json.Marshal(m)
 	return out
+}
+
+// plainFunctions turns a rewrite's {"functionId": "api"} into "api". Firebase writes a
+// function of its second generation that way. Its region and pinTag mean nothing here.
+func plainFunctions(raw []byte) ([]byte, error) {
+	var config map[string]json.RawMessage
+	var rewrites []map[string]json.RawMessage
+	if json.Unmarshal(raw, &config) != nil || json.Unmarshal(config["rewrites"], &rewrites) != nil {
+		return raw, nil // for ParseConfig to refuse
+	}
+	changed := false
+	for i, r := range rewrites {
+		if f := bytes.TrimSpace(r["function"]); len(f) == 0 || f[0] != '{' {
+			continue
+		}
+		var fn struct {
+			ID     string          `json:"functionId"`
+			Region json.RawMessage `json:"region"`
+			PinTag json.RawMessage `json:"pinTag"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(r["function"]))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&fn); err != nil {
+			return nil, fmt.Errorf("%w: rewrites[%d]: function: %w", ErrInvalid, i, err)
+		}
+		if fn.ID == "" {
+			return nil, fmt.Errorf("%w: rewrites[%d]: function: functionId is required", ErrInvalid, i)
+		}
+		r["function"], _ = json.Marshal(fn.ID)
+		changed = true
+	}
+	if !changed {
+		return raw, nil
+	}
+	config["rewrites"], _ = json.Marshal(rewrites)
+	return json.Marshal(config)
+}
+
+// functionName is the name of the Function resource for a function that Firebase calls
+// name: placeOrder is place-order, since a resource can't have capitals.
+func functionName(name string) string {
+	upper := func(i int) bool { return i < len(name) && name[i] >= 'A' && name[i] <= 'Z' }
+	lower := func(i int) bool { return i < len(name) && name[i] >= 'a' && name[i] <= 'z' }
+	var b strings.Builder
+	for i := range len(name) {
+		switch {
+		case name[i] == '_':
+			b.WriteByte('-')
+		case upper(i):
+			if i > 0 && name[i-1] != '-' && name[i-1] != '_' && (!upper(i-1) || lower(i+1)) {
+				b.WriteByte('-')
+			}
+			b.WriteByte(name[i] - 'A' + 'a')
+		default:
+			b.WriteByte(name[i])
+		}
+	}
+	return b.String()
 }
 
 var forbiddenHeaders = map[string]bool{

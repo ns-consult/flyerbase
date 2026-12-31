@@ -207,6 +207,7 @@ each kind winning:
    `function` sends the request, with any method, its path, query and body,
    to the Function's in-cluster URL. `X-Forwarded-Host` carries the site's
    host. An answer without a `Cache-Control` gets `private`, as on Firebase.
+   The function can have [its name on Firebase](#functions-in-rewrites).
 4. `/404.html`, then a plain 404.
 
 Static files are served for GET and HEAD only; other methods reach a site
@@ -215,6 +216,19 @@ responses, matched on the requested path.
 
 The config's cache headers are for files that are there. A 404 and a page in place of
 a missing script are `no-cache`, whatever the config says ([why](#a-cdn-in-front)).
+
+### Functions in rewrites
+
+A rewrite names the `Function` resource, whose name has no capitals. A name as Firebase
+has it becomes one when the site is deployed: `placeOrder` is `place-order`,
+`webhook-onPaid` is `webhook-on-paid`, `getURLFor` is `get-url-for` and `my_fn` is `my-fn`.
+So call the resource that, or write the name that it has into the rewrite. The
+[`http.name`](functions.md#public-functions) of a function plays no part here.
+
+Firebase's longer form works too:
+`"function": {"functionId": "placeOrder", "region": "europe-west1", "pinTag": true}`.
+`region` and `pinTag` are skipped: a function runs where its environment is, and a site's
+rollback doesn't bring back an older revision of a function.
 
 ### One address for each page
 
