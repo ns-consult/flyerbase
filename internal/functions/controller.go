@@ -86,6 +86,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&v1alpha1.Function{}).
 		Owns(ksvc).
 		Owns(&batchv1.Job{}).
+		Watches(&batchv1.Job{}, handler.EnqueueRequestsFromMapFunc(r.ofCodebase)).
 		// A namespace's labels name its project and env.
 		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
 			return r.functionsIn(ctx, o.GetName())
@@ -342,12 +343,14 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, im
 	if m := amounts(res); len(m) > 0 {
 		container["resources"] = m
 	}
-	if len(fn.Spec.Args) > 0 {
-		args := make([]any, len(fn.Spec.Args))
-		for i, a := range fn.Spec.Args {
-			args[i] = a
+	for field, words := range map[string][]string{"command": fn.Spec.Command, "args": fn.Spec.Args} {
+		if len(words) > 0 {
+			list := make([]any, len(words))
+			for i, w := range words {
+				list[i] = w
+			}
+			container[field] = list
 		}
-		container["args"] = args
 	}
 	podSpec := map[string]any{
 		"containers": []any{container},

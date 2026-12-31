@@ -7,8 +7,10 @@ import { requestFunction } from "./run-request.js";
 import { noBucket, runnable } from "./run-function.js";
 
 export interface CodebaseOptions {
-  /** The image with the kit and the app, for all functions. */
-  image: string;
+  /** The image with the kit and the app, for all functions. Either this or source. */
+  image?: string;
+  /** What to build that image from, on the cluster, once for all functions. */
+  source?: Source;
   /** Where the app is in the image: a module, or the folder of its package. */
   app: string;
   /** The name of the codebase, which begins the name of its Secret. */
@@ -21,6 +23,17 @@ export interface CodebaseOptions {
   leaveOut?: string[];
   /** Flyerbase's bucket for a bucket that the code names, if it isn't the same. */
   buckets?: Record<string, string>;
+}
+
+/** spec.source of every function, and where the build puts the kit. */
+export interface Source {
+  spec: { git: string; revision: string; gitSecretName?: string } | { archive: string };
+  /** The folder of the source that is built. Without it the whole source is. */
+  path?: string;
+  /** Settings for the buildpacks. */
+  buildEnv?: Record<string, string>;
+  /** The kit's folder, as seen from the folder that is built. */
+  kit: string;
 }
 
 export interface FunctionResource {
@@ -120,10 +133,20 @@ function resource(name: string, exported: string, fn: unknown, o: CodebaseOption
   const isCall = callable(fn) !== undefined;
   const isRequest = requestFunction(fn) !== undefined;
   if (!isCall && !isRequest) runnable(exported, fn); // throws if the kit can't run it
-  const spec: Values = {
-    image: o.image,
-    args: [`dist/src/${isRequest ? "run-request-main" : "run-function-main"}.js`, o.app, exported],
-  };
+  const program = `dist/src/${isRequest ? "run-request-main" : "run-function-main"}.js`;
+  const spec: Values = o.source
+    ? {
+        source: {
+          ...o.source.spec,
+          ...(o.source.path ? { path: o.source.path } : {}),
+          codebase: o.codebase,
+          ...(o.source.buildEnv && Object.keys(o.source.buildEnv).length > 0 ? { env: Object.entries(o.source.buildEnv).map(([k, value]) => ({ name: k, value })) } : {}),
+        },
+        // What the buildpacks set up, node_modules among it, is there only for what their launcher starts.
+        command: ["/cnb/lifecycle/launcher"],
+        args: ["node", `${o.source.kit}/${program}`, o.app, exported],
+      }
+    : { image: o.image, args: [program, o.app, exported] };
 
   const env: Values[] = Object.entries(o.env ?? {}).map(([k, value]) => ({ name: k, value }));
   for (const s of (endpoint.secretEnvironmentVariables as { key: string; secret?: string }[] | undefined) ?? []) {
@@ -172,7 +195,7 @@ function resource(name: string, exported: string, fn: unknown, o: CodebaseOption
 
 const known = new Set([
   "platform", "availableMemoryMb", "cpu", "timeoutSeconds", "minInstances", "maxInstances", "concurrency", "serviceAccountEmail", "secretEnvironmentVariables",
-  "region", "vpc", "ingressSettings", "labels", "httpsTrigger", "callableTrigger", "eventTrigger", "scheduleTrigger",
+  "region", "vpc", "ingressSettings", "labels", "httpsTrigger", "callableTrigger", "eventTrigger", "scheduleTrigger", "taskQueueTrigger",
 ]);
 
 const text = (v: unknown): string => JSON.stringify(v);
@@ -221,6 +244,24 @@ function trigger(spec: Values, endpoint: Values, o: CodebaseOptions, note: Note)
     const r = schedule.retryConfig ?? {};
     spec.delivery = { maxDeliver: Number(r.retryCount ?? 0) + 1, ...backoff(Number(r.retryCount ?? 0) + 1, r) };
     if (r.maxRetrySeconds) note(`maxRetrySeconds: ${text(r.maxRetrySeconds)} has no counterpart: the number of tries ends it`);
+    return;
+  }
+  const tasks = endpoint.taskQueueTrigger as { retryConfig?: Values; rateLimits?: Values; invoker?: string[] } | undefined;
+  if (tasks) {
+    // The queue has the Function's name.
+    spec.trigger = { task: {} };
+    const r = tasks.retryConfig ?? {};
+    const tries = Number(r.maxAttempts ?? 3); // Firebase's default
+    if (tries < 1) throw new Error(`retryConfig.maxAttempts: ${text(r.maxAttempts)}: a task needs an end to its tries, so give a number`);
+    const limits = tasks.rateLimits ?? {};
+    spec.delivery = {
+      maxDeliver: tries,
+      ...backoff(tries, r),
+      ...(limits.maxConcurrentDispatches ? { maxInFlight: limits.maxConcurrentDispatches } : {}),
+      ...(limits.maxDispatchesPerSecond ? { rateLimit: `${String(limits.maxDispatchesPerSecond)}/s` } : {}),
+    };
+    if (r.maxRetrySeconds) note(`maxRetrySeconds: ${text(r.maxRetrySeconds)} has no counterpart: the number of tries ends it`);
+    if (tasks.invoker?.length) note(`invoker: ${text(tasks.invoker)} has no counterpart: the rules decide who adds a task (docs/rules.md, "Task queues")`);
     return;
   }
   throw new Error(`no trigger is known for ${Object.keys(endpoint).filter((k) => k.endsWith("Trigger")).join(", ") || "it"}`);

@@ -282,6 +282,39 @@ spec:
    a failure with `kubectl logs job/{name}-build-{key} --all-containers`, or with
    `flyerbase functions logs {name} -builds`, also after the Job is gone ([logs](#logs)).
 
+### One build for many functions
+
+Each `Function` has a build of its own, unless its source names a `codebase`. All
+functions of a namespace with the same codebase and otherwise the same `source` share one
+build and one image, and say in `args` what each of them runs:
+
+```yaml
+spec:
+  source:
+    git: https://github.com/acme/app
+    revision: 3f2c1e0
+    codebase: shop
+    env:
+      - name: BP_NODE_PROJECT_PATH           # the app's folder, built from the root
+        value: functions
+  command: [/cnb/lifecycle/launcher]
+  args: [node, functions/run.js, placeOrder]
+```
+
+- The Job is `{codebase}-build-{key}` and the image `{registry}/{namespace}-{codebase}`.
+  `flyerbase functions logs {codebase} -builds` shows what the build wrote.
+- Name a commit in `revision`. A function that joins later gets the image that is there,
+  and a branch may have moved on by then.
+- Without `path` the whole repository is built, so a function can use files outside its own
+  folder. `BP_NODE_PROJECT_PATH` tells the Node buildpacks where the app is.
+- `command` runs in place of the image's entrypoint. An image from source starts the
+  program that its buildpack found, whatever `args` say. The buildpacks' launcher as the
+  command runs the program in `args`, with the `PATH` and the dependencies they set up.
+
+The files of a Firebase codebase [have all this](../migrate/firebase-bridge/README.md#build-it-on-the-cluster).
+
+### The registry
+
 The controller's flags choose the registry: `-registry` (such as
 `kind-registry:5000/functions` on the local cluster, which `make dev-up`
 runs, or an Artifact Registry repository on GKE), `-insecure-registry` for

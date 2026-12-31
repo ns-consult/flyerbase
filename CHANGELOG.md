@@ -132,6 +132,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   `-dry-run` and `-prune`, and the bridge kit writes these files from the code of a
   Firebase functions codebase. `onRequest` functions run unchanged too
   ([Deploy a whole codebase](docs/functions.md#deploy-a-whole-codebase)).
+- Many functions can share one build from source (`source.codebase`), also one that starts at a
+  repository's root, and a `Function` can say what its image runs (`command`). The bridge kit
+  writes both for a Firebase codebase, and takes `onTaskDispatched` functions
+  ([One build for many functions](docs/functions.md#one-build-for-many-functions)).
 - `flyerbase-emulator` can run the whole stack: `-auth` serves the Auth API, with a call that
   signs a test's users in, and `-functions` and `-function` start functions and bring them
   their events ([The whole stack on one machine](docs/local-stack.md)).

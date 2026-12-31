@@ -782,7 +782,8 @@ The function gets a request for each event:
 
 - `retryConfig` and `rateLimits` in the function's options do nothing here. The
   `Function` file has the rate and the tries, so concurrent deliveries are not
-  queued or throttled by those options.
+  queued or throttled by those options. [`codebase-main.js`](#deploy-a-whole-codebase)
+  writes them into that file.
 - Nobody is signed in for a task, so a function must not go by `req.auth`.
 - What the app gave to `onInit` runs once, before the first task.
 - The answer is 2xx once the function is done, and 500 if it throws or its promise
@@ -891,6 +892,29 @@ The image is the [one above](#run-a-firebase-function-as-it-is), with the app in
 [Deploy a whole codebase](../../docs/functions.md#deploy-a-whole-codebase): with `-prune` it
 deletes the functions that the code no longer exports.
 
+#### Build it on the cluster
+
+Instead of building the image yourself, say where the code is. A controller with a
+[registry](../../docs/functions.md#the-registry) builds it with Cloud Native Buildpacks, once
+for all functions:
+
+```sh
+node dist/src/codebase-main.js ~/acme/functions --codebase shop --environment prod \
+  --git https://github.com/acme/app --revision "$(git -C ~/acme rev-parse HEAD)" --path functions > functions.yaml
+```
+
+- The app needs [the kit](#install-the-kit) among its dependencies, and has to be installed and
+  compiled where you run this. `--archive URL` takes a `.tar.gz` in place of a repository, and
+  `--git-secret` names the Secret for a private one.
+- `--path` is the app's folder in the repository, and only this is built. For an app that needs
+  files outside it, such as `../shared` or npm workspaces, add `--whole-source`: the build then
+  starts at the repository's root.
+- A `build` script in `package.json` runs in the build. `--build-env NAME=VALUE` gives the
+  buildpacks other settings. `engines.node` chooses the version of Node.
+- The Node buildpacks need a `start` script in `package.json`, as `firebase init` writes it, or
+  a file `index.js`, `server.js`, `app.js` or `main.js`. The functions don't run it.
+- `.env` files are read where you run this, so they needn't be in the repository.
+
 **Names.** `placeOrder` is the Function `place-order`, `sendSMS` is `send-sms`, `old_name` is
 `old-name`, and `cleanUp` in the exported group `admin` is `admin-clean-up`. Two exports that
 would get one name are refused, and so is a name longer than 63 characters. The export's
@@ -908,6 +932,9 @@ new name, so callers of `onRequest` and `onCall` functions need the new address.
 | the document's path and `database`, the bucket (`--bucket acme.appspot.com=uploads` for another name), the schedule and its `timeZone` | `trigger` |
 | `retry` | without it one try (`delivery.maxDeliver: 1`), as on Firebase; an event that fails is a [dead letter](../../docs/functions.md#dead-letters) then, which you can send again |
 | `retryCount`, `minBackoffSeconds`, `maxBackoffSeconds`, `maxDoublings` of a schedule | `delivery` |
+| `onTaskDispatched` | `trigger.task`, with a queue that has the name of the `Function`: `resizePhoto` takes the tasks of `resize-photo` |
+| `retryConfig` of a task queue | `delivery.maxDeliver`, 3 without `maxAttempts` as on Firebase, and `delivery.backoff` |
+| `rateLimits` of a task queue | `delivery.maxInFlight` and `delivery.rateLimit`. The rate is for each replica of the dispatcher |
 
 It says on the error output which options have no counterpart, such as `region`, `vpcConnector`
 and `ingressSettings`. Schedules can be five cron fields, `every 5 minutes`, `every 2 hours`,
@@ -923,9 +950,7 @@ If an export can't run on Flyerbase, such as a function of the first generation 
 one for Pub/Sub, the program names each and writes nothing. `--leave-out` goes on without them.
 
 `onRequest` functions run with a program of their own, `run-request-main.js`, which gives the
-function Express's request and response with `req.rawBody`, as Cloud Functions does. Only
-some of this is there yet: task queues (`onTaskDispatched`) are refused, and the image
-is yours to build.
+function Express's request and response with `req.rawBody`, as Cloud Functions does.
 
 ## Reverse bridge
 

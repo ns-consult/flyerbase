@@ -14,6 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -22,7 +23,7 @@ import (
 
 // Builder turns Function source into an image with the Cloud Native
 // Buildpacks lifecycle, run as a Kubernetes Job in the Function's namespace
-// (ADR-0008). One build per distinct source spec; its image is pinned by
+// (ADR-0008). One build per distinct source spec of a Function or a codebase; its image is pinned by
 // digest and becomes a new Knative revision.
 type Builder struct {
 	// Registry is where images go, such as kind-registry:5000/functions or
@@ -48,8 +49,11 @@ const (
 	DefaultFetchImage   = "alpine/git:latest"
 	// PlatformAPI is the Buildpacks platform API version for the lifecycle.
 	PlatformAPI = "0.13"
-	// BuildLabel marks build Jobs with their Function.
+	// BuildLabel marks build Jobs with their Function, or with the codebase that
+	// they are for.
 	BuildLabel = "flyerbase.dev/build-of"
+	// CodebaseLabel marks the Jobs that build for every function of a codebase.
+	CodebaseLabel = "flyerbase.dev/build-codebase"
 )
 
 // SourceKey identifies a source spec: a build is reused while it is equal.
@@ -79,8 +83,21 @@ func (r *Reconciler) ensureBuild(ctx context.Context, fn *v1alpha1.Function, st 
 	if st.Build != nil && st.Build.Source == key && st.Build.Image != "" {
 		return st.Build.Image, buildDone, "", nil
 	}
-	name := jobName(fn.Name, key)
+	name := jobName(buildName(fn), key)
 	st.Build = &v1alpha1.BuildStatus{Job: name, Source: key}
+
+	shared := fn.Spec.Source.Codebase != ""
+	if shared {
+		// The Job is deleted a day after it ends, and a function can join later.
+		image, err := r.builtForAnother(ctx, fn, key)
+		if err != nil {
+			return "", buildFailed, "", err
+		}
+		if image != "" {
+			st.Build.Image = image
+			return image, buildDone, "", nil
+		}
+	}
 
 	var job batchv1.Job
 	err := r.Get(ctx, client.ObjectKey{Namespace: fn.Namespace, Name: name}, &job)
@@ -90,8 +107,11 @@ func (r *Reconciler) ensureBuild(ctx context.Context, fn *v1alpha1.Function, st 
 			// Builds run the source's install scripts.
 			job.Spec.Template.Spec.RuntimeClassName = &runtimeClass
 		}
-		if err := controllerutil.SetControllerReference(fn, job, r.Scheme()); err != nil {
-			return "", buildFailed, "", err
+		// A shared build outlives the function that happened to start it.
+		if !shared {
+			if err := controllerutil.SetControllerReference(fn, job, r.Scheme()); err != nil {
+				return "", buildFailed, "", err
+			}
 		}
 		if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
 			return "", buildFailed, "", err
@@ -127,6 +147,48 @@ func (r *Reconciler) ensureBuild(ctx context.Context, fn *v1alpha1.Function, st 
 	return "", buildRunning, "building " + name, nil
 }
 
+// builtForAnother is the image that another Function of fn's codebase already has
+// from the same source, or "".
+func (r *Reconciler) builtForAnother(ctx context.Context, fn *v1alpha1.Function, key string) (string, error) {
+	var all v1alpha1.FunctionList
+	if err := r.List(ctx, &all, client.InNamespace(fn.Namespace)); err != nil {
+		return "", err
+	}
+	for _, o := range all.Items {
+		// A Function's status can be written by more people than its spec, so it
+		// counts only for an image where this codebase's builds go.
+		if b := o.Status.Build; o.Name != fn.Name && o.Spec.Source != nil && SourceKey(o.Spec.Source) == key &&
+			b != nil && b.Source == key && strings.HasPrefix(b.Image, r.Builder.repo(fn)+"@sha256:") {
+			return b.Image, nil
+		}
+	}
+	return "", nil
+}
+
+// ofCodebase are the Functions that wait for a build, by the codebase in its label.
+func (r *Reconciler) ofCodebase(ctx context.Context, job client.Object) []ctrl.Request {
+	name := job.GetLabels()[CodebaseLabel]
+	var all v1alpha1.FunctionList
+	if name == "" || r.List(ctx, &all, client.InNamespace(job.GetNamespace())) != nil {
+		return nil
+	}
+	var out []ctrl.Request
+	for _, f := range all.Items {
+		if f.Spec.Source != nil && f.Spec.Source.Codebase == name {
+			out = append(out, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(&f)})
+		}
+	}
+	return out
+}
+
+// buildName is what a build is named for: the codebase, or the only Function it is for.
+func buildName(fn *v1alpha1.Function) string {
+	if c := fn.Spec.Source.Codebase; c != "" {
+		return c
+	}
+	return fn.Name
+}
+
 // jobName is {function}-build-{key}, within the 63 characters a Job's pods
 // can label.
 func jobName(fn, key string) string {
@@ -137,9 +199,10 @@ func jobName(fn, key string) string {
 	return fn + "-build-" + key
 }
 
-// repo is the image repository for a function: {registry}/{namespace}-{name}.
+// repo is the image repository of a function's builds: {registry}/{namespace}-{name},
+// with the codebase's name for one that has it.
 func (b *Builder) repo(fn *v1alpha1.Function) string {
-	return strings.TrimSuffix(b.Registry, "/") + "/" + fn.Namespace + "-" + fn.Name
+	return strings.TrimSuffix(b.Registry, "/") + "/" + fn.Namespace + "-" + buildName(fn)
 }
 
 // job is the build: an init container fetches the source and writes the
@@ -214,7 +277,10 @@ func (b *Builder) job(fn *v1alpha1.Function, name, key string) *batchv1.Job {
 		creatorEnv = append(creatorEnv, corev1.EnvVar{Name: "DOCKER_CONFIG", Value: "/docker"})
 	}
 
-	labels := map[string]string{BuildLabel: fn.Name}
+	labels := map[string]string{BuildLabel: buildName(fn)}
+	if src.Codebase != "" {
+		labels[CodebaseLabel] = src.Codebase
+	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: fn.Namespace, Labels: labels},
 		Spec: batchv1.JobSpec{

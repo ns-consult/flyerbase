@@ -2,6 +2,7 @@ package functions
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -173,5 +174,89 @@ func TestBuildFromSource(t *testing.T) {
 	}
 	if cond := readyCondition(t, c, ns, "publisher"); cond.Status != metav1.ConditionTrue {
 		t.Fatalf("Ready after a failed build %+v", cond)
+	}
+}
+
+func TestOneBuildForACodebase(t *testing.T) {
+	c := setup(t, &Builder{
+		Registry: "kind-registry:5000/functions", BuilderImage: DefaultBuilderImage, FetchImage: DefaultFetchImage,
+		Digest: func(context.Context, client.Client, *batchv1.Job) (string, error) { return testDigest, nil },
+	})
+	ctx := context.Background()
+	const ns = "fb-codebase-dev"
+	namespace(t, c, ns, map[string]string{ProjectLabel: "codebase", EnvLabel: "dev"})
+	src := v1alpha1.FunctionSource{Git: "https://github.com/acme/shop", Revision: "3f2c1e0", Codebase: "shop",
+		Env: []v1alpha1.BuildEnv{{Name: "BP_NODE_PROJECT_PATH", Value: "functions"}}}
+	deploy := func(name string, src v1alpha1.FunctionSource) {
+		t.Helper()
+		if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Spec: v1alpha1.FunctionSpec{
+			Source: &src, Command: []string{"/cnb/lifecycle/launcher"}, Args: []string{"node", "run.js", name}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	builds := func() []batchv1.Job {
+		t.Helper()
+		var jobs batchv1.JobList
+		if err := c.List(ctx, &jobs, client.InNamespace(ns)); err != nil {
+			t.Fatal(err)
+		}
+		return jobs.Items
+	}
+	names := []string{"place-order", "send-mail", "clean-up"}
+	for _, n := range names {
+		deploy(n, src)
+	}
+	job := jobName("shop", SourceKey(&src))
+	for _, n := range names {
+		eventually(t, n+" waits for the build", func() bool {
+			cond := condition(t, c, ns, n, "Built")
+			return cond != nil && cond.Reason == "Building" && strings.Contains(cond.Message, job)
+		})
+	}
+	all := builds()
+	if len(all) != 1 || all[0].Name != job {
+		t.Fatalf("%d builds for one codebase: %+v", len(all), all)
+	}
+	// It goes on when the function that started it is deleted.
+	if len(all[0].OwnerReferences) != 0 || all[0].Labels[BuildLabel] != "shop" {
+		t.Errorf("owner %v, labels %v", all[0].OwnerReferences, all[0].Labels)
+	}
+	finishJob(t, c, ns, job, true)
+	want := "kind-registry:5000/functions/" + ns + "-shop@" + testDigest
+	for _, n := range names {
+		eventually(t, n+" runs the image", func() bool { return ksvcImage(t, c, ns, n) == want })
+		eventually(t, n+" knows its build", func() bool {
+			cond := condition(t, c, ns, n, "Built")
+			return cond != nil && cond.Status == metav1.ConditionTrue
+		})
+	}
+	ksvc := &unstructured.Unstructured{}
+	ksvc.SetGroupVersionKind(KnativeService)
+	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: "send-mail"}, ksvc); err != nil {
+		t.Fatal(err)
+	}
+	cs, _, _ := unstructured.NestedSlice(ksvc.Object, "spec", "template", "spec", "containers")
+	if got := fmt.Sprint(cs[0].(map[string]any)["command"], cs[0].(map[string]any)["args"]); got != "[/cnb/lifecycle/launcher] [node run.js send-mail]" {
+		t.Errorf("command and args %s", got)
+	}
+
+	// One that joins when the Job is long gone takes the image that is there.
+	if err := c.Delete(ctx, &all[0], client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the Job is gone", func() bool { return len(builds()) == 0 })
+	deploy("late", src)
+	eventually(t, "late runs the image", func() bool { return ksvcImage(t, c, ns, "late") == want })
+
+	// Another commit is another build, and so is a function outside the codebase.
+	next, own := src, src
+	next.Revision, own.Codebase = "aaaaaaa", ""
+	deploy("next", next)
+	deploy("own", own)
+	eventually(t, "two more builds", func() bool { return len(builds()) == 2 })
+	for _, j := range builds() {
+		if j.Name != jobName("shop", SourceKey(&next)) && j.Name != jobName("own", SourceKey(&own)) {
+			t.Errorf("the build %s", j.Name)
+		}
 	}
 }

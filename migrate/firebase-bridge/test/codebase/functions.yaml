@@ -173,6 +173,32 @@ spec:
 apiVersion: "flyerbase.dev/v1alpha1"
 kind: "Function"
 metadata:
+  name: "resize-photo"
+  annotations:
+    flyerbase.dev/export: "resizePhoto"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-function-main.js","/app","resizePhoto"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+  scaling:
+    maxScale: 7
+  trigger:
+    task: {}
+  delivery:
+    maxDeliver: 4
+    backoff: ["10s","20s","40s"]
+    maxInFlight: 6
+    rateLimit: "5/s"
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
   name: "thumbnail"
   annotations:
     flyerbase.dev/export: "thumbnail"

@@ -124,7 +124,7 @@ kubectl apply -f "$ROOT/hack/e2e/source-server.yaml" >/dev/null
 kubectl -n $NS rollout status deploy/source --timeout=5m
 kubectl apply -f "$ROOT/hack/e2e/function.yaml" >/dev/null
 START=$(date +%s)
-for fn in echo publisher; do
+for fn in echo publisher publisher-again; do
   for _ in $(seq 1 240); do
     ready=$(kubectl -n $NS get function $fn -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
     built=$(kubectl -n $NS get function $fn -o jsonpath='{.status.conditions[?(@.type=="Built")].reason}')
@@ -149,7 +149,10 @@ for fn in echo publisher; do
     fail "function $fn not ready"
   fi
 done
-echo "both built and ready in $(( $(date +%s) - START ))s"
+BUILDS=$(kubectl -n $NS get jobs -l flyerbase.dev/build-codebase=triage -o name | wc -l)
+IMAGES=$(kubectl -n $NS get function publisher publisher-again -o jsonpath='{range .items[*]}{.status.image}{"\n"}{end}' | sort -u)
+[ "$BUILDS" -eq 1 ] && [ "$(wc -l <<<"$IMAGES")" -eq 1 ] || fail "$BUILDS builds for one codebase, with the images $IMAGES"
+echo "all built and ready in $(( $(date +%s) - START ))s"
 kubectl -n $NS get jobs -l flyerbase.dev/build-of \
   -o custom-columns=JOB:.metadata.name,START:.status.startTime,DONE:.status.completionTime
 kubectl -n $NS get function -o custom-columns=NAME:.metadata.name,IMAGE:.status.image
