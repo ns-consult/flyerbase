@@ -1088,13 +1088,13 @@ func (t *translator) value(vi ValueInfo) *val {
 		typ = tDatetime()
 	case "duration":
 		typ = tDuration()
-	case "pickIn":
+	case "pickIn", "pickWithin":
 		typ = tBool()
 	}
 	v := expr("context.values."+d.Name, typ, []string{"context has values", "context.values has " + d.Name})
 	v.computed, v.calc = d.Calc == nil, d.Calc
 	switch d.Kind {
-	case "pick", "pickKind", "pickNum", "pickIn", "enc":
+	case "pick", "pickKind", "pickNum", "pickIn", "pickWithin", "enc":
 		v.computed = false
 	}
 	if d.Kind == "trim" {

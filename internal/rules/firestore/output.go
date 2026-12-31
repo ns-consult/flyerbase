@@ -227,8 +227,8 @@ type TypeInfo struct {
 // matches the whole of Pat; kinds "calc", "date" and "duration" are the number,
 // time and duration that Calc works out. Kind "pick" is the encoding of
 // Parts[0][Key], or of Default when the key is absent; "pickKind" is its type
-// name; "pickNum" is that value as a number; "pickIn" is whether it is in List
-// (a list, or a key of a map);
+// name; "pickNum" is that value as a number; "pickIn" is whether it is in List;
+// "pickWithin" is whether it is in List (a list, or a key of a map);
 // "enc" is the encoding of Parts[0]; kind "equal" is whether the two Sides
 // are equal in Firestore, whatever they are, and kind "kind" is whether the one
 // in Sides is a "list", a "map" or "other"; kinds "text", "flag" and "number"
@@ -259,7 +259,7 @@ func (v *ValueInfo) cedarType() string {
 	switch v.Kind {
 	case "calc", "number", "pickNum":
 		return numberType
-	case "match", "equal", "flag", "pickIn", "within", "hasAny", "hasAll", "hasOnly":
+	case "match", "equal", "flag", "pickIn", "pickWithin", "within", "hasAny", "hasAll", "hasOnly":
 		return "Bool"
 	case "trimSize", "size", "listSize", "distinct":
 		return "Long"
