@@ -176,7 +176,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   on a NATS cluster with "no responders". It is read again now.
 - After an upgrade, documents are written to the projection while missing indexes are built.
   Before, they waited for the builds, and a start beside a long reader such as `pg_dump`
-  held up everyone's reads.
+  held up everyone's reads. An index whose build was cut off by a restart is always built
+  again. Before, a service that started in the same moment could take it for finished.
 - A new `auth.config` in the chart's values restarts the Auth API. Before, it kept the old
   one until something else restarted it, so whoever was taken out of it kept their access.
 - With more than one replica that materializes, as in the chart, a composite or

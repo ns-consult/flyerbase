@@ -374,28 +374,47 @@ func (s *Store) EnsureIndexes(ctx context.Context, gen int, ixs []query.Index, c
 
 // EnsureLayout is EnsureIndexes without the composite indexes.
 func (s *Store) EnsureLayout(ctx context.Context, gen int) error {
-	stmts, err := s.layout(ctx, Table(gen), true)
+	t := Table(gen)
+	stmts, err := s.layout(ctx, t, true)
 	if err != nil {
 		return err
 	}
 	// A build that was interrupted leaves an index that no query uses and every write
-	// pays for, and IF NOT EXISTS takes it for the real one.
-	rows, err := s.Pool.Query(ctx, `
-		SELECT c.oid::regclass::text FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-		WHERE i.indrelid = to_regclass($1) AND NOT i.indisvalid AND c.relname = ANY($2)
-		AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = c.oid)`,
-		Table(gen), layoutIndexes(Table(gen)))
-	if err != nil {
-		return err
+	// pays for, and IF NOT EXISTS takes it for the real one. One that is under way can
+	// still end like that, also after its service is gone, so the end is looked at again.
+	for {
+		_, left, err := s.unfinishedLayout(ctx, t)
+		if err != nil {
+			return err
+		}
+		drop := make([]string, len(left))
+		for i, name := range left {
+			drop[i] = "DROP INDEX CONCURRENTLY IF EXISTS " + name
+		}
+		if err := s.execAll(ctx, append(drop, stmts...)); err != nil {
+			return err
+		}
+		if n, _, err := s.unfinishedLayout(ctx, t); err != nil || n == 0 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	broken, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	for i, name := range broken {
-		broken[i] = "DROP INDEX CONCURRENTLY IF EXISTS " + name
-	}
-	return s.execAll(ctx, append(broken, stmts...))
+}
+
+// unfinishedLayout counts the layout's indexes on t that no query can use yet, and names
+// those that nobody is building.
+func (s *Store) unfinishedLayout(ctx context.Context, t string) (n int, left []string, err error) {
+	err = s.Pool.QueryRow(ctx, `
+		SELECT count(*), coalesce(array_agg(c.oid::regclass::text) FILTER (WHERE
+			NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = c.oid)), '{}')
+		FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+		WHERE i.indrelid = to_regclass($1) AND NOT i.indisvalid AND c.relname = ANY($2)`,
+		t, layoutIndexes(t)).Scan(&n, &left)
+	return n, left, err
 }
 
 // layoutIndexes names the indexes that layout makes.
