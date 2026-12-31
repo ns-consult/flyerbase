@@ -147,6 +147,18 @@ jobs:
         run: echo "KUBEBUILDER_ASSETS=$(make -s envtest)" >> "$GITHUB_ENV"
       - name: Wait for SeaweedFS
         run: for _ in $(seq 60); do curl -s -o /dev/null localhost:18333 && exit 0; sleep 1; done; docker logs seaweedfs; exit 1
+      # The engine that the warehouse test reads the archive with. Its S3 extension comes
+      # from DuckDB's own server.
+      - name: DuckDB
+        if: matrix.part == 'the others'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/duckdb"
+          "$RUNNER_TEMP/duckdb/bin/pip" install -r hack/requirements-duckdb.txt
+          for _ in 1 2 3 4 5; do
+            "$RUNNER_TEMP/duckdb/bin/python" -c 'import duckdb; duckdb.execute("INSTALL httpfs")' && break
+            sleep 10
+          done
+          echo "FLYERBASE_TEST_DUCKDB=$RUNNER_TEMP/duckdb/bin/python" >> "$GITHUB_ENV"
       # Fault tests run fixed seeds (internal/faults.EachSeed), so a change
       # elsewhere does not fail on a new interleaving. A change to the data
       # path also gets random ones; the nightly fault run gets many.

@@ -40,6 +40,9 @@ versioning for either, add a lifecycle rule that deletes noncurrent
 versions within 7 days, or old versions keep the erased bytes past the
 window.
 
+A [data warehouse](warehouse.md#erased-documents) that loads from the archive has copies of
+its own. The load script deletes an erased document's changes there at its next run.
+
 Then the worker deletes the documents from every
 [copy of an earlier time](projections.md#a-copy-of-an-earlier-time), since copies don't follow
 the log. While one is being built, which can have read a document before it was erased, the

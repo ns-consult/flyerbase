@@ -62,6 +62,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   does in the Data API ([docs/data-api.md](docs/data-api.md#nearest-vectors)). The bridge
   copies vectors as vectors. It wrote them as a map that no SDK reads as one: a
   document that was mirrored so is right after its next write in Firestore.
+- A data warehouse can be kept current with the changes of chosen collections: a tested script
+  loads them from the archive into DuckDB, with the values before and after, their types and
+  who made the change ([docs/warehouse.md](docs/warehouse.md)).
 - Runbooks for raising NATS, Postgres, Knative, the gateway, Keycloak and cert-manager, and
   for changing passwords and keys, with what clients see meanwhile. NATS, Postgres and the
   database password are changed under load in the upgrade test

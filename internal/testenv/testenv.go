@@ -163,6 +163,12 @@ func S3(t testing.TB) (endpoint, key, secret string) {
 	return endpoint, key, secret
 }
 
+// DuckDB is a Python that has the duckdb package: FLYERBASE_TEST_DUCKDB.
+func DuckDB(t testing.TB) string {
+	t.Helper()
+	return service(t, "FLYERBASE_TEST_DUCKDB")
+}
+
 // S3Bucket returns the bucket that a test uses. FLYERBASE_TEST_S3_BUCKET names
 // one that exists, for a cloud's store where the key may not make buckets;
 // ensure makes one with the test's own name otherwise. Other tests, and other
