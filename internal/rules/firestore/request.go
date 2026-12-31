@@ -1047,7 +1047,7 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 			}
 			return re.MatchString(s), true
 		}
-	case "pick", "pickKind", "pickIn", "pickWithin", "enc":
+	case "pick", "pickKind", "pickIn", "pickWithin", "pickMatch", "enc":
 		return vi.computePick(params, op, looks)
 	case "size":
 		if len(vi.Parts) != 1 {
