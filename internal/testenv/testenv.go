@@ -5,12 +5,16 @@ package testenv
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"fmt"
+	"io/fs"
 	"math/big"
 	"net"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -57,7 +61,9 @@ func NATS(t testing.TB) (*nats.Conn, jetstream.JetStream) {
 // one that no system gives to somebody who asks for any free one (":0", or
 // the near end of a connection): with such a port, another test that runs at
 // the same time could get it before the program does, and then see the calls
-// that are meant for the program.
+// that are meant for the program. The packages of a test run are programs of
+// their own beside each other, so the port is also marked as taken, until this
+// test ends, for whoever else asks here.
 func FreeAddr(t testing.TB) string {
 	t.Helper()
 	const first, count = 10000, 6000
@@ -67,16 +73,48 @@ func FreeAddr(t testing.TB) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.FormatInt(first+n.Int64(), 10)))
+		port := strconv.FormatInt(first+n.Int64(), 10)
+		free, ok := mark(port)
+		if !ok {
+			last = fmt.Errorf("port %s is another test's", port)
+			continue
+		}
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
 		if err != nil {
+			free()
 			last = err
 			continue
 		}
+		t.Cleanup(free)
 		_ = l.Close()
 		return l.Addr().String()
 	}
 	t.Fatalf("no free port on this machine: %v", last)
 	return ""
+}
+
+// mark says to all tests on this machine that a port is taken, with a file of
+// its name, until free is called. A mark that is older than any test run was
+// left by a test that was killed. Where no file can be written there are no
+// marks, and the port is only tried.
+func mark(port string) (free func(), ok bool) {
+	dir := filepath.Join(os.TempDir(), "flyerbase-test-ports")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return func() {}, true
+	}
+	name := filepath.Join(dir, port)
+	if old, err := os.Stat(name); err == nil && time.Since(old.ModTime()) > time.Hour {
+		_ = os.Remove(name)
+	}
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // the name is a number
+	if errors.Is(err, fs.ErrExist) {
+		return nil, false
+	}
+	if err != nil {
+		return func() {}, true
+	}
+	_ = f.Close()
+	return func() { _ = os.Remove(name) }, true
 }
 
 // service is where a test finds the service that an environment variable

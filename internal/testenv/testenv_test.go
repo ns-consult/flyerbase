@@ -3,11 +3,14 @@ package testenv
 import (
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ended is a test that notes how it ended instead of ending.
@@ -85,5 +88,40 @@ func TestFreeAddr(t *testing.T) {
 		}
 		// Taken now, so it isn't given again.
 		defer func() { _ = l.Close() }()
+	}
+}
+
+// Two tests that ask at the same time, each in a program of its own, don't get
+// the same port before either listens there. When a test ends, its port is free.
+func TestFreeAddrIsMarked(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	var port string
+	t.Run("one", func(t *testing.T) {
+		_, port, _ = net.SplitHostPort(FreeAddr(t))
+		if _, ok := mark(port); ok {
+			t.Errorf("port %s is given to two tests", port)
+		}
+	})
+	free, ok := mark(port)
+	if !ok {
+		t.Fatalf("port %s is still taken after its test", port)
+	}
+	// Left by a test that was killed.
+	name := filepath.Join(os.TempDir(), "flyerbase-test-ports", port)
+	long := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(name, long, long); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := mark(port); !ok {
+		t.Errorf("port %s is taken for good", port)
+	}
+	free()
+	// Nowhere to write a mark.
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "file"))
+	if err := os.WriteFile(os.TempDir(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if FreeAddr(t) == "" {
+		t.Error("no address without marks")
 	}
 }
