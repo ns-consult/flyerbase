@@ -1,6 +1,7 @@
 package environments
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,26 @@ type account struct {
 	PublicKey string `json:"publicKey"`
 	// EventLog is what the env may store; the server counts every replica.
 	EventLog int64 `json:"eventLog"`
+	// Previous is the public key before this one. The server takes it too until
+	// PreviousUntil, in Unix seconds, so that services which run with it aren't cut
+	// off before they have the new one.
+	Previous      string `json:"previous,omitempty"`
+	PreviousUntil int64  `json:"previousUntil,omitempty"`
+}
+
+// keyOverlap is for how long an environment's previous key is taken beside a new one.
+const keyOverlap = time.Hour
+
+// follow gives acc what is to be kept of the account before it.
+func (acc account) follow(old account, now time.Time, overlap time.Duration) account {
+	acc.Previous, acc.PreviousUntil = old.Previous, old.PreviousUntil
+	if old.PublicKey != "" && old.PublicKey != acc.PublicKey {
+		acc.Previous, acc.PreviousUntil = old.PublicKey, now.Add(overlap).Unix()
+	}
+	if acc.Previous == acc.PublicKey || acc.PreviousUntil <= now.Unix() {
+		acc.Previous, acc.PreviousUntil = "", 0
+	}
+	return acc
 }
 
 var errNoCapacity = errors.New("not enough storage left in NATS")
@@ -66,8 +87,12 @@ func renderAccounts(sysKey string, accounts map[string]account, replicas int64) 
 	fmt.Fprintf(&b, "  %s { users: [{ nkey: %s }] }\n", systemAccount, sysKey)
 	for _, name := range slices.Sorted(maps.Keys(accounts)) {
 		a := accounts[name]
-		fmt.Fprintf(&b, "  %q { jetstream { max_mem: %d, max_file: %d }, users: [{ nkey: %s }] }\n",
-			name, memoryPerReplica*replicas, a.EventLog*replicas, a.PublicKey)
+		users := fmt.Sprintf("{ nkey: %s }", a.PublicKey)
+		if a.Previous != "" {
+			users += fmt.Sprintf(", { nkey: %s }", a.Previous)
+		}
+		fmt.Fprintf(&b, "  %q { jetstream { max_mem: %d, max_file: %d }, users: [%s] }\n",
+			name, memoryPerReplica*replicas, a.EventLog*replicas, users)
 	}
 	b.WriteString("}\n")
 	return b.String()
@@ -89,6 +114,9 @@ type Accounts struct {
 	Capacity int64
 	// Servers is how many NATS servers share the streams.
 	Servers int64
+	// Overlap is for how long an env's previous key works beside a new one. 0
+	// means an hour.
+	Overlap time.Duration
 }
 
 // Init makes the system account and the accounts file, which NATS waits for.
@@ -96,9 +124,16 @@ func (a *Accounts) Init(ctx context.Context) error {
 	return a.update(ctx, func(map[string]account) error { return nil })
 }
 
-// Set adds or changes one env's account.
-func (a *Accounts) Set(ctx context.Context, name string, acc account) error {
-	return a.update(ctx, func(m map[string]account) error {
+// Set adds or changes one env's account. If a previous key still works, it returns how
+// long that will be so. Call it again then, to take the key out.
+func (a *Accounts) Set(ctx context.Context, name string, acc account) (time.Duration, error) {
+	var left time.Duration
+	err := a.update(ctx, func(m map[string]account) error {
+		now := time.Now()
+		acc = acc.follow(m[name], now, cmp.Or(a.Overlap, keyOverlap))
+		if left = 0; acc.Previous != "" {
+			left = max(time.Second, time.Unix(acc.PreviousUntil, 0).Sub(now))
+		}
 		if m[name] == acc {
 			return nil
 		}
@@ -112,6 +147,7 @@ func (a *Accounts) Set(ctx context.Context, name string, acc account) error {
 		}
 		return nil
 	})
+	return left, err
 }
 
 // Delete deletes the account's streams, then takes the account out of the

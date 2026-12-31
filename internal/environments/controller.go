@@ -33,7 +33,7 @@ const finalizer = "flyerbase.dev/environment"
 
 // NATSAccounts is what the controller needs from NATS. Accounts implements it.
 type NATSAccounts interface {
-	Set(ctx context.Context, name string, acc account) error
+	Set(ctx context.Context, name string, acc account) (time.Duration, error)
 	Delete(ctx context.Context, name string) error
 	Check(ctx context.Context, seed string) error
 }
@@ -112,7 +112,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 	before := env.Status.DeepCopy()
 	env.Status.ObservedGeneration = env.Generation
-	err := r.reconcile(ctx, &env)
+	var again time.Duration
+	err := r.reconcile(ctx, &env, &again)
 	cond := metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Ready",
 		Message: "the namespace, NATS account, network policies and quota are in place", ObservedGeneration: env.Generation}
 	var nr notReady
@@ -131,7 +132,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if errors.As(err, &nr) {
 		return ctrl.Result{RequeueAfter: r.Retry}, nil
 	}
-	return ctrl.Result{}, err
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: again}, nil
 }
 
 // notReady is a state that waits for something outside the controller.
@@ -139,7 +143,9 @@ type notReady struct{ reason, msg string }
 
 func (e notReady) Error() string { return e.reason + ": " + e.msg }
 
-func (r *Reconciler) reconcile(ctx context.Context, env *v1alpha1.Environment) error {
+// reconcile makes the environment. It sets again to when it has to be called again though
+// nothing changes, if it has to.
+func (r *Reconciler) reconcile(ctx context.Context, env *v1alpha1.Environment, again *time.Duration) error {
 	var project v1alpha1.Project
 	if err := r.Get(ctx, client.ObjectKey{Name: env.Spec.Project}, &project); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -187,7 +193,7 @@ func (r *Reconciler) reconcile(ctx context.Context, env *v1alpha1.Environment) e
 	if err != nil {
 		return err
 	}
-	if err := r.NATS.Set(ctx, name, account{PublicKey: k.public, EventLog: limits.EventLog.Value()}); err != nil {
+	if *again, err = r.NATS.Set(ctx, name, account{PublicKey: k.public, EventLog: limits.EventLog.Value()}); err != nil {
 		if errors.Is(err, errNoCapacity) {
 			return notReady{"NoCapacity", err.Error()}
 		}

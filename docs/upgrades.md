@@ -24,9 +24,9 @@ there afterwards.
 
 | What | Took | Writes: no answer | Reads and queries: no answer |
 | --- | --- | --- | --- |
-| NATS 2.14 to 2.15 | 92 s | 2.1 s | 0.1 s |
-| Postgres 18 to 19 | 49 s | 0.1 s | 49 s |
-| A new database password | @@P1@@ | @@P2@@ | @@P3@@ |
+| NATS 2.14 to 2.15 | 105 s | 2.2 s | 0.1 s |
+| Postgres 18 to 19 | 50 s | 0.1 s | 50 s |
+| A new database password | 14 s | 0.2 s | 0.3 s |
 
 "No answer" is the longest time in which none of its requests worked. A client
 that sends a write again should give it [an idempotency key](data-api.md), since the first
@@ -202,7 +202,7 @@ kubectl -n fb-shop-prod rollout restart deploy
 
 Connections that are open stay open, so the old pods go on until the new ones are ready.
 
-@@PASSWORD@@
+In the upgrade test no request failed.
 
 For a database of your own (`postgres.existingSecret`), make a second role that may do what
 the first one may, put it in the Secret, restart, and drop the first one. The tables have to
