@@ -118,6 +118,52 @@ describe("backfill against the emulator", { skip: pg ? false : "set FLYERBASE_TE
     assert.equal(cur.counts.applied + cur.counts.duplicate + cur.counts.conflict, n);
   });
 
+  test("a document that is refused doesn't hold back those of its transaction", async () => {
+    const src = new FakeSource();
+    const name = (i: number) => `items/r${String(i).padStart(2, "0")}`;
+    for (let i = 0; i < 12; i++) src.put(name(i), { name: `n${i}`, n: i }, i);
+    // Longer than a document may be.
+    src.put(name(5), { name: "x".repeat((1 << 20) + 1) }, 5);
+    await assert.rejects(backfill({ source: src, mirror: new Mirror({ db }), name: "refused", collections: ["items"], subcollections: false, perTransaction: 4, concurrency: 1 }), /size/);
+    // The ones before it are there, and a run after it is gone copies the rest.
+    await settle(name(4), { n: 4, name: "n4" });
+    src.put(name(5), { name: "short", n: 5 }, 5);
+    const { counts } = await backfill({ source: src, mirror: new Mirror({ db }), name: "refused", collections: ["items"], subcollections: false, perTransaction: 4, concurrency: 1 });
+    assert.deepEqual(counts, { applied: 7, duplicate: 5, conflict: 0, echo: 0 });
+  });
+
+  test("goes on one by one where transactions of several documents don't work", async () => {
+    const src = new FakeSource();
+    for (let i = 0; i < 40; i++) src.put(`items/s${String(i).padStart(2, "0")}`, { name: `n${i}`, n: i }, i);
+    const mirror = new Mirror({ db });
+    let tried = 0;
+    // As on a database with several shards, whose documents don't share a transaction.
+    const applyAll = mirror.applyAll.bind(mirror);
+    mirror.applyAll = async (changes) => {
+      if (changes.length === 1) return applyAll(changes);
+      tried++;
+      throw new Error("documents of two shards");
+    };
+    const { counts } = await backfill({ source: src, mirror, name: "shards", collections: ["items"], subcollections: false, perTransaction: 5, concurrency: 1 });
+    assert.deepEqual([counts.applied, tried], [40, 3]);
+  });
+
+  test("copies several documents in one transaction, and fewer that are large", async () => {
+    const src = new FakeSource();
+    for (let i = 0; i < 9; i++) src.put(`items/t${i}`, { name: i < 4 ? "x".repeat(600_000) : `n${i}` }, i);
+    const mirror = new Mirror({ db });
+    const sizes: number[] = [];
+    const applyAll = mirror.applyAll.bind(mirror);
+    mirror.applyAll = (changes) => {
+      sizes.push(changes.length);
+      return applyAll(changes);
+    };
+    const { counts } = await backfill({ source: src, mirror, name: "sizes", collections: ["items"], subcollections: false, perTransaction: 4, concurrency: 1 });
+    assert.equal(counts.applied, 9);
+    assert.deepEqual(sizes, [2, 2, 4, 1]);
+    for (const perTransaction of [0, 250, NaN]) await assert.rejects(backfill({ source: src, mirror, name: "x", perTransaction }), /1 to 249/);
+  });
+
   test("ratePerSecond spaces applies out", async () => {
     const src = new FakeSource();
     for (let i = 0; i < 5; i++) src.put(`items/rl${i}`, { name: "x" }, i);

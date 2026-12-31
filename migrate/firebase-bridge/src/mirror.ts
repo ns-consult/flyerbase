@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { Bytes, DocumentReference, FlyerbaseError, GeoPoint, Timestamp, Transaction, transactionLimits, type Data, type DocumentSnapshot, type Flyerbase } from "@flyerbase/web";
 import { RefPath } from "./firestore.js";
+import { pool } from "./pool.js";
 import { eventCollection, originCollection, sourceKey, type OriginOptions, type OriginRecord, type SourceEvent } from "./origin-records.js";
 
 /** One change read from the source side, such as a Firestore trigger. */
@@ -406,17 +407,18 @@ export class Mirror {
         const h = held(doc, lsnap.data() as LedgerEntry | undefined, lsnap.version);
         return { h, d: decide(h, live[k].time, live[k].hash) };
       };
-      for (const { change } of live) {
-        const lref = this.db.doc(ledgerPath(change.path));
+      // Several at once: the longer the reads take, the more often somebody
+      // else's commit comes between.
+      await pool([...live.keys()], 8, async (k) => {
+        if (moved) return;
+        const { path } = live[k].change;
+        const lref = this.db.doc(ledgerPath(path));
         const lsnap = await tx.get(lref);
-        const doc = await tx.get(this.db.doc(change.path), { minVersion: lsnap.version });
+        const doc = await tx.get(this.db.doc(path), { minVersion: lsnap.version });
         const again = await lref.get({ minVersion: doc.version, source: "server" });
-        if (again.version !== lsnap.version) {
-          moved = true;
-          break;
-        }
-        pairs.push({ doc, lsnap });
-      }
+        if (again.version !== lsnap.version) moved = true;
+        pairs[k] = { doc, lsnap };
+      });
       if (!moved && this.origins) {
         const { source } = this.origins;
         // Whatever becomes of the change, its trigger has told who made it.

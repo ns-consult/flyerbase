@@ -5,7 +5,7 @@
 import type { Data } from "@flyerbase/web";
 import { toFlyerbase, timestampString, type TimestampLike } from "./firestore.js";
 import { gather, pool } from "./pool.js";
-import type { Mirror, MirrorOutcome } from "./mirror.js";
+import { canonicalJSON, maxGroupMembers, type Change, type Mirror, type MirrorOutcome, type Result } from "./mirror.js";
 
 /** One source document. */
 export interface SourceDoc {
@@ -51,9 +51,15 @@ export interface BackfillOptions {
   subcollections?: boolean;
   /** Documents per page. Default 300. */
   pageSize?: number;
-  /** Applies in flight. Default 8. */
+  /** Transactions in flight. Default 8. */
   concurrency?: number;
-  /** At most this many applies a second; 0 for no limit. Default 0. */
+  /**
+   * Documents that are copied in one Flyerbase transaction, 1 to 249. Default
+   * 20, and fewer if they are large. When one can't be committed, its documents
+   * are copied one by one.
+   */
+  perTransaction?: number;
+  /** At most this many documents a second; 0 for no limit. Default 0. */
   ratePerSecond?: number;
   /** Called after each page. */
   onProgress?: (c: Cursor & { page: number }) => void;
@@ -93,6 +99,27 @@ export async function childCollections(src: Source, coll: string, concurrency: n
   return gather(await src.ids(coll), concurrency, (id) => src.collections(`${coll}/${id}`));
 }
 
+/** A transaction takes no further document once it holds this much, in characters of JSON. */
+const enough = 1 << 20;
+
+/** changes in parts of at most n, and smaller ones where the documents are large. */
+function parts(changes: Change[], n: number): Change[][] {
+  const out: Change[][] = [];
+  let size = 0;
+  for (const c of changes) {
+    const last = out.at(-1);
+    if (!last || last.length >= n || size >= enough) {
+      out.push([c]);
+      size = 0;
+    } else last.push(c);
+    size += canonicalJSON(c.data).length;
+  }
+  return out;
+}
+
+/** After this many transactions in a row that only worked one by one, all go so. */
+const giveUp = 3;
+
 /**
  * backfill copies every document of the chosen collections, depth first,
  * resuming from its cursor. Each page is applied, then the cursor is saved,
@@ -105,11 +132,31 @@ export async function backfill(opts: BackfillOptions): Promise<Cursor> {
   const pageSize = opts.pageSize ?? 300;
   const concurrency = Math.max(1, opts.concurrency ?? 8);
   const sub = opts.subcollections ?? true;
+  const perTransaction = opts.perTransaction ?? 20;
+  if (!(perTransaction >= 1 && perTransaction <= maxGroupMembers)) throw new Error(`perTransaction must be 1 to ${maxGroupMembers}`);
   const limiter = new Limiter(opts.ratePerSecond ?? 0);
   const snap = await cref.get();
   const cur: Cursor = (snap.data() as unknown as Cursor | undefined) ?? { done: [], counts: zero() };
   cur.counts = { ...zero(), ...cur.counts };
   let pages = 0;
+  let refused = 0; // transactions in a row that only worked one by one
+  const copy = async (part: Change[]): Promise<Result[]> => {
+    if (part.length === 1) return [await opts.mirror.apply(part[0])];
+    if (refused < giveUp) {
+      try {
+        const res = await opts.mirror.applyAll(part);
+        refused = 0;
+        return res;
+      } catch {
+        // One document that is refused, or that others keep writing, would hold
+        // the rest back. If it is something else, the first one alone tells.
+      }
+    }
+    const res: Result[] = [];
+    for (const c of part) res.push(await opts.mirror.apply(c));
+    refused++;
+    return res;
+  };
   const save = () => cref.set(cur as unknown as Data);
 
   const roots = opts.collections ?? (await opts.source.collections()).filter((c) => !isBridgeCollection(c));
@@ -126,16 +173,16 @@ export async function backfill(opts: BackfillOptions): Promise<Cursor> {
       for (;;) {
         const docs = await opts.source.page(coll, after, pageSize);
         if (docs.length === 0) break;
-        await pool(docs, concurrency, async (d) => {
-          await limiter.wait();
-          const { outcome } = await opts.mirror.apply({
-            path: d.path,
-            data: toFlyerbase(d.data) as Data,
-            time: typeof d.updateTime === "string" ? d.updateTime : timestampString(d.updateTime),
-            origin: backfillOrigin,
-            kind: "backfill",
-          });
-          cur.counts[outcome]++;
+        const changes = docs.map((d): Change => ({
+          path: d.path,
+          data: toFlyerbase(d.data) as Data,
+          time: typeof d.updateTime === "string" ? d.updateTime : timestampString(d.updateTime),
+          origin: backfillOrigin,
+          kind: "backfill",
+        }));
+        await pool(parts(changes, perTransaction), concurrency, async (part) => {
+          for (const _ of part) await limiter.wait();
+          for (const { outcome } of await copy(part)) cur.counts[outcome]++;
         });
         after = docs[docs.length - 1].path.slice(coll.length + 1);
         cur.collection = coll;

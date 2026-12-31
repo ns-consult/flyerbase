@@ -9,7 +9,7 @@
 //   BACKFILL_NAME        names the run and its cursor (default default)
 //   BACKFILL_COLLECTIONS comma separated; default every root collection
 //   BACKFILL_SUBCOLLECTIONS  "false" to skip subcollections
-//   BACKFILL_PAGE_SIZE, BACKFILL_CONCURRENCY, BACKFILL_RATE
+//   BACKFILL_PAGE_SIZE, BACKFILL_CONCURRENCY, BACKFILL_PER_TRANSACTION, BACKFILL_RATE
 //
 // It reads Firestore and signs in to Flyerbase with the pod's workload
 // identity (the GKE metadata server), and exits non-zero on failure so the
@@ -44,6 +44,7 @@ async function main() {
     subcollections: process.env.BACKFILL_SUBCOLLECTIONS !== "false",
     pageSize: Number(env("BACKFILL_PAGE_SIZE", "300")),
     concurrency: Number(env("BACKFILL_CONCURRENCY", "8")),
+    perTransaction: Number(env("BACKFILL_PER_TRANSACTION", "20")),
     ratePerSecond: Number(env("BACKFILL_RATE", "0")),
     onProgress: (p) => console.log(JSON.stringify({ msg: "backfill page", collection: p.collection, lastId: p.lastId, page: p.page, counts: p.counts })),
   });
