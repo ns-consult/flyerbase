@@ -40,6 +40,13 @@ restore](../../docs/operations.md#the-identity-providers-database-lost).
 ## Realm changes
 
 `demo-dev-realm.json` is imported on Keycloak's first start only; Keycloak skips
-realms that already exist, so settings added here later, such as the brute force
-detection, aren't in a realm from before. Change a running realm in the admin console
-(`https://id.flyer-base.com/admin/`), or delete the realm and restart to re-import.
+realms that already exist. To bring a change of the file to the running realm, apply it.
+Look at the dry run first:
+
+```sh
+export GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=...   # of the secret keycloak-google
+flyerbase realm apply deploy/identity/demo-dev-realm.json -keycloak https://id.flyer-base.com \
+  -admin admin -admin-password-file password -dry-run
+```
+
+[What it takes and what it leaves alone](../../docs/auth-api.md#a-realm-as-code).

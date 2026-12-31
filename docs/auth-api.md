@@ -221,6 +221,45 @@ In the realm:
 `TestKeycloakBrokeredProviders` in `internal/auth` sets a realm up like this and signs in through
 a SAML and an OIDC provider.
 
+### A realm as code
+
+`flyerbase realm apply` makes a Keycloak realm have what a file says, so its settings can
+live in Git and go through review. Keycloak's own import skips a realm that is there
+already; this changes it. Nothing restarts, and nobody is signed out.
+
+```sh
+export GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=...
+flyerbase realm apply realm.json -keycloak https://keycloak.example \
+  -admin admin -admin-password-file password -dry-run
+# would be updated client flyerbase-web: redirectUris
+# client old-app is not in the file, and stays
+# would be updated realm: failureFactor
+```
+
+- **The file** has the form that Keycloak imports and exports, like
+  [`demo-dev-realm.json`](../deploy/identity/demo-dev-realm.json). It can have the realm's
+  settings, `clients` with their mappers and scopes, `clientScopes`, `clientScopeMappings`,
+  `roles.realm`, `identityProviders` and their mappers, the user profile, and the roles of
+  clients' service accounts in `users`. Anything else, such as people, groups and sign-in
+  flows, is an error, and so is a setting that Keycloak doesn't take.
+- **`${NAME}`** stands for the environment variable `NAME`, so that no secret is in the file.
+  One that isn't set is an error.
+- **What the file doesn't name stays**, by the field: a client's name that you set by hand
+  isn't touched if the file has none. Lists are the exception. `redirectUris`,
+  `defaultClientScopes`, a service account's roles and the user profile become what the file says.
+- **Nothing is deleted.** To switch a client or a provider off, set `"enabled": false`. A
+  realm is on unless the file says otherwise.
+- **Running it again** changes nothing. The secret of a sign-in provider is written each time,
+  since the realm doesn't show the one it has.
+- **It stops at the first error**, and what it did until then stays. Run it again after mending
+  the file. A new realm is off until all of it is there.
+- **Who may**: an administrator of the whole Keycloak, or a client of the realm
+  (`-realm-client`, `-realm-secret-file`) whose service account has the `realm-management`
+  role `realm-admin`, with the client scope `kc-admin-api`. The client can't make a new
+  realm. Whoever has its secret can sign in as anybody.
+
+The customers' providers of the next section stay out of the file, and it doesn't list them.
+
 ### A provider for each customer
 
 `flyerbase providers` keeps the SAML and OIDC providers of a Keycloak realm as a file
