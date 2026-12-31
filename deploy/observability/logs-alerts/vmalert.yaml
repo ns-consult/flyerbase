@@ -1,0 +1,61 @@
+# Asks the log store by its rules and gives what it finds to Alertmanager.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-alerts
+  labels:
+    app.kubernetes.io/name: log-alerts
+    app.kubernetes.io/part-of: flyerbase
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: log-alerts
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: log-alerts
+        app.kubernetes.io/part-of: flyerbase
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vmalert
+          image: docker.io/victoriametrics/vmalert:v1.159.0
+          args:
+            - -rule=/etc/log-alerts/rules.yml
+            - -datasource.url=http://victoria-logs:9428
+            - -notifier.url=http://alertmanager:9093
+            # Lines are there within seconds.
+            - -rule.evalDelay=10s
+            - -loggerFormat=json
+          ports:
+            - name: http
+              containerPort: 8880
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: rules
+              mountPath: /etc/log-alerts
+              readOnly: true
+      volumes:
+        - name: rules
+          configMap:
+            name: log-alerts

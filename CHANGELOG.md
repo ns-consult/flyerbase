@@ -52,6 +52,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - `flyerbase deploy` takes an app's rules, indexes, functions and sites to an environment with
   one command, from CI too, waits until each is live, and reports what changed
   ([docs/deploy.md](docs/deploy.md)).
+- What functions, their builds and Flyerbase's services write can be kept after their pods are
+  gone: apply `deploy/observability/logs`, read it with `flyerbase functions logs`, and alert
+  on it ([docs/observability.md](docs/observability.md#function-logs)).
 - Firestore's server SDKs get real create, update and read times, equal to the server
   timestamps of the same write, and take them as a precondition
   ([docs/firestore-api.md](docs/firestore-api.md#how-it-maps)).

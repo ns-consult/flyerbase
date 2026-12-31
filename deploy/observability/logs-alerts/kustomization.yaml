@@ -1,0 +1,12 @@
+# Alerts on what functions write (docs/observability.md#alerts-on-log-lines), for a
+# cluster with ../logs and ../alertmanager. Not on by default. Put your own rules into
+# rules.yml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - vmalert.yaml
+configMapGenerator:
+  - name: log-alerts
+    files:
+      - rules.yml

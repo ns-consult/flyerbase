@@ -279,7 +279,8 @@ spec:
    `status.image` is what runs and `status.build` the latest build.
 4. The `Built` condition tracks the build. While a later build runs, or after
    it fails, the last good image keeps serving and `Ready` stays true. Read
-   a failure with `kubectl logs job/{name}-build-{key} --all-containers`.
+   a failure with `kubectl logs job/{name}-build-{key} --all-containers`, or with
+   `flyerbase functions logs {name} -builds`, also after the Job is gone ([logs](#logs)).
 
 The controller's flags choose the registry: `-registry` (such as
 `kind-registry:5000/functions` on the local cluster, which `make dev-up`
@@ -1093,6 +1094,27 @@ curl -X POST localhost:8090/v1/documents/notes/n1 -H "Authorization: Bearer $ALI
   `Function` doesn't have is such an error too, as with `kubectl apply`.
 - A function with a `storage` trigger runs after an upload to the emulator, if the ruleset
   lets somebody upload: see [Files on your computer](storage.md#files-on-your-computer).
+
+## Logs
+
+Write to standard output or standard error, a line for each thing that happened. A line that
+is a JSON object with `severity` and `message` can be searched by its other fields, as with
+Firebase's `logger` or on Cloud Run:
+
+```json
+{"severity":"ERROR","message":"card refused","code":"E42","order":{"id":"o1"}}
+```
+
+`kubectl logs` shows a function's lines only while it has a pod. With
+[the log store](observability.md#function-logs) they stay for two weeks:
+
+```sh
+flyerbase functions logs pay -project acme -env prod -since 24h -severity WARNING -field code=E42
+flyerbase functions logs pay -project acme -env prod -builds
+```
+
+[Observability](observability.md#function-logs) has the names under which lines are found,
+there and in a cloud's own log service, and how to count them and alert on them.
 
 ## Metrics
 

@@ -104,6 +104,27 @@ components:
     range: "0.35"
     source: https://github.com/prometheus/alertmanager/releases
     images: ["quay.io/prometheus/alertmanager:v0.35.1"]
+  - name: VictoriaLogs
+    for: keeps log lines, if it is on
+    version: 1.57.0
+    pins: [{file: deploy/observability/logs/victoria-logs.yaml, text: "victoria-logs:v1.57.0"}]
+    range: 1.x from 1.54
+    source: https://github.com/VictoriaMetrics/VictoriaLogs/releases
+    images: ["docker.io/victoriametrics/victoria-logs:v1.57.0"]
+  - name: vmalert
+    for: alerts on log lines, if it is on
+    version: 1.159.0
+    pins: [{file: deploy/observability/logs-alerts/vmalert.yaml, text: "vmalert:v1.159.0"}]
+    range: 1.x
+    source: https://github.com/VictoriaMetrics/VictoriaMetrics/releases
+    images: ["docker.io/victoriametrics/vmalert:v1.159.0"]
+  - name: OpenTelemetry Collector
+    for: reads log lines on each node, if it is on
+    version: 0.167.0
+    pins: [{file: deploy/observability/logs/collector.yaml, text: "opentelemetry-collector-k8s:0.167.0"}]
+    range: "0.167"
+    source: https://github.com/open-telemetry/opentelemetry-collector-releases/releases
+    images: ["docker.io/otel/opentelemetry-collector-k8s:0.167.0"]
   - name: SeaweedFS
     for: object storage of the examples; any S3 store will do
     version: "4.58"
