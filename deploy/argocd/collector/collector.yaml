@@ -1,0 +1,34 @@
+# Sends traces and metrics to a backend outside the cluster
+# (docs/observability.md#sending-traces-and-metrics-elsewhere). Make the Secret otel-backend,
+# then move this file up to turn it on. For Google Cloud, let the path end in
+# collector-google-cloud.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: otel-collector
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:ns-consult/flyerbase.git
+    targetRevision: main
+    path: deploy/observability/collector
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m

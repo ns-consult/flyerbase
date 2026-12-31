@@ -751,3 +751,5 @@ jobs:
           go-version-file: go.mod
       - name: Templates pass the conformance kit
         run: hack/function-conformance.sh
+      - name: The OpenTelemetry Collector gives a backend what services send
+        run: hack/check-collector.sh

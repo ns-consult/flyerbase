@@ -9,7 +9,7 @@ auth:
   deploy: true
   issuer: http://flyerbase-auth.fb-demo-dev.svc:8080
   jwks: http://flyerbase-auth.fb-demo-dev.svc:8080/.well-known/jwks.json
-otlpEndpoint: http://jaeger.observability.svc:4318
+otlpEndpoint: http://otel-collector.observability:4318
 postgres:
   instances: 1
   storage: 1Gi

@@ -26,6 +26,10 @@ kind load docker-image --name "$CLUSTER" $(cat "$OUT/images") >/dev/null
 
 log "jaeger"
 kubectl apply -f "$ROOT/hack/e2e/jaeger.yaml" >/dev/null
+# Jaeger plays the backend outside the cluster.
+kubectl -n observability create secret generic otel-backend --from-literal=BACKEND_ENDPOINT=http://jaeger:4318 \
+  --from-literal=BACKEND_AUTHORIZATION=none --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl apply -k "$ROOT/deploy/observability/collector" >/dev/null
 kubectl apply -k "$ROOT/deploy/observability/prometheus" >/dev/null
 # Alerts go to the push service that hack/e2e/pushsink plays.
 kubectl -n observability create secret generic alert-receiver --from-literal=url=http://pushsink.$NS.svc:8080/alerts \
@@ -81,6 +85,7 @@ helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS \
   -f "$ROOT/hack/e2e/values.yaml" ${TLS_VALUES[@]+"${TLS_VALUES[@]}"} --wait --timeout 10m
 kubectl -n flyerbase-system rollout status deploy/flyerbase-functions --timeout=5m
 kubectl -n observability rollout status deploy/jaeger --timeout=5m
+kubectl -n observability rollout status deploy/otel-collector --timeout=5m
 kubectl -n observability rollout status deploy/prometheus --timeout=5m
 kubectl -n observability rollout status deploy/alertmanager --timeout=5m
 kubectl -n observability rollout status deploy/kube-state-metrics --timeout=5m
@@ -388,21 +393,19 @@ log "trace present"
 # Jaeger v2's query API (api_v3); a trace search needs a time window.
 SINCE=$(date -u -d '-30 min' +%Y-%m-%dT%H:%M:%SZ)
 UNTIL=$(date -u -d '+5 min' +%Y-%m-%dT%H:%M:%SZ)
-for _ in $(seq 1 30); do
-  SERVICES=$(curl -fsS http://127.0.0.1:18686/api/v3/services 2>/dev/null | jq -r '.services[]?' || true)
-  [ -n "$SERVICES" ] || SERVICES=$(curl -fsS http://127.0.0.1:18686/api/services 2>/dev/null | jq -r '.data[]?' || true)
-  if grep -q flyerbase-data <<<"$SERVICES"; then
-    N=$(curl -fsS "http://127.0.0.1:18686/api/v3/traces?query.service_name=flyerbase-data&query.start_time_min=$SINCE&query.start_time_max=$UNTIL" 2>/dev/null |
-      jq -s '[.[].result.resourceSpans[]?] | length' || echo 0)
-    [ "${N:-0}" -gt 0 ] || N=$(curl -fsS "http://127.0.0.1:18686/api/traces?service=flyerbase-data&limit=20" 2>/dev/null |
-      jq '.data | length' || echo 0)
-    if [ "${N:-0}" -gt 0 ]; then
-      echo "traces from flyerbase-data found (services: $(tr '\n' ' ' <<<"$SERVICES"))"; TRACED=1; break
-    fi
-  fi
+# Services send to the collector, and it sends on to Jaeger.
+for _ in $(seq 1 45); do
+  TRACES=$(curl -fsS "http://127.0.0.1:18686/api/v3/traces?query.service_name=flyerbase-data&query.operation_name=dataapi.write&query.start_time_min=$SINCE&query.start_time_max=$UNTIL" 2>/dev/null || true)
+  TRACED=$(jq -rs -f "$ROOT/hack/e2e/write-trace.jq" <<<"$TRACES" 2>/dev/null | sed -n 1p || true)
+  [ -z "$TRACED" ] || break
   sleep 2
 done
-[ "${TRACED:-}" = 1 ] || fail "no flyerbase-data traces in Jaeger (services: ${SERVICES:-none})"
+if [ -z "${TRACED:-}" ]; then
+  kubectl -n observability logs deploy/otel-collector --tail=20 >&2 || true
+  jq -c '[.result.resourceSpans[]? | {from: [.resource.attributes[]? | "\(.key)=\(.value.stringValue)"], spans: [.scopeSpans[].spans[].name]}] | .[:5]' <<<"$TRACES" >&2 || true
+  fail "no trace in Jaeger shows a write with the rules' answer and the projection below it"
+fi
+echo "trace $TRACED goes from the write to the rules and the projection"
 
 log "console"
 # The console lists this env's services from the Kubernetes API with its

@@ -23,6 +23,7 @@ Application at this folder; Argo CD then syncs every Application here.
 | `envs` (ApplicationSet) | [`deploy/envs`](../envs) | One `flyerbase-env` release per folder, in `fb-{project}-{env}` |
 | `website` | [`deploy/website`](../website) | The project website as a Knative Service, mapped to flyer-base.com |
 | `alertmanager`, `kube-state-metrics` (in [`alerting/`](alerting), not switched on) | [`deploy/observability`](../observability) | Alerts to a webhook or Slack, and alerts about pods that crash. Move the file up to turn them on ([sending alerts](../../docs/observability.md#sending-alerts)) |
+| `otel-collector` (in [`collector/`](collector), not switched on) | [`deploy/observability/collector`](../observability/collector) | Sends traces and metrics to Google Cloud, Grafana Cloud or another service that takes OTLP. Make its Secret, then move the file up ([how](../../docs/observability.md#sending-traces-and-metrics-elsewhere)) |
 | `logs` (in [`logs/`](logs), not switched on) | [`deploy/observability/logs`](../observability/logs) | Keeps what functions and services write after their pods are gone. Move the file up to turn it on; it takes a disk of 10 GiB and a small pod on each node ([function logs](../../docs/observability.md#function-logs)) |
 | `envoy-gateway`, `edge` (in [`edge/`](edge), not switched on) | Envoy Gateway Helm chart, [`deploy/edge`](../edge) | HTTPS for environments on their own domains. Move the files up to turn it on; it adds a load balancer ([edge](../../docs/edge.md#install-the-edge)) |
 

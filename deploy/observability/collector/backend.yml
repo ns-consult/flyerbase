@@ -1,0 +1,7 @@
+# Any service that takes OTLP over HTTP, such as Grafana Cloud. Its address and the value
+# of its Authorization header are in the Secret otel-backend.
+exporters:
+  otlp_http/backend:
+    endpoint: ${env:BACKEND_ENDPOINT}
+    headers:
+      Authorization: ${env:BACKEND_AUTHORIZATION}

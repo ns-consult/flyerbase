@@ -94,6 +94,10 @@ certificate (docs/encryption.md). */}}
 {{- with .Values.otlpEndpoint }}
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
   value: {{ . | quote }}
+{{- if $.Values.otlpMetrics }}
+- name: OTEL_METRICS_EXPORTER
+  value: otlp
+{{- end }}
 {{- end }}
 - name: OTEL_SERVICE_NAME
   value: {{ .name }}

@@ -55,6 +55,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - What functions, their builds and Flyerbase's services write can be kept after their pods are
   gone: apply `deploy/observability/logs`, read it with `flyerbase functions logs`, also with
   a sign-in and no access to the cluster, and alert on it ([docs/observability.md](docs/observability.md#function-logs)).
+- Traces and metrics can go to Google Cloud, Grafana Cloud or another service that takes OTLP,
+  through a collector with a tested configuration: `deploy/observability/collector`, and
+  `otlpMetrics` in the chart ([docs/observability.md](docs/observability.md#sending-traces-and-metrics-elsewhere)).
 - Firestore's server SDKs get real create, update and read times, equal to the server
   timestamps of the same write, and take them as a precondition
   ([docs/firestore-api.md](docs/firestore-api.md#how-it-maps)).
