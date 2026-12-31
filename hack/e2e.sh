@@ -612,7 +612,13 @@ for _ in $(seq 1 30); do
 done
 jq -ce --arg uid "$UID_" 'select(.result == {item: "coffee", uid: $uid})' <<<"$SAID" || fail "placeOrder answered $SAID"
 for NAME in webhook-onPaid webhook-on-paid; do
-  SAID=$(edge "http://127.0.0.1:18089/functions/$NAME/stripe?id=7")
+  # Public says that the gateway took the route. Its proxies answer 503 "no healthy
+  # upstream" for a moment after that, until they have looked up the address behind it.
+  for _ in $(seq 1 30); do
+    SAID=$(edge "http://127.0.0.1:18089/functions/$NAME/stripe?id=7" || true)
+    [ "$SAID" = "no healthy upstream" ] || break
+    sleep 1
+  done
   jq -ce --arg prefix "/functions/$NAME" 'select(. == {url: "/stripe?id=7", prefix: $prefix})' <<<"$SAID" || fail "$NAME answered $SAID"
 done
 ORDER=order-$(date +%s)
