@@ -63,7 +63,21 @@ func pickNeedsDoc(p pickInfo) bool {
 }
 
 func (t *translator) pickValue(p pickInfo, kind string) *val {
-	vi := ValueInfo{Kind: kind, Parts: []LookupPart{copyPart(p.Map)}, Key: ptrPart(p.Key), Sub: append([]string{}, p.Sub...), HasDefault: p.HasDefault, Default: p.Default}
+	return t.pickValueOf(p, ValueInfo{Kind: kind})
+}
+
+// matchKeyed is x.matches(pat) for a value whose key is only known when the
+// request comes. One that is no text has no answer.
+func (t *translator) matchKeyed(x *val, pat string) *val {
+	v := t.pickValueOf(*x.dyn, ValueInfo{Kind: "pickMatch", Pat: pat})
+	v.needsDoc = v.needsDoc || x.needsDoc
+	return v
+}
+
+// pickValueOf is what the enforcement point works out of p, as vi's kind says.
+func (t *translator) pickValueOf(p pickInfo, vi ValueInfo) *val {
+	kind := vi.Kind
+	vi = ValueInfo{Pat: vi.Pat, Kind: kind, Parts: []LookupPart{copyPart(p.Map)}, Key: ptrPart(p.Key), Sub: append([]string{}, p.Sub...), HasDefault: p.HasDefault, Default: p.Default}
 	v := t.value(vi)
 	v.computed = false
 	if kind == "pick" {
@@ -458,6 +472,17 @@ func (vi *ValueInfo) computePick(params map[string]any, op Op, looks map[string]
 			return nil, false
 		}
 		return rules.NumberOf(v)
+	case "pickMatch":
+		v, ok := pickRaw(*vi, params, op, looks)
+		s, isText := v.(string)
+		if !ok || !isText {
+			return nil, false
+		}
+		re, err := compileWhole(vi.Pat)
+		if err != nil {
+			return nil, false
+		}
+		return re.MatchString(s), true
 	case "pickIn", "pickWithin":
 		v, ok := pickRaw(*vi, params, op, looks)
 		if !ok || vi.List == nil {

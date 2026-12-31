@@ -1081,13 +1081,13 @@ func (t *translator) value(vi ValueInfo) *val {
 		typ = tDatetime()
 	case "duration":
 		typ = tDuration()
-	case "pickIn", "pickWithin":
+	case "pickIn", "pickWithin", "pickMatch":
 		typ = tBool()
 	}
 	v := expr("context.values."+d.Name, typ, []string{"context has values", "context.values has " + d.Name})
 	v.computed, v.calc = d.Calc == nil, d.Calc
 	switch d.Kind {
-	case "pick", "pickKind", "pickNum", "pickIn", "pickWithin", "enc":
+	case "pick", "pickKind", "pickNum", "pickIn", "pickWithin", "pickMatch", "enc":
 		v.computed = false
 	}
 	if d.Kind == "trim" {
@@ -1189,6 +1189,10 @@ func (t *translator) valOf(e Expr, en *env) *val {
 		operand := &Operand{Kind: "list"}
 		for _, el := range x.Elems {
 			v := t.val(el, en)
+			if v.dyn != nil {
+				// Its text in context.values says the kind too, as in "\"a\"".
+				fail("a list with a value whose key is only known when the request comes")
+			}
 			if o := t.operandOf(v); o == nil {
 				operand = nil
 			} else if operand != nil {
@@ -2581,6 +2585,9 @@ func (t *translator) call(c *Call, en *env) *val {
 		pat := *args[0].str
 		if _, err := compileWhole(pat); err != nil {
 			fail("regular expression %q is not a valid RE2 pattern", pat)
+		}
+		if recv.dyn != nil {
+			return t.matchKeyed(recv, pat)
 		}
 		// Patterns Cedar's like already expressed keep that translation, so
 		// rules imported before this change keep the same answers.
