@@ -514,6 +514,26 @@ var collectionIDsSQL = func() string {
 	) SELECT id FROM (SELECT ` + id + ` AS id FROM found WHERE starts_with(path, $1)) c ORDER BY id COLLATE "C"`
 }()
 
+// LivePaths lists every live document path, in byte order. Documents under
+// a missing parent are included: whoever walks collections from the root
+// would miss them.
+func (s *Store) LivePaths(ctx context.Context) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT path FROM documents WHERE NOT deleted ORDER BY path COLLATE "C"`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // CollectionIDs lists, in order, the ids of the collections directly
 // under parent (a document path, or "" for the top level) that hold a
 // live document.

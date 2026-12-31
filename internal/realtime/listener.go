@@ -40,6 +40,13 @@ type listener struct {
 	// listener with nothing for it (once the events queued so far are
 	// handled), not only on the heartbeat (GET /v1/listen?sync=progress).
 	progressSync bool
+	// askMissing is set for a Firestore document listener
+	// (GET /v1/listen?missing=rules). Under imported rules it asks a get
+	// with resource == null when the document is missing, and ends the
+	// listener with permission denied when the rules refuse the current
+	// document, including after a delete, a refused create, or an update
+	// the caller may no longer read. Data API listeners leave it unset.
+	askMissing bool
 
 	window []item
 	// more is true when documents beyond the window may match.
@@ -52,6 +59,10 @@ type listener struct {
 	shards   int
 	floors   []uint64
 	revision string
+	// rules carries a rules-change notice: the listener re-reads its view
+	// under the new rules and then closes the reply.
+	rules chan chan struct{}
+	gone  chan struct{}
 }
 
 type item struct {
@@ -74,7 +85,7 @@ func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery, documents s
 // have a limit up to the gateway's MaxDocuments, and without one the
 // listener holds every match.
 func parseListener(g *Gateway, p dataapi.Principal, docPath, rawQuery, documents string) (*listener, error) {
-	l := &listener{g: g, p: p}
+	l := &listener{g: g, p: p, rules: make(chan chan struct{}, 1), gone: make(chan struct{})}
 	if documents != "" && (documents != "all" || rawQuery == "") {
 		return nil, fmt.Errorf("%w: documents may only be \"all\", for a query", dataapi.ErrBadInput)
 	}
@@ -384,16 +395,44 @@ func (l *listener) place(ctx context.Context, idx int, in bool, d dataapi.Doc, e
 		EventID: ev.ID, TransactionID: ev.TransactionID, NewIndex: at}}, nil
 }
 
+// reconsider reads the view again under the rules that decide now and
+// sends what changed. A listener the rules refuse ends with permission
+// denied, as a document listener does after a write.
+func (l *listener) reconsider(ctx context.Context, out sink, pos position) error {
+	changes, err := l.resync(ctx, pos.num())
+	if err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		if errors.Is(err, dataapi.ErrDenied) {
+			out.send("error", pos, map[string]any{"error": err.Error(), "status": dataapi.Status(err)})
+			return err
+		}
+		out.send("reset", pos, map[string]any{"reason": err.Error()})
+		return err
+	}
+	sendChanges(out, pos, pos, changes)
+	return nil
+}
+
 // inView decides whether a version of a document belongs in the view, and
 // reports whether the rules' revision changed since the last decision.
 func (l *listener) inView(ctx context.Context, path string, data map[string]any, types map[string]string) (in, changedRules bool, err error) {
 	var rev string
 	var ok bool
 	if l.docPath != "" {
-		if path != l.docPath || data == nil {
+		if path != l.docPath {
 			return false, false, nil
 		}
-		rev, ok, err = l.g.API.Allowed(ctx, l.p, "get", path, data, nil)
+		if data == nil {
+			if !l.asksMissing() {
+				return false, false, nil
+			}
+			// The document is gone: ask a get with resource == null.
+			rev, ok, err = l.g.API.Allowed(ctx, l.p, "get", path, nil, nil)
+		} else {
+			rev, ok, err = l.g.API.Allowed(ctx, l.p, "get", path, data, nil)
+		}
 	} else {
 		if !l.q.Scope(path) || !query.Match(l.q, query.Document{Path: path, Data: data, Types: types}) {
 			return false, false, nil
@@ -411,7 +450,21 @@ func (l *listener) inView(ctx context.Context, path string, data map[string]any,
 		changedRules = l.revision != "" && rev != l.revision
 		l.revision = rev
 	}
+	if l.asksMissing() && !ok {
+		// Firestore ends a document listener the rules refuse, rather
+		// than reporting a delete or ignoring a refused create.
+		return false, changedRules, dataapi.ErrDenied
+	}
+	if l.docPath != "" && data == nil {
+		return false, changedRules, nil
+	}
 	return ok, changedRules, nil
+}
+
+// asksMissing reports whether this document listener asks imported
+// Firestore rules about a missing document and ends when they refuse.
+func (l *listener) asksMissing() bool {
+	return l.askMissing && l.docPath != "" && l.g.API.Firestore != nil
 }
 
 // fit sorts the window and holds it to the query's limit. A document that

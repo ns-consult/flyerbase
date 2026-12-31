@@ -305,7 +305,7 @@ func (t *translator) inKeyed(x, y *val) *val {
 		return withNeeds(boolPair(pos, neg), x, y)
 	}
 	if p, ok := listPart(y); ok {
-		vi := ValueInfo{Kind: "pickIn", Parts: []LookupPart{copyPart(x.dyn.Map)}, Key: ptrPart(x.dyn.Key), Sub: append([]string{}, x.dyn.Sub...), HasDefault: x.dyn.HasDefault, Default: x.dyn.Default, List: ptrPart(p)}
+		vi := ValueInfo{Kind: "pickWithin", Parts: []LookupPart{copyPart(x.dyn.Map)}, Key: ptrPart(x.dyn.Key), Sub: append([]string{}, x.dyn.Sub...), HasDefault: x.dyn.HasDefault, Default: x.dyn.Default, List: ptrPart(p)}
 		in := t.value(vi)
 		in.computed = false
 		if x.needsDoc || p.Doc == "resource" {
@@ -314,7 +314,7 @@ func (t *translator) inKeyed(x, y *val) *val {
 		g := and(in.guards...)
 		return withNeeds(boolPair(and(g, in.cedar), and(g, "!"+in.cedar)), x, y)
 	}
-	fail("in needs a list, got %s", y.describe())
+	fail("in needs a list or a map, got %s", y.describe())
 	return nil
 }
 
@@ -458,14 +458,27 @@ func (vi *ValueInfo) computePick(params map[string]any, op Op, looks map[string]
 			return nil, false
 		}
 		return rules.NumberOf(v)
-	case "pickIn":
+	case "pickIn", "pickWithin":
 		v, ok := pickRaw(*vi, params, op, looks)
 		if !ok || vi.List == nil {
 			return nil, false
 		}
 		list, found := valueOf(*vi.List, params, op, looks)
+		if !found {
+			return nil, false
+		}
+		if vi.Kind == "pickWithin" {
+			if m, isMap := list.(map[string]any); isMap {
+				name, isText := v.(string)
+				if !isText {
+					return nil, false
+				}
+				_, there := m[name]
+				return there, true
+			}
+		}
 		arr, isList := list.([]any)
-		if !found || !isList {
+		if !isList {
 			return nil, false
 		}
 		want, ok := encode(v)

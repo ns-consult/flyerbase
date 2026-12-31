@@ -148,7 +148,7 @@ before this change still drops those rules until you import the file again.
 | `exists(...)` | `context.lookups.r0 in Collection::"users"` |
 | `exists(/databases/$(database)/documents/tenants/$(request.auth.token.tenantId))`, a nested claim, a nested document field, or `request.auth.token.get('tenantId', 'none')` | the same lookup, with the path worked out for each request. A missing claim or field leaves the lookup out, so the rule says no even under `!`. A value that can't be a document name names none |
 | `x in list`, `hasAny`, `hasAll`, `hasOnly` | `contains`, `containsAny`, `containsAll` |
-| `'editor' in request.auth.token.roles`, or `hasAny(['editor', 7])`, on a claim, a field or a field that `get()` finds | the enforcement point looks in the value as it is, also where it has texts and numbers in one list, and puts the answer in `context.values`. In a map `in` looks among the keys. See "Names and numbers in one list" below |
+| `'editor' in request.auth.token.roles`, `request.auth.uid in resource.data.members`, `request.auth.token.role in resource.data.members`, or `hasAny(['editor', 7])`, on a claim, a field or a field that `get()` finds, at any depth | the enforcement point looks in the value as it is, also where it has texts and numbers in one list, and puts the answer in `context.values`. In a map `in` looks among the keys, whatever the value of the key is, also `null`. A number, a boolean or `null` is never a key. A missing field, a text, a number, a boolean or `null` is a no, also under `!`; a true `\|\|` sibling still allows. `x` can be `request.auth.uid`, a claim, a path name, a field, a map lookup or a text. A key with a dot, a quote or a `/` is one key. This works beside `field[x]` and `field.keys()`. A list query gives only documents the rule allows, or is refused. Import again to get it. A ruleset imported before this still looks only in lists, including `roles[uid] in members`, until you import it again. See "Names and numbers in one list" below |
 | `x in []` | always no, once `x` evaluates; `!(x in [])` is yes only then, so a missing field, a guest `request.auth.uid` or a missing claim is a no |
 | `hasOnly([])`, `hasAll([])`, `hasAny([])` | yes only for an empty list; yes for every list; always no. The same for `keys()` and `affectedKeys()`. A missing, null or non-list value is a no, even under `!` |
 | `map.get(key, [])` | a missing field is an empty list. Null, a text, a map or a number is a no, including under `in`, `hasAny`/`hasAll`/`hasOnly` and `size()` |
@@ -327,8 +327,10 @@ text, `request.auth.uid`, a wildcard of the path or a whole number see each of t
 Firestore does:
 
 - `'editor' in request.auth.token.roles` is yes for `['editor', 7]` and for
-  `{editor: true}`, where it looks among the map's keys. It is a no, also under `!`,
-  if the value is neither a list nor a map, or is missing.
+  `{editor: true}`, where it looks among the map's keys. The same holds when `x`
+  is a claim, a field or `roles[key]`. `0 in {"0": 1}` is a no, also under `!`.
+  It is a no, also under `!`, if the value is neither a list nor a map, or is
+  missing.
 - `hasAny`, `hasAll` and `hasOnly` see all the values of the list: `['a', 7]` has any
   of `['b', 7]`, and not only `['a']`. On a map they are a no, also under `!`.
 - `7` and `'7'` are never the same, and `7` is the same as `7.0`.
@@ -382,6 +384,23 @@ flyerbase-emulator -firestore-ruleset rules \
 Point the Firebase SDKs at it as at Firebase's Firestore emulator
 ([firestore-api.md](firestore-api.md)). Documents, queries, listeners and
 transactions are decided as `flyerbase-data -firestore-ruleset` decides them.
+
+Tests written with `@firebase/rules-unit-testing` run against the same
+emulator. A project's test script needs these two lines:
+
+```sh
+export FIRESTORE_EMULATOR_HOST=127.0.0.1:8080
+npm test
+```
+
+The `-firestore` address answers gRPC and HTTP (REST, WebChannel, and the
+emulator routes that load rules and clear documents). `-firestore-http`
+still serves REST and WebChannel as before. `flyerbase-firestore` has
+neither emulator route.
+
+What still differs from Firestore: Firestore refuses a query that could
+return a document the rules refuse, and Flyerbase may answer it with the
+allowed documents only. Tests of Storage rules are not part of this.
 
 - An unsigned token, such as the web SDK's `mockUserToken`, is the user it
   names, and `request.auth.token` is all that it says, custom claims included.
