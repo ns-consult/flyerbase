@@ -40,6 +40,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/firestoreapi"
+	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/openapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/realtime"
@@ -74,7 +75,19 @@ func run() error {
 	fsHTTP := flag.String("firestore-http", "", "with -firestore, also serve its REST and WebChannel side at this address, for the web SDK")
 	checkOpenAPI := flag.Bool("check-openapi", false, "check every Data API exchange against docs/schemas/openapi/data-api.openapi.json and list mismatches at GET "+mismatchesPath+" (SDK tests)")
 	natsAddr := flag.String("nats", "", "address of the log's NATS server, for commands that read the log, e.g. 127.0.0.1:4222; the host is 127.0.0.1, localhost or [::1] (default: a free port of 127.0.0.1)")
+	authAddr := flag.String("auth", "", "also serve the Auth API at this address, e.g. 127.0.0.1:8099, to sign people in and to change their roles (docs/local-stack.md)")
+	authConfig := flag.String("auth-config", "", "with -auth, its configuration, as for flyerbase-auth (docs/auth-api.md)")
+	functionPaths := flag.String("functions", "", "files or directories with Function resources, comma separated: their triggers wake the functions that -function names")
+	functionsAt := functionFlag{}
+	flag.Var(functionsAt, "function", "NAME=COMMAND starts a function's program, with its port in $PORT; NAME=URL is one that runs already. Once for each function")
 	flag.Parse()
+	if *authConfig != "" && *authAddr == "" {
+		return errors.New("-auth-config needs -auth")
+	}
+	functions, err := readFunctions(*project, *env, *functionPaths, functionsAt)
+	if err != nil {
+		return err
+	}
 	imported, err := loadImported(*fsRuleset, *rulesDir, *typeMap)
 	if err != nil {
 		return err
@@ -237,6 +250,14 @@ func run() error {
 		eng.Loader = documents
 	}
 	go watched.follow(ctx, rulesEvery)
+	var signIn *authService
+	if *authAddr != "" {
+		if signIn, err = startAuth(ctx, js, *project, *env, *authAddr, *authConfig, *dataDir, functions, verifier); err != nil {
+			return err
+		}
+		defer signIn.close()
+		verifier = signIn
+	}
 
 	api := &dataapi.API{
 		Log: log, Shards: sharded, Store: store, Rules: eng, Types: types, Firestore: manifest, Manifests: manifests,
@@ -263,8 +284,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if signIn != nil {
+		live := liveauth.Start(ctx, js, *project, *env, 10*time.Second)
+		api.Live, enqueue.Live, files.api.Auth.Live = live, live, live
+	}
 	mux := http.NewServeMux()
 	enqueue.Register(mux)
+	if err := functions.serveTopics(ctx, mux, js, *enqueue); err != nil {
+		return err
+	}
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope}
 	defer gw.Close()
 	rt := gw.Handler()
@@ -296,8 +324,14 @@ func run() error {
 	// that is pasted into zsh begins no comment.
 	fmt.Printf("http://%s\nexport FLYERBASE_NATS_URL=%s\nflyerbase commands also take: -project %s -env %s\n",
 		ln.Addr(), logAt.url(), *project, *env)
+	if signIn != nil {
+		fmt.Printf("export FLYERBASE_AUTH_URL=%s\n", signIn.url)
+	}
+	functions.begin(ctx, stop, js, *shards, "http://"+reachable(ln.Addr()), signIn)
 	slog.Info("flyerbase emulator", "url", "http://"+ln.Addr().String(), "nats", logAt.url(), "stream", scope.Stream(), "shards", *shards, "log", dir)
-	return drain.ServeListener(ctx, srv, ln, 5*time.Second)
+	err = drain.ServeListener(ctx, srv, ln, 5*time.Second)
+	stop()
+	return errors.Join(err, functions.end())
 }
 
 // unsignedTokens takes a JWT's payload, or a bare base64url payload,

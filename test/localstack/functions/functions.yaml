@@ -1,0 +1,42 @@
+# A function for a document, one for a file, one for a queue and one for a topic. The image
+# is what a cluster would run; the emulator starts the command that -function gives instead.
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: on-note
+spec:
+  image: ghcr.io/example/app:v1
+  trigger:
+    document:
+      path: notes/{id}
+      events: [created]
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: on-file
+spec:
+  image: ghcr.io/example/app:v1
+  trigger:
+    storage:
+      bucket: uploads
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: send-email
+spec:
+  image: ghcr.io/example/app:v1
+  trigger:
+    task:
+      queue: emails
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: on-signed-up
+spec:
+  image: ghcr.io/example/app:v1
+  trigger:
+    topic:
+      name: signed-up

@@ -119,8 +119,8 @@ port 8092. The endpoint is still being finished: see
 ## Next
 
 - Agents as users of the same data: [agents](agents.md).
-- Functions that run on each write: [functions](functions.md) (needs the
-  cluster).
+- Sign-in, and functions that run on each write, a file or a task, with one command:
+  [the whole stack on one machine](local-stack.md).
 - For a coding agent: point it at
   [llms.txt](https://flyer-base.com/llms.txt), or give it
   [llms-full.txt](https://flyer-base.com/llms-full.txt), every guide in one

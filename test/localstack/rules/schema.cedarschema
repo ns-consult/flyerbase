@@ -1,0 +1,36 @@
+// The rules of the test app: notes, what the functions saw of them, files and one queue.
+entity User = { roles: Set<String>, emailVerified: Bool };
+entity Guest;
+entity Agent = { roles: Set<String> };
+entity Workload = { roles: Set<String> };
+
+entity Collection;
+entity Note in [Collection] = { owner: User, text: String };
+entity Seen in [Collection] = { by: String, event: String };
+entity Folder in [Folder];
+entity StorageObject in [Folder] = { path: String, owner?: User, size: Long, contentType: String };
+entity TaskQueue;
+entity EventTopic;
+
+type RequestContext = { now: datetime, updateMask?: Set<String>, limit?: Long };
+
+action get, list, create, update, delete appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [Note, Seen],
+  context: RequestContext,
+};
+action readObject, writeObject, deleteObject appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [StorageObject],
+  context: {},
+};
+action enqueue appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [TaskQueue],
+  context: RequestContext,
+};
+action publish appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [EventTopic],
+  context: RequestContext,
+};

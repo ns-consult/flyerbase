@@ -4,6 +4,9 @@ One command brings up a kind cluster with the platform Flyerbase runs on:
 cert-manager, Knative Serving (with Kourier) and Eventing, NATS with JetStream,
 and the CloudNativePG operator.
 
+To test an app against Flyerbase you don't need it:
+[the whole stack also runs on one machine](local-stack.md) without a cluster.
+
 ```sh
 make dev-up      # create the cluster and install everything (about 5 minutes the first time)
 make e2e         # install Flyerbase on it and test the walking skeleton end to end

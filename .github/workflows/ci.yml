@@ -330,6 +330,36 @@ jobs:
       # What the prompt on flyer-base.com/start leads a coding tool through.
       - run: node ../../examples/start/check.mjs
 
+  local-stack:
+    # What an app's own CI would start (docs/local-stack.md): sign-in, documents,
+    # files, a queue and functions, on two CPUs. It fails if that takes too long
+    # or too much memory.
+    name: Whole stack on one machine
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FLYERBASE_EMULATOR: ${{ github.workspace }}/bin/flyerbase-emulator
+      FLYERBASE_STACK_FUNCTION: ${{ github.workspace }}/bin/stack-function
+      FLYERBASE_STACK_SECONDS: 60
+      FLYERBASE_STACK_MB: 512
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/go
+        with:
+          for: tests
+      # Without FLYERBASE_TEST_PG each stack runs a Postgres of its own.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/flyerbase/embedded-postgres
+          key: embedded-postgres-${{ hashFiles('go.sum') }}
+          restore-keys: embedded-postgres-
+      - run: |
+          go build -o "$FLYERBASE_EMULATOR" ./cmd/flyerbase-emulator
+          go build -o "$FLYERBASE_STACK_FUNCTION" ./test/localstack/function
+          go test -c -o bin/localstack.test ./test/localstack
+      - working-directory: test/localstack
+        run: taskset -c 0,1 ../../bin/localstack.test -test.v -test.run TestStack -test.timeout 10m
+
   firebase-bridge:
     name: Firebase bridge
     runs-on: ubuntu-latest
