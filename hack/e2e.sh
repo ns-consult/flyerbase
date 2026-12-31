@@ -32,6 +32,7 @@ kubectl -n observability create secret generic alert-receiver --from-literal=url
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl apply -k "$ROOT/deploy/observability/alertmanager" >/dev/null
 kubectl apply -k "$ROOT/deploy/observability/kube-state-metrics" >/dev/null
+kubectl apply -k "$ROOT/deploy/observability/logs" >/dev/null
 
 log "function controller"
 kubectl apply --server-side -k "$ROOT/deploy/functions" >/dev/null
@@ -45,6 +46,8 @@ log "project env $NS"
 kubectl create namespace $NS --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl label namespace $NS flyerbase.dev/project=demo flyerbase.dev/env=dev --overwrite >/dev/null
 kubectl -n $NS create configmap e2e-rules --from-file="$ROOT/examples/flyer-triage/rules" \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n $NS create configmap e2e-indexes --from-literal=indexes.json='{"indexes": []}' \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n $NS create secret generic e2e-s3 \
   --from-literal=S3_ACCESS_KEY_ID=fbtest --from-literal=S3_SECRET_ACCESS_KEY=fbtestsecret \
@@ -80,6 +83,8 @@ kubectl -n observability rollout status deploy/jaeger --timeout=5m
 kubectl -n observability rollout status deploy/prometheus --timeout=5m
 kubectl -n observability rollout status deploy/alertmanager --timeout=5m
 kubectl -n observability rollout status deploy/kube-state-metrics --timeout=5m
+kubectl -n observability rollout status statefulset/victoria-logs --timeout=5m
+kubectl -n observability rollout status daemonset/log-collector --timeout=5m
 kubectl -n $NS rollout status deploy/pushsink --timeout=5m
 
 log "functions from source"
@@ -299,6 +304,33 @@ grep -q 'e2e from CI' <<<"$(body $FROM_CI /)" || fail "deployed from CI: $(site 
 if from_ci 18095 hosting release www live "$R3"; then fail "a credential for previews moved live"; fi
 [ "$(site $LIVE /)" = "200 $R1" ] || fail "live after CI's try: $(site $LIVE /)"
 
+log "an app with one command"
+# Rules, a composite index, two functions and a site, from outside the cluster.
+APP=$OUT/app
+rm -rf "$APP" && mkdir -p "$APP"
+cp -R "$ROOT/hack/e2e/app/." "$APP"
+cp -R "$ROOT/examples/flyer-triage/rules" "$APP/rules"
+echo "// deployed by flyerbase deploy" >>"$APP/rules/01-users.cedar"
+sed -i.bak "s#ECHO_IMAGE#$(kubectl -n $NS get function echo -o jsonpath='{.status.image}')#" "$APP/functions.yaml"
+deploy() { from_ci 18095 deploy "$APP/flyerbase.yaml" -project demo -env dev -namespace $NS -channel ci-app -timeout 5m -json; }
+states() { jq -r '[.live] + [.parts[] | "\(.kind) \(.name // "")=\(.state)"] | join(", ")'; }
+RAN=$(deploy | states) || { kubectl -n $NS get functions,pods || true; fail "flyerbase deploy: $RAN"; }
+echo "$RAN"
+[ "$RAN" = "true, indexes =changed, rules =changed, function app-nightly=changed, function app-on-note=changed, site www=changed" ] || fail "the first deploy: $RAN"
+RAN=$(deploy | states)
+[ "$RAN" = "true, indexes =unchanged, rules =unchanged, function app-nightly=unchanged, function app-on-note=unchanged, site www=unchanged" ] || fail "the second deploy: $RAN"
+curl -fsS http://127.0.0.1:18081/indexes | jq -e '.indexes[] | select(.state == "ready" and (.index | startswith("events")))' >/dev/null ||
+  fail "the index: $(curl -sS http://127.0.0.1:18081/indexes)"
+for _ in $(seq 1 30); do grep -q 'e2e app' <<<"$(body www--ci-app.sites.demo-dev.flyerbase.localhost /)" && break; sleep 1; done
+grep -q 'e2e app' <<<"$(body www--ci-app.sites.demo-dev.flyerbase.localhost /)" || fail "the app's site doesn't answer"
+# A function that can't start fails, and the site after it stays as it is.
+sed -i.bak "s#image: .*#image: kind-registry:5000/functions/none:none#" "$APP/functions.yaml"
+echo '<h1>e2e app, later</h1>' >"$APP/dist/index.html"
+if RAN=$(from_ci 18095 deploy "$APP/flyerbase.yaml" -project demo -env dev -namespace $NS -channel ci-app -timeout 20s -json); then fail "a deploy with a broken function: $RAN"; fi
+RAN=$(states <<<"$RAN")
+[ "$RAN" = "false, indexes =unchanged, rules =unchanged, function app-nightly=failed, function app-on-note=failed, site www=not started" ] || fail "the broken deploy: $RAN"
+kubectl -n $NS delete function app-nightly app-on-note >/dev/null
+
 from_ci 18099 config publish ci-flags "$OUT/flags.json"
 [ "$(from_ci 18099 config history ci-flags | awk 'END{print $4}')" = www-previews ] || fail "a flag set published from CI: $(from_ci 18099 config history ci-flags)"
 if from_ci 18099 config publish web "$OUT/flags.json"; then fail "a credential for ci-* published web"; fi
@@ -514,6 +546,22 @@ for _ in $(seq 1 30); do
 done
 [ "$CODE" = 404 ] || fail "a function that is closed again still answers $CODE"
 
+# For "function logs" below: it gets the events that the next step writes.
+kubectl apply -f - >/dev/null <<YAML
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: comes-and-goes
+  namespace: $NS
+spec:
+  image: $(kubectl -n $NS get function echo -o jsonpath='{.status.image}')
+  trigger:
+    document:
+      path: events/{id}
+      events: [created]
+YAML
+kubectl -n $NS wait function/comes-and-goes --for=condition=Ready --timeout=4m || fail "the function comes-and-goes never became ready"
+
 log "an alert arrives"
 # A function that rejects its events: the dispatcher gives up on one, Prometheus
 # fires FlyerbaseEventsDeadLettered, and Alertmanager posts it to the webhook. Reading
@@ -563,6 +611,28 @@ while IFS=$'\t' read -r TITLE QUERY; do
   fi
 done < <(jq -r --arg ns $NS '.panels[] | [.title, (.targets[0].expr | gsub("\\$__rate_interval"; "15m") | gsub("\\$namespace"; $ns))] | join("\t")' \
   "$ROOT/deploy/observability/dashboards/flyerbase.json")
+
+log "function logs"
+# What a function wrote for an event is still there once it has scaled to zero, by its
+# name, its revision and the fields of its JSON lines, and so is what a build wrote.
+logs() { "$OUT/flyerbase-cli" functions logs -project demo -env dev "$@"; }
+for _ in $(seq 1 60); do
+  [ -z "$(kubectl -n $NS get pods -l flyerbase.dev/function=comes-and-goes -o name)" ] && break
+  sleep 5
+done
+[ -z "$(kubectl -n $NS get pods -l flyerbase.dev/function=comes-and-goes -o name)" ] || fail "comes-and-goes never went"
+LINE=$(logs comes-and-goes -text event -n 1 -json) || fail "flyerbase functions logs"
+echo "$LINE"
+jq -e --arg id "$ID-reject-" '.project == "demo" and .env == "dev" and .function == "comes-and-goes" and .revision == "comes-and-goes-00001"
+  and .type == "dev.flyerbase.document.v1.created" and (.subject | contains($id)) and .severity == "INFO"' <<<"$LINE" >/dev/null || {
+  kubectl -n observability logs daemonset/log-collector --tail=40 || true
+  fail "the line of comes-and-goes: $LINE"
+}
+SUBJECT=$(jq -r .subject <<<"$LINE")
+grep -qF "$SUBJECT" <<<"$(logs comes-and-goes -revision comes-and-goes-00001 -field "subject=$SUBJECT")" || fail "no line with the subject $SUBJECT"
+[ -z "$(logs echo -field function=comes-and-goes)" ] || fail "the logs of echo have lines of another function"
+[ -n "$(logs echo -builds -n 5)" ] || fail "nothing of what echo's build wrote"
+kubectl -n $NS delete function/comes-and-goes --wait=false >/dev/null
 
 log "hibernation"
 # Turn hibernation on with a short idle time: the projection database stops,

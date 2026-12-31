@@ -1,0 +1,105 @@
+# Reads what the containers of Flyerbase's namespaces write, from the node's own files,
+# and sends it to the log store with names that stay (docs/observability.md#function-logs).
+receivers:
+  file_log:
+    # {namespace}_{pod}_{uid}/{container}/{n}.log
+    include: ["/var/log/pods/fb-*_*/*/*.log", "/var/log/pods/flyerbase-*_*/*/*.log"]
+    # Knative's proxy beside each function says nothing about the function.
+    exclude: ["/var/log/pods/*/queue-proxy/*.log"]
+    start_at: beginning
+    include_file_path: true
+    preserve_trailing_whitespaces: true
+    storage: file_storage
+    retry_on_failure:
+      enabled: true
+    operators:
+      # Joins the parts of a long line, and takes namespace, pod and container from the path.
+      - type: container
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  k8s_attributes:
+    auth_type: serviceAccount
+    wait_for_metadata: true
+    filter:
+      node_from_env_var: NODE_NAME
+    pod_association:
+      - sources:
+          - from: resource_attribute
+            name: k8s.pod.uid
+    extract:
+      metadata: [k8s.pod.name]
+      labels:
+        - {from: namespace, key: flyerbase.dev/project, tag_name: project}
+        - {from: namespace, key: flyerbase.dev/env, tag_name: env}
+        - {from: pod, key: flyerbase.dev/function, tag_name: function}
+        - {from: pod, key: serving.knative.dev/revision, tag_name: revision}
+        - {from: pod, key: flyerbase.dev/build-of, tag_name: build_of}
+        - {from: pod, key: batch.kubernetes.io/job-name, tag_name: job}
+  transform:
+    # Not a word about a line that begins like JSON and isn't.
+    error_mode: silent
+    log_statements:
+      # The names under which a line is found come from the cluster alone.
+      - context: resource
+        statements:
+          - set(attributes["namespace"], attributes["k8s.namespace.name"])
+          - set(attributes["pod"], attributes["k8s.pod.name"])
+          - set(attributes["container"], attributes["k8s.container.name"])
+          - set(attributes["function"], attributes["build_of"]) where attributes["build_of"] != nil
+          - set(attributes["build"], attributes["job"]) where attributes["build_of"] != nil
+          - keep_keys(attributes, ["project", "env", "function", "revision", "build", "namespace", "pod", "container"])
+      - context: log
+        statements:
+          - set(cache["stream"], attributes["log.iostream"])
+          - keep_keys(attributes, [])
+          # A line that is a JSON object gives its fields. One that isn't stays as it is.
+          - merge_maps(attributes, ParseJSON(body), "upsert") where IsMatch(body, "^\\s*\\{")
+          # So what a program writes can't pass for another function's line.
+          - delete_matching_keys(attributes, "^(project|env|function|revision|build|namespace|pod|container|_.*)$")
+          - set(attributes["stream"], cache["stream"]) where attributes["stream"] == nil
+          - set(attributes["severity"], attributes["level"]) where attributes["severity"] == nil and IsString(attributes["level"])
+          - set(attributes["severity"], ConvertCase(attributes["severity"], "upper")) where IsString(attributes["severity"])
+          - set(attributes["severity"], "WARNING") where attributes["severity"] == "WARN"
+          - set(body, attributes["message"]) where IsString(attributes["message"])
+          - set(body, attributes["msg"]) where attributes["message"] == nil and IsString(attributes["msg"])
+          - delete_key(attributes, "message") where IsString(attributes["message"])
+          - delete_key(attributes, "msg") where IsString(attributes["msg"])
+          - delete_key(attributes, "level")
+          - delete_key(attributes, "time")
+
+exporters:
+  otlp_http:
+    logs_endpoint: http://victoria-logs:9428/insert/opentelemetry/v1/logs
+    headers:
+      VL-Stream-Fields: project,env,function,revision,build,namespace,pod,container
+      VL-Ignore-Fields: scope.name,scope.version,severity_number,severity_text
+    # The store may be away for a while; the files wait on the node.
+    retry_on_failure:
+      max_elapsed_time: 0s
+    sending_queue:
+      queue_size: 100
+      block_on_overflow: true
+      batch:
+        flush_timeout: 1s
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  # How far each file has been read, so that a new collector goes on from there.
+  file_storage:
+    directory: /var/lib/flyerbase-logs
+
+service:
+  extensions: [health_check, file_storage]
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    logs:
+      receivers: [file_log]
+      processors: [memory_limiter, k8s_attributes, transform]
+      exporters: [otlp_http]

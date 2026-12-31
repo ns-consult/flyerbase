@@ -273,6 +273,11 @@ func (p *projects) create(ctx context.Context, o createOptions) error {
 	if err := p.applyRules(ctx, ns, rules, o.rules != ""); err != nil {
 		return err
 	}
+	// For flyerbase deploy, which changes it.
+	if err := client.IgnoreAlreadyExists(p.client.Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: environments.IndexesConfigMap}, Data: map[string]string{indexesKey: `{"indexes": []}`}})); err != nil {
+		return err
+	}
 	dir, err := os.MkdirTemp("", "flyerbase-chart-")
 	if err != nil {
 		return err
@@ -311,6 +316,7 @@ func (p *projects) create(ctx context.Context, o createOptions) error {
 	args = append(args, "--set", "project="+o.project, "--set", "env="+o.env,
 		"--set", "nats.nkeySecret="+environments.SeedSecret, "--set", fmt.Sprintf("nats.replicas=%d", env.Status.NATSReplicas),
 		"--set", "auth.keysSecret="+environments.SigningKeySecret, "--set", "rules.existingConfigMap="+environments.RulesConfigMap,
+		"--set", "data.indexesConfigMap="+environments.IndexesConfigMap,
 		"--wait", "--timeout", p.timeout.String())
 	if err := p.helm(ctx, args...); err != nil {
 		return fmt.Errorf("helm: %w; run the same command again once it is fixed", err)
@@ -323,6 +329,7 @@ func (p *projects) create(ctx context.Context, o createOptions) error {
 
 Its rules are in ConfigMap %s: change them with
   flyerbase projects create %s -env %s -rules DIR
+or deploy them with the rest of an app: flyerbase deploy -h
 `, key.Name, ns, ns, environments.RulesConfigMap, o.project, o.env)
 	return nil
 }

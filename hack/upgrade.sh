@@ -58,6 +58,8 @@ install() {
   local src=$1 tag=$2
   kubectl -n $NS create configmap e2e-rules --from-file="$src/examples/flyer-triage/rules" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n $NS create configmap e2e-indexes --from-literal=indexes.json='{"indexes": []}' \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   "$ROOT/hack/operator-ready.sh" $NS
   helm upgrade --install $RELEASE "$src/deploy/charts/flyerbase-env" -n $NS \
     -f "$src/hack/e2e/values.yaml" --set images.tag="$tag" \

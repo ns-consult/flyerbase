@@ -92,7 +92,7 @@ spec:
             {{- with .Values.data.governance }}
             - {{ printf "-governance=%s" (toJson .) | quote }}
             {{- end }}
-            {{- if .Values.data.indexes }}
+            {{- if include "fb.indexesConfigMap" . }}
             - -indexes=/etc/flyerbase/indexes/indexes.json
             {{- end }}
             {{- with .Values.corsOrigins }}
@@ -136,12 +136,12 @@ spec:
           resources:
             {{- toYaml (.Values.data.resources | default .Values.resources) | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
-          {{- if or .Values.data.indexes .Values.vectors.enabled .Values.shares .Values.rules.imported (include "fb.pgCASecret" .) }}
+          {{- if or (include "fb.indexesConfigMap" .) .Values.vectors.enabled .Values.shares .Values.rules.imported (include "fb.pgCASecret" .) }}
           volumeMounts:
             {{- include "fb.pgMount" . | trim | nindent 12 }}
             {{- include "fb.sharesMount" . | trim | nindent 12 }}
             {{- include "fb.importedMount" . | trim | nindent 12 }}
-            {{- if .Values.data.indexes }}
+            {{- if include "fb.indexesConfigMap" . }}
             - name: indexes
               mountPath: /etc/flyerbase/indexes
               readOnly: true
@@ -155,15 +155,15 @@ spec:
               readOnly: true
             {{- end }}
           {{- end }}
-      {{- if or .Values.data.indexes .Values.vectors.enabled .Values.shares .Values.rules.imported (include "fb.pgCASecret" .) }}
+      {{- if or (include "fb.indexesConfigMap" .) .Values.vectors.enabled .Values.shares .Values.rules.imported (include "fb.pgCASecret" .) }}
       volumes:
         {{- include "fb.pgVolume" . | trim | nindent 8 }}
         {{- include "fb.sharesVolume" . | trim | nindent 8 }}
         {{- include "fb.importedVolume" . | trim | nindent 8 }}
-        {{- if .Values.data.indexes }}
+        {{- if include "fb.indexesConfigMap" . }}
         - name: indexes
           configMap:
-            name: {{ .Release.Name }}-indexes
+            name: {{ include "fb.indexesConfigMap" . }}
         {{- end }}
         {{- if .Values.vectors.enabled }}
         - name: vector-specs

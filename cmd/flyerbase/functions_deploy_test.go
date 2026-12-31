@@ -117,7 +117,7 @@ func TestDeployOfAFirebaseCodebase(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = deploy(string(golden))
-	fails(err, "nothing is changed", "webhook is in the namespace already and isn't of a codebase", "-take-over")
+	fails(err, "nothing is changed", "webhook: it is in the namespace already and isn't of a codebase", "-take-over")
 	if n := len(there()); n != 1 {
 		t.Fatalf("%d functions are there, want the one made by hand", n)
 	}
@@ -155,7 +155,7 @@ func TestDeployOfAFirebaseCodebase(t *testing.T) {
 	out, err = deploy(mail, other, prune)
 	want(out, err, "send: created\n")
 	_, err = deploy(string(golden), other)
-	fails(err, `webhook is in the namespace already and is of the codebase "shop"`)
+	fails(err, `webhook: it is in the namespace already and is of the codebase "shop"`)
 
 	// A new build, for one function by its name in the code.
 	next := strings.ReplaceAll(string(golden), strings.Repeat("0", 64), strings.Repeat("1", 64))

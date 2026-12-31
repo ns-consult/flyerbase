@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +13,8 @@ import (
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
+	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -57,6 +61,25 @@ type routes []interface{ Register(mux *http.ServeMux) }
 
 // dataMux is everything flyerbase-data serves: task queues and topics, the
 // Data API, metrics, and with gw the realtime listeners beside them.
+// indexesNow answers with the index file that this replica has read, and how far its
+// indexes are. Like the metrics, it is for the cluster: no route leads to it.
+func indexesNow(file func() *query.IndexConfig, store *projection.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		out := projection.IndexesNow{Revision: file().Revision}
+		gen, err := store.Live(r.Context())
+		if err == nil {
+			out.Indexes, err = store.IndexStates(r.Context(), gen)
+		}
+		if err != nil {
+			slog.WarnContext(r.Context(), "indexes", "err", err)
+			http.Error(w, "the projection doesn't answer", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
+	}
+}
+
 func dataMux(api *dataapi.API, enqueue routes, gw *realtime.Gateway) *http.ServeMux {
 	mux := http.NewServeMux()
 	for _, r := range enqueue {

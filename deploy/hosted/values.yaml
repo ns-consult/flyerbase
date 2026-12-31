@@ -3,10 +3,10 @@
 images:
   # .github/workflows/images.yml pins them on main, and then every app gets them.
   digests:
-    flyerbase-auth: "sha256:f78455944ca3a36902ed0ad8d8d4816754a2bb05b1f7b47942db7ab90c7bc4a1"
-    flyerbase-data: "sha256:fb58626626a1e311233ba5c9c7fb837f20fd504aa138ea824864ce7f06272b1f"
-    flyerbase-hosting: "sha256:8b6ce57f430d2a0e1b669640e91e4ce53d2fe1232364d9c5130a84612b7d5603"
-    flyerbase-rules: "sha256:7aab9f902b58d7f58ce1fbef203b8a526cb944ba5284c64b8596e6f27d9eae67"
+    flyerbase-auth: "sha256:a2a3bc16bf6f5be61f38d39059fb8b07280eeab0d17226a25a620592adc6da08"
+    flyerbase-data: "sha256:c28a76f3b2840e4464f0c230f455a56d269e7974a9ebfab7781163b90fb43a72"
+    flyerbase-hosting: "sha256:af1f10722d5d7a8dda3f9841222a9663bc37b691299f01a1c1848bb0183561fb"
+    flyerbase-rules: "sha256:71a2a0611a9f117a1920462ca19fffdce6c80f1a6b280387c9bb8cccd0d59cca"
 nats:
   url: nats://nats.nats-apps.svc:4222
 auth:

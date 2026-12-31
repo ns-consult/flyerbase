@@ -56,7 +56,98 @@ kubectl -n fb-{project}-{env} logs deploy/flyerbase-data | jq -c 'select(.severi
 
 With `FLYERBASE_LOG_FORMAT=text` a service writes Go's own text format, which is easier to
 read in a terminal. The console and the services of the shared problems board always do.
-What your functions write is up to them ([functions](functions.md)).
+What your functions write is up to them, and the next section is about it.
+
+### Function logs
+
+Kubernetes deletes a pod's lines with the pod, and a function that scales to zero has none.
+[`deploy/observability/logs`](../deploy/observability/logs) keeps them: a collector on each
+node reads what the containers of the namespaces `fb-*` and `flyerbase-*` write, and
+[VictoriaLogs](https://docs.victoriametrics.com/victorialogs/) stores it for 14 days or up to
+8 GiB, whichever comes first. It isn't on by default, since many clusters send their logs
+to [a log service](#logs-in-a-clouds-own-service) already.
+
+```sh
+kubectl create namespace observability --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -k deploy/observability/logs
+```
+
+With Argo CD, move [`deploy/argocd/logs/logs.yaml`](../deploy/argocd/logs/logs.yaml) one folder
+up instead. Then read them:
+
+```sh
+flyerbase functions logs pay -project acme -env prod                        # the last hour, the newest 100
+flyerbase functions logs pay -project acme -env prod -since 24h -severity ERROR -revision pay-00007
+flyerbase functions logs pay -project acme -env prod -field code=E42 -json
+flyerbase functions logs pay -project acme -env prod -builds                # what its builds wrote
+```
+
+The command reaches the store through the cluster, so it needs a kubeconfig that may
+port-forward in the namespace `observability`. The store itself asks nobody who they are and
+has the lines of every environment, so its NetworkPolicy lets in only pods of that namespace.
+
+| Field | Meaning |
+|---|---|
+| `project`, `env` | From the labels of the namespace |
+| `function`, `revision` | The `Function` and its revision. Lines of a build have `function` and `build`, the build's Job |
+| `namespace`, `pod`, `container` | Where it was written. Services have only these and their own `service` |
+| `_time`, `_msg` | When, and the line, or `message` (or `msg`) of a line that is a JSON object |
+| `severity` | From `severity` or `level` of such a line, in capitals, with `WARNING` for `warn` |
+| all others | The other fields of such a line, `order.id` for one inside another |
+
+The fields of the first three rows come from the cluster. A program that writes one of these
+names in its JSON loses that field, so it can't pass for another function.
+
+Anything else can be asked in [LogsQL](https://docs.victoriametrics.com/victorialogs/logsql/),
+with `kubectl -n observability port-forward svc/victoria-logs 9428` at
+<http://localhost:9428/select/vmui>. The refusals of each kind, hour by hour:
+
+```text
+{project="acme",env="prod",function="pay"} code:* | stats by (_time:1h, code) count() as lines
+```
+
+Lines can hold personal data, and [erasure](erasure.md) doesn't reach them: write ids rather
+than names. They are gone when the 14 days are over.
+
+### Alerts on log lines
+
+[`deploy/observability/logs-alerts`](../deploy/observability/logs-alerts) asks the store every
+few minutes and gives what it finds to [Alertmanager](#sending-alerts). Its one rule is about
+functions that write many errors. Add yours to `rules.yml`, such as one for refused cards, and
+apply it with `kubectl apply -k deploy/observability/logs-alerts`:
+
+```yaml
+- alert: CardsRefused
+  expr: '{project="acme",env="prod",function="pay"} code:=E42 | stats by (namespace, function) count() as lines | filter lines:>10'
+  labels:
+    severity: critical
+  annotations:
+    summary: "{{ $value }} cards refused in 5 minutes"
+```
+
+The query looks back by the group's `interval`. Keep `namespace` behind `by`, since
+Alertmanager puts what is wrong with an environment into one message.
+
+### Logs in a cloud's own service
+
+Where the cluster sends its logs to a log service, the pod's labels name the function:
+`flyerbase.dev/function` and `serving.knative.dev/revision`, and `flyerbase.dev/build-of` for
+a build. The namespace is `fb-{project}-{env}`. On GKE with Cloud Logging:
+
+```text
+resource.type="k8s_container"
+resource.labels.namespace_name="fb-acme-prod"
+resource.labels.container_name="function"
+labels."k8s-pod/flyerbase_dev/function"="pay"
+labels."k8s-pod/serving_knative_dev/revision"="pay-00007"
+severity>=ERROR
+jsonPayload.code="E42"
+```
+
+A [log-based metric](https://cloud.google.com/logging/docs/logs-based-metrics) with that filter
+counts the lines, and an alerting policy can watch it. A Fluent Bit that adds Kubernetes'
+metadata, as on EKS with CloudWatch, has the same labels under `kubernetes.labels`, with
+their dots and slashes as they are unless it is told to replace them.
 
 ## Metrics
 

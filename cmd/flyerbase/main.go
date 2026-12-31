@@ -15,6 +15,7 @@ const usage = `usage: flyerbase <command>
 
   version     print the version
   projects    create, list and delete projects on a shared cluster (flyerbase projects -h)
+  deploy      take an app's rules, indexes, functions and sites to an environment, and say what became of each (flyerbase deploy -h)
   data        print, watch and change documents, as the rules let you, and what happened to one (flyerbase data -h)
   rollout     start, watch, resume and abort rollouts (flyerbase rollout -h)
   projection  rebuild, compare, switch and drop projection generations (flyerbase projection -h)
@@ -59,6 +60,11 @@ func main() {
 	case "projects":
 		if err := projectsCmd(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase projects:", err)
+			os.Exit(1)
+		}
+	case "deploy":
+		if err := deployCmd(os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase deploy:", err)
 			os.Exit(1)
 		}
 	case "data":

@@ -1,0 +1,14 @@
+# Each `expr` counts lines and keeps the counts that are too high. It looks back by
+# `interval`, and what is behind `by` becomes the alert's labels.
+groups:
+  - name: function-logs
+    type: vlogs
+    interval: 5m
+    rules:
+      - alert: FunctionLogsErrors
+        expr: '{function=~".+"} severity:in(ERROR,CRITICAL,ALERT,EMERGENCY) | stats by (project, env, namespace, function) count() as lines | filter lines:>20'
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.function }} in {{ $labels.namespace }} wrote {{ $value }} error lines in 5 minutes"
+          runbook_url: https://github.com/ns-consult/flyerbase/blob/main/docs/observability.md#function-logs

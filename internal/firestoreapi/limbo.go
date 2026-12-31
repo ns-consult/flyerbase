@@ -20,6 +20,18 @@ const (
 	limboTag   = "limbo-document"
 )
 
+// isLimboID reports whether an SDK that doesn't label its limbo targets means
+// one: they have odd ids, and those of the app's listeners are even.
+//
+// When a limbo target is refused, the SDKs send its removal all the same. Like
+// Firestore, the server doesn't answer that: the target has ended already, and
+// the SDKs count the answers. Any other target that was refused is removed only
+// by an SDK that hasn't seen the refusal yet. It waits for the answer before it
+// listens under that id again.
+func isLimboID(id int32, doc string) bool {
+	return doc != "" && id%2 == 1
+}
+
 // watched is what a target asks for.
 type watched struct {
 	doc   string   // the path of a document target

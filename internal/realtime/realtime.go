@@ -663,6 +663,11 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos positio
 				out.send("reset", pos, map[string]any{"reason": err.Error()})
 				return
 			}
+			if len(changes) == 0 && l.progressSync && len(steps) == 0 {
+				// Writes to what it follows that leave its view as it was.
+				out.send("sync", pos, pos.sync())
+				continue
+			}
 			sendChanges(out, before, pos, changes)
 		}
 	}

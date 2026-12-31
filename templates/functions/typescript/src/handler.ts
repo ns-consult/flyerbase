@@ -2,6 +2,7 @@
 // See docs/functions.md.
 import type { CloudEvent } from "cloudevents";
 import type { Data } from "./flyerbase.js";
+import { log } from "./log.js";
 
 /** The data of dev.flyerbase.document.v1.* events. */
 export interface DocumentData {
@@ -12,13 +13,6 @@ export interface DocumentData {
 
 /** Throw to dead-letter the event (HTTP 400). Any other error retries. */
 export class Rejected extends Error {}
-
-export function log(fields: Record<string, unknown>): void {
-  console.log(JSON.stringify({
-    project: process.env.FLYERBASE_PROJECT, env: process.env.FLYERBASE_ENV,
-    function: process.env.FLYERBASE_FUNCTION, ...fields,
-  }));
-}
 
 /**
  * Runs once per delivery. Delivery is at least once, so make it safe to
@@ -34,7 +28,7 @@ export async function handle(event: CloudEvent<DocumentData>, db: Data): Promise
     throw new Rejected("expected JSON object data");
   }
   log({
-    msg: "event", id: event.id, type: event.type, subject: event.subject,
+    message: "event", id: event.id, type: event.type, subject: event.subject,
     by: event.authid, hops: event.hops, dryRun: db.dryRun, new: event.data.new,
   });
 }

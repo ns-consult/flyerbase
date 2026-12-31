@@ -1,0 +1,19 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: app-on-note
+spec:
+  image: ECHO_IMAGE
+  trigger:
+    document:
+      path: notes/{id}
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: app-nightly
+spec:
+  image: ECHO_IMAGE
+  trigger:
+    schedule:
+      cron: "0 0 3 * * *"

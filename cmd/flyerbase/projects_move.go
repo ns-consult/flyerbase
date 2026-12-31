@@ -76,32 +76,41 @@ func forwardNATS(ctx context.Context, cfg *rest.Config, c client.Client, namespa
 	if name == "" {
 		return "", fmt.Errorf("no NATS pod runs in namespace %s (-nats-namespace)", namespace)
 	}
+	port, err := forwardPod(ctx, cfg, namespace, name, 4222)
+	if err != nil {
+		return "", fmt.Errorf("port-forward to NATS: %w", err)
+	}
+	return fmt.Sprintf("nats://127.0.0.1:%d", port), nil
+}
+
+// forwardPod makes a pod's port reachable from here until ctx ends, at the port it gives.
+func forwardPod(ctx context.Context, cfg *rest.Config, namespace, pod string, port int) (uint16, error) {
 	set, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
-		return "", err
+		return 0, err
 	}
 	transport, upgrader, err := spdy.RoundTripperFor(cfg)
 	if err != nil {
-		return "", err
+		return 0, err
 	}
-	url := set.CoreV1().RESTClient().Post().Resource("pods").Namespace(namespace).Name(name).SubResource("portforward").URL()
+	url := set.CoreV1().RESTClient().Post().Resource("pods").Namespace(namespace).Name(pod).SubResource("portforward").URL()
 	ready, failed := make(chan struct{}), make(chan error, 1)
 	fw, err := portforward.NewOnAddresses(spdy.NewDialer(upgrader, &http.Client{Transport: transport}, http.MethodPost, url),
-		[]string{"127.0.0.1"}, []string{"0:4222"}, ctx.Done(), ready, io.Discard, io.Discard)
+		[]string{"127.0.0.1"}, []string{fmt.Sprintf("0:%d", port)}, ctx.Done(), ready, io.Discard, io.Discard)
 	if err != nil {
-		return "", err
+		return 0, err
 	}
 	go func() { failed <- fw.ForwardPorts() }()
 	select {
 	case <-ready:
 	case err := <-failed:
-		return "", fmt.Errorf("port-forward to NATS: %w", err)
+		return 0, err
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return 0, ctx.Err()
 	}
 	ports, err := fw.GetPorts()
 	if err != nil {
-		return "", err
+		return 0, err
 	}
-	return fmt.Sprintf("nats://127.0.0.1:%d", ports[0].Local), nil
+	return ports[0].Local, nil
 }
