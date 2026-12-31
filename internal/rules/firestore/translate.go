@@ -122,6 +122,9 @@ type lookup struct {
 	// After is a getAfter() or existsAfter() target: the document as it
 	// will be once the request's writes are done.
 	After bool
+	// depth is how many documents a chain of get() looks up, counting this
+	// one. A chain of more than five stays untranslated.
+	depth int
 	// Fields whose size() and toSet().size() the rules read, from
 	// context.counts.
 	sizes, distinct map[string]bool
@@ -133,11 +136,14 @@ type translator struct {
 	// enforcement point plans a query before it has any document, so
 	// context.values can't stand for a document's fields there.
 	listing bool
-	infer   bool
-	types   map[string]*entityType
-	byKey   map[string]*entityType
-	token   *Type
-	params  map[string]bool
+	// inPath is set while a get() or exists() path segment is translated,
+	// so a joined text may use stored document fields.
+	inPath bool
+	infer  bool
+	types  map[string]*entityType
+	byKey  map[string]*entityType
+	token  *Type
+	params map[string]bool
 	// Wildcards whose size() the rules read.
 	paramSizes map[string]bool
 	lookups    map[string]*lookup // by key
@@ -996,7 +1002,8 @@ func (t *translator) join(b *Binary, en *env, force bool) *val {
 			fail("joining the =** wildcard %s, which is a path", v.param)
 		}
 		src := v.source()
-		if src == nil || (src.Field != "" && src.Doc != "request") {
+		storedOK := t.inPath && src != nil && src.Doc == "resource"
+		if src == nil || (src.Field != "" && src.Doc != "request" && !storedOK) {
 			fail("joining %s: only texts, request.auth.uid, claims, parts of the path and top-level fields of the new document are joined", v.describe())
 		}
 		if !unify(v.t, tString(), t.infer) {
@@ -1352,7 +1359,7 @@ func (t *translator) valOf(e Expr, en *env) *val {
 			return t.is(t.val(x.X, en), id.Name)
 		case "+", "-", "*":
 			if x.Op == "+" {
-				if v := t.join(x, en, false); v != nil {
+				if v := t.join(x, en, t.inPath); v != nil {
 					return v
 				}
 			}
@@ -1689,14 +1696,18 @@ func (t *translator) compareValue(x, y *val, op string) *val {
 			present = "resource has __next__"
 		case x.k == kGet:
 			if x.look.After {
-				present, guards = t.exists(x.look), x.guards
-			} else {
-				ready, found := t.existsParts(x.look)
+				ready, found := t.existsAfterParts(x.look)
+				g := appendGuards(x.guards, ready)
 				if op == "==" {
-					return boolPair(and(ready, "!("+found+")"), and(ready, found))
+					return boolPair(and(append(g, "!("+found+")")...), and(append(g, found)...))
 				}
-				return boolPair(and(ready, found), and(ready, "!("+found+")"))
+				return boolPair(and(append(g, found)...), and(append(g, "!("+found+")")...))
 			}
+			ready, found := t.existsParts(x.look)
+			if op == "==" {
+				return boolPair(and(ready, "!("+found+")"), and(ready, found))
+			}
+			return boolPair(and(ready, found), and(ready, "!("+found+")"))
 		case x.k == kExpr && x.presence != "":
 			present, guards = x.presence, x.parentGuards
 		case x.k == kExpr && len(x.guards) > 0:
@@ -2176,13 +2187,18 @@ func (t *translator) path(p *PathLit, en *env) *val {
 	// A part that isn't there, such as a guest's uid, is an error, so that there
 	// is no document to ask about. The wildcards of a match always are.
 	var guards []string
+	inPath := t.inPath
+	t.inPath = true
+	defer func() { t.inPath = inPath }()
 	for _, pt := range parts {
 		if pt.Expr == nil {
 			out = append(out, LookupPart{Lit: pt.Lit})
 			continue
 		}
 		v := t.val(pt.Expr, en)
-		plain("a path segment", v)
+		if !v.joined {
+			plain("a path segment", v)
+		}
 		switch {
 		case v.str != nil:
 			out = append(out, LookupPart{Lit: *v.str})
@@ -2194,12 +2210,27 @@ func (t *translator) path(p *PathLit, en *env) *val {
 		case v.pathPart != nil:
 			out = append(out, *v.pathPart)
 			guards = appendGuards(guards, v.guards...)
+		case v.joined:
+			if len(v.joinParts) > maxJoin {
+				fail("joining %d parts: up to eight parts are translated", len(v.joinParts))
+			}
+			// A missing or non-text part leaves the lookup out. Naming the
+			// field here would pin it as a text and refuse a number that a
+			// join must treat as an error, or a claim that is simply there.
+			out = append(out, LookupPart{Join: slices.Clone(v.joinParts)})
 		case v.lookField != nil:
-			fail("path segment %s is not a wildcard, request.auth.uid, a claim, a document field or a string", v.describe())
+			if v.lookField.After || v.look != nil && v.look.After {
+				fail("path segment %s is not a wildcard, request.auth.uid, a claim, a document field or a string", v.describe())
+			}
+			p := *v.lookField
+			p.Sub = append([]string{}, v.lookField.Sub...)
+			out = append(out, p)
 		default:
 			if p, ok := fieldPart(v); ok && p.Lookup == "" {
+				// The enforcement point reads the raw claim or field. A has
+				// test would drop a number, true, false or null, which
+				// Firestore writes as a document name.
 				out = append(out, p)
-				guards = appendGuards(guards, v.guards...)
 				break
 			}
 			fail("path segment %s is not a wildcard, request.auth.uid, a claim, a document field or a string", v.describe())
@@ -2288,7 +2319,16 @@ func (t *translator) lookupFor(parts []LookupPart, after bool) *lookup {
 		}
 		best = t.typeFor(tmpl)
 	}
-	l := &lookup{Name: fmt.Sprintf("r%d", len(t.looked)), Type: best, Parts: parts, After: after, sizes: map[string]bool{}, distinct: map[string]bool{}}
+	depth := 1
+	for _, p := range parts {
+		if d := t.chainOf(p); d+1 > depth {
+			depth = d + 1
+		}
+	}
+	if !after && depth > 5 {
+		fail("get() and exists() look up at most five documents in a chain")
+	}
+	l := &lookup{Name: fmt.Sprintf("r%d", len(t.looked)), Type: best, Parts: parts, After: after, depth: depth, sizes: map[string]bool{}, distinct: map[string]bool{}}
 	if after {
 		l.Name = fmt.Sprintf("a%d", len(t.looked))
 	}
@@ -2298,14 +2338,40 @@ func (t *translator) lookupFor(parts []LookupPart, after bool) *lookup {
 	return l
 }
 
+// chainOf is how many documents a path part looks up through get(), 0 when
+// it looks up none.
+func (t *translator) chainOf(p LookupPart) int {
+	n := 0
+	if p.Lookup != "" {
+		for _, l := range t.looked {
+			if l.Name == p.Lookup && l.depth > n {
+				n = l.depth
+			}
+		}
+	}
+	for _, j := range p.Join {
+		if d := t.chainOf(j); d > n {
+			n = d
+		}
+	}
+	return n
+}
+
 // exists is true when the looked-up entity loaded: every document is a
 // member of its collection, and a missing one is a member of nothing.
 func (t *translator) exists(l *lookup) string {
 	if l.After {
-		return and("context has after", "context.after has "+l.Name, "context.after."+l.Name+".exists")
+		ready, found := t.existsAfterParts(l)
+		return and(ready, found)
 	}
 	ready, found := t.existsParts(l)
 	return and(ready, found)
+}
+
+// existsAfterParts is whether the after lookup was worked out, and whether
+// that document is there once the request's writes are done.
+func (t *translator) existsAfterParts(l *lookup) (ready, found string) {
+	return and("context has after", "context.after has "+l.Name), "context.after." + l.Name + ".exists"
 }
 
 // existsParts is whether the lookup was worked out, and whether that
@@ -2321,7 +2387,10 @@ func (t *translator) existsParts(l *lookup) (ready, found string) {
 // could not be worked out.
 func (t *translator) existsVal(l *lookup, guards []string) *val {
 	if l.After {
-		return expr(paren(t.exists(l)), tBool(), guards)
+		ready, found := t.existsAfterParts(l)
+		v := expr(paren(and(ready, found)), tBool(), guards)
+		v.neg = and(append([]string{ready, "!(" + found + ")"}, uidGuards(guards)...)...)
+		return v
 	}
 	ready, found := t.existsParts(l)
 	v := expr(paren(and(ready, found)), tBool(), guards)
@@ -2330,14 +2399,20 @@ func (t *translator) existsVal(l *lookup, guards []string) *val {
 	// guards stay out: a missing one already leaves the lookup out, and
 	// naming the claim would pin its type and refuse a number that
 	// Firestore writes as a name.
+	v.neg = and(append([]string{ready, "!(" + found + ")"}, uidGuards(guards)...)...)
+	return v
+}
+
+// uidGuards are the path guards that say the caller is a signed-in user.
+// A guest's request.auth.uid is an error, so !exists() of it is a no.
+func uidGuards(guards []string) []string {
 	var who []string
 	for _, g := range guards {
 		if g == "principal is User" || g == "principal has uid" {
 			who = append(who, g)
 		}
 	}
-	v.neg = and(append([]string{ready, "!(" + found + ")"}, who...)...)
-	return v
+	return who
 }
 
 var durUnits = map[string]string{"w": "", "d": "d", "h": "h", "m": "m", "s": "s", "ms": "ms"}
