@@ -147,6 +147,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 
 ### Fixed
 
+- The Auth API asks an identity provider for its keys again after 10 minutes. It kept a key
+  that the provider had withdrawn until it saw a new one or restarted.
 - Listing the collections below a document (`GET /v1/collections`, `listCollections` of
   Firestore's server SDKs) took longer the more documents the database had. It takes a
   few milliseconds now, however many there are.

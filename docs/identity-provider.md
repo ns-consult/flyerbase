@@ -112,7 +112,7 @@ Secret has, who may read the bucket, and how to restore. People keep their uid a
   ```
 
   Delete the old one with `./kcadm.sh delete components/ID` a day later. If a key
-  was stolen, delete it at once: ID tokens signed with it are refused from then on.
+  was stolen, delete it at once: the Auth API refuses what is signed with it within 10 minutes.
 - **The administrator's password.** Change it in Keycloak
   (`./kcadm.sh set-password $C -r master --username admin`) and in the Secret `keycloak-admin`.
   The job that applies the realms signs in with it.
