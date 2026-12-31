@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 GO    ?= go
 BIN   := bin
 
-.PHONY: shared-cluster drills identity-drill zone-drill imported-rules help build test lint fmt tidy clean generate envtest dev-up dev-down e2e e2e-images upgrade minimal demo preview site site-serve
+.PHONY: raise shared-cluster drills identity-drill zone-drill imported-rules help build test lint fmt tidy clean generate envtest dev-up dev-down e2e e2e-images upgrade minimal demo preview site site-serve
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -61,6 +61,9 @@ imported-rules: ## Enforce imported Firestore rules in the minimal profile and c
 
 shared-cluster: ## Attack one project from another on a cluster that they share (after SHARED=1 make dev-up)
 	hack/shared-cluster.sh
+
+raise: ## Raise NATS and Postgres to our versions and change the database password while writing (after dev-up and upgrade with OLD_COMPONENTS=1)
+	hack/raise.sh
 
 drills: ## Run the operations drills (lost NATS node, lost pod, lost database, failed upgrade, every NATS volume lost) on the upgraded env (after upgrade)
 	hack/drills.sh
