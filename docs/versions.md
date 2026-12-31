@@ -53,7 +53,8 @@ brings up to date.
 To raise a version, change it where it is pinned and in
 [`deploy/components.yaml`](../deploy/components.yaml), then run
 `go run ./hack/components table`. A test fails while they disagree. The pull request's cluster
-tests install the new version.
+tests install the new version. To raise one under an environment that is in use, follow
+[Raise what Flyerbase stands on](upgrades.md).
 
 Two of them are also raised under an environment that is in use, in every run of the upgrade
 test ([`hack/raise.sh`](../hack/raise.sh)): NATS from the minor release before ours, and
