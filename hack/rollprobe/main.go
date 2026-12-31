@@ -1,7 +1,8 @@
 // Command rollprobe sends requests to a project env's services without a
 // pause until it is told to stop, and fails if one of them wasn't answered.
 // hack/upgrade.sh runs it in the cluster, through the Services as other
-// programs do, while every service restarts.
+// programs do, while every service restarts. With -raise it lets requests fail, counts
+// for how long, and checks that no acknowledged write is lost (hack/raise.sh).
 package main
 
 import (
@@ -25,10 +26,20 @@ func main() {
 	uid := flag.String("uid", "", "user the token in $TOKEN is for, who owns the documents written")
 	doc := flag.String("doc", "", "path of a document the user may read")
 	object := flag.String("object", "", "path of a stored object the user may read, as bucket/objects/name")
+	data := flag.String("data", "http://flyerbase-data:8080", "address of the Data API for -raise")
+	raising := flag.Bool("raise", false, "write, read and query; then read every acknowledged write back")
 	flag.Parse()
 	ctx, stop := drain.Signals()
 	p := &probe{token: os.Getenv("TOKEN")}
 	run := fmt.Sprintf("roll-%d", time.Now().Unix())
+	if *raising {
+		lost := (&raise{probe: p, data: *data, uid: *uid, run: run}).watch(ctx)
+		stop()
+		if lost > 0 {
+			os.Exit(1)
+		}
+		return
+	}
 	var n int
 	loops := map[string]func() error{
 		"sign-in keys": func() error { return p.get("http://flyerbase-auth:8080/.well-known/jwks.json") },
@@ -107,18 +118,23 @@ func (p *probe) stop() {
 func (p *probe) get(url string) error { return p.do(http.MethodGet, url, "") }
 
 func (p *probe) do(method, url, body string) error {
+	_, err := p.answer(method, url, body)
+	return err
+}
+
+func (p *probe) answer(method, url, body string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	res, err := p.send(ctx, method, url, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = res.Body.Close() }()
 	b, err := io.ReadAll(res.Body)
 	if err == nil && res.StatusCode >= 300 {
 		err = fmt.Errorf("%s: %s", res.Status, b)
 	}
-	return err
+	return b, err
 }
 
 func (p *probe) send(ctx context.Context, method, url, body string) (*http.Response, error) {

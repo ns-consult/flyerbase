@@ -3,12 +3,15 @@
 # (with Kourier) and Eventing, NATS with JetStream, the CloudNativePG operator,
 # and gVisor with Agent Sandbox for agents' code sandboxes.
 # Safe to re-run: every step is an apply or an upgrade.
+# OLD_COMPONENTS=1 installs the NATS before ours, for hack/raise.sh to raise.
 # WITHOUT names parts to leave out, such as WITHOUT="knative seaweedfs gvisor".
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../deploy/dev/versions.env
 source "$ROOT/deploy/dev/versions.env"
+
+[ "${OLD_COMPONENTS:-}" != 1 ] || NATS_CHART_VERSION=$NATS_CHART_VERSION_BEFORE
 
 CLUSTER="${CLUSTER:-flyerbase}"
 DEV="$ROOT/.dev"

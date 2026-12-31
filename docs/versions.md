@@ -53,4 +53,11 @@ brings up to date.
 To raise a version, change it where it is pinned and in
 [`deploy/components.yaml`](../deploy/components.yaml), then run
 `go run ./hack/components table`. A test fails while they disagree. The pull request's cluster
-tests install the new version; they don't raise it under a running environment.
+tests install the new version.
+
+Two of them are also raised under an environment that is in use, in every run of the upgrade
+test ([`hack/raise.sh`](../hack/raise.sh)): NATS from the minor release before ours, and
+Postgres from the major version before ours. A program writes, reads and queries all the
+while. The test fails if a write that was acknowledged isn't there afterwards, if writes or
+reads get no answer for longer than 30 seconds, or queries for longer than 4 minutes. The
+versions that it starts from are in [`deploy/dev/versions.env`](../deploy/dev/versions.env).
