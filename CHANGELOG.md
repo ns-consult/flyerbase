@@ -62,6 +62,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   does in the Data API ([docs/data-api.md](docs/data-api.md#nearest-vectors)). The bridge
   copies vectors as vectors. It wrote them as a map that no SDK reads as one: a
   document that was mirrored so is right after its next write in Firestore.
+- A data warehouse can be kept current with the changes of chosen collections: a tested script
+  loads them from the archive into DuckDB, with the values before and after, their types and
+  who made the change ([docs/warehouse.md](docs/warehouse.md)).
 - An index with an `arrayConfig` entry is built now and keeps `array-contains` with an order
   and a limit fast on large collections. Index files that have such entries get these
   indexes by themselves, which takes space and adds to each write that changes the array

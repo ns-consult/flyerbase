@@ -196,8 +196,9 @@ on later adopts the whole history. Analytics never touches the serving path.
   `iceberg_scan('s3://{bucket}/iceberg/.../metadata/{n}.metadata.json')`; the
   path is in `iceberg_tables.metadata_location`.
 
-Engines that read Hive-partitioned directories can also query the archive
-prefix directly, without the table.
+Engines that read Parquet files can also query the archive directly, without the table
+and without a connection to Postgres: [a data warehouse](warehouse.md) has a tested
+script that loads the changes of chosen collections.
 
 ## Replay
 
