@@ -305,7 +305,106 @@ func toPred(r rules.Residual) (query.Pred, error) {
 	if r.Filter == nil {
 		return nil, fmt.Errorf("%s", r.Untranslatable)
 	}
-	return filterPred(*r.Filter)
+	return filterPred(widenMembership(*r.Filter))
+}
+
+// widenMembership turns a list filter that Cedar wrote for a list of texts
+// back into Firestore's `in`: a field of any kind can be in a claim list
+// that has null, numbers or yes-or-no beside texts. A query's `in` does not
+// match null, so a null in the list is asked as == null.
+func widenMembership(f rules.Filter) rules.Filter {
+	if len(f.And) > 0 {
+		inField := map[string][]any{}
+		for _, c := range f.And {
+			if c.Op == "in" {
+				if vs, ok := listElems(c.Value); ok {
+					inField[c.Field] = vs
+				}
+			}
+		}
+		and := make([]rules.Filter, 0, len(f.And))
+		for _, c := range f.And {
+			if c.Op == "type" && c.Value == "string" {
+				if vs, ok := inField[c.Field]; ok && mixedElems(vs) {
+					continue
+				}
+			}
+			and = append(and, widenMembership(c))
+		}
+		f.And = and
+		return f
+	}
+	if len(f.Or) > 0 {
+		or := make([]rules.Filter, len(f.Or))
+		for i := range f.Or {
+			or[i] = widenMembership(f.Or[i])
+		}
+		f.Or = or
+		return f
+	}
+	if f.Not != nil {
+		n := widenMembership(*f.Not)
+		f.Not = &n
+		return f
+	}
+	if f.Op == "in" {
+		if vs, ok := listElems(f.Value); ok {
+			return membershipFilter(f.Field, vs)
+		}
+	}
+	return f
+}
+
+func listElems(v any) ([]any, bool) {
+	switch x := v.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = firestore.DecodeListElem(e)
+		}
+		return out, true
+	case []string:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = firestore.DecodeListElem(e)
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+func mixedElems(vs []any) bool {
+	for _, v := range vs {
+		if _, ok := v.(string); !ok {
+			return true
+		}
+	}
+	return false
+}
+
+func membershipFilter(field string, vs []any) rules.Filter {
+	var rest []any
+	null := false
+	for _, v := range vs {
+		if v == nil {
+			null = true
+			continue
+		}
+		rest = append(rest, v)
+	}
+	in := rules.Filter{Field: field, Op: "in", Value: rest}
+	if !null {
+		if len(rest) == 0 {
+			no := false
+			return rules.Filter{Const: &no}
+		}
+		return in
+	}
+	eq := rules.Filter{Field: field, Op: "==", Value: nil}
+	if len(rest) == 0 {
+		return eq
+	}
+	return rules.Filter{Or: []rules.Filter{in, eq}}
 }
 
 func filterPred(f rules.Filter) (query.Pred, error) {
