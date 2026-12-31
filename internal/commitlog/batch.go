@@ -409,16 +409,3 @@ func (l *Log) batchLanded(ctx context.Context, writes []Write) ([]uint64, bool, 
 	}
 	return seqs, true, nil
 }
-
-// Head returns the stream's last sequence.
-func (l *Log) Head(ctx context.Context) (uint64, error) {
-	s, err := l.JS.Stream(ctx, l.names().Stream())
-	if err != nil {
-		return 0, err
-	}
-	info, err := s.Info(ctx)
-	if err != nil {
-		return 0, err
-	}
-	return info.State.LastSeq, nil
-}

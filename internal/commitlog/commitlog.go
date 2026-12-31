@@ -114,6 +114,7 @@ type Log struct {
 	Shard subject.Shard
 
 	holds holds
+	heads heads
 }
 
 // names are the stream and subjects the log writes: the database's, or its

@@ -47,7 +47,7 @@ func movedPast(e *jetstream.APIError, last uint64) bool {
 }
 
 // LastFromLeader is the sequence of the last message that the stream's leader
-// has stored. Head asks twice.
+// has stored. It asks again when a reply is lost, which Head doesn't.
 func (l *Log) LastFromLeader(ctx context.Context) (uint64, error) {
 	var last uint64
 	err := l.read(ctx, func(ctx context.Context) error {
