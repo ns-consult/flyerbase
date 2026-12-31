@@ -326,7 +326,7 @@ func TestBatchRunWithAJobThatTheCacheLacks(t *testing.T) {
 			if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}); err != nil {
 				t.Fatal(err)
 			}
-			if err := live.Get(t.Context(), key, run); err != nil || string(run.Status.Phase) != c.phase {
+			if err := live.Get(t.Context(), key, run); err != nil || run.Status.Phase != c.phase {
 				t.Errorf("%+v %v", run.Status, err)
 			}
 			if err := live.Get(t.Context(), key, job); (err == nil) != c.jobLeft {
