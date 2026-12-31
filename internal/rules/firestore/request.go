@@ -1139,7 +1139,7 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 			return nil, false
 		}
 		return int64(n), true
-	case "keys":
+	case "keys", "keysOf":
 		if len(vi.Parts) != 1 {
 			return nil, false
 		}
