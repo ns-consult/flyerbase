@@ -36,6 +36,9 @@ const (
 // BatchReconciler makes a Kubernetes Job of each BatchRun.
 type BatchReconciler struct {
 	client.Client
+	// Live reads from the cluster itself and not from Client's cache, which is a
+	// little behind. SetupWithManager sets it.
+	Live client.Reader
 	// Keep is how long a run stays after its end; 0 means a day.
 	Keep time.Duration
 }
@@ -50,6 +53,9 @@ func (r *BatchReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return nil
 	} else if err != nil {
 		return err
+	}
+	if r.Live == nil {
+		r.Live = mgr.GetAPIReader()
 	}
 	return ctrl.NewControllerManagedBy(mgr).For(&v1alpha1.BatchRun{}).Owns(&batchv1.Job{}).Complete(r)
 }
@@ -94,6 +100,11 @@ func (r *BatchReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 func (r *BatchReconciler) reconcile(ctx context.Context, run *v1alpha1.BatchRun, st *v1alpha1.BatchRunStatus) error {
 	var job batchv1.Job
 	err := r.Get(ctx, client.ObjectKeyFromObject(run), &job)
+	if apierrors.IsNotFound(err) && (run.Spec.Cancel || st.JobName != "") {
+		// The cache may not have seen a Job that was made a moment ago. The run must
+		// not end while its Job goes on.
+		err = r.Live.Get(ctx, client.ObjectKeyFromObject(run), &job)
+	}
 	if err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
