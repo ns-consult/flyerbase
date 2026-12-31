@@ -1,0 +1,30 @@
+# Google Cloud's Telemetry API, which gives traces to Cloud Trace and metrics to Cloud
+# Monitoring. The Secret otel-backend has GOOGLE_CLOUD_PROJECT.
+extensions:
+  google_client_auth:
+    project: ${env:GOOGLE_CLOUD_PROJECT}
+
+processors:
+  # Cluster and place, from Google's metadata server.
+  resource_detection:
+    detectors: [gcp]
+    timeout: 10s
+    override: false
+  resource/project:
+    attributes:
+      - {key: gcp.project_id, value: "${env:GOOGLE_CLOUD_PROJECT}", action: upsert}
+
+exporters:
+  otlp_http/backend:
+    endpoint: ${env:BACKEND_ENDPOINT:-https://telemetry.googleapis.com}
+    encoding: proto
+    auth:
+      authenticator: google_client_auth
+
+service:
+  extensions: [health_check, google_client_auth]
+  pipelines:
+    traces:
+      processors: [memory_limiter, k8s_attributes, resource_detection, transform/names, resource/project, probabilistic_sampler, batch]
+    metrics:
+      processors: [memory_limiter, k8s_attributes, resource_detection, transform/names, resource/project, batch]

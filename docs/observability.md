@@ -1,8 +1,8 @@
 # Observability
 
 Flyerbase uses OpenTelemetry for traces and Prometheus for metrics. Code lives in
-[`internal/telemetry`](../internal/telemetry). The collector config is
-[`deploy/observability/otel-collector.yaml`](../deploy/observability/otel-collector.yaml).
+[`internal/telemetry`](../internal/telemetry). An OpenTelemetry Collector
+[sends both on](#sending-traces-and-metrics-elsewhere) to a service outside the cluster.
 
 ## One trace from write to readable
 
@@ -25,9 +25,66 @@ child of the write.
 
 | Setting | Effect |
 |---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Where traces go, normally the collector (`http://otel-collector:4318`). Unset means traces are created but not exported. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Where traces go, normally [the collector](#sending-traces-and-metrics-elsewhere). Unset means traces are created but not exported. The chart sets it from `otlpEndpoint`. |
+| `OTEL_METRICS_EXPORTER` | `otlp` sends the metrics there too, every minute. The chart sets it with `otlpMetrics: true`. |
 | `FLYERBASE_LOG_FORMAT` | `text` for [log lines](#logs) in Go's text format instead of JSON. |
 | `GET /metrics` | Prometheus metrics on every service's HTTP port. |
+
+## Sending traces and metrics elsewhere
+
+[`deploy/observability/collector`](../deploy/observability/collector) is an OpenTelemetry
+Collector that takes what the services send and gives it to a service outside the cluster. It
+isn't on by default. Say in a Secret where to send:
+
+**Grafana Cloud**, or any other service that takes OTLP over HTTP. Grafana Cloud shows the
+address and the token under "OpenTelemetry" in the stack's details; the header is `Basic` and
+the base64 of `{instance id}:{token}`.
+
+```sh
+kubectl create namespace observability --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n observability create secret generic otel-backend \
+  --from-literal=BACKEND_ENDPOINT=https://otlp-gateway-prod-us-central-0.grafana.net/otlp \
+  --from-literal=BACKEND_AUTHORIZATION="Basic $(printf %s "$INSTANCE_ID:$TOKEN" | base64 -w0)"
+kubectl apply -k deploy/observability/collector
+```
+
+**Google Cloud**, where traces go to Cloud Trace and metrics to Cloud Monitoring through the
+[Telemetry API](https://docs.cloud.google.com/stackdriver/docs/reference/telemetry/overview).
+On GKE with Workload Identity Federation there is no key to keep: give the collector's service
+account the two roles that it needs.
+
+```sh
+gcloud services enable telemetry.googleapis.com --project "$PROJECT"
+for role in telemetry.writer serviceusage.serviceUsageConsumer; do
+  gcloud projects add-iam-policy-binding "$PROJECT" --role "roles/$role" --condition=None \
+    --member "principal://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$PROJECT.svc.id.goog/subject/ns/observability/sa/otel-collector"
+done
+kubectl -n observability create secret generic otel-backend --from-literal=GOOGLE_CLOUD_PROJECT="$PROJECT"
+kubectl apply -k deploy/observability/collector-google-cloud
+```
+
+With Argo CD, make the Secret and move
+[`deploy/argocd/collector/collector.yaml`](../deploy/argocd/collector/collector.yaml) one folder
+up instead of the last command. Then point the environment at the collector, in its values:
+
+```yaml
+otlpEndpoint: http://otel-collector.observability:4318
+otlpMetrics: true
+```
+
+- Each span and metric has the `project` and `env` of the namespace that it comes from,
+  `service.name`, `service.namespace` and `service.instance.id` (the pod).
+- `TRACES_PERCENT` in the Secret keeps that share of the traces, such as `10`. A trace is kept
+  or left out as a whole. Restart the collector after a change of the Secret.
+- `otlpMetrics` sends what the services of the environment measure themselves. The metrics of
+  Postgres, NATS and Knative stay with Prometheus, and so do the [alerts](#sending-alerts).
+- Metrics arrive under their OpenTelemetry names, such as `flyerbase.dispatch.deliveries`, not
+  as Prometheus writes them.
+- Both services charge by the amount.
+
+CI runs both configurations with the real collector against a stand-in for the backend
+(`hack/check-collector.sh`), and the end-to-end check follows a write through the collector.
+Neither has an account at Google Cloud or Grafana Cloud.
 
 ## Logs
 

@@ -119,12 +119,15 @@ components:
     source: https://github.com/VictoriaMetrics/VictoriaMetrics/releases
     images: ["docker.io/victoriametrics/vmalert:v1.159.0"]
   - name: OpenTelemetry Collector
-    for: reads log lines on each node, if it is on
+    for: reads log lines on each node, and sends traces and metrics elsewhere, if they are on
     version: 0.167.0
-    pins: [{file: deploy/observability/logs/collector.yaml, text: "opentelemetry-collector-k8s:0.167.0"}]
+    pins:
+      - {file: deploy/observability/logs/collector.yaml, text: "opentelemetry-collector-k8s:0.167.0"}
+      - {file: deploy/observability/collector/collector.yaml, text: "opentelemetry-collector-k8s:0.167.0"}
+      - {file: deploy/observability/collector-google-cloud/kustomization.yaml, text: "newTag: 0.167.0"}
     range: "0.167"
     source: https://github.com/open-telemetry/opentelemetry-collector-releases/releases
-    images: ["docker.io/otel/opentelemetry-collector-k8s:0.167.0"]
+    images: ["docker.io/otel/opentelemetry-collector-k8s:0.167.0", "docker.io/otel/opentelemetry-collector-contrib:0.167.0"]
   - name: SeaweedFS
     for: object storage of the examples; any S3 store will do
     version: "4.58"

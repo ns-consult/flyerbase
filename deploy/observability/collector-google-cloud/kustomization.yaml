@@ -1,0 +1,16 @@
+# The collector with Google Cloud as its backend. The image is the one with Google's
+# sign-in in it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - ../collector
+configMapGenerator:
+  - name: otel-collector
+    behavior: merge
+    files:
+      - backend.yml
+images:
+  - name: docker.io/otel/opentelemetry-collector-k8s
+    newName: docker.io/otel/opentelemetry-collector-contrib
+    newTag: 0.167.0

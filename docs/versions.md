@@ -21,7 +21,7 @@ may run instead.
 | [Alertmanager](https://github.com/prometheus/alertmanager/releases) | sends the alerts, if it is on | 0.35.1 | 0.35 | not stated |
 | [VictoriaLogs](https://github.com/VictoriaMetrics/VictoriaLogs/releases) | keeps log lines, if it is on | 1.57.0 | 1.x from 1.54 | not stated |
 | [vmalert](https://github.com/VictoriaMetrics/VictoriaMetrics/releases) | alerts on log lines, if it is on | 1.159.0 | 1.x | not stated |
-| [OpenTelemetry Collector](https://github.com/open-telemetry/opentelemetry-collector-releases/releases) | reads log lines on each node, if it is on | 0.167.0 | 0.167 | not stated |
+| [OpenTelemetry Collector](https://github.com/open-telemetry/opentelemetry-collector-releases/releases) | reads log lines on each node, and sends traces and metrics elsewhere, if they are on | 0.167.0 | 0.167 | not stated |
 | [SeaweedFS](https://github.com/seaweedfs/seaweedfs/releases) | object storage of the examples; any S3 store will do | 4.58 | any S3 store that keeps `If-None-Match` | not stated |
 | [policy-controller](https://github.com/sigstore/policy-controller/releases) | checks image signatures, if it is on | 0.13.1 | 0.13 | not stated |
 | [Agent Sandbox](https://github.com/kubernetes-sigs/agent-sandbox/releases) | code that agents write, if it is on | 1.0.13 | 1.0 | not stated |

@@ -81,9 +81,14 @@ auth:
 # the Auth API with auth.deploy (docs/data-api.md#pages-at-another-address).
 corsOrigins: []
 
-# OTLP/HTTP endpoint for traces, such as an OpenTelemetry Collector
-# (deploy/observability). Empty creates spans but exports nothing.
+# OTLP/HTTP endpoint for traces, such as the OpenTelemetry Collector of
+# deploy/observability/collector, http://otel-collector.observability:4318
+# (docs/observability.md#sending-traces-and-metrics-elsewhere). Empty creates spans
+# but exports nothing.
 otlpEndpoint: ""
+# Send the services' metrics there too, every minute. Prometheus can read them
+# all the same.
+otlpMetrics: false
 
 postgres:
   # Create a CloudNativePG Cluster for the projection. The CNPG operator

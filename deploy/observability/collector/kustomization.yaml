@@ -1,0 +1,13 @@
+# Sends traces and metrics to a backend outside the cluster
+# (docs/observability.md#sending-traces-and-metrics-elsewhere). It needs the Secret
+# otel-backend.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - collector.yaml
+configMapGenerator:
+  - name: otel-collector
+    files:
+      - collector.yml
+      - backend.yml

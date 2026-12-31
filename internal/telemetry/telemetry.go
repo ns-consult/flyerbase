@@ -17,6 +17,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	promexp "go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/propagation"
@@ -32,7 +33,8 @@ import (
 // Setup installs global trace and meter providers for a service. Traces go
 // to the OTLP endpoint in OTEL_EXPORTER_OTLP_ENDPOINT when set (normally the
 // OpenTelemetry Collector); metrics are served for Prometheus by
-// MetricsHandler. The returned function flushes and shuts down. As the first
+// MetricsHandler, and go to the same endpoint every minute too with
+// OTEL_METRICS_EXPORTER=otlp. The returned function flushes and shuts down. As the first
 // thing that every service does, it also has them trust a private certificate
 // authority (package privateca).
 func Setup(ctx context.Context, service string) (func(context.Context) error, error) {
@@ -58,7 +60,15 @@ func Setup(ctx context.Context, service string) (func(context.Context) error, er
 	if err != nil {
 		return nil, err
 	}
-	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(exp), sdkmetric.WithResource(res))
+	mpOpts := []sdkmetric.Option{sdkmetric.WithReader(exp), sdkmetric.WithResource(res)}
+	if os.Getenv("OTEL_METRICS_EXPORTER") == "otlp" {
+		push, err := otlpmetrichttp.New(ctx)
+		if err != nil {
+			return nil, err
+		}
+		mpOpts = append(mpOpts, sdkmetric.WithReader(sdkmetric.NewPeriodicReader(push)))
+	}
+	mp := sdkmetric.NewMeterProvider(mpOpts...)
 	otel.SetMeterProvider(mp)
 	registry = reg
 
