@@ -30,6 +30,12 @@ OFF=(--set hosting.enabled=false --set messaging.enabled=false --set tools.enabl
   # flyers/{uid}/... objects carry resource.owner, as in the flyer demo.
   --set 'storage.ownerFolders={flyers}')
 
+if [ "${OLD_COMPONENTS:-}" = 1 ]; then # make raise goes on from here
+  # shellcheck source=../deploy/dev/versions.env
+  source "$ROOT/deploy/dev/versions.env"
+  OFF+=(--set "postgres.imageName=$POSTGRES_IMAGE_BEFORE")
+fi
+
 mkdir -p "$OUT"
 FROM_SHA=$(git -C "$ROOT" rev-parse --verify "$FROM^{commit}")
 TO_SHA=$(git -C "$ROOT" rev-parse HEAD)

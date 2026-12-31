@@ -32,7 +32,7 @@ components:
   - name: PostgreSQL
     for: projections and Keycloak's accounts
     version: "19.0"
-    pins: [{file: deploy/identity/backup/cronjob.yaml, text: "postgresql:19.0-"}, {file: deploy/identity/backup/restore.yaml, text: "postgresql:19.0-"}]
+    pins: [{env: POSTGRES_IMAGE, text: "ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie"}, {file: deploy/identity/backup/cronjob.yaml, text: "postgresql:19.0-"}, {file: deploy/identity/backup/restore.yaml, text: "postgresql:19.0-"}]
     range: 16 to 19; the tests run on 16 and 19
     lifecycle: postgresql
     source: https://www.postgresql.org/support/versioning/

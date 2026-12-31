@@ -72,3 +72,22 @@ func TestDatabaseUnavailable(t *testing.T) {
 		t.Fatalf("healthz: %d, touched %d", res.StatusCode, act.n.Load())
 	}
 }
+
+// A database that stops under a query, as in an upgrade: clients are told to
+// ask again, and not that something is broken.
+func TestDatabaseStopsUnderAQuery(t *testing.T) {
+	ctx := t.Context()
+	pool := testenv.Postgres(t)
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	_, err = conn.Exec(ctx, "SELECT pg_terminate_backend(pg_backend_pid()), pg_sleep(5)")
+	if !Unavailable(err) || Status(err) != http.StatusServiceUnavailable {
+		t.Fatalf("a stopped query answers %d: %v", Status(err), err)
+	}
+	if _, err := pool.Exec(ctx, "SELECT 1/0"); Status(err) != http.StatusInternalServerError {
+		t.Fatalf("a failing query answers %d: %v", Status(err), err)
+	}
+}

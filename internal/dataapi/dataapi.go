@@ -169,6 +169,10 @@ const RetryAfter = 15
 // failing query.
 func Unavailable(err error) bool {
 	var ce *pgconn.ConnectError
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && (pe.Code == "57P01" || pe.Code == "57P02" || pe.Code == "57P03") {
+		return true // it stopped under the query, or is starting
+	}
 	return errors.Is(err, ErrUnavailable) || errors.Is(err, rules.ErrUnavailable) || errors.As(err, &ce) || errors.Is(err, syscall.ECONNREFUSED)
 }
 

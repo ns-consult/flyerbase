@@ -40,8 +40,9 @@ func TestListIsTrue(t *testing.T) {
 			pinned[p.Env] = true
 		}
 	}
-	// Tools and what only the development cluster has aren't part of an install.
-	for _, v := range []string{"KIND_VERSION", "HELM_VERSION", "REGISTRY_IMAGE", "KNATIVE_EVENTING_VERSION"} {
+	// Tools, what only the development cluster has, and what hack/raise.sh starts from aren't part of an install.
+	for _, v := range []string{"KIND_VERSION", "HELM_VERSION", "REGISTRY_IMAGE", "KNATIVE_EVENTING_VERSION",
+		"NATS_CHART_VERSION_BEFORE", "POSTGRES_IMAGE_BEFORE"} {
 		pinned[v] = true
 	}
 	env, err := os.ReadFile(filepath.Join(root, envFile))

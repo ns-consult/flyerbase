@@ -3,4 +3,4 @@
 # pin never sits next to another service's and two pins can't conflict.
 images:
   digests:
-    flyerbase-console: "sha256:e76817fea44cc5f8779b03a0396b9e246de9dfd2ac4a330ed43c1ad968434c45"
+    flyerbase-console: "sha256:a152b8901ac3c467367eadb18615c826452b74c5f66b90edcf4f2b7c34e4c876"
