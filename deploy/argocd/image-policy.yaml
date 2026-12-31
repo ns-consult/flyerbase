@@ -22,6 +22,15 @@ spec:
             # Warn-only (#393): never refuse a pod because the webhook is
             # down or slow.
             failurePolicy: Ignore
+            # The first is added by the webhook itself. Without it here, Argo CD
+            # and the webhook took turns to overwrite each other, all day long.
+            namespaceSelector:
+              matchExpressions:
+                - key: webhooks.knative.dev/exclude
+                  operator: DoesNotExist
+                - key: policy.sigstore.dev/include
+                  operator: In
+                  values: ["true"]
             # Images no policy covers (upstream images, Knative's
             # queue-proxy) are reported, not refused.
             configData:
