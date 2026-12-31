@@ -195,6 +195,7 @@ func run() error {
 		return fmt.Errorf("postgres: %w", err)
 	}
 	defer pool.Close()
+	defer stop() // Close waits for what still uses a connection
 	scope := subject.Scope{Project: *project, Env: *env, Database: *db}
 	if _, err := scope.Shards(*shards); err != nil {
 		return fmt.Errorf("-shards: %w", err)

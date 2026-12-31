@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/archive"
 	"github.com/ns-consult/flyerbase/internal/auth"
@@ -169,7 +168,7 @@ func run() error {
 		return fmt.Errorf("nats: %w", err)
 	}
 	defer nc.Close()
-	js, err := jetstream.New(nc)
+	js, err := natsconn.JetStream(nc)
 	if err != nil {
 		return err
 	}
@@ -178,6 +177,9 @@ func run() error {
 		return fmt.Errorf("postgres: %w", err)
 	}
 	defer pool.Close()
+	// Close waits for the connections in use, so what uses them has to be told first,
+	// also when the start fails further down.
+	defer cancel()
 
 	if err := checkShards(*shards); err != nil {
 		return err
@@ -280,9 +282,11 @@ func run() error {
 			if err != nil {
 				return err
 			}
-			if err := store.EnsureLayout(ctx, gen); err != nil {
-				slog.ErrorContext(ctx, "indexes", "err", err)
-			}
+			go func() { // a build can take minutes, and nothing here waits for it
+				if err := store.EnsureLayout(ctx, gen); err != nil && ctx.Err() == nil {
+					slog.ErrorContext(ctx, "indexes", "err", err)
+				}
+			}()
 			go (&projection.IndexBuilder{Store: store, Indexes: indexes}).Run(ctx)
 		}
 		return nil
