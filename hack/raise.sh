@@ -26,7 +26,7 @@ fail() {
   printf 'FAIL: %s\n' "$*" >&2
   kubectl -n $NS get pods,cluster.postgresql.cnpg.io -o wide >&2 || true
   kubectl -n nats get pods -o wide >&2 || true
-  kubectl -n $NS logs -l cnpg.io/cluster=$PG --all-containers --tail=40 --prefix >&2 || true
+  kubectl -n $NS logs -l cnpg.io/cluster=$PG -c postgres --tail=15 --prefix >&2 || true
   kubectl -n $NS logs -l app.kubernetes.io/name=flyerbase-data --tail=40 --prefix >&2 || true
   exit 1
 }
@@ -76,8 +76,9 @@ nats_image() { kubectl -n nats get statefulset nats -o jsonpath='{.spec.template
 log "NATS $(nats_image) to $NATS_CHART_VERSION"
 [[ $(nats_image) == *:$NATS_CHART_VERSION_BEFORE-* ]] || fail "NATS isn't $NATS_CHART_VERSION_BEFORE: run make dev-up with OLD_COMPONENTS=1 on a new cluster"
 start nats
+# With --reuse-values, helm would also keep the old chart's own default for the image.
 helm upgrade nats nats --repo https://nats-io.github.io/k8s/helm/charts/ --version "$NATS_CHART_VERSION" \
-  -n nats --reuse-values --wait --timeout 10m >/dev/null
+  -n nats --reset-then-reuse-values --wait --timeout 10m >/dev/null
 kubectl -n nats rollout status statefulset nats --timeout=10m >/dev/null
 [[ $(nats_image) == *:$NATS_CHART_VERSION-* ]] || fail "NATS is $(nats_image)"
 finish
