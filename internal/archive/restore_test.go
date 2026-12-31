@@ -178,6 +178,9 @@ func TestRestoreLostStream(t *testing.T) {
 	if !reflect.DeepEqual(got, planned) {
 		t.Errorf("planned %+v, did %+v", planned, got)
 	}
+	if since := time.Since(got.AsOf); since < 0 || since > 5*time.Minute {
+		t.Errorf("the documents are as of %v", got.AsOf)
+	}
 	if got.LastArchived != last || got.Next <= lost || got.Next < last+5000 || !reflect.DeepEqual(got.Consumers, []string{"fresh", "half"}) || got.NoPositions {
 		t.Errorf("restored %+v", got)
 	}

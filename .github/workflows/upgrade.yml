@@ -34,6 +34,9 @@ on:
       - hack/imported/**
       - hack/drills.sh
       - hack/identity-drill.sh
+      - hack/region-drill.sh
+      - hack/regiondrill/**
+      - internal/statebackup/**
       - hack/zone-drill.sh
       - deploy/zones/**
       - internal/natsconn/**
@@ -64,7 +67,7 @@ concurrency:
 jobs:
   upgrade:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
         with:
@@ -110,6 +113,9 @@ jobs:
       - run: make drills
       # The identity provider's database lost, and restored from its backup.
       - run: make identity-drill
+      # The environment, every NATS volume and the store lost, and built again
+      # from their copy in another region.
+      - run: make region-drill
       # The minimal chart profile (values-minimal.yaml) on the same cluster,
       # with the images the upgrade built.
       - run: make minimal
