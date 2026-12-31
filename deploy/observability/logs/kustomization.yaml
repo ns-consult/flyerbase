@@ -1,0 +1,13 @@
+# Keeps what functions and services write after their pods are gone
+# (docs/observability.md#function-logs). Not on by default: a cluster that sends its
+# logs to a log service of its cloud doesn't need it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - victoria-logs.yaml
+  - collector.yaml
+configMapGenerator:
+  - name: log-collector
+    files:
+      - collector.yml

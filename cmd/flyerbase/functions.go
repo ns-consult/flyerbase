@@ -40,6 +40,9 @@ const functionsHelp = `usage: flyerbase functions <command>
                                 make the namespace's Functions of this codebase those of PATH:
                                 creates and changes them, all or none if the cluster refuses
                                 one, and waits until each is ready. PATH is as for triggers
+  logs -project P -env E [flags] NAME
+                                print what the Function NAME wrote, also after its pods are
+                                gone, from the log store of deploy/observability/logs
   conformance [-outside ADDR [-event FILE]] <url>
                                 check an event function against the dispatcher's protocol,
                                 and with -outside that it posts to another service only once
@@ -52,6 +55,10 @@ Flags of triggers: -url NAME=URL (once for each function) -project P -env E
 Flags of deploy: -context NAME (of kubeconfig) -only A,B (just these) -dry-run (only say what would change)
   -prune (delete the codebase's Functions that PATH doesn't have) -wait D (default 5m, 0 for not at all)
   -take-over (change Functions that aren't of a codebase, or of another one)
+Flags of logs: -since D (default 1h) -n N (the newest N lines, default 100) -revision R
+  -severity S (S and worse, such as WARNING) -field NAME=VALUE (may be repeated)
+  -text WORDS (in the message) -builds (what its builds wrote instead) -json
+  -context NAME (of kubeconfig) -logs-url URL (reach the store there, not through the cluster)
 
 conformance sends binary-mode CloudEvents the way the dispatcher does and
 checks the answers (docs/functions.md#conformance):
@@ -98,6 +105,8 @@ func functionsCmd(args []string, stdout io.Writer) error {
 		return functionsTriggersCmd(args[1:], usage, stdout)
 	case "deploy":
 		return functionsDeployCmd(args[1:], usage, stdout)
+	case "logs":
+		return functionsLogsCmd(args[1:], usage, stdout)
 	case "conformance":
 	default:
 		usage()

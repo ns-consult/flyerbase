@@ -26,6 +26,14 @@ fi
 same() { sed -n '/^route:/,$p' "$1" | sed '/^receivers:/,/^# What follows/d; s/receiver: .*/receiver:/'; }
 diff <(same ../alertmanager/alertmanager.yml) <(same ../alertmanager-slack/alertmanager.yml)
 
+# The rules about log lines.
+vmalert=(vmalert -rule=../logs-alerts/rules.yml)
+if ! command -v vmalert >/dev/null; then
+  image=$(sed -n 's/^ *image: *\(docker.io\/victoriametrics\/vmalert:.*\)$/\1/p' ../logs-alerts/vmalert.yaml)
+  vmalert=(docker run --rm -v "$PWD/..:/observability:ro" "$image" -rule=/observability/logs-alerts/rules.yml)
+fi
+"${vmalert[@]}" -dryRun -loggerLevel=ERROR
+
 # A query with a mistake in it is an error of a rule too. Grafana fills in its variables.
 queries() {
   jq -r '.panels[].targets[].expr | gsub("\\$__rate_interval"; "5m") | gsub("\\$namespace"; "fb-.+")' ../dashboards/flyerbase.json

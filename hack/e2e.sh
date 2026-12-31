@@ -32,6 +32,7 @@ kubectl -n observability create secret generic alert-receiver --from-literal=url
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl apply -k "$ROOT/deploy/observability/alertmanager" >/dev/null
 kubectl apply -k "$ROOT/deploy/observability/kube-state-metrics" >/dev/null
+kubectl apply -k "$ROOT/deploy/observability/logs" >/dev/null
 
 log "function controller"
 kubectl apply --server-side -k "$ROOT/deploy/functions" >/dev/null
@@ -82,6 +83,8 @@ kubectl -n observability rollout status deploy/jaeger --timeout=5m
 kubectl -n observability rollout status deploy/prometheus --timeout=5m
 kubectl -n observability rollout status deploy/alertmanager --timeout=5m
 kubectl -n observability rollout status deploy/kube-state-metrics --timeout=5m
+kubectl -n observability rollout status statefulset/victoria-logs --timeout=5m
+kubectl -n observability rollout status daemonset/log-collector --timeout=5m
 kubectl -n $NS rollout status deploy/pushsink --timeout=5m
 
 log "functions from source"
@@ -543,6 +546,22 @@ for _ in $(seq 1 30); do
 done
 [ "$CODE" = 404 ] || fail "a function that is closed again still answers $CODE"
 
+# For "function logs" below: it gets the events that the next step writes.
+kubectl apply -f - >/dev/null <<YAML
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: comes-and-goes
+  namespace: $NS
+spec:
+  image: $(kubectl -n $NS get function echo -o jsonpath='{.status.image}')
+  trigger:
+    document:
+      path: events/{id}
+      events: [created]
+YAML
+kubectl -n $NS wait function/comes-and-goes --for=condition=Ready --timeout=4m || fail "the function comes-and-goes never became ready"
+
 log "an alert arrives"
 # A function that rejects its events: the dispatcher gives up on one, Prometheus
 # fires FlyerbaseEventsDeadLettered, and Alertmanager posts it to the webhook. Reading
@@ -592,6 +611,28 @@ while IFS=$'\t' read -r TITLE QUERY; do
   fi
 done < <(jq -r --arg ns $NS '.panels[] | [.title, (.targets[0].expr | gsub("\\$__rate_interval"; "15m") | gsub("\\$namespace"; $ns))] | join("\t")' \
   "$ROOT/deploy/observability/dashboards/flyerbase.json")
+
+log "function logs"
+# What a function wrote for an event is still there once it has scaled to zero, by its
+# name, its revision and the fields of its JSON lines, and so is what a build wrote.
+logs() { "$OUT/flyerbase-cli" functions logs -project demo -env dev "$@"; }
+for _ in $(seq 1 60); do
+  [ -z "$(kubectl -n $NS get pods -l flyerbase.dev/function=comes-and-goes -o name)" ] && break
+  sleep 5
+done
+[ -z "$(kubectl -n $NS get pods -l flyerbase.dev/function=comes-and-goes -o name)" ] || fail "comes-and-goes never went"
+LINE=$(logs comes-and-goes -text event -n 1 -json) || fail "flyerbase functions logs"
+echo "$LINE"
+jq -e --arg id "$ID-reject-" '.project == "demo" and .env == "dev" and .function == "comes-and-goes" and .revision == "comes-and-goes-00001"
+  and .type == "dev.flyerbase.document.v1.created" and (.subject | contains($id)) and .severity == "INFO"' <<<"$LINE" >/dev/null || {
+  kubectl -n observability logs daemonset/log-collector --tail=40 || true
+  fail "the line of comes-and-goes: $LINE"
+}
+SUBJECT=$(jq -r .subject <<<"$LINE")
+grep -qF "$SUBJECT" <<<"$(logs comes-and-goes -revision comes-and-goes-00001 -field "subject=$SUBJECT")" || fail "no line with the subject $SUBJECT"
+[ -z "$(logs echo -field function=comes-and-goes)" ] || fail "the logs of echo have lines of another function"
+[ -n "$(logs echo -builds -n 5)" ] || fail "nothing of what echo's build wrote"
+kubectl -n $NS delete function/comes-and-goes --wait=false >/dev/null
 
 log "hibernation"
 # Turn hibernation on with a short idle time: the projection database stops,

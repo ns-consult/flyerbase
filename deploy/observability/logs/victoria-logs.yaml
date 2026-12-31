@@ -1,0 +1,100 @@
+# The log store: one process with a disk of its own.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: victoria-logs
+  labels:
+    app.kubernetes.io/name: victoria-logs
+    app.kubernetes.io/part-of: flyerbase
+spec:
+  serviceName: victoria-logs
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: victoria-logs
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: victoria-logs
+        app.kubernetes.io/part-of: flyerbase
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: victoria-logs
+          image: docker.io/victoriametrics/victoria-logs:v1.57.0
+          args:
+            - -storageDataPath=/data
+            # Whichever comes first. A line goes at the end of its day, not one by one.
+            - -retentionPeriod=14d
+            - -retention.maxDiskSpaceUsageBytes=8GiB
+            - -loggerFormat=json
+          ports:
+            - name: http
+              containerPort: 9428
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 20m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoria-logs
+  labels:
+    app.kubernetes.io/name: victoria-logs
+spec:
+  selector:
+    app.kubernetes.io/name: victoria-logs
+  ports:
+    - name: http
+      port: 9428
+      targetPort: http
+---
+# It asks nobody who they are, and holds the lines of every environment. Functions can
+# reach this namespace for their traces, so only what runs here gets through.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: victoria-logs
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: victoria-logs
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
