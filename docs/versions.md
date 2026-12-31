@@ -58,6 +58,7 @@ tests install the new version.
 Two of them are also raised under an environment that is in use, in every run of the upgrade
 test ([`hack/raise.sh`](../hack/raise.sh)): NATS from the minor release before ours, and
 Postgres from the major version before ours. A program writes, reads and queries all the
-while. The test fails if a write that was acknowledged isn't there afterwards, if writes or
-reads get no answer for longer than 30 seconds, or queries for longer than 4 minutes. The
-versions that it starts from are in [`deploy/dev/versions.env`](../deploy/dev/versions.env).
+while. The test fails if a write that was acknowledged isn't there afterwards, or if clients
+get no answer for longer than 30 seconds. While Postgres is raised, its database is down, so
+reads and queries may take up to 4 minutes then. The versions that it starts from are in
+[`deploy/dev/versions.env`](../deploy/dev/versions.env).

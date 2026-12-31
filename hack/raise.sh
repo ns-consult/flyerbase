@@ -14,9 +14,10 @@ export PATH=$ROOT/.dev/bin:$PATH
 NS=${NS:-fb-demo-dev}
 RELEASE=${RELEASE:-demo-dev}
 PG=$RELEASE-pg
-# How long, at most, clients may get no answer to a write or a read, and to a query.
-WRITES=${WRITES:-30}
-QUERIES=${QUERIES:-240}
+# How long, at most, clients may get no answer, in seconds. Reads and queries need the
+# database, which is down while a major version is raised. Writes need only NATS.
+SHORT=${SHORT:-30}
+DATABASE=${DATABASE:-240}
 # shellcheck source=../deploy/dev/versions.env
 source "$ROOT/deploy/dev/versions.env"
 log() { printf '\n== %s\n' "$*"; }
@@ -46,7 +47,7 @@ start() {
   sleep 5
   SECONDS=0
 }
-# finish: it stops, and reads back what it wrote.
+# finish READS: it stops, and reads back what it wrote. READS is the limit for reads and queries.
 finish() {
   local limit loop gap
   echo "took ${SECONDS}s"
@@ -57,8 +58,8 @@ finish() {
   cat "$OUT"
   grep -q '^result: 0 lost of [1-9]' "$OUT" || fail "acknowledged writes are lost, or there were none (above)"
   for loop in write read query; do
-    limit=$WRITES
-    [ $loop != query ] || limit=$QUERIES
+    limit=$1
+    [ $loop != write ] || limit=$SHORT
     gap=$(sed -nE "s/^$loop: .*longest without an answer ([0-9a-z.]+).*/\1/p" "$OUT")
     # Go writes 1m2.5s and 320ms.
     awk -v g="$gap" -v l="$limit" 'BEGIN {
@@ -81,7 +82,7 @@ helm upgrade nats nats --repo https://nats-io.github.io/k8s/helm/charts/ --versi
   -n nats --reset-then-reuse-values --wait --timeout 10m >/dev/null
 kubectl -n nats rollout status statefulset nats --timeout=10m >/dev/null
 [[ $(nats_image) == *:$NATS_CHART_VERSION-* ]] || fail "NATS is $(nats_image)"
-finish
+finish "$SHORT"
 
 MAJOR=${POSTGRES_IMAGE##*:} MAJOR=${MAJOR%%.*}
 log "Postgres $(sql 'SHOW server_version') to $MAJOR"
@@ -97,7 +98,7 @@ done
 [[ $(sql 'SHOW server_version') == "$MAJOR"* ]] || fail "Postgres isn't $MAJOR after 6 minutes"
 kubectl -n $NS wait --for=condition=Ready cluster.postgresql.cnpg.io/$PG --timeout=5m >/dev/null
 sql ANALYZE
-finish
+finish "$DATABASE"
 
 log "a new database password"
 password() { kubectl -n $NS get secret $PG-app -o jsonpath='{.data.password}' 2>/dev/null; }
@@ -115,6 +116,6 @@ login() {
 }
 login "$(password)" || fail "Postgres doesn't take the new password"
 if login "$OLD"; then fail "Postgres still takes the old password"; fi
-finish
+finish "$SHORT"
 
 echo "PASS: NATS and Postgres raised and the password changed, and no acknowledged write lost"
