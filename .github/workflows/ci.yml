@@ -341,7 +341,7 @@ jobs:
       FLYERBASE_EMULATOR: ${{ github.workspace }}/bin/flyerbase-emulator
       FLYERBASE_STACK_FUNCTION: ${{ github.workspace }}/bin/stack-function
       FLYERBASE_STACK_SECONDS: 60
-      FLYERBASE_STACK_MB: 512
+      FLYERBASE_STACK_MB: 256
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/go

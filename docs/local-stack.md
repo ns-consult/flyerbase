@@ -93,10 +93,14 @@ to run as root. `-pg URL` takes yours instead, and stacks can share it.
 
 ## What it takes
 
-Each pull request runs two such stacks, each with four functions, on two of the CPUs of a
-hosted runner. It signs people in, writes documents, uploads a file, enqueues a task and
-publishes a message. It fails if a stack needs more than 60 seconds until it is ready or
-512 MB of memory, its Postgres and functions included, or if anything is left behind.
+On a hosted runner of GitHub, held to two CPUs, a stack with four small functions in Go was
+ready after 2.3 seconds and took 129 MB at most, its Postgres and the functions included
+(December 2026). The first start also downloads Postgres. A function in TypeScript takes about
+35 MB more than one in Go, and `npm start` as much again: `node dist/index.js` does without.
+
+Each pull request runs two such stacks at once. They sign people in, write documents, upload a
+file, enqueue a task and publish a message. The check fails if a stack needs more than 60
+seconds until it is ready or 256 MB, or if it leaves a process or a file behind.
 
 [`test/localstack`](../test/localstack/stack_test.go) is that test, and a start for your own.
 

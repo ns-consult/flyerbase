@@ -49,7 +49,17 @@ func startPostgres(dataDir string) (url string, stop func(), err error) {
 		StartTimeout(60 * time.Second).
 		Logger(io.Discard)
 	pg := embeddedpostgres.NewDatabase(cfg)
-	if err := startRetrying(pg.Start, 2*time.Second); err != nil {
+	// Start leaves a log of its own in the temporary directory: have it in run,
+	// which goes when the emulator stops.
+	before, set := os.LookupEnv("TMPDIR")
+	_ = os.Setenv("TMPDIR", run)
+	err = startRetrying(pg.Start, 2*time.Second)
+	if set {
+		_ = os.Setenv("TMPDIR", before)
+	} else {
+		_ = os.Unsetenv("TMPDIR")
+	}
+	if err != nil {
 		_ = os.RemoveAll(run)
 		return "", nil, fmt.Errorf("embedded postgres: %w (pass -pg to use your own Postgres)", err)
 	}
