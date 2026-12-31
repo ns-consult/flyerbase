@@ -13,7 +13,7 @@ import (
 )
 
 // noVectors starts the reason why a vector index is skipped.
-const noVectors = "Postgres has no pgvector"
+const noVectors = "no pgvector in Postgres"
 
 var errNoVectors = errors.New(noVectors + ` (extension "vector"), so nearest queries read every document`)
 

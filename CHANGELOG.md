@@ -133,6 +133,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - Jobs: containers that run to their end, for up to a day, started, watched and canceled
   with the Data API, with an event when a run has ended. Off until `jobs.enabled` in the
   chart's values ([docs/jobs.md](docs/jobs.md)).
+- A `vectorConfig` entry of `firestore.indexes.json` makes `findNearest` fast: 0.03 s instead of
+  3.8 s over 10,000 vectors, with the same answer. It needs pgvector in Postgres
+  ([data-api.md](docs/data-api.md#nearest-vectors)).
 
 ### Fixed
 

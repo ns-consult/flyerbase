@@ -13,7 +13,7 @@ import (
 
 // BenchmarkNearest asks for the 10 nearest of 10,000 vectors of 768 numbers, and of the
 // tenth of them that a filter leaves, without an index and with one. NEAREST_DOCUMENTS
-// asks for another number of documents.
+// asks for another number of documents, and then only for the times with an index.
 func BenchmarkNearest(b *testing.B) {
 	st := &Store{Pool: testenv.Postgres(b)}
 	if err := st.Migrate(b.Context()); err != nil {
@@ -22,6 +22,11 @@ func BenchmarkNearest(b *testing.B) {
 	documents := 10000
 	if n, err := strconv.Atoi(os.Getenv("NEAREST_DOCUMENTS")); err == nil {
 		documents = n
+	}
+	if documents > 10000 { // each of the numbers would go into this one
+		if _, err := st.Pool.Exec(b.Context(), `DROP INDEX docs_g1_data`); err != nil {
+			b.Fatal(err)
+		}
 	}
 	if _, err := st.Pool.Exec(b.Context(), `INSERT INTO docs_g1 (path, collection, data, seq)
 		SELECT 'notes/' || i, 'notes', jsonb_build_object('k', i % 10, 'v', jsonb_build_object('__type__', '__vector__',
@@ -46,8 +51,10 @@ func BenchmarkNearest(b *testing.B) {
 	all := query.Query{Collection: "notes", Limit: 10, Nearest: n}
 	some := all
 	some.Where = []query.Filter{{Field: "k", Op: query.OpEq, Value: 3}}
-	run("all", all)
-	run("filtered", some)
+	if documents <= 10000 { // it takes minutes with more
+		run("all", all)
+		run("filtered", some)
+	}
 	conf := vectorConfig(b, `{"collectionGroup":"notes","fields":[{"fieldPath":"v","vectorConfig":{"dimension":768,"flat":{}}}]}`,
 		`{"collectionGroup":"notes","fields":[{"fieldPath":"k","order":"ASCENDING"},{"fieldPath":"v","vectorConfig":{"dimension":768,"flat":{}}}]}`)
 	for i, name := range []string{"indexed", "indexed with the filter's field"} {

@@ -73,7 +73,7 @@ spec:
     initdb:
       database: flyerbase
       owner: flyerbase
-      {{- if .Values.vectors.enabled }}
+      {{- if or .Values.vectors.enabled .Values.postgres.pgvector }}
       # pgvector is not a trusted extension, so the app user cannot install
       # it; this runs as the superuser when the cluster is created. For an
       # existing cluster, run it once by hand.

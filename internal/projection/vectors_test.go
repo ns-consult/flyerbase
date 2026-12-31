@@ -40,7 +40,7 @@ var oddVectors = []any{
 	vec(1e300, 1, 1), vec(1e-300, 5e-324, 0), vec(1e30, -1e30, 2), vec(1e-20, 1e-21, 0), vec(0, 0, 0), vec("NaN", 1, 1), vec("Infinity", 0, 0),
 	vec(nil, 1, 2), vec("a", "b", "c"), vec(1, 2), vec(1, 2, 3, 4), vec(), []any{1, 2, 3}, "text", nil, 7,
 	map[string]any{"__type__": "__vector__"}, map[string]any{"__type__": "__vector__", "value": "abc"}, map[string]any{"__type__": 1, "value": []any{1, 1, 1}},
-	vec([]any{1}, 2, 3), vec(json.Number("1e-4000"), 1, 1), vec(-0.0, 0.1, 0.30000000000000004),
+	vec([]any{1}, 2, 3), vec(json.Number("1e-4000"), 1, 1), vec(json.Number("-0"), 0.1, 0.30000000000000004),
 }
 
 func (p *vectorPutter) put(ctx context.Context) error {

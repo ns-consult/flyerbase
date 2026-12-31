@@ -357,9 +357,9 @@ asked for: reads at a past time (`readTime`, also of a read-only transaction) an
 explain.
 
 `findNearest` works, with filters, a threshold and the distance as a field. It needs no
-vector index, and one in `firestore.indexes.json` is skipped. It measures every document that
-the filters match, so [it is slow on a large collection without
-one](data-api.md#nearest-vectors). A query vector with NaN in it is refused.
+vector index, but [it is slow on a large collection without
+one](data-api.md#nearest-vectors). The one in your `firestore.indexes.json` is built if Postgres
+has pgvector. A query vector with NaN in it is refused.
 
 A document may have 1 MiB, as in Firestore and counted the same way, and a
 larger one gets `invalid-argument`. The NATS server must take messages of 8 MiB

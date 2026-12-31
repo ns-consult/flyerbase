@@ -2,6 +2,7 @@ package query
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -83,6 +84,44 @@ func TestVectorIndexes(t *testing.T) {
 	}
 	if len(ixs) != 1 || ixs[0].String() != "products (kind ASCENDING, price DESCENDING)" {
 		t.Errorf("%v", ixs)
+	}
+}
+
+func TestVectorIndexConfig(t *testing.T) {
+	conf, err := ParseIndexConfig(strings.NewReader(`{"indexes":[
+	  {"collectionGroup":"p","fields":[{"fieldPath":"a.v","vectorConfig":{"dimension":3,"flat":{}}}]},
+	  {"collectionGroup":"p","queryScope":"COLLECTION_GROUP","fields":[{"fieldPath":"a.v","vectorConfig":{"dimension":3,"flat":{}}}]},
+	  {"collectionGroup":"p","fields":[{"fieldPath":"kind"},{"fieldPath":"a.v","vectorConfig":{"dimension":3,"flat":"{}"}}]},
+	  {"collectionGroup":"p","fields":[{"fieldPath":"a.v","vectorConfig":{"dimension":4000,"flat":{}}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(conf.Arrays); got != "[p (a.v VECTOR<3>) p (kind ASCENDING, a.v VECTOR<3>)]" || len(conf.Indexes) != 0 {
+		t.Errorf("%s and %v", got, conf.Indexes)
+	}
+	if len(conf.Warnings) != 1 || !strings.Contains(conf.Warnings[0], "from 1 to 2048") {
+		t.Errorf("%v", conf.Warnings)
+	}
+	ask := func(where ...Filter) string {
+		q, err := Query{Collection: "x/y/p", Limit: 1, Where: where, Nearest: &Nearest{Field: "a.v", Vector: []float64{1, 2, 3}, Measure: Cosine}}.Normalize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ix, _ := ServingVector(q, conf.Arrays)
+		return ix.String()
+	}
+	if got := ask(); got != "p (a.v VECTOR<3>)" {
+		t.Error(got)
+	}
+	if got := ask(Filter{Field: "kind", Op: OpEq, Value: 1}); got != "p (kind ASCENDING, a.v VECTOR<3>)" {
+		t.Error(got)
+	}
+	if got := ask(Filter{Field: "kind", Op: OpGt, Value: 1}); got != "p (a.v VECTOR<3>)" {
+		t.Error(got)
+	}
+	// It says nothing about other queries, and it holds the kind too.
+	if err := CheckIndexes(Query{Collection: "p", Where: []Filter{{Field: "kind", Op: OpEq, Value: 1}}, OrderBy: []Order{{Field: "n"}}}, conf.All()); !errors.Is(err, ErrNeedsIndex) {
+		t.Error(err)
 	}
 }
 
