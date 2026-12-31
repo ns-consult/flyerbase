@@ -60,8 +60,8 @@ spec:
             properties:
               args:
                 description: |-
-                  Args are passed to the image's entrypoint, such as an agent
-                  program's flags.
+                  Args are passed to the image's entrypoint, or to command, such as an
+                  agent program's flags.
                 items:
                   type: string
                 type: array
@@ -71,6 +71,15 @@ spec:
                   gives it credentials of the cloud identity that its service account has
                   there (on GKE, Workload Identity). An operator allows it for the cluster.
                 type: boolean
+              command:
+                description: |-
+                  Command runs in place of the image's entrypoint. In an image built from
+                  source, /cnb/lifecycle/launcher as the command runs the program in args
+                  with the environment that the buildpacks set up.
+                items:
+                  type: string
+                maxItems: 100
+                type: array
               delivery:
                 description: Delivery tunes the dispatcher for this function.
                 properties:
@@ -420,6 +429,15 @@ spec:
                 properties:
                   archive:
                     description: Archive is an http(s) URL of a .tar.gz of the source.
+                    type: string
+                  codebase:
+                    description: |-
+                      Codebase makes one build serve every Function of the namespace with this
+                      name here and the rest of the source the same: the functions of one
+                      repository, each with its own args. Without it each Function has a build
+                      of its own.
+                    maxLength: 63
+                    pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
                     type: string
                   env:
                     description: |-

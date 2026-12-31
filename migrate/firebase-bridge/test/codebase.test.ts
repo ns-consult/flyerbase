@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -41,7 +41,7 @@ describe("a codebase as Functions", () => {
     if (process.env.UPDATE_GOLDEN) writeFileSync(golden, r.stdout);
     assert.equal(r.stdout, readFileSync(golden, "utf8"));
     const notes = r.stderr.split("\n").filter((l) => l.startsWith("note: "));
-    assert.equal(notes.length, 5, r.stderr);
+    assert.equal(notes.length, 6, r.stderr);
     assert.match(notes.join("\n"), /admin\.audit\.onAny, admin\.cleanUp, .*, webhook: region: \["europe-west1"\] has no counterpart/);
     assert.match(notes.join("\n"), /insideOnly: invoker/);
     assert.match(notes.join("\n"), /onGone: vpcConnector/);
@@ -91,6 +91,100 @@ describe("a codebase as Functions", () => {
       "every day 09:05": { cron: "0 5 9 * * *" }, "every monday 00:00": { cron: "0 0 0 * * 1" }, "every mon,wed 18:30": { cron: "0 30 18 * * 1,3" },
     })) assert.deepEqual(timetable(from), to, from);
     for (const no of ["1st monday of month 09:00", "every 0 minutes", "every day 25:00", "every 5 minutes from 10:00 to 14:00", "every 2 days", "@daily"]) assert.throws(() => timetable(no), /can't be read/, no);
+  });
+
+  test("a task queue has its own tries and rate", async () => {
+    const { onTaskDispatched } = await import("firebase-functions/v2/tasks");
+    const o = { image, app: "/app", codebase: "shop" };
+    const out = codebase({ plain: onTaskDispatched(() => {}), endless: onTaskDispatched({ retryConfig: { maxAttempts: -1 } }, () => {}) }, o);
+    assert.deepEqual(out.functions[0].spec.trigger, { task: {} });
+    assert.deepEqual(out.functions[0].spec.delivery, { maxDeliver: 3 });
+    assert.match(out.refused.join("\n"), /^endless: retryConfig.maxAttempts: -1/);
+  });
+});
+
+describe("a codebase that the cluster builds", () => {
+  let repo: string;
+  before(() => {
+    repo = mkdtempSync(path.join(tmpdir(), "fb-repo-"));
+    const put = (file: string, content: string) => {
+      mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      writeFileSync(path.join(repo, file), content);
+    };
+    const app = `const { onRequest } = require("firebase-functions/v2/https");
+const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { price } = require("../../shared/price.js");
+exports.placeOrder = onRequest((_q, r) => void r.send(String(price(2))));
+exports.onOrder = onDocumentCreated("orders/{id}", () => {});`;
+    // One app with its own node_modules, and one of npm workspaces.
+    for (const [root, scripts] of [["alone/apps/functions", { build: "tsc" }], ["spaces", {}]] as const) {
+      put(`${root}/package.json`, JSON.stringify({ private: true, scripts }));
+      put(`${root}/node_modules/@flyerbase/firebase-bridge/dist/src/run-function-main.js`, "");
+      symlinkSync(path.join(kit, "node_modules/firebase-functions"), path.join(repo, root, "node_modules/firebase-functions"), "dir");
+    }
+    put("spaces/apps/functions/package.json", "{}");
+    for (const r of ["alone", "spaces"]) {
+      put(`${r}/apps/functions/index.js`, app);
+      put(`${r}/shared/price.js`, "exports.price = (n) => n * 3;");
+    }
+  });
+  after(() => rmSync(repo, { recursive: true, force: true }));
+
+  const run = (app: string, ...args: string[]) =>
+    spawnSync(process.execPath, [path.join(kit, "dist/src/codebase-main.js"), path.join(repo, app), "--codebase", "shop", ...args], { encoding: "utf8", env: env() });
+  const git = ["--git", "https://github.com/acme/app", "--revision", "3f2c1e0"];
+
+  test("one source for all, from the app's folder", () => {
+    const r = run("alone/apps/functions", ...git, "--git-secret", "github", "--path", "apps/functions/", "--build-env", "BP_NODE_VERSION=22");
+    assert.equal(r.status, 0, r.stderr);
+    const source = `  source:
+    git: "https://github.com/acme/app"
+    revision: "3f2c1e0"
+    gitSecretName: "github"
+    path: "apps/functions"
+    codebase: "shop"
+    env:
+      - name: "BP_NODE_RUN_SCRIPTS"
+        value: "build"
+      - name: "BP_NODE_VERSION"
+        value: "22"
+  command: ["/cnb/lifecycle/launcher"]
+  args: ["node","node_modules/@flyerbase/firebase-bridge/dist/src/`;
+    assert.equal(r.stdout.split(source).length, 3, r.stdout);
+    assert.match(r.stdout, /run-request-main\.js","\.","placeOrder"\]/);
+    assert.match(r.stdout, /run-function-main\.js","\.","onOrder"\]/);
+    assert.doesNotMatch(r.stdout, /image:/);
+  });
+
+  test("from the root of the source, for what is outside the app's folder", () => {
+    const alone = run("alone/apps/functions", "--archive", "https://acme.example/app.tar.gz", "--path", "apps/functions", "--whole-source");
+    assert.equal(alone.status, 0, alone.stderr);
+    assert.match(alone.stdout, /archive: "https:\/\/acme\.example\/app\.tar\.gz"\n +codebase: "shop"\n +env:\n +- name: "BP_NODE_PROJECT_PATH"\n +value: "apps\/functions"/);
+    assert.match(alone.stdout, /args: \["node","apps\/functions\/node_modules\/@flyerbase\/firebase-bridge\/dist\/src\/run-request-main\.js","apps\/functions","placeOrder"\]/);
+    const spaces = run("spaces/apps/functions", ...git, "--path", "apps/functions", "--whole-source");
+    assert.equal(spaces.status, 0, spaces.stderr);
+    assert.doesNotMatch(spaces.stdout, /BP_NODE/);
+    assert.match(spaces.stdout, /args: \["node","node_modules\/@flyerbase\/firebase-bridge\/dist\/src\/run-request-main\.js","apps\/functions","placeOrder"\]/);
+  });
+
+  test("what can't be built is said before anything is written", () => {
+    for (const [args, want] of [
+      [["--git", "https://github.com/acme/app"], /needs --revision/],
+      [["--archive", "https://x.example/a.tar.gz", "--revision", "a"], /are for --git/],
+      [[...git, "--path", "../x"], /want a folder of the source/],
+      [[...git, "--whole-source"], /--whole-source needs --path/],
+      [[...git, "--build-env", "X"], /want NAME=VALUE/],
+      [[...git, "--app", "/app"], /--app is for --image/],
+      [[...git, "--image", image], /usage:/],
+      [["--image", image, "--path", "x"], /are for --git and --archive/],
+    ] as const) {
+      const r = run("alone/apps/functions", ...args);
+      assert.equal(r.status, 1, r.stdout);
+      assert.equal(r.stdout, "");
+      assert.match(r.stderr, want);
+    }
+    // The build of the app's folder alone doesn't have the workspace's node_modules.
+    assert.match(run("spaces/apps/functions", ...git, "--path", "apps/functions").stderr, /install the kit in the app/);
   });
 });
 

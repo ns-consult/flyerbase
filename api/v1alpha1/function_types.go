@@ -51,8 +51,15 @@ type FunctionSpec struct {
 	// +optional
 	Env []corev1.EnvVar `json:"env,omitempty"`
 
-	// Args are passed to the image's entrypoint, such as an agent
-	// program's flags.
+	// Command runs in place of the image's entrypoint. In an image built from
+	// source, /cnb/lifecycle/launcher as the command runs the program in args
+	// with the environment that the buildpacks set up.
+	// +kubebuilder:validation:MaxItems=100
+	// +optional
+	Command []string `json:"command,omitempty"`
+
+	// Args are passed to the image's entrypoint, or to command, such as an
+	// agent program's flags.
 	// +optional
 	Args []string `json:"args,omitempty"`
 
@@ -123,6 +130,14 @@ type FunctionSource struct {
 	// Path is the function's directory in the repository or archive.
 	// +optional
 	Path string `json:"path,omitempty"`
+	// Codebase makes one build serve every Function of the namespace with this
+	// name here and the rest of the source the same: the functions of one
+	// repository, each with its own args. Without it each Function has a build
+	// of its own.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Codebase string `json:"codebase,omitempty"`
 	// Env is build-time configuration for the buildpacks, such as
 	// BP_NODE_RUN_SCRIPTS=build. It is not set at run time.
 	// +optional

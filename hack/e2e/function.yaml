@@ -1,6 +1,7 @@
 # Two functions built from source by the controller with Cloud Native
 # Buildpacks (#56): the Go template, woken by writes to events/{id}, and the
-# flyer triage publisher in TypeScript.
+# flyer triage publisher in TypeScript. The publisher is there twice, as two
+# functions of one codebase, which share a build.
 apiVersion: flyerbase.dev/v1alpha1
 kind: Function
 metadata:
@@ -24,9 +25,30 @@ metadata:
 spec:
   source:
     archive: http://source.fb-demo-dev.svc/publisher.tar.gz
+    codebase: triage
     env:
       - name: BP_NODE_RUN_SCRIPTS
         value: build
+  env:
+    - name: FLYERBASE_DATA_URL
+      value: http://flyerbase-data.fb-demo-dev.svc:8080
+    - name: FLYERBASE_AUTH_URL
+      value: http://flyerbase-auth.fb-demo-dev.svc:8080
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publisher-again
+  namespace: fb-demo-dev
+spec:
+  source:
+    archive: http://source.fb-demo-dev.svc/publisher.tar.gz
+    codebase: triage
+    env:
+      - name: BP_NODE_RUN_SCRIPTS
+        value: build
+  command: [/cnb/lifecycle/launcher]
+  args: [node, dist/index.js]
   env:
     - name: FLYERBASE_DATA_URL
       value: http://flyerbase-data.fb-demo-dev.svc:8080

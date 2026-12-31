@@ -5,6 +5,7 @@ const { defineInt, defineSecret } = require("firebase-functions/params");
 const { onRequest, onCall } = require("firebase-functions/v2/https");
 const { onDocumentCreated, onDocumentDeleted, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { onObjectFinalized } = require("firebase-functions/v2/storage");
+const { onTaskDispatched } = require("firebase-functions/v2/tasks");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 
 console.log("the codebase is loaded"); // must not get into the YAML
@@ -22,4 +23,5 @@ exports.onOrder = onDocumentCreated({ document: "orders/{id}", retry: true, minI
 exports.onGone = onDocumentDeleted({ document: "orders/{id}", database: "shop", vpcConnector: "net" }, () => {});
 exports.thumbnail = onObjectFinalized({ bucket: "acme.appspot.com" }, () => {});
 exports.everyMorning = onSchedule({ schedule: "0 9 * * 1-5", timeZone: "Europe/Vienna", retryCount: 3, minBackoffSeconds: 5, maxBackoffSeconds: 12 }, () => {});
+exports.resizePhoto = onTaskDispatched({ retryConfig: { maxAttempts: 4, minBackoffSeconds: 10, maxDoublings: 1, maxRetrySeconds: 600 }, rateLimits: { maxConcurrentDispatches: 6, maxDispatchesPerSecond: 5 } }, () => {});
 exports.admin = { cleanUp: onSchedule("every 5 minutes", () => {}), audit: { onAny: onDocumentWritten("{c}/{id}", () => {}) } };

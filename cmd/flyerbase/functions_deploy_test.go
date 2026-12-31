@@ -70,7 +70,7 @@ func TestDeployOfAFirebaseCodebase(t *testing.T) {
 		err = d.run(ctx, fns)
 		return out.String(), err
 	}
-	names := []string{"admin-audit-on-any", "admin-clean-up", "every-morning", "inside-only", "on-gone", "on-order", "place-order", "thumbnail", "webhook"}
+	names := []string{"admin-audit-on-any", "admin-clean-up", "every-morning", "inside-only", "on-gone", "on-order", "place-order", "resize-photo", "thumbnail", "webhook"}
 	all := func(what string, except ...string) string {
 		var b strings.Builder
 		for _, n := range names {
