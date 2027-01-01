@@ -25,8 +25,12 @@ const plain = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
 async function api(method, at, body, headers) {
   const r = await fetch(`${places()[S.place].at}/v1/${at}`, { method, headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...headers }, body: body && JSON.stringify(body) })
     .catch(() => { throw new Error("There is no answer. Look whether you are online, and try again."); });
-  const b = await r.json().catch(() => ({}));
-  if (r.ok) return b;
+  const json = /json/.test(r.headers.get("Content-Type") || "");
+  const b = json ? await r.json().catch(() => ({})) : {};
+  if (r.ok && json) return b;
+  // Whoever serves this page shows a page of its own to somebody who isn't in any more.
+  if (r.ok) throw new Error("You are signed out. Load this page again to sign in.");
+  if (r.status === 403 && at === "query") throw new Error(`The app's rules don't let this page at ${S.collection}. If you see this the first time that you open the page, try again in a minute.`);
   const why = typeof b.error === "string" ? b.error : b.error?.message || `The app's data answered ${r.status}.`;
   const e = new Error(r.status === 409 || r.status === 412 ? "Somebody changed this entry meanwhile. It is read again below: look at it, and change it once more." : why);
   e.status = r.status;
@@ -213,6 +217,7 @@ function entry() {
 
 function table() {
   const cols = columns(S.docs).slice(0, 5);
+  if (!S.docs.length && S.error) return null;
   if (!S.docs.length) return S.busy ? el("p", { class: "muted", text: "Loading…" }) : el("p", { class: "muted", text: S.find ? `No entry has ${S.find.text} as its ${S.find.field}.` : "Nothing is in here." });
   return el("div", { class: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, el("th", { scope: "col", text: "Entry" }), cols.map((c) => el("th", { scope: "col", text: c })))),
     el("tbody", {}, S.docs.map((d) => el("tr", { "aria-selected": S.open?.path === d.path ? "true" : "false", onclick: () => show(d) },
@@ -240,7 +245,7 @@ function render() {
   const crumbs = S.parent ? el("nav", { class: "crumbs", "aria-label": "Where you are" }, el("button", { type: "button", text: "All data", onclick: () => openPlace(S.place) }), "›", el("span", { text: "below " + S.parent })) : null;
   const out = [el("div", { class: "dhead" }, el("h1", { text: "Data" }), seg),
     el("p", { class: "muted", text: S.place ? "What is in the beta. It is for trying things, and apart from the app's." : "What the people who use the app have put in. A change here counts at once, for everybody." }), crumbs];
-  if (S.error) out.push(el("div", { class: "banner err", role: "alert" }, S.error, " ", S.collections ? null : el("button", { class: "btn", type: "button", text: "Try again", onclick: () => openPlace(S.place, S.parent) })));
+  if (S.error) out.push(el("div", { class: "banner err", role: "alert" }, S.error, " ", S.docs.length ? null : el("button", { class: "btn", type: "button", text: "Try again", onclick: () => (S.collection ? openCollection(S.collection) : openPlace(S.place, S.parent)) })));
   if (S.said) out.push(el("div", { class: "banner ok", role: "status", text: S.said }));
   if (!S.collections) { if (S.busy) out.push(el("p", { class: "muted", text: "Loading… An app that slept takes some seconds." })); } else if (!S.collections.length) {
     out.push(el("p", { text: S.parent ? "There is nothing below this entry." : "There is no data yet. It shows here as soon as somebody adds something in the app." }));
