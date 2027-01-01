@@ -1,6 +1,8 @@
 // The bridge's Flyerbase token when it runs as a Cloud Function: the
 // function's Google ID token, exchanged at the Auth API for a workload token.
 
+import { readFile } from "node:fs/promises";
+
 export interface GoogleWorkloadTokenOptions {
   /** Base URL of the Auth API, e.g. https://auth.acme-prod.example. */
   authUrl: string;
@@ -57,4 +59,10 @@ export function exchangedToken(authUrl: string, mine: () => Promise<string>, f: 
     inflight ??= fetchToken().finally(() => (inflight = undefined));
     return inflight;
   };
+}
+
+/** The workload token of the function or pod that this runs in, from the service account token that a Function has. */
+export function podToken(authUrl: string): () => Promise<string> {
+  const file = process.env.FLYERBASE_SA_TOKEN_FILE ?? "/var/run/secrets/flyerbase/token";
+  return exchangedToken(authUrl, () => readFile(file, "utf8"));
 }

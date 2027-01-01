@@ -876,13 +876,27 @@ export const resizePhoto = onTaskDispatched((req) => {
 });
 ```
 
-The app adds a task with `db.enqueue` in place of `getFunctions().taskQueue()`:
+`getFunctions()` of `firebase-admin/functions` goes on sending tasks to Google Cloud Tasks, for the old function.
+Code that adds them takes the kit's in its place:
 
 ```ts
-await db.enqueue("thumbnails", { id: "photo-42", data: { photo: "photos/42.jpg" } });
+import { getFunctions } from "@flyerbase/firebase-bridge/tasks";
+
+await getFunctions().taskQueue("resizePhoto").enqueue({ photo: "photos/42.jpg" }, { id: "photo-42", scheduleDelaySeconds: 60 });
 ```
 
-On a `Function`, `trigger.task` names the queue. The rate and the number of tries
+- The task goes to the queue of the Function that [`codebase-main.js`](#deploy-a-whole-codebase) deploys, here `resize-photo`.
+  A queue that you named yourself works by its name, if that is in small letters with dashes. `locations/{region}/functions/` in front is dropped.
+- It needs `FLYERBASE_DATA_URL` and `FLYERBASE_AUTH_URL`, and calls the Data API with the function's own token.
+  [The rules](../../docs/rules.md#task-queues) have to let it `enqueue`. Elsewhere make a `new Functions({ url, token })`.
+- Errors have Firebase's codes, such as `functions/task-already-exists`. An id is free again
+  [10 minutes](../../docs/functions.md#task-ids) after its task is done, not an hour.
+- `dispatchDeadlineSeconds` and `uri` do nothing: the Function has the time limit, and the queue knows its Function. `headers`,
+  `delete` and the queue of an extension are an error.
+
+An app on the web SDK adds one with `db.enqueue("resize-photo", { id: "photo-42", data: { photo: "photos/42.jpg" } })`.
+
+On a `Function`, `trigger.task` can name a `queue`. The rate and the number of tries
 are Flyerbase's, in `delivery`:
 
 ```yaml
@@ -894,8 +908,7 @@ spec:
   image: ghcr.io/acme/functions@sha256:...
   args: ["dist/src/run-function-main.js", "/app", "resizePhoto"]
   trigger:
-    task:
-      queue: thumbnails
+    task: {} # the queue has the Function's name
   delivery:
     rateLimit: 5/s
     maxDeliver: 5
