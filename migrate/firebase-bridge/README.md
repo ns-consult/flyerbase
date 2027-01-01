@@ -560,6 +560,38 @@ variables are listed in [src/backfill-main.ts](src/backfill-main.ts). The pod
 reads Firestore and gets its Flyerbase token through GKE workload identity.
 Progress is logged as one JSON line per page.
 
+### Try the copy on your computer
+
+Before you have a cluster, you can copy your project's documents into
+[`flyerbase-emulator`](../../docs/local-stack.md) under your own rules, and compare both sides. Build the kit
+(`npm ci && npm run build`, first in `sdk/web` and then in this folder), and start the emulator:
+
+```sh
+flyerbase rules import -out rules firestore.rules
+flyerbase-emulator -firestore-ruleset rules -firestore 127.0.0.1:8080
+```
+
+In a second terminal, sign in to Google Cloud with an account that may read the project's Firestore, and run the
+programs in this folder:
+
+```sh
+gcloud auth application-default login
+export FIRESTORE_PROJECT=acme-prod FLYERBASE_URL=http://127.0.0.1:8090
+export FLYERBASE_TOKEN=$(printf '{"sub":"firebase-bridge","kind":"workload"}' | base64 | tr -d '=\n' | tr '/+' '_-')
+node dist/src/backfill-main.js
+node dist/src/parity-main.js
+```
+
+The last line of the second says `"total":0` and `"complete":true` if all came over. Then
+[point your app](../../docs/rules-firestore.md#try-your-app-with-them-on-your-computer) at `127.0.0.1:8080`.
+
+- Nothing is written to Firebase. Firestore bills the reads: [about two](#backfill) for each document copied, and the
+  comparison reads every document again. For a part, set `BACKFILL_COLLECTIONS` and `PARITY_COLLECTIONS`, such as `posts,users`.
+- `FIRESTORE_EMULATOR_HOST` must not be set there, or the programs read that emulator.
+- Don't run your functions beside it: each document that is copied would start them, and they may send mail.
+- It is a copy of personal data, and is deleted when the emulator ends, unless you gave it `-data`. Never let
+  anybody else reach the emulator: it takes unsigned tokens, such as the one above.
+
 ### How long it takes
 
 | `perTransaction` | Documents a second, one NATS server | Three NATS servers |

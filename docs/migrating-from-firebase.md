@@ -237,10 +237,16 @@ finds documents that only one of them has, below deleted parents too. A report t
 not `complete` could not list everything and proves nothing about the rest. Do not go
 further until it has reported zero, and complete, for several days of real traffic.
 
-**Rules.** Translate Security Rules to Cedar by hand, collection by
-collection ([rules](rules.md), with a worked Storage example in
-[storage](storage.md#rules), and an [import of `storage.rules`](rules-storage.md) that
-knows paths, methods and most conditions). The bridge gets its own narrow policy:
+**On your computer first.** The backfill and the parity check also run against
+`flyerbase-emulator`, with your real documents and no cluster
+([how](../migrate/firebase-bridge/README.md#try-the-copy-on-your-computer)).
+
+**Rules.** `flyerbase rules import` takes [`firestore.rules`](rules-firestore.md) and
+[`storage.rules`](rules-storage.md) as they are, and reports each rule that it can't translate. With
+imported rules the bridge needs no policy, since they let your project's workloads in, as
+Firebase lets the Admin SDK. Or write Cedar by hand, collection by collection
+([rules](rules.md), with a worked Storage example in [storage](storage.md#rules)). Then
+the bridge gets its own narrow policy:
 
 ```cedar
 @id("bridge-mirror")
@@ -274,9 +280,8 @@ function can move before its data does.
   happens twice.
 - **Without a rewrite.** The bridge kit
   [runs a function as it is](../migrate/firebase-bridge/README.md#run-a-firebase-function-as-it-is)
-  if it is made with `onDocumentCreated`, `onDocumentUpdated`,
-  `onDocumentDeleted`, `onDocumentWritten` or `onSchedule` of
-  `firebase-functions/v2`. It can't make a dry run: switch such a function from
+  if it is made with `firebase-functions`, for documents, files, users, topics, tasks, schedules or
+  calls. It can't make a dry run: switch such a function from
   one side to the other.
   Before you have a cluster, [try the whole codebase on your
   computer](../migrate/firebase-bridge/README.md#try-a-whole-codebase-on-your-computer).

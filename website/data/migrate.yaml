@@ -329,7 +329,7 @@ plan:
   - {stage: 3, needs: [firestore], state: today, text: "Deploy the forward bridge per collection group, then run the backfill."}
   - {stage: 3, needs: [firestore], state: today, text: "Run the parity job until it reports zero differences for several days."}
   - {stage: 3, needs: [firestore], state: today, text: "Pass firestore.indexes.json to the Data API as is."}
-  - {stage: 3, needs: [rules], state: today, text: "Translate Security Rules to Cedar, record real requests, and read the replay diff."}
+  - {stage: 3, needs: [rules], state: today, text: "Import your Security Rules, record real requests, and read the replay diff."}
   - {stage: 3, needs: [storage], state: today, text: "Copy existing objects and mirror new uploads through the bridge."}
   - {stage: 4, needs: [fnEvent], state: today, text: "Deploy each event function to Knative, compare dry runs, then switch the live side."}
   - {stage: 4, needs: [fnHttp], state: today, text: "Put function hostnames on the edge and move route weight with a rollout."}
