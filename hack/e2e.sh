@@ -598,6 +598,10 @@ log "a Firebase codebase"
 # One function of each of six kinds (hack/e2e/codebase), deployed by one command and
 # reached the way that a Firebase app reaches them.
 whole() { "$OUT/flyerbase-cli" functions deploy -namespace $NS -codebase whole "$@" "$OUT/codebase.yaml"; }
+# welcome reads a secret, so without it nothing is deployed.
+greeting() { printf '%s\n' "$1" | "$OUT/flyerbase-cli" functions:secrets:set GREETING -namespace $NS -codebase five; }
+! whole -wait 0s >"$OUT/unset.txt" 2>&1 && grep -qF 'functions secrets set GREETING' "$OUT/unset.txt" || fail "a deploy without the secret said $(cat "$OUT/unset.txt")"
+greeting hello || fail "the secret wasn't set"
 whole -wait 6m || { kubectl -n $NS get functions,pods || true; fail "the codebase wasn't deployed"; }
 [ "$(whole | grep -c ': unchanged$')" = 6 ] || fail "the second deploy of the codebase changed something"
 saw() { # Function, what its log has to say
@@ -650,7 +654,16 @@ saw resize-photo "resizePhoto got $ORDER.jpg"
 saw every-minute "everyMinute ran"
 curl -fsS -o /dev/null -X POST http://127.0.0.1:18081/v1/topics/user-signed-up/messages -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d "{\"json\": {\"uid\": \"$ORDER\"}, \"attributes\": {\"plan\": \"free\"}}" || fail "the message wasn't taken"
-saw welcome "welcome got $ORDER free"
+saw welcome "welcome got $ORDER free hello"
+# A new value reaches it without a deploy. The old revision may still take a message or two.
+greeting goodbye | grep -F 'starting again with it: welcome' || fail "a new value of the secret didn't start welcome again"
+for _ in $(seq 1 30); do
+  curl -fsS -o /dev/null -X POST http://127.0.0.1:18081/v1/topics/user-signed-up/messages -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' -d '{"json": {"uid": "again"}, "attributes": {"plan": "free"}}'
+  sleep 4
+  kubectl -n $NS logs -l serving.knative.dev/service=welcome -c function --tail=-1 2>/dev/null | grep -F "welcome got again free goodbye" && break
+done
+saw welcome "welcome got again free goodbye"
 
 # For "function logs" below: it gets the events that the next step writes.
 kubectl apply -f - >/dev/null <<YAML

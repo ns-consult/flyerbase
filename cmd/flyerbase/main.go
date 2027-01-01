@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/deskcli"
@@ -39,7 +41,7 @@ const usage = `usage: flyerbase <command>
   storage     list, save, upload and delete files; register copied ones (flyerbase storage -h)
   messages    send a push message, and see which devices got it (flyerbase messages -h)
   schema      check event schema changes against a base (flyerbase schema diff -h)
-  functions   list what functions failed on and send it again, check a function (flyerbase functions -h)
+  functions   list what functions failed on and send it again, set their secrets, check a function (flyerbase functions -h)
   schedules   list scheduled functions, and start one now (flyerbase schedules -h)
   tasks       list the task queues, and what waits in one (flyerbase tasks -h)
   contract    compile data product contracts into chart values (flyerbase contract -h)
@@ -55,6 +57,10 @@ func main() {
 	if err := privateca.Trust(); err != nil {
 		fmt.Fprintln(os.Stderr, "flyerbase:", err)
 		os.Exit(1)
+	}
+	// Firebase's command has colons where this one has spaces.
+	if strings.HasPrefix(os.Args[1], "functions:") {
+		os.Args = slices.Concat(os.Args[:1], strings.Split(os.Args[1], ":"), os.Args[2:])
 	}
 	switch os.Args[1] {
 	case "version":

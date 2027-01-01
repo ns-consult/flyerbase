@@ -81,6 +81,80 @@ build from source), `InvalidTrigger`, `InvalidResources`, `InvalidTimeout`, `Quo
 revision rolls out. The API server rejects a Function with both `image` and
 `source`, or two triggers.
 
+### Secrets
+
+`flyerbase functions secrets` keeps the passwords and keys of a codebase's functions, as Firebase's
+command does. `flyerbase functions:secrets:set STRIPE_KEY`, with Firebase's colons, is the same:
+
+```sh
+flyerbase functions secrets set STRIPE_KEY -project shop -env prod    # asks for the value
+flyerbase functions secrets set SERVICE_ACCOUNT -project shop -env prod -data-file account.json
+flyerbase functions secrets get -project shop -env prod
+flyerbase functions secrets access STRIPE_KEY -project shop -env prod
+flyerbase functions secrets destroy OLD_KEY -project shop -env prod
+flyerbase functions secrets prune -project shop -env prod             # deletes those that nothing uses
+```
+
+```text
+NAME             SET                   USED BY
+SERVICE_ACCOUNT  2027-01-01T10:02:11Z  nothing
+STRIPE_KEY       2027-01-01T10:01:40Z  on-order, webhook
+```
+
+- The codebase is the one that `flyerbase.yaml` in this directory names, or `-codebase`. Its secrets are in
+  the Kubernetes Secret `{codebase}-secrets` in the environment's namespace, so each environment has its own.
+- The value comes from a prompt that doesn't show it, from `-data-file`, or from the standard input. It is never
+  an argument, which your shell would remember. One line break at its end is dropped.
+- `set` starts the functions that use the secret again, each in a new revision. Until that one is ready, the one
+  before goes on, for the most part with the old value. Jobs take the new value from their next run on.
+- Only the newest value is kept. There are no versions to go back to, as Firebase has.
+- `destroy` says who still uses the secret. It and `prune` ask first; `-force` goes ahead.
+- If something else writes the Secret, such as the External Secrets operator or a Helm chart, `set` and
+  `destroy` refuse: change it there.
+
+A function gets only the secrets that it names, each in a variable. The Firebase kit
+[writes this](../migrate/firebase-bridge/README.md#deploy-a-whole-codebase) for `defineSecret`:
+
+```yaml
+  env:
+    - name: STRIPE_KEY
+      valueFrom: {secretKeyRef: {name: shop-secrets, key: STRIPE_KEY}}
+```
+
+`flyerbase deploy` and `functions deploy` change nothing while one of these isn't set, and say which.
+They can only tell if your kubeconfig lets you read Secrets.
+
+The command needs the rights to get, create and update that Secret, to list and patch
+`functions.flyerbase.dev`, and to list `batchjobs.flyerbase.dev`. Whoever can read the namespace's Secrets can
+read every value, and so can whoever may deploy a function there. Kubernetes encrypts Secrets on its disk only
+if the cluster is set up for it; the large clouds do.
+
+### Environment variables
+
+What isn't secret and differs from one environment to the next goes in `.env` files, as on Firebase:
+
+```yaml
+# flyerbase.yaml
+functions:
+  codebase: shop
+  files: [functions]
+  env: .env
+```
+
+`flyerbase deploy -env prod` gives every function the variables of `.env` and then those of `.env.prod`, which
+win. One of the two may be missing. A variable that a function's own `env` has stays as it is there.
+`flyerbase functions deploy` takes the files with `-env-file`, once for each.
+
+```sh
+# .env
+PLACE_NAME=Plant Pals      # a comment begins at any #, unless the value is in quotes
+COLOR="#2f7d4f"
+WELCOME="Hello,\nand welcome"
+```
+
+Everyone who can see the `Function` can read these, so keep keys in secrets. A change is a new revision at the
+next deploy.
+
 ### Memory and CPU
 
 `spec.resources` sets what each instance of a function gets, in the units that
@@ -354,7 +428,7 @@ send-mail: ready
 thumbnails: ready
 ```
 
-- The cluster checks every change first. If it would refuse one, none is made.
+- The cluster checks every change first. If it would refuse one, or a [secret](#secrets) isn't set, none is made.
 - A function that is as its file says isn't touched, so it gets no new revision.
 - The command puts the label `flyerbase.dev/codebase` on each `Function`. It only
   changes those with its own codebase's name, so several codebases can share a namespace

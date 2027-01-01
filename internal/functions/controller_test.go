@@ -193,6 +193,19 @@ func TestFunctionLifecycle(t *testing.T) {
 	if minScale, _, _ := unstructured.NestedString(ksvc.Object, "spec", "template", "metadata", "annotations", "autoscaling.knative.dev/min-scale"); minScale != "1" {
 		t.Fatalf("min-scale %q", minScale)
 	}
+	// A new value of a secret starts it again, with a revision of its own.
+	before := client.MergeFrom(fn.DeepCopy())
+	metav1.SetMetaDataAnnotation(&fn.ObjectMeta, SecretsAnnotation, "2027-01-01T10:00:00Z")
+	if err := c.Patch(ctx, fn, before); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a revision for the new value", func() bool {
+		if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: "publisher"}, ksvc); err != nil {
+			return false
+		}
+		at, _, _ := unstructured.NestedString(ksvc.Object, "spec", "template", "metadata", "annotations", SecretsAnnotation)
+		return at == "2027-01-01T10:00:00Z"
+	})
 
 	// A dispatcher's pod is told of each change of its triggers.
 	dispatcher := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "dispatcher-1", Namespace: ns, Labels: map[string]string{"app.kubernetes.io/name": dispatcherApp}},
