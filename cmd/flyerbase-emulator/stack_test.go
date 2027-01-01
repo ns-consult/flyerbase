@@ -84,6 +84,7 @@ func askAuth(t *testing.T, url, kind, body string) (int, map[string]any) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", kind)
+	req.Close = true // one kept from before a restart can end just as it is used again
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
