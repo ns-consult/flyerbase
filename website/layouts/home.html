@@ -102,7 +102,44 @@
 {{/* The home page is short on purpose. The walk through the framework is on
      /framework/, how the swarm works on /contribute/, and the roadmap on
      /roadmap/. */}}
-<section class="fb-section" id="two">
+{{/* Nick, 2027-01-01: the site presents hosted Flyerbase beside running it
+     yourself. The hosted button's label follows params.hosted.open. */}}
+<section class="fb-section" id="ways">
+  <div class="container">
+    <h2 class="fb-section__title">Two ways to start</h2>
+    <p class="fb-section__lead">The same open source Flyerbase either way. Start hosted and take your app to your own cluster later.</p>
+    <div class="row g-4">
+      <div class="col-lg-6">
+        <div class="fb-card fb-duo h-100">
+          <div class="fb-card__icon"><i class="fa-solid fa-cloud"></i></div>
+          <h3>We host it <span class="fb-tag">Early access</span></h3>
+          <p>Flyerbase Cloud. Name an app and it is online in about a minute, with sign-in, a database, rules and a roadmap. Your own AI tools build the rest.</p>
+          <ul>
+            <li>Nothing to install, and no Kubernetes of your own</li>
+            <li>Finished work waits on beta until you release it</li>
+            <li>Download your app whenever you like and run it yourself</li>
+          </ul>
+          <a class="fb-link" href="{{ relref . "/hosted" }}">{{ if and $hosted $hosted.open }}Create an app{{ else }}See how it works and ask for access{{ end }} <i class="fa-solid fa-arrow-right"></i></a>
+        </div>
+      </div>
+      <div class="col-lg-6">
+        <div class="fb-card fb-duo h-100">
+          <div class="fb-card__icon"><i class="fa-solid fa-server"></i></div>
+          <h3>You run it</h3>
+          <p>On your own machine in a few minutes, then on your own Kubernetes. Open to everyone today.</p>
+          <ul>
+            <li>One prompt in your coding tool gets you a live app</li>
+            <li>No account, no API key, no Docker to try it</li>
+            <li>Your cluster, your data, every part open source</li>
+          </ul>
+          <a class="fb-link" href="{{ relref . "/start" }}">Try it out <i class="fa-solid fa-arrow-right"></i></a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="fb-section fb-section--alt" id="two">
   <div class="container">
     <h2 class="fb-section__title">Two things on one architecture</h2>
     <p class="fb-section__lead">A framework you build your product on, and a way for a group of people and agents to build it together.</p>

@@ -68,6 +68,7 @@ outputs:
 menus:
   main:
     - { name: Try it out, pageRef: /start/, weight: 5 }
+    - { name: Hosted, pageRef: /hosted/, weight: 7 }
     - { name: Docs, pageRef: /docs/, weight: 10 }
     - { name: Framework, pageRef: /framework/, weight: 15 }
     - { name: Architecture, pageRef: /docs/architecture/spec/, weight: 20 }
@@ -89,9 +90,11 @@ menus:
       pre: <i class="fa-brands fa-github"></i>
 
 params:
-  # Hosted Flyerbase. While `open` is false the home page does not point to it.
+  # Hosted Flyerbase (Flyerbase Cloud). Every hosted button goes to `url`.
+  # While `open` is false they say "Ask for early access" and the home page's
+  # main button stays "Try it out"; true makes them "Create an app".
   hosted:
-    url: https://built.flyer-base.com/
+    url: https://built.flyer-base.com/new
     open: false
   description: >-
     A development OS for people and agents: a backend framework for your own
