@@ -5,7 +5,7 @@ images:
   digests:
     # Runs the functions of apps (ADR-0025). Empty: no app can have any.
     flyerbase-app-functions: "sha256:d8fb87da1a5cfa39cf76e16be2f4327d3094d4da3bc245c066da7fdfe0d01aa2"
-    flyerbase-auth: "sha256:823004cebb39f58f64e219c14aa57fa546a4f60c378a2df06d539e3d9fdda49b"
+    flyerbase-auth: "sha256:ae5413f97fd83c2e57737ba0358d91f1a9ef370e9548116e9e51756306a87789"
     flyerbase-data: "sha256:a8f094219f3b2988baa708aca6c749cf2c59cdc1066ef7e6cf2663bd6c213369"
     flyerbase-hosting: "sha256:5b8dfadaddaf45e3818dc28ffce2a8fb6a2f69ad0daa0a79b3cec0321097b5ed"
     flyerbase-rules: "sha256:ab269c440d0e43246d754e00503984f67ef505e0a0fdddeb9ede5c436571da48"
