@@ -39,7 +39,7 @@ spec:
     maxScale: 10
     concurrency: 10
   trigger:
-    document:                   # or storage: {bucket: uploads, prefix: users, events: [deleted]}, schedule: {cron: "@daily"}, task: {}, config: {set: web}, topic: {name: user-signed-up}, or job: {name: export}
+    document:                   # or storage: {bucket: uploads, prefix: users, events: [deleted]}, schedule: {cron: "@daily"}, task: {}, config: {set: web}, topic: {name: user-signed-up}, job: {name: export}, or user: {events: [created]}
       path: events/{id}
       events: [created, updated]    # empty means every write
       fields: [status, address.city]    # only if one of these changes; empty means any
@@ -884,6 +884,33 @@ The function gets a `dev.flyerbase.topic.v1.published` event with this data:
   [`flyerbase replay`](rollouts.md#replaying-recorded-events) can read it for a dry run.
 - All topics of a project env share the stream `FB_{P}_{E}_TOPICS`, one subject per topic,
   `fb.{p}.{e}.topic.{name}`. A subscriber that is more than 7 days behind misses what is older.
+
+### Users
+
+A trigger `user` runs a function when somebody signs up or is deleted, like Firebase's `auth.user().onCreate` and
+`onDelete`, for a welcome mail or a profile document:
+
+```yaml
+spec:
+  trigger:
+    user:
+      events: [created]   # and deleted; empty means both
+```
+
+| Event | When | Data |
+|---|---|---|
+| `auth.v1.userCreated` | The first sign-in, also an anonymous one, or [a server](auth-api.md) made the user | The user's record: `uid`, `anonymous`, `email`, `displayName`, `providers`, `roles`, `claims`, `createdAt` and so on |
+| `auth.v1.userDeleted` | They were deleted, or [erased](erasure.md#identity) | `uid` and `deletedAt`, nothing else |
+
+- People who had their account elsewhere before aren't new, and start no function for `created`:
+  [imported users](auth-api.md#importing-users), and whoever comes in under the uid that they had
+  ([`preserveSubject`](auth-api.md#keeping-upstream-uids)). Their events have the attribute `imported`.
+- Somebody who starts anonymously is new then. When they sign in with an account later, they keep their uid, and no
+  function runs again.
+- An erasure waits until the function has had the user's events or has failed on them for the last time, as
+  [for documents](erasure.md). An event that failed for good is
+  in the [list of failed events](#dead-letters) for up to 14 days, with the user's record if it is `created`.
+- The function gets users from the moment that it is ready. Those who are here already start nothing.
 
 ### Jobs
 

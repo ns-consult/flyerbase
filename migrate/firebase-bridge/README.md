@@ -778,6 +778,7 @@ as it is too, with the data and the `context` that it knows:
 | `pubsub.topic().onPublish` | `onMessagePublished` |
 | `pubsub.schedule().onRun` | `onSchedule` |
 | `tasks.taskQueue().onDispatch` | `onTaskDispatched` |
+| `auth.user().onCreate`, `onDelete` | events `auth.v1.userCreated` and `auth.v1.userDeleted`, see [users](#functions-of-users) |
 | `https.onCall`, `https.onRequest` | `onCall`, `onRequest` |
 
 Tested with versions 3.24, 4.9, 6.6 and 7.4 of `firebase-functions`.
@@ -788,8 +789,20 @@ Tested with versions 3.24, 4.9, 6.6 and 7.4 of `firebase-functions`.
 - `functions.config()` reads the variable `CLOUD_RUNTIME_CONFIG`, which Firebase sets. Set it to
   the output of `firebase functions:config:get` on one line, from a Secret if there is one in it.
   Version 7 no longer has `functions.config()`.
-- `auth.user().onCreate` and `onDelete` don't run, nor do functions for the Realtime Database,
-  Analytics, Remote Config and Test Lab.
+- Functions for the Realtime Database, Analytics, Remote Config and Test Lab don't run.
+
+#### Functions of users
+
+`auth.user().onCreate` and `onDelete` run on a `Function` with a
+[trigger on users](../../docs/functions.md#users).
+
+- `onCreate` gets a `UserRecord` with what Flyerbase knows: `uid`, `email`, `emailVerified`, `displayName`,
+  `phoneNumber`, `disabled`, `customClaims` (with `roles`), `providerData` with `providerId` and `uid`, and
+  `metadata`. There is no `photoURL`.
+- `onDelete` gets a `UserRecord` with only the `uid`, since Flyerbase keeps nothing else of somebody who was deleted. If
+  the function needs more, such as the address for a last mail, keep that in a document.
+- People who sign in to Firebase's own Authentication start neither: they aren't new users here. So leave
+  these functions on Firebase [until sign-in has moved](../../docs/migrating-from-firebase.md#move-functions-of-users).
 
 ### Run it when a task is dispatched
 
@@ -1001,6 +1014,7 @@ stays. A webhook's sender needs the new host.
 | `retryCount`, `minBackoffSeconds`, `maxBackoffSeconds`, `maxDoublings` of a schedule | `delivery` |
 | `onTaskDispatched` | `trigger.task`, with a queue that has the name of the `Function`: `resizePhoto` takes the tasks of `resize-photo` |
 | `onMessagePublished` | `trigger.topic`, with the topic's name. Its publishers [change](../../docs/migrating-from-firebase.md#move-a-pubsub-topic) |
+| `auth.user().onCreate`, `onDelete` | `trigger.user`, with `created` or `deleted` |
 | `retryConfig` of a task queue | `delivery.maxDeliver`, 3 without `maxAttempts` as on Firebase, and `delivery.backoff` |
 | `rateLimits` of a task queue | `delivery.maxInFlight` and `delivery.rateLimit`. The rate is for each replica of the dispatcher |
 
@@ -1014,8 +1028,8 @@ values from them. `FLYERBASE_ISSUER` and `FLYERBASE_AUDIENCE` for `onCall` funct
 there too. Both files end up readable in the `Function`, so keep passwords in secrets.
 `--leave-out cleanUp` makes no function for an export.
 
-If an export can't run on Flyerbase, such as one that hears of new
-users (`auth.user().onCreate`) or blocks a sign-in (`beforeUserCreated`), the program names each and writes nothing. `--leave-out` goes on without them.
+If an export can't run on Flyerbase, such as one that blocks a sign-in
+(`beforeUserCreated`), the program names each and writes nothing. `--leave-out` goes on without them.
 
 `onRequest` functions run with a program of their own, `run-request-main.js`, which gives the
 function Express's request and response with `req.rawBody`, as Cloud Functions does.

@@ -181,6 +181,9 @@ type Event struct {
 	// Operator is who ran the command that made this change with an environment's own
 	// keys, as that machine says: whoever holds the keys could have named somebody else.
 	Operator string `json:"operator,omitempty"`
+	// Imported marks a userCreated event of somebody who had their account at another
+	// identity provider before, and kept its uid. They are new here and not to the app.
+	Imported bool `json:"imported,omitempty"`
 
 	// Causality. CorrelationID is shared by everything one request caused;
 	// CausationID is the id of the event that directly caused this one.

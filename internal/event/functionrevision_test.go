@@ -3,6 +3,7 @@ package event
 import (
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -26,5 +27,24 @@ func TestFunctionRevision(t *testing.T) {
 	e.AuthType, e.AuthID = AuthUser, "alice"
 	if err := e.Validate(); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a user event with a function revision: %v", err)
+	}
+}
+
+func TestImportedGoesByHeader(t *testing.T) {
+	e, err := New(UserCreated, "users/alice", Origin{Source: "//t", AuthType: AuthSystem}, map[string]any{"uid": "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, imported := range []bool{false, true} {
+		e.Imported = imported
+		r := httptest.NewRequest("POST", "/", strings.NewReader(string(e.Data)))
+		ToHTTP(e, r)
+		back, err := FromHTTP(r)
+		if err != nil || back.Imported != imported {
+			t.Errorf("imported %v came back as %+v, %v", imported, back, err)
+		}
+		if v, ok := e.Attribute("imported"); ok != imported || ok && v != "true" {
+			t.Errorf("attribute %q, %v", v, ok)
+		}
 	}
 }

@@ -186,6 +186,9 @@ func (l *localFunctions) start(ctx context.Context, js jetstream.JetStream, shar
 		l.tokens = dir
 	}
 	for _, f := range l.list {
+		if t := f.fn.Spec.Trigger; signIn == nil && t != nil && t.User != nil {
+			return fmt.Errorf("function %s has a trigger on users, and there are none without -auth", f.fn.Name)
+		}
 		if f.command == "" {
 			continue
 		}

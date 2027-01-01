@@ -249,7 +249,7 @@ type EventRead struct {
 
 // FunctionTrigger is one kind of event source. Set exactly one member.
 //
-// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage), has(self.schedule), has(self.task), has(self.config), has(self.topic), has(self.job)].exists_one(x, x)",message="set exactly one of document, storage, schedule, task, config, topic or job"
+// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage), has(self.schedule), has(self.task), has(self.config), has(self.topic), has(self.job), has(self.user)].exists_one(x, x)",message="set exactly one of document, storage, schedule, task, config, topic, job or user"
 type FunctionTrigger struct {
 	// +optional
 	Document *DocumentTrigger `json:"document,omitempty"`
@@ -265,7 +265,25 @@ type FunctionTrigger struct {
 	Topic *TopicTrigger `json:"topic,omitempty"`
 	// +optional
 	Job *JobTrigger `json:"job,omitempty"`
+	// +optional
+	User *UserTrigger `json:"user,omitempty"`
 }
+
+// UserTrigger fires when somebody signs up or is deleted, like Firebase's
+// auth.user().onCreate and onDelete. The events are auth.v1.userCreated, whose
+// data is the user's record, and auth.v1.userDeleted, whose data has only the
+// uid and the time. Users who had their account elsewhere before, and came in
+// by an import or under the uid they had, aren't new: they start no function.
+type UserTrigger struct {
+	// On lists what to deliver; empty means both. The field is "events" in
+	// YAML, where a bare on: would parse as true.
+	// +optional
+	On []UserOp `json:"events,omitempty"`
+}
+
+// UserOp is what happens to a user.
+// +kubebuilder:validation:Enum=created;deleted
+type UserOp string
 
 // JobTrigger fires when a run of a BatchJob has ended, however it did. The
 // event is job.v1.finished, whose data has the run's id and state.

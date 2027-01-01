@@ -43,6 +43,8 @@ const app = {
   heard: functions.pubsub.topic("news").onPublish(hear),
   often: functions.pubsub.schedule("every 5 minutes").timeZone("Europe/Vienna").retryConfig({ retryCount: 2, minBackoffDuration: "5s", maxBackoffDuration: "7.5s" }).onRun(hear),
   task: functions.tasks.taskQueue({ retryConfig: { maxAttempts: 2 }, rateLimits: { maxConcurrentDispatches: 3 } }).onDispatch(hear as () => void),
+  joined: functions.auth.user().onCreate(hear),
+  left: functions.auth.user().onDelete(hear),
   call: functions.https.onCall(hear),
   web: functions.https.onRequest((req, res) => void res.json({ raw: req.rawBody.toString(), body: req.body as unknown })),
 };
@@ -124,6 +126,25 @@ describe("a function of the 1st generation", () => {
     assert.deepEqual([data, task.queueName, task.retryCount], [{ photo: 1 }, "task", 0]);
   });
 
+  test("gets users, and of those who are gone the uid", async () => {
+    const [user, context] = await deliver("joined", "auth.v1.userCreated", "users/alice", {
+      uid: "alice", anonymous: false, email: "alice@example.com", emailVerified: true, displayName: "Zoë", createdAt: "2026-01-02T03:04:05Z", roles: ["editor"], claims: { plan: "free" },
+      providers: [{ issuer: "https://accounts.google.com", sub: "g-1" }, { issuer: "phone", sub: "+4366012345" }, { issuer: "https://id.example.com", sub: "k-1" }],
+    });
+    assert.deepEqual([user.uid, user.email, user.emailVerified, user.displayName, user.phoneNumber, user.disabled, user.photoURL], ["alice", "alice@example.com", true, "Zoë", "+4366012345", false, null]);
+    assert.deepEqual(user.customClaims, { plan: "free", roles: ["editor"] });
+    assert.equal(Date.parse(user.metadata.creationTime), Date.parse("2026-01-02T03:04:05Z"));
+    assert.deepEqual(user.toJSON().providerData.map((p: Any) => [p.providerId, p.uid]), [["google.com", "g-1"], ["phone", "+4366012345"], ["https://id.example.com", "k-1"]]);
+    assert.equal(context.eventType, "google.firebase.auth.user.create");
+    assert.equal(context.eventId, "ev-1");
+    const [anonymous] = await deliver("joined", "auth.v1.userCreated", "users/b", { uid: "b", anonymous: true, createdAt: "2026-01-02T03:04:05Z" });
+    assert.deepEqual([anonymous.uid, anonymous.email, anonymous.providerData], ["b", null, []]);
+    const [gone] = await deliver("left", "auth.v1.userDeleted", "users/alice", { uid: "alice", deletedAt: "2026-02-02T03:04:05Z" });
+    assert.deepEqual([gone.uid, gone.email], ["alice", null]);
+    assert.deepEqual(await deliver("left", "auth.v1.userCreated", "users/alice", { uid: "alice" }, 400), []);
+    assert.deepEqual(await deliver("joined", "auth.v1.userCreated", "users/bob", { uid: "alice" }, 400), []);
+  });
+
   test("isn't called with an event of another kind", async () => {
     assert.deepEqual(await deliver("created", "document.v1.updated", "documents/orders/o1", { old: {}, new: {} }, 400), []);
     assert.deepEqual(await deliver("created", "document.v1.created", "documents/others/o1", { new: {} }, 400), []);
@@ -150,6 +171,7 @@ describe("a function of the 1st generation", () => {
     assert.deepEqual(spec.written.delivery, { maxDeliver: 1 });
     assert.deepEqual(spec.fileGone.trigger, { storage: { bucket: "uploads", events: ["deleted"] } });
     assert.deepEqual(spec.heard.trigger, { topic: { name: "news" } });
+    assert.deepEqual([spec.joined.trigger, spec.left.trigger], [{ user: { events: ["created"] } }, { user: { events: ["deleted"] } }]);
     assert.deepEqual(spec.often.trigger, { schedule: { every: "5m" } });
     assert.deepEqual(spec.often.delivery, { maxDeliver: 3, backoff: ["5s", "7500ms"] });
     assert.deepEqual(spec.task.delivery, { maxDeliver: 2, maxInFlight: 3 });
@@ -159,7 +181,7 @@ describe("a function of the 1st generation", () => {
 
   test("is refused where Flyerbase has no such event, or the code leaves something open", () => {
     const refused = (fn: unknown) => codebase({ f: fn }, { image: "i", app: "/app", codebase: "shop" }).refused.join();
-    assert.match(refused(functions.auth.user().onCreate(hear)), /^f: f is a 1st gen Firebase function with the trigger providers\/firebase\.auth\/eventTypes\/user\.create, which is not supported/);
+    assert.match(refused(functions.analytics.event("bought").onLog(hear)), /^f: f is a 1st gen Firebase function with the trigger providers\/google\.firebase\.analytics\/eventTypes\/event\.log, which is not supported/);
     assert.match(refused(functions.storage.bucket("b-1").object().onArchive(hear)), /^f: f is made with onObjectArchived/);
     const fn = Object.assign(() => {}, { __endpoint: { platform: "gcfv1", eventTrigger: { eventType: "google.pubsub.topic.publish", eventFilters: { resource: "projects/p/topics/{{ params.TOPIC }}" } } } });
     assert.match(refused(fn), /the parameter TOPIC has to have its value in the environment/);

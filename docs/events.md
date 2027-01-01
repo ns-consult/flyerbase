@@ -29,6 +29,7 @@ The envelope is CloudEvents 1.0 in structured JSON mode. See the example in
 | `agentrevision` | agent events | The exact agent revision (prompt, model, tools) that acted. |
 | `functionrevision` | function writes | The function revision (Knative revision) that wrote the event, taken from its workload token, never from the request. [`flyerbase repair`](repair.md) finds a bad revision's writes by it. |
 | `operator` | changes made with an environment's own keys | Who ran the [command](security-controls.md#record-of-administrative-actions), as their machine says. Not checked: whoever has the keys can write any name. |
+| `imported` | `userCreated` of an account from elsewhere | `true` if the user had their account at another identity provider before and kept its uid: [an import](auth-api.md#importing-users), or the first sign-in with [`preserveSubject`](auth-api.md#keeping-upstream-uids). Such users start no [function for new users](functions.md#users). |
 | `approvalid` | no | The human approval that allowed this action. |
 | `purpose` | no | Why the actor did this, used by rules and audit. |
 | `taint` | no | Comma-separated labels for untrusted input, such as `untrusted-image`. Taint propagates along a chain. |

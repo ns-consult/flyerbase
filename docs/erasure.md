@@ -291,7 +291,8 @@ credentials, which the chart's defaults share with storage.
 
 For a user request the worker also erases the identity the Auth API keeps
 in its `AUTH` stream. It appends `auth.v1.userDeleted`, which holds only
-the uid and `deletedAt`. Once every durable reader has passed it, the
+the uid and `deletedAt`. Once every durable reader has passed it, also each
+[function of users](functions.md#users), the
 worker secure-deletes the user's earlier identity events (email, name,
 providers, claims), the link from each of their upstream accounts, and the
 record of [where their agents are signed in](auth-api.md#where-your-agents-are-signed-in),

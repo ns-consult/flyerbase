@@ -28,6 +28,11 @@ var docTypes = map[v1alpha1.DocumentOp]string{
 	"erased":  event.DocumentErased,
 }
 
+var userTypes = map[v1alpha1.UserOp]string{
+	"created": event.UserCreated,
+	"deleted": event.UserDeleted,
+}
+
 var objectTypes = map[v1alpha1.ObjectOp]string{
 	"finalized": event.ObjectFinalized,
 	"deleted":   event.ObjectDeleted,
@@ -40,15 +45,28 @@ func Compile(project, env, name string, t *v1alpha1.FunctionTrigger) (*v1alpha1.
 		return nil, nil
 	}
 	set := 0
-	for _, ok := range []bool{t.Document != nil, t.Storage != nil, t.Schedule != nil, t.Task != nil, t.Config != nil, t.Topic != nil, t.Job != nil} {
+	for _, ok := range []bool{t.Document != nil, t.Storage != nil, t.Schedule != nil, t.Task != nil, t.Config != nil, t.Topic != nil, t.Job != nil, t.User != nil} {
 		if ok {
 			set++
 		}
 	}
 	if set != 1 {
-		return nil, errors.New("set exactly one of document, storage, schedule, task, config, topic or job")
+		return nil, errors.New("set exactly one of document, storage, schedule, task, config, topic, job or user")
 	}
 	switch {
+	case t.User != nil:
+		ct := &v1alpha1.CompiledTrigger{Stream: subject.EnvStream(project, env, "AUTH"), Filter: subject.AuthUsers(project, env)}
+		for _, op := range t.User.On {
+			typ, ok := userTypes[op]
+			if !ok {
+				return nil, fmt.Errorf("unknown user event %q: use created or deleted", op)
+			}
+			ct.Types = append(ct.Types, typ)
+		}
+		if ct.Types == nil {
+			ct.Types = []string{event.UserCreated, event.UserDeleted} // the stream has others too
+		}
+		return ct, nil
 	case t.Job != nil:
 		if err := jobs.ValidName(t.Job.Name); err != nil {
 			return nil, err
