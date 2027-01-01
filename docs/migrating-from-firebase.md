@@ -722,8 +722,8 @@ Move them if you want the [Messaging API](messaging.md) to keep the devices: it 
 rules decide who may send, and says which device got a message. It hands the messages to FCM with your project's credential.
 The app then registers its token with `POST /v1/messaging/devices` and subscribes to topics there, and the server sends
 with `POST /v1/messaging/messages`. Firebase has no list of a topic's devices, so each device subscribes again
-when the new version of the app first runs. Send to both sides until enough of them have, to different people, or
-somebody gets a message twice.
+when the new version of the app first runs. While the old version is still around, send over Flyerbase to people with a
+registered device and over Firebase to the others, so that nobody gets a message twice.
 
 ## Move functions of users
 
