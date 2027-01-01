@@ -238,7 +238,7 @@ function trigger(spec: Values, endpoint: Values, o: CodebaseOptions, note: Note)
       };
       if (filters.namespace && filters.namespace !== "(default)") note(`namespace: ${text(filters.namespace)} has no counterpart`);
     } else if (event.eventType.startsWith("google.cloud.storage.")) {
-      if (!filters.bucket || filters.bucket === noBucket) throw new Error("names no bucket: name it in the function's options, or in FIREBASE_CONFIG as storageBucket");
+      if (!filters.bucket || filters.bucket === noBucket) throw new Error("names no bucket: name it in the function's options, or set FIREBASE_CONFIG='{\"storageBucket\":\"my-app.appspot.com\"}' for this command");
       const bucket = o.buckets?.[filters.bucket] ?? filters.bucket;
       if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(bucket)) {
         throw new Error(`the bucket ${bucket}: on Flyerbase a bucket's name has at most 63 lowercase letters, digits and dashes. Say which one it is there with --bucket ${filters.bucket}=NAME`);

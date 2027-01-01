@@ -19,7 +19,7 @@ export class StorageError extends Error {
     /** The status, as in Cloud Storage's errors: 404 for a file that isn't there. */
     readonly code: number,
     message: string,
-    options?: ErrorOptions,
+    options?: { cause?: unknown },
   ) {
     super(message, options);
     this.name = "StorageError";

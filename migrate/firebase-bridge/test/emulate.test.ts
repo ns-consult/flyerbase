@@ -221,7 +221,7 @@ test("code is watched in folders old and new, and nothing else", async () => {
 test("a function that hasn't started, or has ended, is no silence", async () => {
   const ports = mkdtempSync(path.join(tmpdir(), "ports-"));
   const fn = { metadata: { name: "a", annotations: {} }, spec: { http: { public: true }, args: ["dist/src/run-request-main.js", "/it's", "a"] } } as unknown as FunctionResource;
-  assert.match(commandOf(fn, { kit: "/k", folder: "/it's", ports, firestore: "127.0.0.1:1" }), /^cd '\/it'\\''s' \|\| exit 1/);
+  assert.match(commandOf(fn, { kit: "/k", folder: "/it's", ports, firestore: "127.0.0.1:1" }), /^cd '\/it'\\''s' \|\| exit 1[^]* METADATA_SERVER_DETECTION="\$\{METADATA_SERVER_DETECTION:-none\}" /);
   const server = callsServer([fn], ports).listen(0, "127.0.0.1");
   await once(server, "listening");
   const ask = () =>

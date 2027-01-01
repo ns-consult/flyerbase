@@ -21,7 +21,7 @@ export class TokenError extends Error {
     /** auth/id-token-expired and auth/argument-error are Firebase's. auth/keys-unavailable says nothing about the token: answer 503. */
     readonly code: "auth/id-token-expired" | "auth/argument-error" | "auth/keys-unavailable",
     message: string,
-    options?: ErrorOptions,
+    options?: { cause?: unknown },
   ) {
     super(message, options);
     this.name = "TokenError";

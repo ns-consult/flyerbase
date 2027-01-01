@@ -11,7 +11,7 @@ export class FunctionsError extends Error {
     /** e.g. functions/task-already-exists */
     readonly code: string,
     message: string,
-    options?: ErrorOptions,
+    options?: { cause?: unknown },
   ) {
     super(message, options);
     this.name = "FunctionsError";
