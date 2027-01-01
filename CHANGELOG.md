@@ -164,6 +164,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - A function that the bridge kit runs reads and writes Flyerbase's documents with its unchanged Admin SDK once
   `FLYERBASE_FIRESTORE_URL` is set, also through `event.data.ref`
   ([Read and write documents](migrate/firebase-bridge/README.md#read-and-write-documents)).
+- One command runs a whole Firebase functions codebase on your computer beside `flyerbase-emulator`, where
+  `connectFunctionsEmulator` finds it ([Try a whole codebase on your computer](migrate/firebase-bridge/README.md#try-a-whole-codebase-on-your-computer)).
 - So do functions of the 1st generation (`firebase-functions/v1`), for documents, files, topics,
   schedules, tasks and calls
   ([Functions of the 1st generation](migrate/firebase-bridge/README.md#functions-of-the-1st-generation)).

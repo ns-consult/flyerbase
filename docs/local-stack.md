@@ -78,6 +78,9 @@ export it before you start the emulator, which tells you which ones are missing.
 What a function prints comes out on standard error behind its name. If it ends before it
 listens, the emulator ends too and says so.
 
+A Firebase functions codebase needs no `Function` files for this: the bridge kit
+[starts all of it](../migrate/firebase-bridge/README.md#try-a-whole-codebase-on-your-computer) beside the emulator.
+
 ## In CI, and several at once
 
 Give `127.0.0.1:0` as an address to get a free port, and read it from what is printed. Each
