@@ -181,7 +181,14 @@ func run() error {
 	if len(sdkBuckets) > 0 {
 		api.FirebaseBuckets = sdkBuckets
 		pages.Methods = append(pages.Methods, "PATCH") // so that a page can read why it is refused
-		pages.Headers = append(pages.Headers, "Range", "X-Firebase-Storage-Version", "X-Firebase-GMPID", "X-Goog-Upload-Protocol")
+		pages.Headers = append(pages.Headers,
+			"Range", "X-Firebase-Storage-Version", "X-Firebase-GMPID",
+			"X-Goog-Upload-Protocol", "X-Goog-Upload-Command", "X-Goog-Upload-Offset",
+			"X-Goog-Upload-Header-Content-Length", "X-Goog-Upload-Header-Content-Type",
+		)
+		pages.Expose = append(pages.Expose,
+			"X-Goog-Upload-URL", "X-Goog-Upload-Status", "X-Goog-Upload-Size-Received",
+		)
 	}
 	handler := api.Handler()
 	if signed != nil {

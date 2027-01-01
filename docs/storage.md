@@ -111,8 +111,8 @@ the service has to pass on `/v0/b/` with the `%2F` as it is; the chart's edge ro
 | `list`, `listAll` | Work: the files of a folder that the caller may see, and the folders with such a file. A page has up to 1000 of both together, also without `maxResults`. |
 | `deleteObject` | Works, with the same event as a `DELETE` of the API above. |
 | `uploadBytes`, `uploadString` | Work. The answer is the file's metadata, with a `downloadTokens`. |
+| `uploadBytesResumable` | Works, across replicas and restarts, with progress, pause, resume, and cancel. Unfinished uploads expire after a day. |
 | `updateMetadata` | Not yet. |
-| `uploadBytesResumable` | Not yet. |
 
 - The rules decide as for the API above: `readObject` for reading, with `context.listing` false, and for each file of a
   listing, with it true; `writeObject` for an upload, with the file's real size and type; `deleteObject` for a delete. A listing leaves out what the caller may not see. The SDK sends
@@ -121,7 +121,7 @@ the service has to pass on `/v0/b/` with the `%2F` as it is; the chart's edge ro
 - The bytes come from this service and not from a signed address. They are sent with `nosniff` and
   `Content-Security-Policy: sandbox`, so a file that is opened in a tab can't run as a page of this host.
 - Errors look like Firebase's, `{"error": {"code": 404, "message": "…"}}`: 400 for a bad name, a body that isn't the
-  SDK's multipart upload, metadata over 64 KB, or something that isn't supported yet, 401 for a bad token, 403 if the rules say no, 404 for
+  SDK's upload, a wrong offset or final size, metadata over 64 KB, or something that isn't supported yet, 401 for a bad token, 403 if the rules say no, 404 for
   a file that isn't there or a bucket that isn't in the flag, 413 if the file is over `-max-size`. The letter case of
   the bucket's name counts. No answer names the bucket behind it.
 - An upload waits in a temporary file until all of it is there, up to `-max-size` for each upload that is under way.

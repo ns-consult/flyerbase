@@ -143,6 +143,7 @@ type fbSDKUploadCmdEnvWorld struct {
 	alias    string
 	origin   string
 	ann      string // raw JWT
+	replica  func() *fbSDKUploadCmdEnvWorld
 }
 
 func fbSDKUploadCmdStart(t *testing.T, maxSize int64, enableFirebase bool) *fbSDKUploadCmdEnvWorld {
@@ -204,67 +205,72 @@ func fbSDKUploadCmdStart(t *testing.T, maxSize int64, enableFirebase bool) *fbSD
 
 	nc, js := testenv.NATS(t)
 	w.js = js
-	addr := testenv.FreeAddr(t)
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := []string{
-		"-addr", addr,
-		"-nats", nc.ConnectedUrl(),
-		"-project", "demo",
-		"-env", "dev",
-		"-live-roles=false",
-		"-rules", policy.URL,
-		"-issuer", "https://issuer.invalid",
-		"-jwks", jwks.URL,
-		"-s3-endpoint", w.store.url,
-		"-s3-bucket", w.physical,
-		"-max-size", strconv.FormatInt(maxSize, 10),
-		"-cors-origins", w.origin,
-	}
-	if enableFirebase {
-		args = append(args, "-firebase-buckets", w.alias+"="+w.bucket)
-	}
-	cmd := exec.Command(self, args...)
-	cmd.Env = append(os.Environ(),
-		fbSDKUploadCmdEnv+"=1",
-		"GORACE=atexit_sleep_ms=0",
-		"S3_ACCESS_KEY_ID=test",
-		"S3_SECRET_ACCESS_KEY=secret-"+id,
-	)
-	var logs bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &logs, &logs
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(done) }()
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		<-done
-		if t.Failed() {
-			t.Log(logs.String())
+	w.replica = func() *fbSDKUploadCmdEnvWorld {
+		instance := *w
+		w := &instance
+		addr := testenv.FreeAddr(t)
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
 		}
-	})
-	w.base = "http://" + addr
-	client := &http.Client{Timeout: time.Second}
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(15 * time.Millisecond) {
-		select {
-		case <-done:
-			t.Fatalf("flyerbase-storage exited before healthz: %s", logs.String())
-		default:
+		args := []string{
+			"-addr", addr,
+			"-nats", nc.ConnectedUrl(),
+			"-project", "demo",
+			"-env", "dev",
+			"-live-roles=false",
+			"-rules", policy.URL,
+			"-issuer", "https://issuer.invalid",
+			"-jwks", jwks.URL,
+			"-s3-endpoint", w.store.url,
+			"-s3-bucket", w.physical,
+			"-max-size", strconv.FormatInt(maxSize, 10),
+			"-cors-origins", w.origin,
 		}
-		res, err := client.Get(w.base + "/healthz")
-		if err == nil {
-			_ = res.Body.Close()
-			if res.StatusCode == http.StatusOK {
-				return w
+		if enableFirebase {
+			args = append(args, "-firebase-buckets", w.alias+"="+w.bucket)
+		}
+		cmd := exec.Command(self, args...)
+		cmd.Env = append(os.Environ(),
+			fbSDKUploadCmdEnv+"=1",
+			"GORACE=atexit_sleep_ms=0",
+			"S3_ACCESS_KEY_ID=test",
+			"S3_SECRET_ACCESS_KEY=secret-"+id,
+		)
+		var logs bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &logs, &logs
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(done) }()
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			<-done
+			if t.Failed() {
+				t.Log(logs.String())
+			}
+		})
+		w.base = "http://" + addr
+		client := &http.Client{Timeout: time.Second}
+		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(15 * time.Millisecond) {
+			select {
+			case <-done:
+				t.Fatalf("flyerbase-storage exited before healthz: %s", logs.String())
+			default:
+			}
+			res, err := client.Get(w.base + "/healthz")
+			if err == nil {
+				_ = res.Body.Close()
+				if res.StatusCode == http.StatusOK {
+					return w
+				}
 			}
 		}
+		t.Fatal("flyerbase-storage did not start")
+		return nil
 	}
-	t.Fatal("flyerbase-storage did not start")
-	return nil
+	return w.replica()
 }
 
 type fbSDKUploadCmdReply struct {
@@ -599,7 +605,7 @@ func TestUploadFilesWithFirebaseSDKGuide(t *testing.T) {
 			}
 		}
 	}
-	for _, call := range []string{"uploadBytes", "uploadString"} {
+	for _, call := range []string{"uploadBytes", "uploadString", "uploadBytesResumable"} {
 		if counts[call] != 1 {
 			t.Errorf("docs/storage.md SDK table lists `%s` %d times, want 1", call, counts[call])
 			continue
@@ -607,14 +613,6 @@ func TestUploadFilesWithFirebaseSDKGuide(t *testing.T) {
 		here := status[call]
 		if notYetRe.MatchString(here) || !workRe.MatchString(here) {
 			t.Errorf("docs/storage.md SDK table must list `%s` as working, got %q", call, strings.TrimSpace(here))
-		}
-	}
-	if counts["uploadBytesResumable"] != 1 {
-		t.Errorf("docs/storage.md SDK table lists `uploadBytesResumable` %d times, want 1", counts["uploadBytesResumable"])
-	} else {
-		here := status["uploadBytesResumable"]
-		if !notYetRe.MatchString(here) {
-			t.Errorf("docs/storage.md SDK table must list `uploadBytesResumable` explicitly as not yet, got %q", strings.TrimSpace(here))
 		}
 	}
 	for _, call := range []string{"getMetadata", "getDownloadURL", "list", "listAll", "deleteObject"} {
