@@ -314,6 +314,7 @@ func TestUntestedReviews(t *testing.T) {
 	if _, err := w.desk.Reject(ctx, owner, "olivia", "app", r.Handin, "Say that there is nothing yet."); err != nil {
 		t.Fatal(err)
 	}
+	w.advance(time.Minute) // an attempt is named by when it began
 	if _, err := w.desk.Next(ctx, heron.caller(), "app"); err != nil {
 		t.Fatal(err)
 	}
