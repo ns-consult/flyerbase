@@ -128,6 +128,10 @@ func service(path string) (host, rest string) {
 	switch {
 	case path == "/v1/query" || path == "/v1/aggregate" || path == "/v1/search" || path == "/v1/batch" || path == "/v1/transactions/commit":
 		return "flyerbase-data:8080", path
+	// The names of an app's collections, for a console's Data page. The service tells them to
+	// operators, workloads and admins only.
+	case path == "/v1/collections":
+		return "flyerbase-data:8080", path
 	case path == "/v1/listen" || path == "/v1/connect":
 		return "flyerbase-realtime:8080", path
 	// Not all of /auth/: the service has its metrics on the same port.

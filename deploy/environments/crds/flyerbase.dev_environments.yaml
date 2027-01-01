@@ -71,6 +71,13 @@ spec:
                   values that the cluster's operator set for all of them. Without it,
                   somebody installs the chart: flyerbase projects create, or Argo CD.
                 properties:
+                  console:
+                    description: |-
+                      Console lets the workload with the role admin read and change every document, for
+                      the Data page of a console that the app's owner opens. It is a rule beside the app's own
+                      (flyerbase-console.cedar in the ConfigMap with the rules), and a forbid of the app's
+                      counts for it too. Rules whose schema has no Workload with roles do without.
+                    type: boolean
                   functions:
                     description: |-
                       Functions are its onCall and onRequest functions. They run in a sandbox of

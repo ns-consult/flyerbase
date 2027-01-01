@@ -61,7 +61,7 @@ func (m *Mover) Run(ctx context.Context, env string, app v1alpha1.EnvironmentApp
 	if e.Spec.App == nil {
 		return ErrNoApp
 	}
-	app.Indexes = e.Spec.App.Indexes
+	app.Indexes, app.Console = e.Spec.App.Indexes, e.Spec.App.Console
 	before := client.MergeFromWithOptions(e.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	e.Spec.App = &app
 	if err := m.Patch(ctx, e, before); apierrors.IsInvalid(err) {
@@ -126,6 +126,26 @@ func (m *Mover) Published(ctx context.Context, project, env string) (bool, error
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// Console has an environment's app let a console at its data (spec.app.console).
+func (m *Mover) Console(ctx context.Context, env string) error {
+	e := &v1alpha1.Environment{}
+	if err := m.Get(ctx, client.ObjectKey{Name: env}, e); err != nil {
+		return err
+	}
+	if e.Spec.App == nil {
+		return ErrNoApp
+	}
+	if e.Spec.App.Console {
+		return nil
+	}
+	before := client.MergeFromWithOptions(e.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	e.Spec.App.Console = true
+	if err := m.Patch(ctx, e, before); err != nil {
+		return err
+	}
+	return m.until(ctx, e, v1alpha1.ConditionInstalled)
 }
 
 // Publish puts a page's files online in an environment. Those that like serves and the

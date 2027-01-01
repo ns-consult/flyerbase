@@ -40,6 +40,9 @@ func TestVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := m.Console(ctx, name+"-beta"); err != nil {
+		t.Fatal(err)
+	}
 	if has, err := m.Published(ctx, name, "beta"); err != nil || has {
 		t.Fatalf("a new beta has a page: %v, %v", has, err)
 	}

@@ -33,7 +33,9 @@ Envoy Gateway and applies them, and `hack/check-edge.sh` validates them in CI.
 | `function-{name}` | `/functions/{name}`, `/functions/{name}/...`, served as `/...`, and the same under its [`http.name`](functions.md#public-functions) | the Function's Knative Service | verified when present |
 
 The Data API's `/v1/collections`, `/v1/missing` and `GET /v1/transactions` have no route:
-only the Firestore endpoint asks for them, inside the environment.
+only the Firestore endpoint asks for them, inside the environment. The front of
+[apps without Helm](projects.md#apps-without-helm) does lead to `/v1/collections`, for a console's Data page. The
+service answers it to operators, workloads and admins only.
 
 The last one is there for each [public Function](functions.md#public-functions). The
 Function controller makes it, with the function's own timeout and limits, from what

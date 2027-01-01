@@ -329,7 +329,8 @@ in a line, its name is shown instead. That helps against a slip, not against cod
 
 An app [without Helm](#apps-without-helm) can leave the cluster in one file, and run on from it
 in any other cluster that is [set up](#set-up-the-cluster) with the same three components: from a
-service that hosts it to a cluster of your own, or the other way.
+service that hosts it to a cluster of your own, or the other way. You need our command on your
+computer: `go install github.com/ns-consult/flyerbase/cmd/flyerbase@latest`.
 
 ```sh
 flyerbase projects export shop -env prod -o shop.tar
@@ -393,9 +394,34 @@ Antigravity. Its `GUIDE.md` tells the agent how to work: it takes an item, build
 beta. You release it on the Release page, and can put an earlier release back there. `open` has to run meanwhile, at the
 same port: the agents' folders name it.
 
+The Data page beside Swarm shows [what is in the app](#see-and-change-an-apps-data) and in its beta.
+
 The code is in `shop/.git/flyerbase/`, and a remote named `flyerbase` leads to it. `git pull flyerbase main` in `shop` gets what is
 released, and `git fetch flyerbase` what is on beta. This is for one person at a time, on one computer: two people who open the same app
 each have code of their own.
+
+### See and change an app's data
+
+The console's Data page lists an app's collections and their entries. You can read an entry, change its
+fields and delete it. The data service has no way round an app's rules, for nobody, so this is a rule
+too. An environment with `spec.app.console: true` gets it beside its own rules, and `flyerbase projects open` sets that:
+
+```cedar
+@id("flyerbase-console")
+permit (principal is Workload, action, resource)
+when { principal.roles.contains("admin") };
+```
+
+- It is for a token that is signed with the environment's key, for a workload with the role `admin`. People and agents
+  get nothing from it, whatever their roles are.
+- A `forbid` of the app's rules counts for the console too: what it keeps from everybody, the page doesn't show.
+- Rules whose schema has no `Workload` with `roles` stay as they are, and the page shows what they allow.
+- A change goes the same way as the app's own: it is in the entry's history, and functions see it. If somebody else changed
+  the entry meanwhile, the page doesn't overwrite it.
+
+The page asks for data when you open or press something, and never by itself, so an open tab doesn't keep
+an app awake. A program that serves the console's pages puts the environment's token in the header
+`X-App-Token` of `/boards/{project}/appdata/{environment}/v1/...` at `flyerbase-boards`, and decides who may.
 
 ## Create
 

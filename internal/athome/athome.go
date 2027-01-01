@@ -56,7 +56,9 @@ type Server struct {
 	title, owner string
 	people       []string
 	issuer       *auth.Issuer
-	boards       http.Handler
+	// apps mint for the environments that the app runs in, by their names.
+	apps   map[string]*auth.Issuer
+	boards http.Handler
 	// landing is held while a version goes online.
 	landing sync.Mutex
 }
@@ -72,12 +74,9 @@ func (s *Server) Open(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("the project's board: %w", err)
 	}
-	keys, err := auth.ParseKey("key", board.App.SigningKey)
-	if err != nil {
+	if s.issuer, err = s.issuerOf(Board, board.App.SigningKey); err != nil {
 		return err
 	}
-	label := front.Label(s.Project, Board)
-	s.issuer = &auth.Issuer{URL: "https://" + label + "." + s.Domain + "/auth", Audience: "fb-" + s.Project + "-" + Board, Keys: keys, TTL: passes}
 	if s.boards, err = (&boards.Server{Front: s.Front, Domain: s.Domain, Env: Board, Issuer: "https://{label}." + s.Domain + "/auth",
 		Lease: 45 * time.Minute, MaxHold: 8 * time.Hour, Repos: s.Repos, Version: s.Version}).Handler(); err != nil {
 		return err
@@ -85,7 +84,28 @@ func (s *Server) Open(ctx context.Context) error {
 	if s.owner, s.people, err = s.whose(ctx); err != nil {
 		return fmt.Errorf("the board: %w", err)
 	}
-	return s.startBeta(ctx)
+	if err := s.startBeta(ctx); err != nil {
+		return err
+	}
+	s.apps = map[string]*auth.Issuer{}
+	for _, env := range []string{s.Env, Beta} {
+		if err := s.Mover.Console(ctx, s.Project+"-"+env); err != nil {
+			return fmt.Errorf("the Data page for %s: %w", env, err)
+		}
+		e, err := s.Mover.Look(ctx, s.Project+"-"+env)
+		if err != nil {
+			return err
+		}
+		if s.apps[env], err = s.issuerOf(env, e.App.SigningKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) issuerOf(env string, pem []byte) (*auth.Issuer, error) {
+	keys, err := auth.ParseKey("key", pem)
+	return &auth.Issuer{URL: s.address(env) + "/auth", Audience: "fb-" + s.Project + "-" + env, Keys: keys, TTL: passes}, err
 }
 
 // whose is the person that the board was made for, and all who belong to it.
@@ -205,6 +225,9 @@ func (s *Server) Handler() http.Handler {
 		r.SetPathValue("rest", "mcp")
 		s.pass(w, r)
 	}))
+	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
+		mux.Handle(m+" /swarm/appdata/{env}/{rest...}", s.page(s.data))
+	}
 	mux.Handle("GET /tools", s.page(s.tools))
 	mux.Handle("GET /releases", s.page(func(w http.ResponseWriter, r *http.Request) {
 		out, err := s.releases(r.Context())
@@ -274,6 +297,26 @@ func (s *Server) tool(h func(w http.ResponseWriter, r *http.Request, name string
 	})
 }
 
+// data hands a request of the Data page on, with a token of the app's own environment.
+func (s *Server) data(w http.ResponseWriter, r *http.Request) {
+	env := r.PathValue("env")
+	issuer := s.apps[env]
+	if issuer == nil {
+		http.NotFound(w, r)
+		return
+	}
+	c := auth.Claims{Kind: auth.KindWorkload, Roles: []string{"admin"}}
+	c.Subject = "flyerbase-open"
+	token, _, err := issuer.Mint(c)
+	if err != nil {
+		say(w, nil, err)
+		return
+	}
+	r.Header.Set(boards.AppHeader, token)
+	r.SetPathValue("rest", "appdata/"+env+"/"+r.PathValue("rest"))
+	s.pass(w, r)
+}
+
 // pass hands a request on to internal/boards.
 func (s *Server) pass(w http.ResponseWriter, r *http.Request) {
 	token, err := s.service()
@@ -300,7 +343,8 @@ func (s *Server) config(w http.ResponseWriter, _ *http.Request) {
 	say(w, map[string]any{"siteAuth": "/swarm/auth", "project": map[string]any{
 		"name": s.title, "home": "/", "app": s.address(s.Env), "agents": "/tools", "people": people,
 		"hide": []string{"ideas", "locks", "join"}, "releases": "/releases",
-		"tabs": []map[string]any{{"name": "Swarm", "href": "/swarm/problems/", "on": true}},
+		"tabs": []map[string]any{{"name": "Swarm", "href": "/swarm/problems/", "on": true}, {"name": "Data", "href": "/swarm/data/"}},
+		"data": []map[string]any{{"name": "The app", "at": "../appdata/" + s.Env}, {"name": "Beta", "at": "../appdata/" + Beta}},
 	}}, nil)
 }
 

@@ -264,3 +264,27 @@ func TestBoardApp(t *testing.T) {
 		t.Error("indexes that nobody can read are taken")
 	}
 }
+
+// The console's rule lets a console at everything that no forbid of the app's keeps, and
+// nobody else at anything more. Rules that can't have it stay as they are.
+func TestConsoleRule(t *testing.T) {
+	const schema = `entity User; entity Workload = {roles: Set<String>}; entity Collection; entity Item in [Collection] = {title: String};
+action get appliesTo {principal: [User, Workload], resource: [Item], context: {}};`
+	app := &v1alpha1.EnvironmentApp{Rules: map[string]string{"s.cedarschema": schema, "r.cedar": appPolicy, ConsoleRule: "nonsense"}, Console: true}
+	with := withConsole(app)
+	if with[ConsoleRule] != consoleRule || with["r.cedar"] != appPolicy || app.Rules[ConsoleRule] != "nonsense" {
+		t.Errorf("%v from %v", with, app.Rules)
+	}
+	if err := checkRules(with); err != nil {
+		t.Error(err)
+	}
+	app = appSpec()
+	app.Console = true
+	if with := withConsole(app); len(with) != 2 {
+		t.Errorf("rules without a Workload become %v", with)
+	}
+	app = &v1alpha1.EnvironmentApp{Rules: map[string]string{"s.cedarschema": schema, "r.cedar": appPolicy}}
+	if with := withConsole(app); len(with) != 2 {
+		t.Errorf("an app that doesn't ask for it has %v", with)
+	}
+}

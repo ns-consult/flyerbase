@@ -1,0 +1,29 @@
+.dhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dhead h1 { margin: 0; }
+.seg { display: inline-flex; border: 1px solid #d0d5dd; border-radius: 8px; overflow: hidden; }
+.seg button { font: inherit; font-weight: 600; min-height: 38px; padding: 0 14px; border: 0; background: #fff; color: #475467; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: #eff4ff; color: var(--accent); }
+.cols { display: flex; gap: 8px; flex-wrap: wrap; }
+.cols button { font: inherit; font-weight: 600; min-height: 38px; padding: 0 14px; border-radius: 99px; border: 1px solid #d0d5dd; background: #fff; color: var(--ink); cursor: pointer; }
+.cols button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.find { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.find input, .find select, .field input, .field textarea { font: inherit; min-height: 38px; padding: 6px 10px; border: 1px solid #d0d5dd; border-radius: 8px; background: #fff; }
+.find input { width: 170px; }
+.crumbs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 13px; }
+.crumbs button { font: inherit; border: 0; background: none; color: var(--accent); padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
+.scroll { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.scroll table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.scroll th { text-align: left; font-weight: 600; color: #475467; }
+.scroll th, .scroll td { padding: 10px 14px; border-bottom: 1px solid #f2f4f7; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scroll tr:last-child td { border-bottom: 0; }
+.scroll tbody tr { cursor: pointer; }
+.scroll tbody tr:hover { background: #f9fafb; }
+.scroll tbody tr[aria-selected="true"] { background: #eff4ff; }
+.scroll td button { font: inherit; border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.field { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid #f2f4f7; }
+.field label, .field .name { font-size: 12px; font-weight: 600; color: #475467; }
+.field .value { white-space: pre-wrap; overflow-wrap: anywhere; }
+.field input[type="checkbox"] { align-self: flex-start; min-height: 0; width: 20px; height: 20px; }
+.field textarea { min-height: 84px; resize: vertical; }
+.acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.docid { overflow-wrap: anywhere; margin: 0; }
