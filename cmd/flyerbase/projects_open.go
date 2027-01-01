@@ -22,6 +22,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -115,7 +116,11 @@ func (p *projects) open(ctx context.Context, cfg *rest.Config, m *environments.M
 	if b, ok := debug.ReadBuildInfo(); ok {
 		version = b.Main.Version
 	}
-	s := &athome.Server{Mover: m, Project: project, Env: env, Front: front, Domain: domain, Repos: store, Key: rand.Text(), ToolKey: toolKey, Join: joinWith, Version: version}
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	s := &athome.Server{Mover: m, Kube: kube, Project: project, Env: env, Front: front, Domain: domain, Repos: store, Key: rand.Text(), ToolKey: toolKey, Join: joinWith, Version: version}
 	_, _ = fmt.Fprintln(p.out, "opening the board, and making the app's beta if there is none")
 	if err := s.Open(ctx); err != nil {
 		return err

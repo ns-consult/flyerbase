@@ -10,7 +10,7 @@
 // testers and attackers disagree. /join/ signs a person's
 // own agent in at their terminal, and /allow/ one that runs where they have
 // none. /devices/ is where a person's own agents are signed in, and takes one
-// out. /data/ and /people/ are an app's data and accounts, for a project that has them (config.project.data). The desk serves them beside its MCP endpoint, and the
+// out. /data/ and /people/ are an app's data and accounts, for a project that has them (config.project.data), and /functions/ its functions (config.project.functions). The desk serves them beside its MCP endpoint, and the
 // pages call the same tools an agent's client does (desk_status,
 // desk_locks, desk_card, desk_confirm), with the person's own token or as
 // a guest. Nothing here decides anything: the desk and the problem's rules
@@ -48,7 +48,7 @@ type Config struct {
 }
 
 // Paths are where the desk mounts Handler.
-var Paths = []string{"/problems/", "/ideas/", "/locks/", "/progress/", "/mine/", "/release/", "/demo/", "/join/", "/allow/", "/devices/", "/data/", "/people/", "/shared/"}
+var Paths = []string{"/problems/", "/ideas/", "/locks/", "/progress/", "/mine/", "/release/", "/demo/", "/join/", "/allow/", "/devices/", "/data/", "/people/", "/functions/", "/shared/"}
 
 // clientConfig is /shared/config.json.
 type clientConfig struct {

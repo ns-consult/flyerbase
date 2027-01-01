@@ -14,6 +14,9 @@ import (
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/ns-consult/flyerbase/api/v1alpha1"
 )
 
 // ExportAudience is what a caller's service account token must be for.
@@ -126,4 +129,53 @@ func (e *Exporter) allowed(ctx context.Context, token, verb, subresource, env st
 		return false, fmt.Errorf("access review: %w", err)
 	}
 	return may.Status.Allowed && !may.Status.Denied, nil
+}
+
+// errNotYet means that the controller is still making the environment.
+var errNotYet = errors.New("the environment isn't ready yet")
+
+// withApp is an environment that has an app and a namespace.
+func (m *Mover) withApp(ctx context.Context, name string) (*v1alpha1.Environment, error) {
+	env := &v1alpha1.Environment{}
+	switch err := m.Get(ctx, client.ObjectKey{Name: name}, env); {
+	case err != nil:
+		return nil, err
+	case env.Spec.App == nil:
+		return nil, ErrNoApp
+	case env.Status.Namespace == "":
+		return nil, errNotYet
+	}
+	return env, nil
+}
+
+// forApp has do answer a caller who may verb a subresource of the environment {name}.
+func (e *Exporter) forApp(verb, subresource string, do func(w http.ResponseWriter, r *http.Request, env *v1alpha1.Environment) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, name := r.Context(), r.PathValue("name")
+		w.Header().Set("Cache-Control", "no-store")
+		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		ok, err := e.allowed(ctx, token, verb, subresource, name)
+		if err == nil && !ok {
+			http.Error(w, "this takes the right to "+verb+" environments/"+subresource, http.StatusForbidden)
+			return
+		}
+		var env *v1alpha1.Environment
+		if err == nil {
+			env, err = e.withApp(ctx, name)
+		}
+		switch {
+		case apierrors.IsNotFound(err):
+			http.Error(w, "no such environment", http.StatusNotFound)
+			return
+		case errors.Is(err, ErrNoApp) || errors.Is(err, errNotYet):
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		case err == nil:
+			err = do(w, r, env)
+		}
+		if err != nil {
+			slog.ErrorContext(ctx, subresource, "environment", name, "verb", verb, "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+		}
+	}
 }

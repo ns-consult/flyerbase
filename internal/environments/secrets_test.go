@@ -2,6 +2,7 @@ package environments
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -132,11 +133,33 @@ func TestAppSecrets(t *testing.T) {
 	create(t, c, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "logs"}, Rules: []rbacv1.PolicyRule{{APIGroups: []string{"flyerbase.dev"}, Resources: []string{"environments/logs"}, Verbs: []string{"get"}}}})
 	create(t, c, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "logs"}, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "logs"},
 		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "default", Name: "reader"}}})
-	if got := do(reader, "GET", "shop-prod/logs", "", 200); got != `{"lines":[],"running":false}`+"\n" {
+	if got := do(reader, "GET", "shop-prod/logs", "", 200); got != `{"deployed":false,"running":false,"functions":null,"notes":[],"lines":[]}`+"\n" {
 		t.Error(got)
 	}
 	do(reader, "GET", "none/logs", "", 404)
 	do(reader, "GET", "own-prod/logs", "", 409)
+
+	// Whoever has the cluster's own rights needs no such address.
+	app("cafe", rules)
+	m := &Mover{Client: c}
+	if err := m.SetSecret(ctx, "cafe-prod", "MAIL", []byte(value)); err != nil {
+		t.Error(err)
+	}
+	if got, err := m.Secrets(ctx, "cafe-prod"); err != nil || len(got) != 1 || got[0].Name != "MAIL" || got[0].Set == "" {
+		t.Errorf("%v, %v", got, err)
+	}
+	if err := m.DeleteSecret(ctx, "cafe-prod", "MAIL"); err != nil {
+		t.Error(err)
+	}
+	var refused Refused
+	for name, v := range map[string]string{"PORT": "x", "a.b": "x", "EMPTY": "", "LARGE": strings.Repeat("x", appSecrets.Value+1)} {
+		if err := m.SetSecret(ctx, "cafe-prod", name, []byte(v)); !errors.As(err, &refused) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if got, err := m.Secrets(ctx, "cafe-prod"); err != nil || len(got) != 0 {
+		t.Errorf("%v, %v", got, err)
+	}
 
 	do(good, "PUT", "none/secrets/A", "x", 404)
 	do(good, "PUT", "own-prod/secrets/A", "x", 409)

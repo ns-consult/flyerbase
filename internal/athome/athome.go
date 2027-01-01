@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/client-go/kubernetes"
+
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/boards"
 	"github.com/ns-consult/flyerbase/internal/desk"
@@ -41,6 +43,8 @@ const (
 // Server is one project's console.
 type Server struct {
 	Mover *environments.Mover
+	// Kube reads what the app's functions write.
+	Kube kubernetes.Interface
 	// Project is the app, and Env the environment that its people use.
 	Project, Env string
 	// Front is where flyerbase-front can be reached, and Domain its own.
@@ -228,6 +232,11 @@ func (s *Server) Handler() http.Handler {
 	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
 		mux.Handle(m+" /swarm/appdata/{env}/{rest...}", s.page(s.data))
 	}
+	mux.Handle("GET /swarm/appfunctions/{env}/state", s.page(s.ofApp(s.functions)))
+	mux.Handle("PUT /swarm/appfunctions/{env}/secrets/{secret}", s.page(s.ofApp(s.setSecret)))
+	mux.Handle("DELETE /swarm/appfunctions/{env}/secrets/{secret}", s.page(s.ofApp(func(_ http.ResponseWriter, r *http.Request, env string) (any, error) {
+		return struct{}{}, s.Mover.DeleteSecret(r.Context(), env, r.PathValue("secret"))
+	})))
 	mux.Handle("GET /tools", s.page(s.tools))
 	mux.Handle("GET /releases", s.page(func(w http.ResponseWriter, r *http.Request) {
 		out, err := s.releases(r.Context())
@@ -317,6 +326,44 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 	s.pass(w, r)
 }
 
+// ofApp is for one of the environments that the app runs in.
+func (s *Server) ofApp(h func(w http.ResponseWriter, r *http.Request, env string) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		env := r.PathValue("env")
+		if s.apps[env] == nil {
+			http.NotFound(w, r)
+			return
+		}
+		out, err := h(w, r, s.Project+"-"+env)
+		var no environments.Refused
+		if errors.As(err, &no) {
+			err = Error(no.Reason)
+		}
+		say(w, out, err)
+	}
+}
+
+// functions is what the Functions page shows.
+func (s *Server) functions(_ http.ResponseWriter, r *http.Request, env string) (any, error) {
+	is, err := s.Mover.Functions(r.Context(), s.Kube, env)
+	if err != nil {
+		return nil, err
+	}
+	secrets, err := s.Mover.Secrets(r.Context(), env)
+	return struct {
+		*environments.AppFunctions
+		Secrets []environments.AppSecret `json:"secrets"`
+	}{is, secrets}, err
+}
+
+func (s *Server) setSecret(w http.ResponseWriter, r *http.Request, env string) (any, error) {
+	var in struct{ Value string }
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in) != nil {
+		return nil, Error("The value is missing, or too large.")
+	}
+	return struct{}{}, s.Mover.SetSecret(r.Context(), env, r.PathValue("secret"), []byte(in.Value))
+}
+
 // pass hands a request on to internal/boards.
 func (s *Server) pass(w http.ResponseWriter, r *http.Request) {
 	token, err := s.service()
@@ -343,8 +390,9 @@ func (s *Server) config(w http.ResponseWriter, _ *http.Request) {
 	say(w, map[string]any{"siteAuth": "/swarm/auth", "project": map[string]any{
 		"name": s.title, "home": "/", "app": s.address(s.Env), "agents": "/tools", "people": people,
 		"hide": []string{"ideas", "locks", "join"}, "releases": "/releases",
-		"tabs": []map[string]any{{"name": "Swarm", "href": "/swarm/problems/", "on": true}, {"name": "Data", "href": "/swarm/data/"}, {"name": "People", "href": "/swarm/people/"}},
-		"data": []map[string]any{{"name": "The app", "at": "../appdata/" + s.Env}, {"name": "Beta", "at": "../appdata/" + Beta}},
+		"tabs":      []map[string]any{{"name": "Swarm", "href": "/swarm/problems/", "on": true}, {"name": "Data", "href": "/swarm/data/"}, {"name": "People", "href": "/swarm/people/"}, {"name": "Functions", "href": "/swarm/functions/"}},
+		"data":      []map[string]any{{"name": "The app", "at": "../appdata/" + s.Env}, {"name": "Beta", "at": "../appdata/" + Beta}},
+		"functions": []map[string]any{{"name": "The app", "at": "../appfunctions/" + s.Env, "app": s.address(s.Env)}, {"name": "Beta", "at": "../appfunctions/" + Beta, "app": s.address(Beta)}},
 	}}, nil)
 }
 
