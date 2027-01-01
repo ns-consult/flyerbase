@@ -64,22 +64,30 @@ func (d *cloudDeploy) say(format string, args ...any) {
 	_, _ = fmt.Fprintf(d.out, format+"\n", args...)
 }
 
-func (d *cloudDeploy) run(ctx context.Context) error {
+// signIn checks the address and finds the key for it.
+func (d *cloudDeploy) signIn(root *os.Root) error {
 	u, err := url.Parse(d.url)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1") {
 		return fmt.Errorf("-url %q: want an https address, since the key goes there", d.url)
 	}
-	root, err := os.OpenRoot(d.dir) // so that no name in an answer leads out of it
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
 	if d.key == "" {
 		b, err := root.ReadFile(cloudKey)
 		if err != nil {
 			return fmt.Errorf("no key of a hosted app: set $FLYERBASE_KEY, or run this in the app's folder, where %s has it", cloudKey)
 		}
 		d.key = strings.TrimSpace(string(b))
+	}
+	return nil
+}
+
+func (d *cloudDeploy) run(ctx context.Context) error {
+	root, err := os.OpenRoot(d.dir) // so that no name in an answer leads out of it
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if err := d.signIn(root); err != nil {
+		return err
 	}
 	base, err := root.ReadFile(cloudBase)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -256,12 +264,17 @@ func cloudFiles(root *os.Root) (map[string][]byte, error) {
 	return out, nil
 }
 
-// toCloud is flyerbase deploy for a hosted app.
-func toCloud(ctx context.Context, dir, address string, pull bool, out io.Writer) error {
-	d := &cloudDeploy{dir: dir, url: cmp.Or(address, cloudURL), key: os.Getenv("FLYERBASE_KEY"), pull: pull, out: out, http: &http.Client{
+func hostedApp(dir, address string, out io.Writer) *cloudDeploy {
+	return &cloudDeploy{dir: dir, url: cmp.Or(address, cloudURL), key: os.Getenv("FLYERBASE_KEY"), out: out, http: &http.Client{
 		Timeout: 5 * time.Minute,
 		// The key is for this address only.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+}
+
+// toCloud is flyerbase deploy for a hosted app.
+func toCloud(ctx context.Context, dir, address string, pull bool, out io.Writer) error {
+	d := hostedApp(dir, address, out)
+	d.pull = pull
 	return d.run(ctx)
 }

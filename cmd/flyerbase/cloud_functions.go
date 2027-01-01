@@ -54,7 +54,7 @@ func checkEnvFile(file string) error {
 		}
 		if keyLike.MatchString(vars[name]) {
 			return fmt.Errorf("%s: %s looks like a key. These files go online with the code, and every tool that works on the app reads them: "+
-				"take it out, and set it as a secret on the app's page", onOneLine(file), name)
+				"take it out, and run flyerbase functions secrets set %s", onOneLine(file), name, name)
 		}
 	}
 	return nil

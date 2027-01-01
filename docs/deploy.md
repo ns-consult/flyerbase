@@ -157,6 +157,18 @@ flyerbase deploy -pull    # only brings the folder up to date with what is onlin
 - `functions/.env` has variables for the app and its beta, and `functions/.env.beta` others for the beta. Whoever works on the app
   reads them, so the command refuses a value that looks like a key. Other hidden files are never sent.
 
+Keys are secrets, which are in no file and no version:
+
+```sh
+flyerbase functions secrets set STRIPE_KEY             # asks for the value; -env beta is for the beta alone
+flyerbase functions secrets get                        # names, never a value
+flyerbase functions secrets destroy STRIPE_KEY
+```
+
+The key in the folder is not enough to set one, since the AI tools that work there have it too. So the command shows an
+address and a number, and somebody of the app's team says yes there in the browser. The app's Settings page does the same without
+a command. Nobody can read a value back. A release doesn't bring the beta's secrets along, and its page says which ones the app lacks.
+
 ## Another environment
 
 The same files go to another environment with another `-env`. For a test or a preview, make one
