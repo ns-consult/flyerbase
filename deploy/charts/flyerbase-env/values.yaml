@@ -242,6 +242,19 @@ shares: []
 storage:
   enabled: true
   replicas: 2
+  # Where the files are: s3, or nats for an object store in the environment's
+  # NATS account, which needs no bucket. It suits few and small files, and one
+  # replica (docs/storage.md#without-a-bucket).
+  store: s3
+  nats:
+    # What all files may take together, so that they can't fill up the event
+    # log. They count for the same account's room.
+    maxBytes: 104857600
+    # A file is in memory when it is uploaded or opened.
+    maxFileBytes: 10485760
+    # Where browsers reach this service, such as https://app.example.com:
+    # signed addresses begin with it. /_files/ there has to lead here.
+    publicUrl: ""
   bucket: ""
   s3:
     endpoint: https://storage.googleapis.com

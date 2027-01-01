@@ -9,6 +9,7 @@ images:
     flyerbase-data: "sha256:a8f094219f3b2988baa708aca6c749cf2c59cdc1066ef7e6cf2663bd6c213369"
     flyerbase-hosting: "sha256:828528186d6f5774d9a7f83e84fd4d75b8f3d71389b206def7b04e71f391fe52"
     flyerbase-rules: "sha256:ab269c440d0e43246d754e00503984f67ef505e0a0fdddeb9ede5c436571da48"
+    flyerbase-storage: "sha256:4f629a1f951eb4c12bacece2738b1cb848b33672674d971b6d33b32f22183ea8"
 nats:
   url: nats://nats.nats-apps.svc:4222
 auth:
@@ -47,3 +48,9 @@ hosting:
   hosts:
     "{label}.built.flyer-base.com": www/live
   cacheBytes: 33554432
+storage:
+  # An app gets the service for files once its schema has an entity StorageObject.
+  # They are in its NATS account too.
+  store: nats
+  nats:
+    publicUrl: https://{label}.built.flyer-base.com

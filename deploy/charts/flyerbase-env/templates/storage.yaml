@@ -46,12 +46,26 @@ spec:
             - -nats={{ .Values.nats.url }}
             - -replicas={{ .Values.nats.replicas }}
             - -rules=http://flyerbase-rules:8181
+            {{- if eq .Values.storage.store "nats" }}
+            {{- if gt (int .Values.storage.replicas) 1 }}{{ fail "storage.store nats needs storage.replicas 1" }}{{ end }}
+            - -store=nats
+            - -nats-size={{ int64 .Values.storage.nats.maxBytes }}
+            - -max-size={{ int64 .Values.storage.nats.maxFileBytes }}
+            {{- with .Values.storage.nats.publicUrl }}
+            - -public-url={{ . }}
+            {{- end }}
+            {{- else if ne .Values.storage.store "s3" }}{{ fail "storage.store is s3 or nats" }}
+            {{- else }}
             - -s3-endpoint={{ .Values.storage.s3.endpoint }}
             {{- with .Values.storage.s3.publicEndpoint }}
             - -s3-public-endpoint={{ . }}
             {{- end }}
             - -s3-bucket={{ required "storage.bucket is required" .Values.storage.bucket }}
             - -s3-region={{ .Values.storage.s3.region }}
+            {{- if .Values.storage.createBucket }}
+            - -create-bucket
+            {{- end }}
+            {{- end }}
             {{- with .Values.storage.ownerFolders }}
             - -owner-folders={{ join "," . }}
             {{- end }}
@@ -61,13 +75,12 @@ spec:
             {{- with .Values.corsOrigins }}
             - -cors-origins={{ join "," . }}
             {{- end }}
-            {{- if .Values.storage.createBucket }}
-            - -create-bucket
-            {{- end }}
             {{- include "fb.authArgs" . | trim | nindent 12 }}
+          {{- if eq .Values.storage.store "s3" }}
           envFrom:
             - secretRef:
                 name: {{ .Values.storage.s3.credentialsSecret }}
+          {{- end }}
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-storage") .) | trim | nindent 12 }}
             {{- include "fb.natsEnv" . | trim | nindent 12 }}

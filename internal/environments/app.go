@@ -253,6 +253,10 @@ func (a *Apps) render(env *v1alpha1.Environment) ([]*unstructured.Unstructured, 
 	}
 	own["postgres"] = map[string]any{"create": false, "existingSecret": env.Status.PostgresSecret,
 		"tls": map[string]any{"caSecret": env.Status.PostgresCASecret}}
+	// An app whose schema has files gets the service for them, where they need no bucket.
+	if files, _ := values["storage"].(map[string]any); files["store"] == "nats" {
+		own["storage"] = map[string]any{"enabled": hasFiles(env.Spec.App.Rules), "replicas": 1}
+	}
 	merged := loader.MergeMaps(loader.MergeMaps(a.minimal, values), own)
 	ns := env.Status.Namespace
 	vals, err := util.ToRenderValues(a.chart, merged, common.ReleaseOptions{Name: env.Name, Namespace: ns, Revision: 1, IsInstall: true}, nil)
@@ -311,6 +315,19 @@ func (a *Apps) render(env *v1alpha1.Environment) ([]*unstructured.Unstructured, 
 		o.SetLabels(labels)
 	}
 	return out, nil
+}
+
+var filesPattern = regexp.MustCompile(`(?m)^\s*entity\s+StorageObject\b`)
+
+// hasFiles says whether the schema among the rules declares what a stored file is, without
+// which the rules allow nobody any file.
+func hasFiles(rules map[string]string) bool {
+	for name, text := range rules {
+		if strings.HasSuffix(name, ".cedarschema") && filesPattern.MatchString(text) {
+			return true
+		}
+	}
+	return false
 }
 
 func stringMap(m map[string]string) map[string]any {

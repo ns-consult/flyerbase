@@ -117,6 +117,7 @@ func service(path string) (host, rest string) {
 		{"/v1/jobs/", "flyerbase-data:8080"},
 		{"/v1/messaging/", "flyerbase-messaging:8080"},
 		{"/v1/buckets/", "flyerbase-storage:8080"},
+		{"/_files/", "flyerbase-storage:8080"}, // storage.SignedPath, where an app keeps its files in NATS,
 		{"/v1/sites/", "flyerbase-hosting:8081"},
 		{"/v1/flags/", "flyerbase-config:8081"},
 		{"/ofrep/", "flyerbase-config:8080"},
@@ -132,6 +133,8 @@ func service(path string) (host, rest string) {
 	// operators, workloads and admins only.
 	case path == "/v1/collections":
 		return "flyerbase-data:8080", path
+	case path == "/v1/buckets":
+		return "flyerbase-storage:8080", path
 	case path == "/v1/listen" || path == "/v1/connect":
 		return "flyerbase-realtime:8080", path
 	// Not all of /auth/: the service has its metrics on the same port.

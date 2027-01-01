@@ -17,13 +17,22 @@ const maxAnswer = 32 << 20
 // accountCalls are those of the Auth API that the People page makes.
 var accountCalls = []string{"list", "lookup", "setDisabled", "signOut", "delete"}
 
-// asked says whether the Data page or the People page makes such a call.
-func asked(method, rest string) bool {
+// asked says whether the Data, Files or People page makes such a call.
+func asked(method, rest string, query url.Values) bool {
 	if call, ok := strings.CutPrefix(rest, "auth/v1/accounts:"); ok {
 		return method == http.MethodPost && slices.Contains(accountCalls, call)
 	}
+	if at, ok := strings.CutPrefix(rest, "v1/buckets/"); ok {
+		switch method {
+		case http.MethodGet: // of a file only its address
+			return query.Get("alt") == "url" || strings.Count(at, "/") == 1 && strings.HasSuffix(at, "/objects")
+		case http.MethodPut, http.MethodDelete:
+			return true
+		}
+		return false
+	}
 	switch rest {
-	case "v1/collections":
+	case "v1/collections", "v1/buckets":
 		return method == http.MethodGet
 	case "v1/query":
 		return method == http.MethodPost
@@ -31,7 +40,7 @@ func asked(method, rest string) bool {
 	return method != http.MethodPost && strings.HasPrefix(rest, "v1/documents/")
 }
 
-// appData hands what the Data and People pages ask on to the services of one of the project's other
+// appData hands what the Data, Files and People pages ask on to the services of one of the project's other
 // environments, with the token that the service brought for it. Whether the person may is the
 // service's to say, and what the token may the rules of that environment.
 func (s *Server) appData(w http.ResponseWriter, r *http.Request, project string, _ *board) (any, error) {
@@ -43,7 +52,7 @@ func (s *Server) appData(w http.ResponseWriter, r *http.Request, project string,
 		return nil, refusal{http.StatusNotFound, "no such environment"}
 	}
 	// The front has more behind it, and the token is good for that too.
-	if !asked(r.Method, rest) || path.Clean("/"+rest) != "/"+rest {
+	if !asked(r.Method, rest, r.URL.Query()) || path.Clean("/"+rest) != "/"+rest {
 		return nil, refusal{http.StatusNotFound, "no such thing here"}
 	}
 	to := url.URL{Scheme: "http", Host: front.Label(project, env) + "." + s.Domain, Path: "/" + rest, RawQuery: r.URL.RawQuery}
@@ -53,7 +62,7 @@ func (s *Server) appData(w http.ResponseWriter, r *http.Request, project string,
 	}
 	req.ContentLength = r.ContentLength
 	req.Header.Set("Authorization", "Bearer "+token)
-	for _, h := range []string{"Content-Type", "If-Match"} {
+	for _, h := range []string{"Content-Type", "If-Match", "If-None-Match"} {
 		if v := r.Header.Get(h); v != "" {
 			req.Header.Set(h, v)
 		}

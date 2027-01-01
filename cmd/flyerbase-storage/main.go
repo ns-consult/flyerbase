@@ -53,6 +53,9 @@ func run() error {
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
 	firebase := identity.RegisterFirebaseFlags(flag.CommandLine)
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
+	store := flag.String("store", "s3", "where the files are: s3, or nats for an object store in the environment's own NATS account, for few files and one replica")
+	natsSize := flag.Int64("nats-size", 100<<20, "with -store nats, how many bytes the files may have together")
+	publicURL := flag.String("public-url", "", "with -store nats, where callers reach "+storage.SignedPath+" of this service, such as https://app.example.com; signed addresses begin with it")
 	s3Endpoint := flag.String("s3-endpoint", "http://seaweedfs-s3:8333", "S3-compatible endpoint")
 	s3Public := flag.String("s3-public-endpoint", "", "endpoint used in signed URLs, if callers reach the store at another address")
 	s3Bucket := flag.String("s3-bucket", "", "physical bucket (default fb-{project}-{env})")
@@ -97,7 +100,10 @@ func run() error {
 		*s3Bucket = fmt.Sprintf("fb-%s-%s", *project, *env)
 	}
 	key, secret := os.Getenv("S3_ACCESS_KEY_ID"), os.Getenv("S3_SECRET_ACCESS_KEY")
-	if key == "" || secret == "" {
+	if *store != "s3" && *store != "nats" {
+		return errors.New("-store is s3 or nats")
+	}
+	if *store == "s3" && (key == "" || secret == "") {
 		return errors.New("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set")
 	}
 
@@ -122,14 +128,27 @@ func run() error {
 		return err
 	}
 
-	blobs := storage.NewS3(storage.S3Config{
-		Endpoint: *s3Endpoint, PublicEndpoint: *s3Public, Region: *s3Region, Bucket: *s3Bucket,
-		AccessKey: key, SecretKey: secret,
-	})
-	if *createBucket {
-		if err := blobs.EnsureBucket(ctx); err != nil {
-			return fmt.Errorf("bucket: %w", err)
+	var blobs storage.Blobs
+	var signed http.Handler
+	pageKey := []byte(secret) // what all instances have
+	if *store == "nats" {
+		files, err := storage.NewNATSStore(ctx, js, *project, *env, *replicas, *natsSize)
+		if err != nil {
+			return fmt.Errorf("the store in NATS: %w", err)
 		}
+		files.BaseURL = func(context.Context) string { return strings.TrimSuffix(*publicURL, "/") }
+		blobs, signed, pageKey = files, files, files.Secret()
+	} else {
+		s3 := storage.NewS3(storage.S3Config{
+			Endpoint: *s3Endpoint, PublicEndpoint: *s3Public, Region: *s3Region, Bucket: *s3Bucket,
+			AccessKey: key, SecretKey: secret,
+		})
+		if *createBucket {
+			if err := s3.EnsureBucket(ctx); err != nil {
+				return fmt.Errorf("bucket: %w", err)
+			}
+		}
+		blobs = s3
 	}
 	auth := caller.Authenticator{TrustPayloadHeader: *trustHeader}
 	var flyerbaseTokens *authn.Verifier
@@ -148,7 +167,7 @@ func run() error {
 		Paths:        paths,
 		Firebase:     firebasePaths,
 		ListTime:     *listTime,
-		PageKey:      []byte(secret), // what all instances have
+		PageKey:      pageKey,
 	}
 	if err := api.Ensure(ctx, *replicas); err != nil {
 		return fmt.Errorf("stream: %w", err)
@@ -164,7 +183,14 @@ func run() error {
 		pages.Methods = append(pages.Methods, "PATCH") // so that a page can read why it is refused
 		pages.Headers = append(pages.Headers, "Range", "X-Firebase-Storage-Version", "X-Firebase-GMPID", "X-Goog-Upload-Protocol")
 	}
-	srv := &http.Server{Addr: *addr, Handler: pages.Handler(telemetry.WithMetrics(api.Handler())), ReadHeaderTimeout: 5 * time.Second}
+	handler := api.Handler()
+	if signed != nil {
+		mux := http.NewServeMux()
+		mux.Handle(storage.SignedPath, signed)
+		mux.Handle("/", handler)
+		handler = mux
+	}
+	srv := &http.Server{Addr: *addr, Handler: pages.Handler(telemetry.WithMetrics(handler)), ReadHeaderTimeout: 5 * time.Second}
 	slog.InfoContext(ctx, "listening", "addr", *addr, "bucket", *s3Bucket)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, grace)

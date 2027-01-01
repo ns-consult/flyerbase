@@ -229,7 +229,7 @@ func (s *Server) Handler() http.Handler {
 		r.SetPathValue("rest", "mcp")
 		s.pass(w, r)
 	}))
-	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
+	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		mux.Handle(m+" /swarm/appdata/{env}/{rest...}", s.page(s.data))
 	}
 	mux.Handle("GET /swarm/appfunctions/{env}/state", s.page(s.ofApp(s.functions)))
@@ -390,8 +390,9 @@ func (s *Server) config(w http.ResponseWriter, _ *http.Request) {
 	say(w, map[string]any{"siteAuth": "/swarm/auth", "project": map[string]any{
 		"name": s.title, "home": "/", "app": s.address(s.Env), "agents": "/tools", "people": people,
 		"hide": []string{"ideas", "locks", "join"}, "releases": "/releases",
-		"tabs":      []map[string]any{{"name": "Swarm", "href": "/swarm/problems/", "on": true}, {"name": "Data", "href": "/swarm/data/"}, {"name": "People", "href": "/swarm/people/"}, {"name": "Functions", "href": "/swarm/functions/"}},
+		"tabs":      []map[string]any{{"name": "Swarm", "href": "/swarm/problems/", "on": true}, {"name": "Data", "href": "/swarm/data/"}, {"name": "Files", "href": "/swarm/files/"}, {"name": "People", "href": "/swarm/people/"}, {"name": "Functions", "href": "/swarm/functions/"}},
 		"data":      []map[string]any{{"name": "The app", "at": "../appdata/" + s.Env}, {"name": "Beta", "at": "../appdata/" + Beta}},
+		"files":     []map[string]any{{"name": "The app", "at": "../appdata/" + s.Env, "app": s.address(s.Env)}, {"name": "Beta", "at": "../appdata/" + Beta, "app": s.address(Beta)}},
 		"functions": []map[string]any{{"name": "The app", "at": "../appfunctions/" + s.Env, "app": s.address(s.Env)}, {"name": "Beta", "at": "../appfunctions/" + Beta, "app": s.address(Beta)}},
 	}}, nil)
 }

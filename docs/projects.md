@@ -262,6 +262,22 @@ jq -n --rawfile a functions/index.js '{"index.js": $a}' | gzip | base64 -w0
 - The pod reaches web servers on the internet, and the sign-in and Data API of its own app. That is a
   NetworkPolicy, so the cluster's network has to enforce those.
 
+#### Files of an app
+
+An app can keep files, such as photos that people add. With `storage.store: nats` in `values.yaml`, as in ours, an app has
+the [Storage API](storage.md) as soon as its schema declares `entity StorageObject`, and no bucket is needed:
+
+```cedar
+entity Folder in [Folder];
+entity StorageObject in [Folder] = {path: String, owner?: User, size: Long, contentType: String};
+action readObject, writeObject, deleteObject appliesTo {
+  principal: [User, Workload], resource: [StorageObject], context: RequestContext};
+```
+
+Your policies say who may do what, as for [any file](storage.md#rules). The files are [in the app's NATS
+account](storage.md#without-a-bucket), 100 MiB in all and 10 MiB each unless `storage.nats` says otherwise. Take the
+declaration away, and the service goes, but the files stay.
+
 ### A board for each project
 
 `flyerbase-boards` gives each project the board of [shared problems](problems.md), for the people and coding
@@ -342,7 +358,7 @@ The file has the rules, the types, the page, all documents with their history, t
 the key that signs people in. **Keep it like a password.** A project's [board](#a-board-for-each-project) is in
 it too, in the same way. It doesn't have:
 
-- Uploaded files in a bucket, and what an archive already moved out of the event log.
+- Uploaded files that are in a bucket, and what an archive already moved out of the event log.
 - Passwords, which are in Keycloak. People who sign in by an email link or with Google need none.
 - The project's other environments, such as a beta with its own data.
 - Settings in the operator's `values.yaml`, such as who sends the mails and
@@ -420,12 +436,15 @@ when { principal.roles.contains("admin") };
 - A change goes the same way as the app's own: it is in the entry's history, and functions see it. If somebody else changed
   the entry meanwhile, the page doesn't overwrite it.
 
+The Files page lists the [files](#files-of-an-app) in the app's buckets, by folder. You can open, download and delete a file,
+and add one. The same rule lets it, and it asks before it replaces a file.
+
 The People page lists the accounts of everybody who has signed in, with the [calls that manage
 users](auth-api.md#managing-users-from-a-server). You can block somebody, sign them out on every device, and delete their account.
 What they put into the app stays.
 
-Both pages ask when you open or press something, and never by themselves, so an open tab doesn't keep
-an app awake. A program that serves the console's pages puts the environment's token in the header
+The pages ask when you open or press something, and never by themselves, so an open tab doesn't keep
+an app awake. `files` in the `project` of `/shared/config.json` has the same places as `data`, and the address of each environment as `app`. A program that serves the console's pages puts the environment's token in the header
 `X-App-Token` of `/boards/{project}/appdata/{environment}/...` at `flyerbase-boards`, and decides who may.
 
 ### See an app's functions
