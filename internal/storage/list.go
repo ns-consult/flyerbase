@@ -227,6 +227,41 @@ func (a *API) openPageToken(bucket, folder, token string) (last, after string, o
 	return parts[0], parts[1], len(parts) == 3
 }
 
+// maxBuckets is how many buckets Buckets looks into.
+const maxBuckets = 100
+
+// Buckets returns the buckets in which p may download a file, in order. A bucket is only
+// a part of a key, so one without a file isn't there.
+func (a *API) Buckets(ctx context.Context, p caller.Principal) ([]string, error) {
+	reg, ok := a.Blobs.(Registry)
+	if !ok {
+		return nil, fmt.Errorf("%w: this store cannot list objects", ErrBadInput)
+	}
+	out, after := []string{}, ""
+	for range maxBuckets {
+		keys, err := reg.ListPage(ctx, "", after, 1)
+		if err != nil {
+			return nil, fmt.Errorf("list: %w", err)
+		}
+		if len(keys) == 0 {
+			break
+		}
+		bucket, _, _ := strings.Cut(keys[0], "/")
+		after = bucket + "/" + lastRune
+		w := walk{a: a, reg: reg, p: p, bucket: bucket}
+		if a.ListTime > 0 {
+			w.until = time.Now().Add(a.ListTime)
+		}
+		if err := w.run(ctx, 1); err != nil {
+			return nil, err
+		}
+		if len(w.found) > 0 {
+			out = append(out, bucket)
+		}
+	}
+	return out, nil
+}
+
 // walk goes through the keys of a folder and collects its entries. An entry's
 // name is that of a file directly in the folder, or that of a folder in it
 // with a slash at its end, both without the names of the folders above.

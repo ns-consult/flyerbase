@@ -1,0 +1,4 @@
+.scroll td button.fname { max-width: 340px; }
+.scroll td.num, .scroll th.num { text-align: right; }
+.upload { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.upload input { max-width: 100%; }

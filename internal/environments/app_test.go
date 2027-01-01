@@ -88,6 +88,35 @@ func TestAppRender(t *testing.T) {
 		}
 	}
 
+	// The service for files is only there for an app whose schema has files.
+	if args["flyerbase-storage"] != "" {
+		t.Error("an app without files has the service for them")
+	}
+	env.Spec.App.Rules["s.cedarschema"] += "\nentity Folder in [Folder];\nentity StorageObject in [Folder] = {path: String};"
+	if objects, err = a.render(env); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, o := range objects {
+		if o.GetKind() != "Deployment" || o.GetName() != "flyerbase-storage" {
+			continue
+		}
+		found = true
+		raw, _ := o.MarshalJSON()
+		for _, want := range []string{`"-store=nats"`, `"-nats-size=104857600"`, `"-max-size=10485760"`, `"-public-url=https://shop--dev.apps.example.com"`, `"-replicas=3"`} {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("flyerbase-storage lacks %s: %s", want, raw)
+			}
+		}
+		if strings.Contains(string(raw), "s3") {
+			t.Errorf("flyerbase-storage wants a bucket: %s", raw)
+		}
+	}
+	if !found {
+		t.Error("an app with files lacks the service for them")
+	}
+	env.Spec.App = appSpec()
+
 	// The operator's values can't give an app another identity, and what the
 	// controller has no rights to is refused when it starts.
 	if a, err = load("project: rival\nnats: {nkeySecret: other}\n"); err != nil {

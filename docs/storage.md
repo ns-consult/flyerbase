@@ -14,6 +14,7 @@ Cloud Storage on GKE ([ADR-0007](adr/0007-object-store.md)).
 | `PUT /v1/buckets/{bucket}/objects/{name}` | Upload. `Content-Length` and `Content-Type` are required. Returns 201 with size, content type, `md5Hash`, the event id and its sequence. |
 | `GET /v1/buckets/{bucket}/objects/{name}` | 307 to a signed URL valid for 15 minutes. |
 | `GET /v1/buckets/{bucket}/objects/{name}?alt=url` | The signed URL and its expiry as JSON. |
+| `GET /v1/buckets` | `{"buckets": [...]}`, those of the first 100 in which you may download a file. A bucket is there as long as it has a file. |
 | `GET /v1/buckets/{bucket}/objects?folder={name}` | What is in a folder, in pages. See [Listing a folder](#listing-a-folder). |
 | `DELETE /v1/buckets/{bucket}/objects/{name}` | Delete. Returns 200 with what the object was, the event id and its sequence. |
 | `POST /v1/buckets/{bucket}/objects/{name}` | Register an object that was copied into the store directly. Returns 201 when it was registered now, 200 when it was known already. See [Registering copied objects](#registering-copied-objects). |
@@ -27,6 +28,7 @@ Cloud Storage on GKE ([ADR-0007](adr/0007-object-store.md)).
 | 403 | The rules deny it. Reading a missing object you could not read anyway is also 403, so existence does not leak |
 | 404 | The object does not exist and you may read that path |
 | 413 | Over the hard cap (`-max-size`, 32 MiB by default), checked before the rules |
+| 507 | There is no room left, where the files are [in NATS](#without-a-bucket) |
 
 ## Listing a folder
 
@@ -555,6 +557,9 @@ A file that changes while it runs is looked at again.
 
 | Flag | Default | |
 |---|---|---|
+| `-store` | `s3` | `nats` keeps the files in the event log's NATS, see [below](#without-a-bucket) |
+| `-nats-size` | 104857600 | with `-store nats`, how many bytes all files may take |
+| `-public-url` | none | with `-store nats`, what signed addresses begin with |
 | `-s3-endpoint` | `http://seaweedfs-s3:8333` | S3 API of the store |
 | `-s3-public-endpoint` | the endpoint | host used in signed URLs, when callers reach the store elsewhere |
 | `-s3-bucket` | `fb-{project}-{env}` | physical bucket; logical buckets are prefixes |
@@ -562,6 +567,23 @@ A file that changes while it runs is looked at again.
 | `-paths` | none | names for parts of a file's path, see [above](#names-for-the-parts-of-a-path) |
 | `-cors-origins` | none | pages that may call the service from a browser, see [below](#pages-at-another-address) |
 | `-issuer`, `-audience`, `-jwks`, `-trust-payload-header` | | as for the [Data API](data-api.md#configuration) |
+
+### Without a bucket
+
+`-store nats` (`storage.store: nats` in the chart) keeps the files in an object store in the environment's own
+NATS account. An app then needs no bucket and no keys, and its files are in an
+[export](projects.md#take-an-app-elsewhere) too. It suits few and small files:
+
+- All files together have `-nats-size` bytes, 100 MiB by default. They count for the account's room, like the event log:
+  give the account more than that. An upload that doesn't fit gets a 507.
+- A file is in memory while it is uploaded or opened, so the chart sets `-max-size` to 10 MiB here.
+- One replica writes. The chart refuses more.
+
+Signed addresses lead to the service itself, at `/_files/`, and begin with `-public-url`. `flyerbase-front` has that path for
+each app. At another edge, send it to `flyerbase-storage:8080`. Since it can be the app's own address and anybody
+may have uploaded the file, a browser runs nothing in it: every answer has the policy `sandbox`, and only pictures, sound,
+video and plain text open in the browser. The rest is downloaded. Whoever has an address can open the
+file until it expires, as with a bucket.
 
 ### Pages at another address
 

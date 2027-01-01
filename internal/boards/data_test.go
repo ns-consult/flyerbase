@@ -64,6 +64,11 @@ func TestAppData(t *testing.T) {
 		"PATCH prod/v1/documents/notes/a%20b%3Fc?updateMask=x": `PATCH shop.apps.example /v1/documents/notes/a%20b%3Fc?updateMask=x Bearer app "7"  {}`,
 		"DELETE prod/v1/documents/notes/1":                     `DELETE shop.apps.example /v1/documents/notes/1 Bearer app "7"  {}`,
 		"POST beta/auth/v1/accounts:list":                      `POST shop--beta.apps.example /auth/v1/accounts:list Bearer app "7"  {}`,
+		"GET prod/v1/buckets":                                  `GET shop.apps.example /v1/buckets Bearer app "7"  {}`,
+		"GET prod/v1/buckets/up/objects?folder=a%2Fb":          `GET shop.apps.example /v1/buckets/up/objects?folder=a%2Fb Bearer app "7"  {}`,
+		"GET prod/v1/buckets/up/objects/a/b%20c?alt=url":       `GET shop.apps.example /v1/buckets/up/objects/a/b%20c?alt=url Bearer app "7"  {}`,
+		"PUT beta/v1/buckets/up/objects/a/b":                   `PUT shop--beta.apps.example /v1/buckets/up/objects/a/b Bearer app "7"  {}`,
+		"DELETE prod/v1/buckets/up/objects/a":                  `DELETE shop.apps.example /v1/buckets/up/objects/a Bearer app "7"  {}`,
 	} {
 		method, path, _ := strings.Cut(at, " ")
 		if w := do(method, path, "app", service); w.Code != http.StatusTeapot || w.Body.String() != `{"ok":1}` || len(got) != 1 || got[0] != want || w.Header().Get("Set-Cookie") != "" {
@@ -89,6 +94,10 @@ func TestAppData(t *testing.T) {
 		"GET prod/v1/query":                                  404,
 		"GET prod/v1/documents/..%2F..%2Fauth%2Fmetrics":     404,
 		"GET prod/v1/documents/%2e%2e/collections":           404,
+		"GET prod/v1/buckets/up/objects/a":                   404, // that is the file itself
+		"POST prod/v1/buckets/up/objects/a":                  404,
+		"DELETE prod/v1/buckets":                             404,
+		"GET prod/_files/up/a":                               404,
 		"DELETE prod/v1/collections":                         404,
 	} {
 		method, path, _ := strings.Cut(at, " ")

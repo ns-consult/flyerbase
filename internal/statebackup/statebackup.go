@@ -136,8 +136,8 @@ func (e Env) covered(c jetstream.StreamConfig) bool {
 			return strings.EqualFold(strings.ReplaceAll(kv, "-", "_"), subject.EnvStream(e.Project, e.Env, family))
 		})
 	}
-	if sites, ok := strings.CutPrefix(c.Name, "OBJ_"); ok {
-		return e.whole && sites == subject.EnvStream(e.Project, e.Env, "SITES")
+	if files, ok := strings.CutPrefix(c.Name, "OBJ_"); ok { // what Hosting and Storage keep without a bucket
+		return e.whole && (files == subject.EnvStream(e.Project, e.Env, "SITES") || files == subject.EnvStream(e.Project, e.Env, "FILES"))
 	}
 	root := subject.Root + "." + e.Project + "." + e.Env + "."
 	if len(c.Subjects) == 0 || !strings.HasPrefix(c.Subjects[0], root) {

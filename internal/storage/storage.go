@@ -43,10 +43,12 @@ var tracer = otel.Tracer("github.com/ns-consult/flyerbase/internal/storage")
 
 // Errors the HTTP layer maps to status codes.
 var (
-	ErrNotFound         = errors.New("not found")
-	ErrDenied           = errors.New("permission denied")
-	ErrBadInput         = errors.New("bad request")
-	ErrTooLarge         = errors.New("object too large")
+	ErrNotFound = errors.New("not found")
+	ErrDenied   = errors.New("permission denied")
+	ErrBadInput = errors.New("bad request")
+	ErrTooLarge = errors.New("object too large")
+	// ErrFull means that the store has no room for an object.
+	ErrFull             = errors.New("there is no room left for files")
 	ErrMoveDeleteFailed = errors.New("copied object, but deleting the original failed: both files remain")
 )
 
@@ -921,6 +923,8 @@ func Status(err error) int {
 		return http.StatusPreconditionFailed
 	case errors.Is(err, ErrTooLarge):
 		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, ErrFull):
+		return http.StatusInsufficientStorage
 	case errors.Is(err, rules.ErrUnavailable):
 		return http.StatusServiceUnavailable
 	}

@@ -296,16 +296,25 @@ func TestWhichStreams(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := Env{JS: js, Project: "p", Env: "e"}.streams(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	for _, b := range []string{"FB_P_E_SITES", "FB_P_E_FILES", "FB_Q_E_FILES"} {
+		if _, err := js.CreateObjectStore(context.Background(), jetstream.ObjectStoreConfig{Bucket: b}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var names []string
-	for _, i := range got {
-		names = append(names, i.Config.Name)
-	}
-	if want := []string{"FB_P_E_CONFIG", "FB_P_E_NEWTHING", "KV_FB_P_E_RUNS", "KV_FB_p_e_SWARMRUNS"}; !slices.Equal(names, want) {
-		t.Errorf("got %v, want %v", names, want)
+	state := []string{"FB_P_E_CONFIG", "FB_P_E_NEWTHING", "KV_FB_P_E_RUNS", "KV_FB_p_e_SWARMRUNS"}
+	for whole, want := range map[bool][]string{false: state, true: {"FB_P_E_CONFIG", "FB_P_E_DB_DEFAULT", "FB_P_E_NEWTHING", "KV_FB_P_E_RUNS",
+		"KV_FB_p_e_SWARMRUNS", "OBJ_FB_P_E_FILES", "OBJ_FB_P_E_SITES"}} {
+		got, err := Env{JS: js, Project: "p", Env: "e", whole: whole}.streams(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, i := range got {
+			names = append(names, i.Config.Name)
+		}
+		if !slices.Equal(names, want) {
+			t.Errorf("whole %t: got %v, want %v", whole, names, want)
+		}
 	}
 }
 

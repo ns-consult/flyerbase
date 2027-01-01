@@ -16,3 +16,9 @@ hosting:
   hosts:
     "{label}.apps.example.com": www/live
   cacheBytes: 33554432
+storage:
+  # An app gets the service for files once its schema has an entity StorageObject.
+  # They are in its NATS account too.
+  store: nats
+  nats:
+    publicUrl: https://{label}.apps.example.com

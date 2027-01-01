@@ -75,7 +75,7 @@ jobs:
           - name: flyerbase-hosting
             values: deploy/hosted/values.yaml
           - name: flyerbase-storage
-            values: deploy/demo/values.yaml
+            values: deploy/demo/values.yaml deploy/hosted/values.yaml
           - name: flyerbase-modelgw
             values: deploy/demo/values.yaml
           # Pinned like the others (on :main the node kept its cached image),

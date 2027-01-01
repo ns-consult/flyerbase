@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/md5" //nolint:gosec // GCS-style md5Hash for integrity, not security
 	"crypto/rand"
 	"crypto/sha256"
@@ -16,11 +15,9 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,11 +35,8 @@ const SignedPath = "/_files/"
 // may be longer than a name on the disk, differ from another by case alone or
 // be a folder of it. A new file takes the place of the old one all at once.
 type LocalStore struct {
-	// BaseURL is what signed addresses begin with, e.g. http://127.0.0.1:8090.
-	BaseURL func(ctx context.Context) string
-
-	dir    string
-	secret []byte
+	signer
+	dir string
 
 	registering sync.Mutex
 
@@ -369,86 +363,25 @@ func (s *LocalStore) Delete(_ context.Context, key string) error {
 func (s *LocalStore) ListPage(_ context.Context, prefix, startAfter string, limit int) ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	from, _ := slices.BinarySearch(s.keys, prefix)
-	if i, there := slices.BinarySearch(s.keys, startAfter); there {
+	return pageOf(s.keys, prefix, startAfter, limit), nil
+}
+
+// pageOf gives up to limit of keys, which are in order, under prefix after startAfter.
+func pageOf(keys []string, prefix, startAfter string, limit int) []string {
+	from, _ := slices.BinarySearch(keys, prefix)
+	if i, there := slices.BinarySearch(keys, startAfter); there {
 		from = max(from, i+1)
 	} else {
 		from = max(from, i)
 	}
 	out := []string{}
-	for _, k := range s.keys[from:] {
+	for _, k := range keys[from:] {
 		if len(out) == min(max(limit, 1), 1000) || !strings.HasPrefix(k, prefix) {
 			break
 		}
 		out = append(out, k)
 	}
-	return out, nil
-}
-
-// The parameters of a signed address.
-const (
-	signedExpires     = "expires"
-	signedDisposition = "disposition"
-	signedSignature   = "signature"
-)
-
-func (s *LocalStore) sign(key, expires, disposition string) string {
-	m := hmac.New(sha256.New, s.secret)
-	_ = json.NewEncoder(m).Encode([]string{key, expires, disposition})
-	return hex.EncodeToString(m.Sum(nil))
-}
-
-// SignGet implements Blobs.
-func (s *LocalStore) SignGet(ctx context.Context, key string, ttl time.Duration) (string, error) {
-	return s.SignGetWithDisposition(ctx, key, ttl, "")
-}
-
-// SignGetWithDisposition implements DispositionSigner.
-func (s *LocalStore) SignGetWithDisposition(ctx context.Context, key string, ttl time.Duration, contentDisposition string) (string, error) {
-	if s.BaseURL == nil {
-		return "", errors.New("this store has no address")
-	}
-	expires := strconv.FormatInt(time.Now().Add(ttl).Unix(), 10)
-	q := url.Values{signedExpires: {expires}, signedSignature: {s.sign(key, expires, contentDisposition)}}
-	if contentDisposition != "" {
-		q.Set(signedDisposition, contentDisposition)
-	}
-	segs := strings.Split(key, "/")
-	for i, seg := range segs {
-		segs[i] = url.PathEscape(seg)
-	}
-	return s.BaseURL(ctx) + SignedPath + strings.Join(segs, "/") + "?" + q.Encode(), nil
-}
-
-// signed returns the key and the Content-Disposition of a signed address, and
-// false if it isn't one or its time is over.
-func (s *LocalStore) signed(u *url.URL) (key, disposition string, ok bool) {
-	key, ok = strings.CutPrefix(u.Path, SignedPath)
-	q, err := url.ParseQuery(u.RawQuery)
-	if !ok || err != nil {
-		return "", "", false
-	}
-	want := 2
-	if q.Has(signedDisposition) {
-		want, disposition = 3, q.Get(signedDisposition)
-		if disposition == "" {
-			return "", "", false
-		}
-	}
-	if len(q) != want {
-		return "", "", false
-	}
-	for _, vs := range q {
-		if len(vs) != 1 {
-			return "", "", false
-		}
-	}
-	expires := q.Get(signedExpires)
-	if !hmac.Equal([]byte(q.Get(signedSignature)), []byte(s.sign(key, expires, disposition))) {
-		return "", "", false
-	}
-	until, err := strconv.ParseInt(expires, 10, 64)
-	return key, disposition, err == nil && time.Now().Before(time.Unix(until, 0))
+	return out
 }
 
 // ServeHTTP opens a file at its signed address, without a token.

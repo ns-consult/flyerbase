@@ -27,6 +27,7 @@ import (
 //	POST /v1/buckets/{bucket}/objects/{name...}           register an object copied into the store
 //	DELETE /v1/buckets/{bucket}/objects/{name...}         delete
 //	GET /v1/buckets/{bucket}/objects?folder=NAME          what is in a folder, in pages
+//	GET /v1/buckets                                       the buckets with a file, for a console
 //
 // With FirebaseBuckets it also answers Firebase's own SDK (see firebase).
 func (a *API) Handler() http.Handler {
@@ -36,6 +37,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/buckets/{bucket}/objects/{name...}", a.register)
 	mux.HandleFunc("DELETE /v1/buckets/{bucket}/objects/{name...}", a.delete)
 	mux.HandleFunc("GET /v1/buckets/{bucket}/objects", a.list)
+	mux.HandleFunc("GET /v1/buckets", a.buckets)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	if len(a.FirebaseBuckets) > 0 {
@@ -250,6 +252,21 @@ func (a *API) list(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	reply(w, http.StatusOK, l)
+}
+
+func (a *API) buckets(w http.ResponseWriter, r *http.Request) {
+	p, err := a.Auth.Principal(r)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	names, err := a.Buckets(r.Context(), p)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	reply(w, http.StatusOK, map[string]any{"buckets": names})
 }
 
 func reply(w http.ResponseWriter, status int, v any) {

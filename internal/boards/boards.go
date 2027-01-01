@@ -375,7 +375,7 @@ func (s *Server) Handler() (http.Handler, error) {
 		_, _ = out.WriteTo(w)
 		return nil, nil
 	}))
-	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
+	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		mux.HandleFunc(m+" "+at+"/appdata/{env}/{rest...}", s.serve(s.appData))
 	}
 	mux.HandleFunc("DELETE "+at, s.serve(func(w http.ResponseWriter, _ *http.Request, project string, _ *board) (any, error) {
