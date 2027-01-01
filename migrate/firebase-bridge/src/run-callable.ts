@@ -6,7 +6,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { endpointOf } from "./endpoint.js";
-import { BadToken, NoKeys, tokenCheck } from "./id-token.js";
+import { appCheckTokenCheck, BadToken, firebaseTokenCheck, issuerOf, NoKeys, tokenCheck } from "./id-token.js";
 
 /** The request and the answer of express, as far as this reads them. */
 interface Request extends IncomingMessage {
@@ -28,11 +28,13 @@ export type Callable = (req: Request, res: Response) => Promise<unknown>;
 /** What Firebase allows. */
 const maxBody = "10mb";
 
-/**
- * Headers that the function never gets. An App Check token would be taken
- * unchecked. The others are the Firebase emulator's way to say who calls.
- */
-const dropped = ["x-firebase-appcheck", "x-callable-context-auth", "x-original-auth"];
+/** A token that isn't checked here would be taken unchecked, so the function doesn't get it. */
+const appCheckHeader = "x-firebase-appcheck";
+
+/** Headers that the function never gets: the Firebase emulator's way to say who calls. */
+const dropped = ["x-callable-context-auth", "x-original-auth"];
+
+type Check = (token: string) => Promise<void>;
 
 /**
  * Has firebase-functions read tokens without a check of its own, as in the
@@ -62,12 +64,25 @@ export function callServer(name: string, fn: Callable, env: NodeJS.ProcessEnv): 
   const { FLYERBASE_ISSUER: issuer, FLYERBASE_AUDIENCE: audience, FLYERBASE_JWKS_URL: jwksUrl } = env;
   const missing = Object.entries({ FLYERBASE_ISSUER: issuer, FLYERBASE_AUDIENCE: audience }).filter(([, v]) => !v);
   if (!issuer || !audience) throw new Error(`${name} is an onCall function, which needs ${missing.map(([k]) => k).join(" and ")} to check its callers' tokens`);
-  let check: ReturnType<typeof tokenCheck>;
-  try {
-    check = tokenCheck({ issuer, audience, jwksUrl });
-  } catch {
-    throw new Error(`${jwksUrl ? "FLYERBASE_JWKS_URL" : "FLYERBASE_ISSUER"} is not an address`);
-  }
+  const made = (variable: string, make: () => Check): Check => {
+    try {
+      return make();
+    } catch {
+      throw new Error(`${variable} is not an address`);
+    }
+  };
+  const ours = made(jwksUrl ? "FLYERBASE_JWKS_URL" : "FLYERBASE_ISSUER", () => tokenCheck({ issuer, audience, jwksUrl }));
+  const { FLYERBASE_FIREBASE_PROJECT: project, FLYERBASE_FIREBASE_APP_CHECK: number } = env;
+  if (number && !/^[0-9]+$/.test(number)) throw new Error("FLYERBASE_FIREBASE_APP_CHECK is the Firebase project's number, not its id");
+  const firebases = project ? made("FLYERBASE_FIREBASE_JWKS_URL", () => firebaseTokenCheck(project, env.FLYERBASE_FIREBASE_JWKS_URL)) : undefined;
+  const appCheck = number ? made("FLYERBASE_FIREBASE_APP_CHECK_JWKS_URL", () => appCheckTokenCheck(number, env.FLYERBASE_FIREBASE_APP_CHECK_JWKS_URL)) : undefined;
+  let said = false; // that App Check tokens aren't checked
+  // Each check insists on its own issuer, so what the token says of it only picks the check.
+  const check: Check = async (token) => {
+    if (!String(issuerOf(token)).startsWith("https://securetoken.google.com/") || issuerOf(token) === issuer) return ours(token);
+    if (!firebases) throw new BadToken("it is from Firebase Authentication, which needs FLYERBASE_FIREBASE_PROJECT");
+    return firebases(token);
+  };
 
   // The express of firebase-functions, whose request the function expects.
   const express = createRequire(createRequire(import.meta.url).resolve("firebase-functions/v2/https"))("express") as Express;
@@ -78,12 +93,20 @@ export function callServer(name: string, fn: Callable, env: NodeJS.ProcessEnv): 
   app.set("trust proxy", true); // as in Firebase: rawRequest.ip is the caller's
   app.use(async (req, res) => {
     try {
-      drop(req);
+      drop(req, dropped);
       const badBody = await new Promise<unknown>((resolve) => void json(req, res, resolve));
       if (req.method !== "OPTIONS") {
         const no = await refusal(name, req, check);
         if (no) return await refuse(fn, req, res, ...no);
       }
+      // Nothing is looked at in a preflight, which has no token of its own.
+      if (req.method === "OPTIONS" || !appCheck) {
+        if (!said && req.headers[appCheckHeader] !== undefined && req.method !== "OPTIONS") {
+          said = true;
+          console.warn(`${name}: App Check tokens aren't checked, so the function doesn't see them: FLYERBASE_FIREBASE_APP_CHECK, the Firebase project's number, isn't set`);
+        }
+        drop(req, [appCheckHeader]);
+      } else await checkApp(name, req, appCheck);
       if (badBody) {
         const tooLarge = (badBody as { status?: number }).status === 413;
         return await refuse(fn, req, res, tooLarge ? 413 : 400, "INVALID_ARGUMENT", tooLarge ? `The request has more than ${maxBody}` : "Bad Request");
@@ -98,13 +121,30 @@ export function callServer(name: string, fn: Callable, env: NodeJS.ProcessEnv): 
   return createServer(app);
 }
 
-function drop(req: Request): void {
-  for (const h of dropped) delete req.headers[h];
-  req.rawHeaders = req.rawHeaders.filter((_, i, all) => !dropped.includes(all[i - (i % 2)].toLowerCase()));
+/**
+ * Leaves an App Check token only if it is good. Without one firebase-functions
+ * refuses the call if the function has enforceAppCheck, and else calls it
+ * without request.app, which is what Cloud Functions does with a bad one.
+ */
+async function checkApp(name: string, req: Request, check: Check): Promise<void> {
+  const token = req.headers[appCheckHeader];
+  if (token === undefined) return;
+  try {
+    await check(String(token));
+  } catch (err) {
+    if (!(err instanceof BadToken || err instanceof NoKeys)) throw err;
+    console.warn(`${name}: goes on without the App Check token: ${err.message}`);
+    drop(req, [appCheckHeader]);
+  }
+}
+
+function drop(req: Request, names: string[]): void {
+  for (const h of names) delete req.headers[h];
+  req.rawHeaders = req.rawHeaders.filter((_, i, all) => !names.includes(all[i - (i % 2)].toLowerCase()));
 }
 
 /** Why the function isn't called: undefined without a token, and with a good one. */
-async function refusal(name: string, req: Request, check: (token: string) => Promise<void>): Promise<[number, string, string] | undefined> {
+async function refusal(name: string, req: Request, check: Check): Promise<[number, string, string] | undefined> {
   const authorization = req.headers.authorization;
   if (!authorization) return undefined;
   try {

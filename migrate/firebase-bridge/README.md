@@ -987,6 +987,8 @@ nothing of those that Flyerbase's [Auth API](../../docs/auth-api.md) gives:
 | `FLYERBASE_ISSUER` | Who gives the tokens. Without it the program stops at the start. |
 | `FLYERBASE_AUDIENCE` | For whom they are. Without it the program stops at the start. |
 | `FLYERBASE_JWKS_URL` | The issuer's keys. Default: `/.well-known/jwks.json` under the issuer. |
+| `FLYERBASE_FIREBASE_PROJECT` | The id of a Firebase project whose callers come in too, with the ID tokens of Firebase Authentication. Without it only Flyerbase's do. |
+| `FLYERBASE_FIREBASE_APP_CHECK` | The number (not the id) of the Firebase project whose App Check tokens count. Without it none does. |
 
 | Call | What happens |
 |---|---|
@@ -1000,8 +1002,18 @@ nothing of those that Flyerbase's [Auth API](../../docs/auth-api.md) gives:
 - Preflight requests and refusals follow the function's `cors`.
 - A call can have up to 10 MB, as in Firebase.
 - Anything in the log that looks like a token is written as `[token]`.
-- App Check tokens aren't checked, so the function never sees one: `request.app`
-  stays empty, and a function with `enforceAppCheck` refuses every call.
+- An app that keeps Firebase Authentication needs `FLYERBASE_FIREBASE_PROJECT`, and the
+  edge [has to accept its tokens](../../docs/edge.md#tokens) too. The checks are
+  [those of the services](../../docs/auth-api.md#calling-services-with-firebase-id-tokens), with
+  two differences. `request.auth.uid` is always the uid that Firebase has, and the program doesn't look up
+  whether somebody is disabled. People in an Identity Platform tenant are refused.
+- With `FLYERBASE_FIREBASE_APP_CHECK` the program checks App Check tokens, and `request.app`
+  is the app of a good one. Without a good one a function with `enforceAppCheck`
+  refuses the call, and any other is called without `request.app`, as on Cloud Functions.
+  Without the variable nobody checks them: `request.app` stays empty, and a function
+  with `enforceAppCheck` refuses every call.
+- `consumeAppCheckToken` doesn't work: `request.app.alreadyConsumed` is always `false`, so a
+  function that counts on it isn't safe from a token that is sent twice.
 - `firebase-functions` runs with `FIREBASE_DEBUG_MODE`, as in the Firebase emulator, so
   that it reads the tokens that the program has checked and doesn't check them again.
 
@@ -1088,8 +1100,8 @@ at 14:00 is alone in its hour. End that one at `13:59`.
 prod`) go to every function, and parameters such as `defineInt("MIN_INSTANCES")` get their
 values from them. A parameter that isn't there has its `default`, in the options and in the
 function's environment, and the program says which. One with neither stops it, where Firebase's
-CLI would ask. `FLYERBASE_ISSUER` and `FLYERBASE_AUDIENCE` for `onCall` functions belong
-there too. Both files end up readable in the `Function`, so keep passwords in secrets.
+CLI would ask. The [variables of `onCall` functions](#call-it-from-your-app), such as
+`FLYERBASE_ISSUER`, belong there too. Both files end up readable in the `Function`, so keep passwords in secrets.
 `--leave-out cleanUp` makes no function for an export.
 
 The mirrors of this kit (`mirrorDocuments`, `mirrorCollections`, `mirrorDatabase`, `mirrorObjects`)
