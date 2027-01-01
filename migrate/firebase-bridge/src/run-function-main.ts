@@ -12,6 +12,7 @@ import type { Server } from "node:http";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { useFlyerbaseFirestore } from "./app-firestore.js";
 import { exportedFunctions } from "./codebase.js";
 import { configWithBucket } from "./firebase-config.js";
 import { settleParams } from "./params.js";
@@ -41,6 +42,7 @@ let app: Record<string, unknown>;
 let decodes: boolean;
 try {
   const file = createRequire(import.meta.url).resolve(resolve(modulePath));
+  useFlyerbaseFirestore(file);
   decodes = await decodesParams(createRequire(file));
   if (configToLoad) process.env.FIREBASE_CONFIG = configToLoad;
   app = (await import(pathToFileURL(file).href)) as Record<string, unknown>;

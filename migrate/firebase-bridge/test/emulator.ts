@@ -14,7 +14,7 @@ export const pg = process.env.FLYERBASE_TEST_PG;
 
 export interface Emulator {
   url: string;
-  /** The first group of pattern in what it prints at its start. */
+  /** The first group of pattern in what it prints or logs at its start. */
   says(pattern: RegExp): Promise<string>;
   stop(): Promise<void>;
 }
@@ -34,11 +34,17 @@ export async function startEmulator(extra: string[] = []): Promise<Emulator> {
     ...extra,
   ];
   const child: ChildProcess = bin
-    ? spawn(bin, args, { stdio: ["ignore", "pipe", "inherit"] })
-    : spawn("go", ["run", "./cmd/flyerbase-emulator", ...args], { cwd: repo, stdio: ["ignore", "pipe", "inherit"] });
+    ? spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] })
+    : spawn("go", ["run", "./cmd/flyerbase-emulator", ...args], { cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
   const lines = createInterface({ input: child.stdout! });
   const printed: string[] = [];
   lines.on("line", (line: string) => printed.push(line));
+  const logged = createInterface({ input: child.stderr! });
+  logged.on("line", (line: string) => {
+    printed.push(line);
+    process.stderr.write(`${line}\n`);
+    lines.emit("logged");
+  });
   const [url] = (await Promise.race([
     once(lines, "line"),
     once(child, "exit").then(() => {
@@ -51,7 +57,8 @@ export async function startEmulator(extra: string[] = []): Promise<Emulator> {
       for (;;) {
         const found = printed.map((line) => pattern.exec(line)?.[1]).find((v) => v !== undefined);
         if (found !== undefined) return found;
-        await once(lines, "line", { signal: AbortSignal.timeout(30_000) });
+        const signal = AbortSignal.timeout(30_000);
+        await Promise.race([once(lines, "line", { signal }), once(lines, "logged", { signal })]);
       }
     },
     async stop() {

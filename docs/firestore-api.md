@@ -132,6 +132,9 @@ The Auth API has to know the issuer and the server
 The SDK takes a host without TLS for an emulator and then sends `Bearer owner`, which is
 refused here. So inside the cluster, too, use the env's host at the gateway.
 
+A function that the bridge kit runs needs neither the file nor the call: it takes
+[one variable](../migrate/firebase-bridge/README.md#read-and-write-documents).
+
 **What the server may do.** It is the principal `Workload::"shop-server"`. In a ruleset
 from `flyerbase rules import` the policy `fs-workloads` lets workloads do everything
 that a `match` statement covers, as rules don't bind Firebase's server SDKs, unless you
