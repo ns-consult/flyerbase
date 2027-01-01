@@ -22,6 +22,8 @@ interface HookRequest {
   user: Values & { uid: string };
   provider?: { issuer: string; sub: string };
   signIn?: { provider: string; sub?: string; attributes?: Values };
+  ipAddress?: string;
+  userAgent?: string;
 }
 
 const kinds: Record<string, Blocking["hook"]> = { beforeCreate: "beforeUserCreated", beforeSignIn: "beforeUserSignedIn" };
@@ -58,7 +60,7 @@ export function blocking(name: string, exported: unknown): Blocking | undefined 
 }
 
 /** The user and the context that Firebase would hand over. */
-function toEvent({ user: u, provider, signIn, project }: HookRequest, kind: string): { user: Values; context: Values } {
+function toEvent({ user: u, provider, signIn, project, ...caller }: HookRequest, kind: string): { user: Values; context: Values } {
   const { metadata, ...record } = toUserRecord(u as Parameters<typeof toUserRecord>[0]) as Values & { metadata?: { createdAt: string } };
   const created = metadata ? new Date(metadata.createdAt).toUTCString() : null;
   const now = new Date();
@@ -75,11 +77,16 @@ function toEvent({ user: u, provider, signIn, project }: HookRequest, kind: stri
     params: {},
   };
   // A function that lets nobody in from some addresses has to hear that there is none to check.
-  for (const key of ["ipAddress", "userAgent", "locale"]) {
+  for (const key of ["ipAddress", "userAgent", "locale"] as const) {
+    const told = key === "locale" ? undefined : caller[key];
+    if (told !== undefined) {
+      context[key] = told;
+      continue;
+    }
     Object.defineProperty(context, key, {
       enumerable: false,
       get() {
-        throw new Error(`the function reads ${key}, which Flyerbase's Auth API doesn't tell`);
+        throw new Error(`the function reads ${key}, which Flyerbase's Auth API didn't tell`);
       },
     });
   }

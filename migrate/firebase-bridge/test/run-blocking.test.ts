@@ -54,9 +54,9 @@ const request = (hook: string) => ({
   signIn: { provider: "saml.acme", sub: "ana@acme.example", attributes: { department: "Fireworks" } },
 });
 const hookOf = (name: keyof typeof app) => (name.toLowerCase().endsWith("created") ? "beforeUserCreated" : "beforeUserSignedIn");
-const call = (name: keyof typeof app, as: (...args: Any[]) => unknown) => {
+const call = (name: keyof typeof app, as: (...args: Any[]) => unknown, caller: object = {}) => {
   answer = as;
-  return post(blockingServer(name, blocking(name, app[name])!), request(hookOf(name)));
+  return post(blockingServer(name, blocking(name, app[name])!), { ...request(hookOf(name)), ...caller });
 };
 
 describe("a blocking function", () => {
@@ -82,6 +82,13 @@ describe("a blocking function", () => {
     assert.deepEqual((await call("signedIn", full)).body, { ...all, sessionClaims: { via: "acme" } });
     assert.deepEqual((await call("oldCreated", full)).body, all);
     assert.deepEqual((await call("created", () => ({ customClaims: { roles: "all" } }))).body, { claims: { roles: "all" }, roles: [] });
+  });
+
+  test("hears who is calling", async () => {
+    const caller = { ipAddress: "203.0.113.7", userAgent: "" };
+    assert.deepEqual((await call("signedIn", ({ ipAddress, userAgent }) => ({ sessionClaims: { ipAddress, userAgent } }), caller)).body, { sessionClaims: caller });
+    assert.deepEqual((await call("oldCreated", (_user, { ipAddress }) => ({ displayName: ipAddress }), caller)).body, { displayName: "203.0.113.7" });
+    assert.equal((await call("signedIn", ({ locale }) => void locale, caller)).status, 500);
   });
 
   test("keeps somebody out with an error, and with a fault", async () => {

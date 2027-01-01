@@ -13,6 +13,16 @@ import (
 // claim. A private address is a node or proxy that many callers share, so it
 // names nobody, and Of reports false. An IPv6 caller counts as its /64.
 func Of(r *http.Request) (netip.Addr, bool) {
+	a, ok := Exact(r)
+	if ok && a.Is6() {
+		p, _ := a.Prefix(64)
+		a = p.Addr()
+	}
+	return a, ok
+}
+
+// Exact is Of with the whole of an IPv6 address.
+func Exact(r *http.Request) (netip.Addr, bool) {
 	raw := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(raw); err == nil {
 		raw = h
@@ -28,10 +38,6 @@ func Of(r *http.Request) (netip.Addr, bool) {
 	a = a.Unmap().WithZone("")
 	if a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() {
 		return a, false
-	}
-	if a.Is6() {
-		p, _ := a.Prefix(64)
-		a = p.Addr()
 	}
 	return a, true
 }

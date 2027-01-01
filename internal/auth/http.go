@@ -87,7 +87,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/accounts:signInWithPhone", s.signInWithPhone)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
-	return otelhttp.NewHandler(mux, "auth")
+	return otelhttp.NewHandler(tellCaller(mux), "auth")
 }
 
 func (s *Service) discovery(w http.ResponseWriter, _ *http.Request) {
