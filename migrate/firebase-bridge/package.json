@@ -41,6 +41,10 @@
       "types": "./dist/src/auth.d.ts",
       "default": "./dist/src/auth.js"
     },
+    "./pubsub": {
+      "types": "./dist/src/pubsub.d.ts",
+      "default": "./dist/src/pubsub.js"
+    },
     "./tasks": {
       "types": "./dist/src/tasks.d.ts",
       "default": "./dist/src/tasks.js"

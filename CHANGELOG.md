@@ -157,6 +157,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([Look after users](migrate/firebase-bridge/README.md#look-after-users-from-server-code)).
 - `getFunctions().taskQueue()` of the bridge kit adds tasks from server code to Flyerbase's queues, under Firebase's
   names for the functions ([Run it when a task is dispatched](migrate/firebase-bridge/README.md#run-it-when-a-task-is-dispatched)).
+- `PubSub` of the bridge kit publishes from server code to Flyerbase's topics, like the one of `@google-cloud/pubsub`
+  ([Move a Pub/Sub topic](docs/migrating-from-firebase.md#move-a-pubsub-topic)).
 - So do functions of the 1st generation (`firebase-functions/v1`), for documents, files, topics,
   schedules, tasks and calls
   ([Functions of the 1st generation](migrate/firebase-bridge/README.md#functions-of-the-1st-generation)).

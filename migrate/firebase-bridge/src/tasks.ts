@@ -2,8 +2,8 @@
 // error codes of firebase-admin/functions, over Flyerbase's task queues
 // (docs/functions.md, "Task queues"). Import it from "@flyerbase/firebase-bridge/tasks".
 
+import { dataAPI, NotSetUp, type Answer, type DataAPIOptions, type Post } from "./data-api.js";
 import { functionName } from "./function-name.js";
-import { podToken } from "./token.js";
 
 /** Why a task wasn't added. The codes are Firebase's. */
 export class FunctionsError extends Error {
@@ -18,12 +18,7 @@ export class FunctionsError extends Error {
   }
 }
 
-export interface QueuesOptions {
-  /** Base URL of the Data API. Without it, FLYERBASE_DATA_URL. */
-  url?: string;
-  /** Gives a token that the rules let add tasks. Without it, FLYERBASE_TOKEN, or the pod's own is exchanged at FLYERBASE_AUTH_URL. */
-  token?: () => Promise<string>;
-}
+export type QueuesOptions = DataAPIOptions;
 
 export interface TaskOptions {
   /** A task with the id of another one is refused while that one is there, and for 10 minutes after. */
@@ -48,7 +43,7 @@ export class TaskQueue<Args = Record<string, any>> {
   constructor(
     /** The queue's name on Flyerbase. */
     readonly name: string,
-    private readonly api: () => { url: string; token: () => Promise<string> },
+    private readonly post: Post,
   ) {}
 
   async enqueue(data: Args, options: TaskOptions = {}): Promise<void> {
@@ -61,23 +56,16 @@ export class TaskQueue<Args = Record<string, any>> {
     if (scheduleTime !== undefined && !(scheduleTime instanceof Date && !Number.isNaN(scheduleTime.getTime()))) {
       throw new FunctionsError("functions/invalid-argument", "scheduleTime has to be a valid Date");
     }
-    const { url, token } = this.api();
-    let status: number;
-    let answer: { duplicate?: boolean; error?: string };
+    let answer: Answer;
     try {
-      const res = await fetch(`${url}/v1/queues/${encodeURIComponent(this.name)}/tasks`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${await token()}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ data: data ?? null, id, scheduleTime, scheduleDelaySeconds }),
-        signal: AbortSignal.timeout(30_000),
-      });
-      status = res.status;
-      answer = (await res.json()) as typeof answer;
+      answer = await this.post(`/v1/queues/${encodeURIComponent(this.name)}/tasks`, { data: data ?? null, id, scheduleTime, scheduleDelaySeconds });
     } catch (err) {
+      if (err instanceof NotSetUp) throw err;
       throw new FunctionsError("functions/internal-error", `adding a task to ${this.name}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
-    if (status !== 201) throw new FunctionsError(codes[status] ?? "functions/internal-error", `adding a task to ${this.name}: ${status} ${answer.error ?? ""}`.trim());
-    if (answer.duplicate) throw new FunctionsError("functions/task-already-exists", `a task with the id ${id} is in ${this.name} already, or was less than 10 minutes ago`);
+    const { status, body } = answer;
+    if (status !== 201) throw new FunctionsError(codes[status] ?? "functions/internal-error", `adding a task to ${this.name}: ${status} ${body.error ?? ""}`.trim());
+    if (body.duplicate) throw new FunctionsError("functions/task-already-exists", `a task with the id ${id} is in ${this.name} already, or was less than 10 minutes ago`);
   }
 
   /** Always fails: only the command line tool takes a task out of its queue. */
@@ -88,9 +76,11 @@ export class TaskQueue<Args = Record<string, any>> {
 
 /** The Functions of firebase-admin/functions, for Flyerbase's task queues. */
 export class Functions {
-  #api: { url: string; token: () => Promise<string> } | undefined;
+  #post: Post;
 
-  constructor(private readonly options: QueuesOptions = {}) {}
+  constructor(options: QueuesOptions = {}) {
+    this.#post = dataAPI("getFunctions", options);
+  }
 
   /**
    * The queue of the function with this name, as Firebase has it: placeOrder,
@@ -105,19 +95,8 @@ export class Functions {
     if (where !== undefined && where !== "current" && where !== "global") {
       throw new FunctionsError("functions/invalid-argument", "Flyerbase runs no Firebase Extensions, so they have no queues");
     }
-    // Only at the first task: a codebase is also loaded where nothing of this is set.
-    return new TaskQueue<Args>(functionName(own), () => (this.#api ??= connect(this.options)));
+    return new TaskQueue<Args>(functionName(own), this.#post);
   }
-}
-
-function connect(opts: QueuesOptions): { url: string; token: () => Promise<string> } {
-  const { FLYERBASE_DATA_URL, FLYERBASE_TOKEN: fixed, FLYERBASE_AUTH_URL: auth } = process.env;
-  const url = (opts.url ?? FLYERBASE_DATA_URL ?? "").replace(/\/+$/, "");
-  if (!url) throw new Error("getFunctions needs FLYERBASE_DATA_URL, the address of the Data API");
-  if (opts.token) return { url, token: opts.token };
-  if (fixed) return { url, token: async () => fixed };
-  if (!auth) throw new Error("getFunctions needs FLYERBASE_AUTH_URL, the address of the Auth API, to get a token");
-  return { url, token: podToken(auth) };
 }
 
 let own: Functions | undefined;
