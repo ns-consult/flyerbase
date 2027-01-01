@@ -22,6 +22,8 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 )
 
 // Cluster is a JetStream cluster of in-process nats-server nodes. Each node
@@ -243,10 +245,17 @@ func (c *Cluster) RestartAll() {
 // Connect opens a client connection straight to the cluster (no proxy) and
 // closes it when the test ends. It is for setup and final checks, so a request
 // without a deadline waits as long for its answer as the cluster may take on a
-// busy machine: the client's own limit is 5 seconds.
+// busy machine: the client's own limit is 5 seconds. What it sets up is asked for again
+// if the answer got lost, as by a service.
 func (c *Cluster) Connect(t testing.TB) (*nats.Conn, jetstream.JetStream) {
 	t.Helper()
-	return connect(t, c.URLs(), jetstream.WithDefaultTimeout(30*time.Second))
+	opt := jetstream.WithDefaultTimeout(30 * time.Second)
+	nc, _ := connect(t, c.URLs(), opt)
+	js, err := natsconn.JetStream(nc, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return nc, js
 }
 
 func connect(t testing.TB, urls string, opts ...jetstream.JetStreamOpt) (*nats.Conn, jetstream.JetStream) {
