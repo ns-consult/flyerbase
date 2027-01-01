@@ -57,7 +57,7 @@ func main() {
 	metadata := flag.String("network-metadata-server", "", "IP:PORT list of the cloud's metadata server, for functions with spec.cloudIdentity; only where it gives pods the credentials of their own service account, not the node's")
 	sharedPostgres := flag.String("shared-postgres", "", "connection URI of one Postgres server that gives each environment a database, instead of a server of its own; for a superuser, with the password in $PGPASSWORD; $"+pgconnect.CAFileEnv+" names the server's CA")
 	appValues := flag.String("app-values", "", "file with the values of the flyerbase-env chart for environments with a spec.app; empty leaves them alone")
-	functionsImage := flag.String("app-functions-image", "", "image that runs the functions in a spec.app (migrate/firebase-bridge/Dockerfile), in the RuntimeClass of -function-runtime; empty refuses an app that has some")
+	functionsImage := flag.String("app-functions-image", "", "image that runs the functions in a spec.app (migrate/firebase-bridge/Dockerfile), in the RuntimeClass of -function-runtime; empty takes the digest at images.digests.flyerbase-app-functions of -app-values, and without one an app that has some is refused")
 	exportAddr := flag.String("export-addr", "", "address that serves the file with which an app moves to another cluster (deploy/environments/export); empty serves none")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)

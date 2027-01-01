@@ -243,7 +243,8 @@ Queries that the rules limit may need [indexes](data-api.md#queries): `spec.app.
 
 The controller can run an app's `onCall` and `onRequest` functions, with no right for its owner in the cluster. Build
 the image of the [bridge kit](../migrate/firebase-bridge/Dockerfile) and give it to the controller with
-`-app-functions-image`. Without that flag an app with functions is refused.
+`-app-functions-image`, or its digest in the `-app-values` beside those of the services, as
+`images.digests.flyerbase-app-functions`. Without either, an app with functions is refused.
 
 `spec.app.functions.files` is the folder of the functions: a JSON object of the files' texts by name, packed with gzip.
 

@@ -1,6 +1,7 @@
 # Who may connect to what all apps share. Each app's own namespace is closed by
-# its Environment. None of the apps' pods run their owners' code, so these are the
-# second wall: they hold if one of our services has a hole.
+# its Environment. An app's functions are its owner's code (ADR-0025), and they can
+# connect to the internet and to two services of their own app only. These are the
+# second wall for them, and for a hole in one of our services.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

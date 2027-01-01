@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/fnsecrets"
@@ -51,6 +53,36 @@ const (
 	filesKey        = "files.json.gz"
 )
 
+var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// functionsImage is the image that images.digests.flyerbase-app-functions of the
+// operator's values names, in the repository of the services' images.
+func (a *Apps) functionsImage() (string, error) {
+	type images struct {
+		Images struct {
+			Repository string            `json:"repository"`
+			Digests    map[string]string `json:"digests"`
+		} `json:"images"`
+	}
+	var v images
+	if err := sigsyaml.Unmarshal([]byte(strings.NewReplacer("{project}", "example", "{env}", "prod", "{label}", "example").Replace(a.Values)), &v); err != nil {
+		return "", err
+	}
+	digest := v.Images.Digests[appFunctions]
+	if digest == "" {
+		return "", nil
+	}
+	if !digestPattern.MatchString(digest) {
+		return "", fmt.Errorf("images.digests.%s: %q is no digest", appFunctions, digest)
+	}
+	repository := v.Images.Repository
+	if repository == "" {
+		chart, _ := a.chart.Values["images"].(map[string]any)
+		repository, _ = chart["repository"].(string)
+	}
+	return repository + "/" + appFunctions + "@" + digest, nil
+}
+
 // checkFunctions refuses functions that can't run here, or not as walled in as
 // they have to be.
 func (a *Apps) checkFunctions(ctx context.Context, env *v1alpha1.Environment) error {
@@ -59,7 +91,7 @@ func (a *Apps) checkFunctions(ctx context.Context, env *v1alpha1.Environment) er
 		return nil
 	}
 	if a.FunctionsImage == "" {
-		return notReady{"NoFunctions", "this cluster runs no functions of apps (-app-functions-image)"}
+		return notReady{"NoFunctions", "this cluster runs no functions of apps (-app-functions-image, or images.digests.flyerbase-app-functions in -app-values)"}
 	}
 	if err := checkFiles(f.Files); err != nil {
 		return notReady{"InvalidFunctions", "spec.app.functions: " + err.Error()}

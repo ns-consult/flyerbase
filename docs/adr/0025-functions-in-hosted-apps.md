@@ -73,8 +73,8 @@ traffic that we pay for.
 
 ## Consequences
 
-- The comment in `deploy/hosted/network.yaml` that no pod runs its owner's code stops being
-  true: the policies there become the first wall, and need attacks of their own first.
+- The policies in `deploy/hosted/network.yaml` now also stand between owners' code and what all apps share, and need attacks of
+  their own first.
 - The sandbox nodes go to zero when idle. Somebody who calls the first function then waits for a machine,
   which has to be measured. One Spot machine that always runs avoids it, for roughly 14 to 21 dollars
   a month at the $0.02 to $0.03 an hour that price lists of 2026 show for a `t2d-standard-2`.

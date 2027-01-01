@@ -5,14 +5,14 @@ name: images
 # GitHub OIDC, and pins each new digest in its deploy/ kustomization so Argo CD
 # rolls out a new Knative revision. The checker image is the exception: it
 # needs the Go toolchain and git at run time, so it has a Dockerfile, and so
-# has flyerbase-boards, which needs git.
+# have flyerbase-boards, which needs git, and flyerbase-app-functions, which is Node.
 #
 # A push builds only the images whose code it changed (hack/image-changed.sh),
 # so the other pods keep running. A manual run builds all of them.
 on:
   push:
     branches: [main]
-    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "examples/problems/**", "go.mod", "go.sum", "deploy/checker/**", "deploy/boards/**", "sdk/web/package*.json", "migrate/firebase-bridge/package*.json", "hack/image-changed.sh", ".github/workflows/images.yml", ".github/actions/sign-and-scan/**"]
+    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "examples/problems/**", "go.mod", "go.sum", "deploy/checker/**", "deploy/boards/**", "sdk/web/package*.json", "sdk/web/src/**", "migrate/firebase-bridge/package*.json", "migrate/firebase-bridge/src/**", "migrate/firebase-bridge/Dockerfile", "hack/image-changed.sh", ".github/workflows/images.yml", ".github/actions/sign-and-scan/**"]
   workflow_dispatch:
 
 permissions:
@@ -57,6 +57,14 @@ jobs:
           - name: flyerbase-boards
             kustomization: deploy/environments/boards/kustomization.yaml
             dockerfile: deploy/boards/Dockerfile
+          # Runs the functions of hosted apps (ADR-0025). No Go: paths is what it is made of.
+          - name: flyerbase-app-functions
+            values: deploy/hosted/values.yaml
+            dockerfile: migrate/firebase-bridge/Dockerfile
+            paths: >-
+              sdk/web/src sdk/web/tsconfig.json sdk/web/package.json sdk/web/package-lock.json
+              migrate/firebase-bridge/src migrate/firebase-bridge/tsconfig.json
+              migrate/firebase-bridge/package.json migrate/firebase-bridge/package-lock.json
           - name: flyerbase-dispatcher
             kustomization: deploy/functions/env/kustomization.yaml
             values: deploy/demo/values.yaml
@@ -94,7 +102,7 @@ jobs:
           for f in ${{ matrix.kustomization }} ${{ matrix.values }}; do
             if [ -n "$f" ] && [ -f "$f" ]; then target=true; fi
           done
-          if [ -d "cmd/${{ matrix.name }}" ] && [ "$target" = true ]; then
+          if { [ -d "cmd/${{ matrix.name }}" ] || [ -n "${{ matrix.paths }}" ]; } && [ "$target" = true ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
             echo "Skipping ${{ matrix.name }}: not on this commit" >> "$GITHUB_STEP_SUMMARY"
@@ -124,9 +132,11 @@ jobs:
           FILES: ${{ matrix.kustomization }} ${{ matrix.values }}
           NAME: ${{ matrix.name }}
           DOCKERFILE: ${{ matrix.dockerfile }}
+          PATHS: ${{ matrix.paths }}
         run: |
           state=changed
-          if [ "$GITHUB_EVENT_NAME" = push ]; then state=$(hack/image-changed.sh "$IMAGE" "$FILES" "$NAME" ${DOCKERFILE:+"$DOCKERFILE"}); fi
+          # shellcheck disable=SC2086 # paths has several
+          if [ "$GITHUB_EVENT_NAME" = push ]; then state=$(hack/image-changed.sh "$IMAGE" "$FILES" "$([ -n "$PATHS" ] || echo "$NAME")" ${DOCKERFILE:+"$DOCKERFILE"} $PATHS); fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
           echo "$NAME: $state" >> "$GITHUB_STEP_SUMMARY"
       - name: Build and push
