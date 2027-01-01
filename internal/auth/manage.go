@@ -761,7 +761,7 @@ func (d *Directory) page(ctx context.Context, from uint64, limit int) ([]lookupP
 	if err != nil {
 		return nil, 0, err
 	}
-	msgs, err := cons.Messages()
+	msgs, err := cons.Messages(soon...)
 	if err != nil {
 		return nil, 0, err
 	}

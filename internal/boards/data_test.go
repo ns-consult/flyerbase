@@ -14,7 +14,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/repos"
 )
 
-// The Data page reaches the documents of its own project's environments and nothing else
+// The Data and People pages reach the documents and accounts of its own project's environments and nothing else
 // behind the front, and only with a token that the service brought.
 func TestAppData(t *testing.T) {
 	keys, err := auth.EphemeralKeys("k")
@@ -63,6 +63,7 @@ func TestAppData(t *testing.T) {
 		"POST beta/v1/query":                                   `POST shop--beta.apps.example /v1/query Bearer app "7"  {}`,
 		"PATCH prod/v1/documents/notes/a%20b%3Fc?updateMask=x": `PATCH shop.apps.example /v1/documents/notes/a%20b%3Fc?updateMask=x Bearer app "7"  {}`,
 		"DELETE prod/v1/documents/notes/1":                     `DELETE shop.apps.example /v1/documents/notes/1 Bearer app "7"  {}`,
+		"POST beta/auth/v1/accounts:list":                      `POST shop--beta.apps.example /auth/v1/accounts:list Bearer app "7"  {}`,
 	} {
 		method, path, _ := strings.Cut(at, " ")
 		if w := do(method, path, "app", service); w.Code != http.StatusTeapot || w.Body.String() != `{"ok":1}` || len(got) != 1 || got[0] != want || w.Header().Get("Set-Cookie") != "" {
@@ -78,6 +79,11 @@ func TestAppData(t *testing.T) {
 		"GET prod--beta/v1/collections":                      404,
 		"GET prod.evil/v1/collections":                       404,
 		"GET " + strings.Repeat("a", 31) + "/v1/collections": 404,
+		"POST prod/auth/v1/token":                            404,
+		"POST prod/auth/v1/accounts:mintToken":               404,
+		"POST prod/auth/v1/accounts:setClaims":               404,
+		"GET prod/auth/v1/accounts:list":                     404,
+		"GET prod/index.html":                                404,
 		"POST prod/v1/batch":                                 404,
 		"POST prod/v1/documents/notes/1":                     404,
 		"GET prod/v1/query":                                  404,

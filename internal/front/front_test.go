@@ -36,8 +36,8 @@ func asleep(reason string) metav1.Condition {
 type cluster struct {
 	*httptest.Server
 	front  *Server
-	down   atomic.Bool // as while the pods start
-	noRule atomic.Bool // the rules service alone still starts
+	down   atomic.Bool  // as while the pods start
+	late   atomic.Value // the service that alone still starts, by its name
 	client client.Client
 }
 
@@ -80,7 +80,7 @@ func newCluster(t *testing.T, limits Limits, envs ...client.Object) *cluster {
 			if strings.HasPrefix(addr, "flyerbase-messaging.") {
 				return nil, &net.DNSError{Err: "no such host", Name: addr, IsNotFound: true}
 			}
-			if c.down.Load() || c.noRule.Load() && strings.HasPrefix(addr, "flyerbase-rules.") {
+			if c.down.Load() || c.lateOne(addr) {
 				return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
 			}
 			to.Store(addr)
@@ -178,7 +178,7 @@ func TestFunctionRoutes(t *testing.T) {
 	env := environment("shop", "prod")
 	env.Spec.App = &v1alpha1.EnvironmentApp{Functions: &v1alpha1.EnvironmentFunctions{Files: []byte("x")}}
 	c := newCluster(t, DefaultLimits(), env, environment("plain", "prod"))
-	c.noRule.Store(true) // they don't ask the rules
+	c.late.Store("flyerbase-rules") // they don't ask the rules
 	for _, tt := range []struct{ host, path, want string }{
 		{"shop.apps.test", "/functions/pay/a%2Fb?x=1", "flyerbase-app-functions.fb-shop-prod.svc.cluster.local.:8080 /pay/a%2Fb?x=1 "},
 		{"shop.apps.test", "/functions/pay", "flyerbase-app-functions.fb-shop-prod.svc.cluster.local.:8080 /pay "},
@@ -232,19 +232,28 @@ func TestWake(t *testing.T) {
 	}
 }
 
-// The data service may be up before the rules that it asks.
-func TestWakeWaitsForRules(t *testing.T) {
-	c := newCluster(t, DefaultLimits(), environment("shop", "prod", asleep(v1alpha1.ReasonIdle)))
-	c.noRule.Store(true)
-	if code, _ := c.request(t, "GET", "shop.apps.test", "/", nil); code != http.StatusOK {
-		t.Errorf("a page needs no rules: %d", code)
-	}
-	const wait = 300 * time.Millisecond
-	time.AfterFunc(wait, func() { c.noRule.Store(false) })
-	start := time.Now()
-	code, _ := c.request(t, "GET", "shop.apps.test", "/v1/documents/items/1", nil)
-	if took := time.Since(start); code != http.StatusOK || took < wait-50*time.Millisecond {
-		t.Errorf("%d after %v", code, took)
+// lateOne says whether addr is the service that still starts.
+func (c *cluster) lateOne(addr string) bool {
+	name, _ := c.late.Load().(string)
+	return name != "" && strings.HasPrefix(addr, name+".")
+}
+
+// The data service may be up before the rules that it asks, and before the Auth API, whose
+// keys it checks a token with.
+func TestWakeWaitsForOthers(t *testing.T) {
+	for _, late := range []string{"flyerbase-rules", "flyerbase-auth"} {
+		c := newCluster(t, DefaultLimits(), environment("shop", "prod", asleep(v1alpha1.ReasonIdle)))
+		c.late.Store(late)
+		if code, _ := c.request(t, "GET", "shop.apps.test", "/", nil); code != http.StatusOK {
+			t.Errorf("a page needs no %s: %d", late, code)
+		}
+		const wait = 300 * time.Millisecond
+		time.AfterFunc(wait, func() { c.late.Store("") })
+		start := time.Now()
+		code, _ := c.request(t, "GET", "shop.apps.test", "/v1/documents/items/1", nil)
+		if took := time.Since(start); code != http.StatusOK || took < wait-50*time.Millisecond {
+			t.Errorf("%s: %d after %v", late, code, took)
+		}
 	}
 }
 

@@ -34,6 +34,11 @@ const (
 	listPauses = 15
 )
 
+// soon has a read ask again at once when its request got lost. In a cluster the first one can
+// reach a server that hasn't heard of the new consumer yet, and then nothing comes. That is
+// noticed after two missed heartbeats, which by default are 15 seconds apart.
+var soon = []jetstream.PullMessagesOpt{jetstream.PullExpiry(5 * time.Second), jetstream.PullHeartbeat(500 * time.Millisecond)}
+
 // People returns those whom want wants, in the order of their ids, byte by
 // byte. There is no table of users, so it reads everybody's newest event, and
 // fails if it can't read one. Somebody who changes meanwhile is returned as
@@ -106,7 +111,7 @@ func newestOn(ctx context.Context, st jetstream.Stream, filter string, each func
 	if err != nil {
 		return err
 	}
-	msgs, err := cons.Messages()
+	msgs, err := cons.Messages(soon...)
 	if err != nil {
 		return err
 	}

@@ -297,7 +297,7 @@ func (s *Server) tool(h func(w http.ResponseWriter, r *http.Request, name string
 	})
 }
 
-// data hands a request of the Data page on, with a token of the app's own environment.
+// data hands a request of the Data and People pages on, with a token of the app's own environment.
 func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 	env := r.PathValue("env")
 	issuer := s.apps[env]
@@ -343,7 +343,7 @@ func (s *Server) config(w http.ResponseWriter, _ *http.Request) {
 	say(w, map[string]any{"siteAuth": "/swarm/auth", "project": map[string]any{
 		"name": s.title, "home": "/", "app": s.address(s.Env), "agents": "/tools", "people": people,
 		"hide": []string{"ideas", "locks", "join"}, "releases": "/releases",
-		"tabs": []map[string]any{{"name": "Swarm", "href": "/swarm/problems/", "on": true}, {"name": "Data", "href": "/swarm/data/"}},
+		"tabs": []map[string]any{{"name": "Swarm", "href": "/swarm/problems/", "on": true}, {"name": "Data", "href": "/swarm/data/"}, {"name": "People", "href": "/swarm/people/"}},
 		"data": []map[string]any{{"name": "The app", "at": "../appdata/" + s.Env}, {"name": "Beta", "at": "../appdata/" + Beta}},
 	}}, nil)
 }

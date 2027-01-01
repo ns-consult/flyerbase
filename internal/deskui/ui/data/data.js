@@ -22,19 +22,12 @@ const encoded = (path) => path.split("/").map(encodeURIComponent).join("/");
 // plain are the fields that a change can name as they are. A dot or a comma means something there.
 const plain = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
 
-async function api(method, at, body, headers) {
-  const r = await fetch(`${places()[S.place].at}/v1/${at}`, { method, headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...headers }, body: body && JSON.stringify(body) })
-    .catch(() => { throw new Error("There is no answer. Look whether you are online, and try again."); });
-  const json = /json/.test(r.headers.get("Content-Type") || "");
-  const b = json ? await r.json().catch(() => ({})) : {};
-  if (r.ok && json) return b;
-  // Whoever serves this page shows a page of its own to somebody who isn't in any more.
-  if (r.ok) throw new Error("You are signed out. Load this page again to sign in.");
-  if (r.status === 403 && at === "query") throw new Error(`The app's rules don't let this page at ${S.collection}. If you see this the first time that you open the page, try again in a minute.`);
-  const why = typeof b.error === "string" ? b.error : b.error?.message || `The app's data answered ${r.status}.`;
-  const e = new Error(r.status === 409 || r.status === 412 ? "Somebody changed this entry meanwhile. It is read again below: look at it, and change it once more." : why);
-  e.status = r.status;
-  throw e;
+function api(method, at, body, headers) {
+  return askApp(places()[S.place].at, method, "v1/" + at, body, headers).catch((e) => {
+    if (e.status === 409 || e.status === 412) e.message = "Somebody changed this entry meanwhile. It is read again below: look at it, and change it once more.";
+    if (e.status === 403 && at === "query") e.message = `The app's rules don't let this page at ${S.collection}. If you see this the first time that you open the page, try again in a minute.`;
+    throw e;
+  });
 }
 
 // shown is a value in one line, for the table.
