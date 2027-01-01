@@ -6,7 +6,11 @@
 import { createPublicKey, verify, type JsonWebKey, type KeyObject } from "node:crypto";
 
 /** The token isn't good. The message never has any of it. */
-export class BadToken extends Error {}
+export class BadToken extends Error {
+  constructor(message: string, /** It was good once. */ readonly ended = false) {
+    super(message);
+  }
+}
 
 /** The keys can't be had, so nobody knows whether the token is good. */
 export class NoKeys extends Error {}
@@ -55,8 +59,40 @@ export function appCheckTokenCheck(projectNumber: string, jwksUrl?: string) {
   });
 }
 
+/** Resolves to what the token says when it is good, and else throws BadToken or NoKeys. */
+export type Check = (token: string) => Promise<Record<string, unknown>>;
+
+/** Makes a check. What fails is the address in the variable. */
+export function checkAt(variable: string, make: () => Check): Check {
+  try {
+    return make();
+  } catch {
+    throw new Error(`${variable} is not an address`);
+  }
+}
+
+/**
+ * The check of a caller's token: one of Flyerbase's, or of the Firebase project
+ * if there is one. Throws an error that says what is missing in the environment,
+ * after the words in needs.
+ */
+export function callerCheck(env: NodeJS.ProcessEnv, needs: string): Check {
+  const { FLYERBASE_ISSUER: issuer, FLYERBASE_AUDIENCE: audience, FLYERBASE_JWKS_URL: jwksUrl, FLYERBASE_FIREBASE_PROJECT: project } = env;
+  const missing = Object.entries({ FLYERBASE_ISSUER: issuer, FLYERBASE_AUDIENCE: audience }).filter(([, v]) => !v);
+  if (!issuer || !audience) throw new Error(`${needs} ${missing.map(([k]) => k).join(" and ")} to check its callers' tokens`);
+  const ours = checkAt(jwksUrl ? "FLYERBASE_JWKS_URL" : "FLYERBASE_ISSUER", () => tokenCheck({ issuer, audience, jwksUrl }));
+  const firebases = project ? checkAt("FLYERBASE_FIREBASE_JWKS_URL", () => firebaseTokenCheck(project, env.FLYERBASE_FIREBASE_JWKS_URL)) : undefined;
+  // Each check insists on its own issuer, so what the token says of it only picks the check.
+  return async (token) => {
+    const from = issuerOf(token);
+    if (from === issuer || !String(from).startsWith("https://securetoken.google.com/")) return ours(token);
+    if (!firebases) throw new BadToken("it is from Firebase Authentication, which needs FLYERBASE_FIREBASE_PROJECT");
+    return firebases(token);
+  };
+}
+
 /** The issuer that a token names. Nothing of it is checked. */
-export function issuerOf(token: string): unknown {
+function issuerOf(token: string): unknown {
   try {
     return readPart(token.split(".")[1] ?? "").iss;
   } catch {
@@ -64,8 +100,8 @@ export function issuerOf(token: string): unknown {
   }
 }
 
-/** Makes the check: it resolves when the token is good, and else throws BadToken or NoKeys. */
-export function tokenCheck({ issuer, audience, jwksUrl, alg = "ES256", cacheFor = 5 * 60_000, claims }: TokenCheckOptions): (token: string) => Promise<void> {
+/** Makes the check: it resolves to what a good token says, and else throws BadToken or NoKeys. */
+export function tokenCheck({ issuer, audience, jwksUrl, alg = "ES256", cacheFor = 5 * 60_000, claims }: TokenCheckOptions): Check {
   const url = new URL(jwksUrl || `${issuer.replace(/\/+$/, "")}/.well-known/jwks.json`);
   let keys: Map<string, KeyObject> | undefined;
   let fetched = 0;
@@ -114,10 +150,11 @@ export function tokenCheck({ issuer, audience, jwksUrl, alg = "ES256", cacheFor 
     const now = Date.now() / 1000;
     if (iss !== issuer) throw new BadToken("it is from another issuer");
     if (!(Array.isArray(aud) ? aud : [aud]).includes(audience)) throw new BadToken("it is for another audience");
-    if (typeof exp !== "number" || now > exp + leeway) throw new BadToken("it has ended");
+    if (typeof exp !== "number" || now > exp + leeway) throw new BadToken("it has ended", true);
     if (nbf !== undefined && (typeof nbf !== "number" || now + leeway < nbf)) throw new BadToken("it isn't good yet");
     if (typeof sub !== "string" || !sub) throw new BadToken("it names nobody (sub)");
     claims?.(payload, now);
+    return payload;
   };
 }
 

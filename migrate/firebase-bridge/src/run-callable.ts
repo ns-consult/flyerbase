@@ -6,7 +6,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { endpointOf } from "./endpoint.js";
-import { appCheckTokenCheck, BadToken, firebaseTokenCheck, issuerOf, NoKeys, tokenCheck } from "./id-token.js";
+import { appCheckTokenCheck, BadToken, callerCheck, checkAt, NoKeys, type Check } from "./id-token.js";
 
 /** The request and the answer of express, as far as this reads them. */
 interface Request extends IncomingMessage {
@@ -34,8 +34,6 @@ const appCheckHeader = "x-firebase-appcheck";
 /** Headers that the function never gets: the Firebase emulator's way to say who calls. */
 const dropped = ["x-callable-context-auth", "x-original-auth"];
 
-type Check = (token: string) => Promise<void>;
-
 /**
  * Has firebase-functions read tokens without a check of its own, as in the
  * Firebase emulator. It looks at the first of these when it is loaded, so this
@@ -61,28 +59,11 @@ export function callable(exported: unknown): Callable | undefined {
 
 /** The server that runs an onCall function. Throws an error that says what is missing in the environment. */
 export function callServer(name: string, fn: Callable, env: NodeJS.ProcessEnv): Server {
-  const { FLYERBASE_ISSUER: issuer, FLYERBASE_AUDIENCE: audience, FLYERBASE_JWKS_URL: jwksUrl } = env;
-  const missing = Object.entries({ FLYERBASE_ISSUER: issuer, FLYERBASE_AUDIENCE: audience }).filter(([, v]) => !v);
-  if (!issuer || !audience) throw new Error(`${name} is an onCall function, which needs ${missing.map(([k]) => k).join(" and ")} to check its callers' tokens`);
-  const made = (variable: string, make: () => Check): Check => {
-    try {
-      return make();
-    } catch {
-      throw new Error(`${variable} is not an address`);
-    }
-  };
-  const ours = made(jwksUrl ? "FLYERBASE_JWKS_URL" : "FLYERBASE_ISSUER", () => tokenCheck({ issuer, audience, jwksUrl }));
-  const { FLYERBASE_FIREBASE_PROJECT: project, FLYERBASE_FIREBASE_APP_CHECK: number } = env;
+  const check = callerCheck(env, `${name} is an onCall function, which needs`);
+  const { FLYERBASE_FIREBASE_APP_CHECK: number } = env;
   if (number && !/^[0-9]+$/.test(number)) throw new Error("FLYERBASE_FIREBASE_APP_CHECK is the Firebase project's number, not its id");
-  const firebases = project ? made("FLYERBASE_FIREBASE_JWKS_URL", () => firebaseTokenCheck(project, env.FLYERBASE_FIREBASE_JWKS_URL)) : undefined;
-  const appCheck = number ? made("FLYERBASE_FIREBASE_APP_CHECK_JWKS_URL", () => appCheckTokenCheck(number, env.FLYERBASE_FIREBASE_APP_CHECK_JWKS_URL)) : undefined;
+  const appCheck = number ? checkAt("FLYERBASE_FIREBASE_APP_CHECK_JWKS_URL", () => appCheckTokenCheck(number, env.FLYERBASE_FIREBASE_APP_CHECK_JWKS_URL)) : undefined;
   let said = false; // that App Check tokens aren't checked
-  // Each check insists on its own issuer, so what the token says of it only picks the check.
-  const check: Check = async (token) => {
-    if (!String(issuerOf(token)).startsWith("https://securetoken.google.com/") || issuerOf(token) === issuer) return ours(token);
-    if (!firebases) throw new BadToken("it is from Firebase Authentication, which needs FLYERBASE_FIREBASE_PROJECT");
-    return firebases(token);
-  };
 
   // The express of firebase-functions, whose request the function expects.
   const express = createRequire(createRequire(import.meta.url).resolve("firebase-functions/v2/https"))("express") as Express;

@@ -1012,6 +1012,8 @@ nothing of those that Flyerbase's [Auth API](../../docs/auth-api.md) gives:
   refuses the call, and any other is called without `request.app`, as on Cloud Functions.
   Without the variable nobody checks them: `request.app` stays empty, and a function
   with `enforceAppCheck` refuses every call.
+- A custom claim of a caller who signed in with Flyerbase is in `request.auth.token.claims`, and not at the
+  top as in [Firebase's tokens](../../docs/auth-api.md#facts-about-the-user).
 - `consumeAppCheckToken` doesn't work: `request.app.alreadyConsumed` is always `false`, so a
   function that counts on it isn't safe from a token that is sent twice.
 - `firebase-functions` runs with `FIREBASE_DEBUG_MODE`, as in the Firebase emulator, so
@@ -1112,6 +1114,28 @@ Realtime Database, the program names each and writes nothing. `--leave-out` goes
 
 `onRequest` functions run with a program of their own, `run-request-main.js`, which gives the
 function Express's request and response with `req.rawBody`, as Cloud Functions does.
+
+#### Check who calls an `onRequest` function
+
+`verifyIdToken` of `firebase-admin/auth` knows only Firebase's tokens. Code that calls it, such as
+an Express app's middleware, takes the kit's in its place, which knows Flyerbase's too:
+
+```ts
+import { verifyIdToken } from "@flyerbase/firebase-bridge/auth";
+
+const user = await verifyIdToken(req.headers.authorization?.split("Bearer ")[1] ?? "");
+if (user.admin) console.log(user.uid, user.email);
+```
+
+- It reads the [variables of `onCall` functions](#call-it-from-your-app): `FLYERBASE_ISSUER` and
+  `FLYERBASE_AUDIENCE`, and `FLYERBASE_FIREBASE_PROJECT` for an app that keeps Firebase Authentication.
+  It works in any server on Node.js, and with `require` from Node.js 22.12 on.
+- Custom claims, `firebase.sign_in_provider`, `user_id` and `uid` are where Firebase has them, for both tokens.
+- A token that isn't good is a `TokenError` with the code `auth/id-token-expired` or
+  `auth/argument-error`, as in Firebase. With `auth/keys-unavailable` the keys can't be had: answer 503, not 401.
+- Tokens of agents and workloads are refused, since they are of no person who signed in.
+- It doesn't know whether somebody was disabled or signed out since. `verifyIdToken(token, true)`, which
+  asks for that, is an error: [ask the Auth API](../../docs/auth-api.md#checking-a-token-in-your-own-server).
 
 ### All functions of an app in one program
 
