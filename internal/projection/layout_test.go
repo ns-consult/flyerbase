@@ -107,3 +107,72 @@ func TestWritesGoOnWhileTheLayoutIsBuilt(t *testing.T) {
 		}
 	}
 }
+
+// Somebody else's build that is still under way is left alone. When it then ends without
+// an index, the layout isn't done.
+func TestTheLayoutIsBuiltWhenSomebodyElsesBuildFails(t *testing.T) {
+	pool := testenv.Postgres(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	st := &Store{Pool: pool}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DROP INDEX docs_g1_group`); err != nil {
+		t.Fatal(err)
+	}
+	old, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = old.Rollback(context.Background()) }()
+	if _, err := old.Exec(ctx, `SELECT count(*) FROM docs_g1`); err != nil {
+		t.Fatal(err)
+	}
+
+	other, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Release()
+	pid := other.Conn().PgConn().PID()
+	built := make(chan error, 1)
+	go func() {
+		_, err := other.Exec(ctx, `CREATE INDEX CONCURRENTLY docs_g1_group ON docs_g1 `+groupIndexCols)
+		built <- err
+	}()
+	until := func(what, sql string, args ...any) {
+		t.Helper()
+		for {
+			var ok bool
+			if err := pool.QueryRow(ctx, sql, args...).Scan(&ok); err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+			if ok {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	until("the other build waits", `SELECT EXISTS (SELECT 1 FROM pg_index i JOIN pg_stat_progress_create_index p ON p.index_relid = i.indexrelid
+		WHERE p.pid = $1 AND NOT i.indisvalid)`, int32(pid))
+
+	done := make(chan error, 1)
+	go func() { done <- st.EnsureLayout(ctx, 1) }()
+	until("ours waits for it", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, int32(pid))
+	if _, err := pool.Exec(ctx, `SELECT pg_cancel_backend($1)`, int32(pid)); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-built; err == nil {
+		t.Fatal("the other build wasn't cut off")
+	}
+	if err := old.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if valid, broken := layoutState(t, st); valid != len(layoutIndexes("docs_g1")) || broken != 0 {
+		t.Fatalf("%d indexes are there, and %d are broken", valid, broken)
+	}
+}
