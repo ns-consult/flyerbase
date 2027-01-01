@@ -1,8 +1,12 @@
 package environments
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -21,6 +25,37 @@ import (
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
+// packed is a folder of functions with one file.
+func packed(t *testing.T, name, text string) *v1alpha1.EnvironmentFunctions {
+	t.Helper()
+	var b bytes.Buffer
+	w := gzip.NewWriter(&b)
+	if err := errors.Join(json.NewEncoder(w).Encode(map[string]string{name: text}), w.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return &v1alpha1.EnvironmentFunctions{Files: b.Bytes()}
+}
+
+func TestCheckFiles(t *testing.T) {
+	for _, name := range []string{"index.js", ".env.beta", "lib/a.js", "packages/@acme/pay.js"} {
+		if err := checkFiles(packed(t, name, "x").Files); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, name := range []string{"", ".", "../a", "/a", "a/../b", `a\b`, "a\x00", "node_modules/firebase-functions/index.js", "lib/node_modules/a.js"} {
+		if checkFiles(packed(t, name, "x").Files) == nil {
+			t.Errorf("%q is taken", name)
+		}
+	}
+	// A few KB that are 9 MB.
+	if err := checkFiles(packed(t, "a", strings.Repeat("a", 9<<20)).Files); err == nil || !strings.Contains(err.Error(), "MiB") {
+		t.Error(err)
+	}
+	if checkFiles([]byte("x")) == nil {
+		t.Error("what isn't packed is taken")
+	}
+}
+
 // What keeps an app's code in its place, whatever the app says.
 func TestAppFunctionsRender(t *testing.T) {
 	a := &Apps{Values: appValues(t), FunctionsImage: "kit@sha256:1", FunctionRuntime: "gvisor"}
@@ -30,8 +65,7 @@ func TestAppFunctionsRender(t *testing.T) {
 	env := environment("shop", "dev")
 	env.Spec.App = appSpec()
 	env.Status = v1alpha1.EnvironmentStatus{Namespace: "fb-shop-dev", NATSReplicas: 1, PostgresSecret: "flyerbase-postgres"}
-	env.Spec.App.Functions = &v1alpha1.EnvironmentFunctions{Bundle: []byte("gz"), Env: map[string]string{
-		"PRICE": "$(FLYERBASE_ISSUER) $5", "FLYERBASE_ISSUER": "https://rival.example.com"}}
+	env.Spec.App.Functions = packed(t, "index.js", "")
 	objects, err := a.render(env)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +100,7 @@ func TestAppFunctionsRender(t *testing.T) {
 	for _, e := range c.Env {
 		vars[e.Name] = e.Value
 	}
-	if vars["FLYERBASE_ISSUER"] != "https://shop--dev.apps.example.com/auth" || vars["FLYERBASE_AUDIENCE"] != "fb-shop-dev" || vars["PRICE"] != "$$(FLYERBASE_ISSUER) $$5" {
+	if vars["FLYERBASE_ISSUER"] != "https://shop--dev.apps.example.com/auth" || vars["FLYERBASE_AUDIENCE"] != "fb-shop-dev" {
 		t.Errorf("env: %v", vars)
 	}
 	for _, v := range pod.Volumes {
@@ -113,7 +147,7 @@ func TestAppFunctions(t *testing.T) {
 	create(t, c, project(name))
 	env := environment(name, "prod")
 	env.Spec.App = appSpec()
-	env.Spec.App.Functions = &v1alpha1.EnvironmentFunctions{Bundle: []byte("one"), Env: map[string]string{"PORT": "1"}}
+	env.Spec.App.Functions = packed(t, "../index.js", "")
 	create(t, c, env)
 	installed := func(reason string) {
 		t.Helper()
@@ -130,7 +164,7 @@ func TestAppFunctions(t *testing.T) {
 	change := func(f func(a *v1alpha1.EnvironmentApp)) error {
 		return update(c, env, func(e *v1alpha1.Environment) { f(e.Spec.App) })
 	}
-	if err := change(func(a *v1alpha1.EnvironmentApp) { a.Functions.Env = map[string]string{"PRICE": "5"} }); err != nil {
+	if err := change(func(a *v1alpha1.EnvironmentApp) { a.Functions = packed(t, "index.js", "one") }); err != nil {
 		t.Fatal(err)
 	}
 	installed("Installed")
@@ -144,8 +178,8 @@ func TestAppFunctions(t *testing.T) {
 	}
 	first := get()
 	var cm corev1.ConfigMap
-	if err := c.Get(ctx, key, &cm); err != nil || string(cm.BinaryData[bundleKey]) != "one" {
-		t.Errorf("the bundle: %v, %v", cm.BinaryData, err)
+	if err := c.Get(ctx, key, &cm); err != nil || !bytes.Equal(cm.BinaryData[filesKey], packed(t, "index.js", "one").Files) {
+		t.Errorf("the files: %v, %v", cm.BinaryData, err)
 	}
 
 	// A secret that changed starts them again, and a new version doesn't take that back.
@@ -153,12 +187,12 @@ func TestAppFunctions(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := get().Spec.Template.Annotations[functions.SecretsAnnotation]
-	if err := change(func(a *v1alpha1.EnvironmentApp) { a.Functions.Bundle = []byte("two") }); err != nil {
+	if err := change(func(a *v1alpha1.EnvironmentApp) { a.Functions = packed(t, "index.js", "two") }); err != nil {
 		t.Fatal(err)
 	}
 	installed("Installed")
 	second := get()
-	if a, b := first.Spec.Template.Annotations["flyerbase.dev/bundle"], second.Spec.Template.Annotations["flyerbase.dev/bundle"]; a == b {
+	if a, b := first.Spec.Template.Annotations["flyerbase.dev/files"], second.Spec.Template.Annotations["flyerbase.dev/files"]; a == b {
 		t.Error("new code starts nothing")
 	}
 	if got := second.Spec.Template.Annotations[functions.SecretsAnnotation]; got != at || at == "" {
@@ -167,8 +201,7 @@ func TestAppFunctions(t *testing.T) {
 
 	for what, bad := range map[string]*v1alpha1.EnvironmentFunctions{
 		"no code":       {},
-		"too much code": {Bundle: make([]byte, 600_000)},
-		"a name":        {Bundle: []byte("x"), Env: map[string]string{"a.b": ""}},
+		"too much code": {Files: make([]byte, 600_000)},
 	} {
 		if err := change(func(a *v1alpha1.EnvironmentApp) { a.Functions = bad }); err == nil {
 			t.Errorf("%s: taken", what)
@@ -188,7 +221,7 @@ func TestAppFunctionsRefused(t *testing.T) {
 	c, _ := setup(t, nil)
 	env := environment("shop", "prod")
 	env.Spec.App = appSpec()
-	env.Spec.App.Functions = &v1alpha1.EnvironmentFunctions{Bundle: []byte("x")}
+	env.Spec.App.Functions = packed(t, "index.js", "")
 	env.Status.Namespace = "fb-no-policy"
 	if err := (&Apps{Client: c}).checkFunctions(context.Background(), env); err == nil || !strings.Contains(err.Error(), "runs no functions") {
 		t.Error(err)

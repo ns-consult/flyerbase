@@ -164,21 +164,16 @@ type EnvironmentApp struct {
 	Functions *EnvironmentFunctions `json:"functions,omitempty"`
 }
 
-// EnvironmentFunctions is the code of an app, as flyerbase deploy bundles it.
-// Each secret of the app is in its environment.
+// EnvironmentFunctions is the code of an app's functions.
 type EnvironmentFunctions struct {
-	// Bundle is one CommonJS file with all that the functions need, packed with
-	// gzip.
+	// Files are the files of its folder, as Firebase's functions have one: a JSON
+	// object of their texts by name, packed with gzip. index.js, or what
+	// package.json names, exports the functions. They find firebase-functions and
+	// firebase-admin without having them, and get the variables in .env and
+	// .env.{environment}, and every secret of the app.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=700000
-	Bundle []byte `json:"bundle"`
-
-	// Env are its variables. They aren't secret: whoever may read the app reads
-	// them too.
-	// +kubebuilder:validation:MaxProperties=100
-	// +kubebuilder:validation:XValidation:rule="self.all(k, k.matches('^[A-Za-z_][A-Za-z0-9_]*$') && size(k) <= 200 && size(self[k]) <= 10000)",message="variables have names of letters, digits and _, and values of at most 10,000 characters"
-	// +optional
-	Env map[string]string `json:"env,omitempty"`
+	Files []byte `json:"files"`
 }
 
 // EnvironmentUsage is what an environment used in a calendar month.

@@ -1,34 +1,33 @@
-// Runs the functions of an app from one file, as flyerbase deploy bundles it:
+// Runs the functions of an app from its packed folder (app-files.ts):
 //
-//   node dist/src/run-app-main.js /bundle/functions.cjs.gz
+//   node dist/src/run-app-main.js /functions/files.json.gz
 //
 // It listens on $PORT (default 8080), with each function at /{name}. What is in the
-// environment is the app's: its variables and its secrets. See ADR-0025.
+// environment is the app's, its secrets too. See ADR-0025.
 
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { entryOf, unpack } from "./app-files.js";
 import { loadApp } from "./load-app.js";
 import { appServer } from "./run-app.js";
 import { hideTokens, readCheckedTokens } from "./run-callable.js";
 
 const [path] = process.argv.slice(2);
 if (!path) {
-  console.error("usage: node dist/src/run-app-main.js <bundle.cjs.gz>");
+  console.error("usage: node dist/src/run-app-main.js <files.json.gz>");
   process.exit(1);
 }
-/** What a bundle may have when it is unpacked. */
-const maxOutputLength = 32 << 20;
 
 hideTokens();
 readCheckedTokens(); // onCall functions get only tokens that were checked; nothing else reads them
 let app: Record<string, unknown> = {};
 let broken: string | undefined;
 try {
-  const file = join(mkdtempSync(join(tmpdir(), "app-")), "functions.cjs");
-  writeFileSync(file, gunzipSync(readFileSync(path), { maxOutputLength }));
-  app = await loadApp(file);
+  const dir = mkdtempSync(join(tmpdir(), "app-"));
+  // The platform's variables and the app's secrets win over the files.
+  for (const [k, v] of Object.entries(unpack(readFileSync(path), dir, process.env.FLYERBASE_ENV))) process.env[k] ??= v;
+  app = await loadApp(entryOf(dir));
 } catch (err) {
   broken = "it doesn't load";
   console.error("the functions can't be loaded:", err);

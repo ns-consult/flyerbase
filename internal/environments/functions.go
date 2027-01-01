@@ -1,15 +1,20 @@
 package environments
 
 import (
+	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"maps"
+	"io"
+	"io/fs"
 	"slices"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -39,7 +44,7 @@ const (
 	appFunctionsPolicy = "flyerbase-app-functions"
 	// appFunctions names their Deployment, Service and ConfigMap. The front knows it.
 	appFunctions = "flyerbase-app-functions"
-	bundleKey    = "functions.cjs.gz"
+	filesKey     = "files.json.gz"
 )
 
 // checkFunctions refuses functions that can't run here, or not as walled in as
@@ -52,10 +57,8 @@ func (a *Apps) checkFunctions(ctx context.Context, env *v1alpha1.Environment) er
 	if a.FunctionsImage == "" {
 		return notReady{"NoFunctions", "this cluster runs no functions of apps (-app-functions-image)"}
 	}
-	for _, name := range slices.Sorted(maps.Keys(f.Env)) {
-		if functions.Reserved(name) {
-			return notReady{"InvalidFunctions", fmt.Sprintf("spec.app.functions.env: %s is set by the platform", name)}
-		}
+	if err := checkFiles(f.Files); err != nil {
+		return notReady{"InvalidFunctions", "spec.app.functions: " + err.Error()}
 	}
 	// The other controller makes it. Without it the code could connect anywhere.
 	var policy networkingv1.NetworkPolicy
@@ -73,26 +76,21 @@ func (a *Apps) functions(env *v1alpha1.Environment, auth map[string]any) ([]*uns
 	issuer, _ := auth["issuer"].(string)
 	audience, _ := auth["audience"].(string)
 
-	vars := maps.Clone(f.Env)
-	if vars == nil {
-		vars = map[string]string{}
-	}
-	maps.Copy(vars, map[string]string{
-		"FLYERBASE_PROJECT":  project,
-		"FLYERBASE_ENV":      name,
-		"FLYERBASE_ISSUER":   issuer,
-		"FLYERBASE_AUDIENCE": cmp.Or(audience, subject.Account(project, name)),
-		"FLYERBASE_JWKS_URL": "http://flyerbase-auth:8080/.well-known/jwks.json",
-		"FLYERBASE_DATA_URL": "http://flyerbase-data:8080",
-	})
 	var list []corev1.EnvVar
-	for _, k := range slices.Sorted(maps.Keys(vars)) {
-		// Kubernetes would put another variable's value in place of $(NAME).
-		list = append(list, corev1.EnvVar{Name: k, Value: literal(vars[k])})
+	for _, v := range [][2]string{
+		{"PORT", "8080"},
+		{"FLYERBASE_PROJECT", project},
+		{"FLYERBASE_ENV", name},
+		{"FLYERBASE_ISSUER", issuer},
+		{"FLYERBASE_AUDIENCE", cmp.Or(audience, subject.Account(project, name))},
+		{"FLYERBASE_JWKS_URL", "http://flyerbase-auth:8080/.well-known/jwks.json"},
+		{"FLYERBASE_DATA_URL", "http://flyerbase-data:8080"},
+	} {
+		list = append(list, corev1.EnvVar{Name: v[0], Value: v[1]})
 	}
 
 	labels := map[string]string{"app.kubernetes.io/name": appFunctions, AppFunctionsLabel: "true"}
-	sum := sha256.Sum256(f.Bundle)
+	sum := sha256.Sum256(f.Files)
 	pod := corev1.PodSpec{
 		AutomountServiceAccountToken: ptr.To(false),
 		EnableServiceLinks:           ptr.To(false),
@@ -104,7 +102,7 @@ func (a *Apps) functions(env *v1alpha1.Environment, auth map[string]any) ([]*uns
 		},
 		Containers: []corev1.Container{{
 			Name: "functions", Image: a.FunctionsImage,
-			Args:  []string{"dist/src/run-app-main.js", "/bundle/" + bundleKey},
+			Args:  []string{"dist/src/run-app-main.js", "/functions/" + filesKey},
 			Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: 8080, Protocol: corev1.ProtocolTCP}},
 			Env:   list,
 			EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
@@ -121,10 +119,10 @@ func (a *Apps) functions(env *v1alpha1.Environment, auth map[string]any) ([]*uns
 			ReadinessProbe: probe(1, 3),
 			// Code that never gives the processor back answers nobody.
 			LivenessProbe: probe(20, 3),
-			VolumeMounts:  []corev1.VolumeMount{{Name: "bundle", MountPath: "/bundle", ReadOnly: true}, {Name: "tmp", MountPath: "/tmp"}},
+			VolumeMounts:  []corev1.VolumeMount{{Name: "files", MountPath: "/functions", ReadOnly: true}, {Name: "tmp", MountPath: "/tmp"}},
 		}},
 		Volumes: []corev1.Volume{
-			{Name: "bundle", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: appFunctions}}}},
+			{Name: "files", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: appFunctions}}}},
 			{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: ptr.To(resource.MustParse("64Mi"))}}},
 		},
 	}
@@ -137,7 +135,7 @@ func (a *Apps) functions(env *v1alpha1.Environment, auth map[string]any) ([]*uns
 		Spec: appsv1.DeploymentSpec{
 			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app.kubernetes.io/name": appFunctions}},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: map[string]string{"flyerbase.dev/bundle": hex.EncodeToString(sum[:8])}},
+				ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: map[string]string{"flyerbase.dev/files": hex.EncodeToString(sum[:8])}},
 				Spec:       pod,
 			},
 		},
@@ -151,7 +149,7 @@ func (a *Apps) functions(env *v1alpha1.Environment, auth map[string]any) ([]*uns
 		},
 	}
 	out := []*unstructured.Unstructured{{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
-		"metadata": map[string]any{"name": appFunctions}, "binaryData": map[string]any{bundleKey: base64.StdEncoding.EncodeToString(f.Bundle)}}}}
+		"metadata": map[string]any{"name": appFunctions}, "binaryData": map[string]any{filesKey: base64.StdEncoding.EncodeToString(f.Files)}}}}
 	for _, o := range []any{service, deployment} {
 		m, err := runtime.DefaultUnstructuredConverter.ToUnstructured(o)
 		if err != nil {
@@ -163,15 +161,31 @@ func (a *Apps) functions(env *v1alpha1.Environment, auth map[string]any) ([]*uns
 	return out, nil
 }
 
-func literal(value string) string {
-	out := make([]byte, 0, len(value))
-	for i := range len(value) {
-		if value[i] == '$' {
-			out = append(out, '$')
-		}
-		out = append(out, value[i])
+// maxFiles is what the files of an app's functions may have when they are unpacked.
+const maxFiles = 8 << 20
+
+func checkFiles(packed []byte) error {
+	r, err := gzip.NewReader(bytes.NewReader(packed))
+	if err != nil {
+		return fmt.Errorf("files: %w", err)
 	}
-	return string(out)
+	raw, err := io.ReadAll(io.LimitReader(r, maxFiles+1))
+	if err != nil {
+		return fmt.Errorf("files: %w", err)
+	}
+	if len(raw) > maxFiles {
+		return fmt.Errorf("the files have more than %d MiB", maxFiles>>20)
+	}
+	var files map[string]string
+	if err := json.Unmarshal(raw, &files); err != nil {
+		return errors.New("files: want a JSON object of texts")
+	}
+	for name := range files {
+		if name == "." || !fs.ValidPath(name) || strings.ContainsAny(name, "\\\x00") || slices.Contains(strings.Split(name, "/"), "node_modules") {
+			return fmt.Errorf("%q can't be the name of a file there", name)
+		}
+	}
+	return nil
 }
 
 func probe(period, failures int32) *corev1.Probe {

@@ -76,29 +76,19 @@ spec:
                       Functions are its onCall and onRequest functions. They run in a sandbox of
                       their own and are served at /functions/{name} of the app's address.
                     properties:
-                      bundle:
+                      files:
                         description: |-
-                          Bundle is one CommonJS file with all that the functions need, packed with
-                          gzip.
+                          Files are the files of its folder, as Firebase's functions have one: a JSON
+                          object of their texts by name, packed with gzip. index.js, or what
+                          package.json names, exports the functions. They find firebase-functions and
+                          firebase-admin without having them, and get the variables in .env and
+                          .env.{environment}, and every secret of the app.
                         format: byte
                         maxLength: 700000
                         minLength: 1
                         type: string
-                      env:
-                        additionalProperties:
-                          type: string
-                        description: |-
-                          Env are its variables. They aren't secret: whoever may read the app reads
-                          them too.
-                        maxProperties: 100
-                        type: object
-                        x-kubernetes-validations:
-                        - message: variables have names of letters, digits and _,
-                            and values of at most 10,000 characters
-                          rule: self.all(k, k.matches('^[A-Za-z_][A-Za-z0-9_]*$')
-                            && size(k) <= 200 && size(self[k]) <= 10000)
                     required:
-                    - bundle
+                    - files
                     type: object
                   indexes:
                     description: |-

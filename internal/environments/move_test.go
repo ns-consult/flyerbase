@@ -40,7 +40,7 @@ func TestMove(t *testing.T) {
 	env := environment(name, "prod")
 	env.Spec.App = appSpec()
 	env.Spec.App.Indexes = `{"indexes": []}`
-	env.Spec.App.Functions = &v1alpha1.EnvironmentFunctions{Bundle: []byte("gz"), Env: map[string]string{"PRICE": "5"}}
+	env.Spec.App.Functions = packed(t, "index.js", "")
 	create(t, c, env)
 	m := &Mover{Client: c, NATSURL: url, Say: t.Logf}
 	if err := m.until(ctx, env, v1alpha1.ConditionInstalled); err != nil {
@@ -143,7 +143,7 @@ func TestMove(t *testing.T) {
 		t.Error("the app signs with another key, so nobody's sign-in counts there")
 	}
 	if moved.Spec.App.Rules["r.cedar"] != appPolicy || moved.Spec.App.Types["items"] != "Item" || moved.Spec.App.Indexes == "" ||
-		moved.Spec.App.Functions == nil || string(moved.Spec.App.Functions.Bundle) != "gz" || moved.Spec.App.Functions.Env["PRICE"] != "5" {
+		moved.Spec.App.Functions == nil || !bytes.Equal(moved.Spec.App.Functions.Files, env.Spec.App.Functions.Files) {
 		t.Errorf("the app is %+v", moved.Spec.App)
 	}
 	var theirs v1alpha1.Project
