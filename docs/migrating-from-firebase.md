@@ -495,7 +495,7 @@ so moving the identity provider does not sign anyone out.
 | Anonymous | Nothing to import. The uid already exists on the Flyerbase side. |
 | Custom tokens | The Auth API [mints a user's token](auth-api.md#tokens-that-a-server-mints) for a server that names the uid, with claims for that token only. Change the server code that calls `createCustomToken`. What it gets is the token itself, so the client sends it as it is, instead of calling `signInWithCustomToken`, and asks your server for the next one: there is no refresh token. Rules that check for the provider `custom` stay as they are. |
 | Users that a server manages | [The Auth API's calls](auth-api.md#managing-users-from-a-server) take the place of `createUser`, `updateUser`, `deleteUser` and `listUsers`, and `accounts:lookup` that of `getUser` and `getUserByEmail`. Change the server code. |
-| Blocking functions | Become [blocking hooks](auth-api.md#blocking-hooks). |
+| Blocking functions | Become [blocking hooks](auth-api.md#blocking-hooks). The bridge kit [runs yours unchanged](../migrate/firebase-bridge/README.md#run-a-blocking-function). |
 
 Whoever signs in through Keycloak without a session from before must still be
 the user they were. In this order:

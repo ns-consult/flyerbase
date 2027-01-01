@@ -15,10 +15,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,6 +48,8 @@ const (
 	// idle is how long an unused board stays in memory.
 	idle    = 30 * time.Minute
 	maxBody = 40 << 20
+	// tries is how often a request goes to a front that is too busy for it.
+	tries = 5
 )
 
 var projectName = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
@@ -91,11 +95,39 @@ type toFront struct {
 	next  http.RoundTripper
 }
 
+// RoundTrip waits and asks again when the front says that the board gets too many requests
+// at the moment: one page or one call of a tool takes many, so a few tools at once reach
+// that limit for a second. The front turned the request away, so nothing happens twice.
 func (t toFront) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Host = r.URL.Host
-	r.URL.Scheme, r.URL.Host = t.front.Scheme, t.front.Host
-	return t.next.RoundTrip(r)
+	to := *r.URL
+	to.Scheme, to.Host = t.front.Scheme, t.front.Host
+	for try := 1; ; try++ {
+		c := r.Clone(r.Context())
+		c.Host, c.URL = r.URL.Host, &to
+		if try > 1 && r.GetBody != nil {
+			body, err := r.GetBody()
+			if err != nil {
+				return nil, err
+			}
+			c.Body = body
+		}
+		res, err := t.next.RoundTrip(c)
+		if err != nil || res.StatusCode != http.StatusTooManyRequests || try == tries || r.Body != nil && r.Body != http.NoBody && r.GetBody == nil {
+			return res, err
+		}
+		// A longer wait is for a limit that a few seconds don't help with.
+		after, err := strconv.Atoi(res.Header.Get("Retry-After"))
+		if err != nil || after < 1 || after > 5 {
+			return res, nil
+		}
+		_ = res.Body.Close()
+		wait := time.Duration(after) * time.Second
+		select {
+		case <-time.After(wait + rand.N(wait)): // not all of them at once
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	}
 }
 
 func (s *Server) board(project string) *board {

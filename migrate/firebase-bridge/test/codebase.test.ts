@@ -62,13 +62,13 @@ describe("a codebase as Functions", () => {
 
   test("nothing is written if one export can't run", async () => {
     const { onMessagePublished } = await import("firebase-functions/v2/pubsub");
-    const { beforeUserCreated } = await import("firebase-functions/v2/identity");
+    const { beforeEmailSent } = await import("firebase-functions/v2/identity");
     const { onObjectFinalized } = await import("firebase-functions/v2/storage");
     process.env.FIREBASE_CONFIG ??= "{}";
-    const out = codebase({ vets: beforeUserCreated(() => {}), helper: () => 1, text: "x" }, { image, app: "/app", codebase: "shop" });
+    const out = codebase({ vets: beforeEmailSent(() => {}), helper: () => 1, text: "x" }, { image, app: "/app", codebase: "shop" });
     assert.equal(out.functions.length, 0);
     assert.equal(out.refused.length, 1);
-    assert.match(out.refused[0], /^vets: .*blockingTrigger/);
+    assert.match(out.refused[0], /^vets: vets blocks at beforeSendEmail, which is not supported/);
     const badTopic = codebase({ hears: onMessagePublished("projects/p/topics/news", () => {}) }, { image, app: "/app", codebase: "shop" });
     assert.match(badTopic.refused[0], /^hears: the topic "projects\/p\/topics\/news": a topic's name has/);
     const noBucket = codebase({ f: onObjectFinalized({ bucket: "no-default-bucket" }, () => {}) }, { image, app: "/app", codebase: "shop" });

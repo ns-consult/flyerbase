@@ -5,8 +5,8 @@
 // The first argument is the app's module, or the folder of its package, and the
 // second the name that it exports the function under. It listens on $PORT (Knative
 // sets it; default 8080) for the events that the dispatcher sends, or for the
-// calls of Firebase's client SDK if it is an onCall function, or a task if it is
-// an onTaskDispatched function. See README.md, "Run a Firebase function as it is".
+// calls of Firebase's client SDK if it is an onCall function, a task if it is an
+// onTaskDispatched function, or the Auth API's hooks if it is a blocking function. See README.md, "Run a Firebase function as it is".
 
 import type { Server } from "node:http";
 import { createRequire } from "node:module";
@@ -14,6 +14,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { exportedFunctions } from "./codebase.js";
 import { configWithBucket } from "./firebase-config.js";
+import { blocking, blockingServer } from "./run-blocking.js";
 import { callable, callServer, hideTokens, readCheckedTokens } from "./run-callable.js";
 import { decodesParams, functionServer, runnable } from "./run-function.js";
 
@@ -66,9 +67,15 @@ try {
     server = callServer(name, call, process.env);
   } else {
     takeBack();
-    const run = runnable(name, exported, decodes);
-    what = run.what;
-    server = functionServer(name, run);
+    const hook = blocking(name, exported);
+    if (hook) what = hook.hook;
+    if (hook) {
+      server = blockingServer(name, hook);
+    } else {
+      const run = runnable(name, exported, decodes);
+      what = run.what;
+      server = functionServer(name, run);
+    }
   }
 } catch (err) {
   stop((err as Error).message);

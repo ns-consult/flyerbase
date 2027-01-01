@@ -18,7 +18,8 @@ import (
 // ExportAudience is what a caller's service account token must be for.
 const ExportAudience = "flyerbase-export"
 
-// Exporter serves the files that take an app to another cluster:
+// Exporter serves the files that take an app to another cluster, and keeps the
+// secrets of apps' functions (secrets.go):
 //
 //	GET /v1/environments/{name}/export    Authorization: Bearer <service account token>
 //
@@ -52,7 +53,7 @@ func (e *Exporter) handler() http.Handler {
 	mux.HandleFunc("GET /v1/environments/{name}/export", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if ok, err := e.allowed(r.Context(), token, name); err != nil {
+		if ok, err := e.allowed(r.Context(), token, "get", "export", name); err != nil {
 			slog.ErrorContext(r.Context(), "export", "environment", name, "err", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
@@ -78,6 +79,7 @@ func (e *Exporter) handler() http.Handler {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 		}
 	})
+	e.secrets(mux)
 	return mux
 }
 
@@ -98,7 +100,7 @@ func (s *started) Write(b []byte) (int, error) {
 }
 
 // allowed asks the API server who the caller is and what they may do.
-func (e *Exporter) allowed(ctx context.Context, token, env string) (bool, error) {
+func (e *Exporter) allowed(ctx context.Context, token, verb, subresource, env string) (bool, error) {
 	if token == "" {
 		return false, nil
 	}
@@ -110,7 +112,7 @@ func (e *Exporter) allowed(ctx context.Context, token, env string) (bool, error)
 		return false, nil
 	}
 	may := &authorizationv1.SubjectAccessReview{Spec: authorizationv1.SubjectAccessReviewSpec{User: who.Status.User.Username, UID: who.Status.User.UID, Groups: who.Status.User.Groups,
-		ResourceAttributes: &authorizationv1.ResourceAttributes{Verb: "get", Group: "flyerbase.dev", Resource: "environments", Subresource: "export", Name: env}}}
+		ResourceAttributes: &authorizationv1.ResourceAttributes{Verb: verb, Group: "flyerbase.dev", Resource: "environments", Subresource: subresource, Name: env}}}
 	if err := e.Create(ctx, may); err != nil {
 		return false, fmt.Errorf("access review: %w", err)
 	}

@@ -538,9 +538,7 @@ func (s *Service) signUp(ctx context.Context, u *User, provider string) (*User, 
 	if err != nil {
 		return nil, err
 	}
-	if res != nil {
-		u.Roles, u.Custom = res.Roles, res.Claims
-	}
+	res.applyTo(u)
 	err = s.Dir.Create(ctx, u, s.origin(event.AuthUser, u.UID))
 	if errors.Is(err, ErrAlreadyInUse) {
 		w, werr := s.Dir.ByProvider(ctx, link)

@@ -11,6 +11,7 @@ indexes: firestore.indexes.json
 functions:
   codebase: shop
   files: [functions]              # Function resources: files, or directories of them
+  env: .env                       # variables for all of them, and .env.prod for prod
   prune: true                     # delete the codebase's functions that the files don't have
 sites:
   www: {dir: dist, config: firebase.json}
@@ -127,10 +128,31 @@ rules:
     verbs: [create]
 ```
 
+To hear before the deploy of a [secret](functions.md#secrets) that isn't set, the job would also have to `get`
+the Secret `{codebase}-secrets`, and so could read its values. Without that right it goes ahead, and the function
+that lacks the secret doesn't get ready.
+
 Whoever has this decides who may read which document and what code runs in the environment. Give
 it to a protected branch only. Without `-namespace` the command looks the environment up and wakes
 it if it sleeps, for which the job must also be allowed to `get` and `patch` `environments`. With
 `shares`, it must be allowed to `get` the ConfigMap that holds them.
+
+## To the hosted Flyerbase
+
+An app on [built.flyer-base.com](https://built.flyer-base.com) takes the same command. In the app's folder:
+
+```sh
+flyerbase deploy          # app/ and rules/ go to the app's beta
+flyerbase deploy -pull    # only brings the folder up to date with what is online
+```
+
+- The key of the app is in `.flyerbase/key`, where `online.mjs` put it, or in `$FLYERBASE_KEY` for a CI job, with
+  `-hosted`. `online.mjs` and this command can take turns in one folder.
+- What others put online since your last deploy is merged in, and comes into your folder. Where you both changed the
+  same lines nothing goes online, and the files have both versions.
+- A person releases the beta on the app's Release page. An app without a beta is online for everybody at once.
+- Hidden files, such as `.env`, are never sent.
+- Hosted apps have no functions yet, and so no secrets or `.env` files.
 
 ## Another environment
 

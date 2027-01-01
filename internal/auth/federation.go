@@ -55,6 +55,8 @@ type SignIn struct {
 
 	// leftOut says that the attributes were too long for a token.
 	leftOut bool
+	// session are the claims that beforeUserSignedIn gave this sign-in.
+	session map[string]any
 }
 
 // The longest identifier and the most attributes, as JSON, that go into a token, in

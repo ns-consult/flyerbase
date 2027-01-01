@@ -272,6 +272,21 @@ is one process for all projects, for a service of yours that signs people in and
 `deploy/environments/boards` is a component with its Deployment, a disk and a NetworkPolicy that lets only
 your service's namespace in. Nobody else should reach it. Set the domain with the front's.
 
+### Secrets of an app
+
+A service of yours can keep the secrets of an app's functions without a right to any Kubernetes Secret. Add the
+component `deploy/environments/secrets` beside `deploy/environments/export`, and bind the ClusterRole
+`flyerbase-secrets` to the service's account. Its token is for the audience `flyerbase-export`.
+
+| At `flyerbase-export.flyerbase-system:8080` | |
+|---|---|
+| `GET /v1/environments/shop-prod/secrets` | The names, and when each was set: `{"secrets": [{"name", "set"}]}` |
+| `PUT /v1/environments/shop-prod/secrets/STRIPE_KEY` | Saves the body as the value, and starts the functions again that read it |
+| `DELETE /v1/environments/shop-prod/secrets/STRIPE_KEY` | Deletes it |
+
+Nothing reads a value back. An app has at most 50, of 64 KiB each and 512 KiB together. They are in
+the Secret `app-secrets` of its namespace, and aren't in the file of an export.
+
 ## Take an app elsewhere
 
 An app [without Helm](#apps-without-helm) can leave the cluster in one file, and run on from it

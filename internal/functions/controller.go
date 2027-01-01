@@ -51,6 +51,10 @@ const (
 	TriggersKey       = "triggers.json"
 	fieldOwner        = "flyerbase-functions"
 	dispatcherApp     = "flyerbase-dispatcher"
+	// SecretsAnnotation on a Function is when a secret that it reads last got a
+	// new value. Each new time starts the function again, since a running one
+	// keeps the values that it began with. flyerbase functions secrets set sets it.
+	SecretsAnnotation = "flyerbase.dev/secrets-changed-at"
 )
 
 // KnativeService is the Knative Serving Service kind.
@@ -310,6 +314,12 @@ var reservedEnv = map[string]bool{
 	"FLYERBASE_FUNCTION": true, "FLYERBASE_SA_TOKEN_FILE": true,
 }
 
+// Reserved says whether a function's own env can't have a variable of this name:
+// it is the controller's or Knative's.
+func Reserved(name string) bool {
+	return reservedEnv[name] || name == "PORT" || name == "K_SERVICE" || name == "K_CONFIGURATION" || name == "K_REVISION"
+}
+
 // applyService server-side applies the Knative Service, so fields Knative
 // defaults are left alone and an unchanged spec is a no-op.
 func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, image, project, env, runtimeClass string, res corev1.ResourceRequirements, timeout int64) (*unstructured.Unstructured, error) {
@@ -336,6 +346,9 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, im
 	}
 	if s := fn.Spec.Scaling.MaxScale; s != nil {
 		annotations["autoscaling.knative.dev/max-scale"] = strconv.Itoa(int(*s))
+	}
+	if at := fn.Annotations[SecretsAnnotation]; at != "" {
+		annotations[SecretsAnnotation] = at
 	}
 	envVars = append(envVars, map[string]any{"name": "FLYERBASE_SA_TOKEN_FILE", "value": tokenDir + "/token"})
 	// Every function gets a service account token for the Auth API, which

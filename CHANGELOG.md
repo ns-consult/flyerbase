@@ -143,9 +143,21 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - So do functions of the 1st generation (`firebase-functions/v1`), for documents, files, topics,
   schedules, tasks and calls
   ([Functions of the 1st generation](migrate/firebase-bridge/README.md#functions-of-the-1st-generation)).
+- `flyerbase functions secrets` sets, lists and deletes the secrets of a codebase's functions, as
+  Firebase's command does, and starts the functions again that use one. `flyerbase deploy` reads
+  `.env` and `.env.{environment}` ([Secrets](docs/functions.md#secrets)). A deploy is refused while
+  a secret that a function needs isn't set.
+- `flyerbase deploy` also takes the folder of an app on a hosted Flyerbase to its beta, with the
+  key in that folder ([To the hosted Flyerbase](docs/deploy.md#to-the-hosted-flyerbase)).
+- The Environment controller can keep the secrets of an app for a dashboard, which can set, list
+  and delete them but never read a value. Off until `deploy/environments/secrets` is installed
+  ([Secrets of an app](docs/projects.md#secrets-of-an-app)).
 - A `Function` can start when somebody signs up or is deleted (`trigger.user`), but not for users who
   are imported. The bridge kit runs and deploys `auth.user().onCreate` and `onDelete` on it
   ([Users](docs/functions.md#users)).
+- The bridge kit runs and deploys blocking functions (`beforeUserCreated`, `beforeUserSignedIn`) as
+  hooks of the Auth API. A hook can also set the user's name, block them, and give claims for one
+  session ([Run a blocking function](migrate/firebase-bridge/README.md#run-a-blocking-function)).
 - A site's rewrite to a function takes the function's name on Firebase, and the form with
   `functionId`, so that `firebase.json` stays as it is.
 - A public function can have the name that its callers know, such as `placeOrder` (`http.name`).

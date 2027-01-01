@@ -125,6 +125,8 @@ type refreshClaims struct {
 	SignInSubject           string                     `json:"sign_in_sub,omitempty"`
 	SignInAttributes        map[string]json.RawMessage `json:"sign_in_attributes,omitempty"`
 	SignInAttributesLeftOut bool                       `json:"sign_in_attributes_left_out,omitempty"`
+	// SessionClaims are the claims of this sign-in only, which Claims has in Custom.
+	SessionClaims map[string]any `json:"session_claims,omitempty"`
 }
 
 // The longest name and address that go into a token, in bytes. A longer one is in
@@ -208,7 +210,7 @@ func (is *Issuer) mintRefresh(uid string, authTime time.Time, in SignIn) (string
 		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(is.RefreshTTL)),
 		ID: event.NewID(),
 	}, Typ: "refresh", SignInProvider: in.Provider, SignInSubject: in.Subject,
-		SignInAttributes: in.Attributes, SignInAttributesLeftOut: in.leftOut}
+		SignInAttributes: in.Attributes, SignInAttributesLeftOut: in.leftOut, SessionClaims: in.session}
 	if !authTime.IsZero() {
 		rc.AuthTime = jwt.NewNumericDate(authTime.Truncate(time.Second))
 		rc.AuthTimeNS = authTime.UnixNano()
@@ -259,7 +261,7 @@ func (is *Issuer) verifyRefresh(raw string) (uid string, authTime time.Time, in 
 	case c.AuthTime != nil:
 		at = c.AuthTime.Time().UTC()
 	}
-	return c.Subject, at, SignIn{c.SignInProvider, c.SignInSubject, c.SignInAttributes, c.SignInAttributesLeftOut}, nil
+	return c.Subject, at, SignIn{c.SignInProvider, c.SignInSubject, c.SignInAttributes, c.SignInAttributesLeftOut, c.SessionClaims}, nil
 }
 
 func (is *Issuer) verify(raw, aud string, out any, std *jwt.Claims) error {

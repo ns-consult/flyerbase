@@ -38,6 +38,13 @@ import (
 )
 
 const deployUsage = `usage: flyerbase deploy -project P -env E [flags] [FILE]
+       flyerbase deploy [-hosted] [-pull] [-url URL]
+
+The second form is for an app on the hosted Flyerbase (` + cloudURL + `). In the
+folder that you got there, flyerbase deploy is enough. It puts app/ and rules/ on the
+app's beta, together with what others changed, whose changes come into the folder.
+-pull only does the latter. The app's key is in .flyerbase/key or $FLYERBASE_KEY. The
+rest is about an environment of your own.
 
 Takes an app to an environment: its indexes, rules, functions and sites, in that
 order. FILE (default flyerbase.yaml) says where they are, from its own directory. Each
@@ -48,6 +55,7 @@ part may be left out:
   functions:
     codebase: shop
     files: [functions]              # files or directories of Function resources
+    env: .env                       # variables for all of them, and .env.E for environment E
     prune: true                     # delete the codebase's others
   sites:
     www: {dir: dist, config: firebase.json}
@@ -109,6 +117,7 @@ type appFile struct {
 		Codebase string   `json:"codebase"`
 		Files    []string `json:"files"`
 		Prune    bool     `json:"prune,omitempty"`
+		Env      string   `json:"env,omitempty"`
 	} `json:"functions,omitempty"`
 	Sites map[string]struct {
 		Dir    string `json:"dir"`
@@ -158,6 +167,8 @@ func deployCmd(args []string, stdout, stderr io.Writer) error {
 	kubeContext := fs.String("context", "", "")
 	asJSON := fs.Bool("json", false, "")
 	remote := addRemoteFlags(fs)
+	hosted := fs.Bool("hosted", false, "")
+	pull := fs.Bool("pull", false, "")
 	file := ""
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -173,6 +184,21 @@ func deployCmd(args []string, stdout, stderr io.Writer) error {
 			return errors.New("want one file")
 		}
 		file, args = fs.Arg(0), fs.Args()[1:]
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if *hosted || *pull || (len(given) == 0 && file == "" && isCloudFolder(".")) {
+		for name := range given {
+			if name != "hosted" && name != "pull" && name != "url" {
+				return fmt.Errorf("-%s is for an environment of your own, not for a hosted app", name)
+			}
+		}
+		if file != "" {
+			return errors.New("a hosted app is the folder that you are in: want no file")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return toCloud(ctx, ".", fs.Lookup("url").Value.String(), *pull, stdout)
 	}
 	if a.project == "" || a.env == "" {
 		fs.Usage()
@@ -296,7 +322,11 @@ func (a *appDeploy) run(ctx context.Context, app *appFile, dir string) (*deployR
 		for i, name := range f.Files {
 			files[i] = in(name)
 		}
-		steps = append(steps, a.functions(f.Codebase, files, f.Prune))
+		var env []string
+		if f.Env != "" {
+			env = a.envFiles(in(f.Env))
+		}
+		steps = append(steps, a.functions(f.Codebase, files, env, f.Prune))
 	}
 	for _, name := range slices.Sorted(maps.Keys(app.Sites)) {
 		s := app.Sites[name]
@@ -647,9 +677,24 @@ func (a *appDeploy) rules(dir string) *step {
 		})
 }
 
-func (a *appDeploy) functions(codebase string, files []string, prune bool) *step {
+// envFiles are the file and, after it, the one of this environment beside it. Either may
+// be missing.
+func (a *appDeploy) envFiles(file string) []string {
+	var there []string
+	for _, f := range []string{file, file + "." + a.env} {
+		if _, err := os.Stat(f); err == nil {
+			there = append(there, f)
+		}
+	}
+	if len(there) == 0 {
+		return []string{file} // for the error
+	}
+	return there
+}
+
+func (a *appDeploy) functions(codebase string, files, env []string, prune bool) *step {
 	s := &step{}
-	d := &deployment{client: a.client, out: a.out, namespace: a.namespace, codebase: codebase, prune: prune,
+	d := &deployment{client: a.client, out: a.out, namespace: a.namespace, codebase: codebase, envFiles: env, prune: prune,
 		dryRun: a.dryRun, wait: a.timeout, poll: a.poll}
 	fns, err := d.read(files)
 	if err != nil {
