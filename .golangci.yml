@@ -22,6 +22,11 @@ linters:
     rules:
       - linters: [sloglint]
         path: (_test\.go|internal/(checker|console|desk|deskcli|lockassist)/|cmd/flyerbase-(check-exec|checker|console|desk|emulator|lock-assistant|sandbox-exec)/)
+      # A roadmap item's tests are locked before its change is made, and nobody can touch them
+      # up afterwards: what is only style there would keep a right change out for good. The
+      # linters that find mistakes (errcheck, govet, ineffassign, staticcheck, unused) still read them.
+      - linters: [errorlint, gocritic, misspell, revive, unconvert]
+        path: _test\.go
 
 formatters:
   enable:
