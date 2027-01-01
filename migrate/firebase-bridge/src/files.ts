@@ -202,7 +202,7 @@ export class StorageFile {
     return to;
   }
 
-  /** An address to read the file without signing in. It lasts as long as the Storage API gives it, 15 minutes by default. */
+  /** An address to read the file without signing in. It is good for 15 minutes. */
   async getSignedUrl(options: { action: "read"; expires: string | number | Date; version?: "v2" | "v4" }): Promise<[string]> {
     only("getSignedUrl", options, ["action", "expires", "version"]);
     if (options.action !== "read") throw new StorageError(400, "getSignedUrl: an address on Flyerbase is only for reading");
@@ -210,7 +210,7 @@ export class StorageFile {
     if (!at) throw noFile(this.name);
     const wanted = new Date(options.expires).getTime();
     // The answer has whole seconds.
-    if (!(wanted <= Date.parse(at.expiresAt) + 1000)) throw new StorageError(400, `getSignedUrl: the address would end at ${at.expiresAt}, before expires. The Storage API's -url-ttl says how long they last`);
+    if (!(wanted <= Date.parse(at.expiresAt) + 1000)) throw new StorageError(400, `getSignedUrl: the address would end at ${at.expiresAt}, before expires. Save the file's name, and ask for an address when one is needed`);
     return [at.url];
   }
 }

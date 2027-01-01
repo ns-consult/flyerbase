@@ -1001,8 +1001,8 @@ await bucket.file(`thumbs/${event.data.name}`).save(await smaller(image), { cont
   function may read.
 - An upload is one request, and its bytes are in memory until then. The Storage API's `-max-size`
   says how large it may be.
-- A signed address is for reading and ends after the Storage API's `-url-ttl`, 15 minutes by
-  default. One that has to last longer is an error. Don't save such an address in a document: save
+- A signed address is for reading and is good for 15 minutes. One that has to last longer is an
+  error. Don't save such an address in a document: save
   the file's name.
 - A file that a function writes starts the functions of its bucket too, as on Firebase.
 
