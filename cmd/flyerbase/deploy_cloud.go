@@ -31,8 +31,8 @@ const (
 	cloudBase = cloudDir + "/base" // the version that the folder is of
 )
 
-// cloudParts are the directories of an app there.
-var cloudParts = []string{"app", "rules"}
+// cloudParts are the directories of an app there. It needn't have functions.
+var cloudParts = []string{"app", "rules", cloudFunctions}
 
 // cloudDeploy takes the app in a folder to the hosted Flyerbase, with the app's own key.
 type cloudDeploy struct {
@@ -85,13 +85,21 @@ func (d *cloudDeploy) run(ctx context.Context) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	if err := d.prepareFunctions(root); err != nil {
+		return err
+	}
 	files, err := cloudFiles(root)
 	if err != nil {
+		return err
+	}
+	if err := checkFunctionsSize(files); err != nil && !d.pull {
 		return err
 	}
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	_ = form.WriteField("base", strings.TrimSpace(string(base)))
+	// Without this, a folder without functions is that of a tool that doesn't know them.
+	_ = form.WriteField("parts", strings.Join(cloudParts, " "))
 	if d.pull {
 		_ = form.WriteField("pull", "yes")
 	}
@@ -182,7 +190,41 @@ func (d *cloudDeploy) send(ctx context.Context, body io.Reader, kind string) (*c
 // inCloudApp says whether a name is that of a file of the app, as its server names them.
 func inCloudApp(name string) bool {
 	dir, _, ok := strings.Cut(name, "/")
-	return ok && slices.Contains(cloudParts, dir) && fs.ValidPath(name) && !strings.Contains(name, `\`) && !strings.Contains(name, "/.")
+	return ok && slices.Contains(cloudParts, dir) && fs.ValidPath(name) && !strings.Contains(name, `\`) && (!strings.Contains(name, "/.") || isEnvFile(name))
+}
+
+// prepareFunctions writes the file with the functions' packages and looks at their
+// variables. A pull sends the folder as it is, since its packages may not be installed yet.
+func (d *cloudDeploy) prepareFunctions(root *os.Root) error {
+	if _, err := root.Stat(cloudFunctions); errors.Is(err, fs.ErrNotExist) || d.pull {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	dir := filepath.Join(d.dir, cloudFunctions)
+	env, err := filepath.Glob(filepath.Join(dir, ".env*"))
+	if err != nil {
+		return err
+	}
+	for _, file := range env {
+		if !isEnvFile(cloudFunctions + "/" + filepath.Base(file)) {
+			continue
+		}
+		if err := checkEnvFile(file); err != nil {
+			return err
+		}
+	}
+	b, err := packages(dir)
+	if err != nil {
+		return err
+	}
+	if b != nil {
+		return root.WriteFile(cloudPackages, b, 0o644)
+	}
+	if err := root.Remove(cloudPackages); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // cloudFiles are the files that go online. Hidden ones stay.
@@ -193,14 +235,17 @@ func cloudFiles(root *os.Root) (map[string][]byte, error) {
 			switch {
 			case err != nil:
 				return err
-			case strings.HasPrefix(e.Name(), ".") && e.IsDir():
+			case e.IsDir() && (strings.HasPrefix(e.Name(), ".") || e.Name() == "node_modules"):
 				return fs.SkipDir
-			case strings.HasPrefix(e.Name(), ".") || !e.Type().IsRegular():
+			case strings.HasPrefix(e.Name(), ".") && !isEnvFile(name) || !e.Type().IsRegular():
 				return nil
 			}
 			out[name], err = root.ReadFile(filepath.FromSlash(name))
 			return err
 		})
+		if errors.Is(err, fs.ErrNotExist) && part == cloudFunctions {
+			continue
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("a hosted app has the directories app and rules, and %s isn't here", part)
 		}

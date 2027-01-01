@@ -15,6 +15,7 @@ require (
 	github.com/aws/smithy-go v1.31.0
 	github.com/cedar-policy/cedar-go v1.9.4
 	github.com/coder/websocket v1.8.16
+	github.com/evanw/esbuild v0.28.2
 	github.com/fergusstrange/embedded-postgres v1.34.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/go-containerregistry v0.22.1
