@@ -38,6 +38,13 @@ import (
 )
 
 const deployUsage = `usage: flyerbase deploy -project P -env E [flags] [FILE]
+       flyerbase deploy [-hosted] [-pull] [-url URL]
+
+The second form is for an app on the hosted Flyerbase (` + cloudURL + `). In the
+folder that you got there, flyerbase deploy is enough. It puts app/ and rules/ on the
+app's beta, together with what others changed, whose changes come into the folder.
+-pull only does the latter. The app's key is in .flyerbase/key or $FLYERBASE_KEY. The
+rest is about an environment of your own.
 
 Takes an app to an environment: its indexes, rules, functions and sites, in that
 order. FILE (default flyerbase.yaml) says where they are, from its own directory. Each
@@ -160,6 +167,8 @@ func deployCmd(args []string, stdout, stderr io.Writer) error {
 	kubeContext := fs.String("context", "", "")
 	asJSON := fs.Bool("json", false, "")
 	remote := addRemoteFlags(fs)
+	hosted := fs.Bool("hosted", false, "")
+	pull := fs.Bool("pull", false, "")
 	file := ""
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -175,6 +184,21 @@ func deployCmd(args []string, stdout, stderr io.Writer) error {
 			return errors.New("want one file")
 		}
 		file, args = fs.Arg(0), fs.Args()[1:]
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if *hosted || *pull || (len(given) == 0 && file == "" && isCloudFolder(".")) {
+		for name := range given {
+			if name != "hosted" && name != "pull" && name != "url" {
+				return fmt.Errorf("-%s is for an environment of your own, not for a hosted app", name)
+			}
+		}
+		if file != "" {
+			return errors.New("a hosted app is the folder that you are in: want no file")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return toCloud(ctx, ".", fs.Lookup("url").Value.String(), *pull, stdout)
 	}
 	if a.project == "" || a.env == "" {
 		fs.Usage()
