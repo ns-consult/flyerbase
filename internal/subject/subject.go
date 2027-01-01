@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -158,35 +159,104 @@ func parseDocument(subj string) (Scope, string, error) {
 	return Scope{Project: t[1], Env: t[2], Database: t[4]}, strings.Join(segs, "/"), nil
 }
 
-// DocumentPattern turns a trigger or listener path pattern into a subject
-// filter. "{name}" matches one segment, "{name=**}" (last segment only)
-// matches the rest of the path, and literal segments are escaped.
+// DocumentPattern is DocumentFilter for a pattern that a subject filter can
+// say: it refuses one such as users/{uid=a*}.
+func (s Scope) DocumentPattern(pattern string) (string, error) {
+	filter, glob, err := s.DocumentFilter(pattern)
+	if err == nil && glob != "" {
+		return "", fmt.Errorf("%w: %q: here a segment is a name, {name} or, as the last one, {name=**}", ErrInvalid, pattern)
+	}
+	return filter, err
+}
+
+// DocumentFilter turns a path pattern of a trigger or listener into a subject
+// filter. "{name}" matches one segment, "{name=**}" any number of them (at
+// the end at least one), "{name=a*}" those that fit, and literal segments
+// are escaped. The braces and the name can be left out. These are Eventarc's
+// path patterns, which Firebase's functions have.
 //
 //	posts/{id}                 -> ...doc.posts.*
 //	posts/{id}/comments/{cid}  -> ...doc.posts.*.comments.*
 //	posts/{rest=**}            -> ...doc.posts.>
-func (s Scope) DocumentPattern(pattern string) (string, error) {
+//
+// A subject filter can't say everything that a pattern can. If it matches more,
+// glob is what a path has to fit as well (PathMatcher), else it is empty.
+//
+//	users/{uid=a*}             -> ...doc.users.*, users/a*
+//	{path=**}/comments/{cid}   -> ...doc.>, **/comments/*
+func (s Scope) DocumentFilter(pattern string) (filter, glob string, err error) {
 	if err := s.validate(); err != nil {
-		return "", err
+		return "", "", err
 	}
 	segs := splitPath(pattern)
-	toks := make([]string, len(segs))
+	var toks []string
+	exact, open := true, false // whether toks say it all, and end with ">"
 	for i, seg := range segs {
-		switch {
-		case strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "=**}"):
-			if i != len(segs)-1 {
-				return "", fmt.Errorf("%w: %q: ** must be the last segment", ErrInvalid, pattern)
+		expr := seg
+		if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
+			name, e, ok := strings.Cut(seg[1:len(seg)-1], "=")
+			if expr = e; !ok {
+				expr = "*"
+			} else if name == "" {
+				return "", "", fmt.Errorf("%w: %q in %q has no name", ErrInvalid, seg, pattern)
 			}
-			toks[i] = ">"
-		case strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}"):
-			toks[i] = "*"
-		case seg == "" || strings.ContainsAny(seg, "{}*"):
-			return "", fmt.Errorf("%w: bad segment %q in %q", ErrInvalid, seg, pattern)
-		default:
-			toks[i] = Escape(seg)
+			if strings.ContainsAny(name, "{}") {
+				return "", "", fmt.Errorf("%w: bad segment %q in %q", ErrInvalid, seg, pattern)
+			}
 		}
+		segs[i] = expr
+		tok := ""
+		switch {
+		case expr == "" || strings.ContainsAny(expr, "{}"):
+			return "", "", fmt.Errorf("%w: bad segment %q in %q", ErrInvalid, seg, pattern)
+		case expr == "**":
+			if open {
+				return "", "", fmt.Errorf("%w: %q has more than one **", ErrInvalid, pattern)
+			}
+			tok, exact = ">", exact && i == len(segs)-1
+		case strings.Count(expr, "*") > 1:
+			return "", "", fmt.Errorf("%w: %q in %q has more than one *", ErrInvalid, seg, pattern)
+		case expr == "*":
+			tok = "*"
+		case strings.Contains(expr, "*"):
+			tok, exact = "*", false
+		default:
+			tok = Escape(expr)
+		}
+		if !open {
+			toks = append(toks, tok)
+		}
+		open = open || tok == ">"
 	}
-	return s.Prefix() + "." + strings.Join(toks, "."), nil
+	if !exact {
+		glob = strings.Join(segs, "/")
+	}
+	return s.Prefix() + "." + strings.Join(toks, "."), glob, nil
+}
+
+// PathMatcher says of document paths whether they fit a glob of
+// DocumentFilter: * is any part of a segment, ** any number of segments.
+func PathMatcher(glob string) func(path string) bool {
+	segs := splitPath(glob)
+	fits := func(segs, path []string) bool {
+		for i, seg := range segs {
+			before, after, star := strings.Cut(seg, "*")
+			if !star && path[i] != seg || star && (len(path[i]) < len(before)+len(after) ||
+				!strings.HasPrefix(path[i], before) || !strings.HasSuffix(path[i], after)) {
+				return false
+			}
+		}
+		return true
+	}
+	rest := slices.Index(segs, "**")
+	return func(path string) bool {
+		p := splitPath(path)
+		if rest < 0 {
+			return len(p) == len(segs) && fits(segs, p)
+		}
+		tail := segs[rest+1:]
+		return len(p) >= len(segs)-1 && fits(segs[:rest], p) && fits(tail, p[len(p)-len(tail):])
+	}
 }
 
 // Object returns the subject for an object in a bucket. Each path segment is

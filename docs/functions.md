@@ -752,7 +752,7 @@ fn-stock   finished
 | --- | --- |
 | `waiting` | hasn't been given the change yet |
 | `given` | has it, and may still be working on it. NATS only says up to where all is done, so this is also the word for a change that is done while an earlier one isn't |
-| `finished` | is done with it, or had nothing to do because its `events` or `fields` leave the change out |
+| `finished` | is done with it, or had nothing to do because its `events`, `fields` or path leave the change out |
 | `failed` | failed on it: the change is on the [list of failed events](#dead-letters), under this id |
 | `sent again` | failed on it, and it was sent once more |
 | `newer` | began to listen only after the change, so it never gets it |
@@ -775,6 +775,21 @@ Each trigger is a durable JetStream consumer on the commit log (or another
 event stream) whose subject filter is the compiled path pattern, so NATS does
 the matching: `posts/{id}` becomes `fb.{p}.{e}.db.{d}.doc.posts.*` and never
 sees `posts/p1/comments/c1`. A trigger can also list event types.
+
+These are [Eventarc's path patterns](https://docs.cloud.google.com/eventarc/docs/path-patterns),
+which Firebase's functions have:
+
+| `path` | Starts for |
+|---|---|
+| `users/{uid}` or `users/*` | each document of `users` |
+| `users/{uid}/{rest=**}` | everything below a user, at any depth, but not the user |
+| `users/{uid=a*}` | users whose ID starts with `a`; a segment may have one `*` |
+| `{path=**}/comments/{id}` | each document of any collection `comments`, at the top or below a document |
+
+A subject filter can't say the last two. Then the dispatcher gets more events than the function
+and passes over the others, as for [`fields`](#only-when-a-field-changes): `path` in the trigger
+of the file, here `users/a*` and `**/comments/*`. A function on `{path=**}/comments/{id}` makes it
+look at every write of the database. A path can have one `**`.
 
 | Setting | Default | |
 |---|---|---|

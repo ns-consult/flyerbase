@@ -104,3 +104,59 @@ func FuzzEscape(f *testing.F) {
 		}
 	})
 }
+
+// These are Eventarc's path patterns, as Firebase's functions have them.
+func TestDocumentFilterAndPathMatcher(t *testing.T) {
+	const prefix = "fb.acme.dev.db.default.doc."
+	for _, c := range []struct {
+		pattern, filter, glob string
+		fits, not             []string
+	}{
+		{"users/{uid}", "users.*", "", []string{"users/bob"}, []string{"users/bob/posts/p", "posts/p"}},
+		{"users/{uid=*}", "users.*", "", []string{"users/bob"}, []string{"posts/p"}},
+		{"users/*", "users.*", "", []string{"users/bob"}, []string{"posts/p"}},
+		{"users/{uid=alice}", "users.alice", "", []string{"users/alice"}, []string{"users/bob"}},
+		{"users/{uid=a.b}", "users.a~2Eb", "", []string{"users/a.b"}, []string{"users/axb"}},
+		{"users/{uid}/{rest=**}", "users.*.>", "", []string{"users/u/posts/p", "users/u/a/b/c/d"}, []string{"users/u"}},
+		{"users/{uid=a*}", "users.*", "users/a*", []string{"users/anna", "users/a"}, []string{"users/bob", "users/anna/posts/p"}},
+		{"users/{uid=*@x.org}", "users.*", "users/*@x.org", []string{"users/a@x.org"}, []string{"users/a@xxorg"}},
+		{"users/{uid=ab*ba}", "users.*", "users/ab*ba", []string{"users/abba", "users/abcba"}, []string{"users/aba"}},
+		{"users/{uid=a*}/{rest=**}", "users.*.>", "users/a*/**", []string{"users/a/b/c", "users/a/b/c/d/e"}, []string{"users/b/b/c"}},
+		{"{path=**}/comments/{id}", ">", "**/comments/*", []string{"comments/c", "posts/p/comments/c", "a/b/posts/p/comments/c"},
+			[]string{"posts/p", "comments/c/votes/v", "posts/comments"}},
+		{"users/{uid}/{path=**}/notes/{id=n-*}", "users.*.>", "users/*/**/notes/n-*",
+			[]string{"users/u/notes/n-1", "users/u/lists/l/notes/n-1"}, []string{"users/u/notes/m", "notes/n-1", "users/notes/n-1", "users/notes/notes/x"}},
+		{"{all=**}", ">", "", []string{"a/b", "a/b/c/d"}, nil},
+	} {
+		filter, glob, err := acme.DocumentFilter(c.pattern)
+		if err != nil || filter != prefix+c.filter || glob != c.glob {
+			t.Errorf("%s: %q, %q, %v; want %q, %q", c.pattern, filter, glob, err, prefix+c.filter, c.glob)
+			continue
+		}
+		starts := func(path string) bool {
+			s, err := acme.Document(path)
+			if err != nil {
+				return false
+			}
+			return Matches(filter, s) && (glob == "" || PathMatcher(glob)(path))
+		}
+		for _, p := range c.fits {
+			if !starts(p) {
+				t.Errorf("%s doesn't start for %s", c.pattern, p)
+			}
+		}
+		for _, p := range c.not {
+			if starts(p) {
+				t.Errorf("%s starts for %s", c.pattern, p)
+			}
+		}
+		if _, err := acme.DocumentPattern(c.pattern); (err != nil) != (glob != "") {
+			t.Errorf("DocumentPattern(%s): %v", c.pattern, err)
+		}
+	}
+	for _, bad := range []string{"", "users//x", "users/{=*}", "users/{uid=}", "users/{uid=a*b*}", "users/a**", "{a=**}/x/{b=**}", "users/{uid", "users/a{uid}", "users/{a}{b}"} {
+		if f, g, err := acme.DocumentFilter(bad); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%q is taken as %q, %q", bad, f, g)
+		}
+	}
+}

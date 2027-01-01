@@ -143,6 +143,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - So do functions of the 1st generation (`firebase-functions/v1`), for documents, files, topics,
   schedules, tasks and calls
   ([Functions of the 1st generation](migrate/firebase-bridge/README.md#functions-of-the-1st-generation)).
+- A function on a document takes all of Firebase's path patterns: `{path=**}/comments/{id}` for a
+  collection at any depth, and `users/{uid=a*}`, whose `a*` was ignored without an error before
+  ([Triggers](docs/functions.md#triggers)).
 - Firebase functions that ask who changed a document (`onDocumentCreatedWithAuthContext` and its
   like) run and deploy unchanged
   ([Who made the change](migrate/firebase-bridge/README.md#who-made-the-change)).

@@ -233,6 +233,7 @@ func (r Replay) fromStream(ctx context.Context, t Trigger, each func(uint64, []b
 	if err != nil {
 		return fmt.Errorf("replay: %w", err)
 	}
+	fits := t.fits()
 	for pending := info.NumPending; pending > 0; {
 		m, err := natsconn.Next(ctx, c, jetstream.FetchMaxWait(10*time.Second))
 		if err != nil {
@@ -244,7 +245,7 @@ func (r Replay) fromStream(ctx context.Context, t Trigger, each func(uint64, []b
 		}
 		pending = md.NumPending
 		raw := schedule.Stamp(m.Headers(), m.Data(), md.Sequence.Stream, md.Timestamp)
-		if md.Sequence.Stream > last || !each(md.Sequence.Stream, raw) {
+		if md.Sequence.Stream > last || fits(m.Subject()) && !each(md.Sequence.Stream, raw) {
 			return nil
 		}
 	}
@@ -253,9 +254,9 @@ func (r Replay) fromStream(ctx context.Context, t Trigger, each func(uint64, []b
 
 // fromArchive reads the slice from the log archive's Parquet segments.
 func (r Replay) fromArchive(ctx context.Context, t Trigger, each func(uint64, []byte) bool) error {
-	from := max(r.FromSeq, 1)
+	from, fits := max(r.FromSeq, 1), t.fits()
 	err := archive.ReadFrom(ctx, r.Archive, r.ArchivePrefix, t.Stream, from, func(rec archive.Record) error {
-		if !subject.Matches(t.Filter, rec.Subject) || (!r.FromTime.IsZero() && rec.Time.Before(r.FromTime)) {
+		if !subject.Matches(t.Filter, rec.Subject) || !fits(rec.Subject) || (!r.FromTime.IsZero() && rec.Time.Before(r.FromTime)) {
 			return nil
 		}
 		if !each(uint64(rec.Seq), []byte(rec.Event)) {

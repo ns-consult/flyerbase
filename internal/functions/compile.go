@@ -118,11 +118,11 @@ func Compile(project, env, name string, t *v1alpha1.FunctionTrigger) (*v1alpha1.
 			db = "default"
 		}
 		scope := subject.Scope{Project: project, Env: env, Database: db}
-		filter, err := scope.DocumentPattern(t.Document.Path)
+		filter, glob, err := scope.DocumentFilter(t.Document.Path)
 		if err != nil {
 			return nil, err
 		}
-		ct := &v1alpha1.CompiledTrigger{Stream: scope.Stream(), Filter: filter}
+		ct := &v1alpha1.CompiledTrigger{Stream: scope.Stream(), Filter: filter, Path: glob}
 		for _, op := range t.Document.On {
 			typ, ok := docTypes[op]
 			if !ok {

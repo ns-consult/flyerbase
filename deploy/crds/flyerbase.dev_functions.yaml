@@ -516,7 +516,7 @@ spec:
                   document:
                     description: |-
                       DocumentTrigger fires on document writes matching a path pattern such as
-                      posts/{id} or users/{uid}/{rest=**}.
+                      posts/{id}, users/{uid}/{rest=**}, users/{uid=a*} or {path=**}/comments/{id}.
                     properties:
                       database:
                         default: default
@@ -777,6 +777,11 @@ spec:
                       type: string
                     type: array
                   filter:
+                    type: string
+                  path:
+                    description: |-
+                      Path is what the document's path has to fit as well, for a pattern that
+                      Filter can't say, such as users/a* or **/comments/*.
                     type: string
                   queue:
                     description: 'Queue is set for a task trigger: the queue it delivers.'

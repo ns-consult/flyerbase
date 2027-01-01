@@ -56,15 +56,31 @@ func (t Trigger) fieldPaths() [][]string {
 	return out
 }
 
+// fits says of an event's subject whether its document fits Path.
+func (t Trigger) fits() func(subj string) bool {
+	if t.Path == "" {
+		return func(string) bool { return true }
+	}
+	match := subject.PathMatcher(t.Path)
+	return func(subj string) bool {
+		_, path, err := subject.ParseDocument(subj)
+		return err != nil || match(path)
+	}
+}
+
 // passes says of a message whether the function gets it as far as its fields
-// go, and whether a user is new. It is nil for a trigger that takes all of its
+// and its path go, and whether a user is new. It is nil for a trigger that takes all of its
 // types.
 func (t Trigger) passes() func(jetstream.Msg) bool {
 	fields := t.fieldPaths()
-	if len(fields) == 0 && !slices.Contains(t.Types, event.UserCreated) {
+	if len(fields) == 0 && t.Path == "" && !slices.Contains(t.Types, event.UserCreated) {
 		return nil
 	}
+	fits := t.fits()
 	return func(m jetstream.Msg) bool {
+		if !fits(m.Subject()) {
+			return false
+		}
 		var ev event.Event
 		if err := json.Unmarshal(m.Data(), &ev); err != nil || ev.ID == "" || ev.Type == "" {
 			return true // handle knows what to do with it
