@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2027-01-01 |
-| Deciders | Nick (asked for one command and secrets for hosted apps, on the existing cluster), thread on the command (how). Running owners' code on the live cluster is not decided |
+| Deciders | Nick (asked for one command and secrets for hosted apps, on the existing cluster), thread on the command (how). Live for our own team's apps only, by Nick's choice; for everybody else it is not decided |
 | Issue | none yet |
 
 ## Context
@@ -78,8 +78,8 @@ traffic that we pay for.
 - The sandbox nodes go to zero when idle. Somebody who calls the first function then waits for a machine,
   which has to be measured. One Spot machine that always runs avoids it, for roughly 14 to 21 dollars
   a month at the $0.02 to $0.03 an hour that price lists of 2026 show for a `t2d-standard-2`.
-- An app's functions send at most 10 Mbit/s (`kubernetes.io/egress-bandwidth`), after a first 270 MB for each new pod that
-  Kubernetes lets through at full speed. That is at most about 3.2 TB a month for an app that never sleeps, so it slows a bill and doesn't
+- An app's functions send at most 10 Mbit/s (`kubernetes.io/egress-bandwidth`). On GKE that holds from the first byte, and with the
+  bandwidth plugin of k3s after a first 270 MB for each new pod. That is at most about 3.2 TB a month for an app that never sleeps, so it slows a bill and doesn't
   end it: before strangers get functions, something has to count. A cluster whose network doesn't know the annotation ignores it.
 - No triggers on documents, files or schedules yet. They need the dispatcher in each app, and a way to wake for a schedule.
 - A function that never gives the processor back is restarted after a minute, and the app's other functions with it.
@@ -104,15 +104,26 @@ During the four before the last the other app's function was called twice a seco
 With the packages of Stripe, OpenAI and Zod a new pod answers after 4 to 5 seconds on a machine that is ready, and so does
 an app that slept. It uses 78 MB, gVisor included, and reserves 128 MiB and a twentieth of a CPU.
 
-## Before it goes live
+### On the real cluster
 
-- Whether the cluster's network keeps to the cap on outgoing traffic. Google doesn't say so for GKE.
+The same from two apps of our own on GKE with Dataplane V2 and GKE Sandbox, on the day it went live there (2027-01-01).
+
+- **Out of reach**, as before: the other app, by name and by address, Postgres, NATS, the front, the dashboard, the boards, the cluster's API
+  from inside, kubelets, link-local addresses, mail servers, and name servers outside the cluster. The metadata server itself wasn't tried. An ordinary pod of the
+  same namespace did reach Postgres, NATS, the front and the API, so the functions' own policy is what holds.
+- **Too much of something** stops the pod of the app that does it: filling its disk, using up memory, starting processes, and 2.5 GB of logs. After a
+  loop without end the app answered again in two minutes. The other app, for most of it on the same node, answered every call. No node ran short.
+- **The cap on traffic** works: 25 MiB took 22 seconds, three times in a row.
+- **Names.** Functions couldn't look any up at first. Dataplane V2 is Cilium, which matches no pod by its address, and the name servers there are
+  pods. The policy names them now.
+- **A new pod** was ready 6 to 7 seconds after the app was made, on a node that was up. When the cluster takes a node away, its functions
+  start again on another one, and a call at that moment took 7 seconds.
+
+## Before everybody gets it
+
+- Something that counts what an app sends, and ends it.
 - The functions' logs kept out of the cloud's logging, which bills for them. Owners read them from the
   controller ([Logs of an app's functions](../projects.md#logs-of-an-apps-functions)), not from there.
-- The same attacks on the real cluster, whose network policies and metadata server are other ones, from apps of our own.
-- How long the first call waits when the sandbox nodes are at zero.
-
-Nick decides whether it goes live.
 
 ## Reopen condition
 
