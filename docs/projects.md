@@ -239,6 +239,28 @@ same address.
 Queries that the rules limit may need [indexes](data-api.md#queries): `spec.app.indexes` has them as the text of a
 `firestore.indexes.json`.
 
+#### Functions of an app
+
+The controller can run an app's `onCall` and `onRequest` functions, with no right for its owner in the cluster. Build
+the image of the [bridge kit](../migrate/firebase-bridge/Dockerfile) and give it to the controller with
+`-app-functions-image`. Without that flag an app with functions is refused.
+
+`spec.app.functions.files` is the folder of the functions: a JSON object of the files' texts by name, packed with gzip.
+
+```sh
+jq -n --rawfile a functions/index.js '{"index.js": $a}' | gzip | base64 -w0
+```
+
+- They are at `/functions/{name}` of the app's address. One in a group, `admin.cleanUp`, is at `/functions/admin-cleanUp`.
+- Their code finds `firebase-functions` and `firebase-admin`. Other npm packages are in `npm-packages.json`, which
+  [`flyerbase deploy`](deploy.md#to-the-hosted-flyerbase) writes.
+- `.env` and `.env.{environment}` among the files are their variables, and the [secrets](#secrets-of-an-app) of the app are
+  in their environment too. A function that names a secret that isn't set answers 500, and its log says which.
+- All of them run in one pod with 256 MiB and half a CPU, in the RuntimeClass of `-function-runtime` (gVisor unless you
+  change it). It sleeps and wakes with the app. A function has 60 seconds.
+- The pod reaches web servers on the internet, and the sign-in and Data API of its own app. That is a
+  NetworkPolicy, so the cluster's network has to enforce those.
+
 ### A board for each project
 
 `flyerbase-boards` gives each project the board of [shared problems](problems.md), for the people and coding
@@ -285,7 +307,7 @@ component `deploy/environments/secrets` beside `deploy/environments/export`, and
 | `DELETE /v1/environments/shop-prod/secrets/STRIPE_KEY` | Deletes it |
 
 Nothing reads a value back. An app has at most 50, of 64 KiB each and 512 KiB together. They are in
-the Secret `app-secrets` of its namespace, and aren't in the file of an export.
+the Secret `app-secrets` of its namespace. The file of an export has only their names.
 
 ## Take an app elsewhere
 

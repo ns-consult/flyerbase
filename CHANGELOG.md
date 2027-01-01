@@ -152,6 +152,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - The Environment controller can keep the secrets of an app for a dashboard, which can set, list
   and delete them but never read a value. Off until `deploy/environments/secrets` is installed
   ([Secrets of an app](docs/projects.md#secrets-of-an-app)).
+- The Environment controller can run an app's `onCall` and `onRequest` functions in a sandbox, at `/functions/{name}` of
+  its address. Off until it has an image for them (`-app-functions-image`,
+  [Functions of an app](docs/projects.md#functions-of-an-app)).
+- The file of `flyerbase projects export` has the app's indexes too, which were left out.
 - A `Function` can start when somebody signs up or is deleted (`trigger.user`), but not for users who
   are imported. The bridge kit runs and deploys `auth.user().onCreate` and `onDelete` on it
   ([Users](docs/functions.md#users)).

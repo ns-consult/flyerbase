@@ -142,7 +142,7 @@ it if it sleeps, for which the job must also be allowed to `get` and `patch` `en
 An app on [built.flyer-base.com](https://built.flyer-base.com) takes the same command. In the app's folder:
 
 ```sh
-flyerbase deploy          # app/ and rules/ go to the app's beta
+flyerbase deploy          # app/, rules/ and functions/ go to the app's beta
 flyerbase deploy -pull    # only brings the folder up to date with what is online
 ```
 
@@ -151,8 +151,11 @@ flyerbase deploy -pull    # only brings the folder up to date with what is onlin
 - What others put online since your last deploy is merged in, and comes into your folder. Where you both changed the
   same lines nothing goes online, and the files have both versions.
 - A person releases the beta on the app's Release page. An app without a beta is online for everybody at once.
-- Hidden files, such as `.env`, are never sent.
-- Hosted apps have no functions yet, and so no secrets or `.env` files.
+- `functions/` has `onCall` and `onRequest` functions as for Firebase, if the hosted Flyerbase runs them for your app. Run
+  `npm install` there first: the files of the packages that the code imports go along, in `functions/npm-packages.json`. Packages with
+  a native part don't work, and all of it may have 512 KiB when packed.
+- `functions/.env` has variables for the app and its beta, and `functions/.env.beta` others for the beta. Whoever works on the app
+  reads them, so the command refuses a value that looks like a key. Other hidden files are never sent.
 
 ## Another environment
 
