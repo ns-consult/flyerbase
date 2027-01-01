@@ -1060,8 +1060,11 @@ stays. A webhook's sender needs the new host.
 | `rateLimits` of a task queue | `delivery.maxInFlight` and `delivery.rateLimit`. The rate is for each replica of the dispatcher |
 
 It says on the error output which options have no counterpart, such as `region`, `vpcConnector`
-and `ingressSettings`. Schedules can be five cron fields, `every 5 minutes`, `every 2 hours`,
-`every day 09:00` or `every monday 09:00`. Any other is refused.
+and `ingressSettings`. Schedules can be five cron fields or words, such as `every 5 minutes`,
+`every monday 09:00`, `1,15 of month 09:00`, `every 6 hours synchronized` or
+`every 1 hours from 08:00 to 16:00`. Two kinds are refused, since no cron line says them: the
+`2nd monday` of a month, and a window such as `every 5 minutes from 10:00 to 14:00`, whose start
+at 14:00 is alone in its hour. End that one at `13:59`.
 
 **Environments.** The variables of the codebase's `.env` and `.env.prod` (`--environment
 prod`) go to every function, and parameters such as `defineInt("MIN_INSTANCES")` get their

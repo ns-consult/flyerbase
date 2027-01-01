@@ -143,6 +143,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - So do functions of the 1st generation (`firebase-functions/v1`), for documents, files, topics,
   schedules, tasks and calls
   ([Functions of the 1st generation](migrate/firebase-bridge/README.md#functions-of-the-1st-generation)).
+- Schedules of Firebase functions can be written in more words, such as `1 of month 00:00` or
+  `every 1 hours from 08:00 to 16:00` ([Deploy a whole codebase](migrate/firebase-bridge/README.md#deploy-a-whole-codebase)).
 - `flyerbase functions secrets` sets, lists and deletes the secrets of a codebase's functions, as
   Firebase's command does, and starts the functions again that use one. `flyerbase deploy` reads
   `.env` and `.env.{environment}` ([Secrets](docs/functions.md#secrets)). A deploy is refused while
