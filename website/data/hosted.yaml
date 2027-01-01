@@ -1,0 +1,30 @@
+# The /hosted/ page (layouts/hosted/list.html): the journey from this site to a
+# first app on Flyerbase Cloud (built.flyer-base.com). The thread that builds the
+# hosted dashboard owns what happens after the click: keep this in step with it,
+# and claim only what works there today. No date, price, "free", uptime or data
+# safety. The button's label follows params.hosted.open in hugo.yaml.
+steps:
+  - title: Ask for early access
+    open_title: Create an account
+    icon: fa-solid fa-envelope-open-text
+    text: Continue with Google and say in a line what you want to build. We let people in a few at a time, and when it's your turn you get an email with a link back in. What you wrote is already filled in.
+    open_text: Continue with Google. That is the whole sign-up.
+  - title: Name your first app
+    icon: fa-solid fa-wand-magic-sparkles
+    text: Give it a name and say what it should do. A birthday planner, a reading list, a rota for the club. About a minute later it is online at an address of its own, with sign-in, a database, rules for who may do what, its first pages and a roadmap.
+  - title: Connect the AI tools you already use
+    icon: fa-solid fa-plug
+    text: Paste one prompt into Claude Code, Cursor, Codex or Antigravity. Your tools take items from the app's roadmap, several at once, and you watch them on a map.
+  - title: Try it on beta, then release
+    icon: fa-solid fa-flag-checkered
+    text: Finished work waits at a beta address with its own test data. You release it when you like it, and you can undo a release. Undoing keeps what people have saved.
+  - title: Invite your people
+    icon: fa-solid fa-user-plus
+    text: They sign in with a link by email. You decide who is on the list.
+  - title: Take it with you
+    icon: fa-solid fa-box-open
+    text: Download all of your app whenever you like and run it on your own Kubernetes. It is the same open source Flyerbase underneath.
+early:
+  - It is early access. There are no backups yet, so don't keep anything in it that you couldn't lose.
+  - Each person's AI tool runs on that person's own plan or tokens.
+  - There is no price yet, and we haven't decided one.

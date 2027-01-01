@@ -200,6 +200,30 @@ spec:
 apiVersion: "flyerbase.dev/v1alpha1"
 kind: "Function"
 metadata:
+  name: "say-hello"
+  annotations:
+    flyerbase.dev/export: "sayHello"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-function-main.js","/app","sayHello"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+  scaling:
+    concurrency: 1
+  trigger:
+    user:
+      events: ["created"]
+  delivery:
+    maxDeliver: 1
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
   name: "send-welcome"
   annotations:
     flyerbase.dev/export: "sendWelcome"

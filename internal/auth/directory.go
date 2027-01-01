@@ -170,7 +170,8 @@ func (d *Directory) Create(ctx context.Context, u *User, by event.Origin) error 
 }
 
 // CreateWithUID records a new user whose uid came from outside, such as a
-// Firebase uid kept by an upstream with preserveSubject. The user is written
+// Firebase uid kept by an upstream with preserveSubject. The event says that
+// they were imported. The user is written
 // before its link is claimed: claiming first could leave the link pointing
 // at a uid that turns out to be someone else's. It returns the user the
 // identity belongs to, which is an existing one when a concurrent first
@@ -181,7 +182,7 @@ func (d *Directory) CreateWithUID(ctx context.Context, u *User, by event.Origin)
 		return nil, errors.New("auth: CreateWithUID needs exactly one provider link")
 	}
 	l := u.Providers[0]
-	if err := d.put(ctx, event.UserCreated, u, 0, by); err != nil {
+	if err := d.putImported(ctx, u.UID, u, by); err != nil {
 		if !errors.Is(err, errConcurrent) {
 			return nil, err
 		}
@@ -434,10 +435,20 @@ func (d *Directory) put(ctx context.Context, typ string, u *User, expect uint64,
 
 // putData writes a user's record, unless they have had an event after expect.
 func (d *Directory) putData(ctx context.Context, typ, uid string, record any, expect uint64, by event.Origin) error {
+	return d.putEvent(ctx, typ, uid, record, expect, by, false)
+}
+
+// putImported is putData for somebody who had their account elsewhere before.
+func (d *Directory) putImported(ctx context.Context, uid string, record any, by event.Origin) error {
+	return d.putEvent(ctx, event.UserCreated, uid, record, 0, by, true)
+}
+
+func (d *Directory) putEvent(ctx context.Context, typ, uid string, record any, expect uint64, by event.Origin, imported bool) error {
 	ev, err := d.event(typ, uid, by, record)
 	if err != nil {
 		return err
 	}
+	ev.Imported = imported
 	b, _ := json.Marshal(ev)
 	_, err = d.JS.Publish(ctx, subject.AuthUser(d.Project, d.Env, uid), b,
 		jetstream.WithExpectLastSequencePerSubject(expect), jetstream.WithMsgID(ev.ID))

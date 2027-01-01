@@ -710,6 +710,17 @@ Publish to one side at a time, or each message is handled twice. Leave the Fireb
 no message left. Messages that Google's own products publish, such as budget alerts, go on arriving in Pub/Sub:
 let a small function there pass them on.
 
+## Move functions of users
+
+A function that runs when somebody signs up or is deleted (`auth.user().onCreate`, `onDelete`) gets a Function with
+[`trigger.user`](functions.md#users). The bridge kit
+[runs and deploys it unchanged](../migrate/firebase-bridge/README.md#functions-of-users).
+
+Move it together with sign-in, not before. As long as people sign in to Firebase Authentication, sign-ups and deletions happen
+there, and Firebase goes on running its functions. Flyerbase doesn't take those people for new, neither when you
+import them nor when they first come with their Firebase token, so nobody is welcomed twice. Once your app signs in
+through Flyerbase, whoever signs up is new here, and only here.
+
 ## Keep the Firebase SDKs
 
 The seam is the general path. For Firestore data there is a shorter one: the

@@ -65,7 +65,7 @@ let anybody else reach the emulator: whoever can is whoever they say they are.
 `-functions` takes the same `Function` files as a cluster, and `-function` says where each one
 is: a command that the emulator starts, or the address of one that runs already, such as
 `on-note=http://127.0.0.1:9000`. A function that you don't name is left out. Triggers for
-documents, files, queues, schedules and topics work with the filters, tries, order
+documents, files, queues, schedules, topics and, with `-auth`, users work with the filters, tries, order
 and limits of their file, since the [dispatcher](functions.md) is the same.
 
 A command runs in a shell. Its program must listen at the port in `$PORT`. It gets the plain

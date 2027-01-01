@@ -641,13 +641,33 @@ spec:
                     required:
                     - name
                     type: object
+                  user:
+                    description: |-
+                      UserTrigger fires when somebody signs up or is deleted, like Firebase's
+                      auth.user().onCreate and onDelete. The events are auth.v1.userCreated, whose
+                      data is the user's record, and auth.v1.userDeleted, whose data has only the
+                      uid and the time. Users who had their account elsewhere before, and came in
+                      by an import or under the uid they had, aren't new: they start no function.
+                    properties:
+                      events:
+                        description: |-
+                          On lists what to deliver; empty means both. The field is "events" in
+                          YAML, where a bare on: would parse as true.
+                        items:
+                          description: UserOp is what happens to a user.
+                          enum:
+                          - created
+                          - deleted
+                          type: string
+                        type: array
+                    type: object
                 type: object
                 x-kubernetes-validations:
                 - message: set exactly one of document, storage, schedule, task, config,
-                    topic or job
+                    topic, job or user
                   rule: '[has(self.document), has(self.storage), has(self.schedule),
-                    has(self.task), has(self.config), has(self.topic), has(self.job)].exists_one(x,
-                    x)'
+                    has(self.task), has(self.config), has(self.topic), has(self.job),
+                    has(self.user)].exists_one(x, x)'
             type: object
             x-kubernetes-validations:
             - message: set exactly one of image or source
